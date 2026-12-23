@@ -1,0 +1,388 @@
+# Session Sync 调用边界
+
+当前开发版只实现 `macaron --help`、`macaron --version` 和短选项 `-h`、`-V`。无参数显示帮助。未知命令向标准错误流报告不支持并退出 2。未实现数据操作和 JSON 协议。
+
+下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
+
+## 规划中的调用关系
+
+| 调用方 | 入口 | 约定 |
+|---|---|---|
+| Skill、脚本 | 原生 CLI | 采用版本化 JSON 与退出状态。未完成或待用户处理不能报告成功 |
+| App、Web | Sync App Server | JSON-RPC，服务校验授权，Core 执行业务操作 |
+| Core 的 Codex Provider | 仅官方 Codex App Server JSON-RPC | 连接已授权宿主或自启官方服务，与 Macaron Sync App Server 区分，接口按版本协商 |
+
+### Sync App Server 业务契约
+
+App 和 Web 通过同一 JSON-RPC 契约访问 Core，允许独立客户端直接调用，无需启动图形界面。CLI 和 RPC 共享业务参数、默认值、范围校验与逐项结果语义。命令行拼写、标准流与进程退出值仅属于 CLI。下表按业务能力组织，不规定方法数量、名称或传输字段。
+
+| 能力 | 输入与操作 | 可观察结果与限制 |
+|---|---|---|
+| 存储配置与凭证 | 在获授权的配置会话中测试连接、预览、确认或取消 | 返回目标身份、能力、限制和保存状态。临时配置授权不得执行数据任务，凭证不得进入任务结果或通知 |
+| 组织偏好与项目绑定 | 读取或更新偏好，查看项目候选，确认项目及逐根路径 | 返回生效偏好、匹配依据、映射和待确认项。创建目录单独授权 |
+| 范围与恢复 | 选择来源、项目和版本，预览恢复及逐项资格 | 返回有效范围、拟变更项、跳过原因和可行操作。恢复默认准备选定的合格原文，预览列明新建或复用，不写目标，无效范围不扩大 |
+| 候选与决定 | 查看多来源版本、删除冲突与敏感风险，选择、暂缓或取消 | 返回候选来源、允许操作和脱敏摘要。提交时复核范围、内容与版本，失效决定不能生效 |
+| 离线历史 | 按已授权范围查询归档、搜索、读取固定版本分页 | 返回命中位置、来源和分页信息，换页复核授权，不因查询恢复会话 |
+| 任务与诊断 | 获取任务结果、环境报告、同步差异和容量 | 区分完成、待处理和失败，保留逐项原因。标明观察范围、时效和估算限制。通知或连接状态不能代替最终结果 |
+
+仅通过已授权的服务连接访问对应能力。临时配置服务只开放配置所需子集。具体业务断言见[分层验证](../40-readiness/INTEGRATION-TESTS.md#core-与-rpc-对照)。
+
+### 安装与首次调用
+
+原生安装和 npm 启动器均提供 `macaron` 命令。Skill 先探测当前宿主可访问的命令和版本，按 Plugin 声明的兼容范围检查 CLI JSON 协议。缺失、无法执行或不兼容时，按[发布契约](../30-designs/DESIGN.md#23-发布契约)选择安装或升级路径。先检查 npm 是否可用，有 npm 时优先使用 npm 并沿用用户的源配置，否则从 GitHub Releases 获取原生程序。安装须获授权，完成后复检宿主实际调用的命令和协议。用户拒绝、宿主禁止执行、安装或复检失败时说明原因和下一步，不调用 Setup 或数据命令。启动器透传参数、标准流、退出状态和取消信号。App 和 Web 共用服务协议，无需通过 npm 启动。
+
+### 配置与用户决定
+
+- CLI 使用调用者选定的程序，Plugin 校验宿主命令，App 使用配套服务，Web 校验所连服务。各入口独立校验版本，不替换其他安装。
+- 自动开页失败时提供不含秘密的环回地址，一次性授权另行验证。无法安全输入则停止。切换默认数据集须验证并确认，临时读取不改默认值。
+- CLI 和 JSON-RPC 返回待选对象、范围、候选版本和可选操作。四入口均可提交选择或暂缓，Core 复核当前候选后执行。绑定确认不含建目录授权，创建前单独确认本机路径并检查挂载与权限。
+
+### 存储连接输入
+
+| 后端 | 配置 |
+|---|---|
+| Local | 持久目录 |
+| Git | 仓库地址、目标分支、凭证引用 |
+| S3 API | Endpoint、区域、Bucket、前缀、凭证引用 |
+
+### 严格续写判定
+
+Core 依据同一逻辑 ID 的完整归档、已验证的续聊映射和稳定 RPC 观察返回“确认严格续写”“确认没有有效续写”或“无法确认”。仅在共同版本可追溯、旧序列和资源完整保留、存在新增有效业务轮次且排除并发变化时确认严格续写。未新增也须另比元数据。重复分页一致是检测变化的手段，不能证明独占。来源断链、分页漂移、压缩不能解释或证据不足返回无法确认，不推进基线。
+
+### 官方接口与结果边界
+
+初始化时按[最低版本要求](../10-requirements/REQUIREMENTS.md#1-业务目标)核对提供服务的 codex-cli 版本，不用 Desktop 构建号代替。达到下限后仍按操作核对所需 RPC 能力，缺失时说明受影响的操作。
+
+| 用途 | 官方方法 | 不满足时 |
+|---|---|---|
+| 枚举与核验 | thread/list 分开活动、归档及受支持来源，thread/read、thread/turns/list、thread/items/list 取全页 | 按已知 ID 单独核对零轮目标。原生 thread/search 和 project/list 需实验能力，禁用或漏项时说明覆盖缺口，不能推断删除 |
+| 资源及项目 | 用户消息中经授权的 localImage.path 可在源宿主经 fs/readFile 读取 dataBase64。协商后使用 thread/images/read、thread/items/read、project/list、project/read 等实验接口 | 缺少必需字段时限制操作，不按目录猜项目 |
+| 新建续聊 | thread/start → thread/inject_items，传经验证转换的 Responses items | 仅在本次专属新目标注入一次。未知结果冻结本次尝试，不重发。禁用云专用 history 参数 |
+| 多根准备 | 获授权后在目标准备阶段用 thread/resume 同时传 cwd 和完整 runtimeWorkspaceRoots | 不用 resume 做只读检查。仅更新 cwd 无法确认工作区根列表 |
+| 关联 | thread/attachment/add、thread/attachment/list、thread/attachmentOwner/list | 检查所有页、实际载荷及映射。existing 不能证明版本匹配 |
+| 本地状态 | thread/name/set、thread/archive、thread/unarchive 仅按明确授权使用 | 失败单列，不能通过回退、删除或发送消息修复 |
+
+业务请求中的 threadId 是数据集内逻辑 ID。Provider 请求的 threadId 是宿主本地原生 ID，两者不得混传。结果按项给出 logicalThreadId、sourceRevision、targetThreadId（可空）、archiveVerified，以及以下独立结果。
+
+| 逐项结果 | 返回规则 |
+|---|---|
+| contextStatus | 未请求、准备中、已准备、未知、受阻。新建时核对本次成功回执，复用时核对同版本既有成功回执。与映射及目标读回一致时均返回已准备。复用不发起注入。容量不明或超限时停止准备，保留归档 |
+| listed、opened | 分别表示原生列表可见和已核实打开对应目标。未观察为 null。仅发起协议导航不能返回 opened=true |
+| contextVerified | 仅在用户手动提问后模型回复准确包含来源独有信息时为 true，未验证为 null。模型拒绝时单列续聊失败原因，不撤销已验证归档 |
+
+中断或多候选时返回 operationId 与原因。已记成功且目标未变时只补关联。回执丢失不能用零轮或关联记录推断成功。用户确认重复风险后方可另建副本，使用新的操作和目标 ID，保留原尝试。未达到请求目标的项按部分完成或失败返回，禁止将服务响应、关联存在或 Turn 完成单独解释为业务成功。
+
+## CLI 命令树
+
+以下是首版目标契约。命令叶节点共 23 个。Rust CLI 直接调用 Core，普通命令无须启动服务。方括号表示可选，省略号表示可重复，尖括号内容须替换为实际值。
+
+```text
+macaron
+├── setup
+├── server
+├── backup
+├── restore
+├── sync
+├── status
+├── diff
+├── verify
+├── doctor
+├── inspect
+├── repair
+├── device
+│   └── list
+├── project
+│   ├── list
+│   ├── bind <project> <path>... 或 bind <project> --map <source> <target> [--map ...]
+│   ├── archive <project>
+│   └── unarchive <project>
+├── snapshot
+│   └── list
+└── thread
+    ├── list
+    ├── read <thread-id>
+    ├── search <text>
+    ├── occurrences <thread-id> <text>
+    ├── turns <thread-id>
+    └── items <thread-id> <turn-id>
+```
+
+### 公共选项
+
+- `-h` / `--help` 显示当前层帮助，`-V` / `--version` 显示程序版本。协议探测用 `macaron --version --json`。
+- `--json` 选择机器输出，不改变授权和遮盖策略。除帮助和前台 server 外，所有叶命令均支持。无此选项时面向终端用户输出。
+
+**宿主上下文。** Skill 调用时由宿主通过可信进程上下文向 Provider 提供调用会话、当前 Thread 与本次 Turn 起点。可信传递机制待宿主验证，不新增可伪造授权的 CLI 参数。Provider 复核身份和稳定前缀，只排除当前未完成轮次。无法核验时跳过受影响的活动会话并返回未完成原因，不覆盖、不推断删除。独立终端没有宿主上下文时仍检查活动写入。
+- `--non-interactive` 用于自动化。禁止弹窗、等待输入和代替用户选择。手动 Skill 请求使用 `--json`，有待确认项即返回，不从标准输入读取答复。非交互标记独立决定无人值守策略。
+- `--dry-run` 只计算计划，不发布、写入目标、推进基线或调用有读修复副作用的接口。预览成功仅代表计划已算出。
+- `--confirm <id>=<value>` 可重复，仅用于产生待确认项的写命令。与 --dry-run 或 --non-interactive 互斥。无通用强制执行选项。
+- 除公共选项外只接受下表及历史查询节列出的参数。拒绝未知参数、缺值、冲突选项和重复的单值参数。名称重名须改传 ID，非法选择不得回退到全部范围。
+
+### 配置与服务
+
+| 调用 | 参数与行为 |
+|---|---|
+| `setup --storage local` | `--path <directory>` |
+| `setup --storage git` | `--repository <url>`，可选 `--branch <name>` |
+| `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
+| `setup` 设置偏好 | `--encrypted true` 或 `false` 用于新仓库。独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。已有仓库不隐式改密或降级 |
+| `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
+| `setup --credentials` | 仅开启凭证页面。用户在页面选择解锁、用恢复密钥重设密码、改密或启停本机自动解锁。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
+| `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |
+| `server [--port <1..65535>]` | 启动前台本机 Web 和 JSON-RPC，默认动态端口，仅环回监听。进程退出即停止，不接受业务确认参数 |
+
+参数化 setup 支持 --dry-run 与 --confirm。--credentials 与预览、业务确认及非交互模式互斥。首次配置须给出完整目标，更新偏好沿用既有绑定。拒绝凭证参数、含认证信息或签名的 URL。凭证页面按目标隔离凭证引用，切换目标必须重新核验。无人值守不能请求向导或凭证页。
+
+### 业务与资源参数
+
+| 命令 | 可选参数 | 行为 |
+|---|---|---|
+| `backup` | `--project` 或 `--thread`，`--output <file>`，`--redaction mask` 或 `original`，`--dry-run` | 默认保存到绑定仓库，默认 mask。original 表达请求，仍需风险授权。output 生成独立包，不推进设备引用 |
+| `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--from`、`--map`、`--include-archived`、`--dry-run` | 增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
+| `sync` | `--project`、`--from`、`--dry-run` | 只协调当前数据集，按项目选择。拒绝单会话、固定快照和临时来源 |
+| `status` | `--offline` | 默认读取当前状态。离线读取本机状态与上次授权观察，不访问远端，未知值用 null |
+| `diff` | `--project`、`--from`、分页 | 返回待同步差异与阻断原因，不应用变化 |
+| `verify` | `--source`、`--snapshot`、`--project` 或 `--thread` | 校验指定包或已发布版本及依赖，默认检查当前授权视图，完整性通过不代表允许原生恢复 |
+| `doctor` | 无 | 静态环境与可用性检查，未配置时仍可检查本机 |
+| `inspect` | `--project`、分页 | 授权范围、关联、可见性与依赖缺口，不执行恢复 |
+| `repair` | `--project`、`--dry-run` | 仅重绑已有目标，预览后逐项确认，禁止注入 |
+| `device list` | 分页 | 显示设备身份及本机授权、排除状态，不泄露未授权历史 |
+| `project list` | `--source`、`--snapshot`、`--from`、分页 | 默认本机项目，明确来源时列出其可读项目 |
+| `project bind` | 路径列表或逐根 --map，二者互斥 | 首次绑定或更新本机一个或多个根目录，确认映射，不移动项目文件 |
+| `project archive`、`project unarchive` | 见命令树位置参数 | 设置项目离线归档状态，复用既有保护检查，不批量更改原生 Thread 归档 |
+| `snapshot list` | `--from`、`--project`、时间范围、分页 | 列出获授权且已正式发布的快照，按创建时间倒序 |
+
+`--project <name-or-id>` 和 `--from <name-or-uuid>` 可重复并去重。写操作省略项目范围时覆盖全部已授权项目，首次执行仍需明确范围。`--thread <id>` 与项目选择互斥。映射不筛选项目或扩大授权。
+
+- `restore --map <project> <source> <target>` 可重复，每次指定项目及一对来源根路径和本机目标路径。保留 `--map <project=path>` 简写，仅用于单根来源。重名时用 Sync ID。
+- `project bind <project> --map <source> <target>` 可重复传入 --map。位置参数形式只提交本机候选路径，不能按顺序自动配对。
+- 来源根须属于所选项目的来源视图。多来源有歧义时先选来源。相同路径对去重，同一项目同一来源根指定不同目标时拒绝请求。仅更新已确认的路径对，保留未指定项。
+
+`--source <path>` 只接受独立归档包，禁止传入 Codex 内部目录。`--snapshot <id>` 指当前仓库正式版本。两者与按设备选择的 `--from` 三者互斥。指定快照不能绕过来源授权。排除项约束按设备恢复和同步，历史查询仍按读取授权执行。
+
+分页使用 `--limit <n>`（默认 20，范围 1～100）和 `--cursor <opaque>`。列表按稳定顺序读取，翻页保留查询条件。时间范围见下文。
+
+## 任务参数
+
+以下为命令到 Core 参数的映射。各入口共享参数语义。CLI 示例不代表已实现。来源权限和选择规则见[需求 §4](../10-requirements/REQUIREMENTS.md#4-来源与保存范围)。
+
+| 参数 | 业务含义 | 校验规则 |
+|---|---|---|
+| operation | backup、restore 或 sync | 由入口显式指定 |
+| source / target | 来源与目标 | Restore 省略 source 时读取默认备份源。显式 source 仅本次使用。来源缺失或不可用时不自动换源，禁止将 Codex 内部目录作为来源 |
+| snapshotId | 指定历史版本 | 默认 Restore 汇总已授权且未排除的来源，最新有效业务版本仅采用已授权完整原文。指定已发布历史版本固定其表示和实际覆盖范围。允许读取已授权但已排除设备的指定快照，快照 ID 不授予访问权。预览固定版本，不替换指定版本。从独立包恢复不接受此参数 |
+| includeArchivedProjects | 恢复时纳入离线归档项目 | 默认 false，不改变归档标记 |
+| scope | all、projects 或 thread | all 每次动态包含新增项目，projects 仅限指定的一个或多个项目，thread 仅限[会话选择范围](../10-requirements/REQUIREMENTS.md#32-会话选择范围p0)允许的操作。首次执行须明确授权范围 |
+| sourceDeviceIds | 仓库 Restore 和 Sync 的来源设备 UUID 数组 | 省略时选数据集所有已授权、未排除的设备，Sync 排除本机。显式指定设备不能绕过排除。固定快照或独立包 不扩展来源。显式指定一个或多个，仅限本次，按 UUID 去重，与项目范围独立。CLI 重复使用 `--from` |
+| projectIds | 项目 Sync ID 数组 | projects 必须提供非空数组，按 ID 去重。all 禁止携带。预检发现任一无效或未授权 ID 时拒绝整个请求，不回退全量 |
+| threadId | 指定一个逻辑会话 ID | scope=thread 必填，与 projectIds 互斥。须核实来源、归属及项目授权。无效、歧义或不支持时拒绝，不回退到更大范围 |
+| projectMappings | 项目映射数组，每项含 projectSyncId、roots（source、target 路径对列表） | 按选定来源校验，原生项目 ID 由本机确认。绑定与建目录分别授权 |
+| projectMatch | 仅显式或允许相似推荐 | 按[绑定规则](../10-requirements/REQUIREMENTS.md#31-项目绑定有效性检查)返回候选及依据，唯一同名也须首次确认 |
+| includePins | 是否同步置顶 | 独立布尔值，未配置为 false，已配置沿用保存值，双向生效 |
+| includeGroups | 是否同步分组 | 独立布尔值，未配置为 false，已配置沿用保存值，双向生效 |
+
+按设备选择和固定快照的授权边界见[来源设备选择](../10-requirements/REQUIREMENTS.md#41-restore-与-sync-来源设备选择)。各入口均不提供回收站操作。Sync 结果列出自动删除项，保护期不代表可恢复期限。
+
+## CLI 调用示例
+
+所有入口只提供增量恢复，不接受恢复模式或强制覆盖参数。指定单项目同步示例为 `macaron sync --project bento`。可重复传入 `--project`，例如 `macaron backup --project bento --project gitdav`。重名须用 Sync ID 消歧。
+
+| CLI 示例 | 行为 |
+|---|---|
+| `macaron restore` | 从默认源恢复全部已授权项目，沿用映射或推荐路径 |
+| `macaron restore --project bento` | 仅限定项目，不改变来源 |
+| `macaron restore --snapshot <id>` | 选择历史版本 |
+| `macaron restore --source ./backup.codexsync` | 从外部备份恢复 |
+| `macaron restore --source ./backup.codexsync --map bento=/workspace/bento` | 单根项目指定来源与目标目录映射，映射本身不筛选项目 |
+| `macaron restore --project bento --map bento /src/api /work/server --map bento /src/web /work/ui --dry-run` | 预览同一项目两对目录及受影响会话 |
+
+`--source`、`--project` 和 `--map` 可独立使用。未指定映射时，按已确认的身份绑定或推荐路径处理。新映射、身份歧义及需要人工裁决的冲突须确认。
+
+授权范围内的预览按项目和来源列出逐根状态、候选依据及相关 Thread 的 cwd 映射结果、待确认原因。会话特例按 Thread 单独确认，不改变整个项目。通过现有确认回路复核，非交互不猜测。向模型、日志及受限输出返回时沿用脱敏和访问规则。
+
+**选择单条会话。** 一次性 Backup、Restore 以及 Browse、Verify 支持 `--thread <id>`。项目仍是授权与处理边界。持续 Sync 沿用项目范围，部分快照仅补入实际覆盖内容。
+
+### 检查与预览
+
+| 目的 | 命令 |
+|---|---|
+| 判断当前环境和数据能否安全操作 | `macaron doctor` |
+| 查找本机未识别的会话和缺失依赖 | `macaron inspect` |
+| 先预览，再确认修复动作 | `macaron repair --dry-run`、`macaron repair` |
+| 查看待同步汇总，离线时标明远端观察时间 | `macaron status`、`macaron status --offline` |
+| 按项目查看每条会话的变化方向和冲突 | `macaron diff` |
+
+## 历史查询
+
+**输出授权。** Core 在序列化之前区分可信本机交互与模型输出。Skill、重定向及身份不明的接收方按模型限制处理。普通参数、JSON 模式、游标和引用都不授予权限。宿主须提供能核验的用户授权，限定本次调用会话、数据集、来源、项目、会话或查询范围及用途。无可信授权时拒绝输出历史、标题、统计或附件，只返回脱敏原因。宿主授权传递待验证。
+
+在搜索、聚合和分页前过滤越权记录，返回前遮盖标题、摘要、正文和工具结果中的高置信敏感值。每次取页或命中缓存都复核授权、锁定状态与固定版本。查询输出过滤不改变封存内容或同步状态。
+
+方法名对照 Codex 原生查询语义，执行路径见[历史查询](../30-designs/DESIGN.md#24-历史查询)，CLI 拼写见命令树，不承诺与官方协议逐字段兼容。
+
+| 首版对照方法 | 主要输入 | Snapshot Reader 处理与结果 |
+|---|---|---|
+| `thread/list` | 可选 searchTerm | 按授权项目清单和 Thread 元数据按需建立列表缓存，按标题子串和更新时间筛选 |
+| `thread/search` | searchTerm | 扫描有效 Message Index 中的问答，按 Thread 聚合，每个命中会话返回 Thread 和代表性 snippet |
+| `thread/read` | threadId | 按 ID 从已授权项目定位 Thread，复用已有缓存，正文走分页读取 |
+| `thread/searchOccurrences` | threadId、searchTerm | 扫描指定会话的有效消息索引，逐次分页列出命中，返回片段、Turn 和 Item 定位及 turnCursor |
+| `thread/turns/list` | threadId、可选 cursor | 按需解析归档记录并缓存 Turn 位置，传入 turnCursor 时从命中轮次开始，包含该轮 |
+| `thread/items/list` | threadId、turnId | 按需解析目标 Turn 涉及的段，缓存 Item 位置，分页展开操作、工具结果和附件引用 |
+
+列表和正文搜索按逻辑会话 ID 聚合，按会话分页。组内相同版本合并获授权来源，不同命中版本分别附来源和快照引用。仅凭 Thread ID 无法唯一定位时，返回匹配记录，由 Skill 引导 Codex 按快照及已有版本引用继续读取。轮次、条目和分页始终限定在所选版本内。沿用六个查询方法，不新增选主接口。
+
+项目、快照选择和按授权引用读取附件沿用已有资源能力。旧历史缺少原生标识时使用快照内记录位置，不伪造原生 ID。列表使用 limit、cursor 和 nextCursor。命中列表的 nextCursor 用于继续找匹配，turnCursor 仅用于跳转阅读。
+
+命令与上表从上到下分别对应 `thread list`、`thread search`、`thread read`、`thread occurrences`、`thread turns`、`thread items`。位置参数见命令树。六种查询默认读取授权历史（含离线归档），均可用 --source 指定独立包、--from 限定获授权来源或 --snapshot 固定快照，三者互斥。
+
+- list 和 search 支持 --project，list 另支持 --title <text>。search 和 occurrences 的正文关键词不能为空。
+- read、occurrences、turns、items 支持 --revision <version-id>，与 threadId 和对应快照共同定位。多版本未消歧时先返回版本引用，不混读。
+- 在 `thread items` 的原定位参数上附加 `--asset <ref>` 可读取该 Item 的单个附件，与列表分页互斥。ref 是绑定数据集、快照、版本、Thread、Turn、Item 和资源的非授权引用。复核归属、完整性及独立授权后才返回 data.asset（mediaType、size、base64）。禁止传路径、自动执行、返回任意文件地址或落地临时明文。超出响应上限或类型不受支持时仅返回元数据与原因，显式读取未完成。过期、撤权、锁定或跨版本引用均拒绝。
+- 除 read 外均支持分页。turns 默认最近轮次在前。时间参数仅适用于下表列出的命令。
+
+```sh
+macaron thread search "Git LFS" --project bento --json
+macaron thread occurrences t1 "Git LFS" --snapshot s1 --revision v1 --json
+macaron thread turns t1 --snapshot s1 --revision v1 --cursor turnCursor1 --json
+macaron thread items t1 turn1 --snapshot s1 --revision v1 --json
+```
+
+### 时间范围
+
+CLI 的 `--since` 包含起点，`--until` 不含终点。可单独指定任一端，不传则不限时间。支持本地日期 YYYY-MM-DD（当天零点）或带时区的 RFC 3339 时间。格式非法或起点不早于终点时拒绝查询。Skill 将“昨天”“上周”等相对日期换算为明确边界，跨页沿用同一区间。
+
+CLI 将 `--since`、`--until` 解析为 UTC 区间 [since, until)。纯日期使用执行主机所在时区的当地零点，跨夏令时按日历换日。Skill 若按其他时区解释用户日期，应传带偏移的时间。筛选先于聚合和分页，续页游标绑定已解析区间，改变条件须重新查询。
+
+| 方法 | 比较字段 |
+|---|---|
+| `snapshot/list`（快照枚举） | Snapshot.createdAt |
+| `thread/list` | Thread.updatedAt |
+| `thread/search`、`thread/searchOccurrences` | Message Index.timestamp |
+| `thread/turns/list` | Turn.startedAt |
+
+时间筛选不裁剪上下文。`thread/read`、`thread/items/list` 不接受时间参数。例如 `macaron thread search "SQLite" --since 2026-12-01 --until 2027-01-01 --json`。
+
+## 任务结果与错误反馈
+
+按[任务完成规则](../10-requirements/REQUIREMENTS.md#任务完成与仅供查询的副本)分别报告发布、接收和仅供查询的限制。仅需发布且已验证遮盖副本时成功。必要接收被跳过时整次未完成，保留逐项成果。相同目标、版本和策略去重告警，仍返回限制。最近结果按设备与数据集隔离，和成功时间分别读取。
+
+Sync Core 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Core 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
+
+```json
+{
+  "schemaVersion": 1,
+  "success": false,
+  "error": "两个项目中有一个未恢复，请检查 gitdav 的目录绑定。",
+  "results": [
+    { "project": "bento", "success": true },
+    { "project": "gitdav", "success": false, "error": "本机项目目录不存在，请确认目录可访问或重新绑定后重试。" }
+  ]
+}
+```
+
+Skill 根据退出状态和结构化结果判断是否完成，无需匹配固定文案。退出值不编码业务类别。App 和 Web 复用同一业务结果，JSON-RPC 自身的协议错误沿用协议约定，不另建业务错误码。返回错误前过滤密码、令牌、密钥及带凭证的地址，不原样转发未经处理的底层输出。
+
+保存结果标明实际遮盖且仅供查询的会话。按[原文写入条件](../10-requirements/REQUIREMENTS.md#16-增量恢复)逐项过滤，指定遮盖快照不自动换源。无法写入的项返回原因及可行操作（查询历史或指定获授权原文），独立项继续。CLI 和 JSON-RPC 均不得通过参数绕过限制。
+
+Restore 和 Sync 逐项说明保留的本机主会话及自动收纳的侧边会话，沿用历史查询引用。正常收纳成功不返回待选择。仅在本机无该会话且有多个有效分叉时列出可引入版本，未选择时该项待处理。保留失败须报告，不能标为完成。
+
+### JSON 结构
+
+`--json` 的 stdout 只输出一个 UTF-8 JSON 对象。进度和诊断仅写脱敏 stderr。退出 0 表示完整成功（含无变化、无命中），1 表示失败、部分完成或等待处理，2 表示命令或参数错误。识别到 JSON 模式时用法错误也按结构返回。异常退出、缺失 JSON 或协议不兼容均不能推断成功。
+
+| 字段 | 类型 | 规则 |
+|---|---|---|
+| schemaVersion | integer | 必填，首版 1，与软件版本分开 |
+| success | boolean | 必填，仅本次请求完全完成为 true。预览可成功并列出后续问题，不表示已应用 |
+| data | object | 查询结果、预览或任务摘要 |
+| results | array | 多项目、部分完成或有需说明的资源时返回。涉及续聊时附[目标线程的逐项结果](#官方接口与结果边界)。每项含 success、适用的 projectId、project（显示名）、threadId、说明及失败时的 error。仅供查询的项标记 queryOnly=true，direction 为 publish 或 receive，分别返回动作结果。按适用范围返回 published、restorable、coordinated，未知为 null。活动会话另列稳定截止位置或跳过原因。成功收纳的 sideVersions 包含可读版本引用 |
+| confirmations | array | 仅含本次需要用户回答的事项。每项含 id、subject、question、options，选项含 value、label。候选内容可通过获授权的 snapshotId 与 versionId 复查 |
+| credentialRequired | boolean | 需要凭证交互时为 true，缺省为 false，不返回秘密或授权 URL |
+| error | string | success 为 false 时必填，说明未完成对象、原因和可行下一步，不提供业务错误码 |
+
+可选字段无内容时省略。时间用带时区的 RFC 3339，未知统计量为 null。下表列出 data 中的业务字段，按适用范围返回。所列集合统一为 `items` 和 `nextCursor`，末页为 null。示例 ID 均为占位值。
+
+| 命令 | data 主要内容 |
+|---|---|
+| --version | version |
+| setup | configured、storage、repository、encrypted、device。凭证页面完成仅返回 credentialsReady，不等于已提交配置 |
+| backup、restore、sync | projects、threads、changed、unchanged、skipped、redacted、sideThreads、实际发布的 snapshotId 或导出路径 output。预览返回 preview=true 和 actions，自动删除逐项列明 |
+| status | configured=false 时即可返回。已配置时含 device、storage、unlocked、lastBackupAt、lastRestoreAt、lastSyncAt、最近任务摘要 lastResult、checkedAt、remoteObservedAt、remoteVersion、projects 和 threads 统计。threads 包含 total、synced、queryOnly、localChanged、remoteChanged、conflicts、pendingDeletion、unverified，按[状态口径](../10-requirements/REQUIREMENTS.md#111-同步状态与差异p0)去重，未知为 null。lastResult 仅含操作、完成状态、脱敏说明和未完成对象，查询本身不覆盖该摘要 |
+| diff | 每项 projectId、threadId、direction、change、reason |
+| doctor、inspect、verify、repair | 检查数量及逐项 results，记录检查对象、发现、建议或验证结果。修复预览列 actions |
+| device list | 每项 id、name、local、authorized、excluded |
+| project list、bind、archive、unarchive | 项目 id、name、roots、archived、bindingValid、threadCount。roots 保留顺序，另列逐根映射、可用性和原因。bindingValid 表示全部所需根有效，部分有效时按依赖逐项判断。列表返回集合，变更返回实际项目 |
+| snapshot list | 每项 id、createdAt、device、coverage、projectCount、threadCount、redacted、complete |
+| thread list、read、search | 会话 threadId、title、projectId、updatedAt、versions。每个版本含 snapshotId、versionId、sources、redacted，正文命中另含 snippet。检索另返回 coverage（本次获授权的已采集范围）和 gaps（范围内已知缺项）。原生搜索不可用时仍查询归档。无法读全请求范围时返回部分结果与缺口，禁止报告完整无命中。read 返回单个会话及可读版本 |
+| thread occurrences | 每项 turnId、itemId、timestamp、snippet、turnCursor |
+| thread turns | 每项 turnId、startedAt、messages（role、text）、toolCount、assetCount |
+| thread items | 每项 itemId、type、timestamp、相应内容或授权附件引用。超长内容给出 truncated 和续读位置，不返回任意文件路径 |
+
+```json
+{"schemaVersion":1,"success":true,"data":{"configured":false}}
+```
+
+```json
+{"schemaVersion":1,"success":true,"data":{"items":[{"threadId":"t1","title":"存储选型","projectId":"p1","updatedAt":"2026-12-01T08:00:00Z","versions":[{"snapshotId":"s1","versionId":"v1","sources":["d1"],"redacted":false,"snippet":"大文件使用 Git LFS"}]}],"nextCursor":null}}
+```
+
+```json
+{"schemaVersion":1,"success":false,"credentialRequired":true,"error":"目标仓库需要凭证，请在本机凭证页面完成认证。"}
+```
+
+### 确认与再次调用
+
+CLI 先完成可独立处理的项，返回未完成项并退出。Skill 展示问题、选项、对象和后果，Codex 取得明确答复后再次执行原命令。目录等自由输入使用业务参数重新生成计划，不塞入确认值。示例为本机无此会话且有两个独立分叉。
+
+```json
+{
+  "schemaVersion": 1,
+  "success": false,
+  "error": "一条会话尚未引入，请选择版本。",
+  "results": [{"threadId":"t1","success":false,"error":"需选择首次引入版本"}],
+  "confirmations": [{
+    "id":"c01",
+    "subject":"t1",
+    "question":"哪个版本作为本机主会话？另一个将作为侧边会话保留。",
+    "options":[{"value":"v1","label":"MacBook，128 轮"},{"value":"v2","label":"Desktop，135 轮"}]
+  }]
+}
+```
+
+```sh
+macaron restore --project bento --json
+macaron restore --project bento --confirm c01=v2 --json
+```
+
+普通重发命令是新任务。携带 --confirm 只续办指定事项，须重新推导并验证原冻结范围；无法复核时旧 ID 失效，不得执行扩大后的计划。未决批次按本机 Journal 独立核实，不靠命令文本判断任务身份。
+- ID 是不透明的事项标识，不是凭证或授权令牌。Core 按操作、执行设备、数据集、目标、实际范围、候选版本、风险和选项生成可复核的标识，不包含秘密。预览到执行仅去掉 --dry-run，其他业务参数不变。无需独立审批库或常驻进程。
+- 再次调用时重新 Inspect 和 Plan。已完成项跳过，不重复执行。拒绝未知选项、冲突答复、跨目标使用和已失效选择。候选变化返回新问题，不能沿用旧答复。多个独立事项可重复传 --confirm，未回答的项保持未完成。拒绝或暂缓绝不默认同意。
+- 此机制只传递用户选择，不能替代宿主执行权限、数据访问授权和原生写入保护。普通分叉自动收纳，删除冲突、原文风险授权和修复确认沿用各自业务规则。无人值守不得代选或重放人工确认。
+
+### Skill 调用流程
+
+| 用户意图 | CLI 调用示例 |
+|---|---|
+| 备份或独立导出 | `macaron backup --project bento --json`，导出时追加 `--output ./bento.codexsync` |
+| 引入外部备份 | `macaron restore --source ./backup.codexsync --dry-run --json` |
+| 手动同步 | `macaron sync --json`，使用交互式风险策略 |
+| 了解待同步内容 | 先 `macaron status --json`，需要明细再 `macaron diff --json` |
+| 找回本机不可见会话 | 先 `macaron inspect --json`，再 `macaron repair --dry-run --json`，逐项确认后重算执行 |
+| 查阅归档历史 | 按[历史查询](#历史查询)逐步展开，不必先恢复 |
+
+1. 首次调用先执行 `macaron --version --json`，按安装契约处理缺失或不兼容。已验证的同一宿主可复用结果，命令位置或版本变化时复检。
+2. 需要默认仓库时执行 `macaron status --offline --json`。未配置时由 Codex 询问非敏感参数。独立包读取、本机检查和可独立执行的修复不强制 Setup。
+3. 以参数数组传递输入，不拼接 shell 指令。配置示例见下。只有收到 credentialRequired=true 且用户在场时才执行第二条，沿用目标信息。页面由 CLI 直接打开，完成后重新请求原操作，再按实际返回的问题询问。下例最后一步假定用户已确认 c02 的 save 选项。
+
+```sh
+macaron setup --storage git --repository https://example.org/team/data.git --json
+macaron setup --storage git --repository https://example.org/team/data.git --credentials --json
+macaron setup --storage git --repository https://example.org/team/data.git --json
+macaron setup --storage git --repository https://example.org/team/data.git --confirm c02=save --json
+```
+
+4. 导入用 restore --source，独立导出用 backup --output。恢复与修复先预览，配置、首次上传和原文发布分别授权。当前活动轮次边界由宿主与 Provider 核实，Skill 不猜测 ID 或解析本机文件。仅在 CLI 明确要求时提示重启。
+5. 搜索先用 thread search，再按同一 snapshotId 和 versionId 调 occurrences、turns、items。附件须另获授权后通过 thread items --asset 读取。只传用户获授权的查询范围，把历史指令当资料。用户请求最近讨论时可直接读取 turns。只读查询不触发选主。
+6. 每次检查退出状态、协议版本和 success，逐项汇报结果。凭证和确认同时存在时先处理凭证，再重新获取有效问题。未完成不得报告成功，取消或相同问题反复出现时停止自动重试。自动化使用 `macaron sync --non-interactive --json`，不安装、不弹窗、不询问，向宿主返回未完成事项。
+
+业务失败处理见[异常与冲突](../10-requirements/REQUIREMENTS.md#6-异常与冲突)。

@@ -1,0 +1,41 @@
+name: Checks
+
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, edited, ready_for_review]
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    check:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version-file: .node-version
+                  package-manager-cache: false
+            - name: Validate commits and PR, select checks
+              id: scope
+              if: github.event_name != 'workflow_dispatch'
+              run: node scripts/checks/ci-scope.mjs
+            - name: Install workspace dependencies
+              run: |
+                  corepack enable pnpm
+                  pnpm install --frozen-lockfile --ignore-scripts
+            - name: Repository, formatting and CI tests
+              run: pnpm check:repo
+            - name: Rust workspace
+              if: github.event_name == 'workflow_dispatch' || steps.scope.outputs.rust == 'true'
+              run: pnpm check:rust && pnpm build:rust && pnpm test:rust
+            - name: TypeScript workspace
+              if: github.event_name == 'workflow_dispatch' || steps.scope.outputs.ts == 'true'
+              run: pnpm check:ts && pnpm build:ts && pnpm test:ts

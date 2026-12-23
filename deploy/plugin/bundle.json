@@ -1,0 +1,5 @@
+{
+    "source": "plugins/macaron-session-sync",
+    "include": [".codex-plugin/plugin.json", "skills/session-sync/SKILL.md"],
+    "nativeArtifact": "deploy/native/artifact.json"
+}

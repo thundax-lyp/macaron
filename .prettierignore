@@ -1,0 +1,7 @@
+/ENVIRONMENTS.md
+/.idea/
+/local/
+/pnpm-lock.yaml
+node_modules/
+dist/
+/crates/target/

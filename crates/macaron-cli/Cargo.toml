@@ -1,0 +1,10 @@
+[package]
+name = "macaron-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "macaron"
+path = "src/main.rs"

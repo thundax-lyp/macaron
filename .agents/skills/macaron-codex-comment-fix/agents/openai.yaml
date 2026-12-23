@@ -1,0 +1,7 @@
+interface:
+    display_name: 'macaron Codex 评论修复'
+    short_description: '核实 macaron PR 的 Codex 意见，修复、验证并回读处理结果'
+    default_prompt: '使用 $macaron-codex-comment-fix 处理当前分支 PR 的 Codex 审阅意见。'
+
+policy:
+    allow_implicit_invocation: false

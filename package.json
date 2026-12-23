@@ -1,0 +1,29 @@
+{
+    "name": "macaron-workspace",
+    "license": "Apache-2.0",
+    "private": true,
+    "packageManager": "pnpm@12.15.0",
+    "scripts": {
+        "build": "pnpm run build:rust && pnpm run build:ts",
+        "build:rust": "cd crates && cargo build --workspace --locked",
+        "build:ts": "pnpm -r run build",
+        "check": "pnpm run check:repo && pnpm run check:rust && pnpm run check:ts",
+        "check:rust": "cd crates && cargo fmt --all -- --check && cargo check --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings",
+        "check:ts": "pnpm -r run check",
+        "test": "pnpm run test:rust && pnpm run test:ts",
+        "test:rust": "cd crates && cargo test --workspace --locked",
+        "test:ts": "pnpm -r run test",
+        "clean": "node scripts/build/clean.mjs && cd crates && cargo clean",
+        "check:repo": "node scripts/checks/repository.mjs && pnpm run format:check && pnpm run test:ci",
+        "check:commit": "node scripts/checks/policy.mjs",
+        "check:pr": "node scripts/checks/policy.mjs",
+        "test:ci": "node --test scripts/checks/checks.test.mjs scripts/checks/review-context.test.mjs scripts/checks/prettier.test.mjs",
+        "format:check": "prettier --check \".agents/skills/*/scripts/*.mjs\" \"scripts/**/*.mjs\" \"packages/*/src/**/*.ts\" \".github/workflows/*.yml\" \"deploy/**/*.json\" package.json .codex/hooks.json \".agents/skills/*/agents/*.yaml\" \"packages/*/*.json\" \"plugins/*/.codex-plugin/*.json\" .prettierrc.json pnpm-workspace.yaml tsconfig.base.json",
+        "ci": "pnpm run check && pnpm run build && pnpm run test"
+    },
+    "devDependencies": {
+        "prettier": "3.6.2",
+        "typescript": "5.9.3",
+        "yaml": "2.9.1"
+    }
+}
