@@ -1,6 +1,7 @@
 # Readiness 索引
 
-- [当前状态](CURRENT-READINESS.md) · 已实现范围和证据缺口。
+- [当前状态](CURRENT-READINESS.md) · [逐项需求状态](CURRENT-READINESS.md#逐项需求状态)、判定依据和剩余缺口。
+- [验收证据](evidence/INDEX.md) · 按需求查阅实测记录，新增记录使用[证据模板](evidence/TEMPLATE.md)。
 - [验收矩阵](ACCEPTANCE-MATRIX.md) · 由需求编号查主测层、正反向样本和复用流程。
 - [分层验证](INTEGRATION-TESTS.md#分层验证) · Core、Sync App Server、入口和宿主的验证边界。
 - [单元测试](UNIT-TESTS.md) · 核心规则及边界样例。
