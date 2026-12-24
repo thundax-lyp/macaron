@@ -4,6 +4,7 @@ pub mod assets;
 pub mod capture;
 pub mod contracts;
 pub mod identity;
+pub mod lineage;
 pub mod local;
 pub mod media_restore;
 pub mod objects;
