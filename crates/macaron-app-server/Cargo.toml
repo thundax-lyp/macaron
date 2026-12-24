@@ -7,3 +7,5 @@ license.workspace = true
 
 [dependencies]
 macaron-core = { path = "../macaron-core" }
+httparse = "1"
+getrandom = "0.4"
