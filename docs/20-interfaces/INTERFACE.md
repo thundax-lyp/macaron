@@ -2,7 +2,9 @@
 
 当前开发版支持命令帮助、参数校验和分派。无参数、`--help` 或 `-h` 显示帮助，`--version` 或 `-V` 可配合 `--json` 查询版本。用法错误退出 2，识别到 `--json` 时返回结构化错误，否则写标准错误流。
 
-`macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。其他业务命令尚未接通，合法请求退出 1。
+`macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
+
+Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 

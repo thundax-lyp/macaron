@@ -6,6 +6,11 @@ fn main() -> ExitCode {
     // run owns usage and generic errors. Keep partial reports intact.
     let mut status = 0;
     let code = macaron_cli::run(&args, |request| {
+        #[cfg(unix)]
+        if matches!(request.command, "backup" | "thread read") {
+            status = macaron_cli::archive::run(request)?;
+            return Ok(());
+        }
         if request.command == "doctor" {
             status = macaron_cli::doctor_a::print_report(request.options.contains_key("json"));
             return Ok(());

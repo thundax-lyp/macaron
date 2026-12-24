@@ -11,5 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = "0.4.46"
+getrandom = "0.4"
 macaron-core = { path = "../macaron-core" }
 serde_json = "1.0.157"
+uuid = { version = "1", features = ["v4"] }
