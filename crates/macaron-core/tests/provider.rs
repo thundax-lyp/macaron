@@ -152,6 +152,8 @@ fn only_owned_process_is_reaped() {
         server.close();
         server.close();
         assert!(server.exited().unwrap());
+        assert!(server.send(json!({})).is_err());
+        assert!(server.receive().is_err());
         assert!(outside.0.try_wait().unwrap().is_none());
     }
 }

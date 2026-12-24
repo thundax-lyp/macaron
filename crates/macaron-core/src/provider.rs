@@ -20,8 +20,9 @@ pub trait Transport {
 /// Only owns the child returned by spawn. No attach-by-PID path.
 pub struct StdioServer {
     child: Child,
-    input: Sender<Value>,
-    output: Receiver<Value>,
+    input: Option<Sender<Value>>,
+    output: Option<Receiver<Value>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl StdioServer {
     pub fn spawn(program: &Path, home: &Path) -> Result<Self, Failure> {
@@ -39,14 +40,14 @@ impl StdioServer {
         let stdout = child.stdout.take().unwrap();
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
-        std::thread::spawn(move || {
+        let writer = std::thread::spawn(move || {
             for frame in requests {
                 if writeln!(stdin, "{frame}").is_err() {
                     break;
                 }
             }
         });
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Some(frame) = line.ok().and_then(|s| serde_json::from_str(&s).ok()) else {
                     break;
@@ -58,8 +59,9 @@ impl StdioServer {
         });
         Ok(Self {
             child,
-            input,
-            output,
+            input: Some(input),
+            output: Some(output),
+            workers: vec![writer, reader],
         })
     }
     pub fn pid(&self) -> u32 {
@@ -72,19 +74,28 @@ impl StdioServer {
 impl Transport for StdioServer {
     fn send(&mut self, frame: Value) -> io::Result<()> {
         self.input
+            .as_ref()
+            .ok_or(io::ErrorKind::BrokenPipe)?
             .send(frame)
             .map_err(|_| io::ErrorKind::BrokenPipe.into())
     }
     fn receive(&mut self) -> io::Result<Value> {
         self.output
+            .as_ref()
+            .ok_or(io::ErrorKind::BrokenPipe)?
             .recv_timeout(Duration::from_secs(15))
             .map_err(|_| io::ErrorKind::TimedOut.into())
     }
     fn close(&mut self) {
+        self.input.take();
+        self.output.take();
         if self.child.kill().is_ok() {
             let _ = self.child.wait();
         } else {
             let _ = self.child.try_wait();
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
         }
     }
 }
