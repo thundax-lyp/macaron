@@ -3,3 +3,5 @@
 pub fn version_line() -> String {
     macaron_core::version_line("macaron-app-server").expect("valid server name")
 }
+
+pub mod session;
