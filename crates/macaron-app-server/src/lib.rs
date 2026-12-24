@@ -6,3 +6,4 @@ pub fn version_line() -> String {
 
 pub mod parent;
 pub mod session;
+pub mod web;
