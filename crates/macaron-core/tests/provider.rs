@@ -135,7 +135,7 @@ fn only_owned_process_is_reaped() {
         fn drop(&mut self) {
             let _ = self.0.kill();
             let _ = self.0.wait();
-            std::fs::remove_dir(&self.1).unwrap();
+            std::fs::remove_dir_all(&self.1).unwrap();
         }
     }
     let mut outside = Guard(
@@ -156,6 +156,49 @@ fn only_owned_process_is_reaped() {
         assert!(server.receive().is_err());
         assert!(outside.0.try_wait().unwrap().is_none());
     }
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let wrapper = outside.1.join("wrapper.sh");
+    std::fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+exec 3<&0
+/bin/sleep 3 <&3 &
+echo "$!"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for explicit in [true, false] {
+        let mut server = StdioServer::spawn(&wrapper, &outside.1).unwrap();
+        let pid = server.receive().unwrap().as_u64().unwrap();
+        let start = Instant::now();
+        while !server.exited().unwrap() {
+            assert!(start.elapsed() < Duration::from_secs(1));
+            std::thread::yield_now();
+        }
+        server.send(json!("x".repeat(4 * 1024 * 1024))).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let (done, wait) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            if explicit {
+                server.close();
+            }
+            drop(server);
+            done.send(()).unwrap();
+        });
+        wait.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+        assert!(Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success());
+        assert!(outside.0.try_wait().unwrap().is_none());
+    }
+    std::thread::sleep(Duration::from_secs(3));
 }
 
 #[test]

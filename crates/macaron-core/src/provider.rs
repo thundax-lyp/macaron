@@ -4,11 +4,18 @@ use semver::Version;
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    io::{self, BufRead, BufReader, Write},
-    path::Path,
-    process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, Sender},
+    io,
+    process::Child,
+    sync::mpsc::{Receiver, Sender},
     time::Duration,
+};
+#[cfg(unix)]
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc,
 };
 
 pub trait Transport {
@@ -19,25 +26,34 @@ pub trait Transport {
 
 /// Only owns the child returned by spawn. No attach-by-PID path.
 pub struct StdioServer {
+    #[cfg(unix)]
+    socket: Option<UnixStream>,
     child: Child,
     input: Option<Sender<Value>>,
     output: Option<Receiver<Value>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl StdioServer {
+    #[cfg(unix)]
     pub fn spawn(program: &Path, home: &Path) -> Result<Self, Failure> {
-        let mut child = Command::new(program)
+        let (socket, peer) = UnixStream::pair().map_err(|_| unavailable())?;
+        let (mut stdin, stdout) = (
+            socket.try_clone().map_err(|_| unavailable())?,
+            socket.try_clone().map_err(|_| unavailable())?,
+        );
+        let mut command = Command::new(program);
+        command
             .arg("app-server")
             .env_clear()
             .env("CODEX_HOME", home)
-            .env("HOME", home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .env("HOME", home);
+        command
+            .stdin(OwnedFd::from(peer.try_clone().map_err(|_| unavailable())?))
+            .stdout(OwnedFd::from(peer));
+        let child = command
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| unavailable())?;
-        let mut stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
         let writer = std::thread::spawn(move || {
@@ -58,6 +74,7 @@ impl StdioServer {
             }
         });
         Ok(Self {
+            socket: Some(socket),
             child,
             input: Some(input),
             output: Some(output),
@@ -87,6 +104,10 @@ impl Transport for StdioServer {
             .map_err(|_| io::ErrorKind::TimedOut.into())
     }
     fn close(&mut self) {
+        #[cfg(unix)]
+        if let Some(socket) = self.socket.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
         self.input.take();
         self.output.take();
         if self.child.kill().is_ok() {
@@ -135,6 +156,7 @@ impl<T: Transport> Connection<T> {
     fn close(&mut self) {
         if !self.closed {
             self.closed = true;
+            self.caps = Capabilities::default();
             self.transport.close();
         }
     }
@@ -153,13 +175,12 @@ impl<T: Transport> Connection<T> {
     }
     fn batch(&mut self, method: &str, params: Vec<Value>, write: bool) -> Vec<Reply> {
         let mut replies = vec![Err(unavailable()); params.len()];
-        if self.closed
-            || if write {
-                !self.caps.inject
-            } else {
-                !self.caps.read
-            }
-        {
+        let permitted = if write {
+            self.caps.inject
+        } else {
+            self.caps.read
+        };
+        if self.closed || !permitted {
             return replies;
         }
         let first = self.next;
@@ -167,11 +188,8 @@ impl<T: Transport> Connection<T> {
             let id = self.next;
             self.next += 1;
             *slot = Err(if write { unknown() } else { failed() });
-            if self
-                .transport
-                .send(json!({"id":id,"method":method,"params":param}))
-                .is_err()
-            {
+            let frame = json!({"id":id,"method":method,"params":param});
+            if self.transport.send(frame).is_err() {
                 self.close();
                 return replies;
             }
@@ -260,12 +278,7 @@ impl<T: Transport> Client<T> {
         Ok(Self(RefCell::new(conn)))
     }
     pub fn capabilities(&self) -> Capabilities {
-        let conn = self.0.borrow();
-        if conn.closed {
-            Capabilities::default()
-        } else {
-            conn.caps
-        }
+        self.0.borrow().caps
     }
     pub fn close(&mut self) {
         self.0.get_mut().close()
