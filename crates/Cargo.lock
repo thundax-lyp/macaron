@@ -5,10 +5,16 @@ version = 4
 [[package]]
 name = "macaron-app-server"
 version = "0.1.0-dev"
+dependencies = [
+ "macaron-core",
+]
 
 [[package]]
 name = "macaron-cli"
 version = "0.1.0-dev"
+dependencies = [
+ "macaron-core",
+]
 
 [[package]]
 name = "macaron-core"

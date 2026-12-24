@@ -6,7 +6,10 @@ fn main() -> ExitCode {
         .as_deref()
         .and_then(|s| s.to_str())
     {
-        Some("--version" | "-V") => println!("macaron {}", env!("CARGO_PKG_VERSION")),
+        Some("--version" | "-V") => println!(
+            "{}",
+            macaron_core::version_line("macaron").expect("valid CLI name")
+        ),
         Some("--help" | "-h") | None => {
             println!("Session Sync (development)\nUsage: macaron [--help | --version]")
         }

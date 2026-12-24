@@ -4,3 +4,6 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+
+[dependencies]
+macaron-core = { path = "../macaron-core" }
