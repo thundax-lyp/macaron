@@ -211,5 +211,10 @@ fn stale_confirmation() {
 }
 #[test]
 fn invalid_scope() {
+    let store = Store::new("invalid");
     assert!(matches!(review(plan(&[])), Err(Error::EmptyScope)));
+    let duplicate = [item("same"), item("same")];
+    let result = review(plan(&duplicate));
+    assert!(matches!(result, Err(Error::InvalidIdentity)));
+    store.verify(0);
 }
