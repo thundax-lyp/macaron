@@ -128,6 +128,19 @@ struct Ends {
     results: Vec<usize>,
 }
 
+// Missing turn IDs are allowed for flat records. Present identities must
+// be nonempty strings and agree across the envelope and item.
+fn identity<const N: usize>(fields: [Option<&serde_json::Value>; N]) -> Result<Option<&str>, ()> {
+    let mut value = None;
+    for field in fields.into_iter().flatten() {
+        let id = field.as_str().filter(|s| !s.trim().is_empty()).ok_or(())?;
+        if value.replace(id).is_some_and(|previous| previous != id) {
+            return Err(());
+        }
+    }
+    Ok(value)
+}
+
 fn pair(records: &[Record]) -> Vec<Tool> {
     let mut groups = BTreeMap::new();
     let mut tools = Vec::new();
@@ -159,13 +172,14 @@ fn pair(records: &[Record]) -> Vec<Tool> {
             }
             _ => continue,
         };
-        let id = item
-            .get("call_id")
-            .or_else(|| item.get("callId"))
-            .and_then(|x| x.as_str());
-        let turn = event.get("turnId").or_else(|| item.get("turnId"));
-        let Some(id) = id.filter(|s| !s.trim().is_empty() && turn.is_none_or(|t| t.is_string()))
-        else {
+        let id = identity([
+            item.get("call_id"),
+            item.get("callId"),
+            event.get("call_id"),
+            event.get("callId"),
+        ]);
+        let turn = identity([event.get("turnId"), item.get("turnId")]);
+        let (Ok(Some(id)), Ok(turn)) = (id, turn) else {
             tools.push(if output {
                 Tool::MissingCall(n)
             } else {
@@ -174,7 +188,7 @@ fn pair(records: &[Record]) -> Vec<Tool> {
             continue;
         };
         let ends = groups
-            .entry((turn.and_then(|t| t.as_str()), family, id))
+            .entry((turn, family, id))
             .or_insert_with(Ends::default);
         if output {
             ends.results.push(n)

@@ -86,12 +86,14 @@ fn offline_versions() {
     for v in ["old", "new"] {
         let events = json!([
         {"turnId":"1","item":{"id":"u","type":"userMessage","content":[{"type":"text","text":v},{"type":"image"},{"type":"image"}]}},
-        {"type":"function_call","call_id":"a"},{"type":"function_call","call_id":"b"},
+        {"turnId":"r","item":{"type":"function_call","call_id":"a","callId":"a","turnId":"r"}},{"type":"function_call","call_id":"b"},
         {"type":"function_call_output","call_id":"b","output":v},
-        {"type":"function_call_output","call_id":"a","output":123},
+        {"type":"function_call_output","call_id":"a","turnId":"r","output":123},
         {"type":"commandExecution","command":format!("touch {}",marker.display()),"exitCode":0},
         {"type":"agentMessage","text":v},
-        {"type":"toolCall","callId":"c","turnId":"1"},{"type":"toolResult","callId":"c","turnId":"2"}
+        {"type":"toolCall","callId":"c","turnId":"1"},{"type":"toolResult","callId":"c","turnId":"2"},
+        {"type":"function_call","call_id":"d","callId":"e"},{"type":"function_call_output","call_id":"d"},
+        {"turnId":"x","item":{"type":"toolCall","callId":"f","turnId":"y"}},{"type":"toolResult","callId":"f","turnId":"x"}
         ]);
         cases.push((save(&mut dir.open(), v, &events, ""), events));
     }
@@ -101,8 +103,10 @@ fn offline_versions() {
         assert_eq!(r.source, g.source);
         assert_eq!(r.gaps, g.gaps);
         assert_eq!(r.tools[..3], [Pair(1, 4), Pair(2, 3), Pair(5, 5)]);
-        assert_eq!(r.tools[3..], [MissingResult(7), MissingCall(8)]);
-        assert_eq!(r.records.len(), 9);
+        assert_eq!(r.tools[3..5], [MissingResult(7), MissingCall(8)]);
+        assert_eq!(r.tools[5..7], [MissingResult(9), MissingCall(10)]);
+        assert_eq!(r.tools[7..], [MissingResult(11), MissingCall(12)]);
+        assert_eq!(r.records.len(), 13);
         for (i, row) in r.records.iter().enumerate() {
             assert_eq!(row.event, events[i]);
         }
@@ -127,8 +131,7 @@ fn integrity_and_access() {
     let r = query(&s, &g).unwrap();
     assert_eq!(r.degraded, [0]);
     assert_eq!(r.records[0].event["text"], "private");
-    let count = || fs::read_dir(&dir.0).unwrap().count();
-    let before = count();
+    let before = fs::read_dir(&dir.0).unwrap().count();
     let denied = Some(Error::Access(Access::Denied));
     assert_eq!(
         read(&s, &g.source, |_| Err(Access::Locked)).err(),
@@ -143,7 +146,7 @@ fn integrity_and_access() {
     let mut other = g.source.clone();
     other.revision.push('2');
     assert_eq!(read(&s, &other, |_| Ok(g.clone())).err(), denied);
-    assert_eq!(count(), before);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), before);
     assert_eq!(query(&dir.open(), &g).unwrap().degraded, [0]);
 }
 #[test]
