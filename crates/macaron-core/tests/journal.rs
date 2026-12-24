@@ -1,7 +1,5 @@
-use macaron_core::contracts::{self, Action, Failure, Item, LogicalThreadId, Revision, Task};
-#[path = "../src/journal.rs"]
-mod journal;
-use journal::{Error, Intent, Journal, Outcome, Point, Receipt};
+use macaron_core::contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task};
+use macaron_core::journal::{Error, Intent, Journal, Outcome, Point, Receipt};
 use std::{cell::Cell, fs, path::PathBuf};
 const OLD: [u8; 32] = [1; 32];
 const NEW: [u8; 32] = [2; 32];
