@@ -56,7 +56,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [CFG-01-02](evidence/CFG-01-VERIFICATION.md) 已验证内存空探测、权限与条件发布 | 补真实后端、初始化和解锁加入，核对数据集身份、原内容及配置后零上传 |
+| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [CFG-01-02](evidence/CFG-01-VERIFICATION.md#2-2026-12-24-f05) 已验证内存空探测、权限与条件发布 | 补真实后端、初始化和解锁加入，核对数据集身份、原内容及配置后零上传 |
 | [CFG-02](ACCEPTANCE-MATRIX.md#cfg-02) | 本机凭证交付结果 | RPC | 待实现 | 受阻 | 无本机凭证页面和授权复用 | 核对临时服务退出、原配置和脱敏输出 |
 | [CFG-03](ACCEPTANCE-MATRIX.md#cfg-03) | 可解锁的加密仓库 | Core | 待实现 | 受阻 | 无仓库解锁、改密和自动解锁 | 复查重启解锁、换机读取和撤权后的远端拒绝 |
 
@@ -157,14 +157,14 @@
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [REL-01](ACCEPTANCE-MATRIX.md#rel-01) | 操作完成结论 | RPC | 待实现 | 受阻 | 无逐项结果汇总和目标读回 | 核对实际变更、返回状态及无额外续聊 |
-| [REL-02](ACCEPTANCE-MATRIX.md#rel-02) | 中断后的最终结果 | Core | 待实现 | 受阻 | [REL-02-02](evidence/REL-02-VERIFICATION.md) 仅有隔离设施，缺中断日志和已生效动作复核 | 对照中断前后内容、发布次数和两端基线 |
+| [REL-02](ACCEPTANCE-MATRIX.md#rel-02) | 中断后的最终结果 | Core | 待实现 | 受阻 | [REL-02-02](evidence/REL-02-VERIFICATION.md#2-2026-12-24-f02) 仅有隔离设施，缺中断日志和已生效动作复核 | 对照中断前后内容、发布次数和两端基线 |
 | [REL-03](ACCEPTANCE-MATRIX.md#rel-03) | 版本支持范围 | Core | 待实现 | 受阻 | 无版本能力判定及兼容性报告 | 核对支持矩阵、降级结果和已有数据 |
 
 ### MNT 状态检查与维护
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md) 已验证 Unix Provider 握手和模拟只读 | 补非 Unix 自启、检查入口与报告，核对本机、远端零写入 |
+| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读 | 补非 Unix 自启、检查入口与报告，核对本机、远端零写入 |
 | [MNT-02](ACCEPTANCE-MATRIX.md#mnt-02) | 同步状态与差异 | RPC | 待实现 | 受阻 | 无同步差异及状态汇总 | 核对观察时间、各项计数、重启与切换数据集后的结果 |
 | [MNT-03](ACCEPTANCE-MATRIX.md#mnt-03) | 修复后的会话映射 | Codex | 待实现 | 受阻 | 无唯一目标复核和确认重绑 | 核对预览、目标和重复执行 |
 | [MNT-04](ACCEPTANCE-MATRIX.md#mnt-04) | 容量与限制说明 | RPC | 待实现 | 受阻 | 无容量统计和后端限制报告 | 核对统计范围、配额提示与旧版可读性 |
