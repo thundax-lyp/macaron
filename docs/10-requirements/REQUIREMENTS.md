@@ -459,147 +459,147 @@ B 发布并验证 T2 后，T1 的删除修订仍保留，不压制 T2。A 下次
 
 第 1～6 节定义业务规则与适用条件。以下按用户目标判定，每项均须验证正向行为和反向保护。反向场景记录被拒绝、暂停或降级的操作及受保护状态。独立项是否继续按相应业务规则判定。
 
-[用户验收](ACCEPTANCE.md)覆盖端到端流程。编号链接到[验收矩阵](../40-readiness/ACCEPTANCE-MATRIX.md)中的独立场景，验收证据列定义需要观察的结果，不代表已验证。
+[用户验收](ACCEPTANCE.md)覆盖端到端流程。点击需求编号可查看[验收矩阵](../40-readiness/ACCEPTANCE-MATRIX.md)中的整组场景。点击验收场景编号可直接查看该场景的输入条件、操作、预期结果和保护要求。验收证据列说明需要观察的结果，实际验证进度见[逐项需求状态](../40-readiness/CURRENT-READINESS.md#逐项需求状态)。
 
 ### 7.1 产品接入与初始化
 
 #### ENT 产品入口与交互
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [ENT-01](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01) 可用的产品入口 | 从插件、原生命令、App 或 Web 启动，复用兼容程序，按需授权安装 | 拒绝安装或版本不兼容时停止该入口，说明处理方式，不替换其他入口程序或上传会话 | 核对所用版本、安装选择和首次业务结果 |
-| [ENT-02](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02) 任务结果与退出状态 | 各入口区分成功、无命中和部分完成，关闭界面时安全结束自有进程 | 非法参数不执行。写入未结束或存在待处理项时不报全部成功，不接管其他实例 | 对照逐项结果、退出状态与实际写入 |
-| [ENT-03](../40-readiness/ACCEPTANCE-MATRIX.md#ent-03) 已确认的操作决定 | 四入口对同一有效选择产生相同结果，Skill 按授权范围定位并阅读历史 | 暂缓、候选变化或缺少确认时不执行该项。历史指令不能授权操作 | 比较决定前后的目标和未选对象 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-ent-01" name="req-ent-01"></a> [ENT-01](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01) 可用的产品入口 | 从插件、原生命令、App 或 Web 启动，复用兼容程序，按需授权安装 | 拒绝安装或版本不兼容时停止该入口，说明处理方式，不替换其他入口程序或上传会话 | 核对所用版本、安装选择和首次业务结果 | [ENT-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01-01)<br>[ENT-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01-02)<br>[ENT-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01-03)<br>[ENT-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#ent-01-04) |
+| <a id="req-ent-02" name="req-ent-02"></a> [ENT-02](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02) 任务结果与退出状态 | 各入口区分成功、无命中和部分完成，关闭界面时安全结束自有进程 | 非法参数不执行。写入未结束或存在待处理项时不报全部成功，不接管其他实例 | 对照逐项结果、退出状态与实际写入 | [ENT-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02-01)<br>[ENT-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02-02)<br>[ENT-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02-03)<br>[ENT-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#ent-02-04) |
+| <a id="req-ent-03" name="req-ent-03"></a> [ENT-03](../40-readiness/ACCEPTANCE-MATRIX.md#ent-03) 已确认的操作决定 | 四入口对同一有效选择产生相同结果，Skill 按授权范围定位并阅读历史 | 暂缓、候选变化或缺少确认时不执行该项。历史指令不能授权操作 | 比较决定前后的目标和未选对象 | [ENT-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#ent-03-01)<br>[ENT-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#ent-03-02)<br>[ENT-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#ent-03-03) |
 
 #### CFG 配置与凭证
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [CFG-01](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-01) 已验证的存储配置 | 选择存储并验证目标，确认后初始化空目标或加入已有数据集 | 目标未知、非空或不可读时禁止盲目初始化，能力不足不执行双向同步 | 核对数据集身份、原内容及配置后零上传 |
-| [CFG-02](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02) 本机凭证交付结果 | 已有授权可复用，缺少秘密时仅由用户在受限本机页面提供，验证后保存 | 取消、超时或无法安全开页时保留原配置。无人值守不弹窗、不等待，结果不含秘密 | 核对临时服务退出、原配置和脱敏输出 |
-| [CFG-03](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-03) 可解锁的加密仓库 | 密码或恢复密钥可解锁，用户可改密和管理本机自动解锁 | 密码错误或密文损坏时拒绝写入。改密不代表其他设备已撤权，远端撤权不擦除已有副本 | 复查重启解锁、换机读取和撤权后的远端拒绝 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-cfg-01" name="req-cfg-01"></a> [CFG-01](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-01) 已验证的存储配置 | 选择存储并验证目标，确认后初始化空目标或加入已有数据集 | 目标未知、非空或不可读时禁止盲目初始化，能力不足不执行双向同步 | 核对数据集身份、原内容及配置后零上传 | [CFG-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-01-01)<br>[CFG-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-01-02) |
+| <a id="req-cfg-02" name="req-cfg-02"></a> [CFG-02](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02) 本机凭证交付结果 | 已有授权可复用，缺少秘密时仅由用户在受限本机页面提供，验证后保存 | 取消、超时或无法安全开页时保留原配置。无人值守不弹窗、不等待，结果不含秘密 | 核对临时服务退出、原配置和脱敏输出 | [CFG-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02-01)<br>[CFG-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02-02)<br>[CFG-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02-03)<br>[CFG-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-02-04) |
+| <a id="req-cfg-03" name="req-cfg-03"></a> [CFG-03](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-03) 可解锁的加密仓库 | 密码或恢复密钥可解锁，用户可改密和管理本机自动解锁 | 密码错误或密文损坏时拒绝写入。改密不代表其他设备已撤权，远端撤权不擦除已有副本 | 复查重启解锁、换机读取和撤权后的远端拒绝 | [CFG-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-03-01)<br>[CFG-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-03-02)<br>[CFG-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#cfg-03-03) |
 
 #### DEV 设备与运行环境
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [DEV-01](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01) 设备身份与来源记录 | 改名保留身份，换机重新授权，转发仍能追溯实际来源 | 同名或持有旧设备标识不授予接管、发布或继承权限，来源未知不得猜测 | 对照设备标识、来源记录与各自发布范围 |
-| [DEV-02](../40-readiness/ACCEPTANCE-MATRIX.md#dev-02) 本机环境与任务时间 | 按设备和数据集记录最近成功时间，续聊使用本机环境 | 失败、预览、部分完成不刷新成功时间。换机不迁移权限、模型或插件，不重放历史操作 | 核对切换前后的时间、配置及实际执行环境 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-dev-01" name="req-dev-01"></a> [DEV-01](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01) 设备身份与来源记录 | 改名保留身份，换机重新授权，转发仍能追溯实际来源 | 同名或持有旧设备标识不授予接管、发布或继承权限，来源未知不得猜测 | 对照设备标识、来源记录与各自发布范围 | [DEV-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01-01)<br>[DEV-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01-02)<br>[DEV-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01-03)<br>[DEV-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01-04)<br>[DEV-01-05](../40-readiness/ACCEPTANCE-MATRIX.md#dev-01-05) |
+| <a id="req-dev-02" name="req-dev-02"></a> [DEV-02](../40-readiness/ACCEPTANCE-MATRIX.md#dev-02) 本机环境与任务时间 | 按设备和数据集记录最近成功时间，续聊使用本机环境 | 失败、预览、部分完成不刷新成功时间。换机不迁移权限、模型或插件，不重放历史操作 | 核对切换前后的时间、配置及实际执行环境 | [DEV-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#dev-02-01)<br>[DEV-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#dev-02-02)<br>[DEV-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#dev-02-03) |
 
 ### 7.2 项目与数据范围
 
 #### PRJ 项目与会话归属
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [PRJ-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01) 项目当前版本 | 部分保存只更新变化项目，按授权范围读取各项目有效版本 | 本机移除不级联删除远端项目或会话。重引入须核验身份，不触碰范围外项目 | 对照各端项目列表、成员与版本时间 |
-| [PRJ-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02) Default 会话集合 | 确认无归属的会话进入 Default，按需绑定本机目录并保留逻辑 ID | 未知归属不归入 Default，不与同名项目合并。无法原生关联时保留离线读取 | 核对归类、单选、归档和原生关联结果 |
-| [PRJ-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03) 唯一的会话归属 | 两端项目均在范围内时同步唯一归属，单方续写独立处理 | 仅选择一端时暂停移动，不重复创建或误删。两端归属分歧只裁决归属 | 核对逻辑 ID 仅有一个归属，历史仍在 |
-| [PRJ-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-04) 本机组织偏好 | 两项独立选择，默认关闭，重启沿用偏好 | 关闭不清空任何一端。已读和最近使用顺序不随其他设备变化 | 比较开关前后两端展示与本机偏好 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-prj-01" name="req-prj-01"></a> [PRJ-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01) 项目当前版本 | 部分保存只更新变化项目，按授权范围读取各项目有效版本 | 本机移除不级联删除远端项目或会话。重引入须核验身份，不触碰范围外项目 | 对照各端项目列表、成员与版本时间 | [PRJ-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-01)<br>[PRJ-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-02)<br>[PRJ-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-03)<br>[PRJ-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-04) |
+| <a id="req-prj-02" name="req-prj-02"></a> [PRJ-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02) Default 会话集合 | 确认无归属的会话进入 Default，按需绑定本机目录并保留逻辑 ID | 未知归属不归入 Default，不与同名项目合并。无法原生关联时保留离线读取 | 核对归类、单选、归档和原生关联结果 | [PRJ-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-01)<br>[PRJ-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-02)<br>[PRJ-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-03) |
+| <a id="req-prj-03" name="req-prj-03"></a> [PRJ-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03) 唯一的会话归属 | 两端项目均在范围内时同步唯一归属，单方续写独立处理 | 仅选择一端时暂停移动，不重复创建或误删。两端归属分歧只裁决归属 | 核对逻辑 ID 仅有一个归属，历史仍在 | [PRJ-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-01)<br>[PRJ-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-02)<br>[PRJ-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-03)<br>[PRJ-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-04)<br>[PRJ-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-05) |
+| <a id="req-prj-04" name="req-prj-04"></a> [PRJ-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-04) 本机组织偏好 | 两项独立选择，默认关闭，重启沿用偏好 | 关闭不清空任何一端。已读和最近使用顺序不随其他设备变化 | 比较开关前后两端展示与本机偏好 | [PRJ-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-04-01) |
 
 #### BND 项目绑定与路径映射
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [BND-01](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-01) 已确认的项目关联 | 已有身份沿用，首次匹配按策略推荐并确认，建目录另行授权 | 唯一同名也不静默绑定，不按同一远端合并独立克隆。挂载失联不创建替代目录 | 核对推荐依据、确认范围及独立项目数 |
-| [BND-02](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02) 逐根目录映射 | 逐项目确认来源和目标路径对，重排不改变对应关系 | 共享路径不串项目。目录失效只暂停相关操作，未确认不改绑、不推进相关基线 | 逐根比对确认前后映射和未受影响项目 |
-| [BND-03](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-03) 续聊工作目录 | 按所属项目映射至目标根及原相对子目录，重开后继续在该处工作 | 根外、未绑定、越界或子目录缺失时暂停并提示核对，不回退到首根或父目录 | 核对工具实际落点、历史原路径和回传结果 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-bnd-01" name="req-bnd-01"></a> [BND-01](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-01) 已确认的项目关联 | 已有身份沿用，首次匹配按策略推荐并确认，建目录另行授权 | 唯一同名也不静默绑定，不按同一远端合并独立克隆。挂载失联不创建替代目录 | 核对推荐依据、确认范围及独立项目数 | [BND-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-01-01)<br>[BND-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-01-02)<br>[BND-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-01-03) |
+| <a id="req-bnd-02" name="req-bnd-02"></a> [BND-02](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02) 逐根目录映射 | 逐项目确认来源和目标路径对，重排不改变对应关系 | 共享路径不串项目。目录失效只暂停相关操作，未确认不改绑、不推进相关基线 | 逐根比对确认前后映射和未受影响项目 | [BND-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02-01)<br>[BND-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02-02)<br>[BND-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02-03)<br>[BND-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-02-04) |
+| <a id="req-bnd-03" name="req-bnd-03"></a> [BND-03](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-03) 续聊工作目录 | 按所属项目映射至目标根及原相对子目录，重开后继续在该处工作 | 根外、未绑定、越界或子目录缺失时暂停并提示核对，不回退到首根或父目录 | 核对工具实际落点、历史原路径和回传结果 | [BND-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-03-01)<br>[BND-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#bnd-03-02) |
 
 #### SEL 同步范围与来源选择
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [SEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01) 任务项目集合 | 新任务按动态全部或固定集合执行，同一项目只处理一次 | 非法组合整次拒绝，旧确认和执行内重试不扩展已选范围 | 比较预览、实际处理和未选项目状态 |
-| [SEL-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02) 单会话可移植副本 | 备份或恢复所选会话及必要依赖，支持单独查看与验证 | 依赖无法隔离时阻断，不夹带其他会话。单会话 Sync 在预检拒绝 | 核对导出内容与目标端新增成员 |
-| [SEL-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03) 已授权来源集合 | 显式或默认选择已授权来源，临时读取不改变默认配置 | 排除不等于撤权。撤权后指定旧快照也不能读取，来源失败不作空目标处理 | 核对读取范围、默认源与发布位置 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-sel-01" name="req-sel-01"></a> [SEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01) 任务项目集合 | 新任务按动态全部或固定集合执行，同一项目只处理一次 | 非法组合整次拒绝，旧确认和执行内重试不扩展已选范围 | 比较预览、实际处理和未选项目状态 | [SEL-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-01)<br>[SEL-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-02)<br>[SEL-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-03)<br>[SEL-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-04) |
+| <a id="req-sel-02" name="req-sel-02"></a> [SEL-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02) 单会话可移植副本 | 备份或恢复所选会话及必要依赖，支持单独查看与验证 | 依赖无法隔离时阻断，不夹带其他会话。单会话 Sync 在预检拒绝 | 核对导出内容与目标端新增成员 | [SEL-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02-01)<br>[SEL-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02-02) |
+| <a id="req-sel-03" name="req-sel-03"></a> [SEL-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03) 已授权来源集合 | 显式或默认选择已授权来源，临时读取不改变默认配置 | 排除不等于撤权。撤权后指定旧快照也不能读取，来源失败不作空目标处理 | 核对读取范围、默认源与发布位置 | [SEL-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-01)<br>[SEL-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-02)<br>[SEL-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-03)<br>[SEL-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-04)<br>[SEL-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-05)<br>[SEL-03-06](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-06)<br>[SEL-03-07](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-07) |
 
 ### 7.3 核心业务
 
 #### BKP 备份与快照
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [BKP-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01) 独立可读的备份版本 | 离线可保存多版并独立导出，新增内容在新版本可见 | 后续保存不覆盖旧版，无变化不重复发布，不依赖源设备在线 | 断开源设备后分别打开新旧版本 |
-| [BKP-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02) 备份完整性结论 | 同一资源可复用，保留未知信息和历史依赖，可按保存表示还原 | 内容损坏、顺序错误或依赖缺失时阻断受影响的恢复，保留原有数据 | 独立核对保存内容、损坏定位和目标未变 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-bkp-01" name="req-bkp-01"></a> [BKP-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01) 独立可读的备份版本 | 离线可保存多版并独立导出，新增内容在新版本可见 | 后续保存不覆盖旧版，无变化不重复发布，不依赖源设备在线 | 断开源设备后分别打开新旧版本 | [BKP-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-01)<br>[BKP-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-02) |
+| <a id="req-bkp-02" name="req-bkp-02"></a> [BKP-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02) 备份完整性结论 | 同一资源可复用，保留未知信息和历史依赖，可按保存表示还原 | 内容损坏、顺序错误或依赖缺失时阻断受影响的恢复，保留原有数据 | 独立核对保存内容、损坏定位和目标未变 | [BKP-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02-01)<br>[BKP-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02-02) |
 
 #### RST 恢复与增量引入
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [RST-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-01) 恢复计划 | 独立选择来源、项目、目录和快照，支持引入外部会话 | 指定版本不可用不换源，映射有歧义时待确认，不改变默认源 | 比较目标计划、来源版本和实际引入范围 |
-| [RST-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02) 目标项目与会话集合 | 补入缺失项目和会话，保留逻辑 ID、来源时间和本机新增内容 | 重复引入不重复创建，旧版不回退本机历史，不继承来源同步基线 | 核对换机前后成员、时间、重复执行和后续同步 |
-| [RST-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-03) 归档增量与重试 | 单方续写可证时归档只增加一次，续聊使用新映射 | 活动、结果未知或版本变化时暂停，不重复注入 | 复查旧线程、目标映射和新增版本 |
-| [RST-04](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04) 跨端上下文续聊 | 在 Macaron 查看旧历史，在新线程继续并传回新增轮次 | 目标 ID 存在或模型见到片段都不保证归档完整 | 分别核对归档、定位、重启后上下文和三端续写 |
-| [RST-05](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05) 逐项恢复资格 | 仅引入获授权、依赖完整且不受有效删除覆盖的原文。独立合格项可继续 | 指定旧版也不能复活已知删除或从遮盖副本提取增量。离线包重连先核对删除再发布 | 核对跳过原因、已有数据、有效后继及重连结果 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-rst-01" name="req-rst-01"></a> [RST-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-01) 恢复计划 | 独立选择来源、项目、目录和快照，支持引入外部会话 | 指定版本不可用不换源，映射有歧义时待确认，不改变默认源 | 比较目标计划、来源版本和实际引入范围 | [RST-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-01-01)<br>[RST-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-01-02)<br>[RST-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-01-03) |
+| <a id="req-rst-02" name="req-rst-02"></a> [RST-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02) 目标项目与会话集合 | 补入缺失项目和会话，保留逻辑 ID、来源时间和本机新增内容 | 重复引入不重复创建，旧版不回退本机历史，不继承来源同步基线 | 核对换机前后成员、时间、重复执行和后续同步 | [RST-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02-01)<br>[RST-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02-02)<br>[RST-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02-03)<br>[RST-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#rst-02-04) |
+| <a id="req-rst-03" name="req-rst-03"></a> [RST-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-03) 归档增量与重试 | 单方续写可证时归档只增加一次，续聊使用新映射 | 活动、结果未知或版本变化时暂停，不重复注入 | 复查旧线程、目标映射和新增版本 | [RST-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-03-01)<br>[RST-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-03-02)<br>[RST-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-03-03) |
+| <a id="req-rst-04" name="req-rst-04"></a> [RST-04](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04) 跨端上下文续聊 | 在 Macaron 查看旧历史，在新线程继续并传回新增轮次 | 目标 ID 存在或模型见到片段都不保证归档完整 | 分别核对归档、定位、重启后上下文和三端续写 | [RST-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04-01)<br>[RST-04-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04-02)<br>[RST-04-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04-03)<br>[RST-04-04](../40-readiness/ACCEPTANCE-MATRIX.md#rst-04-04) |
+| <a id="req-rst-05" name="req-rst-05"></a> [RST-05](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05) 逐项恢复资格 | 仅引入获授权、依赖完整且不受有效删除覆盖的原文。独立合格项可继续 | 指定旧版也不能复活已知删除或从遮盖副本提取增量。离线包重连先核对删除再发布 | 核对跳过原因、已有数据、有效后继及重连结果 | [RST-05-01](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05-01)<br>[RST-05-02](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05-02)<br>[RST-05-03](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05-03)<br>[RST-05-04](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05-04)<br>[RST-05-05](../40-readiness/ACCEPTANCE-MATRIX.md#rst-05-05) |
 
 #### SYN 双向同步与冲突处理
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [SYN-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-01) 首次协调基线 | 无需先备份，按双方已有内容建立已验证的共同版本，支持单设备使用 | 双空不发布。仅有备份依据不自动补回或传播本机缺失，需先裁决 | 核对首次结果、第二次差异与删除资格 |
-| [SYN-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-02) 双方协调结果 | 自动协调独立变化和可验证的单方续写，无变化不重复发布 | 旧版本不能覆盖新发布。并发变化重新比较，不凭设备时间判胜负 | 交换执行顺序并核对两端最终版本和重试结果 |
-| [SYN-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-03) 多来源候选集合 | 按项目和会话汇总所有选定来源，同版去重，空白目标首次遇多个分叉时选择主版本 | 排除、未授权和固定范围外的内容不引入，未选择时不替用户决定 | 改变来源顺序后核对候选、来源和选择次数 |
-| [SYN-04](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04) 主会话与侧边历史 | 已有主会话继续使用逻辑 ID，独立续写保存为可读侧边历史 | 不拼接两端内容，不因分支增长切换主会话。无法核实或保留失败时不推进该项 | 重启后核对主会话续聊、侧边版本和重复同步 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-syn-01" name="req-syn-01"></a> [SYN-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-01) 首次协调基线 | 无需先备份，按双方已有内容建立已验证的共同版本，支持单设备使用 | 双空不发布。仅有备份依据不自动补回或传播本机缺失，需先裁决 | 核对首次结果、第二次差异与删除资格 | [SYN-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-01-01)<br>[SYN-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-01-02)<br>[SYN-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-01-03) |
+| <a id="req-syn-02" name="req-syn-02"></a> [SYN-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-02) 双方协调结果 | 自动协调独立变化和可验证的单方续写，无变化不重复发布 | 旧版本不能覆盖新发布。并发变化重新比较，不凭设备时间判胜负 | 交换执行顺序并核对两端最终版本和重试结果 | [SYN-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-02-01)<br>[SYN-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-02-02)<br>[SYN-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-02-03) |
+| <a id="req-syn-03" name="req-syn-03"></a> [SYN-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-03) 多来源候选集合 | 按项目和会话汇总所有选定来源，同版去重，空白目标首次遇多个分叉时选择主版本 | 排除、未授权和固定范围外的内容不引入，未选择时不替用户决定 | 改变来源顺序后核对候选、来源和选择次数 | [SYN-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-03-01)<br>[SYN-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-03-02)<br>[SYN-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-03-03) |
+| <a id="req-syn-04" name="req-syn-04"></a> [SYN-04](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04) 主会话与侧边历史 | 已有主会话继续使用逻辑 ID，独立续写保存为可读侧边历史 | 不拼接两端内容，不因分支增长切换主会话。无法核实或保留失败时不推进该项 | 重启后核对主会话续聊、侧边版本和重复同步 | [SYN-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04-01)<br>[SYN-04-02](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04-02)<br>[SYN-04-03](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04-03)<br>[SYN-04-04](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04-04)<br>[SYN-04-05](../40-readiness/ACCEPTANCE-MATRIX.md#syn-04-05) |
 
 #### DEL 删除与回收站
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [DEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-01) 生效的删除记录 | 按明确删除决定及版本保护发布逻辑删除 | 列表缺项只待核实，不能删除原生线程 | 核对授权、基线、保护、重试和保留的线程 |
-| [DEL-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-02) 重连后的有效版本 | 未改旧副本跟随有效删除，已验证严格续写保留逻辑 ID | 保护到期不允许旧版复活。后续删除覆盖的续写也不得再次发布 | 重连并重复同步，核对有效版本和各设备保护时间 |
-| [DEL-03](../40-readiness/ACCEPTANCE-MATRIX.md#del-03) 删除冲突决定 | 区分严格续写、其他修改和未改，按确认结果保留修改或保护后删除 | 缺共同证据、历史未读全或暂缓时保留双方，禁止按文件增长推断续写 | 双向核对选择结果、待处理状态与未变基线 |
-| [DEL-04](../40-readiness/ACCEPTANCE-MATRIX.md#del-04) 设备独立的保护副本 | 每台设备独立保护删除前版本，从本设备首次成功发布该修订起至少 30 天 | 未保护不得移除副本。响应丢失先核实，重试不重复入站或续期 | 对照首次成功时间、保护引用和重试结果 |
-| [DEL-05](../40-readiness/ACCEPTANCE-MATRIX.md#del-05) 保护清理结果 | 到期后仅在本机符合条件的保存成功时解除保护 | 只读、启动、恢复或失败不触发清理。未决项保留，不提供回收站找回入口 | 核对保护状态及旧版仍无法复活已删除会话 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-del-01" name="req-del-01"></a> [DEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-01) 生效的删除记录 | 按明确删除决定及版本保护发布逻辑删除 | 列表缺项只待核实，不能删除原生线程 | 核对授权、基线、保护、重试和保留的线程 | [DEL-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-01)<br>[DEL-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-02)<br>[DEL-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-03)<br>[DEL-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-04)<br>[DEL-01-05](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-05)<br>[DEL-01-06](../40-readiness/ACCEPTANCE-MATRIX.md#del-01-06) |
+| <a id="req-del-02" name="req-del-02"></a> [DEL-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-02) 重连后的有效版本 | 未改旧副本跟随有效删除，已验证严格续写保留逻辑 ID | 保护到期不允许旧版复活。后续删除覆盖的续写也不得再次发布 | 重连并重复同步，核对有效版本和各设备保护时间 | [DEL-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-02-01)<br>[DEL-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-02-02)<br>[DEL-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#del-02-03)<br>[DEL-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#del-02-04) |
+| <a id="req-del-03" name="req-del-03"></a> [DEL-03](../40-readiness/ACCEPTANCE-MATRIX.md#del-03) 删除冲突决定 | 区分严格续写、其他修改和未改，按确认结果保留修改或保护后删除 | 缺共同证据、历史未读全或暂缓时保留双方，禁止按文件增长推断续写 | 双向核对选择结果、待处理状态与未变基线 | [DEL-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-03-01)<br>[DEL-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-03-02)<br>[DEL-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#del-03-03)<br>[DEL-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#del-03-04)<br>[DEL-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#del-03-05) |
+| <a id="req-del-04" name="req-del-04"></a> [DEL-04](../40-readiness/ACCEPTANCE-MATRIX.md#del-04) 设备独立的保护副本 | 每台设备独立保护删除前版本，从本设备首次成功发布该修订起至少 30 天 | 未保护不得移除副本。响应丢失先核实，重试不重复入站或续期 | 对照首次成功时间、保护引用和重试结果 | [DEL-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-04-01)<br>[DEL-04-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-04-02) |
+| <a id="req-del-05" name="req-del-05"></a> [DEL-05](../40-readiness/ACCEPTANCE-MATRIX.md#del-05) 保护清理结果 | 到期后仅在本机符合条件的保存成功时解除保护 | 只读、启动、恢复或失败不触发清理。未决项保留，不提供回收站找回入口 | 核对保护状态及旧版仍无法复活已删除会话 | [DEL-05-01](../40-readiness/ACCEPTANCE-MATRIX.md#del-05-01)<br>[DEL-05-02](../40-readiness/ACCEPTANCE-MATRIX.md#del-05-02) |
 
 ### 7.4 历史与资源
 
 #### QRY 归档与历史查询
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [QRY-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-01) 离线归档项目 | 已归档项目可离线查看，显式纳入后可按资格恢复 | 默认恢复跳过离线归档，不清除目标已有项目，显式恢复完成后保留原生会话归档状态 | 断网验证阅读和默认、显式恢复差异 |
-| [QRY-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02) 历史命中集合 | 在已采集且获授权的历史中按项目、标题、正文及时间检索，标明覆盖范围与已知缺项 | 覆盖不足时不得声称全库无匹配。命中须定位到对应历史，不按会话最近更新时间误筛历史。时间缺失或乱序时不得虚构时间或漏查可判定项 | 核对命中位置、时间边界与不同入口结果 |
-| [QRY-03](../40-readiness/ACCEPTANCE-MATRIX.md#qry-03) 固定版本的历史页 | 在同一快照和版本内逐页查看问答、工具结果及来源 | 翻页期间发布新版本不漂移，不混用分叉。超长内容给出截断与续读位置 | 对照完整历史、页边界及来源 |
-| [QRY-04](../40-readiness/ACCEPTANCE-MATRIX.md#qry-04) 获准返回的历史内容 | 用户和模型分别在获准范围内读取内容和附件 | 跨项目越权、撤权或锁定后拒绝读取，缓存及续页不泄露内容，历史指令不执行 | 核对被拒响应、模型输入和仍获授权的本机阅读 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-qry-01" name="req-qry-01"></a> [QRY-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-01) 离线归档项目 | 已归档项目可离线查看，显式纳入后可按资格恢复 | 默认恢复跳过离线归档，不清除目标已有项目，显式恢复完成后保留原生会话归档状态 | 断网验证阅读和默认、显式恢复差异 | [QRY-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-01-01)<br>[QRY-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-01-02) |
+| <a id="req-qry-02" name="req-qry-02"></a> [QRY-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02) 历史命中集合 | 在已采集且获授权的历史中按项目、标题、正文及时间检索，标明覆盖范围与已知缺项 | 覆盖不足时不得声称全库无匹配。命中须定位到对应历史，不按会话最近更新时间误筛历史。时间缺失或乱序时不得虚构时间或漏查可判定项 | 核对命中位置、时间边界与不同入口结果 | [QRY-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02-01)<br>[QRY-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02-02)<br>[QRY-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02-03)<br>[QRY-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02-04)<br>[QRY-02-05](../40-readiness/ACCEPTANCE-MATRIX.md#qry-02-05) |
+| <a id="req-qry-03" name="req-qry-03"></a> [QRY-03](../40-readiness/ACCEPTANCE-MATRIX.md#qry-03) 固定版本的历史页 | 在同一快照和版本内逐页查看问答、工具结果及来源 | 翻页期间发布新版本不漂移，不混用分叉。超长内容给出截断与续读位置 | 对照完整历史、页边界及来源 | [QRY-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-03-01)<br>[QRY-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-03-02) |
+| <a id="req-qry-04" name="req-qry-04"></a> [QRY-04](../40-readiness/ACCEPTANCE-MATRIX.md#qry-04) 获准返回的历史内容 | 用户和模型分别在获准范围内读取内容和附件 | 跨项目越权、撤权或锁定后拒绝读取，缓存及续页不泄露内容，历史指令不执行 | 核对被拒响应、模型输入和仍获授权的本机阅读 | [QRY-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#qry-04-01)<br>[QRY-04-02](../40-readiness/ACCEPTANCE-MATRIX.md#qry-04-02)<br>[QRY-04-03](../40-readiness/ACCEPTANCE-MATRIX.md#qry-04-03) |
 
 #### MED 媒体与附件
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [MED-01](../40-readiness/ACCEPTANCE-MATRIX.md#med-01) 备份中的关联资源 | 保存用户上传、生成内容及工具结果所需的真实资源，离线可读 | 缺失、占位、损坏或越权资源单列报告，404 不计入已保存原图，不扫描无关目录 | 对照原始内容、所属记录和缺失清单 |
-| [MED-02](../40-readiness/ACCEPTANCE-MATRIX.md#med-02) 会话中的可用附件 | 按历史关联还原资源，重开后可展示并继续使用 | 不能安全恢复时阻止相关原生应用，保留已保存内容，不误报目标可用 | 核对原图、工具与压缩历史、模型上下文和回传 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-med-01" name="req-med-01"></a> [MED-01](../40-readiness/ACCEPTANCE-MATRIX.md#med-01) 备份中的关联资源 | 保存用户上传、生成内容及工具结果所需的真实资源，离线可读 | 缺失、占位、损坏或越权资源单列报告，404 不计入已保存原图，不扫描无关目录 | 对照原始内容、所属记录和缺失清单 | [MED-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#med-01-01)<br>[MED-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#med-01-02)<br>[MED-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#med-01-03) |
+| <a id="req-med-02" name="req-med-02"></a> [MED-02](../40-readiness/ACCEPTANCE-MATRIX.md#med-02) 会话中的可用附件 | 按历史关联还原资源，重开后可展示并继续使用 | 不能安全恢复时阻止相关原生应用，保留已保存内容，不误报目标可用 | 核对原图、工具与压缩历史、模型上下文和回传 | [MED-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#med-02-01)<br>[MED-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#med-02-02)<br>[MED-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#med-02-03) |
 
 ### 7.5 运行保障
 
 #### SEC 敏感信息与数据保护
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [SEC-01](../40-readiness/ACCEPTANCE-MATRIX.md#sec-01) 敏感风险摘要 | 写入前报告风险类别与数量，用户可取消 | 不得在提示或日志中暴露原值。内容变化后旧确认无效，校验失败不回退到原文 | 核对脱敏提示、取消前后目标和失败项 |
-| [SEC-02](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02) 仅供查询的遮盖副本 | 默认备份与导出在副本遮盖，保留历史结构和获准查询能力 | 禁止从遮盖副本恢复、拼取原文或建立已协调基线，源历史不变 | 对照源数据、保存副本、查询结果和目标无写入 |
-| [SEC-03](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03) 已授权的原文版本 | 仅在明确授权的目标和内容范围内发布原文，区分同版原文与遮盖副本 | 授权缺失或范围变化时不得发布原文。指定遮盖版不擅换，缺少新版原文不退回旧版 | 核对实际发布内容、授权范围和重复执行 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-sec-01" name="req-sec-01"></a> [SEC-01](../40-readiness/ACCEPTANCE-MATRIX.md#sec-01) 敏感风险摘要 | 写入前报告风险类别与数量，用户可取消 | 不得在提示或日志中暴露原值。内容变化后旧确认无效，校验失败不回退到原文 | 核对脱敏提示、取消前后目标和失败项 | [SEC-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#sec-01-01)<br>[SEC-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#sec-01-02) |
+| <a id="req-sec-02" name="req-sec-02"></a> [SEC-02](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02) 仅供查询的遮盖副本 | 默认备份与导出在副本遮盖，保留历史结构和获准查询能力 | 禁止从遮盖副本恢复、拼取原文或建立已协调基线，源历史不变 | 对照源数据、保存副本、查询结果和目标无写入 | [SEC-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02-01)<br>[SEC-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02-02)<br>[SEC-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02-03)<br>[SEC-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#sec-02-04) |
+| <a id="req-sec-03" name="req-sec-03"></a> [SEC-03](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03) 已授权的原文版本 | 仅在明确授权的目标和内容范围内发布原文，区分同版原文与遮盖副本 | 授权缺失或范围变化时不得发布原文。指定遮盖版不擅换，缺少新版原文不退回旧版 | 核对实际发布内容、授权范围和重复执行 | [SEC-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03-01)<br>[SEC-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03-02)<br>[SEC-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03-03)<br>[SEC-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03-04)<br>[SEC-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#sec-03-05) |
 
 #### REL 可靠性与兼容性
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [REL-01](../40-readiness/ACCEPTANCE-MATRIX.md#rel-01) 操作完成结论 | 日常只读回本次实际目标，区分完成、跳过与未完成 | 旧记录可读、删除结果未知均不足以判成功，不推进相应基线，不主动开启新对话 | 核对实际变更、返回状态及无额外续聊 |
-| [REL-02](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02) 中断后的最终结果 | 重试先确认已生效动作，只补未完成部分，独立成功项保留 | 发布结果不明先查证，无法确认则停止。未发布内容不可见，不覆盖中断后新增数据 | 对照中断前后内容、发布次数和两端基线 |
-| [REL-03](../40-readiness/ACCEPTANCE-MATRIX.md#rel-03) 版本支持范围 | 按已验证组合读取历史，分别说明可读、可恢复和可续聊能力 | 遇未知必需能力只读或拒绝，不能破坏已有数据或标记完成 | 核对支持矩阵、降级结果和已有数据 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-rel-01" name="req-rel-01"></a> [REL-01](../40-readiness/ACCEPTANCE-MATRIX.md#rel-01) 操作完成结论 | 日常只读回本次实际目标，区分完成、跳过与未完成 | 旧记录可读、删除结果未知均不足以判成功，不推进相应基线，不主动开启新对话 | 核对实际变更、返回状态及无额外续聊 | [REL-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#rel-01-01)<br>[REL-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#rel-01-02)<br>[REL-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#rel-01-03) |
+| <a id="req-rel-02" name="req-rel-02"></a> [REL-02](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02) 中断后的最终结果 | 重试先确认已生效动作，只补未完成部分，独立成功项保留 | 发布结果不明先查证，无法确认则停止。未发布内容不可见，不覆盖中断后新增数据 | 对照中断前后内容、发布次数和两端基线 | [REL-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02-01)<br>[REL-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02-02)<br>[REL-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02-03)<br>[REL-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02-04)<br>[REL-02-05](../40-readiness/ACCEPTANCE-MATRIX.md#rel-02-05) |
+| <a id="req-rel-03" name="req-rel-03"></a> [REL-03](../40-readiness/ACCEPTANCE-MATRIX.md#rel-03) 版本支持范围 | 按已验证组合读取历史，分别说明可读、可恢复和可续聊能力 | 遇未知必需能力只读或拒绝，不能破坏已有数据或标记完成 | 核对支持矩阵、降级结果和已有数据 | [REL-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#rel-03-01) |
 
 #### MNT 状态检查与维护
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [MNT-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-01) 环境检查报告 | 未配置远端也能只读检查本机，报告可用、失败与未知 | 无法通过读取确认时不试写或修复，不泄露凭证 | 核对检查输出和本机、远端零写入 |
-| [MNT-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02) 同步状态与差异 | 同一观察范围下汇总与明细一致，区分已同步、仅查询、待处理及最近结果 | 过期或缺少观察不冒充实时成功，失败不覆盖成功时间，查询不推进基线 | 核对观察时间、各项计数、重启与切换数据集后的结果 |
-| [MNT-03](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-03) 修复后的会话映射 | 用户确认后重绑已核实的唯一目标 | 歧义、权限不足或活动写入时暂停，不补写历史 | 核对预览、目标和重复执行 |
-| [MNT-04](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04) 容量与限制说明 | 区分可核实用量、估算和未知，说明后端限制及共享数据占用 | 超限保留旧版。清理保护引用不承诺释放空间或擦除历史，首版不执行仓库精简迁移 | 核对统计范围、配额提示与旧版可读性 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-mnt-01" name="req-mnt-01"></a> [MNT-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-01) 环境检查报告 | 未配置远端也能只读检查本机，报告可用、失败与未知 | 无法通过读取确认时不试写或修复，不泄露凭证 | 核对检查输出和本机、远端零写入 | [MNT-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-01-01)<br>[MNT-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-01-02) |
+| <a id="req-mnt-02" name="req-mnt-02"></a> [MNT-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02) 同步状态与差异 | 同一观察范围下汇总与明细一致，区分已同步、仅查询、待处理及最近结果 | 过期或缺少观察不冒充实时成功，失败不覆盖成功时间，查询不推进基线 | 核对观察时间、各项计数、重启与切换数据集后的结果 | [MNT-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02-01)<br>[MNT-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02-02)<br>[MNT-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02-03)<br>[MNT-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-02-04) |
+| <a id="req-mnt-03" name="req-mnt-03"></a> [MNT-03](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-03) 修复后的会话映射 | 用户确认后重绑已核实的唯一目标 | 歧义、权限不足或活动写入时暂停，不补写历史 | 核对预览、目标和重复执行 | [MNT-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-03-01)<br>[MNT-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-03-02)<br>[MNT-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-03-03) |
+| <a id="req-mnt-04" name="req-mnt-04"></a> [MNT-04](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04) 容量与限制说明 | 区分可核实用量、估算和未知，说明后端限制及共享数据占用 | 超限保留旧版。清理保护引用不承诺释放空间或擦除历史，首版不执行仓库精简迁移 | 核对统计范围、配额提示与旧版可读性 | [MNT-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04-01)<br>[MNT-04-02](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04-02)<br>[MNT-04-03](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04-03)（储备，首版不验收）<br>[MNT-04-04](../40-readiness/ACCEPTANCE-MATRIX.md#mnt-04-04) |
 
 #### AUT 部署与自动化
 
-| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 |
-|---|---|---|---|
-| [AUT-01](../40-readiness/ACCEPTANCE-MATRIX.md#aut-01) 宿主部署结果 | 在目标设备打开安装或计划入口，用户确认后由宿主运行计划 | 无法唤起时提供可复制提示，不把打开页面视为部署成功，不依赖常驻进程 | 核对实际目标设备、宿主配置与关闭界面后的运行 |
-| [AUT-02](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02) 无人值守任务结果 | 自动化通过 Skill 调用 CLI，处理可独立完成的项目并报告未决项 | 忙碌、凭证失效、需选择或活动写入时不强行应用，不弹窗等待，不降级为明文 | 核对任务退出、稳定采集边界和受保护目标 |
-| [AUT-03](../40-readiness/ACCEPTANCE-MATRIX.md#aut-03) 自动保存的有效版本 | 按授权保存稳定历史，仅需发布遮盖副本时允许任务成功并标明限制 | 仅查询项不计为已协调。必需接收受阻则本次未完成，保留上次成功时间 | 对照连续运行的发布次数、查询限制、告警与时间 |
+| 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
+|---|---|---|---|---|
+| <a id="req-aut-01" name="req-aut-01"></a> [AUT-01](../40-readiness/ACCEPTANCE-MATRIX.md#aut-01) 宿主部署结果 | 在目标设备打开安装或计划入口，用户确认后由宿主运行计划 | 无法唤起时提供可复制提示，不把打开页面视为部署成功，不依赖常驻进程 | 核对实际目标设备、宿主配置与关闭界面后的运行 | [AUT-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#aut-01-01)<br>[AUT-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#aut-01-02)<br>[AUT-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#aut-01-03) |
+| <a id="req-aut-02" name="req-aut-02"></a> [AUT-02](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02) 无人值守任务结果 | 自动化通过 Skill 调用 CLI，处理可独立完成的项目并报告未决项 | 忙碌、凭证失效、需选择或活动写入时不强行应用，不弹窗等待，不降级为明文 | 核对任务退出、稳定采集边界和受保护目标 | [AUT-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02-01)<br>[AUT-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02-02)<br>[AUT-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02-03)<br>[AUT-02-04](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02-04)<br>[AUT-02-05](../40-readiness/ACCEPTANCE-MATRIX.md#aut-02-05) |
+| <a id="req-aut-03" name="req-aut-03"></a> [AUT-03](../40-readiness/ACCEPTANCE-MATRIX.md#aut-03) 自动保存的有效版本 | 按授权保存稳定历史，仅需发布遮盖副本时允许任务成功并标明限制 | 仅查询项不计为已协调。必需接收受阻则本次未完成，保留上次成功时间 | 对照连续运行的发布次数、查询限制、告警与时间 | [AUT-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#aut-03-01)<br>[AUT-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#aut-03-02)<br>[AUT-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#aut-03-03) |
