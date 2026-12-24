@@ -267,3 +267,92 @@ fn protection() {
     h.run(&read, 1);
     assert_eq!(files(&h.0), before);
 }
+
+#[test]
+fn degraded_index() {
+    use macaron_core::{objects::ObjectRef, segments::Index};
+    let h = Home::new();
+    h.host("first", &["a"]);
+    let v = h.run(BACKUP, 0);
+    let id = v["data"]["snapshotId"].as_str().unwrap();
+    let read = format!("thread read a --snapshot {id}");
+    fs::remove_file(h.0.join("codex")).unwrap();
+    let objects = files(&h.0.join("local"));
+    let index = objects
+        .iter()
+        .find_map(|(_, b)| serde_json::from_slice::<Index>(b).ok())
+        .unwrap();
+    let part = &index.parts[0];
+    let find = |r: &ObjectRef| {
+        &objects
+            .iter()
+            .find(|(_, b)| ObjectRef::seal(b) == *r)
+            .unwrap()
+            .0
+    };
+    fs::remove_file(find(
+        &serde_json::from_value(part.messages["object"].clone()).unwrap(),
+    ))
+    .unwrap();
+    let before = files(&h.0);
+    let report = h.run(&read, 0);
+    let version = &report["data"]["versions"][0];
+    assert_eq!(version["degradedMessageIndexParts"], json!([0]));
+    assert_eq!(version["records"][2]["event"]["item"]["text"], "first");
+    let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &h.0)
+        .args(read.split_whitespace())
+        .output()
+        .unwrap();
+    assert!(
+        text.status.success()
+            && String::from_utf8(text.stdout)
+                .unwrap()
+                .contains("消息索引降级")
+    );
+    h.run(&format!("thread read b --snapshot {id}"), 1);
+    assert_eq!(files(&h.0), before);
+    fs::remove_file(find(&part.segment)).unwrap();
+    let before = files(&h.0);
+    h.run(&read, 1);
+    assert_eq!(files(&h.0), before);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn cancel() {
+    use std::{io::Write, process::Stdio};
+    let h = Home::new();
+    h.host("first", &["a"]);
+    h.run(BACKUP, 0);
+    h.host("second", &["a"]);
+    let before = files(&h.0);
+    let mut script = Command::new("/usr/bin/script");
+    let line = r#""$BIN" backup --project sync; echo status=$?"#;
+    #[cfg(target_os = "macos")]
+    script.args(["-q", "/dev/null", "/bin/sh", "-c", line]);
+    #[cfg(target_os = "linux")]
+    script.args(["-qc", line, "/dev/null"]);
+    let mut child = script
+        .env_clear()
+        .env("BIN", env!("CARGO_BIN_EXE_macaron"))
+        .env("SHELL", "/bin/sh")
+        .env("HOME", &h.0)
+        .env("PATH", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"n\n").unwrap();
+    let body = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(
+        body.contains("已取消备份，未发布快照")
+            && body.contains("status=1")
+            && !body.contains("结果不明"),
+        "{body}"
+    );
+    assert_eq!(files(&h.0), before);
+}

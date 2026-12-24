@@ -270,8 +270,7 @@ fn execute(req: &Request) -> Option<Value> {
             backup::locate(&store, &scope, &version, thread).map_err(|_| Access::Denied)
         })
         .ok()?;
-        if !history.degraded.is_empty()
-            || !history.gaps.is_empty()
+        if !history.gaps.is_empty()
             || (!images.contains(&thread) && history.records.iter().any(|r| !r.assets.is_empty()))
         {
             return None;
@@ -279,6 +278,7 @@ fn execute(req: &Request) -> Option<Value> {
         return Some(json!({"success":true,"data":{
             "threadId":thread,"title":info.title,"projectId":sync,"updatedAt":null,
             "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[version.device],
+                         "degradedMessageIndexParts":history.degraded,
                          "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
         }}));
     }
@@ -298,6 +298,7 @@ fn execute(req: &Request) -> Option<Value> {
         Some(c) => c,
         None => collect()?,
     };
+    let mut cancelled = false;
     let result = backup::publish(
         &mut store,
         backup::Request {
@@ -313,14 +314,23 @@ fn execute(req: &Request) -> Option<Value> {
         |e| e.position.kind == Kind::Inline && images.contains(&e.position.thread.as_str()),
         |notice| {
             let action = decide(req, notice);
+            cancelled = action == Decision::Cancel;
             if current() {
                 action
             } else {
                 Decision::Cancel
             }
         },
-    )
-    .ok()?;
+    );
+    if matches!(result, Err(backup::Error::Cancelled)) {
+        let error = if cancelled {
+            "已取消备份，未发布快照。"
+        } else {
+            "授权已变化，已停止备份，未发布快照。"
+        };
+        return Some(json!({"success":false,"error":error,"data":{"published":false}}));
+    }
+    let result = result.ok()?;
     let mut results = vec![];
     let mut total = 0usize;
     for (thread, reason) in &result.skipped {
@@ -374,6 +384,10 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             "会话 {}  快照 {}",
             data["threadId"], data["versions"][0]["snapshotId"]
         );
+        let degraded = &data["versions"][0]["degradedMessageIndexParts"];
+        if degraded != &json!([]) {
+            println!("消息索引降级，已读取校验通过的历史。受影响分段 {degraded}")
+        }
         if data["versions"][0]["queryOnly"] == true {
             println!("已遮盖，仅供查询")
         } else {
@@ -385,6 +399,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 println!("附件引用 {asset}")
             }
         }
+    } else if report["data"]["published"] == false {
+        eprintln!("{}", report["error"].as_str().unwrap());
     } else {
         let d = &report["data"];
         println!(
