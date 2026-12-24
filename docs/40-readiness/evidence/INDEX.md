@@ -12,7 +12,7 @@
 - [BKP-01 独立可读的备份版本](BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验) · BKP-01-01 本地对象与引用层通过，跨设备正式验收受阻。
 - [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层及[分段与问答索引](BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)通过，[BKP-02-02 采集前置层](BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)合成复验通过，正式验收受阻。
 - [MED-01 备份中的关联资源](MED-01-VERIFICATION.md#3-2026-12-24-b04-主线复验) · MED-01-01 Core 合成采集和离线读回通过，真实来源与正式验收受阻。
-- [SEC-01 敏感风险摘要](SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验) · SEC-01-01 Core 扫描层通过，正式验收受阻。
+- [SEC-01 敏感风险摘要](SEC-01-VERIFICATION.md#5-2026-12-24-sec01a-公开接口复验) · SEC-01-01、SEC-01-02 公开接口复验通过，正式验收受阻。
 - [REL-02 中断后的最终结果](REL-02-VERIFICATION.md) · REL-02-02 隔离测试设施，正式验收受阻
 - [REL-03 版本支持范围](REL-03-VERIFICATION.md#4-2026-12-24-b03-主线复验) · REL-03-01 合成判定层通过，跨版本实机验收受阻。
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
