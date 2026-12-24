@@ -207,3 +207,28 @@ fn packed_records_cover_structured_and_complete_block_values() {
         .unwrap()
         .contains(r#""password":"******""#));
 }
+
+#[test]
+fn split_hit_does_not_publish_a_suffix() {
+    let mut src = Memory::default();
+    let records:Vec<Record>=serde_json::from_value(json!([{"assets":[],"event":{
+        "type":"userMessage","content":[{"type":"text","text":"password=ABC"},{"type":"text","text":"DEF"}]
+    }}])).unwrap();
+    let split = segments::encode(fixture("").index.source, &records, 4096).unwrap();
+    let partial = persist(&mut src, &split);
+    let independent = persist(&mut src, &fixture("password=ABCDEF"));
+    let batch = defaults().prepare(&src, &[partial, independent]);
+    if let Ok(copy) = &batch.items[0] {
+        assert!(!copy.archive.messages[0].windows(3).any(|w| w == b"DEF"));
+    }
+    assert!(matches!(batch.items[0], Err(Skip::UnsafeRange)));
+    assert_eq!(batch.exit_code(), 1);
+    let copy = batch.items[1].as_ref().unwrap();
+    assert_eq!(copy.archive.messages, fixture("password=******").messages);
+    let mut dest = Memory::default();
+    let (_, source) = persist(&mut dest, &copy.archive);
+    let pin = put(&mut dest, &copy.receipt);
+    let opened = reopen(&dest, &pin, &source).unwrap();
+    assert_eq!(opened.query()[0].event["text"], "password=******");
+    assert!(matches!(opened.native_candidate(), Err(Skip::QueryOnly)));
+}

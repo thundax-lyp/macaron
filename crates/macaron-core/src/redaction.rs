@@ -104,11 +104,47 @@ pub fn reopen(
     })
 }
 
+// Check the unmodified projection before a masked prefix can hide a suffix.
+// A hit spanning independently serialized fields has no single raw interval.
+fn check_fragments(record: &Record) -> Result<(), Skip> {
+    let item = record.event.get("item").unwrap_or(&record.event);
+    if item["type"] != "userMessage" {
+        return Ok(());
+    }
+    let parts = item["content"].as_array().ok_or(Skip::Unsupported)?;
+    if parts.len() < 2 {
+        return Ok(());
+    }
+    let mut text = String::new();
+    let mut covered = Vec::new();
+    for part in parts.iter().filter(|p| p["type"] == "text") {
+        let fragment = part["text"].as_str().ok_or(Skip::Unsupported)?;
+        let base = text.len();
+        covered.extend(
+            ranges("", fragment)?
+                .into_iter()
+                .map(|r| base + r.start..base + r.end),
+        );
+        text.push_str(fragment);
+    }
+    let mut local = covered.into_iter();
+    for span in ranges("", &text)? {
+        let Some(hit) = local.find(|r| r.end > span.start) else {
+            return Err(Skip::UnsafeRange);
+        };
+        if hit.start > span.start || hit.end < span.end {
+            return Err(Skip::UnsafeRange);
+        }
+    }
+    Ok(())
+}
+
 fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<Copy, Skip> {
     let original = segments::read(store, root, source).map_err(|_| Skip::Integrity)?;
     if !original.degraded.is_empty() || original.records.iter().any(|r| !r.assets.is_empty()) {
         return Err(Skip::Unsupported);
     }
+    original.records.iter().try_for_each(check_fragments)?;
     let mut index: Index = decode(&checked(store, root)?).map_err(|_| Skip::Integrity)?;
     for s in [&source.thread, &source.snapshot, &source.revision] {
         if !ranges("", s)?.is_empty() {
