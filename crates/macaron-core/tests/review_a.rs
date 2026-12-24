@@ -1,8 +1,4 @@
-use macaron_core::{capture, objects, risk};
-#[path = "../src/review_a.rs"]
-mod review_a;
-use review_a::*;
-use risk::Category::*;
+use macaron_core::{capture, review_a::*, risk::Category::*};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
