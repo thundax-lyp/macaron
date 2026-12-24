@@ -7,6 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | BKP-01-01 | macOS arm64 本地目录，Core | 受阻 | [B02 目录链接复验](#6-2026-12-24-b02-目录链接复验) 对象与引用层通过，删除源目录后两个版本均可读 | 补完整快照、依赖封存和第二台断网设备独立选读 |
+| BKP-01-01 | Linux x86_64，Core 合成单项目，Local | 受阻 | [B08 元数据遮盖复验](#11-2026-12-24-b08-元数据遮盖复验)覆盖转义字符串按 JSON 字节数遮盖、两版副本离线读回、线程局部校验失败时独立保存、根路径单独变化时复用原版、历史消息路径原样读回、空轮次、转换前状态与时间比较、遮盖与授权副本读回 | 缺真实入口和另一台断网设备验证 |
 | BKP-01-02 | 独立导出 | 受阻 | 本轮未执行 | 补增量复用、双版本导出及恢复 |
 
 ## 2. 2026-12-24 B02
@@ -148,3 +149,187 @@ BKP-01-01，Core。沿用[第 5 轮](#5-2026-12-24-b02-集成复验)的隔离环
 ### 限制与复验
 
 本轮覆盖静态目录别名，不支持不受信任进程并发替换祖先目录。其余第 5 轮限制不变。
+
+## 7. 2026-12-24 B08 单项目快照复验
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | BKP-01-01，TEST-08 的 Core 层，沿用[第 6 轮](#6-2026-12-24-b02-目录链接复验)的可信本地目录前提，新增单项目采集结果、遮盖和按版本读回 |
+| 被测交付物 | 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，被测代码提交 `c44f34e6a6cedfb4f23e87db7d2c0ce711ee13ca`。验证在提交前的 `codex/b08` 工作树执行，下列三份 Rust 文件的 SHA-256 与该提交一致 |
+| [模块导出](../../../crates/macaron-core/src/lib.rs) | `cb794abc2f3f44ff3bb37c7d6664bea7dda28e369ca9ad7dc297f5e1770101af` |
+| [封存实现](../../../crates/macaron-core/src/backup.rs) | `17c1dcca995f46f2276c40f6ab585f4f49c07360d841975d385db6b657aff7be` |
+| [专项用例](../../../crates/macaron-core/tests/backup.rs) | `0b73ad4fb8e2e500d9b046dbca947653136d4be3db1fe67ad146a8df4f16e1b0` |
+| 原沙盒环境 | Linux x86_64，rustc 和 Cargo 1.99.1，仓库锁定依赖，Node.js 22.23.2，pnpm 12.15.0，无远端配置，网络受限 |
+| 隔离与样本 | 临时 CODEX_HOME，身份库 A、Local 目标和副本 B 分目录。合成项目 1 个，基础线程 1 个，首版 1 条带敏感字段及图片的记录，次版追加 1 轮。部分成功样本加 1 个未获图片读取授权的线程 |
+| 独立对照 | 预设遮盖文本与追加记录，重建期望事件序列及 SHA-256 和长度。独立生成 2×3 PNG 核对字节与摘要。可信作用域从调用方传入 |
+
+### 原沙盒执行与复跑
+
+1. 从指定克隆根执行 `source ../bin/dev.sh`，设置独立临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`，进入 `crates/`。用例每次新建随机临时目录，退出时清理。
+2. `cargo test --locked -p macaron-core --test backup` 初次 3 项失败，结构化复核将图片记作 `NonText`，整项被判 `Review(Unchecked)`。修正后保留结构化风险提示，核对图片槽数、位置、内容与显式许可，单独复核文本和遮盖副本。最终 3 通过、0 失败、0 忽略，退出 0。
+3. `cargo test --workspace --locked` 在 credential 停止，1 通过、4 失败、0 忽略。以 `cargo test --workspace --locked --no-fail-fast` 跑完，110 通过、9 失败、1 忽略，均退出 101。credential 和 web 各 4 项在本机监听时遇到 `Operation not permitted`，含子进程启动失败。parent 的 1 项留给 TypeScript 生命周期驱动。App Server 库、CLI 库及二进制单测和三个包文档测试共 6 个零测试目标。
+4. 余下 1 项失败为 `only_owned_process_is_reaped` 在 `provider.rs:192` 等待回收超时。`cargo test --locked -p macaron-core` 在此停止，62 通过、1 失败、0 忽略。`cargo test --locked -p macaron-core --test provider only_owned_process_is_reaped -- --exact` 复现 Timeout，1 失败、6 过滤，两次退出 101。原因未确定。
+5. `cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings` 均退出 0。回根目录执行 `pnpm check:repo`，结构、1,055 个本地链接及 Prettier 通过，`test:ci` 的 checks、prettier、review-context 三个测试文件均退出 1，文件级汇总 0 通过、3 失败、0 跳过，未给出具体子用例错误。单跑 review-context 仍退出 1。两条拟提交标题经 `pnpm check:commit --title` 校验通过。
+
+### Linux SSH 复验（MASTER）
+
+MASTER 经授权通过 Linux SSH 在提交前的同一工作树执行复验，三份 Rust 文件及当时的三份文档均与原沙盒最终验证时一致。从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`，启用 `pipefail` 后运行 `pnpm run ci`，退出 0，Rust 无失败，TS 跳过 1 项。此结果仅适用于该次 SSH 运行，原沙盒超时原因未确定。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 两版 | 正向 | 无变化复用，追加后独立选择 | 首次退出语义 0，重复保存引用相同，复制后按新旧顺序分别读到 2、1 条记录，清单、事件及图片摘要相符，索引无降级 | 通过 | offline_two_versions |
+| BKP-01-01 保密与完整性 | 反向 | 遮盖且拒绝错配，缺图不能成功读回 | 遍历全部目标文件未见合成敏感原文，两版均标记遮盖。混用两版清单、错误项目或线程均拒绝。删除副本 PNG 后读取失败 | 通过 | offline_two_versions |
+| BKP-01-01 复核与缺口 | 反向 | 拒绝不变，禁止未授权依赖，部分成功非零 | 取消、暂停和越权未写入，已有版本取消前后全目录字节一致。确认缺失及未许可图片均无版本、返回码 1。双线程仅发布 1 个，重开缺口计数 1，未写入被跳过文本，返回码 1 | 通过 | refusal_and_gaps |
+| BKP-01-01 发布保护 | 反向 | 故障不移动旧引用，竞争不覆盖，未知不重发 | 第 4 次对象写入失败，交换 0 次。竞争返回 Conflict。交换已生效但丢失回执时返回 Unknown 和原版本定位，交换仅 1 次 | 通过 | failure_race_and_lost_ack |
+
+### 写入与恢复读回
+
+| 操作与目标别名 | 请求结果与完成通知 | 退出或中断位置 | 重启前读回 | 重开后独立读回 | 重试与副作用 |
+|---|---|---|---|---|---|
+| A 保存后复制 Local 到空目录 B | 两版发布成功 | 丢弃源句柄、身份目录和源库 | 无变化复用首版 | B 重开，按可信项目与设备定位，由 reader 再核对版本回执、记录和附件 | 无源库访问，无重复版本 |
+| A 失败、竞争、丢回执 | Denied、Conflict、Unknown | 对象写入、条件交换、交换后 | 失败后目录仅首版可见 | 分别重开核对首版、赢家和丢回执版，最终仅这 3 版可见 | 未重发，失败或竞争留下的不可变对象不可按版本选择 |
+
+### 限制与复验
+
+仅同机隔离目录重开，调用方须验证目标、主体和作用域，持有授权至发布完成。单项目按完整线程封存，图片未做 OCR。未联调真实 Provider、CLI 退出码、跨进程任务日志恢复或第二台断网设备，未检验掉电、垃圾回收、正式导出和原生恢复。BKP-01-02 未执行。BKP-01 正式验收仍受阻。
+
+## 8. 2026-12-24 B08 业务版本与首发重试复验
+
+### 版本与验证条件
+
+BKP-01-01，TEST-08，Linux x86_64 Core。main 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，PR #32 的 `codex/b08` 从 `36395e0606211ccfd45307d41d1eaf040f95ed11` 返修，被测代码对应提交 `b6600f085f6955d55a7b50876cd2a2fa6e14e240`。按工作树 SHA-256 定位本轮构建。
+
+| 文件 | SHA-256 |
+|---|---|
+| [封存实现](../../../crates/macaron-core/src/backup.rs) | `6fb07f3dcf35999a2449e0575e8631e7153c0342ab2f2399b28a637fffba4e12` |
+| [专项用例](../../../crates/macaron-core/tests/backup.rs) | `626abf1c9edb6058c149e463cd1255350e40057e355240db578affca28933d4f` |
+
+沿用[第 7 轮](#7-2026-12-24-b08-单项目快照复验)的工具版本、模块导出、隔离目录、合成历史及 PNG 对照。新增等长合成赋值、四组项目名与线程标题及归档状态、仅元数据命中、空仓首发故障和陌生目录。仅使用测试比较材料，无真实凭证、宿主会话和远端访问。
+
+### 执行与复跑
+
+1. 每条 Shell 在仓库根执行 `source ../bin/dev.sh`，设置 `export CODEX_HOME=$(mktemp -d) CARGO_NET_OFFLINE=true`，退出清理临时目录。进入 `crates/` 执行 `cargo test --locked -p macaron-core --test backup`。旧实现加前三项回归，3 通过、3 失败，退出 101。等长变化和项目改名均未置 changed，重开首发返回 Storage(Conflict)。修复后 6 通过。扩测首次编译报 E0502，明确闭包的项目借用类型后复跑。
+2. 最终工作树执行 `cargo test --locked -p macaron-core --lib backup::`，1 通过、1 过滤。上述 backup 集成测试 8 通过、0 失败、0 忽略。`cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings` 均退出 0。
+3. 根目录两条拟提交标题通过 `pnpm check:commit --title`。`pnpm check:repo` 退出 1，结构、1,058 个本地链接及 Prettier 通过，`test:ci` 的 checks、prettier、review-context 三个测试文件均退出 1，文件级 0 通过、3 失败、0 跳过，未报告具体子用例原因。
+
+### Linux SSH 复验（MASTER）
+
+MASTER 在本轮代码提交前的同一工作树中，从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true` 运行 `pnpm run ci`，退出 0。治理测试 12 通过，Rust 125 通过、0 失败、1 忽略、6 个测试套件为零测试，TS 31 通过、1 跳过。原沙盒的 `test:ci` 失败原因仍未确定。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 [等长变化](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042745141) | 正反 | 遮盖相同也区分原始变化，重试不写 | 两次均读得五个星号的赋值，版本数 2。各自重试版本和全目录字节不变，未检出合成值、原始 entries 的公开摘要或比较密钥字节。HMAC-SHA256 标准向量一致 | 本层通过 | equal_masks_distinct_versions、comparison_tag_matches_rfc4231_case_one |
+| BKP-01-01 [元数据](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042745145) | 正反 | 项目改名、线程改标题、归档分别发布，运行状态不推进版本 | 共 4 版，变更更新时间及运行状态均复用，副本逆序核对项目名、有序根、线程标题、归档、事件和 PNG，越权读元数据 Denied | 本层通过 | metadata_versions |
+| BKP-01-01 元数据风险 | 正反 | 正文清洁时仍提示并限制原生使用 | 项目标题和线程名共 2 次命中，取消后空仓，确认后两字段各 14 个星号，等长改名另存，重试复用，两版 reader 均标记遮盖，未见原值和排除的环境字段 | 本层通过 | sensitive_metadata_is_query_only |
+| BKP-01-01 首发中断 | 正反 | 已核验未完成首发可重试，失引用和陌生仓拒写 | 第 4 次 put 返回 Denied，交换 0 次。重开后错误目标或密钥均 Conflict，正确绑定可发布。删除真实引用、陌生文件、伪造意图均 Conflict，拒绝前后目录字节相同 | 本层通过 | retry_first_publication |
+| BKP-01-01 竞争与丢回执 | 反 | 仅赢家可见，未知不重放 | 首发赢家仅交换 1 次，Unknown 携带的版本与重开清单一致，竞争者和再次首发均 Conflict。已有版本故障、竞争和丢回执后仍仅首版、赢家和丢回执版可见 | 本层通过 | first_race_and_unknown、failure_race_and_lost_ack |
+| BKP-01-01 原有保护 | 正反 | 保持第 7 轮两版及拒绝断言 | 源库销毁后两版读回、错配和缺图拒绝、取消暂停、未授权图片、部分成功及缺口计数均符合原预期 | 本层通过 | offline_two_versions、refusal_and_gaps |
+
+### 写入与恢复读回
+
+首发对象失败后销毁故障句柄，Local 非空，设备引用 Missing。重新复核相同绑定和未关闭的意图后用新操作 ID 发布，独立读回事件与图片。元数据样本复制后销毁身份目录、源库与合成输入，仅凭副本、可信作用域和已发布版本读回，不需要比较密钥。
+
+### 限制与复验
+
+调用方须独立保管设备与目标绑定的稳定随机比较密钥。归档可观察同一绑定下的版本相等性和遮盖长度。元数据仅保留项目名称、标题、有序根与归档以及线程名称、标题和归档，命中字符串整字段遮盖。首发关闭标记在条件交换前写入，关闭后中断或结果不明须人工核对，不自动重发。依赖可信 Local 目录及不可变对象，未覆盖恶意目录回滚、密钥轮换、旧试验清单迁移和掉电。第 7 轮的真实入口、第二台断网设备和 BKP-01-02 缺口仍在，正式验收受阻。
+
+## 9. 2026-12-24 B08 轮次封存复验
+
+### 版本与验证条件
+
+BKP-01-01，TEST-08，Linux x86_64 Core。PR #32 第二轮返修，main 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，`codex/b08` 被测代码提交 `c99a56ef072378af9eb91935248cf0842dfba8cf`（父提交 `2cdbcf85b4544f66d735054a3eb178ecd73d091c`）。沿用[第 8 轮](#8-2026-12-24-b08-业务版本与首发重试复验)的工具链、Local 隔离目录、合成历史及图片对照，基础轮次显式设为 completed。截至被测代码提交，相对 main 基线累计变更 6 个文件，新增 1,646 行、删除 7 行，其中封存实现 804 行、专项用例 744 行。未访问真实会话、凭证或远端。
+
+| 文件 | SHA-256 |
+|---|---|
+| [封存实现](../../../crates/macaron-core/src/backup.rs) | `2776167c3e1d99cc4faf3643312f393244d48a54b64a6dd92dc6fa6f4e1ffce4` |
+| [专项用例](../../../crates/macaron-core/tests/backup.rs) | `4ea0a0b46cd6efefc0521c03dcc7ed54d2adb4b6c5a7d57366f962dff5fb289d` |
+
+### 执行与复跑
+
+每条 Shell 从仓库根执行 `source ../bin/dev.sh`，验证使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`，退出清理。进入 `crates/`，rustc 和 Cargo 均为 1.99.1。
+
+1. 旧实现加回归执行 `cargo test --locked -p macaron-core --test backup turn_versions`，追加独立 ID 的 interrupted 空页时 changed 为 false，1 失败、8 过滤，退出 101。
+2. 保留轮次修复后执行 `cargo test --locked -p macaron-core --test backup roots_are_snapshot_only`，仅交换根顺序即触发发布，1 失败、10 过滤，退出 101。分离路径封存与业务比较后同命令通过。
+3. 合并修复后执行 `cargo test --locked -p macaron-core --lib backup::`，1 通过、1 过滤。`cargo test --locked -p macaron-core --test backup` 11 通过、0 失败、0 忽略。`cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings` 均退出 0。
+4. 合并标题通过根目录 `pnpm check:commit --title`。原沙盒在轮次修复阶段运行 `pnpm check:repo` 退出 1，结构、1,061 个本地链接及 Prettier 通过，`test:ci` 的 checks、prettier、review-context 三个文件均退出 1，文件级 0 通过、3 失败、0 跳过，未给出子用例原因。路径修复后单独运行 `node scripts/checks/repository.mjs`，结构与 1,062 个本地链接通过，沙盒内未重跑 `test:ci`，失败原因未明。
+
+MASTER 在 Linux SSH 环境中对本轮代码提交前的同一工作树执行全量复验。从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true` 运行 `pnpm run ci`，退出 0。治理测试 12 通过，Rust 128 通过、0 失败、1 忽略、6 个测试套件为零测试，TS 31 通过、1 跳过。
+
+### 逐项实测与写入读回
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 轮次变化 | 正向 | 记录不变，三次变化分别发布，重复保存复用 | 首版 completed、startedAt 为 10，追加 extra 空轮次，再仅改首轮为 failed，再仅改时间为 11。共 4 版，每版重试 changed 均为 false | 本层通过 | turn_versions |
+| BKP-01-01 副本 | 正反 | 脱源按版本读回，拒绝越权 | 复制后销毁源库、身份目录和输入，重开逆序核对轮次顺序、状态、时间及空轮次缺失时间。每版均只读得原事件和 PNG，清单无 items，撤销线程授权后 Denied | 本层通过 | turn_versions、verify |
+| BKP-01-01 仅空轮次 | 正反 | 无事件时仍复核，遮盖前比较，不泄露原值 | completedAt 合成敏感文本命中 1 次，取消后空仓。等长变化发布两版，重试复用。重开两版均为 14 个星号、durationMs 为 42，reader 标记遮盖且记录为空。全目录未见原文、排除字段值或 items。时间对象和敏感 ID 均 Invalid，目录字节不变 | 本层通过 | turn_only_mask |
+| BKP-01-01 [根路径与版本](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042841600) | 反向 | 按[同步设计 §2](../../30-designs/SYNC-DESIGN.md#2-计算输入)复用原版 | 交换根顺序、改变路径写法、更换绑定、增加敏感根均返回首版，changed 为 false，全目录字节不变。敏感根仍提示 1 次 | 本层通过 | roots_are_snapshot_only |
+| BKP-01-01 新增轮次 | 正向 | 发布新根并保留消息路径 | 追加含新路径的消息后共两版。重开逐条核对两版事件，旧消息路径原样保留。首版根顺序不变，第二版封存新根，敏感根为 14 个星号，仅第二版标记遮盖，目录未见合成敏感值 | 本层通过 | roots_are_snapshot_only |
+
+### 限制与复验
+
+路径参与复核和遮盖回执，业务比较排除项目根及其遮盖计数。仅变更绑定时沿用原版封存的根。轮次仅封存有序 ID、终态、startedAt、completedAt 和 durationMs。时间保留整数或经扫描的文本，时长为整数，不推算缺值。未核验扩展载荷不随轮次复制。旧清单缺失轮次信息时不补造，未实测旧库迁移。第 8 轮其余保护用例复跑通过。仅同机隔离副本，真实采集、CLI、第二台断网设备和 BKP-01-02 仍待验证，正式验收受阻。
+
+## 10. 2026-12-24 B08 线程跳过复验
+
+### 版本与验证条件
+
+BKP-01-01，TEST-08，PR #32 独立评审 P2，需求第 113 行。Linux x86_64 Core，Rust 和 Cargo 1.99.1，Node.js 22.23.2，pnpm 12.15.0。main 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，`codex/b08` 第三轮返修代码提交 `d95fc51666385aceec6ad918a6c8c97504b221fd`。验证在父提交 `66ea13e98e60667b0c948e9eefd887034a9cec7f` 上应用本轮修复后的工作树中完成。沿用[第 9 轮](#9-2026-12-24-b08-轮次封存复验)合成历史、图片和隔离 Local 目录。每条 shell 在根目录先执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`。未访问真实会话或凭证。
+
+| 文件 | SHA-256 |
+|---|---|
+| crates/macaron-core/src/backup.rs | `e8a32a3138c2e4912a836f18753ffa75d37d17c60641eb02cc3601a9392c8b4c` |
+| crates/macaron-core/tests/backup.rs | `8ce2bbc1ab5ee49c595bace60c435b10b1533d1966c15aeed3b69382611c3ec0` |
+
+### 命令与结果
+
+前 3 项在 crates 目录执行。
+
+1. 旧实现执行 `cargo test --locked -p macaron-core --test backup invalid_thread_is_skipped`，敏感轮次 ID 导致整体返回 `Invalid`，1 失败、11 过滤。
+2. 修复后 `cargo test --locked -p macaron-core --test backup` 12 通过、0 失败、0 忽略。`cargo test --locked -p macaron-core --lib backup::` 1 通过、1 过滤。
+3. 首次 `cargo fmt --all -- --check` 报两处导入顺序差异，按项目格式修正后复跑通过。`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+4. 原沙盒在根目录运行 `pnpm check:commit --title` 通过。`pnpm check:repo` 退出 1，结构、1,063 个本地链接与 Prettier 通过，`test:ci` 的 checks、prettier、review-context 文件级 0 通过、3 失败、0 跳过，未显示子用例原因。失败原因未明。
+5. MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树复验。从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true` 运行 `pnpm run ci`，退出 0。治理测试 12 通过，Rust 129 通过、0 失败、1 忽略、6 个测试套件为零测试，TS 31 通过、1 跳过。
+
+### 逐项实测与写入读回
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 独立保存 | 正向 | 跳过首个线程 B 后仍保存 A | 三组均重开 Local，A 逐条事件、摘要与图片字节相符，清单缺口 1 | 本层通过 | invalid_thread_is_skipped |
+| BKP-01-01 局部错误 | 反向 | B 不发布，重试保留缺口 | 敏感轮次 ID 报 InvalidTurns，数组标题或名称报 InvalidMetadata。B 定位拒绝，逐文件未见三种排除标记。首发及重试 exit_code() 均为 1，重试原因与版本相同，目录字节不变 | 本层通过 | invalid_thread_is_skipped |
+| BKP-01-01 全跳过 | 反向 | 不发布空版本 | 第 9 轮的时间对象与敏感 ID 两例现均跳过唯一线程，返回码 1，无版本、无写入 | 本层通过 | turn_only_mask |
+| BKP-01-01 项目边界 | 反向 | 整体拒绝 | B 标题非法且项目不符返回 Denied，项目标题非法返回 Invalid，均未进入确认，目标为空 | 本层通过 | refusal_and_gaps |
+
+仅验证 Core 返回值与同机副本。含本轮补证文档的工作树相对 main 累计 6 文件，新增 1,804 行、删除 7 行。真实采集、CLI 进程退出状态、第二台断网设备与 BKP-01-02 仍待验证，验收受阻。
+
+## 11. 2026-12-24 B08 元数据遮盖复验
+
+### 版本与验证条件
+
+BKP-01-01，TEST-08，PR #32 自审 P2，需求第 108 行。main 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，被测版本为 `codex/b08` 的 `26dd25629ccd99172aa154ddf30862bb2c8eaa40` 加本轮工作树改动，对应代码提交 `3c45ce3ba0faf347e562759772f7d69431304622`。沿用[第 10 轮](#10-2026-12-24-b08-线程跳过复验)的 Linux x86_64 Core、工具版本、合成数据与隔离方式。每条 shell 从根目录执行 `source ../bin/dev.sh`，测试使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`。
+
+- `crates/macaron-core/src/backup.rs` SHA-256 为 `1cec9ea1829761005c05739cf69fc6793196679cdb9524912d87aac4e6a384b3`。
+- `crates/macaron-core/tests/backup.rs` SHA-256 为 `5eee40f54e502d9bdaf87331ea67008a27148c2ca051624eca26b05a9d8b1102`。
+
+### 命令与结果
+
+在 crates 目录执行。旧实现加回归用例运行 `cargo test --locked -p macaron-core --test backup escaped_metadata_offline`，反斜杠样本预期 20 个星号，实得 19 个，1 失败、12 过滤。修复后 `cargo test --locked -p macaron-core --test backup` 13 通过，`cargo test --locked -p macaron-core --lib backup::` 1 通过、1 过滤，均 0 失败、0 忽略。`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+
+### 逐项实测与写入读回
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 遮盖范围 | 正向 | 命中字符串整字段按清单 JSON 字节数替换，扣除两侧定界引号，根路径逐项处理 | 项目标题含反斜杠、单个根含引号、线程标题含换行，各为 20 个星号。轮次结束时间含三种转义与汉字，为 23 个星号。线程名从普通命中到含控制字符，分别为 14、20 个星号 | 本层通过 | escaped_metadata_offline |
+| BKP-01-01 副本读回 | 正向 | 去除源目录后独立选读两版，未命中值不变 | 仅从同机 Local 副本逆序读回两版。项目名、相邻根、轮次开始时间均保留原值，空轮次无消息，两版均标记仅供查询 | 本层通过 | escaped_metadata_offline |
+| BKP-01-01 泄漏与误写保护 | 反向 | 引号及换行后的尾段也不落盘，取消不写入 | 两次提示各计 5 处，源线程名不变，逐文件未见合成命中标记和尾段。取消后目标为空，敏感轮次 ID 仍跳过 | 本层通过 | escaped_metadata_offline、sensitive_metadata_is_query_only、turn_only_mask |
+
+原沙盒在根目录执行 `pnpm check:commit --title` 校验候选标题通过。`pnpm check:repo` 的结构、1,064 个本地链接和 Prettier 通过，`test:ci` 的 checks、prettier、review-context 文件级 0 通过、3 失败、0 跳过，退出 1。单跑 `node scripts/checks/prettier.test.mjs` 两项均报 `spawnSync … EPERM`，其余两文件原因未确认。
+
+MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树复验。从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true` 运行 `pnpm run ci`，退出 0。治理测试 12 通过，Rust 130 通过、0 失败、1 忽略、6 个测试套件为零测试，TS 31 通过、1 跳过。
+
+本轮仅验证已命中的元数据与现有失败保护，未扩大识别规则。含本轮补证文档的工作树相对 main 累计 6 文件，新增 1,893 行、删除 7 行。真实采集、CLI、第二台断网设备和 BKP-01-02 仍未验证，验收受阻。
