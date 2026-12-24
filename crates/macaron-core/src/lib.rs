@@ -1,6 +1,7 @@
 //! Session Sync domain and storage boundary.
 
 pub mod contracts;
+pub mod provider;
 
 /// Format a component's version line using the shared workspace version.
 pub fn version_line(component: &str) -> Option<String> {
