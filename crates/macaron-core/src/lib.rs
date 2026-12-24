@@ -5,6 +5,7 @@ pub mod contracts;
 pub mod local;
 pub mod objects;
 pub mod provider;
+pub mod redaction;
 pub mod risk;
 pub mod segments;
 pub mod storage;
