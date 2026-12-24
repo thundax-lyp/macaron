@@ -203,80 +203,87 @@ impl Summary {
 
     // Consume a recognized assignment and its value together, so a prefixed
     // literal is counted once. Never join distinct fields or history items.
-    fn text(&mut self, mut s: &str) {
-        while !s.is_empty() {
-            if let Some(rest) = s.strip_prefix("-----BEGIN ") {
-                if let Some(end) = rest
-                    .get(..rest.floor_char_boundary(rest.len().min(48)))
-                    .and_then(|r| r.find("-----"))
-                {
-                    if matches!(
-                        &rest[..end],
-                        "PRIVATE KEY"
-                            | "RSA PRIVATE KEY"
-                            | "EC PRIVATE KEY"
-                            | "OPENSSH PRIVATE KEY"
-                            | "ENCRYPTED PRIVATE KEY"
-                            | "DSA PRIVATE KEY"
-                    ) {
-                        self.hit(Category::PrivateKey);
-                        s = &rest[end + 5..];
-                        continue;
-                    }
-                }
-            }
-            let n = s
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                .count();
-            if n == 0 {
-                s = &s[s.chars().next().unwrap().len_utf8()..];
-                continue;
-            }
-            let word = &s[..n];
-            s = &s[n..];
-            let key = word.strip_prefix("--").unwrap_or(word);
-            let bearer = key.eq_ignore_ascii_case("bearer");
-            let rest = s
-                .strip_prefix(['\'', '"'])
-                .unwrap_or(s)
-                .trim_start_matches([' ', '\t']);
-            let rhs = if (bearer || word.starts_with("--")) && s.starts_with([' ', '\t']) {
-                Some(rest)
-            } else {
-                rest.strip_prefix(['=', ':'])
-            };
-            if let (Some(kind), Some(rhs)) = (label(key), rhs) {
-                let rhs = rhs.trim_start_matches([' ', '\t']);
-                let value = if let Some(inner) = rhs.strip_prefix(['\'', '"']) {
-                    inner
-                        .split([rhs.chars().next().unwrap(), '\n'])
-                        .next()
-                        .unwrap()
-                } else {
-                    rhs.split(|c: char| c.is_whitespace() || ",;'\"&)]}".contains(c))
-                        .next()
-                        .unwrap()
-                };
-                if plausible(value, kind)
-                    && !value.starts_with(['=', '>'])
-                    && !value
-                        .split_once('=')
-                        .is_some_and(|(k, _)| label(k).is_some())
-                {
-                    self.hit(kind);
-                    s = &rhs[usize::from(rhs.starts_with(['\'', '"'])) + value.len()..];
+    fn text(&mut self, s: &str) {
+        locate("", s, |kind, _| self.hit(kind));
+    }
+}
+pub(crate) fn locate<'a>(name: &str, mut s: &'a str, mut hit: impl FnMut(Category, &'a str)) {
+    if let Some(kind) = label(name).filter(|k| plausible(s, *k)) {
+        hit(kind, s);
+        return;
+    }
+    while !s.is_empty() {
+        if let Some(rest) = s.strip_prefix("-----BEGIN ") {
+            if let Some(end) = rest
+                .get(..rest.floor_char_boundary(rest.len().min(48)))
+                .and_then(|r| r.find("-----"))
+            {
+                if matches!(
+                    &rest[..end],
+                    "PRIVATE KEY"
+                        | "RSA PRIVATE KEY"
+                        | "EC PRIVATE KEY"
+                        | "OPENSSH PRIVATE KEY"
+                        | "ENCRYPTED PRIVATE KEY"
+                        | "DSA PRIVATE KEY"
+                ) {
+                    hit(Category::PrivateKey, &s[..11 + end + 5]);
+                    s = &rest[end + 5..];
                     continue;
                 }
             }
-            if prefixed(word, &["sk-", "AIza", "AKIA"]) {
-                self.hit(Category::ApiKey);
-            } else if prefixed(
-                word,
-                &["ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "xoxp-"],
-            ) {
-                self.hit(Category::Token);
+        }
+        let n = s
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            .count();
+        if n == 0 {
+            s = &s[s.chars().next().unwrap().len_utf8()..];
+            continue;
+        }
+        let word = &s[..n];
+        s = &s[n..];
+        let key = word.strip_prefix("--").unwrap_or(word);
+        let bearer = key.eq_ignore_ascii_case("bearer");
+        let rest = s
+            .strip_prefix(['\'', '"'])
+            .unwrap_or(s)
+            .trim_start_matches([' ', '\t']);
+        let rhs = if (bearer || word.starts_with("--")) && s.starts_with([' ', '\t']) {
+            Some(rest)
+        } else {
+            rest.strip_prefix(['=', ':'])
+        };
+        if let (Some(kind), Some(rhs)) = (label(key), rhs) {
+            let rhs = rhs.trim_start_matches([' ', '\t']);
+            let value = if let Some(inner) = rhs.strip_prefix(['\'', '"']) {
+                inner
+                    .split([rhs.chars().next().unwrap(), '\n'])
+                    .next()
+                    .unwrap()
+            } else {
+                rhs.split(|c: char| c.is_whitespace() || ",;'\"&)]}".contains(c))
+                    .next()
+                    .unwrap()
+            };
+            if plausible(value, kind)
+                && !value.starts_with(['=', '>'])
+                && !value
+                    .split_once('=')
+                    .is_some_and(|(k, _)| label(k).is_some())
+            {
+                hit(kind, value);
+                s = &rhs[usize::from(rhs.starts_with(['\'', '"'])) + value.len()..];
+                continue;
             }
+        }
+        if prefixed(word, &["sk-", "AIza", "AKIA"]) {
+            hit(Category::ApiKey, word);
+        } else if prefixed(
+            word,
+            &["ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "xoxp-"],
+        ) {
+            hit(Category::Token, word);
         }
     }
 }
