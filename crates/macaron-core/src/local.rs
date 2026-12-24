@@ -1,0 +1,266 @@
+//! Flat, private local directory. Requires cooperative writers, stable ancestors,
+//! directory locks and atomic same-directory rename. No network filesystem or
+//! hostile concurrent filesystem mutation support.
+use crate::{
+    contracts::{Failure, LogicalThreadId, Revision, Storage},
+    storage::{Capabilities, Error, Key, ObjectStore, Reference},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+};
+
+type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn failure(e: io::Error) -> Error {
+    use io::ErrorKind::*;
+    match e.kind() {
+        PermissionDenied | ReadOnlyFilesystem => Error::Denied,
+        Unsupported => Error::Unsupported,
+        AlreadyExists => Error::Conflict,
+        _ => Error::Unknown,
+    }
+}
+
+fn validate(s: &str) -> Result<()> {
+    if matches!(s, "" | "." | "..") || s.contains(['/', '\\', '\0']) {
+        return Err(Error::Denied);
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+enum Target {
+    Named(String),
+    Archive(String, String),
+}
+
+impl Target {
+    fn from_key(key: &Key) -> Result<Self> {
+        Ok(match key {
+            Key::Named(s) => {
+                validate(s)?;
+                Self::Named(s.clone())
+            }
+            Key::Archive(r) => {
+                validate(&r.logical_thread_id.0)?;
+                validate(&r.source_revision)?;
+                Self::Archive(r.logical_thread_id.0.clone(), r.source_revision.clone())
+            }
+        })
+    }
+
+    fn into_key(self) -> Key {
+        match self {
+            Self::Named(s) => Key::Named(s),
+            Self::Archive(id, source_revision) => Key::Archive(Revision {
+                logical_thread_id: LogicalThreadId(id),
+                source_revision,
+            }),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    name: String,
+    version: u64,
+    target: Target,
+}
+
+pub struct Local {
+    root: PathBuf,
+    interrupt: bool,
+    lose_ack: bool,
+}
+
+fn check_directory(root: &Path) -> Result<()> {
+    for path in root.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        if !fs::symlink_metadata(path).map_err(failure)?.is_dir() {
+            return Err(Error::Denied);
+        }
+    }
+    Ok(())
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => fs::read(path).map_err(failure),
+        Ok(_) => Err(Error::Denied),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Error::Missing),
+        Err(e) => Err(failure(e)),
+    }
+}
+
+struct Stage(PathBuf);
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl Local {
+    /// Open an existing directory. Resolve trusted system aliases (e.g. /tmp)
+    /// before supplying the path. Never initialize a missing store implicitly.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        if !cfg!(unix) {
+            return Err(Error::Unsupported);
+        }
+        let root = std::path::absolute(root).map_err(failure)?;
+        // Strip trailing separators without resolving links or parent components.
+        let root: PathBuf = root.components().collect();
+        if root.components().any(|c| c == Component::ParentDir) {
+            return Err(Error::Denied);
+        }
+        check_directory(&root)?;
+        Ok(Self {
+            root,
+            interrupt: false,
+            lose_ack: false,
+        })
+    }
+
+    /// Test fault: abandon the next staged write before publication.
+    #[doc(hidden)]
+    pub fn interrupt_next_write(&mut self) {
+        self.interrupt = true;
+    }
+
+    #[doc(hidden)]
+    pub fn lose_next_ack(&mut self) {
+        self.lose_ack = true;
+    }
+
+    fn object(&self, key: &Key) -> Result<PathBuf> {
+        let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
+        Ok(self.root.join(format!("obj-{:x}", Sha256::digest(encoded))))
+    }
+
+    fn reference(&self, name: &str) -> Result<PathBuf> {
+        validate(name)?;
+        Ok(self.root.join(format!("ref-{:x}", Sha256::digest(name))))
+    }
+
+    // Each operation owns its own descriptor. Drop releases the lock on all exits.
+    fn writer(&self) -> Result<File> {
+        check_directory(&self.root)?;
+        let dir = File::open(&self.root).map_err(failure)?;
+        dir.lock().map_err(failure)?;
+        Ok(dir)
+    }
+
+    fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
+        // A crashed writer may leave an unowned file. Never reuse or remove it.
+        let mut index = 0u64;
+        let (mut file, stage) = loop {
+            let temp = self.root.join(format!(".pending-{index}"));
+            match File::create_new(&temp) {
+                Ok(file) => break (file, Stage(temp)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    index = index.checked_add(1).ok_or(Error::Unknown)?;
+                }
+                Err(e) => return Err(failure(e)),
+            }
+        };
+        if std::mem::take(&mut self.interrupt) {
+            file.write_all(&bytes[..bytes.len() / 2]).map_err(failure)?;
+            return Err(Error::Unknown);
+        }
+        file.write_all(bytes).map_err(failure)?;
+        file.sync_all().map_err(failure)?;
+        drop(file);
+        fs::rename(&stage.0, path).map_err(failure)?;
+        dir.sync_all().map_err(|_| Error::Unknown)?;
+        if std::mem::take(&mut self.lose_ack) {
+            return Err(Error::Unknown);
+        }
+        Ok(())
+    }
+}
+
+impl ObjectStore for Local {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            read: true,
+            write: true,
+            conditional: true,
+        }
+    }
+
+    fn is_empty(&self) -> Result<bool> {
+        check_directory(&self.root)?;
+        Ok(fs::read_dir(&self.root)
+            .map_err(failure)?
+            .next()
+            .transpose()
+            .map_err(failure)?
+            .is_none())
+    }
+
+    fn get(&self, key: &Key) -> Result<Vec<u8>> {
+        check_directory(&self.root)?;
+        read(&self.object(key)?)
+    }
+
+    fn put(&mut self, key: &Key, bytes: &[u8]) -> Result<()> {
+        let dir = self.writer()?;
+        let path = self.object(key)?;
+        match read(&path) {
+            Ok(old) if old == bytes => Ok(()),
+            Ok(_) => Err(Error::Conflict),
+            Err(Error::Missing) => self.publish_file(&dir, &path, bytes),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn read_ref(&self, name: &str) -> Result<Reference> {
+        check_directory(&self.root)?;
+        let data = read(&self.reference(name)?)?;
+        let record: Record = serde_json::from_slice(&data).map_err(|_| Error::Unknown)?;
+        if record.name != name || record.version == 0 {
+            return Err(Error::Unknown);
+        }
+        let object = record.target.into_key();
+        Target::from_key(&object)?;
+        Ok(Reference {
+            version: record.version,
+            object,
+        })
+    }
+
+    fn compare_exchange(&mut self, name: &str, expected: Option<u64>, object: &Key) -> Result<()> {
+        let dir = self.writer()?;
+        let current = match self.read_ref(name) {
+            Ok(r) => Some(r.version),
+            Err(Error::Missing) => None,
+            Err(e) => return Err(e),
+        };
+        if current != expected {
+            return Err(Error::Conflict);
+        }
+        self.get(object)?;
+        let record = Record {
+            name: name.to_owned(),
+            version: expected
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or(Error::Conflict)?,
+            target: Target::from_key(object)?,
+        };
+        let bytes = serde_json::to_vec(&record).map_err(|_| Error::Unknown)?;
+        self.publish_file(&dir, &self.reference(name)?, &bytes)
+    }
+}
+impl Storage for Local {
+    type Content = Vec<u8>;
+    fn read(&self, revision: &Revision) -> Result<Self::Content, Failure> {
+        Ok(self.get(&Key::Archive(revision.clone()))?)
+    }
+    fn publish(&mut self, revision: &Revision, content: &Self::Content) -> Result<(), Failure> {
+        Ok(self.put(&Key::Archive(revision.clone()), content)?)
+    }
+}

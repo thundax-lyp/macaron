@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod contracts;
+pub mod local;
 pub mod objects;
 pub mod provider;
 pub mod risk;

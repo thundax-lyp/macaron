@@ -1,0 +1,229 @@
+#![cfg(unix)]
+use macaron_core::{
+    contracts::{Failure, LogicalThreadId, Revision, Storage, WriteAttempt},
+    local::Local,
+    objects::ObjectRef,
+    storage::{Error::*, Key, ObjectStore},
+};
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    os::unix::fs::symlink,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static ID: AtomicUsize = AtomicUsize::new(0);
+        let n = ID.fetch_add(1, Ordering::Relaxed);
+        let name = format!("macaron-local-{}-{n}", std::process::id());
+        let path = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn open(&self) -> Local {
+        Local::open(&self.0).unwrap()
+    }
+    fn files(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(&self.0).unwrap();
+        entries.map(|e| e.unwrap().path()).collect()
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+fn key(data: &[u8]) -> Key {
+    ObjectRef::seal(data).key()
+}
+fn check(s: &Local, name: &str, version: u64, data: &[u8]) {
+    let r = s.read_ref(name).unwrap();
+    assert_eq!(r.version, version);
+    assert_eq!(r.object, key(data));
+    assert_eq!(s.get(&r.object).unwrap(), data);
+}
+
+#[test]
+fn probe_and_immutable() {
+    let dir = Temp::new();
+    let mut s = dir.open();
+    let c = s.capabilities();
+    assert!(c.read && c.write && c.conditional);
+    assert_eq!(s.is_empty(), Ok(true));
+    assert_eq!(s.read_ref("head"), Err(Missing));
+    let rev = Revision {
+        logical_thread_id: LogicalThreadId("a".into()),
+        source_revision: "1".into(),
+    };
+    let k = Key::Archive(rev.clone());
+    let mut attempt = WriteAttempt::default();
+    s.lose_next_ack();
+    let receipt = attempt.run(|| s.publish(&rev, &b"old".to_vec()));
+    assert!(matches!(receipt, Err(Failure::Unknown(_))));
+    assert_eq!(attempt.run(|| panic!("replayed")), receipt);
+    assert_eq!(dir.open().read(&rev).unwrap(), b"old");
+    s.put(&k, b"old").unwrap();
+
+    assert_eq!(s.get(&key(b"absent")), Err(Missing));
+    assert_eq!(s.is_empty(), Ok(false));
+    s.compare_exchange("head", None, &k).unwrap();
+    assert_eq!(s.compare_exchange("head", None, &k), Err(Conflict));
+    let missing = key(b"missing");
+    assert_eq!(s.compare_exchange("head", Some(1), &missing), Err(Missing));
+    assert_eq!(s.put(&k, b"new"), Err(Conflict));
+    let conflict = s.publish(&rev, &vec![2]);
+    assert!(matches!(conflict, Err(Failure::Rejected(_))));
+    let r = dir.open().read_ref("head").unwrap();
+    assert_eq!(r.version, 1);
+    assert_eq!(r.object, k);
+    assert_eq!(dir.open().get(&k).unwrap(), b"old");
+}
+
+#[test]
+fn two_versions() {
+    let (copy, outside) = (Temp::new(), Temp::new());
+    let sentinel = outside.0.join("sentinel");
+    fs::write(&sentinel, b"protected").unwrap();
+    {
+        let dir = Temp::new();
+        let mut s = dir.open();
+        let (old, new) = (key(b"old"), key(b"new"));
+        s.put(&old, b"old").unwrap();
+        for name in ["head", "keep"] {
+            s.compare_exchange(name, None, &old).unwrap();
+        }
+        s.interrupt_next_write();
+        assert_eq!(s.put(&new, b"new"), Err(Unknown));
+        assert_eq!(dir.open().get(&new), Err(Missing));
+        assert_eq!(dir.files().len(), 3);
+        check(&dir.open(), "head", 1, b"old");
+        s.lose_next_ack();
+        assert_eq!(s.put(&new, b"new"), Err(Unknown));
+        assert_eq!(dir.open().get(&new).unwrap(), b"new");
+        s.interrupt_next_write();
+        assert_eq!(s.compare_exchange("head", Some(1), &new), Err(Unknown));
+        check(&dir.open(), "head", 1, b"old");
+        check(&dir.open(), "keep", 1, b"old");
+        assert_eq!(dir.files().len(), 4);
+        let stale = dir.0.join(".pending-0");
+        fs::write(&stale, b"partial").unwrap();
+        let link = dir.0.join(".pending-1");
+        symlink(&sentinel, &link).unwrap();
+        check(&dir.open(), "head", 1, b"old");
+        let mut s = dir.open();
+
+        s.compare_exchange("head", Some(1), &new).unwrap();
+        check(&dir.open(), "head", 2, b"new");
+        check(&dir.open(), "keep", 1, b"old");
+        assert_eq!(fs::read(&stale).unwrap(), b"partial");
+        assert!(link.is_symlink());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"protected");
+        assert_eq!(dir.files().len(), 6);
+        for p in dir
+            .files()
+            .into_iter()
+            .filter(|p| p != &stale && p != &link)
+        {
+            fs::copy(&p, copy.0.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    check(&copy.open(), "head", 2, b"new");
+    check(&copy.open(), "keep", 1, b"old");
+}
+
+#[test]
+fn one_winner() {
+    if let Ok(role) = std::env::var("MACARON_B02_CHILD") {
+        let mut s = Local::open(".").unwrap();
+        let data = role.as_bytes();
+        if data.len() == 2 {
+            check(&s, "head", 2, &data[1..]);
+            assert_eq!(s.get(&key(b"a")).unwrap(), b"a");
+            return;
+        }
+        assert!(matches!(
+            fs::File::open(".").unwrap().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        println!("READY");
+        match s.compare_exchange("head", Some(1), &key(data)) {
+            Ok(()) => return,
+            Err(Conflict) => std::process::exit(42),
+            other => panic!("{other:?}"),
+        }
+    }
+    let d = Temp::new();
+    let mut s = d.open();
+    for b in [b"a", b"b", b"c"] {
+        s.put(&key(b), b).unwrap();
+    }
+    s.compare_exchange("head", None, &key(b"a")).unwrap();
+
+    let lock = fs::File::open(&d.0).unwrap();
+    lock.lock().unwrap();
+    let spawn = |role: &str| {
+        Command::new(std::env::current_exe().unwrap())
+            .current_dir(&d.0)
+            .args(["--exact", "one_winner", "--nocapture"])
+            .env("MACARON_B02_CHILD", role)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut pair = ["b", "c"].map(spawn);
+    for child in &mut pair {
+        assert!(BufReader::new(child.stdout.as_mut().unwrap())
+            .lines()
+            .any(|l| l.unwrap().ends_with("READY")));
+    }
+    drop(lock);
+    let winner = match pair.map(|mut c| c.wait().unwrap().code().unwrap()) {
+        [0, 42] => "vb",
+        [42, 0] => "vc",
+        other => panic!("{other:?}"),
+    };
+    assert!(spawn(winner).wait_with_output().unwrap().status.success());
+}
+
+#[test]
+fn escape() {
+    let (d, outside) = (Temp::new(), Temp::new());
+    let sentinel = outside.0.join("sentinel");
+    fs::write(&sentinel, b"protected").unwrap();
+    let mut s = d.open();
+    let k = key(b"ok");
+    s.put(&k, b"ok").unwrap();
+    let absolute = sentinel.to_str().unwrap();
+    for name in ["..", ".", "../sentinel", "a/b", "a\\b", absolute] {
+        assert_eq!(s.put(&Key::Named(name.into()), b"x"), Err(Denied));
+        assert_eq!(s.compare_exchange(name, None, &k), Err(Denied));
+    }
+    let obj = d.files().pop().unwrap();
+    s.compare_exchange("head", None, &k).unwrap();
+    let reference = d.files().into_iter().find(|p| p != &obj).unwrap();
+    for p in [reference, obj] {
+        fs::remove_file(&p).unwrap();
+        symlink(&sentinel, &p).unwrap();
+        assert_eq!(s.compare_exchange("head", Some(1), &k), Err(Denied));
+        assert!(p.is_symlink());
+    }
+    assert_eq!(s.get(&k), Err(Denied));
+    assert_eq!(s.put(&k, b"x"), Err(Denied));
+
+    symlink(&outside.0, d.0.join("link")).unwrap();
+    for alias in [
+        "link", "link/", "link//", "link/.", "link/./", "link/..", "..",
+    ] {
+        assert!(
+            matches!(Local::open(d.0.join(alias)), Err(Denied)),
+            "{alias}"
+        );
+    }
+    assert!(Local::open(d.0.join("./")).is_ok());
+    assert_eq!(outside.files(), std::slice::from_ref(&sentinel));
+    assert_eq!(fs::read(sentinel).unwrap(), b"protected");
+}
