@@ -1,0 +1,342 @@
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use std::collections::BTreeMap;
+
+// Leaf name, positional usage and allowed options. Shared by help and validation.
+type Leaf = (&'static str, &'static str, &'static str);
+#[rustfmt::skip]
+const TREE: &[Leaf] = &[
+    ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
+    ("server", "", "port"),
+    ("backup", "", "project thread output redaction dry-run confirm"),
+    ("restore", "", "project thread source snapshot from map include-archived dry-run confirm"),
+    ("sync", "", "project from dry-run confirm"),
+    ("status", "", "offline"),
+    ("diff", "", "project from limit cursor"),
+    ("verify", "", "source snapshot project thread"),
+    ("doctor", "", ""),
+    ("inspect", "", "project limit cursor"),
+    ("repair", "", "project dry-run confirm"),
+    ("device list", "", "limit cursor"),
+    ("project list", "", "source snapshot from limit cursor"),
+    ("project bind", "<project> [<path>...]", "map confirm"),
+    ("project archive", "<project>", "confirm"),
+    ("project unarchive", "<project>", "confirm"),
+    ("snapshot list", "", "from project since until limit cursor"),
+    ("thread list", "", "source snapshot from project title since until limit cursor"),
+    ("thread read", "<thread-id>", "source snapshot from revision"),
+    ("thread search", "<text>", "source snapshot from project since until limit cursor"),
+    ("thread occurrences", "<thread-id> <text>", "source snapshot from revision since until limit cursor"),
+    ("thread turns", "<thread-id>", "source snapshot from revision since until limit cursor"),
+    ("thread items", "<thread-id> <turn-id>", "source snapshot from revision asset limit cursor"),
+];
+
+#[derive(Default)]
+pub struct Request<'a> {
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+    pub command: &'static str,
+    pub positional: Vec<&'a str>,
+    pub options: BTreeMap<&'a str, Vec<&'a str>>,
+    pub mappings: BTreeMap<(&'a str, Option<&'a str>), &'a str>,
+}
+
+fn valid(s: &str) -> bool {
+    !s.trim().is_empty() && !s.starts_with('-')
+}
+
+fn pair(s: &str) -> Option<(&str, &str)> {
+    s.split_once('=').filter(|(a, b)| valid(a) && valid(b))
+}
+
+fn uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+fn instant(value: &str) -> Option<DateTime<Utc>> {
+    if value.len() == 10 {
+        let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+        if date.to_string() != value {
+            return None;
+        }
+        return date
+            .and_hms_opt(0, 0, 0)?
+            .and_local_timezone(Local)
+            .single()
+            .map(|d| d.to_utc());
+    }
+    if !matches!(value.as_bytes().get(10), Some(b'T' | b't')) {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(value).ok().map(|d| d.to_utc())
+}
+
+fn authority_ok(rest: &str) -> bool {
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.starts_with('[') {
+        return authority.parse::<std::net::SocketAddrV6>().is_ok()
+            || authority
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok());
+    }
+    let host = match authority.split_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+fn value_ok(key: &str, value: &str) -> bool {
+    match key {
+        "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
+        "port" => matches!(value.parse::<u16>(), Ok(1..)),
+        "encrypted" | "include-pins" | "include-groups" => matches!(value, "true" | "false"),
+        "redaction" => matches!(value, "mask" | "original"),
+        "repository" | "endpoint" => {
+            let Some((scheme, rest)) = value.split_once("://") else {
+                return false;
+            };
+            (matches!(scheme, "https" | "http")
+                || (key == "repository" && matches!(scheme, "ssh" | "git")))
+                && authority_ok(rest)
+                && !rest.contains(['@', '?', '#', '\\'])
+                && !rest.contains(char::is_whitespace)
+                && !rest.contains(char::is_control)
+        }
+        "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
+        "source" => {
+            let path = std::path::Path::new(value);
+            !path.components().any(|c| c.as_os_str() == ".codex")
+                && !std::env::var_os("CODEX_HOME")
+                    .is_some_and(|home| !home.is_empty() && path.starts_with(home))
+        }
+        "confirm" => pair(value).is_some(),
+        k if k.ends_with("-device") => uuid(value),
+        _ => true,
+    }
+}
+
+impl Request<'_> {
+    fn consistent(&self) -> bool {
+        let opts = &self.options;
+        let has = |k: &str| opts.contains_key(k);
+        let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
+        if !exclusive("project thread")
+            || !exclusive("source snapshot from")
+            || (has("confirm") && (has("dry-run") || has("non-interactive")))
+            || (has("asset") && (has("cursor") || has("limit")))
+        {
+            return false;
+        }
+        if self.command != "setup" {
+            return true;
+        }
+        let (required, allowed) = match opts.get("storage").map(|v| v[0]) {
+            None => ("", ""),
+            Some("local") => ("path", "path"),
+            Some("git") => ("repository", "repository branch"),
+            Some("s3") => ("bucket region", "bucket region endpoint prefix"),
+            _ => return false,
+        };
+        let connection = |k: &str| k == "storage" || allowed.split_whitespace().any(|v| v == k);
+        if !required.split_whitespace().all(has)
+            || "path repository branch bucket region endpoint prefix"
+                .split_whitespace()
+                .any(|k| has(k) && !connection(k))
+        {
+            return false;
+        }
+        if has("credentials") {
+            return opts
+                .keys()
+                .all(|k| matches!(*k, "credentials" | "json") || connection(k));
+        }
+        if opts
+            .keys()
+            .all(|k| matches!(*k, "json" | "non-interactive" | "dry-run" | "confirm"))
+        {
+            return !has("dry-run") && !has("confirm") && (!has("non-interactive") || has("json"));
+        }
+        [
+            ("authorize-device", "revoke-device"),
+            ("exclude-device", "include-device"),
+        ]
+        .iter()
+        .all(|(a, b)| {
+            !opts.get(a).into_iter().flatten().any(|x| {
+                opts.get(b)
+                    .into_iter()
+                    .flatten()
+                    .any(|y| x.eq_ignore_ascii_case(y))
+            })
+        })
+    }
+}
+
+fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Request<'a>> {
+    let mut req = Request {
+        command,
+        ..Default::default()
+    };
+    let mut iter = args.iter().copied();
+    let bind = command == "project bind";
+    while let Some(arg) = iter.next() {
+        let Some(key) = arg.strip_prefix("--") else {
+            valid(arg).then_some(())?;
+            req.positional.push(arg);
+            continue;
+        };
+        if !(allowed.split_whitespace().any(|k| k == key)
+            || key == "non-interactive"
+            || (key == "json" && command != "server"))
+        {
+            return None;
+        }
+        let mut take = || iter.next().filter(|v| valid(v));
+        if key == "map" {
+            let first = take()?;
+            let (project, source, target) = if bind {
+                (*req.positional.first()?, Some(first), take()?)
+            } else if first.contains('=') {
+                let (p, t) = pair(first)?;
+                (p, None, t)
+            } else {
+                (first, Some(take()?), take()?)
+            };
+            if req
+                .mappings
+                .insert((project, source), target)
+                .is_some_and(|old| old != target)
+            {
+                return None;
+            }
+            continue;
+        }
+        let repeat = matches!(key, "project" | "from" | "confirm") || key.ends_with("-device");
+        if !repeat && req.options.contains_key(key) {
+            return None;
+        }
+        let values = req.options.entry(key).or_default();
+        if matches!(
+            key,
+            "dry-run" | "json" | "non-interactive" | "credentials" | "offline" | "include-archived"
+        ) {
+            continue;
+        }
+        let value = take()?;
+        if !value_ok(key, value)
+            || (key == "confirm"
+                && values
+                    .iter()
+                    .any(|old| pair(old).unwrap().0 == pair(value).unwrap().0))
+        {
+            return None;
+        }
+        if !values.contains(&value) {
+            values.push(value)
+        }
+    }
+    if let Some(v) = req.options.get("since") {
+        req.since = Some(instant(v[0])?)
+    }
+    if let Some(v) = req.options.get("until") {
+        req.until = Some(instant(v[0])?)
+    }
+    if matches!((req.since,req.until),(Some(a),Some(b)) if a>=b) {
+        return None;
+    }
+    let n = req.positional.len();
+    let arity = if bind {
+        if req.mappings.is_empty() {
+            n >= 2
+        } else {
+            n == 1
+        }
+    } else {
+        n == usage.split_whitespace().count()
+    };
+    (arity && req.consistent()).then_some(req)
+}
+
+fn help(prefix: &str) {
+    println!("Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
+    for &(cmd, usage, options) in TREE.iter().filter(|l| l.0.starts_with(prefix)) {
+        print!("  {cmd} {usage}");
+        for opt in options.split_whitespace() {
+            print!(" --{opt}")
+        }
+        if cmd != "server" {
+            print!(" --json")
+        }
+        println!();
+    }
+}
+
+/// The handler receives only validated requests. Errors must be static, sanitized diagnostics.
+pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'static str>) -> u8 {
+    let json = args.contains(&"--json");
+    let fail = |code, msg: &str| {
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({"schemaVersion":1,"success":false,"error":msg})
+            )
+        } else {
+            eprintln!("Session Sync: {msg}")
+        }
+        code
+    };
+    if matches!(
+        args,
+        ["--version" | "-V"] | ["--version" | "-V", "--json"] | ["--json", "--version" | "-V"]
+    ) {
+        if json {
+            println!(
+                r#"{{"schemaVersion":1,"success":true,"data":{{"version":"{}"}}}}"#,
+                env!("CARGO_PKG_VERSION")
+            )
+        } else {
+            println!("{}", macaron_core::version_line("macaron").unwrap())
+        }
+        return 0;
+    }
+    let usage = || fail(2, "Invalid command or arguments. See macaron --help.");
+    if args.is_empty() || matches!(args, ["--help" | "-h"]) {
+        help("");
+        return 0;
+    }
+    let group = matches!(args[0], "device" | "project" | "thread" | "snapshot");
+    if group && matches!(&args[1..], ["-h" | "--help"]) {
+        help(args[0]);
+        return 0;
+    }
+    let Some(words) = args.get(..if group { 2 } else { 1 }) else {
+        return usage();
+    };
+    let name = words.join(" ");
+    let Some(&leaf) = TREE
+        .iter()
+        .find(|l| l.0 == name && l.0.split_whitespace().eq(words.iter().copied()))
+    else {
+        return usage();
+    };
+    let rest = &args[words.len()..];
+    if matches!(rest, ["-h" | "--help"]) {
+        help(&name);
+        return 0;
+    }
+    let Some(req) = parse(leaf, rest) else {
+        return usage();
+    };
+    match dispatch(req) {
+        Ok(()) => 0,
+        Err(message) => fail(1, message),
+    }
+}
