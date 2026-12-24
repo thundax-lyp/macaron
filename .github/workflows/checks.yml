@@ -11,9 +11,12 @@ permissions:
     contents: read
 
 jobs:
-    check:
+    scope:
         runs-on: ubuntu-24.04
-        timeout-minutes: 20
+        timeout-minutes: 5
+        outputs:
+            rust: ${{ steps.scope.outputs.rust }}
+            ts: ${{ steps.scope.outputs.ts }}
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
@@ -25,17 +28,108 @@ jobs:
                   package-manager-cache: false
             - name: Validate commits and PR, select checks
               id: scope
-              if: github.event_name != 'workflow_dispatch'
               run: node scripts/checks/ci-scope.mjs
-            - name: Install workspace dependencies
+
+    repository:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        steps:
+            - &checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - &node
+              uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version-file: .node-version
+                  package-manager-cache: false
+            - &install
+              name: Install workspace dependencies
               run: |
                   corepack enable pnpm
                   pnpm install --frozen-lockfile --ignore-scripts
-            - name: Repository and formatting checks
-              run: pnpm check:repo
-            - name: Rust workspace
-              if: github.event_name == 'workflow_dispatch' || steps.scope.outputs.rust == 'true'
-              run: pnpm check:rust && pnpm build:rust && pnpm test:rust
-            - name: TypeScript workspace
-              if: github.event_name == 'workflow_dispatch' || steps.scope.outputs.ts == 'true'
-              run: pnpm check:ts && pnpm build:ts && pnpm test:ts
+            - run: pnpm check:repo
+
+    rust:
+        needs: scope
+        if: needs.scope.outputs.rust != 'none'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - *checkout
+            - name: Load pinned toolchain
+              working-directory: crates
+              run: rustc -Vv
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: crates
+                  cache-bin: 'false'
+                  key: ${{ hashFiles('crates/rust-toolchain.toml') }}
+            - name: Check, build and test affected crates
+              working-directory: crates
+              shell: bash
+              env:
+                  MODULES: ${{ needs.scope.outputs.rust }}
+              run: |
+                  cargo fmt --all -- --check
+                  args=(--workspace)
+                  if [[ "$MODULES" != all ]]; then
+                      read -ra modules <<< "$MODULES"
+                      args=()
+                      for module in "${modules[@]}"; do args+=(-p "$module"); done
+                  fi
+                  cargo check --locked "${args[@]}"
+                  cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+                  cargo build --locked "${args[@]}"
+                  cargo test --locked "${args[@]}"
+
+    typescript:
+        needs: scope
+        if: needs.scope.outputs.ts != 'none'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - *checkout
+            - *node
+            - *install
+            - name: Check, build and test affected packages
+              shell: bash
+              env:
+                  MODULES: ${{ needs.scope.outputs.ts }}
+              run: |
+                  args=(-r)
+                  if [[ "$MODULES" != all ]]; then
+                      read -ra modules <<< "$MODULES"
+                      args=(--fail-if-no-match)
+                      for module in "${modules[@]}"; do args+=(--filter "...$module"); done
+                  fi
+                  pnpm "${args[@]}" run check
+                  pnpm "${args[@]}" run build
+                  pnpm "${args[@]}" run test
+
+    check:
+        if: always()
+        needs: [scope, repository, rust, typescript]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 2
+        steps:
+            - name: Require every selected job
+              shell: bash
+              env:
+                  SCOPE: ${{ needs.scope.result }}
+                  REPOSITORY: ${{ needs.repository.result }}
+                  RUST: ${{ needs.scope.outputs.rust }}
+                  TS: ${{ needs.scope.outputs.ts }}
+                  RUST_RESULT: ${{ needs.rust.result }}
+                  TS_RESULT: ${{ needs.typescript.result }}
+              run: |
+                  require_result() {
+                      local expected=success
+                      if [[ "$1" == none ]]; then expected=skipped; fi
+                      echo "$1 expected $expected, got $2"
+                      [[ -n "$1" && "$2" == "$expected" ]] || exit 1
+                  }
+                  require_result scope "$SCOPE"
+                  require_result repository "$REPOSITORY"
+                  require_result "$RUST" "$RUST_RESULT"
+                  require_result "$TS" "$TS_RESULT"

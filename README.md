@@ -4,7 +4,7 @@
 
 Session Sync 的主要入口是 Codex 插件及其内置 Skill，工程名和命令名为 `macaron`。目标是把项目归属、对话、工具操作和附件保存到自己选择的存储，在不同设备上查阅归档，或在新的 Codex 会话中接着工作。历史由 Session Sync 展示，目标 Codex 只显示本机产生的轮次。项目源码、账号凭证和本机运行环境不随会话迁移。
 
-> **开发阶段** · 当前只有工程骨架与设计文档。插件尚未发布，CLI 仅提供帮助和版本信息。请勿将此版本用于真实数据备份。
+> **开发阶段** · CLI 已提供帮助、版本和静态环境检查。Unix 开发版可在预置授权的单项目本地目录中备份及离线查阅指定快照。当前验证使用合成会话，尚未发布插件，也未接通正式配置、恢复和同步。请勿将此版本用于真实数据备份。
 
 ## 计划发布与首次使用
 
@@ -33,7 +33,7 @@ pnpm build
 pnpm test
 ```
 
-在命令后加 `:rust` 或 `:ts` 可单独构建、检查或测试，例如 `pnpm check:rust` 包含 Clippy，`pnpm build:ts` 编译三个 TypeScript 包。当前 TypeScript 测试入口尚无用例。根目录执行 `pnpm clean` 清理默认的 `crates/target/` 和各包的 `dist/`。
+在命令后加 `:rust` 或 `:ts` 可单独构建、检查或测试，例如 `pnpm check:rust` 包含 Clippy，`pnpm build:ts` 编译三个 TypeScript 包。TypeScript 测试覆盖启动器、App 生命周期和 Web 客户端等模块。根目录执行 `pnpm clean` 清理默认的 `crates/target/` 和各包的 `dist/`。
 
 单独开发 Rust 时可直接使用 Cargo，无需 Node.js。
 

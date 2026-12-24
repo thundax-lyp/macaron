@@ -2,9 +2,23 @@ import { readFileSync, appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { checkCommits, checkPR, git } from './policy.mjs';
 
+// Include runtime consumers as well as Cargo dependencies. Unknown paths fail open to full coverage.
+const consumers = {
+    'macaron-core': ['macaron-cli', 'macaron-app-server'],
+    'macaron-cli': ['macaron'],
+    'macaron-app-server': ['macaron-app', 'macaron-web'],
+};
+const packages = ['macaron', 'macaron-app', 'macaron-web'];
+
 export function select(paths) {
-    let rust = false,
-        ts = false;
+    const affected = new Set();
+    function include(name) {
+        if (affected.has(name)) return;
+        affected.add(name);
+        for (const consumer of consumers[name] ?? []) include(consumer);
+    }
+    const full = { rust: 'all', ts: 'all' };
+    if (!paths.length) return full;
     for (const p of paths) {
         if (
             /^docs\/.*\.md$/.test(p) ||
@@ -14,11 +28,20 @@ export function select(paths) {
             ['README.md', 'AGENTS.md', '.github/pull_request_template.md'].includes(p)
         )
             continue;
-        if (p.startsWith('crates/')) rust = true;
-        else if (p.startsWith('packages/')) ts = true;
-        else return { rust: true, ts: true };
+        const [root, name, file] = p.split('/');
+        if (root === 'crates' && file && Object.hasOwn(consumers, name) && file !== 'Cargo.toml')
+            include(name);
+        else if (root === 'packages' && file && packages.includes(name) && file !== 'package.json')
+            include(name);
+        else return full;
     }
-    return paths.length ? { rust, ts } : { rust: true, ts: true };
+    return {
+        rust:
+            Object.keys(consumers)
+                .filter((name) => affected.has(name))
+                .join(' ') || 'none',
+        ts: packages.filter((name) => affected.has(name)).join(' ') || 'none',
+    };
 }
 
 export function inspect(event, cwd) {
@@ -40,8 +63,11 @@ export function inspect(event, cwd) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const scope = inspect(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')));
-    console.log('提交和 PR 规范检查通过', scope);
+    const scope =
+        process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+            ? select([])
+            : inspect(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')));
+    console.log('本轮检查范围', scope);
     for (const [k, v] of Object.entries(scope))
         appendFileSync(process.env.GITHUB_OUTPUT, k + '=' + v + '\n');
 }

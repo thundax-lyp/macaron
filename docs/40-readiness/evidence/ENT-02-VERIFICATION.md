@@ -9,7 +9,7 @@
 | ENT-02-01 | Darwin arm64，受控生命周期 | 通过 | [K10 复验](#8-2026-12-24-k10-集成复验) 两种服务各 8/8 | 仅限合成服务和窗口事件 |
 | ENT-02-01 | TEST-31 正式入口 | 受阻 | 无正式服务启动入口 | 接入实际窗口、写入调度、Web 和自动化，验证退出及计划保留 |
 | ENT-02-03 | Darwin arm64，开发版 CLI，TEST-01 入口层 | 通过 | [F06 集成复验](#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的语法、分派、退出和机器输出 | 范围仅限解析器及进程边界 |
-| ENT-02-03 | TEST-01 正式入口与业务联调 | 受阻 | 合法业务命令进入占位处理器后退出 1 | 接入 Core 后复核实际作用范围、逐项结果、标准流及副作用 |
+| ENT-02-03 | TEST-01 正式入口与业务联调 | 受阻 | [CLI 能力与未发布结果](#9-2026-12-24-cli-能力与未发布结果)已覆盖限定 Local 路径和参数解析边界 | 补真实宿主和其余业务处理器的标准流及副作用 |
 
 ENT-02-02、ENT-02-04 未执行。ENT-02 整体验收受阻。
 
@@ -109,3 +109,21 @@ ENT-02-01（TEST-31）受控集成补证，代码和验收矩阵 `702736ef555388
 ## 8. 2026-12-24 K10 集成复验
 
 被测代码 `ea61566dbcec0556498668d7d790eef40e7266ad` 合入主线 `c6a8803` 的 CLI、Core 和 Cargo.lock 变化。按[存活通道复验](#6-2026-12-24-k10-宿主存活通道复验)的环境、样本和命令重新构建并运行，沿用[退出判定](#7-2026-12-24-k10-退出判定复验)。Rust 28 项通过（含 CLI 6 项），7 个零测试目标，辅助入口 1 项默认忽略。指定本轮新构建的 Rust 测试程序及使用默认 Node 服务各 8/8。两种末窗路径均拒绝新请求，宿主终止后读到 done、服务 PID 消失、HTTP 仍为 live，计划未变。挂起请求报结果未知且只调用一次。TS 17/17，仓库 12/12，Rust 和 TS 检查及构建均成功。本层通过，正式验收缺口不变。
+
+## 9. 2026-12-24 CLI 能力与未发布结果
+
+### 版本与验证条件
+
+ENT-02-03，TEST-01，CLI 进程边界。基线 `fa0f3b2d28c02ab3c614e7621a83c571901f5a61`，被测代码为该基线加 macaron-cli 的 src/args.rs、src/archive.rs 和 tests/cli.rs、tests/archive.rs，`git diff -- crates` 的 SHA-256 为 `a6dbdcda3b3d7fa29a28aebce5b4d5adb1ecc070cc3d952858bd21efa77adc16`。Darwin arm64，Cargo 1.99.1、Node.js 22.23.2、pnpm 12.15.0。临时 CODEX_HOME，独立 HOME、合成 stdio 服务和临时 Local 目录。未调用真实 Codex 会话。
+
+### 执行与读回
+
+在 crates 运行 `cargo test --locked -p macaron-cli --test archive --test cli --test args`，归档 6、进程 3、参数 3 项全部通过。根目录 `pnpm run ci` 退出 0，Rust 137 通过、1 忽略、6 个零测试目标，TypeScript 31 通过、1 跳过。
+
+| 场景 | 对照 | 实测与结论 |
+|---|---|---|
+| ENT-02-03 正向 | 帮助应区分实际入口与语法 | help_distinguishes_available_handlers_from_syntax 验证 doctor、backup、thread read 和 restore，退出 0，标准错误为空，恢复仅显示解析能力 |
+| ENT-02-03 反向 | 仅有的线程失去图片授权，不能报告成功或复用旧版 ID | denied_only_keeps_previous_snapshot 先发布含图片的合成线程，再撤销内嵌图片许可。两次新进程均退出 1。JSON 单文档，success=false、published=false、skipped=1、无 snapshotId，逐项失败。终端明确未发布，含 Denied，无 null 和样本秘密 |
+| BKP-01-01 补证 | 两次拒绝均不改变目标 | 比较两次操作前后 Local 文件名和内容，一致。恢复原授权后新进程按保存的旧 ID 读回成功 |
+
+本层通过。未验证真实宿主、非 Unix 平台、跨机断网、独立导出、恢复同步和正式 Skill 入口。正式验收仍受阻。
