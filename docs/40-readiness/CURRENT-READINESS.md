@@ -31,7 +31,7 @@
 |---|---|---|---|
 | Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
 | CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[doctor](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。其余业务处理器待接入 Core |
-| Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、[按授权项目只读采集](../../crates/macaron-core/src/capture.rs)、[授权历史和文本依赖风险扫描](../../crates/macaron-core/src/risk.rs)、[合成历史图片与工具附件采集](../../crates/macaron-core/src/assets.rs)、内存及本地条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。格式 1 保留紧凑 JSON，[格式 2](../../crates/macaron-core/src/segments.rs) 可编解码全量 JSONL 和逐段问答索引，[版本判定](../../crates/macaron-core/src/versions_a.rs) 区分只读、拒绝和候选。[保存前复核](../../crates/macaron-core/src/review_a.rs)公开接口可区分取消、暂停与部分可写，待业务接入。缺正式快照组装、基版继承、覆盖范围、设备名称、业务发布入口、云后端及跨设备恢复与续聊证据 |
+| Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、[按授权项目只读采集](../../crates/macaron-core/src/capture.rs)、[授权历史和文本依赖风险扫描](../../crates/macaron-core/src/risk.rs)、[合成历史图片与工具附件采集](../../crates/macaron-core/src/assets.rs)、内存及本地条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。格式 1 保留紧凑 JSON，[格式 2](../../crates/macaron-core/src/segments.rs) 可编解码全量 JSONL 和逐段问答索引，[版本判定](../../crates/macaron-core/src/versions_a.rs) 区分只读、拒绝和候选。[设备身份](../../crates/macaron-core/src/identity.rs)可持久化、改名并按设备和数据集隔离引用。[保存前复核](../../crates/macaron-core/src/review_a.rs)公开接口可区分取消、暂停与部分可写，待业务接入。缺正式快照组装、基版继承、覆盖范围、来源封存接入、业务发布入口、云后端及跨设备恢复与续聊证据 |
 | 本地存储 | 部分实现 | 受阻 | [本地对象和引用](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)已在 macOS 验证目录链接别名拒绝、不可变写入、跨进程条件发布和副本独立读回。待接入快照封存与导出 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)。[Web 入口](../../crates/macaron-app-server/src/web.rs) 已接入该接口，[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)已验证受限静态资源、会话授权和实例收尾，缺 CLI 调用及正式页面。[临时凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)支持指定目标的一次性授权、合成凭证交付与独立关闭。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
 | npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
@@ -42,9 +42,9 @@
 
 ## 逐项需求状态
 
-代码基线为 `3e9b59e`（主线 `98fb93a` 与 SEC01a 公开接口），各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
+代码基线为主线 `4510578` 与 SEC01a 公开接口 `3e9b59e`，各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
-53 项中，41 项待实现，12 项部分实现。ENT-01 的客户端、启动器与本机服务合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
+53 项中，40 项待实现，13 项部分实现。ENT-01 的客户端、启动器与本机服务合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
 ### ENT 产品入口与交互
 
@@ -66,7 +66,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [DEV-01](ACCEPTANCE-MATRIX.md#dev-01) | 设备身份与来源记录 | Core | 待实现 | 受阻 | 无设备身份持久化和来源追踪 | 对照设备标识、来源记录与各自发布范围 |
+| [DEV-01](ACCEPTANCE-MATRIX.md#dev-01) | 设备身份与来源记录 | Core | 部分实现 | 受阻 | [DEV-01-01 身份层复验](evidence/DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验)覆盖并发初始化、改名、来源冻结和引用隔离 | 接入发布与恢复，核验升级、授权、转发与目标基线 |
 | [DEV-02](ACCEPTANCE-MATRIX.md#dev-02) | 本机环境与任务时间 | Core | 待实现 | 受阻 | 无按设备记录成功时间或选择本机环境的逻辑 | 核对切换前后的时间、配置及实际执行环境 |
 
 ### PRJ 项目与会话归属
