@@ -137,7 +137,7 @@ fn native(checks: &mut Checks, service: Service) {
             );
         }
     }
-    for (name, available) in [
+    for (name, allowed) in [
         (
             "thread/read",
             matches!(service, Service::Connected(c) if c.read),
@@ -147,18 +147,12 @@ fn native(checks: &mut Checks, service: Service) {
             matches!(service, Service::Connected(c) if c.inject),
         ),
     ] {
-        if available {
-            checks.add(
-                name,
-                Confirmed,
-                "Core 已确认方法能力。",
-                "操作前核对目标权限。",
-            );
-        } else if matches!(service, Service::Connected(_)) {
-            checks.add(name, Failed, "当前连接未获此能力，无法调用。", retry);
-        } else {
-            checks.add(name, Unknown, "未确认方法能力。", retry);
-        }
+        let finding = match service {
+            Service::Connected(_) if allowed => "客户端允许调用，握手未确认宿主方法可用性。",
+            Service::Connected(_) => "客户端未启用，握手未确认宿主方法可用性。",
+            _ => "未确认方法能力。",
+        };
+        checks.add(name, Unknown, finding, retry);
     }
     checks.add("experimentalApi", Unknown, "未核实宿主实验开关。", retry);
     checks.add(

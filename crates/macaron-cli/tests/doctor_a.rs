@@ -125,41 +125,57 @@ fn limited_connection_and_storage_observations() {
     let s = Sample::new("storage");
     let config = s.0.join("config");
     fs::write(&config, "private-marker").unwrap();
-    let mut rpc = Handshake(vec![]);
-    let client = Client::connect(
-        &mut rpc,
-        Capabilities {
-            read: true,
-            inject: false,
-        },
-    )
-    .unwrap();
-    for _ in 0..2 {
-        let failed = report(Some(&config), Service::Unavailable, Storage::Unavailable);
-        for item in ["directory", "handshake", "storage.read"] {
-            check(&failed, item, "failed");
+    for read in [true, false] {
+        let mut rpc = Handshake(vec![]);
+        let client = Client::connect(
+            &mut rpc,
+            Capabilities {
+                read,
+                inject: !read,
+            },
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let failed = report(Some(&config), Service::Unavailable, Storage::Unavailable);
+            for item in ["directory", "handshake", "storage.read"] {
+                check(&failed, item, "failed");
+            }
+            for (source, state) in [
+                (Storage::Readable, "unknown"),
+                (Storage::ReadOnly, "failed"),
+            ] {
+                let v = report(
+                    Some(&s.0),
+                    Service::Connected(client.capabilities()),
+                    source,
+                );
+                check(&v, "handshake", "confirmed");
+                for (method, allowed) in [("thread/read", read), ("thread/inject_items", !read)] {
+                    check(&v, method, "unknown");
+                    let item = v["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|i| i["subject"] == method)
+                        .unwrap();
+                    let finding = item["finding"].as_str().unwrap();
+                    assert!(finding.contains(if allowed {
+                        "客户端允许调用"
+                    } else {
+                        "客户端未启用"
+                    }));
+                    assert!(finding.contains("握手未确认宿主方法可用性"));
+                }
+                check(&v, "storage.read", "confirmed");
+                check(&v, "storage.write", state);
+                check(&v, "storage.conditional", "unknown");
+                assert!(!v.to_string().contains("private-marker"));
+                assert_eq!(fs::read(&config).unwrap(), b"private-marker");
+                assert_eq!(fs::read(s.0.join("protected")).unwrap(), b"private-marker");
+            }
         }
-        for (source, state) in [
-            (Storage::Readable, "unknown"),
-            (Storage::ReadOnly, "failed"),
-        ] {
-            let v = report(
-                Some(&s.0),
-                Service::Connected(client.capabilities()),
-                source,
-            );
-            check(&v, "handshake", "confirmed");
-            check(&v, "thread/read", "confirmed");
-            check(&v, "thread/inject_items", "failed");
-            check(&v, "storage.read", "confirmed");
-            check(&v, "storage.write", state);
-            check(&v, "storage.conditional", "unknown");
-            assert!(!v.to_string().contains("private-marker"));
-            assert_eq!(fs::read(&config).unwrap(), b"private-marker");
-            assert_eq!(fs::read(s.0.join("protected")).unwrap(), b"private-marker");
-        }
+        assert_eq!(rpc.0, ["initialize", "initialized"]);
     }
-    assert_eq!(rpc.0, ["initialize", "initialized"]);
 }
 
 #[test]
