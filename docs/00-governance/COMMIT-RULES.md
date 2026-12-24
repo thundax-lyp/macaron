@@ -10,13 +10,15 @@
 
 ## 仓库 Skill 的授权
 
+人类用户显式调用 [macaron-task-master](../../.agents/skills/macaron-task-master/SKILL.md#调用与授权) 启动调度时，仅在已授权任务和线路内下放 Git 操作。MASTER 可下放本任务的同步、建分支、小步提交、快进推送、建 PR、请求中文 Codex Review、处理意见、经放行合并及清理本任务已合并分支权限，无需逐次确认。禁止强推、改写历史、发布、删除未合并或他人分支。Reviewer 无写权限。检查、状态、引用与编辑均不授权派发或提交。合并须由 MASTER 对当前 PR、HEAD、目标 main 单次放行。
+
 仅用户显式调用 [macaron-codex-comment-fix](../../.agents/skills/macaron-codex-comment-fix/SKILL.md#调用与授权) 才按该流程授权在当前任务分支提交本次已验证修复，正文逐条记录[评论来源](../../.agents/skills/macaron-codex-comment-fix/SKILL.md#commit-追踪)。仅在符合[PR 规则](PR-RULES.md#审阅与评论处理)时快进推送。更窄的用户指令优先。普通审阅不附带提交或推送权限。
 
 ## 提交说明与检查
 
-标题使用 `Type(scope/module): <行为变化或工程结果>`。类型限 `Feat`、`Fix`、`Docs`、`Test`、`Refactor`、`Build`、`Chore`、`Revert`、`CI`，保留大小写。冒号后一个空格，描述非空，默认中文。
-
 每次提交均须核对标题、暂存内容并按变更范围执行基础检查。只读 Codex Review 按 [PR 自审](PR-RULES.md#pr-自审)的交付轮次执行，中间提交不单独触发自审。
+
+标题使用 `Type(scope/module): <行为变化或工程结果>`。类型限 `Feat`、`Fix`、`Docs`、`Test`、`Refactor`、`Build`、`Chore`、`Revert`、`CI`，保留大小写。冒号后一个空格，描述非空，默认中文。
 
 提交前确认工作目录、任务分支、授权范围，核对 `git status --short`、`git diff --cached` 和 `git diff --cached --check`。按变更范围执行下表检查，跨模块变更取并集。记录未完成或失败的验证，不声称已通过。
 

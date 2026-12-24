@@ -4,7 +4,7 @@ import { join, sep } from 'node:path';
 import { parse } from 'yaml';
 
 const fix = 'macaron-codex-comment-fix';
-const required = [fix, 'macaron-pr-review'];
+const required = [fix, 'macaron-pr-review', 'macaron-task-master'];
 
 export function checkSkills(root = '.agents/skills') {
     const names = readdirSync(root, { withFileTypes: true })
