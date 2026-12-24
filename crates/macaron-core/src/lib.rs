@@ -1,12 +1,15 @@
 //! Session Sync domain and storage boundary.
 
+pub mod assets;
 pub mod capture;
 pub mod contracts;
 pub mod local;
 pub mod objects;
 pub mod provider;
 pub mod risk;
+pub mod segments;
 pub mod storage;
+pub mod versions_a;
 
 /// Format a component's version line using the shared workspace version.
 pub fn version_line(component: &str) -> Option<String> {
