@@ -190,3 +190,74 @@ fn eof_drains_admitted_write() {
     assert!(client.join().unwrap().starts_with("HTTP/1.1 200"));
     assert_eq!(count.load(SeqCst), 1);
 }
+
+#[test]
+fn foreground_ownership() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    const CHILD: &str = "K13_FOREGROUND_CHILD";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let (done, close) = mpsc::channel();
+        Web::run_from_env(
+            "127.0.0.1:0".parse().unwrap(),
+            vec![Operation::PreviewConfig],
+            move |_| done.send(()).unwrap(),
+            |web| {
+                println!("BOUND {}", web.address());
+                std::io::stdout().flush()
+            },
+            |web| {
+                assert_eq!(mode, "standalone");
+                // The independent caller owns stdin and observes the original
+                // byte plus EOF. It can still use the service afterwards.
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input)?;
+                assert_eq!(input, b"x");
+                assert!(request(web, "POST /preview").starts_with("HTTP/1.1 200"));
+                close.recv_timeout(LIMIT).unwrap();
+                web.stop()
+            },
+        )
+        .unwrap();
+        return;
+    }
+    for mode in ["owned", "standalone"] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "foreground_ownership", "--nocapture"])
+            .env(CHILD, mode)
+            .env_remove("MACARON_APP_PARENT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if mode == "owned" {
+            command.env("MACARON_APP_PARENT", "stdin");
+        }
+        let mut child = command.spawn().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        let addr: SocketAddr = loop {
+            line.clear();
+            assert_ne!(output.read_line(&mut line).unwrap(), 0);
+            if let Some((_, addr)) = line.split_once("BOUND ") {
+                break addr.trim().parse().unwrap();
+            }
+        };
+        assert!(call(addr, "GET /", &addr.to_string(), "", "unused").starts_with("HTTP/1.1 200"));
+        let mut input = child.stdin.take().unwrap();
+        if mode == "standalone" {
+            input.write_all(b"x").unwrap();
+        }
+        drop(input);
+        let end = Instant::now() + LIMIT;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > end {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("service did not exit");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(child.wait().unwrap().success());
+        assert!(TcpStream::connect(addr).is_err());
+    }
+}

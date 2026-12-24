@@ -43,12 +43,42 @@ pub struct Web {
 }
 
 impl Web {
+    /// Foreground process entry. Publish the entry only to the trusted
+    /// launcher. Standalone owners supply their own shutdown mechanism.
+    pub fn run_from_env(
+        bind: SocketAddr,
+        grants: Vec<Operation>,
+        handler: impl Fn(Operation) + Send + Sync + 'static,
+        ready: impl FnOnce(&Web) -> io::Result<()>,
+        standalone: impl FnOnce(&mut Web) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let parent = Parent::from_env();
+        let owned = parent.is_some();
+        let mut web = Self::bind(bind, grants, handler, parent.unwrap_or_default())?;
+        ready(&web)?;
+        if owned {
+            web.wait_for_parent(io::stdin())
+        } else {
+            standalone(&mut web)?;
+            web.stop()
+        }
+    }
+
     /// Bind one explicit IPv4 or IPv6 loopback. Port zero requests a free port.
     /// The handler must finish its write before returning.
     pub fn start(
         bind: SocketAddr,
         grants: Vec<Operation>,
         handler: impl Fn(Operation) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::bind(bind, grants, handler, Parent::default())
+    }
+
+    fn bind(
+        bind: SocketAddr,
+        grants: Vec<Operation>,
+        handler: impl Fn(Operation) + Send + Sync + 'static,
+        gate: Parent,
     ) -> io::Result<Self> {
         if !bind.ip().is_loopback() {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -72,7 +102,6 @@ impl Web {
             session,
             handler,
         });
-        let gate = Parent::default();
         let admission = gate.clone();
         let listener = thread::Builder::new().spawn(move || {
             let mut workers: Vec<JoinHandle<()>> = Vec::new();
