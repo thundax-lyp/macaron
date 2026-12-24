@@ -32,7 +32,7 @@
 | Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
 | CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[doctor](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。其余业务处理器待接入 Core |
 | Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、[按授权项目只读采集](../../crates/macaron-core/src/capture.rs)、[授权历史和文本依赖风险扫描](../../crates/macaron-core/src/risk.rs)、[合成历史图片与工具附件采集](../../crates/macaron-core/src/assets.rs)、[有效轮次图片恢复及暂存读回](../../crates/macaron-core/src/media_restore.rs)、内存及本地条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。[本机项目设置](../../crates/macaron-core/src/binding.rs)保存确认映射和项目偏好，[组织决策](../../crates/macaron-core/src/preferences_a.rs)分别比较置顶与分组，尚未接入 RPC 和宿主。[发布日志](../../crates/macaron-core/src/journal.rs)可持久化意图和回执，重开后核对原批次，未知或身份不符时暂停。格式 1 保留紧凑 JSON，[格式 2](../../crates/macaron-core/src/segments.rs) 可编解码全量 JSONL 和逐段问答索引，[离线读取](../../crates/macaron-core/src/reader.rs)按授权版本返回记录、工具配对、附件引用与已知缺口，[默认遮盖](../../crates/macaron-core/src/redaction.rs)支持无附件历史和[已核验的图片](../../crates/macaron-core/src/media_a.rs)，含遮盖的副本重开后仅供查询，未做图片 OCR，[版本判定](../../crates/macaron-core/src/versions_a.rs) 区分只读、拒绝和候选。[设备身份](../../crates/macaron-core/src/identity.rs)可持久化、改名并按设备和数据集隔离引用。[历史判定](../../crates/macaron-core/src/lineage.rs)可从可信基版识别严格续写与分叉，证据不足时暂停。[保存前复核](../../crates/macaron-core/src/review_a.rs)已用于[单项目本地快照](../../crates/macaron-core/src/backup.rs)。按可信绑定、授权线程和图片许可在内存暂存，复核后封存设备来源、项目、版本与遮盖回执，以设备引用条件发布。缺原生侧边写入、基版继承、完整覆盖范围、真实采集与业务发布入口、云后端及跨设备恢复与续聊证据 |
-| 本地存储 | 部分实现 | 受阻 | [本地对象和引用](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)已在 macOS 验证目录链接别名拒绝、不可变写入、跨进程条件发布和副本独立读回。[B08 Linux 复验](evidence/BKP-01-VERIFICATION.md#10-2026-12-24-b08-线程跳过复验)覆盖线程局部校验失败时独立保存、根路径单独变化时复用原版、空轮次、状态与时间变更、元数据副本读回与首发重试，待接入真实入口并验证独立导出 |
+| 本地存储 | 部分实现 | 受阻 | [本地对象和引用](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)已在 macOS 验证目录链接别名拒绝、不可变写入、跨进程条件发布和副本独立读回。[B08 Linux 复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)覆盖线程局部校验失败时独立保存、根路径单独变化时复用原版、空轮次、状态与时间变更、转义元数据按 JSON 字节数遮盖、同机副本读回与首发重试，待接入真实入口并验证独立导出 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)。[Web 入口](../../crates/macaron-app-server/src/web.rs) 已接入该接口，[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)已验证受限静态资源、会话授权和实例收尾，缺 CLI 调用及正式页面。[临时凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)支持指定目标的一次性授权、合成凭证交付与独立关闭。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
 | npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
 | App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端。[App 生命周期](../../packages/macaron-app/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调。[部署面板](../../packages/macaron-web/src/deploy_panel.ts)可挂载，支持预览、复制和确认后三种导航，缺正式页面和 Electron 接入 |
@@ -42,7 +42,7 @@
 
 ## 逐项需求状态
 
-B08 PR #32 第三轮返修代码提交为 `d95fc51666385aceec6ad918a6c8c97504b221fd`，main 基线为 `a88215e7f07c579fbf260d804ef8ffda6557398d`（[文件摘要与验证记录](evidence/BKP-01-VERIFICATION.md#10-2026-12-24-b08-线程跳过复验)），各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
+B08 PR #32 第 11 轮复验对应代码提交 `3c45ce3ba0faf347e562759772f7d69431304622`，main 基线为 `a88215e7f07c579fbf260d804ef8ffda6557398d`（[文件摘要与验证记录](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)），各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
 53 项中，33 项待实现，20 项部分实现。ENT-01 的客户端、启动器与本机服务合计一项。BKP-01 的本地对象与单项目封存合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。MED-01 采集与资源读回合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
@@ -98,7 +98,7 @@ B08 PR #32 第三轮返修代码提交为 `d95fc51666385aceec6ad918a6c8c97504b22
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [BKP-01-01 线程跳过复验](evidence/BKP-01-VERIFICATION.md#10-2026-12-24-b08-线程跳过复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、等长遮盖、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | 接入真实采集和 CLI，在第二台断网设备独立选读两版，补 BKP-01-02 增量导出与恢复 |
+| [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [BKP-01-01 元数据遮盖复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、转义元数据按 JSON 字节数遮盖、两版离线副本读回、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | 接入真实采集和 CLI，在第二台断网设备独立选读两版，补 BKP-01-02 增量导出与恢复 |
 | [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [BKP-02-01 空附件复验](evidence/BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验)（`7e66f0d`）仅 Core 引用层通过。合法空附件通过，测试调用方按报告阻止八组损坏样本推进，仅缺 Message Index 时保留原文可读性。[BKP-02-02 采集复验](evidence/BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)覆盖合成活动、归档、已知零轮与分页缺口。[BKP-02-01 分段复验](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)验证有序重建、必需依赖阻断与问答索引降级 | 核实原生有效历史和来源覆盖，接入真实资源、发布与恢复，核对目标及基线不变，补验资源复用、压缩还原和继承位置 |
 
 ### RST 恢复与增量引入
@@ -203,7 +203,7 @@ B08 PR #32 第三轮返修代码提交为 `d95fc51666385aceec6ad918a6c8c97504b22
 
 - [K06 凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)依赖可信本机交接和有界回调。开页失败回退、宿主日志与浏览器持久存储仍须实测。
 
-- [B02 本地目录](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)依赖可信目录、协作式目录锁与原子改名。[B08 本地封存](evidence/BKP-01-VERIFICATION.md#10-2026-12-24-b08-线程跳过复验)仅验证合成单项目，专项集成 12 项和单测 1 项通过。原沙盒 `test:ci` 三个文件失败，原因未明。MASTER 在 Linux SSH 环境对代码提交前同一工作树运行 `pnpm run ci`，退出 0。尚缺掉电持久性、真实入口与跨设备独立恢复证据。
+- [B02 本地目录](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)依赖可信目录、协作式目录锁与原子改名。[B08 本地封存](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)仅验证合成单项目，专项集成 13 项和单测 1 项通过。原沙盒 `test:ci` 有 3 个文件失败。MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树运行 `pnpm run ci`，退出 0。尚缺掉电持久性、真实入口与跨设备独立恢复证据。
 
 - [B06 遮盖](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)要求可信原件和固定的副本凭据摘要。保存前跳过带附件或查询降级的输入，未接入业务入口。已保存历史缺少消息索引时可降级读取，遮盖版仍仅供查询。
 - [B03 分段](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)只接受完整历史，未识别的查询事件报告不完整。方法证据为模拟输入，未验证原生恢复。

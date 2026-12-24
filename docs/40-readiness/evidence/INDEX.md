@@ -12,7 +12,7 @@
 - [DEV-01 设备身份与来源记录](DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验) · DEV-01-01 Core 身份层通过，真实发布与恢复验收受阻。
 - [PRJ-04 本机组织偏好](PRJ-04-VERIFICATION.md#8-2026-12-24-b07-风险复核整合) · PRJ-04-01 Core 补证通过，正式验收受阻。
 - [BND-01 已确认的项目关联](BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合) · BND-01-01 Core 补证通过，正式验收受阻。
-- [BKP-01 独立可读的备份版本](BKP-01-VERIFICATION.md#10-2026-12-24-b08-线程跳过复验) · B08 PR #32 第三轮返修（代码 `d95fc51`，main 基线 `a88215e`）。BKP-01-01 Linux Core 线程局部失败时独立读回、全跳过、重试与项目拒绝通过。原沙盒 `test:ci` 失败，原因未明。MASTER 在 Linux SSH 环境对代码提交前同一工作树运行 `pnpm run ci`，退出 0。真实入口与跨设备验收受阻。
+- [BKP-01 独立可读的备份版本](BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验) · B08 PR #32，第 11 轮复验（代码 `3c45ce3`），main 基线 `a88215e`。BKP-01-01 Linux Core 转义元数据等字节遮盖、两版同机副本离线读回与仅供查询标记通过。原沙盒 `test:ci` 失败。MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树运行 `pnpm run ci`，退出 0。真实入口与跨设备验收受阻。
 - [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层及[分段与问答索引](BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)通过，[BKP-02-02 采集前置层](BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)合成复验通过，正式验收受阻。
 - [SYN-04 主会话与侧边历史](SYN-04-VERIFICATION.md#4-2026-12-24-b13-主线复验) · SYN-04-05 Core 判定通过，真实双端验收受阻。
 - [QRY-01 离线归档项目](QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验) · QRY-01-02 Core 本地读取通过，正式验收受阻。
