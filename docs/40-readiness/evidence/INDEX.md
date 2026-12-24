@@ -16,5 +16,6 @@
 - [REL-02 中断后的最终结果](REL-02-VERIFICATION.md) · REL-02-02 隔离测试设施，正式验收受阻
 - [REL-03 版本支持范围](REL-03-VERIFICATION.md#4-2026-12-24-b03-主线复验) · REL-03-01 合成判定层通过，跨版本实机验收受阻。
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
+- [AUT-01 宿主部署结果](AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验) · AUT-01-01～03 客户端适配和编译面板模拟通过，真实宿主验收受阻。
 
 无独立业务编号的检查见[工程验证记录](../CURRENT-READINESS.md#验证记录)。
