@@ -12,7 +12,7 @@
 - [DEV-01 设备身份与来源记录](DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验) · DEV-01-01 Core 身份层通过，真实发布与恢复验收受阻。
 - [PRJ-04 本机组织偏好](PRJ-04-VERIFICATION.md#8-2026-12-24-b07-风险复核整合) · PRJ-04-01 Core 补证通过，正式验收受阻。
 - [BND-01 已确认的项目关联](BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合) · BND-01-01 Core 补证通过，正式验收受阻。
-- [BKP-01 独立可读的备份版本](BKP-01-VERIFICATION.md#8-2026-12-24-b08-业务版本与首发重试复验) · B08 PR #32 返修被测代码 `b6600f0`（main 基线 `a88215e`）。BKP-01-01 Linux Core 等长遮盖变化、四版元数据副本读回及首发重试保护通过，沙盒 `test:ci` 失败，MASTER 在提交前同一工作树的 Linux SSH 全量 CI 通过，真实入口与跨设备验收受阻。
+- [BKP-01 独立可读的备份版本](BKP-01-VERIFICATION.md#9-2026-12-24-b08-轮次封存复验) · B08 PR #32 第二轮返修（代码 `c99a56e`，main 基线 `a88215e`）。BKP-01-01 Linux Core 仅根路径变化时复用、历史路径原样读回、空轮次、状态与时间变化、遮盖与授权副本读回通过。原沙盒 `test:ci` 失败，原因未明。MASTER Linux SSH 提交前同一工作树 `pnpm run ci` 退出 0。真实入口与跨设备验收受阻。
 - [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层及[分段与问答索引](BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)通过，[BKP-02-02 采集前置层](BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)合成复验通过，正式验收受阻。
 - [SYN-04 主会话与侧边历史](SYN-04-VERIFICATION.md#4-2026-12-24-b13-主线复验) · SYN-04-05 Core 判定通过，真实双端验收受阻。
 - [QRY-01 离线归档项目](QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验) · QRY-01-02 Core 本地读取通过，正式验收受阻。
