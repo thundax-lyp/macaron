@@ -30,7 +30,7 @@
 
 ## 自动检查
 
-[标题校验脚本](../../scripts/checks/policy.mjs) 从本文的类型清单和 Scope 登记表读取允许值。保留清单与表格结构，修改规则后运行 `pnpm test:ci`。本地可在提交前检查候选标题，也可检查两个完整 SHA 之间新增的提交。
+[标题校验脚本](../../scripts/checks/policy.mjs) 从本文的类型清单和 Scope 登记表读取允许值。保留清单与表格结构，修改规则后运行 `pnpm check:repo`，并用下方命令校验实际候选标题或提交范围。本地可在提交前检查候选标题，也可检查两个完整 SHA 之间新增的提交。
 
 ```sh
 pnpm check:commit --title 'CI(repo/ci): 增加提交检查'
