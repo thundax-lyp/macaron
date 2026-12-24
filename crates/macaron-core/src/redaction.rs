@@ -202,18 +202,18 @@ fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<C
 }
 
 fn ranges(name: &str, s: &str) -> Result<Vec<std::ops::Range<usize>>, Skip> {
-    let mut spans = Vec::new();
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
     let mut unsafe_hit = false;
     risk::locate(name, s, |kind, part| {
         let start = part.as_ptr() as usize - s.as_ptr() as usize;
-        if spans
-            .last()
-            .is_some_and(|r: &std::ops::Range<usize>| start < r.end)
-        {
-            unsafe_hit |= kind == Category::PrivateKey;
+        let mut end = start + part.len();
+        if let Some(previous) = spans.last().filter(|r| start < r.end) {
+            // Only a fully contained literal is already covered. A nested
+            // header has no verified end, even when its marker fits.
+            unsafe_hit |=
+                kind == Category::PrivateKey || end > previous.end || part.contains("-----BEGIN ");
             return;
         }
-        let mut end = start + part.len();
         if kind == Category::PrivateKey {
             let footer = part.replacen("BEGIN ", "END ", 1);
             let Some(offset) = s[end..].find(&footer) else {

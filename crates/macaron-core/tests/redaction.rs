@@ -210,12 +210,22 @@ fn packed_records_cover_structured_and_complete_block_values() {
 
 #[test]
 fn split_hit_does_not_publish_a_suffix() {
-    let mut src = Memory::default();
     let records:Vec<Record>=serde_json::from_value(json!([{"assets":[],"event":{
         "type":"userMessage","content":[{"type":"text","text":"password=ABC"},{"type":"text","text":"DEF"}]
     }}])).unwrap();
     let split = segments::encode(fixture("").index.source, &records, 4096).unwrap();
-    let partial = persist(&mut src, &split);
+    assert_isolated(&split);
+}
+
+#[test]
+fn overlapping_hit_does_not_publish_a_suffix() {
+    let input = fixture("-----BEGIN PRIVATE KEY-----\npassword='ABC-----END PRIVATE KEY-----DEF'");
+    assert_isolated(&input);
+}
+
+fn assert_isolated(input: &Archive) {
+    let mut src = Memory::default();
+    let partial = persist(&mut src, input);
     let independent = persist(&mut src, &fixture("password=ABCDEF"));
     let batch = defaults().prepare(&src, &[partial, independent]);
     if let Ok(copy) = &batch.items[0] {
