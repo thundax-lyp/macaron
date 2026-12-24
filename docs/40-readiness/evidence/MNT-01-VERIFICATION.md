@@ -6,6 +6,8 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
+| MNT-01-01 | macOS CLI doctor | 通过 | 受阻 | [首次安装与能力对照](#3-2026-12-24-mnt01a) | 补真实配置、宿主与绑定权限以及其他维护入口 |
+| MNT-01-02 | 静态报告与本机目录样本 | 通过 | 受阻 | [条件发布与数量对照](#3-2026-12-24-mnt01a) | 补真实只读后端和官方 Revert 有效轮次 |
 | MNT-01-01 | Unix Provider | 通过 | 受阻 | [F04 实测](#逐项实测) | 补非 Unix 自启、真实能力核验和无远端 doctor、inspect、repair --dry-run 报告及零写入对照 |
 
 ## 2. 2026-12-24 F04
@@ -40,3 +42,28 @@
 ### 限制与复验
 
 仅覆盖Unix Provider。补非 Unix 自启、真实能力核验和无远端 doctor、inspect、repair --dry-run 报告及零写入对照。其余子场景未在本轮验证。
+
+## 3. 2026-12-24 MNT01a
+
+### 版本与验证条件
+
+按 1e9d78c 的 TEST-14 验证 MNT-01-01、MNT-01-02 的 doctor 子集。被测工作区与代码提交 [61cdd42](https://github.com/thundax-lyp/macaron/commit/61cdd42ba0c2a757c9e510d798cfc59effaf864a) 一致。使用 macOS arm64、Rust 1.99.1、pnpm 12.15.0、debug CLI。第 2 轮仅保留为 Provider 历史补证。
+
+[四组回归样本](../../../crates/macaron-cli/tests/doctor_a.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
+
+### 执行与复跑
+
+在 crates 依次运行 `cargo test --locked -p macaron-cli --test doctor_a`、`cargo test --locked -p macaron-cli`。初跑 3 例通过，根目录 `pnpm check:rust` 因测试显式释放 Client 触发 `drop_non_drop`，退出 101。移除多余调用并增加本地目录对照后重跑，专项 4/4，CLI 集成 10/10，lib、main 单元及文档测试各 0。根目录依次运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`、`pnpm check:repo`，均退出 0。Rust 工作区 37 通过、1 忽略，仓库检查 12 通过。样本退出时删除临时树，重跑从新目录开始。
+
+### 逐项实测与独立读回
+
+| 场景与方向 | 预期 | 实测及断言定位 | 本层 |
+|---|---|---|---|
+| MNT-01-01 正向 | 无配置可查本机，未确认项保留 | first_install 两次人读和 JSON 均 12 项，host、directory 已确认，握手和存储未知。stdout 单对象 schemaVersion=1、success=false，退出 1，stderr 空。根目录保持 2 项，保护文件逐字节一致，隔离 home 为空 | 通过 |
+| MNT-01-01 反向 | 用法错误不分派，不执行候选程序 | first_install 的 doctor --dry-run --json 退出 2，无 results，回调未进入。status --json 仍退出 1。mode 对照 0600 与 0700，执行位失败转已确认，握手始终未知，无调用标记 | 通过 |
+| MNT-01-01 反向 | 不可用与能力不足单列 | limited_connection 两轮以普通文件替代目录，目录及模拟不可用项失败。连接样本只记录 initialize、initialized，read 可用，inject 未获授权。配置与保护文件字节不变，报告未出现合成标记 | 通过 |
+| MNT-01-02 正反向 | 读取不能证明条件发布，不推断会话丢失 | local_listing 的无配置、缺目录、可打开分别为未知、失败、已确认，缺目录未创建。测试自行将对象从 1 增至 2，含 Revert 标记的保护对象与新增对象两次读回一致，报告完全相同。limited_connection 的只读样本写权限失败，仅可读样本写权限未知，两者条件发布均未知 | 通过 |
+
+### 限制与复验
+
+CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配置。连接与存储状态由适配测试提供，未接真实授权、服务版本探测、非 Unix 自启或远端。目录对照仅证明最终状态，未采集系统调用。静态检查无远端写接口，未读取会话或验证真实 Revert。须在配置与 Provider 接入后补宿主、后端、有效轮次及 inspect、repair --dry-run 联合验证。正式验收仍受阻。
