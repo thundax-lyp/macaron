@@ -236,8 +236,30 @@ test(
         const exit = once(host, 'exit');
         host.kill('SIGKILL');
         await exit;
-        await waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
+        await waitFor(() => {
+            try {
+                process.kill(pid, 0);
+            } catch (error) {
+                assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
+                return;
+            }
+            // Container PID 1 may leave a terminated orphan awaiting reaping.
+            assert.equal(process.platform, 'linux');
+            assert.ok(isZombie(readFileSync(`/proc/${pid}/stat`, 'utf8')));
+        });
         assert.equal(readFileSync(join(home, 'completed'), 'utf8'), 'done');
         await probe();
     },
 );
+
+function isZombie(stat: string) {
+    // comm may itself contain spaces and closing parentheses.
+    const end = stat.lastIndexOf(')');
+    return end > 0 && stat.slice(end + 1).startsWith(' Z ');
+}
+
+test('Linux orphan state distinguishes exited from sleeping or running', () => {
+    assert.equal(isZombie('123 (service) Z 1 0'), true);
+    assert.equal(isZombie('123 (service) S 1 0'), false);
+    assert.equal(isZombie('123 (fake) Z name) R 1 0'), false);
+});
