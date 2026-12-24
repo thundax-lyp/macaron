@@ -1,0 +1,40 @@
+# BND-01 已确认的项目关联验收证据
+
+[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收矩阵](../ACCEPTANCE-MATRIX.md#bnd-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+| 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|
+| BND-01-01 | macOS Local | 受阻 | [Core 补证](#2-2026-12-24-b07-core)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
+
+## 2. 2026-12-24 B07 Core
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | BND-01-01，TEST-04，Core 补证，RPC 主测未接入 |
+| 被测交付物 | `3f59f215f07ca29962d6c66eb0360c165943c58c`，基于 `4510578` 的需求与矩阵 |
+| 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0 |
+| 隔离与对照 | 临时 CODEX_HOME，每例新建 UUID 目录和 Local 设备。按[合成用例](../../../crates/macaron-core/tests/binding.rs)固定输入与期望，重新打开 Device 与 Settings 读回 |
+
+### 执行与复跑
+
+仓库根执行 `export CODEX_HOME=$(mktemp -d)`，在 crates 运行 `cargo test --locked -p macaron-core --test binding --test preferences_a`，回根执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`。定向 3+2 项，提交后重复定向仍 5 项通过。工作区 80 项通过，4 个单元目标与 3 个文档目标零测试。Clippy 拒绝警告，全部退出 0。用例退出删除样本，命令结束 `rmdir "$CODEX_HOME"`。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BND-01-01 推荐 | 正 | 显式模式无推荐，名称模式区分唯一和多个 | ExplicitRequired、Suggested(a)、Ambiguous(a,b)，重开仍未绑定 | 通过 | recommendations_never_bind |
+| BND-01-01 身份 | 正 | 两个同名项目独立，改名沿用 | first→b、second→a，另一数据集和新来源未绑定 | 通过 | recommendations_never_bind |
+| BND-01-01 拒绝 | 反 | 路径、撤权和旧版本均不能改绑 | 伪造来源同路径及空授权返回 Unauthorized，旧写 Conflict，复用已占身份返回 Occupied | 通过 | path_cannot_grant_or_replace、recommendations_never_bind |
+
+### 写入与恢复读回
+
+确认 a，取消和拒绝后重开仍为 a。第二来源同路径确认另一目标后，两来源分别读回原目标与第二目标。重复确认 a 并更新偏好后仍绑定 a。
+
+### 限制与复验
+
+仅重开本机存储句柄。补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑。未调用 CLI 或真实宿主，未执行正式验收。
