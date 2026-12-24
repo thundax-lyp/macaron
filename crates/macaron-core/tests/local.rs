@@ -3,28 +3,24 @@ use macaron_core::{
     contracts::{LogicalThreadId, Revision},
     local::Local,
     objects::ObjectRef,
-    storage::{Error::*, Key, ObjectStore, Reference},
+    storage::{Error::*, Key, ObjectStore},
 };
 use std::{
     fs,
+    io::{BufRead, BufReader},
     os::unix::fs::symlink,
     path::PathBuf,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Barrier,
-    },
-    thread,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
         static ID: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "macaron-local-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
+        let n = ID.fetch_add(1, Ordering::Relaxed);
+        let name = format!("macaron-local-{}-{n}", std::process::id());
+        let path = std::env::temp_dir().canonicalize().unwrap().join(name);
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -32,10 +28,8 @@ impl Temp {
         Local::open(&self.0).unwrap()
     }
     fn files(&self) -> Vec<PathBuf> {
-        fs::read_dir(&self.0)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect()
+        let entries = fs::read_dir(&self.0).unwrap();
+        entries.map(|e| e.unwrap().path()).collect()
     }
 }
 impl Drop for Temp {
@@ -46,16 +40,10 @@ impl Drop for Temp {
 fn key(data: &[u8]) -> Key {
     ObjectRef::seal(data).key()
 }
-fn check(dir: &Temp, name: &str, version: u64, data: &[u8]) {
-    let s = dir.open();
+fn check(s: &Local, name: &str, version: u64, data: &[u8]) {
     let r = s.read_ref(name).unwrap();
-    assert_eq!(
-        r,
-        Reference {
-            version,
-            object: key(data)
-        }
-    );
+    assert_eq!(r.version, version);
+    assert_eq!(r.object, key(data));
     assert_eq!(s.get(&r.object).unwrap(), data);
 }
 
@@ -107,25 +95,25 @@ fn two_versions() {
         assert_eq!(s.put(&new, b"new"), Err(Unknown));
         assert_eq!(dir.open().get(&new), Err(Missing));
         assert_eq!(dir.files().len(), 3);
-        check(&dir, "head", 1, b"old");
+        check(&dir.open(), "head", 1, b"old");
         s.lose_next_ack();
         assert_eq!(s.put(&new, b"new"), Err(Unknown));
         assert_eq!(dir.open().get(&new).unwrap(), b"new");
         s.interrupt_next_write();
         assert_eq!(s.compare_exchange("head", Some(1), &new), Err(Unknown));
-        check(&dir, "head", 1, b"old");
-        check(&dir, "keep", 1, b"old");
+        check(&dir.open(), "head", 1, b"old");
+        check(&dir.open(), "keep", 1, b"old");
         assert_eq!(dir.files().len(), 4);
         let stale = dir.0.join(".pending-0");
         fs::write(&stale, b"partial").unwrap();
         let link = dir.0.join(".pending-1");
         symlink(&sentinel, &link).unwrap();
-        check(&dir, "head", 1, b"old");
+        check(&dir.open(), "head", 1, b"old");
         let mut s = dir.open();
         s.put(&new, b"new").unwrap();
         s.compare_exchange("head", Some(1), &new).unwrap();
-        check(&dir, "head", 2, b"new");
-        check(&dir, "keep", 1, b"old");
+        check(&dir.open(), "head", 2, b"new");
+        check(&dir.open(), "keep", 1, b"old");
         assert_eq!(fs::read(&stale).unwrap(), b"partial");
         assert!(link.is_symlink());
         assert_eq!(fs::read(&sentinel).unwrap(), b"protected");
@@ -138,36 +126,62 @@ fn two_versions() {
             fs::copy(&p, copy.0.join(p.file_name().unwrap())).unwrap();
         }
     }
-    check(&copy, "head", 2, b"new");
-    check(&copy, "keep", 1, b"old");
+    check(&copy.open(), "head", 2, b"new");
+    check(&copy.open(), "keep", 1, b"old");
 }
 
 #[test]
 fn one_winner() {
+    if let Ok(role) = std::env::var("MACARON_B02_CHILD") {
+        let mut s = Local::open(".").unwrap();
+        let data = role.as_bytes();
+        if data.len() == 2 {
+            check(&s, "head", 2, &data[1..]);
+            assert_eq!(s.get(&key(b"a")).unwrap(), b"a");
+            return;
+        }
+        assert!(matches!(
+            fs::File::open(".").unwrap().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        println!("READY");
+        match s.compare_exchange("head", Some(1), &key(data)) {
+            Ok(()) => return,
+            Err(Conflict) => std::process::exit(42),
+            other => panic!("{other:?}"),
+        }
+    }
     let d = Temp::new();
     let mut s = d.open();
     for b in [b"a", b"b", b"c"] {
         s.put(&key(b), b).unwrap();
     }
     s.compare_exchange("head", None, &key(b"a")).unwrap();
-    let gate = Barrier::new(2);
-    let compete = |data: &[u8]| {
-        let mut store = d.open();
-        gate.wait();
-        store.compare_exchange("head", Some(1), &key(data))
+
+    let lock = fs::File::open(&d.0).unwrap();
+    lock.lock().unwrap();
+    let spawn = |role: &str| {
+        Command::new(std::env::current_exe().unwrap())
+            .current_dir(&d.0)
+            .args(["--exact", "one_winner", "--nocapture"])
+            .env("MACARON_B02_CHILD", role)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
     };
-    let result = thread::scope(|scope| {
-        let a = scope.spawn(|| compete(b"b"));
-        let b = compete(b"c");
-        (a.join().unwrap(), b)
-    });
-    let winner = match result {
-        (Ok(()), Err(Conflict)) => b"b",
-        (Err(Conflict), Ok(())) => b"c",
+    let mut pair = ["b", "c"].map(spawn);
+    for child in &mut pair {
+        assert!(BufReader::new(child.stdout.as_mut().unwrap())
+            .lines()
+            .any(|l| l.unwrap().ends_with("READY")));
+    }
+    drop(lock);
+    let winner = match pair.map(|mut c| c.wait().unwrap().code().unwrap()) {
+        [0, 42] => "vb",
+        [42, 0] => "vc",
         other => panic!("{other:?}"),
     };
-    check(&d, "head", 2, winner);
-    assert_eq!(d.open().get(&key(b"a")).unwrap(), b"a");
+    assert!(spawn(winner).wait_with_output().unwrap().status.success());
 }
 
 #[test]
