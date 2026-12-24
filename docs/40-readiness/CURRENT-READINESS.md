@@ -1,6 +1,6 @@
 # Session Sync 当前状态
 
-当前为工程初始化阶段，产品未发布。下表按能力汇总开发与验收状态。
+当前处于开发阶段，产品未发布。Unix 开发版已接通[单项目 Local 备份和离线查阅](../30-designs/DESIGN.md#开发版-local-路径)，使用预置授权和合成来源验证。正式配置、恢复、同步及跨设备续聊仍未打通。
 
 ## 开发状态、验收状态与下一步
 
@@ -30,7 +30,7 @@
 | 范围 | 开发状态 | 验收状态 | 依据及限制 |
 |---|---|---|---|
 | Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
-| CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[doctor](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。[B16](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验) 已接通 Unix 预置单项目 Local 的 `backup --project` 与 `thread read --snapshot`，缺正式配置引导和其他业务处理器 |
+| CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[帮助和未发布结果](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)区分仅解析、限定可用和全跳过。[doctor](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。[B16](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验) 已接通 Unix 预置单项目 Local 的 `backup --project` 与 `thread read --snapshot`，缺正式配置引导和其他业务处理器 |
 | Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、[按授权项目只读采集](../../crates/macaron-core/src/capture.rs)、[授权历史和文本依赖风险扫描](../../crates/macaron-core/src/risk.rs)、[合成历史图片与工具附件采集](../../crates/macaron-core/src/assets.rs)、[有效轮次图片恢复及暂存读回](../../crates/macaron-core/src/media_restore.rs)、内存及本地条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。[本机项目设置](../../crates/macaron-core/src/binding.rs)保存确认映射和项目偏好，[组织决策](../../crates/macaron-core/src/preferences_a.rs)分别比较置顶与分组，尚未接入 RPC 和宿主。[发布日志](../../crates/macaron-core/src/journal.rs)可持久化意图和回执，重开后核对原批次，未知或身份不符时暂停。格式 1 保留紧凑 JSON，[格式 2](../../crates/macaron-core/src/segments.rs) 可编解码全量 JSONL 和逐段问答索引，[离线读取](../../crates/macaron-core/src/reader.rs)按授权版本返回记录、工具配对、附件引用与已知缺口，[默认遮盖](../../crates/macaron-core/src/redaction.rs)支持无附件历史和[已核验的图片](../../crates/macaron-core/src/media_a.rs)，含遮盖的副本重开后仅供查询，未做图片 OCR，[版本判定](../../crates/macaron-core/src/versions_a.rs) 区分只读、拒绝和候选。[设备身份](../../crates/macaron-core/src/identity.rs)可持久化、改名并按设备和数据集隔离引用。[历史判定](../../crates/macaron-core/src/lineage.rs)可从可信基版识别严格续写与分叉，证据不足时暂停。[保存前复核](../../crates/macaron-core/src/review_a.rs)已用于[单项目本地快照](../../crates/macaron-core/src/backup.rs)。按可信绑定、授权线程和图片许可在内存暂存，复核后封存设备来源、项目、版本与遮盖回执，以设备引用条件发布。缺原生侧边写入、基版继承、完整覆盖范围、真实宿主采集及其他业务发布入口、云后端及跨设备恢复与续聊证据 |
 | 本地存储 | 部分实现 | 受阻 | [本地对象和引用](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)已在 macOS 验证目录链接别名拒绝、不可变写入、跨进程条件发布和副本独立读回。[B08 Linux 复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)覆盖线程局部校验失败时独立保存、根路径单独变化时复用原版、空轮次、状态与时间变更、转义元数据按 JSON 字节数遮盖、同机副本读回与首发重试，[B16](evidence/BKP-01-VERIFICATION.md#13-2026-12-24-b16-返修复验) 已接通原生 CLI 与合成来源，待验证真实宿主和独立导出 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)。[Web 入口](../../crates/macaron-app-server/src/web.rs) 已接入该接口，[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)已验证受限静态资源、会话授权和实例收尾，缺 CLI 调用及正式页面。[临时凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)支持指定目标的一次性授权、合成凭证交付与独立关闭。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
@@ -42,7 +42,7 @@
 
 ## 逐项需求状态
 
-B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e696a606ede17b059`，见[本地命令构建](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)，各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
+本次核对基线为 `fa0f3b2`，CLI 工作树差异和验证结果见[入口复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)。此前[本地命令构建](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)的验证范围仍按原记录判定。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
 53 项中，33 项待实现，20 项部分实现。ENT-01 的客户端、启动器、本机服务与 CLI 合计一项。BKP-01 的本地对象与单项目封存合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。MED-01 采集与资源读回合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
@@ -51,7 +51,7 @@ B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [B16 返修复验](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。[ENT-01-01 B16](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误。[ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照。[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)通过双环回和宿主退出验证 | 接通正式 Skill、恢复同步和正式页面，补双渠道插件实装、四入口独立业务和跨版本升级复检 |
-| [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
+| [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证。[CLI 复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)覆盖能力提示、全跳过和逐项失败 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
 | [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
 
 ### CFG 配置与凭证
@@ -98,7 +98,7 @@ B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [B16 返修复验](evidence/BKP-01-VERIFICATION.md#13-2026-12-24-b16-返修复验)取消后仓库文件及设备引用不变。[BKP-01-01 B16](evidence/BKP-01-VERIFICATION.md#12-2026-12-24-b16-本地命令)单项目两版独立发布、重复不写、部分完成与离线读回。[BKP-01-01 元数据遮盖复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、转义元数据按 JSON 字节数遮盖、两版离线副本读回、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | 接入真实宿主采集和正式配置，在第二台断网设备独立选读两版，补 BKP-01-02 增量导出与恢复 |
+| [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [B16 返修复验](evidence/BKP-01-VERIFICATION.md#13-2026-12-24-b16-返修复验)取消后仓库文件及设备引用不变。[全跳过保护](evidence/BKP-01-VERIFICATION.md#14-2026-12-24-cli-全跳过保护)确认旧版不变、不返回新快照 ID。[BKP-01-01 B16](evidence/BKP-01-VERIFICATION.md#12-2026-12-24-b16-本地命令)单项目两版独立发布、重复不写、部分完成与离线读回。[BKP-01-01 元数据遮盖复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、转义元数据按 JSON 字节数遮盖、两版离线副本读回、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | 接入真实宿主采集和正式配置，在第二台断网设备独立选读两版，补 BKP-01-02 增量导出与恢复 |
 | [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [BKP-02-01 空附件复验](evidence/BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验)（`7e66f0d`）仅 Core 引用层通过。合法空附件通过，测试调用方按报告阻止八组损坏样本推进，仅缺 Message Index 时保留原文可读性。[BKP-02-02 采集复验](evidence/BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)覆盖合成活动、归档、已知零轮与分页缺口。[BKP-02-01 分段复验](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)验证有序重建、必需依赖阻断与问答索引降级 | 核实原生有效历史和来源覆盖，接入真实资源、发布与恢复，核对目标及基线不变，补验资源复用、压缩还原和继承位置 |
 
 ### RST 恢复与增量引入
@@ -151,7 +151,7 @@ B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [SEC-01](ACCEPTANCE-MATRIX.md#sec-01) | 敏感风险摘要 | RPC | 部分实现 | 受阻 | [SEC-01-01 扫描层复验](evidence/SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验)覆盖分类计数、展示权限与未检查范围。[SEC-01-01、02 公开接口复验](evidence/SEC-01-VERIFICATION.md#10-2026-12-24-sec01a-遮盖规则整合复验)覆盖两类目标的模拟取消、重复标识拒绝、授权失效、依赖跳过与独立项继续 | 待联调 Backup、独立导出及 Sync 的明文与加密写入、确认失效、取消和失败保护，核对提示、日志与 Skill 输出 |
-| [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝 | 待联调 Backup 与独立导出、加密存储、历史分支及继承，并通过原生 RPC 验证续写和重试 |
+| [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝 | [Local CLI](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)已验证遮盖计数和仅查询提示。待联调真实来源、独立导出、加密存储、历史分支及继承，并通过原生 RPC 验证续写和重试 |
 | [SEC-03](ACCEPTANCE-MATRIX.md#sec-03) | 已授权的原文版本 | Core | 待实现 | 受阻 | 无原文授权与副本区分 | 核对实际发布内容、授权范围和重复执行 |
 
 ### REL 可靠性与兼容性
@@ -184,6 +184,10 @@ B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e
 - [B16 本地命令](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验) 使用合成 stdio 与预置授权。返修后专项 5 项，工作区 135 项。只验证同机独立进程，未作产品验收。
 
 - 2026-12-24，[ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)。CLI 6 项通过，正式验收受阻。
+### 2026-12-24 需求与实施核对
+
+以 `fa0f3b2` 和[本轮 CLI 工作树](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)为准。按两段编号比对需求表、矩阵标题、逐项状态和主测层，53 项一一对应。181 个场景编号互异，均能回到所属需求。20 项部分实现均有证据文件和索引条目。编号覆盖不代表业务断言通过，未提升任何正式验收状态。
+
 ### 2026-12-24 工程验证
 
 以下三项据已合并 PR 正文和对应提交的测试补录，无独立业务场景。本轮未重演历史故障，未列出的环境参数未核验。
@@ -201,18 +205,18 @@ B16 返修基于 PR #33 的 `0dff395`，main 基线为 `af8e747008bb314ff5abf94e
 
 ### 持续验证与业务缺口
 
-- [B09 离线读取](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)依赖可信目录提供版本摘要、实时授权、锁状态及采集缺口。待验证真实密钥、撤权传播、离线终端展示与运行环境无写入。
+- [B09 离线读取](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)依赖可信目录提供版本摘要、实时授权、锁状态及采集缺口。[CLI 同机断源复验](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)已覆盖离线终端展示与样本文件不变。仍缺真实解锁、跨设备撤权传播和运行环境保护验证。
 
 - [K06 凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)依赖可信本机交接和有界回调。开页失败回退、宿主日志与浏览器持久存储仍须实测。
 
 - [B02 本地目录](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)依赖可信目录、协作式目录锁与原子改名。[B08 本地封存](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)仅验证合成单项目，专项集成 13 项和单测 1 项通过。原沙盒 `test:ci` 有 3 个文件失败。MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树运行 `pnpm run ci`，退出 0。尚缺掉电持久性、真实入口与跨设备独立恢复证据。
 
-- [B06 遮盖](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)要求可信原件和固定的副本凭据摘要。保存前跳过带附件或查询降级的输入，未接入业务入口。已保存历史缺少消息索引时可降级读取，遮盖版仍仅供查询。
+- [B06 遮盖](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)要求可信原件和固定的副本凭据摘要。早期无附件路径的限制见该轮记录。[单项目备份](evidence/BKP-01-VERIFICATION.md#12-2026-12-24-b16-本地命令)已接入授权内嵌图片，缺少图片授权时跳过受影响的会话。已保存历史缺少消息索引时可降级读取，遮盖版仍仅供查询。
 - [B03 分段](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)只接受完整历史，未识别的查询事件报告不完整。方法证据为模拟输入，未验证原生恢复。
 - [B01 采集](evidence/BKP-02-VERIFICATION.md#6-2026-12-24-b01-采集复核)实机仅探测隔离空项目列表。分页双向一致仍无法排除共同漏项，不能推断删除。非 Unix 自启未支持。
 
 - [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](COMPATIBILITY-TESTS.md#执行分层与发布判定)，尚未接入。远端结果按各 PR 的 Checks 单独核对。
-- [用户验收](../10-requirements/ACCEPTANCE.md)与[验收矩阵](ACCEPTANCE-MATRIX.md)中的完整业务验证尚未执行，Core 和 Sync App Server 尚无业务通过证据。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
+- [用户验收](../10-requirements/ACCEPTANCE.md)与[验收矩阵](ACCEPTANCE-MATRIX.md)中的完整业务验证尚未执行，已有 Core、CLI 和本机服务的分层证据，尚未通过 Sync App Server 业务 RPC 的正式验收。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
 
 ## 原型证据与产品验收缺口
 

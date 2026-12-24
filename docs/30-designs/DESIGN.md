@@ -8,6 +8,8 @@
 
 ## 1. 组件协作与运行路径
 
+下图描述目标架构。当前可运行的单项目路径见[开发版 Local 路径](#开发版-local-路径)。
+
 ```text
 Terminal / Script ─────┐
 Node Launcher (TS) ────┼─ CLI (Rust) ──────────────────────────────┐
@@ -48,6 +50,13 @@ Sync Core
 - **共享 TypeScript SDK** 封装 App 与 Web 的 JSON-RPC 请求、错误和任务通知。前端负责交互，所有同步决策由 Rust 核心执行。Plugin 继续依赖 CLI 的版本化 JSON 输出，原生安装时无需经过 Node.js 启动器。
 
 <a id="codex-provider"></a>
+
+### 开发版 Local 路径
+
+[CLI 分派](../../crates/macaron-cli/src/main.rs)将 Unix 的备份和指定快照查阅交给[本地适配器](../../crates/macaron-cli/src/archive.rs)。两条路径复用预置的私有配置、设备身份和授权范围，无需启动本项目的 Sync App Server。配置引导、远程存储、恢复和同步尚未接入这条路径。
+
+- 保存时经官方 Codex App Server 采集获准线程，交给 [Core 封存](../../crates/macaron-core/src/backup.rs)。先比较转换前的业务版本、校验图片授权并复核遮盖，再按设备引用条件发布。复用旧版、部分成功、全部跳过及取消分别按[CLI 返回约定](../20-interfaces/INTERFACE.md)报告。全部跳过时没有新快照，保留旧引用。发布回执不明时先核对，不能按取消处理。
+- 查阅时在本机授权范围内定位指定快照和线程，交给[只读读取器](../../crates/macaron-core/src/reader.rs)复核回执、历史段和附件。可脱离采集进程和比较密钥，但仍需本机身份与授权。派生消息索引损坏时提示降级，必需段损坏或授权失效时拒绝输出。此路径不证明另一台设备可以直接恢复。
 
 ### 1.1 Codex Provider 的单一接入面
 

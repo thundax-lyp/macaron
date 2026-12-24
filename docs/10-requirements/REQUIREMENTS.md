@@ -1,6 +1,6 @@
 # Session Sync 保存、恢复与同步需求
 
-业务范围与验收以本文为准。标为建议的规则尚未冻结，能力验证见[当前状态](../40-readiness/CURRENT-READINESS.md)。
+业务范围与验收以本文为准。标为建议的规则尚未冻结，本文描述产品目标，开发版可用命令见[接口范围](../20-interfaces/INTERFACE.md)，能力验证见[当前状态](../40-readiness/CURRENT-READINESS.md)。
 
 ## 1. 业务目标
 
