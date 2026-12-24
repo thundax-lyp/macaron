@@ -77,6 +77,7 @@ fn request(device: &Device, expected: Option<u64>) -> Request<'_> {
         scope: scope(device.source().id()),
         device,
         destination: "local-A",
+        comparison_key: &[17; 32],
         snapshot: Uuid::new_v4(),
         expected,
     }
@@ -311,4 +312,246 @@ fn failure_race_and_lost_ack() {
     for (v, tail) in latest.iter().zip(["", "winner", "lost"]) {
         verify(&dir, &s, v, tail);
     }
+}
+
+fn publish_project(dir: &Dir, r: Request, p: &Project) -> Outcome {
+    publish(
+        &mut dir.open(),
+        r,
+        p,
+        &mut Library(true),
+        |_| true,
+        |_| Decision::Confirm,
+    )
+    .unwrap()
+}
+
+#[test]
+fn equal_masks_distinct_versions() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let mut previous = None;
+    let s = scope(d.source().id());
+    for (i, tail) in ["password=FIRST", "password=OTHER"].iter().enumerate() {
+        let saved = save(&mut dir.open(), request(&d, previous), tail).unwrap();
+        assert!(saved.changed);
+        previous = Some(i as u64 + 1);
+        let before = dir.files();
+        let retry = save(&mut dir.open(), request(&d, previous), tail).unwrap();
+        assert!(!retry.changed);
+        assert_eq!(retry.version, saved.version);
+        assert_eq!(before, dir.files());
+        let store = dir.open();
+        let grant = locate(&store, &s, &saved.version.unwrap(), "a").unwrap();
+        let read = reader::read(&store, &grant.source, |_| Ok(grant.clone())).unwrap();
+        assert_eq!(read.records[1].event["item"]["text"], "password=*****");
+        let raw = serde_json::to_vec(&history("a", tail).entries).unwrap();
+        let public_digest = serde_json::to_string(&ObjectRef::seal(&raw).sha256).unwrap();
+        for (_, data) in before {
+            let text = String::from_utf8_lossy(&data);
+            assert!(!text.contains(&tail[9..]) && !text.contains(&public_digest));
+            assert!(!data.windows(32).any(|w| w == [17; 32]));
+        }
+    }
+    assert_eq!(
+        versions(&dir.open(), &scope(d.source().id()))
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn metadata_versions() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let mut p = project("");
+    let mut previous = None;
+    p.metadata["roots"] = json!(["/second", "/first"]);
+    let cases = [
+        ("one", "old", false),
+        ("two", "old", false),
+        ("two", "new", false),
+        ("two", "new", true),
+    ];
+    for (i, (name, title, archived)) in cases.into_iter().enumerate() {
+        p.metadata["name"] = json!(name);
+        p.threads[0].metadata["title"] = json!(title);
+        p.threads[0].archived = Some(archived);
+        let saved = publish_project(&dir, request(&d, previous), &p);
+        assert!(saved.changed);
+        previous = Some(i as u64 + 1);
+        p.metadata["updatedAt"] = json!(i);
+        p.threads[0].metadata["status"] = json!("notLoaded");
+        assert!(!publish_project(&dir, request(&d, previous), &p).changed);
+    }
+    let replica = Dir::new();
+    for (file, data) in dir.files() {
+        fs::write(replica.0.join(file), data).unwrap();
+    }
+    let s = scope(d.source().id());
+    drop((d, home, dir, p));
+    let store = replica.open();
+    let list = versions(&store, &s).unwrap();
+    assert_eq!(list.len(), cases.len());
+    for (v, (name, title, archived)) in list.iter().zip(cases).rev() {
+        let (project, thread) = metadata(&store, &s, v, "a").unwrap();
+        assert_eq!(project.name.as_deref(), Some(name));
+        assert_eq!(project.roots.unwrap(), ["/second", "/first"]);
+        assert_eq!(thread.title.as_deref(), Some(title));
+        assert_eq!(thread.archived, Some(archived));
+        assert_eq!(metadata(&store, &s, v, "b"), Err(Error::Denied));
+        verify(&replica, &s, v, "");
+    }
+}
+
+#[test]
+fn retry_first_publication() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let mut store = Inject {
+        inner: dir.open(),
+        puts: 0,
+        swaps: 0,
+    };
+    assert_eq!(
+        save(&mut store, request(&d, None), "").unwrap_err(),
+        Error::Storage(Fault::Denied)
+    );
+    assert_eq!((store.puts, store.swaps), (4, 0));
+    drop(store);
+    assert!(!dir.open().is_empty().unwrap());
+    assert_eq!(
+        versions(&dir.open(), &s),
+        Err(Error::Storage(Fault::Missing))
+    );
+    let before = dir.files();
+    let mut wrong = request(&d, None);
+    wrong.destination = "local-B";
+    assert_eq!(
+        save(&mut dir.open(), wrong, "").unwrap_err(),
+        Error::Storage(Fault::Conflict)
+    );
+    let mut wrong = request(&d, None);
+    wrong.comparison_key = &[42; 32];
+    assert_eq!(
+        save(&mut dir.open(), wrong, "").unwrap_err(),
+        Error::Storage(Fault::Conflict)
+    );
+    assert_eq!(before, dir.files());
+    let v = save(&mut dir.open(), request(&d, None), "")
+        .unwrap()
+        .version
+        .unwrap();
+    verify(&dir, &s, &v, "");
+    for (file, _) in dir.files() {
+        if file.to_str().unwrap().starts_with("ref-") {
+            fs::remove_file(dir.0.join(file)).unwrap();
+        }
+    }
+    let other = Dir::new();
+    fs::write(other.0.join("foreign"), b"unrelated").unwrap();
+    let forged = Dir::new();
+    forged
+        .open()
+        .put(&Key::Named("backup:first".into()), &[0; 32])
+        .unwrap();
+    for target in [&dir, &other, &forged] {
+        let before = target.files();
+        assert_eq!(
+            save(&mut target.open(), request(&d, None), "").unwrap_err(),
+            Error::Storage(Fault::Conflict)
+        );
+        assert_eq!(before, target.files());
+    }
+}
+
+#[test]
+fn sensitive_metadata_is_query_only() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let mut p = project("");
+    p.metadata["title"] = json!("password=FIRST");
+    p.metadata["archived"] = json!(true);
+    p.threads[0].metadata["name"] = json!("password=THIRD");
+    p.threads[0].metadata["cwd"] = json!("EXCLUDED");
+    p.threads[0].entries[0][0]["item"]["content"][0]["text"] = json!("safe");
+    p.threads[0].turns[0]["items"][0]["content"][0]["text"] = json!("safe");
+    let run = |p: &Project, n, decision| {
+        publish(
+            &mut dir.open(),
+            request(&d, n),
+            p,
+            &mut Library(true),
+            |_| true,
+            |notice| {
+                assert_eq!(notice.risks.counts.values().sum::<usize>(), 2);
+                decision
+            },
+        )
+    };
+    assert_eq!(
+        run(&p, None, Decision::Cancel).unwrap_err(),
+        Error::Cancelled
+    );
+    assert!(dir.files().is_empty());
+    run(&p, None, Decision::Confirm).unwrap();
+    p.metadata["title"] = json!("password=OTHER");
+    assert!(run(&p, Some(1), Decision::Confirm).unwrap().changed);
+    assert!(!run(&p, Some(2), Decision::Confirm).unwrap().changed);
+    for (_, data) in dir.files() {
+        for secret in ["FIRST", "OTHER", "THIRD", "EXCLUDED"] {
+            assert!(!String::from_utf8_lossy(&data).contains(secret));
+        }
+    }
+    let store = dir.open();
+    for v in versions(&store, &s).unwrap() {
+        let (project, thread) = metadata(&store, &s, &v, "a").unwrap();
+        assert_eq!(project.archived, Some(true));
+        assert_eq!(project.title.unwrap(), "*".repeat(14));
+        assert_eq!(thread.name.unwrap(), "*".repeat(14));
+        let grant = locate(&store, &s, &v, "a").unwrap();
+        assert!(
+            reader::read(&store, &grant.source, |_| Ok(grant.clone()))
+                .unwrap()
+                .masked
+        );
+    }
+}
+
+#[test]
+fn first_race_and_unknown() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let mut winner = Inject {
+        inner: dir.open(),
+        puts: 4,
+        swaps: 0,
+    };
+    let loser = publish(
+        &mut dir.open(),
+        request(&d, None),
+        &project("loser"),
+        &mut Library(true),
+        |_| true,
+        |_| {
+            let Err(Error::Unknown(pin)) = save(&mut winner, request(&d, None), "winner") else {
+                panic!()
+            };
+            assert_eq!(winner.swaps, 1);
+            assert_eq!(versions(&dir.open(), &s).unwrap(), [pin]);
+            Decision::Confirm
+        },
+    );
+    assert_eq!(loser.unwrap_err(), Error::Storage(Fault::Conflict));
+    let before = dir.files();
+    assert_eq!(
+        save(&mut dir.open(), request(&d, None), "again").unwrap_err(),
+        Error::Storage(Fault::Conflict)
+    );
+    assert_eq!(dir.files(), before);
+    verify(&dir, &s, &versions(&dir.open(), &s).unwrap()[0], "winner");
 }

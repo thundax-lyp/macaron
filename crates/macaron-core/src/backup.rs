@@ -13,7 +13,7 @@ use crate::{
     review_a::{self, Content, Decision, Item, Mode, Notice, Plan, Protection, Representation},
     risk,
     segments::{self, Source},
-    storage::{Error as Storage, Memory, ObjectStore},
+    storage::{Error as Storage, Key, Memory, ObjectStore},
     versions_a::FORMAT,
 };
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,10 @@ pub struct Request<'a> {
     pub destination: &'a str,
     /// Fresh operation ID. Reconcile an unknown outcome by exact VersionRef.
     pub snapshot: Uuid,
-    /// None authorizes first publication only into an empty store.
+    /// Stable random 256-bit secret from the trusted caller, private to this
+    /// device and target. Never derive from public IDs or keep in the archive.
+    pub comparison_key: &'a [u8; 32],
+    /// None requires an empty target or its matching unfinished intent.
     pub expected: Option<u64>,
 }
 
@@ -96,17 +99,67 @@ struct Snapshot {
     sync_id: String,
     native_project: String,
     snapshot: String,
+    project: ProjectInfo,
     members: Vec<Member>,
     skipped: usize,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Member {
     thread: String,
+    business: [u8; 32],
+    info: ThreadInfo,
     receipt: ObjectRef,
     content: ObjectRef,
     masked: usize,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectInfo {
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub roots: Option<Vec<String>>,
+    pub archived: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadInfo {
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub archived: Option<bool>,
+}
+
+// Only typed, portable fields cross this boundary. Discard the whole field
+// on a hit, including any multiline continuation or escaped value.
+fn mask(value: &mut String, summary: &mut risk::Summary) -> usize {
+    let mut hits = 0;
+    risk::locate("", value, |category, _| {
+        *summary.counts.entry(category).or_default() += 1;
+        hits += 1;
+    });
+    if hits > 0 {
+        *value = "*".repeat(value.len());
+    }
+    hits
+}
+
+// HMAC-SHA256 with a fixed 32-byte key. A public hash (even salted) would
+// let a reader test guesses for a short masked value offline.
+fn tag(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    let pad = |byte| {
+        let mut block = [byte; 64];
+        for (slot, k) in block.iter_mut().zip(key) {
+            *slot ^= k;
+        }
+        Sha256::new().chain_update(block)
+    };
+    pad(0x5c)
+        .chain_update(pad(0x36).chain_update(data).finalize())
+        .finalize()
+        .into()
 }
 
 fn clean(id: &str) -> bool {
@@ -198,6 +251,17 @@ pub fn skipped(store: &dyn ObjectStore, scope: &Scope, v: &VersionRef) -> Result
     Ok(load(store, scope, v)?.skipped)
 }
 
+/// Read only the authorized member and its project from a published version.
+pub fn metadata(
+    store: &dyn ObjectStore,
+    scope: &Scope,
+    version: &VersionRef,
+    thread: &str,
+) -> Result<(ProjectInfo, ThreadInfo)> {
+    let (project, member) = resolve(store, scope, version, thread)?;
+    Ok((project, member.info))
+}
+
 /// Resolve only a published pin. Call with fresh authorization from the
 /// reader resolver. Revision equals snapshot for these full histories.
 pub fn locate(
@@ -206,6 +270,20 @@ pub fn locate(
     version: &VersionRef,
     thread: &str,
 ) -> Result<Grant> {
+    let (_, member) = resolve(store, scope, version, thread)?;
+    Ok(Grant {
+        source: source(thread, &version.snapshot),
+        pin: Pin::Receipt(member.receipt),
+        gaps: vec![],
+    })
+}
+
+fn resolve(
+    store: &dyn ObjectStore,
+    scope: &Scope,
+    version: &VersionRef,
+    thread: &str,
+) -> Result<(ProjectInfo, Member)> {
     if !scope.threads.contains(&thread) || !versions(store, scope)?.contains(version) {
         return Err(Error::Denied);
     }
@@ -215,20 +293,30 @@ pub fn locate(
         .into_iter()
         .find(|m| m.thread == thread)
         .ok_or(Error::Denied)?;
-    Ok(Grant {
-        source: source(thread, &s.snapshot),
-        pin: Pin::Receipt(member.receipt),
-        gaps: vec![],
-    })
+    Ok((s.project, member))
 }
 
 fn put(store: &mut dyn ObjectStore, bytes: &[u8]) -> Result<ObjectRef> {
     let pin = ObjectRef::seal(bytes);
-    store.put(&pin.key(), bytes)?;
-    if store.get(&pin.key())? != bytes {
+    put_checked(store, pin.key(), bytes)?;
+    Ok(pin)
+}
+
+fn put_checked(store: &mut dyn ObjectStore, key: Key, bytes: &[u8]) -> Result<()> {
+    store.put(&key, bytes)?;
+    if store.get(&key)? != bytes {
         return Err(Error::Invalid);
     }
-    Ok(pin)
+    Ok(())
+}
+
+struct Staged<'a> {
+    history: &'a History,
+    copy: Copy,
+    text: Vec<u8>,
+    original: Vec<u8>,
+    member: Member,
+    same_business: bool,
 }
 
 fn input(h: &History) -> risk::Input<'_> {
@@ -238,12 +326,11 @@ fn input(h: &History) -> risk::Input<'_> {
     }
 }
 
-fn stage(
+fn collect(
     history: &History,
-    source: Source,
     uploads: &mut dyn Uploads,
     allow: &impl Fn(&Expected) -> bool,
-) -> std::result::Result<Copy, Skip> {
+) -> std::result::Result<(Memory, media_a::Report), Skip> {
     let mut scratch = Memory::default();
     let report = media_a::collect(history, uploads, &mut scratch).map_err(Skip::Media)?;
     if let Some((_, gap)) = report.gaps.first() {
@@ -267,7 +354,7 @@ fn stage(
     {
         return Err(Skip::Review(review_a::Skip::Unchecked));
     }
-    for grant in report.grants {
+    for grant in &report.grants {
         if grant.expected().missing {
             return Err(Skip::Media(Gap::Eligible404));
         }
@@ -275,6 +362,14 @@ fn stage(
             return Err(Skip::Media(Gap::Denied));
         }
     }
+    Ok((scratch, report))
+}
+
+fn stage(
+    source: Source,
+    mut scratch: Memory,
+    report: media_a::Report,
+) -> std::result::Result<Copy, Skip> {
     let permit = report.permit.ok_or(Skip::Mask)?;
     let archive =
         segments::encode(source.clone(), &report.records, 1024 * 1024).map_err(|_| Skip::Mask)?;
@@ -292,8 +387,36 @@ fn stage(
     .map_err(|_| Skip::Mask)
 }
 
+fn field<T: serde::de::DeserializeOwned>(m: &serde_json::Value, key: &str) -> Result<Option<T>> {
+    serde_json::from_value(m[key].clone()).map_err(|_| Error::Invalid)
+}
+
 fn bytes(value: &impl Serialize) -> Result<Vec<u8>> {
     encode(value).map_err(|_| Error::Invalid)
+}
+
+// Reserve one immutable slot per target, before any payload. A second
+// immutable slot closes retries BEFORE a CAS can possibly take effect.
+// Losing the device ref therefore cannot reopen a completed bootstrap.
+const INTENT: &str = "backup:first";
+const CLOSED: &str = "backup:first:closed";
+
+fn bootstrap(store: &dyn ObjectStore, name: &str, intent: &[u8]) -> Result<()> {
+    if store.is_empty()? {
+        return Ok(());
+    }
+    let missing = |result| match result {
+        Err(Storage::Missing) => Ok(()),
+        Err(e) => Err(Error::Storage(e)),
+        Ok(_) => Err(Storage::Conflict.into()),
+    };
+    missing(store.read_ref(name).map(|_| ()))?;
+    missing(store.get(&Key::Named(CLOSED.into())).map(|_| ()))?;
+    match store.get(&Key::Named(INTENT.into())) {
+        Ok(data) if data == intent => Ok(()),
+        Ok(_) | Err(Storage::Missing) => Err(Storage::Conflict.into()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// All errors are non-success. Never retry Storage(Unknown) or Unknown.
@@ -339,14 +462,26 @@ pub fn publish(
         return Err(Error::Denied);
     }
     let snapshot = request.snapshot.to_string();
+    let intent = tag(
+        request.comparison_key,
+        &bytes(&(
+            INTENT,
+            &name,
+            scope.sync_id,
+            scope.native_project,
+            request.destination,
+        ))?,
+    );
+    if request.expected.is_none() {
+        bootstrap(store, &name, &intent)?;
+    }
     let mut c = match request.expected {
-        None if store.is_empty()? => Catalog {
+        None => Catalog {
             format: FORMAT,
             sync_id: scope.sync_id.into(),
             native_project: scope.native_project.into(),
             versions: vec![],
         },
-        None => return Err(Storage::Conflict.into()),
         Some(n) => {
             let c = catalog(store, scope)?;
             if c.versions.len() as u64 != n || c.versions.iter().any(|v| v.snapshot == snapshot) {
@@ -360,13 +495,93 @@ pub fn publish(
         changed: false,
         skipped: vec![],
     };
+    let previous = c
+        .versions
+        .last()
+        .map(|v| load(store, scope, v))
+        .transpose()?;
+    let prior: std::collections::HashMap<_, _> = previous
+        .iter()
+        .flat_map(|s| &s.members)
+        .map(|m| (m.thread.as_str(), m.business))
+        .collect();
+    let mut coverage = scope.threads.to_vec();
+    coverage.sort_unstable();
+    let m = &project.metadata;
+    let mut info = ProjectInfo {
+        name: field(m, "name")?,
+        title: field(m, "title")?,
+        roots: field(m, "roots")?,
+        archived: field(m, "archived")?,
+    };
+    let context = tag(
+        request.comparison_key,
+        &bytes(&("backup:business", &intent, &coverage, &info))?,
+    );
+    let mut project_risks = risk::Summary::default();
+    let project_hits: usize = info
+        .name
+        .iter_mut()
+        .chain(&mut info.title)
+        .chain(info.roots.iter_mut().flatten())
+        .map(|s| mask(s, &mut project_risks))
+        .sum();
     let mut staged = vec![];
     for history in &project.threads {
         let id = history.metadata["id"].as_str().ok_or(Error::Denied)?;
-        match stage(history, source(id, &snapshot), uploads, &allow_image) {
-            Ok(copy) => {
-                let text = copy.archive.segments.concat();
-                staged.push((id, history, copy, text, bytes(&history.entries)?));
+        let mut thread = ThreadInfo {
+            name: field(&history.metadata, "name")?,
+            title: field(&history.metadata, "title")?,
+            archived: history.archived,
+        };
+        let (scratch, report) = match collect(history, uploads, &allow_image) {
+            Ok(collected) => collected,
+            Err(reason) => {
+                outcome.skipped.push((id.into(), reason));
+                continue;
+            }
+        };
+        // Compare the authorized input and verified media before transforming
+        // it. Even a match must pass review and representation integrity checks.
+        let original = bytes(&(&context, id, &thread, &report.records))?;
+        let business = tag(request.comparison_key, &original);
+        let same_business = prior.get(id) == Some(&business);
+        let hits = project_hits
+            + thread
+                .name
+                .iter_mut()
+                .chain(&mut thread.title)
+                .map(|s| mask(s, &mut risk::Summary::default()))
+                .sum::<usize>();
+        match stage(source(id, &snapshot), scratch, report) {
+            Ok(mut copy) => {
+                if hits > 0 {
+                    // The query reader derives the whole version's native
+                    // eligibility from this receipt, even for clean messages.
+                    let mut receipt: serde_json::Value =
+                        decode(&copy.receipt).map_err(|_| Error::Invalid)?;
+                    copy.masked += hits;
+                    receipt["masked"] = copy.masked.into();
+                    copy.receipt = bytes(&receipt)?;
+                }
+                let mut text = copy.archive.segments.concat();
+                text.extend(bytes(&(&info, &thread))?);
+                let member = Member {
+                    thread: id.into(),
+                    business,
+                    info: thread,
+                    receipt: ObjectRef::seal(&copy.receipt),
+                    content: ObjectRef::seal(&text),
+                    masked: copy.masked,
+                };
+                staged.push(Staged {
+                    history,
+                    copy,
+                    text,
+                    original,
+                    member,
+                    same_business,
+                });
             }
             Err(reason) => outcome.skipped.push((id.into(), reason)),
         }
@@ -376,11 +591,11 @@ pub fn publish(
     }
     let items: Vec<_> = staged
         .iter()
-        .map(|(id, _, _, text, original)| Item {
-            identity: id,
-            content: Content::Text(original),
+        .map(|s| Item {
+            identity: &s.member.thread,
+            content: Content::Text(&s.original),
             display: false,
-            representation: Representation::VerifiedMask(text),
+            representation: Representation::VerifiedMask(&s.text),
             requires: &[],
         })
         .collect();
@@ -391,9 +606,13 @@ pub fn publish(
         items: &items,
     };
     let pending = review_a::review(plan()).map_err(|_| Error::Invalid)?;
-    let inputs: Vec<_> = staged.iter().map(|s| input(s.1)).collect();
+    let inputs: Vec<_> = staged.iter().map(|s| input(s.history)).collect();
+    let mut risks = risk::scan(&inputs);
+    for (category, count) in project_risks.counts {
+        *risks.counts.entry(category).or_default() += count;
+    }
     let decision = decide(&Notice {
-        risks: risk::scan(&inputs),
+        risks,
         mode: pending.notice().mode,
         protection: pending.notice().protection,
     });
@@ -408,7 +627,7 @@ pub fn publish(
     for &(i, reason) in approved.skipped() {
         outcome
             .skipped
-            .push((staged[i].0.into(), Skip::Review(reason)));
+            .push((staged[i].member.thread.clone(), Skip::Review(reason)));
     }
     if approved.writes().is_empty() {
         return Ok(outcome);
@@ -416,21 +635,22 @@ pub fn publish(
     check()?;
     let mut members = vec![];
     for &(i, _) in approved.writes() {
-        let (id, _, copy, text, _) = &staged[i];
-        members.push(Member {
-            thread: id.to_string(),
-            receipt: ObjectRef::seal(&copy.receipt),
-            content: ObjectRef::seal(text),
-            masked: copy.masked,
-        });
+        members.push(staged[i].member.clone());
     }
     members.sort_by(|a, b| a.thread.cmp(&b.thread));
-    if let Some(last) = c.versions.last() {
-        let previous = load(store, scope, last)?;
-        if previous.skipped == outcome.skipped.len()
+    if let (Some(last), Some(previous)) = (c.versions.last(), previous) {
+        if approved
+            .writes()
+            .iter()
+            .all(|&(i, _)| staged[i].same_business)
+            && previous.project == info
+            && previous.skipped == outcome.skipped.len()
             && previous.members.len() == members.len()
             && previous.members.iter().zip(&members).all(|(a, b)| {
-                a.thread == b.thread && a.content == b.content && a.masked == b.masked
+                a.thread == b.thread
+                    && a.info == b.info
+                    && a.content == b.content
+                    && a.masked == b.masked
             })
         {
             for member in previous.members {
@@ -445,8 +665,12 @@ pub fn publish(
             return Ok(outcome);
         }
     }
+    if request.expected.is_none() {
+        bootstrap(store, &name, &intent)?;
+        put_checked(store, Key::Named(INTENT.into()), &intent)?;
+    }
     for &(i, _) in approved.writes() {
-        let copy = &staged[i].2;
+        let copy = &staged[i].copy;
         let archive = &copy.archive;
         for data in copy
             .images
@@ -466,6 +690,7 @@ pub fn publish(
         native_project: scope.native_project.into(),
         snapshot: snapshot.clone(),
         skipped: outcome.skipped.len(),
+        project: info,
         members,
     };
     let v = VersionRef {
@@ -477,11 +702,32 @@ pub fn publish(
     c.versions.push(v.clone());
     let root = put(store, &bytes(&c)?)?;
     check()?;
+    if request.expected.is_none() {
+        put_checked(store, Key::Named(CLOSED.into()), &bytes(&root)?)?;
+    }
     match store.compare_exchange(&name, request.expected, &root.key()) {
         Err(Storage::Unknown) => return Err(Error::Unknown(v)),
         result => result?,
     }
+    if !versions(store, scope).is_ok_and(|list| list.contains(&v)) {
+        return Err(Error::Unknown(v));
+    }
     outcome.version = Some(v);
     outcome.changed = true;
     Ok(outcome)
+}
+
+#[test]
+fn comparison_tag_matches_rfc4231_case_one() {
+    // Zero padding a short HMAC key to 32 bytes preserves its block.
+    let mut key = [0; 32];
+    key[..20].fill(0x0b);
+    assert_eq!(
+        tag(&key, b"Hi There"),
+        [
+            0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
+            0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c,
+            0x2e, 0x32, 0xcf, 0xf7
+        ]
+    );
 }
