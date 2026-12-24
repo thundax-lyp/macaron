@@ -61,46 +61,56 @@ if (process.argv[2] === '--fault') {
     await once(process, 'message');
     assert.fail('REL-02-02 injected failure');
 } else {
-    test('REL-02-02 同名并发、故障退出与重复清理', { timeout: 15000 }, async (t) => {
-        const box = await allocate(t);
-        const items = createSamples(box);
-        assert.deepEqual(
-            items.map(({ item }) => [item.state, item.selected, !!item.targetThreadId]),
-            [
-                ['verified', true, true],
-                ['staged', true, false],
-                ['pending', true, false],
-                ['protected', false, true],
-            ],
+    for (const signal of [null, 'SIGTERM', 'SIGINT'])
+        test(
+            'REL-02-02 同名并发、故障退出与重复清理 ' + (signal ?? 'assert'),
+            { timeout: 15000 },
+            async (t) => {
+                const box = await allocate(t);
+                const items = createSamples(box);
+                assert.deepEqual(
+                    items.map(({ item }) => [item.state, item.selected, !!item.targetThreadId]),
+                    [
+                        ['verified', true, true],
+                        ['staged', true, false],
+                        ['pending', true, false],
+                        ['protected', false, true],
+                    ],
+                );
+                await probe(box);
+                const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--fault'], {
+                    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+                    env: { TMPDIR: process.env.TMPDIR },
+                });
+                t.after(() => {
+                    if (child.exitCode === null) child.kill();
+                });
+                let error = '';
+                child.stderr.on('data', (chunk) => (error += chunk));
+                const closed = once(child, 'close');
+                const other = await Promise.race([
+                    once(child, 'message').then(([value]) => value),
+                    closed.then(() => assert.fail('子进程未完成分配')),
+                ]);
+                assert.equal(other.device, box.device);
+                for (const key of ['HOME', 'CODEX_HOME', 'port', 'storagePrefix'])
+                    assert.notEqual(other[key], box[key]);
+                verify(items);
+                if (signal) {
+                    child.kill(signal);
+                    assert.deepEqual(await closed, [null, signal]);
+                } else {
+                    child.send('fail');
+                    assert.deepEqual(await closed, [1, null]);
+                    assert.match(error, /AssertionError.*REL-02-02 injected failure/);
+                }
+                await released(other);
+                verify(items);
+                await box.cleanup();
+                await box.cleanup();
+                await released(box);
+            },
         );
-        await probe(box);
-        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--fault'], {
-            stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-            env: {},
-        });
-        t.after(() => {
-            if (child.exitCode === null) child.kill();
-        });
-        let error = '';
-        child.stderr.on('data', (chunk) => (error += chunk));
-        const closed = once(child, 'close');
-        const other = await Promise.race([
-            once(child, 'message').then(([value]) => value),
-            closed.then(() => assert.fail('子进程未完成分配')),
-        ]);
-        assert.equal(other.device, box.device);
-        for (const key of ['HOME', 'CODEX_HOME', 'port', 'storagePrefix'])
-            assert.notEqual(other[key], box[key]);
-        verify(items);
-        child.send('fail');
-        assert.deepEqual(await closed, [1, null]);
-        assert.match(error, /AssertionError.*REL-02-02 injected failure/);
-        await released(other);
-        verify(items);
-        await box.cleanup();
-        await box.cleanup();
-        await released(box);
-    });
     test('REL-02-02 拒绝替换根目录，清理不跟随外部链接', async (t) => {
         const [a, b] = await Promise.all([allocate(t), allocate(t)]);
         const items = createSamples(b);

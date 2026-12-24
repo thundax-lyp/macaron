@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const owners = new WeakMap();
 const active = new Set();
 // exit 阶段只能同步回收目录，进程退出会关闭监听套接字。
-process.on('exit', () => {
+function cleanupAll() {
     for (const remove of active) {
         try {
             remove();
@@ -17,7 +17,15 @@ process.on('exit', () => {
             process.exitCode ||= 1;
         }
     }
-});
+}
+// 仅接管默认终止行为，已有宿主处理器自行决定是否退出。
+const signals = ['SIGINT', 'SIGTERM'];
+function terminate(signal) {
+    if (process.listenerCount(signal) > 1) return;
+    cleanupAll();
+    process.off(signal, terminate);
+    process.kill(process.pid, signal);
+}
 
 // 设备名只作为标签。端口保持占用，启动测试服务前调用 releasePort()。
 export async function allocateSandbox(device) {
@@ -47,6 +55,10 @@ export async function allocateSandbox(device) {
         if (!active.has(remove)) return;
         if (checkOwner()) rmSync(root, { recursive: true });
         active.delete(remove);
+        if (!active.size) {
+            process.off('exit', cleanupAll);
+            for (const signal of signals) process.off(signal, terminate);
+        }
     }
     async function cleanup() {
         try {
@@ -54,6 +66,11 @@ export async function allocateSandbox(device) {
         } finally {
             remove();
         }
+    }
+    if (!active.size) {
+        process.on('exit', cleanupAll);
+        for (const signal of signals)
+            if (!process.listenerCount(signal)) process.on(signal, terminate);
     }
     active.add(remove);
     try {
