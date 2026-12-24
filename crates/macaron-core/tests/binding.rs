@@ -130,6 +130,20 @@ fn path_cannot_grant_or_replace() {
     let read = t.open(&grants);
     assert_eq!(read.resolve(other, "same", ExplicitOnly), Ok(Bound(b)));
     assert_eq!(read.resolve(r, "same", ExplicitOnly), Ok(Bound(a)));
+    let next = [candidate("new")];
+    let mut stale = t.open(&next);
+    stale.confirm(r, None).unwrap();
+    assert_eq!(t.open(&grants).resolve(r, "", ExplicitOnly), Ok(Bound(a)));
+    t.open(&grants)
+        .configure("first", Some(true), None)
+        .unwrap();
+    let conflict = stale.confirm(r, next.first());
+    assert_eq!(conflict, Err(Failure::Storage(Error::Conflict)));
+    t.open(&next).confirm(r, next.first()).unwrap();
+    let read = t.open(&next);
+    assert_eq!(read.resolve(r, "", ExplicitOnly), Ok(Bound(&next[0])));
+    assert_eq!(read.resolve(other, "", ExplicitOnly), Ok(ExplicitRequired));
+    assert!(read.preferences("first").unwrap().pins);
 }
 
 #[test]

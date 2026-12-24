@@ -279,7 +279,12 @@ impl<'a> Settings<'a> {
         if !self.grants.contains(c) {
             return Err(Failure::Unauthorized);
         }
-        if !self.eligible(root.sync_id, c) {
+        if self
+            .state
+            .projects
+            .iter()
+            .any(|(other, p)| other != root.sync_id && p.native.as_ref() == Some(&c.native_id))
+        {
             return Err(Failure::Occupied);
         }
         let mut project = self
@@ -288,6 +293,9 @@ impl<'a> Settings<'a> {
             .get(root.sync_id)
             .cloned()
             .unwrap_or_default();
+        if project.native.as_ref() != Some(&c.native_id) {
+            project.roots.clear();
+        }
         project.native = Some(c.native_id.clone());
         project
             .roots
