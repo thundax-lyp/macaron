@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 公开接口复验](#3-2026-12-24-b13-公开接口复验)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
+| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
 
 ## 2. 2026-12-24 B13 领域判定
 
@@ -82,3 +82,33 @@
 本次验证公开入口及主线兼容性。可信来源和转换凭据由调用方提供。原生写入、重启续聊、侧边持久化与协调推进仍待 TEST-07。
 
 共享表基线更正时，在 1cd3215 加基线说明的工作区重跑上述检查，结果相同。用 `git diff --exit-code 3340eaa HEAD -- crates` 确认 Rust 代码无差异，沿用本轮结论。
+
+## 4. 2026-12-24 B13 主线复验
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | SYN-04-05，TEST-07 Core 补证，验收条件同[公开接口复验](#3-2026-12-24-b13-公开接口复验) |
+| 被测交付物 | ce6e684bbeb17be02fc8d5ec22057d4c338ca7b2，合入 origin/main 4510578 的 identity 模块、依赖与锁文件。保留两个模块的导出，判定逻辑和测试未变 |
+| 环境与隔离 | Darwin arm64，rustc 1.99.1，Node v22.23.2，pnpm 12.15.0。临时空 CODEX_HOME，沿用[首轮样本与对照](#2-2026-12-24-b13-领域判定)，不启动宿主 |
+
+### 执行与复跑
+
+在 crates 下执行 `cargo fmt --all -- --check`、`cargo test --locked -p macaron-core --test lineage`（7 通过）、`cargo test --workspace --locked`（82 通过，含定向 7 项，另有 7 组零测试）、`cargo clippy --workspace --all-targets --locked -- -D warnings`。根目录执行 `pnpm check:repo`（12 通过）。全部退出 0，无失败。每次以新 Memory 初始化，进程结束释放，rmdir 清理临时目录。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| SYN-04-05 基版和严格续写 | 正向 | 识别相同历史及单方增量 | AtBase 与 SameContinuation 区分，双方向增量起点 2、3 | 领域通过 | relations |
+| SYN-04-05 分叉与遮盖 | 双向 | 分叉保留两份，不从遮盖推定一致 | 原始分叉返回 KeepLocalAndRemoteSide，遮盖返回 Masked | 领域通过 | relations、identical_mask_is_never_original_evidence |
+| SYN-04-05 改写、来源和转换 | 反向 | 基版、修订或转换依据异常时暂停 | 同长改写返回 ChangedPrefix，转换失据返回 MissingBasis，错来源、失基版和修订冲突均拒绝 | 领域通过 | rewritten_or_truncated、receipt_binds_both_archives、provenance、lost_base_cannot_be_inferred_from_agreeing_heads、same_revision_cannot_name_different_histories |
+
+### 写入与恢复读回
+
+[测试](../../../crates/macaron-core/tests/lineage.rs)的 check 两次独立重开并比对三份历史、对象数和 coord 引用，均未变化。来源篡改仅断言错误，基版丢失另从原引用读回 2 条并核对 coord。
+
+### 限制与复验
+
+新增身份模块未改变本层输入契约。调用方仍须提供可信基版和转换凭据，正式验收待双端原生应用、协调持久化及重启续聊。
