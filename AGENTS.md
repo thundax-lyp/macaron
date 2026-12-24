@@ -11,9 +11,11 @@
 - [整体架构约束](docs/00-governance/ARCHITECTURE.md) · 工程布局、基础技术栈、包职责、依赖方向和安全边界。
 - [文档规则](docs/00-governance/DOCUMENT-RULES.md) · 阅读入口、命名和维护范围。
 - [验证规则](docs/00-governance/VERIFICATION-RULES.md) · 测试隔离、取证与结论。
-- [提交规则](docs/00-governance/COMMIT-RULES.md) · 提交前核对授权、标题和模块登记。
+- [提交规则](docs/00-governance/COMMIT-RULES.md) · 核对授权、标题和模块登记。
 - [评审规则](docs/00-governance/REVIEW-RULES.md) · 判断问题等级和覆盖范围。
 - [PR 规则](docs/00-governance/PR-RULES.md) · 交付和合并前核对分支、验证与审阅要求。
+- [任务编排规则](docs/00-governance/TODO-RULES.md) · 需求映射、任务格式、Worker 注册与环境匹配。
+- [Macaron Task Master](.agents/skills/macaron-task-master/SKILL.md) · 仅人类显式调用 `$macaron-task-master`。检查、状态与正式启动的权限分开。
 
 ### 分类索引
 
@@ -45,6 +47,7 @@
 
 ## 测试与部署脚本（强制）
 
+- 禁止为测试脚本、检查脚本和验收脚本单独编写测试用例。直接执行脚本，核对退出状态、输出和实际结果。保留验证产品行为的功能、回归和验收测试。
 - 插件打包配置放在 `deploy/plugin/`，原生产物配置放在 `deploy/native/`。可执行脚本按职责放在 `scripts/build/`、`scripts/checks/`、`scripts/tests/` 或 `scripts/deploy/`。不得将凭证或生成的二进制文件提交到配置目录。
 - 测试编排、环境准备、部署和回滚脚本仅用 Shell（`.sh`）或 Node.js ES 模块（`.mjs`）。禁止通过改扩展名、内嵌其他语言脚本或增加包装脚本绕过此约束。Rust 和 TypeScript 测试框架直接运行的用例沿用各自语言。
 

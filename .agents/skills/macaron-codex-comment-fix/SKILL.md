@@ -105,8 +105,8 @@ You have reached your Codex usage limits for code reviews.
     - `reject`：thread finding 添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，并在对应回复中说明 finding 不成立或明确超出当前范围的具体依据。
     - `defer-or-decision`：thread finding 添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，回复 blocker、缺失决策或 follow-up 条件；thread 保持 unresolved，summary 标记为 `deferred`。
 4. 按变更范围执行提交规则中的基础检查。涉及会话或存储时使用隔离的 CODEX_HOME 和合成数据，按[验证规则](../../../docs/00-governance/VERIFICATION-RULES.md)记录脱敏结果。禁止直接写入或替换 Codex SQLite。跨边界、状态机、协议或生命周期变更运行根目录 `pnpm run ci`，并按工程规则补做能覆盖实际运行契约的验证。
-5. 验证通过后，在当前任务分支自动提交本次修复，且只暂存本次修复涉及的改动。保留无关改动及其暂存状态。提交前核对分支和 diff，按提交规则写 commit message，并记录评论来源。禁止为本流程另开分支或在 `main` 提交。禁止 amend、rebase、squash 或 reset。
-6. 独立解析 `comment PR` 和当前分支对应的 `fix PR`。按“调用与授权”核对当前分支的开放 PR、远端 head 和待推送提交。验证通过且满足条件时自动快进推送，并回读确认 commit 已进入该 PR。永远不 push `main`。没有推送或远端未包含修复时，报告已验证的本地改动及可用的 commit，保持接受项 unresolved。可以在原评论说明 follow-up 状态。
+5. 只暂存本次修复涉及的改动，验证通过后，在当前任务分支自动提交本次修复。保留无关改动及其暂存状态。提交前核对分支和 diff，按提交规则写 commit message，并记录评论来源。禁止为本流程另开分支或在 `main` 提交。禁止 amend、rebase、squash 或 reset。
+6. 独立解析 `comment PR` 和当前分支对应的 `fix PR`。按“调用与授权”核对当前分支的开放 PR、远端 head 和待推送提交。本轮修复提交齐备后按 [PR 自审](../../../docs/00-governance/PR-RULES.md#pr-自审)复审。验证、自审通过且满足条件时自动快进推送，并回读确认 commit 已进入该 PR。永远不 push `main`。没有推送或远端未包含修复时，报告已验证的本地改动及可用的 commit，保持接受项 unresolved。可以在原评论说明 follow-up 状态。
 7. 回复并回读。thread 只有在 reply 成功且符合关闭条件时才 resolve。summary finding 按“Review Summary Finding”写入并回读带标记的汇总 issue comment，不能 resolve。接受的 actionable finding 回复必须包含处理结论、`comment PR`、`fix PR`、`fix commit` 和实际验证结果；不采纳 finding 的回复必须包含 `comment PR` 和具体依据；暂缓 finding 只能说明 follow-up 状态。`accept-with-smaller-fix` 的回复还必须分别说明原 finding 的触发条件、未采用建议方案的原因，以及更小修复如何消除同一触发条件并保持必要边界。
 8. 推送后重新读取 PR threads、review summaries、summary 回复标记和 checks，处理本轮由修复引起的新 Codex findings；达到停止条件后结束。
 

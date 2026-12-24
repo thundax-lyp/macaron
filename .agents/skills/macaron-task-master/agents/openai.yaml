@@ -1,0 +1,6 @@
+interface:
+    display_name: 'Macaron Task Master'
+    short_description: '检查任务和资源，接管当前里程碑，按风险调度开发、审核和交付'
+    default_prompt: '$macaron-task-master 检查 TODO 与 Worker 可用性，暂不派工。'
+policy:
+    allow_implicit_invocation: false
