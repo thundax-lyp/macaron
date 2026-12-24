@@ -39,17 +39,20 @@
 
 ## CI 检查
 
-[Checks 工作流](../../.github/workflows/checks.yml) 使用单一作业 `check`。PR 新建、更新提交、重开、编辑及转为待审时验证新增提交、PR 标题和模板正文。五个二级标题下均须填入内容，HTML 注释不算正文。可用 `pnpm check:pr --pr event.json` 在本地读取含 pull_request.title 和 pull_request.body 的事件文件。推送到 main 时检查新增提交。手动运行只执行全量工程检查。
+[Checks 工作流](../../.github/workflows/checks.yml) 保留唯一必需门禁 `check`。`scope` 判定范围，`repository` 并行执行冻结安装、仓库与格式检查。范围确定后，`rust` 和 `typescript` 可并行执行。门禁始终核对四个作业结果，仅允许明确未选中的语言作业跳过。失败、取消、缺少范围或意外跳过均不放行。PR 新建、更新提交、重开、编辑及转为待审时验证新增提交、PR 标题和模板正文。五个二级标题下均须填入内容，HTML 注释不算正文。可用 `pnpm check:pr --pr event.json` 在本地读取含 pull_request.title 和 pull_request.body 的事件文件。推送到 main 时检查新增提交。手动运行只执行全量工程检查。
 
-[路径分流](../../scripts/checks/ci-scope.mjs) 对 PR 使用目标提交与测试合并结果的差异，重命名同时考虑旧路径和新路径。各类检查取并集。
+[路径分流](../../scripts/checks/ci-scope.mjs) 对 PR 使用目标提交与测试合并结果的差异，重命名同时考虑旧路径和新路径。多路径按模块取并集，沿依赖关系覆盖下游。新增模块或改变依赖时同步更新分流映射。
 
-| 变更范围                                                         | 检查                                                                                                       |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 所有变更                                                         | 冻结锁文件安装、工程结构、仓库技能元数据与调用策略、文档链接、插件与交付清单、脚本及源码格式 |
-| 仅文档、AGENTS、PR 模板、仓库技能 Markdown 和 agents/openai.yaml | 无额外语言构建                                                                                             |
-| crates                                                           | rustfmt、Cargo 检查、Clippy 拒绝警告、构建和测试                                                           |
-| packages                                                         | TypeScript 类型检查、编译和各包测试                                                                        |
-| 共享配置、插件、交付、CI、未知或空差异、首次推送                 | 同时执行两套语言检查                                                                                       |
+| 变更范围 | Rust | TypeScript |
+| --- | --- | --- |
+| 仅文档、AGENTS、PR 模板、仓库技能 Markdown 和 agents/openai.yaml | 跳过 | 跳过 |
+| macaron-core | Core、CLI、App Server | 启动器、App、Web |
+| macaron-cli | CLI | 启动器 |
+| macaron-app-server | App Server | App、Web |
+| packages 下已登记包的源码或测试 | 跳过 | 对应包及 pnpm 工作区下游 |
+| 模块清单、共享配置、插件、交付、CI、未知或空差异、首次推送、手动运行 | 全量 | 全量 |
+
+Rust 作业检查工作区格式，对选中包执行 Cargo 检查、Clippy、构建和测试。TypeScript 作业冻结安装后按范围执行类型检查、构建和测试。跨语言分流覆盖各包独立回归，不代表真实进程联调。
 
 本地运行 `pnpm run ci` 复现全量工程检查。工作流不授予写权限，不自动请求审阅或合并。标题和正文校验不能证明验收证据有效。将 `check` 设为必需检查须另外配置 GitHub 保护规则。
 
