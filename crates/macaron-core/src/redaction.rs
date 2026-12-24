@@ -70,6 +70,10 @@ impl Opened {
     pub fn query(&self) -> &[Record] {
         &self.history.records
     }
+    /// Zero-based parts whose visible-message index cannot be trusted.
+    pub fn degraded(&self) -> &[usize] {
+        &self.history.degraded
+    }
     /// Passing this check alone does not authorize native writes.
     pub fn native_candidate(&self) -> Result<&[Record], Skip> {
         if self.masked != 0 {
@@ -94,9 +98,6 @@ pub fn reopen(
 ) -> Result<Opened, Skip> {
     let receipt: Receipt = decode(&checked(store, pinned)?).map_err(|_| Skip::Integrity)?;
     let history = segments::read(store, &receipt.index, source).map_err(|_| Skip::Integrity)?;
-    if !history.degraded.is_empty() {
-        return Err(Skip::Integrity);
-    }
     Ok(Opened {
         history,
         masked: receipt.masked,
@@ -150,7 +151,9 @@ fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<C
     })
     .map_err(|_| Skip::Integrity)?;
     let pin = save(&receipt)?;
-    reopen(&scratch, &pin, source)?;
+    if !reopen(&scratch, &pin, source)?.degraded().is_empty() {
+        return Err(Skip::Integrity);
+    }
     Ok(Copy {
         archive: Archive {
             index,

@@ -55,15 +55,11 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
     let archive = fixture("前 ABC password=ABC password=密码 password='a\\b' 后");
     let selected = persist(&mut original, &archive);
     let expected = fixture("前 ABC password=*** password=****** password='****' 后");
-    for export in [true, false] {
+    for interactive in [true, false] {
         for encrypted in [true, false] {
-            for interactive in [true, false] {
+            for operation in [Operation::Backup, Operation::Export] {
                 let config = Defaults {
-                    operation: if export {
-                        Operation::Export
-                    } else {
-                        Operation::Backup
-                    },
+                    operation,
                     interactive,
                     encrypted,
                 };
@@ -115,6 +111,20 @@ fn reopen_and_retry_never_inject() {
     let mut dest = Memory::default();
     let (_, source) = persist(&mut dest, &copy.archive);
     let pin = put(&mut dest, &copy.receipt);
+    let mut partial = Memory::default();
+    put(&mut partial, &copy.receipt);
+    put(&mut partial, &copy.archive.index.bytes().unwrap());
+    assert!(matches!(
+        reopen(&partial, &pin, &source),
+        Err(Skip::Integrity)
+    ));
+    for bytes in &copy.archive.segments {
+        put(&mut partial, bytes);
+    }
+    let opened = reopen(&partial, &pin, &source).unwrap();
+    assert_eq!(opened.degraded(), [0, 1, 2]);
+    assert_eq!(opened.query()[0].event["text"], "password=***");
+    assert!(matches!(opened.native_candidate(), Err(Skip::QueryOnly)));
     drop(batch);
     let mut native = vec!["prior"];
     let mut writes = 0;
@@ -159,14 +169,8 @@ fn unsafe_and_corrupt_skip_only_selected_dependencies() {
     assert!(out.get(&untouched.0.key()).is_err());
     assert_eq!(root, ObjectRef::seal(&clean.index.bytes().unwrap()));
     let pin = put(&mut out, &copy.receipt);
-    assert_eq!(
-        reopen(&out, &pin, &source)
-            .unwrap()
-            .native_candidate()
-            .unwrap()
-            .len(),
-        3
-    );
+    let clean_copy = reopen(&out, &pin, &source).unwrap();
+    assert_eq!(clean_copy.native_candidate().unwrap().len(), 3);
     assert_eq!(
         segments::read(&store, &untouched.0, &untouched.1)
             .unwrap()
