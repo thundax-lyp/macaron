@@ -8,7 +8,7 @@
 - [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · ENT-02-03 入口层及 [ENT-02-01 受控生命周期](ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过，正式验收受阻。
 - [ENT-03 已确认的操作决定](ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-03-01 授权层通过，正式验收受阻。
 - [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻
-- [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层通过，正式验收受阻。
+- [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层通过，[BKP-02-02 采集前置层](BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)合成复验通过，正式验收受阻。
 - [REL-02 中断后的最终结果](REL-02-VERIFICATION.md) · REL-02-02 隔离测试设施，正式验收受阻
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider，正式验收受阻
 

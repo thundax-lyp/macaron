@@ -7,8 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | BKP-02-01 | Core 合成完整快照、Memory | 受阻 | [F03 空附件复验](#5-2026-12-24-f03-空附件复验)验证通过 | 接入真实资源、发布和恢复路径后独立核对目标与基线 |
-
-BKP-02-02 未执行。资源复用、压缩还原和继承位置不在本轮范围内。
+| BKP-02-02 | Core 合成采集前置层 | 受阻 | [B01 采集复核](#6-2026-12-24-b01-采集复核)及[主线复验](#7-2026-12-24-b01-主线复验)验证有效历史与缺口 | 待验真实业务分页、媒体复用、压缩还原和继承位置 |
 
 ## 2. 2026-12-24 F03
 
@@ -74,3 +73,36 @@ BKP-02-01（TEST-35）追加[审阅意见](https://github.com/thundax-lyp/macaro
 | damage_blocks_progress 保留空对象引用，分别不写对象或在对应键存入一个字节，应阻止推进 | 记录 0 资源槽 0 分别报告 Storage(Missing)、Length。连同原六组共八组，逐例重复报告一致，模拟发布和基线更新均 0 次，三个引用版本均为 1，旧清单读回一致 |
 
 专项两轮各 5/5，固定向量、跨项目异常及查询降级结果不变。仓库检查 12/12，Rust 检查和构建成功，工作区测试 33 通过、0 失败、7 个零测试目标、1 项忽略。仅 Core 合成引用层通过，未测正式发布与恢复。
+
+## 6. 2026-12-24 B01 采集复核
+
+### 版本与验证条件
+
+- BKP-02-02（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/capture.rs)与锁文件。F03 引用层结论沿用第 5 轮。
+- Darwin arm64，rustc 1.99.1，Node.js 22.23.2，pnpm 12.15.0。独立临时 CODEX_HOME，Scripted 传输与 Memory，无真实项目或会话。
+- 本机默认 codex-cli 0.161.0 低于 Provider 最低 0.179.0。以应用附带 codex-cli 0.180.0-alpha.5.1 的 `codex app-server generate-json-schema --experimental --out "$OUT"` 为依据，核对 v2 下 ProjectList、ThreadList、ThreadRead、ThreadTurnsList、ThreadItemsList 的 Params 和 Response。确认 projectId、10 个来源枚举、historyMode、itemsView 和带 turnId、item 的 ThreadListEntry。schema 只说明协议形状。
+- 另以空临时目录同时设置 HOME 和 CODEX_HOME，清空其余环境，经该版本 app-server stdio 发送 initialize（experimentalApi 为 true）、initialized 和 project/list（limit 50）。响应 ID 0、1 无错误，项目 0 条，存在 nextCursor 字段。仅验证隔离空项目列表，未用真实线程验证采集或覆盖范围。Provider 自启仅适用于 Unix。
+
+### 执行与复跑
+
+1. 根目录 `export CODEX_HOME="$(mktemp -d)"`，运行 `(cd crates && cargo test --locked -p macaron-core --test capture)`。开发中一次闭包参数推导失败 E0282，显式注明 bool 后通过。最终源码两次各 3 通过、0 失败。断言使用 Rust 测试框架，失败返回非零。
+2. 根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`、`pnpm check:repo` 均退出 0。工作区 36 通过、0 失败（含专项），7 个目标各 0 项，owned_service 1 项忽略，由 TypeScript 生命周期用例另行启动。仓库检查 12 通过。
+3. 每例重新构造内存响应及故障，进程退出释放。移除本轮临时目录和生成的 schema 后可从空目录复跑。
+
+### 逐项实测
+
+| 场景 | 预期与独立对照 | 实测 |
+|---|---|---|
+| BKP-02-02 正向 | 按 sample 的两页项目，p 活动两页、归档空，q 活动空、归档一条。另按已授权 ID 复核未列出的 zero。逐帧回读请求参数、游标及只读方法 | p 顺序为 after-revert、second、zero，轮数 1、0、0。zero 归档状态未知。q 为 fork，保留来源 ID 和 kept、branch 两轮。每个有效轮两页各一项，顺序 z、a，共 6 项，保留未知字段和同一合成图片引用 |
+| BKP-02-02 交叉核对 | 仅按 RPC 返回的有效轮次验证 Revert 与 Fork 样本，legacy 另取 includeTurns 全文，paginated 反向翻页还原顺序，重读项目和线程 | 两遍一致才返回。授权项目缺失或条目页提前结束、legacy 缺轮或内容变化、paginated 单向缺轮、项目或线程版本变化均返回缺口 |
+| BKP-02-02 反向 | 注入重复游标、重复线程、跨项目、错轮、延迟输出、未知来源、运行中状态和断连。禁用实验能力或分别令五种方法返回 -32601 | 均拒绝返回拼接结果。回读故障请求序列未向 protected 读线程或发送写请求。故障夹具独立读取 Memory 基线仍为 previous，采集接口无存储写入入口 |
+
+### 适用范围与缺口
+
+项目清单按授权 ID 筛选，来源记录请求范围。未授权项目不展开。双向分页没有独立总数或事务快照，不能排除两遍一致漏项、未登记的零轮、宿主静默过滤来源或同版本并发变化。缺少实验项目列表时停止，不能据此判断删除。每种分页最多 10000 页，超限返回缺口。未验证真实 Revert、Fork、分页和媒体内容，未执行媒体复用、解压字节比对、继承位置、发布恢复或非 Unix 自启。产品验收仍受阻。
+
+## 7. 2026-12-24 B01 主线复验
+
+BKP-02-02 Core 采集前置层，合入主线 `a985530` 后被测提交 `26c06958ecf1ce2cc4ddece5ee7be9a946d4f264`。主线增加本机 Web 服务及锁文件依赖，采集源码和样本无变化。[第 6 轮](#6-2026-12-24-b01-采集复核)的平台、工具链、样本、预期和限制沿用，原生空列表探测未重跑。
+
+重新创建临时 CODEX_HOME，按第 6 轮命令执行。专项两轮各 3 通过，活动与归档分类、已知零轮、3 轮 6 项原序及未知字段一致，故障均返回缺口，回读请求未展开受保护项目，Memory 基线仍为 previous。`pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 均退出 0，41 通过、0 失败、1 忽略，7 个零测试目标。`pnpm check:repo` 12 通过。仅合成前置层通过，真实历史、媒体复用、解压与继承位置仍受阻。
