@@ -2,7 +2,7 @@
 //! directory locks and atomic same-directory rename. No network filesystem or
 //! hostile concurrent filesystem mutation support.
 use crate::{
-    contracts::{LogicalThreadId, Revision},
+    contracts::{Failure, LogicalThreadId, Revision, Storage},
     storage::{Capabilities, Error, Key, ObjectStore, Reference},
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-type Result<T> = std::result::Result<T, Error>;
+type Result<T, E = Error> = std::result::Result<T, E>;
 
 fn failure(e: io::Error) -> Error {
     use io::ErrorKind::*;
@@ -151,7 +151,7 @@ impl Local {
         Ok(dir)
     }
 
-    fn publish(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
+    fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
         let (mut file, stage) = loop {
@@ -210,7 +210,7 @@ impl ObjectStore for Local {
         match read(&path) {
             Ok(old) if old == bytes => Ok(()),
             Ok(_) => Err(Error::Conflict),
-            Err(Error::Missing) => self.publish(&dir, &path, bytes),
+            Err(Error::Missing) => self.publish_file(&dir, &path, bytes),
             Err(e) => Err(e),
         }
     }
@@ -250,6 +250,15 @@ impl ObjectStore for Local {
             target: Target::from_key(object)?,
         };
         let bytes = serde_json::to_vec(&record).map_err(|_| Error::Unknown)?;
-        self.publish(&dir, &self.reference(name)?, &bytes)
+        self.publish_file(&dir, &self.reference(name)?, &bytes)
+    }
+}
+impl Storage for Local {
+    type Content = Vec<u8>;
+    fn read(&self, revision: &Revision) -> Result<Self::Content, Failure> {
+        Ok(self.get(&Key::Archive(revision.clone()))?)
+    }
+    fn publish(&mut self, revision: &Revision, content: &Self::Content) -> Result<(), Failure> {
+        Ok(self.put(&Key::Archive(revision.clone()), content)?)
     }
 }

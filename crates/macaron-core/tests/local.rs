@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use macaron_core::{
-    contracts::{LogicalThreadId, Revision},
+    contracts::{Failure, LogicalThreadId, Revision, Storage, WriteAttempt},
     local::Local,
     objects::ObjectRef,
     storage::{Error::*, Key, ObjectStore},
@@ -55,21 +55,28 @@ fn probe_and_immutable() {
     assert!(c.read && c.write && c.conditional);
     assert_eq!(s.is_empty(), Ok(true));
     assert_eq!(s.read_ref("head"), Err(Missing));
-    let k = Key::Archive(Revision {
+    let rev = Revision {
         logical_thread_id: LogicalThreadId("a".into()),
         source_revision: "1".into(),
-    });
+    };
+    let k = Key::Archive(rev.clone());
+    let mut attempt = WriteAttempt::default();
+    s.lose_next_ack();
+    let receipt = attempt.run(|| s.publish(&rev, &b"old".to_vec()));
+    assert!(matches!(receipt, Err(Failure::Unknown(_))));
+    assert_eq!(attempt.run(|| panic!("replayed")), receipt);
+    assert_eq!(dir.open().read(&rev).unwrap(), b"old");
     s.put(&k, b"old").unwrap();
-    s.put(&k, b"old").unwrap();
-    assert_eq!(s.put(&k, b"new"), Err(Conflict));
+
     assert_eq!(s.get(&key(b"absent")), Err(Missing));
     assert_eq!(s.is_empty(), Ok(false));
     s.compare_exchange("head", None, &k).unwrap();
     assert_eq!(s.compare_exchange("head", None, &k), Err(Conflict));
-    assert_eq!(
-        s.compare_exchange("head", Some(1), &key(b"missing")),
-        Err(Missing)
-    );
+    let missing = key(b"missing");
+    assert_eq!(s.compare_exchange("head", Some(1), &missing), Err(Missing));
+    assert_eq!(s.put(&k, b"new"), Err(Conflict));
+    let conflict = s.publish(&rev, &vec![2]);
+    assert!(matches!(conflict, Err(Failure::Rejected(_))));
     let r = dir.open().read_ref("head").unwrap();
     assert_eq!(r.version, 1);
     assert_eq!(r.object, k);
@@ -78,15 +85,13 @@ fn probe_and_immutable() {
 
 #[test]
 fn two_versions() {
-    let copy = Temp::new();
-    let outside = Temp::new();
+    let (copy, outside) = (Temp::new(), Temp::new());
     let sentinel = outside.0.join("sentinel");
     fs::write(&sentinel, b"protected").unwrap();
     {
         let dir = Temp::new();
         let mut s = dir.open();
-        let old = key(b"old");
-        let new = key(b"new");
+        let (old, new) = (key(b"old"), key(b"new"));
         s.put(&old, b"old").unwrap();
         for name in ["head", "keep"] {
             s.compare_exchange(name, None, &old).unwrap();
@@ -110,7 +115,7 @@ fn two_versions() {
         symlink(&sentinel, &link).unwrap();
         check(&dir.open(), "head", 1, b"old");
         let mut s = dir.open();
-        s.put(&new, b"new").unwrap();
+
         s.compare_exchange("head", Some(1), &new).unwrap();
         check(&dir.open(), "head", 2, b"new");
         check(&dir.open(), "keep", 1, b"old");
