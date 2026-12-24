@@ -1,12 +1,9 @@
 use macaron_core::{
-    objects,
-    objects::{ObjectRef, Record},
+    lineage::*,
+    objects::{self, ObjectRef, Record},
     segments::{self, Source},
-    storage::{self, Memory, ObjectStore},
+    storage::{Memory, ObjectStore},
 };
-#[path = "../src/lineage.rs"]
-mod lineage;
-use lineage::*;
 use serde_json::json;
 
 fn put(store: &mut Memory, bytes: &[u8]) -> ObjectRef {
