@@ -1,6 +1,7 @@
 //! Session Sync domain and storage boundary.
 
 pub mod contracts;
+pub mod objects;
 pub mod provider;
 pub mod storage;
 
