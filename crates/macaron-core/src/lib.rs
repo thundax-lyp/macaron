@@ -12,6 +12,7 @@ pub mod media_restore;
 pub mod objects;
 pub mod preferences_a;
 pub mod provider;
+pub mod redaction;
 pub mod risk;
 pub mod segments;
 pub mod storage;
