@@ -31,7 +31,7 @@
 |---|---|---|---|
 | Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
 | CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。业务处理器仍退出 1，待接入 Core 并复验实际结果 |
-| Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider 和内存条件发布。缺业务编排、快照、真实后端及跨设备恢复与续聊证据 |
+| Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、内存条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。格式 1 使用紧凑 JSON，缺正式 JSONL、基版继承、覆盖范围、设备名称、业务发布入口、真实后端及跨设备恢复与续聊证据 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)，待正式服务调用。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
 | npm 启动器、App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端。[App 生命周期](../../packages/macaron-app/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调 |
 | Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与开发 Skill，缺少业务调用路径，未验收宿主安装、调用或市场分发 |
@@ -40,9 +40,9 @@
 
 ## 逐项需求状态
 
-代码基线为 `ea61566`（含主线 `c6a8803` 和 App 增量 `afdde9f`），各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
+代码基线为 `85f722e`（含主线 `9bcc646` 和 Core 增量 `473cd32`），各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
-53 项中，48 项待实现，5 项部分实现。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
+53 项中，47 项待实现，6 项部分实现。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
 ### ENT 产品入口与交互
 
@@ -97,7 +97,7 @@
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 待实现 | 受阻 | 无快照封存、版本读取和导出 | 断开源设备后分别打开新旧版本 |
-| [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 待实现 | 受阻 | 无资源复用、依赖和完整性校验 | 独立核对保存内容、损坏定位和目标未变 |
+| [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [BKP-02-01 主线复验](evidence/BKP-02-VERIFICATION.md#4-2026-12-24-f03-主线复验)（`85f722e`）仅 Core 引用层通过。测试调用方按报告阻止六类损坏推进，仅缺 Message Index 时保留原文可读性 | 接入真实资源、发布与恢复，核对目标及基线不变，补验资源复用、压缩还原和继承位置 |
 
 ### RST 恢复与增量引入
 
