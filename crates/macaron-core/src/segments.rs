@@ -22,8 +22,9 @@ pub struct Part {
     pub first: u64,
     pub count: u64,
     pub segment: ObjectRef,
-    /// Supplied by a separate projector. Absent or unverifiable means degraded.
-    pub messages: Option<ObjectRef>,
+    /// Opaque on input so even malformed query metadata can degrade independently.
+    #[serde(default)]
+    pub messages: Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +50,7 @@ pub enum Fault {
 pub struct Archive {
     pub index: Index,
     pub segments: Vec<Vec<u8>>,
+    pub messages: Vec<Vec<u8>>,
 }
 
 pub struct History {
@@ -99,17 +101,21 @@ pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result
     if target_bytes == 0 || !valid_source(&source) {
         return Err(Fault::Index);
     }
+    let mut messages = Vec::new();
     let mut parts = Vec::new();
     let mut segments = Vec::new();
     let mut buf = Vec::new();
     let mut first = 0;
     let mut flush = |first, end, buf: Vec<u8>| {
+        let projection = project(&source.thread, &records[first as usize..end as usize]);
+        let segment = ObjectRef::seal(&buf);
         parts.push(Part {
             first,
             count: end - first,
-            segment: ObjectRef::seal(&buf),
-            messages: None,
+            messages: projection.descriptor(&segment),
+            segment,
         });
+        messages.push(projection.bytes);
         segments.push(buf);
     };
     for (i, record) in records.iter().enumerate() {
@@ -125,19 +131,20 @@ pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result
         buf.extend(bytes);
         buf.push(b'\n');
     }
-    let records = records.len() as u64;
+    let total = records.len() as u64;
     if !buf.is_empty() {
-        flush(first, records, buf)
+        flush(first, total, buf)
     }
     Ok(Archive {
         index: Index {
             format: FORMAT,
             encoding: ENCODING,
             source,
-            records,
+            records: total,
             parts,
         },
         segments,
+        messages,
     })
 }
 
@@ -172,7 +179,10 @@ pub fn read(
     if (index.format, index.encoding) != (FORMAT, ENCODING) {
         return Err(Fault::Version);
     }
-    if !valid_source(expected) || index.source != *expected || index.bytes()? != bytes {
+    if !valid_source(expected)
+        || index.source != *expected
+        || canonical(&decode::<Value>(&bytes).map_err(|_| Fault::Index)?)? != bytes
+    {
         return Err(Fault::Index);
     }
     let mut records = Vec::new();
@@ -192,10 +202,10 @@ pub fn read(
         if records.len() as u64 - p.first != p.count {
             return Err(Fault::Range(i));
         }
-        if p.messages
-            .as_ref()
-            .and_then(|r| checked(store, r))
-            .is_none()
+        let projection = project(&expected.thread, &records[p.first as usize..]);
+        if !projection.complete
+            || p.messages != projection.descriptor(&p.segment)
+            || checked(store, &ObjectRef::seal(&projection.bytes)).is_none()
         {
             degraded.push(i)
         }
@@ -231,4 +241,158 @@ pub mod vectors {
         br#"{"first":0,"records":[{"assets":[],"event":{"id":0}}],"thread":"t"}"#;
     pub const FIRST_LINE: &[u8] =
         b"{\"ordinal\":0,\"record\":{\"assets\":[],\"event\":{\"a\":{\"x\":null},\"z\":[2,1]}}}\n";
+}
+
+use serde_json::{json, Value};
+
+/// Projection 1 accepts UTC Z timestamps only, with optional fractional seconds.
+/// Unsupported or invalid source times stay unknown. Never use a turn clock.
+fn utc(value: &Value) -> Option<&str> {
+    let s = value.as_str()?;
+    let base = s.strip_suffix('Z')?;
+    let (date, tail) = base.split_once('T')?;
+    let time = if let Some((time, fraction)) = tail.split_once('.') {
+        if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        time
+    } else {
+        tail
+    };
+    fn field(v: &str, len: usize) -> Option<u32> {
+        if v.len() != len || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse().ok()
+    }
+    let mut d = date.split('-');
+    let y = field(d.next()?, 4)?;
+    let m = field(d.next()?, 2)?;
+    let day = field(d.next()?, 2)?;
+    let leap = y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    let days = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    let mut t = time.split(':');
+    (day > 0
+        && day <= days
+        && d.next().is_none()
+        && field(t.next()?, 2)? < 24
+        && field(t.next()?, 2)? < 60
+        && field(t.next()?, 2)? < 60
+        && t.next().is_none())
+    .then_some(s)
+}
+
+fn time_key(s: &str) -> &str {
+    let base = s.trim_end_matches('Z');
+    if base.contains('.') {
+        base.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        base
+    }
+}
+
+/// Project capture::History.entries envelopes or individual items in source order.
+/// Unknown item kinds require further context, never a definitive zero-hit result.
+pub fn project(thread: &str, records: &[Record]) -> Projection {
+    let mut bytes = Vec::new();
+    let mut complete = true;
+    let mut times = Vec::new();
+    for (i, r) in records.iter().enumerate() {
+        let event = &r.event;
+        let item = event.get("item").unwrap_or(event);
+        let (role, text) = match item["type"].as_str() {
+            Some("userMessage") => {
+                let Some(content) = item["content"].as_array() else {
+                    complete = false;
+                    continue;
+                };
+                let mut text = String::new();
+                for part in content {
+                    match part["type"].as_str() {
+                        Some("text") => {
+                            if let Some(t) = part["text"].as_str() {
+                                text.push_str(t)
+                            } else {
+                                complete = false
+                            }
+                        }
+                        Some("image" | "localImage" | "mention" | "skill") => {}
+                        _ => complete = false,
+                    }
+                }
+                ("user", text)
+            }
+            Some("agentMessage") => {
+                let Some(text) = item["text"].as_str() else {
+                    complete = false;
+                    continue;
+                };
+                ("assistant", text.to_owned())
+            }
+            Some(
+                "commandExecution"
+                | "reasoning"
+                | "fileChange"
+                | "mcpToolCall"
+                | "webSearch"
+                | "dynamicToolCall"
+                | "imageView"
+                | "collabAgentToolCall",
+            ) => continue,
+            _ => {
+                complete = false;
+                continue;
+            }
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let timestamp = utc(item.get("timestamp").unwrap_or(&event["timestamp"]));
+        times.push(timestamp);
+        let mut row = json!({"threadId":thread,"turnId":event["turnId"].as_str(),"itemId":item["id"].as_str(),"recordIndex":i,"role":role,"text":text,"timestamp":timestamp});
+        row.sort_all_objects();
+        bytes.extend(row.to_string().bytes());
+        bytes.push(b'\n');
+    }
+    let count = times.len();
+    let mut min = None;
+    let mut max = None;
+    if complete && times.iter().all(Option::is_some) {
+        for t in times.into_iter().flatten() {
+            if min.is_none_or(|s| time_key(t) < time_key(s)) {
+                min = Some(t)
+            }
+            if max.is_none_or(|s| time_key(t) > time_key(s)) {
+                max = Some(t)
+            }
+        }
+    }
+    Projection {
+        bytes,
+        count,
+        complete,
+        min: min.map(str::to_owned),
+        max: max.map(str::to_owned),
+    }
+}
+
+pub struct Projection {
+    pub bytes: Vec<u8>,
+    pub count: usize,
+    pub complete: bool,
+    pub min: Option<String>,
+    pub max: Option<String>,
+}
+
+impl Projection {
+    pub fn descriptor(&self, segment: &ObjectRef) -> Value {
+        json!({"source":segment,"version":1,"object":ObjectRef::seal(&self.bytes),"count":self.count,
+            "complete":self.complete,"minTimestamp":self.min,"maxTimestamp":self.max})
+    }
 }
