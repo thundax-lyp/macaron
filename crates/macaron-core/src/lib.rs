@@ -13,6 +13,7 @@ pub mod objects;
 pub mod preferences_a;
 pub mod provider;
 pub mod redaction;
+pub mod review_a;
 pub mod risk;
 pub mod segments;
 pub mod storage;
