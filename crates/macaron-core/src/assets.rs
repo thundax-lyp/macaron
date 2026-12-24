@@ -318,27 +318,51 @@ pub fn collect(
     uploads: &mut dyn Uploads,
     store: &mut dyn ObjectStore,
 ) -> Result<Vec<Slot>, Gap> {
-    let mut writes: HashMap<Key, Result<(), Gap>> = HashMap::new();
-    let mut slots = Vec::new();
-    for Candidate {
-        position,
-        value,
-        mime,
-    } in candidates(history)?
-    {
-        let result = value.and_then(|v| {
-            let bytes = payload(&position, v, mime.as_deref(), uploads)?;
-            let blob = ObjectRef::seal(&bytes);
-            let location = serde_json::to_string(&position).map_err(|_| Gap::UnknownSource)?;
-            let asset = AssetRef { location, blob };
-            let key = asset.blob.key();
-            (*writes.entry(key.clone()).or_insert_with(|| {
-                store.put(&key, &bytes).map_err(Gap::Archive)?;
-                read(store, &asset).map(|_| ())
-            }))?;
-            Ok(asset)
-        });
-        slots.push(Slot { position, result });
+    Writes::new(store).collect(history, uploads)
+}
+
+pub(crate) struct Writes<'a> {
+    store: &'a mut dyn ObjectStore,
+    results: HashMap<Key, Result<(), Gap>>,
+}
+impl<'a> Writes<'a> {
+    pub(crate) fn new(store: &'a mut dyn ObjectStore) -> Self {
+        Self {
+            store,
+            results: HashMap::new(),
+        }
     }
-    Ok(slots)
+    pub(crate) fn save(&mut self, location: String, bytes: &[u8]) -> Result<AssetRef, Gap> {
+        let asset = AssetRef {
+            location,
+            blob: ObjectRef::seal(bytes),
+        };
+        let key = asset.blob.key();
+        (*self.results.entry(key.clone()).or_insert_with(|| {
+            self.store.put(&key, bytes).map_err(Gap::Archive)?;
+            read(self.store, &asset).map(|_| ())
+        }))?;
+        Ok(asset)
+    }
+    pub(crate) fn collect(
+        &mut self,
+        history: &History,
+        uploads: &mut dyn Uploads,
+    ) -> Result<Vec<Slot>, Gap> {
+        let mut slots = Vec::new();
+        for Candidate {
+            position,
+            value,
+            mime,
+        } in candidates(history)?
+        {
+            let result = value.and_then(|v| {
+                let bytes = payload(&position, v, mime.as_deref(), uploads)?;
+                let location = serde_json::to_string(&position).map_err(|_| Gap::UnknownSource)?;
+                self.save(location, &bytes)
+            });
+            slots.push(Slot { position, result });
+        }
+        Ok(slots)
+    }
 }

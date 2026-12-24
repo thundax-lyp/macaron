@@ -100,7 +100,7 @@ fn offline() {
         let root = save(&mut s, &segments::encode(source(), &a.records, 1).unwrap());
         drop(s);
         let s = Local::open(&dir.0).unwrap();
-        let h = segments::read(&s, &root, &source()).unwrap();
+        let mut h = segments::read(&s, &root, &source()).unwrap();
         assert!(h.degraded.is_empty());
         assert!(segments::project("A", &h.records[1..2]).bytes.is_empty());
         for (i, (r, j)) in [(0, 0), (0, 1), (1, 0), (2, 0), (3, 0)]
@@ -110,6 +110,13 @@ fn offline() {
             assert_eq!(read(&s, &h.records[r], j, &a.grants[i]), Ok(png()));
         }
         assert_eq!(read(&s, &h.records[0], 1, &a.grants[0]), Err(Gap::Denied));
+        for url in ["invalid", "data:image/png;base64,AAAA"] {
+            h.records[0].event["item"]["content"][2]["url"] = json!(url);
+            assert_eq!(
+                read(&s, &h.records[0], 1, &a.grants[1]),
+                Err(Gap::DigestMismatch)
+            );
+        }
     }
 }
 #[test]
@@ -144,12 +151,12 @@ fn missing() {
     let mut s = Memory::default();
     let prior = put(&mut s, b"keep");
     let mut a = collect(&history(json!([user()])), &mut Library(false), &mut s).unwrap();
-    let g = &mut a.grants[0];
+    let g = &a.grants[0];
     let r = &mut a.records[0];
-    assert!(g.missing);
+    assert!(g.expected().missing);
     let b = read(&s, r, 0, g).unwrap();
     assert_eq!(image::guess_format(&b).unwrap(), image::ImageFormat::Png);
-    assert_eq!(ObjectRef::seal(&b), g.blob);
+    assert_eq!(ObjectRef::seal(&b), g.expected().blob);
     let mut u = user();
     u["content"][1]["placeholder"] = json!(true);
     let mut v = user();
@@ -159,14 +166,36 @@ fn missing() {
     assert!(denied.grants.is_empty());
     assert_eq!(denied.gaps[0].1, Gap::UnknownSource);
     assert_eq!(denied.gaps[1].1, Gap::Denied);
+    use macaron_core::{
+        assets::Slot,
+        media_restore::{prepare, Turn},
+    };
+    let expected = g.expected().clone();
+    let slot = Slot {
+        position: expected.position.clone(),
+        result: Ok(r.assets.remove(0)),
+    };
+    let turn = Turn {
+        thread: "A".into(),
+        turn: "t".into(),
+        images: vec![expected],
+    };
+    let batch = prepare(&s, &[turn], std::slice::from_ref(&slot)).unwrap();
+    let image = &batch[0].images[0];
+    assert!(image.missing);
+    assert_eq!(image.origin, slot.position);
+    assert_eq!(
+        image.image_url,
+        format!("data:image/png;base64,{}", STANDARD.encode(&b))
+    );
+    r.assets.push(slot.result.unwrap());
     let mut bad = Memory::default();
-    bad.put(&g.blob.key(), b"wrong").unwrap();
+    bad.put(&g.expected().blob.key(), b"wrong").unwrap();
     assert_eq!(read(&bad, r, 0, g), Err(Gap::DigestMismatch));
     r.assets[0].location = r.assets[0]
         .location
         .replace("/content/1/path", "/content/01/path");
-    g.position.pointer = "/content/01/path".into();
-    assert_eq!(read(&s, r, 0, g), Err(Gap::UnknownSource));
+    assert_eq!(read(&s, r, 0, g), Err(Gap::Denied));
     assert_eq!(s.get(&prior.key()).unwrap(), b"keep");
     assert_eq!(s.object_count().unwrap(), 2);
 }
@@ -227,4 +256,42 @@ fn marked_copy() {
         c.images,
         [read(&s, &a.records[0], 0, &a.grants[0]).unwrap()]
     );
+}
+#[test]
+fn unknown_receipt() {
+    use macaron_core::storage::Error;
+    let mut s = Memory::default();
+    s.lose_next_ack();
+    let mut u = user();
+    u["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"localImage","path":"allowed"}));
+    let a = collect(&history(json!([u])), &mut Library(false), &mut s).unwrap();
+    assert_eq!(s.object_count().unwrap(), 1);
+    assert_eq!(a.gaps.len(), 2);
+    assert!(a
+        .gaps
+        .iter()
+        .all(|(_, g)| *g == Gap::Archive(Error::Unknown)));
+    assert!(a.grants.is_empty() && a.permit.is_none());
+}
+#[test]
+fn marker_collision() {
+    let mut original = Memory::default();
+    let b = collect(
+        &history(json!([user()])),
+        &mut Library(false),
+        &mut original,
+    )
+    .unwrap();
+    let marker = read(&original, &b.records[0], 0, &b.grants[0]).unwrap();
+    let mut s = Memory::default();
+    s.lose_next_ack();
+    let h = history(
+        json!([user(),{"type":"imageGeneration","id":"g","result":STANDARD.encode(marker)}]),
+    );
+    let r = collect(&h, &mut Library(false), &mut s).unwrap();
+    assert_eq!(r.gaps.len(), 2);
+    assert!(r.grants.is_empty() && r.permit.is_none());
 }

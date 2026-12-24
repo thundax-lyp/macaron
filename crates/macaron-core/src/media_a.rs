@@ -4,37 +4,41 @@ use crate::{
     assets::{self, Gap, Kind, Position, Uploads},
     capture::History,
     media_restore::Expected,
-    objects::{AssetRef, ObjectRef, Record},
+    objects::{ObjectRef, Record},
     storage::ObjectStore,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Cursor;
+
+#[derive(Clone)]
+pub struct Grant {
+    expected: Expected,
+    reference: ObjectRef,
+}
+impl Grant {
+    pub fn expected(&self) -> &Expected {
+        &self.expected
+    }
+}
+fn reference(entry: &Value, p: &Position) -> Result<ObjectRef, Gap> {
+    let s = entry["item"]
+        .pointer(&p.pointer)
+        .and_then(Value::as_str)
+        .ok_or(Gap::UnknownSource)?;
+    Ok(ObjectRef::seal(s.as_bytes()))
+}
 
 pub struct Report {
     pub permit: Option<Permit>,
     pub records: Vec<Record>,
-    pub grants: Vec<Expected>,
+    pub grants: Vec<Grant>,
     pub gaps: Vec<(Position, Gap)>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Missing {
-    position: Position,
-    missing: bool,
-}
-
-fn location(p: &Position, missing: bool) -> Result<String, Gap> {
-    if missing {
-        serde_json::to_string(&Missing {
-            position: p.clone(),
-            missing,
-        })
-    } else {
-        serde_json::to_string(p)
-    }
-    .map_err(|_| Gap::Corrupt)
+// Keep location compatible with media_restore. The separately pinned
+// Expected binds the missing flag to both the position and marker digest.
+fn location(p: &Position) -> Result<String, Gap> {
+    serde_json::to_string(p).map_err(|_| Gap::Corrupt)
 }
 
 fn marker() -> Result<Vec<u8>, Gap> {
@@ -141,34 +145,26 @@ pub fn read(
     store: &dyn ObjectStore,
     record: &Record,
     slot: usize,
-    grant: &Expected,
+    authorization: &Grant,
 ) -> Result<Vec<u8>, Gap> {
     let a = record.assets.get(slot).ok_or(Gap::UnknownSource)?;
+    let grant = &authorization.expected;
     let p = &grant.position;
-    if a.location != location(p, grant.missing)?
+    if a.location != location(p)?
         || a.blob != grant.blob
         || grant.missing && p.kind != Kind::LocalImage
     {
         return Err(Gap::Denied);
     }
     bound(&record.event, p)?;
+    if reference(&record.event, p)? != authorization.reference {
+        return Err(Gap::DigestMismatch);
+    }
     let bytes = assets::read(store, a)?;
     if (bytes == marker()?) != grant.missing {
         return Err(Gap::Corrupt);
     }
     Ok(bytes)
-}
-
-fn substitute(store: &mut dyn ObjectStore, p: &Position) -> Result<AssetRef, Gap> {
-    let bytes = marker()?;
-    let blob = ObjectRef::seal(&bytes);
-    store.put(&blob.key(), &bytes).map_err(Gap::Archive)?;
-    let asset = AssetRef {
-        location: location(p, true)?,
-        blob,
-    };
-    assets::read(store, &asset)?;
-    Ok(asset)
 }
 
 /// Synthetic Compacted and ReplaySource envelopes carry references in
@@ -241,16 +237,17 @@ pub fn collect(
         .flatten()
         .filter_map(|e| Some(((e["turnId"].as_str()?, e["item"]["id"].as_str()?), e)))
         .collect();
-    let mut slots = assets::collect(
-        history,
-        &mut Checked {
-            entries,
-            source: uploads,
-        },
-        store,
-    )?
-    .into_iter()
-    .peekable();
+    let mut writes = assets::Writes::new(store);
+    let mut slots = writes
+        .collect(
+            history,
+            &mut Checked {
+                entries,
+                source: uploads,
+            },
+        )?
+        .into_iter()
+        .peekable();
     let placeholder = ObjectRef::seal(&marker()?);
     for i in 0..report.records.len() {
         let record = &mut report.records[i];
@@ -265,17 +262,20 @@ pub fn collect(
                 Ok(a) if a.blob == placeholder => Err(Gap::Corrupt),
                 Ok(a) => bound(entry, &p).map(|_| a),
                 Err(Gap::Eligible404) if p.kind == Kind::LocalImage => {
-                    bound(entry, &p).and_then(|_| substitute(store, &p))
+                    bound(entry, &p).and_then(|_| writes.save(location(&p)?, &marker()?))
                 }
                 Err(Gap::Denied) => bound(entry, &p).and(Err(Gap::Denied)),
                 Err(g) => Err(g),
             };
             match result {
                 Ok(a) => {
-                    report.grants.push(Expected {
-                        position: p,
-                        blob: a.blob.clone(),
-                        missing,
+                    report.grants.push(Grant {
+                        reference: reference(entry, &p)?,
+                        expected: Expected {
+                            position: p,
+                            blob: a.blob.clone(),
+                            missing,
+                        },
                     });
                     record.assets.push(a);
                 }
@@ -299,7 +299,7 @@ pub fn collect(
 /// reconstruct from untrusted segment metadata. No image OCR is performed.
 pub struct Permit {
     digest: ObjectRef,
-    grants: Vec<Expected>,
+    grants: Vec<Grant>,
 }
 
 fn digest(records: &[Record]) -> Result<ObjectRef, Gap> {
@@ -353,11 +353,11 @@ pub(crate) fn safe_copy(
     for r in records {
         for i in 0..r.assets.len() {
             let g = grants.next().ok_or(Gap::Denied)?;
-            if g.position.thread != thread || g.position.kind == Kind::ToolBlob {
+            if g.expected.position.thread != thread || g.expected.position.kind == Kind::ToolBlob {
                 return Err(Gap::Unsupported);
             }
             let bytes = read(store, r, i, g)?;
-            if seen.insert(g.blob.key()) {
+            if seen.insert(g.expected.blob.key()) {
                 images.push(bytes);
             }
         }
@@ -377,7 +377,7 @@ pub(crate) fn unchanged(
     let mut grants = permit.grants.iter();
     for (a, b) in before.iter().zip(after) {
         for (i, asset) in a.assets.iter().enumerate() {
-            let p = &grants.next().ok_or(Gap::Denied)?.position;
+            let p = &grants.next().ok_or(Gap::Denied)?.expected.position;
             bound(&b.event, p)?;
             if asset.location != b.assets[i].location
                 || asset.blob != b.assets[i].blob
