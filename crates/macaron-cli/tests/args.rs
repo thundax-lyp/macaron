@@ -1,0 +1,195 @@
+use macaron_cli::run;
+use std::{fs, process::Command};
+
+fn check(line: &str, ok: bool) {
+    let mut calls = 0;
+    let args: Vec<_> = line.split(' ').collect();
+    let code = run(&args, |r| {
+        calls += 1;
+        assert!(line.starts_with(r.command));
+        if r.command == "sync" {
+            assert_eq!(r.options["project"], ["p", "q"]);
+            assert_eq!(r.options["from"], ["d"]);
+        }
+        if r.command == "restore" {
+            assert_eq!(r.mappings.len(), 2)
+        }
+        Ok(())
+    });
+    assert_eq!((code, calls), if ok { (0, 1) } else { (2, 0) }, "{line}");
+}
+
+#[test]
+fn leaves() {
+    let samples = "setup --storage local --path /a --encrypted false --dry-run
+server --port 65535
+backup --thread t --output out --redaction original --confirm a=b --confirm c=d
+restore --project p --from d --map p a b --map p a b --map q=c --include-archived
+sync --project p --project q --project p --from d --from d --non-interactive
+status --offline
+diff --from d --project p --limit 1
+verify --snapshot s --thread t
+doctor
+inspect --project p --cursor c
+repair --project p --dry-run
+device list --limit 100
+project list --source archive
+project bind p --map a b --map c d
+project archive p
+project unarchive p
+snapshot list --since 2024-02-29 --until 2025-01-01 --from d --project p
+thread list --title x --project p --since 2024-01-01
+thread read t --revision v --snapshot s
+thread search x --until 2024-01-01 --project p
+thread occurrences t x --revision v --from d --since 2024-01-01
+thread turns t --cursor c --revision v --source archive
+thread items t u --asset ref --revision v";
+    assert_eq!(samples.lines().count(), 23);
+    for line in samples.lines() {
+        check(line, true);
+        check(&format!("{line} --unknown"), false);
+        if !line.starts_with("server") {
+            check(&format!("{line} --json"), true)
+        }
+    }
+    for line in "setup
+setup --credentials
+setup --storage git --repository https://example.org/r --branch main --credentials
+setup --storage s3 --bucket b --region r --endpoint https://example.org --prefix p
+setup --include-groups true --include-pins false --confirm a=b
+setup --authorize-device 00000000-0000-4000-8000-000000000001 --exclude-device 00000000-0000-4000-8000-000000000001
+project bind p a b".lines(){check(line,true)}
+}
+
+#[test]
+fn rejected_before_dispatch() {
+    for line in "unknown
+project
+backup --project
+backup --project --json
+backup --project  --json
+backup --thread t --thread t
+backup --thread t --project p
+backup --redaction raw
+restore --project p --thread t
+restore --source a --snapshot s
+restore --map p a
+restore --map p a b --map p a c
+restore --source .codex/sessions
+sync --thread t
+sync --snapshot s
+sync --source a
+sync --confirm id
+sync --confirm a=b --dry-run
+sync --non-interactive --confirm a=b
+status --confirm a=b
+diff --limit 0
+verify --project p --thread t
+doctor --dry-run
+inspect --limit 101
+repair --from d
+device list --limit 5 --limit 6
+project list --source x --from d
+project bind p
+project bind p a --map b c
+project bind p --map a b --map a c
+project archive
+project unarchive p q
+snapshot list --since 2025-02-29
+thread list --until 2024-1-1
+thread list --since 2024-01-01T00:00:00
+thread list --since 2024-01-01T00:00:00Z --until 2024-01-01T01:00:00+01:00
+thread search  --json
+thread occurrences t
+thread turns t --snapshot s --from d
+thread read t --cursor c
+thread items t u --asset ref --limit 1
+thread items t u --asset ../file
+thread items t u --since 2020-01-01
+setup --storage git --repository https://host:bad/path
+server --port 0
+server --port 65536
+server --json
+setup --storage git --repository https://user:secret@example.org
+setup --storage local --path p --bucket b
+setup --storage s3 --bucket b
+setup --include-pins yes
+setup --credentials --dry-run
+setup --credentials --confirm a=b
+setup --credentials --non-interactive
+setup --authorize-device x
+setup --include-device 00000000-0000-4000-8000-000000000001 --exclude-device 00000000-0000-4000-8000-000000000001
+--version --bad
+--json --json".lines(){check(line,false)}
+}
+
+#[test]
+fn isolated_binary() {
+    let home = std::env::temp_dir().join(format!("macaron-f06-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let vault = home.join("SECRET");
+    fs::create_dir(&vault).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&vault, home.join("alias")).unwrap();
+    let protected = vault.join("protected");
+    fs::write(&protected, "unchanged").unwrap();
+    for _ in 0..2 {
+        for (line, code) in [
+            ("--version --json", 0),
+            (
+                "setup --storage git --repository https://host/r?signature=SECRET --json",
+                2,
+            ),
+            ("sync --source SECRET --json", 2),
+            ("backup --output SECRET/protected --json", 1),
+            ("restore --source SECRET/protected --json", 2),
+            ("restore --source ./SECRET --json", 2),
+            ("restore --source other/../SECRET/missing --json", 2),
+            #[cfg(unix)]
+            ("restore --source alias/protected --json", 2),
+            ("restore --source SECRET-other --json", 1),
+            (
+                "thread list --since 2024-03-10 --until 2024-03-11T04:00:00Z --json",
+                1,
+            ),
+            (
+                "thread list --since 2024-03-11 --until 2024-03-11T04:00:00Z --json",
+                2,
+            ),
+            (
+                "thread list --since 2024-03-10 --until 2024-03-10T05:00:00Z --json",
+                2,
+            ),
+            ("thread --help", 0),
+            ("thread items -h", 0),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+                .current_dir(&home)
+                .env("CODEX_HOME", &vault)
+                .env("TZ", "America/New_York")
+                .args(line.split_whitespace())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{line}");
+            assert!(out.stderr.is_empty());
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(!text.contains("SECRET"));
+            if line.ends_with("--json") {
+                let obj: serde_json::Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(obj["schemaVersion"], 1);
+                assert_eq!(obj["success"], code == 0);
+                if code == 0 {
+                    assert_eq!(obj["data"]["version"], env!("CARGO_PKG_VERSION"))
+                } else {
+                    assert!(obj["error"].is_string())
+                }
+            } else {
+                assert!(text.contains("thread items"))
+            }
+        }
+        let count = 1 + usize::from(cfg!(unix));
+        assert_eq!(fs::read_dir(&home).unwrap().count(), count);
+        assert_eq!(fs::read_to_string(&protected).unwrap(), "unchanged");
+    }
+    fs::remove_dir_all(home).unwrap();
+}
