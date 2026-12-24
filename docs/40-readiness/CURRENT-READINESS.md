@@ -33,7 +33,8 @@
 | CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。业务处理器仍退出 1，待接入 Core 并复验实际结果 |
 | Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、内存条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。格式 1 使用紧凑 JSON，缺正式 JSONL、基版继承、覆盖范围、设备名称、业务发布入口、真实后端及跨设备恢复与续聊证据 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)，待正式服务调用。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
-| npm 启动器、App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端。[App 生命周期](../../packages/macaron-app/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调 |
+| npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
+| App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端。[App 生命周期](../../packages/macaron-app/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调 |
 | Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与开发 Skill，缺少业务调用路径，未验收宿主安装、调用或市场分发 |
 
 交付清单为内部配置草案，尚无自动打包或发布流程。
@@ -48,7 +49,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令 | 补插件安装、四入口独立业务、启动器透传和多版本复检 |
+| [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照 | 补双渠道插件实装、四入口独立业务和跨版本升级复检 |
 | [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
 | [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
 

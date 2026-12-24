@@ -1,5 +1,6 @@
 {
     "source": "plugins/macaron-session-sync",
     "include": [".codex-plugin/plugin.json", "skills/session-sync/SKILL.md"],
+    "cliSchemaVersions": [1],
     "nativeArtifact": "deploy/native/artifact.json"
 }
