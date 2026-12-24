@@ -1,6 +1,6 @@
 # 提交规则
 
-授权见 [AGENTS.md](../../AGENTS.md#git-分支与授权)，远端交付见 [PR 规则](PR-RULES.md)。
+本规则适用于仓库的每一次提交，包括首次提交、追加提交、返修和纯文档提交。提交者、派工方式、风险等级和 Skill 调用方式均不改变适用范围。授权见 [AGENTS.md](../../AGENTS.md#git-分支与授权)，远端交付见 [PR 规则](PR-RULES.md)。
 
 ## 授权与边界
 
@@ -16,15 +16,17 @@
 
 标题使用 `Type(scope/module): <行为变化或工程结果>`。类型限 `Feat`、`Fix`、`Docs`、`Test`、`Refactor`、`Build`、`Chore`、`Revert`、`CI`，保留大小写。冒号后一个空格，描述非空，默认中文。
 
+每次提交均须核对标题、暂存内容并按变更范围执行基础检查。只读 Codex Review 按 [PR 自审](PR-RULES.md#pr-自审)的交付轮次执行，中间提交不单独触发自审。
+
 提交前确认工作目录、任务分支、授权范围，核对 `git status --short`、`git diff --cached` 和 `git diff --cached --check`。按变更范围执行下表检查，跨模块变更取并集。记录未完成或失败的验证，不声称已通过。
 
-| 变更 | 基础检查 |
-|---|---|
-| Rust | 根目录执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` |
-| TypeScript | 按需运行 `pnpm install --frozen-lockfile`，执行 `pnpm check:ts`、`pnpm build:ts`、`pnpm test:ts` |
-| Plugin | 解析清单、核对 Skill 路径及 CLI 调用约定，涉及宿主行为时补做隔离验证 |
-| 仓库协作技能 | 执行 `pnpm check:repo`，核对调用策略、链接及发布隔离 |
-| 文档与治理 | 核对目录索引、相对链接、锚点、场景编号及规则一致性 |
+| 变更         | 基础检查                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| Rust         | 根目录执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`                                |
+| TypeScript   | 按需运行 `pnpm install --frozen-lockfile`，执行 `pnpm check:ts`、`pnpm build:ts`、`pnpm test:ts` |
+| Plugin       | 解析清单、核对 Skill 路径及 CLI 调用约定，涉及宿主行为时补做隔离验证                             |
+| 仓库协作技能 | 执行 `pnpm check:repo`，核对调用策略、链接及发布隔离                                             |
+| 文档与治理   | 核对目录索引、相对链接、锚点、场景编号及规则一致性                                               |
 
 行为变更按[验证规则](VERIFICATION-RULES.md)补做适用场景。提交后核对生成的提交与剩余变更。
 
@@ -43,24 +45,24 @@ PR 检查 base 到来源 HEAD 的新增提交，排除 GitHub 临时合并结果
 
 每个标题只选一组 scope/module。跨模块的同一行为选主责模块，在正文或 PR 说明联动范围。新增独立工程时同步登记，内部包沿用所属工程。路径见[工程布局](ARCHITECTURE.md#工程布局)。
 
-| Scope | Module | 适用范围 |
-|---|---|---|
-| `crates` | `macaron-core` | 核心业务、存储与原生适配 |
-| `crates` | `macaron-cli` | 原生 CLI 与命令测试 |
-| `crates` | `macaron-app-server` | 本机服务与 JSON-RPC |
-| `packages` | `macaron` | Node.js 启动封装 |
-| `packages` | `macaron-app` | Electron 应用 |
-| `packages` | `macaron-web` | Web 与共享界面 |
-| `plugins` | `macaron-session-sync` | 插件清单与 Skill |
-| `deploy` | `plugin` | `deploy/plugin/` 插件打包清单和分发配置 |
-| `deploy` | `native` | `deploy/native/` 原生程序构建参数和平台产物配置 |
-| `docs` | `requirements` | 需求与用户验收 |
-| `docs` | `interfaces` | 接口契约 |
-| `docs` | `design` | 产品、架构与数据设计 |
-| `docs` | `readiness` | 测试计划、证据与交付状态 |
-| `docs` | `research` | 前期技术调研、原型方案和专项证据 |
-| `repo` | `governance` | AGENTS、工程约束、`.agents/skills/` 仓库协作技能与 PR 模板 |
-| `repo` | `ci` | 工作流、仓库检查与自动化脚本 |
-| `repo` | `workspace` | 根目录说明、许可证、工作区及共享工具链配置 |
+| Scope      | Module                 | 适用范围                                                   |
+| ---------- | ---------------------- | ---------------------------------------------------------- |
+| `crates`   | `macaron-core`         | 核心业务、存储与原生适配                                   |
+| `crates`   | `macaron-cli`          | 原生 CLI 与命令测试                                        |
+| `crates`   | `macaron-app-server`   | 本机服务与 JSON-RPC                                        |
+| `packages` | `macaron`              | Node.js 启动封装                                           |
+| `packages` | `macaron-app`          | Electron 应用                                              |
+| `packages` | `macaron-web`          | Web 与共享界面                                             |
+| `plugins`  | `macaron-session-sync` | 插件清单与 Skill                                           |
+| `deploy`   | `plugin`               | `deploy/plugin/` 插件打包清单和分发配置                    |
+| `deploy`   | `native`               | `deploy/native/` 原生程序构建参数和平台产物配置            |
+| `docs`     | `requirements`         | 需求与用户验收                                             |
+| `docs`     | `interfaces`           | 接口契约                                                   |
+| `docs`     | `design`               | 产品、架构与数据设计                                       |
+| `docs`     | `readiness`            | 测试计划、证据与交付状态                                   |
+| `docs`     | `research`             | 前期技术调研、原型方案和专项证据                           |
+| `repo`     | `governance`           | AGENTS、工程约束、`.agents/skills/` 仓库协作技能与 PR 模板 |
+| `repo`     | `ci`                   | 工作流、仓库检查与自动化脚本                               |
+| `repo`     | `workspace`            | 根目录说明、许可证、工作区及共享工具链配置                 |
 
 示例包括 `Fix(crates/macaron-cli): 修复恢复参数解析` 和 `Docs(repo/governance): 明确提交与合并授权边界`。
