@@ -12,6 +12,7 @@ pub mod objects;
 pub mod provider;
 pub mod reader;
 pub mod redaction;
+pub mod review_a;
 pub mod risk;
 pub mod segments;
 pub mod storage;
