@@ -5,6 +5,7 @@ pub mod capture;
 pub mod contracts;
 pub mod identity;
 pub mod journal;
+pub mod lineage;
 pub mod local;
 pub mod objects;
 pub mod provider;
