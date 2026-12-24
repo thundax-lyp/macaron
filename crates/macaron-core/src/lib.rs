@@ -4,6 +4,7 @@ pub mod assets;
 pub mod capture;
 pub mod contracts;
 pub mod local;
+pub mod media_restore;
 pub mod objects;
 pub mod provider;
 pub mod risk;
