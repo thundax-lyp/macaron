@@ -77,3 +77,11 @@
 ### 限制与复验
 
 仅验证本地文件重开和合成回调。需稳定可信的日志位置和发布端原子条件写入，未验证整文件回滚、掉电、实际进程重启、网络或真实后端。正式验收仍受阻，REL-02-02～04 未在本轮执行。
+
+### 公开接口复验
+
+2026-12-24 在同一环境以 c5ca4da 注册 `macaron_core::journal`，测试移除路径加载。独立空临时 CODEX_HOME 随命令退出清理。未整合后续主线。
+
+- 在 crates 运行 `cargo fmt --all -- --check`、`cargo test --locked -p macaron-core --test journal`、`cargo test --workspace --locked`、`cargo clippy --workspace --all-targets --locked -- -D warnings`，均退出 0。
+- 定向及工作区各执行上述 4 个用例一次，两次均通过，重开、发布计数和受保护对象断言不变。工作区共 74 通过、0 失败、1 忽略（parent.rs 由 lifecycle.test.ts 单独启动），7 个测试目标各运行 0 项。
+- 根目录 `pnpm check:repo` 退出 0，12 通过。正式验收缺口不变。
