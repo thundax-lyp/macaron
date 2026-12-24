@@ -203,6 +203,39 @@ fn clean_backup() {
         .contains("遮盖 2 处，仅供查询"));
 }
 #[test]
+fn denied_only_keeps_previous_snapshot() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    let saved = h.run(BACKUP, 0);
+    let config = h.0.join(".macaron/local.json");
+    let mut c: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    c["inlineImages"] = json!([]);
+    fs::write(&config, c.to_string()).unwrap();
+    let before = files(&h.0.join("local"));
+    let v = h.run(BACKUP, 1);
+    assert_eq!(v["data"]["published"], false);
+    assert_eq!(v["data"]["skipped"], 1);
+    assert!(v["data"].get("snapshotId").is_none());
+    assert_eq!(v["results"][0]["success"], false);
+    let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("PATH", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .args(BACKUP.split_whitespace())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("未发布快照") && text.contains("Denied"));
+    assert!(!text.contains("null") && !text.contains("SYNTHETIC"));
+    assert_eq!(files(&h.0.join("local")), before);
+    h.configure(&["a"]);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    h.run(&format!("thread read a --snapshot {id}"), 0);
+}
+
+#[test]
 fn protection() {
     let h = Home::new();
     h.host("first", &["a", "b"]);

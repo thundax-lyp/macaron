@@ -363,6 +363,8 @@ fn execute(req: &Request) -> Option<Value> {
     });
     if let Some(v) = result.version {
         report["data"]["snapshotId"] = json!(v.snapshot)
+    } else {
+        report["data"]["published"] = json!(false);
     }
     if !result.skipped.is_empty() {
         report["error"] = json!("有会话未备份，请检查授权、历史完整性和媒体支持。");
@@ -399,14 +401,18 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 println!("附件引用 {asset}")
             }
         }
-    } else if report["data"]["published"] == false {
+    } else if report["data"]["published"] == false && report.get("results").is_none() {
         eprintln!("{}", report["error"].as_str().unwrap());
     } else {
         let d = &report["data"];
-        println!(
-            "本地备份  快照 {}  变更 {}  跳过 {}",
-            d["snapshotId"], d["changed"], d["skipped"]
-        );
+        if let Some(snapshot) = d["snapshotId"].as_str() {
+            println!(
+                "本地备份  快照 {snapshot}  变更 {}  跳过 {}",
+                d["changed"], d["skipped"]
+            );
+        } else {
+            println!("所有会话均已跳过，未发布快照。跳过 {}", d["skipped"]);
+        }
         if let Some(results) = report["results"].as_array() {
             for r in results {
                 if r["success"] == false {
