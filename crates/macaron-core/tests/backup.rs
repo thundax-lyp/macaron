@@ -819,3 +819,63 @@ fn invalid_thread_is_skipped() {
         assert_eq!(dir.files(), before);
     }
 }
+
+#[test]
+fn escaped_metadata_offline() {
+    let replica = Dir::new();
+    let safe = "路径\\\"\n";
+    let id = {
+        let (home, dir) = (Dir::new(), Dir::new());
+        let d = home.device();
+        let mut p = project("");
+        p.metadata["name"] = json!(safe);
+        p.metadata["title"] = json!("password=FIRST\\TAIL");
+        p.metadata["roots"] = json!([safe, "password=FIRST\"TAIL"]);
+        p.threads[0].metadata["title"] = json!("password=FIRST\nTAIL");
+        p.threads[0].turns = vec![json!({"id":"extra","status":"completed","items":[],
+            "startedAt":safe,"completedAt":"password=FIRST\\\"\n尾"})];
+        p.threads[0].entries = vec![vec![]];
+        for (n, name) in [(None, "password=FIRST"), (Some(1), "password=OTHER\u{1}")] {
+            p.threads[0].metadata["name"] = json!(name);
+            let out = publish(
+                &mut dir.open(),
+                request(&d, n),
+                &p,
+                &mut Library(false),
+                |_| panic!(),
+                |notice| {
+                    assert_eq!(notice.risks.counts.values().sum::<usize>(), 5);
+                    Decision::Confirm
+                },
+            )
+            .unwrap();
+            assert!(out.changed && out.exit_code() == 0);
+            assert_eq!(p.threads[0].metadata["name"], name);
+        }
+        for (file, data) in dir.files() {
+            for marker in ["FIRST", "OTHER", "TAIL", "尾"] {
+                assert!(!String::from_utf8_lossy(&data).contains(marker));
+            }
+            fs::write(replica.0.join(file), data).unwrap();
+        }
+        d.source().id()
+    };
+    let store = replica.open();
+    let s = scope(id);
+    let list = versions(&store, &s).unwrap();
+    assert_eq!(list.len(), 2);
+    for (v, width) in list.iter().zip([14, 20]).rev() {
+        let (project, thread) = metadata(&store, &s, v, "a").unwrap();
+        assert_eq!(project.name.as_deref(), Some(safe));
+        assert_eq!(project.title.unwrap(), "*".repeat(20));
+        assert_eq!(project.roots.unwrap(), [safe, &"*".repeat(20)]);
+        assert_eq!(thread.title.unwrap(), "*".repeat(20));
+        assert_eq!(thread.name.unwrap(), "*".repeat(width));
+        let turns = thread.turns.unwrap();
+        assert_eq!(turns[0].started_at, Some(TurnTime::Text(safe.into())));
+        assert_eq!(turns[0].completed_at, Some(TurnTime::Text("*".repeat(23))));
+        let grant = locate(&store, &s, v, "a").unwrap();
+        let read = reader::read(&store, &grant.source, |_| Ok(grant.clone())).unwrap();
+        assert!(read.masked && read.records.is_empty());
+    }
+}

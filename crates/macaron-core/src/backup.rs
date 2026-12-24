@@ -196,7 +196,9 @@ fn mask(value: &mut String, summary: &mut risk::Summary) -> usize {
         hits += 1;
     });
     if hits > 0 {
-        *value = "*".repeat(value.len());
+        // Match the manifest encoding, excluding only the two JSON delimiters.
+        let encoded = encode(value).expect("a String always serializes to JSON");
+        *value = "*".repeat(encoded.len() - 2);
     }
     hits
 }
