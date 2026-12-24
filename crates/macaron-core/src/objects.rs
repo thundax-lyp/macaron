@@ -243,7 +243,7 @@ impl Scope<'_> {
                 let record = segment.first + offset as u64;
                 for (slot, asset) in item.assets.iter().enumerate() {
                     let object = Object::Asset { record, slot };
-                    if asset.location.trim().is_empty() || asset.blob.length == 0 {
+                    if asset.location.trim().is_empty() {
                         issues.push(self.issue(object, &asset.blob, Problem::Structure));
                     } else {
                         self.check_bytes(issues, object, &asset.blob);

@@ -12,6 +12,7 @@ fn stage(store: &mut Memory, bytes: &[u8], fault: &str) -> ObjectRef {
         "short" => {
             copy.pop();
         }
+        "extra" => copy.push(1),
         "digest" => copy[0] ^= 1,
         _ => {}
     }
@@ -20,11 +21,13 @@ fn stage(store: &mut Memory, bytes: &[u8], fault: &str) -> ObjectRef {
 }
 
 fn sample(store: &mut Memory, fault: &str) -> VersionRef {
-    let blob = stage(
-        store,
-        b"synthetic image",
-        if fault == "media" { "missing" } else { "" },
-    );
+    let blob = match fault {
+        "empty" => stage(store, b"", ""),
+        "absent" => stage(store, b"", "missing"),
+        "extra" => stage(store, b"", "extra"),
+        "media" => stage(store, b"synthetic image", "missing"),
+        _ => stage(store, b"synthetic image", ""),
+    };
     let mut segments = vec![];
     for first in 0..2 {
         let assets = if first == 0 {
@@ -100,6 +103,7 @@ fn fixed_vector_round_trip() {
 
 #[test]
 fn damage_blocks_progress() {
+    let asset = || Object::Asset { record: 0, slot: 0 };
     for (fault, object, problem) in [
         (
             "missing",
@@ -108,11 +112,9 @@ fn damage_blocks_progress() {
         ),
         ("short", Object::Segment(1), Problem::Length),
         ("reverse", Object::Segment(0), Problem::Structure),
-        (
-            "media",
-            Object::Asset { record: 0, slot: 0 },
-            Problem::Storage(Error::Missing),
-        ),
+        ("media", asset(), Problem::Storage(Error::Missing)),
+        ("absent", asset(), Problem::Storage(Error::Missing)),
+        ("extra", asset(), Problem::Length),
         ("index", Object::History, Problem::Digest),
         ("digest", Object::Segment(1), Problem::Digest),
     ] {
@@ -196,4 +198,11 @@ fn independent_project_failure_does_not_hide_query_warning() {
     assert_eq!(damaged.problem, Problem::Encoding);
     assert_eq!(report.issues[1].object, Object::Messages(1));
     assert_eq!(report.issues[1].project.as_deref(), Some("p"));
+}
+
+#[test]
+fn present_empty_attachment_is_intact() {
+    let mut store = Memory::default();
+    let version = sample(&mut store, "empty");
+    assert!(validate(&store, &version).issues.is_empty());
 }
