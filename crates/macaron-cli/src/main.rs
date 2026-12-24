@@ -1,22 +1,10 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(|s| s.to_str())
-    {
-        Some("--version" | "-V") => println!(
-            "{}",
-            macaron_core::version_line("macaron").expect("valid CLI name")
-        ),
-        Some("--help" | "-h") | None => {
-            println!("Session Sync (development)\nUsage: macaron [--help | --version]")
-        }
-        _ => {
-            eprintln!("Session Sync: unsupported command in this development build");
-            return ExitCode::from(2);
-        }
-    }
-    ExitCode::SUCCESS
+    let raw: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = raw.iter().map(|a| a.to_str().unwrap_or("")).collect();
+    ExitCode::from(macaron_cli::run(&args, |_| {
+        // Core does not expose executable operations yet.
+        Err("Command unavailable in this build. Check for updates.")
+    }))
 }
