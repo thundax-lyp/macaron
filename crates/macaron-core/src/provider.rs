@@ -1,0 +1,325 @@
+//! Official App Server stdio and trusted host adapters.
+use crate::contracts::{Failure, NativeThreadId, Provider};
+use semver::Version;
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, Sender},
+    time::Duration,
+};
+
+pub trait Transport {
+    fn send(&mut self, frame: Value) -> io::Result<()>;
+    fn receive(&mut self) -> io::Result<Value>;
+    fn close(&mut self) {}
+}
+
+/// Only owns the child returned by spawn. No attach-by-PID path.
+pub struct StdioServer {
+    child: Child,
+    input: Sender<Value>,
+    output: Receiver<Value>,
+}
+impl StdioServer {
+    pub fn spawn(program: &Path, home: &Path) -> Result<Self, Failure> {
+        let mut child = Command::new(program)
+            .arg("app-server")
+            .env_clear()
+            .env("CODEX_HOME", home)
+            .env("HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| unavailable())?;
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (input, requests) = mpsc::channel::<Value>();
+        let (responses, output) = mpsc::sync_channel(16);
+        std::thread::spawn(move || {
+            for frame in requests {
+                if writeln!(stdin, "{frame}").is_err() {
+                    break;
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Some(frame) = line.ok().and_then(|s| serde_json::from_str(&s).ok()) else {
+                    break;
+                };
+                if responses.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
+    }
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn exited(&mut self) -> io::Result<bool> {
+        Ok(self.child.try_wait()?.is_some())
+    }
+}
+impl Transport for StdioServer {
+    fn send(&mut self, frame: Value) -> io::Result<()> {
+        self.input
+            .send(frame)
+            .map_err(|_| io::ErrorKind::BrokenPipe.into())
+    }
+    fn receive(&mut self) -> io::Result<Value> {
+        self.output
+            .recv_timeout(Duration::from_secs(15))
+            .map_err(|_| io::ErrorKind::TimedOut.into())
+    }
+    fn close(&mut self) {
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+        } else {
+            let _ = self.child.try_wait();
+        }
+    }
+}
+impl Drop for StdioServer {
+    fn drop(&mut self) {
+        self.close()
+    }
+}
+
+/// Verified host support intersected with caller permissions. The official
+/// initialize result reports a version, not a method inventory.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub read: bool,
+    pub inject: bool,
+}
+fn unavailable() -> Failure {
+    Failure::Rejected("App Server unavailable or incompatible".into())
+}
+fn failed() -> Failure {
+    Failure::Failed("App Server request failed".into())
+}
+fn unknown() -> Failure {
+    Failure::Unknown("Verify target before any further write".into())
+}
+
+struct Connection<T> {
+    transport: T,
+    next: u64,
+    closed: bool,
+    caps: Capabilities,
+}
+pub struct Client<T>(RefCell<Connection<T>>);
+pub type Reply = Result<Value, Failure>;
+
+impl<T: Transport> Connection<T> {
+    fn close(&mut self) {
+        if !self.closed {
+            self.closed = true;
+            self.transport.close();
+        }
+    }
+    fn response(&mut self) -> io::Result<Value> {
+        for _ in 0..256 {
+            let frame = self.transport.receive()?;
+            if frame.get("method").is_none() {
+                return Ok(frame);
+            }
+            // Never approve server requests during inspection.
+            if frame.get("id").is_some() {
+                break;
+            }
+        }
+        Err(io::ErrorKind::InvalidData.into())
+    }
+    fn batch(&mut self, method: &str, params: Vec<Value>, write: bool) -> Vec<Reply> {
+        let mut replies = vec![Err(unavailable()); params.len()];
+        if self.closed
+            || if write {
+                !self.caps.inject
+            } else {
+                !self.caps.read
+            }
+        {
+            return replies;
+        }
+        let first = self.next;
+        for (param, slot) in params.into_iter().zip(&mut replies) {
+            let id = self.next;
+            self.next += 1;
+            *slot = Err(if write { unknown() } else { failed() });
+            if self
+                .transport
+                .send(json!({"id":id,"method":method,"params":param}))
+                .is_err()
+            {
+                self.close();
+                return replies;
+            }
+        }
+        let mut seen = vec![false; replies.len()];
+        for _ in 0..replies.len() {
+            let Ok(frame) = self.response() else {
+                self.close();
+                break;
+            };
+            let Some(index) = frame["id"]
+                .as_u64()
+                .and_then(|id| id.checked_sub(first))
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < seen.len() && !seen[i])
+            else {
+                self.close();
+                break;
+            };
+            seen[index] = true;
+            match (frame.get("result"), frame.get("error")) {
+                (Some(value), None)
+                    if value.is_object() && (write || value["thread"].is_object()) =>
+                {
+                    replies[index] = Ok(value.clone());
+                }
+                (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
+                    if error["code"] == -32601 {
+                        if write {
+                            self.caps.inject = false
+                        } else {
+                            self.caps.read = false
+                        }
+                        replies[index] = Err(Failure::Rejected(format!("{method} unavailable")));
+                    } else if !write || error["code"] == -32602 {
+                        replies[index] = Err(failed());
+                    }
+                }
+                _ => {
+                    self.close();
+                    break;
+                }
+            }
+        }
+        replies
+    }
+}
+impl<T: Transport> Client<T> {
+    pub fn connect(transport: T, caps: Capabilities) -> Result<Self, Failure> {
+        let mut conn = Connection {
+            transport,
+            next: 1,
+            closed: false,
+            caps,
+        };
+        let mut handshake = || -> Result<(), Failure> {
+            conn.transport
+                .send(json!({"id":0,"method":"initialize","params":{
+                    "clientInfo":{"name":"macaron","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":false}
+                }}))
+                .map_err(|_| unavailable())?;
+            let frame = conn.response().map_err(|_| unavailable())?;
+            if frame["id"] != 0 || frame.get("error").is_some() {
+                return Err(failed());
+            }
+            let version = frame["result"]["userAgent"]
+                .as_str()
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.split_once('/'))
+                .and_then(|(_, v)| Version::parse(v).ok())
+                .ok_or_else(unavailable)?;
+            if version < Version::new(0, 179, 0) {
+                return Err(Failure::Rejected(
+                    "Upgrade codex-cli to 0.179.0 or later".into(),
+                ));
+            }
+            conn.transport
+                .send(json!({"method":"initialized"}))
+                .map_err(|_| unavailable())
+        };
+        if let Err(e) = handshake() {
+            conn.close();
+            return Err(e);
+        }
+        Ok(Self(RefCell::new(conn)))
+    }
+    pub fn capabilities(&self) -> Capabilities {
+        let conn = self.0.borrow();
+        if conn.closed {
+            Capabilities::default()
+        } else {
+            conn.caps
+        }
+    }
+    pub fn close(&mut self) {
+        self.0.get_mut().close()
+    }
+    /// Returns one result per input, in input order.
+    pub fn read_many(&self, ids: &[NativeThreadId]) -> Vec<Reply> {
+        let params = ids
+            .iter()
+            .map(|id| json!({"threadId":id.0,"includeTurns":true}))
+            .collect();
+        self.0
+            .borrow_mut()
+            .batch("thread/read", params, false)
+            .into_iter()
+            .zip(ids)
+            .map(|(reply, id)| match reply {
+                Ok(value) if value["thread"]["id"] != id.0 => Err(failed()),
+                other => other,
+            })
+            .collect()
+    }
+}
+impl<T: Transport> Provider for Client<T> {
+    type Content = Value;
+    fn read(&self, target: &NativeThreadId) -> Reply {
+        self.read_many(std::slice::from_ref(target)).pop().unwrap()
+    }
+    /// Caller supplies converted Responses items for a dedicated new target.
+    /// Use WriteAttempt to retain the receipt across repeated caller actions.
+    fn inject(&mut self, target: &NativeThreadId, items: &Value) -> Result<(), Failure> {
+        if !items.is_array() {
+            return Err(Failure::Rejected("Expected Responses items".into()));
+        }
+        let receipt = self
+            .0
+            .get_mut()
+            .batch(
+                "thread/inject_items",
+                vec![json!({"threadId":target.0,"items":items})],
+                true,
+            )
+            .pop()
+            .unwrap()
+            .map(|_| ());
+        if matches!(receipt, Err(Failure::Unknown(_))) {
+            self.close()
+        }
+        receipt
+    }
+}
+
+/// Synthetic fixture only. Retain a clone of sent for independent inspection.
+#[derive(Default)]
+pub struct Scripted {
+    pub sent: std::rc::Rc<RefCell<Vec<Value>>>,
+    pub responses: std::collections::VecDeque<Value>,
+}
+impl Transport for Scripted {
+    fn send(&mut self, frame: Value) -> io::Result<()> {
+        self.sent.borrow_mut().push(frame);
+        Ok(())
+    }
+    fn receive(&mut self) -> io::Result<Value> {
+        self.responses
+            .pop_front()
+            .ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
+    }
+}
