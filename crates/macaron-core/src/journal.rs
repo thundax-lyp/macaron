@@ -1,0 +1,269 @@
+//! Local publication facts. Keep one stable journal in a trusted private directory.
+//! Create only at provisioning. A missing journal during recovery is an error.
+//! The chain detects accidental damage, not rollback or malicious replacement.
+use crate::contracts::{Action, Failure, Task, WriteAttempt};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
+
+type Hash = [u8; 32];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidIntent,
+    IdentityMismatch,
+    Busy,
+    Io,
+    Corrupt,
+    Truncated,
+    Unknown,
+    Failed,
+    Rejected,
+}
+impl From<std::io::Error> for Error {
+    fn from(_: std::io::Error) -> Self {
+        Self::Io
+    }
+}
+
+/// Use stable opaque identifiers. Boundary identifies the authorized plan,
+/// including expected predecessor and content. Never pass credentials.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Intent {
+    batch: String,
+    key: Hash,
+    identity: Hash,
+}
+impl Intent {
+    pub fn new(batch: &str, destination: &str, boundary: &str, task: &Task) -> Result<Self, Error> {
+        let action = match task.action {
+            Action::Backup => "backup",
+            Action::Sync => "sync",
+            Action::Restore => return Err(Error::InvalidIntent),
+        };
+        if task.selected.is_empty() {
+            return Err(Error::InvalidIntent);
+        }
+        let mut digest = Sha256::new();
+        let mut field = |s: &str| {
+            if s.trim().is_empty() {
+                return Err(Error::InvalidIntent);
+            }
+            digest.update((s.len() as u64).to_le_bytes());
+            digest.update(s.as_bytes());
+            Ok(())
+        };
+        for s in [batch, destination, boundary, action] {
+            field(s)?
+        }
+        for item in &task.selected {
+            field(&item.operation_id)?;
+            field(&item.revision.logical_thread_id.0)?;
+            field(&item.revision.source_revision)?;
+            match &item.target_thread_id {
+                Some(id) => {
+                    field("some")?;
+                    field(&id.0)?;
+                }
+                None => field("none")?,
+            }
+        }
+        Ok(Self {
+            batch: batch.into(),
+            key: Sha256::digest(batch).into(),
+            identity: digest.finalize().into(),
+        })
+    }
+    pub fn batch(&self) -> &str {
+        &self.batch
+    }
+    pub fn identity(&self) -> Hash {
+        self.identity
+    }
+}
+
+/// Observed immutable publication. Construct from the backend record, including
+/// its stored identity, never from the requested identity alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Receipt {
+    pub identity: Hash,
+    pub version: Hash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Point {
+    Intent,
+    Unknown,
+    Failed,
+    Rejected,
+    Published(Hash),
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Published(Hash),
+    Reused(Hash),
+}
+
+const HEADER: &[u8] = b"MACARON-J1\n";
+// tag, batch digest, identity, version, chained checksum
+const SIZE: usize = 129;
+#[derive(Default)]
+struct History {
+    entries: HashMap<Hash, (Hash, Point)>,
+    chain: Hash,
+    incomplete: bool,
+}
+impl History {
+    fn checksum(&self, data: &[u8]) -> Hash {
+        Sha256::new()
+            .chain_update(self.chain)
+            .chain_update(data)
+            .finalize()
+            .into()
+    }
+    fn read(file: &mut File) -> Result<Self, Error> {
+        let mut header = [0; HEADER.len()];
+        file.read_exact(&mut header)?;
+        if header != HEADER {
+            return Err(Error::Corrupt);
+        }
+        let mut h = Self::default();
+        loop {
+            let mut record = [0; SIZE];
+            if file.read(&mut record[..1])? == 0 {
+                return Ok(h);
+            }
+            if let Err(e) = file.read_exact(&mut record[1..]) {
+                if e.kind() != std::io::ErrorKind::UnexpectedEof {
+                    return Err(Error::Io);
+                }
+                h.incomplete = true;
+                return Ok(h);
+            }
+            let checksum = h.checksum(&record[..97]);
+            if record[97..] != checksum {
+                return Err(Error::Corrupt);
+            }
+            let key: Hash = record[1..33].try_into().unwrap();
+            let identity: Hash = record[33..65].try_into().unwrap();
+            let version: Hash = record[65..97].try_into().unwrap();
+            if record[0] != 4 && version != [0; 32] {
+                return Err(Error::Corrupt);
+            }
+            let point = match record[0] {
+                0 => Point::Intent,
+                1 => Point::Unknown,
+                2 => Point::Failed,
+                3 => Point::Rejected,
+                4 => Point::Published(version),
+                _ => return Err(Error::Corrupt),
+            };
+            match (h.entries.get(&key), point) {
+                (None, Point::Intent) => (),
+                (Some((id, Point::Intent)), p) if *id == identity && p != Point::Intent => (),
+                (Some((id, Point::Unknown)), Point::Published(_)) if *id == identity => (),
+                _ => return Err(Error::Corrupt),
+            }
+            h.entries.insert(key, (identity, point));
+            h.chain = checksum;
+        }
+    }
+    fn point(&self, intent: &Intent) -> Result<Option<Point>, Error> {
+        match self.entries.get(&intent.key) {
+            Some((id, _)) if *id != intent.identity => Err(Error::IdentityMismatch),
+            Some((_, point)) => Ok(Some(*point)),
+            None if self.incomplete => Err(Error::Truncated),
+            None => Ok(None),
+        }
+    }
+    fn append(&mut self, file: &mut File, i: &Intent, p: Point) -> Result<(), Error> {
+        let mut record = [0; SIZE];
+        record[0] = match p {
+            Point::Intent => 0,
+            Point::Unknown => 1,
+            Point::Failed => 2,
+            Point::Rejected => 3,
+            Point::Published(v) => {
+                record[65..97].copy_from_slice(&v);
+                4
+            }
+        };
+        record[1..33].copy_from_slice(&i.key);
+        record[33..65].copy_from_slice(&i.identity);
+        self.chain = self.checksum(&record[..97]);
+        record[97..].copy_from_slice(&self.chain);
+        file.write_all(&record)?;
+        file.sync_all()?;
+        Ok(())
+    }
+}
+
+pub struct Journal;
+impl Journal {
+    pub fn create(path: &Path) -> Result<(), Error> {
+        let mut file = File::create_new(path)?;
+        file.write_all(HEADER)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        File::open(path.canonicalize()?.parent().ok_or(Error::Io)?)?.sync_all()?;
+        Ok(())
+    }
+    /// Historical facts only. A partial tail never grants permission to write.
+    pub fn inspect(path: &Path, i: &Intent) -> Result<Option<Point>, Error> {
+        let mut file = File::open(path)?;
+        file.try_lock_shared().map_err(|_| Error::Busy)?;
+        History::read(&mut file)?.point(i)
+    }
+    /// Hold the local lock through reconciliation or one conditional publish.
+    /// The adapter must enforce the authorized boundary atomically at the target.
+    /// A lookup must read the original batch, even when a newer head exists.
+    pub fn run(
+        path: &Path,
+        i: &Intent,
+        lookup: impl FnOnce(&str) -> Option<Receipt>,
+        publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
+    ) -> Result<Outcome, Error> {
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        match h.point(i)? {
+            Some(Point::Rejected) => return Err(Error::Rejected),
+            Some(Point::Failed) => return Err(Error::Failed),
+            Some(point) => {
+                let r = lookup(i.batch()).ok_or(Error::Unknown)?;
+                if r.identity != i.identity {
+                    return Err(Error::IdentityMismatch);
+                }
+                if let Point::Published(old) = point {
+                    if old != r.version {
+                        return Err(Error::IdentityMismatch);
+                    }
+                } else {
+                    h.append(&mut file, i, Point::Published(r.version))?;
+                }
+                return Ok(Outcome::Reused(r.version));
+            }
+            None => h.append(&mut file, i, Point::Intent)?,
+        }
+        let mut version = [0; 32];
+        let result = WriteAttempt::default().run(|| {
+            version = publish(i)?;
+            Ok(())
+        });
+        let (point, outcome) = match result {
+            Ok(()) => (Point::Published(version), Ok(Outcome::Published(version))),
+            Err(Failure::Unknown(_)) => (Point::Unknown, Err(Error::Unknown)),
+            Err(Failure::Failed(_)) => (Point::Failed, Err(Error::Failed)),
+            Err(Failure::Rejected(_)) => (Point::Rejected, Err(Error::Rejected)),
+        };
+        h.append(&mut file, i, point)?;
+        outcome
+    }
+}
