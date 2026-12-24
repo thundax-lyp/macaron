@@ -4,7 +4,7 @@
 
 ## 业务需求
 
-- [ENT-01 可用的产品入口](ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-01-03 客户端层及 [ENT-01-02 安装与 ENT-01-03 启动器](ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)本层通过，正式验收受阻。
+- [ENT-01 可用的产品入口](ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-01-03 客户端层及 [ENT-01-02 安装与 ENT-01-03 启动器](ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)、[ENT-01-03 本机服务](ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)本层通过，正式验收受阻。
 - [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · ENT-02-03 入口层及 [ENT-02-01 受控生命周期](ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过，正式验收受阻。
 - [ENT-03 已确认的操作决定](ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-03-01 授权层通过，正式验收受阻。
 - [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻
