@@ -1,0 +1,407 @@
+//! Unix M1. Pre-provisioned private directories, stable ancestors and cooperative
+//! writers as required by Local. Only pre-approved masked publication is enabled.
+use crate::Request;
+use macaron_core::{
+    assets::{Kind, Position, ReadFailure, Uploads},
+    backup, capture,
+    identity::Device,
+    local::Local,
+    objects::ObjectRef,
+    provider::{Client, StdioServer, Transport},
+    reader::{self, Access},
+    review_a::Decision,
+    segments::Source,
+    storage,
+};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    io::{self, IsTerminal, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use uuid::Uuid;
+
+struct Restricted<'a>(StdioServer, &'a [&'a str]);
+impl Transport for Restricted<'_> {
+    fn send(&mut self, v: Value) -> io::Result<()> {
+        if v["params"]
+            .get("threadId")
+            .is_some_and(|id| !id.as_str().is_some_and(|s| self.1.contains(&s)))
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.0.send(v)
+    }
+    fn receive(&mut self) -> io::Result<Value> {
+        self.0.receive()
+    }
+    fn close(&mut self) {
+        self.0.close()
+    }
+}
+struct NoFiles;
+impl Uploads for NoFiles {
+    fn authorized(&self, _: &Position, _: &str) -> bool {
+        false
+    }
+    fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
+        Err(ReadFailure::Denied)
+    }
+}
+
+fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
+    let m = path.symlink_metadata().ok()?;
+    (m.uid() == uid
+        && m.mode() & 0o077 == 0
+        && if dir {
+            m.is_dir() && path.canonicalize().ok()?.as_os_str() == path.as_os_str()
+        } else {
+            m.is_file() && m.nlink() == 1
+        })
+    .then_some(())
+}
+fn empty(path: &Path, uid: u32) -> Option<bool> {
+    let mut empty = true;
+    for f in fs::read_dir(path).ok()? {
+        let m = f.ok()?.metadata().ok()?;
+        if !m.is_file() || m.uid() != uid || m.nlink() != 1 || m.mode() & 0o022 != 0 {
+            return None;
+        }
+        empty = false;
+    }
+    Some(empty)
+}
+fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
+    let path = dir.join("comparison");
+    let checksum = |k: &[u8]| ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256;
+    if new {
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).ok()?;
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .ok()?;
+        file.write_all(&secret).ok()?;
+        file.write_all(&checksum(&secret)).ok()?;
+        file.sync_all().ok()?;
+        fs::File::open(dir).ok()?.sync_all().ok()?;
+    }
+    private(&path, uid, false)?;
+    let bytes: [u8; 64] = fs::read(path).ok()?.try_into().ok()?;
+    let (secret, check) = bytes.split_at(32);
+    (checksum(secret) == check).then_some(secret.try_into().ok()?)
+}
+fn ids(list: &Value) -> Option<Vec<&str>> {
+    let mut out = vec![];
+    for v in list.as_array()? {
+        let id = v.as_str()?;
+        if !valid(id) || out.contains(&id) {
+            return None;
+        }
+        out.push(id);
+    }
+    Some(out)
+}
+fn valid(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+fn decide(req: &Request, notice: &macaron_core::review_a::Notice) -> Decision {
+    let risks = &notice.risks;
+    eprintln!("默认等字节遮盖，长度可见，遮盖版仅供查询。风险类别及数量 {:?}，未检查 {:?}。未做图片 OCR 或语义识别，未命中不保证安全。",risks.counts,risks.unchecked);
+    if !risks.counts.is_empty()
+        && !req.options.contains_key("non-interactive")
+        && !req.options.contains_key("json")
+        && io::stdin().is_terminal()
+    {
+        eprintln!("按回车继续遮盖备份，输入其他内容取消。");
+        let mut answer = String::new();
+        if !matches!(io::stdin().read_line(&mut answer), Ok(n) if n>0 && answer.trim().is_empty()) {
+            return Decision::Cancel;
+        }
+    }
+    Decision::Confirm
+}
+fn execute(req: &Request) -> Option<Value> {
+    let publish = req.command == "backup";
+    for (name, values) in &req.options {
+        match *name {
+            "json" | "non-interactive" => (),
+            "project" if publish && values.len() == 1 => (),
+            "redaction" if publish && values == &["mask"] => (),
+            "snapshot" if !publish => (),
+            _ => return None,
+        }
+    }
+    let home = PathBuf::from(env::var_os("HOME")?);
+    let uid = Command::new("/usr/bin/id")
+        .arg("-u")
+        .env_clear()
+        .output()
+        .ok()?;
+    let owner = std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?;
+    private(&home, owner, true)?;
+    let dir = home.join(".macaron");
+    let path = dir.join("local.json");
+    private(&dir, owner, true)?;
+    // Provisioners take the exclusive directory lock before changing grants.
+    let lock = fs::File::open(&dir).ok()?;
+    if publish {
+        lock.try_lock().ok()?
+    } else {
+        lock.try_lock_shared().ok()?
+    }
+    private(&path, owner, false)?;
+    let raw = fs::read(&path).ok()?;
+    let c: Value = serde_json::from_slice(&raw).ok()?;
+    // Canonical encoding rejects duplicate keys as well as ambiguous settings.
+    let canonical = c.to_string();
+    if canonical != std::str::from_utf8(&raw).ok()?.trim()
+        || c.as_object()?.len() != 8
+        || c["version"] != 1
+        || c["confirmMasked"] != true
+    {
+        return None;
+    }
+    let dataset = c["dataset"].as_str()?;
+    let sync = c["syncId"].as_str()?;
+    let project = c["nativeProject"].as_str()?;
+    let target = c["target"].as_str()?;
+    let threads = ids(&c["threads"])?;
+    let images = ids(&c["inlineImages"])?;
+    if ![dataset, sync, project].into_iter().all(valid)
+        || threads.is_empty()
+        || images.iter().any(|t| !threads.contains(t))
+    {
+        return None;
+    }
+    if publish {
+        if req.options.get("project")?[0] != sync {
+            return None;
+        }
+    } else if !threads.contains(req.positional.first()?) || req.options.get("snapshot")?.len() != 1
+    {
+        return None;
+    }
+    let root = Path::new(target);
+    let state = dir.join("identity");
+    let separate = |a: &Path, b: &Path| !a.starts_with(b) && !b.starts_with(a);
+    if !separate(root, &dir) {
+        return None;
+    }
+    private(root, owner, true)?;
+    private(&state, owner, true)?;
+    let source = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    if !source.is_absolute() || !separate(root, &source) || !separate(&dir, &source) {
+        return None;
+    }
+    if publish {
+        private(&source, owner, true)?;
+    }
+    let current =
+        || private(&path, owner, false).is_some() && fs::read(&path).ok().as_ref() == Some(&raw);
+    let collect = || {
+        let program = env::split_paths(&env::var_os("PATH")?)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("codex"))
+            .find(|p| p.is_file())?;
+        let server = StdioServer::spawn(&program, &source).ok()?;
+        let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
+        let capture = client
+            .capture(&[capture::Scope {
+                project,
+                known: &threads,
+            }])
+            .ok()?;
+        drop(client);
+        if !current() {
+            return None;
+        }
+
+        Some(capture)
+    };
+    let blank = empty(root, owner)?;
+    let new = empty(&state, owner)?;
+    let identity = Local::open(&state).ok()?;
+    let mut store = Local::open(root).ok()?;
+    let mut initial = None;
+    let device = if new {
+        if !publish || !blank || dir.join("comparison").symlink_metadata().is_ok() {
+            return None;
+        }
+        initial = Some(collect()?);
+        Device::initialize(identity).ok()?
+    } else {
+        Device::open(identity).ok()?
+    };
+    let bound = || backup::Scope {
+        dataset,
+        device: device.source().id(),
+        sync_id: sync,
+        native_project: project,
+        threads: &threads,
+    };
+    let scope = bound();
+    if !publish {
+        let thread = req.positional[0];
+        let snapshot = req.options["snapshot"][0];
+        let version = backup::versions(&store, &scope)
+            .ok()?
+            .into_iter()
+            .find(|v| v.snapshot == snapshot)?;
+        let (_, info) = backup::metadata(&store, &scope, &version, thread).ok()?;
+        let source = Source {
+            thread: thread.into(),
+            snapshot: snapshot.into(),
+            revision: snapshot.into(),
+        };
+        let history = reader::read(&store, &source, |_| {
+            if !current() {
+                return Err(Access::Denied);
+            }
+            backup::locate(&store, &scope, &version, thread).map_err(|_| Access::Denied)
+        })
+        .ok()?;
+        if !history.degraded.is_empty()
+            || !history.gaps.is_empty()
+            || (!images.contains(&thread) && history.records.iter().any(|r| !r.assets.is_empty()))
+        {
+            return None;
+        }
+        return Some(json!({"success":true,"data":{
+            "threadId":thread,"title":info.title,"projectId":sync,"updatedAt":null,
+            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[version.device],
+                         "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
+        }}));
+    }
+
+    let comparison = key(
+        &dir,
+        owner,
+        new,
+        &json!([scope.device, dataset, target, sync, project]),
+    )?;
+    let expected = match backup::versions(&store, &scope) {
+        Ok(v) => Some(v.len() as u64),
+        Err(backup::Error::Storage(storage::Error::Missing)) => None,
+        _ => return None,
+    };
+    let capture = match initial {
+        Some(c) => c,
+        None => collect()?,
+    };
+    let result = backup::publish(
+        &mut store,
+        backup::Request {
+            scope: bound(),
+            device: &device,
+            destination: target,
+            snapshot: Uuid::new_v4(),
+            comparison_key: &comparison,
+            expected,
+        },
+        capture.first()?,
+        &mut NoFiles,
+        |e| e.position.kind == Kind::Inline && images.contains(&e.position.thread.as_str()),
+        |notice| {
+            let action = decide(req, notice);
+            if current() {
+                action
+            } else {
+                Decision::Cancel
+            }
+        },
+    )
+    .ok()?;
+    let mut results = vec![];
+    let mut total = 0usize;
+    for (thread, reason) in &result.skipped {
+        results.push(json!({"threadId":thread,"projectId":sync,"success":false,
+            "error":format!("未备份：{reason:?}")}));
+    }
+    if let Some(v) = &result.version {
+        for t in threads
+            .iter()
+            .filter(|t| !result.skipped.iter().any(|(id, _)| id == **t))
+        {
+            if !current() {
+                return None;
+            }
+            let grant = backup::locate(&store, &scope, v, t).ok()?;
+            let reader::Pin::Receipt(pin) = grant.pin else {
+                return None;
+            };
+            let copy = macaron_core::redaction::reopen(&store, &pin, &grant.source).ok()?;
+            let count = copy.masked_count();
+            total = total.checked_add(count)?;
+            results.push(json!({"threadId":t,"projectId":sync,"success":true,"published":true,
+                "direction":"publish","queryOnly":count>0,"maskedCount":count,"restorable":if count>0{Some(false)}else{None}}));
+        }
+    }
+    let mut report = json!({
+        "success":result.exit_code()==0,"results":results,
+        "data":{"projects":1,"threads":threads.len(),"changed":result.changed,
+                "skipped":result.skipped.len(),"redacted":total>0,"maskedCount":total}
+    });
+    if let Some(v) = result.version {
+        report["data"]["snapshotId"] = json!(v.snapshot)
+    }
+    if !result.skipped.is_empty() {
+        report["error"] = json!("有会话未备份，请检查授权、历史完整性和媒体支持。");
+    }
+    Some(report)
+}
+pub fn run(req: Request) -> Result<u8, &'static str> {
+    if !matches!(req.command, "backup" | "thread read") {
+        return Err("不支持的归档请求");
+    }
+    let mut report = execute(&req)
+        .ok_or("操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。")?;
+    report["schemaVersion"] = json!(1);
+    if req.options.contains_key("json") {
+        println!("{report}")
+    } else if req.command == "thread read" {
+        let data = &report["data"];
+        println!(
+            "会话 {}  快照 {}",
+            data["threadId"], data["versions"][0]["snapshotId"]
+        );
+        if data["versions"][0]["queryOnly"] == true {
+            println!("已遮盖，仅供查询")
+        } else {
+            println!("未遮盖，恢复资格待核验")
+        }
+        for record in data["versions"][0]["records"].as_array().unwrap() {
+            println!("{}", record["event"]);
+            for asset in record["assets"].as_array().unwrap() {
+                println!("附件引用 {asset}")
+            }
+        }
+    } else {
+        let d = &report["data"];
+        println!(
+            "本地备份  快照 {}  变更 {}  跳过 {}",
+            d["snapshotId"], d["changed"], d["skipped"]
+        );
+        if let Some(results) = report["results"].as_array() {
+            for r in results {
+                if r["success"] == false {
+                    println!("{} {}", r["threadId"], r["error"])
+                } else if r["queryOnly"] == true {
+                    println!("{} 遮盖 {} 处，仅供查询", r["threadId"], r["maskedCount"])
+                } else {
+                    println!("{} 未遮盖，恢复资格待核验", r["threadId"])
+                }
+            }
+        }
+    }
+    Ok(u8::from(report["success"] != true))
+}

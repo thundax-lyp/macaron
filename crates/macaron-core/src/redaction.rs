@@ -79,6 +79,10 @@ pub struct Opened {
     masked: usize,
 }
 impl Opened {
+    /// Total recorded by the pinned receipt, including masked metadata.
+    pub fn masked_count(&self) -> usize {
+        self.masked
+    }
     pub fn query(&self) -> &[Record] {
         &self.history.records
     }

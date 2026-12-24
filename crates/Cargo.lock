@@ -316,8 +316,10 @@ name = "macaron-cli"
 version = "0.1.0-dev"
 dependencies = [
  "chrono",
+ "getrandom",
  "macaron-core",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
