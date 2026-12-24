@@ -176,7 +176,11 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  packages/macaron: {}
+  packages/macaron:
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
 
   packages/macaron-app:
     devDependencies:

@@ -7,6 +7,9 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | ENT-01-03 | Darwin arm64，客户端层 | 通过 | [6/6](#4-2026-12-24-k10-集成复验) | 仅限下列合成样本 |
+| ENT-01-02 | Darwin arm64，模拟宿主安装层 | 通过 | [两渠道各 7 组](#6-2026-12-24-k11-主线复验) | 真实插件渠道及网络安装待验 |
+| ENT-01-03 | Darwin arm64，独立原生包和启动器 | 通过 | [进程测试 5 项与实包对照](#6-2026-12-24-k11-主线复验) | 缺跨平台及独立业务闭环 |
+| ENT-01-03 | Darwin arm64，本机 Web 服务 | 通过 | [5/5](#7-2026-12-24-k13-本机服务) | 缺 CLI 调用、正式页面与业务联调 |
 | ENT-01 全项 | 正式验收 | 受阻 | 缺完整入口 | 补齐四入口独立运行、安装和多版本兼容 |
 
 ## 2. 2026-12-24 F10 原记录
@@ -38,3 +41,58 @@ ENT-01-03（TEST-01）客户端补证。被测代码与矩阵版本 `702736ef555
 ## 4. 2026-12-24 K10 集成复验
 
 被测代码 `ea61566dbcec0556498668d7d790eef40e7266ad` 合入主线 `c6a8803` 的 CLI、Core 和 Cargo.lock 变化。按[补录轮次](#3-2026-12-24-k10-补录)的环境、样本和命令复跑，6/6，七次派发后仅选中项变为 v2，拒绝路径零传输，断连不重发。本层通过，正式验收缺口不变。
+
+## 5. 2026-12-24 K11 安装与启动器
+
+### 版本与验证条件
+
+- ENT-01-02、ENT-01-03 / TEST-01，开发验证。被测提交 `83860289ac2ec3608942306ef963e7e0ee04ffa2` 含主线 `9bcc646`。Darwin arm64，Node 22.23.2、pnpm 12.15.0，两个包均保留 @types/node 22.20.8。
+- [本机构建](../../../scripts/build/install.mjs)按[原生清单](../../../deploy/native/artifact.json)在 crates/ 执行离线 locked release 构建。独立程序 SHA-256 为 `f6b5a072b2ed1d1b0b261d2e725788d0049784f9c4eb4831217482b306f1afc5`。pnpm pack 生成 macaron-0.1.0-dev.tgz，包内含 package.json、dist/index.js、dist/launcher.js 和 native/0.1.0-dev/darwin-arm64/macaron。插件依据[内部清单](../../../deploy/plugin/bundle.json)接受 schemaVersion 1。
+- 新建临时 CODEX_HOME，合成宿主分目录，隔离 PATH、HOME、配置和模拟安装位置。无真实会话、RPC、外部存储或下载。业务计数指放行后进入测试回调次数，回调仅执行版本探测。
+
+### 执行与复跑
+
+1. 仓库根目录执行 `pnpm install --offline --frozen-lockfile`，再执行 `pnpm --dir packages/macaron run test -- tests/launcher.test.ts`。[进程用例](../../../packages/macaron/tests/launcher.test.ts)初跑 2/5，命名空间导入导致 process.on is not a function，结束残留的合成等待进程，改用默认导入后 5/5。
+2. 执行 `node scripts/tests/install_check.mjs`。[安装样本](../../../scripts/tests/install_check.mjs)构建并运行原生和 npm 入口，先验证宿主禁止执行时直接拒绝，再执行两组各七种条件，14/14，退出 0。每轮使用新目录，finally 清理，断言异常非零。合入 #9 前后各跑一轮，结果一致。
+3. `pnpm check:ts`、`pnpm build:ts`、`pnpm run test:ts`、`pnpm check:repo` 通过。合入前 TS 14/14，合入后启动器包 6、App 9、Web 7，共 22/22。仓库脚本 12/12，无失败、跳过或零测试包。
+4. 本地 `pnpm run ci` 通过，Rust 28 项通过、7 组零测试、1 项忽略（parent.rs 中供 K10_SERVER 调用的辅助入口），其余检查计数同上。
+
+### 逐项实测与独立读回
+
+| 场景与方向 | 预期 | 实测及定位 | 本层判定 |
+|---|---|---|---|
+| ENT-01-02 正向复用 | 协议兼容直接调用 | reuseCompatible 两种环境分别复用 0.2.0 两次，程序内容不变，npm 探测标记不存在，无授权或安装调用 | 通过 |
+| ENT-01-02 正向安装 | 缺失或协议 2 时授权后选源，重复不重装 | exercise 的 missing、incompatible 各渠道均为授权 1、安装 1、回调 2。有模拟 npm 时沿用 NPM_CONFIG_USERCONFIG 并解包本地 tgz，无 npm 时复制独立程序。重新执行目标返回协议 1、版本 0.1.0-dev | 通过 |
+| ENT-01-02 反向保护 | 拒绝、安装失败、宿主仍命中旧程序均停止 | 两渠道 deny 安装 0，fail、throw、shadow 各尝试 1，均回调 0。前三种目标不存在，shadow 新目标可执行但宿主仍命中协议 2。逐次读回旧程序协议 2、源 registry=https://example.invalid/、配置 configured、其他程序 keep 均不变 | 通过 |
+| ENT-01-03 正向实包 | 无 Plugin 独立启动，原生无需 Node | PATH 为空时原生 --version --json 返回 success=true、协议 1、版本 0.1.0-dev。独立程序与暂存内嵌程序逐字节相等。bin 和原生 --help 退出 0，--version --bad --json 退出 2，标准流一致 | 通过 |
+| ENT-01-03 正向透传 | 参数、标准流、信号、退出状态保持 | 7 个参数含空串、空格、中文与 shell 特殊字符，逐项相同，未创建 injected。标准输入 stdin 回显，标准错误 diagnostic，退出 23。SIGINT 触发子进程退出 31，SIGTERM 由父进程同信号退出 | 通过 |
+| ENT-01-03 反向保护 | 无同版可执行程序不调用 Setup | 缺失、异版、success=false、协议 2、null、非法 JSON、探测退出 2、无执行权限八种均退出 1，业务标记不存在 | 通过 |
+
+### 限制与复验
+
+测试宿主提供发现、授权和安装适配器，未验证 Marketplace 与 GitHub 插件实装、真实 Registry 或 Releases、Skill 首次配置和数据操作。未验证非 Unix 自启、信号语义及跨平台产物，Windows 仅测路径选择。正式验收受阻，待接入真实宿主、两插件渠道和业务入口后复验。不涉及持久会话写入或主机重启。
+
+## 6. 2026-12-24 K11 主线复验
+
+被测提交 `b1120951ab7ab48f0497420b0a1a0bd2cd700b85` 整合主线 `5391184`。Core 和 Cargo.lock 已变更，在[第五轮](#5-2026-12-24-k11-安装与启动器)同一环境按相同命令和隔离方法重建两个入口，重跑全部样本。原生 release SHA-256 为 `446e3546edb51d5bd352bef9fa3e017efad7f90e5380bc2c11a913fcc756ffc5`，包内程序逐字节相同。
+
+- ENT-01-02 两渠道 14/14。兼容版各复用两次，缺失与不兼容均只授权和安装一次。拒绝、失败、异常、旧版遮挡四种情况均零业务回调。独立读回目标协议 1、旧程序协议 2，源、有效配置及其他程序保持原值。
+- ENT-01-03 定向 5/5。无 Node 搜索路径时原生运行成功，npm 实包与原生均返回 0.1.0-dev，帮助与错误退出 0 和 2。七个参数、标准流、退出 23、SIGINT 转为 31、SIGTERM 同信号退出及八种拒绝结果与第五轮一致。
+- 冻结安装、TS 检查和构建、TS 22/22、仓库检查 12/12 及本地全量 CI 通过。Rust 33 项通过，7 组零测试，1 项忽略同第五轮。本层通过，真实渠道、非 Unix 自启及业务验收缺口不变。
+
+## 7. 2026-12-24 K13 本机服务
+
+ENT-01-03（TEST-01）服务层补证。Darwin arm64，Rust 1.99.1，pnpm 12.15.0，httparse 1.10.1、getrandom 0.4.4。被测提交 `b7ab7db` 已合入 #12 的 Core 依赖，`6594a26afa8ed8c212985e3eba86833050e665d0` 再合入 #13，Rust 树不变。两次均在临时 CODEX_HOME 下运行[服务样本](../../../crates/macaron-app-server/tests/web.rs)，仅使用进程内计数器、动态端口、匿名管道与测试子进程，无真实会话和存储。
+
+两次均在 crates 运行 `cargo test --locked -p macaron-app-server --test web`，各 5 通过、0 失败。根目录 `pnpm check:repo` 各 12/12，`pnpm check:rust` 和 `pnpm build:rust` 成功，`pnpm test:rust` 各 38 通过、0 失败、1 忽略（K10 宿主专用样本），7 个单元或文档目标为零测试。
+
+| 样本与方向 | 预期 | 实测与独立读回 |
+|---|---|---|
+| local_only 反向 | 拒绝非环回 | IPv4、IPv6 通配和外部地址均返回 PermissionDenied |
+| static_and_authorized_routes 正向 | 双环回提供声明资源，按授权分派 | IPv4、IPv6 分别绑定非零动态端口，首页 200，脚本含片段清理逻辑，预览 200 后各读回 1 次 |
+| 同样本反向 | 拒绝越权且无副作用 | 伪 Host、错误或缺失 Origin、错误令牌、重复头、传输编码、正文、未授权保存、越界路径、未知资源与命令参数均 403。合法调用前计数 0，拒绝响应不含令牌 |
+| independent_lifetimes_and_rebind 双向 | 断连不退出，关闭仅影响自身 | 断连后首页 200，原端口可重绑，重复停止后入口清空。替换实例和另一个独立实例各拒旧令牌、各接受自身令牌，合计读回 2 次 |
+| eof_drains_admitted_write 双向 | EOF 停接并等待写入 | 管道关闭后新连接失败，停止线程仍等待，计数 0。放行后响应 200，退出后读回 1 |
+| foreground_ownership 双向 | 仅自启实例受 stdin EOF 管理 | 两个真实子进程均能返回首页。自启实例 EOF 后正常退出，独立调用方读到原字节及 EOF 后预览 200、收到回调并显式关闭，两端口均拒绝重连 |
+
+本层通过。HTTP 操作仅分派合成处理器，未冻结 RPC 名称。未接 CLI、正式页面和 Core 业务，未验证真实浏览器、Electron、跨平台安装及四入口独立业务。ENT-01 正式验收仍受阻。
