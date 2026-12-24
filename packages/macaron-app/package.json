@@ -8,5 +8,8 @@
         "build": "tsc -p .",
         "check": "tsc -p . --noEmit",
         "test": "node ../../scripts/tests/typescript.mjs"
+    },
+    "devDependencies": {
+        "@types/node": "^22.20.8"
     }
 }
