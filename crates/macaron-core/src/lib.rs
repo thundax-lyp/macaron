@@ -1,6 +1,7 @@
 //! Session Sync domain and storage boundary.
 
 pub mod assets;
+pub mod backup;
 pub mod binding;
 pub mod capture;
 pub mod contracts;
