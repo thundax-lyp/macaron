@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
@@ -32,7 +33,7 @@ function fixture(
     const life = createLifecycle({
         executable,
         env: { CODEX_HOME: home },
-        args: ['-e', 'setInterval(()=>{},1000)'],
+        args: ['-e', 'process.stdin.resume()'],
         async ready(child) {
             children.push(child);
             if (rejectReady) throw new Error('Handshake failed');
@@ -178,3 +179,65 @@ for (const closing of [false, true]) {
         assert.equal(errors.length, 1);
     });
 }
+
+test(
+    'host termination releases only its own service after write',
+    { timeout: 10000 },
+    async (t) => {
+        const { home, probe } = await independentWeb(t);
+        const service = `
+        const fs = require('node:fs');
+        setTimeout(()=>process.exit(1),8000).unref();
+        if (process.env.MACARON_APP_PARENT !== 'stdin') process.exit(1);
+        fs.writeFileSync('ready', String(process.pid));
+        process.stdin.resume().on('end', () => fs.writeFileSync('completed', 'done'));
+    `;
+        const host = spawn(
+            process.execPath,
+            [
+                '--experimental-strip-types',
+                '--input-type=module',
+                '-e',
+                `
+        import {createLifecycle} from ${JSON.stringify(new URL('../src/lifecycle.ts', import.meta.url).href)};
+        import {EventEmitter} from 'node:events';
+        const life = createLifecycle({
+            executable: process.env.SERVER || process.execPath,
+            args: process.env.SERVER ? ['--ignored','--exact','owned_service'] : ['-e',${JSON.stringify(service)}],
+            async ready(child){console.log(child.pid)}, disconnect(){},quit(){},report(){process.exit(1)}
+        });
+        await life.track(Object.assign(new EventEmitter(),{isDestroyed:()=>false}));
+    `,
+            ],
+            {
+                cwd: home,
+                env: { CODEX_HOME: home, K10_SERVICE_HOME: home, SERVER: process.env.K10_SERVER },
+            },
+        );
+        t.after(() => {
+            host.kill();
+        });
+        const [data] = await once(createInterface({ input: host.stdout }), 'line', {
+            signal: AbortSignal.timeout(5000),
+        });
+        const pid = Number(data);
+        assert.ok(Number.isSafeInteger(pid) && pid > 1);
+        const waitFor = async (check: () => void) => {
+            for (let i = 0; i < 200; i++) {
+                try {
+                    return check();
+                } catch {
+                    await new Promise((r) => setTimeout(r, 20));
+                }
+            }
+            check();
+        };
+        await waitFor(() => assert.equal(readFileSync(join(home, 'ready'), 'utf8'), String(pid)));
+        const exit = once(host, 'exit');
+        host.kill('SIGKILL');
+        await exit;
+        await waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
+        assert.equal(readFileSync(join(home, 'completed'), 'utf8'), 'done');
+        await probe();
+    },
+);

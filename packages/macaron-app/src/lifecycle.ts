@@ -34,9 +34,9 @@ export function createLifecycle(options: Options) {
 
     async function launch() {
         const server = spawn(options.executable, options.args ?? [], {
-            stdio: 'ignore',
+            stdio: ['pipe', 'ignore', 'ignore'],
             windowsHide: true,
-            env: options.env,
+            env: { ...(options.env ?? process.env), MACARON_APP_PARENT: 'stdin' },
         });
         child = server;
         const spawned = once(server, 'spawn');
@@ -86,7 +86,7 @@ export function createLifecycle(options: Options) {
         }
         terminating = true;
         if (child?.pid && exited && child.exitCode === null && child.signalCode === null) {
-            child.kill('SIGTERM');
+            child.stdin?.end();
             const timer = new AbortController();
             try {
                 await Promise.race([exited, delay(2000, undefined, { signal: timer.signal })]);
