@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 领域判定](#2-2026-12-24-b13-领域判定)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
+| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 公开接口复验](#3-2026-12-24-b13-公开接口复验)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
 
 ## 2. 2026-12-24 B13 领域判定
 
@@ -45,3 +45,38 @@
 ### 限制与复验
 
 调用方提供可信共同原版、转换关联及稳定单写者条件。本轮未证明其采集与认证、实际追加、侧边会话创建、跨设备重放或协调持久化。待注册后复验公开入口，正式验收仍需 TEST-07。
+
+## 3. 2026-12-24 B13 公开接口复验
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | SYN-04-05，TEST-07 领域补证，验收矩阵与[前轮](#2-2026-12-24-b13-领域判定)相同 |
+| 被测交付物 | cacbeca 注册公开模块，合入 origin/main 98fb93a 后在 3340eaa1622f31e0a09f36d4bcf82c7948b5c69e 复验 |
+| 环境与隔离 | Darwin arm64，rustc 1.99.1，Node v22.23.2，pnpm 12.15.0。沿用前轮 Memory、合成样本和独立对照，不启动宿主 |
+| 变更 | [测试](../../../crates/macaron-core/tests/lineage.rs)直接调用 macaron_core::lineage，判定逻辑及样本未变 |
+
+### 执行与复跑
+
+两版各新建临时空 CODEX_HOME，按下列顺序运行，退出时 rmdir 清理。以下为每版本地结果，命令均退出 0。
+
+1. crates 下执行 `cargo fmt --all -- --check`、`cargo test --locked -p macaron-core --test lineage`，7 通过，0 失败。
+2. `cargo test --workspace --locked` 共 77 通过，0 失败，含上述 7 项。另有 7 组零测试，不作业务证据。`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+3. 根目录执行 `pnpm check:repo`，12 通过，0 失败。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| SYN-04-05 基版、续写与分叉 | 正向 | 仅严格前缀给出增量，分叉保留两份 | 增量起点 2、3，分叉返回 KeepLocalAndRemoteSide | 领域通过 | relations |
+| SYN-04-05 改写与相同遮盖 | 反向 | 不得认定一致 | ChangedPrefix、Masked 或 MissingBasis | 领域通过 | rewritten_or_truncated、identical_mask_is_never_original_evidence |
+| SYN-04-05 来源与转换 | 双向 | 有据重开原版，无据暂停 | 有效转换从 2 续写，错版、失据和来源冲突返回错误 | 领域通过 | receipt_binds_both_archives、provenance、same_revision_cannot_name_different_histories、lost_base_cannot_be_inferred_from_agreeing_heads |
+
+### 写入与恢复读回
+
+两版均重复前轮的 check 对照，三份历史重开结果、对象数及 coord 引用未变。错来源只验证错误，基版缺失时原引用仍能读回 2 条。
+
+### 限制与复验
+
+本次验证公开入口及主线兼容性。可信来源和转换凭据由调用方提供。原生写入、重启续聊、侧边持久化与协调推进仍待 TEST-07。
