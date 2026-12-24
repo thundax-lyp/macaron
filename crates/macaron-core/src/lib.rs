@@ -4,6 +4,7 @@ pub mod capture;
 pub mod contracts;
 pub mod objects;
 pub mod provider;
+pub mod risk;
 pub mod storage;
 
 /// Format a component's version line using the shared workspace version.
