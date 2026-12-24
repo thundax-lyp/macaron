@@ -148,6 +148,7 @@ struct Connection<T> {
     next: u64,
     closed: bool,
     caps: Capabilities,
+    experimental: bool,
 }
 pub struct Client<T>(RefCell<Connection<T>>);
 pub type Reply = Result<Value, Failure>;
@@ -212,7 +213,8 @@ impl<T: Transport> Connection<T> {
             seen[index] = true;
             match (frame.get("result"), frame.get("error")) {
                 (Some(value), None)
-                    if value.is_object() && (write || value["thread"].is_object()) =>
+                    if value.is_object()
+                        && (method != "thread/read" || value["thread"].is_object()) =>
                 {
                     replies[index] = Ok(value.clone());
                 }
@@ -239,7 +241,31 @@ impl<T: Transport> Connection<T> {
 }
 impl<T: Transport> Client<T> {
     pub fn connect(transport: T, caps: Capabilities) -> Result<Self, Failure> {
+        Self::initialize(transport, caps, false)
+    }
+    /// Opt in only on a dedicated read-only capture connection.
+    pub fn connect_capture(transport: T) -> Result<Self, Failure> {
+        Self::initialize(
+            transport,
+            Capabilities {
+                read: true,
+                inject: false,
+            },
+            true,
+        )
+    }
+    pub(crate) fn inspect(&self, method: &str, params: Value) -> Reply {
+        let mut conn = self.0.borrow_mut();
+        match method {
+            "project/list" if conn.experimental => (),
+            "thread/list" | "thread/read" | "thread/turns/list" | "thread/items/list" => (),
+            _ => return Err(unavailable()),
+        }
+        conn.batch(method, vec![params], false).pop().unwrap()
+    }
+    fn initialize(transport: T, caps: Capabilities, experimental: bool) -> Result<Self, Failure> {
         let mut conn = Connection {
+            experimental,
             transport,
             next: 1,
             closed: false,
@@ -249,7 +275,7 @@ impl<T: Transport> Client<T> {
             conn.transport
                 .send(json!({"id":0,"method":"initialize","params":{
                     "clientInfo":{"name":"macaron","version":env!("CARGO_PKG_VERSION")},
-                    "capabilities":{"experimentalApi":false}
+                    "capabilities":{"experimentalApi":experimental}
                 }}))
                 .map_err(|_| unavailable())?;
             let frame = conn.response().map_err(|_| unavailable())?;
