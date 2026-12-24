@@ -60,6 +60,11 @@ jobs:
             - name: Load pinned toolchain
               working-directory: crates
               run: rustc -Vv
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: crates
+                  cache-bin: 'false'
+                  key: ${{ hashFiles('crates/rust-toolchain.toml') }}
             - name: Check, build and test affected crates
               working-directory: crates
               shell: bash
