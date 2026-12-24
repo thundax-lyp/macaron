@@ -112,6 +112,7 @@ struct Member {
     info: ThreadInfo,
     receipt: ObjectRef,
     content: ObjectRef,
+    // Comparison count only. The receipt also counts masked roots.
     masked: usize,
 }
 
@@ -124,12 +125,64 @@ pub struct ProjectInfo {
     pub archived: Option<bool>,
 }
 
+impl ProjectInfo {
+    // Roots describe the captured binding, not the project version.
+    fn business(&self) -> (Option<&str>, Option<&str>, Option<bool>) {
+        (self.name.as_deref(), self.title.as_deref(), self.archived)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadInfo {
     pub name: Option<String>,
     pub title: Option<String>,
     pub archived: Option<bool>,
+    /// Native order, including empty pages. Older snapshots lack this information.
+    pub turns: Option<Vec<TurnInfo>>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TurnInfo {
+    pub id: String,
+    pub status: String,
+    pub started_at: Option<TurnTime>,
+    pub completed_at: Option<TurnTime>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+pub enum TurnTime {
+    Integer(i64),
+    Text(String),
+}
+
+fn turns(history: &History) -> Result<Vec<TurnInfo>> {
+    let mut seen = HashSet::new();
+    history
+        .turns
+        .iter()
+        .map(|turn| {
+            let id = turn["id"].as_str().ok_or(Error::Invalid)?;
+            // IDs join records to pages. Masking one would break that association.
+            if !clean(id) || !seen.insert(id) {
+                return Err(Error::Invalid);
+            }
+            let Some(status @ ("completed" | "failed" | "interrupted")) = turn["status"].as_str()
+            else {
+                return Err(Error::Invalid);
+            };
+            Ok(TurnInfo {
+                id: id.into(),
+                status: status.into(),
+                started_at: field(turn, "startedAt")?,
+                completed_at: field(turn, "completedAt")?,
+                duration_ms: field(turn, "durationMs")?,
+            })
+        })
+        .collect()
 }
 
 // Only typed, portable fields cross this boundary. Discard the whole field
@@ -516,14 +569,19 @@ pub fn publish(
     };
     let context = tag(
         request.comparison_key,
-        &bytes(&("backup:business", &intent, &coverage, &info))?,
+        &bytes(&("backup:business", &intent, &coverage, info.business()))?,
     );
     let mut project_risks = risk::Summary::default();
     let project_hits: usize = info
         .name
         .iter_mut()
         .chain(&mut info.title)
-        .chain(info.roots.iter_mut().flatten())
+        .map(|s| mask(s, &mut project_risks))
+        .sum();
+    let root_hits: usize = info
+        .roots
+        .iter_mut()
+        .flatten()
         .map(|s| mask(s, &mut project_risks))
         .sum();
     let mut staged = vec![];
@@ -533,6 +591,7 @@ pub fn publish(
             name: field(&history.metadata, "name")?,
             title: field(&history.metadata, "title")?,
             archived: history.archived,
+            turns: Some(turns(history)?),
         };
         let (scratch, report) = match collect(history, uploads, &allow_image) {
             Ok(collected) => collected,
@@ -546,15 +605,24 @@ pub fn publish(
         let original = bytes(&(&context, id, &thread, &report.records))?;
         let business = tag(request.comparison_key, &original);
         let same_business = prior.get(id) == Some(&business);
-        let hits = project_hits
+        let mut hits = project_hits
             + thread
                 .name
                 .iter_mut()
                 .chain(&mut thread.title)
                 .map(|s| mask(s, &mut risk::Summary::default()))
                 .sum::<usize>();
+        for turn in thread.turns.iter_mut().flatten() {
+            for time in turn.started_at.iter_mut().chain(&mut turn.completed_at) {
+                if let TurnTime::Text(text) = time {
+                    hits += mask(text, &mut risk::Summary::default());
+                }
+            }
+        }
         match stage(source(id, &snapshot), scratch, report) {
             Ok(mut copy) => {
+                let business_masked = copy.masked + hits;
+                hits += root_hits;
                 if hits > 0 {
                     // The query reader derives the whole version's native
                     // eligibility from this receipt, even for clean messages.
@@ -565,14 +633,17 @@ pub fn publish(
                     copy.receipt = bytes(&receipt)?;
                 }
                 let mut text = copy.archive.segments.concat();
-                text.extend(bytes(&(&info, &thread))?);
+                text.extend(bytes(&(info.business(), &thread))?);
+                let content = ObjectRef::seal(&text);
+                // Review the full representation, including masked source paths.
+                text.extend(bytes(&info.roots)?);
                 let member = Member {
                     thread: id.into(),
                     business,
                     info: thread,
                     receipt: ObjectRef::seal(&copy.receipt),
-                    content: ObjectRef::seal(&text),
-                    masked: copy.masked,
+                    content,
+                    masked: business_masked,
                 };
                 staged.push(Staged {
                     history,
@@ -643,7 +714,7 @@ pub fn publish(
             .writes()
             .iter()
             .all(|&(i, _)| staged[i].same_business)
-            && previous.project == info
+            && previous.project.business() == info.business()
             && previous.skipped == outcome.skipped.len()
             && previous.members.len() == members.len()
             && previous.members.iter().zip(&members).all(|(a, b)| {

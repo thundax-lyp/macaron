@@ -97,7 +97,8 @@ fn history(id: &str, tail: &str) -> History {
     }
     for (i, item) in items.into_iter().enumerate() {
         let turn = i.to_string();
-        h.turns.push(json!({"id":turn,"items":[item]}));
+        h.turns
+            .push(json!({"id":turn,"status":"completed","items":[item]}));
         h.entries.push(vec![json!({"turnId":turn,"item":item})]);
     }
     h
@@ -127,6 +128,7 @@ fn verify(dir: &Dir, s: &Scope, v: &VersionRef, tail: &str) {
     assert_eq!(v.device, s.device.to_string());
     let manifest = store.get(&v.manifest.key()).unwrap();
     assert_eq!(ObjectRef::seal(&manifest), v.manifest);
+    assert!(!String::from_utf8_lossy(&manifest).contains("\"items\""));
     let source = Source {
         thread: "a".into(),
         snapshot: v.snapshot.clone(),
@@ -554,4 +556,189 @@ fn first_race_and_unknown() {
     );
     assert_eq!(dir.files(), before);
     verify(&dir, &s, &versions(&dir.open(), &s).unwrap()[0], "winner");
+}
+
+#[test]
+fn turn_versions() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let mut p = project("");
+    let cases = [
+        ("completed", 10, false),
+        ("completed", 10, true),
+        ("failed", 10, true),
+        ("failed", 11, true),
+    ];
+    let mut previous = None;
+    for (i, (status, start, empty)) in cases.into_iter().enumerate() {
+        let h = &mut p.threads[0];
+        h.turns[0]["status"] = json!(status);
+        h.turns[0]["startedAt"] = json!(start);
+        if empty && h.turns.len() == 1 {
+            h.turns
+                .push(json!({"id":"extra","status":"interrupted","items":[]}));
+            h.entries.push(vec![]);
+        }
+        assert!(
+            publish_project(&dir, request(&d, previous), &p).changed,
+            "case {i}"
+        );
+        previous = Some(i as u64 + 1);
+        assert!(!publish_project(&dir, request(&d, previous), &p).changed);
+    }
+    let replica = Dir::new();
+    for (file, data) in dir.files() {
+        fs::write(replica.0.join(file), data).unwrap();
+    }
+    let mut s = scope(d.source().id());
+    drop((d, home, dir, p));
+    let store = replica.open();
+    let list = versions(&store, &s).unwrap();
+    assert_eq!(list.len(), cases.len());
+    for (v, (status, start, empty)) in list.iter().zip(cases).rev() {
+        let turns = metadata(&store, &s, v, "a").unwrap().1.turns.unwrap();
+        assert_eq!(turns.len(), 1 + usize::from(empty));
+        assert_eq!(turns[0].id, "0");
+        assert_eq!(turns[0].status, status);
+        assert_eq!(turns[0].started_at, Some(TurnTime::Integer(start)));
+        if empty {
+            assert_eq!(turns[1].id, "extra");
+            assert_eq!(turns[1].status, "interrupted");
+            assert_eq!(turns[1].started_at, None);
+        }
+        verify(&replica, &s, v, "");
+    }
+    s.threads = &["b"];
+    assert_eq!(metadata(&store, &s, &list[3], "a"), Err(Error::Denied));
+}
+
+#[test]
+fn turn_only_mask() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let mut p = project("");
+    p.threads[0].turns = vec![json!({"id":"extra","status":"interrupted","items":[],
+        "durationMs":42,"completedAt":"password=FIRST","metadata":{"cwd":"EXCLUDED"}})];
+    p.threads[0].entries = vec![vec![]];
+    let run = |p: &Project, n, decision| {
+        publish(
+            &mut dir.open(),
+            request(&d, n),
+            p,
+            &mut Library(false),
+            |_| panic!(),
+            |notice| {
+                assert_eq!(notice.risks.counts.values().sum::<usize>(), 1);
+                decision
+            },
+        )
+    };
+    assert_eq!(
+        run(&p, None, Decision::Cancel).unwrap_err(),
+        Error::Cancelled
+    );
+    assert!(dir.files().is_empty());
+    assert!(run(&p, None, Decision::Confirm).unwrap().changed);
+    p.threads[0].turns[0]["completedAt"] = json!("password=OTHER");
+    assert!(run(&p, Some(1), Decision::Confirm).unwrap().changed);
+    assert!(!run(&p, Some(2), Decision::Confirm).unwrap().changed);
+    let store = dir.open();
+    for v in versions(&store, &s).unwrap() {
+        let turns = metadata(&store, &s, &v, "a").unwrap().1.turns.unwrap();
+        assert_eq!(turns[0].completed_at, Some(TurnTime::Text("*".repeat(14))));
+        assert_eq!(turns[0].duration_ms, Some(42));
+        let grant = locate(&store, &s, &v, "a").unwrap();
+        let read = reader::read(&store, &grant.source, |_| Ok(grant.clone())).unwrap();
+        assert!(read.masked && read.records.is_empty());
+    }
+    let before = dir.files();
+    for (_, data) in &before {
+        for excluded in ["FIRST", "OTHER", "EXCLUDED", "\"items\""] {
+            assert!(!String::from_utf8_lossy(data).contains(excluded));
+        }
+    }
+    p.threads[0].turns[0]["startedAt"] = json!({"unverified":"EXCLUDED"});
+    assert_eq!(
+        run(&p, Some(2), Decision::Confirm).unwrap_err(),
+        Error::Invalid
+    );
+    p.threads[0].turns[0]["startedAt"] = json!(null);
+    p.threads[0].turns[0]["id"] = json!("password=THIRD");
+    assert_eq!(
+        run(&p, Some(2), Decision::Confirm).unwrap_err(),
+        Error::Invalid
+    );
+    assert_eq!(before, dir.files());
+}
+
+#[test]
+fn roots_are_snapshot_only() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let mut p = project("");
+    let item = json!({"type":"agentMessage","id":"u","text":"see /first/file"});
+    p.threads[0].entries[0][0]["item"] = item.clone();
+    p.threads[0].turns[0]["items"][0] = item;
+    p.metadata["roots"] = json!(["/first", "/second"]);
+    let first = publish_project(&dir, request(&d, None), &p)
+        .version
+        .unwrap();
+    let before = dir.files();
+    let run = |p: &Project, hits| {
+        publish(
+            &mut dir.open(),
+            request(&d, Some(1)),
+            p,
+            &mut Library(true),
+            |_| true,
+            |notice| {
+                assert_eq!(notice.risks.counts.values().sum::<usize>(), hits);
+                Decision::Confirm
+            },
+        )
+        .unwrap()
+    };
+    for (roots, hits) in [
+        (json!(["/second", "/first"]), 0),
+        (json!(["/first/.", "/second/"]), 0),
+        (json!(["/bound"]), 0),
+        (json!(["/bound", "password=FIRST"]), 1),
+    ] {
+        p.metadata["roots"] = roots;
+        let retry = run(&p, hits);
+        assert!(!retry.changed);
+        assert_eq!(retry.version.as_ref(), Some(&first));
+        assert_eq!(dir.files(), before);
+    }
+
+    let next = history("a", "see /bound/file");
+    p.threads[0].turns.push(next.turns[1].clone());
+    p.threads[0].entries.push(next.entries[1].clone());
+    assert!(run(&p, 1).changed);
+    let store = dir.open();
+    let list = versions(&store, &s).unwrap();
+    assert_eq!(list.len(), 2);
+    for (i, v) in list.iter().enumerate() {
+        let roots = metadata(&store, &s, v, "a").unwrap().0.roots.unwrap();
+        assert_eq!(
+            roots,
+            [["/first", "/second"], ["/bound", "**************"]][i]
+        );
+        let grant = locate(&store, &s, v, "a").unwrap();
+        let read = reader::read(&store, &grant.source, |_| Ok(grant.clone())).unwrap();
+        assert_eq!(read.masked, i == 1);
+        let events: Vec<_> = read.records.iter().map(|r| &r.event).collect();
+        assert_eq!(
+            events,
+            p.threads[0].entries[..=i]
+                .iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        );
+    }
+    for (_, data) in dir.files() {
+        assert!(!String::from_utf8_lossy(&data).contains("FIRST"));
+    }
 }
