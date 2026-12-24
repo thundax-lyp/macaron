@@ -6,8 +6,8 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#5-2026-12-24-sec01a-公开接口复验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
-| SEC-01-02 | macOS arm64，Core 合成输入 | 受阻 | [SEC01a](#5-2026-12-24-sec01a-公开接口复验) 验证依赖跳过与授权失效 | 待接入转换、复核与真实发布 |
+| SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#6-2026-12-24-sec01a-重复标识补验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
+| SEC-01-02 | macOS arm64，Core 合成输入 | 受阻 | [SEC01a](#6-2026-12-24-sec01a-重复标识补验) 验证依赖跳过、授权失效与重复标识拒绝 | 待接入转换、复核与真实发布 |
 
 ## 2. 2026-12-24 B05 扫描层
 
@@ -85,7 +85,7 @@ SEC-01-01 的 Core 补证使用合并主线 623c608 后的 0ee489622bb9102b0e2f3
 | SEC-01-01 before_write | 明文及加密均先提示，取消或等待时无写入 | 交互、自动两种模式各覆盖两类目标。四类各 1，受限位置未展示，Notice 调试文本无样本标志。取消与暂停状态分开 |
 | SEC-01-02 mask_dependencies | 排除不可证项及依赖方，独立项继续 | 两次均为 Partial，仅位置 3 可写。不可证遮盖 1、依赖阻断 4（含缺失与环）、残留风险 1、未检查 1。仅取前三项时 Paused |
 | SEC-01-02 stale_confirmation | 等计数换值也必须重新确认 | 原文、表示、目标、保护方式、模式分别变化均返回 Changed，错误无样本标志。重新扫描密码 1，重新确认后 Ready |
-| SEC-01-02 invalid_scope | 拒绝无效计划 | 空清单与重复标识分别返回 EmptyScope 和 InvalidIdentity |
+| SEC-01-02 invalid_scope | 拒绝无效计划 | 空清单返回 EmptyScope。本轮未断言重复标识，原记录误报，见第 6 轮更正 |
 
 根目录 pnpm 12.15.0 执行 `pnpm check:rust`、`pnpm build:rust` 通过，`pnpm test:rust` 复跑 74 项通过、0 失败、1 忽略、7 个目标各 0 项。`pnpm check:repo` 12 项通过。
 
@@ -105,6 +105,26 @@ SEC-01-01、SEC-01-02 在 `3e9b59e6adf5779d5c3b8f0e75de9aedf96e4436` 通过 Core
 |---|---|
 | before_write | 两种目标与两种模式均返回四类各 1，调试输出无样本标志，取消及暂停后目录仅有原基线 |
 | mask_dependencies | 两次均跳过 7 项，仅写入位置 3，读回八个星号，受保护基线不变。无独立项时暂停 |
-| stale_confirmation、invalid_scope | 五种变化均撤销授权，目录无新增，重新确认后读回第二版。空清单与重复标识均拒绝 |
+| stale_confirmation、invalid_scope | 五种变化均撤销授权，目录无新增，重新确认后读回第二版。空清单被拒绝。本轮未断言重复标识，原记录误报，见第 6 轮更正 |
 
 在 crates 运行 `cargo test --locked -p macaron-core --test review_a` 两轮各 4 项通过，0 失败、0 忽略。`cargo clippy --workspace --locked --all-targets -- -D warnings` 通过。根目录 `pnpm check:rust`、`pnpm build:rust` 通过，`pnpm test:rust` 74 项通过、0 失败、1 忽略，7 个目标各 0 项。`pnpm check:repo` 12 项通过。临时目录已清理。真实转换、业务发布、RPC、日志与 Skill 仍待联调，正式验收受阻。
+
+## 6. 2026-12-24 SEC01a 重复标识补验
+
+### 版本与验证条件
+
+SEC-01-01、SEC-01-02 的 Core 补证使用 `707b04b109ec3fd1959a7ab58877b2820212b920`，已合入主线 `4510578` 的设备身份模块和依赖。核对 `284d81c` 和 `3e9b59e` 的测试源码后确认两轮 invalid_scope 均只检查空清单，已更正第 4、5 轮的重复标识误报。保留原轮次的其他判定。
+
+沿用[第 4 轮](#4-2026-12-24-sec01a-独立领域验证)的 macOS arm64 环境、隔离方式与样本，通过[第 5 轮](#5-2026-12-24-sec01a-公开接口复验)的公开入口执行。新增两项相同 identity 的合成计划与独立临时目标，预期拒绝整个计划且受保护对象不变。
+
+### 命令与实测
+
+在 crates 执行 `cargo test --locked -p macaron-core --test review_a` 两轮各 4 项通过，0 失败、0 忽略。`cargo clippy --workspace --locked --all-targets -- -D warnings` 通过。根目录 `pnpm check:rust`、`pnpm build:rust` 通过，`pnpm test:rust` 79 项通过、0 失败、1 忽略，7 个目标各 0 项。`pnpm check:repo` 12 项通过。
+
+| 场景 | 实测与独立读回 |
+|---|---|
+| SEC-01-01 | 两种目标和模式均四类各 1，调试输出无样本标志，取消、暂停后仅有原基线 |
+| SEC-01-02 | [invalid_scope](../../../crates/macaron-core/tests/review_a.rs) 断言空清单返回 EmptyScope、重复标识返回 InvalidIdentity。重开目标目录仅 1 项，基线字节等于预设值 |
+| SEC-01-02 | 五种计划变化均拒绝旧确认，重新确认后读回第二版。遮盖组两次均跳过 7 项，独立位置 3 读回八个星号，全阻断时暂停 |
+
+临时目录已清理。模拟存储只验证领域输出与测试调用方的行为。实际转换、加密、业务发布、RPC、日志和 Skill 仍待联调，正式验收受阻。
