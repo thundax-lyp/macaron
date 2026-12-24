@@ -178,11 +178,18 @@ importers:
 
   packages/macaron: {}
 
-  packages/macaron-app: {}
+  packages/macaron-app:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
 
   packages/macaron-web: {}
 
 packages:
+
+  '@types/node@22.20.8':
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
   prettier@3.6.2:
     resolution: {integrity: sha512-I7AIg5boAr5R0FFtJ6rCfD+LFsWHp81dolrFD8S79U9tb8Az2nGrJncnMSnys+bpQJfRUzqs9hnA81OAA3hCuQ==}
@@ -194,6 +201,9 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
     engines: {node: '>= 14.6'}
@@ -201,8 +211,14 @@ packages:
 
 snapshots:
 
+  '@types/node@22.20.8':
+    dependencies:
+      undici-types: 6.21.0
+
   prettier@3.6.2: {}
 
   typescript@5.9.3: {}
+
+  undici-types@6.21.0: {}
 
   yaml@2.9.1: {}

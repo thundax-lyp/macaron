@@ -6,10 +6,12 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| ENT-02-01 | Darwin arm64，受控生命周期 | 通过 | [K10 复验](#8-2026-12-24-k10-集成复验) 两种服务各 8/8 | 仅限合成服务和窗口事件 |
+| ENT-02-01 | TEST-31 正式入口 | 受阻 | 无正式服务启动入口 | 接入实际窗口、写入调度、Web 和自动化，验证退出及计划保留 |
 | ENT-02-03 | Darwin arm64，开发版 CLI，TEST-01 入口层 | 通过 | [F06 集成复验](#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的语法、分派、退出和机器输出 | 范围仅限解析器及进程边界 |
 | ENT-02-03 | TEST-01 正式入口与业务联调 | 受阻 | 合法业务命令进入占位处理器后退出 1 | 接入 Core 后复核实际作用范围、逐项结果、标准流及副作用 |
 
-ENT-02-01、ENT-02-02、ENT-02-04 未在本轮执行。ENT-02 整体验收受阻。
+ENT-02-02、ENT-02-04 未执行。ENT-02 整体验收受阻。
 
 ## 2. 2026-12-24 F06 初测
 
@@ -64,3 +66,46 @@ ENT-02-01、ENT-02-02、ENT-02-04 未在本轮执行。ENT-02 整体验收受阻
 | 反向 | 非法选项退出 2、回调 0 次。内部来源和链接退出 2，JSON 单文档且不含输入标记，两轮保护文件仍为 unchanged、外层目录 2 项，已清理 | rejected_before_dispatch、isolated_binary |
 
 args 3 项、CLI 6 项、仓库检查 12 项、Rust 工作区 26 项通过，检查和构建退出 0，Rust 单元及文档目标为 0。入口层通过。业务依赖与正式验收缺口沿用上一轮，未以存储测试代替业务执行。
+
+## 5. 2026-12-24 K10 首轮
+
+[PR #9](https://github.com/thundax-lyp/macaron/pull/9) 首版 `727951315afc8cefaabee60c55b94512eba88c5c` 正常关闭和服务异常退出 6/6。宿主异常终止失败，见 [Linux 审阅复现](https://github.com/thundax-lyp/macaron/pull/9#discussion_r5041488973)，宿主收到 SIGTERM 后子进程仍存活。该平台尚未在本机复验。
+
+## 6. 2026-12-24 K10 宿主存活通道复验
+
+### 版本与验证条件
+
+ENT-02-01（TEST-31）受控集成补证，代码和验收矩阵 `702736ef5553881e2fd924780ef764ce83401c03`。Darwin arm64、Node 22.23.2、pnpm 12.15.0、rustc 1.99.1。注入窗口与握手，每例独立临时 CODEX_HOME。两窗共用一个真实合成服务，另启一个环回 HTTP 进程，合成计划 enabled 初值 true。无原生会话、凭证或真实自动化。
+
+### 复跑
+
+1. 根目录运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`，均退出 0。15 项通过，3 个单测目标和 2 个文档测试目标零测试。[owned_service](../../../crates/macaron-app-server/tests/parent.rs) 为辅助入口，默认忽略 1 项。
+2. 根目录运行 `pnpm --dir packages/macaron-app run test -- tests/lifecycle.test.ts`。默认 Node 合成服务及另设 K10_SERVER 为上一步生成的 parent 测试可执行文件绝对路径各运行一次，均 7/7、退出 0。仅宿主异常用例切换 Rust 服务。参见[生命周期测试](../../../packages/macaron-app/tests/lifecycle.test.ts)。
+3. `pnpm check:ts`、`pnpm build:ts`、`pnpm run test:ts`、`pnpm check:repo` 均退出 0，TS 16/16，治理 12/12。测试结束回收探针、清理目录，重复执行重新生成样本。
+
+### 逐项实测
+
+| ENT-02-01 断言 | 方向 | 预期 | 实测及定位 | 本层判定 |
+|---|---|---|---|---|
+| 空闲与写入 | 正向 | 末窗关闭停止接单，写完再退出 | 两个 last window 用例中首窗关闭后请求返回 1，末窗后拒绝请求与新窗口，重复关闭只 disconnect、quit 各一次。写入闸门释放前服务仍存活，written 先于断连 | 通过 |
+| 启动故障 | 反向 | 报错并回收 | missing binary 返回 ENOENT，failed handshake 返回 Handshake failed，已启动 PID 退出 | 通过 |
+| 服务退出 | 反向 | 悬挂请求能结束，不重试 | 两个 unexpected exit 用例在末窗关闭前后杀服务，均报 result unknown, do not retry，调用 1 次，拒绝再接单 | 通过 |
+| 宿主退出 | 反向 | 失去宿主后安全收尾 | host termination 中对宿主句柄发 SIGKILL，Rust 服务 stdin EOF 后拒绝新许可，写完再退出。Rust 独立测试还确认持有许可时等待未结束，非法管道数据也关闭入口 | 通过 |
+
+### 写入与恢复读回
+
+空闲、写入与宿主异常用例通过信号 0 观察服务 PID 返回 ESRCH。异常宿主用例先核对完整 PID 与服务 ready 文件，退出后读取 completed 为 done。三例退出后独立 HTTP 返回 live，计划文件仍为原文。未知写入不自动重试，未做持久化重启恢复。
+
+### 限制与复验
+
+当前服务仅库，正式 main 须在启动时调用 Parent::from_env，派发持有 admit 许可至安全结束，主线程 wait(stdin, stop_listener) 返回后退出。未测真实 Electron、托盘、正式 Web、系统计划及 Linux 原故障环境。服务仍存活且写入无法结束时继续等待。
+
+## 7. 2026-12-24 K10 退出判定复验
+
+[Linux 审阅记录](https://github.com/thundax-lyp/macaron/pull/9#discussion_r5041521198) 在上一版得到 6 通过、1 失败。容器 PID 1 未回收的孤儿已是 Z，信号 0 仍成功，测试误判。被测版本 `afdde9fd2a67da18f8a53e8380c84830afac5294` 仅调整测试，沿用上一轮服务代码、样本和环境。
+
+按上一轮两种定向命令各 8/8，TS 检查、构建、17/17 测试及仓库 12/12 均成功。ENT-02-01 正向读回 completed 为 done、PID 已不存在，独立探针和计划不变。反向 Linux orphan state 用例接受合成 Z，拒绝 S 及带伪 Z 名称的 R。Docker 守护进程不可用，未在原 Linux 容器复测，不能据此确认系统已回收僵尸进程。
+
+## 8. 2026-12-24 K10 集成复验
+
+被测代码 `ea61566dbcec0556498668d7d790eef40e7266ad` 合入主线 `c6a8803` 的 CLI、Core 和 Cargo.lock 变化。按[存活通道复验](#6-2026-12-24-k10-宿主存活通道复验)的环境、样本和命令重新构建并运行，沿用[退出判定](#7-2026-12-24-k10-退出判定复验)。Rust 28 项通过（含 CLI 6 项），7 个零测试目标，辅助入口 1 项默认忽略。指定本轮新构建的 Rust 测试程序及使用默认 Node 服务各 8/8。两种末窗路径均拒绝新请求，宿主终止后读到 done、服务 PID 消失、HTTP 仍为 live，计划未变。挂起请求报结果未知且只调用一次。TS 17/17，仓库 12/12，Rust 和 TS 检查及构建均成功。本层通过，正式验收缺口不变。
