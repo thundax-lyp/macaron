@@ -191,21 +191,14 @@ fn one_winner() {
 
 #[test]
 fn escape() {
-    let d = Temp::new();
-    let outside = Temp::new();
+    let (d, outside) = (Temp::new(), Temp::new());
     let sentinel = outside.0.join("sentinel");
     fs::write(&sentinel, b"protected").unwrap();
     let mut s = d.open();
     let k = key(b"ok");
     s.put(&k, b"ok").unwrap();
-    for name in [
-        "..",
-        ".",
-        "../sentinel",
-        "a/b",
-        "a\\b",
-        sentinel.to_str().unwrap(),
-    ] {
+    let absolute = sentinel.to_str().unwrap();
+    for name in ["..", ".", "../sentinel", "a/b", "a\\b", absolute] {
         assert_eq!(s.put(&Key::Named(name.into()), b"x"), Err(Denied));
         assert_eq!(s.compare_exchange(name, None, &k), Err(Denied));
     }
@@ -220,9 +213,17 @@ fn escape() {
     }
     assert_eq!(s.get(&k), Err(Denied));
     assert_eq!(s.put(&k, b"x"), Err(Denied));
-    let link = d.0.join("link");
-    symlink(&outside.0, &link).unwrap();
-    assert!(matches!(Local::open(link), Err(Denied)));
-    assert_eq!(outside.files().len(), 1);
+
+    symlink(&outside.0, d.0.join("link")).unwrap();
+    for alias in [
+        "link", "link/", "link//", "link/.", "link/./", "link/..", "..",
+    ] {
+        assert!(
+            matches!(Local::open(d.0.join(alias)), Err(Denied)),
+            "{alias}"
+        );
+    }
+    assert!(Local::open(d.0.join("./")).is_ok());
+    assert_eq!(outside.files(), std::slice::from_ref(&sentinel));
     assert_eq!(fs::read(sentinel).unwrap(), b"protected");
 }

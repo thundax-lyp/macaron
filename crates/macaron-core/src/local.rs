@@ -111,6 +111,8 @@ impl Local {
             return Err(Error::Unsupported);
         }
         let root = std::path::absolute(root).map_err(failure)?;
+        // Strip trailing separators without resolving links or parent components.
+        let root: PathBuf = root.components().collect();
         if root.components().any(|c| c == Component::ParentDir) {
             return Err(Error::Denied);
         }
