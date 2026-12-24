@@ -29,34 +29,34 @@
 
 | 范围 | 开发状态 | 验收状态 | 依据及限制 |
 |---|---|---|---|
-| Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [CLI 测试](../../crates/macaron-cli/tests/cli.rs)（当前代码基线 `915e548`）仅覆盖帮助、版本和未知命令 |
-| CLI 业务命令及 JSON | 待实现 | 受阻 | [入口代码](../../crates/macaron-cli/src/main.rs)未实现[目标契约](../20-interfaces/INTERFACE.md#cli-命令树) |
-| Sync Core、Codex Provider、Snapshot 与三种存储 | 待实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 仅有占位模块。尚无正式产品跨设备恢复或续聊证据 |
-| Sync App Server | 待实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 占位。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
-| npm 启动器、App 与 Web | 待实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml) 与 TypeScript 构建配置，入口占位 |
+| Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
+| CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。业务处理器仍退出 1，待接入 Core 并复验实际结果 |
+| Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider 和内存条件发布。缺业务编排、快照、真实后端及跨设备恢复与续聊证据 |
+| Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
+| npm 启动器、App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端，缺完整业务入口 |
 | Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与开发 Skill，缺少业务调用路径，未验收宿主安装、调用或市场分发 |
 
 交付清单为内部配置草案，尚无自动打包或发布流程。
 
 ## 逐项需求状态
 
-代码基线为 `915e548`。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
+代码基线为 `cc572aa`（含存储增量 `a5ca9af`），另计 CLI 增量 `230081a`，各项实测版本见对应记录。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
-53 项中，52 项待实现，1 项部分实现。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
+53 项中，50 项待实现，3 项部分实现。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
 ### ENT 产品入口与交互
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 待实现 | 受阻 | CLI 仅提供帮助和版本，开发 Skill 无业务调用，图形入口占位 | 核对所用版本、安装选择和首次业务结果 |
-| [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [CLI 测试](../../crates/macaron-cli/tests/cli.rs)已覆盖版本、未知命令退出 2 和空标准输出，未覆盖业务结果 | 补齐 JSON、部分完成与进程退出处理，核对逐项结果、退出码及实际写入 |
+| [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 待实现 | 受阻 | CLI 可解析命令，尚未执行业务，开发 Skill 无业务调用，图形入口缺业务闭环 | 核对所用版本、安装选择和首次业务结果 |
+| [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐 App 退出及 Skill 交互验证 |
 | [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 待实现 | 受阻 | 无跨入口决定处理和 Skill 历史读取 | 比较决定前后的目标和未选对象 |
 
 ### CFG 配置与凭证
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 待实现 | 受阻 | 无存储探测、初始化或加入流程 | 核对数据集身份、原内容及配置后零上传 |
+| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [CFG-01-02](evidence/CFG-01-VERIFICATION.md#2-2026-12-24-f05) 已验证内存空探测、权限与条件发布 | 补真实后端、初始化和解锁加入，核对数据集身份、原内容及配置后零上传 |
 | [CFG-02](ACCEPTANCE-MATRIX.md#cfg-02) | 本机凭证交付结果 | RPC | 待实现 | 受阻 | 无本机凭证页面和授权复用 | 核对临时服务退出、原配置和脱敏输出 |
 | [CFG-03](ACCEPTANCE-MATRIX.md#cfg-03) | 可解锁的加密仓库 | Core | 待实现 | 受阻 | 无仓库解锁、改密和自动解锁 | 复查重启解锁、换机读取和撤权后的远端拒绝 |
 
@@ -157,14 +157,14 @@
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [REL-01](ACCEPTANCE-MATRIX.md#rel-01) | 操作完成结论 | RPC | 待实现 | 受阻 | 无逐项结果汇总和目标读回 | 核对实际变更、返回状态及无额外续聊 |
-| [REL-02](ACCEPTANCE-MATRIX.md#rel-02) | 中断后的最终结果 | Core | 待实现 | 受阻 | 无中断日志和已生效动作复核 | 对照中断前后内容、发布次数和两端基线 |
+| [REL-02](ACCEPTANCE-MATRIX.md#rel-02) | 中断后的最终结果 | Core | 待实现 | 受阻 | [REL-02-02](evidence/REL-02-VERIFICATION.md#2-2026-12-24-f02) 仅有隔离设施，缺中断日志和已生效动作复核 | 对照中断前后内容、发布次数和两端基线 |
 | [REL-03](ACCEPTANCE-MATRIX.md#rel-03) | 版本支持范围 | Core | 待实现 | 受阻 | 无版本能力判定及兼容性报告 | 核对支持矩阵、降级结果和已有数据 |
 
 ### MNT 状态检查与维护
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 待实现 | 受阻 | 无本机只读检查入口 | 核对检查输出和本机、远端零写入 |
+| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读 | 补非 Unix 自启、检查入口与报告，核对本机、远端零写入 |
 | [MNT-02](ACCEPTANCE-MATRIX.md#mnt-02) | 同步状态与差异 | RPC | 待实现 | 受阻 | 无同步差异及状态汇总 | 核对观察时间、各项计数、重启与切换数据集后的结果 |
 | [MNT-03](ACCEPTANCE-MATRIX.md#mnt-03) | 修复后的会话映射 | Codex | 待实现 | 受阻 | 无唯一目标复核和确认重绑 | 核对预览、目标和重复执行 |
 | [MNT-04](ACCEPTANCE-MATRIX.md#mnt-04) | 容量与限制说明 | RPC | 待实现 | 受阻 | 无容量统计和后端限制报告 | 核对统计范围、配额提示与旧版可读性 |
@@ -179,10 +179,26 @@
 
 ## 验证记录
 
+- 2026-12-24，[ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)。CLI 6 项通过，正式验收受阻。
+### 2026-12-24 工程验证
+
+以下三项据已合并 PR 正文和对应提交的测试补录，无独立业务场景。本轮未重演历史故障，未列出的环境参数未核验。
+
+- [#2](https://github.com/thundax-lyp/macaron/pull/2) 962d9ff，macOS 工作区和干净导出。在 crates/ 运行 cargo check --locked --workspace --all-targets 和 cargo test --locked --workspace，集成测试 5 项通过，三包单测和两库文档测试均为 0。cargo tree --locked --workspace 确认 CLI 与服务分别直依赖 Core，Core 当时无依赖。[CLI](../../crates/macaron-cli/tests/version.rs) 和[服务](../../crates/macaron-app-server/tests/version.rs) 分别输出 macaron 和 macaron-app-server 的 0.1.0-dev 版本行。非法命令退出 2、标准输出为空，隔离 CODEX_HOME 样本未变，临时目录已清理。未验证业务 RPC。
+- [#3](https://github.com/thundax-lyp/macaron/pull/3) 160d095，Node 22.23.2、pnpm 12.15.0，临时 CODEX_HOME。根目录 pnpm install --frozen-lockfile 后 pnpm run test:ts 由[测试脚本](../../scripts/tests/typescript.mjs)发现三包各 1 项。逐包加入 assert.fail 探针，指定 smoke 单项退出 0，指定探针单项退出 1。三次根测试均发现 4 项、退出 1。删除探针后核对目录、TAP 和退出码，根重跑 3/3。仅覆盖入口加载和失败传播，当时 tsc 仅检查 src。
+- [#4](https://github.com/thundax-lyp/macaron/pull/4) b41420c，Darwin arm64、rustc 1.99.1、pnpm 12.15.0，临时 CODEX_HOME 与合成内存数据。在 crates/ 执行 cargo test --locked -p macaron-core --test contracts，[契约测试](../../crates/macaron-core/tests/contracts.rs) 4/4。a 重复两轮仅一次注入并读回 new，未选 b 保留 keep 和 old，c 缺目标返回原因。缺版本零注入，丢回执两次未知、一次注入，独立读回 payload。未知动作拒绝，续聊失败保留归档核验。pnpm check:rust 首次发现冗余 clone，修正后通过，pnpm test:rust 9 项通过、4 组零测试。未验证真实传输或跨进程恢复。
+
+[隔离设施](evidence/REL-02-VERIFICATION.md)、[Provider](evidence/MNT-01-VERIFICATION.md)和[内存存储](evidence/CFG-01-VERIFICATION.md)分别记录适用场景与产品缺口。
+
+### 历史骨架基线 915e548
+
 - Darwin arm64，macaron-cli 0.1.0-dev，Cargo 1.99.1。在 crates/ 执行 `cargo test --locked --offline -p macaron-cli`，长选项帮助与版本返回成功，未知命令退出 2，符合预期。集成测试 2 项通过，单元测试 0 项。
 - 同一环境，Node.js 22.23.2、pnpm 12.15.0。根目录执行 `pnpm run ci`，工程检查及构建通过。检查脚本测试 12 项通过，三个 TypeScript 包均为零测试。结果仅覆盖本地开发骨架。
-- [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](COMPATIBILITY-TESTS.md#执行分层与发布判定)，尚未接入。没有远端运行证据。
-- [用户验收](../10-requirements/ACCEPTANCE.md)与[验收矩阵](ACCEPTANCE-MATRIX.md)中的业务验证未执行，Core 和 Sync App Server 尚无业务通过证据。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
+
+### 持续验证与业务缺口
+
+- [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](COMPATIBILITY-TESTS.md#执行分层与发布判定)，尚未接入。远端结果按各 PR 的 Checks 单独核对。
+- [用户验收](../10-requirements/ACCEPTANCE.md)与[验收矩阵](ACCEPTANCE-MATRIX.md)中的完整业务验证尚未执行，Core 和 Sync App Server 尚无业务通过证据。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
 
 ## 原型证据与产品验收缺口
 

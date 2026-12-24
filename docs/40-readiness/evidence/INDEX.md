@@ -4,4 +4,9 @@
 
 ## 业务需求
 
-目前尚无业务验收记录。工程骨架检查见[验证记录](../CURRENT-READINESS.md#验证记录)。
+- [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · ENT-02-03 入口层通过，正式验收受阻。
+- [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻
+- [REL-02 中断后的最终结果](REL-02-VERIFICATION.md) · REL-02-02 隔离测试设施，正式验收受阻
+- [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider，正式验收受阻
+
+无独立业务编号的检查见[工程验证记录](../CURRENT-READINESS.md#验证记录)。
