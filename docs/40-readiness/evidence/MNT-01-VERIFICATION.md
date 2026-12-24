@@ -6,8 +6,8 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
-| MNT-01-01 | macOS CLI doctor | 通过 | 受阻 | [首次安装与能力对照](#3-2026-12-24-mnt01a) | 补真实配置、宿主与绑定权限以及其他维护入口 |
-| MNT-01-02 | 静态报告与本机目录样本 | 通过 | 受阻 | [条件发布与数量对照](#3-2026-12-24-mnt01a) | 补真实只读后端和官方 Revert 有效轮次 |
+| MNT-01-01 | macOS CLI doctor | 通过 | 受阻 | [首次安装与能力对照](#4-2026-12-24-mnt01a-主线复验) | 补真实配置、宿主与绑定权限以及其他维护入口 |
+| MNT-01-02 | 静态报告与本机目录样本 | 通过 | 受阻 | [条件发布与数量对照](#4-2026-12-24-mnt01a-主线复验) | 补真实只读后端和官方 Revert 有效轮次 |
 | MNT-01-01 | Unix Provider | 通过 | 受阻 | [F04 实测](#逐项实测) | 补非 Unix 自启、真实能力核验和无远端 doctor、inspect、repair --dry-run 报告及零写入对照 |
 
 ## 2. 2026-12-24 F04
@@ -67,3 +67,22 @@
 ### 限制与复验
 
 CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配置。连接与存储状态由适配测试提供，未接真实授权、服务版本探测、非 Unix 自启或远端。目录对照仅证明最终状态，未采集系统调用。静态检查无远端写接口，未读取会话或验证真实 Revert。须在配置与 Provider 接入后补宿主、后端、有效轮次及 inspect、repair --dry-run 联合验证。正式验收仍受阻。
+
+## 4. 2026-12-24 MNT01a 主线复验
+
+### 版本与验证条件
+
+[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[第 3 轮](#3-2026-12-24-mnt01a)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-core/tests/provider.rs)。
+
+### 执行与复跑
+
+在 crates 依次运行 `cargo test --locked -p macaron-core --test provider`、`cargo test --locked -p macaron-cli --test doctor_a`、`cargo test --locked -p macaron-cli`。分别通过 7、4、10 项，CLI 总数含专项，lib、main 单元与文档测试各 0。根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`、`pnpm check:repo` 均退出 0，工作区 45 通过、1 忽略，仓库检查 12 通过。
+
+### 逐项实测与限制
+
+| 场景 | 正向预期与实测 | 反向预期与独立读回 | 本层 |
+|---|---|---|---|
+| MNT-01-01 | 首装两轮均输出 12 项，未知退出 1，配置未创建。模拟握手只发 initialize、initialized，Provider 逆序读取对应正确 | 非法参数退出 2 且未分派。0600 文件无执行位，0700 仍未启动。空 home、保护文件和合成配置不变。Provider 低版本阻断业务，异常回执冻结写入 | 通过 |
+| MNT-01-02 | 缺目录未创建，读取入口可用仍保留条件发布未知 | 只读样本写权限失败。1 项增至 2 项后两轮报告相同，重新读取两个对象字节未变 | 通过 |
+
+本轮不扩展第 3 轮验证范围。未启用采集连接，未验证实际远端、真实 Revert 或维护 RPC，正式验收受阻。
