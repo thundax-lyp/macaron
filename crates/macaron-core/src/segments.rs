@@ -343,6 +343,7 @@ pub fn project(thread: &str, records: &[Record]) -> Projection {
                 | "webSearch"
                 | "dynamicToolCall"
                 | "imageView"
+                | "imageGeneration"
                 | "collabAgentToolCall",
             ) => continue,
             _ => {

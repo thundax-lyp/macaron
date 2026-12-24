@@ -8,6 +8,7 @@ pub mod identity;
 pub mod journal;
 pub mod lineage;
 pub mod local;
+pub mod media_a;
 pub mod media_restore;
 pub mod objects;
 pub mod preferences_a;
