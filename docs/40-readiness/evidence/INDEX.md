@@ -10,6 +10,6 @@
 - [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻
 - [BKP-02 备份完整性结论](BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验) · BKP-02-01 Core 合成快照引用层通过，[BKP-02-02 采集前置层](BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)合成复验通过，正式验收受阻。
 - [REL-02 中断后的最终结果](REL-02-VERIFICATION.md) · REL-02-02 隔离测试设施，正式验收受阻
-- [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#4-2026-12-24-mnt01a-主线复验)，正式验收受阻
+- [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
 
 无独立业务编号的检查见[工程验证记录](../CURRENT-READINESS.md#验证记录)。

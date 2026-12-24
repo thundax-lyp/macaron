@@ -30,7 +30,7 @@
 | 范围 | 开发状态 | 验收状态 | 依据及限制 |
 |---|---|---|---|
 | Rust Workspace 与 CLI 基础命令 | 已实现 | 通过 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）覆盖分层帮助、版本、JSON 探测和未知命令 |
-| CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[doctor](evidence/MNT-01-VERIFICATION.md#4-2026-12-24-mnt01a-主线复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。其余业务处理器待接入 Core |
+| CLI 业务命令及 JSON | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)覆盖 23 个叶命令的解析、互斥、分派与机器错误。[doctor](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 可在未配置时静态检查宿主、当前目录和执行位，输出 12 项人读或 JSON 结果，含未知或失败时退出 1。其余业务处理器待接入 Core |
 | Sync Core、Codex Provider、Snapshot 与三种存储 | 部分实现 | 受阻 | [Core](../../crates/macaron-core/src/lib.rs) 已有逐项契约、Provider、[按授权项目只读采集](../../crates/macaron-core/src/capture.rs)、内存条件发布与[合成全量快照引用校验](../../crates/macaron-core/src/objects.rs)。格式 1 使用紧凑 JSON，缺正式 JSONL、基版继承、覆盖范围、设备名称、业务发布入口、真实后端及跨设备恢复与续聊证据 |
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)。[Web 入口](../../crates/macaron-app-server/src/web.rs) 已接入该接口，[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)已验证受限静态资源、会话授权和实例收尾，缺 CLI 调用及正式页面。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，具体方法和协议细节待 CLI 与 Core 原型验证后冻结。21 项 RPC 主测均未执行 |
 | npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
@@ -165,7 +165,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读。[MNT-01-01、MNT-01-02](evidence/MNT-01-VERIFICATION.md#4-2026-12-24-mnt01a-主线复验) 通过 doctor 静态报告和只读样本对照 | 补真实配置、非 Unix 自启、宿主授权、inspect 和 repair 预览，核对远端零写入和 Revert 有效轮次 |
+| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读。[MNT-01-01、MNT-01-02](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 通过 doctor 静态报告和只读样本对照，握手仅确认版本下限和连接，客户端开关不证明宿主方法可用 | 补真实配置、非 Unix 自启、宿主授权、inspect 和 repair 预览，核对远端零写入和 Revert 有效轮次 |
 | [MNT-02](ACCEPTANCE-MATRIX.md#mnt-02) | 同步状态与差异 | RPC | 待实现 | 受阻 | 无同步差异及状态汇总 | 核对观察时间、各项计数、重启与切换数据集后的结果 |
 | [MNT-03](ACCEPTANCE-MATRIX.md#mnt-03) | 修复后的会话映射 | Codex | 待实现 | 受阻 | 无唯一目标复核和确认重绑 | 核对预览、目标和重复执行 |
 | [MNT-04](ACCEPTANCE-MATRIX.md#mnt-04) | 容量与限制说明 | RPC | 待实现 | 受阻 | 无容量统计和后端限制报告 | 核对统计范围、配额提示与旧版可读性 |
