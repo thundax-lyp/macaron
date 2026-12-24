@@ -4,9 +4,19 @@
     "private": true,
     "version": "0.1.0-dev",
     "type": "module",
+    "bin": {
+        "macaron": "dist/index.js"
+    },
+    "files": [
+        "dist",
+        "native"
+    ],
     "scripts": {
         "build": "tsc -p .",
         "check": "tsc -p . --noEmit",
         "test": "node ../../scripts/tests/typescript.mjs"
+    },
+    "devDependencies": {
+        "@types/node": "22.20.8"
     }
 }
