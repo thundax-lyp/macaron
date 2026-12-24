@@ -7,7 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | BKP-01-01 | macOS arm64 本地目录，Core | 受阻 | [B02 目录链接复验](#6-2026-12-24-b02-目录链接复验) 对象与引用层通过，删除源目录后两个版本均可读 | 补完整快照、依赖封存和第二台断网设备独立选读 |
-| BKP-01-01 | Linux x86_64，Core 合成单项目，Local | 受阻 | [B08 轮次封存复验](#9-2026-12-24-b08-轮次封存复验)覆盖根路径单独变化时复用原版、历史消息路径原样读回、空轮次、转换前状态与时间比较、遮盖与授权副本读回 | 缺真实入口和另一台断网设备验证 |
+| BKP-01-01 | Linux x86_64，Core 合成单项目，Local | 受阻 | [B08 线程跳过复验](#10-2026-12-24-b08-线程跳过复验)覆盖线程局部校验失败时独立保存、根路径单独变化时复用原版、历史消息路径原样读回、空轮次、转换前状态与时间比较、遮盖与授权副本读回 | 缺真实入口和另一台断网设备验证 |
 | BKP-01-02 | 独立导出 | 受阻 | 本轮未执行 | 补增量复用、双版本导出及恢复 |
 
 ## 2. 2026-12-24 B02
@@ -274,3 +274,35 @@ MASTER 在 Linux SSH 环境中对本轮代码提交前的同一工作树执行�
 ### 限制与复验
 
 路径参与复核和遮盖回执，业务比较排除项目根及其遮盖计数。仅变更绑定时沿用原版封存的根。轮次仅封存有序 ID、终态、startedAt、completedAt 和 durationMs。时间保留整数或经扫描的文本，时长为整数，不推算缺值。未核验扩展载荷不随轮次复制。旧清单缺失轮次信息时不补造，未实测旧库迁移。第 8 轮其余保护用例复跑通过。仅同机隔离副本，真实采集、CLI、第二台断网设备和 BKP-01-02 仍待验证，正式验收受阻。
+
+## 10. 2026-12-24 B08 线程跳过复验
+
+### 版本与验证条件
+
+BKP-01-01，TEST-08，PR #32 独立评审 P2，需求第 113 行。Linux x86_64 Core，Rust 和 Cargo 1.99.1，Node.js 22.23.2，pnpm 12.15.0。main 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，`codex/b08` 第三轮返修代码提交 `d95fc51666385aceec6ad918a6c8c97504b221fd`。验证在父提交 `66ea13e98e60667b0c948e9eefd887034a9cec7f` 上应用本轮修复后的工作树中完成。沿用[第 9 轮](#9-2026-12-24-b08-轮次封存复验)合成历史、图片和隔离 Local 目录。每条 shell 在根目录先执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true`。未访问真实会话或凭证。
+
+| 文件 | SHA-256 |
+|---|---|
+| crates/macaron-core/src/backup.rs | `e8a32a3138c2e4912a836f18753ffa75d37d17c60641eb02cc3601a9392c8b4c` |
+| crates/macaron-core/tests/backup.rs | `8ce2bbc1ab5ee49c595bace60c435b10b1533d1966c15aeed3b69382611c3ec0` |
+
+### 命令与结果
+
+前 3 项在 crates 目录执行。
+
+1. 旧实现执行 `cargo test --locked -p macaron-core --test backup invalid_thread_is_skipped`，敏感轮次 ID 导致整体返回 `Invalid`，1 失败、11 过滤。
+2. 修复后 `cargo test --locked -p macaron-core --test backup` 12 通过、0 失败、0 忽略。`cargo test --locked -p macaron-core --lib backup::` 1 通过、1 过滤。
+3. 首次 `cargo fmt --all -- --check` 报两处导入顺序差异，按项目格式修正后复跑通过。`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+4. 原沙盒在根目录运行 `pnpm check:commit --title` 通过。`pnpm check:repo` 退出 1，结构、1,063 个本地链接与 Prettier 通过，`test:ci` 的 checks、prettier、review-context 文件级 0 通过、3 失败、0 跳过，未显示子用例原因。失败原因未明。
+5. MASTER 在 Linux SSH 环境对本轮代码提交前的同一工作树复验。从仓库根目录执行 `source ../bin/dev.sh`，使用临时 `CODEX_HOME` 和 `CARGO_NET_OFFLINE=true` 运行 `pnpm run ci`，退出 0。治理测试 12 通过，Rust 129 通过、0 失败、1 忽略、6 个测试套件为零测试，TS 31 通过、1 跳过。
+
+### 逐项实测与写入读回
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| BKP-01-01 独立保存 | 正向 | 跳过首个线程 B 后仍保存 A | 三组均重开 Local，A 逐条事件、摘要与图片字节相符，清单缺口 1 | 本层通过 | invalid_thread_is_skipped |
+| BKP-01-01 局部错误 | 反向 | B 不发布，重试保留缺口 | 敏感轮次 ID 报 InvalidTurns，数组标题或名称报 InvalidMetadata。B 定位拒绝，逐文件未见三种排除标记。首发及重试 exit_code() 均为 1，重试原因与版本相同，目录字节不变 | 本层通过 | invalid_thread_is_skipped |
+| BKP-01-01 全跳过 | 反向 | 不发布空版本 | 第 9 轮的时间对象与敏感 ID 两例现均跳过唯一线程，返回码 1，无版本、无写入 | 本层通过 | turn_only_mask |
+| BKP-01-01 项目边界 | 反向 | 整体拒绝 | B 标题非法且项目不符返回 Denied，项目标题非法返回 Invalid，均未进入确认，目标为空 | 本层通过 | refusal_and_gaps |
+
+仅验证 Core 返回值与同机副本。含本轮补证文档的工作树相对 main 累计 6 文件，新增 1,804 行、删除 7 行。真实采集、CLI 进程退出状态、第二台断网设备与 BKP-01-02 仍待验证，验收受阻。
