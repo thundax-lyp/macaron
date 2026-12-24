@@ -35,6 +35,8 @@ struct Receipt {
 
 pub struct Copy {
     pub archive: Archive,
+    /// Persist alongside the archive before publishing the receipt.
+    pub images: Vec<Vec<u8>>,
     pub receipt: Vec<u8>,
     pub masked: usize,
 }
@@ -48,15 +50,25 @@ impl Batch {
 }
 
 impl Defaults {
+    pub fn prepare_media(
+        &self,
+        store: &dyn ObjectStore,
+        root: &ObjectRef,
+        source: &Source,
+        permit: &crate::media_a::Permit,
+    ) -> Result<Copy, Skip> {
+        stage(store, root, source, Some(permit))
+    }
+
     pub fn notice(&self) -> &'static str {
-        "命中值按字节遮盖，长度可见。遮盖不可逆，遮盖副本仅供查询。"
+        "命中值按字节遮盖，长度可见。遮盖不可逆，遮盖副本仅供查询。未做图片 OCR 或语义识别。"
     }
     /// No transport or interaction mode grants disclosure permission.
     pub fn prepare(&self, store: &dyn ObjectStore, selected: &[(ObjectRef, Source)]) -> Batch {
         Batch {
             items: selected
                 .iter()
-                .map(|(root, source)| stage(store, root, source))
+                .map(|(root, source)| stage(store, root, source, None))
                 .collect(),
         }
     }
@@ -139,9 +151,14 @@ fn check_fragments(record: &Record) -> Result<(), Skip> {
     Ok(())
 }
 
-fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<Copy, Skip> {
+fn stage(
+    store: &dyn ObjectStore,
+    root: &ObjectRef,
+    source: &Source,
+    permit: Option<&crate::media_a::Permit>,
+) -> Result<Copy, Skip> {
     let original = segments::read(store, root, source).map_err(|_| Skip::Integrity)?;
-    if !original.degraded.is_empty() || original.records.iter().any(|r| !r.assets.is_empty()) {
+    if !original.degraded.is_empty() {
         return Err(Skip::Unsupported);
     }
     original.records.iter().try_for_each(check_fragments)?;
@@ -151,12 +168,17 @@ fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<C
             return Err(Skip::UnsafeRange);
         }
     }
+    let images = crate::media_a::safe_copy(store, &source.thread, &original.records, permit)
+        .map_err(|_| Skip::Unsupported)?;
     let mut scratch = Memory::default();
     let mut save = |bytes: &[u8]| {
         let r = ObjectRef::seal(bytes);
         scratch.put(&r.key(), bytes).map_err(|_| Skip::Integrity)?;
         Ok::<_, Skip>(r)
     };
+    for bytes in &images {
+        save(bytes)?;
+    }
     let mut segments = Vec::new();
     let mut messages = Vec::new();
     let mut masked = 0;
@@ -187,10 +209,14 @@ fn stage(store: &dyn ObjectStore, root: &ObjectRef, source: &Source) -> Result<C
     })
     .map_err(|_| Skip::Integrity)?;
     let pin = save(&receipt)?;
-    if !reopen(&scratch, &pin, source)?.degraded().is_empty() {
+    let opened = reopen(&scratch, &pin, source)?;
+    crate::media_a::unchanged(&original.records, opened.query(), permit)
+        .map_err(|_| Skip::UnsafeRange)?;
+    if !opened.degraded().is_empty() {
         return Err(Skip::Integrity);
     }
     Ok(Copy {
+        images,
         archive: Archive {
             index,
             segments,
