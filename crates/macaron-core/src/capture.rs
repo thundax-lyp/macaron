@@ -1,0 +1,334 @@
+//! Read-only observations of effective App Server history. No observation
+//! establishes deletion or global completeness outside the supplied scope.
+use crate::provider::{Client, Transport};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+pub const SOURCES: &[&str] = &[
+    "cli",
+    "vscode",
+    "exec",
+    "appServer",
+    "subAgent",
+    "subAgentReview",
+    "subAgentCompact",
+    "subAgentThreadSpawn",
+    "subAgentOther",
+    "unknown",
+];
+
+/// Caller-authorized native identities, never inferred from filesystem paths.
+pub struct Scope<'a> {
+    pub project: &'a str,
+    /// Previously authorized IDs, including threads missing from list results.
+    pub known: &'a [&'a str],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gap {
+    InvalidScope,
+    Unavailable(&'static str),
+    Malformed(&'static str),
+    Cursor(&'static str),
+    Duplicate(&'static str),
+    MissingProject,
+    WrongIdentity,
+    Changed,
+    MissingHistory,
+    PartialView,
+    UnsupportedSource,
+}
+type Checked<T> = Result<T, Gap>;
+
+#[derive(Debug, PartialEq)]
+pub struct Project {
+    pub metadata: Value,
+    /// Requested filters, not proof of discovery of every native source.
+    pub requested_sources: &'static [&'static str],
+    pub threads: Vec<History>,
+}
+#[derive(Debug, PartialEq)]
+pub enum Verification {
+    LegacyFullRead,
+    /// Opposite scans agree. No independent total count is available.
+    BidirectionalPages,
+}
+#[derive(Debug, PartialEq)]
+pub struct History {
+    pub verification: Verification,
+    /// None only for an independently read, unlisted zero-turn thread.
+    pub archived: Option<bool>,
+    pub metadata: Value,
+    /// Native effective sequence, including inherited turns exactly as returned.
+    pub turns: Vec<Value>,
+    /// Parallel to turns. Retains additional fields on item envelopes.
+    pub entries: Vec<Vec<Value>>,
+}
+
+fn id(row: &Value) -> Checked<&str> {
+    row["id"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(Gap::WrongIdentity)
+}
+fn items(row: &Value) -> Checked<&Vec<Value>> {
+    row["items"].as_array().ok_or(Gap::MissingHistory)
+}
+
+impl<T: Transport> Client<T> {
+    fn pages(&self, method: &'static str, mut args: Value) -> Checked<Vec<Value>> {
+        let mut cursors = HashSet::new();
+        let mut rows = Vec::new();
+        let mut ids = HashSet::new();
+        args["limit"] = json!(50);
+        for _ in 0..10000 {
+            let page = self
+                .inspect(method, args.clone())
+                .map_err(|_| Gap::Unavailable(method))?;
+            let data = page["data"].as_array().ok_or(Gap::Malformed(method))?;
+            for row in data {
+                let entity = if method == "thread/items/list" {
+                    &row["item"]
+                } else {
+                    row
+                };
+                if !ids.insert(id(entity)?.to_owned()) {
+                    return Err(Gap::Duplicate(method));
+                }
+                rows.push(row.clone());
+            }
+            match page.get("nextCursor") {
+                Some(Value::Null) => return Ok(rows),
+                Some(Value::String(next))
+                    if !next.is_empty() && !data.is_empty() && cursors.insert(next.clone()) =>
+                {
+                    args["cursor"] = json!(next);
+                }
+                _ => return Err(Gap::Cursor(method)),
+            }
+        }
+        Err(Gap::Cursor(method))
+    }
+
+    /// Returns only selected project metadata. Requires connect_capture.
+    /// An unavailable experimental method is a gap even after a valid handshake.
+    pub fn capture(&self, scopes: &[Scope<'_>]) -> Checked<Vec<Project>> {
+        let mut projects = HashSet::new();
+        let mut known = HashSet::new();
+        if scopes.is_empty()
+            || scopes.iter().any(|s| {
+                s.project.trim().is_empty()
+                    || !projects.insert(s.project)
+                    || s.known
+                        .iter()
+                        .any(|k| k.trim().is_empty() || !known.insert(*k))
+            })
+        {
+            return Err(Gap::InvalidScope);
+        }
+        let first = self.scan(scopes, false)?;
+        if first != self.scan(scopes, true)? {
+            return Err(Gap::Changed);
+        }
+        Ok(first)
+    }
+
+    fn scan(&self, scopes: &[Scope<'_>], reverse: bool) -> Checked<Vec<Project>> {
+        let listed = self.pages("project/list", json!({}))?;
+        let mut output = Vec::new();
+        let mut seen = HashSet::new();
+        for scope in scopes {
+            let metadata = listed
+                .iter()
+                .find(|p| p["id"] == scope.project)
+                .ok_or(Gap::MissingProject)?;
+            if !metadata["updatedAt"].is_i64() {
+                return Err(Gap::Malformed("project/list"));
+            }
+            let mut threads = Vec::new();
+            let mut local = HashSet::new();
+            for archived in [false, true] {
+                let rows = self.pages(
+                    "thread/list",
+                    json!({
+                        "projectId":scope.project,"archived":archived,"modelProviders":[],
+                        "sourceKinds":SOURCES,"includeAttachedThreads":true
+                    }),
+                )?;
+                for row in rows {
+                    let key = id(&row)?;
+                    if row["projectId"] != scope.project
+                        || !seen.insert(key.to_owned())
+                        || scopes
+                            .iter()
+                            .any(|s| s.project != scope.project && s.known.contains(&key))
+                    {
+                        return Err(Gap::WrongIdentity);
+                    }
+                    local.insert(key.to_owned());
+                    threads.push(self.history(
+                        scope.project,
+                        key,
+                        reverse,
+                        Some((archived, &row)),
+                    )?);
+                }
+            }
+            for &key in scope.known {
+                if !local.contains(key) {
+                    if !seen.insert(key.to_owned()) {
+                        return Err(Gap::WrongIdentity);
+                    }
+                    threads.push(self.history(scope.project, key, reverse, None)?);
+                }
+            }
+            output.push(Project {
+                metadata: metadata.clone(),
+                requested_sources: SOURCES,
+                threads,
+            });
+        }
+        Ok(output)
+    }
+
+    fn history(
+        &self,
+        project: &str,
+        key: &str,
+        reverse: bool,
+        listed: Option<(bool, &Value)>,
+    ) -> Checked<History> {
+        let read = |full: bool| {
+            let reply = self
+                .inspect("thread/read", json!({"threadId":key,"includeTurns":full}))
+                .map_err(|_| Gap::Unavailable("thread/read"))?;
+            let thread = &reply["thread"];
+            if id(thread)? != key || thread["projectId"] != project {
+                return Err(Gap::WrongIdentity);
+            }
+            if !thread["updatedAt"].is_i64()
+                || !thread["turns"].is_array()
+                || (!full && thread["turns"] != json!([]))
+            {
+                return Err(Gap::Malformed("thread/read"));
+            }
+            Ok(thread.clone())
+        };
+        let metadata = read(false)?;
+        if !matches!(
+            metadata["status"]["type"].as_str(),
+            Some("idle" | "notLoaded")
+        ) {
+            return Err(Gap::PartialView);
+        }
+        let source = &metadata["source"];
+        if !source.as_str().is_some_and(|s| SOURCES.contains(&s))
+            && !matches!(&source["subAgent"], Value::String(_) | Value::Object(_))
+        {
+            return Err(Gap::UnsupportedSource);
+        }
+        let stable = |other: &Value| {
+            [
+                "updatedAt",
+                "source",
+                "historyMode",
+                "forkedFromId",
+                "sessionId",
+            ]
+            .iter()
+            .all(|field| other[*field] == metadata[*field])
+        };
+        if listed.is_some_and(|(_, row)| !stable(row)) {
+            return Err(Gap::Changed);
+        }
+        // Cross-check the opposite pagination boundary on the second scan.
+        let reverse = reverse && metadata["historyMode"] == "paginated";
+        let mut turns = self.pages(
+            "thread/turns/list",
+            json!({
+                "threadId":key,"sortDirection":if reverse {"desc"}else{"asc"},"itemsView":"full","deferImages":false
+            }),
+        )?;
+        if reverse {
+            turns.reverse()
+        }
+        if listed.is_none() && !turns.is_empty() {
+            return Err(Gap::MissingHistory);
+        }
+        let mut entries = Vec::new();
+        for turn in &turns {
+            if turn.get("itemsView").is_some_and(|v| v != "full")
+                || !turn["metadata"]["nextCursor"].is_null()
+                || !matches!(
+                    turn["status"].as_str(),
+                    Some("completed" | "failed" | "interrupted")
+                )
+            {
+                return Err(Gap::PartialView);
+            }
+            let tid = id(turn)?;
+            let page = self.pages(
+                "thread/items/list",
+                json!({
+                    "threadId":key,"turnId":tid,"sortDirection":"asc","deferImages":false
+                }),
+            )?;
+            let expected = items(turn)?;
+            if page.len() != expected.len() {
+                return Err(Gap::MissingHistory);
+            }
+            for (entry, item) in page.iter().zip(expected) {
+                if entry["turnId"] != tid || &entry["item"] != item || !item["type"].is_string() {
+                    return Err(Gap::MissingHistory);
+                }
+                if entry.get("outputDeferred").is_some_and(|v| v != false) {
+                    return Err(Gap::PartialView);
+                }
+            }
+            entries.push(page);
+        }
+        let legacy = match metadata.get("historyMode").map(Value::as_str) {
+            None | Some(Some("legacy")) => true,
+            Some(Some("paginated")) => false,
+            _ => return Err(Gap::PartialView),
+        };
+        let mut end = read(legacy)?;
+        let hydrated = std::mem::replace(&mut end["turns"], json!([]));
+        if end != metadata {
+            return Err(Gap::Changed);
+        }
+        if legacy {
+            let reference = hydrated.as_array().ok_or(Gap::MissingHistory)?;
+            if turns.len() != reference.len() {
+                return Err(Gap::MissingHistory);
+            }
+            for (a, b) in turns.iter().zip(reference) {
+                if id(a)? != id(b)?
+                    || a["status"] != b["status"]
+                    || b.get("itemsView").is_some_and(|v| v != "full")
+                    || items(a)?.len() != items(b)?.len()
+                    || items(a)?.iter().zip(items(b)?).any(|(x, y)| {
+                        !y.as_object().is_some_and(|fields| {
+                            fields.contains_key("id")
+                                && fields.contains_key("type")
+                                && fields.iter().all(|(k, v)| x.get(k) == Some(v))
+                        })
+                    })
+                {
+                    return Err(Gap::MissingHistory);
+                }
+            }
+        }
+        Ok(History {
+            verification: if legacy {
+                Verification::LegacyFullRead
+            } else {
+                Verification::BidirectionalPages
+            },
+            archived: listed.map(|p| p.0),
+            metadata,
+            turns,
+            entries,
+        })
+    }
+}
