@@ -127,7 +127,11 @@ setup --include-device 00000000-0000-4000-8000-000000000001 --exclude-device 000
 fn isolated_binary() {
     let home = std::env::temp_dir().join(format!("macaron-f06-{}", std::process::id()));
     fs::create_dir(&home).unwrap();
-    let protected = home.join("protected");
+    let vault = home.join("SECRET");
+    fs::create_dir(&vault).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&vault, home.join("alias")).unwrap();
+    let protected = vault.join("protected");
     fs::write(&protected, "unchanged").unwrap();
     for _ in 0..2 {
         for (line, code) in [
@@ -137,7 +141,13 @@ fn isolated_binary() {
                 2,
             ),
             ("sync --source SECRET --json", 2),
-            ("backup --output protected --json", 1),
+            ("backup --output SECRET/protected --json", 1),
+            ("restore --source SECRET/protected --json", 2),
+            ("restore --source ./SECRET --json", 2),
+            ("restore --source other/../SECRET/missing --json", 2),
+            #[cfg(unix)]
+            ("restore --source alias/protected --json", 2),
+            ("restore --source SECRET-other --json", 1),
             (
                 "thread list --since 2024-03-10 --until 2024-03-11T04:00:00Z --json",
                 1,
@@ -155,7 +165,7 @@ fn isolated_binary() {
         ] {
             let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
                 .current_dir(&home)
-                .env("CODEX_HOME", &home)
+                .env("CODEX_HOME", &vault)
                 .env("TZ", "America/New_York")
                 .args(line.split_whitespace())
                 .output()
@@ -177,8 +187,9 @@ fn isolated_binary() {
                 assert!(text.contains("thread items"))
             }
         }
+        let count = 1 + usize::from(cfg!(unix));
+        assert_eq!(fs::read_dir(&home).unwrap().count(), count);
         assert_eq!(fs::read_to_string(&protected).unwrap(), "unchanged");
-        assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
     }
     fs::remove_dir_all(home).unwrap();
 }

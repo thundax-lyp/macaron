@@ -93,6 +93,48 @@ fn authority_ok(rest: &str) -> bool {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
+// Resolve existing ancestors even when the requested archive does not exist.
+// Inspect path metadata only. Core must recheck identity when opening the file.
+fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let mut result = std::path::PathBuf::new();
+    for part in std::path::absolute(path).ok()?.components() {
+        match part {
+            Component::ParentDir => {
+                result.pop();
+            }
+            Component::Normal(name) => {
+                result.push(name);
+                match result.symlink_metadata() {
+                    Ok(_) => result = result.canonicalize().ok()?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return None,
+                }
+            }
+            _ => result.push(part),
+        }
+    }
+    Some(result)
+}
+
+fn external_source(value: &str) -> Option<bool> {
+    let path = std::path::Path::new(value);
+    let internal = |p: &std::path::Path| p.components().any(|c| c.as_os_str() == ".codex");
+    if internal(path) {
+        return Some(false);
+    }
+    let source = resolved(path)?;
+    if internal(&source) || source.is_dir() {
+        return Some(false);
+    }
+    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()) {
+        if source.starts_with(resolved(std::path::Path::new(&home))?) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 fn value_ok(key: &str, value: &str) -> bool {
     match key {
         "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
@@ -111,12 +153,7 @@ fn value_ok(key: &str, value: &str) -> bool {
                 && !rest.contains(char::is_control)
         }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
-        "source" => {
-            let path = std::path::Path::new(value);
-            !path.components().any(|c| c.as_os_str() == ".codex")
-                && !std::env::var_os("CODEX_HOME")
-                    .is_some_and(|home| !home.is_empty() && path.starts_with(home))
-        }
+        "source" => external_source(value) == Some(true),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
         _ => true,
