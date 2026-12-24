@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod capture;
 pub mod contracts;
+pub mod identity;
 pub mod journal;
 pub mod local;
 pub mod objects;
