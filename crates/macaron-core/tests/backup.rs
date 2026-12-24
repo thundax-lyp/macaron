@@ -225,6 +225,28 @@ fn refusal_and_gaps() {
     p.threads.push(history("b", "excluded"));
     let mut lib = Library(true);
     let confirm = |_: &macaron_core::review_a::Notice| Decision::Confirm;
+    p.threads[1].metadata["title"] = json!(false);
+    p.threads[1].metadata["projectId"] = json!("other");
+    let reject = |p: &Project| {
+        let mut r = request(&d, None);
+        r.scope.threads = &["a", "b"];
+        publish(
+            &mut dir.open(),
+            r,
+            p,
+            &mut Library(true),
+            |_| true,
+            |_| panic!(),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(reject(&p), Error::Denied);
+    p.threads[1].metadata["projectId"] = json!("project");
+    p.metadata["title"] = json!(false);
+    assert_eq!(reject(&p), Error::Invalid);
+    assert!(store.is_empty().unwrap());
+    p.metadata["title"] = json!(null);
+    p.threads[1].metadata["title"] = json!(null);
     let partial = publish(&mut store, r, &p, &mut lib, |_| true, confirm).unwrap();
     assert_eq!(partial.exit_code(), 1);
     assert_eq!(partial.skipped[0].0, "b");
@@ -659,16 +681,16 @@ fn turn_only_mask() {
         }
     }
     p.threads[0].turns[0]["startedAt"] = json!({"unverified":"EXCLUDED"});
-    assert_eq!(
-        run(&p, Some(2), Decision::Confirm).unwrap_err(),
-        Error::Invalid
-    );
+    let skipped = run(&p, Some(2), Decision::Confirm).unwrap();
+    assert_eq!(skipped.skipped, [("a".into(), Skip::InvalidTurns)]);
+    assert_eq!(skipped.exit_code(), 1);
+    assert!(!skipped.changed && skipped.version.is_none());
     p.threads[0].turns[0]["startedAt"] = json!(null);
     p.threads[0].turns[0]["id"] = json!("password=THIRD");
-    assert_eq!(
-        run(&p, Some(2), Decision::Confirm).unwrap_err(),
-        Error::Invalid
-    );
+    let skipped = run(&p, Some(2), Decision::Confirm).unwrap();
+    assert_eq!(skipped.skipped, [("a".into(), Skip::InvalidTurns)]);
+    assert_eq!(skipped.exit_code(), 1);
+    assert!(!skipped.changed && skipped.version.is_none());
     assert_eq!(before, dir.files());
 }
 
@@ -740,5 +762,60 @@ fn roots_are_snapshot_only() {
     }
     for (_, data) in dir.files() {
         assert!(!String::from_utf8_lossy(&data).contains("FIRST"));
+    }
+}
+
+#[test]
+fn invalid_thread_is_skipped() {
+    let home = Dir::new();
+    let d = home.device();
+    for key in ["id", "title", "name"] {
+        let dir = Dir::new();
+        let mut p = project("kept");
+        let mut b = history("b", "EXCLUDED");
+        b.turns.remove(0);
+        b.entries.remove(0);
+        if key == "id" {
+            b.turns[0]["id"] = json!("password=THIRD");
+            b.entries[0][0]["turnId"] = json!("password=THIRD");
+        } else {
+            b.metadata[key] = json!(["INVALID"]);
+        }
+        p.threads.insert(0, b);
+        let run = |expected| {
+            let mut r = request(&d, expected);
+            r.scope.threads = &["a", "b"];
+            publish_project(&dir, r, &p)
+        };
+        let first = run(None);
+        assert!(first.changed);
+        assert_eq!(first.exit_code(), 1);
+        let reason = if key == "id" {
+            Skip::InvalidTurns
+        } else {
+            Skip::InvalidMetadata
+        };
+        assert_eq!(first.skipped, [("b".into(), reason)]);
+        let v = first.version.unwrap();
+        let mut s = scope(d.source().id());
+        s.threads = &["a", "b"];
+        verify(&dir, &s, &v, "kept");
+        assert_eq!(skipped(&dir.open(), &s, &v), Ok(1));
+        assert!(matches!(
+            locate(&dir.open(), &s, &v, "b"),
+            Err(Error::Denied)
+        ));
+        let before = dir.files();
+        for (_, data) in &before {
+            for excluded in ["THIRD", "INVALID", "EXCLUDED"] {
+                assert!(!String::from_utf8_lossy(data).contains(excluded));
+            }
+        }
+        let retry = run(Some(1));
+        assert!(!retry.changed);
+        assert_eq!(retry.exit_code(), 1);
+        assert_eq!(retry.skipped, first.skipped);
+        assert_eq!(retry.version, Some(v));
+        assert_eq!(dir.files(), before);
     }
 }

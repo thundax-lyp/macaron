@@ -65,6 +65,8 @@ type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Skip {
+    InvalidMetadata,
+    InvalidTurns,
     Media(Gap),
     Mask,
     Review(review_a::Skip),
@@ -587,11 +589,22 @@ pub fn publish(
     let mut staged = vec![];
     for history in &project.threads {
         let id = history.metadata["id"].as_str().ok_or(Error::Denied)?;
+        let (Ok(name), Ok(title)) = (
+            field(&history.metadata, "name"),
+            field(&history.metadata, "title"),
+        ) else {
+            outcome.skipped.push((id.into(), Skip::InvalidMetadata));
+            continue;
+        };
+        let Ok(turns) = turns(history) else {
+            outcome.skipped.push((id.into(), Skip::InvalidTurns));
+            continue;
+        };
         let mut thread = ThreadInfo {
-            name: field(&history.metadata, "name")?,
-            title: field(&history.metadata, "title")?,
+            name,
+            title,
             archived: history.archived,
-            turns: Some(turns(history)?),
+            turns: Some(turns),
         };
         let (scratch, report) = match collect(history, uploads, &allow_image) {
             Ok(collected) => collected,
