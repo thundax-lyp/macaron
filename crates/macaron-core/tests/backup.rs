@@ -729,6 +729,11 @@ fn roots_are_snapshot_only() {
         (json!(["/bound", "password=FIRST"]), 1),
     ] {
         p.metadata["roots"] = roots;
+        let view = preview(&mut dir.open(), request(&d, Some(1)), &p);
+        assert!(view.query_only.is_empty());
+        assert_eq!(view.reused.as_ref(), Some(&first));
+        assert!(view.id.is_none() && view.options.is_empty());
+        assert_eq!(view.notice.risks.counts.values().sum::<usize>(), hits);
         let retry = run(&p, hits);
         assert!(!retry.changed);
         assert_eq!(retry.version.as_ref(), Some(&first));
@@ -738,10 +743,23 @@ fn roots_are_snapshot_only() {
     let next = history("a", "see /bound/file");
     p.threads[0].turns.push(next.turns[1].clone());
     p.threads[0].entries.push(next.entries[1].clone());
+    let view = preview(&mut dir.open(), request(&d, Some(1)), &p);
+    assert!(view.id.is_some());
+    assert_eq!(view.query_only, [0]);
     assert!(run(&p, 1).changed);
     let store = dir.open();
     let list = versions(&store, &s).unwrap();
     assert_eq!(list.len(), 2);
+    let before = dir.files();
+    p.metadata["roots"] = json!(["/clean"]);
+    let view = preview(&mut dir.open(), request(&d, Some(2)), &p);
+    assert_eq!(view.query_only, [0]);
+    assert!(view.id.is_none() && view.options.is_empty());
+    assert!(view.notice.risks.counts.is_empty());
+    assert_eq!(view.reused.as_ref(), Some(&list[1]));
+    let retry = publish_project(&dir, request(&d, Some(2)), &p);
+    assert_eq!(retry.version.as_ref(), Some(&list[1]));
+    assert_eq!(dir.files(), before);
     for (i, v) in list.iter().enumerate() {
         let roots = metadata(&store, &s, v, "a").unwrap().0.roots.unwrap();
         assert_eq!(

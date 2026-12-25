@@ -10,8 +10,9 @@ pub enum Action<'a> {
 
 #[derive(Debug)]
 pub struct Preview {
-    /// Absent when no thread can be saved.
+    /// Absent when no new version would be written.
     pub id: Option<String>,
+    pub reused: Option<VersionRef>,
     pub question: &'static str,
     pub options: &'static [(&'static str, &'static str)],
     /// All scanned inputs, including skipped threads.
@@ -144,7 +145,8 @@ pub fn review_local<'a>(
         encrypted: false,
     }
     .notice();
-    let id = (!prepared.selected.is_empty())
+    let reuse = prepared.reuse(store, &request.scope)?;
+    let id = (reuse.is_none() && !prepared.selected.is_empty())
         .then(|| identifier(&request, project, &prepared, warning, redaction))
         .transpose()?;
     if let Some((_, choice)) = answer.filter(|(given, _)| Some(*given) == id.as_deref()) {
@@ -171,7 +173,9 @@ pub fn review_local<'a>(
     for s in prepared.selected {
         let i = positions[s.member.thread.as_str()];
         candidates.push(i);
-        if s.copy.masked > 0 {
+        if reuse.as_ref().map_or(s.copy.masked > 0, |r| {
+            r.query_only.contains(&s.member.thread)
+        }) {
             query_only.push(i);
         }
     }
@@ -183,8 +187,9 @@ pub fn review_local<'a>(
         .collect();
     Ok(Review::Pending(Box::new(Preview {
         options: if id.is_some() { OPTIONS } else { &[] },
+        question: if id.is_some() { QUESTION } else { "" },
         id,
-        question: QUESTION,
+        reused: reuse.map(|r| r.version),
         notice: prepared.notice,
         warning,
         candidates,

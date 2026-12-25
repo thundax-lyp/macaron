@@ -781,46 +781,74 @@ fn select(staged: Vec<Staged>, destination: &str, outcome: &mut Outcome) -> Resu
         .collect())
 }
 
+struct Reuse {
+    version: VersionRef,
+    query_only: HashSet<String>,
+}
+
+impl Prepared {
+    // Roots affect the receipt, but do not create a new business version.
+    fn reuse(&self, store: &dyn ObjectStore, scope: &Scope) -> Result<Option<Reuse>> {
+        let (Some(last), Some(previous)) = (self.catalog.versions.last(), &self.previous) else {
+            return Ok(None);
+        };
+        if !self.selected.iter().all(|s| s.same_business)
+            || previous.project.business() != self.info.business()
+            || previous.skipped != self.outcome.skipped.len()
+            || previous.members.len() != self.selected.len()
+        {
+            return Ok(None);
+        }
+        let mut members: Vec<_> = self.selected.iter().map(|s| &s.member).collect();
+        members.sort_by(|a, b| a.thread.cmp(&b.thread));
+        if !previous.members.iter().zip(members).all(|(a, b)| {
+            a.thread == b.thread
+                && a.info == b.info
+                && a.content == b.content
+                && a.masked == b.masked
+        }) {
+            return Ok(None);
+        }
+        let mut query_only = HashSet::new();
+        for member in &previous.members {
+            let src = source(&member.thread, &last.snapshot);
+            let opened = crate::redaction::reopen(store, &member.receipt, &src)
+                .map_err(|_| Error::Invalid)?;
+            if opened.masked_count() > 0 {
+                query_only.insert(member.thread.clone());
+            }
+        }
+        if versions(store, scope)? != self.catalog.versions {
+            return Err(Storage::Conflict.into());
+        }
+        Ok(Some(Reuse {
+            version: last.clone(),
+            query_only,
+        }))
+    }
+}
+
 fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> Result<Outcome> {
+    let scope = &request.scope;
+    let name = scope.name()?;
+    check_device(&request, &name)?;
+    if let Some(reuse) = prepared.reuse(store, scope)? {
+        return Ok(Outcome {
+            version: Some(reuse.version),
+            ..prepared.outcome
+        });
+    }
     let Prepared {
         selected,
         mut outcome,
         info,
         catalog: mut c,
-        previous,
         intent,
         ..
     } = prepared;
-    let scope = &request.scope;
-    let name = scope.name()?;
-    check_device(&request, &name)?;
     let snapshot = request.snapshot.to_string();
     let mut members: Vec<_> = selected.iter().map(|s| s.member.clone()).collect();
     members.sort_by(|a, b| a.thread.cmp(&b.thread));
-    if let (Some(last), Some(previous)) = (c.versions.last(), previous) {
-        if selected.iter().all(|s| s.same_business)
-            && previous.project.business() == info.business()
-            && previous.skipped == outcome.skipped.len()
-            && previous.members.len() == members.len()
-            && previous.members.iter().zip(&members).all(|(a, b)| {
-                a.thread == b.thread
-                    && a.info == b.info
-                    && a.content == b.content
-                    && a.masked == b.masked
-            })
-        {
-            for member in previous.members {
-                let src = source(&member.thread, &last.snapshot);
-                crate::redaction::reopen(store, &member.receipt, &src)
-                    .map_err(|_| Error::Invalid)?;
-            }
-            if versions(store, scope)? != c.versions {
-                return Err(Storage::Conflict.into());
-            }
-            outcome.version = Some(last.clone());
-            return Ok(outcome);
-        }
-    }
     if request.expected.is_none() {
         bootstrap(store, &name, &intent)?;
         put_checked(store, Key::Named(INTENT.into()), &intent)?;
