@@ -51,6 +51,7 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         "commandExecution"
             if item["command"].is_string() && item["aggregatedOutput"].is_string() =>
         {
+            item.as_object_mut()?.remove("cwd");
             ""
         }
         _ => return None,
