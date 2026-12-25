@@ -6,6 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| BKP-02-02 | macOS Local 预览 | 受阻 | [分页复验](#16-2026-12-25-la05-分页复验)，[LA05](#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝 | 稳定漏枚举、附件、写前复核与发布未覆盖 |
 | BKP-02-01 | Linux 单项目 Local | 受阻 | [LA09 读取](QRY-01-VERIFICATION.md#la09-bkp-02-01)及[复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过索引降级与必需段拒读，[目录复验](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍拒绝损坏附件。[索引完好时独立缺段与截断均拒读](#12-2026-12-25-la09-必需段独立故障)。[整合后索引降级与必需段拒读通过](#13-2026-12-25-la09-读取整合复验)。[四组索引与必需段故障复验通过](#14-2026-12-25-la09-配置整合) | 补真实资源与恢复验证 |
 | BKP-02-01 | Core 合成完整快照、Memory | 受阻 | [F03 空附件复验](#5-2026-12-24-f03-空附件复验)及 [B03 分段](#8-2026-12-24-b03)、[问答投影复验](#9-2026-12-24-b03-投影复验)本层通过，见[主线复验](#10-2026-12-24-b03-主线复验) | 接入真实资源、发布和恢复路径后独立核对目标与基线 |
 | BKP-02-02 | Core 合成采集前置层 | 受阻 | [B01 采集复核](#6-2026-12-24-b01-采集复核)及[主线复验](#7-2026-12-24-b01-主线复验)验证有效历史与缺口 | 待验真实业务分页、媒体复用、压缩还原和继承位置 |
@@ -189,3 +190,21 @@ BKP-02-01 / TEST-35，共用[构建、命令和计数](QRY-04-VERIFICATION.md#4-
 ## 14. 2026-12-25 LA09 配置整合
 
 BKP-02-01，沿用第 12、13 轮样本。索引缺失或截断时仍读回 first 并提示降级，再损坏必需段则拒读。missing_or_truncated_segment_with_intact_index 合并两个测试入口，分别重建独立快照、先正常读回，再单独删除或截断必需段。两次索引字节不变，拒读与未知版本响应一致，读取未改文件。共享附件损坏时目录、正文、附件与旧游标均拒绝。Linux 本层通过，原生完整性与恢复仍待验证。本轮共用[构建、隔离、命令和计数](QRY-04-VERIFICATION.md#5-2026-12-25-la09-配置隔离)。
+
+## 15. 2026-12-25 LA05
+
+BKP-02-02，基线 e60abf8，代码与测试树 743879b0616dda431d9d24bf508c3d0a79657e25。macOS 26.5.1 arm64，pnpm 12.15.0。官方 0.180.0-alpha.5.1 stdio 实验接口。独立临时 HOME、CODEX_HOME、Local 目标与两个同名合成项目，回环服务提供合成模型回答。
+
+从 crates/ 运行 `LA03_CODEX=<应用内绝对路径> cargo test -p macaron-cli --test projects bind_local -- --ignored`，1 通过。每次创建新目录，setup 确认后从 project list 选择 A，project bind 确认并重读 setup，thread/start、thread/inject_items、turn/start 后执行 backup --project <sync-id> --dry-run --json。对照目标目录快照未变，未生成旧配置。成功后清理样本。`cargo test -p macaron-core --test capture` 8 通过。
+
+实机独立 thread/read 各一轮，A 预览 1 问、1 答、2 条目，归档后仍一轮。受控 Provider 保留未来轮次字段、工具条目和分页包装字段。列表、轮次和条目五处缺游标均拒绝，提前终止条目页返回 MissingHistory。未验证真实工具执行。 稳定漏枚举、附件、写前复核与发布未覆盖。本层断言通过，正式验收受阻。工程结果及探索失败见下文。
+
+探索时未设 LA03_CODEX，两个实机测试均在启动前失败，设定后基线两项通过。初版两次因无搜索词使用 includeAttachedThreads 导致 thread/list 返回 -32600。去掉该参数后仅注入的两线程按 ID 可读但轮次均为 0，选中项目活动及归档共返回 0，预览未宣称完整。改用回环模型完成真实轮次后才验证非空路径。未核实附属线程及稳定遗漏，报告固定 enumeration=unknown、complete=false。逐页复核无法消除两次 RPC 之间的竞态。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm check:repo 通过，pnpm run test:rust 172 通过、0 失败、3 忽略、6 个零测试目标。单独实机测试不计入该总数。
+
+## 16. 2026-12-25 LA05 分页复验
+
+BKP-02-02，沿用上轮 macOS 与隔离样本。f11efa1 加入 invalid_first_page_is_the_last_request，运行失败 1 项。保留首个异常页的有效后续游标，期望请求止于本页。修复后代码与测试树 fa10a5aa744a3a6c1c5dc55586e46bfc65b0bf81，在 crates/ 执行 `cargo test -p macaron-core --test capture` 9 通过。核对受控请求方法和总帧数，轮次非完整视图停于首个 thread/turns/list，含握手 15 帧降至 12 帧。异轮、条目不符和延迟输出均停于首个 thread/items/list，分别从 18 帧降至 15 帧，未再请求下一页。按上轮命令复跑官方 bind_local 1 通过，A 活动和归档各一轮，目标快照不变。正式验收仍受阻，原缺口保留。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm check:repo 通过，pnpm run test:rust 173 通过、0 失败、3 忽略、6 个零测试目标。

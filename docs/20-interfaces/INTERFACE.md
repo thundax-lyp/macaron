@@ -8,6 +8,8 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
 
+macOS 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，仅接受单项目与默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
+
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
