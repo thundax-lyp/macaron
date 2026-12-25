@@ -6,7 +6,8 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| BKP-01-01 | macOS arm64 正式配置 Local CLI | 受阻 | [失败重试](#17-2026-12-25-la08-失败重试)、[原确认复验](#16-2026-12-25-la08-原确认复验)、[LA08](#15-2026-12-25-la08-macos) 首发、两版及无变化复用，本层通过 | Linux 待复验。第二台断网设备及增量导出未验 |
+| BKP-01-01 | macOS arm64 正式配置 Local CLI | 受阻 | [失败重试](#17-2026-12-25-la08-失败重试)、[原确认复验](#16-2026-12-25-la08-原确认复验)、[LA08](#15-2026-12-25-la08-macos) 首发、两版及无变化复用，本层通过 | 第二台断网设备及增量导出未验 |
+| BKP-01-01 | Linux x86_64 合成 stdio、真实 Local CLI | 受阻 | [LA08 Linux](#18-2026-12-25-la08-linux) 两版独立读回与无变化复用，本层通过 | 官方宿主未验。第二台断网设备及增量导出未验 |
 | BKP-01-01 | macOS arm64 本地目录，Core | 受阻 | [B02 目录链接复验](#6-2026-12-24-b02-目录链接复验) 对象与引用层通过，删除源目录后两个版本均可读 | 补完整快照、依赖封存和第二台断网设备独立选读 |
 | BKP-01-01 | Linux x86_64，Core 合成单项目，Local | 受阻 | [B08 元数据遮盖复验](#11-2026-12-24-b08-元数据遮盖复验)覆盖转义字符串按 JSON 字节数遮盖、两版副本离线读回、线程局部校验失败时独立保存、根路径单独变化时复用原版、历史消息路径原样读回、空轮次、转换前状态与时间比较、遮盖与授权副本读回 | 缺真实入口和另一台断网设备验证 |
 | BKP-01-02 | 独立导出 | 受阻 | 本轮未执行 | 补增量复用、双版本导出及恢复 |
@@ -377,3 +378,28 @@ BKP-01-01 沿用[前轮](#15-2026-12-25-la08-macos)条件、命令和预期，ma
 ## 17. 2026-12-25 LA08 失败重试
 
 BKP-01-01 沿用[前轮](#16-2026-12-25-la08-原确认复验)样本和断言，macOS 两种来源复验通过。第二版在明确失败后重新确认发布。Linux 同提交待复验，正式验收受阻。 [本轮构建、测试数和独立读回](REL-02-VERIFICATION.md#10-2026-12-25-la08-失败重试)。
+
+## 18. 2026-12-25 LA08 Linux
+
+[BKP-01-01](../ACCEPTANCE-MATRIX.md#bkp-01-01)，据 E 回传的 4f5bed2 脱敏实测记录。预期保留两版，无变化不增加版本。首发后普通调用返回 changed=false，旧 ID、日志和目标文件未变。阶段 1 改变回答，重新确认后新版 ID 不同。独立进程按旧、新、旧顺序读取，第三次旧版 ID 和清单摘要与第一次相同。 与[macOS 同版用例](#17-2026-12-25-la08-失败重试)核对，指定断言在各自来源条件下通过。Linux 官方宿主未验证，正式验收受阻。
+
+### 双平台版本对照
+
+Linux 使用 4f5bed282514ede307ba4d1bf3776438876bf4c5，Git 树 4d3faecabfc7360ff622ae0506d0662c115276f3。E 用 gh api 核对 commit 与 tree，下载该提交源码包并核对解包重建的树。压缩包 SHA-256 为 2cee385170712bfa5f1c8b696176ccd60d254abc59803de414f76bb8aa5f7e47。B 本地核对 commit、tree 和远端任务分支一致。macOS [最终实机和合成复验](REL-02-VERIFICATION.md#10-2026-12-25-la08-失败重试)使用同一实现与测试，归档前的树与提交仅差证据文档。两端各自生成独立样本，核对各自写入与读回引用。
+
+### Linux 执行与隔离
+
+Ubuntu 24.04.5 LTS x86_64，内核 7.0.0-44-generic，Node.js 22.23.2、pnpm 12.15.0、rustc 和 Cargo 1.99.1。临时源码、CODEX_HOME、TMPDIR、Cargo target 和 Local 相互隔离。Cargo 构建、Rust 测试和 Rayon 并行度均为 2。[测试用例](../../../crates/macaron-cli/tests/projects/publication.rs)预置 v2 身份和绑定，[合成来源](../../../scripts/tests/publication.mjs)提供项目 p、线程 a/b、非空问答和合成敏感标记。默认 mask。阶段 0、1 改变回答，阶段 2、3 依次阻止部分及全部媒体。真实 CLI 调用 Core 与 Local。未在 Linux 开放 setup。
+
+- 在临时源码根运行 `pnpm run test:rust`，退出 0。主测试 158 通过、0 失败、3 忽略。忽略项为 owned_service、official_projects、publication::reopen，后者由父用例启动，独立通过 1 项，共 159 次通过。8 个零测试目标为 App Server lib、local，CLI lib、main、setup 及三个 crate 的 Doc-tests。
+- 从 crates/ 运行 `cargo test -p macaron-cli --test projects synthetic_local -- --nocapture`，退出 0，父测试和独立读回各 1 通过，各过滤 2，另计。以下四个版本各在新进程中按 V0、V1、V0 校验，核对完整清单引用，每次 2 条记录。
+- 首次安装遇到 ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK。隔离 HOME、PNPM_HOME、XDG 目录及 store，授权后重试 `pnpm install --frozen-lockfile --store-dir="$D/store" --network-concurrency=2 --child-concurrency=2` 成功，D 为临时目录。根目录 `pnpm check:repo` 退出 0，1917 个链接和格式通过。E 已清理临时源码、存储、构建和日志，原仓库干净。
+
+| Linux 运行 | 版本 | 快照 ID | 清单 SHA-256 |
+|---|---|---|---|
+| 定向 | V0 | a17e82f8-424d-486c-89bd-02a62c9bc1e1 | e6aae497ad3740853f8a1195a307f5a4cdd9c779364d9e49eb660d90d4fb6bab |
+| 定向 | V1 | e31ff03d-41b4-4eba-97ca-1ac671e94853 | 51ecd67db55eb3440b2bd42048573da1059e73592cc76a414788b36c4361d33b |
+| 工作区 | V0 | 4e3ceeee-7aa5-4b08-ad15-f8b36e1700de | aceaa7a913ac8a32cc19fbb565c6cb2fd13f995c00870c51777d0a30affdbc73 |
+| 工作区 | V1 | 1b178e37-a3ba-4323-92d5-4a36ab24bc83 | 562753ce207a9c93d6faeb9706a355eccc41ff1a4792a06d610d147768b9f116 |
+
+分别占用配置目录锁、目标目录锁，将比较材料权限放宽至 0644，混入异常 local.json，均退出 1。释放锁、恢复 0600 并移除异常配置后核对目标与故障前逐字节一致。首发后替换比较材料退出 1，无确认项。未覆盖真实跨设备迁移、官方原生恢复及续聊。
