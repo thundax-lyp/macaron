@@ -201,3 +201,13 @@ fn local_listing_does_not_establish_publication_or_loss() {
         assert_eq!(fs::read(root.join("extra")).unwrap(), b"private-marker");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn mode_is_not_a_handshake() {
+    let s = Sample::new("mode");
+    fs::write(s.0.join("codex.exe"), b"not an executable").unwrap();
+    let v: Value = serde_json::from_str(&s.invoke(&["doctor", "--json"], 1)).unwrap();
+    check(&v, "codex.mode", "unknown");
+    check(&v, "handshake", "unknown");
+}

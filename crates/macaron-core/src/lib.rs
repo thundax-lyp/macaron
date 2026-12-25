@@ -31,5 +31,5 @@ pub fn version_line(component: &str) -> Option<String> {
     Some(format!("{component} {}", env!("CARGO_PKG_VERSION")))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod setup;

@@ -25,7 +25,7 @@ fn list_pages_keep_original_versions() {
     let mut page = h.run(&threads, 0);
     h.host_sample("history", "three", &ids, false);
     let latest = publish();
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     assert_eq!(one(&h.run(snaps, 0))["id"], latest);
     let cursor = |p: &Value| p["data"]["nextCursor"].as_str().unwrap().to_owned();
@@ -95,7 +95,7 @@ fn open_dash_prefixed_ids() {
     h.configure(&ids, &[]);
     h.host_sample("history", "by-id", &ids, false);
     let saved = h.run(BACKUP, 0);
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     let cmd = format!(
         "thread list --snapshot {}",
@@ -143,7 +143,7 @@ fn snapshot_list_after_skipped_first_backup() {
     h.configure(&["a"], &[]);
     h.host("first", &["a"]);
     assert_eq!(h.run(BACKUP, 1)["data"]["skipped"], 1);
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     assert_empty_page(&h, "snapshot list");
     h.run("thread list --snapshot absent", 1);
 }
@@ -186,7 +186,7 @@ fn threads_sort_by_update_before_id_across_pages() {
         _ => 8,
     });
     let saved = h.run(BACKUP, 0);
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     let snapshot = saved["data"]["snapshotId"].as_str().unwrap();
     let cmd = format!("thread list --snapshot {snapshot} --limit 1");

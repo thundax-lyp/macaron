@@ -7,12 +7,15 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File},
+    fs,
     io::Write,
-    os::fd::AsRawFd,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
+};
+#[cfg(unix)]
+use std::{
+    fs::File,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -40,27 +43,29 @@ fn now() -> Option<u64> {
 fn scope(dir: &Path, sync: &str) -> Option<Value> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
-        no_extended_acl(File::open(path).ok()?.as_raw_fd()).ok()?;
+        #[cfg(unix)]
+        no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
     }
     absent(&dir.join("local.json")).ok()?.then_some(())?;
     let setup = read_setup(&dir.join("setup.json")).ok()?;
     let root = Path::new(setup["target"].as_str()?);
     let identity = dir.join("identity");
-    if root.starts_with(dir) || dir.starts_with(root) {
+    if crate::local::overlap(root, dir) {
         return None;
     }
     for path in [root, identity.as_path()] {
         private(path).ok()?;
-        no_extended_acl(File::open(path).ok()?.as_raw_fd()).ok()?;
+        #[cfg(unix)]
+        no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
         ensure_files(path).ok()?;
     }
     let dataset = setup["dataset"].as_str()?;
     let uuid = Uuid::parse_str(dataset).ok()?;
     let device = Device::open(Local::open(&identity).ok()?).ok()?;
     let id = device.source().id();
-    let m = root.symlink_metadata().ok()?;
+    let root_id = directory_id(root).ok()?;
     if setup
-        != json!({"version":2,"target":root,"directory":[m.dev(),m.ino()],"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
+        != json!({"version":2,"target":root,"directory":root_id,"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
     {
         return None;
     }
@@ -75,8 +80,12 @@ fn scope(dir: &Path, sync: &str) -> Option<Value> {
     if binding["roots"].as_array()?.len() != 1 {
         return None;
     }
+    #[cfg(windows)]
+    let owner = 0;
+    #[cfg(unix)]
+    let owner = dir.metadata().ok()?.uid();
     Some(
-        json!({"version":1,"uid":dir.metadata().ok()?.uid(),"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup,"project":binding}),
+        json!({"version":1,"uid":owner,"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup,"project":binding}),
     )
 }
 
@@ -109,16 +118,18 @@ impl State {
     }
     fn save(&self, dir: &Path) -> Option<()> {
         let tmp = dir.join(format!(".offline-{}", Uuid::new_v4()));
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .ok()?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut f = options.write(true).create_new(true).open(&tmp).ok()?;
         f.write_all(self.encoded()?.to_string().as_bytes()).ok()?;
         f.sync_all().ok()?;
         ensure_file(&tmp).ok()?;
+        #[cfg(windows)]
+        crate::local::ntfs::replace(&tmp, &dir.join("offline.json")).ok()?;
+        #[cfg(unix)]
         fs::rename(tmp, dir.join("offline.json")).ok()?;
+        #[cfg(unix)]
         File::open(dir).ok()?.sync_all().ok()?;
         (Self::load(dir, None)?.eq(self)).then_some(())
     }

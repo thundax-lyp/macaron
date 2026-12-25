@@ -1,6 +1,9 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 #[path = "../src/history.rs"]
 mod history;
+#[cfg(windows)]
+#[path = "support/host.rs"]
+mod host;
 use macaron_cli::{run, Request};
 use macaron_core::{
     assets::{Position, ReadFailure, Uploads},
@@ -195,7 +198,11 @@ fn fixed_snapshot() {
         .find_map(|line| line.strip_prefix("展开操作和全文 macaron "))
         .unwrap();
     assert!(!hint.contains('\u{202e}'));
-    let parsed = std::process::Command::new("sh")
+    #[cfg(unix)]
+    let shell = "sh";
+    #[cfg(windows)]
+    let shell = host::shell();
+    let parsed = std::process::Command::new(shell)
         .env_clear()
         .args(["-c", &format!(r#"printf '%s\0' {hint}"#)])
         .output()

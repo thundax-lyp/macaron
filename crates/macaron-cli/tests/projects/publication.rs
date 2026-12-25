@@ -1,11 +1,42 @@
 use super::*;
+#[cfg(windows)]
+use crate::windows::mode;
 use macaron_core::{
     backup::{self, published::Published},
     local::Local,
     objects::ObjectRef,
     segments::Index,
 };
-use std::{os::unix::fs::PermissionsExt, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+#[cfg(unix)]
+fn mode(p: &Path, bits: u32) {
+    fs::set_permissions(p, fs::Permissions::from_mode(bits)).unwrap()
+}
+fn owner(dir: &Path) -> u32 {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::MetadataExt::uid(&dir.metadata().unwrap())
+    }
+    #[cfg(windows)]
+    {
+        macaron_core::local::ntfs::private(dir, true).unwrap();
+        0
+    }
+}
+fn directory(p: &Path) -> [u64; 2] {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = p.metadata().unwrap();
+        [m.dev(), m.ino()]
+    }
+    #[cfg(windows)]
+    {
+        macaron_core::local::ntfs::directory_id(p).unwrap()
+    }
+}
 
 #[test]
 #[ignore = "readback subprocess for publication tests"]
@@ -146,14 +177,18 @@ pub(super) fn exercise(
     let before = snapshot();
     let token = prompt();
     for path in [&dir, target] {
+        #[cfg(windows)]
+        let _lock = macaron_core::local::ntfs::lock(path).unwrap();
+        #[cfg(unix)]
         let lock = fs::File::open(path).unwrap();
+        #[cfg(unix)]
         lock.try_lock().unwrap();
         confirm(&token, 1);
     }
     let key = dir.join("comparison");
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    mode(&key, 0o644);
     confirm(&token, 1);
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    mode(&key, 0o600);
     fs::write(dir.join("local.json"), b"{}").unwrap();
     confirm(&token, 1);
     fs::remove_file(dir.join("local.json")).unwrap();
@@ -211,7 +246,7 @@ pub(super) fn exercise(
     let partial = snapshot();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     Journal::create(&journal).unwrap();
-    fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+    mode(&journal, 0o600);
     fail(&token);
     for (key, bytes) in [(closed, seal), (Key::Named("foreign".into()), vec![1])] {
         store.put(&key, &bytes).unwrap();
@@ -283,13 +318,7 @@ pub(super) fn exercise(
     let after = snapshot();
     let saved = fs::read(&key).unwrap();
     fs::remove_file(&key).unwrap();
-    macaron_cli::archive::key(
-        &dir,
-        std::os::unix::fs::MetadataExt::uid(&dir.metadata().unwrap()),
-        true,
-        &c,
-    )
-    .unwrap();
+    macaron_cli::archive::key(&dir, owner(&dir), true, &c).unwrap();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     fs::write(&key, saved).unwrap();
 
@@ -305,7 +334,7 @@ pub(super) fn exercise(
     for (path, data) in &after {
         if !before.contains_key(path) {
             fs::write(path, data).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap()
+            mode(path, 0o600)
         }
     }
     let broken = home.join("broken");
@@ -323,7 +352,10 @@ echo '{"id":1,"result":{"data":[]}}'
 "#,
     )
     .unwrap();
-    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(windows)]
+    crate::host::install(&host);
+    #[cfg(unix)]
+    mode(&host, 0o700);
     let run = |path: &Path, args: &[&str]| {
         Command::new(crate::binary())
             .env_clear()
@@ -421,6 +453,22 @@ echo '{"id":1,"result":{"data":[]}}'
         .success());
     if native == "p" {
         let prior = snapshot();
+        // Export only the synthetic fixture, never the host, identity or journal.
+        // The destination must be a fresh directory under the isolated run root.
+        if let Some(out) = env::var_os("MACARON_SYNTHETIC_EXPORT") {
+            let out = PathBuf::from(out);
+            fs::create_dir(&out).unwrap();
+            let store = out.join("store");
+            fs::create_dir(&store).unwrap();
+            for (path, data) in &prior {
+                if path.file_name().unwrap() != ".macaron.lock" {
+                    fs::write(store.join(path.file_name().unwrap()), data).unwrap();
+                }
+            }
+            let mut portable = sample.clone();
+            portable.as_object_mut().unwrap().remove("target");
+            fs::write(out.join("sample.json"), portable.to_string()).unwrap();
+        }
         let log = fs::read(&journal).unwrap();
         for (step, reason) in [(5, "0 条"), (6, "缺少"), (7, "归属"), (8, "附属")] {
             change(step);
@@ -529,7 +577,6 @@ fn synthetic_local() {
         identity::Device,
         storage::{Key, ObjectStore},
     };
-    use std::os::unix::fs::MetadataExt;
     let home = env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -540,6 +587,9 @@ fn synthetic_local() {
     let source = home.join("source");
     let project = home.join("project");
     for p in [&home, &dir, &identity, &target, &source, &project] {
+        #[cfg(windows)]
+        fs::create_dir(p).unwrap();
+        #[cfg(unix)]
         fs::DirBuilder::new().mode(0o700).create(p).unwrap();
     }
     let device =
@@ -559,15 +609,16 @@ fn synthetic_local() {
         )
         .unwrap();
     local.compare_exchange("repository", None, &key).unwrap();
-    let m = target.metadata().unwrap();
-    let config = json!({"version":2,"target":target,"directory":[m.dev(),m.ino()],"dataset":dataset,"device":device,"encrypted":false,"bound":false,"redaction":"mask"});
+
+    let config = json!({"version":2,"target":target,"directory":directory(&target),"dataset":dataset,"device":device,"encrypted":false,"bound":false,"redaction":"mask"});
     let setup = dir.join("setup.json");
     fs::write(&setup, config.to_string()).unwrap();
-    fs::set_permissions(&setup, fs::Permissions::from_mode(0o600)).unwrap();
-    macaron_cli::archive::key(&dir, m.uid(), true, &config).unwrap();
+    mode(&setup, 0o600);
+    macaron_cli::archive::key(&dir, owner(&dir), true, &config).unwrap();
     let stamp = |p: &Path| {
         let m = p.metadata().unwrap();
-        json!([p, m.dev(), m.ino(), m.created().unwrap()])
+        let [v, i] = directory(p);
+        json!([p, v, i, m.created().unwrap()])
     };
     let boundary = json!([
         "local-project-v1",
@@ -611,7 +662,10 @@ fn synthetic_local() {
         ),
     )
     .unwrap();
-    fs::set_permissions(host, fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(windows)]
+    crate::host::install(&host);
+    #[cfg(unix)]
+    mode(&host, 0o700);
     let change = |step| {
         fs::write(
             source.join("sample.json"),
@@ -630,7 +684,7 @@ fn synthetic_local() {
             .arg("--json")
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(code));
+        assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
         assert!(!String::from_utf8_lossy(&out.stdout).contains("SYNTHETIC"));
         serde_json::from_slice(&out.stdout).unwrap()
     };

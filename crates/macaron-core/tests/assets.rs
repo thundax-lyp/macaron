@@ -133,7 +133,7 @@ fn repeat_and_separate_threads() {
     assert_eq!(store.object_count(), Ok(4));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn reopen_without_library() {
     use macaron_core::local::Local;

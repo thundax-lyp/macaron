@@ -1,6 +1,13 @@
 use super::*;
 use macaron_core::{objects::ObjectRef, segments::Index};
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
+#[cfg(unix)]
+fn mode(p: &Path, bits: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(bits)).unwrap()
+}
+#[cfg(windows)]
+use windows::mode;
 
 fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     fs::read_dir(dir)
@@ -12,6 +19,7 @@ fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         })
         .collect()
 }
+#[track_caller]
 fn text(v: &Value) -> &str {
     v.as_str().unwrap()
 }
@@ -25,7 +33,7 @@ impl Drop for Temp {
     }
 }
 #[test]
-#[ignore = "requires official app-server and sandbox-exec or bwrap"]
+#[ignore = "requires official app-server and, on Unix, sandbox-exec or bwrap"]
 fn two_versions() {
     exercise(false)
 }
@@ -50,7 +58,7 @@ fn exercise(other_project: bool) {
     let b = base.join("b");
     let dir = home.join(".macaron");
     for path in [base, &home, &source, &target, &a, &b] {
-        fs::DirBuilder::new().mode(0o700).create(path).unwrap()
+        private_dir(path)
     }
     let cli = |args: &[&str], code: i32, json: bool| {
         let bin = &crate::binary();
@@ -107,6 +115,12 @@ fn exercise(other_project: bool) {
         }
     }
     assert!(!dir.exists() && files(&target).is_empty());
+    #[cfg(windows)]
+    fs::write(
+        source.join("config.toml"),
+        "[windows]\nsandbox = \"unelevated\"\n",
+    )
+    .unwrap();
     let mut s = StdioServer::spawn(&program, &source).unwrap();
     rpc(
         &mut s,
@@ -149,16 +163,28 @@ fn exercise(other_project: bool) {
     run(&setup, 0);
     let mut bind = vec!["project", "bind", text(&projects[0]), a.to_str().unwrap()];
     let projects_text = cli(&["project", "list"], 0, false);
-    assert!(
-        text(&projects_text).contains(text(&projects[0]))
-            && text(&projects_text).contains(a.to_str().unwrap())
+    let listed = run(&["project", "list"], 0);
+    let row = listed["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == projects[0])
+        .unwrap();
+    let root = text(&row["roots"][0]);
+    assert_eq!(
+        PathBuf::from(root).canonicalize().unwrap(),
+        a.canonicalize().unwrap()
     );
+    assert!(text(&projects_text)
+        .lines()
+        .any(|line| line.contains(text(&projects[0])) && line.contains(&format!("{root:?}"))));
     let ok = terminal_answer(&bind, "=bind");
     bind.extend(["--confirm", &ok]);
     let selected = run(&bind, 0);
     let sync = text(&selected["data"]["syncId"]);
     let backup = ["backup", "--project", sync];
     let mut ids = vec![];
+    fs::write(a.join("probe.txt"), "QRY_TOOL_OK").unwrap();
     let tool = fixture(true);
     let simple = responder();
     for (i, path) in [&a, &b].iter().enumerate() {
@@ -182,26 +208,14 @@ fn exercise(other_project: bool) {
         }
     };
     let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    let image = base.join("png.b64");
-    fs::write(&image, png).unwrap();
-    let decoded = Command::new("/usr/bin/base64")
-        .arg("--decode")
-        .stdin(fs::File::open(&image).unwrap())
-        .output()
+    use base64::Engine;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(png)
         .unwrap();
-    assert!(decoded.status.success());
-    let digest = json!(ObjectRef::seal(&decoded.stdout));
+    let digest = json!(ObjectRef::seal(&decoded));
     turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
     let marker = base.join("QRY_NEVER");
-    let probe = format!("/usr/bin/touch '{}'", marker.display());
-    assert!(Command::new("/bin/sh")
-        .env_clear()
-        .args(["-c", &probe])
-        .status()
-        .unwrap()
-        .success());
-    assert!(marker.is_file());
-    fs::remove_file(&marker).unwrap();
+    let probe = command_probe(&marker);
     let question = format!(
         "{probe}\n# QRY_ONE {} password=QRY_SECRET",
         "z".repeat(4500)
@@ -219,6 +233,12 @@ fn exercise(other_project: bool) {
         json!({"threadId":ids[0],"includeTurns":true}),
     );
     let native = &check["thread"]["turns"][0]["items"];
+    assert_eq!(native[1]["type"], "commandExecution");
+    assert_eq!(
+        native[1]["status"], "completed",
+        "fixture command exit={}",
+        native[1]["exitCode"]
+    );
     assert!(text(&native[1]["aggregatedOutput"]).contains("QRY_TOOL_OK"));
     assert_eq!(native[2]["text"], "LA05_CANARY");
     let list = ["snapshot", "list"];
@@ -551,9 +571,9 @@ fn exercise(other_project: bool) {
     denied(&more);
     run(&read, 0);
     let state = dir.join("offline.json");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o644)).unwrap();
+    mode(&state, 0o644);
     denied(&list);
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).unwrap();
+    mode(&state, 0o600);
     let config = dir.join("setup.json");
     let original = fs::read(&config).unwrap();
     let mut other: Value = serde_json::from_slice(&original).unwrap();
@@ -569,7 +589,7 @@ fn exercise(other_project: bool) {
     fs::remove_file(conflict).unwrap();
     let swapped = base.join("original");
     fs::rename(&target, &swapped).unwrap();
-    fs::DirBuilder::new().mode(0o700).create(&target).unwrap();
+    private_dir(&target);
     for file in before.keys() {
         let name = file.file_name().unwrap();
         fs::copy(swapped.join(name), file).unwrap();
@@ -591,17 +611,20 @@ fn exercise(other_project: bool) {
     let saved = base.join("saved");
     fs::rename(segment, &saved).unwrap();
     fs::write(segment, &bytes[1..]).unwrap();
-    fs::set_permissions(segment, fs::Permissions::from_mode(0o600)).unwrap();
+    mode(segment, 0o600);
     denied(&list);
     denied(&read);
     fs::rename(saved, segment).unwrap();
     run(&read, 0);
     // Second pass with an observable transport. The real source stays absent.
     let watch = base.join("watch");
-    fs::DirBuilder::new().mode(0o700).create(&watch).unwrap();
+    private_dir(&watch);
     let host = watch.join("codex");
     fs::write(&host,"#!/bin/sh\nprintf x >> \"$CODEX_HOME/starts\"\nread -r frame && printf x >> \"$CODEX_HOME/requests\"\nexit 1\n").unwrap();
-    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    mode(&host, 0o700);
+    #[cfg(windows)]
+    host::install(&host);
     let watched = |args: &[&str], code| {
         let out = offline_command(&target, None, &crate::binary())
             .env("HOME", &home)

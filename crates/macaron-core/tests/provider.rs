@@ -228,3 +228,66 @@ fn ambiguous_write_error_freezes_connection() {
     ));
     assert_eq!(sent.borrow().len(), 3);
 }
+
+#[cfg(windows)]
+#[test]
+fn only_owned_process_is_reaped() {
+    use macaron_core::provider::{StdioServer, Transport};
+    use std::{
+        fs,
+        process::Command,
+        time::{Duration, Instant},
+    };
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&home).unwrap();
+    let src = home.join("fixture.rs");
+    let program = home.join("fixture.exe");
+    fs::write(
+        &src,
+        r#"
+fn main(){
+    if std::env::args().nth(1).as_deref()==Some("app-server"){
+        let mut c=std::process::Command::new(std::env::current_exe().unwrap()).spawn().unwrap();
+        println!("{}",c.id());
+        c.wait().unwrap();
+    }else{
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+}"#,
+    )
+    .unwrap();
+    assert!(Command::new("rustc")
+        .arg(src)
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    let mut outside = Command::new(&program).spawn().unwrap();
+    let mut server = StdioServer::spawn(&program, &home).unwrap();
+    let descendant = server.receive().unwrap().as_u64().unwrap() as u32;
+    server.send(json!("x".repeat(4 * 1024 * 1024))).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    server.close();
+    server.close();
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(server.exited().unwrap());
+    assert!(server.send(json!({})).is_err());
+    assert!(server.receive().is_err());
+    assert!(outside.try_wait().unwrap().is_none());
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    // SAFETY: the isolated fixture reports its own child's PID. Query only.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, descendant);
+        assert!(!handle.is_null());
+        assert_eq!(WaitForSingleObject(handle, 0), WAIT_TIMEOUT);
+        WaitForSingleObject(handle, 5000);
+        CloseHandle(handle);
+    }
+    outside.wait().unwrap();
+    fs::remove_dir_all(home).unwrap();
+}

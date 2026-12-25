@@ -318,15 +318,20 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     (arity && req.consistent()).then_some(req)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn guide(prefix: &str) {
     println!("下列命令以 ./macaron 为前缀。尖括号替换为实际值，路径含空格请加引号。参数表列出可解析选项，可用范围见说明。");
     if matches!(
         prefix,
         "" | "setup" | "project" | "project list" | "project bind"
     ) {
+        let mkdir = if cfg!(windows) {
+            "（本地 NTFS，当前用户独占并继承权限）"
+        } else {
+            "mkdir -m 700 <目录>"
+        };
         println!("首次使用（同机单项目，需 PATH 中的 codex 支持实验接口，已有项目、唯一根目录和非空会话）
-  1 仅支持 Local 明文，遮盖仍可能遗漏敏感信息。需要加密请停止。另建私有空目录 mkdir -m 700 <目录>
+  1 仅支持 Local 明文，遮盖仍可能遗漏敏感信息。需要加密请停止。另建私有空目录 {mkdir}
     setup --storage local --path <绝对路径> --encrypted false
     核对后在原命令追加 --confirm <ID>=save。setup --json 查看状态。
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
@@ -357,7 +362,7 @@ fn guide(prefix: &str) {
 
 fn help(prefix: &str) {
     println!("Macaron Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     guide(prefix);
     for &(cmd, usage, options) in TREE.iter().filter(|l| l.0.starts_with(prefix)) {
         print!("  {cmd} {usage}");
@@ -369,24 +374,24 @@ fn help(prefix: &str) {
         }
         println!();
         let capability = match cmd {
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --encrypted false --dry-run",
             "doctor" => "静态检查，未探测项报告未知",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，仅支持遮盖策略 mask",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "thread read" => "已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "thread turns" => "已授权单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "thread items" => "已授权单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };

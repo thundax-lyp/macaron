@@ -2,11 +2,11 @@ mod args;
 pub use args::{run, Request};
 pub mod doctor_a;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod archive;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod projects;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod history;

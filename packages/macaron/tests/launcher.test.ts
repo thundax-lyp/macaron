@@ -9,6 +9,7 @@ import {
     rmSync,
     writeFileSync,
     existsSync,
+    readFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,7 +18,39 @@ import { nativePath } from '../src/launcher.ts';
 
 const version = '0.1.0-dev';
 const reply = { success: true, schemaVersion: 1, data: { version } };
-const unix = { skip: process.platform === 'win32', timeout: 15000 };
+const windows = process.platform === 'win32';
+const options = { timeout: 30000 };
+
+// Windows CreateProcess needs a real executable, not a shebang script.
+function compileStub(root: string) {
+    const exe = join(root, 'fixture.exe');
+    const build = spawnSync('rustc', ['--edition=2021', '-', '-o', exe], {
+        cwd: root,
+        encoding: 'utf8',
+        input: String.raw`
+use std::{env, fs, io, process, thread, time::Duration};
+fn main() {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version", "--json"] {
+        println!("{}", env::var("PROBE_OUTPUT").unwrap());
+        process::exit(env::var("PROBE_STATUS").unwrap().parse().unwrap());
+    }
+    fs::write(env::var("marker").unwrap(), process::id().to_string()).unwrap();
+    if args.first().map(String::as_str) == Some("wait") {
+        println!("ready");
+        thread::sleep(Duration::from_secs(8));
+        process::exit(99);
+    }
+    eprintln!("diagnostic");
+    println!("{}", args.join("\0"));
+    io::copy(&mut io::stdin(), &mut io::stdout()).unwrap();
+    process::exit(23);
+}
+`,
+    });
+    assert.equal(build.status, 0, build.error?.message ?? build.stderr);
+    return exe;
+}
 
 function fixture(t) {
     const root = mkdtempSync(join(tmpdir(), 'macaron launcher '));
@@ -32,7 +65,13 @@ function fixture(t) {
     mkdirSync(dirname(file), { recursive: true });
     const marker = join(root, 'business');
     const env = { ...process.env, CODEX_HOME: root, HOME: root, marker };
+    const exe = windows ? compileStub(root) : undefined;
     function stub(output = JSON.stringify(reply), status = 0) {
+        if (exe) {
+            Object.assign(env, { PROBE_OUTPUT: output, PROBE_STATUS: String(status) });
+            copyFileSync(exe, file);
+            return;
+        }
         writeFileSync(
             file,
             `#!${process.execPath}
@@ -81,18 +120,18 @@ test('select by OS, architecture and version', () => {
     assert.throws(() => nativePath('pkg', '../'));
 });
 
-test('preserve argv, streams and exit code without a shell', unix, (t) => {
+test('preserve argv, streams and exit code without a shell', options, (t) => {
     const f = fixture(t);
     f.stub();
     const args = ['two words', '', '$(touch injected)', '; touch injected', '"', '*', '中文'];
     const result = f.run(...args);
     assert.equal(result.status, 23, result.stderr);
-    assert.equal(result.stdout, JSON.stringify(args) + '\nstdin');
+    assert.equal(result.stdout, (windows ? args.join('\0') : JSON.stringify(args)) + '\nstdin');
     assert.equal(result.stderr, 'diagnostic\n');
     assert.equal(existsSync(join(f.root, 'injected')), false);
 });
 
-test('refuse missing, wrong version, malformed, failed and inaccessible probes', unix, (t) => {
+test('refuse missing, wrong version, malformed, failed and inaccessible probes', options, (t) => {
     const f = fixture(t);
     function refused() {
         const r = f.run('setup');
@@ -115,12 +154,13 @@ test('refuse missing, wrong version, malformed, failed and inaccessible probes',
     f.stub(undefined, 2);
     refused();
     f.stub();
-    chmodSync(f.file, 0o644);
+    if (windows) writeFileSync(f.file, 'invalid executable');
+    else chmodSync(f.file, 0o644);
     refused();
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'])
-    test('forward ' + signal, unix, async (t) => {
+    test((windows ? 'reap child on forced ' : 'forward ') + signal, options, async (t) => {
         const f = fixture(t);
         f.stub();
         const child = spawn(process.execPath, [...f.command, 'wait'], { env: f.env });
@@ -128,6 +168,24 @@ for (const signal of ['SIGINT', 'SIGTERM'])
         const exit = once(child, 'exit');
         const ready = await Promise.race([once(child.stdout, 'data'), exit]);
         assert.equal(String(ready[0]), 'ready\n');
+        if (windows) {
+            // TerminateProcess cannot be intercepted. The launcher's job must reap the CLI.
+            const pid = Number(readFileSync(f.marker, 'utf8'));
+            assert.ok(Number.isSafeInteger(pid) && pid > 1);
+            process.kill(pid, 0);
+            assert.ok(child.kill(signal));
+            assert.deepEqual(await exit, [null, signal]);
+            for (let i = 0; i < 100; i++) {
+                try {
+                    process.kill(pid, 0);
+                } catch (error) {
+                    assert.equal(error.code, 'ESRCH');
+                    return;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.fail('native CLI outlived launcher');
+        }
         child.kill(signal);
         assert.deepEqual(await exit, signal === 'SIGINT' ? [31, null] : [null, signal]);
     });

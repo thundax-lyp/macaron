@@ -1,4 +1,4 @@
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod setup;
 use std::process::ExitCode;
 
@@ -8,11 +8,11 @@ fn main() -> ExitCode {
     // run owns usage and generic errors. Keep partial reports intact.
     let mut status = 0;
     let code = macaron_cli::run(&args, |request| {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if request.command == "project list" {
             return macaron_cli::projects::run(request);
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if matches!(
             request.command,
             "backup"
@@ -25,12 +25,12 @@ fn main() -> ExitCode {
             status = macaron_cli::archive::run(request)?;
             return Ok(());
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "project bind" {
             status = macaron_cli::projects::bind(request)?;
             return Ok(());
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "setup" {
             status = setup::run(request)?;
             return Ok(());

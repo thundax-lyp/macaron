@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
 use macaron_app_server::local::{Local, Server};
 use macaron_core::provider::{StdioServer, Transport};
 use serde_json::{json, Value};
@@ -6,7 +6,6 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
-    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::Command,
     thread,
@@ -25,11 +24,17 @@ impl Site {
             .unwrap()
             .join(format!("la12-{}", getrandom::u64().unwrap()));
         for name in ["source", "home", "target", "a/same", "b/same", "other"] {
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .recursive(true)
-                .create(base.join(name))
-                .unwrap();
+            #[cfg(windows)]
+            fs::create_dir_all(base.join(name)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new()
+                    .mode(0o700)
+                    .recursive(true)
+                    .create(base.join(name))
+                    .unwrap();
+            }
         }
         Self(base)
     }
@@ -220,9 +225,12 @@ fn official() {
     let items = page["result"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     for c in &choices {
+        let expected = c["root"].as_str().unwrap();
+        #[cfg(windows)]
+        let expected = expected.strip_prefix(r"\\?\").unwrap_or(expected);
         assert!(items.iter().any(|p| p["name"] == "same"
             && p["id"] == c["project"]
-            && p["roots"] == json!([c["root"]])));
+            && p["roots"] == json!([expected])));
     }
     let old = w.call("Bind", choices[0].clone());
     assert!(old["result"]["confirmation"].is_string());
@@ -264,6 +272,10 @@ fn official() {
     let b = &after["bindings"][0];
     assert_eq!(b["syncId"], bound["result"]["syncId"]);
     assert_eq!(b["nativeProject"], choices[1]["project"]);
-    assert_eq!(b["roots"], json!([choices[1]["root"]]));
+    let listed = items
+        .iter()
+        .find(|p| p["id"] == choices[1]["project"])
+        .unwrap();
+    assert_eq!(b["roots"], listed["roots"]);
     assert_eq!(snapshot(), baseline)
 }

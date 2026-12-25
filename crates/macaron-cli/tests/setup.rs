@@ -1,12 +1,27 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
 use serde_json::Value;
 use std::{
-    fs::{self, File, Permissions},
-    os::unix::fs::{symlink, MetadataExt, PermissionsExt},
+    fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
 
+#[cfg(unix)]
+use std::{
+    fs::{File, Permissions},
+    os::unix::fs::{symlink, MetadataExt, PermissionsExt},
+};
+#[cfg(windows)]
+#[path = "support/windows.rs"]
+mod windows;
+#[cfg(windows)]
+#[path = "../../tests/windows_links.rs"]
+mod windows_links;
+#[cfg(windows)]
+use windows::mode;
+#[cfg(windows)]
+use windows_links::link_dir as symlink;
+#[cfg(unix)]
 fn mode(p: &Path, bits: u32) {
     fs::set_permissions(p, Permissions::from_mode(bits)).unwrap()
 }
@@ -23,8 +38,12 @@ fn tree(p: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
     } else {
         vec![]
     };
-    let mut entries = vec![(p.into(), m.mode(), bytes)];
-    if m.is_dir() && m.mode() & 0o400 != 0 {
+    #[cfg(unix)]
+    let bits = m.mode();
+    #[cfg(windows)]
+    let bits = std::os::windows::fs::MetadataExt::file_attributes(&m);
+    let mut entries = vec![(p.into(), bits, bytes)];
+    if m.is_dir() && (cfg!(windows) || bits & 0o400 != 0) {
         for f in fs::read_dir(p).unwrap() {
             entries.extend(tree(&f.unwrap().path()))
         }
@@ -80,6 +99,12 @@ impl Site {
     }
     fn preview(&self, name: &str, code: i32) -> Value {
         let target = self.0.join(name);
+        #[cfg(windows)]
+        let target = if name == "target/../target" {
+            PathBuf::from(format!(r"{}\target\..\target", self.0.display()))
+        } else {
+            target
+        };
         let args = [
             "--storage",
             "local",
@@ -125,7 +150,10 @@ fn identifies_private_directory_without_disclosing_paths() {
         mode(&dir, 0o750);
         let result = s.preview("target", 1);
         let error = result["error"].as_str().unwrap();
-        assert!(error.contains(label) && error.contains("0700"));
+        assert!(
+            error.contains(label)
+                && error.contains(if cfg!(windows) { "NTFS ACL" } else { "0700" })
+        );
         assert!(!error.contains(s.0.to_str().unwrap()));
     }
 }
@@ -180,8 +208,14 @@ fn readonly_mount_rejects_preview_and_confirmation_before_writes() {
 fn rejects_occupied_locked_and_inaccessible() {
     let s = Site::new();
     let target = s.0.join("target");
-    let lock = File::open(&target).unwrap();
-    lock.try_lock().unwrap();
+    #[cfg(windows)]
+    let lock = macaron_core::local::ntfs::lock(&target).unwrap();
+    #[cfg(unix)]
+    let lock = {
+        let lock = File::open(&target).unwrap();
+        lock.try_lock().unwrap();
+        lock
+    };
     s.preview("target", 1);
     drop(lock);
     for bits in [0o300, 0o500, 0o755] {
@@ -345,6 +379,12 @@ fn reopens_private_unbound_repository_without_sessions() {
     assert_eq!(fs::read_dir(s.0.join("source")).unwrap().count(), 0);
     for dir in [config, target] {
         for (p, m, _) in tree(&dir) {
+            #[cfg(windows)]
+            {
+                let _ = m;
+                macaron_core::local::ntfs::private(&p, p.is_dir()).unwrap();
+            }
+            #[cfg(unix)]
             assert_eq!(m & 0o7777, if p.is_dir() { 0o700 } else { 0o600 })
         }
     }
@@ -365,8 +405,14 @@ fn stale_cancel_and_locked_preserve_trees() {
         .get("confirmations")
         .is_none());
     s.reject("old=save");
-    let lock = File::open(&path).unwrap();
-    lock.try_lock().unwrap();
+    #[cfg(windows)]
+    let lock = macaron_core::local::ntfs::lock(&path).unwrap();
+    #[cfg(unix)]
+    let lock = {
+        let lock = File::open(&path).unwrap();
+        lock.try_lock().unwrap();
+        lock
+    };
     s.reject(&answer);
     drop(lock);
     fs::rename(&path, s.0.join("old")).unwrap();
@@ -616,6 +662,9 @@ fn replaced_root_or_source_invalidates_saved_selection() {
         assert!(!path.exists());
         symlink(&moved, path).unwrap();
         assert!(run(Some(sync), None).is_err());
+        #[cfg(windows)]
+        fs::remove_dir(path).unwrap();
+        #[cfg(unix)]
         fs::remove_file(path).unwrap();
         fs::create_dir(path).unwrap();
         mode(path, 0o700);

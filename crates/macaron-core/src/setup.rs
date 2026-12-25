@@ -5,14 +5,14 @@ use crate::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File},
-    os::unix::fs::MetadataExt,
     path::Path,
 };
 use std::{
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -22,16 +22,29 @@ fn stamp(path: &Path) -> Result<Value> {
         return Ok(Value::Null);
     }
     let m = path.symlink_metadata().map_err(|_| ACCESS)?;
+    #[cfg(windows)]
+    {
+        Ok(json!([
+            directory_id(path)?,
+            m.created().map_err(|_| ACCESS)?,
+            m.modified().map_err(|_| ACCESS)?
+        ]))
+    }
+    #[cfg(unix)]
     Ok(json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec()]))
 }
 fn mkdir(path: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(path)
-        .map_err(|_| STATE)?;
+    let builder = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(path).map_err(|_| STATE)?;
     private(path)
 }
 fn sync(file: &File) -> Result<()> {
+    #[cfg(windows)]
+    if file.metadata().map_err(|_| STATE)?.is_dir() {
+        return Ok(());
+    }
     file.sync_all().map_err(|_| STATE)
 }
 pub enum Outcome {
@@ -61,7 +74,7 @@ pub struct Selection<'a> {
 
 fn lock_config(dir: &Path) -> Result<File> {
     lock(dir).map_err(|error| match error {
-        UNSAFE => "HOME 下的 .macaron 配置目录须归当前用户所有，权限为 0700。",
+        UNSAFE => "HOME 下的 .macaron 配置目录须归当前用户所有，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。",
         other => other,
     })
 }
@@ -177,15 +190,11 @@ fn configure_inner(
     selection: Option<(Selection<'_>, File)>,
 ) -> Result<Outcome> {
     let home_lock = lock(home).map_err(|error| match error {
-        UNSAFE => "HOME 须为当前用户所有的规范绝对目录，权限为 0700。请使用独立的私有 HOME。",
+        UNSAFE => "HOME 须为当前用户所有的规范绝对目录，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。请使用独立的私有 HOME。",
         other => other,
     })?;
     let dir = home.join(".macaron");
-    if !source.is_absolute()
-        || source.starts_with(&dir)
-        || dir.starts_with(source)
-        || home.to_str().is_none()
-    {
+    if !source.is_absolute() || crate::local::overlap(source, &dir) || home.to_str().is_none() {
         return Err(UNSAFE);
     }
     // A missing leaf cannot be canonicalized. Under HOME reserve all
@@ -205,6 +214,9 @@ fn configure_inner(
     };
     let path = dir.join("setup.json");
     let identity = dir.join("identity");
+    #[cfg(windows)]
+    let owner = 0;
+    #[cfg(unix)]
     let owner = home_lock.metadata().map_err(|_| ACCESS)?.uid();
     let open = |p: &Path| Local::open(p).map_err(|_| STATE);
     if config_lock.is_some() && !absent(&dir.join("local.json"))? {
@@ -238,9 +250,9 @@ fn configure_inner(
         },
     };
     let (mut local, guard) = checked_target(home, source, target)?;
-    let m = guard.metadata().map_err(|_| ACCESS)?;
+
     target.to_str().ok_or(UNSAFE)?;
-    let target_id = json!([m.dev(), m.ino()]);
+    let target_id = handle_id(&guard)?;
     let config = |dataset: Uuid, id: Uuid| json!({"version":2,"target":target,"directory":target_id,"dataset":dataset,"encrypted":false,"device":id,"bound":false,"redaction":"mask"});
     let verify = |store: &Local, dataset: Uuid, id: Uuid| -> Result<Outcome> {
         ensure_files(target)?;
@@ -335,10 +347,12 @@ fn configure_inner(
     let c = config(dataset, id);
     key(&dir, owner, true, &c).ok_or(STATE)?;
     let pending = dir.join("pending");
-    let mut file = File::options()
+    let mut options = File::options();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
         .create_new(true)
         .write(true)
-        .mode(0o600)
         .open(&pending)
         .map_err(|_| STATE)?;
     file.write_all(c.to_string().as_bytes())
@@ -346,8 +360,7 @@ fn configure_inner(
     sync(&file)?;
     sync(&config_lock)?;
     let (object, bytes) = metadata(dataset);
-    let check = target.symlink_metadata().map_err(|_| ACCESS)?;
-    if (check.dev(), check.ino()) != (m.dev(), m.ino()) {
+    if directory_id(target)? != target_id {
         return Err(STALE);
     }
     private(target)?;
@@ -387,7 +400,7 @@ impl Context<'_> {
 
         if [&dir, self.source, self.target]
             .iter()
-            .any(|other| root.starts_with(other) || other.starts_with(root))
+            .any(|other| crate::local::overlap(root, other))
         {
             return Err(UNSAFE);
         }
@@ -463,14 +476,17 @@ impl Context<'_> {
         };
         let Some(answer) = selection.answer else {
             let id = token(now, &Uuid::new_v4().simple().to_string())?;
-            let mut file = File::options()
+            let mut options = File::options();
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options
                 .create_new(true)
                 .write(true)
-                .mode(0o600)
                 .open(&pending)
                 .map_err(|_| STATE)?;
             file.write_all(id.as_bytes()).map_err(|_| STATE)?;
             file.sync_all().map_err(|_| STATE)?;
+            #[cfg(unix)]
             File::open(&dir)
                 .and_then(|d| d.sync_all())
                 .map_err(|_| STATE)?;
@@ -534,9 +550,9 @@ pub fn preview<T: crate::provider::Transport>(
             name: row["name"].as_str().ok_or(Gap::Changed)?.into(),
             roots: vec![roots[0]["path"].as_str().ok_or(Gap::Changed)?.into()],
         };
-        let now = dir.symlink_metadata().map_err(|_| Gap::Changed)?;
-        let old = guard.metadata().map_err(|_| Gap::Changed)?;
-        if (now.dev(), now.ino()) != (old.dev(), old.ino()) {
+        if directory_id(&dir).map_err(|_| Gap::Changed)?
+            != handle_id(&guard).map_err(|_| Gap::Changed)?
+        {
             return Err(Gap::Changed);
         }
         let selected = selected(
@@ -577,4 +593,24 @@ pub fn preview<T: crate::provider::Transport>(
     Ok(
         json!({"active":project.threads.len()-archived,"archived":archived,"turns":turns,"users":counts[0],"answers":counts[1],"tools":counts[2],"other":counts[3],"items":counts.iter().sum::<usize>()}),
     )
+}
+
+/// Codex project/list returns drive paths even if project/create received a
+/// verbatim path. Accept that spelling only for the same canonical directory.
+pub fn matches_root(roots: &[String], requested: &str) -> bool {
+    let [root] = roots else { return false };
+    if root == requested {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use crate::local::ntfs;
+        let (a, b) = (Path::new(root), Path::new(requested));
+        ntfs::canonical(a)
+            && ntfs::canonical(b)
+            && a.canonicalize()
+                .is_ok_and(|full| b.canonicalize().is_ok_and(|other| full == other))
+    }
+    #[cfg(not(windows))]
+    false
 }
