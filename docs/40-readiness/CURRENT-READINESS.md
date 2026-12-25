@@ -52,13 +52,13 @@
 |---|---|---|---|---|---|---|
 | [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [B16 返修复验](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。[ENT-01-01 B16](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误。[ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照。[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)通过双环回和宿主退出验证 | 接通正式 Skill、恢复同步和正式页面，补双渠道插件实装、四入口独立业务和跨版本升级复检 |
 | [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证。[CLI 复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)覆盖能力提示、全跳过和逐项失败。[LA01](evidence/ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验) 首次配置摘要和明文预览退出 0，六类非法调用退出 2 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
-| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA02 ENT-03-01](evidence/ENT-03-VERIFICATION.md#5-2026-12-25-la02) 取消、换目录与并发答复不会重复提交 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
+| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA02 ENT-03-01](evidence/ENT-03-VERIFICATION.md#5-2026-12-25-la02) 取消、换目录与并发答复不会重复提交。[复验](evidence/ENT-03-VERIFICATION.md#6-2026-12-25-la02-复验) 空目录替换后重新提问，旧答复不写入 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
 
 ### CFG 配置与凭证
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [CFG-01-02](evidence/CFG-01-VERIFICATION.md#2-2026-12-24-f05) 已验证内存空探测、权限与条件发布。[LA01](evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验) 空目录返回候选，非空、扩展 ACL、仅追加、锁冲突、权限和路径异常拒绝。[LA02 CFG-01-02](evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02) 确认空目标后建立明文仓库，拒绝覆盖并可重开 | 补 RPC、加密仓库加入与其他后端、真实发布前零上传 |
+| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [CFG-01-02](evidence/CFG-01-VERIFICATION.md#2-2026-12-24-f05) 已验证内存空探测、权限与条件发布。[LA01](evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验) 空目录返回候选，非空、扩展 ACL、仅追加、锁冲突、权限和路径异常拒绝。[LA02 CFG-01-02](evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02) 确认空目标后建立明文仓库，拒绝覆盖并可重开。[复验](evidence/CFG-01-VERIFICATION.md#7-2026-12-25-la02-复验) 拒绝缺失来源与配置目录的大小写别名 | 补 RPC、加密仓库加入与其他后端、真实发布前零上传 |
 | [CFG-02](ACCEPTANCE-MATRIX.md#cfg-02) | 本机凭证交付结果 | RPC | 部分实现 | 受阻 | [CFG-02-01～04 服务层](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)已验证授权隔离、并发重放拒绝和取消回收 | 补 CLI 与浏览器交接、Core 凭证维护、真实绑定及异常退出读回 |
 | [CFG-03](ACCEPTANCE-MATRIX.md#cfg-03) | 可解锁的加密仓库 | Core | 待实现 | 受阻 | 无仓库解锁、改密和自动解锁 | 复查重启解锁、换机读取和撤权后的远端拒绝 |
 
@@ -66,7 +66,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [DEV-01](ACCEPTANCE-MATRIX.md#dev-01) | 设备身份与来源记录 | Core | 部分实现 | 受阻 | [DEV-01-01 身份层复验](evidence/DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验)覆盖并发初始化、改名、来源冻结和引用隔离。[LA02 DEV-01-03](evidence/DEV-01-VERIFICATION.md#4-2026-12-25-la02) 新进程重开 UUID 与独立读取的身份一致 | 接入发布与恢复，核验升级、授权、转发与目标基线 |
+| [DEV-01](ACCEPTANCE-MATRIX.md#dev-01) | 设备身份与来源记录 | Core | 部分实现 | 受阻 | [DEV-01-01 身份层复验](evidence/DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验)覆盖并发初始化、改名、来源冻结和引用隔离。[LA02 DEV-01-03](evidence/DEV-01-VERIFICATION.md#4-2026-12-25-la02) 新进程重开 UUID 与独立读取的身份一致。[复验](evidence/DEV-01-VERIFICATION.md#5-2026-12-25-la02-复验) 合入组合复验设备 UUID 稳定 | 接入发布与恢复，核验升级、授权、转发与目标基线 |
 | [DEV-02](ACCEPTANCE-MATRIX.md#dev-02) | 本机环境与任务时间 | Core | 待实现 | 受阻 | 无按设备记录成功时间或选择本机环境的逻辑 | 核对切换前后的时间、配置及实际执行环境 |
 
 ### PRJ 项目与会话归属

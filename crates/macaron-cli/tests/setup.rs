@@ -233,11 +233,12 @@ impl Site {
         assert_eq!(before, tree(&self.0));
         format!("{}=save", item["id"].as_str().unwrap())
     }
-    fn reject(&self, answer: &str) {
+    fn reject(&self, answer: &str) -> Value {
         let before = tree(&self.0);
         let out = self.command().args(["--confirm", answer]).output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
-        assert_eq!(before, tree(&self.0))
+        assert_eq!(before, tree(&self.0));
+        serde_json::from_slice(&out.stdout).unwrap()
     }
     fn save(&self) -> Value {
         let out = self
@@ -291,7 +292,10 @@ fn stale_cancel_and_locked_preserve_trees() {
     let s = Site::new();
     let path = s.0.join("target");
     let answer = s.ask();
-    s.reject(&answer.replace("=save", "=cancel"));
+    assert!(s
+        .reject(&answer.replace("=save", "=cancel"))
+        .get("confirmations")
+        .is_none());
     s.reject("old=save");
     let lock = File::open(&path).unwrap();
     lock.try_lock().unwrap();
@@ -300,10 +304,19 @@ fn stale_cancel_and_locked_preserve_trees() {
     fs::rename(&path, s.0.join("old")).unwrap();
     fs::create_dir(&path).unwrap();
     mode(&path, 0o700);
-    s.reject(&answer);
-    let fresh = s.ask();
+    let changed = s.reject(&answer);
+    let item = &changed["confirmations"][0];
+    let fresh = format!("{}=save", item["id"].as_str().unwrap());
+    assert_ne!(fresh, answer);
+    assert_eq!(item["options"][0]["value"], "save");
+    assert_eq!(changed["success"], false);
+    assert!(item["question"].as_str().unwrap().contains("明文"));
+    assert!(s
+        .reject(&fresh.replace("=save", "=cancel"))
+        .get("confirmations")
+        .is_none());
     fs::write(path.join("old"), "SECRET").unwrap();
-    s.reject(&fresh);
+    assert!(s.reject(&fresh).get("confirmations").is_none());
 }
 #[test]
 fn simultaneous_answers_commit_once() {
@@ -401,4 +414,44 @@ fn failed_comparison_creation_preserves_original_target() {
     assert_eq!(tree(&target), before);
     s.json(&[], 1);
     s.reject(&answer);
+}
+
+#[test]
+fn missing_source_must_not_alias_future_config() {
+    let s = Site::new();
+    let before = tree(&s.0);
+    let answer = s.ask();
+    let source = s.0.join("home/.MACARON");
+    for flags in [vec![], vec!["--dry-run"], vec!["--confirm", &answer]] {
+        let out = s
+            .command()
+            .env("CODEX_HOME", &source)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(v.get("confirmations").is_none());
+        assert!(!source.exists());
+        assert_eq!(before, tree(&s.0))
+    }
+}
+#[test]
+fn renewed_answer_can_save_only_after_new_decision() {
+    let s = Site::new();
+    let answer = s.ask();
+    let path = s.0.join("target");
+    fs::rename(&path, s.0.join("old")).unwrap();
+    fs::create_dir(&path).unwrap();
+    mode(&path, 0o700);
+    let changed = s.reject(&answer);
+    let id = changed["confirmations"][0]["id"].as_str().unwrap();
+    let out = s
+        .command()
+        .args(["--confirm", &format!("{id}=save")])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(s.json(&[], 0)["data"]["configured"], true);
+    assert_eq!(fs::read_dir(s.0.join("old")).unwrap().count(), 0)
 }

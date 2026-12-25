@@ -10,7 +10,7 @@ Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/Q
 
 macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的 APFS 或 HFS 空目录，与来源和配置目录相互独立。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。
 
-[本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实空目录后保存。取消不写入。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
+[本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实空目录后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
 
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 

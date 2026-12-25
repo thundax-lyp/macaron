@@ -204,6 +204,14 @@ pub fn configure(
     {
         return Err(UNSAFE);
     }
+    // A missing leaf cannot be canonicalized. Under HOME reserve all
+    // ASCII case variants and fail closed on unknown Unicode equivalences.
+    if source.parent() == Some(home) {
+        let leaf = source.file_name().and_then(|n| n.to_str()).ok_or(UNSAFE)?;
+        if leaf.eq_ignore_ascii_case(".macaron") || (!leaf.is_ascii() && absent(source)?) {
+            return Err(UNSAFE);
+        }
+    }
     let mut config_lock = if absent(&dir)? {
         None
     } else {
@@ -303,14 +311,18 @@ pub fn configure(
     let Some(answer) = answer else {
         return Ok(Outcome::Candidate(token(now)?));
     };
-    let time = answer
-        .split_once('-')
-        .and_then(|(t, _)| t.parse().ok())
-        .ok_or(STALE)?;
+    let id = answer.strip_suffix("=save").ok_or(STALE)?;
+    let (issued, digest) = id.split_once('-').ok_or(STALE)?;
+    let time = issued.parse::<u64>().map_err(|_| STALE)?;
     if !(now.saturating_sub(300)..=now).contains(&time)
-        || answer != format!("{}=save", token(time)?)
+        || issued != time.to_string()
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Err(STALE);
+    }
+    if id != token(time)? {
+        return Ok(Outcome::Candidate(token(now)?));
     }
     if config_lock.is_none() {
         mkdir(&dir)?;
