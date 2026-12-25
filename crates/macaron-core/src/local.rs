@@ -74,6 +74,7 @@ struct Record {
 
 pub struct Local {
     root: PathBuf,
+    configured: Option<(File, PathBuf)>,
     interrupt: bool,
     lose_ack: bool,
 }
@@ -119,6 +120,7 @@ impl Local {
         check_directory(&root)?;
         Ok(Self {
             root,
+            configured: None,
             interrupt: false,
             lose_ack: false,
         })
@@ -164,7 +166,21 @@ impl Local {
         )
     }
 
+    // Only the checked setup pair is outside the publication namespace.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn configured(&mut self, dir: File, key: &Key, bytes: &[u8]) -> Result<()> {
+        let r = self.read_ref("repository")?;
+        if r.version != 1 || &r.object != key || self.get(key)? != bytes {
+            return Err(Error::Denied);
+        }
+        self.configured = Some((dir, self.object(key)?));
+        Ok(())
+    }
+
     fn writer(&self) -> Result<File> {
+        if let Some((dir, _)) = &self.configured {
+            return dir.try_clone().map_err(failure);
+        }
         check_directory(&self.root)?;
         let dir = File::open(&self.root).map_err(failure)?;
         dir.lock().map_err(failure)?;
@@ -215,6 +231,16 @@ impl ObjectStore for Local {
 
     fn is_empty(&self) -> Result<bool> {
         check_directory(&self.root)?;
+        if let Some((_, object)) = &self.configured {
+            let reference = self.reference("repository")?;
+            for entry in fs::read_dir(&self.root).map_err(failure)? {
+                let path = entry.map_err(failure)?.path();
+                if &path != object && path != reference {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         Ok(fs::read_dir(&self.root)
             .map_err(failure)?
             .next()
@@ -286,3 +312,6 @@ impl Storage for Local {
         Ok(self.put(&Key::Archive(revision.clone()), content)?)
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod checks;

@@ -1,6 +1,8 @@
 //! Single-project Local catalog. Bind the trusted store and Scope to the
 //! current principal outside the archive. Never infer authorization from a
 //! catalog, query, captured metadata or the presence of a blob.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod formal;
 pub mod published;
 
 use crate::{
@@ -595,6 +597,9 @@ fn prepare(
             versions: vec![],
         },
         Some(n) => {
+            if store.get(&Key::Named(INTENT.into()))? != intent {
+                return Err(Error::Denied);
+            }
             let c = catalog(store, scope)?;
             if c.versions.len() as u64 != n || c.versions.iter().any(|v| v.snapshot == snapshot) {
                 return Err(Storage::Conflict.into());
@@ -623,7 +628,14 @@ fn prepare(
     let mut info = ProjectInfo {
         name: field(m, "name")?,
         title: field(m, "title")?,
-        roots: field(m, "roots")?,
+        roots: match m["roots"].as_array() {
+            Some(rows) if rows.iter().all(|r| r.is_object()) => Some(
+                rows.iter()
+                    .map(|r| r["path"].as_str().map(str::to_owned).ok_or(Error::Invalid))
+                    .collect::<Result<_>>()?,
+            ),
+            _ => field(m, "roots")?,
+        },
         archived: field(m, "archived")?,
     };
     let context = tag(

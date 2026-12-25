@@ -267,3 +267,60 @@ impl Journal {
         outcome
     }
 }
+
+// A dedicated Local journal covers exactly one device catalog. Its snapshot
+// UUID commits to the random batch and reviewed boundary via Intent::identity.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Intent {
+    pub(crate) fn snapshot(&self) -> uuid::Uuid {
+        uuid::Builder::from_random_bytes(self.identity[..16].try_into().unwrap()).into_uuid()
+    }
+}
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Journal {
+    pub(crate) fn reconcile(
+        path: &Path,
+        versions: &[crate::objects::VersionRef],
+    ) -> Result<(), Error> {
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut resolved = vec![];
+        for (&key, &(identity, point)) in &h.entries {
+            if matches!(point, Point::Failed | Point::Rejected) {
+                continue;
+            }
+            let intent = Intent {
+                key,
+                identity,
+                batch: String::new(),
+            };
+            let snapshot = intent.snapshot().to_string();
+            let v = versions
+                .iter()
+                .find(|v| v.snapshot == snapshot)
+                .ok_or(Error::Unknown)?;
+            if !seen.insert(snapshot) {
+                return Err(Error::IdentityMismatch);
+            }
+            match point {
+                Point::Published(hash) if hash != v.manifest.sha256 => {
+                    return Err(Error::IdentityMismatch)
+                }
+                Point::Published(_) => (),
+                _ => resolved.push((intent, v.manifest.sha256)),
+            }
+        }
+        if seen.len() != versions.len() {
+            return Err(Error::IdentityMismatch);
+        }
+        for (i, hash) in resolved {
+            h.append(&mut file, &i, Point::Published(hash))?;
+        }
+        Ok(())
+    }
+}

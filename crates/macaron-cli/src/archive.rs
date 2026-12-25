@@ -158,11 +158,36 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     }
     Some(())
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn configured(req: &Request, home: &Path) -> Option<Value> {
+    let sync = req.options.get("project")?.first()?;
+    let answers = req
+        .options
+        .get("confirm")
+        .into_iter()
+        .flatten()
+        .map(|v| v.split_once('='))
+        .collect::<Option<Vec<_>>>()?;
+    let (source, client) = crate::projects::connect()?;
+    let selection = backup::formal::Selection {
+        home,
+        source: &source,
+        key,
+        sync,
+    };
+    selection.backup(
+        &client,
+        &answers,
+        req.options.get("redaction").map(|v| v[0]),
+    )
+}
+
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let publish = req.command == "backup";
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
+            "confirm" if publish => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
             "snapshot" | "revision" if !publish => (),
@@ -180,6 +205,13 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
     private(&dir, owner, true)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if publish && dir.join("setup.json").symlink_metadata().is_ok() {
+        return configured(req, &home);
+    }
+    if req.options.contains_key("confirm") {
+        return None;
+    }
     // Provisioners take the exclusive directory lock before changing grants.
     let lock = fs::File::open(&dir).ok()?;
     if publish {
@@ -393,6 +425,20 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     let mut report = execute(&req, &mut guard)
         .ok_or("操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。")?;
     report["schemaVersion"] = json!(1);
+    if let Some(c) = report["confirmations"].get(0) {
+        let d = &report["data"];
+        eprintln!(
+            "{} 风险 {}，未检查 {}。候选 {}，跳过 {}，遮盖后仅供查询 {}。",
+            d["warning"], d["risks"], d["unchecked"], d["selected"], d["skipped"], d["queryOnly"]
+        );
+        if !req.options.contains_key("json") {
+            eprintln!(
+                "{} 追加 --confirm {}=mask 确认，或选择 cancel、defer。",
+                c["question"],
+                c["id"].as_str().unwrap()
+            );
+        }
+    }
     if req.options.contains_key("json") {
         println!("{report}")
     } else if req.command == "thread read" {

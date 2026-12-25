@@ -1,4 +1,7 @@
 #![cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "projects/publication.rs"]
+mod publication;
 use macaron_core::provider::{StdioServer, Transport};
 use serde_json::{json, Value};
 use std::{env, fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::Command};
@@ -354,7 +357,7 @@ fn bind_local() {
             &mut s,
             103 + n as u64 * 10,
             "turn/start",
-            json!({"threadId":tid,"input":[{"type":"text","text":"LA05_CANARY"}]}),
+            json!({"threadId":tid,"input":[{"type":"text","text":"LA05_CANARY password=SYNTHETIC"}]}),
         );
         loop {
             let event = s.receive().unwrap();
@@ -453,6 +456,65 @@ fn bind_local() {
         );
     }
     assert!(!home.join(".macaron/local.json").exists());
+    publication::exercise(
+        &home,
+        id,
+        selected_id.as_str().unwrap(),
+        sync,
+        cli,
+        |step| {
+            let mut s = StdioServer::spawn(&program, &source).unwrap();
+            rpc(
+                &mut s,
+                0,
+                "initialize",
+                json!({"clientInfo":{"name":"sample","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+            );
+            s.send(json!({"method":"initialized"})).unwrap();
+            if step == 1 {
+                rpc(
+                    &mut s,
+                    1,
+                    "thread/unarchive",
+                    json!({"threadId":selected_id}),
+                );
+                return;
+            }
+            let model = json!({"cwd":path,"projectId":id,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
+            let tid = if step == 2 {
+                rpc(&mut s, 2, "thread/start", model)["thread"]["id"].clone()
+            } else {
+                let mut params = model;
+                params["threadId"] = selected_id.clone();
+                rpc(&mut s, 3, "thread/resume", params);
+                selected_id.clone()
+            };
+            let picture = base.join("test.png");
+            fs::write(
+                &picture,
+                [
+                    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0,
+                    0, 1, 8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99,
+                    100, 248, 15, 0, 1, 5, 1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+                    66, 96, 130,
+                ],
+            )
+            .unwrap();
+            rpc(
+                &mut s,
+                4,
+                "turn/start",
+                json!({"threadId":tid,"input":[{"type":"text","text":"media"},{"type":"localImage","path":picture}]}),
+            );
+            loop {
+                let event = s.receive().unwrap();
+                if event["method"] == "turn/completed" && event["params"]["threadId"] == tid {
+                    assert_eq!(event["params"]["turn"]["status"], "completed");
+                    break;
+                }
+            }
+        },
+    );
     drop(s);
     fs::remove_dir_all(base).unwrap();
 }

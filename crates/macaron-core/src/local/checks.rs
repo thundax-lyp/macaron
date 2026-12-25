@@ -1,0 +1,212 @@
+use crate::{local::Local, storage::ObjectStore};
+use std::{
+    fs::{self, File},
+    io::ErrorKind,
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+pub(crate) type Result<T> = std::result::Result<T, &'static str>;
+pub(crate) const UNSAFE: &str = "请使用当前用户独占的规范绝对目录，权限设为 0700。";
+pub(crate) const ACCESS: &str =
+    "无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。";
+
+pub(crate) fn private(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata().map_err(|_| UNSAFE)?;
+    // SAFETY: geteuid takes no pointers.
+    if !m.is_dir()
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.mode() & 0o7777 != 0o700
+        || path.canonicalize().map_err(|_| UNSAFE)?.as_os_str() != path.as_os_str()
+    {
+        return Err(UNSAFE);
+    }
+    Ok(())
+}
+
+pub(crate) fn absent(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(_) => Err(ACCESS),
+    }
+}
+
+// Darwin sys/acl.h. A mode-only preview cannot reason about inherited ACEs
+// or delete_child, so accept only the absence of an extended ACL.
+#[cfg(target_os = "macos")]
+pub(crate) fn no_extended_acl(fd: libc::c_int) -> Result<()> {
+    use libc::{c_int, c_void};
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+    // SAFETY: the caller retains the open descriptor. A non-null ACL is
+    // owned by this call and released once using the matching Darwin API.
+    let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
+    if !acl.is_null() {
+        unsafe { acl_free(acl) };
+        return Err(ACCESS);
+    }
+    if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+        return Ok(());
+    }
+    Err(ACCESS)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn no_extended_acl(fd: libc::c_int) -> Result<()> {
+    for key in [c"system.posix_acl_access", c"system.posix_acl_default"] {
+        // SAFETY: valid descriptor and static NUL-terminated name; size query only.
+        if unsafe { libc::fgetxattr(fd, key.as_ptr(), std::ptr::null_mut(), 0) } != -1
+            || !matches!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ENODATA | libc::ENOTSUP)
+            )
+        {
+            return Err(ACCESS);
+        }
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn writable_local(dir: &File, _: &Path) -> Result<()> {
+    no_extended_acl(dir.as_raw_fd())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: fstatfs initializes stat on success.
+    if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(ACCESS);
+    }
+    // SAFETY: successful fstatfs above.
+    match unsafe { stat.assume_init() }.f_type as u64 {
+        0xef53 | 0x794c7630 | 0x01021994 | 0x58465342 | 0x9123683e => Ok(()),
+        _ => Err(ACCESS),
+    }
+}
+#[cfg(target_os = "macos")]
+use std::ffi::{CStr, CString};
+#[cfg(target_os = "macos")]
+pub(crate) fn writable_local(dir: &File, path: &Path) -> Result<()> {
+    use std::os::{fd::AsRawFd, macos::fs::MetadataExt as DarwinMetadata};
+    no_extended_acl(dir.as_raw_fd())?;
+    // Append-only directories allow creation but prevent replacing a reference.
+    let flags = dir.metadata().map_err(|_| ACCESS)?.st_flags();
+    if flags & (libc::UF_APPEND | libc::SF_APPEND | libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) != 0 {
+        return Err(ACCESS);
+    }
+    let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| UNSAFE)?;
+    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: live descriptor, writable statfs buffer, NUL-terminated path.
+    let info = unsafe {
+        if libc::fstatfs(dir.as_raw_fd(), buf.as_mut_ptr()) != 0
+            || libc::access(name.as_ptr(), libc::R_OK | libc::W_OK | libc::X_OK) != 0
+        {
+            return Err(ACCESS);
+        }
+        buf.assume_init()
+    };
+    // SAFETY: Darwin returns a NUL-terminated filesystem name.
+    let kind = unsafe { CStr::from_ptr(info.f_fstypename.as_ptr()) };
+    if info.f_flags & (libc::MNT_LOCAL | libc::MNT_RDONLY) as u32 != libc::MNT_LOCAL as u32
+        || !matches!(kind.to_bytes(), b"apfs" | b"hfs")
+    {
+        return Err(ACCESS);
+    }
+    Ok(())
+}
+
+pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Result<(Local, File)> {
+    private(target)?;
+    let config = home.join(".macaron");
+    // Accept an absent source leaf only under a canonical existing parent.
+    let existing = if absent(source)? {
+        source.parent().ok_or(UNSAFE)?
+    } else {
+        source
+    };
+    if !source.is_absolute()
+        || !existing.is_dir()
+        || existing.canonicalize().map_err(|_| UNSAFE)?.as_os_str() != existing.as_os_str()
+    {
+        return Err(UNSAFE);
+    }
+    for (a, b) in [(source, target), (source, &config), (&config, target)] {
+        if a.starts_with(b) || b.starts_with(a) {
+            return Err("来源、本机配置和存储目录必须相互独立。");
+        }
+    }
+    let local = Local::open(target).map_err(|_| ACCESS)?;
+    let caps = local.capabilities();
+    if !(caps.read && caps.write && caps.conditional) {
+        return Err(ACCESS);
+    }
+    let dir = File::open(target).map_err(|_| ACCESS)?;
+    dir.try_lock().map_err(|_| ACCESS)?;
+    writable_local(&dir, target)?;
+    Ok((local, dir))
+}
+
+pub(crate) const STALE: &str = "确认已失效或已取消。请重新检查目标。";
+pub(crate) const STATE: &str = "本机状态不完整或与仓库不符，请保留现场并检查配置和仓库引用。";
+pub(crate) type Comparison = fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>;
+
+pub(crate) fn lock(path: &Path) -> Result<File> {
+    private(path)?;
+    let file = File::open(path).map_err(|_| ACCESS)?;
+    file.try_lock().map_err(|_| ACCESS)?;
+    writable_local(&file, path)?;
+    Ok(file)
+}
+pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
+    for f in fs::read_dir(dir).map_err(|_| STATE)? {
+        let path = f.map_err(|_| STATE)?.path();
+        ensure_file(&path)?;
+    }
+    Ok(())
+}
+pub(crate) fn ensure_file(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata().map_err(|_| STATE)?;
+    // SAFETY: geteuid takes no pointers.
+    if !m.is_file()
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.nlink() != 1
+        || m.mode() & 0o7777 != 0o600
+    {
+        return Err(STATE);
+    }
+    no_extended_acl(File::open(path).map_err(|_| STATE)?.as_raw_fd())
+}
+pub(crate) fn metadata(dataset: Uuid) -> (Key, Vec<u8>) {
+    (
+        Key::Named(dataset.to_string()),
+        json!({"dataset":dataset,"version":1,"encrypted":false})
+            .to_string()
+            .into_bytes(),
+    )
+}
+pub(crate) fn read_setup(path: &Path) -> Result<Value> {
+    ensure_file(path)?;
+    let raw = fs::read(path).map_err(|_| STATE)?;
+    let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
+    if c.to_string().as_bytes() != raw {
+        return Err(STALE);
+    }
+    Ok(c)
+}
+pub(crate) fn fingerprint(path: &Path) -> Result<Value> {
+    let m = path.symlink_metadata().map_err(|_| STALE)?;
+    if !m.is_dir() || path.canonicalize().map_err(|_| STALE)?.as_os_str() != path.as_os_str() {
+        return Err(STALE);
+    }
+    Ok(json!([
+        path,
+        m.dev(),
+        m.ino(),
+        m.created().map_err(|_| STALE)?
+    ]))
+}
+use crate::storage::Key;
+use serde_json::{json, Value};
+use std::os::fd::AsRawFd;
+use uuid::Uuid;
