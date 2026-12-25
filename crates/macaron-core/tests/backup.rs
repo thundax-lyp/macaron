@@ -263,6 +263,8 @@ fn refusal_and_gaps() {
 }
 
 struct Inject {
+    gets: std::cell::RefCell<Vec<Key>>,
+    heads: std::cell::RefCell<Vec<Reference>>,
     inner: Local,
     puts: usize,
     swaps: usize,
@@ -275,10 +277,13 @@ impl ObjectStore for Inject {
         self.inner.is_empty()
     }
     fn get(&self, key: &Key) -> Result<Vec<u8>, Fault> {
+        self.gets.borrow_mut().push(key.clone());
         self.inner.get(key)
     }
     fn read_ref(&self, name: &str) -> Result<Reference, Fault> {
-        self.inner.read_ref(name)
+        let head = self.inner.read_ref(name)?;
+        self.heads.borrow_mut().push(head.clone());
+        Ok(head)
     }
     fn put(&mut self, key: &Key, b: &[u8]) -> Result<(), Fault> {
         self.puts += 1;
@@ -303,6 +308,8 @@ fn failure_race_and_lost_ack() {
     let old = first.version.unwrap();
     let mut store = Inject {
         inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
         puts: 0,
         swaps: 0,
     };
@@ -436,6 +443,8 @@ fn retry_first_publication() {
     let s = scope(d.source().id());
     let mut store = Inject {
         inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
         puts: 0,
         swaps: 0,
     };
@@ -552,6 +561,8 @@ fn first_race_and_unknown() {
     let s = scope(d.source().id());
     let mut winner = Inject {
         inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
         puts: 4,
         swaps: 0,
     };
@@ -896,6 +907,131 @@ fn escaped_metadata_offline() {
         let read = reader::read(&store, &grant.source, |_| Ok(grant.clone())).unwrap();
         assert!(read.masked && read.records.is_empty());
     }
+}
+
+#[test]
+fn published_handles_recheck_policy_and_shared_assets() {
+    use published::Published;
+    use std::{cell::Cell, num::NonZeroUsize};
+    let (identity, dir) = (Dir::new(), Dir::new());
+    let device = identity.device();
+    let id = device.source().id();
+    let publish = |expected, text| {
+        let out = save(&mut dir.open(), request(&device, expected), text).unwrap();
+        out.version.unwrap().snapshot
+    };
+    let (a, b) = (publish(None, "first"), publish(Some(1), "second"));
+    let store = dir.open();
+    let before = (dir.files(), identity.files());
+    let live = Cell::new(true);
+    let current = || live.get();
+    let view = Published::new(&store, scope(id), &["a"], &current);
+    assert_eq!(view.list("a").unwrap(), [a.clone(), b.clone()]);
+    let denied = Err(Access::Denied);
+    assert_eq!(view.list("b"), denied);
+    assert!(view.open("b", &a).is_err());
+    assert!(view.open("a", &Uuid::new_v4().to_string()).is_err());
+    let (mut sync, mut project, mut dataset) = (scope(id), scope(id), scope(id));
+    sync.sync_id = "other";
+    project.native_project = "elsewhere";
+    dataset.dataset = "other";
+    for other in [sync, project, dataset, scope(Uuid::new_v4())] {
+        let wrong = Published::new(&store, other, &["a"], &current);
+        assert_eq!(wrong.list("a"), denied);
+        assert!(wrong.open("a", &a).is_err());
+    }
+    let restricted = Published::new(&store, scope(id), &[], &current);
+    assert_eq!(restricted.list("a"), denied);
+    assert!(restricted.open("a", &a).is_err());
+
+    let size = NonZeroUsize::new(1).unwrap();
+    let (old, first) = view.open("a", &a).unwrap();
+    let (_, second) = view.open("a", &b).unwrap();
+    assert_eq!(first.info.turns.unwrap().len(), 2);
+    assert_eq!(second.reading.records[1].event["item"]["text"], "second");
+    let page = old.first(size).unwrap();
+    assert_eq!(page.records.len(), 1);
+    assert_eq!(page.records[0].event["turnId"], "0");
+    let end = page.next.unwrap().resume(size).unwrap();
+    assert!(end.next.is_none());
+    assert_eq!(end.records[0].event["item"]["text"], "first");
+    assert_eq!(old.attachment(0, 0).unwrap().blob, ObjectRef::seal(&png()));
+    assert!(old.attachment(1, 0).is_err());
+    let cursor = old.first(size).unwrap().next.unwrap();
+    live.set(false);
+    assert_eq!(view.list("a"), denied);
+    assert!(view.open("a", &a).is_err());
+    assert!(old.read().is_err());
+    assert!(old.attachment(0, 0).is_err());
+    assert!(cursor.resume(size).is_err());
+    assert_eq!((dir.files(), identity.files()), before);
+
+    live.set(true);
+    let checks = Cell::new(0);
+    let revoke = || {
+        checks.set(checks.get() + 1);
+        checks.get() < 4
+    };
+    assert!(Published::new(&store, scope(id), &["a"], &revoke)
+        .open("a", &a)
+        .is_err());
+    assert_eq!(checks.get(), 4);
+    let cursor = old.first(size).unwrap().next.unwrap();
+    let files = dir.files();
+    let (name, _) = files.iter().find(|(_, bytes)| *bytes == png()).unwrap();
+    fs::write(dir.0.join(name), b"damaged").unwrap();
+    let before = dir.files();
+    assert_eq!(view.list("a"), Err(Access::Denied));
+    assert!(old.read().is_err());
+    assert!(old.attachment(0, 0).is_err());
+    assert!(cursor.resume(size).is_err());
+    assert_eq!(dir.files(), before);
+}
+
+#[test]
+fn published_list_reads_catalog_once_and_rechecks_head() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let device = home.device();
+    let id = device.source().id();
+    let store = Inject {
+        inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
+        puts: 0,
+        swaps: 0,
+    };
+    let mut ids = Vec::new();
+    for n in 0..5 {
+        let r = request(&device, (n > 0).then_some(n));
+        let v = save(&mut dir.open(), r, &format!("reply-{n}")).unwrap();
+        ids.push(v.version.unwrap().snapshot);
+        store.gets.borrow_mut().clear();
+        store.heads.borrow_mut().clear();
+        let view = published::Published::new(&store, scope(id), &["a"], &|| true);
+        assert_eq!(view.list("a").unwrap(), ids);
+        let heads = store.heads.borrow();
+        let reads = store.gets.borrow();
+        assert_eq!(reads.iter().filter(|k| **k == heads[0].object).count(), 1);
+        assert_eq!(heads.len(), 2);
+        assert_eq!(heads[0], heads[1]);
+    }
+    store.gets.borrow_mut().clear();
+    let current = || store.gets.borrow().len() < 2;
+    let view = published::Published::new(&store, scope(id), &["a"], &current);
+    assert_eq!(view.list("a"), Err(Access::Denied));
+    assert_eq!(store.gets.borrow().len(), 2);
+    store.gets.borrow_mut().clear();
+    let advanced = std::cell::Cell::new(false);
+    let current = || {
+        if !store.gets.borrow().is_empty() && !advanced.replace(true) {
+            save(&mut dir.open(), request(&device, Some(5)), "next").unwrap();
+        }
+        true
+    };
+    let view = published::Published::new(&store, scope(id), &["a"], &current);
+    assert_eq!(view.list("a"), Err(Access::Denied));
+    assert!(advanced.get());
+    assert_eq!(versions(&dir.open(), &scope(id)).unwrap().len(), 6);
 }
 
 fn preview(store: &mut dyn ObjectStore, r: Request, p: &Project) -> Box<Preview> {
