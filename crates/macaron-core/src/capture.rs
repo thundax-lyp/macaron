@@ -77,13 +77,14 @@ fn items(row: &Value) -> Checked<&Vec<Value>> {
 
 impl<T: Transport> Client<T> {
     fn pages(&self, method: &'static str, args: Value) -> Checked<Vec<Value>> {
-        self.guarded_pages(method, args, &|| Ok(()))
+        self.guarded_pages(method, args, &|| Ok(()), |_, _, _| Ok(()))
     }
     fn guarded_pages(
         &self,
         method: &'static str,
         mut args: Value,
         check: &dyn Fn() -> Checked<()>,
+        mut validate: impl FnMut(usize, &[Value], bool) -> Checked<()>,
     ) -> Checked<Vec<Value>> {
         let mut cursors = HashSet::new();
         let mut rows = Vec::new();
@@ -95,6 +96,16 @@ impl<T: Transport> Client<T> {
                 .inspect(method, args.clone())
                 .map_err(|_| Gap::Unavailable(method))?;
             let data = page["data"].as_array().ok_or(Gap::Malformed(method))?;
+            let more = match page.get("nextCursor") {
+                Some(Value::Null) => false,
+                Some(Value::String(next))
+                    if !next.is_empty() && !data.is_empty() && cursors.insert(next.clone()) =>
+                {
+                    true
+                }
+                _ => return Err(Gap::Cursor(method)),
+            };
+            validate(rows.len(), data, more)?;
             for row in data {
                 let entity = if method == "thread/items/list" {
                     &row["item"]
@@ -106,15 +117,10 @@ impl<T: Transport> Client<T> {
                 }
                 rows.push(row.clone());
             }
-            match page.get("nextCursor") {
-                Some(Value::Null) => return Ok(rows),
-                Some(Value::String(next))
-                    if !next.is_empty() && !data.is_empty() && cursors.insert(next.clone()) =>
-                {
-                    args["cursor"] = json!(next);
-                }
-                _ => return Err(Gap::Cursor(method)),
+            if !more {
+                return Ok(rows);
             }
+            args["cursor"] = page["nextCursor"].clone();
         }
         Err(Gap::Cursor(method))
     }
@@ -267,7 +273,23 @@ impl<T: Transport> Client<T> {
             "thread/turns/list",
             json!({
                 "threadId":key,"sortDirection":if reverse {"desc"}else{"asc"},"itemsView":"full","deferImages":false
-            }), &check,
+            }),
+            &check,
+            |_, data, _| {
+                for turn in data {
+                    if turn.get("itemsView").is_some_and(|v| v != "full")
+                        || !turn["metadata"]["nextCursor"].is_null()
+                        || !matches!(
+                            turn["status"].as_str(),
+                            Some("completed" | "failed" | "interrupted")
+                        )
+                    {
+                        return Err(Gap::PartialView);
+                    }
+                    items(turn)?;
+                }
+                Ok(())
+            },
         )?;
         if reverse {
             turns.reverse()
@@ -277,35 +299,33 @@ impl<T: Transport> Client<T> {
         }
         let mut entries = Vec::new();
         for turn in &turns {
-            if turn.get("itemsView").is_some_and(|v| v != "full")
-                || !turn["metadata"]["nextCursor"].is_null()
-                || !matches!(
-                    turn["status"].as_str(),
-                    Some("completed" | "failed" | "interrupted")
-                )
-            {
-                return Err(Gap::PartialView);
-            }
             let tid = id(turn)?;
+            let expected = items(turn)?;
             let page = self.guarded_pages(
                 "thread/items/list",
                 json!({
                     "threadId":key,"turnId":tid,"sortDirection":"asc","deferImages":false
                 }),
                 &check,
+                |offset, data, more| {
+                    let end = offset + data.len();
+                    if end > expected.len() || more != (end < expected.len()) {
+                        return Err(Gap::MissingHistory);
+                    }
+                    for (entry, item) in data.iter().zip(&expected[offset..end]) {
+                        if entry["turnId"] != tid
+                            || &entry["item"] != item
+                            || !item["type"].is_string()
+                        {
+                            return Err(Gap::MissingHistory);
+                        }
+                        if entry.get("outputDeferred").is_some_and(|v| v != false) {
+                            return Err(Gap::PartialView);
+                        }
+                    }
+                    Ok(())
+                },
             )?;
-            let expected = items(turn)?;
-            if page.len() != expected.len() {
-                return Err(Gap::MissingHistory);
-            }
-            for (entry, item) in page.iter().zip(expected) {
-                if entry["turnId"] != tid || &entry["item"] != item || !item["type"].is_string() {
-                    return Err(Gap::MissingHistory);
-                }
-                if entry.get("outputDeferred").is_some_and(|v| v != false) {
-                    return Err(Gap::PartialView);
-                }
-            }
             entries.push(page);
         }
         let legacy = match metadata.get("historyMode").map(Value::as_str) {
@@ -461,13 +481,16 @@ impl<T: Transport> Client<T> {
                         "sourceKinds":SOURCES
                     }),
                     &check,
+                    |_, data, _| {
+                        for row in data {
+                            if row["projectId"] != project || !seen.insert(id(row)?.to_owned()) {
+                                return Err(Gap::WrongIdentity);
+                            }
+                        }
+                        Ok(())
+                    },
                 )?;
-                for row in rows {
-                    if row["projectId"] != project || !seen.insert(id(&row)?.to_owned()) {
-                        return Err(Gap::WrongIdentity);
-                    }
-                    result.push((archived, row));
-                }
+                result.extend(rows.into_iter().map(|row| (archived, row)));
             }
             Ok(result)
         };

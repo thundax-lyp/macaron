@@ -4,9 +4,9 @@
 
 ## 业务需求
 
-- [BKP-02-02 LA05](BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝，正式验收受阻。
-- [PRJ-03-02 LA05](PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除，正式验收受阻。
-- [SEL-01-02 LA05](SEL-01-VERIFICATION.md#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览，正式验收受阻。
+- [分页复验 BKP-02-02](BKP-02-VERIFICATION.md#16-2026-12-25-la05-分页复验) 异常页立即停读。[BKP-02-02 LA05](BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝，正式验收受阻。
+- [分页复验 PRJ-03-02](PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页立即停读。[PRJ-03-02 LA05](PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除，正式验收受阻。
+- [分页复验 SEL-01-02](SEL-01-VERIFICATION.md#8-2026-12-25-la05-分页复验) 异常页立即停读。[SEL-01-02 LA05](SEL-01-VERIFICATION.md#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览，正式验收受阻。
 - [ENT-01 可用的产品入口](ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-01-03 客户端层及 [ENT-01-02 安装与 ENT-01-03 启动器](ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)、[ENT-01-03 本机服务](ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)本层通过，正式验收受阻。 [ENT-01-01 B16](ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误，缺真实 Skill、恢复与同步。 [B16 返修复验](ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。
 - [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · [CLI 能力与未发布结果](ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)、ENT-02-03 入口层及 [ENT-02-01 受控生命周期](ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过，正式验收受阻。 · [LA01 本机预览](ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验)
 - [ENT-03 已确认的操作决定](ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-03-01 授权层通过，正式验收受阻。 [LA07 ENT-03-01 组合复验](SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖候选变化、取消、暂缓及版本复用免确认。 · [LA02 ENT-03-01](ENT-03-VERIFICATION.md#8-2026-12-25-la02) 取消、换目录与并发答复不会重复提交 · [复验](ENT-03-VERIFICATION.md#9-2026-12-25-la02-复验) 空目录替换后重新提问，旧答复不写入 · [LA02 主线整合](ENT-03-VERIFICATION.md#10-2026-12-25-la02-主线整合) · [ENT-03-01 LA04](ENT-03-VERIFICATION.md#11-2026-12-25-la04)、[改选失败](ENT-03-VERIFICATION.md#15-2026-12-25-la04-改选失败)、[候选恢复](ENT-03-VERIFICATION.md#14-2026-12-25-la04-候选恢复)及[确认失效复验](ENT-03-VERIFICATION.md#12-2026-12-25-la04-复验)及[离线暂缓](ENT-03-VERIFICATION.md#13-2026-12-25-la04-离线暂缓) 确认后保存一次，暂缓、目录替换、锁冲突与重复答复均未成功提交

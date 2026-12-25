@@ -75,7 +75,7 @@
 |---|---|---|---|---|---|---|
 | [PRJ-01](ACCEPTANCE-MATRIX.md#prj-01) | 项目当前版本 | Core | 待实现 | 受阻 | 无项目版本索引和局部更新 | 对照各端项目列表、成员与版本时间 |
 | [PRJ-02](ACCEPTANCE-MATRIX.md#prj-02) | Default 会话集合 | Core | 待实现 | 受阻 | 无 Default 归类和绑定 | 核对归类、单选、归档和原生关联结果 |
-| [PRJ-03](ACCEPTANCE-MATRIX.md#prj-03) | 唯一的会话归属 | Core | 部分实现 | 受阻 | [LA05](evidence/PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除。无归属变更协调 | 核对逻辑 ID 仅有一个归属，历史仍在 |
+| [PRJ-03](ACCEPTANCE-MATRIX.md#prj-03) | 唯一的会话归属 | Core | 部分实现 | 受阻 | [分页复验](evidence/PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除。无归属变更协调 | 核对逻辑 ID 仅有一个归属，历史仍在 |
 | [PRJ-04](ACCEPTANCE-MATRIX.md#prj-04) | 本机组织偏好 | RPC | 部分实现 | 受阻 | [PRJ-04-01 Core](evidence/PRJ-04-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)四组合持久化，关闭字段停止比较，重开重新判断分歧 | 补 RPC 省参调用、服务重启和两端宿主展示及写回 |
 
 ### BND 项目绑定与路径映射
@@ -90,7 +90,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [SEL-01](ACCEPTANCE-MATRIX.md#sel-01) | 任务项目集合 | RPC | 部分实现 | 受阻 | [LA05](evidence/SEL-01-VERIFICATION.md#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览。[SEL-01-04 LA04](evidence/SEL-01-VERIFICATION.md#4-2026-12-25-la04)、[候选恢复](evidence/SEL-01-VERIFICATION.md#6-2026-12-25-la04-候选恢复)及[确认失效复验](evidence/SEL-01-VERIFICATION.md#5-2026-12-25-la04-复验) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变。[SEL-01-02 LA03](evidence/SEL-01-VERIFICATION.md#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，交互与无人值守枚举均不写选择。尚无多项目去重和正式采集 | 比较预览、实际处理和未选项目状态 |
+| [SEL-01](ACCEPTANCE-MATRIX.md#sel-01) | 任务项目集合 | RPC | 部分实现 | 受阻 | [分页复验](evidence/SEL-01-VERIFICATION.md#8-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/SEL-01-VERIFICATION.md#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览。[SEL-01-04 LA04](evidence/SEL-01-VERIFICATION.md#4-2026-12-25-la04)、[候选恢复](evidence/SEL-01-VERIFICATION.md#6-2026-12-25-la04-候选恢复)及[确认失效复验](evidence/SEL-01-VERIFICATION.md#5-2026-12-25-la04-复验) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变。[SEL-01-02 LA03](evidence/SEL-01-VERIFICATION.md#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，交互与无人值守枚举均不写选择。尚无多项目去重和正式采集 | 比较预览、实际处理和未选项目状态 |
 | [SEL-02](ACCEPTANCE-MATRIX.md#sel-02) | 单会话可移植副本 | Core | 待实现 | 受阻 | 无单会话裁剪和依赖收集 | 核对导出内容与目标端新增成员 |
 | [SEL-03](ACCEPTANCE-MATRIX.md#sel-03) | 已授权来源集合 | RPC | 待实现 | 受阻 | 无来源授权筛选和临时选择 | 核对读取范围、默认源与发布位置 |
 
@@ -99,7 +99,7 @@
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
 | [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [B16 返修复验](evidence/BKP-01-VERIFICATION.md#13-2026-12-24-b16-返修复验)取消后仓库文件及设备引用不变。[全跳过保护](evidence/BKP-01-VERIFICATION.md#14-2026-12-24-cli-全跳过保护)确认旧版不变、不返回新快照 ID。[BKP-01-01 B16](evidence/BKP-01-VERIFICATION.md#12-2026-12-24-b16-本地命令)单项目两版独立发布、重复不写、部分完成与离线读回。[BKP-01-01 元数据遮盖复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、转义元数据按 JSON 字节数遮盖、两版离线副本读回、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | 接入真实宿主采集和正式配置，在第二台断网设备独立选读两版，补 BKP-01-02 增量导出与恢复 |
-| [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [LA05](evidence/BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝。[LA09](evidence/QRY-01-VERIFICATION.md#la09-bkp-02-01) 验证断网索引降级、必需段与附件损坏拒读。[目录复验](evidence/QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍逐版校验内容。[BKP-02-01 空附件复验](evidence/BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验)（`7e66f0d`）仅 Core 引用层通过。合法空附件通过，测试调用方按报告阻止八组损坏样本推进，仅缺 Message Index 时保留原文可读性。[BKP-02-02 采集复验](evidence/BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)覆盖合成活动、归档、已知零轮与分页缺口。[BKP-02-01 分段复验](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)验证有序重建、必需依赖阻断与问答索引降级。[Linux Core 预览](evidence/BKP-02-VERIFICATION.md#11-2026-12-25-la06-内嵌媒体预览)8 处引用去重为 3 份内容，独立摘要一致。[索引完好时独立缺段与截断均拒读](evidence/BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)。[整合后索引降级与必需段拒读通过](evidence/BKP-02-VERIFICATION.md#13-2026-12-25-la09-读取整合复验)。[四组索引与必需段故障复验通过](evidence/BKP-02-VERIFICATION.md#14-2026-12-25-la09-配置整合) | 核实原生有效历史和来源覆盖，接入真实资源、发布与恢复，核对目标及基线不变，补验资源复用、压缩还原和继承位置 |
+| [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [分页复验](evidence/BKP-02-VERIFICATION.md#16-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝。[LA09](evidence/QRY-01-VERIFICATION.md#la09-bkp-02-01) 验证断网索引降级、必需段与附件损坏拒读。[目录复验](evidence/QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍逐版校验内容。[BKP-02-01 空附件复验](evidence/BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验)（`7e66f0d`）仅 Core 引用层通过。合法空附件通过，测试调用方按报告阻止八组损坏样本推进，仅缺 Message Index 时保留原文可读性。[BKP-02-02 采集复验](evidence/BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)覆盖合成活动、归档、已知零轮与分页缺口。[BKP-02-01 分段复验](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)验证有序重建、必需依赖阻断与问答索引降级。[Linux Core 预览](evidence/BKP-02-VERIFICATION.md#11-2026-12-25-la06-内嵌媒体预览)8 处引用去重为 3 份内容，独立摘要一致。[索引完好时独立缺段与截断均拒读](evidence/BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)。[整合后索引降级与必需段拒读通过](evidence/BKP-02-VERIFICATION.md#13-2026-12-25-la09-读取整合复验)。[四组索引与必需段故障复验通过](evidence/BKP-02-VERIFICATION.md#14-2026-12-25-la09-配置整合) | 核实原生有效历史和来源覆盖，接入真实资源、发布与恢复，核对目标及基线不变，补验资源复用、压缩还原和继承位置 |
 
 ### RST 恢复与增量引入
 

@@ -490,3 +490,34 @@ fn preview_rejects_lost_pages_and_scope_drift() {
     let client = Client::connect_capture(rpc(rows)).unwrap();
     assert_eq!(client.preview_project("p", |_| Ok(())), Err(Gap::Changed));
 }
+
+#[test]
+fn invalid_first_page_is_the_last_request() {
+    let mut excess = Vec::new();
+    for (i, field, value) in [
+        (2, "projectId", json!("other")),
+        (9, "itemsView", json!("summary")),
+        (12, "turnId", json!("other")),
+        (12, "item", json!({"id":"wrong","type":"userMessage"})),
+        (12, "outputDeferred", json!(true)),
+    ] {
+        let mut rows = preview_rows();
+        rows[i]["data"][0][field] = value;
+        rows[i]["nextCursor"] = json!("more");
+        let server = rpc(rows);
+        let sent = server.sent.clone();
+        let client = Client::connect_capture(server).unwrap();
+        assert!(client.preview_project("p", |_| Ok(())).is_err());
+        let calls = sent.borrow();
+        let method = match i {
+            2 => "thread/list",
+            9 => "thread/turns/list",
+            _ => "thread/items/list",
+        };
+        assert_eq!(calls[i + 2]["method"], method);
+        if calls.len() != i + 3 {
+            excess.push((field, calls.len(), i + 3));
+        }
+    }
+    assert!(excess.is_empty(), "{excess:?}");
+}
