@@ -7,6 +7,10 @@ fn main() -> ExitCode {
     let mut status = 0;
     let code = macaron_cli::run(&args, |request| {
         #[cfg(unix)]
+        if request.command == "project list" {
+            return macaron_cli::projects::run(request);
+        }
+        #[cfg(unix)]
         if matches!(request.command, "backup" | "thread read") {
             status = macaron_cli::archive::run(request)?;
             return Ok(());

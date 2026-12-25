@@ -7,6 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | BND-01-01 | macOS Local | 受阻 | [Core 补证](#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
+| BND-01-03 | macOS CLI 本机候选 | 受阻 | [LA03](#9-2026-12-25-la03) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致 | 未验证跨机绑定、改名和再次同步 |
 
 ## 2. 2026-12-24 B07 Core
 
@@ -66,3 +67,13 @@
 ## 8. 2026-12-24 B07 风险复核整合
 
 被测提交 a3c8822de015bbe069b10b56a0bde804baffca72，主线新增风险复核，两模块自动注册，依赖锁及 B07 代码不变。按[首轮](#2-2026-12-24-b07-core)条件和命令复跑 BND-01-01，定向 5 项重复通过，工作区 106 项通过，parent.rs 1 项忽略，6 个目标零测试，0 失败。构建、Clippy 与仓库检查通过。推荐、拒绝和[改绑](#4-2026-12-24-b07-改绑复验)断言一致，重开确认新目标与旧根失效，RPC 仍受阻。
+
+## 9. 2026-12-25 LA03
+
+[BND-01-03](../ACCEPTANCE-MATRIX.md#bnd-01-03) · TEST-04 · CLI 补证。预期及实测一致，同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致。未验证跨机绑定、改名和再次同步，正式验收受阻。
+
+基线 e647eaf，代码与测试树 091f3860f4ecc369996e8041dd6050a2a0a0b972，macOS 26.5.1 arm64，pnpm 12.15.0。独立临时 CODEX_HOME，三个不同父目录下同名 Git 仓库设置同一合成 origin。官方 0.180.0-alpha.5.1 stdio 实验接口 project/create、thread/start、thread/inject_items 各三次。首次 thread/list 未找到匹配，改用 thread/read（includeTurns=false）逐个核对 ID 和项目归属，仅用于建样。未证实列表能发现这些线程。
+
+在 crates/ 以 LA03_CODEX 指向上述二进制运行 cargo test -p macaron-cli --test projects -- --ignored，1 通过。独立 project/list 对照 project list --json --limit 1 三页，逐项核对 ID、名称和根路径，末页游标为空。真实 Provider 请求仅允许 initialize、initialized 和 project/list。CLI 无预填线程或配置，输出不含合成正文和私有元数据标记。另测 --source 被拒绝。未查询绑定、归档状态或会话计数。
+
+pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过。pnpm build:rust 通过，pnpm run test:rust 139 通过、0 失败、2 忽略（生命周期及上述实机用例）、6 个零测试目标。未跑 TypeScript 或产品验收。
