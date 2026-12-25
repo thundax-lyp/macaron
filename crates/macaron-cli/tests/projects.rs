@@ -23,6 +23,12 @@ fn rpc(s: &mut StdioServer, id: u64, method: &str, params: Value) -> Value {
 #[test]
 #[ignore = "set LA03_CODEX to an absolute official binary >= 0.179"]
 fn official_projects() {
+    for mode in [0o644, 0o645] {
+        verify_path(mode);
+    }
+}
+fn verify_path(mode: u32) {
+    use std::os::unix::fs::{symlink, PermissionsExt};
     let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
     assert!(program.is_absolute());
     let base = env::temp_dir()
@@ -45,6 +51,7 @@ fn official_projects() {
     s.send(json!({"method":"initialized"})).unwrap();
     // A non-executable file must not shadow the usable Codex later in PATH.
     fs::write(base.join("codex"), b"not executable").unwrap();
+    fs::set_permissions(base.join("codex"), fs::Permissions::from_mode(mode)).unwrap();
     let search = env::join_paths([base.as_path(), program.parent().unwrap()]).unwrap();
     let cli = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
@@ -139,6 +146,13 @@ fn official_projects() {
         }
     }
     assert!(page["data"]["nextCursor"].is_null());
+    fs::remove_file(base.join("codex")).unwrap();
+    symlink("/usr/bin/true", base.join("codex")).unwrap();
+    assert_eq!(
+        cli(&[])["success"],
+        false,
+        "failed handshake must not fall back"
+    );
     s.close();
     fs::remove_dir_all(base).unwrap();
 }

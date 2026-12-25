@@ -36,6 +36,13 @@ pub struct StdioServer {
 impl StdioServer {
     #[cfg(unix)]
     pub fn spawn(program: &Path, home: &Path) -> Result<Self, Failure> {
+        Self::spawn_if_permitted(program, home)?.ok_or_else(unavailable)
+    }
+
+    /// None only when the OS denied process creation. Setup and RPC failures
+    /// must never cause a caller to try another host.
+    #[cfg(unix)]
+    pub fn spawn_if_permitted(program: &Path, home: &Path) -> Result<Option<Self>, Failure> {
         let (socket, peer) = UnixStream::pair().map_err(|_| unavailable())?;
         let (mut stdin, stdout) = (
             socket.try_clone().map_err(|_| unavailable())?,
@@ -50,10 +57,11 @@ impl StdioServer {
         command
             .stdin(OwnedFd::from(peer.try_clone().map_err(|_| unavailable())?))
             .stdout(OwnedFd::from(peer));
-        let child = command
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| unavailable())?;
+        let child = match command.stderr(Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+            Err(_) => return Err(unavailable()),
+        };
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
         let writer = std::thread::spawn(move || {
@@ -73,13 +81,13 @@ impl StdioServer {
                 }
             }
         });
-        Ok(Self {
+        Ok(Some(Self {
             socket: Some(socket),
             child,
             input: Some(input),
             output: Some(output),
             workers: vec![writer, reader],
-        })
+        }))
     }
     pub fn pid(&self) -> u32 {
         self.child.id()

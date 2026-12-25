@@ -14,19 +14,22 @@ fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
         std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?,
         true,
     )?;
-    let program = env::split_paths(&env::var_os("PATH")?)
+    let path = env::var_os("PATH")?;
+    let server = env::split_paths(&path)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("codex"))
-        .find(|p| {
+        .filter(|p| {
             p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })?;
+        })
+        .find_map(|p| StdioServer::spawn_if_permitted(&p, &home).transpose())?
+        .ok()?;
     let limit = req
         .options
         .get("limit")
         .map_or(Some(20), |v| v[0].parse().ok())?;
     let cursor = req.options.get("cursor").map(|v| v[0]);
-    let client = Client::connect_capture(StdioServer::spawn(&program, &home).ok()?).ok()?;
+    let client = Client::connect_capture(server).ok()?;
     client.projects(home.to_str()?, limit, cursor).ok()
 }
 
