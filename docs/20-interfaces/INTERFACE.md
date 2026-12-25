@@ -10,11 +10,15 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
-同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 threadId、snapshotId、versionId 可用于 thread read。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。
+同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 `threadId` 和 `versions[0]` 中的 `snapshotId`、`versionId` 可用于 `thread read`。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。
 
 会话 ID 以 `-` 开头时，使用 `thread read --snapshot <snapshotId> --revision <versionId> [--json] -- <threadId>`。仅 `thread read` 支持此分隔符，其后必须恰有一个非空白 ID，即使是 `--json` 或 `--` 也按 ID 读取。
 
-时间条件遵循[时间范围](#时间范围)。快照列表只报告项目和创建时间范围内的不可读成员，已知创建时间落在范围外的快照不产生缺口。旧版缺失时间时显示未知，JSON 返回 null。有时间条件时排除无法判断的项，在 data.gaps 返回 id 和 reason=unknownTime，保留其他命中，退出 1。当前范围内的成员缺少图片许可或内容校验不通过时，列表省略该成员，data.gaps 仅报告 reason=unavailable，不列出其标识，保留可读项并退出 1。指定快照没有可读成员时拒绝列出会话。无缺口的空列表退出 0。翻页保持条件和页大小，快照目录固定到首查时可见的发布范围。每次重新核验授权和版本，游标失效退出 1，请从首页重新查询。
+时间条件遵循[时间范围](#时间范围)。快照列表按创建时间筛选，会话列表按指定快照中保存的来源更新时间筛选。旧版缺失时间时显示未知，JSON 返回 `null`。带时间条件时，排除时间未知的可读项，在 `data.gaps` 中返回其 `id` 和 `reason=unknownTime`，保留其他命中并退出 1。
+
+对于匹配项目中缺少图片许可或内容校验失败的成员，列表省略该成员。若已校验清单中的相应时间足以确定它在范围外，则不报告缺口。否则只报告一个匿名的 `reason=unavailable`，保留可读命中并退出 1。不得用不可读成员的标题判断是否命中。指定快照没有可读成员时拒绝列出会话。
+
+无缺口的空列表退出 0。翻页保持条件和页大小，快照目录固定到首查时可见的发布范围。每次重新核验授权和版本，游标失效退出 1，请从首页重新查询。
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
