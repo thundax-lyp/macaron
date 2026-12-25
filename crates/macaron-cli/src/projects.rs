@@ -124,7 +124,7 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
                     json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":token,"subject":id,"question":question,"options":[{"value":"bind","label":"绑定"},{"value":"cancel","label":"暂缓"}]}]})
                 )
             } else {
-                println!("{question} 五分钟内追加 --confirm {token}=bind，暂缓则不操作。")
+                println!("{question} 五分钟内追加 --confirm {token}=bind，暂缓请追加 --confirm {token}=cancel。")
             }
             Ok(1)
         }

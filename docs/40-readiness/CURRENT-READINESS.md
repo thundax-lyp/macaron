@@ -52,7 +52,7 @@
 |---|---|---|---|---|---|---|
 | [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [B16 返修复验](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。[ENT-01-01 B16](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误。[ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照。[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)通过双环回和宿主退出验证 | 接通正式 Skill、恢复同步和正式页面，补双渠道插件实装、四入口独立业务和跨版本升级复检 |
 | [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证。[CLI 复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)覆盖能力提示、全跳过和逐项失败。[LA01](evidence/ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验) 首次配置摘要和明文预览退出 0，六类非法调用退出 2 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
-| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 LA04](evidence/ENT-03-VERIFICATION.md#11-2026-12-25-la04) 确认后保存一次，暂缓、目录替换、锁冲突与重复答复均未成功提交。[ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖候选变化、取消、暂缓及版本复用免确认。[LA02 ENT-03-01](evidence/ENT-03-VERIFICATION.md#8-2026-12-25-la02) 取消、换目录与并发答复不会重复提交。[复验](evidence/ENT-03-VERIFICATION.md#9-2026-12-25-la02-复验) 空目录替换后重新提问，旧答复不写入。[主线整合](evidence/ENT-03-VERIFICATION.md#10-2026-12-25-la02-主线整合) 候选变化重问与遮盖复核分别通过 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
+| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 LA04](evidence/ENT-03-VERIFICATION.md#11-2026-12-25-la04)及[确认失效复验](evidence/ENT-03-VERIFICATION.md#12-2026-12-25-la04-复验) 确认后保存一次，暂缓、目录替换、锁冲突与重复答复均未成功提交。[ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖候选变化、取消、暂缓及版本复用免确认。[LA02 ENT-03-01](evidence/ENT-03-VERIFICATION.md#8-2026-12-25-la02) 取消、换目录与并发答复不会重复提交。[复验](evidence/ENT-03-VERIFICATION.md#9-2026-12-25-la02-复验) 空目录替换后重新提问，旧答复不写入。[主线整合](evidence/ENT-03-VERIFICATION.md#10-2026-12-25-la02-主线整合) 候选变化重问与遮盖复核分别通过 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
 
 ### CFG 配置与凭证
 
@@ -82,7 +82,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [BND-01](ACCEPTANCE-MATRIX.md#bnd-01) | 已确认的项目关联 | RPC | 部分实现 | 受阻 | [BND-01-02 LA04](evidence/BND-01-VERIFICATION.md#11-2026-12-25-la04) 缺目录不创建，重开仅列选中映射，替换来源或根后拒绝复用。[BND-01-03 LA03](evidence/BND-01-VERIFICATION.md#10-2026-12-25-la03-主线整合) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致，见[开发版接口](../20-interfaces/INTERFACE.md#session-sync-调用边界)。[BND-01-01 Core](evidence/BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
+| [BND-01](ACCEPTANCE-MATRIX.md#bnd-01) | 已确认的项目关联 | RPC | 部分实现 | 受阻 | [BND-01-02 LA04](evidence/BND-01-VERIFICATION.md#11-2026-12-25-la04)及[确认失效复验](evidence/BND-01-VERIFICATION.md#12-2026-12-25-la04-复验) 缺目录不创建，重开仅列选中映射，替换来源或根后拒绝复用。[BND-01-03 LA03](evidence/BND-01-VERIFICATION.md#10-2026-12-25-la03-主线整合) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致，见[开发版接口](../20-interfaces/INTERFACE.md#session-sync-调用边界)。[BND-01-01 Core](evidence/BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
 | [BND-02](ACCEPTANCE-MATRIX.md#bnd-02) | 逐根目录映射 | RPC | 待实现 | 受阻 | 无多根路径映射 | 逐根比对确认前后映射和未受影响项目 |
 | [BND-03](ACCEPTANCE-MATRIX.md#bnd-03) | 续聊工作目录 | Codex | 待实现 | 受阻 | 无 Provider 绑定续聊工作目录 | 核对工具实际落点、历史原路径和回传结果 |
 
@@ -90,7 +90,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [SEL-01](ACCEPTANCE-MATRIX.md#sel-01) | 任务项目集合 | RPC | 部分实现 | 受阻 | [SEL-01-04 LA04](evidence/SEL-01-VERIFICATION.md#4-2026-12-25-la04) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变。[SEL-01-02 LA03](evidence/SEL-01-VERIFICATION.md#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，交互与无人值守枚举均不写选择。尚无多项目去重和正式采集 | 比较预览、实际处理和未选项目状态 |
+| [SEL-01](ACCEPTANCE-MATRIX.md#sel-01) | 任务项目集合 | RPC | 部分实现 | 受阻 | [SEL-01-04 LA04](evidence/SEL-01-VERIFICATION.md#4-2026-12-25-la04)及[确认失效复验](evidence/SEL-01-VERIFICATION.md#5-2026-12-25-la04-复验) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变。[SEL-01-02 LA03](evidence/SEL-01-VERIFICATION.md#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，交互与无人值守枚举均不写选择。尚无多项目去重和正式采集 | 比较预览、实际处理和未选项目状态 |
 | [SEL-02](ACCEPTANCE-MATRIX.md#sel-02) | 单会话可移植副本 | Core | 待实现 | 受阻 | 无单会话裁剪和依赖收集 | 核对导出内容与目标端新增成员 |
 | [SEL-03](ACCEPTANCE-MATRIX.md#sel-03) | 已授权来源集合 | RPC | 待实现 | 受阻 | 无来源授权筛选和临时选择 | 核对读取范围、默认源与发布位置 |
 

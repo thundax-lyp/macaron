@@ -441,6 +441,27 @@ impl Context<'_> {
         let dir = self.home.join(".macaron");
         private(self.source)?;
         let identity = dir.join("identity");
+        // One outstanding prompt per locked local configuration. Consume a
+        // matching answer before checking mutable directory identities.
+        let pending = dir.join("bind.pending");
+        let invalidate = || -> Result<()> {
+            if !absent(&pending)? {
+                ensure_file(&pending)?;
+                fs::remove_file(&pending).map_err(|_| STATE)?;
+                sync(&File::open(&dir).map_err(|_| STATE)?)?;
+            }
+            Ok(())
+        };
+        if selection.sync.is_none() {
+            if let Some(answer) = selection.answer {
+                let (id, _) = answer.split_once('=').ok_or(STALE)?;
+                ensure_file(&pending).map_err(|_| STALE)?;
+                if fs::read_to_string(&pending).map_err(|_| STALE)? != id {
+                    return Err(STALE);
+                }
+            }
+            invalidate()?;
+        }
         let fingerprint = |path: &Path| -> Result<Value> {
             let m = path.symlink_metadata().map_err(|_| STALE)?;
             if !m.is_dir()
@@ -518,9 +539,10 @@ impl Context<'_> {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| STALE)?
             .as_secs();
-        let token = |time: u64| -> Result<String> {
+        let token = |time: u64, nonce: &str| -> Result<String> {
             let hash = digest(json!([
                 "bind-mask-v1",
+                nonce,
                 time,
                 data,
                 p.name,
@@ -528,10 +550,22 @@ impl Context<'_> {
                 fingerprint(self.target)?,
                 fingerprint(&identity)?
             ]));
-            Ok(format!("{time}-{hash}"))
+            Ok(format!("{time}-{nonce}-{hash}"))
         };
         let Some(answer) = selection.answer else {
-            return Ok(Outcome::Candidate(token(now)?));
+            let id = token(now, &Uuid::new_v4().simple().to_string())?;
+            let mut file = File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&pending)
+                .map_err(|_| STATE)?;
+            file.write_all(id.as_bytes()).map_err(|_| STATE)?;
+            file.sync_all().map_err(|_| STATE)?;
+            File::open(&dir)
+                .and_then(|d| d.sync_all())
+                .map_err(|_| STATE)?;
+            return Ok(Outcome::Candidate(id));
         };
         let id = answer.strip_suffix("=bind").ok_or(STALE)?;
         let time = id
@@ -541,7 +575,7 @@ impl Context<'_> {
             .parse()
             .map_err(|_| STALE)?;
         if !(now.saturating_sub(300)..=now).contains(&time)
-            || token(time)? != id
+            || token(time, id.split('-').nth(1).ok_or(STALE)?)? != id
             || scope()? != sync
         {
             return Err(STALE);
