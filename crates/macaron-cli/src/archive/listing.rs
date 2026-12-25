@@ -66,10 +66,21 @@ pub(super) fn print(report: &Value) {
     for item in data["items"].as_array().unwrap() {
         if let Some(id) = item["id"].as_str() {
             println!(
-                "{}  项目 {}  会话 {}  thread list --snapshot {id}",
+                "{}  项目 {}  授权内会话 {}  设备 {}  {}  {}  thread list --snapshot {id}",
                 time(&item["createdAt"]),
                 item["coverage"]["projectId"],
-                item["threadCount"]
+                item["threadCount"],
+                item["device"].as_str().unwrap(),
+                if item["redacted"] == true {
+                    "已遮盖"
+                } else {
+                    "未遮盖"
+                },
+                match item["complete"].as_bool() {
+                    Some(true) => "完整",
+                    Some(false) => "不完整",
+                    None => "完整性未知",
+                }
             );
         } else {
             let v = &item["versions"][0];

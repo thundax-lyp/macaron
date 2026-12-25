@@ -23,13 +23,13 @@ pub struct Query<'a> {
     pub limit: usize,
 }
 
-// Match chrono DateTime<Utc>::MIN_UTC ..= MAX_UTC used for display.
-fn display_time(time: Option<(i64, u32)>) -> Option<(i64, u32)> {
-    time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s))
+// UTC seconds from 0000-01-01 through 9999-12-31, inclusive (RFC 3339).
+fn displayable(seconds: i64) -> bool {
+    (-62_167_219_200..=253_402_300_799).contains(&seconds)
 }
 
 fn created(ms: Option<i64>) -> Option<(i64, u32)> {
-    display_time(ms.map(|ms| (ms.div_euclid(1000), ms.rem_euclid(1000) as u32 * 1_000_000)))
+    ms.map(|ms| (ms.div_euclid(1000), ms.rem_euclid(1000) as u32 * 1_000_000))
 }
 
 impl Query<'_> {
@@ -225,7 +225,7 @@ impl<'a> Published<'a> {
                         .is_none_or(|q| t.title.as_ref().is_some_and(|s| s.contains(q)))
                     {
                         add(
-                            display_time(t.updated_at.map(|s| (s, 0))),
+                            t.updated_at.map(|s| (s, 0)),
                             Item::Thread(entry.snapshot.clone(), t),
                         );
                     }
@@ -295,8 +295,10 @@ impl<'a> Published<'a> {
             self.check(thread)?;
             let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
             let stop = through.is_some_and(|id| id == boundary(&version.manifest));
-            if fixed.is_none() && query.is_some_and(|q| q.excludes(created(snapshot.created_at_ms)))
-            {
+            let created_at_ms = snapshot
+                .created_at_ms
+                .filter(|ms| displayable(ms.div_euclid(1000)));
+            if fixed.is_none() && query.is_some_and(|q| q.excludes(created(created_at_ms))) {
                 if stop {
                     return Err(Access::Denied);
                 }
@@ -312,13 +314,13 @@ impl<'a> Published<'a> {
                 let id = member.thread.clone();
                 let title = member.info.title.take();
                 let name = member.info.name.take();
-                let updated_at = member.updated_at;
+                let updated_at = member.updated_at.filter(|&s| displayable(s));
                 let grant = member_grant(&version, member);
                 let Some(reading) = self.read_version(&id, &version, || Ok(grant.clone()))? else {
                     // Only a known manifest time can rule out an unreadable thread.
                     // Never test its title.
                     unavailable |= !query.is_some_and(|q| {
-                        q.snapshot.is_some() && q.excludes(display_time(updated_at.map(|s| (s, 0))))
+                        q.snapshot.is_some() && q.excludes(updated_at.map(|s| (s, 0)))
                     });
                     continue;
                 };
@@ -333,7 +335,7 @@ impl<'a> Published<'a> {
             if unavailable || !visible.is_empty() {
                 entries.push(Entry {
                     snapshot: version.snapshot,
-                    created_at_ms: snapshot.created_at_ms,
+                    created_at_ms,
                     threads: visible,
                     manifest: version.manifest,
                     unavailable,
@@ -416,7 +418,7 @@ impl Handle<'_> {
             .ok_or(Access::Denied)?;
         Ok(History {
             info: member.info,
-            updated_at: member.updated_at,
+            updated_at: member.updated_at.filter(|&s| displayable(s)),
             reading,
         })
     }

@@ -247,6 +247,7 @@ fn clean_backup() {
     let v = h.run("backup --project sync --non-interactive", 0);
     assert_eq!(v["data"]["redacted"], false);
     assert_eq!(v["data"]["maskedCount"], 0);
+    assert!(human(&h, "snapshot list").contains("未遮盖"));
     assert_eq!(v["results"][0]["queryOnly"], false);
     h.host("meta", &["a"]);
     let masked = h.run("backup --project sync --non-interactive", 0);
@@ -578,12 +579,17 @@ fn navigate_offline_by_lists_only() {
         assert_eq!(row["id"], *want);
         let id = row["id"].as_str().unwrap();
         let cmd = format!("thread list --snapshot {id}");
-        assert!(human(&h, "snapshot list").contains(&cmd));
+        let device = row["device"].as_str().unwrap();
+        assert_eq!(row.get("complete"), Some(&Value::Null));
+        assert_eq!(row["redacted"], true);
+        assert!(human(&h, "snapshot list")
+            .contains(&format!("设备 {device}  已遮盖  完整性未知  {cmd}")));
         let list = h.run(&format!("{cmd} --title {} --project sync", &answer[1..]), 0);
         let t = &list["data"]["items"][0];
         assert_eq!(t["title"], *answer);
         let version = &t["versions"][0];
         assert_eq!(version["snapshotId"], id);
+        assert_eq!(version["sources"], json!([device]));
         assert_eq!(version["redacted"], true);
         let read = format!(
             "thread read {} --snapshot {} --revision {}",
@@ -638,9 +644,15 @@ fn list_time_boundaries_and_empty_results() {
 #[path = "archive/listing.rs"]
 mod listing;
 
-// Construct a pre-time catalog in this disposable fixture. Leave sealed objects intact.
+// Re-seal disposable catalogs with missing or out-of-range times.
 #[test]
 fn legacy_list_and_unchanged_retry() {
+    for ms in [None, Some(-62_167_219_200_001), Some(253_402_300_800_000)] {
+        unknown_creation_time(ms);
+    }
+}
+
+fn unknown_creation_time(ms: Option<i64>) {
     use macaron_core::{
         local::Local,
         objects::ObjectRef,
@@ -666,6 +678,9 @@ fn legacy_list_and_unchanged_retry() {
     let strip =
         |v: &mut Value, key: &str| assert!(v.as_object_mut().unwrap().remove(key).is_some());
     strip(&mut manifest, "created_at_ms");
+    if let Some(ms) = ms {
+        manifest["created_at_ms"] = json!(ms);
+    }
     for member in manifest["members"].as_array_mut().unwrap() {
         strip(member, "updated_at");
     }

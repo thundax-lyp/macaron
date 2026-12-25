@@ -12,13 +12,13 @@ macOS 明文 Local 完成 setup、project list、project bind 后，使用绑定
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
-同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 `threadId` 和 `versions[0]` 中的 `snapshotId`、`versionId` 可用于 `thread read`。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。
+同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 `threadId` 和 `versions[0]` 中的 `snapshotId`、`versionId` 可用于 `thread read`。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。终端逐项显示设备、授权内会话数、遮盖状态和“完整性未知”。
 
 会话 ID 以 `-` 开头时，使用 `thread read --snapshot <snapshotId> --revision <versionId> [--json] -- <threadId>`。仅 `thread read` 支持此分隔符，其后必须恰有一个非空白 ID，即使是 `--json` 或 `--` 也按 ID 读取。
 
 时间条件遵循[时间范围](#时间范围)。快照列表按创建时间筛选，会话列表按指定快照中保存的来源更新时间筛选。快照列表核验发布目录和清单后，若创建时间明确在区间外，跳过该快照的成员正文，不报告成员缺口。创建时间未知时仍校验成员可读性。
 
-无时间条件时，时间未知的可读项排在末尾，JSON 时间为 `null`。带时间条件时，这些项按 ID 升序排在已知命中之后，与命中共用 `--limit` 和游标。它们只出现在对应页的 `data.gaps` 中，带 `id` 和 `reason=unknownTime`。只要查询含时间缺口，各页均返回 `success=false` 并退出 1，即使本页的 `gaps` 为空。仅含缺口的页也可能有续页，以 `data.nextCursor` 是否为 `null` 判断是否结束。
+快照创建时间和会话更新时间转换为 UTC 后，年份超出 0000 至 9999 时按未知时间处理。列表和固定版本读回采用同一判定。无时间条件时，时间未知的可读项排在末尾，JSON 时间为 `null`。带时间条件时，这些项按 ID 升序排在已知命中之后，与命中共用 `--limit` 和游标。它们只出现在对应页的 `data.gaps` 中，带 `id` 和 `reason=unknownTime`。只要查询含时间缺口，各页均返回 `success=false` 并退出 1，即使本页的 `gaps` 为空。仅含缺口的页也可能有续页，以 `data.nextCursor` 是否为 `null` 判断是否结束。
 
 对于匹配项目中缺少图片许可或内容校验失败的成员，列表省略该成员。若已校验清单中的相应时间足以确定它在范围外，则不报告缺口。否则每页汇总报告一个匿名的 `reason=unavailable`，不占分页限额，保留可读命中并退出 1。不得用不可读成员的标题判断是否命中。指定快照没有可读成员时拒绝列出会话。
 

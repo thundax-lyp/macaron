@@ -171,11 +171,13 @@ fn snapshot_list_skips_unrelated_manifests_but_requires_catalog() {
 #[test]
 fn threads_sort_by_update_before_id_across_pages() {
     let h = Home::new();
-    let ids = ["a", "b", "c"];
+    let ids = ["a", "b", "c", "d", "e"];
     h.configure(&ids, &[]);
     h.host_at("history", "by-id", &ids, false, |id| match id {
-        "a" => 7,
-        "b" => 9,
+        "a" => 253_402_300_800,
+        "b" => -62_167_219_201,
+        "d" => -62_167_219_200,
+        "e" => 253_402_300_799,
         _ => 8,
     });
     let saved = h.run(BACKUP, 0);
@@ -184,12 +186,20 @@ fn threads_sort_by_update_before_id_across_pages() {
     let snapshot = saved["data"]["snapshotId"].as_str().unwrap();
     let cmd = format!("thread list --snapshot {snapshot} --limit 1");
     let mut page = h.run(&cmd, 0);
-    for (id, second) in [("b", 9), ("c", 8), ("a", 7)] {
+    let start = "0000-01-01T00:00:00Z";
+    let end = "9999-12-31T23:59:59Z";
+    for (id, time) in [
+        ("e", json!(end)),
+        ("c", json!("1970-01-01T00:00:08Z")),
+        ("d", json!(start)),
+        ("a", Value::Null),
+        ("b", Value::Null),
+    ] {
         let rows = page["data"]["items"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row["threadId"], id);
-        assert_eq!(row["updatedAt"], format!("1970-01-01T00:00:0{second}Z"));
+        assert_eq!(row["updatedAt"], time);
         let t = row["threadId"].as_str().unwrap();
         let version = &row["versions"][0];
         let s = version["snapshotId"].as_str().unwrap();
@@ -201,10 +211,24 @@ fn threads_sort_by_update_before_id_across_pages() {
             format!("reply-{id}")
         );
         let cursor = &page["data"]["nextCursor"];
-        if id == "a" {
+        assert_eq!(read["data"].get("updatedAt"), Some(&time));
+        if id == "b" {
             assert!(cursor.is_null());
         } else {
             page = h.run(&format!("{cmd} --cursor {}", cursor.as_str().unwrap()), 0);
         }
     }
+    let range = format!("thread list --snapshot {snapshot} --since {start} --until {end}");
+    let partial = h.run(&range, 1);
+    let items = partial["data"]["items"].as_array().unwrap();
+    assert_eq!(
+        items.iter().map(|t| &t["threadId"]).collect::<Vec<_>>(),
+        ["c", "d"]
+    );
+    assert_eq!(
+        partial["data"]["gaps"],
+        json!([
+            {"id":"a","reason":"unknownTime"},{"id":"b","reason":"unknownTime"}
+        ])
+    );
 }
