@@ -1,4 +1,4 @@
-# Session Sync 总体设计
+# Macaron Session Sync 总体设计
 
 本文描述组件协作、进程生命周期和业务执行流程。版本协调和删除见[同步与一致性](SYNC-DESIGN.md)，持久化对象见[数据模型](DATA-MODEL-DESIGN.md)，外部调用见[接口](../20-interfaces/INTERFACE.md)。能力声明以[兼容性测试](../40-readiness/COMPATIBILITY-TESTS.md)和[当前状态](../40-readiness/CURRENT-READINESS.md)为准。
 

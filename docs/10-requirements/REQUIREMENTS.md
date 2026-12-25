@@ -1,4 +1,4 @@
-# Session Sync 保存、恢复与同步需求
+# Macaron Session Sync 保存、恢复与同步需求
 
 业务范围与验收以本文为准。标为建议的规则尚未冻结，本文描述产品目标，开发版可用命令见[接口范围](../20-interfaces/INTERFACE.md)，能力验证见[当前状态](../40-readiness/CURRENT-READINESS.md)。
 
@@ -58,7 +58,7 @@ Backup、Restore、Sync 的项目范围包括全部、单选和多选。本版�
 
 ### 1.2 部署到 Codex 与非交互执行防护
 
-**明确排除：定时任务不属于 Session Sync 的产品需求。** 用户在 Codex Automations 中选择任务内容、执行时间、时区和周期，并管理计划与通知。Sync 不提供定时任务配置界面、数据模型、管理接口、操作白名单、定时触发或补跑能力。
+**明确排除：定时任务不属于 Macaron Session Sync 的产品需求。** 用户在 Codex Automations 中选择任务内容、执行时间、时区和周期，并管理计划与通知。Sync 不提供定时任务配置界面、数据模型、管理接口、操作白名单、定时触发或补跑能力。
 
 1. App 和 Web 均提供“部署到 Codex”。用户可打开官方插件安装流程、预填自动同步提示词或进入 Automations 管理计划。优先使用 Deep Link，始终提供“复制提示词”。无法唤起 Codex 时允许在目标设备手动粘贴。
 2. 提示词引导用户在 Codex 中核对目标设备的 Plugin、CLI 与本机绑定，并在 Automations 中自行配置任务。Sync 不收集调度参数，不查询或修改已有计划。提示词及链接不得包含密钥、密码、令牌或凭证。

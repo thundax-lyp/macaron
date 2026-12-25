@@ -1,4 +1,4 @@
-# Session Sync 集成测试
+# Macaron Session Sync 集成测试
 
 待执行。[用户验收](../10-requirements/ACCEPTANCE.md)按 FLOW 关联 TEST，分别判定。
 

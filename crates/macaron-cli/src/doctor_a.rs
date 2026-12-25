@@ -239,7 +239,7 @@ pub fn print_report(json: bool) -> u8 {
     if json {
         println!("{result}");
     } else {
-        println!("Session Sync · {} 项检查", result["data"]["checks"]);
+        println!("Macaron Session Sync · {} 项检查", result["data"]["checks"]);
         for item in result["results"].as_array().unwrap() {
             let field = |name: &str| item[name].as_str().unwrap();
             println!(

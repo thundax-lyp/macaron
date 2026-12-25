@@ -1,14 +1,24 @@
-# Session Sync
+# Macaron Session Sync
 
-**把 Codex 会话带到另一台电脑，接着上次的工作。**
+Macaron Session Sync 用来备份和查阅 Codex 项目会话，工程名和命令名为 `macaron`。你可以在本机保存一个项目的会话快照，之后即使无法连接原来的 Codex，也能按时间找到旧快照，查看当时的对话和工具操作。
 
-Session Sync 的主要入口是 Codex 插件及其内置 Skill，工程名和命令名为 `macaron`。目标是把项目归属、对话、工具操作和附件保存到自己选择的存储，在不同设备上查阅归档，或在新的 Codex 会话中接着工作。历史由 Session Sync 展示，目标 Codex 只显示本机产生的轮次。项目源码、账号凭证和本机运行环境不随会话迁移。
+> **开发预览 · 尚未正式发布**
+> macOS 原生 CLI 提供候选包试用。备份以明文保存在本机，默认遮盖仍可能遗漏敏感信息。请仅在隔离环境中使用合成会话。
 
-> **开发阶段** · macOS 原生 CLI 已支持同机单项目明文备份和授权离线阅读。默认遮盖可能遗漏敏感信息。仅用隔离的合成会话试用，尚未发布，恢复和同步未接通。
+## 功能
 
-## 试用 macOS 原生候选包
+| 功能 | 当前支持范围 |
+| --- | --- |
+| 项目备份 | 按根目录绑定单个项目，将会话保存到本地目录。内容未变化时复用已有快照。 |
+| 离线阅读 | 授权后可按快照查看会话、轮次和工具操作。附件仅展示引用，历史操作不会重新执行。 |
+| 跨设备恢复与同步 | 规划中。当前的遮盖快照仅供查阅，无法写回 Codex。 |
+| Git 和 S3 兼容存储 | 规划中。当前仅支持本地目录。 |
 
-在空目录放入可信来源的同架构压缩包和对应的 .sha256 文件。逐步执行，校验失败或版本不符就停止。摘要用于检查文件是否一致，无法证明来源。
+项目源码、账号凭证和本机运行环境不随会话迁移。
+
+## 安装方式
+
+如果你已获得可信来源的 macOS 候选包，请选择与本机架构匹配的版本，将一个压缩包和对应的 `.sha256` 文件放入同一空目录。在该目录逐行执行以下命令。校验失败或版本不一致时请停止。
 
 ```sh
 shasum -a 256 -c *.tar.gz.sha256
@@ -17,54 +27,60 @@ tar -xzf *.tar.gz
 ./macaron --help
 ```
 
-运行无需 Node.js、App 或插件。首次备份需在 PATH 中提供支持项目接口的原生 Codex，并在隔离环境中准备已有单根项目与非空会话。跟随帮助配置私有空目录，按根目录核对并绑定项目。把输出的同步 ID 用在 `./macaron backup --project <同步ID>`。
+校验应显示 `OK`，版本比对应无差异，最后一条命令会显示使用帮助。校验和只能检查文件是否一致。运行原生 CLI 无需安装 Node.js、Rust、桌面 App 或插件。
 
-- 仅备份时，核对后给原命令追加发布问题的 `--confirm <发布ID>=mask`。需要离线阅读时，在同一次调用再追加 `--confirm <阅读ID>=grant`。已有快照可按 `./macaron backup --help` 单独授权或撤销。
-- 看到待确认时还没有发布。退出 1 请逐项检查，部分成功时保留已发布的快照 ID。内容无变化会沿用原快照。
-- 保留本机 HOME 和仓库。断开来源后重新运行 `./macaron snapshot list`，按时间选定快照，跟随输出的会话列表和阅读命令，在命令前加 `./macaron`。查看旧版时始终使用同一个旧快照 ID。
+## 快速开始
 
-## 计划发布与首次使用
+首次备份需要在 `PATH` 中提供支持实验性项目接口的原生 Codex，并准备一个只有一个根目录、至少有一条合成会话的项目。以下命令中的尖括号及其内容都要替换为实际值。
 
-- **在 Codex 中使用**　从 Codex Plugin Marketplace 或 GitHub 安装 Session Sync 插件，请 Skill 帮你配置备份。首次调用时，Skill 会复用已有的兼容 `macaron`。如需安装或升级，征得你同意后优先使用 npm，沿用你配置的包源。没有 npm 时，直接从 GitHub Releases 安装适合本机的原生程序，无需另装 Node.js 或 Rust。
-- **使用终端**　从 GitHub Releases 下载对应平台的原生 CLI，或通过 npm 安装启动器。两种方式都使用 `macaron` 命令。
-- **使用桌面 App**　从 GitHub Releases 下载 Electron 安装包，已包含所需的本机服务。
-- **使用浏览器**　从 GitHub Releases 获取原生程序，运行 `macaron server` 打开随附的本机 Web 控制台，无需安装桌面 App。
+### 1. 配置本地存储
 
-首次配置时，Codex 会询问存储类型、目录或不含凭证的地址。只有需要凭证时才打开临时本机页面。请在页面中输入密码或密钥，不要发到对话中。回到 Codex 后核对配置，首次上传需另行确认。
-
-## 计划支持的使用方式
-
-- **备份**　将全部或选定项目保存到本地目录、Git 仓库或 S3 兼容服务。默认遮盖识别出的敏感文本。**实际被遮盖的会话副本只能保存和查询，不能恢复或同步写入 Codex。** 如需跨设备续聊，请在保存时确认风险并授权保存完整原文。
-- **恢复**　在新设备选择来源并绑定本机项目目录。通过官方 App Server 为新线程准备获准的上下文，保留原有线程。无法确认结果时暂停，避免重复注入。指定旧备份也会保留本机已有历史，跳过已知有效删除的会话。
-- **同步**　每台设备主动引入变化，独立续写时保留本机主会话，其他分叉自动归入可查阅的侧边会话。只有本机没有该会话且存在多个分叉时才需选择引入哪个版本。
-- **查询**　在 Codex 中检索已授权的归档历史，无需先把整个项目恢复到本机。
-
-## 本地开发
-
-根目录使用 Node.js 22 和 pnpm 12.15.0 编排任务。请先安装 rustup，进入 `crates/` 执行 Cargo 时会按 [Rust 工具链配置](crates/rust-toolchain.toml) 选择 Rust 1.99.1。
+先用 `ls -ld "$HOME"` 检查主目录。Macaron 要求 `HOME`、已有的 `$HOME/.macaron` 和备份目标都归当前用户所有，权限为 `0700`（`drwx------`），且所在挂载可写。若主目录是 `0750` 或 `0755`，请在隔离测试环境使用单独的私有 `HOME`，后续命令保持同一设置。不要为试用修改日常主目录的权限。切换 `HOME` 也会改变默认的 `CODEX_HOME`，请确认指向专用的合成会话来源。
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm check
-pnpm build
-pnpm test
+mkdir -m 700 "$HOME/session-sync-demo"
+./macaron setup --storage local --path "$HOME/session-sync-demo" --encrypted false
 ```
 
-在命令后加 `:rust` 或 `:ts` 可单独构建、检查或测试，例如 `pnpm check:rust` 包含 Clippy，`pnpm build:ts` 编译三个 TypeScript 包。TypeScript 测试覆盖启动器、App 生命周期和 Web 客户端等模块。根目录执行 `pnpm clean` 清理默认的 `crates/target/` 和各包的 `dist/`。
+请选择新的私有空目录。如果示例目录已存在，请换一个名称。核对路径和明文存储提示后，在原 `setup` 命令末尾追加 `--confirm <确认ID>=save` 重新执行。用 `./macaron setup --json` 检查保存结果。
 
-在 macOS 上执行 `pnpm build:native "$TMPDIR"`，按[原生配置](deploy/native/artifact.json)构建本机候选包，输出路径所在目录包含校验文件。此步骤不发布。
-
-单独开发 Rust 时可直接使用 Cargo，无需 Node.js。
+### 2. 绑定项目并备份
 
 ```sh
-cd crates
-cargo build --workspace --locked
-cargo test --workspace --locked
-cargo run --locked -p macaron-cli -- --help
+./macaron project list
+./macaron project bind <原生ID> "<项目根目录>"
 ```
 
-本地运行 `pnpm run ci` 可依次完成仓库检查、编译与测试。只检查工程结构、文档链接、格式和 CI 脚本时，运行 `pnpm check:repo`。
+按根目录核对项目，在原 `bind` 命令末尾追加 `--confirm <确认ID>=bind` 重新执行。将返回的**同步 ID** 用于备份。
+
+```sh
+./macaron backup --project <同步ID>
+```
+
+看到待确认提示时，快照尚未发布。核对范围、风险和跳过项后，在原命令末尾追加 `--confirm <发布ID>=mask`。如需下一步的离线阅读，同时追加 `--confirm <阅读ID>=grant`。部分成功时请逐项核对结果并保留已发布的快照 ID。已有快照可按 `./macaron backup --help` 单独授权或撤销阅读许可。
+
+### 3. 离线查看快照
+
+保留本机 HOME 和备份目录。授权后，即使断开来源，也可以列出快照，选择一个时间点，查看该版本中的会话。
+
+```sh
+./macaron snapshot list
+./macaron thread list --snapshot <快照ID>
+./macaron thread read <会话ID> --snapshot <快照ID>
+```
+
+查看历史版本时，后两条命令使用同一个快照 ID。
+
+## 发布方式
+
+当前通过 macOS 原生候选包试用。以下是正式发布计划，尚未开放安装。
+
+| 渠道 | 计划提供的内容 |
+| --- | --- |
+| Codex Plugin Marketplace 或 GitHub | Macaron Session Sync 插件和内置 Skill，引导首次配置，复用已有的兼容 CLI。 |
+| npm | `macaron` 命令行启动器。 |
+| GitHub Releases | 分平台原生 CLI 压缩包和桌面 App 安装包。计划通过 `macaron server` 打开本机 Web 控制台。 |
 
 ## 许可证
 
-Session Sync 采用 [Apache License 2.0](LICENSE)（SPDX 标识符 `Apache-2.0`）。
+Macaron Session Sync 采用 [Apache License 2.0](LICENSE)（SPDX 标识符 `Apache-2.0`）。

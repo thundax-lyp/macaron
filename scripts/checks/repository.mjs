@@ -18,7 +18,7 @@ for (const dir of ['crates', 'plugins', 'packages']) {
     }
 }
 for (const file of files('scripts'))
-    if (!file.endsWith('/.gitkeep')) assert(/\.(mjs|sh)$/.test(file), '脚本扩展名不合规 ' + file);
+    if (basename(file) !== '.gitkeep') assert(/\.(mjs|sh)$/.test(file), '脚本扩展名不合规 ' + file);
 for (const name of [
     'package-lock.json',
     'yarn.lock',
@@ -32,7 +32,7 @@ checkSkills();
 checkBundle(bundle);
 const manifest = json(join(bundle.source, '.codex-plugin/plugin.json'));
 assert.equal(manifest.name, 'session-sync');
-assert.equal(manifest.interface.displayName, 'Session Sync');
+assert.equal(manifest.interface.displayName, 'Macaron Session Sync');
 const skill = join(bundle.source, manifest.skills, manifest.name, 'SKILL.md');
 assert.match(read(skill), /^---\r?\nname: session-sync\r?\ndescription: .+\r?\n---/u);
 for (const p of ['.codex-plugin/plugin.json', 'skills/session-sync/SKILL.md'])

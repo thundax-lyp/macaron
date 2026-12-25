@@ -1,4 +1,4 @@
-# Session Sync 同步与一致性专项设计
+# Macaron Session Sync 同步与一致性专项设计
 
 [需求](../10-requirements/REQUIREMENTS.md)定义业务边界，[调用契约](../20-interfaces/INTERFACE.md)定义入口，[总体设计](DESIGN.md)定义执行路径，[数据模型](DATA-MODEL-DESIGN.md)定义持久化对象。
 

@@ -1,4 +1,4 @@
-# Session Sync 验收矩阵
+# Macaron Session Sync 验收矩阵
 
 [业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)定义正向行为和反向保护。场景号末两位标识该需求下的独立样本。点击场景编号可返回对应的需求行。按[集成测试](INTEGRATION-TESTS.md)准备环境和操作，按[兼容性测试](COMPATIBILITY-TESTS.md)区分目标组合。本表列出目标断言。部分样本已有分层实测，执行范围和未验项见[逐项需求状态](CURRENT-READINESS.md#逐项需求状态)。储备场景不计入首版判定。
 

@@ -7,6 +7,7 @@ dist/
 .env.*
 !.env.example
 /ENVIRONMENTS.md
+/ENVIRMENTS.md
 /local/
 .idea/
 
