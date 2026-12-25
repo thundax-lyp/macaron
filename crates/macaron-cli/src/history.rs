@@ -92,7 +92,17 @@ fn displayable(value: &mut Value) -> bool {
             })
         }
         Value::Array(rows) => rows.iter_mut().all(displayable),
-        Value::String(s) => !s.to_ascii_lowercase().contains(";base64,"),
+        Value::String(s) => !s.to_ascii_lowercase().split("data:").skip(1).any(|url| {
+            url.split_once(',').is_some_and(|(header, payload)| {
+                header.ends_with(";base64")
+                    && !header
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .contains(char::is_whitespace)
+                    && !payload.trim().is_empty()
+            })
+        }),
         _ => true,
     }
 }
@@ -288,6 +298,11 @@ pub(crate) fn safe(text: &str) -> String {
 
 fn argument(id: &Value) -> String {
     let raw = id.as_str().unwrap_or_default();
+    // POSIX printf restores exact UTF-8 bytes. Archive IDs exclude newlines.
+    if safe(raw) != raw {
+        let bytes: String = raw.bytes().map(|b| format!("\\{b:03o}")).collect();
+        return format!(r#""$(printf '{bytes}')""#);
+    }
     format!("'{}'", raw.replace('\'', "'\\''"))
 }
 

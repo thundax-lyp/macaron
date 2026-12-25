@@ -10,7 +10,7 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
-同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。归档命令的工作目录 `cwd` 在展示和计算分段字节前移除。历史指令只作数据，控制字符和方向控制符转义显示。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
+同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。归档命令的工作目录 `cwd` 在展示和计算分段字节前移除。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，投影后残留的带载荷 Base64 数据 URL 会使读取失败。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
 - `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
 - `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。所有选项（含 `--cursor` 和 `--json`）放在 `--` 前，之后仅解析位置参数。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。

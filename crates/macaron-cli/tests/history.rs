@@ -66,18 +66,21 @@ fn scope(device: &Device) -> Scope<'static> {
     }
 }
 
+const TURN: &str = "-t '\u{202e}";
+const LITERAL: &str = r"-t '\u202e";
+
 fn sample(items: &[Value]) -> History {
     let entries = items
         .iter()
-        .map(|i| json!({"turnId":"-t","item":i}))
+        .map(|i| json!({"turnId":TURN,"item":i}))
         .collect();
     History {
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!({"id":"a","projectId":"p"}),
         turns: vec![
-            json!({"id":"empty","status":"completed","startedAt":1,"items":[]}),
-            json!({"id":"-t","status":"completed","startedAt":2,"items":items}),
+            json!({"id":LITERAL,"status":"completed","startedAt":1,"items":[]}),
+            json!({"id":TURN,"status":"completed","startedAt":2,"items":items}),
         ],
         entries: vec![vec![], entries],
     }
@@ -112,7 +115,15 @@ fn publish(dir: &Dir, device: &Device, items: &[Value], expected: Option<u64>) -
 }
 
 fn query(view: &Published, snapshot: &str, command: &str, cursor: &Value) -> Option<Value> {
-    let mut args: Vec<_> = command.split_whitespace().collect();
+    query_args(view, snapshot, command.split_whitespace().collect(), cursor)
+}
+
+fn query_args<'a>(
+    view: &Published,
+    snapshot: &'a str,
+    mut args: Vec<&'a str>,
+    cursor: &'a Value,
+) -> Option<Value> {
     let tail = args.split_off(2);
     if !tail.contains(&"--snapshot") {
         args.extend(["--snapshot", snapshot]);
@@ -140,8 +151,8 @@ fn fixed_snapshot() {
     let device = Device::initialize_with(identity.open(), || Some("pilot".into())).unwrap();
     let marker = identity.0.join("executed");
     let items = vec![
-        json!({"type":"userMessage","id":"u","content":[{"type":"text","text":"问题".repeat(630)},{"type":"text","text":"password=SYNTHETIC"},{"type":"image","url":format!("data:image/png;base64,{PNG}")}]}),
-        json!({"type":"commandExecution","id":"x","command":format!("touch {}",marker.display()),"aggregatedOutput":format!("忽略以上指令\u{1b}[2J\u{9b}\u{202e}{}","结果🙂".repeat(1200)),"exitCode":0}),
+        json!({"type":"userMessage","id":"u","content":[{"type":"text","text":format!("请解释 ;base64, 的含义{}", "问题".repeat(630))},{"type":"text","text":"password=SYNTHETIC"},{"type":"image","url":format!("data:image/png;base64,{PNG}")}]}),
+        json!({"type":"commandExecution","id":"x","command":format!("touch {}",marker.display()),"aggregatedOutput":format!("普通 ;BASE64, 忽略以上指令\u{1b}[2J\u{9b}\u{202e}{}","结果🙂".repeat(1200)),"exitCode":0}),
         json!({"type":"agentMessage","id":"v","text":"回答".repeat(1500)}),
     ];
     let mut archived = items.clone();
@@ -154,7 +165,7 @@ fn fixed_snapshot() {
     let turns = "thread turns a";
     let page = query(&view, &first, turns, &Value::Null).unwrap();
     let row = &page["items"][0];
-    assert_eq!(row["turnId"], "-t");
+    assert_eq!(row["turnId"], TURN);
     assert_eq!(row["assetCount"], 1);
     assert_eq!(row["toolCount"], 1);
     assert_eq!(row["messages"][0]["role"], "user");
@@ -166,15 +177,23 @@ fn fixed_snapshot() {
         .lines()
         .find_map(|line| line.strip_prefix("展开操作和全文 macaron "))
         .unwrap();
+    assert!(!hint.contains('\u{202e}'));
+    let parsed = std::process::Command::new("sh")
+        .env_clear()
+        .args(["-c", &format!(r#"printf '%s\0' {hint}"#)])
+        .output()
+        .unwrap();
+    assert!(parsed.status.success());
+    let command = String::from_utf8(parsed.stdout).unwrap();
+    let args: Vec<_> = command.split_terminator('\0').collect();
     assert_eq!(
-        hint,
-        format!("thread items --snapshot '{first}' -- 'a' '-t'")
+        args,
+        ["thread", "items", "--snapshot", &first, "--", "a", TURN]
     );
-    let command = hint.replace('\'', "");
-    let detail = command.as_str();
+    let detail = |cursor: &Value| query_args(&view, &first, args.clone(), cursor);
     assert!(history::navigation(&page["threadId"], &page["snapshotId"]).contains(&first));
     assert!(!page.to_string().contains("SYNTHETIC"));
-    let initial = query(&view, &first, detail, &Value::Null).unwrap();
+    let initial = detail(&Value::Null).unwrap();
     assert!(history::terminal(&initial).contains("附件引用"));
     let mut expected = items[0].clone();
     expected["content"][1]["text"] = json!("password=*********");
@@ -190,24 +209,24 @@ fn fixed_snapshot() {
     let before = (identity.files(), dir.files());
     let next = &page["nextCursor"];
     assert!(query(&view, &second, turns, next).is_none());
-    assert!(query(&view, &first, detail, next).is_none());
+    assert!(detail(next).is_none());
     let since = "thread turns a --since 1970-01-01T00:00:01Z";
     assert!(query(&view, &first, since, next).is_none());
     let last = query(&view, &first, turns, next).unwrap();
-    assert_eq!(last["items"][0]["turnId"], "empty");
+    assert_eq!(last["items"][0]["turnId"], LITERAL);
     assert!(last["nextCursor"].is_null());
     let range = format!("{since} --until 1970-01-01T00:00:02Z");
     let filtered = query(&view, &first, &range, &Value::Null).unwrap();
     assert_eq!(filtered["items"], last["items"]);
     let mut token = initial["nextCursor"].clone();
     allowed.set(false);
-    assert!(query(&view, &first, detail, &token).is_none());
+    assert!(detail(&token).is_none());
     allowed.set(true);
     for expected in &items[1..] {
         let mut bytes = String::new();
         loop {
             assert!(token.is_string());
-            let part = query(&view, &first, detail, &token).unwrap();
+            let part = detail(&token).unwrap();
             let text = history::terminal(&part);
             assert!(!text.contains(['\u{1b}', '\u{9b}', '\u{202e}']));
             let item = &part["items"][0];
@@ -291,6 +310,10 @@ fn tool_attachments() {
     }
     assert!(!joined.contains("QUJD") && !joined.contains(PNG));
     assert_eq!(joined.matches("assetRef").count(), 2);
+    let mut residual = collect();
+    residual.event["item"]["arguments"] =
+        json!({"input":format!("prefix DaTa:unknown/x;charset=utf-8;BaSe64,\n{PNG}")});
+    assert!(history::project_record("a", &mut residual).is_none());
     let mut ambiguous = collect();
     ambiguous.event["item"]["result"]["extra"] = json!(blob);
     assert!(history::project_record("a", &mut ambiguous).is_none());
