@@ -268,6 +268,7 @@ struct Inject {
     inner: Local,
     puts: usize,
     swaps: usize,
+    deny_cas: bool,
 }
 impl ObjectStore for Inject {
     fn capabilities(&self) -> Capabilities {
@@ -294,6 +295,9 @@ impl ObjectStore for Inject {
     }
     fn compare_exchange(&mut self, name: &str, n: Option<u64>, key: &Key) -> Result<(), Fault> {
         self.swaps += 1;
+        if self.deny_cas {
+            return Err(Fault::Denied);
+        }
         self.inner.lose_next_ack();
         self.inner.compare_exchange(name, n, key)
     }
@@ -312,6 +316,7 @@ fn failure_race_and_lost_ack() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        deny_cas: false,
     };
     let failed = save(&mut store, request(&d, Some(1)), "broken");
     assert_eq!(failed.unwrap_err(), Error::Storage(Fault::Denied));
@@ -447,6 +452,7 @@ fn retry_first_publication() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        deny_cas: false,
     };
     assert_eq!(
         save(&mut store, request(&d, None), "").unwrap_err(),
@@ -565,6 +571,7 @@ fn first_race_and_unknown() {
         heads: Default::default(),
         puts: 4,
         swaps: 0,
+        deny_cas: false,
     };
     let loser = publish(
         &mut dir.open(),
@@ -999,6 +1006,7 @@ fn published_list_reads_catalog_once_and_rechecks_head() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        deny_cas: false,
     };
     let mut ids = Vec::new();
     for n in 0..5 {
@@ -1325,6 +1333,7 @@ fn excluded_snapshots_read_only_catalog_and_manifests() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        deny_cas: false,
     };
     let publish = |n, text| {
         save(&mut dir.open(), request(&d, n), text)
@@ -1350,4 +1359,46 @@ fn excluded_snapshots_read_only_catalog_and_manifests() {
     assert_eq!(reads[0], store.heads.borrow()[0].object);
     assert_eq!(&reads[1..], manifests);
     assert_eq!(store.heads.borrow().len(), 2);
+}
+
+#[test]
+fn denied_after_first_seal_preserves_unpublished_catalog() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let mut store = Inject {
+        inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
+        puts: 4,
+        swaps: 0,
+        deny_cas: true,
+    };
+    let req = request(&d, None);
+    let expected = req.snapshot.to_string();
+    assert_eq!(
+        save(&mut store, req, "").unwrap_err(),
+        Error::Storage(Fault::Denied)
+    );
+    assert_eq!(store.swaps, 1);
+    let pin: ObjectRef = serde_json::from_slice(
+        &store
+            .get(&Key::Named("backup:first:closed".into()))
+            .unwrap(),
+    )
+    .unwrap();
+    let catalog = store.get(&pin.key()).unwrap();
+    assert_eq!(ObjectRef::seal(&catalog), pin);
+    let saved: serde_json::Value = serde_json::from_slice(&catalog).unwrap();
+    assert_eq!(saved["versions"][0]["snapshot"], expected);
+    assert_eq!(
+        versions(&dir.open(), &scope(d.source().id())),
+        Err(Error::Storage(Fault::Missing))
+    );
+    // Without formal journal proof, the generic writer must remain closed.
+    let before = dir.files();
+    assert_eq!(
+        save(&mut dir.open(), request(&d, None), "").unwrap_err(),
+        Error::Storage(Fault::Conflict)
+    );
+    assert_eq!(before, dir.files());
 }

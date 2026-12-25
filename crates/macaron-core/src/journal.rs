@@ -267,3 +267,81 @@ impl Journal {
         outcome
     }
 }
+
+// A dedicated Local journal covers exactly one device catalog. Its snapshot
+// UUID commits to the keyed review ID and boundary via Intent::identity.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Intent {
+    pub(crate) fn snapshot(&self) -> uuid::Uuid {
+        uuid::Builder::from_random_bytes(self.identity[..16].try_into().unwrap()).into_uuid()
+    }
+}
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
+pub(crate) struct Recovery {
+    pub epoch: Hash,
+    pub failed: std::collections::HashSet<String>,
+    pub receipt: Option<String>,
+    pub repaired: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Journal {
+    pub(crate) fn reconcile(
+        path: &Path,
+        versions: &[crate::objects::VersionRef],
+        answer: Option<&str>,
+    ) -> Result<Recovery, Error> {
+        let mut recovery = Recovery::default();
+        let ticket = answer.map(|s| Hash::from(Sha256::digest(s.as_bytes())));
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut resolved = vec![];
+        for (&key, &(identity, point)) in &h.entries {
+            let intent = Intent {
+                key,
+                identity,
+                batch: String::new(),
+            };
+            let snapshot = intent.snapshot().to_string();
+            if point == Point::Failed {
+                recovery.failed.insert(snapshot);
+                continue;
+            }
+            if point == Point::Rejected {
+                continue;
+            }
+            let v = versions
+                .iter()
+                .find(|v| v.snapshot == snapshot)
+                .ok_or(Error::Unknown)?;
+            if ticket == Some(key) {
+                recovery.receipt = Some(snapshot.clone());
+                recovery.repaired = !matches!(point, Point::Published(_));
+            }
+            if !seen.insert(snapshot) {
+                return Err(Error::IdentityMismatch);
+            }
+            match point {
+                Point::Published(hash) if hash != v.manifest.sha256 => {
+                    return Err(Error::IdentityMismatch)
+                }
+                Point::Published(_) => (),
+                _ => resolved.push((intent, v.manifest.sha256)),
+            }
+        }
+        if seen.len() != versions.len() {
+            return Err(Error::IdentityMismatch);
+        }
+        for (i, hash) in resolved {
+            h.append(&mut file, &i, Point::Published(hash))?;
+        }
+        recovery.epoch = h.chain;
+        Ok(recovery)
+    }
+}

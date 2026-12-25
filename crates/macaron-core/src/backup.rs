@@ -1,6 +1,8 @@
 //! Single-project Local catalog. Bind the trusted store and Scope to the
 //! current principal outside the archive. Never infer authorization from a
 //! catalog, query, captured metadata or the presence of a blob.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod formal;
 pub mod published;
 
 use crate::{
@@ -475,7 +477,7 @@ fn bytes(value: &impl Serialize) -> Result<Vec<u8>> {
 const INTENT: &str = "backup:first";
 const CLOSED: &str = "backup:first:closed";
 
-fn bootstrap(store: &dyn ObjectStore, name: &str, intent: &[u8]) -> Result<()> {
+fn bootstrap(store: &dyn ObjectStore, name: &str, intent: &[u8], closed: &str) -> Result<()> {
     if store.is_empty()? {
         return Ok(());
     }
@@ -485,7 +487,7 @@ fn bootstrap(store: &dyn ObjectStore, name: &str, intent: &[u8]) -> Result<()> {
         Ok(_) => Err(Storage::Conflict.into()),
     };
     missing(store.read_ref(name).map(|_| ()))?;
-    missing(store.get(&Key::Named(CLOSED.into())).map(|_| ()))?;
+    missing(store.get(&Key::Named(closed.into())).map(|_| ()))?;
     match store.get(&Key::Named(INTENT.into())) {
         Ok(data) if data == intent => Ok(()),
         Ok(_) | Err(Storage::Missing) => Err(Storage::Conflict.into()),
@@ -505,7 +507,7 @@ pub fn publish(
     allow_image: impl Fn(&Expected) -> bool,
     decide: impl FnOnce(&Notice) -> Decision,
 ) -> Result<Outcome> {
-    let prepared = prepare(store, &request, project, uploads, allow_image)?;
+    let prepared = prepare(store, &request, project, uploads, allow_image, CLOSED)?;
     if prepared.selected.is_empty() {
         return Ok(prepared.outcome);
     }
@@ -533,6 +535,7 @@ struct Prepared {
     catalog: Catalog,
     previous: Option<Snapshot>,
     intent: [u8; 32],
+    closed: String,
 }
 
 fn check_device(request: &Request, name: &str) -> Result<()> {
@@ -553,6 +556,7 @@ fn prepare(
     project: &Project,
     uploads: &mut dyn Uploads,
     allow_image: impl Fn(&Expected) -> bool,
+    closed: &str,
 ) -> Result<Prepared> {
     let scope = &request.scope;
     let name = scope.name()?;
@@ -589,7 +593,7 @@ fn prepare(
         ))?,
     );
     if request.expected.is_none() {
-        bootstrap(store, &name, &intent)?;
+        bootstrap(store, &name, &intent, closed)?;
     }
     let c = match request.expected {
         None => Catalog {
@@ -599,6 +603,9 @@ fn prepare(
             versions: vec![],
         },
         Some(n) => {
+            if store.get(&Key::Named(INTENT.into()))? != intent {
+                return Err(Error::Denied);
+            }
             let c = catalog(store, scope)?;
             if c.versions.len() as u64 != n || c.versions.iter().any(|v| v.snapshot == snapshot) {
                 return Err(Storage::Conflict.into());
@@ -627,7 +634,14 @@ fn prepare(
     let mut info = ProjectInfo {
         name: field(m, "name")?,
         title: field(m, "title")?,
-        roots: field(m, "roots")?,
+        roots: match m["roots"].as_array() {
+            Some(rows) if rows.iter().all(|r| r.is_object()) => Some(
+                rows.iter()
+                    .map(|r| r["path"].as_str().map(str::to_owned).ok_or(Error::Invalid))
+                    .collect::<Result<_>>()?,
+            ),
+            _ => field(m, "roots")?,
+        },
         archived: field(m, "archived")?,
     };
     let context = tag(
@@ -749,6 +763,7 @@ fn prepare(
         catalog: c,
         previous,
         intent,
+        closed: closed.into(),
     })
 }
 
@@ -863,13 +878,14 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
         info,
         catalog: mut c,
         intent,
+        closed,
         ..
     } = prepared;
     let snapshot = request.snapshot.to_string();
     let mut members: Vec<_> = selected.iter().map(|s| s.member.clone()).collect();
     members.sort_by(|a, b| a.thread.cmp(&b.thread));
     if request.expected.is_none() {
-        bootstrap(store, &name, &intent)?;
+        bootstrap(store, &name, &intent, &closed)?;
         put_checked(store, Key::Named(INTENT.into()), &intent)?;
     }
     for item in &selected {
@@ -910,7 +926,7 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
     let root = put(store, &bytes(&c)?)?;
     check_device(&request, &name)?;
     if request.expected.is_none() {
-        put_checked(store, Key::Named(CLOSED.into()), &bytes(&root)?)?;
+        put_checked(store, Key::Named(closed), &bytes(&root)?)?;
     }
     match store.compare_exchange(&name, request.expected, &root.key()) {
         Err(Storage::Unknown) => return Err(Error::Unknown(v)),
