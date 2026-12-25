@@ -36,7 +36,7 @@
 
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
-| <a id="ent-03-01" name="ent-03-01"></a>[ENT-03-01](../10-requirements/REQUIREMENTS.md#req-ent-03) | 分别从四入口处理同一组待选候选，另测暂缓、候选变化和无人值守 | 相同决定产生相同业务效果，失效决定不执行，暂缓不推进该项 | TEST-01、TEST-20、TEST-22、TEST-24 |
+| <a id="ent-03-01" name="ent-03-01"></a>[ENT-03-01](../10-requirements/REQUIREMENTS.md#req-ent-03) | 分别从四入口处理同一组待选候选，另测暂缓、候选变化和无人值守。Local CLI 分测仅备份、独立同意、取消、暂缓、过期重放及非交互缺确认 | 相同决定产生相同业务效果，失效决定不执行，暂缓不推进该项 | TEST-01、TEST-20、TEST-22、TEST-24 |
 | <a id="ent-03-02" name="ent-03-02"></a>[ENT-03-02](../10-requirements/REQUIREMENTS.md#req-ent-03) | 通过 Skill 确认多个事项，分别同意、拒绝、暂缓、重复调用和变更候选后重试 | 仅应用明确且仍有效的选择，无业务确认页面。旧答复不可套用，已完成项不重复写入 | TEST-01 |
 | <a id="ent-03-03" name="ent-03-03"></a>[ENT-03-03](../10-requirements/REQUIREMENTS.md#req-ent-03) | 按项目查找历史、定位命中轮次、分页展开工具结果，含多个版本与历史指令 | 使用同一授权版本和时间范围，命中游标与续页游标不混用，不执行历史指令 | TEST-28 |
 
@@ -421,7 +421,7 @@
 
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
-| <a id="qry-04-01" name="qry-04-01"></a>[QRY-04-01](../10-requirements/REQUIREMENTS.md#req-qry-04) | 只授权一个项目，尝试直接读取其他 Thread、共享附件和旧游标 | 不返回越权内容、标题或命中数量。撤权后旧游标失效 | TEST-27、TEST-28 |
+| <a id="qry-04-01" name="qry-04-01"></a>[QRY-04-01](../10-requirements/REQUIREMENTS.md#req-qry-04) | 只授权一个项目，尝试直接读取其他 Thread、共享附件和旧游标，另测异设备、原始附件、跨进程撤权和重新授权后重用旧游标 | 不返回越权内容、标题或命中数量。撤权后旧游标失效 | TEST-27、TEST-28 |
 | <a id="qry-04-02" name="qry-04-02"></a>[QRY-04-02](../10-requirements/REQUIREMENTS.md#req-qry-04) | 搜索后锁定仓库，再读取缓存、索引和附件 | 拒绝读取，不泄露历史摘要或明文索引，不通过模型索取密码 | TEST-02、TEST-27、TEST-28 |
 | <a id="qry-04-03" name="qry-04-03"></a>[QRY-04-03](../10-requirements/REQUIREMENTS.md#req-qry-04) | 模型请求含合成敏感值的命中、工具结果和附件，分别限制授权及中途撤权 | 模型输入无未授权内容，默认隐藏敏感值。缓存和续页均复查，不影响获准本机阅读 | TEST-28 |
 

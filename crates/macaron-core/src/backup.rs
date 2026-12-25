@@ -3,6 +3,8 @@
 //! catalog, query, captured metadata or the presence of a blob.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod formal;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod offline;
 pub mod published;
 
 use crate::{

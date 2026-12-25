@@ -7,7 +7,7 @@ type Leaf = (&'static str, &'static str, &'static str);
 const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
-    ("backup", "", "project thread output redaction dry-run confirm"),
+    ("backup", "", "project thread output redaction dry-run confirm offline-read"),
     ("restore", "", "project thread source snapshot from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
@@ -154,6 +154,7 @@ fn value_ok(key: &str, value: &str) -> bool {
         }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
         "source" => external_source(value) == Some(true),
+        "offline-read" => matches!(value, "grant" | "revoke"),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
         _ => true,
@@ -171,6 +172,13 @@ impl Request<'_> {
             || (has("asset") && (has("cursor") || has("limit")))
         {
             return false;
+        }
+        if has("offline-read") {
+            return opts.get("project").is_some_and(|v| v.len() == 1)
+                && !has("dry-run")
+                && !has("redaction")
+                && !has("output")
+                && opts.get("confirm").is_none_or(|v| v.len() == 1);
         }
         if self.command != "setup" {
             return true;
@@ -330,17 +338,17 @@ fn help(prefix: &str) {
             #[cfg(target_os="macos")]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(unix)]
-            "backup" => "预置单项目 Local：backup --project <sync-id>，仅支持遮盖策略 mask",
+            "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，仅支持遮盖策略 mask",
             #[cfg(unix)]
-            "snapshot list" => "预置单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
+            "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(unix)]
-            "thread list" => "预置单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
+            "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(unix)]
-            "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
+            "thread read" => "已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(unix)]
-            "thread turns" => "预置单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
+            "thread turns" => "已授权单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(unix)]
-            "thread items" => "预置单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
+            "thread items" => "已授权单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };
         println!("    {capability}");

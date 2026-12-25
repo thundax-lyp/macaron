@@ -543,14 +543,24 @@ fn bind_local() {
 
 #[cfg(target_os = "macos")]
 fn responder() -> String {
+    fixture(false)
+}
+#[cfg(target_os = "macos")]
+#[path = "projects/offline.rs"]
+mod offline;
+#[cfg(target_os = "macos")]
+fn fixture(tool: bool) -> String {
     use std::{
         io::{Read, Write},
         net::TcpListener,
     };
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
+    let mut call = tool;
     std::thread::spawn(move || {
         for stream in server.incoming().flatten() {
+            let first = call;
+            call = false;
             std::thread::spawn(move || {
                 let mut stream = stream;
                 let mut bytes = vec![0; 262144];
@@ -582,7 +592,11 @@ fn responder() -> String {
                 let mut data = String::new();
                 for event in [
                     json!({"type":"response.created","response":{"id":"resp_1"}}),
-                    json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}}),
+                    if first {
+                        json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":"printf QRY_TOOL_OK","login":false}).to_string()}})
+                    } else {
+                        json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}})
+                    },
                     json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
                 ] {
                     data.push_str(&format!(
