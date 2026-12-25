@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| BKP-02-01 | Linux 单项目 Local | 受阻 | [LA09 读取](QRY-01-VERIFICATION.md#la09-bkp-02-01)及[复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过索引降级与必需段拒读，[目录复验](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍拒绝损坏附件 | 补真实资源与恢复验证 |
+| BKP-02-01 | Linux 单项目 Local | 受阻 | [LA09 读取](QRY-01-VERIFICATION.md#la09-bkp-02-01)及[复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过索引降级与必需段拒读，[目录复验](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍拒绝损坏附件。[索引完好时独立缺段与截断均拒读](#12-2026-12-25-la09-必需段独立故障) | 补真实资源与恢复验证 |
 | BKP-02-01 | Core 合成完整快照、Memory | 受阻 | [F03 空附件复验](#5-2026-12-24-f03-空附件复验)及 [B03 分段](#8-2026-12-24-b03)、[问答投影复验](#9-2026-12-24-b03-投影复验)本层通过，见[主线复验](#10-2026-12-24-b03-主线复验) | 接入真实资源、发布和恢复路径后独立核对目标与基线 |
 | BKP-02-02 | Core 合成采集前置层 | 受阻 | [B01 采集复核](#6-2026-12-24-b01-采集复核)及[主线复验](#7-2026-12-24-b01-主线复验)验证有效历史与缺口 | 待验真实业务分页、媒体复用、压缩还原和继承位置 |
 | BKP-02-02 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#11-2026-12-25-la06-内嵌媒体预览)8 处引用去重为 3 份内容，独立摘要一致 | 核验真实资源复用、压缩还原和继承位置 |
@@ -158,3 +158,26 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 BKP-02-02 在 Linux x86_64、合成 M1 History 与 Memory 上补验。构建摘要、环境、四项用例、命令与 syscall 对照见[同轮记录](MED-01-VERIFICATION.md#8-2026-12-25-la06-内嵌媒体预览)。
 
 正向按样本独立计算 SHA-256，预期 8 处引用对应 3 份内容。实测 5 处 PNG、2 处相同附件及 1 处空附件，长度和摘要均相符。反向改摘要首字节得到 DigestMismatch，外置依赖未触发路径读取、网络请求或落盘。本层通过。未验证真实采集串联、正式快照复用、未知字段及压缩来源还原、继承位置与服务预览，正式验收受阻。
+
+## 12. 2026-12-25 LA09 必需段独立故障
+
+### 版本与验证条件
+
+[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01) / TEST-35，Linux x86_64，Rust 1.99.1，pnpm 12.15.0。原 [LA09 组合故障](QRY-01-VERIFICATION.md#la09-bkp-02-01)先损坏消息索引。本轮在 31e7893 合入 875bec1 后的 f94f075 上仅修改 [CLI 测试](../../../crates/macaron-cli/tests/archive.rs)，最终 crates Git 树为 `54602a6aa8565221461ab29a708574150c40595a`。沿用[合成样本与预置许可](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖。
+
+### 执行与复跑
+
+根目录设置临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。整合后及最终版各执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust`，均退出 0，分别 146、148 项通过，0 失败。各忽略 owned_service 1 项，由 TypeScript 生命周期用例驱动。App Server 库、CLI 库与二进制单元目标、Linux 下 setup 及三包文档测试共 7 个零测试目标。新增两例后和加强拒绝输出检查后分别运行 `unshare -Urn pnpm run test:rust --test archive --test backup`，各 CLI 10、Core 16 项通过，0 失败，已计入最终工作区用例范围。
+
+### 逐项实测与独立读回
+
+两例各执行一次 `backup --project sync --json`，退出 0。移走来源目录、删除合成程序，按封存引用定位第 0 段与消息索引。另启进程执行 `thread read a --snapshot <id> --json`，并在注入前取得未知版本错误对照。
+
+| BKP-02-01 方向与样本 | 预期 | 实测与判定 |
+|---|---|---|
+| 正向，两份独立快照 | 正文可读且无降级 | 各退出 0，回答 first，degradedMessageIndexParts=[]，通过 |
+| 反向，missing_segment_with_intact_index | 仅删除必需段即拒读 | 删除后索引字节相同，退出 1，完整 JSON 等于未知版本，无 data、标题或回答，stderr 为空，通过 |
+| 反向，truncated_segment_with_intact_index | 仅截去必需段末字节即拒读 | 截断后索引字节相同，退出 1，错误和输出保护同上，通过 |
+| 正反对照，degraded_index、corrupt_index_and_segment | 仅消息索引故障降级，追加段故障拒绝 | 删除或改坏索引后终端提示降级，JSON 返回 [0] 和 first，再破坏段后退出 1，通过 |
+
+每次独立段故障注入后、拒读前后递归比较隔离目录的文件路径和字节，发布引用、身份和索引均不变，未补写段。用例结束回收目录。仅补证 CLI 读取，未验证真实来源、正式配置、恢复及基线推进，正式验收仍受阻。

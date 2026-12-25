@@ -66,6 +66,10 @@ impl Home {
             .unwrap();
         let body = String::from_utf8(r.stdout).unwrap();
         let notice = String::from_utf8(r.stderr).unwrap();
+        if line.starts_with("thread read ") && code == 1 {
+            assert!(notice.is_empty());
+            assert!(!body.contains("history-default") && !body.contains("first"));
+        }
         assert!(!body.contains("SYNTHETIC") && !notice.contains("SYNTHETIC"));
         if line.starts_with("backup") && code == 0 {
             assert!(notice.contains("仅供查询"))
@@ -353,13 +357,50 @@ fn corrupt_index_and_segment() {
     check_damage(true);
 }
 
-fn check_damage(corrupt: bool) {
+#[test]
+fn missing_segment_with_intact_index() {
+    check_segment(false);
+}
+
+#[test]
+fn truncated_segment_with_intact_index() {
+    check_segment(true);
+}
+
+fn check_segment(truncate: bool) {
+    let (h, id, messages, segment) = published_parts();
+    let read = format!("thread read a --snapshot {id}");
+    let intact = h.run(&read, 0);
+    let version = &intact["data"]["versions"][0];
+    assert_eq!(version["degradedMessageIndexParts"], json!([]));
+    assert_eq!(version["records"][2]["event"]["item"]["text"], "first");
+    let index = fs::read(&messages).unwrap();
+    let unknown = h.run("thread read a --snapshot unknown", 1);
+    assert!(unknown.get("data").is_none());
+    if truncate {
+        let len = fs::metadata(&segment).unwrap().len();
+        fs::File::options()
+            .write(true)
+            .open(&segment)
+            .unwrap()
+            .set_len(len - 1)
+            .unwrap();
+    } else {
+        fs::remove_file(&segment).unwrap();
+    }
+    assert_eq!(fs::read(messages).unwrap(), index);
+    let before = files(&h.0);
+    assert_eq!(h.run(&read, 1), unknown);
+    assert_eq!(files(&h.0), before);
+}
+
+fn published_parts() -> (Home, String, PathBuf, PathBuf) {
     use macaron_core::{objects::ObjectRef, segments::Index};
     let h = Home::new();
     h.host("first", &["a"]);
     let v = h.run(BACKUP, 0);
     let id = v["data"]["snapshotId"].as_str().unwrap();
-    let read = format!("thread read a --snapshot {id}");
+    fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
     fs::remove_file(h.0.join("codex")).unwrap();
     let objects = files(&h.0.join("local"));
     let index = objects
@@ -374,6 +415,18 @@ fn check_damage(corrupt: bool) {
             .unwrap()
             .0
     };
+    let messages = serde_json::from_value(part.messages["object"].clone()).unwrap();
+    (
+        h,
+        id.to_owned(),
+        find(&messages).clone(),
+        find(&part.segment).clone(),
+    )
+}
+
+fn check_damage(corrupt: bool) {
+    let (h, id, messages, segment) = published_parts();
+    let read = format!("thread read a --snapshot {id}");
     let damage = |path: &Path| {
         if corrupt {
             fs::write(path, b"truncated").unwrap();
@@ -381,9 +434,7 @@ fn check_damage(corrupt: bool) {
             fs::remove_file(path).unwrap();
         }
     };
-    damage(find(
-        &serde_json::from_value(part.messages["object"].clone()).unwrap(),
-    ));
+    damage(&messages);
     let before = files(&h.0);
     let report = h.run(&read, 0);
     let version = &report["data"]["versions"][0];
@@ -403,7 +454,7 @@ fn check_damage(corrupt: bool) {
     );
     h.run(&format!("thread read b --snapshot {id}"), 1);
     assert_eq!(files(&h.0), before);
-    damage(find(&part.segment));
+    damage(&segment);
     let before = files(&h.0);
     assert_eq!(
         h.run(&read, 1),
