@@ -296,7 +296,7 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 (Subtype | Typed, b' ') => state,
                 (Subtype | Typed, _) if token => Typed,
                 (Typed | End | Bare | BeforeValue | Param | Key(_), b';') => Param,
-                (End | Bare, b' ') => End,
+                (End, b' ') => End,
                 (Param | BeforeValue, b' ') => state,
                 (Param, _) if token => Key(if b == b'b' { 1 } else { 0 }),
                 (Key(n), _) if token => Key(if n > 0 && MARKER.get(n) == Some(&b) {
@@ -311,6 +311,7 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 (Quoted, b'\\') => Escape,
                 (Quoted, b'"') => End,
                 (Quoted | Escape, _) => Quoted,
+                // Whitespace inside an unquoted filename does not end the value.
                 (BeforeValue | Bare, _) if !b",\"#<>".contains(&b) => Bare,
                 (Payload, _) if c.is_whitespace() => Payload,
                 (Payload, _) if b.is_ascii_alphanumeric() || b"+/%-_".contains(&b) => return false,

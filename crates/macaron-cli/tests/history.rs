@@ -428,6 +428,9 @@ fn residual_urls() {
         r#"{"output":"d\u0061ta:image/png;base64,QUJD","output":"ok"}"#,
         r#"[{"o":{"d\u0061ta:;base64,QUJD":null},"\u006f":false}]"#,
         r#"Use "data:" or ";base64,QUJD" then data:image/png;name="a.png";base64,QUJD"#,
+        "data:image/png;name=a b;other=c \u{a0} d;base64,QUJD",
+        "data:image/png;name=a\u{3000}b;base64,QUJD",
+        r#"{"output":"data:;name=a\u00a0b;flag;base64,QUJD"}"#,
         "data: opaque;base64,QUJD",
         "data:\u{a0}op\u{2003}aque ;base64,QUJD",
         "data:application/octet stream ;base64,QUJD",
@@ -494,6 +497,18 @@ fn quoted_parameters() {
 #[test]
 fn media_whitespace_matrix() {
     for parts in [
+        [
+            "image/png",
+            ";",
+            "name",
+            "=",
+            "a",
+            "\u{3000}b",
+            ";",
+            "base64",
+            ",",
+            "QUJD",
+        ],
         ["op", "a", "q", "u", "e", ";", "ba", "se64", ",", "QUJD"],
         ["im", "age", "/", "p", "n", "g", ";", "base64", ",", "QUJD"],
     ] {
@@ -554,6 +569,7 @@ fn command_metadata() {
         json!({"type":"unknown","command":"ls","path":"unexpected"}),
         json!({"type":"listFiles","command":"ls","path":{"text":"nested"}}),
         json!({"type":"search","command":"rg","query":"data:image/p ng ;base64,QUJD"}),
+        json!({"type":"search","command":"rg","query":"data:;name=a\u{2003}b;base64,QUJD"}),
         json!({"type":"search","command":"rg","query":"data: opaque;base64,QUJD"}),
         json!({"type":"read","command":"cat","name":"data:;base64,QUJD","path":"a"}),
         json!({"type":"other","command":"ls"}),

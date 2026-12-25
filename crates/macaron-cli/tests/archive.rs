@@ -716,6 +716,8 @@ fn offline_media_boundaries() {
     for (answer, code) in [
         (r#"data:image/png;name="a;b.png";base64,QUJD"#, 1),
         ("metadata: use image/png and ;base64,QUJD", 0),
+        ("data:image/png;name=a\u{3000}b;base64,QUJD", 1),
+        ("data:image/png;name=a\u{3000}b;base64,", 0),
         ("data: opaque;base64,QUJD", 1),
         ("data:  op aque  ; name=x ; b ase64 , QUJD", 1),
         ("data:image/png AND ;base64,QUJD", 0),
@@ -735,7 +737,10 @@ fn offline_media_boundaries() {
             if code == 0 {
                 assert!(human(&h, &format!("thread {cmd} --snapshot {id}")).contains(answer));
             }
-            assert_eq!(result.to_string().contains("QUJD"), code == 0);
+            assert_eq!(
+                result.to_string().contains("QUJD"),
+                code == 0 && answer.contains("QUJD")
+            );
         }
         assert_eq!(files(&h.0), before);
     }
