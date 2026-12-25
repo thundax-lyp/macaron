@@ -11,6 +11,10 @@ const rows = (step < 2 ? ['a'] : ['a', 'b']).map((id) => ({
     turns: [],
     historyMode: 'paginated',
 }));
+if (step === 5) rows.length = 0;
+if (step === 6) rows.shift();
+if (step === 7) rows[0].projectId = null;
+if (step === 8) rows[0].attachedToThreadId = 'parent';
 const page = (data) => ({ data, nextCursor: null });
 for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line);

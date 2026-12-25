@@ -27,6 +27,9 @@ use uuid::Uuid;
 
 struct Restricted<'a>(StdioServer, &'a [&'a str]);
 impl Transport for Restricted<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
     fn send(&mut self, v: Value) -> io::Result<()> {
         if v["params"]
             .get("threadId")
@@ -279,7 +282,22 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
                 project,
                 known: &threads,
             }])
+            .map_err(|gap| match gap {
+                capture::Gap::Attached => eprintln!("附属持久线程不支持，已停止采集。"),
+                capture::Gap::EmptyProject => {
+                    eprintln!("所选项目观察到 0 条，覆盖未知，已停止采集。")
+                }
+                _ => eprintln!("本机项目归属、权限或历史无法确认，已停止采集。"),
+            })
             .ok()?;
+        if capture
+            .iter()
+            .flat_map(|p| &p.threads)
+            .any(|h| h.archived.is_none())
+        {
+            eprintln!("已知会话未列出，覆盖未知，已停止发布。");
+            return None;
+        }
         drop(client);
         if !current() {
             return None;
@@ -427,6 +445,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
 #[cfg(target_os = "macos")]
 mod preview;
 pub fn run(req: Request) -> Result<u8, &'static str> {
+    if req.command == "backup" && req.options.contains_key("project") {
+        eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
+    }
     #[cfg(target_os = "macos")]
     if req.command == "backup" && req.options.contains_key("dry-run") {
         return preview::run(req);
@@ -440,6 +461,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     let mut guard = None;
     let mut report = execute(&req, &mut guard).ok_or(if req.options.contains_key("cursor") {
         "游标失效或列表不可读，请核对授权与查询条件并从首页重试。"
+    } else if req.command == "backup" {
+        "备份未完成，请核对本机单项目选择、授权、归属与历史完整性。结果不明时先核对仓库。"
     } else {
         "操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。"
     })?;

@@ -32,6 +32,8 @@ pub enum Gap {
     Cursor(&'static str),
     Duplicate(&'static str),
     MissingProject,
+    Attached,
+    EmptyProject,
     WrongIdentity,
     Changed,
     MissingHistory,
@@ -70,6 +72,15 @@ fn id(row: &Value) -> Checked<&str> {
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .ok_or(Gap::WrongIdentity)
+}
+fn member(row: &Value, project: &str) -> Checked<()> {
+    if !row["attachedToThreadId"].is_null() {
+        return Err(Gap::Attached);
+    }
+    if row["projectId"] != project {
+        return Err(Gap::WrongIdentity);
+    }
+    Ok(())
 }
 fn items(row: &Value) -> Checked<&Vec<Value>> {
     row["items"].as_array().ok_or(Gap::MissingHistory)
@@ -167,13 +178,13 @@ impl<T: Transport> Client<T> {
                     "thread/list",
                     json!({
                         "projectId":scope.project,"archived":archived,"modelProviders":[],
-                        "sourceKinds":SOURCES,"includeAttachedThreads":true
+                        "sourceKinds":SOURCES
                     }),
                 )?;
                 for row in rows {
                     let key = id(&row)?;
-                    if row["projectId"] != scope.project
-                        || !seen.insert(key.to_owned())
+                    member(&row, scope.project)?;
+                    if !seen.insert(key.to_owned())
                         || scopes
                             .iter()
                             .any(|s| s.project != scope.project && s.known.contains(&key))
@@ -198,6 +209,9 @@ impl<T: Transport> Client<T> {
                     threads.push(self.history(scope.project, key, reverse, None, None)?);
                 }
             }
+            if threads.is_empty() {
+                return Err(Gap::EmptyProject);
+            }
             output.push(Project {
                 metadata: metadata.clone(),
                 requested_sources: SOURCES,
@@ -220,7 +234,8 @@ impl<T: Transport> Client<T> {
                 .inspect("thread/read", json!({"threadId":key,"includeTurns":full}))
                 .map_err(|_| Gap::Unavailable("thread/read"))?;
             let thread = &reply["thread"];
-            if id(thread)? != key || thread["projectId"] != project {
+            member(thread, project)?;
+            if id(thread)? != key {
                 return Err(Gap::WrongIdentity);
             }
             if !thread["updatedAt"].is_i64()
@@ -483,7 +498,8 @@ impl<T: Transport> Client<T> {
                     &check,
                     |_, data, _| {
                         for row in data {
-                            if row["projectId"] != project || !seen.insert(id(row)?.to_owned()) {
+                            member(row, project)?;
+                            if !seen.insert(id(row)?.to_owned()) {
                                 return Err(Gap::WrongIdentity);
                             }
                         }

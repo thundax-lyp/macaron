@@ -186,6 +186,11 @@ impl Selection<'_> {
         let Some(client) = connect() else {
             return receipt();
         };
+        let gap = |reason: &str, count: Option<usize>| {
+            Some(
+                json!({"success":false,"error":reason,"data":{"projectId":sync,"published":false,"threads":count,"complete":false,"enumeration":"unknown"}}),
+            )
+        };
         let captured = match client.preview_project(native, |row| {
             if row["roots"].as_array().map(Vec::len) != Some(1) || row["roots"][0]["path"] != path {
                 return Err(CaptureGap::Changed);
@@ -196,13 +201,40 @@ impl Selection<'_> {
             Err(CaptureGap::Unavailable(_) | CaptureGap::Malformed(_) | CaptureGap::Cursor(_)) => {
                 return receipt()
             }
-            Err(_) => return None,
+            Err(CaptureGap::Attached) => {
+                return gap("发现不支持的附属持久线程，已暂停项目。", None)
+            }
+            Err(CaptureGap::WrongIdentity | CaptureGap::Changed) => {
+                return gap("归属冲突或项目历史变化，请重新核对。", None)
+            }
+            Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
         };
         let threads = captured
             .threads
             .iter()
             .map(|h| h.metadata["id"].as_str())
             .collect::<Option<Vec<_>>>()?;
+        if threads.is_empty() {
+            return gap(
+                "本机所选项目观察到 0 条，覆盖未知，未发布。请核对过滤条件、归属及权限。",
+                Some(0),
+            );
+        }
+        // Compare only with previously saved IDs. Never use a catalog as a read grant.
+        let observed: HashSet<_> = threads.iter().copied().collect();
+        for version in &versions {
+            if load(&store, &local, version)
+                .ok()?
+                .members
+                .iter()
+                .any(|m| !observed.contains(m.thread.as_str()))
+            {
+                return gap(
+                    "本机枚举缺少已保存会话，无法判断删除，保留原基线。",
+                    Some(threads.len()),
+                );
+            }
+        }
         let scope = || Scope {
             dataset,
             device: id,

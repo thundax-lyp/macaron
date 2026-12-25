@@ -78,14 +78,21 @@ fn reopen() {
         let records = json!(history.reading.records).to_string();
         assert!(!records.contains("SYNTHETIC"));
         assert_eq!(history.reading.records.len(), 2);
-        if get("native") == "p" {
+        {
             let answer = history
                 .reading
                 .records
                 .iter()
                 .find(|r| r.event["item"]["type"] == "agentMessage")
                 .unwrap();
-            assert_eq!(answer.event["item"]["text"], ["first", "second"][i]);
+            assert_eq!(
+                answer.event["item"]["text"],
+                if get("native") == "p" {
+                    ["first", "second"][i]
+                } else {
+                    "LA05_CANARY"
+                }
+            );
         }
         eprintln!(
             "version {i} {} manifest {:?} records {}",
@@ -389,6 +396,27 @@ echo '{"id":1,"result":{"data":[]}}'
         .status()
         .unwrap()
         .success());
+    if native == "p" {
+        let prior = snapshot();
+        let log = fs::read(&journal).unwrap();
+        for (step, reason) in [(5, "0 条"), (6, "缺少"), (7, "归属"), (8, "附属")] {
+            change(step);
+            let rejected = cli(&backup, 1);
+            assert_eq!(rejected["success"], false);
+            assert_eq!(rejected["data"]["published"], false);
+            assert_eq!(rejected["data"]["complete"], false);
+            assert!(rejected["data"].get("snapshotId").is_none());
+            assert!(rejected["error"].as_str().unwrap().contains(reason));
+            assert_eq!(snapshot(), prior);
+            assert_eq!(fs::read(&journal).unwrap(), log);
+        }
+        for id in ["ssh://host/project", "unknown"] {
+            cli(&["backup", "--project", id], 1);
+            assert_eq!(snapshot(), prior);
+            assert_eq!(fs::read(&journal).unwrap(), log);
+        }
+        change(1);
+    }
     let objects = snapshot();
     assert!(objects
         .values()
