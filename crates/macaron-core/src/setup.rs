@@ -209,9 +209,26 @@ pub struct Selection<'a> {
 
 // Hold the same configuration lock across token consumption, native
 // enumeration and save. An unavailable source cannot resurrect a reply.
-fn begin(home: &Path, answer: Option<&str>) -> Result<File> {
+fn read_setup(path: &Path) -> Result<Value> {
+    ensure_file(path)?;
+    let raw = fs::read(path).map_err(|_| STATE)?;
+    let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
+    if c.to_string().as_bytes() != raw {
+        return Err(STALE);
+    }
+    Ok(c)
+}
+fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<File> {
     let dir = home.join(".macaron");
     let guard = lock(&dir)?;
+    // Never invalidate another launcher's prompt before checking its target.
+    if let Some(target) = requested {
+        let saved = read_setup(&dir.join("setup.json"))?;
+        if saved["target"].as_str().map(Path::new).map(Path::as_os_str) != Some(target.as_os_str())
+        {
+            return Err(STALE);
+        }
+    }
     let pending = dir.join("bind.pending");
     if let Some(answer) = answer {
         let (id, action) = answer.split_once('=').ok_or(STALE)?;
@@ -238,7 +255,17 @@ pub fn bind_project(
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    let guard = begin(home, answer)?;
+    bind_project_at(home, None, key, answer, enumerate)
+}
+/// Native services pin the launch target for proposals, replies and cancellation.
+pub fn bind_project_at(
+    home: &Path,
+    requested: Option<&Path>,
+    key: Comparison,
+    answer: Option<&str>,
+    enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
+) -> Result<Outcome> {
+    let guard = begin(home, answer, requested)?;
     let (source, project) = enumerate()?;
     selected(
         home,
@@ -273,7 +300,7 @@ pub fn select(
     let guard = if choice.sync.is_some() {
         lock(&home.join(".macaron"))?
     } else {
-        begin(home, choice.answer)?
+        begin(home, choice.answer, None)?
     };
     selected(home, source, key, choice, guard)
 }
@@ -334,13 +361,10 @@ fn configure_inner(
         return Ok(Outcome::Legacy);
     }
     let saved = if config_lock.is_some() && !absent(&path)? {
-        ensure_file(&path)?;
-        let raw = fs::read(&path).map_err(|_| STATE)?;
-        let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
-        if c.to_string().as_bytes() != raw || answer.is_some() {
+        if answer.is_some() {
             return Err(STALE);
         }
-        Some(c)
+        Some(read_setup(&path)?)
     } else {
         if config_lock.is_some() && !open(&dir)?.is_empty().map_err(|_| STATE)? {
             return Err(STATE);

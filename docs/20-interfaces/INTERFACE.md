@@ -20,6 +20,22 @@ macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯�
 
 本轮仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。尚未接通此路径的备份预览和发布，预置路径保持原行为。
 
+### macOS 本机配置与绑定开发子集
+
+受信原生启动方调用 [Server::bind](../../crates/macaron-app-server/src/local.rs)，固定私有 HOME、CODEX_HOME、官方宿主绝对路径和 Local 目标，私下交付动态环回地址与随机令牌。启动方负责调用 serve_one、管理监听与断开，Parent 停接后拒绝新操作。仅供独立本机客户端验证，未接入浏览器或普通 CLI。
+
+TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 为监听地址含端口，origin 为 http:// 加 host，token 为本次服务令牌，rpc 为 JSON-RPC 2.0 请求，id 为无符号整数，params 为对象。每帧校验实际对端和授权。返回单行 JSON-RPC 结果或错误，无法解析、越权或未知方法断开连接。无批量和通知支持。
+
+| method | params 与结果 |
+|---|---|
+| Initialize | 首次传 version 数字 1，回显版本 |
+| Preview | 空对象。返回已保存配置或指定空目标的明文风险和 save、cancel 选项 |
+| List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
+| Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |
+| Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。答复一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |
+
+本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。
+
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 
 ## 规划中的调用关系
