@@ -1,0 +1,113 @@
+//! In-memory inventory for an already authorized selection. A match is
+//! evidence about captured bytes only, never permission to publish or read.
+use crate::{
+    assets::{Gap, Position, ReadFailure, Uploads},
+    capture::History,
+    media_a,
+    objects::{AssetRef, ObjectRef},
+    storage::Memory,
+};
+use std::collections::{HashMap, HashSet};
+
+struct EmbeddedOnly;
+
+impl Uploads for EmbeddedOnly {
+    fn authorized(&self, _: &Position, _: &str) -> bool {
+        false
+    }
+
+    fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
+        Err(ReadFailure::Denied)
+    }
+}
+
+#[derive(Debug)]
+pub struct Resource {
+    pub blob: ObjectRef,
+    /// Each occurrence retains its own thread, turn, item, pointer and source.
+    pub owners: Vec<Position>,
+}
+
+#[derive(Debug, Default)]
+pub struct Preview {
+    resources: Vec<Resource>,
+    gaps: Vec<(Position, Gap)>,
+}
+
+impl Preview {
+    /// Unique content in first encounter order, including empty tool blobs.
+    pub fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+
+    /// Includes denied local paths and unsupported remote dependencies.
+    pub fn gaps(&self) -> &[(Position, Gap)] {
+        &self.gaps
+    }
+
+    /// Compare a proposed M1 reference with an independently collected slot.
+    /// Never resolve a caller-provided pointer or accept a digest alone.
+    pub fn check(&self, candidate: &AssetRef) -> Result<(), Gap> {
+        let position: Position =
+            serde_json::from_str(&candidate.location).map_err(|_| Gap::UnknownSource)?;
+        if serde_json::to_string(&position).map_err(|_| Gap::Corrupt)? != candidate.location {
+            return Err(Gap::UnknownSource);
+        }
+        for resource in &self.resources {
+            if resource.owners.contains(&position) {
+                return if resource.blob == candidate.blob {
+                    Ok(())
+                } else {
+                    Err(Gap::DigestMismatch)
+                };
+            }
+        }
+        Err(self
+            .gaps
+            .iter()
+            .find(|(p, _)| p == &position)
+            .map_or(Gap::UnknownSource, |(_, gap)| *gap))
+    }
+}
+
+/// Supply distinct histories from one authorized project. Ambiguous identities
+/// reject the selection. Individual media failures do not hide other slots.
+/// Keep source identities inside Core, out of logs and untrusted responses.
+pub fn preview(histories: &[History]) -> Result<Preview, Gap> {
+    let mut threads = HashSet::new();
+    let mut indices = HashMap::new();
+    let mut out = Preview::default();
+    for history in histories {
+        let id = history.metadata["id"].as_str().ok_or(Gap::UnknownSource)?;
+        if !threads.insert(id) {
+            return Err(Gap::UnknownSource);
+        }
+        let mut scratch = Memory::default();
+        let report = media_a::collect(history, &mut EmbeddedOnly, &mut scratch)?;
+        out.gaps.extend(report.gaps);
+        let mut grants = report.grants.iter();
+        for record in &report.records {
+            for slot in 0..record.assets.len() {
+                let grant = grants.next().ok_or(Gap::Denied)?;
+                let expected = grant.expected();
+                let owner = expected.position.clone();
+                if let Err(gap) = media_a::read(&scratch, record, slot, grant) {
+                    out.gaps.push((owner, gap));
+                    continue;
+                }
+                let index = indices.entry(expected.blob.sha256).or_insert_with(|| {
+                    out.resources.push(Resource {
+                        blob: expected.blob.clone(),
+                        owners: Vec::new(),
+                    });
+                    out.resources.len() - 1
+                });
+                out.resources[*index].owners.push(owner);
+            }
+        }
+        if grants.next().is_some() {
+            return Err(Gap::Denied);
+        }
+    }
+    Ok(out)
+}
