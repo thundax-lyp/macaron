@@ -29,3 +29,6 @@ pub fn version_line(component: &str) -> Option<String> {
     }
     Some(format!("{component} {}", env!("CARGO_PKG_VERSION")))
 }
+
+#[cfg(target_os = "macos")]
+pub mod setup;
