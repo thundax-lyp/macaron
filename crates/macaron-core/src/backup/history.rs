@@ -462,7 +462,7 @@ pub fn page(
     // Request has already checked command arity and the 1..=100 limit.
     let limit = opts.get("limit").map_or("20", |v| v[0]).parse().ok()?;
     let range = [req.since, req.until].map(|t| t.map(|x| x.to_rfc3339()));
-    let mut scope = json!(["local-v1", project, device, thread, snapshot, turn, range]);
+    let mut scope = json!(["local-v1", project, device, thread, snapshot, turn, range, limit]);
     if let Some(id) = epoch {
         scope.as_array_mut()?.push(json!(id));
     }

@@ -411,6 +411,9 @@ fn independent() {
     drop(s);
     fs::rename(&source, base.join("removed")).unwrap();
     assert_eq!(w.call("Batch", json!({"batch":batch})), two);
+    let mut resized = continuation.clone();
+    resized["limit"] = json!(100);
+    assert_eq!(w.call("Items", resized), false);
     let resumed = w.call("Items", continuation.clone());
     assert_eq!(resumed["data"]["snapshotId"], old);
     assert_eq!(
@@ -458,6 +461,13 @@ fn independent() {
             if cursor.is_null() {
                 break;
             }
+            assert_eq!(
+                w.call(
+                    "Turns",
+                    json!({"thread":thread,"snapshot":snap,"limit":100,"cursor":cursor})
+                ),
+                false
+            );
         }
         assert_eq!(
             json!(turns),
