@@ -4,7 +4,7 @@
 
 ## 业务需求
 
-- LA08 正式配置单项目备份 · [BKP-01-01](BKP-01-VERIFICATION.md#20-2026-12-25-la08-首发暂存)、[BKP-02-01](BKP-02-VERIFICATION.md#22-2026-12-25-la08-首发暂存)、[REL-01-01](REL-01-VERIFICATION.md#7-2026-12-25-la08-首发暂存)、[REL-02-01](REL-02-VERIFICATION.md#13-2026-12-25-la08-首发暂存)、[SEC-02-03](SEC-02-VERIFICATION.md#18-2026-12-25-la08-首发暂存)。整合 LA10、修复首发暂存后 macOS 官方宿主与合成来源通过，Linux 待复验，正式验收受阻。
+- LA08 正式配置单项目备份 · [BKP-01-01](BKP-01-VERIFICATION.md#22-2026-12-25-la08-离线核实)、[BKP-02-01](BKP-02-VERIFICATION.md#24-2026-12-25-la08-离线核实)、[REL-01-01](REL-01-VERIFICATION.md#9-2026-12-25-la08-离线核实)、[REL-02-01](REL-02-VERIFICATION.md#15-2026-12-25-la08-离线核实)、[SEC-02-03](SEC-02-VERIFICATION.md#20-2026-12-25-la08-离线核实)。离线核实与封闭后重试在 macOS 官方宿主和合成来源通过，Linux eced720 仅作历史对照，新版待验，正式验收受阻。
 
 - [分页复验 BKP-02-02](BKP-02-VERIFICATION.md#16-2026-12-25-la05-分页复验) 异常页立即停读。[BKP-02-02 LA05](BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝，正式验收受阻。
 - [分页复验 PRJ-03-02](PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页立即停读。[PRJ-03-02 LA05](PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除，正式验收受阻。
