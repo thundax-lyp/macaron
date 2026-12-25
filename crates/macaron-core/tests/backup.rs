@@ -913,59 +913,40 @@ fn escaped_metadata_offline() {
 fn published_handles_recheck_policy_and_shared_assets() {
     use published::Published;
     use std::{cell::Cell, num::NonZeroUsize};
-    let identity = Dir::new();
+    let (identity, dir) = (Dir::new(), Dir::new());
     let device = identity.device();
     let id = device.source().id();
-    let dir = Dir::new();
-    let mut store = dir.open();
-    let a = save(&mut store, request(&device, None), "first")
-        .unwrap()
-        .version
-        .unwrap();
-    let b = save(&mut store, request(&device, Some(1)), "second")
-        .unwrap()
-        .version
-        .unwrap();
-    drop(store);
+    let publish = |expected, text| {
+        let out = save(&mut dir.open(), request(&device, expected), text).unwrap();
+        out.version.unwrap().snapshot
+    };
+    let (a, b) = (publish(None, "first"), publish(Some(1), "second"));
     let store = dir.open();
     let before = (dir.files(), identity.files());
     let live = Cell::new(true);
     let current = || live.get();
     let view = Published::new(&store, scope(id), &["a"], &current);
-    assert_eq!(
-        view.list("a").unwrap(),
-        [a.snapshot.clone(), b.snapshot.clone()]
-    );
+    assert_eq!(view.list("a").unwrap(), [a.clone(), b.clone()]);
     let denied = Err(Access::Denied);
     assert_eq!(view.list("b"), denied);
-    assert!(view.open("b", &a.snapshot).is_err());
+    assert!(view.open("b", &a).is_err());
     assert!(view.open("a", &Uuid::new_v4().to_string()).is_err());
-    for other in [
-        Scope {
-            sync_id: "other",
-            ..scope(id)
-        },
-        Scope {
-            native_project: "elsewhere",
-            ..scope(id)
-        },
-        Scope {
-            dataset: "other",
-            ..scope(id)
-        },
-        scope(Uuid::new_v4()),
-    ] {
+    let (mut sync, mut project, mut dataset) = (scope(id), scope(id), scope(id));
+    sync.sync_id = "other";
+    project.native_project = "elsewhere";
+    dataset.dataset = "other";
+    for other in [sync, project, dataset, scope(Uuid::new_v4())] {
         let wrong = Published::new(&store, other, &["a"], &current);
         assert_eq!(wrong.list("a"), denied);
-        assert!(wrong.open("a", &a.snapshot).is_err());
+        assert!(wrong.open("a", &a).is_err());
     }
     let restricted = Published::new(&store, scope(id), &[], &current);
     assert_eq!(restricted.list("a"), denied);
-    assert!(restricted.open("a", &a.snapshot).is_err());
+    assert!(restricted.open("a", &a).is_err());
 
     let size = NonZeroUsize::new(1).unwrap();
-    let (old, first) = view.open("a", &a.snapshot).unwrap();
-    let (_, second) = view.open("a", &b.snapshot).unwrap();
+    let (old, first) = view.open("a", &a).unwrap();
+    let (_, second) = view.open("a", &b).unwrap();
     assert_eq!(first.info.turns.unwrap().len(), 2);
     assert_eq!(second.reading.records[1].event["item"]["text"], "second");
     let page = old.first(size).unwrap();
@@ -979,49 +960,30 @@ fn published_handles_recheck_policy_and_shared_assets() {
     let cursor = old.first(size).unwrap().next.unwrap();
     live.set(false);
     assert_eq!(view.list("a"), denied);
-    assert!(view.open("a", &a.snapshot).is_err());
+    assert!(view.open("a", &a).is_err());
     assert!(old.read().is_err());
     assert!(old.attachment(0, 0).is_err());
     assert!(cursor.resume(size).is_err());
     assert_eq!((dir.files(), identity.files()), before);
-}
 
-#[test]
-fn published_rechecks_during_read_and_on_resume() {
-    use published::Published;
-    use std::{cell::Cell, num::NonZeroUsize};
-    let identity = Dir::new();
-    let device = identity.device();
-    let dir = Dir::new();
-    let mut store = dir.open();
-    let v = save(&mut store, request(&device, None), "one")
-        .unwrap()
-        .version
-        .unwrap();
-    let id = device.source().id();
+    live.set(true);
     let checks = Cell::new(0);
     let revoke = || {
         checks.set(checks.get() + 1);
         checks.get() < 4
     };
     assert!(Published::new(&store, scope(id), &["a"], &revoke)
-        .open("a", &v.snapshot)
+        .open("a", &a)
         .is_err());
     assert_eq!(checks.get(), 4);
-    let view = Published::new(&store, scope(id), &["a"], &|| true);
-    let (handle, _) = view.open("a", &v.snapshot).unwrap();
-    let size = NonZeroUsize::new(1).unwrap();
-    let cursor = handle.first(size).unwrap().next.unwrap();
-    let (name, _) = dir
-        .files()
-        .into_iter()
-        .find(|(_, bytes)| bytes == &png())
-        .unwrap();
+    let cursor = old.first(size).unwrap().next.unwrap();
+    let files = dir.files();
+    let (name, _) = files.iter().find(|(_, bytes)| *bytes == png()).unwrap();
     fs::write(dir.0.join(name), b"damaged").unwrap();
     let before = dir.files();
     assert_eq!(view.list("a"), Err(Access::Denied));
-    assert!(handle.read().is_err());
-    assert!(handle.attachment(0, 0).is_err());
+    assert!(old.read().is_err());
+    assert!(old.attachment(0, 0).is_err());
     assert!(cursor.resume(size).is_err());
     assert_eq!(dir.files(), before);
 }

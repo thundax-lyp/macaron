@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验) | 正式配置、RPC 跨项目及共享附件 |
+| QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](#4-2026-12-25-la09-独立撤销线程授权) | 正式配置、RPC 跨项目及共享附件 |
 | QRY-04-02 | 锁定仓库 | 受阻 | 未执行 | 补加密、缓存与索引验证 |
 | QRY-04-03 | 模型授权 | 受阻 | 未执行 | 核对模型输入和独立用户权限 |
 
@@ -17,3 +17,24 @@
 ## 3. 2026-12-25 LA09 主线复验
 
 QRY-04-01，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-qry-04-01)复跑，授权内旧版续页保持 first，跨项目与撤权后 CLI 退出 1，无 data，stderr 为空。Core 旧句柄、附件、续页及列举中撤权均拒绝，Linux 本层通过。[构建与执行记录](BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)共用同一轮。正式配置、RPC 和模型独立授权仍待验证。
+
+## 4. 2026-12-25 LA09 独立撤销线程授权
+
+[QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) / TEST-27、TEST-28，Linux x86_64 Core 与 CLI 补证。[第 3 轮](#3-2026-12-25-la09-主线复验)的 CLI 样本撤销线程时同时清空图片许可，无法单独证明线程撤权。本轮在 3a0d4d9 与主线 3534608 的整合提交 0e20834 上仅调整测试，最终 crates Git 树为 `62a06c711a237053ebef9d2ea3dc4312455b4b5e`。Rust 1.99.1、pnpm 12.15.0。沿用[合成 stdio 与预置许可](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖，退出时回收样本。
+
+### 逐项实测
+
+| 方向 | 预期与操作 | 实测及判定 |
+|---|---|---|
+| 正向 | [offline_denials_are_indistinguishable](../../../crates/macaron-cli/tests/archive.rs) 发布 a、b 两个无附件线程，inlineImages 始终为空。移走来源，替换合成程序为启动标记脚本。新进程按发布回执的 snapshotId 读取 a | backup 和 thread read 均退出 0，第三条事件回答 first，所有记录 assets 均为空。读前后文件名与字节相同，通过 |
+| 反向 | 以授权内 a 读取 unknown 作为对照。仅将 threads 从 [a,b] 改为 [b]，再读同一版 a | 两次均退出 1，JSON 完全相同，无 data、标题、回答或计数，stderr 空。撤权后同版 b 仍退出 0。配置修改后取基准，每次读后文件均不变，无启动标记，来源未重建，通过 |
+| 反向 | 恢复线程许可后置空身份目录。带图片样本在 protection 中断源并确认可读，再分别更改 nativeProject、syncId 或图片许可 | 各次拒绝与相应未知版本一致，文件不变，未新增身份，通过 |
+| 反向 | [Core](../../../crates/macaron-core/tests/backup.rs) 重查目录、旧句柄、附件及续页 | published_handles_recheck_policy_and_shared_assets 复用两版样本，保留原 published_rechecks_during_read_and_on_resume 的读取中撤权及损坏附件断言。撤权后均拒绝，读取中第四次复查拒绝，目录并发变化仍拒绝，通过 |
+
+### 执行与限制
+
+根目录设置独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。执行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`。首轮配置列出 a、b，来源仅提供 a，备份提示断言失败 1 项，退出 101。来源补齐 b 后及复用配置函数后各通过 1 项。
+
+整合提交、配置复用后、最终补充 protection 断源正向对照后三轮均执行 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup --test projects`、`pnpm run test:rust`，均退出 0。三轮断网 archive 各 10 项通过，backup 分别 21、20、20 项通过，含 #39 五项 local_review 复核。合并上述两项 Core 用例后总数减少 1。工作区含专项分别 155、154、154 项通过，均 0 失败、2 忽略（owned_service、official_projects）。projects 仅有忽略项。App Server 库、CLI 库和二进制、macOS setup 及三个文档测试目标各 0 项。
+
+#36 入口与 thread read 分开分派。本线未配置 LA03_CODEX，断网 `unshare -Urn codex --version` 返回 Mac VPN tunnel unavailable，退出 1，未运行真实宿主。配置复用后用本轮相同生产构建，在隔离 HOME、CODEX_HOME 和断网环境下执行 `crates/target/debug/macaron project list --json --limit 1`，PATH 前置不可执行文件，后置合成 stdio，连续两次 project/list 返回同一个项目。普通及加 --non-interactive 均退出 0，仅返回 p、same、根 /a/same 和空计数，无私有字段。加 --source archive 退出 1，无 data。仅验证 CLI 分派。正式配置、RPC 主测、真实宿主、跨用户和模型独立授权仍待验证，正式验收受阻。
