@@ -1,5 +1,6 @@
 //! Unix M1. Pre-provisioned private directories, stable ancestors and cooperative
 //! writers as required by Local. Only pre-approved masked publication is enabled.
+mod listing;
 use crate::Request;
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
@@ -184,10 +185,12 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
 
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let publish = req.command == "backup";
+    let list = matches!(req.command, "snapshot list" | "thread list");
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
             "confirm" if publish => (),
+            "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
             "snapshot" | "revision" if !publish => (),
@@ -235,7 +238,8 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         if req.options.get("project")?[0] != sync {
             return None;
         }
-    } else if !threads.contains(req.positional.first()?) || req.options.get("snapshot")?.len() != 1
+    } else if (!list && !threads.contains(req.positional.first()?))
+        || (req.command != "snapshot list" && req.options.get("snapshot")?.len() != 1)
     {
         return None;
     }
@@ -301,6 +305,11 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     };
     let scope = bound();
     if !publish {
+        let view = Published::new(&store, scope, &images, &current);
+        if list {
+            let page = listing::page(req, &view, &c, device.source().id())?;
+            return current().then_some(page);
+        }
         let thread = req.positional[0];
         let snapshot = req.options["snapshot"][0];
         if req
@@ -310,12 +319,11 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         {
             return None;
         }
-        let view = Published::new(&store, scope, &images, &current);
         let (_, opened) = view.open(thread, snapshot).ok()?;
         let info = opened.info;
         let history = opened.reading;
         return Some(json!({"success":true,"data":{
-            "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":null,
+            "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":listing::updated(opened.updated_at).map(listing::utc),
             "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device.source().id().to_string()],
                          "turns":info.turns,"tools":history.tools,
                          "degradedMessageIndexParts":history.degraded,
@@ -418,12 +426,18 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     if req.command == "backup" && req.options.contains_key("dry-run") {
         return preview::run(req);
     }
-    if !matches!(req.command, "backup" | "thread read") {
+    if !matches!(
+        req.command,
+        "backup" | "thread read" | "snapshot list" | "thread list"
+    ) {
         return Err("不支持的归档请求");
     }
     let mut guard = None;
-    let mut report = execute(&req, &mut guard)
-        .ok_or("操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。")?;
+    let mut report = execute(&req, &mut guard).ok_or(if req.options.contains_key("cursor") {
+        "游标失效或列表不可读，请核对授权与查询条件并从首页重试。"
+    } else {
+        "操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。"
+    })?;
     report["schemaVersion"] = json!(1);
     if let Some(c) = report["confirmations"].get(0) {
         let d = &report["data"];
@@ -441,6 +455,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     }
     if req.options.contains_key("json") {
         println!("{report}")
+    } else if req.command.ends_with(" list") {
+        listing::print(&report);
     } else if req.command == "thread read" {
         let data = &report["data"];
         println!(

@@ -55,13 +55,15 @@ impl Home {
         mode(&p, 0o600)
     }
     fn run(&self, line: &str, code: i32) -> Value {
+        let mut args: Vec<_> = line.split_whitespace().collect();
+        let index = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+        args.insert(index, "--json");
         let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .env("CODEX_HOME", self.0.join("source"))
-            .args(line.split_whitespace())
-            .arg("--json")
+            .args(args)
             .output()
             .unwrap();
         let body = String::from_utf8(r.stdout).unwrap();
@@ -85,6 +87,16 @@ impl Home {
         self.host_sample("history-default", answer, threads, true)
     }
     fn host_sample(&self, title: &str, answer: &str, threads: &[&str], image: bool) {
+        self.host_at(title, answer, threads, image, |_| 7)
+    }
+    fn host_at(
+        &self,
+        title: &str,
+        answer: &str,
+        threads: &[&str],
+        image: bool,
+        updated: fn(&str) -> i64,
+    ) {
         let mut script = String::from("#!/bin/sh\nset -eu\n");
         let mut n = 0;
         let mut send = |method: &str, result: Value| {
@@ -100,7 +112,7 @@ impl Home {
         );
         send("initialized", Value::Null);
         let page = |rows: Value| json!({"nextCursor":null,"data":rows});
-        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":updated(t),"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
         for _ in 0..2 {
             send(
                 "project/list",
@@ -116,10 +128,14 @@ impl Home {
                     content
                         .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));
                 }
+                let reply = match answer {
+                    "by-id" => format!("reply-{}", row["id"].as_str().unwrap()),
+                    _ => answer.to_owned(),
+                };
                 let items = [
                     json!({"type":"userMessage","id":"u","content":content}),
                     json!({"type":"commandExecution","id":"x","command":"echo sample","aggregatedOutput":"sample","exitCode":0}),
-                    json!({"type":"agentMessage","id":"v","text":answer}),
+                    json!({"type":"agentMessage","id":"v","text":reply}),
                 ];
                 let entries: Vec<_> = items
                     .iter()
@@ -231,6 +247,7 @@ fn clean_backup() {
     let v = h.run("backup --project sync --non-interactive", 0);
     assert_eq!(v["data"]["redacted"], false);
     assert_eq!(v["data"]["maskedCount"], 0);
+    assert!(human(&h, "snapshot list").contains("未遮盖"));
     assert_eq!(v["results"][0]["queryOnly"], false);
     h.host("meta", &["a"]);
     let masked = h.run("backup --project sync --non-interactive", 0);
@@ -525,4 +542,222 @@ fn offline_denials_are_indistinguishable() {
     mode(&empty, 0o700);
     reject();
     assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
+}
+
+fn human(h: &Home, line: &str) -> String {
+    let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .args(line.split_whitespace())
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    String::from_utf8(r.stdout).unwrap()
+}
+
+#[test]
+fn navigate_offline_by_lists_only() {
+    let h = Home::new();
+    let mut expected = Vec::new();
+    for answer in ["first", "second"] {
+        h.host_sample(answer, answer, &["a"], true);
+        let id = h.run(BACKUP, 0)["data"]["snapshotId"].clone();
+        let before = files(&h.0);
+        let retry = h.run(BACKUP, 0);
+        assert_eq!(retry["data"]["snapshotId"], id);
+        assert_eq!(files(&h.0), before);
+        expected.push((id, answer));
+    }
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let before = files(&h.0);
+    let page = h.run("snapshot list --project sync --project sync", 0);
+    let rows = page["data"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (want, answer)) in rows.iter().zip(expected.iter().rev()) {
+        assert_eq!(row["id"], *want);
+        let id = row["id"].as_str().unwrap();
+        let cmd = format!("thread list --snapshot {id}");
+        let device = row["device"].as_str().unwrap();
+        assert_eq!(row.get("complete"), Some(&Value::Null));
+        assert_eq!(row["redacted"], true);
+        assert!(human(&h, "snapshot list")
+            .contains(&format!("设备 {device}  已遮盖  完整性未知  {cmd}")));
+        let list = h.run(&format!("{cmd} --title {} --project sync", &answer[1..]), 0);
+        let t = &list["data"]["items"][0];
+        assert_eq!(t["title"], *answer);
+        let version = &t["versions"][0];
+        assert_eq!(version["snapshotId"], id);
+        assert_eq!(version["sources"], json!([device]));
+        assert_eq!(version["redacted"], true);
+        let read = format!(
+            "thread read {} --snapshot {} --revision {}",
+            t["threadId"].as_str().unwrap(),
+            version["snapshotId"].as_str().unwrap(),
+            version["versionId"].as_str().unwrap()
+        );
+        assert!(human(&h, &cmd).contains(&read));
+        let opened = h.run(&read, 0);
+        assert_eq!(opened["data"]["title"], *answer);
+        assert_eq!(
+            opened["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
+            *answer
+        );
+    }
+    assert_eq!(files(&h.0), before);
+}
+
+#[test]
+fn list_time_boundaries_and_empty_results() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    h.run(BACKUP, 0);
+    let page = h.run("snapshot list", 0);
+    let row = &page["data"]["items"][0];
+    let threads = format!("thread list --snapshot {}", row["id"].as_str().unwrap());
+    let instant = "1970-01-01T00:00:07Z";
+    assert_eq!(h.run(&threads, 0)["data"]["items"][0]["updatedAt"], instant);
+    for (cmd, t) in [
+        ("snapshot list", row["createdAt"].as_str().unwrap()),
+        (threads.as_str(), instant),
+    ] {
+        let first = h.run(&format!("{cmd} --since {t}"), 0);
+        assert_eq!(first["data"]["items"].as_array().unwrap().len(), 1);
+        for suffix in [format!("--until {t}"), "--project other".into()] {
+            let empty = h.run(&format!("{cmd} {suffix}"), 0);
+            assert_eq!(empty["data"]["items"], json!([]));
+            assert_eq!(empty["data"]["nextCursor"], Value::Null);
+        }
+        let invalid = h.run(&format!("{cmd} --cursor bogus"), 1);
+        assert!(invalid.get("data").is_none());
+        h.run(&format!("{cmd} --since {t} --until {t}"), 2);
+    }
+    assert_eq!(
+        h.run(&format!("{threads} --title absent"), 0)["data"]["items"],
+        json!([])
+    );
+    h.run("thread list", 1);
+    h.run("thread list --snapshot unknown", 1);
+}
+
+#[path = "archive/listing.rs"]
+mod listing;
+
+// Re-seal disposable catalogs with missing or out-of-range times.
+#[test]
+fn legacy_list_and_unchanged_retry() {
+    for ms in [None, Some(-62_167_219_200_001), Some(253_402_300_800_000)] {
+        unknown_creation_time(ms);
+    }
+}
+
+fn unknown_creation_time(ms: Option<i64>) {
+    use macaron_core::{
+        local::Local,
+        objects::ObjectRef,
+        storage::{Key, ObjectStore},
+    };
+    let h = Home::new();
+    let ids = ["a", "b"];
+    h.configure(&ids, &ids);
+    h.host("first", &ids);
+    let saved = h.run(BACKUP, 0);
+    let dir = h.0.join("local");
+    let (path, bytes) = files(&dir)
+        .into_iter()
+        .find(|(p, _)| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
+        .unwrap();
+    let mut head: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut store = Local::open(dir).unwrap();
+    let load = |k| serde_json::from_slice::<Value>(&store.get(&k).unwrap()).unwrap();
+    let mut catalog = load(Key::Named(head["target"]["Named"].as_str().unwrap().into()));
+    let pin = &mut catalog["versions"][0]["manifest"];
+    let reference: ObjectRef = serde_json::from_value(pin.clone()).unwrap();
+    let mut manifest = load(reference.key());
+    let strip =
+        |v: &mut Value, key: &str| assert!(v.as_object_mut().unwrap().remove(key).is_some());
+    strip(&mut manifest, "created_at_ms");
+    if let Some(ms) = ms {
+        manifest["created_at_ms"] = json!(ms);
+    }
+    for member in manifest["members"].as_array_mut().unwrap() {
+        strip(member, "updated_at");
+    }
+    let mut put = |v: Value| {
+        let bytes = serde_json::to_vec(&v).unwrap();
+        let pin = ObjectRef::seal(&bytes);
+        store.put(&pin.key(), &bytes).unwrap();
+        pin
+    };
+    *pin = json!(put(manifest));
+    let Key::Named(key) = put(catalog).key() else {
+        unreachable!()
+    };
+    head["target"]["Named"] = json!(key);
+    fs::write(path, head.to_string()).unwrap();
+    let before = files(&h.0);
+    let retry = h.run(BACKUP, 0);
+    assert_eq!(retry["data"]["changed"], false);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    assert_eq!(retry["data"]["snapshotId"], id);
+    let threads = format!("thread list --snapshot {id}");
+    for (cmd, key) in [
+        ("snapshot list", "createdAt"),
+        (threads.as_str(), "updatedAt"),
+    ] {
+        let list = h.run(cmd, 0);
+        assert_eq!(list["data"]["items"][0].get(key), Some(&Value::Null));
+        assert!(human(&h, cmd).contains("时间未知"));
+        let partial = h.run(&format!("{cmd} --since 1970-01-01"), 1);
+        assert_eq!(partial["data"]["gaps"][0]["reason"], "unknownTime");
+    }
+    h.run(&format!("thread read a --snapshot {id}"), 0);
+    assert_eq!(before, files(&h.0));
+    let check_page = |cmd: &str, expected: &[&str]| {
+        let mut page = h.run(cmd, 1);
+        for id in expected {
+            assert_eq!(page["data"]["items"], json!([]));
+            assert_eq!(
+                page["data"]["gaps"],
+                json!([{"id":id,"reason":"unknownTime"}])
+            );
+            let Some(c) = page["data"]["nextCursor"].as_str() else {
+                assert_eq!(id, expected.last().unwrap());
+                return;
+            };
+            page = h.run(&format!("{cmd} --cursor {c}"), 1);
+        }
+        panic!("unexpected continuation");
+    };
+    check_page(&format!("{threads} --until 2000-01-01 --limit 1"), &ids);
+    h.host("second", &ids);
+    let new = h.run(BACKUP, 0);
+    let mixed = h.run("snapshot list --since 1970-01-01", 1);
+    assert_eq!(mixed["data"]["items"][0]["id"], new["data"]["snapshotId"]);
+    assert_eq!(mixed["data"]["gaps"][0]["id"], id);
+    let cmd = "snapshot list --since 1970-01-01 --limit 1";
+    let first = h.run(cmd, 1);
+    assert_eq!(first["data"]["items"], mixed["data"]["items"]);
+    assert_eq!(first["data"]["gaps"], json!([]));
+    let cursor = first["data"]["nextCursor"].as_str().unwrap();
+    h.host("third", &ids);
+    h.run(BACKUP, 0);
+    check_page(&format!("{cmd} --cursor {cursor}"), &[id]);
+}
+
+#[test]
+fn source_time_alone_does_not_publish() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    let id = h.run(BACKUP, 0)["data"]["snapshotId"].clone();
+    let host = h.0.join("codex");
+    let script = fs::read_to_string(&host)
+        .unwrap()
+        .replace(r#""updatedAt":7"#, r#""updatedAt":8"#);
+    assert!(script.contains(r#""updatedAt":8"#));
+    fs::write(host, script).unwrap();
+    let before = files(&h.0);
+    assert_eq!(h.run(BACKUP, 0)["data"]["snapshotId"], id);
+    assert_eq!(before, files(&h.0));
 }

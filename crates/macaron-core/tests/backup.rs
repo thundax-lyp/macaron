@@ -1314,3 +1314,40 @@ fn local_review_inline_and_catalog_change() {
     assert!(check(true, Some(1)).id.is_some_and(|new| new != id));
     assert_eq!(dir.files(), before);
 }
+
+#[test]
+fn excluded_snapshots_read_only_catalog_and_manifests() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let store = Inject {
+        inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
+        puts: 0,
+        swaps: 0,
+    };
+    let publish = |n, text| {
+        save(&mut dir.open(), request(&d, n), text)
+            .unwrap()
+            .version
+            .unwrap()
+            .manifest
+            .key()
+    };
+    let manifests = [publish(None, "first"), publish(Some(1), "second")];
+    let view = published::Published::new(&store, scope(d.source().id()), &["a"], &|| true);
+    let query = published::Query {
+        snapshot: None,
+        projects: None,
+        title: None,
+        limit: 1,
+        since: Some((253370764800, 0)),
+        until: None,
+    };
+    let page = view.page("local-A", query, None).unwrap();
+    assert!(page.items.is_empty() && page.next.is_none());
+    let reads = store.gets.take();
+    assert_eq!(reads[0], store.heads.borrow()[0].object);
+    assert_eq!(&reads[1..], manifests);
+    assert_eq!(store.heads.borrow().len(), 2);
+}

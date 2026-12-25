@@ -25,6 +25,50 @@ fn reopen() {
     let images = [t];
     let view = Published::new(&store, scope(), &images, &|| true);
     assert_eq!(versions.len(), 2);
+    use backup::published::{Item, Query};
+    let page = |snapshot: Option<String>| {
+        let q = Query {
+            snapshot: snapshot.as_deref(),
+            projects: None,
+            title: None,
+            since: None,
+            until: None,
+            limit: 20,
+        };
+        let page = view.page(get("target"), q, None).unwrap();
+        assert!(!page.unavailable && page.next.is_none());
+        page.items
+    };
+    let snapshots = page(None);
+    assert_eq!(snapshots.len(), 2);
+    let mut expected = versions
+        .iter()
+        .map(|v| v.snapshot.as_str())
+        .collect::<Vec<_>>();
+    let mut previous = None;
+    for row in snapshots {
+        let Item::Snapshot(entry) = row else {
+            panic!("expected snapshot")
+        };
+        let time = entry.created_at_ms.unwrap();
+        assert!(previous.is_none_or(|p| p >= time));
+        previous = Some(time);
+        assert!(entry.masked());
+        assert_eq!(entry.count(), 1);
+        assert!(expected.contains(&entry.snapshot.as_str()));
+        expected.retain(|&id| id != entry.snapshot);
+        let rows = page(Some(entry.snapshot.clone()));
+        let [Item::Thread(snapshot, summary)] = rows.as_slice() else {
+            panic!("expected thread")
+        };
+        assert_eq!(snapshot, &entry.snapshot);
+        assert_eq!(summary.thread, t);
+        assert!(summary.masked && summary.updated_at.is_some());
+        let (_, opened) = view.open(&summary.thread, snapshot).unwrap();
+        assert_eq!(opened.updated_at, summary.updated_at);
+    }
+    assert!(expected.is_empty());
+    eprintln!("offline snapshots=2 threads=1+1 masked=true");
     for i in [0, 1, 0] {
         let v = &versions[i];
         assert_eq!(sample["refs"][i]["snapshotId"], v.snapshot);
@@ -97,6 +141,71 @@ pub(super) fn exercise(
     confirm(&token, 1);
     fs::remove_file(dir.join("local.json")).unwrap();
     assert_eq!(before, snapshot());
+    let journal = dir.join("publication.journal");
+    use macaron_core::{
+        contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task},
+        journal::{Error, Intent, Journal},
+    };
+    let fail = |failed: &str| {
+        let task = Task {
+            action: Action::Backup,
+            selected: vec![Item {
+                operation_id: sync.into(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId(thread.into()),
+                    source_revision: failed.into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let intent = Intent::new(failed, target.to_str().unwrap(), failed, &task).unwrap();
+        assert_eq!(
+            Journal::run(
+                &journal,
+                &intent,
+                |_| None,
+                |_| Err(Failure::Failed("fixture".into()))
+            ),
+            Err(Error::Failed)
+        );
+    };
+
+    // Reconstruct a failure after staging a real segment but before CLOSED.
+    use macaron_core::storage::{Key, ObjectStore};
+    confirm(&token, 0);
+    let mut store = Local::open(target).unwrap();
+    let marker = Key::Named("backup:first".into());
+    let intent = store.get(&marker).unwrap();
+    let closed = Key::Named("backup:first:closed".into());
+    let seal = store.get(&closed).unwrap();
+    let staged = snapshot();
+    let index = staged
+        .values()
+        .find_map(|b| serde_json::from_slice::<Index>(b).ok())
+        .unwrap();
+    let part = index.parts[0].segment.key();
+    let data = store.get(&part).unwrap();
+    for path in staged.keys().filter(|p| !before.contains_key(*p)) {
+        fs::remove_file(path).unwrap()
+    }
+    fs::remove_file(&journal).unwrap();
+    store.put(&marker, &intent).unwrap();
+    store.put(&part, &data).unwrap();
+    let partial = snapshot();
+    assert!(cli(&backup, 1).get("confirmations").is_none());
+    Journal::create(&journal).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+    fail(&token);
+    for (key, bytes) in [(closed, seal), (Key::Named("foreign".into()), vec![1])] {
+        store.put(&key, &bytes).unwrap();
+        let blocked = snapshot();
+        assert!(cli(&backup, 1).get("confirmations").is_none());
+        assert_eq!(blocked, snapshot());
+        fs::remove_file(blocked.keys().find(|p| !partial.contains_key(*p)).unwrap()).unwrap();
+    }
+    confirm(&token, 1);
+    assert_eq!(partial, snapshot());
+    let token = prompt();
     let first = confirm(&token, 0);
     assert_eq!(first["results"][0]["queryOnly"], true);
     let after = snapshot();
@@ -111,7 +220,7 @@ pub(super) fn exercise(
     .unwrap();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     fs::write(&key, saved).unwrap();
-    let journal = dir.join("publication.journal");
+
     let bytes = fs::read(&journal).unwrap();
     // Crash after CAS, before durable Published. Remove only the final J1 frame.
     fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
@@ -141,32 +250,8 @@ pub(super) fn exercise(
     confirm(&token, 1);
     assert_eq!(after, snapshot());
     // Durable failure before any target write. A new preview must allow retry.
-    use macaron_core::{
-        contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task},
-        journal::{Error, Intent, Journal},
-    };
     let failed = prompt();
-    let task = Task {
-        action: Action::Backup,
-        selected: vec![Item {
-            operation_id: sync.into(),
-            revision: Revision {
-                logical_thread_id: LogicalThreadId(thread.into()),
-                source_revision: failed.clone(),
-            },
-            target_thread_id: None,
-        }],
-    };
-    let intent = Intent::new(&failed, target.to_str().unwrap(), &failed, &task).unwrap();
-    assert_eq!(
-        Journal::run(
-            &journal,
-            &intent,
-            |_| None,
-            |_| Err(Failure::Failed("fixture".into()))
-        ),
-        Err(Error::Failed)
-    );
+    fail(&failed);
     confirm(&failed, 1);
     assert_eq!(after, snapshot());
     let retry = prompt();

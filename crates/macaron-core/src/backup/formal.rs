@@ -136,7 +136,7 @@ impl Selection<'_> {
         };
         let versions = match store.read_ref(&scope().name().ok()?) {
             Ok(head) => catalog_at(&store, &scope(), &head).ok()?.versions,
-            Err(Storage::Missing) if store.is_empty().ok()? => vec![],
+            Err(Storage::Missing) => vec![],
             _ => return None,
         };
         let journal = dir.join("publication.journal");
@@ -153,12 +153,19 @@ impl Selection<'_> {
                 crate::redaction::reopen(&store, &pin, &grant.source).ok()?;
             }
         }
-        let epoch = if missing {
-            [0; 32]
+        let (epoch, failed) = if missing {
+            ([0; 32], false)
         } else {
             ensure_file(&journal).ok()?;
             Journal::reconcile(&journal, &versions).ok()?
         };
+        if versions.is_empty() && !store.is_empty().ok()? {
+            if !failed {
+                return None;
+            }
+            // prepare and commit both recheck the keyed first intent and CLOSED.
+            store.check_staging(&Key::Named(INTENT.into())).ok()?;
+        }
         let media = media_preview::preview(&captured.threads).ok()?;
         let request = |snapshot| Request {
             scope: scope(),
