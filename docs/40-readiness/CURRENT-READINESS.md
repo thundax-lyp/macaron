@@ -82,7 +82,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [BND-01](ACCEPTANCE-MATRIX.md#bnd-01) | 已确认的项目关联 | RPC | 部分实现 | 受阻 | [BND-01-03 LA03](evidence/BND-01-VERIFICATION.md#9-2026-12-25-la03) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致。[BND-01-01 Core](evidence/BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
+| [BND-01](ACCEPTANCE-MATRIX.md#bnd-01) | 已确认的项目关联 | RPC | 部分实现 | 受阻 | [BND-01-03 LA03](evidence/BND-01-VERIFICATION.md#9-2026-12-25-la03) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致，见[开发版接口](../20-interfaces/INTERFACE.md#session-sync-调用边界)。[BND-01-01 Core](evidence/BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
 | [BND-02](ACCEPTANCE-MATRIX.md#bnd-02) | 逐根目录映射 | RPC | 待实现 | 受阻 | 无多根路径映射 | 逐根比对确认前后映射和未受影响项目 |
 | [BND-03](ACCEPTANCE-MATRIX.md#bnd-03) | 续聊工作目录 | Codex | 待实现 | 受阻 | 无 Provider 绑定续聊工作目录 | 核对工具实际落点、历史原路径和回传结果 |
 
