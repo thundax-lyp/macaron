@@ -52,7 +52,7 @@ impl Uploads for NoFiles {
     }
 }
 
-fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
+pub(crate) fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
     let m = path.symlink_metadata().ok()?;
     (m.uid() == uid
         && m.mode() & 0o077 == 0
