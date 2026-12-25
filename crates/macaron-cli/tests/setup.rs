@@ -158,3 +158,25 @@ fn invalid_usage() {
         s.json(&line.split_whitespace().collect::<Vec<_>>(), 2);
     }
 }
+
+#[test]
+fn append_only_directory_cannot_replace_references() {
+    let s = Site::new();
+    let path = s.0.join("target");
+    let flag = |name| {
+        assert!(Command::new("/usr/bin/chflags")
+            .arg(name)
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+    };
+    flag("uappnd");
+    let result = std::panic::catch_unwind(|| s.preview("target", 1));
+    flag("nouappnd");
+    assert!(result.unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .contains("条件发布"));
+    s.preview("target", 0);
+}

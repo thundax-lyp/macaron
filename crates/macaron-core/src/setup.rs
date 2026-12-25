@@ -47,7 +47,12 @@ pub fn unconfigured(home: &Path) -> Result<()> {
 }
 
 fn writable_local(dir: &File, path: &Path) -> Result<()> {
-    use std::os::fd::AsRawFd;
+    use std::os::{fd::AsRawFd, macos::fs::MetadataExt as DarwinMetadata};
+    // Append-only directories allow creation but prevent replacing a reference.
+    let flags = dir.metadata().map_err(|_| ACCESS)?.st_flags();
+    if flags & (libc::UF_APPEND | libc::SF_APPEND | libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) != 0 {
+        return Err(ACCESS);
+    }
     let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| UNSAFE)?;
     let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: live descriptor, writable statfs buffer, NUL-terminated path.
