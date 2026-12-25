@@ -225,22 +225,24 @@ impl Local {
             Plan::Save => {
                 setup::configure(&self.home, &self.source, Some(&self.target), answer, key)
             }
-            Plan::Bind(project, root) => setup::bind_project(&self.home, key, answer, || {
-                let client = self.client()?;
-                let mut cursor = None;
-                loop {
-                    let page = client
-                        .projects(self.source.to_str().ok_or(INVALID)?, 100, cursor.as_deref())
-                        .map_err(|_| INVALID)?;
-                    if let Some(p) = page.items.into_iter().find(|p| &p.id == project) {
-                        if p.roots.as_slice() != [root.as_str()] {
-                            return Err(INVALID);
+            Plan::Bind(project, root) => {
+                setup::bind_project_at(&self.home, Some(&self.target), key, answer, || {
+                    let client = self.client()?;
+                    let mut cursor = None;
+                    loop {
+                        let page = client
+                            .projects(self.source.to_str().ok_or(INVALID)?, 100, cursor.as_deref())
+                            .map_err(|_| INVALID)?;
+                        if let Some(p) = page.items.into_iter().find(|p| &p.id == project) {
+                            if p.roots.as_slice() != [root.as_str()] {
+                                return Err(INVALID);
+                            }
+                            return Ok((self.source.clone(), p));
                         }
-                        return Ok((self.source.clone(), p));
+                        cursor = Some(page.next.ok_or(INVALID)?);
                     }
-                    cursor = Some(page.next.ok_or(INVALID)?);
-                }
-            }),
+                })
+            }
         }
     }
     fn run(&self, ctx: &mut Context, call: Call, ttl: Duration) -> ResultOf<Value> {
@@ -308,7 +310,7 @@ impl Local {
                         json!({"confirmation":ticket,"target":self.target,"encrypted":false,"redaction":"mask","question":"推荐加密。明文可能暴露敏感内容，确认初始化空目录并保存身份？","options":["save","cancel"]})
                     }
                     Plan::Bind(project, root) => {
-                        json!({"confirmation":ticket,"project":project,"root":root,"question":"确认绑定为默认遮盖备份范围？不授权采集。","options":["bind","cancel"]})
+                        json!({"confirmation":ticket,"target":self.target,"project":project,"root":root,"question":"确认绑定为默认遮盖备份范围？不授权采集。","options":["bind","cancel"]})
                     }
                 };
                 ctx.pending = Some(Pending {

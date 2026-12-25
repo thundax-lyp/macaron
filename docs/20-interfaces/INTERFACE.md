@@ -31,7 +31,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | Initialize | 首次传 version 数字 1，回显版本 |
 | Preview | 空对象。返回已保存配置或指定空目标的明文风险和 save、cancel 选项 |
 | List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
-| Bind | project 为原生 ID，root 为唯一根，返回绑定范围及 bind、cancel 选项或已保存映射 |
+| Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |
 | Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。答复一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |
 
 本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。

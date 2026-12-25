@@ -24,7 +24,7 @@ impl Site {
             .canonicalize()
             .unwrap()
             .join(format!("la12-{}", getrandom::u64().unwrap()));
-        for name in ["source", "home", "target", "a/same", "b/same"] {
+        for name in ["source", "home", "target", "a/same", "b/same", "other"] {
             fs::DirBuilder::new()
                 .mode(0o700)
                 .recursive(true)
@@ -33,12 +33,12 @@ impl Site {
         }
         Self(base)
     }
-    fn server(&self) -> (Server, String, String) {
+    fn server(&self, target: &str) -> (Server, String, String) {
         let (s, addr, key) = Server::bind(
             Local {
                 home: self.0.join("home"),
                 source: self.0.join("source"),
-                target: self.0.join("target"),
+                target: self.0.join(target),
                 program: env::var_os("LA03_CODEX").unwrap_or_default().into(),
             },
             Default::default(),
@@ -94,7 +94,7 @@ impl Wire {
 #[test]
 fn restricted() {
     let site = Site::new();
-    let (mut s, a, k) = site.server();
+    let (mut s, a, k) = site.server("target");
     s.limit_confirmation_age(Duration::ZERO);
     let worker = thread::spawn(move || {
         for _ in 0..7 {
@@ -171,7 +171,7 @@ fn official() {
         choices.push(json!({"project":p["project"]["id"],"root":root}));
     }
     native.close();
-    let (s, a, k) = site.server();
+    let (s, a, k) = site.server("target");
     let worker = thread::spawn(move || {
         for _ in 0..3 {
             s.serve_one().unwrap()
@@ -236,6 +236,22 @@ fn official() {
     assert!(w.decide(&cancel, "bind")["error"].is_object());
     assert_eq!(site.status(), before);
     let p = w.call("Bind", choices[1].clone());
+    for preview in [true, false] {
+        let (other, address, secret) = site.server("other");
+        let task = thread::spawn(move || other.serve_one().unwrap());
+        let mut wrong = Wire::new(&address, &secret);
+        wrong.init();
+        if preview {
+            assert!(wrong.call("Preview", json!({}))["error"].is_object())
+        }
+        let reply = wrong.call("Bind", choices[0].clone());
+        assert!(reply["error"].is_object());
+        drop(wrong);
+        task.join().unwrap();
+        assert_eq!(site.status(), before);
+        assert_eq!(snapshot(), baseline);
+        assert_eq!(fs::read_dir(site.0.join("other")).unwrap().count(), 0);
+    }
     let bound = w.decide(&p, "bind");
     assert!(bound["result"]["syncId"].is_string());
     assert!(w.decide(&p, "bind")["error"].is_object());
