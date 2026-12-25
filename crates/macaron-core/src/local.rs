@@ -146,6 +146,24 @@ impl Local {
     }
 
     // Each operation owns its own descriptor. Drop releases the lock on all exits.
+    #[cfg(target_os = "macos")]
+    pub(super) fn initialize_empty(&mut self, dir: &File, key: &Key, bytes: &[u8]) -> Result<()> {
+        if !self.is_empty()? {
+            return Err(Error::Conflict);
+        }
+        let record = Record {
+            name: "repository".into(),
+            version: 1,
+            target: Target::from_key(key)?,
+        };
+        self.publish_file(dir, &self.object(key)?, bytes)?;
+        self.publish_file(
+            dir,
+            &self.reference("repository")?,
+            &serde_json::to_vec(&record).map_err(|_| Error::Unknown)?,
+        )
+    }
+
     fn writer(&self) -> Result<File> {
         check_directory(&self.root)?;
         let dir = File::open(&self.root).map_err(failure)?;
@@ -158,7 +176,11 @@ impl Local {
         let mut index = 0u64;
         let (mut file, stage) = loop {
             let temp = self.root.join(format!(".pending-{index}"));
-            match File::create_new(&temp) {
+            let mut options = File::options();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            match options.open(&temp) {
                 Ok(file) => break (file, Stage(temp)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     index = index.checked_add(1).ok_or(Error::Unknown)?;
