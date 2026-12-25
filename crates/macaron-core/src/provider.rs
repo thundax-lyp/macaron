@@ -19,6 +19,10 @@ use std::{
 };
 
 pub trait Transport {
+    /// Only trusted adapters for a local child or isolated fixture opt in.
+    fn local_capture(&self) -> bool {
+        false
+    }
     fn send(&mut self, frame: Value) -> io::Result<()>;
     fn receive(&mut self) -> io::Result<Value>;
     fn close(&mut self) {}
@@ -97,6 +101,9 @@ impl StdioServer {
     }
 }
 impl Transport for StdioServer {
+    fn local_capture(&self) -> bool {
+        true
+    }
     fn send(&mut self, frame: Value) -> io::Result<()> {
         self.input
             .as_ref()
@@ -253,6 +260,9 @@ impl<T: Transport> Client<T> {
     }
     /// Opt in only on a dedicated read-only capture connection.
     pub fn connect_capture(transport: T) -> Result<Self, Failure> {
+        if !transport.local_capture() {
+            return Err(unavailable());
+        }
         Self::initialize(
             transport,
             Capabilities {
@@ -371,6 +381,9 @@ pub struct Scripted {
     pub responses: std::collections::VecDeque<Value>,
 }
 impl Transport for Scripted {
+    fn local_capture(&self) -> bool {
+        true
+    }
     fn send(&mut self, frame: Value) -> io::Result<()> {
         self.sent.borrow_mut().push(frame);
         Ok(())

@@ -521,3 +521,93 @@ fn invalid_first_page_is_the_last_request() {
     }
     assert!(excess.is_empty(), "{excess:?}");
 }
+
+#[test]
+fn local_scope_before_body() {
+    let project = last(json!([{"id":"p","updatedAt":1}]));
+    let empty = last(json!([]));
+    let scope = [Scope {
+        project: "p",
+        known: &["known"],
+    }];
+    for (field, value, gap) in [
+        ("projectId", Value::Null, Gap::WrongIdentity),
+        ("projectId", json!("other"), Gap::WrongIdentity),
+        ("attachedToThreadId", json!("parent"), Gap::Attached),
+    ] {
+        let mut row = thread("p", "known", "cli");
+        row["cwd"] = json!("/same");
+        row[field] = value;
+        for mode in 0..4 {
+            let listed = last(json!([row]));
+            let read = json!({"thread":row});
+            let replies = match mode {
+                0 => vec![project.clone(), empty.clone(), empty.clone(), read],
+                1 => vec![project.clone(), listed],
+                2 => vec![project.clone(), project.clone(), listed],
+                _ => vec![
+                    project.clone(),
+                    last(json!([thread("p", "known", "cli")])),
+                    read,
+                ],
+            };
+            let server = rpc(replies);
+            let sent = server.sent.clone();
+            let client = Client::connect_capture(server).unwrap();
+            let error = if mode == 2 {
+                client.preview_project("p", |_| Ok(())).unwrap_err()
+            } else {
+                client.capture(&scope).unwrap_err()
+            };
+            if mode == 0 {
+                assert_eq!(error, Gap::EmptyProject(Some(Box::new(gap.clone()))));
+            } else {
+                assert_eq!(error, gap);
+            }
+            let frames = sent.borrow();
+            assert_eq!(frames[2]["method"], "project/list");
+            assert!(frames[3..].iter().all(|r| match r["method"].as_str() {
+                Some("project/list") => true,
+                Some("thread/list") =>
+                    r["params"].get("includeAttachedThreads").is_none()
+                        && r["params"]["projectId"] == "p",
+                Some("thread/read") => r["params"]["includeTurns"] == false,
+                _ => false,
+            }));
+        }
+    }
+    let server = rpc(vec![project.clone()]);
+    let sent = server.sent.clone();
+    let client = Client::connect_capture(server).unwrap();
+    assert_eq!(
+        client.preview_project("p", |_| Err(Gap::InvalidScope)),
+        Err(Gap::InvalidScope)
+    );
+    assert_eq!(sent.borrow().len(), 3);
+    let mut server = rpc(vec![project]);
+    server.responses.push_back(json!({"id":2,"error":{"code":-32600,"message":"includeAttachedThreads requires a non-empty searchTerm"}}));
+    let sent = server.sent.clone();
+    assert_eq!(
+        Client::connect_capture(server).unwrap().capture(&scope),
+        Err(Gap::Unavailable("thread/list"))
+    );
+    assert_eq!(sent.borrow().len(), 4);
+    assert!(sent.borrow()[3]["params"]
+        .get("includeAttachedThreads")
+        .is_none());
+}
+
+#[test]
+fn untrusted_transport_never_handshakes() {
+    use macaron_core::provider::Transport;
+    struct Remote;
+    impl Transport for Remote {
+        fn send(&mut self, _: Value) -> std::io::Result<()> {
+            panic!("remote request")
+        }
+        fn receive(&mut self) -> std::io::Result<Value> {
+            panic!("remote read")
+        }
+    }
+    assert!(Client::connect_capture(Remote).is_err());
+}

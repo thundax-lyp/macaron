@@ -162,6 +162,9 @@ fn verify_path(mode: u32) {
 
 struct Observed(StdioServer);
 impl Transport for Observed {
+    fn local_capture(&self) -> bool {
+        true
+    }
     fn send(&mut self, frame: Value) -> std::io::Result<()> {
         assert!(matches!(
             frame["method"].as_str(),
@@ -333,6 +336,16 @@ fn bind_local() {
         saved["data"]["bindings"],
         json!([{"syncId":sync,"nativeProject":id,"roots":[path]}])
     );
+    let empty_target = snapshot(&target);
+    let dry = cli(&["backup", "--project", sync, "--dry-run"], 0);
+    for field in ["active", "archived"] {
+        assert_eq!(dry["data"]["observed"][field], 0);
+    }
+    let empty = cli(&["backup", "--project", sync], 1);
+    assert_eq!(empty["data"]["threads"], 0);
+    assert_eq!(empty["data"]["published"], false);
+    assert!(empty["data"].get("snapshotId").is_none());
+    assert_eq!(snapshot(&target), empty_target);
     let endpoint = responder();
     let mut selected_id = Value::Null;
     for (n, item) in rows["data"]["items"].as_array().unwrap().iter().enumerate() {
@@ -381,6 +394,14 @@ fn bind_local() {
         );
         if n == 0 {
             selected_id = tid.clone();
+        }
+    }
+    s.send(json!({"method":"thread/list","id":129,"params":{"projectId":id,"archived":false,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"includeAttachedThreads":true}})).unwrap();
+    loop {
+        let frame = s.receive().unwrap();
+        if frame["id"] == 129 {
+            assert_eq!(frame["error"]["code"], -32600);
+            break;
         }
     }
     let mut found = 0;
