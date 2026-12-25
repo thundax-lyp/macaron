@@ -10,7 +10,7 @@
 
 ## 仓库 Skill 的授权
 
-人类用户显式调用 [macaron-task-master](../../.agents/skills/macaron-task-master/SKILL.md#调用与授权) 启动调度时，仅在已授权任务和线路内下放 Git 操作。MASTER 可下放本任务的同步、建分支、小步提交、快进推送、建 PR、请求中文 Codex Review、处理意见、经放行合并及清理本任务已合并分支权限，无需逐次确认。禁止强推、改写历史、发布、删除未合并或他人分支。Reviewer 无写权限。检查、状态、引用与编辑均不授权派发或提交。合并须由 MASTER 对当前 PR、HEAD、目标 main 单次放行。
+人类用户显式调用 [macaron-task-master](../../.agents/skills/macaron-task-master/SKILL.md#调用与授权) 启动调度时，仅在已授权任务和线路内下放 Git 操作。MASTER 可下放本任务的同步、建分支、小步提交、快进推送、建 PR、请求中文 Codex Review、处理意见、按[合并与收口](PR-RULES.md#合并与收口)自主合并及清理本任务已合并分支权限，无需逐次确认。禁止强推、改写历史、发布、删除未合并或他人分支。Reviewer 无写权限。检查、状态、引用与编辑均不授权派发或提交。派单时明确是否下放合并权限。仅获准的主责 Worker 可自主合并本任务分支到 main，MASTER 事后核销。暂停、撤权、换人或任务范围变化时先停止并核实授权，接管不自动扩大原权限。
 
 仅用户显式调用 [macaron-codex-comment-fix](../../.agents/skills/macaron-codex-comment-fix/SKILL.md#调用与授权) 才按该流程授权在当前任务分支提交本次已验证修复，正文逐条记录[评论来源](../../.agents/skills/macaron-codex-comment-fix/SKILL.md#commit-追踪)。仅在符合[PR 规则](PR-RULES.md#审阅与评论处理)时快进推送。更窄的用户指令优先。普通审阅不附带提交或推送权限。
 

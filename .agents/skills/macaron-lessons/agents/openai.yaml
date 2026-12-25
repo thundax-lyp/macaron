@@ -1,0 +1,6 @@
+interface:
+    display_name: 'macaron 实践经验提炼'
+    short_description: '从指定工程证据提炼可迁移经验，识别重复内容和普通操作问题'
+    default_prompt: '使用 $macaron-lessons 对最近一次交付做只读 dry run，说明哪些经验值得新增或更新。'
+policy:
+    allow_implicit_invocation: false
