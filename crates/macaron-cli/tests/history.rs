@@ -384,10 +384,17 @@ fn split_url() {
             json!({"type":"userMessage","id":"u","content":content}),
         ]));
     }
-    for prefix in [String::new(), "x".repeat(4096)] {
-        assert_refused(sample(&[json!({"type":"userMessage","id":"u","content":[
-            {"type":"text","text":format!("{prefix}data:image/png;base64,")},
-            {"type":"text","text":"QUJD"}]})]));
+    for prefix in [
+        String::new(),
+        "x".repeat(4095),
+        "x".repeat(4096),
+        "x".repeat(4097),
+    ] {
+        for media in ["image/png", "im age /p ng "] {
+            assert_refused(sample(&[json!({"type":"userMessage","id":"u","content":[
+                {"type":"text","text":format!("{prefix}data:{media};base64,")},
+                {"type":"text","text":"QUJD"}]})]));
+        }
     }
 }
 
@@ -420,6 +427,10 @@ fn residual_urls() {
         r#"[{"o":{"d\u0061ta:;base64,QUJD":null},"\u006f":false}]"#,
         r#"Use "data:" or ";base64,QUJD" then data:image/png;name="a.png";base64,QUJD"#,
         "data:opaque;base64,QUJD",
+        "data:opaque  ;base64,QUJD",
+        "data:image/p ng ;base64,QUJD",
+        "data: im age / p n g  ; flag ; b a s e 6 4 , QUJD",
+        "data:im age/ p n g   ; name = x ; base64 , QUJD",
         "data: ;name=图;base64,\u{2003}QUJD",
         r#"data:application/vnd.test+json;name="图\\",未完 data:;base64,QUJD"#,
         r#"data:text/plain;name="data:";base64,QUJD"#,
@@ -465,5 +476,76 @@ fn quoted_parameters() {
     ] {
         assert_refused(sample(&[json!({"type":"commandExecution","id":"x",
             "command":"echo","aggregatedOutput":output})]));
+    }
+}
+
+#[test]
+fn media_whitespace_matrix() {
+    use macaron_core::objects::Record;
+    for mask in 0..1024 {
+        let mut url = "data:".to_owned();
+        for (i, part) in ["im", "age", "/", "p", "n", "g", ";", "base64", ",", "QUJD"]
+            .iter()
+            .enumerate()
+        {
+            if mask & (1 << i) != 0 {
+                url.push_str(" \t ");
+            }
+            url.push_str(part);
+        }
+        for tail in ["", "#note", ">"] {
+            let empty = format!("{}{tail}", url.strip_suffix("QUJD").unwrap());
+            let mut record = Record {
+                assets: vec![],
+                event: json!({"turnId":"t","item":{"id":"x","type":"commandExecution","command":"ls","aggregatedOutput":empty}}),
+            };
+            assert!(
+                history::project_record("a", &mut record).is_some(),
+                "{empty:?}"
+            );
+        }
+        for (cut, _) in url.char_indices() {
+            let mut record = Record {
+                assets: vec![],
+                event: json!({"turnId":"t","item":{"id":"u","type":"userMessage","content":[
+                {"type":"text","text":"prefix_"},{"type":"text","text":&url[..cut]},{"type":"text","text":&url[cut..]}]}}),
+            };
+            assert!(
+                history::project_record("a", &mut record).is_none(),
+                "{url:?} at {cut}"
+            );
+        }
+    }
+}
+
+#[test]
+fn command_metadata() {
+    let mut record = macaron_core::objects::Record {
+        assets: vec![],
+        event: json!({"turnId":"t","item":{
+        "type":"commandExecution","id":"x","command":"ls","aggregatedOutput":"ok","commandActions":[
+            {"type":"read","name":"dir/file","command":"cat","path":"dir/file"},
+            {"type":"listFiles","command":"ls","path":"dir"},
+            {"type":"search","command":"rg","query":null,"path":null},
+            {"type":"search","command":"rg"},
+            {"type":"listFiles","command":"ls"}]}}),
+    };
+    history::project_record("a", &mut record).unwrap();
+    assert!(!record.event.to_string().contains("dir"));
+    for action in [
+        json!({"type":"unknown","command":"ls","path":"unexpected"}),
+        json!({"type":"listFiles","command":"ls","path":{"text":"nested"}}),
+        json!({"type":"search","command":"rg","query":"data:image/p ng ;base64,QUJD"}),
+        json!({"type":"read","command":"cat","name":"data:;base64,QUJD","path":"a"}),
+        json!({"type":"other","command":"ls"}),
+        json!({"type":"read","command":"ls","name":"a"}),
+        json!({"type":"search","command":"ls","name":"a"}),
+        json!({"type":"unknown","command":"data:;base64,QUJD"}),
+        json!({"type":"listFiles","command":"ls","output":"extra"}),
+        json!({"type":"search","command":"ls","query":["unexpected"]}),
+    ] {
+        assert_refused(sample(&[
+            json!({"id":"x","type":"commandExecution","command":"ls","aggregatedOutput":"ok","commandActions":[action]}),
+        ]));
     }
 }

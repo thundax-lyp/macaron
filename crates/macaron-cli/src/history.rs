@@ -37,6 +37,7 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         *part = json!({"type":"assetRef","slot":slot});
         Some(())
     };
+    let mut metadata = serde_json::Map::new();
     let prefix = match item["type"].as_str()? {
         "userMessage" => "/content",
         "dynamicToolCall" => "/contentItems",
@@ -51,7 +52,24 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         "commandExecution"
             if item["command"].is_string() && item["aggregatedOutput"].is_string() =>
         {
-            item.as_object_mut()?.remove("cwd");
+            let fields = item.as_object_mut()?;
+            for key in ["cwd", "scriptPath"] {
+                if let Some(path) = fields.remove(key).filter(|v| !v.is_null()) {
+                    path.as_str()?;
+                }
+            }
+            for key in ["pluginId", "commandActions"] {
+                if let Some(mut value) = fields.remove(key) {
+                    if key == "commandActions" {
+                        for action in value.as_array_mut()? {
+                            project_action(action)?;
+                        }
+                    } else if !value.is_null() && !value.as_str().is_some_and(safe_text) {
+                        return None;
+                    }
+                    metadata.insert(key.into(), value);
+                }
+            }
             ""
         }
         _ => return None,
@@ -84,7 +102,42 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         }
         check_text(&joined, &starts).then_some(())?;
     }
-    (refs.next().is_none() && displayable(event)).then_some(())
+    (refs.next().is_none() && displayable(event)).then_some(())?;
+    event["item"].as_object_mut()?.extend(metadata);
+    Some(())
+}
+
+// Validate only native command action fields. Never allow name/path globally.
+fn project_action(action: &mut Value) -> Option<()> {
+    let fields = action.as_object_mut()?;
+    let kind = fields.get("type")?.as_str()?;
+    fields.get("command")?.as_str()?;
+    match kind {
+        "read" => {
+            fields.get("name")?.as_str()?;
+            fields.get("path")?.as_str()?;
+        }
+        "listFiles" | "search" | "unknown" => {}
+        _ => return None,
+    }
+    for (key, value) in fields.iter() {
+        match (kind, key.as_str()) {
+            ("read" | "listFiles" | "search", "path") if value.is_null() || value.is_string() => {}
+            ("search", "query") if value.is_null() => {}
+            (_, "type" | "command") | ("read", "name") | ("search", "query")
+                if value.as_str().is_some_and(safe_text) => {}
+            _ => return None,
+        }
+    }
+    fields.remove("path");
+    if fields
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.contains(['/', '\\']))
+    {
+        fields.remove("name");
+    }
+    Some(())
 }
 
 fn user_text(item: &Value) -> impl Iterator<Item = &str> {
@@ -102,7 +155,7 @@ fn displayable(value: &mut Value) -> bool {
             fields.remove("sourceKey");
             const KNOWN: &str = "threadId turnId item outputDeferred id timestamp type status slot
                 summary text text_elements textElements byteRange start end placeholder phase content
-                command output aggregatedOutput exitCode durationMs processId commandActions source
+                command output aggregatedOutput exitCode durationMs processId source
                 server tool arguments query input result contentItems success error message";
             fields.iter_mut().all(|(key, v)| {
                 if v.is_null() {
@@ -181,15 +234,12 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
         Leading,
         Type(bool),
         SplitType,
-        SplitSubtype,
-        SplitEnd,
+        OpaqueSpace,
         Subtype,
         Typed,
-        SubtypeSpace,
         Param,
         // Matched marker bytes, zero for other attribute names.
         Key(usize),
-        AfterKey(usize),
         BeforeValue,
         Bare,
         Quoted,
@@ -216,24 +266,25 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 (Media(true), b' ') => Leading,
                 (Leading, b' ') => Leading,
                 (Leading, b';') => Param,
-                (Leading, _) if token => Type(false),
+                (Leading, _) if token => SplitType,
                 (Media(boundary), _) if token => Type(boundary),
                 (Type(true), b';') => Param,
-                // Also guard fragmented media names directly attached to a standalone scheme.
-                (Type(true), b' ') => SplitType,
-                (SplitType, b'/') => SplitSubtype,
-                (SplitType, _) if token || b == b' ' => state,
-                (SplitSubtype | SplitEnd, _) if token => SplitEnd,
-                (SplitEnd, b' ') => SplitSubtype,
-                (SplitEnd, b';') => Param,
-                (Type(_), b'/') => Subtype,
+                (Type(true), b' ') => OpaqueSpace,
+                (OpaqueSpace, b' ') => state,
+                (OpaqueSpace, b';') => Param,
+                (OpaqueSpace, _) if token => SplitType,
+                (Type(false), b' ') => SplitType,
+                (SplitType, _) if token || b == b' ' => SplitType,
+                (Type(_) | SplitType | OpaqueSpace, b'/') => Subtype,
                 (Type(_), _) if token => state,
-                (Subtype, b' ') => Subtype,
+                // A separate prose conjunction before a semicolon ends a MIME
+                // example. Otherwise spaces never erase a completed subtype.
+                (Typed, b' ') if s[i..].starts_with(" and ;") || s[i..].starts_with(" or ;") => {
+                    continue
+                }
+                (Subtype | Typed, b' ') => state,
                 (Subtype | Typed, _) if token => Typed,
                 (Typed | End | Bare | BeforeValue | Param | Key(_), b';') => Param,
-                (Typed | SubtypeSpace, b' ') => SubtypeSpace,
-                (SubtypeSpace, b';') => Param,
-                (SubtypeSpace, _) if token => SplitEnd,
                 (End | Bare, b' ') => End,
                 (Param | BeforeValue, b' ') => state,
                 (Param, _) if token => Key(if b == b'b' { 1 } else { 0 }),
@@ -242,10 +293,9 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 } else {
                     0
                 }),
-                (Key(n), b' ') => AfterKey(n),
-                (AfterKey(_), b' ') => state,
-                (Key(_) | AfterKey(_), b'=') => BeforeValue,
-                (Key(6) | AfterKey(6), b',') => Payload,
+                (Key(_), b' ') => state,
+                (Key(_), b'=') => BeforeValue,
+                (Key(6), b',') => Payload,
                 (BeforeValue, b'"') => Quoted,
                 (Quoted, b'\\') => Escape,
                 (Quoted, b'"') => End,
