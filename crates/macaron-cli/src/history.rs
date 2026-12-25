@@ -100,7 +100,11 @@ fn displayable(value: &mut Value) -> bool {
                 command output aggregatedOutput exitCode durationMs processId commandActions source
                 server tool arguments query input result contentItems success error message";
             fields.iter_mut().all(|(key, v)| {
-                v.is_null() || (KNOWN.split_ascii_whitespace().any(|k| k == key) && displayable(v))
+                if v.is_null() {
+                    safe_text(key)
+                } else {
+                    KNOWN.split_ascii_whitespace().any(|k| k == key) && displayable(v)
+                }
             })
         }
         Value::Array(rows) => rows.iter_mut().all(displayable),
@@ -110,17 +114,44 @@ fn displayable(value: &mut Value) -> bool {
 }
 
 fn safe_text(s: &str) -> bool {
-    !s.to_ascii_lowercase().split("data:").skip(1).any(|url| {
-        url.split_once(',').is_some_and(|(header, payload)| {
-            header.ends_with(";base64")
-                && !header
-                    .split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .contains(char::is_whitespace)
-                && !payload.trim().is_empty()
-        })
-    })
+    // Tool arguments can themselves be JSON text. Check escaped keys and
+    // values as decoded data too, without changing the bytes shown to users.
+    fn clean(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => fields.iter().all(|(k, v)| no_payload(k) && clean(v)),
+            Value::Array(rows) => rows.iter().all(clean),
+            Value::String(s) => no_payload(s),
+            _ => true,
+        }
+    }
+    no_payload(s) && (!s.contains('\\') || serde_json::from_str(s).map_or(true, |v| clean(&v)))
+}
+
+fn no_payload(s: &str) -> bool {
+    // Check decoded strings before JSON escaping or pagination. URL parsing
+    // removes ASCII tabs and newlines even inside the scheme and marker.
+    let mut text = s.replace(['\t', '\r', '\n'], "");
+    text.make_ascii_lowercase();
+    let mut rest = text.as_str();
+    while let Some((header, body)) = rest.split_once(',') {
+        rest = body;
+        let Some((media, marker)) = header.rsplit_once(';') else {
+            continue;
+        };
+        if marker.trim_matches(' ') == "base64"
+            && media
+                .rsplit('#')
+                .next()
+                .unwrap_or_default()
+                .contains("data:")
+            && body.trim_start().starts_with(|c: char| {
+                c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '%' | '-' | '_')
+            })
+        {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn open(view: &Published, thread: &str, snapshot: &str) -> Option<History> {
