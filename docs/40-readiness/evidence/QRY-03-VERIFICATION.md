@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-03-01 | Linux 单项目明文 Local | 受阻 | [固定页与断源 CLI](#8-2026-12-25-la11-跨块复验) 本层通过 | 补正式 RPC 和真实宿主 |
+| QRY-03-01 | Linux 单项目明文 Local | 受阻 | [固定页与断源 CLI](#9-2026-12-25-la11-协议解析复验) 本层通过 | 补正式 RPC 和真实宿主 |
 | QRY-03-02 | 多来源 | 受阻 | 未执行 | 补分叉、聚合与选主前后对照 |
 
 ## 2. 2026-12-25 LA11
@@ -159,3 +159,25 @@ JSON 文本逐个检查一层字符串，保留显示字节。为防跨块拼接
 仅验证上述明文及一层 JSON 字符串样本。显式媒体类型紧贴前缀仍保守拒读。未覆盖任意多重编码、正式配置与解锁、真实宿主、Sync App Server RPC 或跨来源聚合。三项仍为部分实现、正式验收受阻，统计不变。
 
 相对 866f407 按新增侧手写非空行计，生产 507、测试 480，分别超 127、225，合计 987，超预算 352 行。较第 7 轮净增生产 31、测试 13 行，用于记录块起点、限定参数范围和三入口正反对照。
+
+## 9. 2026-12-25 LA11 协议解析复验
+
+基线 `866f4078bf0621524e9f5d0e888a57cbf1452a6d`，返修起点 `f2c1060c71d48a2aa49c09caff1a6cf242886a2e`，被测 crates 树 `c17fbbc9a1aabecb27feb9bcc28c1e0330a03dcd`。沿用[第 8 轮](#8-2026-12-25-la11-跨块复验)隔离条件。Linux x86_64，rustc 1.99.1，Node.js 22.23.2，pnpm 12.15.0，临时 CODEX_HOME，合成来源、单项目明文 Local 和默认遮盖。CARGO_NET_OFFLINE=true，CARGO_BUILD_JOBS 和 RUST_TEST_THREADS 均为 2。
+
+1. 旧实现加入两个原始样本，根目录 `pnpm run test:rust --test history` 退出 101，6 通过、2 失败。residual_urls 放行引号内有分号的载荷，fixed_snapshot 拒读含 image/png 的 metadata 说明。改为从协议起点并行推进有限状态，初测 7 通过、1 失败，补回分散空格媒体名的保护后 8 项通过。
+2. `pnpm run test:rust --test history --test archive` 扩展后退出 101，18 通过、2 失败。双层 JSON 漏检，扩展的说明超出预览剩余字节。改为迭代检查转义字符串并缩短预览前的问题，保留截断对照，history 9 项通过。
+3. 最终树执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust` 均退出 0，168 通过、0 失败。owned_service 和 official_projects 缺专用启动器和指定官方二进制，忽略 2 项。服务库、服务 local、CLI 库、主程序、projects、setup 和三包文档测试共 9 个目标实际运行 0 项。新建临时 CODEX_HOME 后 `unshare -Urn pnpm run test:rust --test archive --test history` 断网复跑 11 + 9 项通过，不重复计数。
+
+### 协议解析断言与独立读回
+
+| 场景 | 正向预期与实测 | 反向预期与实测 | 本层判定 |
+|---|---|---|---|
+| [QRY-01-02](QRY-01-VERIFICATION.md#20-2026-12-25-la11-协议解析复验) / TEST-26 | [offline_media_boundaries](../../../crates/macaron-cli/tests/archive.rs) 移除合成来源后，read、turns、items 独立进程均保留普通 MIME 说明，退出 0。offline_versions 和 offline_pages 读回两版问答、命令和图片引用 | 三命令对带分号文件名的载荷均退出 1，失败 JSON 无载荷。另有 17 组工具输出、5 组引号与嵌套输入、6 组跨块、4 组元数据、1 组空值键，共 33 组均可经 Published 打开，整版投影、轮次和条目均拒读，存储字节不变。覆盖逗号、分号、转义引号与反斜线、中文、双层 JSON、参数内协议和 4096 次重复片段 | 通过 |
+| QRY-03-01 / TEST-27、TEST-28 | [fixed_snapshot](../../../crates/macaron-cli/tests/history.rs) 对照整版工具输出、轮次回答前缀和条目拼页全文。发布新版后原快照续读，特殊 ID、空轮、条目顺序、UTF-8 字节范围、截断和末页符合预期 | 换版、换查询或撤权后续读拒绝。历史指令未创建标记，身份与存储文件不变 | 通过 |
+| [ENT-02-03](ENT-02-VERIFICATION.md#20-2026-12-25-la11-协议解析复验) / TEST-01 | 合法分页退出 0，分隔符后参数保真 | invalid_arguments 十二组退出 2 且未分派，offline_pages 独立进程三组退出 2，各返回单个失败 JSON | 通过 |
+
+仅验证上述明文与 JSON 样本。紧贴前缀且带连续显式媒体类型的载荷仍保守拒读。未验证任意编码、正式配置与解锁、真实宿主、Sync App Server RPC 或跨来源聚合。三项仍为部分实现、正式验收受阻，统计不变。
+
+相对 866f407 按新增侧手写非空行计，生产 555、测试 531，分别超 175、276，合计 1086，超预算 451 行。较第 8 轮净增生产 48、测试 51 行，用于正向解析、嵌套转义检查与三入口对照。
+
+根目录 `pnpm check:repo` 通过，检查 1916 个本地链接及格式。`pnpm check:commit --title` 校验候选标题通过。

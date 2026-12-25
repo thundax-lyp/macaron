@@ -122,86 +122,133 @@ fn safe_text(s: &str) -> bool {
     check_text(s, &[])
 }
 
-fn check_text(mut s: &str, starts: &[usize]) -> bool {
+fn check_text(s: &str, starts: &[usize]) -> bool {
+    use std::borrow::Cow;
     if !no_payload(s, starts) {
         return false;
     }
-    if s.contains('\\') {
-        // Decode each JSON string token before duplicate keys can hide values.
-        while let Some(start) = s.find('"') {
-            let mut tokens = serde_json::Deserializer::from_str(&s[start..]).into_iter::<String>();
-            if let Some(Ok(token)) = tokens.next() {
+    if !s.contains('\\') {
+        return true;
+    }
+    // Inspect strings before duplicate keys can hide values. Only escapes
+    // can introduce new bytes. Process nested JSON without recursion.
+    let mut pending = vec![Cow::Borrowed(s)];
+    while let Some(input) = pending.pop() {
+        let mut text = input.as_ref();
+        while let Some(start) = text.find('"') {
+            text = &text[start..];
+            let mut tokens = serde_json::Deserializer::from_str(text).into_iter::<String>();
+            let Some(Ok(token)) = tokens.next() else {
+                text = &text[1..];
+                continue;
+            };
+            if tokens.byte_offset() > token.len() + 2 {
                 if !no_payload(&token, &[]) {
                     return false;
                 }
-                s = &s[start + tokens.byte_offset()..];
-            } else {
-                break; // Malformed string, not a complete JSON document.
+                if token.contains('\\') {
+                    pending.push(Cow::Owned(token));
+                }
             }
+            text = &text[tokens.byte_offset()..];
         }
     }
     true
 }
 
-fn data_scheme(header: &str, offset: usize, starts: &[usize]) -> bool {
-    // Walk backwards from the marker through contiguous parameters. A quoted
-    // parameter can itself mention the scheme. Keep offsets in original bytes.
-    let mut end = offset + header.len();
-    for part in header.rsplit(';') {
-        let start = end - part.len();
-        if let Some((at, mime)) = part.rmatch_indices('d').find_map(|(at, _)| {
-            let mut tail = part[at + 1..]
-                .chars()
-                .filter(|c| !matches!(c, '\t' | '\r' | '\n'));
-            tail.by_ref()
-                .take(4)
-                .eq("ata:".chars())
-                .then(|| (at, tail.collect::<String>()))
-        }) {
-            let typed = mime.contains('/');
-            if !mime.contains(['"', '\'', '#', ':', '<', '>', '`'])
-                && (typed || mime.trim().is_empty() || !mime.contains(char::is_whitespace))
-                && (typed
-                    || starts.binary_search(&(start + at)).is_ok()
-                    || !part[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
-            {
-                return true;
+// Run all candidate URLs in parallel so a nested scheme cannot hide the
+// enclosing URL. Equal states have identical futures, independent of length.
+fn no_payload(s: &str, starts: &[usize]) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        // A word or block boundary permits omitted or opaque media. An
+        // attached prefix requires an immediate type/subtype pair.
+        Scheme(usize, bool),
+        Media(bool),
+        Leading,
+        Type(bool),
+        SplitType,
+        SplitSubtype,
+        SplitEnd,
+        Subtype,
+        Typed,
+        Param,
+        // Matched marker bytes, zero for other attribute names.
+        Key(usize),
+        AfterKey(usize),
+        BeforeValue,
+        Bare,
+        Quoted,
+        Escape,
+        End,
+        Payload,
+    }
+    use State::*;
+    const MARKER: &[u8] = b"base64";
+    let mut blocks = starts.iter().copied().peekable();
+    let mut active = Vec::new();
+    let mut next = Vec::new();
+    for (i, c) in s.char_indices() {
+        let b = u8::try_from(c).unwrap_or(0xff).to_ascii_lowercase();
+        if matches!(b, b'\r' | b'\n' | b'\t') {
+            continue;
+        }
+        let token = b.is_ascii_alphanumeric() || b"!$%&'*+-.^_~|".contains(&b);
+        for state in active.drain(..) {
+            let to = match (state, b) {
+                (Scheme(4, boundary), b':') => Media(boundary),
+                (Scheme(n, boundary), _) if b"data:".get(n) == Some(&b) => Scheme(n + 1, boundary),
+                (Media(true), b';') => Param,
+                (Media(true), b' ') => Leading,
+                (Leading, b' ') => Leading,
+                (Leading, b';') => Param,
+                (Leading, _) if token => Type(false),
+                (Media(boundary), _) if token => Type(boundary),
+                (Type(true), b';') => Param,
+                // Also guard fragmented media names directly attached to a standalone scheme.
+                (Type(true), b' ') => SplitType,
+                (SplitType, b'/') => SplitSubtype,
+                (SplitType, _) if token || b == b' ' => state,
+                (SplitSubtype | SplitEnd, _) if token => SplitEnd,
+                (SplitEnd, b' ') => SplitSubtype,
+                (SplitEnd, b';') => Param,
+                (Type(_), b'/') => Subtype,
+                (Type(_), _) if token => state,
+                (Subtype | Typed, _) if token => Typed,
+                (Typed | End | Bare | BeforeValue | Param | Key(_), b';') => Param,
+                (Typed | End | Bare, b' ') => End,
+                (Param | BeforeValue, b' ') => state,
+                (Param, _) if token => Key(if b == b'b' { 1 } else { 0 }),
+                (Key(n), _) if token => Key(if n > 0 && MARKER.get(n) == Some(&b) {
+                    n + 1
+                } else {
+                    0
+                }),
+                (Key(n), b' ') => AfterKey(n),
+                (AfterKey(_), b' ') => state,
+                (Key(_) | AfterKey(_), b'=') => BeforeValue,
+                (Key(6) | AfterKey(6), b',') => Payload,
+                (BeforeValue, b'"') => Quoted,
+                (Quoted, b'\\') => Escape,
+                (Quoted, b'"') => End,
+                (Quoted | Escape, _) => Quoted,
+                (BeforeValue | Bare, _) if !b",\"#<>".contains(&b) => Bare,
+                (Payload, _) if c.is_whitespace() => Payload,
+                (Payload, _) if b.is_ascii_alphanumeric() || b"+/%-_".contains(&b) => return false,
+                _ => continue,
+            };
+            if !next.contains(&to) {
+                next.push(to);
             }
         }
-        let param = part.replace(['\t', '\r', '\n'], "");
-        let (key, value) = param.split_once('=').unwrap_or((&param, ""));
-        let value = value.trim();
-        if key.trim().contains(char::is_whitespace)
-            || key.contains(['"', '\'', '#'])
-            || value.contains('#')
-            || (value.contains([' ', '"']) && !(value.starts_with('"') && value.ends_with('"')))
-        {
-            break;
+        if b == b'd' {
+            while blocks.next_if(|&start| start < i).is_some() {}
+            let boundary = i == 0
+                || !matches!(s.as_bytes()[i-1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                || blocks.peek() == Some(&i);
+            next.push(Scheme(1, boundary));
         }
-        end = start.saturating_sub(1);
-    }
-    false
-}
-
-fn no_payload(s: &str, starts: &[usize]) -> bool {
-    // Check decoded strings before JSON escaping or pagination. URL parsing
-    // removes ASCII tabs and newlines even inside the scheme and marker.
-    let text = s.to_ascii_lowercase();
-    let mut rest = text.as_str();
-    while let Some((header, body)) = rest.split_once(',') {
-        let offset = text.len() - rest.len();
-        rest = body;
-        let Some((media, marker)) = header.rsplit_once(';') else {
-            continue;
-        };
-        if marker.replace(['\t', '\r', '\n'], "").trim_matches(' ') == "base64"
-            && data_scheme(media, offset, starts)
-            && body.trim_start().starts_with(|c: char| {
-                c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '%' | '-' | '_')
-            })
-        {
-            return false;
-        }
+        std::mem::swap(&mut active, &mut next);
     }
     true
 }

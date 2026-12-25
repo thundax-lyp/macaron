@@ -599,3 +599,24 @@ fn offline_pages() {
     assert_eq!(h.run(&turns, 1), denied);
     assert_eq!(files(&h.0), before);
 }
+
+#[test]
+fn offline_media_boundaries() {
+    for (answer, code) in [
+        (r#"data:image/png;name="a;b.png";base64,QUJD"#, 1),
+        ("metadata: use image/png and ;base64,QUJD", 0),
+    ] {
+        let h = Home::new();
+        h.host(answer, &["a"]);
+        let saved = h.run(BACKUP, 0);
+        let id = saved["data"]["snapshotId"].as_str().unwrap();
+        fs::remove_file(h.0.join("codex")).unwrap();
+        fs::remove_dir(h.0.join("source")).unwrap();
+        let before = files(&h.0);
+        for cmd in ["read a", "turns a", "items a t"] {
+            let result = h.run(&format!("thread {cmd} --snapshot {id}"), code);
+            assert_eq!(result.to_string().contains("QUJD"), code == 0);
+        }
+        assert_eq!(files(&h.0), before);
+    }
+}
