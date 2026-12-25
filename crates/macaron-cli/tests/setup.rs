@@ -487,6 +487,15 @@ fn replaced_root_or_source_invalidates_saved_selection() {
     let Outcome::Candidate(id) = run(None, None).unwrap() else {
         panic!()
     };
+    let moved = s.0.join("lost");
+    fs::rename(&source, &moved).unwrap();
+    assert!(run(None, Some(&format!("{id}=cancel"))).is_err());
+    fs::rename(moved, &source).unwrap();
+    assert!(run(None, Some(&format!("{id}=bind"))).is_err());
+    assert_eq!(s.json(&[], 0)["data"]["bound"], false);
+    let Outcome::Candidate(id) = run(None, None).unwrap() else {
+        panic!()
+    };
     let Outcome::Saved(v) = run(None, Some(&format!("{id}=bind"))).unwrap() else {
         panic!()
     };

@@ -259,7 +259,20 @@ fn bind_local() {
     let bind = ["project", "bind", id, path];
     let old = token(cli(&bind, 1));
     let reply = |answer: &str, code| cli(&["project", "bind", id, path, "--confirm", answer], code);
-    reply(&format!("{old}=cancel"), 1);
+    let cancel = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("CODEX_HOME", base.join("offline"))
+        .env("PATH", "")
+        .args(bind)
+        .args(["--confirm", &format!("{old}=cancel"), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(1));
+    assert!(String::from_utf8(cancel.stdout)
+        .unwrap()
+        .contains("已暂缓绑定"));
+    assert!(!base.join("offline").exists());
     reply(&format!("{old}=bind"), 1);
     assert_eq!(cli(&["setup"], 0)["data"]["bound"], false);
     let old = token(cli(&bind, 1));

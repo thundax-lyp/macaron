@@ -207,12 +207,36 @@ pub struct Selection<'a> {
     pub answer: Option<&'a str>,
 }
 
+/// A matching deferral needs only the private configuration lock, even
+/// when the native service or repository is unavailable.
+pub fn cancel_binding(home: &Path, answer: &str) -> Result<()> {
+    let id = answer.strip_suffix("=cancel").ok_or(STALE)?;
+    let dir = home.join(".macaron");
+    let guard = lock(&dir)?;
+    let pending = dir.join("bind.pending");
+    verify_pending(&pending, id)?;
+    fs::remove_file(pending).map_err(|_| STATE)?;
+    sync(&guard)
+}
+
+fn verify_pending(path: &Path, id: &str) -> Result<()> {
+    ensure_file(path).map_err(|_| STALE)?;
+    if fs::read_to_string(path).map_err(|_| STALE)? != id {
+        return Err(STALE);
+    }
+    Ok(())
+}
+
 pub fn select(
     home: &Path,
     source: &Path,
     key: Comparison,
     choice: Selection<'_>,
 ) -> Result<Outcome> {
+    if let Some(answer) = choice.answer.filter(|a| a.ends_with("=cancel")) {
+        cancel_binding(home, answer)?;
+        return Err(STALE);
+    }
     match configure_inner(home, source, None, None, key, Some(choice))? {
         Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
         result => Ok(result),
@@ -455,10 +479,7 @@ impl Context<'_> {
         if selection.sync.is_none() {
             if let Some(answer) = selection.answer {
                 let (id, _) = answer.split_once('=').ok_or(STALE)?;
-                ensure_file(&pending).map_err(|_| STALE)?;
-                if fs::read_to_string(&pending).map_err(|_| STALE)? != id {
-                    return Err(STALE);
-                }
+                verify_pending(&pending, id)?;
             }
             invalidate()?;
         }

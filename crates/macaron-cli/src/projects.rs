@@ -91,6 +91,10 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
         _ => return Err(INVALID),
     };
     let home = PathBuf::from(env::var_os("HOME").ok_or(INVALID)?);
+    if let Some(a) = answer.filter(|a| a.ends_with("=cancel")) {
+        macaron_core::setup::cancel_binding(&home, a)?;
+        return Err("已暂缓绑定，原确认项已失效。");
+    }
     let (source, client) = connect().ok_or(INVALID)?;
     let mut next = None;
     let project = loop {
