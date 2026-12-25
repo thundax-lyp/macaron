@@ -332,3 +332,74 @@ impl<T: Transport> Client<T> {
         })
     }
 }
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Candidate {
+    pub id: String,
+    pub name: String,
+    pub roots: Vec<String>,
+}
+
+pub struct Candidates {
+    pub items: Vec<Candidate>,
+    pub next: Option<String>,
+}
+
+impl<T: Transport> Client<T> {
+    /// Local candidates only. Never infer bindings or thread read grants.
+    pub fn projects(
+        &self,
+        source: &str,
+        limit: usize,
+        cursor: Option<&str>,
+    ) -> Checked<Candidates> {
+        use sha2::{Digest, Sha256};
+        if !(1..=100).contains(&limit) || source.is_empty() {
+            return Err(Gap::InvalidScope);
+        }
+        let method = "project/list";
+        let rows = self.pages(method, json!({}))?;
+        let bad = Gap::Malformed(method);
+        let mut items = Vec::new();
+        for row in &rows {
+            let name = row["name"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .ok_or(Gap::Malformed(method))?;
+            let mut roots = Vec::new();
+            for root in row["roots"].as_array().ok_or(Gap::Malformed(method))? {
+                let path = root["path"]
+                    .as_str()
+                    .filter(|p| std::path::Path::new(p).is_absolute() && !p.contains('\0'))
+                    .ok_or(Gap::Malformed(method))?;
+                roots.push(path.to_owned());
+            }
+            if !row["updatedAt"].is_i64() || !row["createdAt"].is_i64() {
+                return Err(bad);
+            }
+            items.push(Candidate {
+                id: id(row)?.to_owned(),
+                name: name.to_owned(),
+                roots,
+            });
+        }
+        if rows != self.pages(method, json!({}))? {
+            return Err(Gap::Changed);
+        }
+        // Bind each continuation to this source, page size and observed ordered set.
+        let digest = Sha256::digest(json!([source, limit, rows]).to_string());
+        let token = |offset| format!("{digest:x}.{offset}");
+        let start = match cursor {
+            None => 0,
+            Some(c) => (limit..items.len())
+                .step_by(limit)
+                .find(|i| token(*i) == c)
+                .ok_or(Gap::Changed)?,
+        };
+        let next = (start + limit < items.len()).then(|| token(start + limit));
+        Ok(Candidates {
+            items: items.into_iter().skip(start).take(limit).collect(),
+            next,
+        })
+    }
+}

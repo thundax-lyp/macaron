@@ -4,3 +4,6 @@ pub mod doctor_a;
 
 #[cfg(unix)]
 pub mod archive;
+
+#[cfg(unix)]
+pub mod projects;
