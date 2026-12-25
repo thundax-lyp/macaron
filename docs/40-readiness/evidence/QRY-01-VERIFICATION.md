@@ -9,7 +9,7 @@
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
-| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录 | 补正式配置、RPC 与解锁 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录。[终端字段复验](#9-2026-12-25-la09-终端字段复验)独立核对轮次、配对、操作结果与附件 | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -216,3 +216,15 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 | BKP-02-01 正反 | 保留降级和拒读 | [索引、段与附件断言](#la09-bkp-02-01)复跑通过，损坏附件时列举仍拒绝。原故障样本与 CLI 离线读取前后文件对照一致 |
 
 根目录执行 `unshare -Urn pnpm run test:rust --test backup published_list`，旧实现首版实际 4 次，预期 1 次，1 项失败，退出 101。修复后同命令 1 项通过。补入列举中撤权断言后执行 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup`、`pnpm run test:rust` 均退出 0。断网 CLI 8、Core 16 项通过，工作区共 142 项通过，含专项，失败 0，零测试目标同第 6 轮共 6 个。只测目录读取次数，正文和附件仍逐版校验。正式配置、RPC、真实宿主、解锁和恢复缺口不变，正式验收仍受阻。
+
+## 9. 2026-12-25 LA09 终端字段复验
+
+[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron-cli/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)隔离与工具链、[第 7 轮](#7-2026-12-25-la09-终端回答复验)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
+
+| 方向 | 预期 | 实测与判定 |
+|---|---|---|
+| 正向 | 终端和 JSON 分别与合成输入一致 | 两次备份各退出 0、遮盖 1 处，版本不同，重试 changed=false。移除合成程序、来源和比较密钥后，分别启动独立进程按 ID 读回，两种格式均退出 0。逐行解析终端标签后的 JSON 和三条事件，两版各有一轮 t，状态 completed，配对 [1,1]，位置 1 的 commandExecution 输出 sample。遮盖问题、标题和回答符合第 7 轮，文件名与内容读前读后相同。本层通过 |
+| 正向 | 每版仅一条终端附件引用，指向预置 PNG | 两版均为线程 a、轮次 t、条目 u、路径 /content/1/url、Inline、source_key 为空。长度 68 字节，SHA-256 与样本经 `base64 -d \| sha256sum` 独立计算的 `431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460` 一致。本层通过 |
+| 反向 | JSON 正确时仍能检出终端错误 | 仅在测试解析前逐次替换终端 stdout，将 completed 改为 wrong、[1,1] 改为 [0,1]、sample 改为 wrong、68 改为 69。四次各在对应断言失败 1 项，退出 101。全部撤除后文件摘要与注入前一致 |
+
+根目录设独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。专项 `unshare -Urn pnpm run test:rust --test archive offline_versions` 初查用空数组对照已有附件，1 项预期失败，补全样本后两次各 1 项通过。以上四次注入使用同一命令。最终 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup`、`pnpm run test:rust` 均通过。断网 CLI 8、Core 16 项通过。工作区含专项共 142 项通过、0 失败，owned_service 留给 TypeScript 生命周期测试，忽略 1 项，零测试目标同第 6 轮共 6 个。用例自动回收合成目录。生产代码未改，[第 8 轮](#8-2026-12-25-la09-目录读取复验)目录、授权与损坏断言复跑通过。未验证正式配置、真实宿主、RPC 主测和加密解锁，正式验收仍受阻。

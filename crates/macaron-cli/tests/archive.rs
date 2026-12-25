@@ -156,9 +156,6 @@ fn offline_versions() {
         let version = &v["data"]["versions"][0];
         assert_eq!(v["data"]["title"], *title);
         assert_eq!(version["snapshotId"], *id);
-        assert_eq!(version["turns"][0]["id"], "t");
-        assert_eq!(version["turns"][0]["status"], "completed");
-        assert_eq!(version["tools"], json!([{"pair":[1,1]}]));
         assert_eq!(
             h.run(&format!("thread read a --snapshot {id} --revision {id}"), 0),
             v
@@ -169,13 +166,6 @@ fn offline_versions() {
         );
         assert_eq!(version["redacted"], true);
         let r = &version["records"];
-        assert_eq!(
-            r[0]["event"]["item"]["content"][0]["text"],
-            "password=*********"
-        );
-        assert_eq!(r[0]["assets"][0]["blob"]["length"], 68);
-        assert_eq!(r[1]["event"]["item"]["aggregatedOutput"], "sample");
-        assert_eq!(r[2]["event"]["item"]["text"], *answer);
         let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &h.0)
@@ -184,24 +174,45 @@ fn offline_versions() {
             .unwrap();
         assert!(text.status.success());
         let body = String::from_utf8(text.stdout).unwrap();
-        assert!(body
+        let labeled = |prefix: &str| {
+            body.lines()
+                .filter_map(|line| line.strip_prefix(prefix))
+                .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+                .collect::<Value>()
+        };
+        assert_eq!(labeled("标题 "), json!([title]));
+        let events: Vec<Value> = body
             .lines()
-            .any(|line| line == format!("标题 {}", json!(title))));
-        let answers: Vec<_> = body
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|event| event["item"]["type"] == "agentMessage")
-            .map(|event| event["item"]["text"].clone())
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(answers, [json!(answer)]);
-        for expected in [
-            "轮次",
-            "工具配对",
-            "附件引用",
-            "commandExecution",
-            "password=*********",
-        ] {
-            assert!(body.contains(expected))
+        let check = |turns: &Value, tools: &Value, assets: &Value| {
+            assert_eq!(turns.as_array().unwrap().len(), 1);
+            assert_eq!(turns[0]["id"], "t");
+            assert_eq!(turns[0]["status"], "completed");
+            assert_eq!(tools, &json!([{"pair":[1,1]}]));
+            // SHA-256 of the decoded PNG fixture.
+            let expected = json!([{
+                "location": r#"{"thread":"a","turn":"t","item":"u","pointer":"/content/1/url","source_key":null,"kind":"Inline"}"#,
+                "blob":{"length":68,"sha256":[67,28,237,105,22,162,162,26,21,110,56,112,26,254,85,187,
+                    215,248,137,105,251,191,197,109,127,224,153,212,127,38,84,96]}
+            }]);
+            assert_eq!(assets, &expected);
+        };
+        check(&version["turns"], &version["tools"], &r[0]["assets"]);
+        let tools = labeled("工具配对 ");
+        check(&labeled("轮次 "), &tools, &labeled("附件引用 "));
+        let records = r.as_array().unwrap();
+        let archived = records.iter().map(|row| row["event"].clone()).collect();
+        for events in [events, archived] {
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0]["item"]["type"], "userMessage");
+            let question = &events[0]["item"]["content"][0]["text"];
+            assert_eq!(question, "password=*********");
+            assert_eq!(events[1]["item"]["type"], "commandExecution");
+            assert_eq!(events[1]["item"]["aggregatedOutput"], "sample");
+            assert_eq!(events[2]["item"]["type"], "agentMessage");
+            assert_eq!(events[2]["item"]["text"], *answer);
         }
         h.run(&format!("thread read b --snapshot {id}"), 1);
     }
