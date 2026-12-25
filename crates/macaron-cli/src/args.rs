@@ -340,15 +340,15 @@ fn help(prefix: &str) {
             #[cfg(unix)]
             "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，仅支持遮盖策略 mask",
             #[cfg(unix)]
-            "snapshot list" => "预置单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
+            "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(unix)]
-            "thread list" => "预置单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
+            "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(unix)]
-            "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
+            "thread read" => "已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(unix)]
-            "thread turns" => "预置单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
+            "thread turns" => "已授权单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(unix)]
-            "thread items" => "预置单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
+            "thread items" => "已授权单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };
         println!("    {capability}");
