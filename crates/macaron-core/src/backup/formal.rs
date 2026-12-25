@@ -1,0 +1,458 @@
+//! Explicit one-project selection. Locks cover fresh capture, review and CAS.
+//! A binding alone never starts collection or authorizes external file reads.
+use super::*;
+use crate::{
+    binding::{Candidate, Choice, Policy, Root, Settings},
+    capture::Gap as CaptureGap,
+    contracts::{self, Failure, LogicalThreadId, Revision, Task},
+    journal::{Intent, Journal},
+    local::{checks::*, Local},
+    media_preview::{self, EmbeddedOnly},
+    provider::{Client, Transport},
+};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, File},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+};
+
+pub struct Selection<'a> {
+    pub home: &'a Path,
+    pub source: &'a Path,
+    pub key: Comparison,
+    pub sync: &'a str,
+}
+
+impl Selection<'_> {
+    pub fn backup<T: Transport>(
+        &self,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+    ) -> Option<Value> {
+        let Self {
+            home,
+            source,
+            key,
+            sync,
+        } = *self;
+        let dir = home.join(".macaron");
+        let identity = dir.join("identity");
+        let _home = lock(home).ok()?;
+        let guard = lock(&dir).ok()?;
+        let _identity = lock(&identity).ok()?;
+        let owner = guard.metadata().ok()?.uid();
+        let config = dir.join("setup.json");
+        let c = read_setup(&config).ok()?;
+        let target = c["target"].as_str()?;
+        let root = Path::new(target);
+        let (mut store, writer) = checked_target(home, source, root).ok()?;
+        let dataset = c["dataset"].as_str()?;
+        let uuid = Uuid::parse_str(dataset).ok()?;
+        let device = Device::open(Local::open(&identity).ok()?).ok()?;
+        let id = device.source().id();
+        let (object, data) = crate::local::checks::metadata(uuid);
+        store.configured(writer, &object, &data).ok()?;
+        let comparison = key(&dir, owner, false, &c)?;
+        let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
+        let binding = settings.iter().find(|b| b["syncId"] == sync)?;
+        let native = binding["nativeProject"].as_str()?;
+        let path = binding["roots"][0].as_str()?;
+        let project = Path::new(path);
+        let current = || -> Option<()> {
+            private(source).ok()?;
+            ensure_files(&identity).ok()?;
+            ensure_files(root).ok()?;
+            ensure_file(&dir.join("comparison")).ok()?;
+            let m = root.symlink_metadata().ok()?;
+            let now = dir.symlink_metadata().ok()?;
+            let old = guard.metadata().ok()?;
+            if (now.dev(), now.ino()) != (old.dev(), old.ino())
+                || !absent(&dir.join("local.json")).ok()?
+                || read_setup(&config).ok()? != c
+                || c != json!({"version":2,"target":target,"directory":[m.dev(),m.ino()],"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
+                || key(&dir, owner, false, &c)? != comparison
+                || Device::open(Local::open(&identity).ok()?).ok()?.source() != device.source()
+                || binding["roots"] != json!([path])
+                || [dir.as_path(), source, root]
+                    .iter()
+                    .any(|p| project.starts_with(p) || p.starts_with(project))
+            {
+                return None;
+            }
+            let scope = json!([
+                "local-project-v1",
+                dataset,
+                id,
+                native,
+                fingerprint(source).ok()?,
+                fingerprint(project).ok()?
+            ]);
+            if format!("{:x}", Sha256::digest(scope.to_string())) != sync {
+                return None;
+            }
+            let grants = [Candidate {
+                native_id: native.into(),
+                name: String::new(),
+                target: project.into(),
+            }];
+            let live = Settings::open(&identity, dataset, &grants).ok()?;
+            let bound = live
+                .resolve(
+                    Root {
+                        sync_id: sync,
+                        source: id,
+                        path,
+                    },
+                    "",
+                    Policy::ExplicitOnly,
+                )
+                .ok()?;
+            (matches!(bound, Choice::Bound(_)) && live.bindings().contains(binding)).then_some(())
+        };
+        current()?;
+        // Only inspect the bound catalog here. No thread authority is inferred
+        // from it and no source RPC is needed to reconcile a durable receipt.
+        let local = Scope {
+            dataset,
+            device: id,
+            sync_id: sync,
+            native_project: native,
+            threads: &[],
+        };
+        let name = device.namespace(dataset).ok()?.device_ref();
+        let versions = match store.read_ref(&name) {
+            Ok(head) => catalog_at(&store, &local, &head).ok()?.versions,
+            Err(Storage::Missing) => vec![],
+            _ => return None,
+        };
+        if !store.is_empty().ok()? {
+            let expected = tag(
+                &comparison,
+                &bytes(&(INTENT, &name, sync, native, target)).ok()?,
+            );
+            if store.get(&Key::Named(INTENT.into())).ok()? != expected {
+                return None;
+            }
+        }
+        let journal = dir.join("publication.journal");
+        let ticket = match answer {
+            [(token, "mask")] => Some(*token),
+            _ => None,
+        };
+        for v in &versions {
+            verify(&store, &local, v)?;
+        }
+        current()?;
+        let missing = absent(&journal).ok()?;
+        let recovery = if missing {
+            if !versions.is_empty() {
+                return None;
+            }
+            crate::journal::Recovery::default()
+        } else {
+            ensure_file(&journal).ok()?;
+            Journal::reconcile(&journal, &versions, ticket).ok()?
+        };
+        let receipt = || {
+            let snapshot = recovery.receipt.as_deref()?;
+            let v = versions.iter().find(|v| v.snapshot == snapshot)?;
+            let saved = load(&store, &local, v).ok()?;
+            let (total, restricted) = verify(&store, &local, v)?;
+            current()?;
+            // No live selection: return only the original batch summary.
+            let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
+                "snapshotId":v.snapshot,"manifest":v.manifest,"published":true,"changed":false,
+                "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
+                "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
+                "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
+            if saved.skipped != 0 {
+                result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
+            }
+            Some(result)
+        };
+        if recovery.repaired {
+            return receipt();
+        }
+        let epoch = recovery.epoch;
+        let closed = if versions.is_empty() && !store.is_empty().ok()? {
+            retry_slot(&store, &local, recovery.failed)?
+        } else {
+            CLOSED.to_owned()
+        };
+        // An already repaired receipt remains available on transport failure.
+        // A live identity mismatch or changed capture cannot authorize replay.
+        let Some(client) = connect() else {
+            return receipt();
+        };
+        let gap = |reason: &str, count: Option<usize>| {
+            Some(
+                json!({"success":false,"error":reason,"data":{"projectId":sync,"published":false,"threads":count,"complete":false,"enumeration":"unknown"}}),
+            )
+        };
+        let captured = match client.preview_project(native, |row| {
+            if row["roots"].as_array().map(Vec::len) != Some(1) || row["roots"][0]["path"] != path {
+                return Err(CaptureGap::Changed);
+            }
+            current().ok_or(CaptureGap::InvalidScope)
+        }) {
+            Ok(project) => project,
+            Err(CaptureGap::Unavailable(_) | CaptureGap::Malformed(_) | CaptureGap::Cursor(_)) => {
+                return receipt()
+            }
+            Err(CaptureGap::Attached) => {
+                return gap("发现不支持的附属持久线程，已暂停项目。", None)
+            }
+            Err(CaptureGap::WrongIdentity | CaptureGap::Changed) => {
+                return gap("归属冲突或项目历史变化，请重新核对。", None)
+            }
+            Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
+        };
+        let threads = captured
+            .threads
+            .iter()
+            .map(|h| h.metadata["id"].as_str())
+            .collect::<Option<Vec<_>>>()?;
+        if threads.is_empty() {
+            return gap(
+                "本机所选项目观察到 0 条，覆盖未知，未发布。请核对过滤条件、归属及权限。",
+                Some(0),
+            );
+        }
+        // Compare only with previously saved IDs. Never use a catalog as a read grant.
+        let observed: HashSet<_> = threads.iter().copied().collect();
+        for version in &versions {
+            if load(&store, &local, version)
+                .ok()?
+                .members
+                .iter()
+                .any(|m| !observed.contains(m.thread.as_str()))
+            {
+                return gap(
+                    "本机枚举缺少已保存会话，无法判断删除，保留原基线。",
+                    Some(threads.len()),
+                );
+            }
+        }
+        let scope = || Scope {
+            dataset,
+            device: id,
+            sync_id: sync,
+            native_project: native,
+            threads: &threads,
+        };
+        let media = media_preview::preview(&captured.threads).ok()?;
+        let request = |snapshot| Request {
+            scope: scope(),
+            device: &device,
+            destination: target,
+            snapshot,
+            comparison_key: &comparison,
+            expected: (!versions.is_empty()).then_some(versions.len() as u64),
+        };
+        let allow =
+            |e: &crate::media_restore::Expected| e.position.kind == crate::assets::Kind::Inline;
+        let Review::Pending(p) = confirmation::review_at(
+            &mut store,
+            request(Uuid::new_v4()),
+            &captured,
+            &mut EmbeddedOnly,
+            allow,
+            (redaction, &closed),
+            Action::Preview,
+        )
+        .ok()?
+        else {
+            return None;
+        };
+        current()?;
+        // The keyed review ID already binds the catalog generation, target,
+        // policy and captured content. Only the matching durable batch may
+        // answer a replay of --confirm without authorizing another write.
+        let batch = |token: &str| {
+            let task = Task {
+                action: contracts::Action::Backup,
+                selected: p
+                    .candidates
+                    .iter()
+                    .map(|&i| contracts::Item {
+                        operation_id: sync.into(),
+                        revision: Revision {
+                            logical_thread_id: LogicalThreadId(threads[i].into()),
+                            source_revision: token.into(),
+                        },
+                        target_thread_id: None,
+                    })
+                    .collect(),
+            };
+
+            Intent::new(token, target, token, &task).ok()
+        };
+        let mut version = p.reused.clone();
+        let mut changed = false;
+        if let Some(review_id) = p.id.as_deref() {
+            // Failed or rejected attempts advance the journal even when CAS
+            // generation stays fixed. Require a fresh confirmation in that case.
+            let ticket = tag(
+                &comparison,
+                &bytes(&("local-confirm-v1", epoch, review_id)).ok()?,
+            )
+            .map(|b| format!("{b:02x}"))
+            .concat();
+            let token = ticket.as_str();
+            if answer != [(token, "mask")] {
+                if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
+                    return Some(
+                        json!({"success":false,"error":"已取消或暂缓，未发布。","data":{"published":false}}),
+                    );
+                }
+                let options = p
+                    .options
+                    .iter()
+                    .map(|(value, label)| json!({"value":value,"label":label}))
+                    .collect::<Vec<_>>();
+                return Some(
+                    json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
+                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}}),
+                );
+            }
+            let intent = batch(token)?;
+            let Review::Ready(approved) = confirmation::review_at(
+                &mut store,
+                request(intent.snapshot()),
+                &captured,
+                &mut EmbeddedOnly,
+                allow,
+                (redaction, &closed),
+                Action::Answer(&[(review_id, "mask")]),
+            )
+            .ok()?
+            else {
+                return None;
+            };
+            current()?;
+            if missing {
+                Journal::create(&journal).ok()?;
+                fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).ok()?;
+                File::open(&journal).ok()?.sync_all().ok()?;
+            }
+            ensure_file(&journal).ok()?;
+            Journal::run(
+                &journal,
+                &intent,
+                |_| None,
+                |_| {
+                    current().ok_or_else(|| Failure::Rejected(String::new()))?;
+                    let result = approved.commit().map_err(|e| match e {
+                        Error::Unknown(_) | Error::Storage(Storage::Unknown) => {
+                            Failure::Unknown(String::new())
+                        }
+                        _ => Failure::Failed(String::new()),
+                    })?;
+                    version = result.version;
+                    changed = result.changed;
+                    Ok(version
+                        .as_ref()
+                        .ok_or_else(|| Failure::Unknown(String::new()))?
+                        .manifest
+                        .sha256)
+                },
+            )
+            .ok()?;
+        } else if !answer.is_empty() {
+            let [(token, "mask")] = answer else {
+                return None;
+            };
+            if version.as_ref()?.snapshot != batch(token)?.snapshot().to_string() {
+                return None;
+            }
+        }
+        let mut results = vec![];
+        let mut total = 0usize;
+        for (i, reason) in &p.skipped {
+            results.push(json!({"threadId":threads[*i],"projectId":sync,"success":false,"error":format!("未备份：{reason:?}")}));
+        }
+        if let Some(v) = &version {
+            let live = || current().is_some();
+            let view = published::Published::new(&store, scope(), &threads, &live);
+            for &i in &p.candidates {
+                let thread = threads[i];
+                let (_, history) = view.open(thread, &v.snapshot).ok()?;
+                let grant = locate(&store, &scope(), v, thread).ok()?;
+                let Pin::Receipt(pin) = grant.pin else {
+                    return None;
+                };
+                let count = crate::redaction::reopen(&store, &pin, &grant.source)
+                    .ok()?
+                    .masked_count();
+                total = total.checked_add(count)?;
+                results.push(json!({"threadId":thread,"projectId":sync,"success":true,
+                    "published":true,"direction":"publish","maskedCount":count,
+                    "queryOnly":history.reading.masked,"snapshotId":v.snapshot,
+                    "restorable":if history.reading.masked{Some(false)}else{None}}));
+            }
+        }
+        current()?;
+        let ok = version.is_some() && p.skipped.is_empty();
+        let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
+        if !ok {
+            report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")
+        }
+        Some(report)
+    }
+}
+
+fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
+    let mut restricted = 0;
+    let mut total = 0usize;
+    for member in load(store, scope, v).ok()?.members {
+        let grant = member_grant(v, member);
+        let Pin::Receipt(pin) = grant.pin else {
+            return None;
+        };
+        let copy = crate::redaction::reopen(store, &pin, &grant.source).ok()?;
+        restricted += usize::from(copy.masked_count() > 0);
+        total = total.checked_add(copy.masked_count())?;
+    }
+    Some((total, restricted))
+}
+
+// Each explicitly failed pre-CAS attempt keeps its immutable seal. Follow
+// only a complete chain of verified single-version catalogs with matching
+// Failed journal records. A lost published ref never supplies this proof.
+fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Option<String> {
+    if failed.is_empty() {
+        return None;
+    }
+    let mut markers = vec![Key::Named(INTENT.into())];
+    let mut slot = CLOSED.to_owned();
+    loop {
+        let key = Key::Named(slot.clone());
+        let raw = match store.get(&key) {
+            Err(Storage::Missing) => break,
+            Ok(raw) => raw,
+            _ => return None,
+        };
+        let root: ObjectRef = decode(&raw).ok()?;
+        if ObjectRef::seal(&store.get(&root.key()).ok()?) != root {
+            return None;
+        }
+        let head = crate::storage::Reference {
+            object: root.key(),
+            version: 1,
+        };
+        let catalog = catalog_at(store, scope, &head).ok()?;
+        let [version] = catalog.versions.as_slice() else {
+            return None;
+        };
+        if !failed.remove(&version.snapshot) {
+            return None;
+        }
+        verify(store, scope, version)?;
+        markers.push(key);
+        slot = format!("{CLOSED}:{}", version.snapshot);
+    }
+    store.check_staging(&markers).ok()?;
+    Some(slot)
+}

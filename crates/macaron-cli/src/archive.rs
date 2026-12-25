@@ -27,6 +27,9 @@ use uuid::Uuid;
 
 struct Restricted<'a>(StdioServer, &'a [&'a str]);
 impl Transport for Restricted<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
     fn send(&mut self, v: Value) -> io::Result<()> {
         if v["params"]
             .get("threadId")
@@ -159,12 +162,42 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     }
     Some(())
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn configured(req: &Request, home: &Path) -> Option<Value> {
+    let sync = req.options.get("project")?.first()?;
+    let answers = req
+        .options
+        .get("confirm")
+        .into_iter()
+        .flatten()
+        .map(|v| v.split_once('='))
+        .collect::<Option<Vec<_>>>()?;
+    let source = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    let selection = backup::formal::Selection {
+        home,
+        source: &source,
+        key,
+        sync,
+    };
+    selection.backup(
+        || {
+            let (actual, client) = crate::projects::connect()?;
+            (actual == source).then_some(client)
+        },
+        &answers,
+        req.options.get("redaction").map(|v| v[0]),
+    )
+}
+
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let publish = req.command == "backup";
     let list = matches!(req.command, "snapshot list" | "thread list");
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
+            "confirm" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
@@ -183,6 +216,13 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
     private(&dir, owner, true)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if publish && dir.join("setup.json").symlink_metadata().is_ok() {
+        return configured(req, &home);
+    }
+    if req.options.contains_key("confirm") {
+        return None;
+    }
     // Provisioners take the exclusive directory lock before changing grants.
     let lock = fs::File::open(&dir).ok()?;
     if publish {
@@ -237,18 +277,44 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             .find(|p| p.is_file())?;
         let server = StdioServer::spawn(&program, &source).ok()?;
         let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
-        let capture = client
-            .capture(&[capture::Scope {
-                project,
-                known: &threads,
-            }])
-            .ok()?;
+        let capture = match client.capture(&[capture::Scope {
+            project,
+            known: &threads,
+        }]) {
+            Ok(capture) => capture,
+            Err(capture::Gap::EmptyProject(probe)) => {
+                let reason = match probe.as_deref() {
+                    None => "已知会话元数据可读，但未列出",
+                    Some(capture::Gap::Attached) => "已知会话为不支持的附属线程",
+                    Some(capture::Gap::WrongIdentity) => "已知会话归属冲突",
+                    Some(_) => "已知会话元数据无法核实，请检查权限与服务",
+                };
+                return Some(Err(
+                    json!({"success":false,"data":{"projectId":sync,"threads":0,"complete":false,"enumeration":"unknown","published":false},"error":format!("本机所选项目观察到 0 条，覆盖未知，未发布。{reason}。")}),
+                ));
+            }
+            Err(gap) => {
+                match gap {
+                    capture::Gap::Attached => eprintln!("附属持久线程不支持，已停止采集。"),
+                    _ => eprintln!("本机项目归属、权限或历史无法确认，已停止采集。"),
+                }
+                return None;
+            }
+        };
+        if capture
+            .iter()
+            .flat_map(|p| &p.threads)
+            .any(|h| h.archived.is_none())
+        {
+            eprintln!("已知会话未列出，覆盖未知，已停止发布。");
+            return None;
+        }
         drop(client);
         if !current() {
             return None;
         }
 
-        Some(capture)
+        Some(Ok(capture))
     };
     let blank = empty(root, owner)?;
     let new = empty(&state, owner)?;
@@ -259,7 +325,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         if !publish || !blank || dir.join("comparison").symlink_metadata().is_ok() {
             return None;
         }
-        initial = Some(collect()?);
+        initial = Some(match collect()? {
+            Ok(c) => c,
+            Err(report) => return Some(report),
+        });
         Device::initialize(identity).ok()?
     } else {
         Device::open(identity).ok()?
@@ -315,7 +384,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     };
     let capture = match initial {
         Some(c) => c,
-        None => collect()?,
+        None => match collect()? {
+            Ok(c) => c,
+            Err(report) => return Some(report),
+        },
     };
     let mut cancelled = false;
     let result = backup::publish(
@@ -393,6 +465,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
 #[cfg(target_os = "macos")]
 mod preview;
 pub fn run(req: Request) -> Result<u8, &'static str> {
+    if req.command == "backup" && req.options.contains_key("project") {
+        eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
+    }
     #[cfg(target_os = "macos")]
     if req.command == "backup" && req.options.contains_key("dry-run") {
         return preview::run(req);
@@ -412,11 +487,27 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     let mut report = execute(&req, &mut guard).ok_or(
         if req.command.ends_with(" list") && req.options.contains_key("cursor") {
             "游标失效或列表不可读，请核对授权与查询条件并从首页重试。"
+        } else if req.command == "backup" {
+            "备份未完成，请核对本机单项目选择、授权、归属与历史完整性。结果不明时先核对仓库。"
         } else {
             "操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。"
         },
     )?;
     report["schemaVersion"] = json!(1);
+    if let Some(c) = report["confirmations"].get(0) {
+        let d = &report["data"];
+        eprintln!(
+            "{} 风险 {}，未检查 {}。候选 {}，跳过 {}，遮盖后仅供查询 {}。",
+            d["warning"], d["risks"], d["unchecked"], d["selected"], d["skipped"], d["queryOnly"]
+        );
+        if !req.options.contains_key("json") {
+            eprintln!(
+                "{} 追加 --confirm {}=mask 确认，或选择 cancel、defer。",
+                c["question"],
+                c["id"].as_str().unwrap()
+            );
+        }
+    }
     if req.options.contains_key("json") {
         println!("{}", history::safe(&report.to_string()))
     } else if req.command.ends_with(" list") {
@@ -483,6 +574,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 } else {
                     println!("{} 未遮盖，恢复资格待核验", r["threadId"])
                 }
+            }
+        } else if let (Some(restricted), Some(pending)) =
+            (d["queryOnly"].as_u64(), d["restorePending"].as_u64())
+        {
+            println!("{restricted} 个遮盖会话仅供查询，不可恢复，{pending} 个会话恢复资格待核验。");
+            if let Some(error) = report["error"].as_str() {
+                println!("{error}")
             }
         }
     }

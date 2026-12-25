@@ -370,6 +370,42 @@ fn assert_refused(history: History) {
 }
 
 #[test]
+fn optional_command_output() {
+    // Exercise archived records directly, independently of publication risk checks.
+    for output in [None, Some(Value::Null), Some(json!("")), Some(json!(42))] {
+        let mut command = json!({"type":"commandExecution","id":"x","command":"ls"});
+        let readable = output != Some(json!(42));
+        if let Some(value) = output {
+            command["aggregatedOutput"] = value;
+        }
+        let mut record = macaron_core::objects::Record {
+            assets: vec![],
+            event: json!({"turnId":"t","item":command}),
+        };
+        assert_eq!(
+            history::project_record("a", &mut record).is_some(),
+            readable
+        );
+        assert_eq!(record.event["item"], command);
+    }
+}
+
+#[test]
+fn split_tool_url() {
+    let blocks = ["data:image/png;base64,", "QUJD"];
+    let content = blocks.map(|text| json!({"type":"text","text":text}));
+    assert_refused(sample(&[
+        json!({"type":"mcpToolCall","id":"m","result":{"content":content}}),
+    ]));
+    for kind in ["inputText", "text"] {
+        let content = blocks.map(|text| json!({"type":kind,"text":text}));
+        assert_refused(sample(&[
+            json!({"type":"dynamicToolCall","id":"d","contentItems":content}),
+        ]));
+    }
+}
+
+#[test]
 fn split_url() {
     for blocks in [
         [

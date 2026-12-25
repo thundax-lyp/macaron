@@ -9,7 +9,7 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-struct EmbeddedOnly;
+pub(crate) struct EmbeddedOnly;
 
 impl Uploads for EmbeddedOnly {
     fn authorized(&self, _: &Position, _: &str) -> bool {

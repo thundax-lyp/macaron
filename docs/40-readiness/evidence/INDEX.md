@@ -2,7 +2,17 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+## 本机采集范围核对
+
+LA16 预置项目零命中复验，观察数与补查结果分列。[BKP-01](BKP-01-VERIFICATION.md#28-2026-12-25-la16-零命中复验) · [PRJ-01](PRJ-01-VERIFICATION.md#4-2026-12-25-la16-零命中复验) · [PRJ-02](PRJ-02-VERIFICATION.md#4-2026-12-25-la16-零命中复验) · [SEL-01](SEL-01-VERIFICATION.md#11-2026-12-25-la16-零命中复验)
+
+LA16 本机单项目实机与合成 RPC，读回限 Core，整项受阻。[PRJ-01](PRJ-01-VERIFICATION.md#3-2026-12-25-la16) · [PRJ-02](PRJ-02-VERIFICATION.md#3-2026-12-25-la16) · [SEL-01](SEL-01-VERIFICATION.md#10-2026-12-25-la16) · [BKP-01](BKP-01-VERIFICATION.md#27-2026-12-25-la16)
+
+LA15 仅核对文档，产品测试 0 项，验收受阻。[PRJ-01-03](PRJ-01-VERIFICATION.md#2-2026-12-25-la15-文档核对) · [PRJ-02-01](PRJ-02-VERIFICATION.md#2-2026-12-25-la15-文档核对) · [SEL-01-02、SEL-01-04](SEL-01-VERIFICATION.md#9-2026-12-25-la15-文档核对) · [BKP-01-01](BKP-01-VERIFICATION.md#26-2026-12-25-la15-文档核对)
+
 ## 业务需求
+
+- LA08 正式配置单项目备份 · [BKP-01-01](BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)、[BKP-02-01](BKP-02-VERIFICATION.md#27-2026-12-25-la08-双平台复验)、[REL-01-01](REL-01-VERIFICATION.md#12-2026-12-25-la08-双平台复验)、[REL-02-01](REL-02-VERIFICATION.md#18-2026-12-25-la08-双平台复验)、[SEC-02-03](SEC-02-VERIFICATION.md#23-2026-12-25-la08-双平台复验)。6b22799 在 macOS 官方隔离宿主及合成来源、Linux 合成来源通过指定 CLI 断言，Linux 官方宿主未验，正式验收受阻。
 
 - [分页复验 BKP-02-02](BKP-02-VERIFICATION.md#16-2026-12-25-la05-分页复验) 异常页立即停读。[BKP-02-02 LA05](BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝，正式验收受阻。
 - [分页复验 PRJ-03-02](PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页立即停读。[PRJ-03-02 LA05](PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除，正式验收受阻。

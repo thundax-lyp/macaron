@@ -24,7 +24,7 @@ pub struct Scope<'a> {
     pub known: &'a [&'a str],
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gap {
     InvalidScope,
     Unavailable(&'static str),
@@ -32,6 +32,9 @@ pub enum Gap {
     Cursor(&'static str),
     Duplicate(&'static str),
     MissingProject,
+    Attached,
+    /// No listed threads. Preserve a failed metadata probe separately.
+    EmptyProject(Option<Box<Gap>>),
     WrongIdentity,
     Changed,
     MissingHistory,
@@ -70,6 +73,15 @@ fn id(row: &Value) -> Checked<&str> {
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .ok_or(Gap::WrongIdentity)
+}
+fn member(row: &Value, project: &str) -> Checked<()> {
+    if !row["attachedToThreadId"].is_null() {
+        return Err(Gap::Attached);
+    }
+    if row["projectId"] != project {
+        return Err(Gap::WrongIdentity);
+    }
+    Ok(())
 }
 fn items(row: &Value) -> Checked<&Vec<Value>> {
     row["items"].as_array().ok_or(Gap::MissingHistory)
@@ -167,13 +179,13 @@ impl<T: Transport> Client<T> {
                     "thread/list",
                     json!({
                         "projectId":scope.project,"archived":archived,"modelProviders":[],
-                        "sourceKinds":SOURCES,"includeAttachedThreads":true
+                        "sourceKinds":SOURCES
                     }),
                 )?;
                 for row in rows {
                     let key = id(&row)?;
-                    if row["projectId"] != scope.project
-                        || !seen.insert(key.to_owned())
+                    member(&row, scope.project)?;
+                    if !seen.insert(key.to_owned())
                         || scopes
                             .iter()
                             .any(|s| s.project != scope.project && s.known.contains(&key))
@@ -189,6 +201,17 @@ impl<T: Transport> Client<T> {
                         None,
                     )?);
                 }
+            }
+            // Both list partitions are exhausted. Known IDs can explain a gap,
+            // but cannot turn a zero observation into evidence of coverage.
+            if local.is_empty() {
+                let probe = scope.known.iter().try_for_each(|key| {
+                    if seen.contains(*key) {
+                        return Err(Gap::WrongIdentity);
+                    }
+                    self.read_member(scope.project, key, false).map(|_| ())
+                });
+                return Err(Gap::EmptyProject(probe.err().map(Box::new)));
             }
             for &key in scope.known {
                 if !local.contains(key) {
@@ -207,6 +230,24 @@ impl<T: Transport> Client<T> {
         Ok(output)
     }
 
+    fn read_member(&self, project: &str, key: &str, full: bool) -> Checked<Value> {
+        let reply = self
+            .inspect("thread/read", json!({"threadId":key,"includeTurns":full}))
+            .map_err(|_| Gap::Unavailable("thread/read"))?;
+        let thread = &reply["thread"];
+        member(thread, project)?;
+        if id(thread)? != key {
+            return Err(Gap::WrongIdentity);
+        }
+        if !thread["updatedAt"].is_i64()
+            || !thread["turns"].is_array()
+            || (!full && thread["turns"] != json!([]))
+        {
+            return Err(Gap::Malformed("thread/read"));
+        }
+        Ok(thread.clone())
+    }
+
     fn history(
         &self,
         project: &str,
@@ -215,22 +256,7 @@ impl<T: Transport> Client<T> {
         listed: Option<(bool, &Value)>,
         authorize: Option<&dyn Fn() -> Checked<()>>,
     ) -> Checked<History> {
-        let read = |full: bool| {
-            let reply = self
-                .inspect("thread/read", json!({"threadId":key,"includeTurns":full}))
-                .map_err(|_| Gap::Unavailable("thread/read"))?;
-            let thread = &reply["thread"];
-            if id(thread)? != key || thread["projectId"] != project {
-                return Err(Gap::WrongIdentity);
-            }
-            if !thread["updatedAt"].is_i64()
-                || !thread["turns"].is_array()
-                || (!full && thread["turns"] != json!([]))
-            {
-                return Err(Gap::Malformed("thread/read"));
-            }
-            Ok(thread.clone())
-        };
+        let read = |full| self.read_member(project, key, full);
         let metadata = read(false)?;
         if !matches!(
             metadata["status"]["type"].as_str(),
@@ -483,7 +509,8 @@ impl<T: Transport> Client<T> {
                     &check,
                     |_, data, _| {
                         for row in data {
-                            if row["projectId"] != project || !seen.insert(id(row)?.to_owned()) {
+                            member(row, project)?;
+                            if !seen.insert(id(row)?.to_owned()) {
                                 return Err(Gap::WrongIdentity);
                             }
                         }

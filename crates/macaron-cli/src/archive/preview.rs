@@ -17,10 +17,14 @@ pub(super) fn run(req: Request) -> Result<u8, &'static str> {
     let (source, client) =
         crate::projects::connect().ok_or("无法连接本机 Codex，请检查来源和实验接口。")?;
     let (observed, gap) = match setup::preview(&home, &source, super::key, sync, &client) {
-        Ok(data) => (data, "枚举可能遗漏线程，仅核对已发现的历史。"),
+        Ok(data) => (
+            data,
+            "仅核对本机项目已发现的历史，覆盖未知，零命中不能证明项目为空。",
+        ),
         Err(e) => (
             Value::Null,
             match e {
+                Gap::Attached => "附属持久线程不支持，已暂停该项目。",
                 Gap::InvalidScope | Gap::MissingProject => "项目授权无法确认，请重新检查绑定。",
                 Gap::Changed | Gap::WrongIdentity => "归属或历史变化，已停止读取，请重新核对项目。",
                 Gap::Cursor(_) | Gap::Duplicate(_) => "分页异常，无法核实覆盖范围。",

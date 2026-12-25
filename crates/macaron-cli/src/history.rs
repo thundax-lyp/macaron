@@ -50,7 +50,8 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         "plan" | "reasoning" => "",
         "agentMessage" if item["text"].is_string() => "",
         "commandExecution"
-            if item["command"].is_string() && item["aggregatedOutput"].is_string() =>
+            if item["command"].is_string()
+                && (item["aggregatedOutput"].is_null() || item["aggregatedOutput"].is_string()) =>
         {
             let fields = item.as_object_mut()?;
             for key in ["cwd", "scriptPath"] {
@@ -92,15 +93,15 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
                 _ => return None,
             }
         }
-    }
-    if prefix == "/content" && item["content"].as_array()?.len() > 1 {
-        let mut joined = String::new();
-        let mut starts = Vec::new();
-        for text in user_text(item) {
-            starts.push(joined.len());
-            joined.push_str(text);
+        if parts.len() > 1 {
+            let mut joined = String::new();
+            let mut starts = Vec::new();
+            for text in parts.iter().filter_map(|part| part["text"].as_str()) {
+                starts.push(joined.len());
+                joined.push_str(text);
+            }
+            check_text(&joined, &starts).then_some(())?;
         }
-        check_text(&joined, &starts).then_some(())?;
     }
     (refs.next().is_none() && displayable(event)).then_some(())?;
     event["item"].as_object_mut()?.extend(metadata);
