@@ -32,7 +32,7 @@ macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATIO
 
 macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
 
-本轮仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。尚未接通此路径的备份预览和发布，预置路径保持原行为。
+绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式配置支持单项目预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
 
 ### macOS 本机配置与绑定开发子集
 
@@ -101,9 +101,13 @@ Core 依据同一逻辑 ID 的完整归档、已验证的续聊映射和稳定 R
 
 初始化时按[最低版本要求](../10-requirements/REQUIREMENTS.md#1-业务目标)核对提供服务的 codex-cli 版本，不用 Desktop 构建号代替。达到下限后仍按操作核对所需 RPC 能力，缺失时说明受影响的操作。
 
+**本版采集契约（运行保护待验证）。** 选择前按[项目识别与选择](../10-requirements/REQUIREMENTS.md#3-项目识别与选择)展示执行宿主、所连官方服务、本机单项目限制及已知缺口的原因、数量（或未知）和影响。仅认执行宿主上受信的本机连接。Desktop SSH 挂载与直接跨主机采集均未支持，提示在项目所在宿主备份。另列未支持的附属持久线程，区别普通 Fork 与附件。不得以名称、路径、Desktop ID 或 attachedToThreadId 判定远程归属。
+
+指定不支持或无效项目时写前整次拒绝。已知 ID、单会话及重试同样核验宿主、授权、支持范围和成员关系。归属未知、冲突、权限不足、过滤、失联或读取失败须报告缺口，暂停受影响项，不归 Default、不推断删除、不推进受影响基线、不回退全量。仅 projectId 为 null 不证明无归属。项目零命中时报告范围与观察数，覆盖未知须明示。预览退出 0 仅表示观察一致。实际备份零命中不得报成功、发布空快照、返回新快照 ID 或覆盖旧版。独立项已保存时分别报告保存范围和缺口。
+
 | 用途 | 官方方法 | 不满足时 |
 |---|---|---|
-| 枚举与核验 | thread/list 分开活动、归档及受支持来源，thread/read、thread/turns/list、thread/items/list 取全页 | 按已知 ID 单独核对零轮目标。原生 thread/search 和 project/list 需实验能力，禁用或漏项时说明覆盖缺口，不能推断删除 |
+| 枚举与核验 | 普通 thread/list 省略 includeAttachedThreads，分开活动、归档及受支持来源，thread/read、thread/turns/list、thread/items/list 取全页 | 仅在上述范围内按已知 ID 核对零轮目标。原生 thread/search 和 project/list 需实验能力，禁用或漏项时说明覆盖缺口，不能推断删除 |
 | 资源及项目 | 用户消息中经授权的 localImage.path 可在源宿主经 fs/readFile 读取 dataBase64。协商后使用 thread/images/read、thread/items/read、project/list、project/read 等实验接口 | 缺少必需字段时限制操作，不按目录猜项目 |
 | 新建续聊 | thread/start → thread/inject_items，传经验证转换的 Responses items | 仅在本次专属新目标注入一次。未知结果冻结本次尝试，不重发。禁用云专用 history 参数 |
 | 多根准备 | 获授权后在目标准备阶段用 thread/resume 同时传 cwd 和完整 runtimeWorkspaceRoots | 不用 resume 做只读检查。仅更新 cwd 无法确认工作区根列表 |
@@ -200,7 +204,7 @@ macaron
 | `project archive`、`project unarchive` | 见命令树位置参数 | 设置项目离线归档状态，复用既有保护检查，不批量更改原生 Thread 归档 |
 | `snapshot list` | `--from`、`--project`、时间范围、分页 | 列出获授权且已正式发布的快照，按创建时间倒序 |
 
-`--project <name-or-id>` 和 `--from <name-or-uuid>` 可重复并去重。写操作省略项目范围时覆盖全部已授权项目，首次执行仍需明确范围。`--thread <id>` 与项目选择互斥。映射不筛选项目或扩大授权。
+`--project <name-or-id>` 和 `--from <name-or-uuid>` 可重复并去重。目标契约中写操作省略项目范围时覆盖全部已授权项目，本版 Local 原生备份仍须显式指定单项目，首次执行仍需明确范围。`--thread <id>` 与项目选择互斥。映射不筛选项目或扩大授权。
 
 - `restore --map <project> <source> <target>` 可重复，每次指定项目及一对来源根路径和本机目标路径。保留 `--map <project=path>` 简写，仅用于单根来源。重名时用 Sync ID。
 - `project bind <project> --map <source> <target>` 可重复传入 --map。位置参数形式只提交本机候选路径，不能按顺序自动配对。

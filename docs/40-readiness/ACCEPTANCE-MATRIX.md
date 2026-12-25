@@ -106,7 +106,7 @@
 |---|---|---|---|
 | <a id="prj-01-01" name="prj-01-01"></a>[PRJ-01-01](../10-requirements/REQUIREMENTS.md#req-prj-01) | 按[项目版本样本](INTEGRATION-TESTS.md#项目版本样本)依次保存全部、A、B、A 的单条会话，再无变化重试 | 只推进变化项目时间，其他引用不变。重试不重复建快照 | TEST-06 |
 | <a id="prj-01-02" name="prj-01-02"></a>[PRJ-01-02](../10-requirements/REQUIREMENTS.md#req-prj-01) | 分别恢复全部、A、A 的指定会话，另测其他设备 Sync 和最新历史浏览 | 均遵守[项目版本样本](INTEGRATION-TESTS.md#项目版本样本)示例的最新视图。固定 S4 仅见本次采集范围 | TEST-06 |
-| <a id="prj-01-03" name="prj-01-03"></a>[PRJ-01-03](../10-requirements/REQUIREMENTS.md#req-prj-01) | A 本机移除 P，分别测试会话仍在、归属未知和一起消失，再执行 Backup 与 Sync，B 随后同步 | 无项目删除记录、回收站条目或级联删除。仅确认无归属的会话可进入 Default，B 不因 A 移除项目而丢失 P | TEST-24 |
+| <a id="prj-01-03" name="prj-01-03"></a>[PRJ-01-03](../10-requirements/REQUIREMENTS.md#req-prj-01) | A 本机移除 P，分别测试会话仍在、归属未知和一起消失，再执行 Backup 与 Sync，B 随后同步。另测过滤、失联和读取失败 | 无项目删除记录、回收站条目或级联删除。仅确认无归属的会话可进入 Default，B 不因 A 移除项目而丢失 P。缺口按原因报告，不推进受影响基线，已有版本可读 | TEST-24 |
 | <a id="prj-01-04" name="prj-01-04"></a>[PRJ-01-04](../10-requirements/REQUIREMENTS.md#req-prj-01) | A 移除 P，B 仍保留 P。分别执行全量 Sync、固定只选 Q 的重复 Sync 和指定快照恢复，另测同名项目 | 全量可再次选中 P，绑定失效时待确认，确认后可引入。只选 Q 时 P 始终不引入。恢复仍检查身份和删除保护，不凭同名合并 | TEST-24 |
 
 ### PRJ-02
@@ -115,7 +115,7 @@
 
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
-| <a id="prj-02-01" name="prj-02-01"></a>[PRJ-02-01](../10-requirements/REQUIREMENTS.md#req-prj-02) | 无归属、普通同名项目和扫描失败同时存在，执行全量及指定项目 Backup | 仅确认无归属者进入 Default，未改源机，普通项目独立，异常不误归类 | TEST-05 |
+| <a id="prj-02-01" name="prj-02-01"></a>[PRJ-02-01](../10-requirements/REQUIREMENTS.md#req-prj-02) | 无归属、普通同名项目和扫描失败同时存在，执行全量及指定项目 Backup。另测 projectId 为 null、项目筛选为零、归属冲突和权限不足 | 仅确认无归属者进入 Default，未改源机，普通项目独立，异常不误归类。孤立空值或零命中不足以确认无归属，疑项暂停并报告，不改归 Default | TEST-05 |
 | <a id="prj-02-02" name="prj-02-02"></a>[PRJ-02-02](../10-requirements/REQUIREMENTS.md#req-prj-02) | 新设备全量恢复或同步，再按 Default 查询并单选会话 | 仅按需绑定一次，逻辑 ID 与历史路径保留，后续工作使用本机路径。原生不支持时报告限制、仍可离线读 | TEST-05 |
 | <a id="prj-02-03" name="prj-02-03"></a>[PRJ-02-03](../10-requirements/REQUIREMENTS.md#req-prj-02) | 指定其他项目或归档 Default，再以默认范围和显式纳入归档两种方式恢复 | 不额外引入 Default。归档按普通项目规则处理，普通同名项目仍独立 | TEST-05、TEST-26 |
 
@@ -180,9 +180,9 @@
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
 | <a id="sel-01-01" name="sel-01-01"></a>[SEL-01-01](../10-requirements/REQUIREMENTS.md#req-sel-01) | 首次选全部，随后新增项目。分别执行 Backup、Restore、Sync 及默认全量自动化 | 下次执行自动纳入可访问的新项目，无新增项目审批。未授权设备、归档限制及敏感信息防护仍生效 | TEST-17 |
-| <a id="sel-01-02" name="sel-01-02"></a>[SEL-01-02](../10-requirements/REQUIREMENTS.md#req-sel-01) | 固定选择 A、B 后新增 C，另测单会话操作及重新选择 C | 固定范围和单会话操作不扩展，不触碰 C 的数据、历史或基线。再次选中 C 时按既有依据比较 | TEST-17 |
+| <a id="sel-01-02" name="sel-01-02"></a>[SEL-01-02](../10-requirements/REQUIREMENTS.md#req-sel-01) | 固定选择 A、B 后新增 C，另测单会话操作及重新选择 C。另在选择前对照本机与 Desktop SSH 挂载的同名同路径候选，重试已知 ID | 固定范围和单会话操作不扩展，不触碰 C 的数据、历史或基线。再次选中 C 时按既有依据比较。先展示执行宿主、所连服务、本机单项目限制和缺口原因、数量或未知及后果，提示到项目所在宿主备份。已知 ID 不绕过宿主、授权及成员核验 | TEST-17 |
 | <a id="sel-01-03" name="sel-01-03"></a>[SEL-01-03](../10-requirements/REQUIREMENTS.md#req-sel-01) | 全量 P、Q 确认后新增 R，分别自动重试、提交旧答复、指定旧快照和重发无确认命令 | 自动重试和旧快照不扩大范围。旧答复不能授权 R，范围不符时要求重新确认。无确认重发先核实未决批次，再按新全量范围执行 | TEST-06、TEST-17 |
-| <a id="sel-01-04" name="sel-01-04"></a>[SEL-01-04](../10-requirements/REQUIREMENTS.md#req-sel-01) | 三类任务分别测试全部、单选、多选及重复 ID，再测试空数组、有效与无效 ID 混选、all 携带 ID | 每个选中项目只处理一次，未选项目及基线不变。非法请求执行前失败，不产生部分写入或回退全量 | TEST-17、TEST-24 |
+| <a id="sel-01-04" name="sel-01-04"></a>[SEL-01-04](../10-requirements/REQUIREMENTS.md#req-sel-01) | 三类任务分别测试全部、单选、多选及重复 ID，再测试空数组、有效与无效 ID 混选、all 携带 ID。另测明确指定 SSH 挂载、直接跨主机项目及已知附属持久线程，以普通 Fork 和附件作对照 | 每个选中项目只处理一次，未选项目及基线不变。非法请求执行前失败，不产生部分写入或回退全量。不支持项不得通过 ID 重试采集，明确指定不支持项目整次拒绝。附属线程单列，普通分叉独立核验，附件随会话检查授权 | TEST-17、TEST-24 |
 
 ### SEL-02
 
@@ -215,7 +215,7 @@
 
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
-| <a id="bkp-01-01" name="bkp-01-01"></a>[BKP-01-01](../10-requirements/REQUIREMENTS.md#req-bkp-01) | 断网且未配置远端，连续保存两版并复制到另一台设备 | 两版均可独立选择，旧版未被覆盖，带齐依赖且无需访问源机 | TEST-08 |
+| <a id="bkp-01-01" name="bkp-01-01"></a>[BKP-01-01](../10-requirements/REQUIREMENTS.md#req-bkp-01) | 断网且未配置远端，连续保存两版并复制到另一台设备。另测项目连续零命中、稳定漏项及部分可保存 | 两版均可独立选择，旧版未被覆盖，带齐依赖且无需访问源机。零命中报告范围、数量和覆盖限制，不报备份成功，不发空快照或新 ID，旧版与引用不变。部分保存单列缺口 | TEST-08 |
 | <a id="bkp-01-02" name="bkp-01-02"></a>[BKP-01-02](../10-requirements/REQUIREMENTS.md#req-bkp-01) | 保存后只改标题，再追加两轮，分别导出早期与最新版本 | 改名复用历史，追加只新增消息段及必要索引和清单。两份未遮盖导出脱离原仓库均可独立恢复 | TEST-08 |
 
 ### BKP-02
