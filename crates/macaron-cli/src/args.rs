@@ -319,6 +319,8 @@ fn help(prefix: &str) {
             "doctor" => "静态检查，未探测项报告未知",
             #[cfg(unix)]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
+            #[cfg(target_os="macos")]
+            "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(unix)]
             "backup" => "预置单项目 Local：backup --project <sync-id>，仅支持遮盖策略 mask",
             #[cfg(unix)]
