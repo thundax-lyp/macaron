@@ -326,3 +326,33 @@ pnpm check:rust、pnpm build:rust、pnpm run test:rust 通过。主测试 187 �
 | 合成定向 | 2 | cc2c481e-33df-4221-ba74-1d0bc5064899 | 023f79089a9ece7464784011555e1084fb9c143d928f6f96f3c2d992de84b206 |
 | 合成工作区 | 1、3 | d4a5da2f-dccc-439b-afc7-9e5849cedcdb | 20fb0217064b3930c1f1c68eedd40433c853dd2ee5ca4b9ba2813c6b7c30d2db |
 | 合成工作区 | 2 | e9fb14b3-057f-4952-aaff-1d2ec355ae8d | a5b2b34fedcb45a36234f7f785cbc9fdc0e88b3070f0d7b46aaa0c1350ffe349 |
+
+## 18. 2026-12-25 LA08 双平台复验
+
+REL-02-01，6b22799，macOS 与 Linux 指定 CLI 子集通过。Linux 官方宿主、物理断网、跨设备迁移和原生续聊未验，正式验收受阻。
+
+预期先核批次，未知停止。两端截去 Published 末帧 129 字节，无宿主和分页故障下首次修复未发起分页，连续取回及普通调用先补记后重试均复用 ID 和清单，changed=false，日志恢复原字节。缺引用退出 1，无新确认，目标不推进。配置锁、目标锁、比较材料权限 0644 及冲突配置均拒绝，目标与故障前一致。
+
+Linux lost_response 连续取回两次仅写一次，保留较新 HEAD。failure_race_and_lost_ack 写入失败 CAS 0 次，竞争返回 Conflict，保留胜者。首发封闭后 CAS 拒绝一次，目录摘要匹配，重开 Missing，普通重试 Conflict，目标不变。正式入口另验明确失败重新确认。Journal 重入 Busy，未知不重复执行，one_winner 通过。
+
+### 同版环境与命令
+
+两端固定 6b227995ea4369a46e1f49ee1719bb4c89d85b86，Git 树 de15ea0f31b94e76c62f9a69245901d3f3b7958b，相对 56d4c6a 仅归档文档。使用临时 CODEX_HOME、隔离项目及存储。合成 stdio sample/0.180.0 通过真实 CLI、Core、Local，项目 p、线程 a/b，阶段 0 至 4 覆盖两版、部分、全部跳过和混合。两端 publication.mjs SHA-256 一致，为 c8905bcf6e0ff81a90244df22eb1323d60c7cc417de97dac7d260b33d813f8c3。
+
+两端 pnpm check:repo（2120 链接和格式）、pnpm run test:rust、crates/ 下 cargo test -p macaron-cli --test projects synthetic_local -- --nocapture 均退出 0。定向父子各 1 通过，0 失败。
+
+- macOS arm64 同提交重跑上轮官方隔离非空项目，Codex 0.180.0-alpha.5.1、回环模型，crates/ 下指定 LA03_CODEX 运行 cargo test -p macaron-cli --test projects bind_local -- --ignored --nocapture，父子各 1 通过。pnpm check:rust、pnpm build:rust 通过。全量主测试 187 通过、0 失败、5 忽略、6 个零测试目标，另有读回 1 通过。
+- Linux 由 E 在 Ubuntu 24.04.5 x86_64、7.0.0-44-generic、Node 22.23.2、pnpm 12.15.0、Cargo/rustc 1.99.1、并行度 2 执行。source bin/dev-e.sh 后 gh api 读取 git/commits 和 tarball，解包重算树一致，归档 SHA-256 为 d26abf8aa8918bbda87480c2f784167cb86e68e36ca124212d3dbf84fde7e577。首次安装 ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK，隔离 HOME、XDG 和 store 后 pnpm install --frozen-lockfile 成功。全量两轮每轮主测试 170 通过、0 失败、3 忽略（owned_service、official_projects、publication::reopen），另计读回 1 通过。8 个零测试目标为 App Server lib 和 local、CLI lib、main 和 setup、三个 Doc-tests。crates/ 下 cargo test -p macaron-core --test backup denied_after_first_seal -- --nocapture 通过 1，过滤 21。CLI 定向四轮通过，父子各过滤 2，仅归档末轮。临时环境已清理。
+
+### 独立读回
+
+Linux 见[同轮两版摘要](BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。macOS 各组按旧、新、旧重开，每次 2 条记录，旧版复读一致。
+
+| 来源 | 顺序 | 快照 ID | 清单 SHA-256 |
+|---|---|---|---|
+| 官方 | 1、3 | 4689f763-222f-41f4-af80-e4778d6bb5f0 | b03f49027cfad848dbd55b82213f382bbf91f5a430eeef0f8a70ca39f15f031d |
+| 官方 | 2 | a779b327-a092-49f0-ba55-343e4fa302c0 | e4393cecc4a1d60466895f14f785b4de61c548bb32a39f507fc98c8c60fbddda |
+| 合成定向 | 1、3 | c149e987-5402-4164-88f4-e86d32427cee | 25e8ca2b48b069ac5a76cd683d332d17a1a4e9787df86714ea6b7b34c549b40c |
+| 合成定向 | 2 | 103e80b3-d949-47da-8602-e1eb49bd194c | 707cef470437bf2e2805ea9d1164c1fdc846bc66a78d09f89d392548bcb31a0b |
+| 合成工作区 | 1、3 | 5959afb2-910e-47de-b654-3fcb9b44d0cb | a6eb691d3011068eb0e0e73b5a74135341b0b17a9de49cf5bcd923b45ff97e8f |
+| 合成工作区 | 2 | f9cb42c0-3dd1-4691-9413-d65596647e6f | 03e387e88c7128afe71d7f6c51a76509fca12cbdbdfe84255dee81bf35235f8a |

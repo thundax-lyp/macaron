@@ -300,3 +300,18 @@ SEC-02-03，E 核对 c1d4bc2223146b917dc34c564b961c4355727052 解包树一致，
 SEC-02-03，macOS 两种来源复跑[上轮断言](#21-2026-12-25-la08-连续取回)。离线 JSON 以 queryOnly 和 restorePending 分别统计仅供查询和恢复资格待核验的会话，不返回 results。终端标明遮盖会话不可恢复。合成混合快照各 1 个，未授予线程访问权。 本层通过，Linux 新版待验，正式验收受阻。
 
 [代码提交、输入、命令、计数和独立读回](REL-02-VERIFICATION.md#17-2026-12-25-la08-回执用途)。
+
+## 23. 2026-12-25 LA08 双平台复验
+
+SEC-02-03，6b22799，macOS 与 Linux 指定 CLI 子集通过。Linux 官方宿主、物理断网、跨设备迁移和原生续聊未验，正式验收受阻。
+
+预期遮盖仅供查询。两端 JSON 离线摘要不含 results，终端明确遮盖不可恢复、普通会话资格待核验、部分会话未保存。仅遮盖、混合、部分完成三组（退出码、queryOnly、restorePending、skipped）为（0、1、0、0）、（0、1、1、0）、（1、1、0、1）。混合样本使用合成来源。合成敏感标记未见于输出及保存对象。Linux reopen_and_retry_never_inject 两次 Skip::QueryOnly，模拟新增轮次保留，原生写入计数 0。
+
+Linux 混合快照 c9b7a28c-a7f3-4f50-9a2d-7afed8cc4207，清单 1758 字节，SHA-256 为 960ba6d361a37c9e2ecb7e8e6de381b48542812498df84f2b6b42f8891b5aa5a。独立核对对象 SHA-256 如下。
+
+| 线程 | 回执 | 索引 | 段 |
+|---|---|---|---|
+| a 遮盖 | 83a5fa3cc38f4ca36eaa3471db0e9bff0c840fc65bb70c92b46fd967e2b60beb | 1e282bd272f55d8332d3a9766c20a85ffc5ede94eab8502addd5dd82c58c02f1 | a245115954e0c6336d53ba8172c4c15bb4e89747f519b06bd741de8f8033b007 |
+| b 普通 | f09a21a2a988ce496d71ddcf76ce673001b319b936dc31ec55e61fa4614bc266 | c59365e4d022eba3adc86cbf4b519934915b6d4987c048a393d57d4405dd00ef | 997f1fded4dfc807449e75b35df20c579cf12a69c36ec8dce4c7be14f1e1ce5c |
+
+[双平台输入、命令、计数与独立读回](REL-02-VERIFICATION.md#18-2026-12-25-la08-双平台复验)。
