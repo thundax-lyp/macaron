@@ -15,8 +15,13 @@ const page = (data) => ({ data, nextCursor: null });
 for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line);
     if (method === 'initialized') continue;
-    const content = [{ type: 'text', text: 'password=SYNTHETIC' }];
-    if (params?.threadId === 'b' || step === 3)
+    const content = [
+        {
+            type: 'text',
+            text: step === 4 && params?.threadId === 'b' ? 'plain' : 'password=SYNTHETIC',
+        },
+    ];
+    if ((params?.threadId === 'b' && step === 2) || step === 3)
         content.push({ type: 'localImage', path: path + '/blocked.png' });
     const items = [
         { type: 'userMessage', id: 'u', content },

@@ -294,43 +294,67 @@ echo '{"id":1,"result":{"data":[]}}'
     )
     .unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |path: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", home)
+            .env("CODEX_HOME", source)
+            .env("PATH", path)
+            .args(backup)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let receipt = |path: &Path, token: &str, code: i32, other: usize, initial: bool| {
+        let value = format!("{token}=mask");
+        let out = run(path, &["--confirm", &value, "--json"]);
+        assert_eq!(out.status.code(), Some(code));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["data"]["queryOnly"], 1);
+        assert_eq!(report["data"]["restorePending"], other);
+        assert!(report.get("results").is_none());
+        if initial {
+            assert!(!source.join("page-attempt").exists());
+        }
+        if initial || code == 1 {
+            let frames = fs::read(&journal).unwrap();
+            fs::write(&journal, &frames[..frames.len() - 129]).unwrap();
+        }
+        let out = run(path, &["--confirm", &value]);
+        assert_eq!(out.status.code(), Some(code));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("1 个遮盖会话仅供查询，不可恢复"));
+        assert!(text.contains(&format!("{other} 个会话恢复资格待核验")));
+        if code == 1 {
+            assert_eq!(report["data"]["skipped"], 1);
+            assert!(text.contains("部分会话未保存"));
+        }
+        report
+    };
     for path in [Path::new(""), broken.as_path()] {
-        let run = |args: &[&str]| {
-            Command::new(env!("CARGO_BIN_EXE_macaron"))
-                .env_clear()
-                .env("HOME", home)
-                .env("CODEX_HOME", source)
-                .env("PATH", path)
-                .args(backup)
-                .args(args)
-                .arg("--json")
-                .output()
-                .unwrap()
-        };
         fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
         let signal = source.join("page-attempt");
-        let replay_offline = || {
-            let out = run(&["--confirm", &format!("{token}=mask")]);
-
-            assert_eq!(out.status.code(), Some(0), "offline receipt");
-            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let replay_offline = |initial| {
+            let report = receipt(path, &token, 0, 0, initial);
             for key in ["manifest", "snapshotId"] {
                 assert_eq!(report["data"][key], first["data"][key])
             }
             assert_eq!(report["data"]["changed"], false);
             assert_eq!(bytes, fs::read(&journal).unwrap());
         };
-        replay_offline();
-        assert!(!signal.exists());
-        replay_offline();
+        replay_offline(true);
+        replay_offline(false);
         if signal.exists() {
             fs::remove_file(&signal).unwrap()
         }
         fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
-        assert_eq!(run(&[]).status.code(), Some(1));
+        assert_eq!(run(path, &[]).status.code(), Some(1));
         assert_eq!(signal.exists(), path == broken);
-        replay_offline();
-        assert_eq!(run(&["--confirm", "wrong=mask"]).status.code(), Some(1));
+        replay_offline(false);
+        assert_eq!(
+            run(path, &["--confirm", "wrong=mask"]).status.code(),
+            Some(1)
+        );
         assert_eq!(bytes, fs::read(&journal).unwrap());
         assert_eq!(after, snapshot());
     }
@@ -383,7 +407,24 @@ echo '{"id":1,"result":{"data":[]}}'
     assert_eq!(damaged, snapshot());
     fs::write(path, data).unwrap();
     change(2);
-    let partial = confirm(&prompt(), 1);
+    let lost = |token: &str, code, other| {
+        let prior = snapshot();
+        let bytes = fs::read(&journal).unwrap();
+        fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
+        receipt(Path::new(""), token, code, other, false);
+        assert_eq!(bytes, fs::read(&journal).unwrap());
+        assert_eq!(prior, snapshot());
+    };
+    if native == "p" {
+        change(4);
+        let mixed = prompt();
+        confirm(&mixed, 0);
+        lost(&mixed, 0, 1);
+        change(2);
+    }
+    let token = prompt();
+    let partial = confirm(&token, 1);
+    lost(&token, 1, 0);
     assert_eq!(partial["data"]["skipped"], 1);
     assert_eq!(partial["data"]["published"], true);
     change(3);

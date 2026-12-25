@@ -159,12 +159,13 @@ impl Selection<'_> {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
-            let total = verify(&store, &local, v)?;
+            let (total, restricted) = verify(&store, &local, v)?;
             current()?;
             // No live selection: return only the original batch summary.
             let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
                 "snapshotId":v.snapshot,"manifest":v.manifest,"published":true,"changed":false,
                 "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
+                "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
             if saved.skipped != 0 {
                 result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
@@ -370,7 +371,8 @@ impl Selection<'_> {
     }
 }
 
-fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<usize> {
+fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
+    let mut restricted = 0;
     let mut total = 0usize;
     for member in load(store, scope, v).ok()?.members {
         let grant = member_grant(v, member);
@@ -378,9 +380,10 @@ fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<usize> {
             return None;
         };
         let copy = crate::redaction::reopen(store, &pin, &grant.source).ok()?;
+        restricted += usize::from(copy.masked_count() > 0);
         total = total.checked_add(copy.masked_count())?;
     }
-    Some(total)
+    Some((total, restricted))
 }
 
 // Each explicitly failed pre-CAS attempt keeps its immutable seal. Follow

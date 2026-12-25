@@ -518,6 +518,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                     println!("{} 未遮盖，恢复资格待核验", r["threadId"])
                 }
             }
+        } else if let (Some(restricted), Some(pending)) =
+            (d["queryOnly"].as_u64(), d["restorePending"].as_u64())
+        {
+            println!("{restricted} 个遮盖会话仅供查询，不可恢复，{pending} 个会话恢复资格待核验。");
+            if let Some(error) = report["error"].as_str() {
+                println!("{error}")
+            }
         }
     }
     Ok(u8::from(report["success"] != true))
