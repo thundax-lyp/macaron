@@ -10,6 +10,10 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
+同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 threadId、snapshotId、versionId 可用于 thread read。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。
+
+时间条件遵循[时间范围](#时间范围)。旧版缺失时间时显示未知，JSON 返回 null。有时间条件时排除无法判断的项，在 data.gaps 返回 id 和 reason=unknownTime，保留其他命中，退出 1。无缺口的空列表退出 0。翻页保持条件和页大小，快照目录固定到首查时可见的发布范围。每次重新核验授权和版本，游标失效退出 1，请从首页重新查询。
+
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
 macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的 APFS 或 HFS 空目录，与来源和配置目录相互独立。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。

@@ -526,3 +526,230 @@ fn offline_denials_are_indistinguishable() {
     reject();
     assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
 }
+
+fn human(h: &Home, line: &str) -> String {
+    let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .args(line.split_whitespace())
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    String::from_utf8(r.stdout).unwrap()
+}
+
+#[test]
+fn navigate_offline_by_lists_only() {
+    let h = Home::new();
+    let mut expected = Vec::new();
+    for answer in ["first", "second"] {
+        h.host_sample(answer, answer, &["a"], true);
+        let id = h.run(BACKUP, 0)["data"]["snapshotId"].clone();
+        let before = files(&h.0);
+        let retry = h.run(BACKUP, 0);
+        assert_eq!(retry["data"]["snapshotId"], id);
+        assert_eq!(files(&h.0), before);
+        expected.push((id, answer));
+    }
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let before = files(&h.0);
+    let page = h.run("snapshot list --project sync --project sync", 0);
+    let rows = page["data"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (want, answer)) in rows.iter().zip(expected.iter().rev()) {
+        assert_eq!(row["id"], *want);
+        let id = row["id"].as_str().unwrap();
+        let cmd = format!("thread list --snapshot {id}");
+        assert!(human(&h, "snapshot list").contains(&cmd));
+        let list = h.run(&format!("{cmd} --title {} --project sync", &answer[1..]), 0);
+        let t = &list["data"]["items"][0];
+        assert_eq!(t["title"], *answer);
+        let version = &t["versions"][0];
+        assert_eq!(version["snapshotId"], id);
+        assert_eq!(version["redacted"], true);
+        let read = format!(
+            "thread read {} --snapshot {} --revision {}",
+            t["threadId"].as_str().unwrap(),
+            version["snapshotId"].as_str().unwrap(),
+            version["versionId"].as_str().unwrap()
+        );
+        assert!(human(&h, &cmd).contains(&read));
+        let opened = h.run(&read, 0);
+        assert_eq!(opened["data"]["title"], *answer);
+        assert_eq!(
+            opened["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
+            *answer
+        );
+    }
+    assert_eq!(files(&h.0), before);
+}
+
+#[test]
+fn list_time_boundaries_and_empty_results() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    h.run(BACKUP, 0);
+    let page = h.run("snapshot list", 0);
+    let row = &page["data"]["items"][0];
+    let threads = format!("thread list --snapshot {}", row["id"].as_str().unwrap());
+    let instant = "1970-01-01T00:00:07Z";
+    assert_eq!(h.run(&threads, 0)["data"]["items"][0]["updatedAt"], instant);
+    for (cmd, t) in [
+        ("snapshot list", row["createdAt"].as_str().unwrap()),
+        (threads.as_str(), instant),
+    ] {
+        let first = h.run(&format!("{cmd} --since {t}"), 0);
+        assert_eq!(first["data"]["items"].as_array().unwrap().len(), 1);
+        for suffix in [format!("--until {t}"), "--project other".into()] {
+            let empty = h.run(&format!("{cmd} {suffix}"), 0);
+            assert_eq!(empty["data"]["items"], json!([]));
+            assert_eq!(empty["data"]["nextCursor"], Value::Null);
+        }
+        let invalid = h.run(&format!("{cmd} --cursor bogus"), 1);
+        assert!(invalid.get("data").is_none());
+        h.run(&format!("{cmd} --since {t} --until {t}"), 2);
+    }
+    assert_eq!(
+        h.run(&format!("{threads} --title absent"), 0)["data"]["items"],
+        json!([])
+    );
+    h.run("thread list", 1);
+    h.run("thread list --snapshot unknown", 1);
+}
+
+#[test]
+fn list_pages_keep_original_versions() {
+    let h = Home::new();
+    let ids = ["a", "b", "c"];
+    h.configure(&ids, &ids);
+    let publish = |answer| {
+        h.host(answer, &ids);
+        h.run(BACKUP, 0)["data"]["snapshotId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let old = publish("one");
+    let pinned = publish("two");
+    let threads = format!("thread list --snapshot {pinned} --limit 1");
+    let snaps = "snapshot list --limit 1";
+    let first = h.run(snaps, 0);
+    assert_eq!(first["data"]["items"][0]["id"], pinned);
+    let mut page = h.run(&threads, 0);
+    let latest = publish("three");
+    assert_eq!(h.run(snaps, 0)["data"]["items"][0]["id"], latest);
+    let next = format!(
+        "{snaps} --cursor {}",
+        first["data"]["nextCursor"].as_str().unwrap()
+    );
+    let last = h.run(&next, 0);
+    assert_eq!(last["data"]["items"][0]["id"], old);
+    assert!(last["data"]["nextCursor"].is_null());
+    h.run(&format!("{next} --since 1970-01-01"), 1);
+    for id in ids {
+        let item = &page["data"]["items"][0];
+        assert_eq!(item["threadId"], id);
+        assert_eq!(item["versions"][0]["snapshotId"], pinned);
+        let read = h.run(&format!("thread read {id} --snapshot {pinned}"), 0);
+        assert_eq!(
+            read["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
+            "two"
+        );
+        if id == "c" {
+            assert!(page["data"]["nextCursor"].is_null());
+            break;
+        }
+        let cmd = format!(
+            "{threads} --cursor {}",
+            page["data"]["nextCursor"].as_str().unwrap()
+        );
+        h.run(&format!("{cmd} --title history"), 1);
+        h.run(&cmd.replace(&pinned, &latest), 1);
+        page = h.run(&cmd, 0);
+    }
+    h.configure(&["a"], &["a"]);
+    h.run(&next, 1);
+    assert_eq!(h.run(snaps, 0)["data"]["items"][0]["threadCount"], 1);
+}
+
+// Construct a pre-time catalog in this disposable fixture. Leave sealed objects intact.
+#[test]
+fn legacy_list_and_unchanged_retry() {
+    use macaron_core::{
+        local::Local,
+        objects::ObjectRef,
+        storage::{Key, ObjectStore},
+    };
+    let h = Home::new();
+    h.host("first", &["a"]);
+    let saved = h.run(BACKUP, 0);
+    let dir = h.0.join("local");
+    let (path, bytes) = files(&dir)
+        .into_iter()
+        .find(|(p, _)| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
+        .unwrap();
+    let mut head: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut store = Local::open(dir).unwrap();
+    let load = |k| serde_json::from_slice::<Value>(&store.get(&k).unwrap()).unwrap();
+    let mut catalog = load(Key::Named(head["target"]["Named"].as_str().unwrap().into()));
+    let pin = &mut catalog["versions"][0]["manifest"];
+    let reference: ObjectRef = serde_json::from_value(pin.clone()).unwrap();
+    let mut manifest = load(reference.key());
+    let strip =
+        |v: &mut Value, key: &str| assert!(v.as_object_mut().unwrap().remove(key).is_some());
+    strip(&mut manifest, "created_at_ms");
+    strip(&mut manifest["members"][0], "updated_at");
+    let mut put = |v: Value| {
+        let bytes = serde_json::to_vec(&v).unwrap();
+        let pin = ObjectRef::seal(&bytes);
+        store.put(&pin.key(), &bytes).unwrap();
+        pin
+    };
+    *pin = json!(put(manifest));
+    let Key::Named(key) = put(catalog).key() else {
+        unreachable!()
+    };
+    head["target"]["Named"] = json!(key);
+    fs::write(path, head.to_string()).unwrap();
+    let before = files(&h.0);
+    let retry = h.run(BACKUP, 0);
+    assert_eq!(retry["data"]["changed"], false);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    assert_eq!(retry["data"]["snapshotId"], id);
+    let threads = format!("thread list --snapshot {id}");
+    for (cmd, key) in [
+        ("snapshot list", "createdAt"),
+        (threads.as_str(), "updatedAt"),
+    ] {
+        let list = h.run(cmd, 0);
+        assert_eq!(list["data"]["items"][0].get(key), Some(&Value::Null));
+        assert!(human(&h, cmd).contains("时间未知"));
+        let partial = h.run(&format!("{cmd} --since 1970-01-01"), 1);
+        assert_eq!(partial["data"]["gaps"][0]["reason"], "unknownTime");
+    }
+    h.run(&format!("thread read a --snapshot {id}"), 0);
+    assert_eq!(before, files(&h.0));
+    h.host("second", &["a"]);
+    let new = h.run(BACKUP, 0);
+    let mixed = h.run("snapshot list --since 1970-01-01", 1);
+    assert_eq!(mixed["data"]["items"][0]["id"], new["data"]["snapshotId"]);
+    assert_eq!(mixed["data"]["gaps"][0]["id"], id);
+}
+
+#[test]
+fn source_time_alone_does_not_publish() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    let id = h.run(BACKUP, 0)["data"]["snapshotId"].clone();
+    let host = h.0.join("codex");
+    let script = fs::read_to_string(&host)
+        .unwrap()
+        .replace(r#""updatedAt":7"#, r#""updatedAt":8"#);
+    assert!(script.contains(r#""updatedAt":8"#));
+    fs::write(host, script).unwrap();
+    let before = files(&h.0);
+    assert_eq!(h.run(BACKUP, 0)["data"]["snapshotId"], id);
+    assert_eq!(before, files(&h.0));
+}

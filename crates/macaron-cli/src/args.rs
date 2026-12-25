@@ -322,6 +322,10 @@ fn help(prefix: &str) {
             #[cfg(unix)]
             "backup" => "预置单项目 Local：backup --project <sync-id>，仅支持遮盖策略 mask",
             #[cfg(unix)]
+            "snapshot list" => "预置单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
+            #[cfg(unix)]
+            "thread list" => "预置单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
+            #[cfg(unix)]
             "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>",
             _ => "仅支持参数解析，尚未接通业务处理",
         };

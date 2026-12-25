@@ -98,6 +98,7 @@ struct Catalog {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    created_at_ms: Option<i64>,
     dataset: String,
     origin: Origin,
     sync_id: String,
@@ -111,6 +112,8 @@ struct Snapshot {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Member {
+    // Source time is descriptive only. Keep it outside both comparison inputs.
+    updated_at: Option<i64>,
     thread: String,
     business: [u8; 32],
     info: ThreadInfo,
@@ -708,6 +711,7 @@ fn prepare(
                 // Review the full representation, including masked source paths.
                 text.extend(bytes(&info.roots)?);
                 let member = Member {
+                    updated_at: history.metadata["updatedAt"].as_i64(),
                     thread: id.into(),
                     business,
                     info: thread,
@@ -882,6 +886,10 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
         put(store, &copy.receipt)?;
     }
     let manifest = Snapshot {
+        created_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| d.as_millis().try_into().ok()),
         dataset: scope.dataset.into(),
         origin: request.device.source().clone(),
         sync_id: scope.sync_id.into(),
