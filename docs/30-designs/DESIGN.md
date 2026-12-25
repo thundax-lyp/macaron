@@ -157,6 +157,8 @@ Plugin 与 CLI 可独立升级，分别验证 Plugin 与 CLI JSON 协议、App /
 
 ### 2.4 历史查询
 
+正式 Local CLI 在本机配置锁内核验[本机许可](DATA-MODEL-DESIGN.md#本机离线阅读许可)，从设备发布引用确定版本与项目成员。每次列表、正文、分页和缓存命中复核，输出前再次核对，状态冲突或不明拒绝整次读取。读路径不访问来源，不修复目标。CLI 本人阅读与模型转交分开，JSON 格式不表示模型获准。Skill 不得将本人许可用于模型查询，RPC 不继承该许可。
+
 Codex Plugin → Skill → CLI（`--json`）→ Rust Sync Core → Snapshot Reader。Skill 根据用户问题选择查询命令，解析版本化 JSON、传递分页游标并引用来源。用户也可直接运行同一 CLI，无需启动 Sync App Server。查询不启动官方 App Server，不写 Codex、设备引用或基线。方法、参数和游标见[查询契约](../20-interfaces/INTERFACE.md#历史查询)。
 
 正文查询仅在段时间界限完整可信且 maxTimestamp < since 或 minTimestamp ≥ until 时跳过该段，只比较已指定的边界。其余段按有效历史范围逐条筛选，不以 Thread 更新时间预过滤。缺时间时回查原记录，仍未知则不算作区间命中并报告覆盖不完整。无时间条件时保留这些记录。用 turnCursor 跳转时不继承消息时间过滤，避免遗漏在区间外开始的轮次。`thread/read`、`thread/items/list` 不接受时间参数。

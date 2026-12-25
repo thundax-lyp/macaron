@@ -42,6 +42,8 @@ macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯�
 
 绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式配置支持单项目预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
 
+**正式 Local 离线阅读契约（待验证）**　macaron backup --project <sync-id> 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。发布取消或暂缓不新增许可。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用下述同名列表与固定版本命令，旧预置配置仍独立处理。
+
 ### macOS 本机配置与绑定开发子集
 
 受信原生启动方调用 [Server::bind](../../crates/macaron-app-server/src/local.rs)，固定私有 HOME、CODEX_HOME、官方宿主绝对路径和 Local 目标，私下交付动态环回地址与随机令牌。启动方负责调用 serve_one、管理监听与断开，Parent 停接后拒绝新操作。仅供独立本机客户端验证，未接入浏览器或普通 CLI。
