@@ -1,7 +1,7 @@
 use crate::Request;
 use macaron_core::provider::{Client, StdioServer};
 use serde_json::json;
-use std::{env, path::PathBuf, process::Command};
+use std::{env, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
     let home = match env::var_os("CODEX_HOME") {
@@ -17,7 +17,10 @@ fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
     let program = env::split_paths(&env::var_os("PATH")?)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("codex"))
-        .find(|p| p.is_file())?;
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })?;
     let limit = req
         .options
         .get("limit")

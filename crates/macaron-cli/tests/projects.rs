@@ -43,12 +43,15 @@ fn official_projects() {
         json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
     );
     s.send(json!({"method":"initialized"})).unwrap();
+    // A non-executable file must not shadow the usable Codex later in PATH.
+    fs::write(base.join("codex"), b"not executable").unwrap();
+    let search = env::join_paths([base.as_path(), program.parent().unwrap()]).unwrap();
     let cli = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &home)
             .env("CODEX_HOME", &home)
-            .env("PATH", program.parent().unwrap())
+            .env("PATH", &search)
             .args(["project", "list", "--json", "--limit", "1"])
             .args(args)
             .output()

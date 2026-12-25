@@ -89,3 +89,7 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 ## 10. 2026-12-25 LA03 主线整合
 
 BND-01-03 沿用上一轮样本与预期。在 a786a5f 合入 main e9592f3 的树 6d0a192e8194c86dc3c0a70625b034c60a0cf689 上复验。macOS arm64，临时私有 CODEX_HOME。crates/ 下 cargo test -p macaron-cli --test setup 6 通过，空目录预览及权限拒绝保持。LA03_CODEX 指向 0.180.0-alpha.5.1，cargo test -p macaron-cli --test projects -- --ignored 1 通过，三个同名项目仍与官方独立列表逐页一致。pnpm check:rust、pnpm build:rust 通过，pnpm run test:rust 145 通过、0 失败、2 忽略、6 个零测试目标。 两条 CLI 路径独立验证，未验证配置落盘或后续任务执行，正式验收仍受阻。
+
+### LA03 PATH 执行位复验
+
+2026-12-25，[PR 36 意见](https://github.com/thundax-lyp/macaron/pull/36#discussion_r5051938247)。沿用主线整合轮的隔离环境与断言，PATH 前置无执行位的同名普通文件，后置官方 0.180.0-alpha.5.1。cacb379 加回归样本后首页受限，实机测试 1 失败。项目列表按执行位过滤后，树 4ff58b5cd07cbecb8cadb303532cc2135f00f8c9 在 crates/ 复跑 cargo test -p macaron-cli --test projects -- --ignored，1 通过，三页与官方对照一致，旧游标仍拒绝。pnpm check:rust、pnpm build:rust 通过，pnpm run test:rust 145 通过、0 失败、2 忽略、6 个零测试目标。未覆盖执行位存在但 ACL 拒绝执行的情形。正式验收仍受阻。
