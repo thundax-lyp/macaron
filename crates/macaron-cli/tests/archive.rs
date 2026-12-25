@@ -761,3 +761,99 @@ fn source_time_alone_does_not_publish() {
     assert_eq!(h.run(BACKUP, 0)["data"]["snapshotId"], id);
     assert_eq!(before, files(&h.0));
 }
+
+#[test]
+fn empty_lists_preserve_count_and_prior_version() {
+    for seeded in [false, true] {
+        let home = Home::new();
+        let previous = seeded.then(|| {
+            home.host("first", &["a"]);
+            home.run(BACKUP, 0)["data"]["snapshotId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        });
+        let state = || {
+            (
+                files(&home.0.join("local")),
+                files(&home.0.join(".macaron")),
+            )
+        };
+        let before = state();
+        for (response, reason) in [
+            (
+                json!({"id":4,"result":{"thread":{"id":"a","projectId":"p","updatedAt":7,"turns":[],"status":{"type":"idle"},"source":"cli","historyMode":"paginated"}}}),
+                "元数据可读",
+            ),
+            (
+                json!({"id":4,"error":{"code":-32602,"message":"denied"}}),
+                "无法核实",
+            ),
+        ] {
+            let host = home.0.join("codex");
+            fs::write(
+                &host,
+                format!(
+                    r#"#!/bin/sh
+set -eu
+log="$HOME/requests"
+: > "$log"
+next() {{
+    IFS= read -r req
+    case "$req" in *"\"method\":\"$1\""*) ;; *) exit 1;; esac
+    echo "$1" >> "$log"
+}}
+next initialize
+echo '{{"id":0,"result":{{"userAgent":"sample/0.180.0"}}}}'
+next initialized
+next project/list
+echo '{{"id":1,"result":{{"data":[{{"id":"p","updatedAt":1}}],"nextCursor":null}}}}'
+for pair in 2:false 3:true; do
+    next thread/list
+    case "$req" in *"\"archived\":${{pair#*:}}"*) ;; *) exit 2;; esac
+    echo "{{\"id\":${{pair%:*}},\"result\":{{\"data\":[],\"nextCursor\":null}}}}"
+done
+next thread/read
+case "$req" in *'"includeTurns":false'*) ;; *) exit 3;; esac
+case "$req" in *'"threadId":"a"'*) ;; *) exit 4;; esac
+echo '{response}'
+while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
+"#
+                ),
+            )
+            .unwrap();
+            mode(&host, 0o700);
+            for machine in [true, false] {
+                let message = if machine {
+                    let v = home.run(BACKUP, 1);
+                    assert_eq!(
+                        v["data"],
+                        json!({"projectId":"sync","threads":0,"published":false,"enumeration":"unknown","complete":false})
+                    );
+                    v["error"].as_str().unwrap().to_owned()
+                } else {
+                    let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+                        .env_clear()
+                        .env("HOME", &home.0)
+                        .env("PATH", &home.0)
+                        .env("CODEX_HOME", home.0.join("source"))
+                        .args(BACKUP.split_whitespace())
+                        .output()
+                        .unwrap();
+                    assert_eq!(out.status.code(), Some(1));
+                    String::from_utf8(out.stderr).unwrap()
+                };
+                assert!(
+                    message.contains("观察到 0 条，覆盖未知，未发布") && message.contains(reason)
+                );
+                assert_eq!(fs::read_to_string(home.0.join("source/requests")).unwrap(),"initialize\ninitialized\nproject/list\nthread/list\nthread/list\nthread/read\n");
+                assert_eq!(state(), before);
+            }
+        }
+        if let Some(id) = previous {
+            let read = home.run(&format!("thread read a --snapshot {id}"), 0);
+            assert!(read.to_string().contains("first"));
+            assert_eq!(state(), before);
+        }
+    }
+}

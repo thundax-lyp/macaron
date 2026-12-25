@@ -277,19 +277,30 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             .find(|p| p.is_file())?;
         let server = StdioServer::spawn(&program, &source).ok()?;
         let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
-        let capture = client
-            .capture(&[capture::Scope {
-                project,
-                known: &threads,
-            }])
-            .map_err(|gap| match gap {
-                capture::Gap::Attached => eprintln!("附属持久线程不支持，已停止采集。"),
-                capture::Gap::EmptyProject => {
-                    eprintln!("所选项目观察到 0 条，覆盖未知，已停止采集。")
+        let capture = match client.capture(&[capture::Scope {
+            project,
+            known: &threads,
+        }]) {
+            Ok(capture) => capture,
+            Err(capture::Gap::EmptyProject(probe)) => {
+                let reason = match probe.as_deref() {
+                    None => "已知会话元数据可读，但未列出",
+                    Some(capture::Gap::Attached) => "已知会话为不支持的附属线程",
+                    Some(capture::Gap::WrongIdentity) => "已知会话归属冲突",
+                    Some(_) => "已知会话元数据无法核实，请检查权限与服务",
+                };
+                return Some(Err(
+                    json!({"success":false,"data":{"projectId":sync,"threads":0,"complete":false,"enumeration":"unknown","published":false},"error":format!("本机所选项目观察到 0 条，覆盖未知，未发布。{reason}。")}),
+                ));
+            }
+            Err(gap) => {
+                match gap {
+                    capture::Gap::Attached => eprintln!("附属持久线程不支持，已停止采集。"),
+                    _ => eprintln!("本机项目归属、权限或历史无法确认，已停止采集。"),
                 }
-                _ => eprintln!("本机项目归属、权限或历史无法确认，已停止采集。"),
-            })
-            .ok()?;
+                return None;
+            }
+        };
         if capture
             .iter()
             .flat_map(|p| &p.threads)
@@ -303,7 +314,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             return None;
         }
 
-        Some(capture)
+        Some(Ok(capture))
     };
     let blank = empty(root, owner)?;
     let new = empty(&state, owner)?;
@@ -314,7 +325,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         if !publish || !blank || dir.join("comparison").symlink_metadata().is_ok() {
             return None;
         }
-        initial = Some(collect()?);
+        initial = Some(match collect()? {
+            Ok(c) => c,
+            Err(report) => return Some(report),
+        });
         Device::initialize(identity).ok()?
     } else {
         Device::open(identity).ok()?
@@ -367,7 +381,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     };
     let capture = match initial {
         Some(c) => c,
-        None => collect()?,
+        None => match collect()? {
+            Ok(c) => c,
+            Err(report) => return Some(report),
+        },
     };
     let mut cancelled = false;
     let result = backup::publish(

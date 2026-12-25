@@ -559,7 +559,11 @@ fn local_scope_before_body() {
             } else {
                 client.capture(&scope).unwrap_err()
             };
-            assert_eq!(error, gap);
+            if mode == 0 {
+                assert_eq!(error, Gap::EmptyProject(Some(Box::new(gap.clone()))));
+            } else {
+                assert_eq!(error, gap);
+            }
             let frames = sent.borrow();
             assert_eq!(frames[2]["method"], "project/list");
             assert!(frames[3..].iter().all(|r| match r["method"].as_str() {
