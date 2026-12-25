@@ -189,6 +189,58 @@ fn two_versions() {
         );
         denied(&list);
     }
+    let initial = files(&target);
+    for publish in ["cancel", "defer"] {
+        for read in ["cancel", "defer", "grant"] {
+            for reverse in [false, true] {
+                let q = run(&backup, 1);
+                let mut pair = [answer(&q, 0, publish), answer(&q, 1, read)];
+                if reverse {
+                    pair.reverse();
+                }
+                let cmd = [
+                    "backup",
+                    "--project",
+                    sync,
+                    "--confirm",
+                    &pair[0],
+                    "--confirm",
+                    &pair[1],
+                ];
+                let result = run(&cmd, 1);
+                assert_eq!(result["success"], false);
+                assert_eq!(result["data"]["published"], false);
+                assert_eq!(result["data"]["offlineRead"], "unchanged");
+                assert!(text(&result["error"]).contains(if publish == "cancel" {
+                    "取消"
+                } else {
+                    "暂缓"
+                }));
+                assert!(result.get("confirmations").is_none());
+                let state: Value =
+                    serde_json::from_slice(&fs::read(dir.join("offline.json")).unwrap()).unwrap();
+                assert_eq!(state["state"].get("pending"), Some(&Value::Null));
+                assert_eq!(state["state"]["granted"], false);
+                denied(&cmd); // The consumed pair cannot answer another request.
+                let stale = answer(&q, 1, "grant");
+                let retry = run(
+                    &[
+                        "backup",
+                        "--project",
+                        sync,
+                        "--offline-read",
+                        "grant",
+                        "--confirm",
+                        &stale,
+                    ],
+                    1,
+                );
+                assert_eq!(retry["data"]["offlineRead"], "failed");
+                denied(&list);
+                assert_eq!(initial, files(&target));
+            }
+        }
+    }
     let mut automatic = backup.to_vec();
     automatic.push("--non-interactive");
     run(&automatic, 1);

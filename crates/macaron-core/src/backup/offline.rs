@@ -210,9 +210,19 @@ pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -
     Some(report)
 }
 
+pub(super) fn pending_ids(dir: &Path, sync: &str) -> Option<(String, String)> {
+    let pending = State::load(dir, Some(sync))?.pending?;
+    Some((pending.publication?, pending.id.to_string()))
+}
+
 pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
     let mut state = State::load(dir, Some(sync))?;
-    if state.pending.as_ref()?.publication.as_deref() == Some(token) {
+    if state
+        .pending
+        .as_ref()
+        .and_then(|p| p.publication.as_deref())
+        == Some(token)
+    {
         state.pending = None;
         state.save(dir)?;
     }

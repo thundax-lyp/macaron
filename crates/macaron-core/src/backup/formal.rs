@@ -145,6 +145,24 @@ impl Selection<'_> {
             [first, (_, "mask")] if matches!(first.1, "grant" | "cancel" | "defer") => {
                 (&answer[1..], Some(*first))
             }
+            // Both questions offer cancel/defer. Only the stored ID pair
+            // distinguishes them; the live publication token is checked below.
+            [first, second] => {
+                let (publish, read) = offline::pending_ids(&dir, sync)?;
+                let (publication, reading) = if first.0 == publish && second.0 == read {
+                    (&answer[..1], *second)
+                } else if second.0 == publish && first.0 == read {
+                    (&answer[1..], *first)
+                } else {
+                    return None;
+                };
+                if !matches!(publication[0].1, "cancel" | "defer")
+                    || !matches!(reading.1, "grant" | "cancel" | "defer")
+                {
+                    return None;
+                }
+                (publication, Some(reading))
+            }
             [_, _, ..] => return None,
             _ => (answer, None),
         };
@@ -314,9 +332,14 @@ impl Selection<'_> {
             let token = ticket.as_str();
             if answer != [(token, "mask")] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
-                    offline::discard(&dir, sync, token);
+                    offline::discard(&dir, sync, token)?;
+                    let reason = if answer[0].1 == "cancel" {
+                        "已取消，未发布。"
+                    } else {
+                        "已暂缓，未发布。"
+                    };
                     return Some(
-                        json!({"success":false,"error":"已取消或暂缓，未发布。","data":{"published":false}}),
+                        json!({"success":false,"error":reason,"data":{"published":false}}),
                     );
                 }
                 let options = p
