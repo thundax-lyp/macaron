@@ -49,7 +49,8 @@ pub struct Reading {
 
 /// Zero-based record positions. A native combined item occupies both ends.
 /// Missing, ambiguous or out-of-order ends remain separate.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Tool {
     Pair(usize, usize),
     MissingResult(usize),

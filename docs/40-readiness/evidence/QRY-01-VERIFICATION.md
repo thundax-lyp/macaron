@@ -9,6 +9,7 @@
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取本层通过 | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -143,3 +144,50 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 ### 写入与恢复读回
 
 先用独立进程发布首版，随后通过系统 script 分配伪终端执行第二次备份并取消。进程退出后重读隔离目录全部文件，文件集合和内容与取消前一致，设备引用未推进。降级和拒绝读取均未写回索引或修复段。未验证真实宿主和人工交互、加密解锁或跨设备，正式验收仍受阻。
+
+## 6. 2026-12-25 LA09 Linux 离线读取
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | [QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) TEST-26、[QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) TEST-27、TEST-28 的 Core 与 CLI 补证，[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01) TEST-35 的 Core 与 CLI 读取子集 |
+| 构建 | 基线 e647eaf，含本轮变更的 crates Git 树 b30c95ef89a6599b8ce76f589e560de86ea1ac1d，Linux x86_64，Rust 1.99.1，pnpm 12.15.0，锁定依赖 |
+| 样本 | [CLI 用例](../../../crates/macaron-cli/tests/archive.rs)独立临时 HOME、来源、设备与单项目明文 Local。合成 stdio RPC 两遍采集，预置线程 a 和内嵌图许可，默认遮盖。无真实宿主。[Core 用例](../../../crates/macaron-core/tests/backup.rs)独立设备与 Local，合成两轮和同一 PNG |
+| 对照 | 预置答案 first、second，操作位置 1，CLI 图片 68 字节，Core 以输入 PNG 独立计算引用。比较访问前后文件名和字节，包含发布引用与身份 |
+
+### 执行与复跑
+
+根目录设独立临时 CODEX_HOME，编译和测试并行度各 2。用例自动建样和释放。初版 `unshare -Urn pnpm run test:rust --test archive --test backup` 在独立无外网网络命名空间通过 22 项。分开保留删除和内容损坏两类故障后执行 `pnpm check:rust`、`pnpm build:rust`、上述断网命令和 `pnpm run test:rust`，均退出 0。断网 CLI 8、Core 15 项通过。工作区 141 项通过，含专项，不重复计数。失败 0。App Server 库、CLI 库和二进制单元目标及三包文档测试各 0 项。
+
+### LA09 QRY-01-02
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 断源后按指定版本读标题、问答、轮次、工具和附件 | offline_versions 删除合成程序、来源和比较密钥。独立 JSON 与终端读回两版，标题分别含 first、second，遮盖输入、对应回答、completed 轮次 t、工具配对 [1,1]、结果 sample 和 68 字节引用相符。相同 revision 结果一致 | 本层通过 |
+| 反向 | 离线不创建身份、不调用来源、不混版 | offline_denials_are_indistinguishable 移走来源并放置启动标记探针，正常读退出 0，空身份目录退出 1，未创建来源、标记或身份文件。offline_versions 不同 revision 退出 1，文件不变 | 本层通过 |
+
+### LA09 QRY-04-01
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 目录和续页绑定授权版本 | published_handles_recheck_policy_and_shared_assets 按发布顺序列出两版。打开第二版后旧版单记录续页仍为 first，附件按记录及槽位核对成功 | 本层通过 |
+| 反向 | 跨项目、猜测 ID、旧授权无标题、计数或正文 | 同例切换数据集、设备、项目或取消图片许可，目录与读取拒绝。撤权后目录、打开、旧句柄、附件和续页均拒绝。published_rechecks_during_read_and_on_resume 在读取中撤权拒绝。offline_denials_are_indistinguishable 更改两个项目标识之一、撤销线程或图片时均退出 1，与未知版本错误完全一致，无 data | 本层通过 |
+
+### LA09 BKP-02-01
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 派生索引损坏可降级 | degraded_index、corrupt_index_and_segment 分别删除和改坏消息索引，终端提示降级，JSON 段号 [0] 和 first，均退出 0 | 本层通过 |
+| 反向 | 必需段或附件损坏拒读，不修复 | 同例再删除或改坏必需段，退出 1，结果与未知版本相同。published_rechecks_during_read_and_on_resume 改坏首页附件后，目录、正文、附件和下一页均拒绝。各故障读前后文件一致 | 本层通过 |
+
+### 写入与独立读回
+
+| 操作 | 回执 | 独立读回 | 副作用 |
+|---|---|---|---|
+| 两次合成 `backup --project sync --json` | 均退出 0，不同 snapshotId，各遮盖 1 处 | 来源移除后另启进程执行 `thread read a --snapshot <id>` 及 JSON 形式，结果见上 | 每版立即重复备份均 changed=false，文件相同。断源读取前后文件相同 |
+| Core 两次 publish | 分别取得版本引用 | 重开 Local，目录与两个回执逐一一致 | 撤权测试前后设备与归档文件相同 |
+
+### 限制与复验
+
+仅验证预置许可、协作锁和合成样本。正式配置与快照接入后需复验。未覆盖 RPC 主测、真实宿主、用户与模型独立授权、加密解锁、完整性恢复与基线推进，三项正式验收仍受阻。

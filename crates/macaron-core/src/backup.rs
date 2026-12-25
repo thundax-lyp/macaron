@@ -1,6 +1,8 @@
 //! Single-project Local catalog. Bind the trusted store and Scope to the
 //! current principal outside the archive. Never infer authorization from a
 //! catalog, query, captured metadata or the presence of a blob.
+pub mod published;
+
 use crate::{
     assets::{Gap, Uploads},
     capture::{History, Project},
