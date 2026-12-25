@@ -117,7 +117,7 @@ fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
     Some(result)
 }
 
-fn external_source(value: &str) -> Option<bool> {
+pub(crate) fn external_source(value: &str) -> Option<bool> {
     let path = std::path::Path::new(value);
     let internal = |p: &std::path::Path| p.components().any(|c| c.as_os_str() == ".codex");
     if internal(path) {

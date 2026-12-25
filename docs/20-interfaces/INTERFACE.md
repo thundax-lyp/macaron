@@ -245,6 +245,18 @@ macaron
 
 `--source <path>` 只接受独立归档包，禁止传入 Codex 内部目录。`--snapshot <id>` 指当前仓库正式版本。两者与按设备选择的 `--from` 三者互斥。指定快照不能绕过来源授权。排除项约束按设备恢复和同步，历史查询仍按读取授权执行。
 
+当前开发版支持独立明文上下文包。指定私有 HOME、CODEX_HOME 和私有传输目录，以下路径使用绝对路径。仅接收单个原生线程，每轮必须已完成且恰有一条用户文本和一条助手文本，包上限 4 MiB。工具项、图片、混合内容及脱敏查询夹具均不能用于此入口。
+
+```sh
+macaron backup --thread "$ID" --output "$FILE" --redaction original --json
+macaron backup --thread "$ID" --output "$FILE" --redaction original --confirm "$EXPORT_ID=original" --json
+macaron restore --source "$FILE" --dry-run --json
+macaron restore --source "$FILE" --json
+macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
+```
+
+两次未确认命令分别退出 1，从各自 confirmations 取 id，五分钟内在同一目录确认。预览核对消息数、风险计数与摘要。明文包只交给可信目标，摘要需与独立可信来源比对，包内校验不能证明来源。导出不覆盖已有文件。导入在当前工作目录创建新线程，通过官方 RPC 注入上下文并重新连接读回线程。contextPrepared 表示目标可定位，nativeHistory=false 表示不重建界面旧回合。命令不会发送续聊请求。固定 HOME 下以目标 CODEX_HOME 和包摘要去重，回执在 HOME/.macaron-imports。若写入中断留下空回执，停止自动重试并核对目标，不自行删除回执或换目录重试。正式版本恢复、项目映射与增量同步仍待实现。
+
 分页使用 `--limit <n>`（默认 20，范围 1～100）和 `--cursor <opaque>`。列表按稳定顺序读取，翻页保留查询条件。时间范围见下文。
 
 ## 任务参数

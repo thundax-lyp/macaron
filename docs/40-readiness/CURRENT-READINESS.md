@@ -1,6 +1,6 @@
 # Macaron Session Sync 当前状态
 
-当前处于开发阶段，产品未发布。[单项目 Local](../30-designs/DESIGN.md#开发版-local-路径) 已有[正式配置发布证据](evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。macOS 和 Linux 正式配置支持[独立数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1)及 CLI 断源查阅，须另获阅读许可。恢复、同步及跨设备续聊仍未打通。
+当前处于开发阶段，产品未发布。[单项目 Local](../30-designs/DESIGN.md#开发版-local-路径) 已有[正式配置发布证据](evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。macOS 和 Linux 正式配置支持[独立数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1)及 CLI 断源查阅，须另获阅读许可。[独立纯文本包续聊](evidence/QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26)通过三端九组实测。未重建旧回合，正式版本恢复和同步仍受阻。
 
 [本机采集范围](evidence/INDEX.md#本机采集范围核对)限执行宿主受信连接下获准的本机原生单项目。Desktop SSH 挂载与直接跨主机采集暂不支持，附属持久线程另列遗留。备份执行前提示范围，归属冲突和零命中暂停发布。项目选择界面提示待接通。独立调研不计验收，四项需求仍受阻。
 

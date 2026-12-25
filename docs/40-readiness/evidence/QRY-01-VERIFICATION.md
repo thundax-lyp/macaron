@@ -629,3 +629,27 @@ Windows 11 ARM64，Codex 0.180.0。Mac 通过 utmctl exec 直接调度 Guest Age
 按[九组备份读回与恢复](#九组备份读回与恢复)重复执行。三端来源与三端目标 9 个组合全部验证传输摘要并独立读回两版合成脱敏数据。每组外部来源、试运行和按快照恢复均退出 1，Command unavailable in this build。未执行原生写回，恢复验收仍受阻。
 
 本机证据轮次 ci.vzwOgB27。cases.csv SHA-256 `379476bcfc3716b6e5840b03a36178a0b0abd496ffb1cce51fc7713d7884a6dd`，restore.csv SHA-256 `bd23465e13638c8e01fd2c2849237af54348afc012c750f4ba2c1773d42516a3`。evidence.zip 包含对照、CI、补测和组合日志。
+
+## 第八批独立包续聊复验 2026-12-26
+
+关联 [RST-01-03](../ACCEPTANCE-MATRIX.md#rst-01-03) 的独立包分支。基于工作区源码包 SHA-256 `56f544f0a256cec9bda1d6aab55cbcd6c7510e44e6ef22d028aaaeb37a8fd2cf`，三端 pnpm run ci 退出 0。以下数字合并宿主、真实服务与只读挂载补测，子进程 reopen 按样本独立核验。
+
+| 环境 | 用例并集 | 适用通过 | 不适用 | 失败或缺证 |
+| --- | ---: | ---: | ---: | ---: |
+| macOS | 258 | 253 | 5 | 0 |
+| Docker Linux | 258 | 251 | 7 | 0 |
+| UTM Windows 11 ARM 普通用户 | 258 | 252 | 6 | 0 |
+
+上轮 256 行逐项一致，新增上下文顺序与损坏检查、拒绝不完整回合与工具项两例三端通过。各端仍有 5 个零测试目标。Chromium 仅 Mac 实测。平台权限与信号差异沿用第七批，逐项见 cases.csv。
+
+| 来源 → 目标 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| macOS | 通过 | 通过 | 通过 |
+| Linux | 通过 | 通过 | 通过 |
+| Windows | 通过 | 通过 | 通过 |
+
+表中每格均检查两条路径。原两版脱敏样本摘要一致且断源 reopen 成功。另用 Codex CLI 0.180.0 官方 App Server 和回环模型生成两轮合成文本，独立明文包经确认导出，校验摘要并拒绝损坏包。目标通过 thread/start、thread/inject_items 写新线程，重新连接 thread/read，重复确认复用同一 ID。另起宿主 thread/resume 后由测试显式 turn/start，检查回环请求中原四条消息角色、内容、顺序和次数，再以 thread/read 核对新回合完成及回复。首次在 resume 更换模型提供方被拒，正式测试先在隔离目标用 config/batchWrite 配置回环提供方。没有真实模型调用。
+
+每格旧原生回合均为 0，新回合 1。续聊上下文通过，界面历史未重建。脱敏查询样本不能导入，按 snapshot 恢复仍不可用。工具、附件、多项目、版本增量、真实模型与 Desktop 界面不在通过范围，不上调完整需求状态。
+
+本机证据 ci.WOKh3fkc/evidence.zip。cases.csv SHA-256 `71339eee1f5c9f142ab27283e53540b94c3882e34c4370a70fa640037d5f4d92`，restore.csv SHA-256 `2efd4d473156b5dbcf87c1b500ac3a4ed41dd92bc8a57f7178d7cd14a702f0ef`。

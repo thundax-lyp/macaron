@@ -19,3 +19,5 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
     let home = home.or_else(|| std::env::var_os("USERPROFILE"));
     home.filter(|s| !s.is_empty()).map(Into::into)
 }
+#[cfg(any(unix, windows))]
+pub mod portable;
