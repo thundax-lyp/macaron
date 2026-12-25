@@ -136,7 +136,7 @@ fn query_args<'a>(
     let mut result = None;
     assert_eq!(
         run(&args, |req| {
-            result = history::page(&req, view, "sync", "device").map(|v| v["data"].clone());
+            result = history::page(&req, view, "sync", "device", None).map(|v| v["data"].clone());
             Ok(())
         }),
         0

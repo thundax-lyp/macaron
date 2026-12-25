@@ -137,6 +137,14 @@ impl Selection<'_> {
             }
         }
         let journal = dir.join("publication.journal");
+        let mut approval = None;
+        let (answer, reading) = match answer {
+            [(_, "mask"), second] if matches!(second.1, "grant" | "cancel" | "defer") => {
+                (&answer[..1], Some(*second))
+            }
+            [_, _, ..] => return None,
+            _ => (answer, None),
+        };
         let ticket = match answer {
             [(token, "mask")] => Some(*token),
             _ => None,
@@ -303,6 +311,7 @@ impl Selection<'_> {
             let token = ticket.as_str();
             if answer != [(token, "mask")] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
+                    offline::discard(&dir, sync, token);
                     return Some(
                         json!({"success":false,"error":"已取消或暂缓，未发布。","data":{"published":false}}),
                     );
@@ -312,10 +321,17 @@ impl Selection<'_> {
                     .iter()
                     .map(|(value, label)| json!({"value":value,"label":label}))
                     .collect::<Vec<_>>();
-                return Some(
-                    json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
-                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}}),
-                );
+                let mut report = json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
+                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
+                if let Some(q) = offline::offer(&dir, sync, token) {
+                    report["confirmations"].as_array_mut()?.push(q)
+                }
+                return Some(report);
+            }
+            if let Some(second) = reading {
+                approval = offline::approve(&dir, sync, token, second);
+            } else {
+                offline::discard(&dir, sync, token);
             }
             let intent = batch(token)?;
             let Review::Ready(approved) = confirmation::review_at(
@@ -398,6 +414,15 @@ impl Selection<'_> {
         let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
         if !ok {
             report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")
+        }
+        if reading.is_some_and(|a| a.1 == "grant") {
+            if ok && approval.is_some_and(|apply| apply()) {
+                report["data"]["offlineRead"] = json!("granted")
+            } else {
+                report["data"]["offlineRead"] = json!("failed");
+                report["success"] = json!(false);
+                report["error"] = json!("未确认阅读许可，请核对发布结果并单独授权。")
+            }
         }
         Some(report)
     }

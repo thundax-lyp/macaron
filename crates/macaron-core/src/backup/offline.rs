@@ -1,0 +1,286 @@
+//! Local personal reading only. Callers hold the configuration lock through
+//! output. Neither the publication journal nor a saved binding conveys consent.
+use super::*;
+use crate::{
+    binding::Settings,
+    local::{checks::*, Local},
+};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, File},
+    io::Write,
+    os::fd::AsRawFd,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    id: Uuid,
+    action: String,
+    publication: Option<String>,
+    issued: u64,
+}
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct State {
+    scope: Value,
+    epoch: Uuid,
+    granted: bool,
+    pending: Option<Pending>,
+}
+
+fn now() -> Option<u64> {
+    Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+fn scope(dir: &Path, sync: &str) -> Option<Value> {
+    for path in [dir.parent()?, dir] {
+        private(path).ok()?;
+        no_extended_acl(File::open(path).ok()?.as_raw_fd()).ok()?;
+    }
+    absent(&dir.join("local.json")).ok()?.then_some(())?;
+    let setup = read_setup(&dir.join("setup.json")).ok()?;
+    let root = Path::new(setup["target"].as_str()?);
+    let identity = dir.join("identity");
+    if root.starts_with(dir) || dir.starts_with(root) {
+        return None;
+    }
+    for path in [root, identity.as_path()] {
+        private(path).ok()?;
+        no_extended_acl(File::open(path).ok()?.as_raw_fd()).ok()?;
+        ensure_files(path).ok()?;
+    }
+    let dataset = setup["dataset"].as_str()?;
+    let uuid = Uuid::parse_str(dataset).ok()?;
+    let device = Device::open(Local::open(&identity).ok()?).ok()?;
+    let id = device.source().id();
+    let m = root.symlink_metadata().ok()?;
+    if setup
+        != json!({"version":2,"target":root,"directory":[m.dev(),m.ino()],"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
+    {
+        return None;
+    }
+    let (key, data) = crate::local::checks::metadata(uuid);
+    let store = Local::open(root).ok()?;
+    let r = store.read_ref("repository").ok()?;
+    if r.version != 1 || r.object != key || store.get(&key).ok()? != data {
+        return None;
+    }
+    let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
+    let binding = bindings.iter().find(|b| b["syncId"] == sync)?;
+    if binding["roots"].as_array()?.len() != 1 {
+        return None;
+    }
+    Some(
+        json!({"version":1,"uid":dir.metadata().ok()?.uid(),"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup,"project":binding}),
+    )
+}
+
+impl State {
+    fn load(dir: &Path, sync: Option<&str>) -> Option<Self> {
+        let path = dir.join("offline.json");
+        if absent(&path).ok()? {
+            return Some(Self {
+                scope: scope(dir, sync?)?,
+                epoch: Uuid::new_v4(),
+                granted: false,
+                pending: None,
+            });
+        }
+        let raw = read_setup(&path).ok()?;
+        let state: Self = serde_json::from_value(raw["state"].clone()).ok()?;
+        let project = state.scope["project"]["syncId"].as_str()?;
+        if sync.is_some_and(|s| s != project)
+            || state.scope != scope(dir, project)?
+            || state.encoded()? != raw
+        {
+            return None;
+        }
+        Some(state)
+    }
+    fn encoded(&self) -> Option<Value> {
+        let data = serde_json::to_value(self).ok()?;
+        Some(json!({"state":data,"checksum":format!("{:x}",Sha256::digest(data.to_string()))}))
+    }
+    fn save(&self, dir: &Path) -> Option<()> {
+        let tmp = dir.join(format!(".offline-{}", Uuid::new_v4()));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .ok()?;
+        f.write_all(self.encoded()?.to_string().as_bytes()).ok()?;
+        f.sync_all().ok()?;
+        ensure_file(&tmp).ok()?;
+        fs::rename(tmp, dir.join("offline.json")).ok()?;
+        File::open(dir).ok()?.sync_all().ok()?;
+        (Self::load(dir, None)?.eq(self)).then_some(())
+    }
+    fn ask(&mut self, dir: &Path, action: &str, publication: Option<&str>) -> Option<Value> {
+        let id = Uuid::new_v4();
+        self.pending = Some(Pending {
+            id,
+            action: action.into(),
+            publication: publication.map(String::from),
+            issued: now()?,
+        });
+        self.save(dir)?;
+        let c = &self.scope;
+        let verb = if action == "grant" {
+            "授权"
+        } else {
+            "撤销"
+        };
+        let question=format!("{}本机离线阅读？用户 {} 本机设备 {} 仓库 {} 数据集 {} 来源设备 {} 绑定项目 {}。覆盖已发布和后续全部默认遮盖版本的标题、问答、操作、工具结果和附件引用。不含原始附件、未遮盖原文、模型或 RPC。默认不变，五分钟有效。",verb,c["uid"],c["setup"]["device"],c["setup"]["target"],c["setup"]["dataset"],c["setup"]["device"],c["project"]);
+        Some(
+            json!({"id":id,"subject":"offlineRead","question":question,"options":[{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"},{"value":action,"label":verb}]}),
+        )
+    }
+    fn consume(
+        &mut self,
+        dir: &Path,
+        action: &str,
+        publication: Option<&str>,
+        answer: (&str, &str),
+    ) -> Option<bool> {
+        let p = self.pending.take()?;
+        if p.id.to_string() != answer.0
+            || p.action != action
+            || p.publication.as_deref() != publication
+        {
+            return None;
+        }
+        self.save(dir)?;
+        if now()?.checked_sub(p.issued)? >= 300 {
+            return None;
+        }
+        match answer.1 {
+            "cancel" | "defer" => Some(false),
+            v if v == action => Some(true),
+            _ => None,
+        }
+    }
+    fn set(&mut self, dir: &Path, grant: bool) -> Option<()> {
+        if Self::load(dir, None)? != *self {
+            return None;
+        }
+        self.epoch = Uuid::new_v4();
+        self.granted = grant;
+        self.save(dir)
+    }
+}
+
+fn result(status: &str) -> Value {
+    json!({"success":matches!(status,"granted"|"revoked"),"data":{"published":false,"offlineRead":status}})
+}
+
+pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -> Option<Value> {
+    if !matches!(action, "grant" | "revoke") {
+        return None;
+    }
+    let dir = home.join(".macaron");
+    let _home = lock(home).ok()?;
+    let _guard = lock(&dir).ok()?;
+    let mut s = State::load(&dir, Some(sync))?;
+    let mut report = result("unchanged");
+    match answers {
+        [] => {
+            report["confirmations"] = json!([s.ask(&dir, action, None)?]);
+            report["error"] = json!("请确认本机阅读范围。");
+        }
+        [answer] => match s.consume(&dir, action, None, *answer) {
+            Some(true) if s.set(&dir, action == "grant").is_some() => {
+                return Some(result(if action == "grant" {
+                    "granted"
+                } else {
+                    "revoked"
+                }))
+            }
+            Some(false) => report["error"] = json!("已取消或暂缓。"),
+            _ => {
+                report = result("failed");
+                report["error"] = json!("许可操作失败，请重新核对。");
+            }
+        },
+        _ => return None,
+    }
+    Some(report)
+}
+
+pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
+    let mut state = State::load(dir, Some(sync))?;
+    if state.pending.as_ref()?.publication.as_deref() == Some(token) {
+        state.pending = None;
+        state.save(dir)?;
+    }
+    Some(())
+}
+pub(super) fn offer(dir: &Path, sync: &str, token: &str) -> Option<Value> {
+    let mut s = State::load(dir, Some(sync))?;
+    if s.granted {
+        return None;
+    }
+    s.ask(dir, "grant", Some(token))
+}
+pub(super) fn approve(
+    dir: &Path,
+    sync: &str,
+    token: &str,
+    answer: (&str, &str),
+) -> Option<impl FnOnce() -> bool + use<>> {
+    let mut s = State::load(dir, Some(sync))?;
+    if !s.consume(dir, "grant", Some(token), answer)? {
+        return None;
+    }
+    let path = dir.to_owned();
+    Some(move || s.set(&path, true).is_some())
+}
+
+/// Resolve an authorized project against the published catalog, never the live source.
+pub fn read(
+    dir: &Path,
+    render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+) -> Option<Value> {
+    let s = State::load(dir, None)?;
+    if !s.granted {
+        return None;
+    }
+    let c = &s.scope["setup"];
+    let project = &s.scope["project"];
+    let sync = project["syncId"].as_str()?;
+    let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
+    let store = Local::open(c["target"].as_str()?).ok()?;
+    let mut scope = Scope {
+        dataset: c["dataset"].as_str()?,
+        device,
+        sync_id: sync,
+        native_project: project["nativeProject"].as_str()?,
+        threads: &[],
+    };
+    let mut ids = std::collections::BTreeSet::new();
+    let local = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
+    let name = local.namespace(scope.dataset).ok()?.device_ref();
+    let head = store.read_ref(&name).ok()?;
+    for version in catalog_at(&store, &scope, &head).ok()?.versions {
+        ids.extend(
+            load(&store, &scope, &version)
+                .ok()?
+                .members
+                .into_iter()
+                .map(|m| m.thread),
+        );
+    }
+    let threads: Vec<_> = ids.iter().map(String::as_str).collect();
+    scope.threads = &threads;
+    let current = || {
+        State::load(dir, None).as_ref() == Some(&s)
+            && store.read_ref(&name).ok().as_ref() == Some(&head)
+    };
+    let view = published::Published::new(&store, scope, &threads, &current);
+    let config = json!({"target":format!("{}:{}",c["target"],s.epoch),"syncId":sync});
+    let report = render(&view, &config, device, s.epoch)?;
+    current().then_some(report)
+}

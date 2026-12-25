@@ -17,7 +17,17 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
     use macaron_core::assets::{Kind, Kind::*, Position};
     let event = &mut record.event;
     let turn = event["turnId"].as_str()?.to_owned();
+    for key in ["completedAtMs", "startedAtMs"] {
+        if event[key].is_i64() {
+            event.as_object_mut()?.remove(key);
+        }
+    }
     let item = event.get_mut("item")?;
+    for key in ["completedAtMs", "startedAtMs"] {
+        if item[key].is_i64() {
+            item.as_object_mut()?.remove(key);
+        }
+    }
     let id = item["id"].as_str()?.to_owned();
     let mut refs = record.assets.iter_mut().enumerate();
     let mut replace = |part: &mut Value, path: String, field: &str, kinds: &[Kind]| {
@@ -432,7 +442,13 @@ pub(crate) fn fragment((n, record): Row, offset: usize) -> Option<(Value, usize)
     Some((row, if more { end } else { 0 }))
 }
 
-pub(crate) fn page(req: &Request, view: &Published, project: &str, device: &str) -> Option<Value> {
+pub(crate) fn page(
+    req: &Request,
+    view: &Published,
+    project: &str,
+    device: &str,
+    epoch: Option<uuid::Uuid>,
+) -> Option<Value> {
     let thread = *req.positional.first()?;
     let snapshot = *req.options.get("snapshot")?.first()?;
     let turn = req.positional.get(1).copied();
@@ -441,7 +457,10 @@ pub(crate) fn page(req: &Request, view: &Published, project: &str, device: &str)
     // Request has already checked command arity and the 1..=100 limit.
     let limit = opts.get("limit").map_or("20", |v| v[0]).parse().ok()?;
     let range = [req.since, req.until].map(|t| t.map(|x| x.to_rfc3339()));
-    let scope = json!(["local-v1", project, device, thread, snapshot, turn, range]);
+    let mut scope = json!(["local-v1", project, device, thread, snapshot, turn, range]);
+    if let Some(id) = epoch {
+        scope.as_array_mut()?.push(json!(id));
+    }
     let token = req.options.get("cursor");
     let (mut i, mut offset) = match token {
         Some(v) => position(&scope, v[0])?,

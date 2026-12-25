@@ -253,6 +253,29 @@ pub(super) fn exercise(
     assert_ne!(renewed, token);
     let token = renewed.to_owned();
     let first = confirm(&token, 0);
+    assert_eq!(first["data"]["offlineRead"], "unchanged");
+    let list = ["snapshot", "list"];
+    assert!(cli(&list, 1).get("data").is_none());
+    let permit = |action: &str| {
+        let args = ["backup", "--project", sync, "--offline-read", action];
+        let q = cli(&args, 1);
+        let reply = format!("{}={action}", q["confirmations"][0]["id"].as_str().unwrap());
+        let mut cmd = args.to_vec();
+        cmd.extend(["--confirm", &reply]);
+        assert_eq!(cli(&cmd, 0)["data"]["published"], false);
+        assert_eq!(cli(&cmd, 1)["data"]["offlineRead"], "failed");
+    };
+    permit("grant");
+    let snapshots = cli(&list, 0);
+    let id = snapshots["data"]["items"][0]["id"].as_str().unwrap();
+    assert_eq!(id, first["data"]["snapshotId"]);
+    let threads = cli(&["thread", "list", "--snapshot", id], 0);
+    let t = threads["data"]["items"][0]["threadId"].as_str().unwrap();
+    assert_eq!(t, thread);
+    let read = ["thread", "read", t, "--snapshot", id];
+    assert_eq!(cli(&read, 0)["data"]["versions"][0]["redacted"], true);
+    permit("revoke");
+    assert!(cli(&read, 1).get("data").is_none());
     for (path, bytes) in denied {
         assert_eq!(fs::read(path).unwrap(), bytes)
     }

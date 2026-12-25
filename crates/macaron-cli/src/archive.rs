@@ -135,8 +135,12 @@ fn decide(req: &Request, notice: &macaron_core::review_a::Notice) -> Decision {
 }
 fn legacy_only(dir: &Path) -> Option<()> {
     // As in setup, conflicting configuration must never imply a legacy grant.
-    (dir.join("setup.json").symlink_metadata().err()?.kind() == io::ErrorKind::NotFound)
-        .then_some(())
+    for file in ["setup.json", "offline.json"] {
+        if dir.join(file).symlink_metadata().err()?.kind() != io::ErrorKind::NotFound {
+            return None;
+        }
+    }
+    Some(())
 }
 fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     // Canonical encoding rejects duplicate keys as well as ambiguous settings.
@@ -172,6 +176,9 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         .flatten()
         .map(|v| v.split_once('='))
         .collect::<Option<Vec<_>>>()?;
+    if let Some(action) = req.options.get("offline-read") {
+        return backup::offline::manage(home, sync, action[0], &answers);
+    }
     let source = env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));
@@ -181,14 +188,54 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         key,
         sync,
     };
-    selection.backup(
+    let mut report = selection.backup(
         || {
             let (actual, client) = crate::projects::connect()?;
             (actual == source).then_some(client)
         },
         &answers,
         req.options.get("redaction").map(|v| v[0]),
-    )
+    )?;
+    if report["data"]["offlineRead"].is_null() {
+        report["data"]["offlineRead"] = json!("unchanged");
+    }
+    Some(report)
+}
+
+fn render(
+    req: &Request,
+    view: &Published,
+    c: &Value,
+    device: Uuid,
+    epoch: Option<Uuid>,
+) -> Option<Value> {
+    let list = req.command.ends_with(" list");
+    if list {
+        return listing::page(req, view, c, device);
+    }
+    let sync = c["syncId"].as_str()?;
+    let thread = *req.positional.first()?;
+    let snapshot = *req.options.get("snapshot")?.first()?;
+    if req
+        .options
+        .get("revision")
+        .is_some_and(|v| v != &[snapshot])
+    {
+        return None;
+    }
+    if req.command != "thread read" {
+        return history::page(req, view, sync, &device.to_string(), epoch);
+    }
+    let opened = history::open(view, thread, snapshot)?;
+    let info = opened.info;
+    let history = opened.reading;
+    Some(json!({"success":true,"data":{
+        "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":listing::updated(opened.updated_at).map(listing::utc),
+        "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device.to_string()],
+                     "turns":info.turns,"tools":history.tools,
+                     "degradedMessageIndexParts":history.degraded,
+                     "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
+    }}))
 }
 
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
@@ -197,7 +244,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
-            "confirm" if publish => (),
+            "confirm" | "offline-read" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
@@ -220,7 +267,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     if publish && dir.join("setup.json").symlink_metadata().is_ok() {
         return configured(req, &home);
     }
-    if req.options.contains_key("confirm") {
+    if req.options.contains_key("confirm") || req.options.contains_key("offline-read") {
         return None;
     }
     // Provisioners take the exclusive directory lock before changing grants.
@@ -230,6 +277,29 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     } else {
         lock.try_lock_shared().ok()?;
         *guard = Some(lock);
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
+        if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
+            return None;
+        }
+        return backup::offline::read(&dir, |view, c, device, epoch| {
+            if req
+                .options
+                .get("project")
+                .is_some_and(|ids| ids.iter().any(|id| c["syncId"] != *id))
+            {
+                return None;
+            }
+            let report = render(req, view, c, device, Some(epoch))?;
+            if report["data"]["gaps"]
+                .as_array()
+                .is_some_and(|g| g.iter().any(|x| x["reason"] == "unavailable"))
+            {
+                return None;
+            }
+            Some(report)
+        });
     }
     legacy_only(&dir)?;
     private(&path, owner, false)?;
@@ -343,32 +413,8 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let scope = bound();
     if !publish {
         let view = Published::new(&store, scope, &images, &current);
-        if list {
-            let page = listing::page(req, &view, &c, device.source().id())?;
-            return current().then_some(page);
-        }
-        let thread = req.positional[0];
-        let snapshot = req.options["snapshot"][0];
-        if req
-            .options
-            .get("revision")
-            .is_some_and(|v| v != &[snapshot])
-        {
-            return None;
-        }
-        if req.command != "thread read" {
-            return history::page(req, &view, sync, &device.source().id().to_string());
-        }
-        let opened = history::open(&view, thread, snapshot)?;
-        let info = opened.info;
-        let history = opened.reading;
-        return Some(json!({"success":true,"data":{
-            "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":listing::updated(opened.updated_at).map(listing::utc),
-            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device.source().id().to_string()],
-                         "turns":info.turns,"tools":history.tools,
-                         "degradedMessageIndexParts":history.degraded,
-                         "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
-        }}));
+        let report = render(req, &view, &c, device.source().id(), None)?;
+        return current().then_some(report);
     }
 
     let comparison = key(
@@ -465,7 +511,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
 #[cfg(target_os = "macos")]
 mod preview;
 pub fn run(req: Request) -> Result<u8, &'static str> {
-    if req.command == "backup" && req.options.contains_key("project") {
+    if req.command == "backup"
+        && req.options.contains_key("project")
+        && !req.options.contains_key("offline-read")
+    {
         eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
     }
     #[cfg(target_os = "macos")]
@@ -494,7 +543,29 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         },
     )?;
     report["schemaVersion"] = json!(1);
-    if let Some(c) = report["confirmations"].get(0) {
+    if !req.options.contains_key("json") {
+        if let Some(status) = report["data"]["offlineRead"].as_str() {
+            eprintln!(
+                "本机离线阅读 {}，发布 {}",
+                status, report["data"]["published"]
+            );
+        }
+        if let Some(q) = report["confirmations"]
+            .as_array()
+            .and_then(|qs| qs.iter().find(|q| q["subject"] == "offlineRead"))
+        {
+            eprintln!(
+                "{} 追加 --confirm {}={}。",
+                history::safe(q["question"].as_str().unwrap()),
+                q["id"].as_str().unwrap(),
+                q["options"][2]["value"].as_str().unwrap()
+            );
+        }
+    }
+    if let Some(c) = report["confirmations"]
+        .get(0)
+        .filter(|q| q["subject"] != "offlineRead")
+    {
         let d = &report["data"];
         eprintln!(
             "{} 风险 {}，未检查 {}。候选 {}，跳过 {}，遮盖后仅供查询 {}。",
@@ -554,7 +625,9 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     } else if req.command != "backup" {
         println!("{}", history::terminal(&report["data"]));
     } else if report["data"]["published"] == false && report.get("results").is_none() {
-        eprintln!("{}", report["error"].as_str().unwrap());
+        if let Some(error) = report["error"].as_str() {
+            eprintln!("{error}");
+        }
     } else {
         let d = &report["data"];
         if let Some(snapshot) = d["snapshotId"].as_str() {
