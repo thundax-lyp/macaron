@@ -510,6 +510,33 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
 }
 #[cfg(target_os = "macos")]
 mod preview;
+#[cfg(target_os = "macos")]
+fn next_read_step(project: &str, status: Option<&str>) -> String {
+    let prefix = match status {
+        Some("granted") => return "已授权，可用 snapshot list 选择快照。".into(),
+        Some("failed") => "阅读授权失败，不能据此断源。请重新核对范围。",
+        _ => "备份不代表已获阅读许可。若已有许可，可用 snapshot list 核对。",
+    };
+    format!("{prefix}需要许可时使用 backup --project {project} --offline-read grant 并确认。")
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn reading_guidance_requires_positive_grant() {
+    for state in [None, Some("unchanged"), Some("failed")] {
+        let line = next_read_step("project", state);
+        assert!(!line.contains("已授权"));
+        assert!(line.contains("--project project --offline-read grant"));
+        assert_eq!(line.contains("授权失败"), state == Some("failed"));
+    }
+    let line = next_read_step("project", Some("granted"));
+    assert!(
+        line.contains("已授权")
+            && line.contains("snapshot list")
+            && !line.contains("--offline-read")
+    );
+}
+
 pub fn run(req: Request) -> Result<u8, &'static str> {
     if req.command == "backup"
         && req.options.contains_key("project")
@@ -653,7 +680,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             }
             #[cfg(target_os = "macos")]
             if let Some(project) = d["projectId"].as_str() {
-                println!("已授权可用 snapshot list。需要许可时使用 backup --project {project} --offline-read grant 并确认。");
+                println!("{}", next_read_step(project, d["offlineRead"].as_str()));
             }
             println!(
                 "本地备份  快照 {snapshot}  变更 {}  跳过 {}",
