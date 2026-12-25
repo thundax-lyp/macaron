@@ -308,7 +308,10 @@ version = "0.1.0-dev"
 dependencies = [
  "getrandom",
  "httparse",
+ "libc",
  "macaron-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

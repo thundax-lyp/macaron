@@ -209,9 +209,26 @@ pub struct Selection<'a> {
 
 // Hold the same configuration lock across token consumption, native
 // enumeration and save. An unavailable source cannot resurrect a reply.
-fn begin(home: &Path, answer: Option<&str>) -> Result<File> {
+fn read_setup(path: &Path) -> Result<Value> {
+    ensure_file(path)?;
+    let raw = fs::read(path).map_err(|_| STATE)?;
+    let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
+    if c.to_string().as_bytes() != raw {
+        return Err(STALE);
+    }
+    Ok(c)
+}
+fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<File> {
     let dir = home.join(".macaron");
     let guard = lock(&dir)?;
+    // Never invalidate another launcher's prompt before checking its target.
+    if let Some(target) = requested {
+        let saved = read_setup(&dir.join("setup.json"))?;
+        if saved["target"].as_str().map(Path::new).map(Path::as_os_str) != Some(target.as_os_str())
+        {
+            return Err(STALE);
+        }
+    }
     let pending = dir.join("bind.pending");
     if let Some(answer) = answer {
         let (id, action) = answer.split_once('=').ok_or(STALE)?;
@@ -238,7 +255,17 @@ pub fn bind_project(
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    let guard = begin(home, answer)?;
+    bind_project_at(home, None, key, answer, enumerate)
+}
+/// Native services pin the launch target for proposals, replies and cancellation.
+pub fn bind_project_at(
+    home: &Path,
+    requested: Option<&Path>,
+    key: Comparison,
+    answer: Option<&str>,
+    enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
+) -> Result<Outcome> {
+    let guard = begin(home, answer, requested)?;
     let (source, project) = enumerate()?;
     selected(
         home,
@@ -273,7 +300,7 @@ pub fn select(
     let guard = if choice.sync.is_some() {
         lock(&home.join(".macaron"))?
     } else {
-        begin(home, choice.answer)?
+        begin(home, choice.answer, None)?
     };
     selected(home, source, key, choice, guard)
 }
@@ -334,13 +361,10 @@ fn configure_inner(
         return Ok(Outcome::Legacy);
     }
     let saved = if config_lock.is_some() && !absent(&path)? {
-        ensure_file(&path)?;
-        let raw = fs::read(&path).map_err(|_| STATE)?;
-        let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
-        if c.to_string().as_bytes() != raw || answer.is_some() {
+        if answer.is_some() {
             return Err(STALE);
         }
-        Some(c)
+        Some(read_setup(&path)?)
     } else {
         if config_lock.is_some() && !open(&dir)?.is_empty().map_err(|_| STATE)? {
             return Err(STATE);
@@ -643,4 +667,86 @@ impl Context<'_> {
         }
         Ok(Outcome::Saved(data))
     }
+}
+
+/// Pin the configuration lock through the last observation. Recheck directory
+/// identities and the saved grant before every history request.
+pub fn preview<T: crate::provider::Transport>(
+    home: &Path,
+    source: &Path,
+    key: Comparison,
+    sync: &str,
+    client: &crate::provider::Client<T>,
+) -> std::result::Result<Value, crate::capture::Gap> {
+    use crate::capture::{Candidate, Gap};
+    let Outcome::Saved(config) =
+        configure(home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
+    else {
+        return Err(Gap::InvalidScope);
+    };
+    let mut matches = config["bindings"]
+        .as_array()
+        .ok_or(Gap::InvalidScope)?
+        .iter()
+        .filter(|b| b["syncId"] == sync);
+    let binding = matches.next().ok_or(Gap::InvalidScope)?;
+    if matches.next().is_some() {
+        return Err(Gap::InvalidScope);
+    }
+    let id = binding["nativeProject"].as_str().ok_or(Gap::InvalidScope)?;
+    let dir = home.join(".macaron");
+    let guard = lock(&dir).map_err(|_| Gap::InvalidScope)?;
+    let project = client.preview_project(id, |row| {
+        let roots = row["roots"].as_array().ok_or(Gap::Changed)?;
+        if roots.len() != 1 || roots[0]["path"] != binding["roots"][0] {
+            return Err(Gap::Changed);
+        }
+        let project = Candidate {
+            id: id.into(),
+            name: row["name"].as_str().ok_or(Gap::Changed)?.into(),
+            roots: vec![roots[0]["path"].as_str().ok_or(Gap::Changed)?.into()],
+        };
+        let now = dir.symlink_metadata().map_err(|_| Gap::Changed)?;
+        let old = guard.metadata().map_err(|_| Gap::Changed)?;
+        if (now.dev(), now.ino()) != (old.dev(), old.ino()) {
+            return Err(Gap::Changed);
+        }
+        let selected = selected(
+            home,
+            source,
+            key,
+            Selection {
+                project: &project,
+                sync: Some(sync),
+                answer: None,
+            },
+            guard.try_clone().map_err(|_| Gap::Changed)?,
+        )
+        .map_err(|_| Gap::InvalidScope)?;
+        if !matches!(selected, Outcome::Saved(_)) {
+            return Err(Gap::InvalidScope);
+        }
+        Ok(())
+    })?;
+    let mut counts = [0usize; 4];
+    let mut turns = 0;
+    let mut archived = 0;
+    for h in &project.threads {
+        archived += usize::from(h.archived == Some(true));
+        turns += h.turns.len();
+        for entry in h.entries.iter().flatten() {
+            counts[match entry["item"]["type"].as_str() {
+                Some("userMessage") => 0,
+                Some("agentMessage") => 1,
+                Some(
+                    "commandExecution" | "mcpToolCall" | "dynamicToolCall" | "webSearch"
+                    | "fileChange",
+                ) => 2,
+                _ => 3,
+            }] += 1;
+        }
+    }
+    Ok(
+        json!({"active":project.threads.len()-archived,"archived":archived,"turns":turns,"users":counts[0],"answers":counts[1],"tools":counts[2],"other":counts[3],"items":counts.iter().sum::<usize>()}),
+    )
 }

@@ -387,7 +387,13 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     Some(report)
 }
+#[cfg(target_os = "macos")]
+mod preview;
 pub fn run(req: Request) -> Result<u8, &'static str> {
+    #[cfg(target_os = "macos")]
+    if req.command == "backup" && req.options.contains_key("dry-run") {
+        return preview::run(req);
+    }
     if !matches!(
         req.command,
         "backup" | "thread read" | "snapshot list" | "thread list"

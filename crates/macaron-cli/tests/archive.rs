@@ -87,6 +87,16 @@ impl Home {
         self.host_sample("history-default", answer, threads, true)
     }
     fn host_sample(&self, title: &str, answer: &str, threads: &[&str], image: bool) {
+        self.host_at(title, answer, threads, image, |_| 7)
+    }
+    fn host_at(
+        &self,
+        title: &str,
+        answer: &str,
+        threads: &[&str],
+        image: bool,
+        updated: fn(&str) -> i64,
+    ) {
         let mut script = String::from("#!/bin/sh\nset -eu\n");
         let mut n = 0;
         let mut send = |method: &str, result: Value| {
@@ -102,7 +112,7 @@ impl Home {
         );
         send("initialized", Value::Null);
         let page = |rows: Value| json!({"nextCursor":null,"data":rows});
-        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":updated(t),"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
         for _ in 0..2 {
             send(
                 "project/list",

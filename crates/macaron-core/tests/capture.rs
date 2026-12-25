@@ -360,3 +360,164 @@ fn candidates_fail_closed() {
     ));
     assert_eq!(sent.borrow().len(), 2);
 }
+
+fn preview_rows() -> Vec<Value> {
+    let project = last(json!([{"id":"p","updatedAt":1}]));
+    let row = thread("p", "selected", "cli");
+    let list = || {
+        vec![
+            project.clone(),
+            last(json!([row])),
+            project.clone(),
+            last(json!([])),
+        ]
+    };
+    let read = json!({"thread":row});
+    let mut t = turn("question");
+    t["items"][1]["type"] = json!("commandExecution");
+    let pass = || {
+        vec![
+            project.clone(),
+            read.clone(),
+            project.clone(),
+            read.clone(),
+            last(json!([t])),
+            project.clone(),
+            read.clone(),
+            page(
+                json!([{"turnId":"question","item":t["items"][0]}]),
+                Some("more"),
+            ),
+            project.clone(),
+            read.clone(),
+            last(json!([{"turnId":"question","item":t["items"][1],"future":42}])),
+            project.clone(),
+            read.clone(),
+            json!({"thread":{"id":"selected","projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"historyMode":"legacy","turns":[t]}}),
+        ]
+    };
+    [
+        vec![project.clone()],
+        list(),
+        pass(),
+        list(),
+        pass(),
+        list(),
+        vec![project],
+    ]
+    .concat()
+}
+
+#[test]
+fn bounded_preview_keeps_future_fields_and_checks_each_body() {
+    let server = rpc(preview_rows());
+    let sent = server.sent.clone();
+    let client = Client::connect_capture(server).unwrap();
+    let result = client.preview_project("p", |_| Ok(())).unwrap();
+    let h = &result.threads[0];
+    assert_eq!(h.turns[0]["future"]["v"], 42);
+    assert_eq!(h.entries[0][1]["future"], 42);
+    assert_eq!(h.entries[0][1]["item"]["type"], "commandExecution");
+    let calls = sent.borrow();
+    for (i, r) in calls.iter().enumerate() {
+        if r["method"] == "thread/list" {
+            assert_eq!(r["params"]["projectId"], "p");
+        }
+        if r["method"] == "thread/turns/list"
+            || r["method"] == "thread/items/list"
+            || r["params"]["includeTurns"] == true
+        {
+            assert_eq!(calls[i - 1]["method"], "thread/read");
+            assert_eq!(calls[i - 1]["params"]["includeTurns"], false);
+            assert_eq!(calls[i - 1]["params"]["threadId"], "selected");
+        }
+    }
+}
+#[test]
+fn moved_thread_or_revoked_grant_stops_before_next_body() {
+    for index in [6, 8, 11, 14, 17] {
+        let mut rows = preview_rows();
+        rows[index]["thread"]["projectId"] = json!("other");
+        let server = rpc(rows);
+        let sent = server.sent.clone();
+        let client = Client::connect_capture(server).unwrap();
+        assert_eq!(
+            client.preview_project("p", |_| Ok(())),
+            Err(Gap::WrongIdentity)
+        );
+        assert_eq!(sent.borrow().len(), index + 3);
+    }
+    let server = rpc(preview_rows());
+    let sent = server.sent.clone();
+    let client = Client::connect_capture(server).unwrap();
+    let count = std::cell::Cell::new(0);
+    assert_eq!(
+        client.preview_project("p", |_| {
+            count.set(count.get() + 1);
+            if count.get() == 5 {
+                Err(Gap::InvalidScope)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Gap::InvalidScope)
+    );
+    assert!(!sent
+        .borrow()
+        .iter()
+        .any(|r| r["method"] == "thread/turns/list"));
+}
+#[test]
+fn preview_rejects_lost_pages_and_scope_drift() {
+    for index in [2, 4, 9, 12, 15] {
+        let mut rows = preview_rows();
+        rows[index].as_object_mut().unwrap().remove("nextCursor");
+        let client = Client::connect_capture(rpc(rows)).unwrap();
+        assert!(matches!(
+            client.preview_project("p", |_| Ok(())),
+            Err(Gap::Cursor(_))
+        ));
+    }
+    let mut rows = preview_rows();
+    rows[12]["nextCursor"] = Value::Null;
+    let client = Client::connect_capture(rpc(rows)).unwrap();
+    assert_eq!(
+        client.preview_project("p", |_| Ok(())),
+        Err(Gap::MissingHistory)
+    );
+    let mut rows = preview_rows();
+    rows[20] = last(json!([]));
+    let client = Client::connect_capture(rpc(rows)).unwrap();
+    assert_eq!(client.preview_project("p", |_| Ok(())), Err(Gap::Changed));
+}
+
+#[test]
+fn invalid_first_page_is_the_last_request() {
+    let mut excess = Vec::new();
+    for (i, field, value) in [
+        (2, "projectId", json!("other")),
+        (9, "itemsView", json!("summary")),
+        (12, "turnId", json!("other")),
+        (12, "item", json!({"id":"wrong","type":"userMessage"})),
+        (12, "outputDeferred", json!(true)),
+    ] {
+        let mut rows = preview_rows();
+        rows[i]["data"][0][field] = value;
+        rows[i]["nextCursor"] = json!("more");
+        let server = rpc(rows);
+        let sent = server.sent.clone();
+        let client = Client::connect_capture(server).unwrap();
+        assert!(client.preview_project("p", |_| Ok(())).is_err());
+        let calls = sent.borrow();
+        let method = match i {
+            2 => "thread/list",
+            9 => "thread/turns/list",
+            _ => "thread/items/list",
+        };
+        assert_eq!(calls[i + 2]["method"], method);
+        if calls.len() != i + 3 {
+            excess.push((field, calls.len(), i + 3));
+        }
+    }
+    assert!(excess.is_empty(), "{excess:?}");
+}

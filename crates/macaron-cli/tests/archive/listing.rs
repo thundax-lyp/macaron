@@ -167,3 +167,44 @@ fn snapshot_list_skips_unrelated_manifests_but_requires_catalog() {
     h.run("snapshot list", 1);
     h.run("snapshot list --project other", 1);
 }
+
+#[test]
+fn threads_sort_by_update_before_id_across_pages() {
+    let h = Home::new();
+    let ids = ["a", "b", "c"];
+    h.configure(&ids, &[]);
+    h.host_at("history", "by-id", &ids, false, |id| match id {
+        "a" => 7,
+        "b" => 9,
+        _ => 8,
+    });
+    let saved = h.run(BACKUP, 0);
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let snapshot = saved["data"]["snapshotId"].as_str().unwrap();
+    let cmd = format!("thread list --snapshot {snapshot} --limit 1");
+    let mut page = h.run(&cmd, 0);
+    for (id, second) in [("b", 9), ("c", 8), ("a", 7)] {
+        let rows = page["data"]["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["threadId"], id);
+        assert_eq!(row["updatedAt"], format!("1970-01-01T00:00:0{second}Z"));
+        let t = row["threadId"].as_str().unwrap();
+        let version = &row["versions"][0];
+        let s = version["snapshotId"].as_str().unwrap();
+        let r = version["versionId"].as_str().unwrap();
+        assert_eq!([s, r], [snapshot, snapshot]);
+        let read = h.run(&format!("thread read {t} --snapshot {s} --revision {r}"), 0);
+        assert_eq!(
+            read["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
+            format!("reply-{id}")
+        );
+        let cursor = &page["data"]["nextCursor"];
+        if id == "a" {
+            assert!(cursor.is_null());
+        } else {
+            page = h.run(&format!("{cmd} --cursor {}", cursor.as_str().unwrap()), 0);
+        }
+    }
+}

@@ -76,16 +76,36 @@ fn items(row: &Value) -> Checked<&Vec<Value>> {
 }
 
 impl<T: Transport> Client<T> {
-    fn pages(&self, method: &'static str, mut args: Value) -> Checked<Vec<Value>> {
+    fn pages(&self, method: &'static str, args: Value) -> Checked<Vec<Value>> {
+        self.guarded_pages(method, args, &|| Ok(()), |_, _, _| Ok(()))
+    }
+    fn guarded_pages(
+        &self,
+        method: &'static str,
+        mut args: Value,
+        check: &dyn Fn() -> Checked<()>,
+        mut validate: impl FnMut(usize, &[Value], bool) -> Checked<()>,
+    ) -> Checked<Vec<Value>> {
         let mut cursors = HashSet::new();
         let mut rows = Vec::new();
         let mut ids = HashSet::new();
         args["limit"] = json!(50);
         for _ in 0..10000 {
+            check()?;
             let page = self
                 .inspect(method, args.clone())
                 .map_err(|_| Gap::Unavailable(method))?;
             let data = page["data"].as_array().ok_or(Gap::Malformed(method))?;
+            let more = match page.get("nextCursor") {
+                Some(Value::Null) => false,
+                Some(Value::String(next))
+                    if !next.is_empty() && !data.is_empty() && cursors.insert(next.clone()) =>
+                {
+                    true
+                }
+                _ => return Err(Gap::Cursor(method)),
+            };
+            validate(rows.len(), data, more)?;
             for row in data {
                 let entity = if method == "thread/items/list" {
                     &row["item"]
@@ -97,15 +117,10 @@ impl<T: Transport> Client<T> {
                 }
                 rows.push(row.clone());
             }
-            match page.get("nextCursor") {
-                Some(Value::Null) => return Ok(rows),
-                Some(Value::String(next))
-                    if !next.is_empty() && !data.is_empty() && cursors.insert(next.clone()) =>
-                {
-                    args["cursor"] = json!(next);
-                }
-                _ => return Err(Gap::Cursor(method)),
+            if !more {
+                return Ok(rows);
             }
+            args["cursor"] = page["nextCursor"].clone();
         }
         Err(Gap::Cursor(method))
     }
@@ -171,6 +186,7 @@ impl<T: Transport> Client<T> {
                         key,
                         reverse,
                         Some((archived, &row)),
+                        None,
                     )?);
                 }
             }
@@ -179,7 +195,7 @@ impl<T: Transport> Client<T> {
                     if !seen.insert(key.to_owned()) {
                         return Err(Gap::WrongIdentity);
                     }
-                    threads.push(self.history(scope.project, key, reverse, None)?);
+                    threads.push(self.history(scope.project, key, reverse, None, None)?);
                 }
             }
             output.push(Project {
@@ -197,6 +213,7 @@ impl<T: Transport> Client<T> {
         key: &str,
         reverse: bool,
         listed: Option<(bool, &Value)>,
+        authorize: Option<&dyn Fn() -> Checked<()>>,
     ) -> Checked<History> {
         let read = |full: bool| {
             let reply = self
@@ -243,11 +260,36 @@ impl<T: Transport> Client<T> {
         }
         // Cross-check the opposite pagination boundary on the second scan.
         let reverse = reverse && metadata["historyMode"] == "paginated";
-        let mut turns = self.pages(
+        let check = || {
+            if let Some(authorize) = authorize {
+                authorize()?;
+                if read(false)? != metadata {
+                    return Err(Gap::Changed);
+                }
+            }
+            Ok(())
+        };
+        let mut turns = self.guarded_pages(
             "thread/turns/list",
             json!({
                 "threadId":key,"sortDirection":if reverse {"desc"}else{"asc"},"itemsView":"full","deferImages":false
             }),
+            &check,
+            |_, data, _| {
+                for turn in data {
+                    if turn.get("itemsView").is_some_and(|v| v != "full")
+                        || !turn["metadata"]["nextCursor"].is_null()
+                        || !matches!(
+                            turn["status"].as_str(),
+                            Some("completed" | "failed" | "interrupted")
+                        )
+                    {
+                        return Err(Gap::PartialView);
+                    }
+                    items(turn)?;
+                }
+                Ok(())
+            },
         )?;
         if reverse {
             turns.reverse()
@@ -257,34 +299,33 @@ impl<T: Transport> Client<T> {
         }
         let mut entries = Vec::new();
         for turn in &turns {
-            if turn.get("itemsView").is_some_and(|v| v != "full")
-                || !turn["metadata"]["nextCursor"].is_null()
-                || !matches!(
-                    turn["status"].as_str(),
-                    Some("completed" | "failed" | "interrupted")
-                )
-            {
-                return Err(Gap::PartialView);
-            }
             let tid = id(turn)?;
-            let page = self.pages(
+            let expected = items(turn)?;
+            let page = self.guarded_pages(
                 "thread/items/list",
                 json!({
                     "threadId":key,"turnId":tid,"sortDirection":"asc","deferImages":false
                 }),
+                &check,
+                |offset, data, more| {
+                    let end = offset + data.len();
+                    if end > expected.len() || more != (end < expected.len()) {
+                        return Err(Gap::MissingHistory);
+                    }
+                    for (entry, item) in data.iter().zip(&expected[offset..end]) {
+                        if entry["turnId"] != tid
+                            || &entry["item"] != item
+                            || !item["type"].is_string()
+                        {
+                            return Err(Gap::MissingHistory);
+                        }
+                        if entry.get("outputDeferred").is_some_and(|v| v != false) {
+                            return Err(Gap::PartialView);
+                        }
+                    }
+                    Ok(())
+                },
             )?;
-            let expected = items(turn)?;
-            if page.len() != expected.len() {
-                return Err(Gap::MissingHistory);
-            }
-            for (entry, item) in page.iter().zip(expected) {
-                if entry["turnId"] != tid || &entry["item"] != item || !item["type"].is_string() {
-                    return Err(Gap::MissingHistory);
-                }
-                if entry.get("outputDeferred").is_some_and(|v| v != false) {
-                    return Err(Gap::PartialView);
-                }
-            }
             entries.push(page);
         }
         let legacy = match metadata.get("historyMode").map(Value::as_str) {
@@ -292,6 +333,7 @@ impl<T: Transport> Client<T> {
             Some(Some("paginated")) => false,
             _ => return Err(Gap::PartialView),
         };
+        check()?;
         let mut end = read(legacy)?;
         let hydrated = std::mem::replace(&mut end["turns"], json!([]));
         if end != metadata {
@@ -400,6 +442,82 @@ impl<T: Transport> Client<T> {
         Ok(Candidates {
             items: items.into_iter().skip(start).take(limit).collect(),
             next,
+        })
+    }
+}
+
+impl<T: Transport> Client<T> {
+    /// Only the observed set is checked. A stable omission is undetectable.
+    pub fn preview_project(
+        &self,
+        project: &str,
+        authorize: impl Fn(&Value) -> Checked<()>,
+    ) -> Checked<Project> {
+        let current = || {
+            self.pages("project/list", json!({}))?
+                .into_iter()
+                .find(|p| p["id"] == project)
+                .ok_or(Gap::MissingProject)
+        };
+        let metadata = current()?;
+        if !metadata["updatedAt"].is_i64() || project.trim().is_empty() {
+            return Err(Gap::InvalidScope);
+        }
+        authorize(&metadata)?;
+        let check = || {
+            if current()? != metadata {
+                return Err(Gap::Changed);
+            }
+            authorize(&metadata)
+        };
+        let discover = || {
+            let mut seen = HashSet::new();
+            let mut result = Vec::new();
+            for archived in [false, true] {
+                let rows = self.guarded_pages(
+                    "thread/list",
+                    json!({
+                        "projectId":project,"archived":archived,"modelProviders":[],
+                        "sourceKinds":SOURCES
+                    }),
+                    &check,
+                    |_, data, _| {
+                        for row in data {
+                            if row["projectId"] != project || !seen.insert(id(row)?.to_owned()) {
+                                return Err(Gap::WrongIdentity);
+                            }
+                        }
+                        Ok(())
+                    },
+                )?;
+                result.extend(rows.into_iter().map(|row| (archived, row)));
+            }
+            Ok(result)
+        };
+        let rows = discover()?;
+        let scan = |reverse| {
+            rows.iter()
+                .map(|(archived, row)| {
+                    check()?;
+                    self.history(
+                        project,
+                        id(row)?,
+                        reverse,
+                        Some((*archived, row)),
+                        Some(&check),
+                    )
+                })
+                .collect::<Checked<Vec<_>>>()
+        };
+        let threads = scan(false)?;
+        if discover()? != rows || scan(true)? != threads || discover()? != rows {
+            return Err(Gap::Changed);
+        }
+        check()?;
+        Ok(Project {
+            metadata,
+            requested_sources: SOURCES,
+            threads,
         })
     }
 }
