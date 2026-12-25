@@ -303,3 +303,26 @@ pnpm check:rust、pnpm build:rust、pnpm run test:rust 通过。主测试 187 �
 | 合成定向 | 2 | 314c8107-4298-4cf4-b804-8b1bf8e9db4b | 6b57141032b6563c579751a9fde86137a76ef14013964ba88740971b3b281eca |
 | 合成工作区 | 1、3 | 450e8c58-bd20-454e-956d-60b03e8f200c | 684e15a9ea5979081f831aaa2e39b6f13de7188028f322f5aa30f3f6fb9360bc |
 | 合成工作区 | 2 | f286aec7-5abf-4180-a151-2db3e7fa1e2f | cc472ca0436d2721945beccec5a2dd983a2cbfdf22cb1452a588de3b287136fd |
+
+### Linux c1d4bc2 历史补验
+
+REL-02-01，E 核对 c1d4bc2223146b917dc34c564b961c4355727052 解包树一致，合成 stdio 与真实 CLI、Core、Local 通过上轮断言。未测新增回执用途及官方宿主。权限、锁、封闭后拒绝、缺引用、外来对象、连续取回及重开通过。pnpm check:repo 2107 链接通过，pnpm run test:rust 170 通过、0 失败、3 忽略、8 组零测试，另有读回 1 通过。crates/ 下 cargo test -p macaron-core --test backup denied_after_first_seal -- --nocapture 和 cargo test -p macaron-cli --test projects synthetic_local -- --nocapture 各 1 通过，独立读回 1 通过。列表两版各一个会话，均遮盖，各 2 条记录，first → second → first，旧版摘要一致。清单 SHA-256 依次为 ab3a4ba07189ddf5dabaf4f00b817f004ddd4fcb1c229477669fdc4e072ba574、554d4e66397028ce7cf01c33a20834de5a9a713fa82a5c6fe935943ea500227a。
+
+## 17. 2026-12-25 LA08 回执用途
+
+REL-02-01，macOS 两种来源复跑[上轮断言](#16-2026-12-25-la08-连续取回)。原确认首次修复、连续取回及普通调用补记后再取回均保留用途限制，错误确认拒绝，目标不变。 本层通过，Linux 新版待验，正式验收受阻。
+
+独审第 2 轮 P2 在 c1d4bc2 加断言后复现，synthetic_local 首次取回 queryOnly 为 null，预期 1。新增混合样本第一次运行遗漏还原阶段，部分完成用例实际退出 0，恢复阶段 2 后复跑通过。代码提交 56d4c6af0237b71dc718eacf697c78e2d02c5ad0，Git 树 7fe43f6cb10eb594ed1688d9b692319d9e023d0d，crates 树 e57e45128143db4e9f0334f4707f3dde798c702a。相对 7caed97 非空生产 863 行、测试 701 行，较预算多 418、366 行。
+
+沿用上轮环境、隔离输入与命令。空 PATH 和分页失败分别截帧，JSON 及无 --json 终端独立修复，连续重试与普通调用先补记后取回均退出 0，遮盖 1 个，仅供查询不可恢复，恢复资格待核验 0 个。合成阶段 4 另加普通会话，分别为 1 和 1。部分完成回执两种输出均退出 1 并说明跳过，日志复原，目标字节不变。未验证 Linux 新版及原生恢复。
+
+pnpm check:rust、pnpm build:rust、pnpm run test:rust 通过。主测试 187 通过，0 失败，5 忽略，6 个零测试目标，另计读回 1 通过。定向 synthetic_local、官方 bind_local 及各自读回子进程各 1 通过。两版各 2 条记录。
+
+| 来源 | 顺序 | 快照 ID | 清单 SHA-256 |
+|---|---|---|---|
+| 官方 | 1、3 | 035f778c-49cf-464a-9eb1-c92495169353 | 222d040bc8869071a839d60f53b01673e24adf61197a3f44e26617744a694a70 |
+| 官方 | 2 | 48ca0ac9-6572-4202-84e7-788bfc4849ff | e30f99bcb31aabacb7319a1666fdbfe3ebdd1b1a7644312486635494a490b6ea |
+| 合成定向 | 1、3 | dae6a7a7-ce01-4074-a014-84149025a7ed | 5814117237cfa9b81f5c5d3eae7f673969899c6e6f506d94b7b2796ad43ebe71 |
+| 合成定向 | 2 | cc2c481e-33df-4221-ba74-1d0bc5064899 | 023f79089a9ece7464784011555e1084fb9c143d928f6f96f3c2d992de84b206 |
+| 合成工作区 | 1、3 | d4a5da2f-dccc-439b-afc7-9e5849cedcdb | 20fb0217064b3930c1f1c68eedd40433c853dd2ee5ca4b9ba2813c6b7c30d2db |
+| 合成工作区 | 2 | e9fb14b3-057f-4952-aaff-1d2ec355ae8d | a5b2b34fedcb45a36234f7f785cbc9fdc0e88b3070f0d7b46aaa0c1350ffe349 |
