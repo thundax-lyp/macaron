@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](#4-2026-12-25-la09-独立撤销线程授权) | 正式配置、RPC 跨项目及共享附件 |
+| QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](#4-2026-12-25-la09-独立撤销线程授权)。[新旧配置并存时拒读旧快照](#5-2026-12-25-la09-配置隔离) | 正式配置、RPC 跨项目及共享附件 |
 | QRY-04-02 | 锁定仓库 | 受阻 | 未执行 | 补加密、缓存与索引验证 |
 | QRY-04-03 | 模型授权 | 受阻 | 未执行 | 核对模型输入和独立用户权限 |
 
@@ -38,3 +38,11 @@ QRY-04-01，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-q
 整合提交、配置复用后、最终补充 protection 断源正向对照后三轮均执行 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup --test projects`、`pnpm run test:rust`，均退出 0。三轮断网 archive 各 10 项通过，backup 分别 21、20、20 项通过，含 #39 五项 local_review 复核。合并上述两项 Core 用例后总数减少 1。工作区含专项分别 155、154、154 项通过，均 0 失败、2 忽略（owned_service、official_projects）。projects 仅有忽略项。App Server 库、CLI 库和二进制、macOS setup 及三个文档测试目标各 0 项。
 
 #36 入口与 thread read 分开分派。本线未配置 LA03_CODEX，断网 `unshare -Urn codex --version` 返回 Mac VPN tunnel unavailable，退出 1，未运行真实宿主。配置复用后用本轮相同生产构建，在隔离 HOME、CODEX_HOME 和断网环境下执行 `crates/target/debug/macaron project list --json --limit 1`，PATH 前置不可执行文件，后置合成 stdio，连续两次 project/list 返回同一个项目。普通及加 --non-interactive 均退出 0，仅返回 p、same、根 /a/same 和空计数，无私有字段。加 --source archive 退出 1，无 data。仅验证 CLI 分派。正式配置、RPC 主测、真实宿主、跨用户和模型独立授权仍待验证，正式验收受阻。
+
+## 5. 2026-12-25 LA09 配置隔离
+
+QRY-04-01，Linux x86_64 单项目明文 Local。54ef57f 整合 988ea7a 后，最终 crates 树为 a4cf94b1d8d4b72640b63eabf52d9c7b3698cdb6。rustc 1.99.1、pnpm 12.15.0。根目录设独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。复跑由[归档用例](../../../crates/macaron-cli/tests/archive.rs)新建和回收私有 HOME、合成来源和存储。
+
+沿用第 4 轮无附件双线程。备份退出 0，移走来源、替换合成程序，独立进程按回执读取 a 得 first。保留有效 local.json，新增权限 0600 的 setup.json，仅含 version=2 和 bound=false。预期拒绝该已知版本。仅拼接入口时运行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`，标题或正文保护断言失败 1 项，退出 101。改为持锁确认 setup.json 不存在后才允许旧授权，同命令 1 项通过。最终专项中该请求退出 1，完整 JSON 与未知版本一致，无 data，stderr 为空，目录文件名和字节不变。移除新配置后只撤销 a，a 仍拒读，b 可读。空身份目录未创建身份，启动标记未出现。跨项目、图片撤权、旧句柄和续页拒绝均通过。
+
+`pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup --test setup` 均退出 0。断网 archive 9、backup 20 项通过，setup 0 项。两次 `pnpm run test:rust` 各通过 153 项（含专项），0 失败，忽略 owned_service 和 official_projects。App Server 库、CLI 库与二进制、setup 和三个文档测试目标均为零测试，projects 仅有忽略项。Linux 验证配置文件冲突时的拒读。macOS 初始化和 legacy_summary 未执行，正式授权、RPC、真实宿主和模型隔离仍待验证，验收受阻。

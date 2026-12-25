@@ -74,7 +74,7 @@ fn empty(path: &Path, uid: u32) -> Option<bool> {
     }
     Some(empty)
 }
-fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
+pub fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
     let path = dir.join("comparison");
     let checksum = |k: &[u8]| ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256;
     if new {
@@ -129,6 +129,35 @@ fn decide(req: &Request, notice: &macaron_core::review_a::Notice) -> Decision {
     }
     Decision::Confirm
 }
+fn legacy_only(dir: &Path) -> Option<()> {
+    // As in setup, conflicting configuration must never imply a legacy grant.
+    (dir.join("setup.json").symlink_metadata().err()?.kind() == io::ErrorKind::NotFound)
+        .then_some(())
+}
+fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
+    // Canonical encoding rejects duplicate keys as well as ambiguous settings.
+    let canonical = c.to_string();
+    if canonical != std::str::from_utf8(raw).ok()?.trim()
+        || c.as_object()?.len() != 8
+        || c["version"] != 1
+        || c["confirmMasked"] != true
+    {
+        return None;
+    }
+    let dataset = c["dataset"].as_str()?;
+    let sync = c["syncId"].as_str()?;
+    let project = c["nativeProject"].as_str()?;
+    let _target = c["target"].as_str()?;
+    let threads = ids(&c["threads"])?;
+    let images = ids(&c["inlineImages"])?;
+    if ![dataset, sync, project].into_iter().all(valid)
+        || threads.is_empty()
+        || images.iter().any(|t| !threads.contains(t))
+    {
+        return None;
+    }
+    Some(())
+}
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let publish = req.command == "backup";
     for (name, values) in &req.options {
@@ -159,30 +188,17 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         lock.try_lock_shared().ok()?;
         *guard = Some(lock);
     }
+    legacy_only(&dir)?;
     private(&path, owner, false)?;
     let raw = fs::read(&path).ok()?;
     let c: Value = serde_json::from_slice(&raw).ok()?;
-    // Canonical encoding rejects duplicate keys as well as ambiguous settings.
-    let canonical = c.to_string();
-    if canonical != std::str::from_utf8(&raw).ok()?.trim()
-        || c.as_object()?.len() != 8
-        || c["version"] != 1
-        || c["confirmMasked"] != true
-    {
-        return None;
-    }
+    validate_config(&c, &raw)?;
     let dataset = c["dataset"].as_str()?;
     let sync = c["syncId"].as_str()?;
     let project = c["nativeProject"].as_str()?;
     let target = c["target"].as_str()?;
     let threads = ids(&c["threads"])?;
     let images = ids(&c["inlineImages"])?;
-    if ![dataset, sync, project].into_iter().all(valid)
-        || threads.is_empty()
-        || images.iter().any(|t| !threads.contains(t))
-    {
-        return None;
-    }
     if publish {
         if req.options.get("project")?[0] != sync {
             return None;
@@ -432,4 +448,55 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         }
     }
     Ok(u8::from(report["success"] != true))
+}
+
+#[cfg(target_os = "macos")]
+pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
+    let dir = home.join(".macaron");
+    let lock = fs::File::open(&dir).ok()?;
+    lock.try_lock_shared().ok()?;
+    let owner = lock.metadata().ok()?.uid();
+    let path = dir.join("local.json");
+    legacy_only(&dir)?;
+    private(&path, owner, false)?;
+    let raw = fs::read(path).ok()?;
+    let c: Value = serde_json::from_slice(&raw).ok()?;
+    validate_config(&c, &raw)?;
+    let target = Path::new(c["target"].as_str()?);
+    let identity = dir.join("identity");
+    private(target, owner, true)?;
+    private(&identity, owner, true)?;
+    for (a, b) in [(source, target), (source, &dir), (&dir, target)] {
+        if !source.is_absolute() || a.starts_with(b) || b.starts_with(a) {
+            return None;
+        }
+    }
+    let blank = empty(target, owner)?;
+    let device = if empty(&identity, owner)? {
+        if !blank || dir.join("comparison").symlink_metadata().is_ok() {
+            return None;
+        }
+        None
+    } else {
+        let id = Device::open(Local::open(identity).ok()?)
+            .ok()?
+            .source()
+            .id();
+        key(
+            &dir,
+            owner,
+            false,
+            &json!([
+                id,
+                c["dataset"],
+                c["target"],
+                c["syncId"],
+                c["nativeProject"]
+            ]),
+        )?;
+        Some(id)
+    };
+    Some(
+        json!({"configured":true,"storage":"local","repository":"legacy","device":device,"encrypted":false,"bound":true,"redaction":"mask"}),
+    )
 }

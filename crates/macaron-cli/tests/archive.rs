@@ -110,9 +110,8 @@ impl Home {
             );
             send("thread/list", page(json!(rows)));
             for row in &rows {
-                let mut content = vec![
-                    json!({"type":"text","text":if answer=="clean" {"hello"} else {"password=SYNTHETIC"}}),
-                ];
+                let text = json!({"type":"text","text":if answer=="clean" {"hello"} else {"password=SYNTHETIC"}});
+                let mut content = vec![text];
                 if image {
                     content
                         .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));
@@ -366,12 +365,8 @@ fn corrupt_index_and_segment() {
 }
 
 #[test]
-fn missing_segment_with_intact_index() {
+fn missing_or_truncated_segment_with_intact_index() {
     check_damage(false, true);
-}
-
-#[test]
-fn truncated_segment_with_intact_index() {
     check_damage(true, true);
 }
 
@@ -381,6 +376,7 @@ fn check_damage(corrupt: bool, intact_index: bool) {
     h.host("first", &["a"]);
     let v = h.run(BACKUP, 0);
     let id = v["data"]["snapshotId"].as_str().unwrap();
+    let read = format!("thread read a --snapshot {id}");
     fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
     fs::remove_file(h.0.join("codex")).unwrap();
     let objects = files(&h.0.join("local"));
@@ -399,7 +395,6 @@ fn check_damage(corrupt: bool, intact_index: bool) {
     let messages = serde_json::from_value(part.messages["object"].clone()).unwrap();
     let messages = find(&messages);
     let segment = find(&part.segment);
-    let read = format!("thread read a --snapshot {id}");
     let unknown = h.run("thread read a --snapshot unknown", 1);
     assert!(unknown.get("data").is_none());
     let damage = |path: &Path| {
@@ -508,19 +503,26 @@ fn offline_denials_are_indistinguishable() {
     let denied = h.run("thread read a --snapshot unknown", 1);
     assert!(denied.get("data").is_none());
     assert_eq!(files(&h.0), before);
+    let reject = || {
+        let before = files(&h.0);
+        assert_eq!(h.run(&read, 1), denied);
+        assert_eq!(files(&h.0), before);
+    };
+    let setup = h.0.join(".macaron/setup.json");
+    fs::write(&setup, br#"{"bound":false,"version":2}"#).unwrap();
+    mode(&setup, 0o600);
+    reject();
+    fs::remove_file(setup).unwrap();
     h.configure(&["b"], &[]);
+    reject();
     let before = files(&h.0);
-    assert_eq!(h.run(&read, 1), denied);
-    assert_eq!(files(&h.0), before);
     h.run(&format!("thread read b --snapshot {id}"), 0);
     assert_eq!(files(&h.0), before);
     h.configure(&["a", "b"], &[]);
-    fs::rename(h.0.join(".macaron/identity"), h.0.join("saved")).unwrap();
     let empty = h.0.join(".macaron/identity");
+    fs::rename(&empty, h.0.join("saved")).unwrap();
     fs::create_dir(&empty).unwrap();
     mode(&empty, 0o700);
-    let before = files(&h.0);
-    assert_eq!(h.run(&read, 1), denied);
-    assert_eq!(files(&h.0), before);
+    reject();
     assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
 }
