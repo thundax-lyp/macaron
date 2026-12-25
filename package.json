@@ -6,6 +6,7 @@
     "scripts": {
         "build": "pnpm run build:rust && pnpm run build:ts",
         "build:rust": "cd crates && cargo build --workspace --locked",
+        "build:native": "node scripts/build/native.mjs",
         "build:ts": "pnpm -r run build",
         "check": "pnpm run check:repo && pnpm run check:rust && pnpm run check:ts",
         "check:rust": "cd crates && cargo fmt --all -- --check && cargo check --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings",

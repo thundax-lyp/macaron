@@ -318,8 +318,47 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     (arity && req.consistent()).then_some(req)
 }
 
+#[cfg(target_os = "macos")]
+fn guide(prefix: &str) {
+    println!("下列命令以 ./macaron 为前缀。尖括号替换为实际值，路径含空格请加引号。参数表列出可解析选项，可用范围见说明。");
+    if matches!(
+        prefix,
+        "" | "setup" | "project" | "project list" | "project bind"
+    ) {
+        println!("首次使用（同机单项目，需 PATH 中的 codex 支持实验接口，已有项目、唯一根目录和非空会话）
+  1 仅支持 Local 明文，遮盖仍可能遗漏敏感信息。需要加密请停止。另建私有空目录 mkdir -m 700 <目录>
+    setup --storage local --path <绝对路径> --encrypted false
+    核对后在原命令追加 --confirm <ID>=save。setup --json 查看状态。
+  2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
+    核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
+    }
+    if matches!(prefix, "" | "backup") {
+        println!(
+            "备份与许可（backup --help）
+  backup --project <同步ID> 默认遮盖，核对范围、风险和跳过项后重跑原命令
+    仅备份追加 --confirm <发布ID>=mask，不改变已有阅读许可
+    同时授权离线阅读再追加 --confirm <阅读ID>=grant。两项同次提交，阅读答复五分钟有效
+    单独管理用 backup --project <同步ID> --offline-read grant 或 revoke，按提示确认，不发布
+  仅采集获准的内嵌图片，可能漏采。部分成功请核对逐项结果，不能据此判断删除或保证可恢复。"
+        );
+    }
+    if prefix.is_empty() || prefix.starts_with("snapshot") || prefix.starts_with("thread") {
+        println!(
+            "已授权后可断源重启（保留 HOME 与仓库）
+  snapshot list 按时间选择所需快照，包括旧版。翻页保留条件追加 --cursor <游标>
+  thread list --snapshot <快照ID>
+  thread read <会话ID> --snapshot <同一快照ID>
+  thread turns <会话ID> --snapshot <同一快照ID>
+  thread items <会话ID> <轮次ID> --snapshot <同一快照ID>。附件仅展示引用，不执行历史操作。"
+        );
+    }
+    println!("分层帮助用 <命令> --help。退出 0 成功，1 待确认、部分完成或失败，2 参数错误。--json 结果读 stdout，诊断见 stderr。--non-interactive 不代答。");
+}
+
 fn help(prefix: &str) {
     println!("Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
+    #[cfg(target_os = "macos")]
+    guide(prefix);
     for &(cmd, usage, options) in TREE.iter().filter(|l| l.0.starts_with(prefix)) {
         print!("  {cmd} {usage}");
         for opt in options.split_whitespace() {

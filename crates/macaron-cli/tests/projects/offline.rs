@@ -53,7 +53,7 @@ fn exercise(other_project: bool) {
         fs::DirBuilder::new().mode(0o700).create(path).unwrap()
     }
     let cli = |args: &[&str], code: i32, json: bool| {
-        let bin = env!("CARGO_BIN_EXE_macaron");
+        let bin = &crate::binary();
         let mut command = if source.exists() {
             let mut c = Command::new(bin);
             c.env_clear().env("PATH", program.parent().unwrap());
@@ -77,14 +77,38 @@ fn exercise(other_project: bool) {
         for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
             assert!(!stdout.contains(bad) && !stderr.contains(bad))
         }
-        assert_eq!(out.status.code(), Some(code), "{} {}", args[0], args[1]);
+        assert_eq!(out.status.code(), Some(code), "{}", args[0]);
+        if args[0] == "backup" && !json && stderr.contains("追加 --confirm") {
+            assert!(stdout.is_empty() && stderr.contains("待确认"));
+        }
         if json {
-            serde_json::from_str(&stdout).unwrap()
+            let result: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(result["schemaVersion"], 1);
+            assert_eq!(result["success"], code == 0);
+            result
         } else {
             json!(format!("{stdout}{stderr}"))
         }
     };
     let run = |args: &[&str], code| cli(args, code, true);
+    for args in [
+        &["--help"][..],
+        &["backup", "--help"],
+        &["thread", "--help"],
+        &["setup", "--help"],
+    ] {
+        let help = cli(args, 0, false);
+        let help = text(&help);
+        if args.len() == 1 || args[0] == "backup" {
+            for term in ["仅备份", "=mask", "=grant", "--offline-read", "不发布"] {
+                assert!(help.contains(term));
+            }
+        }
+        if args.len() == 1 || args[0] == "thread" {
+            assert!(help.contains("旧版") && help.contains("thread read"));
+        }
+    }
+    assert!(!dir.exists() && files(&target).is_empty());
     let mut s = StdioServer::spawn(&program, &source).unwrap();
     rpc(
         &mut s,
@@ -106,11 +130,32 @@ fn exercise(other_project: bool) {
         "--encrypted",
         "false",
     ];
-    let save = answer(&run(&setup, 1), 0, "save");
+    assert_eq!(run(&["setup"], 0)["data"]["configured"], false);
+    let terminal_answer = |args: &[&str], action: &str| {
+        let prompt = cli(args, 1, false);
+        let value = text(&prompt)
+            .split_once("追加 --confirm ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .split('，')
+            .next()
+            .unwrap();
+        assert!(value.ends_with(action));
+        value.to_owned()
+    };
+    let save = terminal_answer(&setup, "=save");
     setup.extend(["--confirm", &save]);
     run(&setup, 0);
     let mut bind = vec!["project", "bind", text(&projects[0]), a.to_str().unwrap()];
-    let ok = answer(&run(&bind, 1), 0, "bind");
+    let projects_text = cli(&["project", "list"], 0, false);
+    assert!(
+        text(&projects_text).contains(text(&projects[0]))
+            && text(&projects_text).contains(a.to_str().unwrap())
+    );
+    let ok = terminal_answer(&bind, "=bind");
     bind.extend(["--confirm", &ok]);
     let selected = run(&bind, 0);
     let sync = text(&selected["data"]["syncId"]);
@@ -286,11 +331,18 @@ fn exercise(other_project: bool) {
             }
         }
     }
+    let bad = ["backup", "--project", sync, "--thread", "other"];
+    run(&bad, 2);
+    let invalid = cli(&bad, 2, false);
+    assert!(text(&invalid).contains("Invalid command"));
     let mut automatic = backup.to_vec();
     automatic.push("--non-interactive");
-    run(&automatic, 1);
+    let auto = run(&automatic, 1);
+    assert_eq!(auto["data"]["published"], false);
+    assert_eq!(initial, files(&target));
     denied(&list);
     let prompt = cli(&backup, 1, false);
+    assert!(text(&prompt).contains("待确认") && !text(&prompt).contains("均已跳过"));
     let replies: Vec<_> = text(&prompt)
         .split("追加 --confirm ")
         .skip(1)
@@ -565,7 +617,7 @@ fn exercise(other_project: bool) {
                     "(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))",
                     target
                 ),
-                env!("CARGO_BIN_EXE_macaron"),
+                &crate::binary(),
             ])
             .args(args)
             .arg("--json")

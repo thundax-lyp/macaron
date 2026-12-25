@@ -57,7 +57,7 @@ fn verify_path(mode: u32) {
     fs::set_permissions(base.join("codex"), fs::Permissions::from_mode(mode)).unwrap();
     let search = env::join_paths([base.as_path(), program.parent().unwrap()]).unwrap();
     let cli = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::binary())
             .env_clear()
             .env("HOME", &home)
             .env("CODEX_HOME", &home)
@@ -219,7 +219,7 @@ fn bind_local() {
         );
     }
     let cli = |args: &[&str], code: i32| {
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::binary())
             .env_clear()
             .env("HOME", &home)
             .env("CODEX_HOME", &source)
@@ -265,7 +265,7 @@ fn bind_local() {
     let bind = ["project", "bind", id, path];
     let old = token(cli(&bind, 1));
     let reply = |answer: &str, code| cli(&["project", "bind", id, path, "--confirm", answer], code);
-    let cancel = Command::new(env!("CARGO_BIN_EXE_macaron"))
+    let cancel = Command::new(crate::binary())
         .env_clear()
         .env("HOME", &home)
         .env("CODEX_HOME", base.join("offline"))
@@ -609,4 +609,8 @@ fn fixture(tool: bool) -> String {
         }
     });
     format!("http://{address}/v1")
+}
+
+fn binary() -> String {
+    env::var("ENT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_macaron").to_owned())
 }
