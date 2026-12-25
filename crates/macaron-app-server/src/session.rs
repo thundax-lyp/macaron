@@ -11,6 +11,9 @@ pub enum Scope {
 /// Server-side route keys independent of wire names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
+    Handshake,
+    ListProjects,
+    SelectProject,
     TestStorage,
     PreviewConfig,
     SaveConfig,

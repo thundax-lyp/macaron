@@ -6,6 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| QRY-04-01 | macOS 本机 RPC | 受阻 | [LA12](#6-2026-12-25-la12) 错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。 | 补历史内容、模型授权与撤权缓存 |
 | QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](#4-2026-12-25-la09-独立撤销线程授权)。[新旧配置并存时拒读旧快照](#5-2026-12-25-la09-配置隔离) | 正式配置、RPC 跨项目及共享附件 |
 | QRY-04-02 | 锁定仓库 | 受阻 | 未执行 | 补加密、缓存与索引验证 |
 | QRY-04-03 | 模型授权 | 受阻 | 未执行 | 核对模型输入和独立用户权限 |
@@ -46,3 +47,9 @@ QRY-04-01，Linux x86_64 单项目明文 Local。54ef57f 整合 988ea7a 后，�
 沿用第 4 轮无附件双线程。备份退出 0，移走来源、替换合成程序，独立进程按回执读取 a 得 first。保留有效 local.json，新增权限 0600 的 setup.json，仅含 version=2 和 bound=false。预期拒绝该已知版本。仅拼接入口时运行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`，标题或正文保护断言失败 1 项，退出 101。改为持锁确认 setup.json 不存在后才允许旧授权，同命令 1 项通过。最终专项中该请求退出 1，完整 JSON 与未知版本一致，无 data，stderr 为空，目录文件名和字节不变。移除新配置后只撤销 a，a 仍拒读，b 可读。空身份目录未创建身份，启动标记未出现。跨项目、图片撤权、旧句柄和续页拒绝均通过。
 
 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup --test setup` 均退出 0。断网 archive 9、backup 20 项通过，setup 0 项。两次 `pnpm run test:rust` 各通过 153 项（含专项），0 失败，忽略 owned_service 和 official_projects。App Server 库、CLI 库与二进制、setup 和三个文档测试目标均为零测试，projects 仅有忽略项。Linux 验证配置文件冲突时的拒读。macOS 初始化和 legacy_summary 未执行，正式授权、RPC、真实宿主和模型隔离仍待验证，验收受阻。
+
+## 6. 2026-12-25 LA12
+
+QRY-04-01 本层按预期通过。错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。正式验收仍缺历史内容、模型授权与撤权缓存。
+
+[共用版本、隔离样本、命令、首轮失败及复验](CFG-01-VERIFICATION.md#9-2026-12-25-la12)。

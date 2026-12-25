@@ -1,0 +1,253 @@
+#![cfg(target_os = "macos")]
+use macaron_app_server::local::{Local, Server};
+use macaron_core::provider::{StdioServer, Transport};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpStream,
+    os::unix::fs::DirBuilderExt,
+    path::PathBuf,
+    process::Command,
+    thread,
+    time::Duration,
+};
+struct Site(PathBuf);
+impl Drop for Site {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+impl Site {
+    fn new() -> Self {
+        let base = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("la12-{}", getrandom::u64().unwrap()));
+        for name in ["source", "home", "target", "a/same", "b/same"] {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(base.join(name))
+                .unwrap();
+        }
+        Self(base)
+    }
+    fn server(&self) -> (Server, String, String) {
+        let (s, addr, key) = Server::bind(
+            Local {
+                home: self.0.join("home"),
+                source: self.0.join("source"),
+                target: self.0.join("target"),
+                program: env::var_os("LA03_CODEX").unwrap_or_default().into(),
+            },
+            Default::default(),
+        )
+        .unwrap();
+        (s, addr.to_string(), key)
+    }
+    fn status(&self) -> Value {
+        let out = Command::new(env::var_os("LA12_CLI").unwrap())
+            .env_clear()
+            .env("HOME", self.0.join("home"))
+            .env("CODEX_HOME", self.0.join("source"))
+            .args(["setup", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"].clone()
+    }
+}
+struct Wire(BufReader<TcpStream>, Value);
+impl Wire {
+    fn new(addr: &str, key: &str) -> Self {
+        Self(
+            BufReader::new(TcpStream::connect(addr).unwrap()),
+            json!({"host":addr,"origin":format!("http://{addr}"),"token":key}),
+        )
+    }
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        self.1["rpc"] = json!({"jsonrpc":"2.0","id":7,"method":method,"params":params});
+        writeln!(self.0.get_mut(), "{}", self.1).unwrap();
+        let mut line = String::new();
+        self.0.read_line(&mut line).unwrap();
+        if line.is_empty() {
+            return Value::Null;
+        }
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], 7);
+        reply
+    }
+    fn init(&mut self) {
+        assert_eq!(
+            self.call("Initialize", json!({"version":1}))["result"]["version"],
+            1
+        )
+    }
+    fn decide(&mut self, p: &Value, choice: &str) -> Value {
+        self.call(
+            "Decide",
+            json!({"confirmation":p["result"]["confirmation"],"choice":choice}),
+        )
+    }
+}
+#[test]
+fn restricted() {
+    let site = Site::new();
+    let (mut s, a, k) = site.server();
+    s.limit_confirmation_age(Duration::ZERO);
+    let worker = thread::spawn(move || {
+        for _ in 0..7 {
+            s.serve_one().unwrap()
+        }
+    });
+    assert!(Wire::new(&a, "wrong").call("List", json!({})).is_null());
+    for field in ["token", "host", "origin"] {
+        let mut w = Wire::new(&a, &k);
+        w.init();
+        w.1[field] = json!("invalid");
+        assert!(w.call("Preview", json!({})).is_null())
+    }
+    for (method, params) in [
+        ("ReadHistory", json!({})),
+        ("Preview", json!({"original":true})),
+    ] {
+        let mut w = Wire::new(&a, &k);
+        w.init();
+        assert!(w.call(method, params).is_null())
+    }
+    let mut w = Wire::new(&a, &k);
+    assert!(w.call("Preview", json!({}))["error"].is_object());
+    w.init();
+    let bad = site.0.join("target/unknown");
+    fs::write(&bad, b"keep").unwrap();
+    assert!(w.call("Preview", json!({}))["error"].is_object());
+    assert_eq!(fs::read(&bad).unwrap(), b"keep");
+    fs::remove_file(bad).unwrap();
+    let p = w.call("Preview", json!({}));
+    assert!(p["result"]["confirmation"].is_string());
+    assert!(w.decide(&p, "save")["error"].is_object());
+    assert_eq!(fs::read_dir(site.0.join("target")).unwrap().count(), 0);
+    drop(w);
+    worker.join().unwrap();
+}
+fn rpc(s: &mut StdioServer, id: u64, method: &str, params: Value) -> Value {
+    s.send(json!({"method":method,"id":id,"params":params}))
+        .unwrap();
+    loop {
+        let frame = s.receive().unwrap();
+        if frame["id"] == id {
+            assert!(
+                frame.get("error").is_none(),
+                "{method} {:?}",
+                frame["error"]["code"]
+            );
+            return frame["result"].clone();
+        }
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX and LA12_CLI absolute binaries"]
+fn official() {
+    let site = Site::new();
+    let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
+    let mut native = StdioServer::spawn(&program, &site.0.join("source")).unwrap();
+    rpc(
+        &mut native,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+    );
+    native.send(json!({"method":"initialized"})).unwrap();
+    let mut choices = vec![];
+    for (n, name) in ["a/same", "b/same"].iter().enumerate() {
+        let root = site.0.join(name);
+        let p = rpc(
+            &mut native,
+            n as u64 + 1,
+            "project/create",
+            json!({"name":"same","roots":[{"path":root}],"idempotencyKey":format!("la12-{n}"),"metadata":{"marker":"CANARY"}}),
+        );
+        choices.push(json!({"project":p["project"]["id"],"root":root}));
+    }
+    native.close();
+    let (s, a, k) = site.server();
+    let worker = thread::spawn(move || {
+        for _ in 0..3 {
+            s.serve_one().unwrap()
+        }
+    });
+    let mut w = Wire::new(&a, &k);
+    w.init();
+    let first = w.call("Preview", json!({}));
+    drop(w);
+    let mut w = Wire::new(&a, &k);
+    w.init();
+    let p = w.call("Preview", json!({}));
+    assert_ne!(p["result"]["confirmation"], first["result"]["confirmation"]);
+    assert!(w.decide(&first, "save")["error"].is_object());
+    assert_eq!(site.status()["configured"], false);
+    let p = w.call("Preview", json!({}));
+    let saved = w.decide(&p, "save");
+    let before = site.status();
+    assert_eq!(before["bound"], false);
+    assert_eq!(before["repository"], saved["result"]["repository"]);
+    let target = site.0.join("target");
+    let snapshot = || {
+        let mut files = vec![];
+        let mut dirs = vec![target.clone()];
+        while let Some(d) = dirs.pop() {
+            for f in fs::read_dir(d).unwrap() {
+                let path = f.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path)
+                } else {
+                    files.push((path.clone(), fs::read(path).unwrap()))
+                }
+            }
+        }
+        files.sort();
+        files
+    };
+    let baseline = snapshot();
+    assert_eq!(baseline.len(), 2);
+    assert!(baseline
+        .iter()
+        .any(|(_, bytes)| serde_json::from_slice::<Value>(bytes)
+            .is_ok_and(|v| v["name"] == "repository")));
+    let page = w.call("List", json!({}));
+    assert!(!page.to_string().contains("CANARY"));
+    let items = page["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for c in &choices {
+        assert!(items.iter().any(|p| p["name"] == "same"
+            && p["id"] == c["project"]
+            && p["roots"] == json!([c["root"]])));
+    }
+    let old = w.call("Bind", choices[0].clone());
+    assert!(old["result"]["confirmation"].is_string());
+    drop(w);
+    let mut w = Wire::new(&a, &k);
+    w.init();
+    assert!(w.decide(&old, "bind")["error"].is_object());
+    assert_eq!(site.status(), before);
+    let cancel = w.call("Bind", choices[0].clone());
+    assert_eq!(w.decide(&cancel, "cancel")["result"]["cancelled"], true);
+    assert!(w.decide(&cancel, "bind")["error"].is_object());
+    assert_eq!(site.status(), before);
+    let p = w.call("Bind", choices[1].clone());
+    let bound = w.decide(&p, "bind");
+    assert!(bound["result"]["syncId"].is_string());
+    assert!(w.decide(&p, "bind")["error"].is_object());
+    drop(w);
+    worker.join().unwrap();
+    let after = site.status();
+    assert_eq!(after["repository"], before["repository"]);
+    assert_eq!(after["device"], before["device"]);
+    assert_eq!(after["bindings"].as_array().unwrap().len(), 1);
+    let b = &after["bindings"][0];
+    assert_eq!(b["syncId"], bound["result"]["syncId"]);
+    assert_eq!(b["nativeProject"], choices[1]["project"]);
+    assert_eq!(b["roots"], json!([choices[1]["root"]]));
+    assert_eq!(snapshot(), baseline)
+}
