@@ -6,7 +6,7 @@ use super::{
 use crate::{
     objects::{AssetRef, ObjectRef, Record, VersionRef},
     reader::{self, Access, Reading},
-    storage::ObjectStore,
+    storage::{Error as StorageError, ObjectStore},
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -29,6 +29,10 @@ fn display_time(time: Option<(i64, u32)>) -> Option<(i64, u32)> {
 }
 
 impl Query<'_> {
+    fn matches_project(&self, sync_id: &str) -> bool {
+        self.projects.is_none_or(|ids| ids.contains(&sync_id))
+    }
+
     fn excludes(&self, time: Option<(i64, u32)>) -> bool {
         time.is_some_and(|t| {
             self.since.is_some_and(|s| t < s) || self.until.is_some_and(|u| t >= u)
@@ -170,7 +174,7 @@ impl<'a> Published<'a> {
         };
         let scope = &self.scope;
         let entries = self.scan(scope.threads, Some(&q), through).ok()?;
-        let matches = q.projects.is_none_or(|ids| ids.contains(&scope.sync_id));
+        let matches = q.matches_project(scope.sync_id);
         let mut unavailable =
             q.snapshot.is_some() && matches && entries.iter().any(|e| e.unavailable);
         let binding = (destination, scope, self.images, &q, &entries);
@@ -260,10 +264,27 @@ impl<'a> Published<'a> {
         let thread = *threads.first().ok_or(Access::Denied)?;
         self.check(thread)?;
         let name = self.scope.name().map_err(|_| Access::Denied)?;
-        let head = self.store.read_ref(&name).map_err(|_| Access::Denied)?;
+        let first_page = query.is_some() && fixed.is_none() && through.is_none();
+        let head = match self.store.read_ref(&name) {
+            Ok(head) => head,
+            // A missing reference alone cannot distinguish an unpublished store
+            // from a damaged one. Only an initial snapshot query may be empty here.
+            Err(StorageError::Missing) if first_page && self.store.is_empty() == Ok(true) => {
+                self.check(thread)?;
+                return Ok(Vec::new());
+            }
+            Err(_) => return Err(Access::Denied),
+        };
         let catalog = catalog_at(self.store, &self.scope, &head).map_err(|_| Access::Denied)?;
+        // Validate the catalog binding, but skip unrelated history. Fixed
+        // snapshots still require a readable member even with a project filter.
+        let unrelated =
+            fixed.is_none() && query.is_some_and(|q| !q.matches_project(self.scope.sync_id));
         let mut entries = Vec::new();
         for version in catalog.versions {
+            if unrelated {
+                break;
+            }
             if fixed.is_some_and(|id| id != version.snapshot) {
                 continue;
             }

@@ -121,3 +121,49 @@ fn open_dash_prefixed_ids() {
         );
     }
 }
+
+fn assert_empty_page(h: &Home, cmd: &str) {
+    let before = files(&h.0);
+    assert_eq!(
+        h.run(cmd, 0)["data"],
+        json!({"items":[],"nextCursor":null,"gaps":[]})
+    );
+    h.run(&format!("{cmd} --cursor end.20.invalid"), 1);
+    assert_eq!(files(&h.0), before);
+}
+
+#[test]
+fn snapshot_list_after_skipped_first_backup() {
+    let h = Home::new();
+    h.configure(&["a"], &[]);
+    h.host("first", &["a"]);
+    assert_eq!(h.run(BACKUP, 1)["data"]["skipped"], 1);
+    fs::remove_file(h.0.join("codex")).unwrap();
+    assert_empty_page(&h, "snapshot list");
+    h.run("thread list --snapshot absent", 1);
+}
+
+#[test]
+fn snapshot_list_skips_unrelated_manifests_but_requires_catalog() {
+    let h = Home::new();
+    h.host("first", &["a"]);
+    h.run(BACKUP, 0);
+    let objects = files(&h.0.join("local"));
+    let (manifest, original) = objects
+        .iter()
+        .find(|(_, bytes)| {
+            serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["members"].is_array())
+        })
+        .unwrap();
+    fs::write(manifest, b"broken").unwrap();
+    h.run("snapshot list", 1);
+    assert_empty_page(&h, "snapshot list --project other");
+    fs::write(manifest, original).unwrap();
+    let (head, _) = objects
+        .iter()
+        .find(|(p, _)| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
+        .unwrap();
+    fs::remove_file(head).unwrap();
+    h.run("snapshot list", 1);
+    h.run("snapshot list --project other", 1);
+}
