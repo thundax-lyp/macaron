@@ -3,7 +3,7 @@ use macaron_core::provider::{Client, StdioServer};
 use serde_json::json;
 use std::{env, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
-fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
+pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let home = match env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(env::var_os("HOME")?).join(".codex"),

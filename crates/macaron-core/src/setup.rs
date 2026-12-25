@@ -644,3 +644,85 @@ impl Context<'_> {
         Ok(Outcome::Saved(data))
     }
 }
+
+/// Pin the configuration lock through the last observation. Recheck directory
+/// identities and the saved grant before every history request.
+pub fn preview<T: crate::provider::Transport>(
+    home: &Path,
+    source: &Path,
+    key: Comparison,
+    sync: &str,
+    client: &crate::provider::Client<T>,
+) -> std::result::Result<Value, crate::capture::Gap> {
+    use crate::capture::{Candidate, Gap};
+    let Outcome::Saved(config) =
+        configure(home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
+    else {
+        return Err(Gap::InvalidScope);
+    };
+    let mut matches = config["bindings"]
+        .as_array()
+        .ok_or(Gap::InvalidScope)?
+        .iter()
+        .filter(|b| b["syncId"] == sync);
+    let binding = matches.next().ok_or(Gap::InvalidScope)?;
+    if matches.next().is_some() {
+        return Err(Gap::InvalidScope);
+    }
+    let id = binding["nativeProject"].as_str().ok_or(Gap::InvalidScope)?;
+    let dir = home.join(".macaron");
+    let guard = lock(&dir).map_err(|_| Gap::InvalidScope)?;
+    let project = client.preview_project(id, |row| {
+        let roots = row["roots"].as_array().ok_or(Gap::Changed)?;
+        if roots.len() != 1 || roots[0]["path"] != binding["roots"][0] {
+            return Err(Gap::Changed);
+        }
+        let project = Candidate {
+            id: id.into(),
+            name: row["name"].as_str().ok_or(Gap::Changed)?.into(),
+            roots: vec![roots[0]["path"].as_str().ok_or(Gap::Changed)?.into()],
+        };
+        let now = dir.symlink_metadata().map_err(|_| Gap::Changed)?;
+        let old = guard.metadata().map_err(|_| Gap::Changed)?;
+        if (now.dev(), now.ino()) != (old.dev(), old.ino()) {
+            return Err(Gap::Changed);
+        }
+        let selected = selected(
+            home,
+            source,
+            key,
+            Selection {
+                project: &project,
+                sync: Some(sync),
+                answer: None,
+            },
+            guard.try_clone().map_err(|_| Gap::Changed)?,
+        )
+        .map_err(|_| Gap::InvalidScope)?;
+        if !matches!(selected, Outcome::Saved(_)) {
+            return Err(Gap::InvalidScope);
+        }
+        Ok(())
+    })?;
+    let mut counts = [0usize; 4];
+    let mut turns = 0;
+    let mut archived = 0;
+    for h in &project.threads {
+        archived += usize::from(h.archived == Some(true));
+        turns += h.turns.len();
+        for entry in h.entries.iter().flatten() {
+            counts[match entry["item"]["type"].as_str() {
+                Some("userMessage") => 0,
+                Some("agentMessage") => 1,
+                Some(
+                    "commandExecution" | "mcpToolCall" | "dynamicToolCall" | "webSearch"
+                    | "fileChange",
+                ) => 2,
+                _ => 3,
+            }] += 1;
+        }
+    }
+    Ok(
+        json!({"active":project.threads.len()-archived,"archived":archived,"turns":turns,"users":counts[0],"answers":counts[1],"tools":counts[2],"other":counts[3],"items":counts.iter().sum::<usize>()}),
+    )
+}

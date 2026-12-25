@@ -330,6 +330,99 @@ fn bind_local() {
         saved["data"]["bindings"],
         json!([{"syncId":sync,"nativeProject":id,"roots":[path]}])
     );
+    let endpoint = responder();
+    let mut selected_id = Value::Null;
+    for (n, item) in rows["data"]["items"].as_array().unwrap().iter().enumerate() {
+        let t = rpc(
+            &mut s,
+            100 + n as u64 * 10,
+            "thread/start",
+            json!({"cwd":item["roots"][0],"projectId":item["id"],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        let tid = &t["thread"]["id"];
+        rpc(
+            &mut s,
+            101 + n as u64 * 10,
+            "thread/inject_items",
+            json!({"threadId":tid,"items":[
+                {"type":"message","role":"user","content":[{"type":"input_text","text":"LA05_CANARY"}]},
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}
+            ]}),
+        );
+        assert_eq!(t["modelProvider"], "fixture");
+        rpc(
+            &mut s,
+            103 + n as u64 * 10,
+            "turn/start",
+            json!({"threadId":tid,"input":[{"type":"text","text":"LA05_CANARY"}]}),
+        );
+        loop {
+            let event = s.receive().unwrap();
+            if event["method"] == "turn/completed" && event["params"]["threadId"] == *tid {
+                assert_eq!(event["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+        let check = rpc(
+            &mut s,
+            102 + n as u64 * 10,
+            "thread/read",
+            json!({"threadId":tid,"includeTurns":true}),
+        );
+        assert_eq!(check["thread"]["turns"].as_array().unwrap().len(), 1);
+        assert_eq!(check["thread"]["id"], *tid);
+        assert_eq!(check["thread"]["projectId"], item["id"]);
+        eprintln!(
+            "sample {n} turns {}",
+            check["thread"]["turns"].as_array().unwrap().len()
+        );
+        if n == 0 {
+            selected_id = tid.clone();
+        }
+    }
+    let mut found = 0;
+    for archived in [false, true] {
+        let page = rpc(
+            &mut s,
+            130 + u64::from(archived),
+            "thread/list",
+            json!({"projectId":id,"archived":archived,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":50}),
+        );
+        assert_eq!(page["nextCursor"], Value::Null);
+        for row in page["data"].as_array().unwrap() {
+            assert_eq!(row["id"], selected_id);
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1);
+    let report = cli(&["backup", "--project", sync, "--dry-run"], 0);
+    eprintln!("coverage {:?}", report["data"]["observed"]);
+    assert!(!report.to_string().contains("LA05_CANARY"));
+    assert_eq!(report["data"]["complete"], false);
+    assert_eq!(report["data"]["observed"]["active"], found);
+    assert_eq!(report["data"]["observed"]["archived"], 0);
+    for field in ["turns", "users", "answers"] {
+        assert_eq!(report["data"]["observed"][field], 1);
+    }
+    assert_eq!(report["data"]["published"], false);
+    cli(&["backup", "--project", "bad", "--dry-run"], 1);
+    rpc(
+        &mut s,
+        140,
+        "thread/archive",
+        json!({"threadId":selected_id}),
+    );
+    let archived = rpc(
+        &mut s,
+        141,
+        "thread/list",
+        json!({"projectId":id,"archived":true,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES}),
+    );
+    assert_eq!(archived["data"][0]["id"], selected_id);
+    let report = cli(&["backup", "--project", sync, "--dry-run"], 0);
+    assert_eq!(report["data"]["observed"]["archived"], 1);
+    assert_eq!(report["data"]["observed"]["active"], 0);
+    assert_eq!(report["data"]["observed"]["turns"], 1);
     let project = macaron_core::capture::Candidate {
         id: id.into(),
         name: "same".into(),
@@ -362,4 +455,60 @@ fn bind_local() {
     assert!(!home.join(".macaron/local.json").exists());
     drop(s);
     fs::remove_dir_all(base).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn responder() -> String {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut bytes = vec![0; 262144];
+                let mut len = 0;
+                loop {
+                    let Ok(n) = stream.read(&mut bytes[len..]) else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    len += n;
+                    let req = String::from_utf8_lossy(&bytes[..len]);
+                    if let Some((headers, body)) = req.split_once("\r\n\r\n") {
+                        let size = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length: ")?
+                                    .parse::<usize>()
+                                    .ok()
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= size {
+                            break;
+                        }
+                    }
+                }
+                let mut data = String::new();
+                for event in [
+                    json!({"type":"response.created","response":{"id":"resp_1"}}),
+                    json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}}),
+                    json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
+                ] {
+                    data.push_str(&format!(
+                        "event: {}\ndata: {event}\n\n",
+                        event["type"].as_str().unwrap()
+                    ));
+                }
+                let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len());
+            });
+        }
+    });
+    format!("http://{address}/v1")
 }

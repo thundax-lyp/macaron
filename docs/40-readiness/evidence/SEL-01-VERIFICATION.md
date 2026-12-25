@@ -6,6 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| SEL-01-02 | macOS Local 预览 | 受阻 | [LA05](#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览 | 动态全部、重试与写入范围未验证 |
 | SEL-01-02 | macOS CLI 本机候选 | 受阻 | [LA03](#2-2026-12-25-la03)及[主线整合](#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，枚举不写选择 | 未接通固定任务范围、单会话执行或重选 C |
 | SEL-01-04 | macOS CLI 单根绑定 | 受阻 | [LA04](#4-2026-12-25-la04)、[候选恢复](#6-2026-12-25-la04-候选恢复)及[复验](#5-2026-12-25-la04-复验) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变 | 待接通采集、动态全部及多项目执行 |
 
@@ -48,3 +49,11 @@ SEL-01-04 同前轮条件与缺口。[确认失效修复与复跑](ENT-03-VERIFI
 ## 6. 2026-12-25 LA04 候选恢复
 
 SEL-01-04 同前轮条件与缺口。[复验构建与命令](ENT-03-VERIFICATION.md#14-2026-12-25-la04-候选恢复)覆盖 #41 组合。候选恢复重放、错根及混选均拒绝，身份和仓库引用无变化。
+
+## 7. 2026-12-25 LA05
+
+SEL-01-02，基线 e60abf8，代码与测试树 743879b0616dda431d9d24bf508c3d0a79657e25。macOS 26.5.1 arm64，pnpm 12.15.0。官方 0.180.0-alpha.5.1 stdio 实验接口。独立临时 HOME、CODEX_HOME、Local 目标与两个同名合成项目，回环服务提供合成模型回答。
+
+从 crates/ 运行 `LA03_CODEX=<应用内绝对路径> cargo test -p macaron-cli --test projects bind_local -- --ignored`，1 通过。每次创建新目录，setup 确认后从 project list 选择 A，project bind 确认并重读 setup，thread/start、thread/inject_items、turn/start 后执行 backup --project <sync-id> --dry-run --json。对照目标目录快照未变，未生成旧配置。成功后清理样本。`cargo test -p macaron-core --test capture` 8 通过。
+
+官方 stdio 独立 thread/read 核对 A、B 的 ID、项目与各一轮历史。按 A 的 projectId 分查活动、归档，列表只命中 A。CLI 只计一轮，错误 syncId 退出 1。归档 A 后独立 thread/list 仍命中同一 ID，预览为活动 0、归档 1。 动态全部、重试与写入范围未验证。本层断言通过，正式验收受阻。工程结果及探索失败见[采集记录](BKP-02-VERIFICATION.md#15-2026-12-25-la05)。
