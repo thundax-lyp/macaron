@@ -10,6 +10,7 @@ pub mod journal;
 pub mod lineage;
 pub mod local;
 pub mod media_a;
+pub mod media_preview;
 pub mod media_restore;
 pub mod objects;
 pub mod preferences_a;
@@ -29,3 +30,6 @@ pub fn version_line(component: &str) -> Option<String> {
     }
     Some(format!("{component} {}", env!("CARGO_PKG_VERSION")))
 }
+
+#[cfg(target_os = "macos")]
+pub mod setup;

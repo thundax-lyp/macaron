@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod setup;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -10,6 +12,10 @@ fn main() -> ExitCode {
         if matches!(request.command, "backup" | "thread read") {
             status = macaron_cli::archive::run(request)?;
             return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        if request.command == "setup" {
+            return setup::run(request);
         }
         if request.command == "doctor" {
             status = macaron_cli::doctor_a::print_report(request.options.contains_key("json"));
