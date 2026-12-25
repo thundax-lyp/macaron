@@ -10,17 +10,21 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
-同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。历史指令只作数据，控制字符和方向控制符转义显示。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
+同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。归档命令的工作目录 `cwd` 在展示和计算分段字节前移除。历史指令只作数据，控制字符和方向控制符转义显示。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
 - `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
-- `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
-- 两者支持 `--limit` 和 `--cursor`。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。
+- `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。所有选项（含 `--cursor` 和 `--json`）放在 `--` 前，之后仅解析位置参数。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
+- 两者支持 `--limit`（1 至 100，默认 20）和 `--cursor`。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
 macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的 APFS 或 HFS 空目录，与来源和配置目录相互独立。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。
 
 [本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实空目录后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
+
+macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
+
+本轮仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。尚未接通此路径的备份预览和发布，预置路径保持原行为。
 
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 

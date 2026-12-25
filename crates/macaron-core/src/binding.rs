@@ -305,3 +305,21 @@ impl<'a> Settings<'a> {
         self.update(root.sync_id, project)
     }
 }
+
+#[cfg(target_os = "macos")]
+impl Settings<'_> {
+    pub(crate) fn bindings(&self) -> Vec<serde_json::Value> {
+        self.state
+            .projects
+            .iter()
+            .filter_map(|(id, p)| {
+                let native = p.native.as_ref()?;
+                let paths: Vec<_> = p.roots.values().flat_map(|roots| roots.values()).collect();
+                Some(serde_json::json!({"syncId":id,"nativeProject":native,"roots":paths}))
+            })
+            .collect()
+    }
+    pub(crate) fn revision(&self) -> Option<u64> {
+        self.version
+    }
+}

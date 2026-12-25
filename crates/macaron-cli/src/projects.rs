@@ -3,7 +3,7 @@ use macaron_core::provider::{Client, StdioServer};
 use serde_json::json;
 use std::{env, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
-fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
+fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let home = match env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(env::var_os("HOME")?).join(".codex"),
@@ -24,12 +24,16 @@ fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
         })
         .find_map(|p| StdioServer::spawn_if_permitted(&p, &home).transpose())?
         .ok()?;
+    Some((home, Client::connect_capture(server).ok()?))
+}
+fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
+    let (home, client) = connect()?;
     let limit = req
         .options
         .get("limit")
         .map_or(Some(20), |v| v[0].parse().ok())?;
     let cursor = req.options.get("cursor").map(|v| v[0]);
-    let client = Client::connect_capture(server).ok()?;
+
     client.projects(home.to_str()?, limit, cursor).ok()
 }
 
@@ -62,4 +66,78 @@ pub fn run(req: Request) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn bind(req: Request) -> Result<u8, &'static str> {
+    use macaron_core::setup::{bind_project, Outcome};
+    const INVALID: &str =
+        "请用 project list 查看本机项目，指定一个原生 ID 和该项目唯一的现有根目录。";
+    let id = req.positional[0];
+    let answer = match req.options.get("confirm").map(Vec::as_slice) {
+        None => None,
+        Some([a]) => Some(*a),
+        _ => return Err(INVALID),
+    };
+    let home = PathBuf::from(env::var_os("HOME").ok_or(INVALID)?);
+    let json = req.options.contains_key("json");
+    let mut root = String::new();
+    let result = bind_project(&home, crate::archive::key, answer, || {
+        let target = match req.positional.as_slice() {
+            [_, path] if req.mappings.is_empty() => *path,
+            [_] if req.mappings.len() == 1 => {
+                let ((_, source), target) = req.mappings.first_key_value().ok_or(INVALID)?;
+                if *source != Some(*target) {
+                    return Err(INVALID);
+                }
+                *target
+            }
+            _ => return Err(INVALID),
+        };
+        let (source, client) = connect().ok_or(INVALID)?;
+        let mut next = None;
+        let project = loop {
+            let page = client
+                .projects(source.to_str().ok_or(INVALID)?, 100, next.as_deref())
+                .map_err(|_| INVALID)?;
+            if let Some(p) = page.items.into_iter().find(|p| p.id == id) {
+                break p;
+            }
+            next = Some(page.next.ok_or(INVALID)?);
+        };
+        if project.roots != [target] {
+            return Err(INVALID);
+        }
+        root = target.into();
+        Ok((source, project))
+    })?;
+    match result {
+        Outcome::Candidate(token) => {
+            let question = format!(
+                "确认绑定项目（ID {:?}）到 {:?} 并选择该项目作为默认遮盖备份范围？本次不授权采集。",
+                id, root
+            );
+            if json {
+                println!(
+                    "{}",
+                    json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":token,"subject":id,"question":question,"options":[{"value":"bind","label":"绑定"},{"value":"cancel","label":"暂缓"}]}]})
+                )
+            } else {
+                println!("{question} 五分钟内追加 --confirm {token}=bind，暂缓请追加 --confirm {token}=cancel。")
+            }
+            Ok(1)
+        }
+        Outcome::Saved(data) => {
+            if json {
+                println!("{}", json!({"schemaVersion":1,"success":true,"data":data}))
+            } else {
+                println!(
+                    "已绑定，未授权采集。备份范围参数 --project {}",
+                    data["syncId"].as_str().ok_or(INVALID)?
+                )
+            }
+            Ok(0)
+        }
+        _ => Err("请先用 setup 初始化本机 Local 仓库。"),
+    }
 }

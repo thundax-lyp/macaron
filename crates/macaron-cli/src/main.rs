@@ -21,6 +21,11 @@ fn main() -> ExitCode {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
+        if request.command == "project bind" {
+            status = macaron_cli::projects::bind(request)?;
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
         if request.command == "setup" {
             status = setup::run(request)?;
             return Ok(());
