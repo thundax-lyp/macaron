@@ -28,6 +28,10 @@ fn display_time(time: Option<(i64, u32)>) -> Option<(i64, u32)> {
     time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s))
 }
 
+fn created(ms: Option<i64>) -> Option<(i64, u32)> {
+    display_time(ms.map(|ms| (ms.div_euclid(1000), ms.rem_euclid(1000) as u32 * 1_000_000)))
+}
+
 impl Query<'_> {
     fn matches_project(&self, sync_id: &str) -> bool {
         self.projects.is_none_or(|ids| ids.contains(&sync_id))
@@ -47,6 +51,7 @@ pub enum Item {
 pub struct Listing {
     pub items: Vec<Item>,
     pub next: Option<String>,
+    pub has_unknown_time: bool,
     pub unknown_time: Vec<String>,
     pub unavailable: bool,
 }
@@ -193,10 +198,9 @@ impl<'a> Published<'a> {
         if cursor.is_some_and(|c| c != token(offset)) {
             return None;
         }
-        let mut unknown_time = Vec::new();
+        let filtered = q.since.is_some() || q.until.is_some();
         let mut rows = Vec::new();
         let mut add = |time: Option<(i64, u32)>, item: Item| {
-            let time = display_time(time);
             if q.excludes(time) {
                 return;
             }
@@ -210,25 +214,18 @@ impl<'a> Published<'a> {
                 }
                 Item::Thread(_, t) => &t.thread,
             };
-            if time.is_none() && (q.since.is_some() || q.until.is_some()) {
-                unknown_time.push(id.clone());
-            } else {
-                rows.push((std::cmp::Reverse(time), id.clone(), item));
-            }
+            rows.push((std::cmp::Reverse(time), id.clone(), item));
         };
         for entry in entries.into_iter().filter(|_| matches) {
             if q.snapshot.is_none() {
-                let time = entry
-                    .created_at_ms
-                    .map(|ms| (ms.div_euclid(1000), ms.rem_euclid(1000) as u32 * 1_000_000));
-                add(time, Item::Snapshot(entry));
+                add(created(entry.created_at_ms), Item::Snapshot(entry));
             } else {
                 for t in entry.threads {
                     if q.title
                         .is_none_or(|q| t.title.as_ref().is_some_and(|s| s.contains(q)))
                     {
                         add(
-                            t.updated_at.map(|s| (s, 0)),
+                            display_time(t.updated_at.map(|s| (s, 0))),
                             Item::Thread(entry.snapshot.clone(), t),
                         );
                     }
@@ -240,15 +237,22 @@ impl<'a> Published<'a> {
             return None;
         }
         let next = (offset + limit < rows.len()).then(|| token(offset + limit));
-        let items = rows
-            .into_iter()
-            .skip(offset)
-            .take(limit)
-            .map(|r| r.2)
-            .collect();
+        // Unknown times sort last. Count them against the same cursor and
+        // keep the query partial even on pages containing only known hits.
+        let has_unknown_time = filtered && rows.last().is_some_and(|(time, ..)| time.0.is_none());
+        let mut items = Vec::new();
+        let mut unknown_time = Vec::new();
+        for (time, id, item) in rows.into_iter().skip(offset).take(limit) {
+            if filtered && time.0.is_none() {
+                unknown_time.push(id);
+            } else {
+                items.push(item);
+            }
+        }
         (self.current)().then_some(Listing {
             items,
             next,
+            has_unknown_time,
             unknown_time,
             unavailable,
         })
@@ -290,6 +294,14 @@ impl<'a> Published<'a> {
             }
             self.check(thread)?;
             let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
+            let stop = through.is_some_and(|id| id == boundary(&version.manifest));
+            if fixed.is_none() && query.is_some_and(|q| q.excludes(created(snapshot.created_at_ms)))
+            {
+                if stop {
+                    return Err(Access::Denied);
+                }
+                continue;
+            }
             let mut visible = Vec::new();
             let mut unavailable = false;
             for mut member in snapshot
@@ -304,7 +316,7 @@ impl<'a> Published<'a> {
                 let grant = member_grant(&version, member);
                 let Some(reading) = self.read_version(&id, &version, || Ok(grant.clone()))? else {
                     // Only a known manifest time can rule out an unreadable thread.
-                    // Never test its title. Snapshot queries use creation time later.
+                    // Never test its title.
                     unavailable |= !query.is_some_and(|q| {
                         q.snapshot.is_some() && q.excludes(display_time(updated_at.map(|s| (s, 0))))
                     });
@@ -318,7 +330,6 @@ impl<'a> Published<'a> {
                     masked,
                 });
             }
-            let stop = through.is_some_and(|id| id == boundary(&version.manifest));
             if unavailable || !visible.is_empty() {
                 entries.push(Entry {
                     snapshot: version.snapshot,

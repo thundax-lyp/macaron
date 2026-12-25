@@ -43,9 +43,10 @@ pub(super) fn page(req: &Request, view: &Published, config: &Value, device: Uuid
         gaps.push(json!({"reason":"unavailable"}));
     }
     let next = page.next;
+    let partial = page.unavailable || page.has_unknown_time;
     let mut report =
-        json!({"success":gaps.is_empty(),"data":{"items":items,"nextCursor":next,"gaps":gaps}});
-    if !gaps.is_empty() {
+        json!({"success":!partial,"data":{"items":items,"nextCursor":next,"gaps":gaps}});
+    if partial {
         report["error"] = if page.unavailable {
             json!("部分结果：请核对授权与归档完整性。")
         } else {
@@ -89,7 +90,11 @@ pub(super) fn print(report: &Value) {
         }
     }
     if let Some(error) = report["error"].as_str() {
-        eprintln!("{error} {}", data["gaps"]);
+        if data["gaps"] == json!([]) {
+            eprintln!("{error} 时间缺口见后续页。");
+        } else {
+            eprintln!("{error} {}", data["gaps"]);
+        }
     }
     if let Some(next) = data["nextCursor"].as_str() {
         println!("下一页保留原条件并加 --cursor {next}");

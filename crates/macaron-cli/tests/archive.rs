@@ -647,7 +647,9 @@ fn legacy_list_and_unchanged_retry() {
         storage::{Key, ObjectStore},
     };
     let h = Home::new();
-    h.host("first", &["a"]);
+    let ids = ["a", "b"];
+    h.configure(&ids, &ids);
+    h.host("first", &ids);
     let saved = h.run(BACKUP, 0);
     let dir = h.0.join("local");
     let (path, bytes) = files(&dir)
@@ -664,7 +666,9 @@ fn legacy_list_and_unchanged_retry() {
     let strip =
         |v: &mut Value, key: &str| assert!(v.as_object_mut().unwrap().remove(key).is_some());
     strip(&mut manifest, "created_at_ms");
-    strip(&mut manifest["members"][0], "updated_at");
+    for member in manifest["members"].as_array_mut().unwrap() {
+        strip(member, "updated_at");
+    }
     let mut put = |v: Value| {
         let bytes = serde_json::to_vec(&v).unwrap();
         let pin = ObjectRef::seal(&bytes);
@@ -695,11 +699,36 @@ fn legacy_list_and_unchanged_retry() {
     }
     h.run(&format!("thread read a --snapshot {id}"), 0);
     assert_eq!(before, files(&h.0));
-    h.host("second", &["a"]);
+    let check_page = |cmd: &str, expected: &[&str]| {
+        let mut page = h.run(cmd, 1);
+        for id in expected {
+            assert_eq!(page["data"]["items"], json!([]));
+            assert_eq!(
+                page["data"]["gaps"],
+                json!([{"id":id,"reason":"unknownTime"}])
+            );
+            let Some(c) = page["data"]["nextCursor"].as_str() else {
+                assert_eq!(id, expected.last().unwrap());
+                return;
+            };
+            page = h.run(&format!("{cmd} --cursor {c}"), 1);
+        }
+        panic!("unexpected continuation");
+    };
+    check_page(&format!("{threads} --until 2000-01-01 --limit 1"), &ids);
+    h.host("second", &ids);
     let new = h.run(BACKUP, 0);
     let mixed = h.run("snapshot list --since 1970-01-01", 1);
     assert_eq!(mixed["data"]["items"][0]["id"], new["data"]["snapshotId"]);
     assert_eq!(mixed["data"]["gaps"][0]["id"], id);
+    let cmd = "snapshot list --since 1970-01-01 --limit 1";
+    let first = h.run(cmd, 1);
+    assert_eq!(first["data"]["items"], mixed["data"]["items"]);
+    assert_eq!(first["data"]["gaps"], json!([]));
+    let cursor = first["data"]["nextCursor"].as_str().unwrap();
+    h.host("third", &ids);
+    h.run(BACKUP, 0);
+    check_page(&format!("{cmd} --cursor {cursor}"), &[id]);
 }
 
 #[test]
