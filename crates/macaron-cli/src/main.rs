@@ -15,7 +15,8 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "macos")]
         if request.command == "setup" {
-            return setup::run(request);
+            status = setup::run(request)?;
+            return Ok(());
         }
         if request.command == "doctor" {
             status = macaron_cli::doctor_a::print_report(request.options.contains_key("json"));

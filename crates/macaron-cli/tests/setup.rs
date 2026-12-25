@@ -201,3 +201,204 @@ fn deny_delete_child_prevents_publish() {
         .contains("条件发布"));
     s.preview("target", 0);
 }
+
+impl Site {
+    fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_macaron"));
+        c.env_clear()
+            .current_dir(&self.0)
+            .env("HOME", self.0.join("home"))
+            .env("CODEX_HOME", self.0.join("source"))
+            .args([
+                "setup",
+                "--json",
+                "--storage",
+                "local",
+                "--encrypted",
+                "false",
+                "--path",
+            ])
+            .arg(self.0.join("target"));
+        c
+    }
+    fn ask(&self) -> String {
+        let before = tree(&self.0);
+        let out = self.command().output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let item = &v["confirmations"][0];
+        assert_eq!(v["success"], false);
+        assert!(item["question"].as_str().unwrap().contains("明文"), "{v}");
+        assert_eq!(item["options"][0]["value"], "save");
+        assert_eq!(before, tree(&self.0));
+        format!("{}=save", item["id"].as_str().unwrap())
+    }
+    fn reject(&self, answer: &str) {
+        let before = tree(&self.0);
+        let out = self.command().args(["--confirm", answer]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(before, tree(&self.0))
+    }
+    fn save(&self) -> Value {
+        let out = self
+            .command()
+            .args(["--confirm", &self.ask()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v, self.json(&[], 0));
+        v
+    }
+}
+
+#[test]
+fn reopens_private_unbound_repository_without_sessions() {
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let s = Site::new();
+    let v = s.save();
+    let data = &v["data"];
+    assert_eq!(data["bound"], false);
+    assert_eq!(data["redaction"], "mask");
+    let config = s.0.join("home/.macaron");
+    let device = Device::open(Local::open(config.join("identity")).unwrap()).unwrap();
+    assert_eq!(data["device"], device.source().id().to_string());
+    let target = s.0.join("target");
+    let local = Local::open(&target).unwrap();
+    let r = local.read_ref("repository").unwrap();
+    assert_eq!(r.version, 1);
+    let obj: Value = serde_json::from_slice(&local.get(&r.object).unwrap()).unwrap();
+    assert_eq!(
+        obj,
+        serde_json::json!({"dataset":data["repository"],"version":1,"encrypted":false})
+    );
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(s.0.join("source")).unwrap().count(), 0);
+    for dir in [config, target] {
+        for (p, m, _) in tree(&dir) {
+            assert_eq!(m & 0o7777, if p.is_dir() { 0o700 } else { 0o600 })
+        }
+    }
+    let before = tree(&s.0);
+    let again = s.command().output().unwrap();
+    assert!(again.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&again.stdout).unwrap(), v);
+    s.preview("source", 1);
+    assert_eq!(before, tree(&s.0))
+}
+#[test]
+fn stale_cancel_and_locked_preserve_trees() {
+    let s = Site::new();
+    let path = s.0.join("target");
+    let answer = s.ask();
+    s.reject(&answer.replace("=save", "=cancel"));
+    s.reject("old=save");
+    let lock = File::open(&path).unwrap();
+    lock.try_lock().unwrap();
+    s.reject(&answer);
+    drop(lock);
+    fs::rename(&path, s.0.join("old")).unwrap();
+    fs::create_dir(&path).unwrap();
+    mode(&path, 0o700);
+    s.reject(&answer);
+    let fresh = s.ask();
+    fs::write(path.join("old"), "SECRET").unwrap();
+    s.reject(&fresh);
+}
+#[test]
+fn simultaneous_answers_commit_once() {
+    use std::process::Stdio;
+    let s = Site::new();
+    let answer = s.ask();
+    let start = || {
+        s.command()
+            .args(["--confirm", &answer])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut children = [start(), start()];
+    let mut results = children
+        .iter_mut()
+        .map(|c| c.wait().unwrap().code().unwrap())
+        .collect::<Vec<_>>();
+    results.sort();
+    assert_eq!(results, [0, 1]);
+    s.reject(&answer);
+    assert_eq!(s.json(&[], 0)["data"]["configured"], true)
+}
+#[test]
+fn interrupted_commit_and_corruption_are_not_reinitialized() {
+    let s = Site::new();
+    let v = s.save();
+    let dir = s.0.join("home/.macaron");
+    let path = dir.join("setup.json");
+    let pending = dir.join("pending");
+    fs::rename(&path, &pending).unwrap();
+    s.json(&[], 1);
+    s.preview("target", 1);
+    fs::rename(&pending, &path).unwrap();
+    assert_eq!(s.json(&[], 0), v);
+    mode(&dir.join("comparison"), 0o644);
+    s.json(&[], 1);
+    mode(&dir.join("comparison"), 0o600);
+    fs::write(dir.join("comparison"), [0; 64]).unwrap();
+    s.json(&[], 1);
+    s.preview("target", 1);
+}
+#[test]
+fn legacy_is_read_only_and_never_replaced() {
+    let s = Site::new();
+    let dir = s.0.join("home/.macaron");
+    fs::create_dir_all(dir.join("identity")).unwrap();
+    mode(&dir, 0o700);
+    mode(&dir.join("identity"), 0o700);
+    let path = dir.join("local.json");
+    let c = serde_json::json!({"version":1,"dataset":"test","syncId":"sync","nativeProject":"project","target":s.0.join("target"),"threads":["one"],"inlineImages":[],"confirmMasked":true});
+    fs::write(&path, c.to_string()).unwrap();
+    mode(&path, 0o600);
+    assert_eq!(s.json(&[], 0)["data"]["repository"], "legacy");
+    s.preview("target", 1);
+    mode(&path, 0o644);
+    s.json(&[], 1);
+}
+
+#[test]
+fn replaced_repository_and_different_empty_target_are_refused() {
+    let s = Site::new();
+    s.save();
+    let path = s.0.join("target");
+    let old = s.0.join("previous");
+    fs::rename(&path, &old).unwrap();
+    fs::create_dir(&path).unwrap();
+    mode(&path, 0o700);
+    s.json(&[], 1);
+    s.preview("target", 1);
+    for file in fs::read_dir(&old).unwrap() {
+        let f = file.unwrap();
+        fs::copy(f.path(), path.join(f.file_name())).unwrap();
+    }
+    s.json(&[], 1);
+    s.preview("target", 1);
+}
+
+#[test]
+fn failed_comparison_creation_preserves_original_target() {
+    use macaron_core::setup::configure;
+    let s = Site::new();
+    let answer = s.ask();
+    let target = s.0.join("target");
+    let before = tree(&target);
+    assert!(configure(
+        &s.0.join("home"),
+        &s.0.join("source"),
+        Some(&target),
+        Some(&answer),
+        |_, _, _, _| None
+    )
+    .is_err());
+    assert!(s.0.join("home/.macaron/identity").is_dir());
+    assert_eq!(tree(&target), before);
+    s.json(&[], 1);
+    s.reject(&answer);
+}

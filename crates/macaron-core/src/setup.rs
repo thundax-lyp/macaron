@@ -1,5 +1,3 @@
-//! Candidate only. Local assumes stable ancestors and cooperative writers.
-//! A commit must independently recheck identity, capabilities and contents.
 use crate::{local::Local, storage::ObjectStore};
 use std::{
     ffi::{CStr, CString},
@@ -32,18 +30,6 @@ fn absent(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
         Err(_) => Err(ACCESS),
     }
-}
-
-pub fn unconfigured(home: &Path) -> Result<()> {
-    private(home)?;
-    let config = home.join(".macaron");
-    if !absent(&config)? {
-        private(&config)?;
-        if fs::read_dir(config).map_err(|_| ACCESS)?.next().is_some() {
-            return Err("已有本机状态，当前仅支持首次配置预览。");
-        }
-    }
-    Ok(())
 }
 
 // Darwin sys/acl.h. A mode-only preview cannot reason about inherited ACEs
@@ -97,8 +83,7 @@ fn writable_local(dir: &File, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn preview(home: &Path, source: &Path, target: &Path) -> Result<()> {
-    unconfigured(home)?;
+fn checked_target(home: &Path, source: &Path, target: &Path) -> Result<(Local, File)> {
     private(target)?;
     let config = home.join(".macaron");
     // Accept an absent source leaf only under a canonical existing parent.
@@ -126,8 +111,254 @@ pub fn preview(home: &Path, source: &Path, target: &Path) -> Result<()> {
     let dir = File::open(target).map_err(|_| ACCESS)?;
     dir.try_lock().map_err(|_| ACCESS)?;
     writable_local(&dir, target)?;
+    Ok((local, dir))
+}
+
+use crate::{identity::Device, storage::Key};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    io::Write,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+const STALE: &str = "确认已失效或已取消。请重新检查目标。";
+const STATE: &str = "本机状态不完整或与仓库不符，请保留现场并检查配置和仓库引用。";
+type Comparison = fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>;
+
+fn lock(path: &Path) -> Result<File> {
+    private(path)?;
+    let file = File::open(path).map_err(|_| ACCESS)?;
+    file.try_lock().map_err(|_| ACCESS)?;
+    writable_local(&file, path)?;
+    Ok(file)
+}
+fn ensure_files(dir: &Path) -> Result<()> {
+    for f in fs::read_dir(dir).map_err(|_| STATE)? {
+        let path = f.map_err(|_| STATE)?.path();
+        ensure_file(&path)?;
+    }
+    Ok(())
+}
+fn ensure_file(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata().map_err(|_| STATE)?;
+    // SAFETY: geteuid takes no pointers.
+    if !m.is_file()
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.nlink() != 1
+        || m.mode() & 0o7777 != 0o600
+    {
+        return Err(STATE);
+    }
+    no_extended_acl(File::open(path).map_err(|_| STATE)?.as_raw_fd())
+}
+fn stamp(path: &Path) -> Result<Value> {
+    if absent(path)? {
+        return Ok(Value::Null);
+    }
+    let m = path.symlink_metadata().map_err(|_| ACCESS)?;
+    Ok(json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec()]))
+}
+fn mkdir(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .map_err(|_| STATE)?;
+    private(path)
+}
+fn metadata(dataset: Uuid) -> (Key, Vec<u8>) {
+    (
+        Key::Named(dataset.to_string()),
+        json!({"dataset":dataset,"version":1,"encrypted":false})
+            .to_string()
+            .into_bytes(),
+    )
+}
+fn sync(file: &File) -> Result<()> {
+    file.sync_all().map_err(|_| STATE)
+}
+pub enum Outcome {
+    Empty,
+    Candidate(String),
+    Saved(Value),
+    Legacy,
+}
+pub fn configure(
+    home: &Path,
+    source: &Path,
+    requested: Option<&Path>,
+    answer: Option<&str>,
+    key: Comparison,
+) -> Result<Outcome> {
+    let home_lock = lock(home)?;
+    let dir = home.join(".macaron");
+    if !source.is_absolute()
+        || source.starts_with(&dir)
+        || dir.starts_with(source)
+        || home.to_str().is_none()
+    {
+        return Err(UNSAFE);
+    }
+    let mut config_lock = if absent(&dir)? {
+        None
+    } else {
+        Some(lock(&dir)?)
+    };
+    let path = dir.join("setup.json");
+    let identity = dir.join("identity");
+    let owner = home_lock.metadata().map_err(|_| ACCESS)?.uid();
+    let open = |p: &Path| Local::open(p).map_err(|_| STATE);
+    if config_lock.is_some() && !absent(&dir.join("local.json"))? {
+        if requested.is_some() || !absent(&path)? {
+            return Err(STATE);
+        }
+        return Ok(Outcome::Legacy);
+    }
+    let saved = if config_lock.is_some() && !absent(&path)? {
+        ensure_file(&path)?;
+        let raw = fs::read(&path).map_err(|_| STATE)?;
+        let c: Value = serde_json::from_slice(&raw).map_err(|_| STATE)?;
+        if c.to_string().as_bytes() != raw || answer.is_some() {
+            return Err(STALE);
+        }
+        Some(c)
+    } else {
+        if config_lock.is_some() && !open(&dir)?.is_empty().map_err(|_| STATE)? {
+            return Err(STATE);
+        }
+        None
+    };
+    let target = match &saved {
+        Some(c) => {
+            let p = Path::new(c["target"].as_str().ok_or(STATE)?);
+            if requested.is_some_and(|r| r.as_os_str() != p.as_os_str()) {
+                return Err(STALE);
+            }
+            p
+        }
+        None => match requested {
+            Some(p) => p,
+            None => return Ok(Outcome::Empty),
+        },
+    };
+    let (mut local, guard) = checked_target(home, source, target)?;
+    let m = guard.metadata().map_err(|_| ACCESS)?;
+    target.to_str().ok_or(UNSAFE)?;
+    let target_id = json!([m.dev(), m.ino()]);
+    let config = |dataset: Uuid, id: Uuid| json!({"version":2,"target":target,"directory":target_id,"dataset":dataset,"encrypted":false,"device":id,"bound":false,"redaction":"mask"});
+    let verify = |store: &Local, dataset: Uuid, id: Uuid| -> Result<Outcome> {
+        ensure_files(target)?;
+        let _identity_lock = lock(&identity)?;
+        ensure_file(&dir.join("comparison"))?;
+        ensure_files(&identity)?;
+        let device = Device::open(open(&identity)?).map_err(|_| STATE)?;
+        let (object, bytes) = metadata(dataset);
+        let reference = store.read_ref("repository").map_err(|_| STATE)?;
+        if reference.version != 1
+            || reference.object != object
+            || store.get(&object).map_err(|_| STATE)? != bytes
+            || device.source().id() != id
+        {
+            return Err(STATE);
+        }
+        key(&dir, owner, false, &config(dataset, id)).ok_or(STATE)?;
+        Ok(Outcome::Saved(
+            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":false,"device":id,"bound":false,"redaction":"mask"}),
+        ))
+    };
+    if let Some(ref c) = saved {
+        let dataset = Uuid::parse_str(c["dataset"].as_str().ok_or(STATE)?).map_err(|_| STATE)?;
+        let id = Uuid::parse_str(c["device"].as_str().ok_or(STATE)?).map_err(|_| STATE)?;
+        if *c != config(dataset, id) {
+            return Err(STATE);
+        }
+        return verify(&local, dataset, id);
+    }
     if !local.is_empty().map_err(|_| ACCESS)? {
         return Err("目录非空，可能为锁定仓库或未知数据。请另选空目录，已有仓库须先验证并解锁。");
     }
-    Ok(())
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| STALE)?
+        .as_secs();
+    let token = |time: u64| -> Result<String> {
+        let plan = json!([
+            "local-mask-v2",
+            time,
+            home,
+            stamp(home)?,
+            stamp(&dir)?,
+            source.to_str().ok_or(UNSAFE)?,
+            stamp(source)?,
+            target,
+            stamp(target)?
+        ]);
+        Ok(format!("{time}-{:x}", Sha256::digest(plan.to_string())))
+    };
+    let Some(answer) = answer else {
+        return Ok(Outcome::Candidate(token(now)?));
+    };
+    let time = answer
+        .split_once('-')
+        .and_then(|(t, _)| t.parse().ok())
+        .ok_or(STALE)?;
+    if !(now.saturating_sub(300)..=now).contains(&time)
+        || answer != format!("{}=save", token(time)?)
+    {
+        return Err(STALE);
+    }
+    if config_lock.is_none() {
+        mkdir(&dir)?;
+        config_lock = Some(lock(&dir)?);
+        sync(&home_lock)?;
+    }
+    let config_lock = config_lock.ok_or(STATE)?;
+    mkdir(&identity)?;
+    let device = Device::initialize(open(&identity)?).map_err(|_| STATE)?;
+    let id = device.source().id();
+    let dataset = Uuid::new_v4();
+    let c = config(dataset, id);
+    key(&dir, owner, true, &c).ok_or(STATE)?;
+    let pending = dir.join("pending");
+    let mut file = File::options()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&pending)
+        .map_err(|_| STATE)?;
+    file.write_all(c.to_string().as_bytes())
+        .map_err(|_| STATE)?;
+    sync(&file)?;
+    sync(&config_lock)?;
+    let (object, bytes) = metadata(dataset);
+    let check = target.symlink_metadata().map_err(|_| ACCESS)?;
+    if (check.dev(), check.ino()) != (m.dev(), m.ino()) {
+        return Err(STALE);
+    }
+    private(target)?;
+    writable_local(&guard, target)?;
+    local
+        .initialize_empty(&guard, &object, &bytes)
+        .map_err(|_| STATE)?;
+    let result = verify(&local, dataset, id)?;
+    // Only the final exclusive rename commits. Preserve interrupted preparations.
+    let name = |p: &Path| CString::new(p.as_os_str().as_encoded_bytes()).map_err(|_| STATE);
+    // SAFETY: both C strings live through the Darwin call.
+    if unsafe {
+        libc::renamex_np(
+            name(&pending)?.as_ptr(),
+            name(&path)?.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    } != 0
+    {
+        return Err(STATE);
+    }
+    sync(&config_lock)?;
+    Ok(result)
 }
