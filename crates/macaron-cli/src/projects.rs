@@ -70,58 +70,53 @@ pub fn run(req: Request) -> Result<(), &'static str> {
 
 #[cfg(target_os = "macos")]
 pub fn bind(req: Request) -> Result<u8, &'static str> {
-    use macaron_core::setup::{select, Outcome, Selection};
+    use macaron_core::setup::{bind_project, Outcome};
     const INVALID: &str =
         "请用 project list 查看本机项目，指定一个原生 ID 和该项目唯一的现有根目录。";
     let id = req.positional[0];
-    let target = match req.positional.as_slice() {
-        [_, path] if req.mappings.is_empty() => *path,
-        [_] if req.mappings.len() == 1 => {
-            let ((_, source), target) = req.mappings.first_key_value().ok_or(INVALID)?;
-            if *source != Some(*target) {
-                return Err(INVALID);
-            }
-            *target
-        }
-        _ => return Err(INVALID),
-    };
     let answer = match req.options.get("confirm").map(Vec::as_slice) {
         None => None,
         Some([a]) => Some(*a),
         _ => return Err(INVALID),
     };
     let home = PathBuf::from(env::var_os("HOME").ok_or(INVALID)?);
-    if let Some(a) = answer.filter(|a| a.ends_with("=cancel")) {
-        macaron_core::setup::cancel_binding(&home, a)?;
-        return Err("已暂缓绑定，原确认项已失效。");
-    }
-    let (source, client) = connect().ok_or(INVALID)?;
-    let mut next = None;
-    let project = loop {
-        let page = client
-            .projects(source.to_str().ok_or(INVALID)?, 100, next.as_deref())
-            .map_err(|_| INVALID)?;
-        if let Some(p) = page.items.into_iter().find(|p| p.id == id) {
-            break p;
-        }
-        next = Some(page.next.ok_or(INVALID)?);
-    };
-    if project.roots != [target] {
-        return Err(INVALID);
-    }
     let json = req.options.contains_key("json");
-    match select(
-        &home,
-        &source,
-        crate::archive::key,
-        Selection {
-            project: &project,
-            sync: None,
-            answer,
-        },
-    )? {
+    let mut root = String::new();
+    let result = bind_project(&home, crate::archive::key, answer, || {
+        let target = match req.positional.as_slice() {
+            [_, path] if req.mappings.is_empty() => *path,
+            [_] if req.mappings.len() == 1 => {
+                let ((_, source), target) = req.mappings.first_key_value().ok_or(INVALID)?;
+                if *source != Some(*target) {
+                    return Err(INVALID);
+                }
+                *target
+            }
+            _ => return Err(INVALID),
+        };
+        let (source, client) = connect().ok_or(INVALID)?;
+        let mut next = None;
+        let project = loop {
+            let page = client
+                .projects(source.to_str().ok_or(INVALID)?, 100, next.as_deref())
+                .map_err(|_| INVALID)?;
+            if let Some(p) = page.items.into_iter().find(|p| p.id == id) {
+                break p;
+            }
+            next = Some(page.next.ok_or(INVALID)?);
+        };
+        if project.roots != [target] {
+            return Err(INVALID);
+        }
+        root = target.into();
+        Ok((source, project))
+    })?;
+    match result {
         Outcome::Candidate(token) => {
-            let question=format!("确认绑定 {:?}（ID {:?}）到 {:?} 并选择该项目作为默认遮盖备份范围？本次不授权采集。",project.name,id,target);
+            let question = format!(
+                "确认绑定项目（ID {:?}）到 {:?} 并选择该项目作为默认遮盖备份范围？本次不授权采集。",
+                id, root
+            );
             if json {
                 println!(
                     "{}",

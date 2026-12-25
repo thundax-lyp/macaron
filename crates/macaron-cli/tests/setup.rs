@@ -484,6 +484,46 @@ fn replaced_root_or_source_invalidates_saved_selection() {
             },
         )
     };
+    fs::create_dir(s.0.join("other")).unwrap();
+    let original = tree(&s.0.join("home/.macaron/identity"));
+    let repo = tree(&s.0.join("target"));
+    for roots in [
+        vec![],
+        vec![s.0.join("other").to_str().unwrap().into()],
+        p.roots.clone(),
+    ] {
+        let Outcome::Candidate(t) = run(None, None).unwrap() else {
+            panic!()
+        };
+        let answer = format!("{t}=bind");
+        let changed = Candidate {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            roots,
+        };
+        let lost = s.0.join("disconnected");
+        if changed.roots == p.roots {
+            fs::rename(&source, &lost).unwrap()
+        }
+        assert!(select(
+            &s.0.join("home"),
+            &source,
+            macaron_cli::archive::key,
+            Selection {
+                project: &changed,
+                sync: None,
+                answer: Some(&answer)
+            }
+        )
+        .is_err());
+        if lost.exists() {
+            fs::rename(lost, &source).unwrap()
+        }
+        assert!(run(None, Some(&answer)).is_err());
+        assert_eq!(s.json(&[], 0)["data"]["bindings"], serde_json::json!([]));
+        assert_eq!(tree(&s.0.join("home/.macaron/identity")), original);
+        assert_eq!(tree(&s.0.join("target")), repo);
+    }
     let Outcome::Candidate(id) = run(None, None).unwrap() else {
         panic!()
     };

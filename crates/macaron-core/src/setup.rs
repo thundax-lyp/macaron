@@ -207,16 +207,46 @@ pub struct Selection<'a> {
     pub answer: Option<&'a str>,
 }
 
-/// A matching deferral needs only the private configuration lock, even
-/// when the native service or repository is unavailable.
-pub fn cancel_binding(home: &Path, answer: &str) -> Result<()> {
-    let id = answer.strip_suffix("=cancel").ok_or(STALE)?;
+// Hold the same configuration lock across token consumption, native
+// enumeration and save. An unavailable source cannot resurrect a reply.
+fn begin(home: &Path, answer: Option<&str>) -> Result<File> {
     let dir = home.join(".macaron");
     let guard = lock(&dir)?;
-    let pending = dir.join("bind.pending");
-    verify_pending(&pending, id)?;
-    fs::remove_file(pending).map_err(|_| STATE)?;
-    sync(&guard)
+    if let Some(answer) = answer {
+        let (id, action) = answer.split_once('=').ok_or(STALE)?;
+        let pending = dir.join("bind.pending");
+        verify_pending(&pending, id)?;
+        fs::remove_file(pending).map_err(|_| STATE)?;
+        sync(&guard)?;
+        if action == "cancel" {
+            return Err("已暂缓绑定，原确认项已失效。");
+        }
+        if action != "bind" {
+            return Err(STALE);
+        }
+    }
+    Ok(guard)
+}
+
+pub fn bind_project(
+    home: &Path,
+    key: Comparison,
+    answer: Option<&str>,
+    enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
+) -> Result<Outcome> {
+    let guard = begin(home, answer)?;
+    let (source, project) = enumerate()?;
+    selected(
+        home,
+        &source,
+        key,
+        Selection {
+            project: &project,
+            sync: None,
+            answer,
+        },
+        guard,
+    )
 }
 
 fn verify_pending(path: &Path, id: &str) -> Result<()> {
@@ -233,11 +263,21 @@ pub fn select(
     key: Comparison,
     choice: Selection<'_>,
 ) -> Result<Outcome> {
-    if let Some(answer) = choice.answer.filter(|a| a.ends_with("=cancel")) {
-        cancel_binding(home, answer)?;
+    if choice.sync.is_some() && choice.answer.is_some() {
         return Err(STALE);
     }
-    match configure_inner(home, source, None, None, key, Some(choice))? {
+    let guard = begin(home, choice.answer)?;
+    selected(home, source, key, choice, guard)
+}
+
+fn selected(
+    home: &Path,
+    source: &Path,
+    key: Comparison,
+    choice: Selection<'_>,
+    guard: File,
+) -> Result<Outcome> {
+    match configure_inner(home, source, None, None, key, Some((choice, guard)))? {
         Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
         result => Ok(result),
     }
@@ -249,7 +289,7 @@ fn configure_inner(
     requested: Option<&Path>,
     answer: Option<&str>,
     key: Comparison,
-    selection: Option<Selection<'_>>,
+    selection: Option<(Selection<'_>, File)>,
 ) -> Result<Outcome> {
     let home_lock = lock(home)?;
     let dir = home.join(".macaron");
@@ -268,7 +308,9 @@ fn configure_inner(
             return Err(UNSAFE);
         }
     }
-    let mut config_lock = if absent(&dir)? {
+    let mut config_lock = if let Some((_, guard)) = &selection {
+        Some(guard.try_clone().map_err(|_| STATE)?)
+    } else if absent(&dir)? {
         None
     } else {
         Some(lock(&dir)?)
@@ -333,7 +375,7 @@ fn configure_inner(
         key(&dir, owner, false, &config(dataset, id)).ok_or(STATE)?;
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
-        if let Some(choice) = &selection {
+        if let Some((choice, _)) = &selection {
             let context = Context {
                 home,
                 source,
@@ -476,11 +518,7 @@ impl Context<'_> {
             }
             Ok(())
         };
-        if selection.sync.is_none() {
-            if let Some(answer) = selection.answer {
-                let (id, _) = answer.split_once('=').ok_or(STALE)?;
-                verify_pending(&pending, id)?;
-            }
+        if selection.sync.is_none() && selection.answer.is_none() {
             invalidate()?;
         }
         let fingerprint = |path: &Path| -> Result<Value> {
