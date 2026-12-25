@@ -4,11 +4,38 @@ use super::{
     catalog_at, load, locate, member_grant, resolve, source, versions, Grant, Scope, ThreadInfo,
 };
 use crate::{
-    objects::{AssetRef, Record, VersionRef},
+    objects::{AssetRef, ObjectRef, Record, VersionRef},
     reader::{self, Access, Reading},
     storage::ObjectStore,
 };
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::num::NonZeroUsize;
+
+#[derive(Serialize)]
+pub struct Query<'a> {
+    pub snapshot: Option<&'a str>,
+    pub projects: Option<&'a [&'a str]>,
+    pub title: Option<&'a str>,
+    /// UTC Unix seconds and fractional nanoseconds, inclusive lower bound.
+    pub since: Option<(i64, u32)>,
+    pub until: Option<(i64, u32)>,
+    pub limit: usize,
+}
+
+pub enum Item {
+    Snapshot(Entry),
+    Thread(String, Summary),
+}
+pub struct Listing {
+    pub items: Vec<Item>,
+    pub next: Option<String>,
+    pub unknown_time: Vec<String>,
+    pub unavailable: bool,
+}
+fn boundary(pin: &ObjectRef) -> String {
+    format!("{:x}", Sha256::digest(pin.sha256))
+}
 
 pub struct Published<'a> {
     store: &'a dyn ObjectStore,
@@ -24,15 +51,24 @@ pub struct Handle<'a> {
     version: VersionRef,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub struct Entry {
     pub snapshot: String,
     pub created_at_ms: Option<i64>,
-    pub threads: Vec<Summary>,
-    manifest: crate::objects::ObjectRef,
+    threads: Vec<Summary>,
+    manifest: ObjectRef,
+    unavailable: bool,
 }
 
-#[derive(serde::Serialize)]
+impl Entry {
+    pub fn count(&self) -> usize {
+        self.threads.len()
+    }
+    pub fn masked(&self) -> bool {
+        self.threads.iter().any(|t| t.masked)
+    }
+}
+#[derive(Serialize)]
 pub struct Summary {
     pub thread: String,
     pub title: Option<String>,
@@ -91,21 +127,110 @@ impl<'a> Published<'a> {
     /// Oldest first. Never expose project-wide counts or skipped members.
     /// Validate content before revealing even the existence of a version.
     pub fn list(&self, thread: &str) -> Result<Vec<String>, Access> {
-        Ok(self
-            .scan(&[thread], None, None)?
-            .into_iter()
-            .map(|e| e.snapshot)
-            .collect())
+        let entries = self.scan(&[thread], None, None)?;
+        if entries.iter().any(|e| e.unavailable) {
+            return Err(Access::Denied);
+        }
+        Ok(entries.into_iter().map(|e| e.snapshot).collect())
     }
 
-    /// Only verified members of the current selection. A continuation may
-    /// restrict the catalog to a published prefix, never extend the grant.
-    pub fn directory(
-        &self,
-        fixed: Option<&str>,
-        through: Option<&str>,
-    ) -> Result<Vec<Entry>, Access> {
-        self.scan(self.scope.threads, fixed, through)
+    /// Bind continuations to this trusted destination, live scope and verified prefix.
+    /// The opaque boundary can cover an unreadable tail without naming it.
+    pub fn page(&self, destination: &str, q: Query<'_>, cursor: Option<&str>) -> Option<Listing> {
+        let limit = q.limit;
+        if !(1..=100).contains(&limit)
+            || (q.snapshot.is_none() && q.title.is_some())
+            || matches!((q.since, q.until), (Some(a), Some(b)) if a >= b)
+        {
+            return None;
+        }
+        let (through, offset) = match cursor {
+            None => (None, 0),
+            Some(token) => {
+                let (end, rest) = token.split_once('.')?;
+                let start: usize = rest.split_once('.')?.0.parse().ok()?;
+                if start == 0 || !start.is_multiple_of(limit) {
+                    return None;
+                }
+                (Some(end), start)
+            }
+        };
+        let scope = &self.scope;
+        let entries = self.scan(scope.threads, q.snapshot, through).ok()?;
+        let matches = q.projects.is_none_or(|ids| ids.contains(&scope.sync_id));
+        let unavailable = matches && entries.iter().any(|e| e.unavailable);
+        let binding = (destination, scope, self.images, &q, &entries);
+        let digest = Sha256::digest(serde_json::to_vec(&binding).ok()?);
+        let end = entries
+            .last()
+            .map(|e| boundary(&e.manifest))
+            .unwrap_or_default();
+        let token = |n: usize| {
+            let hash = Sha256::new()
+                .chain_update(digest)
+                .chain_update((n as u64).to_be_bytes())
+                .finalize();
+            format!("{end}.{n}.{hash:x}")
+        };
+        if cursor.is_some_and(|c| c != token(offset)) {
+            return None;
+        }
+        let mut unknown_time = Vec::new();
+        let mut rows = Vec::new();
+        let mut add = |time: Option<(i64, u32)>, item: Item| {
+            // Match chrono DateTime<Utc>::MIN_UTC ..= MAX_UTC used for display.
+            let time = time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s));
+            let id = match &item {
+                Item::Snapshot(e) => &e.snapshot,
+                Item::Thread(_, t) => &t.thread,
+            };
+            if time.is_none() && (q.since.is_some() || q.until.is_some()) {
+                unknown_time.push(id.clone());
+            } else if q.since.is_none_or(|s| time >= Some(s))
+                && q.until.is_none_or(|u| time < Some(u))
+            {
+                rows.push((std::cmp::Reverse(time), id.clone(), item));
+            }
+        };
+        for entry in entries
+            .into_iter()
+            .filter(|e| matches && !e.threads.is_empty())
+        {
+            if q.snapshot.is_none() {
+                let time = entry
+                    .created_at_ms
+                    .map(|ms| (ms.div_euclid(1000), ms.rem_euclid(1000) as u32 * 1_000_000));
+                add(time, Item::Snapshot(entry));
+            } else {
+                for t in entry.threads {
+                    if q.title
+                        .is_none_or(|q| t.title.as_ref().is_some_and(|s| s.contains(q)))
+                    {
+                        add(
+                            t.updated_at.map(|s| (s, 0)),
+                            Item::Thread(entry.snapshot.clone(), t),
+                        );
+                    }
+                }
+            }
+        }
+        rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        if cursor.is_some() && offset >= rows.len() {
+            return None;
+        }
+        let next = (offset + limit < rows.len()).then(|| token(offset + limit));
+        let items = rows
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|r| r.2)
+            .collect();
+        (self.current)().then_some(Listing {
+            items,
+            next,
+            unknown_time,
+            unavailable,
+        })
     }
 
     fn scan(
@@ -127,6 +252,7 @@ impl<'a> Published<'a> {
             self.check(thread)?;
             let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
             let mut visible = Vec::new();
+            let mut unavailable = false;
             for member in snapshot
                 .members
                 .into_iter()
@@ -140,9 +266,11 @@ impl<'a> Published<'a> {
                     .or_else(|| member.info.name.clone());
                 let updated_at = member.updated_at;
                 let grant = member_grant(&version, member);
-                let masked = self
-                    .read_version(&id, &version, || Ok(grant.clone()))?
-                    .masked;
+                let Some(reading) = self.read_version(&id, &version, || Ok(grant.clone()))? else {
+                    unavailable = true;
+                    continue;
+                };
+                let masked = reading.masked;
                 visible.push(Summary {
                     thread: id,
                     title,
@@ -150,22 +278,22 @@ impl<'a> Published<'a> {
                     masked,
                 });
             }
-            let stop = through == Some(&version.snapshot);
-            if !visible.is_empty() {
+            let stop = through.is_some_and(|id| id == boundary(&version.manifest));
+            if unavailable || !visible.is_empty() {
                 entries.push(Entry {
                     snapshot: version.snapshot,
                     created_at_ms: snapshot.created_at_ms,
                     threads: visible,
                     manifest: version.manifest,
+                    unavailable,
                 });
             }
             if stop {
                 break;
             }
         }
-        if through
-            .or(fixed)
-            .is_some_and(|id| entries.last().is_none_or(|e| e.snapshot != id))
+        if through.is_some_and(|id| entries.last().is_none_or(|e| boundary(&e.manifest) != id))
+            || (fixed.is_some() && entries.iter().all(|e| e.threads.is_empty()))
         {
             return Err(Access::Denied);
         }
@@ -178,26 +306,31 @@ impl<'a> Published<'a> {
         Ok(entries)
     }
 
+    // Only member-local failures may be omitted from navigation. Authorization
+    // errors propagate and opening a history always requires a complete read.
     fn read_version(
         &self,
         thread: &str,
         version: &VersionRef,
         resolve: impl Fn() -> Result<Grant, Access>,
-    ) -> Result<Reading, Access> {
+    ) -> Result<Option<Reading>, Access> {
         let requested = source(thread, &version.snapshot);
-        let reading = reader::read(self.store, &requested, |_| {
+        let reading = match reader::read(self.store, &requested, |_| {
             self.check(thread)?;
             resolve()
-        })
-        .map_err(|_| Access::Denied)?;
+        }) {
+            Ok(r) => r,
+            Err(reader::Error::Access(e)) => return Err(e),
+            Err(_) => return Ok(None),
+        };
         if !reading.gaps.is_empty()
             || (!self.images.contains(&thread)
                 && reading.records.iter().any(|r| !r.assets.is_empty()))
         {
-            return Err(Access::Denied);
+            return Ok(None);
         }
         self.check(thread)?;
-        Ok(reading)
+        Ok(Some(reading))
     }
 
     /// Resolve and read in one operation for the CLI. The returned handle
@@ -225,9 +358,11 @@ impl Handle<'_> {
         view.check(thread)?;
         let (_, member) =
             resolve(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)?;
-        let reading = view.read_version(thread, &self.version, || {
-            locate(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)
-        })?;
+        let reading = view
+            .read_version(thread, &self.version, || {
+                locate(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)
+            })?
+            .ok_or(Access::Denied)?;
         Ok(History {
             info: member.info,
             updated_at: member.updated_at,

@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 /// Trusted local binding. Threads are authorized for full history including
 /// inline content. Uploads must independently authorize every external read.
+#[derive(Serialize)]
 pub struct Scope<'a> {
     pub dataset: &'a str,
     pub device: Uuid,

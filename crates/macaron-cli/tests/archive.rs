@@ -116,10 +116,14 @@ impl Home {
                     content
                         .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));
                 }
+                let reply = match answer {
+                    "by-id" => format!("reply-{}", row["id"].as_str().unwrap()),
+                    _ => answer.to_owned(),
+                };
                 let items = [
                     json!({"type":"userMessage","id":"u","content":content}),
                     json!({"type":"commandExecution","id":"x","command":"echo sample","aggregatedOutput":"sample","exitCode":0}),
-                    json!({"type":"agentMessage","id":"v","text":answer}),
+                    json!({"type":"agentMessage","id":"v","text":reply}),
                 ];
                 let entries: Vec<_> = items
                     .iter()
@@ -619,60 +623,8 @@ fn list_time_boundaries_and_empty_results() {
     h.run("thread list --snapshot unknown", 1);
 }
 
-#[test]
-fn list_pages_keep_original_versions() {
-    let h = Home::new();
-    let ids = ["a", "b", "c"];
-    h.configure(&ids, &ids);
-    let publish = |answer| {
-        h.host(answer, &ids);
-        h.run(BACKUP, 0)["data"]["snapshotId"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let old = publish("one");
-    let pinned = publish("two");
-    let threads = format!("thread list --snapshot {pinned} --limit 1");
-    let snaps = "snapshot list --limit 1";
-    let first = h.run(snaps, 0);
-    assert_eq!(first["data"]["items"][0]["id"], pinned);
-    let mut page = h.run(&threads, 0);
-    let latest = publish("three");
-    assert_eq!(h.run(snaps, 0)["data"]["items"][0]["id"], latest);
-    let next = format!(
-        "{snaps} --cursor {}",
-        first["data"]["nextCursor"].as_str().unwrap()
-    );
-    let last = h.run(&next, 0);
-    assert_eq!(last["data"]["items"][0]["id"], old);
-    assert!(last["data"]["nextCursor"].is_null());
-    h.run(&format!("{next} --since 1970-01-01"), 1);
-    for id in ids {
-        let item = &page["data"]["items"][0];
-        assert_eq!(item["threadId"], id);
-        assert_eq!(item["versions"][0]["snapshotId"], pinned);
-        let read = h.run(&format!("thread read {id} --snapshot {pinned}"), 0);
-        assert_eq!(
-            read["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
-            "two"
-        );
-        if id == "c" {
-            assert!(page["data"]["nextCursor"].is_null());
-            break;
-        }
-        let cmd = format!(
-            "{threads} --cursor {}",
-            page["data"]["nextCursor"].as_str().unwrap()
-        );
-        h.run(&format!("{cmd} --title history"), 1);
-        h.run(&cmd.replace(&pinned, &latest), 1);
-        page = h.run(&cmd, 0);
-    }
-    h.configure(&["a"], &["a"]);
-    h.run(&next, 1);
-    assert_eq!(h.run(snaps, 0)["data"]["items"][0]["threadCount"], 1);
-}
+#[path = "archive/listing.rs"]
+mod listing;
 
 // Construct a pre-time catalog in this disposable fixture. Leave sealed objects intact.
 #[test]
