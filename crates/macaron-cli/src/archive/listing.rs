@@ -1,62 +1,8 @@
 use super::*;
-use backup::published::{Item, Query};
-use chrono::{DateTime, SecondsFormat, Utc};
-
-pub(super) fn updated(seconds: Option<i64>) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp(seconds?, 0)
-}
-
-pub(super) fn utc(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::AutoSi, true)
-}
-
+pub(super) use macaron_core::backup::history::{updated, utc};
 pub(super) fn page(req: &Request, view: &Published, config: &Value, device: Uuid) -> Option<Value> {
-    let arg = |key| req.options.get(key).map(|v| v[0]);
-    let instant = |t: DateTime<Utc>| (t.timestamp(), t.timestamp_subsec_nanos());
-    let query = Query {
-        snapshot: arg("snapshot"),
-        projects: req.options.get("project").map(Vec::as_slice),
-        title: arg("title"),
-        limit: arg("limit").unwrap_or("20").parse().ok()?,
-        since: req.since.map(instant),
-        until: req.until.map(instant),
-    };
-    let page = view.page(config["target"].as_str()?, query, arg("cursor"))?;
-    let sync = config["syncId"].as_str()?;
-    let items: Vec<_> = page.items.into_iter().map(|item| match item {
-        Item::Snapshot(e) => json!({
-            "id":e.snapshot,"createdAt":e.created_at_ms.and_then(DateTime::from_timestamp_millis).map(utc),"device":device,
-            "coverage":{"projectId":sync,"scope":"authorized"},"projectCount":1,
-            "threadCount":e.count(),"redacted":e.masked(),"complete":null
-        }),
-        Item::Thread(id, t) => json!({
-            "threadId":t.thread,"title":t.title,"projectId":sync,"updatedAt":updated(t.updated_at).map(utc),
-            "versions":[{"snapshotId":id,"versionId":id,"sources":[device],"redacted":t.masked}]
-        }),
-    }).collect();
-    let mut gaps: Vec<_> = page
-        .unknown_time
-        .iter()
-        .map(|id| json!({"id":id,"reason":"unknownTime"}))
-        .collect();
-    if page.unavailable {
-        gaps.push(json!({"reason":"unavailable"}));
-    }
-    let next = page.next;
-    let partial = page.unavailable || page.has_unknown_time;
-    let mut report =
-        json!({"success":!partial,"data":{"items":items,"nextCursor":next,"gaps":gaps}});
-    if partial {
-        report["error"] = if page.unavailable {
-            json!("部分结果：请核对授权与归档完整性。")
-        } else {
-            json!("部分结果：时间未知的记录无法判断，请去掉时间条件重查。")
-        };
-        report["results"] = json!([{"projectId":sync,"success":false,"error":report["error"]}]);
-    }
-    Some(report)
+    backup::history::list(&history::query(req), view, config, device)
 }
-
 pub(super) fn print(report: &Value) {
     let data = &report["data"];
     let time = |v: &Value| v.as_str().unwrap_or("时间未知").to_owned();

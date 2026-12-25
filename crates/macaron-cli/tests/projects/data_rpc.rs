@@ -1,0 +1,619 @@
+use super::*;
+use macaron_app_server::{
+    local::{
+        data::{Access, DataServer},
+        Local, Server,
+    },
+    parent::Parent,
+};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::{SocketAddr, TcpStream},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+struct Wire {
+    socket: BufReader<TcpStream>,
+    addr: SocketAddr,
+    token: String,
+    project: String,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl Wire {
+    fn connect(
+        addr: SocketAddr,
+        token: String,
+        project: &str,
+        serve: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let worker = Some(std::thread::spawn(serve));
+        let stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(90)))
+            .unwrap();
+        Self {
+            socket: BufReader::new(stream),
+            addr,
+            token,
+            project: project.into(),
+            worker,
+        }
+    }
+    fn send(&mut self, method: &str, mut params: Value) -> usize {
+        let id = COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+        if method != "Initialize" && params.get("project").is_none() {
+            params["project"] = json!(self.project)
+        }
+        let frame = json!({"token":self.token,"host":self.addr,"origin":format!("http://{}",self.addr),"rpc":{"id":id,"jsonrpc":"2.0","method":method,"params":params}});
+        writeln!(self.socket.get_mut(), "{frame}").unwrap();
+        id
+    }
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params);
+        let mut line = String::new();
+        if self.socket.read_line(&mut line).unwrap() == 0 {
+            return Value::Null;
+        }
+        for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
+            assert!(!line.contains(bad))
+        }
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], id);
+        if reply.get("error").is_some() {
+            assert!(reply.get("result").is_none());
+            assert_eq!(
+                reply["error"],
+                json!({"code":-32000,"message":"无法核实请求或结果，请核对授权。发布结果未知时先查批次。"})
+            );
+            return json!(false);
+        }
+        reply["result"].clone()
+    }
+    fn init(&mut self) {
+        assert_eq!(
+            self.call("Initialize", json!({"version":1})),
+            json!({"version":1})
+        )
+    }
+    fn finish(mut self) {
+        drop(self.socket);
+        self.worker.take().unwrap().join().unwrap()
+    }
+}
+use macaron_core::objects::ObjectRef;
+use std::path::Path;
+
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            let bytes = fs::read(&p).unwrap();
+            (p, bytes)
+        })
+        .collect()
+}
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+fn answer(v: &Value, i: usize, action: &str) -> String {
+    format!("{}={action}", text(&v["confirmations"][i]["id"]))
+}
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+#[test]
+#[ignore = "official macOS host"]
+fn independent() {
+    let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
+    let base = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let base = &base.0;
+    let home = base.join("home");
+    let source = base.join("source");
+    let target = base.join("target");
+    let a = base.join("a");
+    let b = base.join("b");
+    let dir = home.join(".macaron");
+    for path in [base, &home, &source, &target, &a, &b] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap()
+    }
+    let cli = |args: &[&str], code: i32, json: bool| {
+        let bin = &crate::binary();
+        let mut command = if source.exists() {
+            let mut c = Command::new(bin);
+            c.env_clear().env("PATH", program.parent().unwrap());
+            c
+        } else {
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.env_clear().args(["-p",&format!("(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))(deny file-read* (subpath {:?}))",target,source),bin]).env("PATH","");
+            c
+        };
+        command
+            .env("HOME", &home)
+            .env("CODEX_HOME", &source)
+            .current_dir(base)
+            .args(args);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
+            assert!(!stdout.contains(bad) && !stderr.contains(bad))
+        }
+        assert_eq!(out.status.code(), Some(code), "{}", args[0]);
+        if args[0] == "backup" && !json && stderr.contains("追加 --confirm") {
+            assert!(stdout.is_empty() && stderr.contains("待确认"));
+        }
+        if json {
+            let result: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(result["schemaVersion"], 1);
+            assert_eq!(result["success"], code == 0);
+            result
+        } else {
+            json!(format!("{stdout}{stderr}"))
+        }
+    };
+    let run = |args: &[&str], code| cli(args, code, true);
+    assert!(!dir.exists() && files(&target).is_empty());
+    let mut s = StdioServer::spawn(&program, &source).unwrap();
+    rpc(
+        &mut s,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"offline","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+    );
+    s.send(json!({"method":"initialized"})).unwrap();
+    let mut projects = vec![];
+    for (n, path) in [&a, &b].iter().enumerate() {
+        projects.push(rpc(&mut s,n as u64+1,"project/create",json!({"name":"same","roots":[{"path":path}],"idempotencyKey":Uuid::new_v4().to_string()}))["project"]["id"].clone());
+    }
+    let mut setup = vec![
+        "setup",
+        "--storage",
+        "local",
+        "--path",
+        target.to_str().unwrap(),
+        "--encrypted",
+        "false",
+    ];
+    assert_eq!(run(&["setup"], 0)["data"]["configured"], false);
+    let terminal_answer = |args: &[&str], action: &str| {
+        let prompt = cli(args, 1, false);
+        let value = text(&prompt)
+            .split_once("追加 --confirm ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .split('，')
+            .next()
+            .unwrap();
+        assert!(value.ends_with(action));
+        value.to_owned()
+    };
+    let save = terminal_answer(&setup, "=save");
+    setup.extend(["--confirm", &save]);
+    run(&setup, 0);
+    let mut bind = vec!["project", "bind", text(&projects[0]), a.to_str().unwrap()];
+    let projects_text = cli(&["project", "list"], 0, false);
+    assert!(
+        text(&projects_text).contains(text(&projects[0]))
+            && text(&projects_text).contains(a.to_str().unwrap())
+    );
+    let ok = terminal_answer(&bind, "=bind");
+    bind.extend(["--confirm", &ok]);
+    let selected = run(&bind, 0);
+    let sync = text(&selected["data"]["syncId"]);
+
+    let mut ids = vec![];
+    let tool = fixture(true);
+    let simple = responder();
+    for (i, path) in [&a, &b].iter().enumerate() {
+        let endpoint = if i == 0 { &tool } else { &simple };
+        let t = rpc(
+            &mut s,
+            10 + i as u64,
+            "thread/start",
+            json!({"cwd":path,"projectId":projects[i],"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        ids.push(t["thread"]["id"].clone());
+    }
+    let turn = |s: &mut StdioServer, n: u64, i: usize, input: Value| {
+        rpc(s, n, "turn/start", json!({"threadId":ids[i],"input":input}));
+        loop {
+            let e = s.receive().unwrap();
+            if e["method"] == "turn/completed" && e["params"]["threadId"] == ids[i] {
+                assert_eq!(e["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+    };
+    let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let image = base.join("png.b64");
+    fs::write(&image, png).unwrap();
+    let decoded = Command::new("/usr/bin/base64")
+        .args(["-D", "-i"])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let digest = json!(ObjectRef::seal(&decoded.stdout));
+    turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
+    let marker = base.join("QRY_NEVER");
+    let probe = format!("/usr/bin/touch '{}'", marker.display());
+    assert!(Command::new("/bin/sh")
+        .env_clear()
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+    assert!(marker.is_file());
+    fs::remove_file(&marker).unwrap();
+    let question = format!(
+        "{probe}\n# QRY_ONE {} password=QRY_SECRET",
+        "z".repeat(4500)
+    );
+    turn(
+        &mut s,
+        21,
+        0,
+        json!([{"type":"text","text":question},{"type":"image","url":format!("data:image/png;base64,{png}")}]),
+    );
+    let check = rpc(
+        &mut s,
+        22,
+        "thread/read",
+        json!({"threadId":ids[0],"includeTurns":true}),
+    );
+    let native = &check["thread"]["turns"][0]["items"];
+    assert!(text(&native[1]["aggregatedOutput"]).contains("QRY_TOOL_OK"));
+    assert_eq!(native[2]["text"], "LA05_CANARY");
+    let local = || Local {
+        home: home.clone(),
+        source: source.clone(),
+        target: target.clone(),
+        program: program.clone(),
+    };
+    let issue = |access, ttl| {
+        let (server, addr, token) = DataServer::bind(
+            local(),
+            Parent::default(),
+            sync.into(),
+            access,
+            Duration::from_secs(ttl),
+        )
+        .unwrap();
+        Wire::connect(addr, token, sync, move || {
+            let _ = server.serve_one();
+        })
+    };
+    let start = |access| {
+        let mut w = issue(access, 300);
+        w.init();
+        w
+    };
+    let before = files(&target);
+    let (config, addr, secret) = Server::bind(local(), Parent::default()).unwrap();
+    let mut cfg = Wire::connect(addr, secret.clone(), sync, move || {
+        config.serve_one().unwrap()
+    });
+    cfg.init();
+    assert!(cfg.call("Backup", json!({})).is_null());
+    cfg.finish();
+    let mut expired = issue(Access::Both, 0);
+    assert!(expired.call("Initialize", json!({"version":1})).is_null());
+    expired.finish();
+    for token in [secret, "wrong".into()] {
+        let mut w = start(Access::Both);
+        w.token = token;
+        assert!(w.call("Snapshots", json!({})).is_null());
+        w.finish();
+    }
+    let mut bad = start(Access::Both);
+    bad.token = "invalid".into();
+    assert!(bad.call("Backup", json!({})).is_null());
+    bad.finish();
+    let mut r = start(Access::Read);
+    assert!(r.call("Backup", json!({})).is_null());
+    r.finish();
+    let mut w = start(Access::Publish);
+    assert!(w.call("Snapshots", json!({})).is_null());
+    w.finish();
+    let mut orphan = start(Access::Both);
+    let abandoned = orphan.call("Backup", json!({}));
+    orphan.finish();
+    let mut w = start(Access::Both);
+    assert_eq!(
+        w.call(
+            "Confirm",
+            json!({"batch":abandoned["data"]["batch"],"choice":"mask"})
+        ),
+        false
+    );
+    assert_eq!(w.call("Snapshots", json!({})), false);
+    assert_eq!(w.call("Backup", json!({"project":projects[1]})), false);
+    let preview = w.call("Backup", json!({}));
+    let batch = &preview["data"]["batch"];
+    assert!(batch.is_string());
+    let cancel = w.call(
+        "Confirm",
+        json!({"batch":batch,"choice":"cancel","reading":"grant"}),
+    );
+    assert_eq!(cancel["data"]["published"], false);
+    assert_eq!(
+        w.call("Confirm", json!({"batch":batch,"choice":"mask"})),
+        false
+    );
+    assert_eq!(w.call("Snapshots", json!({})), false);
+    assert_eq!(files(&target), before);
+    let q = w.call("Backup", json!({}));
+    assert!(text(&q["confirmations"][1]["question"]).contains("本机数据 RPC"));
+    let mut publisher = start(Access::Publish);
+    let only = publisher.call("Backup", json!({}));
+    assert_eq!(only["confirmations"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        publisher.call(
+            "Confirm",
+            json!({"batch":only["data"]["batch"],"choice":"cancel"})
+        )["data"]["published"],
+        false
+    );
+    assert!(publisher.call("Consent", json!({})).is_null());
+    publisher.finish();
+    let one = w.call(
+        "Confirm",
+        json!({"batch":q["data"]["batch"],"choice":"mask","reading":"grant"}),
+    );
+    assert_eq!(one["data"]["offlineRead"], "granted");
+    let old = text(&one["data"]["snapshotId"]);
+    let tid = &check["thread"]["turns"][0]["id"];
+    let initial = w.call(
+        "Items",
+        json!({"snapshot":old,"thread":ids[0],"turn":tid,"limit":1}),
+    );
+    assert_eq!(initial["data"]["items"][0]["truncated"], true);
+    let continuation = json!({"snapshot":old,"thread":ids[0],"turn":tid,"limit":1,"cursor":initial["data"]["nextCursor"]});
+    let stable = files(&target);
+    let retry = w.call("Backup", json!({}));
+    assert_eq!(retry["data"]["changed"], false);
+    assert_eq!(retry["data"]["snapshotId"], old);
+    assert_eq!(files(&target), stable);
+    turn(&mut s, 23, 0, json!([{"type":"text","text":"QRY_TWO"}]));
+    let q = w.call("Backup", json!({}));
+    let batch = &q["data"]["batch"];
+    assert!(batch.is_string());
+    w.send("Confirm", json!({"batch":batch,"choice":"mask"}));
+    w.finish();
+    let saved = files(&target);
+    assert_ne!(saved, stable);
+    let mut w = start(Access::Both);
+    let two = w.call("Batch", json!({"batch":batch}));
+    let new = text(&two["data"]["snapshotId"]);
+    assert_ne!(old, new);
+    assert_eq!(w.call("Batch", json!({"batch":"absent"})), false);
+    assert_eq!(
+        w.call("Confirm", json!({"batch":batch,"choice":"mask"})),
+        false
+    );
+    assert_eq!(files(&target), saved);
+    drop(s);
+    fs::rename(&source, base.join("removed")).unwrap();
+    assert_eq!(w.call("Batch", json!({"batch":batch})), two);
+    let mut resized = continuation.clone();
+    resized["limit"] = json!(100);
+    assert_eq!(w.call("Items", resized), false);
+    let resumed = w.call("Items", continuation.clone());
+    assert_eq!(resumed["data"]["snapshotId"], old);
+    assert_eq!(
+        resumed["data"]["items"][0]["byteStart"],
+        initial["data"]["items"][0]["byteEnd"]
+    );
+    let mut wrong = continuation.clone();
+    wrong["snapshot"] = json!(new);
+    assert_eq!(w.call("Items", wrong), false);
+    let first = w.call("Snapshots", json!({"limit":1}));
+    let next = &first["data"]["nextCursor"];
+    assert!(next.is_string());
+    let second = w.call("Snapshots", json!({"limit":1,"cursor":next}));
+    assert_eq!(first["data"]["items"][0]["id"], new);
+    assert_eq!(second["data"]["items"][0]["id"], old);
+    assert_eq!(
+        run(&["snapshot", "list"], 0)["data"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut old_cursor = Value::Null;
+    for snap in [old, new, old] {
+        let threads = w.call("Threads", json!({"snapshot":snap}));
+        assert_eq!(
+            threads["data"],
+            run(&["thread", "list", "--snapshot", snap], 0)["data"]
+        );
+        assert_eq!(threads["data"]["items"][0]["threadId"], ids[0]);
+        let thread = text(&ids[0]);
+        assert_eq!(
+            w.call("Turns", json!({"thread":ids[1],"snapshot":snap})),
+            false
+        );
+        let mut turns = vec![];
+        let mut cursor = Value::Null;
+        loop {
+            let page = w.call(
+                "Turns",
+                json!({"thread":thread,"snapshot":snap,"limit":1,"cursor":cursor}),
+            );
+            turns.push(page["data"]["items"][0].clone());
+            cursor = page["data"]["nextCursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+            assert_eq!(
+                w.call(
+                    "Turns",
+                    json!({"thread":thread,"snapshot":snap,"limit":100,"cursor":cursor})
+                ),
+                false
+            );
+        }
+        assert_eq!(
+            json!(turns),
+            run(&["thread", "turns", thread, "--snapshot", snap], 0)["data"]["items"]
+        );
+        let mut joined = String::new();
+        let mut asset = false;
+        for t in turns {
+            let tid = text(&t["turnId"]);
+            loop {
+                let page = w.call(
+                    "Items",
+                    json!({"thread":thread,"snapshot":snap,"turn":tid,"limit":1,"cursor":cursor}),
+                );
+                let mut args = vec![
+                    "thread",
+                    "items",
+                    thread,
+                    tid,
+                    "--snapshot",
+                    snap,
+                    "--limit",
+                    "1",
+                ];
+                if let Some(c) = cursor.as_str() {
+                    args.extend(["--cursor", c])
+                }
+                assert_eq!(page["data"], run(&args, 0)["data"]);
+                let row = &page["data"]["items"][0];
+                joined.push_str(text(&row["content"]));
+                asset |= row["assets"].to_string().contains(&digest.to_string());
+                cursor = page["data"]["nextCursor"].clone();
+                if cursor.is_null() {
+                    break;
+                }
+                if snap == old && old_cursor.is_null() {
+                    old_cursor = json!({"thread":thread,"snapshot":snap,"turn":tid,"limit":1,"cursor":cursor})
+                }
+            }
+        }
+        assert!(
+            asset
+                && joined.contains("QRY_ONE")
+                && joined.contains("QRY_TOOL_OK")
+                && joined.contains("LA05_CANARY")
+        );
+        assert_eq!(joined.contains("QRY_TWO"), snap == new);
+    }
+    assert_eq!(w.call("Snapshots", json!({"project":projects[1]})), false);
+    let revoke = ["backup", "--project", sync, "--offline-read", "revoke"];
+    let q = run(&revoke, 1);
+    let revocation = answer(&q, 0, "revoke");
+    let mut args = revoke.to_vec();
+    args.extend(["--confirm", &revocation]);
+    run(&args, 0);
+    assert!(old_cursor.is_object());
+    assert_eq!(w.call("Items", old_cursor), false);
+    assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
+    assert_eq!(files(&target), saved);
+    assert!(!marker.exists());
+    let grant = ["backup", "--project", sync, "--offline-read", "grant"];
+    let permission = answer(&run(&grant, 1), 0, "grant");
+    let mut args = grant.to_vec();
+    args.extend(["--confirm", &permission]);
+    run(&args, 0);
+    assert_eq!(w.call("Items", continuation), false);
+    assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
+    assert_eq!(run(&["snapshot", "list"], 0)["success"], true);
+    assert_eq!(w.call("Snapshots", json!({})), false);
+    let q = w.call("Consent", json!({}));
+    assert!(text(&q["confirmations"][0]["question"]).contains("本机数据 RPC"));
+    let confirm = json!({"confirmation":q["confirmations"][0]["id"],"choice":"grant"});
+    assert_eq!(
+        w.call("Consent", confirm.clone())["data"]["offlineRead"],
+        "granted"
+    );
+    assert_eq!(w.call("Consent", confirm), false);
+    assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
+    assert_eq!(w.call("Snapshots", json!({}))["success"], true);
+    fs::rename(&target, base.join("original")).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&target).unwrap();
+    assert_eq!(w.call("Snapshots", json!({})), false);
+    assert_eq!(w.call("Backup", json!({})), false);
+    fs::remove_dir(&target).unwrap();
+    fs::rename(base.join("original"), &target).unwrap();
+    assert_eq!(files(&target), saved);
+    w.finish();
+
+    fs::rename(base.join("removed"), &source).unwrap();
+    let mut host = StdioServer::spawn(&program, &source).unwrap();
+    rpc(
+        &mut host,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"skip","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+    );
+    host.send(json!({"method":"initialized"})).unwrap();
+    let picture = base.join("local.png");
+    fs::write(&picture, decoded.stdout).unwrap();
+    let mut writer = start(Access::Publish);
+    for (n, method) in ["thread/start", "thread/resume"].iter().enumerate() {
+        let mut model = json!({"cwd":a,"projectId":projects[0],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
+        if n == 1 {
+            model["threadId"] = ids[0].clone()
+        }
+        let tid = rpc(&mut host, 1 + n as u64 * 2, method, model)["thread"]["id"].clone();
+        rpc(
+            &mut host,
+            2 + n as u64 * 2,
+            "turn/start",
+            json!({"threadId":tid,"input":[{"type":"text","text":"media"},{"type":"localImage","path":picture}]}),
+        );
+        loop {
+            let e = host.receive().unwrap();
+            if e["method"] == "turn/completed" && e["params"]["threadId"] == tid {
+                assert_eq!(e["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+        let prior = files(&target);
+        let q = writer.call("Backup", json!({}));
+        if n == 0 {
+            assert_eq!(q["confirmations"].as_array().unwrap().len(), 1);
+            let result = writer.call(
+                "Confirm",
+                json!({"batch":q["data"]["batch"],"choice":"mask"}),
+            );
+            assert_eq!(result["success"], false);
+            assert_eq!(result["data"]["published"], true);
+            assert_eq!(result["data"]["skipped"], 1);
+            assert!(result["data"]["snapshotId"].is_string());
+            let receipt = writer.call("Batch", json!({"batch":q["data"]["batch"]}));
+            assert_eq!(receipt["data"]["snapshotId"], result["data"]["snapshotId"]);
+            assert_eq!(receipt["data"]["skipped"], 1);
+            assert_ne!(prior, files(&target));
+        } else {
+            assert_eq!(q["success"], false);
+            assert_eq!(q["data"]["published"], false);
+            assert!(q["data"]["snapshotId"].is_null());
+            assert_eq!(q["data"]["skipped"], 2);
+            assert_eq!(prior, files(&target));
+        }
+    }
+    writer.finish();
+    eprintln!(
+        "data frames={} snapshots={old},{new}",
+        COUNT.load(Ordering::SeqCst)
+    );
+}

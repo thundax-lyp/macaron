@@ -614,3 +614,7 @@ fn fixture(tool: bool) -> String {
 fn binary() -> String {
     env::var("ENT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_macaron").to_owned())
 }
+
+#[cfg(target_os = "macos")]
+#[path = "projects/data_rpc.rs"]
+mod data_rpc;
