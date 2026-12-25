@@ -155,7 +155,8 @@ impl Selection<'_> {
             ensure_file(&journal).ok()?;
             Journal::reconcile(&journal, &versions, ticket).ok()?
         };
-        if let Some(snapshot) = recovery.recovered {
+        let receipt = || {
+            let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
             let total = verify(&store, &local, v)?;
@@ -168,7 +169,10 @@ impl Selection<'_> {
             if saved.skipped != 0 {
                 result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
             }
-            return Some(result);
+            Some(result)
+        };
+        if recovery.repaired {
+            return receipt();
         }
         let epoch = recovery.epoch;
         let closed = if versions.is_empty() && !store.is_empty().ok()? {
@@ -176,17 +180,23 @@ impl Selection<'_> {
         } else {
             CLOSED.to_owned()
         };
-        let client = connect()?;
-        let captured = client
-            .preview_project(native, |row| {
-                if row["roots"].as_array().map(Vec::len) != Some(1)
-                    || row["roots"][0]["path"] != path
-                {
-                    return Err(CaptureGap::Changed);
-                }
-                current().ok_or(CaptureGap::InvalidScope)
-            })
-            .ok()?;
+        // An already repaired receipt remains available on transport failure.
+        // A live identity mismatch or changed capture cannot authorize replay.
+        let Some(client) = connect() else {
+            return receipt();
+        };
+        let captured = match client.preview_project(native, |row| {
+            if row["roots"].as_array().map(Vec::len) != Some(1) || row["roots"][0]["path"] != path {
+                return Err(CaptureGap::Changed);
+            }
+            current().ok_or(CaptureGap::InvalidScope)
+        }) {
+            Ok(project) => project,
+            Err(CaptureGap::Unavailable(_) | CaptureGap::Malformed(_) | CaptureGap::Cursor(_)) => {
+                return receipt()
+            }
+            Err(_) => return None,
+        };
         let threads = captured
             .threads
             .iter()

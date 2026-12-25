@@ -281,7 +281,8 @@ impl Intent {
 pub(crate) struct Recovery {
     pub epoch: Hash,
     pub failed: std::collections::HashSet<String>,
-    pub recovered: Option<String>,
+    pub receipt: Option<String>,
+    pub repaired: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -319,6 +320,10 @@ impl Journal {
                 .iter()
                 .find(|v| v.snapshot == snapshot)
                 .ok_or(Error::Unknown)?;
+            if ticket == Some(key) {
+                recovery.receipt = Some(snapshot.clone());
+                recovery.repaired = !matches!(point, Point::Published(_));
+            }
             if !seen.insert(snapshot) {
                 return Err(Error::IdentityMismatch);
             }
@@ -334,9 +339,6 @@ impl Journal {
             return Err(Error::IdentityMismatch);
         }
         for (i, hash) in resolved {
-            if ticket == Some(i.key) {
-                recovery.recovered = Some(i.snapshot().to_string())
-            }
             h.append(&mut file, &i, Point::Published(hash))?;
         }
         recovery.epoch = h.chain;

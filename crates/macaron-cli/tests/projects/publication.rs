@@ -309,18 +309,28 @@ echo '{"id":1,"result":{"data":[]}}'
         };
         fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
         let signal = source.join("page-attempt");
-        let out = run(&["--confirm", &format!("{token}=mask")]);
+        let replay_offline = || {
+            let out = run(&["--confirm", &format!("{token}=mask")]);
+
+            assert_eq!(out.status.code(), Some(0), "offline receipt");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            for key in ["manifest", "snapshotId"] {
+                assert_eq!(report["data"][key], first["data"][key])
+            }
+            assert_eq!(report["data"]["changed"], false);
+            assert_eq!(bytes, fs::read(&journal).unwrap());
+        };
+        replay_offline();
         assert!(!signal.exists());
-        assert_eq!(out.status.code(), Some(0), "offline receipt");
-        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-        for key in ["manifest", "snapshotId"] {
-            assert_eq!(report["data"][key], first["data"][key])
+        replay_offline();
+        if signal.exists() {
+            fs::remove_file(&signal).unwrap()
         }
-        assert_eq!(report["data"]["changed"], false);
-        assert_eq!(bytes, fs::read(&journal).unwrap());
         fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
         assert_eq!(run(&[]).status.code(), Some(1));
         assert_eq!(signal.exists(), path == broken);
+        replay_offline();
+        assert_eq!(run(&["--confirm", "wrong=mask"]).status.code(), Some(1));
         assert_eq!(bytes, fs::read(&journal).unwrap());
         assert_eq!(after, snapshot());
     }
