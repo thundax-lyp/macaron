@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
@@ -234,3 +236,9 @@ Linux x86_64、rustc 1.99.1、pnpm 12.15.0。新建临时 CODEX_HOME，CARGO_BUI
 | ENT-03-01 | 变化须重确认，复用不改写 | 等长换值返回新问题，复用无确认 ID，文件逐字节不变，重开两版回执依次为未遮盖、已遮盖 |
 
 [备份测试](../../../crates/macaron-core/tests/backup.rs)的五项 local_review 及 roots_are_snapshot_only、[转义测试](../../../crates/macaron-core/src/redaction.rs)均通过。仅验证 Linux 明文单项目 Core，未串联正式 CLI 和真实宿主，未重启进程。第 11 轮其余缺口仍在，正式验收受阻。
+
+## LV01 macOS 2026-12-25
+
+SEC-01-01 核对明文和遮盖提示，取消或延后未发布，目标不变。
+
+[同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。

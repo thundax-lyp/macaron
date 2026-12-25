@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | QRY-01-02 | macOS 正式 Local 数据 RPC v1 子集 | 通过 | [续页范围复验](#38-2026-12-25-续页范围复验)、[许可隔离复验](#37-2026-12-25-rpc-许可隔离)、[独立客户端](#36-2026-12-25-local-rpc-v1) 断源列出两版，每版仅含授权会话，正文和图片摘要与样本一致。 | 加密解锁、默认跳过和显式恢复 |
@@ -438,3 +440,75 @@ QRY-01-02。按[许可隔离复验](BKP-01-VERIFICATION.md#32-2026-12-25-rpc-许
 ## 38. 2026-12-25 续页范围复验
 
 QRY-01-02。[续页范围复验](QRY-03-VERIFICATION.md#27-2026-12-25-续页范围复验)同轮重跑本场景，含[原断言](BKP-01-VERIFICATION.md#rpc-逐项断言)及[许可隔离](BKP-01-VERIFICATION.md#32-2026-12-25-rpc-许可隔离)。同机子集通过，整项范围与缺口不变。
+
+## LV01 macOS 2026-12-25
+
+QRY-01-02，冻结提交 `3fd05e59595016537ce5b7090a44e6a397356085`。本机明文 Local 子集实测，双平台判定受阻，[Linux 同版正式入口不可用](#lv01-linux-2026-12-25)。各次运行独立建样，未把不同运行的 ID 当作同一批次。
+
+### 候选与操作
+
+macOS 26.5.1 arm64，pnpm 12.15.0，rustc 1.99.1。用 shasum -a 256 核对 macaron-0.1.0-dev-darwin-arm64.tar.gz 为 `b9e204b4c01d877da5e1cbc9acfccafe23fc01ddfcacdda75c0c2a9917d0accb`。tar xzf 独立解出 version.json 和 Mach-O arm64 macaron，版本 0.1.0-dev，后者摘要 `b4f658da43aa9f684193eec557a9aafcc2b5e18695b11aee9178307434cb8f85`。ENT_BIN、LA12_CLI 均指向解包程序，LA03_CODEX 指向官方 0.180.0 原生程序，摘要 `80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c`。业务服务由同提交 Rust 测试链接，非包内独立 server 命令。
+
+手动探测中 /tmp 及其规范路径下的目标拒绝初始化。改用用户目录下独立 0700 空目标，setup --storage local --path <目标> --encrypted false 首次退出 1，追加 --confirm <确认号>=save 后成功，另起 setup --json 的设备、仓库相同，绑定为空。npm 包装入口下 project list 受限，PATH 指向原生程序后空列表成功。仅判定原生入口。
+
+在 crates/ 设置隔离 CODEX_HOME，执行以下专项，均退出 0。产品使用单独的临时 HOME、CODEX_HOME、根目录和 Local。来源由官方 stdio project/create、thread/start、turn/start 创建，模型使用回环合成响应。两同名项目不同根，预设两轮问题标记、固定答复、工具输出、风险字段和内嵌 PNG。发布前以 thread/read 对照工具和答案，独立解码图片核摘要。
+
+- `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent --ignored --nocapture --test-threads=1`，1 通过，6 过滤。[独立 TCP 客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs) 发出 86 帧，含拒绝和丢回执，不含 CLI 与宿主流量。旧版 155799ea-9048-4d5f-851b-e4a510318ef4，新版 385555bc-437e-4252-8e97-57525908f22e。
+- `cargo test --locked -p macaron-cli --test projects -- offline:: official_projects --ignored --nocapture --test-threads=1`，3 通过，4 过滤。[断源验证](../../../crates/macaron-cli/tests/projects/offline.rs)和[项目入口](../../../crates/macaron-cli/tests/projects.rs)。
+- `cargo test --locked -p macaron-app-server --test local -- official --ignored`，1 通过，1 过滤。[配置 RPC 与 CLI 读回](../../../crates/macaron-app-server/tests/local.rs)。
+- `cargo test --locked -p macaron-core --test capture --test versions_a`，11 加 1 通过，均为 Core 补证。
+- 仓库外 LV01 临时 Rust 用例 tests/projects/offline.rs，摘要 `21e21b7f1ab451666cc2f556d95cbade0e0c33bd5b8ad0f2b4784c25aa6131fe`。沿用上述断源用例，把首次联合确认改为仅提交 mask，断言 published=true、拒读，再用独立 --offline-read grant 预览并确认，继续原两版全程。执行 `cargo test --offline --manifest-path <临时目录>/Cargo.toml --test check -- offline::two_versions --ignored`，1 通过、1 过滤。
+
+第二轮仓库外 tests/projects/data_rpc.rs 摘要 e8e6d02c325bce1c75f860854c000bea9f2ecc10f6aa5263a24d5a93444ddcfa。在原独立客户端查批次取得新版后增加一次 Backup 和上述无变化三项断言。临时工程链接冻结提交的 macaron-app-server 与 Core，执行 `cargo test --offline --manifest-path <临时目录>/Cargo.toml --test check -- data_rpc::independent --ignored --nocapture`，1 通过、2 过滤，87 帧。旧版 a0b447a5-5684-459d-b077-96a1c6c5fe55，新版 6c7640f0-8d39-4896-811b-a34567bb8247。
+
+### LV01 断言
+
+- ENT-01-03 独立解包后在清空环境的子进程运行帮助和业务命令。
+- ENT-02-03 机器结果从 stdout 解析，终端待确认写 stderr，非法参数退出 2。
+- ENT-02-04 无人值守未代答，退出 1，未发布，目标字节不变。
+- CFG-01-02 空目标经确认初始化，配置 RPC 错误目标拒绝，CLI 重读无变化。
+- DEV-01-03 新进程和绑定前后设备与仓库标识一致。
+- ENT-03-01 仅保存时拒读，单独授权后跨进程可读，撤权后旧游标失效。回拨未授权待答时间模拟过期，答复失败。CLI 授权未开放 RPC。
+- BND-01-03 同名项目依根与原生 ID 区分，只有所选根写入绑定。
+- PRJ-01-01 两版各一条 A 会话，第二轮只在新版。
+- PRJ-02-01 Core local_scope_before_body 对同路径空归属及错误归属拒绝，未推入 Default。
+- PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两版仍在。未模拟真实跨项目迁移后的删除传播。
+- SEL-01-02 只绑定 A，B 未进入结果，跨项目提交被拒。
+- REL-03-01 Core versions_a 旧格式只读，未知格式拒绝，哨兵不变。未做真实旧客户端迁移。
+- BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒绝，恢复原段后成功。
+- MED-01-01 A 条目图片引用匹配独立 PNG 摘要，未输出内嵌原图。
+- SEC-01-01 核对明文和遮盖提示，取消或延后未发布，目标不变。
+- SEC-02-01 合成敏感标记未出现在受检响应与 CLI 输出，正常问题和回答保留。
+- BKP-01-01 RPC 首发后无变化重试引用不变，再追加发布新版。第二轮在查批次取得新版后也重试，changed=false、新版 ID 和目标字节不变。
+- REL-01-01 RPC 取消未发布，部分跳过 1 项的批次与回执一致，全跳过 2 项无快照。两版逐项核对 CLI。
+- REL-02-01 第二次提交丢弃响应，重连先查 Batch 得新版，未知批次拒绝，断源重查一致。
+- QRY-01-02 停止来源并移走目录，按 snapshot list、thread list、read、turns、items 读旧、新、旧，问答、工具、图片一致。RPC 分页与 CLI 对照。
+- QRY-03-01 每页 1 条，续页字节连续，跨版或改页长拒绝，原游标仍指旧版。
+- QRY-04-01 配置连接、错误令牌、跨项目和撤权旧游标拒绝，检查断连或统一错误无 result，未见 B 标记或越权发布。
+
+CLI 断源用 sandbox-exec 禁网、禁读来源和禁写目标，PATH 清空，另以启动探针核对零请求。RPC 断源时移走来源，保留测试进程与回环 TCP，未对该进程实施系统断网或完整调用跟踪。拒绝检查限已受检帧、标记和文件集合。未验证加密、跨设备或全量恢复。
+
+根目录 `pnpm run ci` 退出 0。Rust 209 通过、0 失败、8 忽略、5 个目标零执行。忽略项为 projects 的 official_projects、bind_local、publication::reopen、offline 两项、data_rpc::independent，以及 local::official、parent::owned_service。上列专项补跑其中 5 项，未独立执行 bind_local、依赖父样本的 reopen 和 owned_service。TypeScript 复核 `pnpm run test:ts`，Web 16、App 9、插件 6 通过，0 失败，跳过 1 项 AUT-01 隔离 Chromium。各次专项及复核不累计进 CI。
+
+## LV01 Linux 2026-12-25
+
+**正式验收受阻。** 同提交 Linux CLI 缺少从空环境初始化与绑定的路径，业务 RPC 主测 0 帧。以下为 Linux 执行方第二轮交接，本机核验 SHA256SUMS 摘要 `486e0691447366aba7d397c6bbfbefb404abad2e1d0360f8e074fe8396d9e11d`，清单 11 项全部匹配。未在 macOS 重演 Linux，未纳入原始脚本与机器标识。
+
+Ubuntu 24.04.5 x86_64，Node 24.14.1，Rust 1.99.1。执行 `git archive 3fd05e59595016537ce5b7090a44e6a397356085 >src.tar`，两端 SHA256 为 a948be685d9ec15a36352278ccc38dcd65513cb0f69e7464b0f9176a3eb757b8。解包后在 crates/ 执行 `cargo build --locked --offline`。debug/macaron 摘要 b8eab1467da677d1adcb7b1f60581e18f98b4d2fe18e3ff15804ec0429b3269d，libmacaron_app_server.rlib 为 ea9487d55819f53e01cfcb57cb1f9de7a4aa7efddfb36b7535513e89469de5fb，libmacaron_core.rlib 为 3c71400f14145087924d82734223191dbb1cc6651e068e8f11f211a2b8ecc789。
+
+空 HOME、CODEX_HOME 与私有目标下运行 macaron setup、setup --storage local --path <目标> --encrypted false、project bind p <目标>（各加 --json），均退出 1，Command unavailable in this build. Check for updates. 目标仍空。复核[命令分派](../../../crates/macaron-cli/src/main.rs)、[服务模块](../../../crates/macaron-app-server/src/lib.rs)与[配置模块](../../../crates/macaron-core/src/lib.rs)。用以下命令复现探针，probe.rs 仅导入 macaron_app_server::local::{Server,data::DataServer} 与 macaron_core::setup，main 为空。实测退出 1，E0433 一处、E0432 两处。
+
+```sh
+rustc --edition=2021 -L dependency=target/debug/deps \
+  --extern macaron_app_server=target/debug/libmacaron_app_server.rlib \
+  --extern macaron_core=target/debug/libmacaron_core.rlib ../probe.rs
+```
+
+交接材料复跑入口为隔离目录中 `bash build.sh && bash run.sh`，需要同清单的外部样本和离线工具链。初试缺 createdAt 导致列表失败，修正合成来源后第一轮正常确认，第二轮丢弃第二次确认输出。沿用 [publication 样本](../../../crates/macaron-cli/tests/projects/publication.rs)预置合成身份、仓库和绑定，未授阅读。第二轮 45 次常规 CLI 加 1 次丢回执，合成 stdio 启动 11 次、373 请求、11 initialized 通知。未跑 Linux Cargo 测试，未测官方宿主、系统断网、加密或图片读回。
+
+- BKP-01-01 两次发布分别为 57199549-bd37-41a7-8c65-72a2ab99ef4d 和 e6c0b5d0-78df-4217-9f6e-36e69a93dc41。各自无变化重试均 changed=false，版本、manifest 和受检状态不变。
+- REL-01-01、REL-02-01 取消及图片全跳过均退出 1，无快照，状态不变。丢输出后新进程先以原确认 ID 调 Core Binding::batch，published=true、skipped=0，来源请求增量 0。未模拟进程中断或 RPC 断线。
+- QRY-01-02、QRY-03-01 移走来源与项目后，启动探针计数 0。limit=1 列两版，各仅会话 a、轮 t。每版 7 页按 UTF-8 偏移重组，对照 read、独立回答和工具预期。回答条目摘要依次为 b48d2962739ce129563cee6525253ec9b5306a69964f5402b15c001ffb0e4aec、ec8f605ee5872972cd9be8b91faf6d3c0b675bde6eb4983dcb19a18d640398dd。
+- QRY-04-01 配置或目标锁冲突拒发，配置 0644 拒读，恢复 0600 重开成功。异项目和撤权旧游标等五次拒绝无 data/results，响应摘要相同。最终存储、身份与已有发布日志摘要 c83b049f0bd9a01a3ed6debc631a47e9482491bd69e0ce77b2b30f5d3dbf4827 与第二版相同。
+
+上述 CLI 与 Core 补证无法证明业务 RPC 配置权限、错误令牌、条件发布、批次查询和断源跨入口一致性。待 Linux 正式入口可用后重新冻结候选并复验两端。
