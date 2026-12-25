@@ -153,10 +153,12 @@ impl Selection<'_> {
                 crate::redaction::reopen(&store, &pin, &grant.source).ok()?;
             }
         }
-        if !missing {
+        let epoch = if missing {
+            [0; 32]
+        } else {
             ensure_file(&journal).ok()?;
-            Journal::reconcile(&journal, &versions).ok()?;
-        }
+            Journal::reconcile(&journal, &versions).ok()?
+        };
         let media = media_preview::preview(&captured.threads).ok()?;
         let request = |snapshot| Request {
             scope: scope(),
@@ -206,7 +208,16 @@ impl Selection<'_> {
         };
         let mut version = p.reused.clone();
         let mut changed = false;
-        if let Some(token) = p.id.as_deref() {
+        if let Some(review_id) = p.id.as_deref() {
+            // Failed or rejected attempts advance the journal even when CAS
+            // generation stays fixed. Require a fresh confirmation in that case.
+            let ticket = tag(
+                &comparison,
+                &bytes(&("local-confirm-v1", epoch, review_id)).ok()?,
+            )
+            .map(|b| format!("{b:02x}"))
+            .concat();
+            let token = ticket.as_str();
             if answer != [(token, "mask")] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
                     return Some(
@@ -231,7 +242,7 @@ impl Selection<'_> {
                 &mut EmbeddedOnly,
                 allow,
                 redaction,
-                Action::Answer(answer),
+                Action::Answer(&[(review_id, "mask")]),
             )
             .ok()?
             else {

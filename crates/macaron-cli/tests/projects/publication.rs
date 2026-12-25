@@ -140,7 +140,38 @@ pub(super) fn exercise(
     change(1);
     confirm(&token, 1);
     assert_eq!(after, snapshot());
-    let second = confirm(&prompt(), 0);
+    // Durable failure before any target write. A new preview must allow retry.
+    use macaron_core::{
+        contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task},
+        journal::{Error, Intent, Journal},
+    };
+    let failed = prompt();
+    let task = Task {
+        action: Action::Backup,
+        selected: vec![Item {
+            operation_id: sync.into(),
+            revision: Revision {
+                logical_thread_id: LogicalThreadId(thread.into()),
+                source_revision: failed.clone(),
+            },
+            target_thread_id: None,
+        }],
+    };
+    let intent = Intent::new(&failed, target.to_str().unwrap(), &failed, &task).unwrap();
+    assert_eq!(
+        Journal::run(
+            &journal,
+            &intent,
+            |_| None,
+            |_| Err(Failure::Failed("fixture".into()))
+        ),
+        Err(Error::Failed)
+    );
+    confirm(&failed, 1);
+    assert_eq!(after, snapshot());
+    let retry = prompt();
+    assert_ne!(retry, failed);
+    let second = confirm(&retry, 0);
     assert_ne!(first["data"]["snapshotId"], second["data"]["snapshotId"]);
     let sample = json!({"target":target,"device":c["device"],"dataset":c["dataset"],"native":native,"thread":thread,"sync":sync,"refs":[first["data"],second["data"]]});
     assert!(Command::new(env::current_exe().unwrap())

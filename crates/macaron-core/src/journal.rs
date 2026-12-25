@@ -281,7 +281,7 @@ impl Journal {
     pub(crate) fn reconcile(
         path: &Path,
         versions: &[crate::objects::VersionRef],
-    ) -> Result<(), Error> {
+    ) -> Result<Hash, Error> {
         let mut file = File::options().read(true).append(true).open(path)?;
         file.try_lock().map_err(|_| Error::Busy)?;
         let mut h = History::read(&mut file)?;
@@ -321,6 +321,6 @@ impl Journal {
         for (i, hash) in resolved {
             h.append(&mut file, &i, Point::Published(hash))?;
         }
-        Ok(())
+        Ok(h.chain)
     }
 }
