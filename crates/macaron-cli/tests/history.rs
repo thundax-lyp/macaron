@@ -284,6 +284,9 @@ fn invalid_arguments() {
         "thread turns a --limit 0",
         "thread turns -a",
         "thread turns --",
+        "thread turns a --",
+        "thread items a t --",
+        "thread read a --",
         "thread turns -- -a --json",
         "thread items a t --limit 101",
         "thread items a t --asset x --cursor y",
@@ -403,6 +406,13 @@ fn metadata_url() {
 }
 
 #[test]
+fn unmatched_quote() {
+    let output = r#"未闭合 "说明 {"output":"d\u0061ta:image/png;base64,QUJD"}"#;
+    assert_refused(sample(&[json!({"type":"commandExecution","id":"x",
+        "command":"echo","aggregatedOutput":output})]));
+}
+
+#[test]
 fn residual_urls() {
     for url in [
         r#"data:image/png;name="a;b.png";base64,QUJD"#,
@@ -418,6 +428,7 @@ fn residual_urls() {
         "data:image/png; base64,QUJD",
         "d\ta\rt\na: image/png ; charset=utf-8;  Ba\nSe64  , %51UJD",
         "data:;base64,QUJD#data:;base64,",
+        "data:image/p ng;base64,QUJD",
         "data:te xt/pl ain;BASE64,\nQUJD#end",
         "data:;base64,QUJD",
         r#"{"d\u0061ta:image\/png;\tbase64,QUJD":null}"#,
@@ -442,6 +453,8 @@ fn quoted_parameters() {
     let nested = json!({"output":[escaped]}).to_string();
     for output in [
         escaped.to_owned(),
+        format!(r#"未闭合 "说明 {}"#, nested),
+        format!(r#""{}\q"{}"#, r#"\""#.repeat(8192), nested),
         nested.clone(),
         json!({"output":nested}).to_string(),
         r#"data:text/plain;name="data:image/png;name=图;base64,QUJD";base64,"#.into(),

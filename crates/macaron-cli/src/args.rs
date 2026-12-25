@@ -225,7 +225,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     let mut iter = args.iter().copied();
     let bind = command == "project bind";
     while let Some(arg) = iter.next() {
-        if matches!(command, "thread turns" | "thread items") && arg == "--" {
+        if matches!(command, "thread read" | "thread turns" | "thread items") && arg == "--" {
+            (iter.len() > 0).then_some(())?;
             for value in iter {
                 (!value.trim().is_empty()).then_some(())?;
                 req.positional.push(value);
@@ -331,7 +332,11 @@ fn help(prefix: &str) {
             #[cfg(unix)]
             "backup" => "预置单项目 Local：backup --project <sync-id>，仅支持遮盖策略 mask",
             #[cfg(unix)]
-            "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>",
+            "snapshot list" => "预置单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
+            #[cfg(unix)]
+            "thread list" => "预置单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
+            #[cfg(unix)]
+            "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(unix)]
             "thread turns" => "预置单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(unix)]
@@ -344,13 +349,11 @@ fn help(prefix: &str) {
 
 /// The handler receives only validated requests. Errors must be static, sanitized diagnostics.
 pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'static str>) -> u8 {
-    let json = if matches!(args, ["thread", "turns" | "items", ..]) {
-        args.iter()
-            .take_while(|&a| *a != "--")
-            .any(|a| *a == "--json")
-    } else {
-        args.contains(&"--json")
-    };
+    let read = matches!(args, ["thread", "read" | "turns" | "items", ..]);
+    let json = args
+        .iter()
+        .take_while(|a| !read || **a != "--")
+        .any(|a| *a == "--json");
     let fail = |code, msg: &str| {
         if json {
             println!(

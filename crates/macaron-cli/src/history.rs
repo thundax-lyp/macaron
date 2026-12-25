@@ -132,25 +132,38 @@ fn check_text(s: &str, starts: &[usize]) -> bool {
     }
     // Inspect strings before duplicate keys can hide values. Only escapes
     // can introduce new bytes. Process nested JSON without recursion.
+    // Charge nested passes by decoded bytes. Fail closed on pathological
+    // nesting so even repeated Unicode escapes cannot cause quadratic work.
+    let mut budget = s.len().saturating_mul(32);
     let mut pending = vec![Cow::Borrowed(s)];
     while let Some(input) = pending.pop() {
-        let mut text = input.as_ref();
-        while let Some(start) = text.find('"') {
-            text = &text[start..];
-            let mut tokens = serde_json::Deserializer::from_str(text).into_iter::<String>();
-            let Some(Ok(token)) = tokens.next() else {
-                text = &text[1..];
+        let mut start = None;
+        let mut escaped = false;
+        for (i, byte) in input.bytes().enumerate() {
+            let delimiter = byte == b'"' && (!escaped || start.is_none());
+            escaped = byte == b'\\' && !escaped;
+            if !delimiter {
+                continue;
+            }
+            // A closing quote can also start a string embedded in prose.
+            // Adjacent spans share only that delimiter, even on parse errors.
+            let Some(left) = start.replace(i) else {
                 continue;
             };
-            if tokens.byte_offset() > token.len() + 2 {
-                if !no_payload(&token, &[]) {
-                    return false;
-                }
-                if token.contains('\\') {
-                    pending.push(Cow::Owned(token));
-                }
+            let span = &input[left..=i];
+            if !span.contains('\\') {
+                continue;
             }
-            text = &text[tokens.byte_offset()..];
+            let Ok(token) = serde_json::from_str::<String>(span) else {
+                continue;
+            };
+            if token.len() > budget || !no_payload(&token, &[]) {
+                return false;
+            }
+            budget -= token.len();
+            if token.contains('\\') {
+                pending.push(Cow::Owned(token));
+            }
         }
     }
     true
@@ -172,6 +185,7 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
         SplitEnd,
         Subtype,
         Typed,
+        SubtypeSpace,
         Param,
         // Matched marker bytes, zero for other attribute names.
         Key(usize),
@@ -214,9 +228,13 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 (SplitEnd, b';') => Param,
                 (Type(_), b'/') => Subtype,
                 (Type(_), _) if token => state,
+                (Subtype, b' ') => Subtype,
                 (Subtype | Typed, _) if token => Typed,
                 (Typed | End | Bare | BeforeValue | Param | Key(_), b';') => Param,
-                (Typed | End | Bare, b' ') => End,
+                (Typed | SubtypeSpace, b' ') => SubtypeSpace,
+                (SubtypeSpace, b';') => Param,
+                (SubtypeSpace, _) if token => SplitEnd,
+                (End | Bare, b' ') => End,
                 (Param | BeforeValue, b' ') => state,
                 (Param, _) if token => Key(if b == b'b' { 1 } else { 0 }),
                 (Key(n), _) if token => Key(if n > 0 && MARKER.get(n) == Some(&b) {

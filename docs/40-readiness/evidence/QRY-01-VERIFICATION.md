@@ -6,11 +6,10 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-01-02 | Linux Local CLI | 通过 | [LA11](#20-2026-12-25-la11-协议解析复验) 断网断源后逐轮阅读和附件投影 | 限预置配置与合成样本 |
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
-| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录。[终端字段复验](#9-2026-12-25-la09-终端字段复验)独立核对轮次、配对、操作结果与附件。[主线复验通过](#10-2026-12-25-la09-主线复验)。[入口整合后两版读回通过](#11-2026-12-25-la09-入口整合复验)。[旧配置断源读回两版通过](#12-2026-12-25-la09-配置整合) | 补正式配置、RPC 与解锁 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [终端状态与年份边界](#20-2026-12-25-la10-终端状态与年份边界)终端显示设备、遮盖状态和完整性未知。[时间过滤与分页](#19-2026-12-25-la10-时间过滤与分页)越界快照仅查目录和清单。[整合与排序](#18-2026-12-25-la10-整合与排序)断源后仅用列表逐项打开两版，旧清单可读，未改内容复用原版。 [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录。[终端字段复验](#9-2026-12-25-la09-终端字段复验)独立核对轮次、配对、操作结果与附件。[主线复验通过](#10-2026-12-25-la09-主线复验)。[入口整合后两版读回通过](#11-2026-12-25-la09-入口整合复验)。[旧配置断源读回两版通过](#12-2026-12-25-la09-配置整合)。[LA11](#29-2026-12-25-la11-列表与阅读复验)断源逐轮阅读与附件投影本层通过 | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -242,34 +241,143 @@ QRY-01-02 / TEST-26，共用[构建、命令和计数](QRY-04-VERIFICATION.md#4-
 
 QRY-01-02 / TEST-26，按第 9 轮合成样本备份并移除来源、合成程序及比较密钥。独立进程断网按两版 ID 读回，终端与 JSON 的标题、问答、轮次、工具配对和结果、PNG 引用均符合预期。相同 revision 成功，错误 revision 拒读。读前后文件一致。Linux 本层通过，正式配置、解锁、真实宿主和 RPC 仍待验证。本轮共用[构建、隔离、命令和计数](QRY-04-VERIFICATION.md#5-2026-12-25-la09-配置隔离)。
 
-## 13. 2026-12-25 LA11
+## 13. 2026-12-25 LA10
+
+### 版本与验证条件
+
+QRY-01-02 / TEST-26，Linux x86_64 CLI 补证。基线 481e836ce48a87ce1667caf85dd866e38cb9011b，被测 crates 树 f8492cd7c9e31dea981b5df89429cc9978db236d。rustc 1.99.1、pnpm 12.15.0。生产 280、测试 221 行非空新增或修改。复用[归档样本](../../../crates/macaron-cli/tests/archive.rs)，每例重建并回收私有 HOME、隔离 CODEX_HOME 和真实明文 Local，单项目 sync。合成 stdio App Server 两轮扫描，默认遮盖、授权内嵌 PNG。回执 ID 和预置回答组成独立对照表，查询只用列表返回值。
+
+### 执行与复跑
+
+根目录设临时 CODEX_HOME、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。初版在 crates 执行 `cargo test --locked -p macaron-cli --test archive list`，2 通过、2 失败，退出 101。用例把 JSON 引号带入参数，正文取值漏掉 item 层。修正用例并让终端直接打印可传入的 ID，复跑 4 通过。补测混合目录及仅更新时间变化后，根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust` 均退出 0。158 通过、0 失败，忽略 owned_service、official_projects。App Server 库、CLI 库与二进制、setup 和三组文档测试零用例，projects 仅有忽略项。设 CARGO_NET_OFFLINE=true 再执行 `unshare -Urn pnpm run test:rust --test archive --test backup`，archive 14、backup 20 全通过，含新增 5 项，不重复累计。
+
+### 逐项实测与独立读回
+
+| 断言与用例 | 预期及实测 | 判定 |
+|---|---|---|
+| QRY-01-02 navigate_offline_by_lists_only | first、second 各备份及重试退出 0，重试 ID 和文件字节不变。删除合成程序与来源目录，独立进程按重复项目参数列出 second、first 两版各一次。按标题子串列会话，核对终端导航与 JSON，逐项按返回引用打开，标题、遮盖和回答符合预置，查询前后文件一致 | 本层通过 |
+| QRY-01-02 legacy_list_and_unchanged_retry | 在一次性样本移除两个时间字段后另封清单与目录，切换测试引用。无变化重试 changed=false、ID 不变，列表时间为 null，终端显示未知，旧版可打开，文件名及字节不变。发布 second 后带时间筛选只返回新版，旧版列入缺口 | 本层通过 |
+| QRY-01-02 source_time_alone_does_not_publish | 仅把 RPC updatedAt 从 7 改为 8，再备份保留原 ID 和文件字节 | 本层通过 |
+
+仅验证新程序读旧结构，未验证旧程序读新清单。未连接真实宿主、正式配置、加密解锁或查询 RPC，产品验收受阻。
+
+## 14. 2026-12-25 LA10 列表复验
+
+QRY-01-02 / TEST-26。基于 9b272c0，被测 crates 树 ea828726f0a0842d0e15f55896d452e7871a8061。Linux x86_64、rustc 1.99.1、pnpm 12.15.0。沿用[第 13 轮](#13-2026-12-25-la10)隔离、样本和预期，在 Core 执行筛选和分页，使用[分线程回答](../../../crates/macaron-cli/tests/archive/listing.rs)核对引用。相对 481e836 非空生产 359 行、测试 241 行，测试多 6 行用于区分回答及核对部分结果，合计 600 行。
+
+根目录设临时 CODEX_HOME、CARGO_NET_OFFLINE=true、构建和测试并行度 2。依次执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust、unshare -Urn pnpm run test:rust --test archive --test backup，均退出 0。工作区 158 通过、0 失败，忽略项和零测试目标同第 13 轮。断网复跑 archive 14、backup 20 全通过，不重复累计。
+
+断源后独立进程从列表依次打开 second、first 各一次，回答与预置一致，查询前后文件不变。旧结构时间未知，仍可打开，混合时间条件只返回已知命中并报告缺口。仅来源时间变化时 ID 和文件不变。仅 Linux 明文 CLI 补证通过，正式配置、真实宿主、解锁、RPC 与旧程序读新结构未验。
+
+## 15. 2026-12-25 LA10 主线整合
+
+QRY-01-02 / TEST-26。5c3a76d 整合 e60abf80b2bcd2eb028f166b3923bc203c707b42，被测 crates 树 8bbb459fff8840373cab939bf839b0467c48b995。沿用[第 14 轮](#14-2026-12-25-la10-列表复验)环境、隔离样本、预期和四条命令，均退出 0。158 通过，0 失败，忽略 owned_service 和 official_projects。App Server 库、CLI 库和二进制、setup 和三组文档测试零用例，projects 仅忽略。断网复跑 archive 14、backup 20 全通过。断源后只用列表引用逐一打开 second、first，无重复，文件不变。旧版可读，时间未知时带条件报告缺口，未改内容重试复用原版。Linux CLI 子集符合预期，正式验收缺口不变。
+
+## 16. 2026-12-25 LA10 导航与时间范围
+
+QRY-01-02 / TEST-26。基于 6562826b3655439c40d720cccc8f379db21628f2，被测 crates 树 77b7168995ea08b852d864a006b503fbcdc12a99。Linux x86_64，rustc 和 Cargo 1.99.1，Node.js 22.23.2，pnpm 12.15.0。沿用[第 15 轮](#15-2026-12-25-la10-主线整合)单项目明文 Local、默认遮盖、临时 HOME 与合成 RPC 来源，新增三个易与选项混淆的 ID。每次复跑重建样本和存储。
+
+根目录设置独立临时 CODEX_HOME、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2，依次运行 pnpm check:rust、pnpm build:rust、pnpm run test:rust，均退出 0。工作区 160 通过、0 失败，parent 和 projects 各忽略 1 项，projects 无实跑。App Server 库、CLI 库和二进制、setup、三组文档测试零用例。另设 CARGO_NET_OFFLINE=true，执行 `unshare -Urn pnpm run test:rust --test archive --test backup --test args`，退出 0，分别 15、20、4 项通过，无失败或忽略，不重复累计。
+
+| 断言 | 预期与实测 | 判定 |
+|---|---|---|
+| [navigate_offline_by_lists_only](../../../crates/macaron-cli/tests/archive.rs) | 发布两版后移除合成来源，独立进程只用列表引用按 second、first 各读一次，回答一致，查询前后文件不变 | 本层通过 |
+| [open_dash_prefixed_ids](../../../crates/macaron-cli/tests/archive/listing.rs) | 备份退出 0，断源后按预置顺序列出 `--`、`--json`、`-a`。逐条执行终端给出的读取命令，显示对应会话。用 JSON 三个标识另起进程读取，ID 及 reply- 加原 ID 的回答全部匹配 | 本层通过 |
+| [thread_read_separator](../../../crates/macaron-cli/tests/args.rs) | 分隔符后单个 ID 可用，缺 ID、多余参数、缺选项值等六种非法形式均拒绝 | 本层通过 |
+
+旧版未知时间与未变内容复用回归通过。仅 Linux CLI 补证，正式配置、真实宿主、授权解锁、RPC 主测及旧程序读新清单未验。
+
+相对 e60abf80b2bcd2eb028f166b3923bc203c707b42，按 Git 差异中 Rust 非空新增行统计，生产 384/365（超 19），测试 302/235（超 67），合计 686/600（超 86）。本轮补充特殊 ID 的解析和导航、按时间限定不可读缺口及对应断源读回与反向用例。
+
+## 17. 2026-12-25 LA10 会话时间复验
+
+QRY-01-02 / TEST-26，Linux x86_64 CLI 补证。基线 `e60abf80b2bcd2eb028f166b3923bc203c707b42`，被测提交 `f1f9088f9ea5ec54c3279d73819b1cdd3ba11f17`。rustc 1.99.1、pnpm 12.15.0。沿用[第 16 轮](#16-2026-12-25-la10-导航与时间范围)隔离样本与独立预期，增加[会话时间和图片许可对照](ENT-02-VERIFICATION.md#17-2026-12-25-la10-会话时间复验)。每例重建单项目明文 Local 及合成 stdio RPC 来源，默认遮盖。
+
+根目录设置临时 CODEX_HOME、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。依次执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust`，均退出 0。160 通过、0 失败、2 忽略。8 个目标零执行，忽略项与零执行目标同第 16 轮。另用独立临时 CODEX_HOME、相同并行度及 CARGO_NET_OFFLINE=true 执行 `unshare -Urn pnpm run test:rust --test archive --test backup --test args`，退出 0。archive 15、backup 20、args 4 全通过，不重复累计。
+
+| 断言 | 预期与独立读回 | 判定 |
+|---|---|---|
+| QRY-01-02 列表导航 | [两版样本](../../../crates/macaron-cli/tests/archive.rs)发布和重试成功，删除来源和合成程序后，仅用列表返回值按 second、first 各打开一次，回答与预置相符，查询前后文件字节一致。短横线开头的三个 ID 按第 16 轮逐条通过终端和 JSON 读回 | 本层通过 |
+| QRY-01-02 兼容及复用 | 旧清单时间为 null，仍能打开。带时间条件时仅返回已知命中并报告 unknownTime。旧版未改内容重试及仅来源更新时间由 7 改为 8 均复用原 ID，文件不变 | 本层通过 |
+
+未验旧程序读新清单、真实宿主、正式配置、授权解锁及查询 RPC，产品验收受阻。相对上述基线，按 Git 差异的 Rust 非空新增行统计，生产 394/365、测试 313/235，合计 707/600，超 107 行。较第 16 轮增加生产 10 行、测试 11 行，用于会话时间范围判断和反例。
+
+## 18. 2026-12-25 LA10 整合与排序
+
+QRY-01-02 / TEST-26，Linux x86_64 CLI 补证。将主线 `866f4078bf0621524e9f5d0e888a57cbf1452a6d` 合入 `e16a73e8438a5a5255cfc5468d682bec793abdca`，补不同更新时间样本，被测 crates 树 `ccc4c0999fbd8afaabad51c904df90af956393c6`。rustc 1.99.1、pnpm 12.15.0。每例按[第 17 轮](#17-2026-12-25-la10-会话时间复验)重建单项目明文 Local、预置授权和合成 stdio RPC 来源，默认遮盖。各组独立临时 CODEX_HOME，CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。
+
+- crates/ 下 `cargo test --locked -p macaron-cli --test archive listing::threads_sort_by_update_before_id_across_pages -- --exact` 通过 1 项。
+- 根目录依次执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust`，均退出 0。167 通过、0 失败，忽略 owned_service 和 official_projects。9 个目标零执行，包括仅有忽略项的 projects、App Server 库及其 macOS local、CLI 库和二进制、setup、三组文档测试。
+- 根目录增设 CARGO_NET_OFFLINE=true，执行 `unshare -Urn pnpm run test:rust --test archive --test backup --test args --test capture --test projects`，退出 0。archive 18、backup 20、args 4、capture 9 全通过，projects 仅忽略 1 项。复跑不重复累计。
+
+| 断言 | 独立预期与实测 | 判定 |
+|---|---|---|
+| QRY-01-02 离线导航 | [合成两版](../../../crates/macaron-cli/tests/archive.rs)发布后移除来源和程序，仅用列表引用分别打开 second、first，回答及顺序与预置一致，文件字节不变。以短横线开头的三个 ID 均可从终端及 JSON 打开 | 本层通过 |
+| QRY-01-02 兼容和复用 | 旧清单时间为 null，按时间筛选报告 unknownTime，原版仍可打开。旧版未改内容或仅来源时间 7 变 8 时重试，快照 ID 与文件均不变 | 本层通过 |
+
+[分页排序和授权复核](QRY-03-VERIFICATION.md#7-2026-12-25-la10-整合与排序)、[空仓库与损坏对照](ENT-02-VERIFICATION.md#18-2026-12-25-la10-整合与排序)共用本轮构建。未验 macOS 预览、真实宿主、旧程序读取新清单、正式授权解锁和查询 RPC，产品验收仍受阻。
+
+相对 866f407，Git 差异中 Rust 非空新增行生产 416/365、测试 407/235，合计 823/600，超 223 行。较第 17 轮增加生产 22 行，用于区分未发布空仓库与损坏引用、核验目录后跳过无关项目历史。增加测试 94 行，其中 43 行覆盖空仓库、无关清单和缺失引用，51 行构造不同更新时间并跨页逐项读回。
+
+## 19. 2026-12-25 LA10 时间过滤与分页
+
+QRY-01-02 / TEST-26，Linux x86_64，rustc 1.99.1、pnpm 12.15.0。基于 `b0190e8525877f09f88fd26a398a8bee9c3debb6`，被测 crates 树 `d1d306d4f323248081b01d1ed9aecca91cf5d379`。沿用[第 18 轮](#18-2026-12-25-la10-整合与排序)合成 RPC、单项目明文 Local、预置授权与默认遮盖。临时 CODEX_HOME，各例独立存储，CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2、CARGO_NET_OFFLINE=true。
+
+- crates/ 执行 `cargo test --locked --no-fail-fast --test backup --test archive -- legacy_list_and_unchanged_retry excluded_snapshots_read_only_catalog_and_manifests`。旧实现 2 项失败，每页限 1 仍返回 a、b 两个缺口，越界查询在两份清单间另读成员对象。修复后 2 项通过。随后补目录键断言、复用边界判断，以下为最终构建结果。
+- 根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust` 均退出 0。168 通过、0 失败，忽略 owned_service 和 official_projects。9 个目标零执行，包括 App Server 库与 macOS local、CLI 库与二进制、projects、setup 和三组文档测试。
+- 根目录 `unshare -Urn pnpm run test:rust --test archive --test backup --test args --test capture --test projects` 退出 0。archive 18、backup 21、args 4、capture 9 通过，projects 仅忽略 1 项，不重复累计。
+
+| 断言 | 预期与实测 | 判定 |
+|---|---|---|
+| [越界快照读取](../../../crates/macaron-core/tests/backup.rs) | 两次发布，按回执预取两份清单键作对照。下界为 9999-01-01 UTC，空页无续页。存储记录两次读取发布引用，get 依次仅为目录和两份清单，正文读取 0 次 | Core 通过 |
+| [断源导航与兼容](../../../crates/macaron-cli/tests/archive.rs) | 删除来源和程序后按列表引用逐项打开 second、first，回答与预置一致。旧清单 a、b 去掉创建和更新时间，时间显示未知，重试复用原 ID，单读 a 成功，文件字节不变。仅来源时间变化也复用原版 | CLI 补证通过 |
+
+共用[固定页与缺口](QRY-03-VERIFICATION.md#8-2026-12-25-la10-时间过滤与分页)和[退出状态](ENT-02-VERIFICATION.md#19-2026-12-25-la10-时间过滤与分页)。未验真实宿主、正式授权解锁、旧程序读新清单与查询 RPC，产品验收仍受阻。相对 `866f4078`，Git 差异 Rust 非空新增行生产 431/365、测试 472/235，合计 903/600，超 303 行。本轮净增生产 15 行、测试 65 行，覆盖时间缺口续页与对象读取对照。
+
+## 20. 2026-12-25 LA10 终端状态与年份边界
+
+QRY-01-02 / TEST-26。基于 `4b524c03ba9508f7ccfcaddf20e519aeaaf00564`，被测 crates 树 `37671bc3bceb170b743830e9b78bd57c823a2b52`。沿用[第 19 轮](#19-2026-12-25-la10-时间过滤与分页)的 Linux x86_64、合成 stdio RPC、默认遮盖、预置单项目明文 Local 和双并行隔离配置。rustc、Cargo 1.99.1，Node.js 22.23.2，pnpm 12.15.0。每例重建临时 HOME、CODEX_HOME 和存储。
+
+- 在 crates/ 执行 `cargo test --locked --test archive`，旧实现加展示与来源时间断言，15 通过、3 失败。clean_backup 和 navigate_offline_by_lists_only 缺状态，threads_sort_by_update_before_id_across_pages 首项为越界的 a，预期为 e。
+- 修复后根目录 `pnpm run check:rust`、`pnpm run build:rust`、`pnpm run test:rust` 均退出 0。补充创建时间毫秒边界后再次执行，结果一致。最终工作区 168 通过、0 失败，忽略 owned_service 和 official_projects，零执行目标 9 个，同第 19 轮。
+- 两次均以 `unshare -Urn pnpm run test:rust --test archive --test backup --test args --test capture --test projects` 断网复跑，退出 0。archive 18、backup 21、args 4、capture 9 通过，projects 忽略 1 项、零执行。合计 52 通过、0 失败，不重复计数。
+
+[CLI 独立读回](../../../crates/macaron-cli/tests/archive.rs)符合预期。按发布回执逆序核对，断源后从列表打开 second、first，终端设备与 JSON device、版本 sources 一致，两版均为已遮盖、完整性未知，complete 为 null，干净样本显示未遮盖。逐版回答一致，查询前后文件字节不变。旧清单缺时间、创建时间为 -62167219200001 或 253402300800000 毫秒三组均显示时间未知，重试复用原 ID，固定读取成功。仅来源更新时间变化仍复用原版。
+
+共用[分页](QRY-03-VERIFICATION.md#9-2026-12-25-la10-终端状态与年份边界)和[退出状态](ENT-02-VERIFICATION.md#20-2026-12-25-la10-终端状态与年份边界)。仅调整读侧，未变更清单格式、比较输入和 LA09 逐次授权。未验真实宿主、旧程序读取新清单、正式授权解锁和查询 RPC，产品验收受阻。相对 `866f4078`，Git 差异 Rust 非空新增行生产 444/365、测试 510/235，合计 954/600，超 354 行。比第 19 轮净增生产 13 行、测试 38 行。
+
+## 21. 2026-12-25 LA11
 
 QRY-01-02 / TEST-26，沿用第 12 轮的两版对照。预置 Local 备份后移除合成来源，独立终端和 JSON 读回问答、工具及图片引用，未输出样本图片原文。撤销图片许可后续读拒绝，文件不变。仍缺正式配置、真实授权解锁、宿主与 RPC。共用[构建、复跑命令、计数与断言](QRY-03-VERIFICATION.md#逐项实测)。
 
-## 14. 2026-12-25 LA11 整合复验
+## 22. 2026-12-25 LA11 整合复验
 
-QRY-01-02 / TEST-26，断网断源后逐轮读回，命令分段拼接与不含工作目录的独立预期一致。附件仅见引用，撤权后拒读。本层通过，正式配置和 RPC 待接入。见[构建与命令](QRY-03-VERIFICATION.md#3-2026-12-25-la11-整合复验)及[独立读回](QRY-03-VERIFICATION.md#整合断言与独立读回)。
+QRY-01-02 / TEST-26，断网断源后逐轮读回，命令分段拼接与不含工作目录的独立预期一致。附件仅见引用，撤权后拒读。本层通过，正式配置和 RPC 待接入。见[构建与命令](QRY-03-VERIFICATION.md#11-2026-12-25-la11-整合复验)及[独立读回](QRY-03-VERIFICATION.md#整合断言与独立读回)。
 
-## 15. 2026-12-25 LA11 导航复验
+## 23. 2026-12-25 LA11 导航复验
 
-QRY-01-02 / TEST-26，断网断源后读回两版。普通标记文本可读，工具附件仅显示引用，残留数据 URL 和撤权续页均拒绝。Linux 预置 Local 本层通过，正式配置和 RPC 待接入。见[构建与命令](QRY-03-VERIFICATION.md#4-2026-12-25-la11-导航复验)及[独立读回](QRY-03-VERIFICATION.md#导航断言与独立读回)。
+QRY-01-02 / TEST-26，断网断源后读回两版。普通标记文本可读，工具附件仅显示引用，残留数据 URL 和撤权续页均拒绝。Linux 预置 Local 本层通过，正式配置和 RPC 待接入。见[构建与命令](QRY-03-VERIFICATION.md#12-2026-12-25-la11-导航复验)及[独立读回](QRY-03-VERIFICATION.md#导航断言与独立读回)。
 
-## 16. 2026-12-25 LA11 主线返修复验
+## 24. 2026-12-25 LA11 主线返修复验
 
-QRY-01-02 / TEST-26，Linux 预置 Local 断网断源后两版问答、工具及图片引用读回通过。拼接消息和元数据六组残留载荷均拒读，撤权后旧页拒读，文件不变。正式配置、解锁、宿主与 RPC 仍待验证。见[构建与计数](QRY-03-VERIFICATION.md#5-2026-12-25-la11-主线返修复验)和[独立读回](QRY-03-VERIFICATION.md#返修断言与独立读回)。
+QRY-01-02 / TEST-26，Linux 预置 Local 断网断源后两版问答、工具及图片引用读回通过。拼接消息和元数据六组残留载荷均拒读，撤权后旧页拒读，文件不变。正式配置、解锁、宿主与 RPC 仍待验证。见[构建与计数](QRY-03-VERIFICATION.md#13-2026-12-25-la11-主线返修复验)和[独立读回](QRY-03-VERIFICATION.md#返修断言与独立读回)。
 
-## 17. 2026-12-25 LA11 投影返修复验
+## 25. 2026-12-25 LA11 投影返修复验
 
-QRY-01-02 / TEST-26，前版两例错误放行，返修后 14 组残留载荷在三个入口均拒读。 见[第 6 轮构建、命令和断言](QRY-03-VERIFICATION.md#6-2026-12-25-la11-投影返修复验)。仅 Linux 预置 Local 本层通过，正式验收受阻。
+QRY-01-02 / TEST-26，前版两例错误放行，返修后 14 组残留载荷在三个入口均拒读。 见[第 14 轮构建、命令和断言](QRY-03-VERIFICATION.md#14-2026-12-25-la11-投影返修复验)。仅 Linux 预置 Local 本层通过，正式验收受阻。
 
-## 18. 2026-12-25 LA11 文本边界复验
+## 26. 2026-12-25 LA11 文本边界复验
 
-QRY-01-02 / TEST-26，普通说明在整版、轮次和条目中可读，18 组残留载荷样本（含重复字段）均拒读，断源后两版问答、工具和图片引用读回通过。 仅 Linux 预置 Local 合成样本通过，正式联调仍受阻。见[第 7 轮构建及计数](QRY-03-VERIFICATION.md#7-2026-12-25-la11-文本边界复验)和[独立读回](QRY-03-VERIFICATION.md#文本边界断言与独立读回)。
+QRY-01-02 / TEST-26，普通说明在整版、轮次和条目中可读，18 组残留载荷样本（含重复字段）均拒读，断源后两版问答、工具和图片引用读回通过。 仅 Linux 预置 Local 合成样本通过，正式联调仍受阻。见[第 15 轮构建及计数](QRY-03-VERIFICATION.md#15-2026-12-25-la11-文本边界复验)和[独立读回](QRY-03-VERIFICATION.md#文本边界断言与独立读回)。
 
-## 19. 2026-12-25 LA11 跨块复验
+## 27. 2026-12-25 LA11 跨块复验
 
-QRY-01-02 / TEST-26，Linux 预置明文 Local 合成样本断网断源读回两版问答、工具和图片引用。三个入口保留分离说明，拒绝含跨块无媒体类型载荷在内的 24 组残留样本。正式 RPC 和真实宿主仍受阻。见[第 8 轮被测树与计数](QRY-03-VERIFICATION.md#8-2026-12-25-la11-跨块复验)及[独立读回](QRY-03-VERIFICATION.md#跨块断言与独立读回)。
+QRY-01-02 / TEST-26，Linux 预置明文 Local 合成样本断网断源读回两版问答、工具和图片引用。三个入口保留分离说明，拒绝含跨块无媒体类型载荷在内的 24 组残留样本。正式 RPC 和真实宿主仍受阻。见[第 16 轮被测树与计数](QRY-03-VERIFICATION.md#16-2026-12-25-la11-跨块复验)及[独立读回](QRY-03-VERIFICATION.md#跨块断言与独立读回)。
 
-## 20. 2026-12-25 LA11 协议解析复验
+## 28. 2026-12-25 LA11 协议解析复验
 
-QRY-01-02 / TEST-26，Linux 预置明文 Local 断源断网读回两版问答、工具与图片引用。三个 CLI 子命令保留普通 MIME 说明，拒读引号内含分号的载荷。共享投影与分页拒绝 33 组合成样本，文件未变。正式 RPC 和真实宿主仍受阻。见[第 9 轮被测树与计数](QRY-03-VERIFICATION.md#9-2026-12-25-la11-协议解析复验)及[独立读回](QRY-03-VERIFICATION.md#协议解析断言与独立读回)。
+QRY-01-02 / TEST-26，Linux 预置明文 Local 断源断网读回两版问答、工具与图片引用。三个 CLI 子命令保留普通 MIME 说明，拒读引号内含分号的载荷。共享投影与分页拒绝 33 组合成样本，文件未变。正式 RPC 和真实宿主仍受阻。见[第 17 轮被测树与计数](QRY-03-VERIFICATION.md#17-2026-12-25-la11-协议解析复验)及[独立读回](QRY-03-VERIFICATION.md#协议解析断言与独立读回)。
+
+## 29. 2026-12-25 LA11 列表与阅读复验
+
+QRY-01-02 / TEST-26，Linux 预置单项目明文 Local 断源断网，独立 CLI 读回问答、工具与图片引用。未配对引号后转义协议及仅子类型分散的载荷由错误放行改为三入口拒读，普通 MIME 说明保留。共用[第 18 轮版本、失败与复跑](QRY-03-VERIFICATION.md#18-2026-12-25-la11-列表与阅读复验)和[独立读回](QRY-03-VERIFICATION.md#列表与阅读断言及独立读回)。仅 CLI 补证通过，正式配置、解锁、宿主及 RPC 待验。
