@@ -69,7 +69,7 @@ fn scope(device: &Device) -> Scope<'static> {
 fn sample(items: &[Value]) -> History {
     let entries = items
         .iter()
-        .map(|i| json!({"turnId":"t","item":i}))
+        .map(|i| json!({"turnId":"-t","item":i}))
         .collect();
     History {
         verification: Verification::BidirectionalPages,
@@ -77,7 +77,7 @@ fn sample(items: &[Value]) -> History {
         metadata: json!({"id":"a","projectId":"p"}),
         turns: vec![
             json!({"id":"empty","status":"completed","startedAt":1,"items":[]}),
-            json!({"id":"t","status":"completed","startedAt":2,"items":items}),
+            json!({"id":"-t","status":"completed","startedAt":2,"items":items}),
         ],
         entries: vec![vec![], entries],
     }
@@ -113,10 +113,15 @@ fn publish(dir: &Dir, device: &Device, items: &[Value], expected: Option<u64>) -
 
 fn query(view: &Published, snapshot: &str, command: &str, cursor: &Value) -> Option<Value> {
     let mut args: Vec<_> = command.split_whitespace().collect();
-    args.extend(["--snapshot", snapshot, "--limit", "1"]);
+    let tail = args.split_off(2);
+    if !tail.contains(&"--snapshot") {
+        args.extend(["--snapshot", snapshot]);
+    }
+    args.extend(["--limit", "1"]);
     if let Some(token) = cursor.as_str() {
         args.extend(["--cursor", token]);
     }
+    args.extend(tail);
     let mut result = None;
     assert_eq!(
         run(&args, |req| {
@@ -147,16 +152,26 @@ fn fixed_snapshot() {
     let current = || allowed.get();
     let view = Published::new(&store, scope(&device), &["a"], &current);
     let turns = "thread turns a";
-    let detail = "thread items a t";
     let page = query(&view, &first, turns, &Value::Null).unwrap();
     let row = &page["items"][0];
-    assert_eq!(row["turnId"], "t");
+    assert_eq!(row["turnId"], "-t");
     assert_eq!(row["assetCount"], 1);
     assert_eq!(row["toolCount"], 1);
     assert_eq!(row["messages"][0]["role"], "user");
     assert_eq!(row["messages"][1]["role"], "assistant");
     assert_eq!(row["truncated"], true);
-    assert!(history::terminal(&page).contains("已截断"));
+    let output = history::terminal(&page);
+    assert!(output.contains("已截断"));
+    let hint = output
+        .lines()
+        .find_map(|line| line.strip_prefix("展开操作和全文 macaron "))
+        .unwrap();
+    assert_eq!(
+        hint,
+        format!("thread items --snapshot '{first}' -- 'a' '-t'")
+    );
+    let command = hint.replace('\'', "");
+    let detail = command.as_str();
     assert!(history::navigation(&page["threadId"], &page["snapshotId"]).contains(&first));
     assert!(!page.to_string().contains("SYNTHETIC"));
     let initial = query(&view, &first, detail, &Value::Null).unwrap();
@@ -214,12 +229,29 @@ fn fixed_snapshot() {
 }
 
 #[test]
+fn option_like_turn() {
+    let args = ["thread", "items", "a", "--", "--json"];
+    assert_eq!(
+        run(&args, |req| {
+            assert_eq!(req.positional, ["a", "--json"]);
+            assert!(req.options.is_empty());
+            Ok(())
+        }),
+        0
+    );
+}
+
+#[test]
 fn invalid_arguments() {
     for line in [
         "thread turns a --limit 0",
         "thread items a t --limit 101",
         "thread items a t --asset x --cursor y",
         "thread items a",
+        "thread items a -t",
+        "thread items -- a",
+        "thread items -- a -t --json",
+        "thread items --snapshot -- a -t",
         "thread read a --cursor x",
     ] {
         assert_eq!(

@@ -225,6 +225,13 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     let mut iter = args.iter().copied();
     let bind = command == "project bind";
     while let Some(arg) = iter.next() {
+        if command == "thread items" && arg == "--" {
+            for value in iter {
+                (!value.trim().is_empty()).then_some(())?;
+                req.positional.push(value);
+            }
+            break;
+        }
         let Some(key) = arg.strip_prefix("--") else {
             valid(arg).then_some(())?;
             req.positional.push(arg);
@@ -335,7 +342,13 @@ fn help(prefix: &str) {
 
 /// The handler receives only validated requests. Errors must be static, sanitized diagnostics.
 pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'static str>) -> u8 {
-    let json = args.contains(&"--json");
+    let json = if args.starts_with(&["thread", "items"]) {
+        args.iter()
+            .take_while(|&a| *a != "--")
+            .any(|a| *a == "--json")
+    } else {
+        args.contains(&"--json")
+    };
     let fail = |code, msg: &str| {
         if json {
             println!(

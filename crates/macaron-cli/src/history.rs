@@ -326,10 +326,10 @@ pub(crate) fn terminal(data: &Value) -> String {
                 lines.push("问答已截断，请用 thread items 从本轮开头续读".into());
             }
             lines.push(format!(
-                "展开操作和全文 macaron thread items {} {} --snapshot {}",
+                "展开操作和全文 macaron thread items --snapshot {} -- {} {}",
+                argument(&data["snapshotId"]),
                 argument(&data["threadId"]),
-                argument(&row["turnId"]),
-                argument(&data["snapshotId"])
+                argument(&row["turnId"])
             ));
         } else {
             lines.push(format!(
@@ -351,7 +351,9 @@ pub(crate) fn terminal(data: &Value) -> String {
         }
     }
     if let Some(next) = data["nextCursor"].as_str() {
-        lines.push(format!("保留原查询条件，下一页使用 --cursor {next}"));
+        lines.push(format!(
+            "保留原查询条件，在子命令后插入或替换 --cursor {next}"
+        ));
     }
     lines.iter().map(|s| safe(s)).collect::<Vec<_>>().join("\n")
 }
