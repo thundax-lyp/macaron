@@ -52,7 +52,7 @@
 |---|---|---|---|---|---|---|
 | [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [B16 返修复验](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。[ENT-01-01 B16](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误。[ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照。[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)通过双环回和宿主退出验证 | 接通正式 Skill、恢复同步和正式页面，补双渠道插件实装、四入口独立业务和跨版本升级复检 |
 | [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证。[CLI 复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)覆盖能力提示、全跳过和逐项失败。[LA01](evidence/ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验) 首次配置摘要和明文预览退出 0，六类非法调用退出 2 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
-| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
+| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖候选变化、取消、暂缓及版本复用免确认 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
 
 ### CFG 配置与凭证
 
@@ -143,15 +143,15 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [MED-01](ACCEPTANCE-MATRIX.md#med-01) | 备份中的关联资源 | Core | 部分实现 | 受阻 | [MED-01-01～03 资源读回](evidence/MED-01-VERIFICATION.md#7-2026-12-24-med01a-查询整合复验)覆盖离线按位置读图、逐引用缺口、确认缺失的 404 标记与遮盖副本重开。[Linux Core 预览](evidence/MED-01-VERIFICATION.md#8-2026-12-25-la06-内嵌媒体预览)5 处图片与 3 处工具附件归属、8 处缺口及非法引用拒绝 | 联调真实来源授权、压缩与回放协议、正式快照发布及离线查看 |
+| [MED-01](ACCEPTANCE-MATRIX.md#med-01) | 备份中的关联资源 | Core | 部分实现 | 受阻 | [MED-01-01～03 资源读回](evidence/MED-01-VERIFICATION.md#7-2026-12-24-med01a-查询整合复验)覆盖离线按位置读图、逐引用缺口、确认缺失的 404 标记与遮盖副本重开。[Linux Core 预览](evidence/MED-01-VERIFICATION.md#8-2026-12-25-la06-内嵌媒体预览)5 处图片与 3 处工具附件归属、8 处缺口及非法引用拒绝。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖内嵌及外置图片越权排除与换图失效 | 联调真实来源授权、压缩与回放协议、正式快照发布及离线查看 |
 | [MED-02](ACCEPTANCE-MATRIX.md#med-02) | 会话中的可用附件 | Codex | 部分实现 | 受阻 | [MED-02-01 K07](evidence/MED-02-VERIFICATION.md#5-2026-12-24-k07-历史判定整合复验) 通过合成有效轮次映射、已标记 404 原位恢复及模拟目标重开核验 | 接入真实宿主与历史解析，核对原图、工具与压缩历史、模型上下文和回传 |
 
 ### SEC 敏感信息与数据保护
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [SEC-01](ACCEPTANCE-MATRIX.md#sec-01) | 敏感风险摘要 | RPC | 部分实现 | 受阻 | [SEC-01-01 扫描层复验](evidence/SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验)覆盖分类计数、展示权限与未检查范围。[SEC-01-01、02 公开接口复验](evidence/SEC-01-VERIFICATION.md#10-2026-12-24-sec01a-遮盖规则整合复验)覆盖两类目标的模拟取消、重复标识拒绝、授权失效、依赖跳过与独立项继续 | 待联调 Backup、独立导出及 Sync 的明文与加密写入、确认失效、取消和失败保护，核对提示、日志与 Skill 输出 |
-| [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝 | [Local CLI](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)已验证遮盖计数和仅查询提示。待联调真实来源、独立导出、加密存储、历史分支及继承，并通过原生 RPC 验证续写和重试 |
+| [SEC-01](ACCEPTANCE-MATRIX.md#sec-01) | 敏感风险摘要 | RPC | 部分实现 | 受阻 | [SEC-01-01 扫描层复验](evidence/SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验)覆盖分类计数、展示权限与未检查范围。[SEC-01-01、02 公开接口复验](evidence/SEC-01-VERIFICATION.md#10-2026-12-24-sec01a-遮盖规则整合复验)覆盖两类目标的模拟取消、重复标识拒绝、授权失效、依赖跳过与独立项继续。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖风险摘要、独立项继续及旧答复失效 | 待联调 Backup、独立导出及 Sync 的明文与加密写入、确认失效、取消和失败保护，核对提示、日志与 Skill 输出 |
+| [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖复用版本用途、正文、消息索引、命令输出与 JSON 转义字节对照 | [Local CLI](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)已验证遮盖计数和仅查询提示。待联调真实来源、独立导出、加密存储、历史分支及继承，并通过原生 RPC 验证续写和重试 |
 | [SEC-03](ACCEPTANCE-MATRIX.md#sec-03) | 已授权的原文版本 | Core | 待实现 | 受阻 | 无原文授权与副本区分 | 核对实际发布内容、授权范围和重复执行 |
 
 ### REL 可靠性与兼容性
