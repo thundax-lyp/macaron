@@ -182,6 +182,28 @@ impl Selection<'_> {
             return None;
         };
         current()?;
+        // The keyed review ID already binds the catalog generation, target,
+        // policy and captured content. Only the matching durable batch may
+        // answer a replay of --confirm without authorizing another write.
+        let batch = |token: &str| {
+            let task = Task {
+                action: contracts::Action::Backup,
+                selected: p
+                    .candidates
+                    .iter()
+                    .map(|&i| contracts::Item {
+                        operation_id: sync.into(),
+                        revision: Revision {
+                            logical_thread_id: LogicalThreadId(threads[i].into()),
+                            source_revision: token.into(),
+                        },
+                        target_thread_id: None,
+                    })
+                    .collect(),
+            };
+
+            Intent::new(token, target, token, &task).ok()
+        };
         let mut version = p.reused.clone();
         let mut changed = false;
         if let Some(token) = p.id.as_deref() {
@@ -201,22 +223,7 @@ impl Selection<'_> {
                     "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}}),
                 );
             }
-            let task = Task {
-                action: contracts::Action::Backup,
-                selected: p
-                    .candidates
-                    .iter()
-                    .map(|&i| contracts::Item {
-                        operation_id: sync.into(),
-                        revision: Revision {
-                            logical_thread_id: LogicalThreadId(threads[i].into()),
-                            source_revision: token.into(),
-                        },
-                        target_thread_id: None,
-                    })
-                    .collect(),
-            };
-            let intent = Intent::new(&Uuid::new_v4().to_string(), target, token, &task).ok()?;
+            let intent = batch(token)?;
             let Review::Ready(approved) = review_local(
                 &mut store,
                 request(intent.snapshot()),
@@ -260,7 +267,12 @@ impl Selection<'_> {
             )
             .ok()?;
         } else if !answer.is_empty() {
-            return None;
+            let [(token, "mask")] = answer else {
+                return None;
+            };
+            if version.as_ref()?.snapshot != batch(token)?.snapshot().to_string() {
+                return None;
+            }
         }
         let mut results = vec![];
         let mut total = 0usize;

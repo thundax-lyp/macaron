@@ -269,7 +269,7 @@ impl Journal {
 }
 
 // A dedicated Local journal covers exactly one device catalog. Its snapshot
-// UUID commits to the random batch and reviewed boundary via Intent::identity.
+// UUID commits to the keyed review ID and boundary via Intent::identity.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Intent {
     pub(crate) fn snapshot(&self) -> uuid::Uuid {

@@ -127,6 +127,11 @@ pub(super) fn exercise(
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap()
         }
     }
+    let replay = confirm(&token, 0);
+    assert_eq!(replay["data"]["changed"], false);
+    assert_eq!(replay["data"]["manifest"], first["data"]["manifest"]);
+    assert_eq!(bytes, fs::read(&journal).unwrap());
+    confirm("wrong", 1);
     let reuse = cli(&backup, 0);
     assert_eq!(reuse["data"]["changed"], false);
     assert_eq!(reuse["data"]["snapshotId"], first["data"]["snapshotId"]);
