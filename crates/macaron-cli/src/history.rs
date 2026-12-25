@@ -76,18 +76,23 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
         }
     }
     if prefix == "/content" && item["content"].as_array()?.len() > 1 {
-        safe_text(&user_text(item)).then_some(())?;
+        let mut joined = String::new();
+        let mut starts = Vec::new();
+        for text in user_text(item) {
+            starts.push(joined.len());
+            joined.push_str(text);
+        }
+        check_text(&joined, &starts).then_some(())?;
     }
     (refs.next().is_none() && displayable(event)).then_some(())
 }
 
-fn user_text(item: &Value) -> String {
+fn user_text(item: &Value) -> impl Iterator<Item = &str> {
     item["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|p| p["text"].as_str())
-        .collect()
 }
 
 // Refuse residual or ambiguous media, including nested tool payloads.
@@ -113,8 +118,12 @@ fn displayable(value: &mut Value) -> bool {
     }
 }
 
-fn safe_text(mut s: &str) -> bool {
-    if !no_payload(s) {
+fn safe_text(s: &str) -> bool {
+    check_text(s, &[])
+}
+
+fn check_text(mut s: &str, starts: &[usize]) -> bool {
+    if !no_payload(s, starts) {
         return false;
     }
     if s.contains('\\') {
@@ -122,7 +131,7 @@ fn safe_text(mut s: &str) -> bool {
         while let Some(start) = s.find('"') {
             let mut tokens = serde_json::Deserializer::from_str(&s[start..]).into_iter::<String>();
             if let Some(Ok(token)) = tokens.next() {
-                if !no_payload(&token) {
+                if !no_payload(&token, &[]) {
                     return false;
                 }
                 s = &s[start + tokens.byte_offset()..];
@@ -134,36 +143,59 @@ fn safe_text(mut s: &str) -> bool {
     true
 }
 
-fn data_scheme(media: &str) -> bool {
-    let header = media.rsplit('#').next().unwrap_or_default();
-    header.match_indices('d').any(|(at, _)| {
-        // A line break before the scheme separates words. Inside it, URL parsing ignores controls.
-        let mut tail = header[at + 1..]
-            .chars()
-            .filter(|c| !matches!(c, '\t' | '\r' | '\n'));
-        if !tail.by_ref().take(4).eq("ata:".chars()) {
-            return false;
+fn data_scheme(header: &str, offset: usize, starts: &[usize]) -> bool {
+    // Walk backwards from the marker through contiguous parameters. A quoted
+    // parameter can itself mention the scheme. Keep offsets in original bytes.
+    let mut end = offset + header.len();
+    for part in header.rsplit(';') {
+        let start = end - part.len();
+        if let Some((at, mime)) = part.rmatch_indices('d').find_map(|(at, _)| {
+            let mut tail = part[at + 1..]
+                .chars()
+                .filter(|c| !matches!(c, '\t' | '\r' | '\n'));
+            tail.by_ref()
+                .take(4)
+                .eq("ata:".chars())
+                .then(|| (at, tail.collect::<String>()))
+        }) {
+            let typed = mime.contains('/');
+            if !mime.contains(['"', '\'', '#', ':', '<', '>', '`'])
+                && (typed || mime.trim().is_empty() || !mime.contains(char::is_whitespace))
+                && (typed
+                    || starts.binary_search(&(start + at)).is_ok()
+                    || !part[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                return true;
+            }
         }
-        // A typed payload can also be glued to a prefix across message blocks.
-        !header[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-            || tail
-                .take_while(|c| !matches!(c, ' ' | ';' | ':'))
-                .any(|c| c == '/')
-    })
+        let param = part.replace(['\t', '\r', '\n'], "");
+        let (key, value) = param.split_once('=').unwrap_or((&param, ""));
+        let value = value.trim();
+        if key.trim().contains(char::is_whitespace)
+            || key.contains(['"', '\'', '#'])
+            || value.contains('#')
+            || (value.contains([' ', '"']) && !(value.starts_with('"') && value.ends_with('"')))
+        {
+            break;
+        }
+        end = start.saturating_sub(1);
+    }
+    false
 }
 
-fn no_payload(s: &str) -> bool {
+fn no_payload(s: &str, starts: &[usize]) -> bool {
     // Check decoded strings before JSON escaping or pagination. URL parsing
     // removes ASCII tabs and newlines even inside the scheme and marker.
     let text = s.to_ascii_lowercase();
     let mut rest = text.as_str();
     while let Some((header, body)) = rest.split_once(',') {
+        let offset = text.len() - rest.len();
         rest = body;
         let Some((media, marker)) = header.rsplit_once(';') else {
             continue;
         };
         if marker.replace(['\t', '\r', '\n'], "").trim_matches(' ') == "base64"
-            && data_scheme(media)
+            && data_scheme(media, offset, starts)
             && body.trim_start().starts_with(|c: char| {
                 c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '%' | '-' | '_')
             })
@@ -231,7 +263,7 @@ fn summary(rows: &[Row], tools: &[bool]) -> Value {
         assets += record.assets.len();
         let item = &record.event["item"];
         let (role, text) = match item["type"].as_str() {
-            Some("userMessage") => ("user", user_text(item)),
+            Some("userMessage") => ("user", user_text(item).collect::<String>()),
             Some("agentMessage") => (
                 "assistant",
                 item["text"].as_str().unwrap_or_default().into(),
