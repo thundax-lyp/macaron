@@ -107,7 +107,7 @@ impl Drop for Temp {
     }
 }
 #[test]
-#[ignore = "official macOS host"]
+#[ignore = "official host"]
 fn independent() {
     let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
     let base = Temp(
@@ -133,9 +133,7 @@ fn independent() {
             c.env_clear().env("PATH", program.parent().unwrap());
             c
         } else {
-            let mut c = Command::new("/usr/bin/sandbox-exec");
-            c.env_clear().args(["-p",&format!("(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))(deny file-read* (subpath {:?}))",target,source),bin]).env("PATH","");
-            c
+            offline_command(&target, Some(&source), bin)
         };
         command
             .env("HOME", &home)
@@ -244,8 +242,8 @@ fn independent() {
     let image = base.join("png.b64");
     fs::write(&image, png).unwrap();
     let decoded = Command::new("/usr/bin/base64")
-        .args(["-D", "-i"])
-        .arg(&image)
+        .arg("--decode")
+        .stdin(fs::File::open(&image).unwrap())
         .output()
         .unwrap();
     assert!(decoded.status.success());

@@ -25,12 +25,12 @@ impl Drop for Temp {
     }
 }
 #[test]
-#[ignore = "requires official macOS app-server and sandbox-exec"]
+#[ignore = "requires official app-server and sandbox-exec or bwrap"]
 fn two_versions() {
     exercise(false)
 }
 #[test]
-#[ignore = "requires official macOS app-server"]
+#[ignore = "requires official app-server"]
 fn other_project_cancel() {
     exercise(true)
 }
@@ -59,9 +59,7 @@ fn exercise(other_project: bool) {
             c.env_clear().env("PATH", program.parent().unwrap());
             c
         } else {
-            let mut c = Command::new("/usr/bin/sandbox-exec");
-            c.env_clear().args(["-p",&format!("(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))(deny file-read* (subpath {:?}))",target,source),bin]).env("PATH","");
-            c
+            offline_command(&target, Some(&source), bin)
         };
         command
             .env("HOME", &home)
@@ -187,8 +185,8 @@ fn exercise(other_project: bool) {
     let image = base.join("png.b64");
     fs::write(&image, png).unwrap();
     let decoded = Command::new("/usr/bin/base64")
-        .args(["-D", "-i"])
-        .arg(&image)
+        .arg("--decode")
+        .stdin(fs::File::open(&image).unwrap())
         .output()
         .unwrap();
     assert!(decoded.status.success());
@@ -605,20 +603,11 @@ fn exercise(other_project: bool) {
     fs::write(&host,"#!/bin/sh\nprintf x >> \"$CODEX_HOME/starts\"\nread -r frame && printf x >> \"$CODEX_HOME/requests\"\nexit 1\n").unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
     let watched = |args: &[&str], code| {
-        let out = Command::new("/usr/bin/sandbox-exec")
-            .env_clear()
+        let out = offline_command(&target, None, &crate::binary())
             .env("HOME", &home)
             .env("CODEX_HOME", &watch)
             .env("PATH", &watch)
             .current_dir(base)
-            .args([
-                "-p",
-                &format!(
-                    "(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))",
-                    target
-                ),
-                &crate::binary(),
-            ])
             .args(args)
             .arg("--json")
             .output()

@@ -1,4 +1,4 @@
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod setup;
 use std::process::ExitCode;
 
@@ -25,12 +25,12 @@ fn main() -> ExitCode {
             status = macaron_cli::archive::run(request)?;
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if request.command == "project bind" {
             status = macaron_cli::projects::bind(request)?;
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if request.command == "setup" {
             status = setup::run(request)?;
             return Ok(());

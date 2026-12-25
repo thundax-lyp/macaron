@@ -1,9 +1,21 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-if (process.platform !== 'darwin' || !process.argv[2])
-    throw Error('macOS: pnpm build:native <existing output directory>');
+if (!['darwin', 'linux'].includes(process.platform) || !process.argv[2])
+    throw Error('macOS/Linux: pnpm build:native <existing output directory>');
+
+// Identify the executable itself, even when the host supports emulation.
+function linuxArch(path) {
+    const elf = readFileSync(path);
+    if (elf.length < 64 || elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 2 || elf[5] !== 1)
+        throw Error('Expected a little-endian ELF64 executable');
+    const machine = elf.readUInt16LE(18);
+    if (machine === 183) return 'arm64';
+    if (machine === 62) return 'x86_64';
+    throw Error('Unsupported ELF architecture: ' + machine);
+}
 const cfg = JSON.parse(readFileSync('deploy/native/artifact.json', 'utf8'));
 const out = mkdtempSync(join(resolve(process.argv[2]), 'candidate-'));
 const cwd = dirname(resolve(cfg.manifestPath));
@@ -33,16 +45,20 @@ const artifact = log
     .find((row) => row.executable && row.target.name === cfg.binary);
 const bin = join(out, cfg.binary);
 copyFileSync(artifact.executable, bin);
-const arch = execFileSync('/usr/bin/lipo', ['-archs', bin], { encoding: 'utf8' }).trim();
+const arch =
+    process.platform === 'linux'
+        ? linuxArch(bin)
+        : execFileSync('/usr/bin/lipo', ['-archs', bin], { encoding: 'utf8' }).trim();
 const version = execFileSync(bin, ['--version', '--json'], { encoding: 'utf8' });
 writeFileSync(join(out, 'version.json'), version);
-const archive = cfg.binary + '-' + JSON.parse(version).data.version + '-darwin-' + arch + '.tar.gz';
+const archive =
+    [cfg.binary, JSON.parse(version).data.version, process.platform, arch].join('-') + '.tar.gz';
 execFileSync('/usr/bin/tar', ['-czf', archive, cfg.binary, 'version.json'], {
     cwd: out,
-    env: { COPYFILE_DISABLE: '1' },
+    env: { COPYFILE_DISABLE: '1', PATH: '/usr/bin:/bin' },
 });
-writeFileSync(
-    join(out, archive + '.sha256'),
-    execFileSync('/usr/bin/shasum', ['-a', '256', archive], { cwd: out }),
-);
+const digest = createHash('sha256')
+    .update(readFileSync(join(out, archive)))
+    .digest('hex');
+writeFileSync(join(out, archive + '.sha256'), digest + '  ' + archive + '\n');
 console.log(join(out, archive));

@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。另见[Linux 挂载与权限复验](#linux-挂载与权限复验-2026-12-26)。
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
@@ -162,3 +162,11 @@ CFG-01-02 启动目标与已保存目标不一致时拒绝，原配置不变。�
 CFG-01-02 空目标经确认初始化，配置 RPC 错误目标拒绝，CLI 重读无变化。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## Linux 挂载与权限复验 2026-12-26
+
+CFG-01-02，基线 27ea938 加工作区修复。Ubuntu 24.04.5 ARM64 Docker，OverlayFS，独立 HOME、CODEX_HOME、空 Local 目标。修复前只读目标预览误报成功，确认保存后留下 comparison、identity 和 pending。此次仅验证新初始化，不清理历史残留。
+
+- 在 crates 运行 `cargo test --offline --locked -p macaron-cli --test setup -- --include-ignored`，16 项通过。[只读挂载回归](../../../crates/macaron-cli/tests/setup.rs)需 bwrap，普通 CI 默认忽略。分别只读绑定 HOME 或目标，测试预览、请求确认和提交此前在可写环境获取的有效确认。六次均退出 1，提示只读，不返回确认，目录树不变。恢复可写后初始化及重开成功。HOME、.macaron、目标各设 0750 均指出对应目录及 0700 要求，不回显路径。
+- 运行 pnpm build:native，Linux ARM64 包 SHA-256 为 `3eda22bfd92cd79cf8855ad95cd841c847d4aaae2dca21888e6634591d3e3bb6`。独立校验并解包，版本 JSON 一致。用解包 CLI 重做六次只读拒绝、0750 HOME 拒绝和可写重开。按[解包运行方法](QRY-01-VERIFICATION.md#解包运行与回归范围)复跑官方 Codex 0.180.0 合成会话，配置服务 1 项、项目组 5 项通过，数据 RPC 86 帧。
+- Docker 根目录 pnpm run ci 通过。Rust 209 通过、9 忽略、5 个零测试目标。TypeScript 31 通过，隔离 Chromium 1 项跳过。macOS setup 17 项通过。未模拟校验后并发重新挂载，未验 Linux x86_64，不改变 LV01 状态。

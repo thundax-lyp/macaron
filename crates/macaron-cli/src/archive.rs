@@ -508,9 +508,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     Some(report)
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod preview;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn next_read_step(project: &str, status: Option<&str>) -> String {
     let prefix = match status {
         Some("granted") => return "已授权，可用 snapshot list 选择快照。".into(),
@@ -520,7 +520,7 @@ fn next_read_step(project: &str, status: Option<&str>) -> String {
     format!("{prefix}需要许可时使用 backup --project {project} --offline-read grant 并确认。")
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn reading_guidance_requires_positive_grant() {
     for state in [None, Some("unchanged"), Some("failed")] {
@@ -544,7 +544,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     {
         eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if req.command == "backup" && req.options.contains_key("dry-run") {
         return preview::run(req);
     }
@@ -678,7 +678,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             if report["success"] == false {
                 println!("部分完成，请核对跳过项和阅读许可。");
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(project) = d["projectId"].as_str() {
                 println!("{}", next_read_step(project, d["offlineRead"].as_str()));
             }
@@ -718,7 +718,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     Ok(u8::from(report["success"] != true))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     let dir = home.join(".macaron");
     let lock = fs::File::open(&dir).ok()?;

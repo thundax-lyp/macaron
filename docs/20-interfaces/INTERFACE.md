@@ -8,7 +8,7 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
 
-macOS 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，仅接受单项目与默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
+macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，仅接受单项目与默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
@@ -34,19 +34,21 @@ Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/Q
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
-macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的 APFS 或 HFS 空目录，与来源和配置目录相互独立。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。
+macOS 和 Linux 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的空目录，与来源和配置目录相互独立。macOS 接受 APFS、HFS。Linux 检查锁定目录的挂载只读标志和有效读、写、搜索权限，文件系统类型限 ext 系列、OverlayFS、tmpfs、XFS 和 Btrfs。类型匹配不保证支持全部操作。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。
 
 [本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实空目录后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
 
-macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
+macOS 和 Linux 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
 
 绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式配置支持单项目预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
 
-macOS 顶层帮助串联首次配置、绑定、发布确认和断源选版。分组与叶命令帮助按操作给出下一步。终端备份待确认提示写 stderr，发布结果区分新快照、沿用、部分完成和全部跳过。机器调用按 JSON 字段和退出码判定，见[候选包复验](../40-readiness/evidence/ENT-02-VERIFICATION.md#38-2026-12-25-原生候选包)。
+macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源选版。分组与叶命令帮助按操作给出下一步。终端备份待确认提示写 stderr，发布结果区分新快照、沿用、部分完成和全部跳过。机器调用按 JSON 字段和退出码判定，见[候选包复验](../40-readiness/evidence/ENT-02-VERIFICATION.md#38-2026-12-25-原生候选包)。
 
 **正式 Local 离线阅读**　[macOS 实测](../40-readiness/evidence/QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回)。未授权时，`macaron backup --project <sync-id>` 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。两项可按任一顺序提交。发布回答 cancel 或 defer 时，即使阅读回答 grant 也不发布、不新增许可，废止关联阅读请求。退出 1，分别提示取消或暂缓，返回 `data.published=false` 和 `data.offlineRead=unchanged`。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用上文的 snapshot list、thread list、thread read、thread turns 和 thread items。除快照列表外均须指定 --snapshot。缺少权限、配置冲突、目标替换或必需段损坏时拒读，不返回部分内容，旧预置配置仍独立处理。
 
-### macOS 本机配置与绑定开发子集
+### 本机配置与绑定开发子集
+
+配置与绑定 RPC 和下节 Local 数据会话均在 macOS、Linux 编译。初始化在产生确认项和确认保存时检查目录，已只读的挂载不得创建身份或待提交配置。最终配置提交使用 macOS `renamex_np + RENAME_EXCL` 或 Linux `renameat2 + RENAME_NOREPLACE`。不支持时保留待提交现场，禁止降级为覆盖式重命名。[Linux ARM64 开发复验](../40-readiness/evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)只覆盖 Ubuntu 同机明文 Local，双平台正式验收仍受阻。
 
 受信原生启动方调用 [Server::bind](../../crates/macaron-app-server/src/local.rs)，固定私有 HOME、CODEX_HOME、官方宿主绝对路径和 Local 目标，私下交付动态环回地址与随机令牌。启动方负责调用 serve_one、管理监听与断开，Parent 停接后拒绝新操作。仅供独立本机客户端验证，未接入浏览器或普通 CLI。
 
@@ -62,7 +64,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。
 
-### macOS Local 数据会话 v1
+### Local 数据会话 v1
 
 [DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用上节环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询，Both 兼有两者，可答复附带的阅读申请或单独调用 Consent。Publish 不产生、替换、取消或消费阅读问题。旧许可和 CLI 单独授权不开放 RPC。用户明确选择 grant 后，许可覆盖 CLI 和获授权的本机数据 RPC。CLI revoke 同时撤销两者。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
 

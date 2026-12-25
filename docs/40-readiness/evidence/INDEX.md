@@ -4,6 +4,10 @@
 
 ## 本机采集范围核对
 
+[Linux 只读挂载与目录权限复验](CFG-01-VERIFICATION.md#linux-挂载与权限复验-2026-12-26)，只读目标和 HOME 均在初始化写入前拒绝。
+
+[ARM64 原生包](ENT-01-VERIFICATION.md#arm64-原生包-2026-12-26) · [Linux ARM64 开发复验](QRY-01-VERIFICATION.md#linux-arm64-2026-12-26) 覆盖空环境配置、绑定、授权发布与断源分页读回，未重判 LV01。
+
 LV01 [逐场景反例及未测原因](QRY-01-VERIFICATION.md#lv01-macos-反例与未测范围) · [macOS 许可与发布锁补证](QRY-01-VERIFICATION.md#lv01-macos-许可与发布锁)。冻结 3fd05e5，包 SHA256 b9e204b4c01d877da5e1cbc9acfccafe23fc01ddfcacdda75c0c2a9917d0accb。macOS 官方宿主、CLI、独立 TCP RPC 与 Core 分层实测。仅同机明文子集，[Linux 缺少初始化、绑定和业务 RPC](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)，未放行。场景及限制见 [ENT-01](ENT-01-VERIFICATION.md#lv01-macos-2026-12-25) · [ENT-02](ENT-02-VERIFICATION.md#lv01-macos-2026-12-25) · [CFG-01](CFG-01-VERIFICATION.md#lv01-macos-2026-12-25) · [DEV-01](DEV-01-VERIFICATION.md#lv01-macos-2026-12-25) · [ENT-03](ENT-03-VERIFICATION.md#lv01-macos-2026-12-25) · [BND-01](BND-01-VERIFICATION.md#lv01-macos-2026-12-25) · [PRJ-01](PRJ-01-VERIFICATION.md#lv01-macos-2026-12-25) · [PRJ-02](PRJ-02-VERIFICATION.md#lv01-macos-2026-12-25) · [PRJ-03](PRJ-03-VERIFICATION.md#lv01-macos-2026-12-25) · [SEL-01](SEL-01-VERIFICATION.md#lv01-macos-2026-12-25) · [REL-03](REL-03-VERIFICATION.md#lv01-macos-2026-12-25) · [BKP-02](BKP-02-VERIFICATION.md#lv01-macos-2026-12-25) · [MED-01](MED-01-VERIFICATION.md#lv01-macos-2026-12-25) · [SEC-01](SEC-01-VERIFICATION.md#lv01-macos-2026-12-25) · [SEC-02](SEC-02-VERIFICATION.md#lv01-macos-2026-12-25) · [BKP-01](BKP-01-VERIFICATION.md#lv01-macos-2026-12-25) · [REL-01](REL-01-VERIFICATION.md#lv01-macos-2026-12-25) · [REL-02](REL-02-VERIFICATION.md#lv01-macos-2026-12-25) · [QRY-01](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25) · [QRY-03](QRY-03-VERIFICATION.md#lv01-macos-2026-12-25) · [QRY-04](QRY-04-VERIFICATION.md#lv01-macos-2026-12-25)。
 
 本机数据 RPC 续页范围复验，轮次和条目游标绑定页大小。[BKP-01-01](BKP-01-VERIFICATION.md#33-2026-12-25-续页范围复验) · [REL-01-01](REL-01-VERIFICATION.md#17-2026-12-25-续页范围复验) · [QRY-01-02](QRY-01-VERIFICATION.md#38-2026-12-25-续页范围复验) · [QRY-03-01](QRY-03-VERIFICATION.md#27-2026-12-25-续页范围复验) · [QRY-04-01](QRY-04-VERIFICATION.md#14-2026-12-25-续页范围复验)

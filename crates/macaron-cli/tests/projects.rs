@@ -180,7 +180,7 @@ impl Transport for Observed {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 #[ignore = "set LA03_CODEX to official binary >= 0.179"]
 fn bind_local() {
@@ -541,14 +541,14 @@ fn bind_local() {
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn responder() -> String {
     fixture(false)
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "projects/offline.rs"]
 mod offline;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn fixture(tool: bool) -> String {
     use std::{
         io::{Read, Write},
@@ -615,6 +615,51 @@ fn binary() -> String {
     env::var("ENT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_macaron").to_owned())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "projects/data_rpc.rs"]
 mod data_rpc;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn offline_command(
+    target: &std::path::Path,
+    source: Option<&std::path::Path>,
+    bin: &str,
+) -> Command {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("/usr/bin/sandbox-exec");
+        let deny = source
+            .map(|p| format!("(deny file-read* (subpath {p:?}))"))
+            .unwrap_or_default();
+        c.args(["-p",&format!("(version 1)(allow default)(deny network*)(deny file-write* (subpath {target:?})){deny}")]);
+        c
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let exe = env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|p| p.join("bwrap"))
+            .find(|p| p.is_file())
+            .expect("bwrap required");
+        let mut c = Command::new(exe);
+        c.args([
+            "--unshare-user",
+            "--unshare-net",
+            "--bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--ro-bind",
+        ])
+        .arg(target)
+        .arg(target);
+        if let Some(path) = source {
+            assert!(!path.exists());
+            c.arg("--tmpfs").arg(path.with_file_name("removed"));
+        }
+        c.arg("--");
+        c
+    };
+    cmd.env_clear().env("PATH", "").arg(bin);
+    cmd
+}
