@@ -8,7 +8,7 @@ use std::{
 
 pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
     let opts = req.options;
-    let home = PathBuf::from(env::var_os("HOME").ok_or("请设置 HOME。")?);
+    let home = macaron_cli::home_dir().ok_or("请设置 HOME。")?;
     let source = env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));

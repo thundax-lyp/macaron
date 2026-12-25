@@ -271,7 +271,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             _ => return None,
         }
     }
-    let home = PathBuf::from(env::var_os("HOME")?);
+    let home = crate::home_dir()?;
     #[cfg(unix)]
     let uid = std::process::Command::new("/usr/bin/id")
         .arg("-u")

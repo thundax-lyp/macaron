@@ -675,3 +675,23 @@ fn replaced_root_or_source_invalidates_saved_selection() {
     }
     assert_eq!(tree(&s.0), before);
 }
+
+#[test]
+fn native_home_without_shell_profile() {
+    let site = Site::new();
+    let before = tree(&site.0);
+    let output = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env(
+            if cfg!(windows) { "USERPROFILE" } else { "HOME" },
+            site.0.join("home"),
+        )
+        .env("CODEX_HOME", site.0.join("source"))
+        .args(["setup", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["data"]["configured"], false);
+    assert_eq!(tree(&site.0), before);
+}

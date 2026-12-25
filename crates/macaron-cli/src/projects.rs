@@ -8,7 +8,7 @@ use std::{os::unix::fs::PermissionsExt, process::Command};
 pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let home = match env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("HOME")?).join(".codex"),
+        None => crate::home_dir()?.join(".codex"),
     };
     #[cfg(unix)]
     let uid = Command::new("/usr/bin/id").arg("-u").output().ok()?;
@@ -90,7 +90,7 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
         Some([a]) => Some(*a),
         _ => return Err(INVALID),
     };
-    let home = PathBuf::from(env::var_os("HOME").ok_or(INVALID)?);
+    let home = crate::home_dir().ok_or(INVALID)?;
     let json = req.options.contains_key("json");
     let mut root = String::new();
     let result = bind_project(&home, crate::archive::key, answer, || {
