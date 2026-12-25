@@ -16,5 +16,5 @@ macaron-core = { path = "../macaron-core" }
 serde_json = "1.0.157"
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 macaron-app-server = { path = "../macaron-app-server" }

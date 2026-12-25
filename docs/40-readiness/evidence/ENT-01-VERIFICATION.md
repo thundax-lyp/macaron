@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。另见 [ARM64 原生包开发复验](#arm64-原生包-2026-12-26)。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -132,3 +132,14 @@ ENT-01-03。439383b 自审 P2 指出备份后可能误读为已获许可。修�
 ENT-01-03 独立解包后在清空环境的子进程运行帮助和业务命令。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## ARM64 原生包 2026-12-26
+
+ENT-01-03 开发复验。基线 27ea938 加工作区修复，按[构建清单](../../../deploy/native/artifact.json)执行 `CARGO_NET_OFFLINE=true pnpm build:native "$OUT"`。两个平台分别用 sha256sum 或 shasum -a 256 检查摘要，解包后 `macaron --version --json` 与 version.json 字节一致。
+
+| 产物 | SHA-256 |
+|---|---|
+| macaron-0.1.0-dev-linux-arm64.tar.gz | `eae09af9404ae5da450dd0776e38051001346b73bbaf48d84eea23208294e3f4` |
+| macaron-0.1.0-dev-darwin-arm64.tar.gz | `c16841b4b4b910904f1d28bbf1d3e9b06e8affca334551a0103c03686bfbaa3f` |
+
+Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af393c0aa798a5aad850ad0317b9895606168e7f79b42094697f780`。[运行时复验](QRY-01-VERIFICATION.md#解包运行与回归范围)覆盖 CLI 和独立 RPC 客户端。不据此判定其他发行版、x86_64、插件或双端正式验收通过。

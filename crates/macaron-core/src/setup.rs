@@ -6,7 +6,6 @@ use crate::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::CString,
     fs::{self, File},
     os::unix::fs::MetadataExt,
     path::Path,
@@ -60,11 +59,18 @@ pub struct Selection<'a> {
     pub answer: Option<&'a str>,
 }
 
+fn lock_config(dir: &Path) -> Result<File> {
+    lock(dir).map_err(|error| match error {
+        UNSAFE => "HOME 下的 .macaron 配置目录须归当前用户所有，权限为 0700。",
+        other => other,
+    })
+}
+
 // Hold the same configuration lock across token consumption, native
 // enumeration and save. An unavailable source cannot resurrect a reply.
 fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<File> {
     let dir = home.join(".macaron");
-    let guard = lock(&dir)?;
+    let guard = lock_config(&dir)?;
     // Never invalidate another launcher's prompt before checking its target.
     if let Some(target) = requested {
         let saved = read_setup(&dir.join("setup.json"))?;
@@ -142,7 +148,7 @@ pub fn select(
         return Err(STALE);
     }
     let guard = if choice.sync.is_some() {
-        lock(&home.join(".macaron"))?
+        lock_config(&home.join(".macaron"))?
     } else {
         begin(home, choice.answer, None)?
     };
@@ -170,7 +176,10 @@ fn configure_inner(
     key: Comparison,
     selection: Option<(Selection<'_>, File)>,
 ) -> Result<Outcome> {
-    let home_lock = lock(home)?;
+    let home_lock = lock(home).map_err(|error| match error {
+        UNSAFE => "HOME 须为当前用户所有的规范绝对目录，权限为 0700。请使用独立的私有 HOME。",
+        other => other,
+    })?;
     let dir = home.join(".macaron");
     if !source.is_absolute()
         || source.starts_with(&dir)
@@ -192,7 +201,7 @@ fn configure_inner(
     } else if absent(&dir)? {
         None
     } else {
-        Some(lock(&dir)?)
+        Some(lock_config(&dir)?)
     };
     let path = dir.join("setup.json");
     let identity = dir.join("identity");
@@ -315,7 +324,7 @@ fn configure_inner(
     }
     if config_lock.is_none() {
         mkdir(&dir)?;
-        config_lock = Some(lock(&dir)?);
+        config_lock = Some(lock_config(&dir)?);
         sync(&home_lock)?;
     }
     let config_lock = config_lock.ok_or(STATE)?;
@@ -348,18 +357,7 @@ fn configure_inner(
         .map_err(|_| STATE)?;
     let result = verify(&local, dataset, id)?;
     // Only the final exclusive rename commits. Preserve interrupted preparations.
-    let name = |p: &Path| CString::new(p.as_os_str().as_encoded_bytes()).map_err(|_| STATE);
-    // SAFETY: both C strings live through the Darwin call.
-    if unsafe {
-        libc::renamex_np(
-            name(&pending)?.as_ptr(),
-            name(&path)?.as_ptr(),
-            libc::RENAME_EXCL,
-        )
-    } != 0
-    {
-        return Err(STATE);
-    }
+    rename_exclusive(&pending, &path).map_err(|_| STATE)?;
     sync(&config_lock)?;
     Ok(result)
 }

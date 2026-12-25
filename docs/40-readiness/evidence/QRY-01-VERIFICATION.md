@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。[Linux ARM64 开发复验](#linux-arm64-2026-12-26)已打通正式入口，未重冻候选。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -548,3 +548,16 @@ rustc --edition=2021 -L dependency=target/debug/deps \
 - QRY-04-01 配置或目标锁冲突拒发，配置 0644 拒读，恢复 0600 重开成功。异项目和撤权旧游标等五次拒绝无 data/results，响应摘要相同。最终存储、身份与已有发布日志摘要 c83b049f0bd9a01a3ed6debc631a47e9482491bd69e0ce77b2b30f5d3dbf4827 与第二版相同。
 
 上述 CLI 与 Core 补证无法证明业务 RPC 配置权限、错误令牌、条件发布、批次查询和断源跨入口一致性。待 Linux 正式入口可用后重新冻结候选并复验两端。
+
+## Linux ARM64 2026-12-26
+
+开发复验通过，保留 LV01 原判定。基线 `27ea938` 加工作区改动，Ubuntu 24.04.5 ARM64 Docker、OverlayFS、Rust 1.99.1、Codex CLI 0.180.0。原生 debug CLI SHA256 `327dadd12d3cde141063e4dc902fafb5d2a93c312f37994c80432f2c32d00b11`。独立临时 HOME、CODEX_HOME、0700 目标，官方 stdio 宿主经 RPC 建合成项目和会话，模型响应由本地样本提供。
+
+- CFG-01-02、BND-01-03。空环境 setup 未配置，确认后重新打开同一仓库，两个同名项目只绑定所选根。并发确认只提交一次，锁冲突、错误权限、已有配置、异常中断均拒绝破坏性重建。覆盖测试验证目标和待提交文件原文不变。另在确认保存时用 strace 分别注入 renameat2 的 ENOSYS、EOPNOTSUPP，各命中一次，退出 1，保留 pending，无 setup.json。
+- QRY-01-02、QRY-03-01。[独立客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs)与本机数据服务交互 86 帧，授权发布两版，无变化重试不增版，丢弃确认响应后按批次查询。拒绝错误令牌、跨项目请求与撤权旧游标，核对取消、部分跳过与全跳过。移走来源后按页与原生 CLI 交叉读回。[断源测试](../../../crates/macaron-cli/tests/projects/offline.rs)在 bwrap 独立网络命名空间中只读挂载目标，核对旧、新、旧版本和来源启动探针。RPC 服务保留回环连接。
+- 根目录运行 `pnpm run ci`。进入 crates，设置 LA03_CODEX 为官方 codex 绝对路径，LA12_CLI 为 target/debug/macaron 绝对路径，PATH 提供 bwrap。执行 `cargo build --workspace --locked --offline` 和 `cargo test --locked --offline --test local --test projects -- --ignored --skip publication::reopen --test-threads=1`，配置服务 1 项及项目组 5 项通过。reopen 由父测试携样本启动。仅覆盖同机明文 Local，未复验 Linux x86_64 和同一冻结版本的 macOS。
+
+### 解包运行与回归范围
+
+- [原生包校验](ENT-01-VERIFICATION.md#arm64-原生包-2026-12-26)后，把 ENT_BIN 与 LA12_CLI 都设为 Linux 解包程序绝对路径，重复上面的宿主测试。配置服务 1 项、项目组 5 项通过，数据 RPC 86 帧。服务为 Rust 集成测试内启动的真实 Server 和 DataServer，未验证独立服务安装、桌面或插件入口。
+- Docker 全量 CI 通过。Rust 208 通过、8 忽略、5 个零测试目标。TypeScript 31 通过，隔离 Chromium 1 项跳过。额外宿主测试单列，不叠加计数。macOS 全目标 cargo check 与 setup 16 项通过，未在该端重跑全部 RPC。

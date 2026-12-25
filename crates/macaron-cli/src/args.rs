@@ -318,7 +318,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     (arity && req.consistent()).then_some(req)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn guide(prefix: &str) {
     println!("下列命令以 ./macaron 为前缀。尖括号替换为实际值，路径含空格请加引号。参数表列出可解析选项，可用范围见说明。");
     if matches!(
@@ -357,7 +357,7 @@ fn guide(prefix: &str) {
 
 fn help(prefix: &str) {
     println!("Macaron Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     guide(prefix);
     for &(cmd, usage, options) in TREE.iter().filter(|l| l.0.starts_with(prefix)) {
         print!("  {cmd} {usage}");
@@ -369,12 +369,12 @@ fn help(prefix: &str) {
         }
         println!();
         let capability = match cmd {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --encrypted false --dry-run",
             "doctor" => "静态检查，未探测项报告未知",
             #[cfg(unix)]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
-            #[cfg(target_os="macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(unix)]
             "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，仅支持遮盖策略 mask",

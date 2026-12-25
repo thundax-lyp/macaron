@@ -1,12 +1,18 @@
 # Macaron Session Sync 兼容性测试
 
-待执行。TEST 编号引用[集成测试](INTEGRATION-TESTS.md)。
+[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)已覆盖本机明文 Local 的空环境初始化、绑定和断源读回。完整发布兼容性待验。TEST 编号引用[集成测试](INTEGRATION-TESTS.md)。
 
 ## 验收边界
 
 兼容性测试从用户可操作的入口开始，在隔离环境使用实际发布候选包、官方 Codex 和真实存储服务。只操作专用测试账号、目录、仓库或桶前缀，不接触用户生产数据。模拟模型或后端的结果仅计入对应的集成测试。
 
 按 TEST-01、ENT-02-03、ENT-03-02、ENT-02-04、ENT-03-03 和 CFG-01-01～02、CFG-02-01～04 在各支持平台验证对话配置、宿主权限、凭证页面及取消回收。无安全凭证页面时验证明确受阻。分别列出已验证的非敏感问答与凭证输入能力。
+
+## 原生包与运行时
+
+在 macOS 或 Linux 上用 `pnpm build:native <已有输出目录>` 构建本机原生 CLI。macOS 用 lipo 核对架构，Linux 按产物 ELF64 小端头识别 arm64 或 x86_64。解包前独立核对 SHA-256，再比对解包后 CLI 的版本 JSON 和 version.json。构建时需要在本机运行产物，未提供跨平台编译或静态链接保证。
+
+运行时验证须指定解包后的 CLI，记录实际宿主版本、测试服务和样本来源。Linux 断源 CLI 测试要求 PATH 中有 bwrap，允许创建用户、挂载和网络命名空间。macOS 使用 sandbox-exec。仅 CLI 进程断网时，单独说明 RPC 服务的网络边界。
 
 ## 执行分层与发布判定
 

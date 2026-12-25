@@ -319,7 +319,7 @@ impl Settings<'_> {
             })
             .collect()
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn revision(&self) -> Option<u64> {
         self.version
     }

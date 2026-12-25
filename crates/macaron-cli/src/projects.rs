@@ -68,7 +68,7 @@ pub fn run(req: Request) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn bind(req: Request) -> Result<u8, &'static str> {
     use macaron_core::setup::{bind_project, Outcome};
     const INVALID: &str =

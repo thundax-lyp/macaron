@@ -529,7 +529,7 @@ BKP-01-01 / TEST-08。正式绑定单项目，两版断源独立读回，无变�
 
 ### 构建、命令与隔离
 
-macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，基线 e10a67c，含本轮改动的 crates 树 `5989964a6dacd9f4f5c2486a888e708aded6947d`。[独立 TCP 客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs)按[数据会话 v1](../../20-interfaces/INTERFACE.md#macos-local-数据会话-v1)组帧。官方 codex-cli 0.180.0 通过 stdio 协商实验能力。临时 HOME、CODEX_HOME、项目 A/B、明文 Local 目标分开，每次生成新目录并在退出时清理。用 project/create、thread/start、turn/start 与本机合成响应建立两个同名项目的非空会话。CLI setup、project list、project bind 只绑定 A，不预置阅读许可。
+macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，基线 e10a67c，含本轮改动的 crates 树 `5989964a6dacd9f4f5c2486a888e708aded6947d`。[独立 TCP 客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs)按[数据会话 v1](../../20-interfaces/INTERFACE.md#local-数据会话-v1)组帧。官方 codex-cli 0.180.0 通过 stdio 协商实验能力。临时 HOME、CODEX_HOME、项目 A/B、明文 Local 目标分开，每次生成新目录并在退出时清理。用 project/create、thread/start、turn/start 与本机合成响应建立两个同名项目的非空会话。CLI setup、project list、project bind 只绑定 A，不预置阅读许可。
 
 在 crates/ 设置隔离 CODEX_HOME 和指向官方二进制的 LA03_CODEX，运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --nocapture --test-threads=1`。5 通过、0 失败、2 过滤，含本轮独立客户端 1 项。首次直接运行全部 ignored 时 5 通过、1 失败，单独调用 publication::reopen 缺父用例提供的 LA08_SAMPLE，报 NotPresent。正确入口 bind_local 拉起该子进程读回通过。下列五项共用一次运行，不累加。共发送 75 帧，含配置连接 2 帧、握手、负例和主动丢弃响应，不含 CLI 和宿主 stdio。
 

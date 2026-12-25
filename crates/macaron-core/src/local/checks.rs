@@ -72,7 +72,28 @@ pub(crate) fn no_extended_acl(fd: libc::c_int) -> Result<()> {
 }
 #[cfg(target_os = "linux")]
 pub(crate) fn writable_local(dir: &File, _: &Path) -> Result<()> {
-    no_extended_acl(dir.as_raw_fd())?;
+    let fd = dir.as_raw_fd();
+    no_extended_acl(fd)?;
+    // Check the locked mount, including read-only bind mounts of writable filesystems.
+    let mut mount = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: fd stays open, the output buffer is valid, and "." is NUL-terminated.
+    unsafe {
+        if libc::fstatvfs(fd, mount.as_mut_ptr()) != 0 {
+            return Err(ACCESS);
+        }
+        if mount.assume_init().f_flag & libc::ST_RDONLY != 0 {
+            return Err("目录所在挂载为只读，无法确认条件发布能力。");
+        }
+        if libc::faccessat(
+            fd,
+            c".".as_ptr(),
+            libc::R_OK | libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        ) != 0
+        {
+            return Err(ACCESS);
+        }
+    }
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: fstatfs initializes stat on success.
     if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
@@ -117,7 +138,7 @@ pub(crate) fn writable_local(dir: &File, path: &Path) -> Result<()> {
 }
 
 pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Result<(Local, File)> {
-    private(target)?;
+    private(target).map_err(|_| "Local 目标须为当前用户所有的规范绝对目录，权限为 0700。")?;
     let config = home.join(".macaron");
     // Accept an absent source leaf only under a canonical existing parent.
     let existing = if absent(source)? {
@@ -210,3 +231,50 @@ use crate::storage::Key;
 use serde_json::{json, Value};
 use std::os::fd::AsRawFd;
 use uuid::Uuid;
+
+/// Publish only if the destination is absent. Never fall back to replacing rename.
+pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    let from = CString::new(from.as_os_str().as_encoded_bytes())?;
+    let to = CString::new(to.as_os_str().as_encoded_bytes())?;
+    // SAFETY: both NUL-terminated paths remain live for the call.
+    let rc = unsafe {
+        #[cfg(target_os = "macos")]
+        {
+            libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        }
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[test]
+fn exclusive_commit_preserves_existing_config_and_pending() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let pending = dir.join("pending");
+    let config = dir.join("setup.json");
+    fs::write(&pending, b"candidate").unwrap();
+    fs::write(&config, b"original").unwrap();
+    assert_eq!(
+        rename_exclusive(&pending, &config).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&config).unwrap(), b"original");
+    assert_eq!(fs::read(&pending).unwrap(), b"candidate");
+    fs::remove_dir_all(dir).unwrap();
+}

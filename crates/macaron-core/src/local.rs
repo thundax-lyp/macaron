@@ -148,7 +148,7 @@ impl Local {
     }
 
     // Each operation owns its own descriptor. Drop releases the lock on all exits.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn initialize_empty(&mut self, dir: &File, key: &Key, bytes: &[u8]) -> Result<()> {
         if !self.is_empty()? {
             return Err(Error::Conflict);
