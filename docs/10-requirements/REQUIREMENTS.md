@@ -28,7 +28,7 @@ App 按需启动，关闭最后一个窗口后安全退出并停止自身启动�
 
 **用户可得到的结果。** Backup 保存授权范围内 RPC 可读的有效历史。用户在 Macaron 查阅归档，在 Codex 新线程延续上下文。目标列表可见性、上下文准备和新增轮次分别报告。不承诺恢复原生 ID、原生历史列表、私有事件或未提交文本。遇到不可读取的必需内容必须列明缺口。
 
-Backup、Restore、Sync 支持全部、单选和多选项目。Sync Core 按项目处理，同一任务统一计划。Git 按批次发布。一次性操作可按第 3.2 节限定到会话。
+Backup、Restore、Sync 的项目范围包括全部、单选和多选。本版原生采集限制见[项目识别与选择](#3-项目识别与选择)。Sync Core 按项目处理，同一任务统一计划。Git 按批次发布。一次性操作可按第 3.2 节限定到会话。
 
 **交付与兼容。** 首批优先 CLI 和 Plugin，App、Web 按各自验证结果独立交付。多份 CLI 并存时各入口独立选择兼容程序。Codex 支持范围按实测版本、平台和能力声明。Snapshot 优先向后读取，不承诺固定年限。未知格式仅在能验证权限、完整性和读取语义时开放安全只读能力，否则拒绝。禁止不兼容写入、自动改写或降级。
 
@@ -276,6 +276,14 @@ App 与 Web 分开显示下列两项统计，注明统计时间和范围。
 
 ## 3. 项目识别与选择
 
+**选择前说明采集范围。** 先展示实际执行 Macaron 的宿主、所连接的官方 Codex App Server 及本版支持范围，再让用户选择项目。以执行宿主上受信的本机服务连接界定“本机”。本版 Local 原生采集限该连接下获准的本机原生项目，当前按单项目交付。Desktop 通过 SSH 挂载的项目和直接跨主机采集均留待后续支持。提示用户在项目所在宿主执行备份。无需先发现所有远程主机。以下全部、多选及 Default 规则描述业务范围，不能据此扩大本版采集能力或限制已授权的归档读取。
+
+**分别判断宿主和会话关系。** 项目名称、Desktop 项目标识、Git Remote、工作目录（`cwd`）及 `attachedToThreadId` 均不能判定远程归属。附属于父会话的持久线程（Attached Thread）另列为本版未支持项。普通 Fork 仍按独立会话核验，图片等附件按所属会话的资源规则处理。普通枚举省略 `includeAttachedThreads`。指定已知 ID、单会话选择或重试均不得绕过宿主、授权、支持范围和成员关系检查。
+
+**选择前说明缺口及后果。** 列出已知的未覆盖范围、原因和可核实的数量，数量未知时标明未知。归属不明、证据冲突、权限不足、过滤、失联或读取失败时暂停受影响项。仅有 `projectId:null` 或按项目查询零命中，均不能证明无原生项目。不得改归 Default、推断删除、推进受影响基线或回退全量。明确指定不支持或无效的项目时，整次请求在写入前拒绝。
+
+项目枚举返回零条会话时，报告本次范围和实际命中数。无法确认覆盖时标明缺口，禁止把零命中当作空项目或备份成功。没有可保存的会话时不发布空快照，不返回新快照 ID，不覆盖已有版本。存在缺口时即使独立项保存成功，也须分别报告已保存范围和未覆盖项。
+
 **全部项目是动态范围。** Backup、Restore、Sync 未限定项目或会话时采用 `scope=all`。首次选择全部即覆盖当前及未来新增项目，包括沿用全部范围的 Codex Automations。每次新任务按当前数据源重新解析，新增项目无需逐项审批。预览冻结后新建的项目留到下次执行。指定历史版本只在该版本实际覆盖范围内取值。设备来源授权、目录绑定、访问权限、敏感信息授权及归档规则仍独立生效。
 
 **指定项目是固定范围。** 只想同步部分项目时，在手动请求或自动化中指定项目集合。未选项目保留本机数据、历史、绑定和基线，再次选中时沿用已有比较依据。无需项目暂停、解除绑定或独立同步开关。项目归档和路径重绑独立处理。
@@ -492,8 +500,8 @@ B 发布并验证 T2 后，T1 的删除修订仍保留，不压制 T2。A 下次
 
 | 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
 |---|---|---|---|---|
-| <a id="req-prj-01" name="req-prj-01"></a> [PRJ-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01) 项目当前版本 | 部分保存只更新变化项目，按授权范围读取各项目有效版本 | 本机移除不级联删除远端项目或会话。重引入须核验身份，不触碰范围外项目 | 对照各端项目列表、成员与版本时间 | [PRJ-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-01)<br>[PRJ-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-02)<br>[PRJ-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-03)<br>[PRJ-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-04) |
-| <a id="req-prj-02" name="req-prj-02"></a> [PRJ-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02) Default 会话集合 | 确认无归属的会话进入 Default，按需绑定本机目录并保留逻辑 ID | 未知归属不归入 Default，不与同名项目合并。无法原生关联时保留离线读取 | 核对归类、单选、归档和原生关联结果 | [PRJ-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-01)<br>[PRJ-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-02)<br>[PRJ-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-03) |
+| <a id="req-prj-01" name="req-prj-01"></a> [PRJ-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01) 项目当前版本 | 部分保存只更新变化项目，按授权范围读取各项目有效版本 | 本机移除或采集缺口不级联删除远端项目或会话。重引入须核验身份，不触碰范围外项目 | 对照各端项目列表、成员与版本时间 | [PRJ-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-01)<br>[PRJ-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-02)<br>[PRJ-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-03)<br>[PRJ-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-01-04) |
+| <a id="req-prj-02" name="req-prj-02"></a> [PRJ-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02) Default 会话集合 | 确认无归属的会话进入 Default，按需绑定本机目录并保留逻辑 ID | 未知或冲突归属不归入 Default，不与同名项目合并。无法原生关联时保留离线读取 | 核对归类、单选、归档和原生关联结果 | [PRJ-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-01)<br>[PRJ-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-02)<br>[PRJ-02-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-02-03) |
 | <a id="req-prj-03" name="req-prj-03"></a> [PRJ-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03) 唯一的会话归属 | 两端项目均在范围内时同步唯一归属，单方续写独立处理 | 仅选择一端时暂停移动，不重复创建或误删。两端归属分歧只裁决归属 | 核对逻辑 ID 仅有一个归属，历史仍在 | [PRJ-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-01)<br>[PRJ-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-02)<br>[PRJ-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-03)<br>[PRJ-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-04)<br>[PRJ-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#prj-03-05) |
 | <a id="req-prj-04" name="req-prj-04"></a> [PRJ-04](../40-readiness/ACCEPTANCE-MATRIX.md#prj-04) 本机组织偏好 | 两项独立选择，默认关闭，重启沿用偏好 | 关闭不清空任何一端。已读和最近使用顺序不随其他设备变化 | 比较开关前后两端展示与本机偏好 | [PRJ-04-01](../40-readiness/ACCEPTANCE-MATRIX.md#prj-04-01) |
 
@@ -509,7 +517,7 @@ B 发布并验证 T2 后，T1 的删除修订仍保留，不压制 T2。A 下次
 
 | 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
 |---|---|---|---|---|
-| <a id="req-sel-01" name="req-sel-01"></a> [SEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01) 任务项目集合 | 新任务按动态全部或固定集合执行，同一项目只处理一次 | 非法组合整次拒绝，旧确认和执行内重试不扩展已选范围 | 比较预览、实际处理和未选项目状态 | [SEL-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-01)<br>[SEL-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-02)<br>[SEL-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-03)<br>[SEL-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-04) |
+| <a id="req-sel-01" name="req-sel-01"></a> [SEL-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01) 任务项目集合 | 选择前说明执行宿主、支持范围和缺口后果。新任务按动态全部或固定集合执行，同一项目只处理一次 | 非法组合整次拒绝，不回退全量。旧确认和执行内重试不扩展已选范围 | 比较预览、实际处理和未选项目状态 | [SEL-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-01)<br>[SEL-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-02)<br>[SEL-01-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-03)<br>[SEL-01-04](../40-readiness/ACCEPTANCE-MATRIX.md#sel-01-04) |
 | <a id="req-sel-02" name="req-sel-02"></a> [SEL-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02) 单会话可移植副本 | 备份或恢复所选会话及必要依赖，支持单独查看与验证 | 依赖无法隔离时阻断，不夹带其他会话。单会话 Sync 在预检拒绝 | 核对导出内容与目标端新增成员 | [SEL-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02-01)<br>[SEL-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-02-02) |
 | <a id="req-sel-03" name="req-sel-03"></a> [SEL-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03) 已授权来源集合 | 显式或默认选择已授权来源，临时读取不改变默认配置 | 排除不等于撤权。撤权后指定旧快照也不能读取，来源失败不作空目标处理 | 核对读取范围、默认源与发布位置 | [SEL-03-01](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-01)<br>[SEL-03-02](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-02)<br>[SEL-03-03](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-03)<br>[SEL-03-04](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-04)<br>[SEL-03-05](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-05)<br>[SEL-03-06](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-06)<br>[SEL-03-07](../40-readiness/ACCEPTANCE-MATRIX.md#sel-03-07) |
 
@@ -519,7 +527,7 @@ B 发布并验证 T2 后，T1 的删除修订仍保留，不压制 T2。A 下次
 
 | 需求与主输出物 | 正向条件与可见结果 | 反向条件与保护 | 验收证据 | 验收场景 |
 |---|---|---|---|---|
-| <a id="req-bkp-01" name="req-bkp-01"></a> [BKP-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01) 独立可读的备份版本 | 离线可保存多版并独立导出，新增内容在新版本可见 | 后续保存不覆盖旧版，无变化不重复发布，不依赖源设备在线 | 断开源设备后分别打开新旧版本 | [BKP-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-01)<br>[BKP-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-02) |
+| <a id="req-bkp-01" name="req-bkp-01"></a> [BKP-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01) 独立可读的备份版本 | 离线可保存多版并独立导出，新增内容在新版本可见 | 零命中不报备份成功，后续保存不覆盖旧版，无变化不重复发布，不依赖源设备在线 | 断开源设备后分别打开新旧版本 | [BKP-01-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-01)<br>[BKP-01-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-01-02) |
 | <a id="req-bkp-02" name="req-bkp-02"></a> [BKP-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02) 备份完整性结论 | 同一资源可复用，保留未知信息和历史依赖，可按保存表示还原 | 内容损坏、顺序错误或依赖缺失时阻断受影响的恢复，保留原有数据 | 独立核对保存内容、损坏定位和目标未变 | [BKP-02-01](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02-01)<br>[BKP-02-02](../40-readiness/ACCEPTANCE-MATRIX.md#bkp-02-02) |
 
 #### RST 恢复与增量引入

@@ -2,6 +2,10 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+## 本机采集范围核对
+
+LA15 仅核对文档，产品测试 0 项，验收受阻。[PRJ-01-03](PRJ-01-VERIFICATION.md#2-2026-12-25-la15-文档核对) · [PRJ-02-01](PRJ-02-VERIFICATION.md#2-2026-12-25-la15-文档核对) · [SEL-01-02、SEL-01-04](SEL-01-VERIFICATION.md#9-2026-12-25-la15-文档核对) · [BKP-01-01](BKP-01-VERIFICATION.md#26-2026-12-25-la15-文档核对)
+
 ## 业务需求
 
 - LA08 正式配置单项目备份 · [BKP-01-01](BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)、[BKP-02-01](BKP-02-VERIFICATION.md#27-2026-12-25-la08-双平台复验)、[REL-01-01](REL-01-VERIFICATION.md#12-2026-12-25-la08-双平台复验)、[REL-02-01](REL-02-VERIFICATION.md#18-2026-12-25-la08-双平台复验)、[SEC-02-03](SEC-02-VERIFICATION.md#23-2026-12-25-la08-双平台复验)。6b22799 在 macOS 官方隔离宿主及合成来源、Linux 合成来源通过指定 CLI 断言，Linux 官方宿主未验，正式验收受阻。
