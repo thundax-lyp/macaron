@@ -280,6 +280,10 @@ fn bind_local() {
     token(cli(&["project", "bind", b, other], 1));
     reply(&format!("{old}=bind"), 1);
     assert_eq!(cli(&["setup"], 0)["data"]["bindings"], json!([]));
+    let old = token(cli(&bind, 1));
+    cli(&["project", "bind", b, path], 1);
+    reply(&format!("{old}=bind"), 1);
+    assert_eq!(cli(&["setup"], 0)["data"]["bindings"], json!([]));
     cli(&["project", "bind", id, other], 1);
     cli(&["project", "bind", id, path, other], 1);
     for (wrong_id, wrong_path) in [(id, other), ("unknown", path)] {

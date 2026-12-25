@@ -212,9 +212,9 @@ pub struct Selection<'a> {
 fn begin(home: &Path, answer: Option<&str>) -> Result<File> {
     let dir = home.join(".macaron");
     let guard = lock(&dir)?;
+    let pending = dir.join("bind.pending");
     if let Some(answer) = answer {
         let (id, action) = answer.split_once('=').ok_or(STALE)?;
-        let pending = dir.join("bind.pending");
         verify_pending(&pending, id)?;
         fs::remove_file(pending).map_err(|_| STATE)?;
         sync(&guard)?;
@@ -224,6 +224,10 @@ fn begin(home: &Path, answer: Option<&str>) -> Result<File> {
         if action != "bind" {
             return Err(STALE);
         }
+    } else if !absent(&pending)? {
+        ensure_file(&pending)?;
+        fs::remove_file(pending).map_err(|_| STATE)?;
+        sync(&guard)?;
     }
     Ok(guard)
 }
@@ -266,7 +270,11 @@ pub fn select(
     if choice.sync.is_some() && choice.answer.is_some() {
         return Err(STALE);
     }
-    let guard = begin(home, choice.answer)?;
+    let guard = if choice.sync.is_some() {
+        lock(&home.join(".macaron"))?
+    } else {
+        begin(home, choice.answer)?
+    };
     selected(home, source, key, choice, guard)
 }
 
@@ -510,17 +518,7 @@ impl Context<'_> {
         // One outstanding prompt per locked local configuration. Consume a
         // matching answer before checking mutable directory identities.
         let pending = dir.join("bind.pending");
-        let invalidate = || -> Result<()> {
-            if !absent(&pending)? {
-                ensure_file(&pending)?;
-                fs::remove_file(&pending).map_err(|_| STATE)?;
-                sync(&File::open(&dir).map_err(|_| STATE)?)?;
-            }
-            Ok(())
-        };
-        if selection.sync.is_none() && selection.answer.is_none() {
-            invalidate()?;
-        }
+
         let fingerprint = |path: &Path| -> Result<Value> {
             let m = path.symlink_metadata().map_err(|_| STALE)?;
             if !m.is_dir()
