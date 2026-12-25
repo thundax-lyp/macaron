@@ -23,6 +23,19 @@ pub struct Query<'a> {
     pub limit: usize,
 }
 
+// Match chrono DateTime<Utc>::MIN_UTC ..= MAX_UTC used for display.
+fn display_time(time: Option<(i64, u32)>) -> Option<(i64, u32)> {
+    time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s))
+}
+
+impl Query<'_> {
+    fn excludes(&self, time: Option<(i64, u32)>) -> bool {
+        time.is_some_and(|t| {
+            self.since.is_some_and(|s| t < s) || self.until.is_some_and(|u| t >= u)
+        })
+    }
+}
+
 pub enum Item {
     Snapshot(Entry),
     Thread(String, Summary),
@@ -156,7 +169,7 @@ impl<'a> Published<'a> {
             }
         };
         let scope = &self.scope;
-        let entries = self.scan(scope.threads, q.snapshot, through).ok()?;
+        let entries = self.scan(scope.threads, Some(&q), through).ok()?;
         let matches = q.projects.is_none_or(|ids| ids.contains(&scope.sync_id));
         let mut unavailable =
             q.snapshot.is_some() && matches && entries.iter().any(|e| e.unavailable);
@@ -179,11 +192,8 @@ impl<'a> Published<'a> {
         let mut unknown_time = Vec::new();
         let mut rows = Vec::new();
         let mut add = |time: Option<(i64, u32)>, item: Item| {
-            // Match chrono DateTime<Utc>::MIN_UTC ..= MAX_UTC used for display.
-            let time = time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s));
-            if time
-                .is_some_and(|t| q.since.is_some_and(|s| t < s) || q.until.is_some_and(|u| t >= u))
-            {
+            let time = display_time(time);
+            if q.excludes(time) {
                 return;
             }
             let id = match &item {
@@ -243,9 +253,10 @@ impl<'a> Published<'a> {
     fn scan(
         &self,
         threads: &[&str],
-        fixed: Option<&str>,
+        query: Option<&Query<'_>>,
         through: Option<&str>,
     ) -> Result<Vec<Entry>, Access> {
+        let fixed = query.and_then(|q| q.snapshot);
         let thread = *threads.first().ok_or(Access::Denied)?;
         self.check(thread)?;
         let name = self.scope.name().map_err(|_| Access::Denied)?;
@@ -260,27 +271,28 @@ impl<'a> Published<'a> {
             let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
             let mut visible = Vec::new();
             let mut unavailable = false;
-            for member in snapshot
+            for mut member in snapshot
                 .members
                 .into_iter()
                 .filter(|m| threads.contains(&m.thread.as_str()))
             {
                 let id = member.thread.clone();
-                let title = member
-                    .info
-                    .title
-                    .clone()
-                    .or_else(|| member.info.name.clone());
+                let title = member.info.title.take();
+                let name = member.info.name.take();
                 let updated_at = member.updated_at;
                 let grant = member_grant(&version, member);
                 let Some(reading) = self.read_version(&id, &version, || Ok(grant.clone()))? else {
-                    unavailable = true;
+                    // Only a known manifest time can rule out an unreadable thread.
+                    // Never test its title. Snapshot queries use creation time later.
+                    unavailable |= !query.is_some_and(|q| {
+                        q.snapshot.is_some() && q.excludes(display_time(updated_at.map(|s| (s, 0))))
+                    });
                     continue;
                 };
                 let masked = reading.masked;
                 visible.push(Summary {
                     thread: id,
-                    title,
+                    title: title.or(name),
                     updated_at,
                     masked,
                 });

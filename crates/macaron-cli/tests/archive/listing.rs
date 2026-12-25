@@ -68,7 +68,18 @@ fn list_pages_keep_original_versions() {
     assert_eq!(older["data"]["gaps"], partial["data"]["gaps"]);
     h.run(&next, 1);
     h.configure(&ids, &["b"]);
-    let mixed = h.run(&threads, 1);
+    for bound in [
+        "--since 1970-01-01T00:00:07.001Z",
+        "--until 1970-01-01T00:00:07Z",
+    ] {
+        let empty = h.run(&format!("{threads} {bound}"), 0);
+        assert_eq!(empty["data"]["items"], json!([]));
+        assert_eq!(empty["data"]["gaps"], json!([]));
+    }
+    let unknown = h.run(&format!("{threads} --title absent"), 1);
+    assert_eq!(unknown["data"]["items"], json!([]));
+    assert_eq!(unknown["data"]["gaps"], partial["data"]["gaps"]);
+    let mixed = h.run(&format!("{threads} --since 1970-01-01T00:00:07Z"), 1);
     assert_eq!(one(&mixed)["threadId"], "b");
     assert_eq!(mixed["data"]["gaps"], partial["data"]["gaps"]);
     h.run(&format!("thread read a --snapshot {pinned}"), 1);
