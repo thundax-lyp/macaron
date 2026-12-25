@@ -86,11 +86,11 @@ fn sample(items: &[Value]) -> History {
     }
 }
 
-fn publish(dir: &Dir, device: &Device, items: &[Value], expected: Option<u64>) -> String {
+fn publish(dir: &Dir, device: &Device, history: History, expected: Option<u64>) -> String {
     let project = Project {
         metadata: json!({"id":"p"}),
         requested_sources: SOURCES,
-        threads: vec![sample(items)],
+        threads: vec![history],
     };
     let request = backup::Request {
         scope: scope(device),
@@ -157,7 +157,7 @@ fn fixed_snapshot() {
     ];
     let mut archived = items.clone();
     archived[1]["cwd"] = json!("/private/synthetic-workdir");
-    let first = publish(&dir, &device, &archived, None);
+    let first = publish(&dir, &device, sample(&archived), None);
     let store = dir.open();
     let allowed = std::cell::Cell::new(true);
     let current = || allowed.get();
@@ -205,7 +205,7 @@ fn fixed_snapshot() {
     assert!(!initial.to_string().contains("SYNTHETIC"));
     let mut changed = items.clone();
     changed[2]["text"] = json!("new version");
-    let second = publish(&dir, &device, &changed, Some(1));
+    let second = publish(&dir, &device, sample(&changed), Some(1));
     let before = (identity.files(), dir.files());
     let next = &page["nextCursor"];
     assert!(query(&view, &second, turns, next).is_none());
@@ -320,4 +320,41 @@ fn tool_attachments() {
     let mut invalid = collect();
     invalid.assets.swap(0, 1);
     assert!(history::project_record("a", &mut invalid).is_none());
+}
+
+fn assert_refused(history: History) {
+    let identity = Dir::new();
+    let dir = Dir::new();
+    let device = Device::initialize_with(identity.open(), || Some("pilot".into())).unwrap();
+    let id = publish(&dir, &device, history, None);
+    let store = dir.open();
+    let view = Published::new(&store, scope(&device), &["a"], &|| true);
+    assert!(view.open("a", &id).is_ok());
+    let before = dir.files();
+    assert!(query(&view, &id, "thread turns a", &Value::Null).is_none());
+    assert!(history::open(&view, "a", &id).is_none());
+    assert_eq!(dir.files(), before);
+}
+
+#[test]
+fn split_url() {
+    for prefix in [String::new(), "x".repeat(4096)] {
+        assert_refused(sample(&[json!({"type":"userMessage","id":"u","content":[
+            {"type":"text","text":format!("{prefix}data:image/png;base64,")},
+            {"type":"text","text":"QUJD"}]})]));
+    }
+}
+
+#[test]
+fn metadata_url() {
+    for field in ["title", "name", "turnId", "completedAt"] {
+        let mut history = sample(&[]);
+        let url = json!("data:image/png;base64,QUJD");
+        match field {
+            "turnId" => history.turns[0]["id"] = url,
+            "completedAt" => history.turns[0][field] = url,
+            _ => history.metadata[field] = url,
+        }
+        assert_refused(history);
+    }
 }

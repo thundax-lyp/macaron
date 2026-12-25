@@ -75,7 +75,19 @@ pub(crate) fn project_record(thread: &str, record: &mut Record) -> Option<()> {
             }
         }
     }
+    if prefix == "/content" && item["content"].as_array()?.len() > 1 {
+        safe_text(&user_text(item)).then_some(())?;
+    }
     (refs.next().is_none() && displayable(event)).then_some(())
+}
+
+fn user_text(item: &Value) -> String {
+    item["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["text"].as_str())
+        .collect()
 }
 
 // Refuse residual or ambiguous media, including nested tool payloads.
@@ -92,23 +104,42 @@ fn displayable(value: &mut Value) -> bool {
             })
         }
         Value::Array(rows) => rows.iter_mut().all(displayable),
-        Value::String(s) => !s.to_ascii_lowercase().split("data:").skip(1).any(|url| {
-            url.split_once(',').is_some_and(|(header, payload)| {
-                header.ends_with(";base64")
-                    && !header
-                        .split(';')
-                        .next()
-                        .unwrap_or_default()
-                        .contains(char::is_whitespace)
-                    && !payload.trim().is_empty()
-            })
-        }),
+        Value::String(s) => safe_text(s),
         _ => true,
     }
 }
 
+fn safe_text(s: &str) -> bool {
+    !s.to_ascii_lowercase().split("data:").skip(1).any(|url| {
+        url.split_once(',').is_some_and(|(header, payload)| {
+            header.ends_with(";base64")
+                && !header
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .contains(char::is_whitespace)
+                && !payload.trim().is_empty()
+        })
+    })
+}
+
 pub(crate) fn open(view: &Published, thread: &str, snapshot: &str) -> Option<History> {
     let (_, mut opened) = view.open(thread, snapshot).ok()?;
+    let info = &opened.info;
+    let title = info.title.as_ref().or(info.name.as_ref());
+    if !safe_text(thread) || title.is_some_and(|s| !safe_text(s)) {
+        return None;
+    }
+    for turn in info.turns.iter().flatten() {
+        if !safe_text(&turn.id) || !safe_text(&turn.status) {
+            return None;
+        }
+        for time in [&turn.started_at, &turn.completed_at].into_iter().flatten() {
+            if let macaron_core::backup::TurnTime::Text(s) = time {
+                safe_text(s).then_some(())?;
+            }
+        }
+    }
     for record in &mut opened.reading.records {
         project_record(thread, record)?;
     }
@@ -149,13 +180,7 @@ fn summary(rows: &[Row], tools: &[bool]) -> Value {
         assets += record.assets.len();
         let item = &record.event["item"];
         let (role, text) = match item["type"].as_str() {
-            Some("userMessage") => {
-                let parts = item["content"].as_array().into_iter().flatten();
-                (
-                    "user",
-                    parts.filter_map(|p| p["text"].as_str()).collect::<String>(),
-                )
-            }
+            Some("userMessage") => ("user", user_text(item)),
             Some("agentMessage") => (
                 "assistant",
                 item["text"].as_str().unwrap_or_default().into(),
