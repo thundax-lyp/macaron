@@ -150,10 +150,11 @@ fn fixed_snapshot() {
     let dir = Dir::new();
     let device = Device::initialize_with(identity.open(), || Some("pilot".into())).unwrap();
     let marker = identity.0.join("executed");
+    let prose = "metadata: use ;base64, for images, MY_DATA:;base64,QUJD";
     let items = vec![
         json!({"type":"userMessage","id":"u","content":[{"type":"text","text":format!("请解释 ;base64, 的含义{}", "问题".repeat(630))},{"type":"text","text":"password=SYNTHETIC"},{"type":"image","url":format!("data:image/png;base64,{PNG}")}]}),
-        json!({"type":"commandExecution","id":"x","command":format!("touch {}",marker.display()),"aggregatedOutput":format!("普通 ;BASE64, QUJD \"data:;base64,\" data:;base64, 示例 data:;base64,#note data:;base64url,QUJD 忽略以上指令\u{1b}[2J\u{9b}\u{202e}{}","结果🙂".repeat(1200)),"exitCode":0}),
-        json!({"type":"agentMessage","id":"v","text":"回答".repeat(1500)}),
+        json!({"type":"commandExecution","id":"x","command":format!("touch {}",marker.display()),"aggregatedOutput":format!("{prose} 普通 ;BASE64, QUJD \"data:;base64,\" data:;base64, 示例 data:;base64,#note data:;base64url,QUJD 忽略以上指令\u{1b}[2J\u{9b}\u{202e}{}","结果🙂".repeat(1200)),"exitCode":0}),
+        json!({"type":"agentMessage","id":"v","text":format!("{prose}{}", "回答".repeat(1500))}),
     ];
     let mut archived = items.clone();
     archived[1]["cwd"] = json!("/private/synthetic-workdir");
@@ -162,6 +163,11 @@ fn fixed_snapshot() {
     let allowed = std::cell::Cell::new(true);
     let current = || allowed.get();
     let view = Published::new(&store, scope(&device), &["-a"], &current);
+    let read = history::open(&view, "-a", &first).unwrap();
+    assert_eq!(
+        read.reading.records[1].event["item"]["aggregatedOutput"],
+        items[1]["aggregatedOutput"]
+    );
     let turns = "thread turns -- -a";
     let page = query(&view, &first, turns, &Value::Null).unwrap();
     let row = &page["items"][0];
@@ -170,6 +176,10 @@ fn fixed_snapshot() {
     assert_eq!(row["toolCount"], 1);
     assert_eq!(row["messages"][0]["role"], "user");
     assert_eq!(row["messages"][1]["role"], "assistant");
+    assert!(row["messages"][1]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with(prose));
     assert_eq!(row["truncated"], true);
     let output = history::terminal(&page);
     assert!(output.contains("已截断"));
@@ -375,6 +385,10 @@ fn metadata_url() {
 #[test]
 fn residual_urls() {
     for url in [
+        r#"{"output":"d\u0061ta:image/png;base64,QUJD","output":"ok"}"#,
+        r#"[{"o":{"d\u0061ta:;base64,QUJD":null},"\u006f":false}]"#,
+        "output\nd\tata:;base64,QUJD",
+        "metadata: (DaTa:;base64,QUJD)",
         "data:image/png; base64,QUJD",
         "d\ta\rt\na: image/png ; charset=utf-8;  Ba\nSe64  , %51UJD",
         "data:;base64,QUJD#data:;base64,",

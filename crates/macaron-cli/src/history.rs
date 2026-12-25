@@ -113,37 +113,57 @@ fn displayable(value: &mut Value) -> bool {
     }
 }
 
-fn safe_text(s: &str) -> bool {
-    // Tool arguments can themselves be JSON text. Check escaped keys and
-    // values as decoded data too, without changing the bytes shown to users.
-    fn clean(value: &Value) -> bool {
-        match value {
-            Value::Object(fields) => fields.iter().all(|(k, v)| no_payload(k) && clean(v)),
-            Value::Array(rows) => rows.iter().all(clean),
-            Value::String(s) => no_payload(s),
-            _ => true,
+fn safe_text(mut s: &str) -> bool {
+    if !no_payload(s) {
+        return false;
+    }
+    if s.contains('\\') {
+        // Decode each JSON string token before duplicate keys can hide values.
+        while let Some(start) = s.find('"') {
+            let mut tokens = serde_json::Deserializer::from_str(&s[start..]).into_iter::<String>();
+            if let Some(Ok(token)) = tokens.next() {
+                if !no_payload(&token) {
+                    return false;
+                }
+                s = &s[start + tokens.byte_offset()..];
+            } else {
+                break; // Malformed string, not a complete JSON document.
+            }
         }
     }
-    no_payload(s) && (!s.contains('\\') || serde_json::from_str(s).map_or(true, |v| clean(&v)))
+    true
+}
+
+fn data_scheme(media: &str) -> bool {
+    let header = media.rsplit('#').next().unwrap_or_default();
+    header.match_indices('d').any(|(at, _)| {
+        // A line break before the scheme separates words. Inside it, URL parsing ignores controls.
+        let mut tail = header[at + 1..]
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\r' | '\n'));
+        if !tail.by_ref().take(4).eq("ata:".chars()) {
+            return false;
+        }
+        // A typed payload can also be glued to a prefix across message blocks.
+        !header[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            || tail
+                .take_while(|c| !matches!(c, ' ' | ';' | ':'))
+                .any(|c| c == '/')
+    })
 }
 
 fn no_payload(s: &str) -> bool {
     // Check decoded strings before JSON escaping or pagination. URL parsing
     // removes ASCII tabs and newlines even inside the scheme and marker.
-    let mut text = s.replace(['\t', '\r', '\n'], "");
-    text.make_ascii_lowercase();
+    let text = s.to_ascii_lowercase();
     let mut rest = text.as_str();
     while let Some((header, body)) = rest.split_once(',') {
         rest = body;
         let Some((media, marker)) = header.rsplit_once(';') else {
             continue;
         };
-        if marker.trim_matches(' ') == "base64"
-            && media
-                .rsplit('#')
-                .next()
-                .unwrap_or_default()
-                .contains("data:")
+        if marker.replace(['\t', '\r', '\n'], "").trim_matches(' ') == "base64"
+            && data_scheme(media)
             && body.trim_start().starts_with(|c: char| {
                 c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '%' | '-' | '_')
             })
