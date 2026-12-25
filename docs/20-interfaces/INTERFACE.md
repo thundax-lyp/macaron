@@ -12,6 +12,8 @@ Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/Q
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
+macOS 开发版仅在首次配置时支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --encrypted false --dry-run` 支持文本和 `--json`，提示推荐加密及明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。目标须为本机可读写的 APFS 或 HFS 空目录，与来源和配置目录相互独立。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化或解锁仓库。
+
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 
 ## 规划中的调用关系

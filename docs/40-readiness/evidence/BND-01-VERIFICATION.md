@@ -7,7 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
 | BND-01-01 | macOS Local | 受阻 | [Core 补证](#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
-| BND-01-03 | macOS CLI 本机候选 | 受阻 | [LA03](#9-2026-12-25-la03) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致 | 未验证跨机绑定、改名和再次同步 |
+| BND-01-03 | macOS CLI 本机候选 | 受阻 | [LA03](#9-2026-12-25-la03)及[主线整合](#10-2026-12-25-la03-主线整合) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致 | 未验证跨机绑定、改名和再次同步 |
 
 ## 2. 2026-12-24 B07 Core
 
@@ -85,3 +85,7 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 ### LA03 接口快照复核
 
 2026-12-25，独审第 1 轮补齐[开发版接口说明](../../20-interfaces/INTERFACE.md#session-sync-调用边界)。代码与测试仍为 3b5f1b6，同环境同命令复验，官方隔离项目列表测试 1 通过，Rust 工作区 139 通过、0 失败、2 忽略、6 个零测试目标。未扩大候选枚举的验证范围，原缺口保留。
+
+## 10. 2026-12-25 LA03 主线整合
+
+BND-01-03 沿用上一轮样本与预期。在 a786a5f 合入 main e9592f3 的树 6d0a192e8194c86dc3c0a70625b034c60a0cf689 上复验。macOS arm64，临时私有 CODEX_HOME。crates/ 下 cargo test -p macaron-cli --test setup 6 通过，空目录预览及权限拒绝保持。LA03_CODEX 指向 0.180.0-alpha.5.1，cargo test -p macaron-cli --test projects -- --ignored 1 通过，三个同名项目仍与官方独立列表逐页一致。pnpm check:rust、pnpm build:rust 通过，pnpm run test:rust 145 通过、0 失败、2 忽略、6 个零测试目标。 两条 CLI 路径独立验证，未验证配置落盘或后续任务执行，正式验收仍受阻。

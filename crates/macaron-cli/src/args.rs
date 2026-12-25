@@ -314,6 +314,8 @@ fn help(prefix: &str) {
         }
         println!();
         let capability = match cmd {
+            #[cfg(target_os = "macos")]
+            "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --encrypted false --dry-run",
             "doctor" => "静态检查，未探测项报告未知",
             #[cfg(unix)]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
