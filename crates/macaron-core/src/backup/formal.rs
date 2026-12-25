@@ -27,7 +27,7 @@ pub struct Selection<'a> {
 impl Selection<'_> {
     pub fn backup<T: Transport>(
         &self,
-        client: &Client<T>,
+        connect: impl FnOnce() -> Option<Client<T>>,
         answer: &[(&str, &str)],
         redaction: Option<&str>,
     ) -> Option<Value> {
@@ -112,6 +112,71 @@ impl Selection<'_> {
             (matches!(bound, Choice::Bound(_)) && live.bindings().contains(binding)).then_some(())
         };
         current()?;
+        // Only inspect the bound catalog here. No thread authority is inferred
+        // from it and no source RPC is needed to reconcile a durable receipt.
+        let local = Scope {
+            dataset,
+            device: id,
+            sync_id: sync,
+            native_project: native,
+            threads: &[],
+        };
+        let name = device.namespace(dataset).ok()?.device_ref();
+        let versions = match store.read_ref(&name) {
+            Ok(head) => catalog_at(&store, &local, &head).ok()?.versions,
+            Err(Storage::Missing) => vec![],
+            _ => return None,
+        };
+        if !store.is_empty().ok()? {
+            let expected = tag(
+                &comparison,
+                &bytes(&(INTENT, &name, sync, native, target)).ok()?,
+            );
+            if store.get(&Key::Named(INTENT.into())).ok()? != expected {
+                return None;
+            }
+        }
+        let journal = dir.join("publication.journal");
+        let ticket = match answer {
+            [(token, "mask")] => Some(*token),
+            _ => None,
+        };
+        for v in &versions {
+            verify(&store, &local, v)?;
+        }
+        current()?;
+        let missing = absent(&journal).ok()?;
+        let recovery = if missing {
+            if !versions.is_empty() {
+                return None;
+            }
+            crate::journal::Recovery::default()
+        } else {
+            ensure_file(&journal).ok()?;
+            Journal::reconcile(&journal, &versions, ticket).ok()?
+        };
+        if let Some(snapshot) = recovery.recovered {
+            let v = versions.iter().find(|v| v.snapshot == snapshot)?;
+            let saved = load(&store, &local, v).ok()?;
+            let total = verify(&store, &local, v)?;
+            current()?;
+            // No live selection: return only the original batch summary.
+            let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
+                "snapshotId":v.snapshot,"manifest":v.manifest,"published":true,"changed":false,
+                "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
+                "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
+            if saved.skipped != 0 {
+                result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
+            }
+            return Some(result);
+        }
+        let epoch = recovery.epoch;
+        let closed = if versions.is_empty() && !store.is_empty().ok()? {
+            retry_slot(&store, &local, recovery.failed)?
+        } else {
+            CLOSED.to_owned()
+        };
+        let client = connect()?;
         let captured = client
             .preview_project(native, |row| {
                 if row["roots"].as_array().map(Vec::len) != Some(1)
@@ -134,38 +199,6 @@ impl Selection<'_> {
             native_project: native,
             threads: &threads,
         };
-        let versions = match store.read_ref(&scope().name().ok()?) {
-            Ok(head) => catalog_at(&store, &scope(), &head).ok()?.versions,
-            Err(Storage::Missing) => vec![],
-            _ => return None,
-        };
-        let journal = dir.join("publication.journal");
-        let missing = absent(&journal).ok()?;
-        if missing && !versions.is_empty() {
-            return None;
-        }
-        for v in &versions {
-            for member in load(&store, &scope(), v).ok()?.members {
-                let grant = member_grant(v, member);
-                let Pin::Receipt(pin) = grant.pin else {
-                    return None;
-                };
-                crate::redaction::reopen(&store, &pin, &grant.source).ok()?;
-            }
-        }
-        let (epoch, failed) = if missing {
-            ([0; 32], false)
-        } else {
-            ensure_file(&journal).ok()?;
-            Journal::reconcile(&journal, &versions).ok()?
-        };
-        if versions.is_empty() && !store.is_empty().ok()? {
-            if !failed {
-                return None;
-            }
-            // prepare and commit both recheck the keyed first intent and CLOSED.
-            store.check_staging(&Key::Named(INTENT.into())).ok()?;
-        }
         let media = media_preview::preview(&captured.threads).ok()?;
         let request = |snapshot| Request {
             scope: scope(),
@@ -177,13 +210,13 @@ impl Selection<'_> {
         };
         let allow =
             |e: &crate::media_restore::Expected| e.position.kind == crate::assets::Kind::Inline;
-        let Review::Pending(p) = review_local(
+        let Review::Pending(p) = confirmation::review_at(
             &mut store,
             request(Uuid::new_v4()),
             &captured,
             &mut EmbeddedOnly,
             allow,
-            redaction,
+            (redaction, &closed),
             Action::Preview,
         )
         .ok()?
@@ -242,13 +275,13 @@ impl Selection<'_> {
                 );
             }
             let intent = batch(token)?;
-            let Review::Ready(approved) = review_local(
+            let Review::Ready(approved) = confirmation::review_at(
                 &mut store,
                 request(intent.snapshot()),
                 &captured,
                 &mut EmbeddedOnly,
                 allow,
-                redaction,
+                (redaction, &closed),
                 Action::Answer(&[(review_id, "mask")]),
             )
             .ok()?
@@ -325,4 +358,56 @@ impl Selection<'_> {
         }
         Some(report)
     }
+}
+
+fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<usize> {
+    let mut total = 0usize;
+    for member in load(store, scope, v).ok()?.members {
+        let grant = member_grant(v, member);
+        let Pin::Receipt(pin) = grant.pin else {
+            return None;
+        };
+        let copy = crate::redaction::reopen(store, &pin, &grant.source).ok()?;
+        total = total.checked_add(copy.masked_count())?;
+    }
+    Some(total)
+}
+
+// Each explicitly failed pre-CAS attempt keeps its immutable seal. Follow
+// only a complete chain of verified single-version catalogs with matching
+// Failed journal records. A lost published ref never supplies this proof.
+fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Option<String> {
+    if failed.is_empty() {
+        return None;
+    }
+    let mut markers = vec![Key::Named(INTENT.into())];
+    let mut slot = CLOSED.to_owned();
+    loop {
+        let key = Key::Named(slot.clone());
+        let raw = match store.get(&key) {
+            Err(Storage::Missing) => break,
+            Ok(raw) => raw,
+            _ => return None,
+        };
+        let root: ObjectRef = decode(&raw).ok()?;
+        if ObjectRef::seal(&store.get(&root.key()).ok()?) != root {
+            return None;
+        }
+        let head = crate::storage::Reference {
+            object: root.key(),
+            version: 1,
+        };
+        let catalog = catalog_at(store, scope, &head).ok()?;
+        let [version] = catalog.versions.as_slice() else {
+            return None;
+        };
+        if !failed.remove(&version.snapshot) {
+            return None;
+        }
+        verify(store, scope, version)?;
+        markers.push(key);
+        slot = format!("{CLOSED}:{}", version.snapshot);
+    }
+    store.check_staging(&markers).ok()?;
+    Some(slot)
 }

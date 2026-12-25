@@ -458,6 +458,7 @@ fn bind_local() {
     assert!(!home.join(".macaron/local.json").exists());
     publication::exercise(
         &home,
+        &source,
         id,
         selected_id.as_str().unwrap(),
         sync,

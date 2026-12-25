@@ -77,7 +77,16 @@ fn reopen() {
         assert!(history.reading.masked);
         let records = json!(history.reading.records).to_string();
         assert!(!records.contains("SYNTHETIC"));
-        assert!(!history.reading.records.is_empty());
+        assert_eq!(history.reading.records.len(), 2);
+        if get("native") == "p" {
+            let answer = history
+                .reading
+                .records
+                .iter()
+                .find(|r| r.event["item"]["type"] == "agentMessage")
+                .unwrap();
+            assert_eq!(answer.event["item"]["text"], ["first", "second"][i]);
+        }
         eprintln!(
             "version {i} {} manifest {:?} records {}",
             v.snapshot,
@@ -89,6 +98,7 @@ fn reopen() {
 
 pub(super) fn exercise(
     home: &Path,
+    source: &Path,
     native: &str,
     thread: &str,
     sync: &str,
@@ -206,7 +216,39 @@ pub(super) fn exercise(
     confirm(&token, 1);
     assert_eq!(partial, snapshot());
     let token = prompt();
+    // Reconstruct the exact boundary after CLOSED and before the first ref.
+    let pre_cas = fs::read(&journal).unwrap();
+    confirm(&token, 0);
+    let committed = snapshot();
+    let reference = committed
+        .keys()
+        .find(|p| {
+            !before.contains_key(*p) && p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+        })
+        .unwrap();
+    fs::remove_file(reference).unwrap();
+    let denied = snapshot();
+    assert!(cli(&backup, 1).get("confirmations").is_none()); // published ref lost
+    let ack = fs::read(&journal).unwrap();
+    fs::write(&journal, &ack[..ack.len() - 129]).unwrap();
+    assert!(cli(&backup, 1).get("confirmations").is_none()); // unknown
+    fs::write(&journal, &pre_cas).unwrap();
+    fail(&token);
+    confirm(&token, 1);
+    assert_eq!(snapshot(), denied);
+    let segment = denied.iter().find(|(_, bytes)| **bytes == data).unwrap().0;
+    fs::write(segment, &data[1..]).unwrap();
+    assert!(cli(&backup, 1).get("confirmations").is_none());
+    fs::write(segment, &data).unwrap();
+    let renewed = cli(&backup, 1);
+    assert!(renewed["confirmations"].is_array(), "retry after CLOSED");
+    let renewed = renewed["confirmations"][0]["id"].as_str().unwrap();
+    assert_ne!(renewed, token);
+    let token = renewed.to_owned();
     let first = confirm(&token, 0);
+    for (path, bytes) in denied {
+        assert_eq!(fs::read(path).unwrap(), bytes)
+    }
     assert_eq!(first["results"][0]["queryOnly"], true);
     let after = snapshot();
     let saved = fs::read(&key).unwrap();
@@ -236,6 +278,53 @@ pub(super) fn exercise(
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap()
         }
     }
+    let broken = home.join("broken");
+    fs::create_dir(&broken).unwrap();
+    let host = broken.join("codex");
+    fs::write(
+        &host,
+        r#"#!/bin/sh
+read -r init
+echo '{"id":0,"result":{"userAgent":"fixture/0.180.0"}}'
+read -r initialized
+read -r list
+case "$list" in *project/list*) : > "$HOME/page-attempt";; *) exit 2;; esac
+echo '{"id":1,"result":{"data":[]}}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    for path in [Path::new(""), broken.as_path()] {
+        let run = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_macaron"))
+                .env_clear()
+                .env("HOME", home)
+                .env("CODEX_HOME", source)
+                .env("PATH", path)
+                .args(backup)
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap()
+        };
+        fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
+        let signal = source.join("page-attempt");
+        let out = run(&["--confirm", &format!("{token}=mask")]);
+        assert!(!signal.exists());
+        assert_eq!(out.status.code(), Some(0), "offline receipt");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["manifest", "snapshotId"] {
+            assert_eq!(report["data"][key], first["data"][key])
+        }
+        assert_eq!(report["data"]["changed"], false);
+        assert_eq!(bytes, fs::read(&journal).unwrap());
+        fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
+        assert_eq!(run(&[]).status.code(), Some(1));
+        assert_eq!(signal.exists(), path == broken);
+        assert_eq!(bytes, fs::read(&journal).unwrap());
+        assert_eq!(after, snapshot());
+    }
+    fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
     let replay = confirm(&token, 0);
     assert_eq!(replay["data"]["changed"], false);
     assert_eq!(replay["data"]["manifest"], first["data"]["manifest"]);
@@ -407,6 +496,6 @@ fn synthetic_local() {
         assert!(!String::from_utf8_lossy(&out.stdout).contains("SYNTHETIC"));
         serde_json::from_slice(&out.stdout).unwrap()
     };
-    exercise(&home, "p", "a", &sync, cli, change);
+    exercise(&home, &source, "p", "a", &sync, cli, change);
     fs::remove_dir_all(home).unwrap()
 }

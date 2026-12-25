@@ -80,6 +80,7 @@ fn identifier(
             request.expected,
             &p.catalog,
             &p.intent,
+            &p.closed,
             &project.metadata,
             project.requested_sources,
             format!("{:?}", p.notice),
@@ -128,6 +129,26 @@ pub fn review_local<'a>(
     redaction: Option<&str>,
     action: Action<'_>,
 ) -> Result<Review<'a>> {
+    review_at(
+        store,
+        request,
+        project,
+        uploads,
+        allow_image,
+        (redaction, CLOSED),
+        action,
+    )
+}
+
+pub(super) fn review_at<'a>(
+    store: &'a mut dyn ObjectStore,
+    request: Request<'a>,
+    project: &Project,
+    uploads: &mut dyn Uploads,
+    allow_image: impl Fn(&Expected) -> bool,
+    (redaction, closed): (Option<&str>, &str),
+    action: Action<'_>,
+) -> Result<Review<'a>> {
     if !matches!(redaction, None | Some("mask")) {
         return Err(Error::Denied);
     }
@@ -138,7 +159,7 @@ pub fn review_local<'a>(
         }
         Action::Answer(_) => return Err(Error::Invalid),
     };
-    let prepared = prepare(store, &request, project, uploads, allow_image)?;
+    let prepared = prepare(store, &request, project, uploads, allow_image, closed)?;
     let warning = Defaults {
         operation: Operation::Backup,
         interactive: true,

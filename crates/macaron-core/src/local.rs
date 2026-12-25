@@ -180,13 +180,16 @@ impl Local {
     /// Before a first publication only the setup pair, the bootstrap marker
     /// and intact immutable staged objects may coexist. Reject foreign refs.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) fn check_staging(&self, marker: &Key) -> Result<()> {
+    pub(crate) fn check_staging(&self, markers: &[Key]) -> Result<()> {
         let (_, object) = self.configured.as_ref().ok_or(Error::Denied)?;
         let reference = self.reference("repository")?;
-        let intent = self.object(marker)?;
+        let allowed = markers
+            .iter()
+            .map(|k| self.object(k))
+            .collect::<Result<std::collections::HashSet<_>>>()?;
         for entry in fs::read_dir(&self.root).map_err(failure)? {
             let path = entry.map_err(failure)?.path();
-            if &path == object || path == reference || path == intent {
+            if &path == object || path == reference || allowed.contains(&path) {
                 continue;
             }
             if self.object(&crate::objects::ObjectRef::seal(&read(&path)?).key())? != path {

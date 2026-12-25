@@ -277,11 +277,22 @@ impl Intent {
     }
 }
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
+pub(crate) struct Recovery {
+    pub epoch: Hash,
+    pub failed: std::collections::HashSet<String>,
+    pub recovered: Option<String>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Journal {
     pub(crate) fn reconcile(
         path: &Path,
         versions: &[crate::objects::VersionRef],
-    ) -> Result<(Hash, bool), Error> {
+        answer: Option<&str>,
+    ) -> Result<Recovery, Error> {
+        let mut recovery = Recovery::default();
+        let ticket = answer.map(|s| Hash::from(Sha256::digest(s.as_bytes())));
         let mut file = File::options().read(true).append(true).open(path)?;
         file.try_lock().map_err(|_| Error::Busy)?;
         let mut h = History::read(&mut file)?;
@@ -291,15 +302,19 @@ impl Journal {
         let mut seen = std::collections::HashSet::new();
         let mut resolved = vec![];
         for (&key, &(identity, point)) in &h.entries {
-            if matches!(point, Point::Failed | Point::Rejected) {
-                continue;
-            }
             let intent = Intent {
                 key,
                 identity,
                 batch: String::new(),
             };
             let snapshot = intent.snapshot().to_string();
+            if point == Point::Failed {
+                recovery.failed.insert(snapshot);
+                continue;
+            }
+            if point == Point::Rejected {
+                continue;
+            }
             let v = versions
                 .iter()
                 .find(|v| v.snapshot == snapshot)
@@ -319,11 +334,12 @@ impl Journal {
             return Err(Error::IdentityMismatch);
         }
         for (i, hash) in resolved {
+            if ticket == Some(i.key) {
+                recovery.recovered = Some(i.snapshot().to_string())
+            }
             h.append(&mut file, &i, Point::Published(hash))?;
         }
-        Ok((
-            h.chain,
-            h.entries.values().any(|(_, point)| *point == Point::Failed),
-        ))
+        recovery.epoch = h.chain;
+        Ok(recovery)
     }
 }

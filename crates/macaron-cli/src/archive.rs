@@ -169,7 +169,9 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         .flatten()
         .map(|v| v.split_once('='))
         .collect::<Option<Vec<_>>>()?;
-    let (source, client) = crate::projects::connect()?;
+    let source = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
     let selection = backup::formal::Selection {
         home,
         source: &source,
@@ -177,7 +179,10 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         sync,
     };
     selection.backup(
-        &client,
+        || {
+            let (actual, client) = crate::projects::connect()?;
+            (actual == source).then_some(client)
+        },
         &answers,
         req.options.get("redaction").map(|v| v[0]),
     )
