@@ -46,8 +46,31 @@ pub fn unconfigured(home: &Path) -> Result<()> {
     Ok(())
 }
 
+// Darwin sys/acl.h. A mode-only preview cannot reason about inherited ACEs
+// or delete_child, so accept only the absence of an extended ACL.
+fn no_extended_acl(fd: libc::c_int) -> Result<()> {
+    use libc::{c_int, c_void};
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+    // SAFETY: the caller retains the open descriptor. A non-null ACL is
+    // owned by this call and released once using the matching Darwin API.
+    let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
+    if !acl.is_null() {
+        unsafe { acl_free(acl) };
+        return Err(ACCESS);
+    }
+    if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+        return Ok(());
+    }
+    Err(ACCESS)
+}
+
 fn writable_local(dir: &File, path: &Path) -> Result<()> {
     use std::os::{fd::AsRawFd, macos::fs::MetadataExt as DarwinMetadata};
+    no_extended_acl(dir.as_raw_fd())?;
     // Append-only directories allow creation but prevent replacing a reference.
     let flags = dir.metadata().map_err(|_| ACCESS)?.st_flags();
     if flags & (libc::UF_APPEND | libc::SF_APPEND | libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) != 0 {

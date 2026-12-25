@@ -5,9 +5,9 @@
 ## 业务需求
 
 - [ENT-01 可用的产品入口](ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-01-03 客户端层及 [ENT-01-02 安装与 ENT-01-03 启动器](ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)、[ENT-01-03 本机服务](ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)本层通过，正式验收受阻。 [ENT-01-01 B16](ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误，缺真实 Skill、恢复与同步。 [B16 返修复验](ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。
-- [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · [CLI 能力与未发布结果](ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)、ENT-02-03 入口层及 [ENT-02-01 受控生命周期](ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过，正式验收受阻。 · [LA01 本机预览](ENT-02-VERIFICATION.md#11-2026-12-25-la01-复验)
+- [ENT-02 任务结果与退出状态](ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验) · [CLI 能力与未发布结果](ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)、ENT-02-03 入口层及 [ENT-02-01 受控生命周期](ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过，正式验收受阻。 · [LA01 本机预览](ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验)
 - [ENT-03 已确认的操作决定](ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验) · ENT-03-01 授权层通过，正式验收受阻。
-- [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻 · [LA01 本机预览](CFG-01-VERIFICATION.md#4-2026-12-25-la01-复验)
+- [CFG-01 已验证的存储配置](CFG-01-VERIFICATION.md) · CFG-01-02 Core 内存存储，正式验收受阻 · [LA01 本机预览](CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)
 - [CFG-02 本机凭证交付结果](CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验) · CFG-02-01～04 临时服务层通过，正式验收受阻。
 - [DEV-01 设备身份与来源记录](DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验) · DEV-01-01 Core 身份层通过，真实发布与恢复验收受阻。
 - [PRJ-04 本机组织偏好](PRJ-04-VERIFICATION.md#8-2026-12-24-b07-风险复核整合) · PRJ-04-01 Core 补证通过，正式验收受阻。

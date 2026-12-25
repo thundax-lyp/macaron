@@ -180,3 +180,24 @@ fn append_only_directory_cannot_replace_references() {
         .contains("条件发布"));
     s.preview("target", 0);
 }
+
+#[test]
+fn deny_delete_child_prevents_publish() {
+    let s = Site::new();
+    let chmod = |args: &[&str]| {
+        assert!(Command::new("/bin/chmod")
+            .args(args)
+            .arg(s.0.join("target"))
+            .status()
+            .unwrap()
+            .success());
+    };
+    chmod(&["+a", "everyone deny delete_child"]);
+    let result = std::panic::catch_unwind(|| s.preview("target", 1));
+    chmod(&["-N"]);
+    assert!(result.unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .contains("条件发布"));
+    s.preview("target", 0);
+}
