@@ -333,9 +333,9 @@ fn argument(id: &Value) -> String {
 
 pub(crate) fn navigation(thread: &Value, snapshot: &Value) -> String {
     safe(&format!(
-        "逐轮阅读（从最近开始） macaron thread turns {} --snapshot {}",
-        argument(thread),
-        argument(snapshot)
+        "逐轮阅读（从最近开始） macaron thread turns --snapshot {} -- {}",
+        argument(snapshot),
+        argument(thread)
     ))
 }
 

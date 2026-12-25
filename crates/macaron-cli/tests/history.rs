@@ -62,7 +62,7 @@ fn scope(device: &Device) -> Scope<'static> {
         device: device.source().id(),
         sync_id: "sync",
         native_project: "p",
-        threads: &["a"],
+        threads: &["-a"],
     }
 }
 
@@ -77,7 +77,7 @@ fn sample(items: &[Value]) -> History {
     History {
         verification: Verification::BidirectionalPages,
         archived: Some(false),
-        metadata: json!({"id":"a","projectId":"p"}),
+        metadata: json!({"id":"-a","projectId":"p"}),
         turns: vec![
             json!({"id":LITERAL,"status":"completed","startedAt":1,"items":[]}),
             json!({"id":TURN,"status":"completed","startedAt":2,"items":items}),
@@ -161,8 +161,8 @@ fn fixed_snapshot() {
     let store = dir.open();
     let allowed = std::cell::Cell::new(true);
     let current = || allowed.get();
-    let view = Published::new(&store, scope(&device), &["a"], &current);
-    let turns = "thread turns a";
+    let view = Published::new(&store, scope(&device), &["-a"], &current);
+    let turns = "thread turns -- -a";
     let page = query(&view, &first, turns, &Value::Null).unwrap();
     let row = &page["items"][0];
     assert_eq!(row["turnId"], TURN);
@@ -188,10 +188,13 @@ fn fixed_snapshot() {
     let args: Vec<_> = command.split_terminator('\0').collect();
     assert_eq!(
         args,
-        ["thread", "items", "--snapshot", &first, "--", "a", TURN]
+        ["thread", "items", "--snapshot", &first, "--", "-a", TURN]
     );
     let detail = |cursor: &Value| query_args(&view, &first, args.clone(), cursor);
-    assert!(history::navigation(&page["threadId"], &page["snapshotId"]).contains(&first));
+    assert_eq!(
+        history::navigation(&page["threadId"], &page["snapshotId"]),
+        format!("逐轮阅读（从最近开始） macaron thread turns --snapshot '{first}' -- '-a'")
+    );
     assert!(!page.to_string().contains("SYNTHETIC"));
     let initial = detail(&Value::Null).unwrap();
     assert!(history::terminal(&initial).contains("附件引用"));
@@ -210,12 +213,12 @@ fn fixed_snapshot() {
     let next = &page["nextCursor"];
     assert!(query(&view, &second, turns, next).is_none());
     assert!(detail(next).is_none());
-    let since = "thread turns a --since 1970-01-01T00:00:01Z";
-    assert!(query(&view, &first, since, next).is_none());
+    let since = "thread turns --since 1970-01-01T00:00:01Z";
+    assert!(query(&view, &first, &format!("{since} -- -a"), next).is_none());
     let last = query(&view, &first, turns, next).unwrap();
     assert_eq!(last["items"][0]["turnId"], LITERAL);
     assert!(last["nextCursor"].is_null());
-    let range = format!("{since} --until 1970-01-01T00:00:02Z");
+    let range = format!("{since} --until 1970-01-01T00:00:02Z -- -a");
     let filtered = query(&view, &first, &range, &Value::Null).unwrap();
     assert_eq!(filtered["items"], last["items"]);
     let mut token = initial["nextCursor"].clone();
@@ -264,6 +267,9 @@ fn option_like_turn() {
 fn invalid_arguments() {
     for line in [
         "thread turns a --limit 0",
+        "thread turns -a",
+        "thread turns --",
+        "thread turns -- -a --json",
         "thread items a t --limit 101",
         "thread items a t --asset x --cursor y",
         "thread items a",
@@ -295,7 +301,7 @@ fn tool_attachments() {
     };
     let mut r = collect();
     assert_eq!(r.assets.len(), 2);
-    history::project_record("a", &mut r).unwrap();
+    history::project_record("-a", &mut r).unwrap();
     let mut joined = String::new();
     loop {
         let (row, next) = history::fragment((0, &r), joined.len()).unwrap();
@@ -313,13 +319,13 @@ fn tool_attachments() {
     let mut residual = collect();
     residual.event["item"]["arguments"] =
         json!({"input":format!("prefix DaTa:unknown/x;charset=utf-8;BaSe64,\n{PNG}")});
-    assert!(history::project_record("a", &mut residual).is_none());
+    assert!(history::project_record("-a", &mut residual).is_none());
     let mut ambiguous = collect();
     ambiguous.event["item"]["result"]["extra"] = json!(blob);
-    assert!(history::project_record("a", &mut ambiguous).is_none());
+    assert!(history::project_record("-a", &mut ambiguous).is_none());
     let mut invalid = collect();
     invalid.assets.swap(0, 1);
-    assert!(history::project_record("a", &mut invalid).is_none());
+    assert!(history::project_record("-a", &mut invalid).is_none());
 }
 
 fn assert_refused(history: History) {
@@ -328,11 +334,11 @@ fn assert_refused(history: History) {
     let device = Device::initialize_with(identity.open(), || Some("pilot".into())).unwrap();
     let id = publish(&dir, &device, history, None);
     let store = dir.open();
-    let view = Published::new(&store, scope(&device), &["a"], &|| true);
-    assert!(view.open("a", &id).is_ok());
+    let view = Published::new(&store, scope(&device), &["-a"], &|| true);
+    assert!(view.open("-a", &id).is_ok());
     let before = dir.files();
-    assert!(query(&view, &id, "thread turns a", &Value::Null).is_none());
-    assert!(history::open(&view, "a", &id).is_none());
+    assert!(query(&view, &id, "thread turns -- -a", &Value::Null).is_none());
+    assert!(history::open(&view, "-a", &id).is_none());
     assert_eq!(dir.files(), before);
 }
 
