@@ -102,7 +102,10 @@ impl Home {
         let mut send = |method: &str, result: Value| {
             script.push_str(&format!("IFS= read -r req\ncase \"$req\" in *'\"method\":\"{method}\"'*) ;; *) exit 1;; esac\n"));
             if method != "initialized" {
-                script.push_str(&format!("echo '{}'\n", json!({"id":n,"result":result})));
+                script.push_str(&format!(
+                    "printf '%s\\n' '{}'\n",
+                    json!({"id":n,"result":result})
+                ));
                 n += 1
             }
         };
@@ -134,7 +137,12 @@ impl Home {
                 };
                 let items = [
                     json!({"type":"userMessage","id":"u","content":content}),
-                    json!({"type":"commandExecution","id":"x","command":"echo sample","aggregatedOutput":"sample","exitCode":0}),
+                    json!({"type":"commandExecution","id":"x","command":"echo sample","aggregatedOutput":"sample","exitCode":0,
+                        "cwd":"/private/test","status":"completed","pluginId":"sample","scriptPath":"private/test","commandActions":[
+                            {"type":"read","command":"cat a","name":"a","path":"/private/a"},
+                            {"type":"listFiles","command":"ls","path":null},
+                            {"type":"search","command":"rg x","query":"x","path":"/private/b"},
+                            {"type":"unknown","command":"echo sample"}]}),
                     json!({"type":"agentMessage","id":"v","text":reply}),
                 ];
                 let entries: Vec<_> = items
@@ -544,6 +552,104 @@ fn offline_denials_are_indistinguishable() {
     assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
 }
 
+#[test]
+fn offline_pages() {
+    let h = Home::new();
+    let answer = format!("\u{9b}\u{202e}{}", "历史回答🙂".repeat(600));
+    h.host(&answer, &["a"]);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let before = files(&h.0);
+    let turns = format!("thread turns a --snapshot {id}");
+    let items = format!("thread items a t --snapshot {id}");
+    let read = format!("thread read a --snapshot {id}");
+    let terminal = |line: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .args(line.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        let body = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !body.contains(['\u{9b}', '\u{202e}'])
+                && !body.contains(PNG)
+                && !body.contains("SYNTHETIC")
+        );
+        body
+    };
+    for (cmd, hint) in [
+        (&read, "thread turns"),
+        (&turns, "thread items"),
+        (&items, "附件引用"),
+    ] {
+        let body = terminal(cmd);
+        assert!(body.contains(hint) && body.contains(id));
+        assert!(!h.run(cmd, 0).to_string().contains(PNG));
+        assert!(!h
+            .run(&format!("{cmd} --revision wrong"), 1)
+            .to_string()
+            .contains("sample"));
+    }
+    let filtered = format!("{turns} --since 2020-01-01T00:00:00Z");
+    assert!(terminal(&filtered).contains("覆盖不完整"));
+    assert_eq!(h.run(&filtered, 0)["data"]["items"], json!([]));
+    assert!(!h
+        .run(&format!("{items} --asset x"), 1)
+        .to_string()
+        .contains(PNG));
+    let text = terminal(&items);
+    assert!(text.contains("echo sample") && text.contains("已截断") && text.contains("--cursor"));
+    let page = h.run(&items, 0);
+    let rows = &page["data"]["items"];
+    assert_eq!(page["data"]["versionId"], id);
+    assert_eq!(
+        page["data"]["sources"],
+        h.run(&read, 0)["data"]["versions"][0]["sources"]
+    );
+    assert_eq!(rows[0]["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(rows[1]["itemId"], "x");
+    let command: Value = serde_json::from_str(rows[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        command,
+        h.run(&read, 0)["data"]["versions"][0]["records"][1]["event"]["item"]
+    );
+    assert_eq!(
+        command["commandActions"],
+        json!([
+            {"type":"read","command":"cat a","name":"a"},
+            {"type":"listFiles","command":"ls"},
+            {"type":"search","command":"rg x","query":"x"},
+            {"type":"unknown","command":"echo sample"}
+        ])
+    );
+    assert_eq!(command["pluginId"], "sample");
+    assert!(!command.to_string().contains("private"));
+    assert!(!text.contains("private") && !terminal(&read).contains("private"));
+    let next = page["data"]["nextCursor"].as_str().unwrap();
+    let resume = format!("{items} --cursor {next}");
+    let more = h.run(&resume, 0);
+    assert_eq!(more["data"]["items"][0]["byteStart"], rows[2]["byteEnd"]);
+    for invalid in [
+        "thread turns a --limit 0",
+        "thread items a t --limit 101",
+        "thread items a",
+    ] {
+        h.run(invalid, 2);
+    }
+    assert_eq!(files(&h.0), before);
+    h.configure(&["a"], &[]);
+    let before = files(&h.0);
+    let denied = h.run(&read, 1);
+    assert_eq!(h.run(&resume, 1), denied);
+    assert_eq!(h.run(&turns, 1), denied);
+    assert_eq!(files(&h.0), before);
+}
+
 fn human(h: &Home, line: &str) -> String {
     let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
         .env_clear()
@@ -606,6 +712,48 @@ fn navigate_offline_by_lists_only() {
         );
     }
     assert_eq!(files(&h.0), before);
+}
+
+#[test]
+fn offline_media_boundaries() {
+    for (answer, code) in [
+        ("data:image/png;name=\"a\\\t\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\t\";base64,", 0),
+        ("data:image/png;name=\"a\\\r\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\r\";base64,", 0),
+        ("data:image/png;name=\"a\\\n\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\n\";base64,", 0),
+        (r#"data:image/png;name="a;b.png";base64,QUJD"#, 1),
+        ("metadata: use image/png and ;base64,QUJD", 0),
+        ("data:image/png;name=a\u{3000}b;base64,QUJD", 1),
+        ("data:image/png;name=a\u{3000}b;base64,", 0),
+        ("data: opaque;base64,QUJD", 1),
+        ("data:  op aque  ; name=x ; b ase64 , QUJD", 1),
+        ("data:image/png AND ;base64,QUJD", 0),
+        ("data:image/png followed by ;base64,QUJD", 0),
+        ("data:image/p ng ;base64,QUJD", 1),
+        ("data: im age / p n g  ; flag ; base64 , QUJD", 1),
+    ] {
+        let h = Home::new();
+        h.host(answer, &["a"]);
+        let saved = h.run(BACKUP, 0);
+        let id = saved["data"]["snapshotId"].as_str().unwrap();
+        fs::remove_file(h.0.join("codex")).unwrap();
+        fs::remove_dir(h.0.join("source")).unwrap();
+        let before = files(&h.0);
+        for cmd in ["read a", "turns a", "items a t"] {
+            let result = h.run(&format!("thread {cmd} --snapshot {id}"), code);
+            if code == 0 {
+                assert!(human(&h, &format!("thread {cmd} --snapshot {id}"))
+                    .contains(&json!(answer).to_string()));
+            }
+            assert_eq!(
+                result.to_string().contains("QUJD"),
+                code == 0 && answer.contains("QUJD")
+            );
+        }
+        assert_eq!(files(&h.0), before);
+    }
 }
 
 #[test]

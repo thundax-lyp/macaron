@@ -113,6 +113,11 @@ fn open_dash_prefixed_ids() {
         let read = format!("thread read --snapshot {s} --revision {r} -- {t}");
         assert!(printed.contains(&read));
         assert!(human(&h, &read).contains(&format!("会话 \"{id}\"")));
+        for (cmd, ids) in [("turns", t.to_owned()), ("items", format!("{t} t"))] {
+            let line = format!("thread {cmd} --snapshot {s} --revision {r} -- {ids}");
+            assert!(human(&h, &line).contains("会话"));
+            assert_eq!(h.run(&line, 0)["data"]["threadId"], id);
+        }
         let opened = h.run(&read, 0);
         assert_eq!(opened["data"]["threadId"], id);
         assert_eq!(

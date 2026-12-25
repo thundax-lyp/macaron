@@ -10,11 +10,19 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 macOS 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，仅接受单项目与默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
 
-Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
+Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
+
+同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。命令条目在展示和计算分段字节前移除 `cwd`、`scriptPath` 和操作的 `path`。旧归档可省略 `commandActions`。有该数组时逐项核对 read、listFiles、search、unknown 的原生字段，保留类型、命令、read 的非路径文件名和 search 的查询。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，拼接消息、展示元数据或投影后的条目中残留的带载荷 Base64 数据 URL 会使读取失败。双引号参数内，反斜杠只转义紧随的一个字符，包括制表符、回车和换行。未加引号的参数值中，普通空格与 Unicode 空白均不结束参数值。独立的 `data:` 后即使省略媒体名、只有不含斜杠的名称或名称中有空白，也检查后续参数与载荷。检查混合文本中的相邻 JSON 字符串时允许共用边界引号。嵌套解码累计超过该文本 UTF-8 字节数的 32 倍时拒读。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
+
+说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
+
+- `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。会话 ID 以 `-` 开头时，用 `macaron thread turns --snapshot <snapshot-id> -- <thread-id>`。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
+- `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。会话或轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
+- turns 和 items 使用 `--` 时，所有选项（含 `--cursor` 和 `--json`）放在分隔符前，之后至少有一个非空白位置参数，且不能再传选项。两者支持 `--limit`（1 至 100，默认 20）和 `--cursor`。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。
 
 同一预置配置支持 `snapshot list` 和 `thread list --snapshot <id>`。仅限本机，项目按 sync-id 匹配，会话标题按遮盖后子串匹配。两种列表分别按创建时间、来源更新时间倒序，同时间按 ID 升序，未知时间排在最后。返回的快照 ID 可用于列会话，会话条目的 `threadId` 和 `versions[0]` 中的 `snapshotId`、`versionId` 可用于 `thread read`。本地全量版本的 versionId 等于 snapshotId。统计和遮盖标记只覆盖当前授权可读成员，快照整体完整性 complete 为 null。终端逐项显示设备、授权内会话数、遮盖状态和“完整性未知”。
 
-会话 ID 以 `-` 开头时，使用 `thread read --snapshot <snapshotId> --revision <versionId> [--json] -- <threadId>`。仅 `thread read` 支持此分隔符，其后必须恰有一个非空白 ID，即使是 `--json` 或 `--` 也按 ID 读取。
+会话 ID 以 `-` 开头时，使用 `thread read --snapshot <snapshotId> --revision <versionId> [--json] -- <threadId>`。`thread read` 与 turns、items 共用分隔符规则。read 的分隔符后必须恰有一个非空白 ID，即使是 `--json` 或 `--` 也按 ID 读取。
 
 时间条件遵循[时间范围](#时间范围)。快照列表按创建时间筛选，会话列表按指定快照中保存的来源更新时间筛选。快照列表核验发布目录和清单后，若创建时间明确在区间外，跳过该快照的成员正文，不报告成员缺口。创建时间未知时仍校验成员可读性。
 
