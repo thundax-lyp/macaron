@@ -62,7 +62,25 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。
 
-下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
+### macOS Local 数据会话 v1
+
+[DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用上节环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询，Both 兼有两者且可答复附带的阅读申请。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
+
+首帧 Initialize 传数字 version=1，结果回显 version。以下每次请求必传字符串 project，值为绑定的 syncId，其他 ID 和选项也用字符串。除握手外，result 沿用 CLI 的 success、data 及适用时的 error、results、confirmations，不含 CLI 外层 schemaVersion。一次连接最多一个待确认计划。
+
+| method | 额外参数 | 结果与约束 |
+|---|---|---|
+| Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
+| Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |
+| Batch | batch | 以预览批次核对 Journal 和设备发布链，不采集或发布。已核实返回 projectId、published=true、snapshotId、manifest、skipped，部分完成 success=false |
+| Snapshots | 无 | items 给出版本 id、覆盖范围和授权内计数 |
+| Threads | snapshot | items 给出 threadId、标题及版本引用 |
+| Turns | snapshot、thread | items 按轮倒序，返回 turnId 和摘要 |
+| Items | snapshot、thread、turn | 按记录顺序返回 content、byteStart、byteEnd、totalBytes、truncated，首段含附件引用。拼接同一记录的 UTF-8 片段后解析 |
+
+四种查询可传整数 limit（1～100，默认 20）和 cursor，未指定的可选字段可为 null。以 data.nextCursor 续页，null 表示结束。保持原查询、页大小和版本。每页重验离线阅读许可。拒绝未知字段、附件原文和任意路径参数。帧格式、方法权限、令牌或有效期不符时断开。参数、范围、许可或结果无法核实时返回 JSON-RPC error.code=-32000 和固定提示，不带 result。尚未确认的计划随连接断开失效。Confirm 发送后断线或结果不明，先在有效数据连接调用 Batch，无法核实则停止。不得自动确认、重放或推断取消。
+
+下文为其余业务目标契约。进度通知、其他存储、跨设备及其他传输的版本协商和退出行为仍待冻结。
 
 ## 规划中的调用关系
 

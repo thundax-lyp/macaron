@@ -302,3 +302,42 @@ pub fn read(
     let report = render(&view, &config, device, s.epoch)?;
     current().then_some(report)
 }
+
+/// Native launcher pin. This conveys neither consent nor a reading grant.
+pub struct Binding(Value);
+impl Binding {
+    pub fn pin(dir: &Path, sync: &str, target: &Path) -> Option<Self> {
+        let value = scope(dir, sync)?;
+        (value["setup"]["target"].as_str()? == target.to_str()?).then_some(Self(value))
+    }
+    pub fn check(&self, dir: &Path, sync: &str) -> Option<()> {
+        (scope(dir, sync)? == self.0).then_some(())
+    }
+    /// Caller holds the directory lock. No source, task dispatch or confirmation.
+    pub fn batch(&self, dir: &Path, sync: &str, id: &str) -> Option<Value> {
+        self.check(dir, sync)?;
+        let c = &self.0["setup"];
+        let device = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
+        let store = Local::open(c["target"].as_str()?).ok()?;
+        let scope = Scope {
+            dataset: c["dataset"].as_str()?,
+            device: device.source().id(),
+            sync_id: sync,
+            native_project: self.0["project"]["nativeProject"].as_str()?,
+            threads: &[],
+        };
+        let name = device.namespace(scope.dataset).ok()?.device_ref();
+        let head = store.read_ref(&name).ok()?;
+        let versions = catalog_at(&store, &scope, &head).ok()?.versions;
+        let journal = dir.join("publication.journal");
+        ensure_file(&journal).ok()?;
+        let snapshot = crate::journal::Journal::reconcile(&journal, &versions, Some(id))
+            .ok()?
+            .receipt?;
+        let version = versions.iter().find(|v| v.snapshot == snapshot)?;
+        formal::verify(&store, &scope, version)?;
+        let skipped = load(&store, &scope, version).ok()?.skipped;
+        self.check(dir, sync)?;
+        (store.read_ref(&name).ok()?==head).then(||json!({"success":skipped==0,"data":{"projectId":sync,"published":true,"snapshotId":snapshot,"manifest":version.manifest,"skipped":skipped}}))
+    }
+}

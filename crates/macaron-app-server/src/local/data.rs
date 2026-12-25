@@ -1,0 +1,304 @@
+//! Native-only issuance. No wire method upgrades a configuration connection.
+use super::*;
+use macaron_core::backup::{
+    formal::Selection,
+    history,
+    offline::{self, Binding},
+};
+use serde_json::value::RawValue;
+use std::collections::BTreeMap;
+#[derive(Clone, Copy)]
+pub enum Access {
+    Publish,
+    Read,
+    Both,
+}
+pub struct DataServer {
+    listener: TcpListener,
+    session: Session,
+    parent: Parent,
+    local: Local,
+    project: String,
+    binding: Binding,
+    expires: Instant,
+    access: Access,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    host: String,
+    origin: String,
+    token: String,
+    rpc: Message,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
+    jsonrpc: String,
+    id: u64,
+    method: String,
+    params: Box<RawValue>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hello {
+    version: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    project: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    project: String,
+    batch: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    project: String,
+    batch: String,
+    choice: String,
+    reading: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    project: String,
+    snapshot: Option<String>,
+    thread: Option<String>,
+    turn: Option<String>,
+    limit: Option<u8>,
+    cursor: Option<String>,
+}
+struct PendingData {
+    batch: String,
+    read: Option<String>,
+    issued: Instant,
+}
+impl DataServer {
+    pub fn bind(
+        local: Local,
+        parent: Parent,
+        project: String,
+        access: Access,
+        lifetime: Duration,
+    ) -> io::Result<(Self, SocketAddr, String)> {
+        let binding = Binding::pin(&local.home.join(".macaron"), &project, &local.target)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let token = random()?;
+        let mut grants = vec![Operation::Handshake];
+        if !matches!(access, Access::Read) {
+            grants.push(Operation::RunTask)
+        }
+        if !matches!(access, Access::Publish) {
+            grants.push(Operation::ReadHistory)
+        }
+        let session = Session::new(addr, token.clone(), Scope::Service, grants)
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        Ok((
+            Self {
+                listener,
+                session,
+                parent,
+                local,
+                project,
+                binding,
+                access,
+                expires: Instant::now() + lifetime.min(Duration::from_secs(300)),
+            },
+            addr,
+            token,
+        ))
+    }
+    pub fn serve_one(&self) -> io::Result<()> {
+        let (socket, peer) = self.listener.accept()?;
+        socket.set_read_timeout(Some(Duration::from_secs(300)))?;
+        socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+        let mut reader = BufReader::new(socket);
+        let mut ready = false;
+        let mut pending = None;
+        let dir = self.local.home.join(".macaron");
+        loop {
+            let mut line = Vec::new();
+            reader.by_ref().take(65537).read_until(b'\n', &mut line)?;
+            if line.len() > 65536 || line.last() != Some(&b'\n') {
+                return Ok(());
+            }
+            let Some(_permit) = self.parent.admit() else {
+                return Ok(());
+            };
+            let Ok(frame) = serde_json::from_slice::<Envelope>(&line) else {
+                return Ok(());
+            };
+            let msg = frame.rpc;
+            let method = msg.method.as_str();
+            let op = match method {
+                "Initialize" if !ready => Operation::Handshake,
+                "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
+                "Snapshots" | "Threads" | "Turns" | "Items" if ready => Operation::ReadHistory,
+                _ => return Ok(()),
+            };
+            let request = Request {
+                peer: peer.ip(),
+                host: &frame.host,
+                origin: &frame.origin,
+                token: &frame.token,
+            };
+            if msg.jsonrpc != "2.0"
+                || !msg.params.get().starts_with('{')
+                || self.session.dispatch(&request, op, |_| ()).is_err()
+                || Instant::now() >= self.expires
+            {
+                return Ok(());
+            }
+            let mut lock = None;
+            let result = (|| {
+                if op == Operation::ReadHistory || method == "Batch" {
+                    let file = fs::File::open(&dir).ok()?;
+                    if method == "Batch" {
+                        file.try_lock().ok()?
+                    } else {
+                        file.try_lock_shared().ok()?
+                    }
+                    lock = Some(file);
+                }
+                self.binding.check(&dir, &self.project)?;
+                if method == "Initialize" {
+                    let hello: Hello = serde_json::from_str(msg.params.get()).ok()?;
+                    ready = hello.version == 1;
+                    return ready.then(|| json!({"version":1}));
+                }
+
+                if op == Operation::ReadHistory {
+                    return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
+                }
+                self.task(&dir, method, msg.params.get(), &mut pending)
+            })();
+            let reply = match result {
+                Some(v) => json!({"jsonrpc":"2.0","id":msg.id,"result":v}),
+                None => {
+                    json!({"jsonrpc":"2.0","id":msg.id,"error":{"code":-32000,"message":"无法核实请求或结果，请核对授权。发布结果未知时先查批次。"}})
+                }
+            };
+            writeln!(reader.get_mut(), "{reply}")?;
+            drop(lock);
+        }
+    }
+    fn task(
+        &self,
+        dir: &Path,
+        method: &str,
+        params: &str,
+        pending: &mut Option<PendingData>,
+    ) -> Option<Value> {
+        let mut answers = vec![];
+        let (p, a);
+        match method {
+            "Batch" => {
+                let b: Batch = serde_json::from_str(params).ok()?;
+                if b.project != self.project {
+                    return None;
+                }
+                return self.binding.batch(dir, &self.project, &b.batch);
+            }
+            "Backup" => {
+                let project: Project = serde_json::from_str(params).ok()?;
+                if project.project != self.project || pending.is_some() {
+                    return None;
+                }
+            }
+            "Confirm" => {
+                a = serde_json::from_str::<Answer>(params).ok()?;
+                p = pending.take()?;
+                if a.project != self.project
+                    || a.batch != p.batch
+                    || p.issued.elapsed() >= Duration::from_secs(300)
+                    || !matches!(a.choice.as_str(), "mask" | "cancel" | "defer")
+                {
+                    return None;
+                }
+                answers.push((p.batch.as_str(), a.choice.as_str()));
+                if let Some(choice) = a.reading.as_deref() {
+                    if !matches!(self.access, Access::Both)
+                        || !matches!(choice, "grant" | "cancel" | "defer")
+                    {
+                        return None;
+                    }
+                    answers.push((p.read.as_deref()?, choice));
+                }
+            }
+            _ => return None,
+        }
+        let local = &self.local;
+        let selection = Selection {
+            home: &local.home,
+            source: &local.source,
+            sync: &self.project,
+            key,
+        };
+        let mut report =
+            selection.execute(|| local.client().ok(), &answers, None, Some(&self.binding))?;
+        if let Some(q) = report.get_mut("confirmations") {
+            let questions = q.as_array_mut()?;
+            if !matches!(self.access, Access::Both) {
+                questions.truncate(1)
+            }
+            let batch = questions.first()?["id"].as_str()?.to_owned();
+            let read = questions
+                .get(1)
+                .and_then(|v| v["id"].as_str())
+                .map(String::from);
+            *pending = Some(PendingData {
+                batch: batch.clone(),
+                read,
+                issued: Instant::now(),
+            });
+            report["data"]["batch"] = json!(batch);
+        }
+        Some(report)
+    }
+    fn page(&self, dir: &Path, method: &str, p: Page) -> Option<Value> {
+        let limit = p.limit.unwrap_or(20);
+        if !(1..=100).contains(&limit)
+            || p.project != self.project
+            || p.snapshot.is_some() != (method != "Snapshots")
+            || p.thread.is_some() != matches!(method, "Turns" | "Items")
+            || p.turn.is_some() != (method == "Items")
+        {
+            return None;
+        }
+        let size = limit.to_string();
+        let mut opts = BTreeMap::from([("limit", vec![size.as_str()])]);
+        for (name, value) in [
+            ("cursor", p.cursor.as_deref()),
+            ("snapshot", p.snapshot.as_deref()),
+        ] {
+            if let Some(v) = value {
+                opts.insert(name, vec![v]);
+            }
+        }
+        let ids: Vec<_> = p.thread.iter().chain(&p.turn).map(String::as_str).collect();
+        let req = history::Request {
+            positional: &ids,
+            options: &opts,
+            since: None,
+            until: None,
+        };
+        offline::read(dir, |view, c, device, epoch| {
+            if c["syncId"] != self.project {
+                return None;
+            }
+            let report = if ids.is_empty() {
+                history::list(&req, view, c, device)?
+            } else {
+                history::page(&req, view, &self.project, &device.to_string(), Some(epoch))?
+            };
+            (report["success"] == true).then_some(report)
+        })
+    }
+}

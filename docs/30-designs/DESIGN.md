@@ -53,7 +53,11 @@ Sync Core
 
 ### 开发版 Local 路径
 
-[CLI 分派](../../crates/macaron-cli/src/main.rs)将 Unix 的备份和指定快照查阅交给[本地适配器](../../crates/macaron-cli/src/archive.rs)。预置路径复用私有配置、设备身份和授权范围，无需启动本项目的 Sync App Server。正式 setup 的单项目发布另经 [Selection::backup](../../crates/macaron-core/src/backup/formal.rs) 复核绑定、预览及确认。发布回执不授予 CLI 离线查阅权限。以下查阅说明适用于预置授权。
+[CLI 分派](../../crates/macaron-cli/src/main.rs)将 Unix 的备份和指定快照查阅交给[本地适配器](../../crates/macaron-cli/src/archive.rs)。预置路径复用私有配置、设备身份和授权范围，无需启动本项目的 Sync App Server。正式 setup 的单项目发布另经 [Selection::backup](../../crates/macaron-core/src/backup/formal.rs) 复核绑定、预览及确认。发布回执不授予 CLI 离线查阅权限。正式配置另由用户确认阅读许可。
+
+[macOS Local 数据会话 v1](../20-interfaces/INTERFACE.md#macos-local-数据会话-v1) 使用独立监听器。原生启动方指定项目、目标及操作集合。Core 固定本机用户、设备、身份目录、数据集、目标目录和项目绑定，每帧重新校验，备份在锁内再核对。环回连接使用持有者令牌，不根据客户端自报身份授权。配置服务无法签发数据会话。Parent 许可覆盖已接收操作到写回结束，启动方负责关停监听。
+
+CLI 与服务直接调用 [Core 历史投影](../../crates/macaron-core/src/backup/history.rs)，共用路径过滤、媒体替换、列表、轮次及字节分页。CLI 保留终端展示。正式读取在配置共享锁内重载许可并保持锁至输出完成。撤权与重新授权改变授权代次，旧游标失效。读取不连接来源，不能借发布确认取得正文。批次核实见[同步设计](SYNC-DESIGN.md#本机批次核实)。
 
 - 保存时经官方 Codex App Server 采集获准线程，交给 [Core 封存](../../crates/macaron-core/src/backup.rs)。先比较转换前的业务版本、校验图片授权并复核遮盖，再按设备引用条件发布。复用旧版、部分成功、全部跳过及取消分别按[CLI 返回约定](../20-interfaces/INTERFACE.md)报告。全部跳过时没有新快照，保留旧引用。发布回执不明时先核对，不能按取消处理。
 - 查阅时在本机授权范围内定位指定快照和线程，交给[只读读取器](../../crates/macaron-core/src/reader.rs)复核回执、历史段和附件。可脱离采集进程和比较密钥，但仍需本机身份与授权。派生消息索引损坏时提示降级，必需段损坏或授权失效时拒绝输出。此路径不证明另一台设备可以直接恢复。

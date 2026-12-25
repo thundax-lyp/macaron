@@ -31,6 +31,15 @@ impl Selection<'_> {
         answer: &[(&str, &str)],
         redaction: Option<&str>,
     ) -> Option<Value> {
+        self.execute(connect, answer, redaction, None)
+    }
+    pub fn execute<T: Transport>(
+        &self,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+        bound: Option<&offline::Binding>,
+    ) -> Option<Value> {
         let Self {
             home,
             source,
@@ -61,6 +70,9 @@ impl Selection<'_> {
         let path = binding["roots"][0].as_str()?;
         let project = Path::new(path);
         let current = || -> Option<()> {
+            if let Some(b) = bound {
+                b.check(&dir, sync)?;
+            }
             private(source).ok()?;
             ensure_files(&identity).ok()?;
             ensure_files(root).ok()?;
@@ -454,7 +466,7 @@ impl Selection<'_> {
     }
 }
 
-fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
+pub(super) fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
     let mut restricted = 0;
     let mut total = 0usize;
     for member in load(store, scope, v).ok()?.members {
