@@ -526,3 +526,76 @@ fn offline_denials_are_indistinguishable() {
     reject();
     assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
 }
+
+#[test]
+fn offline_pages() {
+    let h = Home::new();
+    let answer = format!("\u{9b}\u{202e}{}", "历史回答🙂".repeat(600));
+    h.host(&answer, &["a"]);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let before = files(&h.0);
+    let turns = format!("thread turns a --snapshot {id}");
+    let items = format!("thread items a t --snapshot {id}");
+    let read = format!("thread read a --snapshot {id}");
+    let terminal = |line: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .args(line.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        let body = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !body.contains(['\u{9b}', '\u{202e}'])
+                && !body.contains(PNG)
+                && !body.contains("SYNTHETIC")
+        );
+        body
+    };
+    for (cmd, hint) in [
+        (&read, "thread turns"),
+        (&turns, "thread items"),
+        (&items, "附件引用"),
+    ] {
+        let body = terminal(cmd);
+        assert!(body.contains(hint) && body.contains(id));
+        assert!(!h.run(cmd, 0).to_string().contains(PNG));
+    }
+    let filtered = format!("{turns} --since 2020-01-01T00:00:00Z");
+    assert!(terminal(&filtered).contains("覆盖不完整"));
+    assert_eq!(h.run(&filtered, 0)["data"]["items"], json!([]));
+    let text = terminal(&items);
+    assert!(text.contains("echo sample") && text.contains("已截断") && text.contains("--cursor"));
+    let page = h.run(&items, 0);
+    let rows = &page["data"]["items"];
+    assert_eq!(page["data"]["versionId"], id);
+    assert_eq!(
+        page["data"]["sources"],
+        h.run(&read, 0)["data"]["versions"][0]["sources"]
+    );
+    assert_eq!(rows[0]["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(rows[1]["itemId"], "x");
+    let next = page["data"]["nextCursor"].as_str().unwrap();
+    let resume = format!("{items} --cursor {next}");
+    let more = h.run(&resume, 0);
+    assert_eq!(more["data"]["items"][0]["byteStart"], rows[2]["byteEnd"]);
+    for invalid in [
+        "thread turns a --limit 0",
+        "thread items a t --limit 101",
+        "thread items a",
+    ] {
+        h.run(invalid, 2);
+    }
+    assert_eq!(files(&h.0), before);
+    h.configure(&["a"], &[]);
+    let before = files(&h.0);
+    let denied = h.run(&read, 1);
+    assert_eq!(h.run(&resume, 1), denied);
+    assert_eq!(h.run(&turns, 1), denied);
+    assert_eq!(files(&h.0), before);
+}

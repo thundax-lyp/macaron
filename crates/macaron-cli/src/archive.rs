@@ -1,6 +1,6 @@
 //! Unix M1. Pre-provisioned private directories, stable ancestors and cooperative
 //! writers as required by Local. Only pre-approved masked publication is enabled.
-use crate::Request;
+use crate::{history, Request};
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
     backup,
@@ -165,7 +165,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             "json" | "non-interactive" => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
-            "snapshot" | "revision" if !publish => (),
+            "snapshot" | "revision" | "since" | "until" | "limit" | "cursor" if !publish => (),
             _ => return None,
         }
     }
@@ -279,7 +279,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             return None;
         }
         let view = Published::new(&store, scope, &images, &current);
-        let (_, opened) = view.open(thread, snapshot).ok()?;
+        if req.command != "thread read" {
+            return history::page(req, &view, sync, &device.source().id().to_string());
+        }
+        let opened = history::open(&view, thread, snapshot)?;
         let info = opened.info;
         let history = opened.reading;
         return Some(json!({"success":true,"data":{
@@ -380,7 +383,10 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     Some(report)
 }
 pub fn run(req: Request) -> Result<u8, &'static str> {
-    if !matches!(req.command, "backup" | "thread read") {
+    if !matches!(
+        req.command,
+        "backup" | "thread read" | "thread turns" | "thread items"
+    ) {
         return Err("不支持的归档请求");
     }
     let mut guard = None;
@@ -388,14 +394,18 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         .ok_or("操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。")?;
     report["schemaVersion"] = json!(1);
     if req.options.contains_key("json") {
-        println!("{report}")
+        println!("{}", history::safe(&report.to_string()))
     } else if req.command == "thread read" {
         let data = &report["data"];
         println!(
             "会话 {}  快照 {}",
             data["threadId"], data["versions"][0]["snapshotId"]
         );
-        println!("标题 {}", data["title"]);
+        println!(
+            "{}",
+            history::navigation(&data["threadId"], &data["versions"][0]["snapshotId"])
+        );
+        println!("标题 {}", history::safe(&data["title"].to_string()));
         for field in ["turns", "tools"] {
             if let Some(entries) = data["versions"][0][field].as_array() {
                 let label = if field == "turns" {
@@ -404,7 +414,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                     "工具配对"
                 };
                 for entry in entries {
-                    println!("{label} {entry}");
+                    println!("{label} {}", history::safe(&entry.to_string()));
                 }
             }
         }
@@ -418,11 +428,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             println!("未遮盖，恢复资格待核验")
         }
         for record in data["versions"][0]["records"].as_array().unwrap() {
-            println!("{}", record["event"]);
+            println!("{}", history::safe(&record["event"].to_string()));
             for asset in record["assets"].as_array().unwrap() {
-                println!("附件引用 {asset}")
+                println!("附件引用 {}", history::safe(&asset.to_string()))
             }
         }
+    } else if req.command != "backup" {
+        println!("{}", history::terminal(&report["data"]));
     } else if report["data"]["published"] == false && report.get("results").is_none() {
         eprintln!("{}", report["error"].as_str().unwrap());
     } else {

@@ -7,3 +7,6 @@ pub mod archive;
 
 #[cfg(unix)]
 pub mod projects;
+
+#[cfg(unix)]
+mod history;

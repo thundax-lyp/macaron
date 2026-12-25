@@ -323,6 +323,10 @@ fn help(prefix: &str) {
             "backup" => "预置单项目 Local：backup --project <sync-id>，仅支持遮盖策略 mask",
             #[cfg(unix)]
             "thread read" => "预置单项目 Local：thread read <thread-id> --snapshot <snapshot-id>",
+            #[cfg(unix)]
+            "thread turns" => "预置单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
+            #[cfg(unix)]
+            "thread items" => "预置单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };
         println!("    {capability}");

@@ -13,7 +13,10 @@ fn main() -> ExitCode {
             return macaron_cli::projects::run(request);
         }
         #[cfg(unix)]
-        if matches!(request.command, "backup" | "thread read") {
+        if matches!(
+            request.command,
+            "backup" | "thread read" | "thread turns" | "thread items"
+        ) {
             status = macaron_cli::archive::run(request)?;
             return Ok(());
         }
