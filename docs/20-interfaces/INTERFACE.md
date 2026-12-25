@@ -8,13 +8,15 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
 
+macOS 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，仅接受单项目与默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
+
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
-同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。归档命令的工作目录 `cwd` 在展示和计算分段字节前移除。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，投影后残留的带载荷 Base64 数据 URL 会使读取失败。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
+同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。归档命令的工作目录 `cwd` 在展示和计算分段字节前移除。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，拼接消息、展示元数据或投影后的条目中残留的带载荷 Base64 数据 URL 会使读取失败。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
-- `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
-- `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。所有选项（含 `--cursor` 和 `--json`）放在 `--` 前，之后仅解析位置参数。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
-- 两者支持 `--limit`（1 至 100，默认 20）和 `--cursor`。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。
+- `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。会话 ID 以 `-` 开头时，用 `macaron thread turns --snapshot <snapshot-id> -- <thread-id>`。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
+- `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。会话或轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
+- turns 和 items 使用 `--` 时，所有选项（含 `--cursor` 和 `--json`）放在分隔符前，之后仅解析位置参数。两者支持 `--limit`（1 至 100，默认 20）和 `--cursor`。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
@@ -25,6 +27,22 @@ macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATIO
 macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
 
 本轮仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。尚未接通此路径的备份预览和发布，预置路径保持原行为。
+
+### macOS 本机配置与绑定开发子集
+
+受信原生启动方调用 [Server::bind](../../crates/macaron-app-server/src/local.rs)，固定私有 HOME、CODEX_HOME、官方宿主绝对路径和 Local 目标，私下交付动态环回地址与随机令牌。启动方负责调用 serve_one、管理监听与断开，Parent 停接后拒绝新操作。仅供独立本机客户端验证，未接入浏览器或普通 CLI。
+
+TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 为监听地址含端口，origin 为 http:// 加 host，token 为本次服务令牌，rpc 为 JSON-RPC 2.0 请求，id 为无符号整数，params 为对象。每帧校验实际对端和授权。返回单行 JSON-RPC 结果或错误，无法解析、越权或未知方法断开连接。无批量和通知支持。
+
+| method | params 与结果 |
+|---|---|
+| Initialize | 首次传 version 数字 1，回显版本 |
+| Preview | 空对象。返回已保存配置或指定空目标的明文风险和 save、cancel 选项 |
+| List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
+| Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |
+| Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。答复一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |
+
+本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。
 
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 

@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-03-01 | Linux 单项目明文 Local | 受阻 | [固定页与断源 CLI](#4-2026-12-25-la11-导航复验) 本层通过 | 补正式 RPC 和真实宿主 |
+| QRY-03-01 | Linux 单项目明文 Local | 受阻 | [固定页与断源 CLI](#5-2026-12-25-la11-主线返修复验) 本层通过 | 补正式 RPC 和真实宿主 |
 | QRY-03-02 | 多来源 | 受阻 | 未执行 | 补分叉、聚合与选主前后对照 |
 
 ## 2. 2026-12-25 LA11
@@ -83,3 +83,25 @@ offline_versions 分别备份两版，退出 0，删除合成宿主、来源目�
 ### 手写变更复核
 
 相对共同祖先 `e60abf80b2bcd2eb028f166b3923bc203c707b42`，按 Git 差异新增侧手写非空行统计，修改计一次，排除文档。生产 404 行（archive 21、args 18、history 359、lib 2、main 4），比 380 多 24 行。测试 384 行（archive 72、history 312），比 255 多 129 行。合计 788 行，比 635 多 153 行。除第 3 轮的附件保护、断源进程、撤权和文件对照外，本轮增加数据 URL 判别、特殊 ID 参数还原及实际 shell 解析回归，分别增加生产 15 行、测试 21 行。
+
+## 5. 2026-12-25 LA11 主线返修复验
+
+被测构建为 `cef40a51a670bc68ae66bcaf1cab5588335632e2` 合入 `866f4078bf0621524e9f5d0e888a57cbf1452a6d` 后的 crates 树 `10a4e2153ae6db251acf1f8c49b9b4bf0f262b9a`。共享入口保留 macOS 备份预览分派。沿用[第 4 轮](#4-2026-12-25-la11-导航复验)的 Linux x86_64、rustc 1.99.1、Node.js 22.23.2、pnpm 12.15.0、预置单项目明文 Local、默认遮盖和合成来源。新增前导连字符会话、跨文本块及元数据残留载荷样本。
+
+根目录使用独立临时 CODEX_HOME、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2，依次运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust`，均退出 0。工作区 164 项通过（含 capture 9 项），0 失败。忽略 owned_service 和 official_projects，分别缺外部启动器和指定官方二进制。8 个目标未发现测试（服务库、CLI 库与主程序、服务 local、CLI setup、三包文档测试），CLI projects 仅有被忽略项，合计 9 个目标实际运行 0 项。更换临时 CODEX_HOME，设置 CARGO_NET_OFFLINE=true，执行 `unshare -Urn pnpm run test:rust --test archive --test history`，退出 0，10 + 6 项通过，不重复计数。
+
+根目录 `pnpm check:repo` 通过，核对 1890 个本地链接及格式。`pnpm check:commit --title` 校验本轮候选标题通过。
+
+### 返修断言与独立读回
+
+| 场景 | 正向预期与实测 | 反向预期与实测 | 本层判定 |
+|---|---|---|---|
+| QRY-03-01 / TEST-27、TEST-28 | fixed_snapshot 的 turns 导航在分隔符后传入 -a，sh 解析 items 提示还原特殊轮次。发布新版后旧页续读到原空轮，按原顺序核对问题、工具和回答，UTF-8 边界、独立拼接结果、截断提示和末页一致 | 换快照、命令、时间范围或撤权均拒读。终端未直出控制字符，历史命令未生成文件，身份与存储字节不变 | 通过 |
+| QRY-01-02 / TEST-26 | offline_versions、offline_pages 发布后移除合成来源，独立进程按快照读回两版及分页。问答、操作和图片引用与样本相符。tool_attachments 仅保留引用，普通标记文本可读 | split_url 在开头和 4096 字节前缀之后拼接载荷，metadata_url 分别污染 title、name、turnId、completedAt。六组均可经 Published 打开，但展示层整版和轮次页均拒读，文件不变。撤销图片权限后整版、轮次及旧续页均退出 1 | 通过 |
+| ENT-02-03 / TEST-01 | 分隔符后保留 -a 和形如选项的轮次，合法分页退出 0 | invalid_arguments 十二组均退出 2，未分派。独立进程复核页长 0、101 及缺轮次，均退出 2，单个失败 JSON，文件不变 | 通过 |
+
+仅验证 Linux CLI 与本机存储。未验证 macOS 预览及服务、正式配置、真实宿主和解锁、历史 RPC 或跨来源聚合，正式验收仍受阻。
+
+### 返修后变更规模
+
+相对 866f407，沿用新增侧手写非空行口径，修改计一次，排除文档。生产 427 行（archive 21、args 18、history 382、lib 2、main 4），超 47 行。测试 424 行（archive 72、history 352），超 169 行。合计 851 行，比预算 635 多 216 行。在[上轮保护与测试](#手写变更复核)基础上，生产增加 23 行、测试增加 40 行，覆盖拼接消息与元数据残留载荷拒读、特殊会话导航、参数反例和文件不变对照。

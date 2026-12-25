@@ -8,3 +8,6 @@ pub mod credential;
 pub mod parent;
 pub mod session;
 pub mod web;
+
+#[cfg(target_os = "macos")]
+pub mod local;
