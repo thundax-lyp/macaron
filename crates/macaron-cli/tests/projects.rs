@@ -125,6 +125,7 @@ fn official_projects() {
     assert_eq!(listed.items.len(), 3);
     observed.close();
     let mut page = cli(&[]);
+    assert_eq!(page, cli(&["--non-interactive"]));
     for p in expected["data"].as_array().unwrap() {
         let row = &page["data"]["items"][0];
         assert_eq!(row["id"], p["id"]);

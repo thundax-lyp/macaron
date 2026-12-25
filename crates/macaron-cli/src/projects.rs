@@ -31,7 +31,7 @@ pub fn run(req: Request) -> Result<(), &'static str> {
     if req
         .options
         .keys()
-        .any(|k| !matches!(*k, "json" | "limit" | "cursor"))
+        .any(|k| !matches!(*k, "json" | "non-interactive" | "limit" | "cursor"))
     {
         return Err("仅支持本机项目，不能指定归档、快照或设备来源。");
     }

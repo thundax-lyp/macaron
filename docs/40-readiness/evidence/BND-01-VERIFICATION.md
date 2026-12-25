@@ -77,3 +77,7 @@
 在 crates/ 以 LA03_CODEX 指向上述二进制运行 cargo test -p macaron-cli --test projects -- --ignored，1 通过。独立 project/list 对照 project list --json --limit 1 三页，逐项核对 ID、名称和根路径，末页游标为空。真实 Provider 请求仅允许 initialize、initialized 和 project/list。CLI 无预填线程或配置，输出不含合成正文和私有元数据标记。另测 --source 被拒绝。未查询绑定、归档状态或会话计数。
 
 pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过。pnpm build:rust 通过，pnpm run test:rust 139 通过、0 失败、2 忽略（生命周期及上述实机用例）、6 个零测试目标。未跑 TypeScript 或产品验收。
+
+### LA03 无人值守复验
+
+2026-12-25，自审发现公共选项 --non-interactive 被误判为外部来源。修正后以代码与测试树 65b63017026136720900a9608e549dd146d7de42 沿用本轮环境、样本与命令。实机 1 通过，附加该选项前后 JSON 首页与游标一致，三页对照、来源拒绝和漂移检查均通过。pnpm check:rust、pnpm build:rust 通过，pnpm run test:rust 139 通过、0 失败、2 忽略、6 个零测试目标。原验收缺口不变。
