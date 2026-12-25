@@ -46,12 +46,12 @@ impl Home {
             fs::create_dir(&p).unwrap();
             mode(&p, 0o700)
         }
-        h.configure(&["a"]);
+        h.configure(&["a"], &["a"]);
         h
     }
-    fn configure(&self, threads: &[&str]) {
+    fn configure(&self, threads: &[&str], images: &[&str]) {
         let p = self.0.join(".macaron/local.json");
-        fs::write(&p,json!({"version":1,"dataset":"set","syncId":"sync","nativeProject":"p","threads":threads,"inlineImages":["a"],"target":self.0.join("local"),"confirmMasked":true}).to_string()).unwrap();
+        fs::write(&p,json!({"version":1,"dataset":"set","syncId":"sync","nativeProject":"p","threads":threads,"inlineImages":images,"target":self.0.join("local"),"confirmMasked":true}).to_string()).unwrap();
         mode(&p, 0o600)
     }
     fn run(&self, line: &str, code: i32) -> Value {
@@ -66,6 +66,10 @@ impl Home {
             .unwrap();
         let body = String::from_utf8(r.stdout).unwrap();
         let notice = String::from_utf8(r.stderr).unwrap();
+        if line.starts_with("thread read ") && code == 1 {
+            assert!(notice.is_empty());
+            assert!(!body.contains("history-default") && !body.contains("first"));
+        }
         assert!(!body.contains("SYNTHETIC") && !notice.contains("SYNTHETIC"));
         if line.starts_with("backup") && code == 0 {
             assert!(notice.contains("仅供查询"))
@@ -78,6 +82,9 @@ impl Home {
     }
     // One host process per capture. Serve two scans, checking the ordered RPCs.
     fn host(&self, answer: &str, threads: &[&str]) {
+        self.host_sample("history-default", answer, threads, true)
+    }
+    fn host_sample(&self, title: &str, answer: &str, threads: &[&str], image: bool) {
         let mut script = String::from("#!/bin/sh\nset -eu\n");
         let mut n = 0;
         let mut send = |method: &str, result: Value| {
@@ -93,7 +100,7 @@ impl Home {
         );
         send("initialized", Value::Null);
         let page = |rows: Value| json!({"nextCursor":null,"data":rows});
-        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
         for _ in 0..2 {
             send(
                 "project/list",
@@ -103,8 +110,14 @@ impl Home {
             );
             send("thread/list", page(json!(rows)));
             for row in &rows {
+                let text = json!({"type":"text","text":if answer=="clean" {"hello"} else {"password=SYNTHETIC"}});
+                let mut content = vec![text];
+                if image {
+                    content
+                        .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));
+                }
                 let items = [
-                    json!({"type":"userMessage","id":"u","content":[{"type":"text","text":if answer=="clean" {"hello"} else {"password=SYNTHETIC"}},{"type":"image","url":format!("data:image/png;base64,{PNG}")}]}),
+                    json!({"type":"userMessage","id":"u","content":content}),
                     json!({"type":"commandExecution","id":"x","command":"echo sample","aggregatedOutput":"sample","exitCode":0}),
                     json!({"type":"agentMessage","id":"v","text":answer}),
                 ];
@@ -131,8 +144,8 @@ impl Home {
 fn offline_versions() {
     let h = Home::new();
     let mut versions = vec![];
-    for answer in ["first", "second"] {
-        h.host(answer, &["a"]);
+    for (title, answer) in [("history-blue", "first"), ("history-gold", "second")] {
+        h.host_sample(title, answer, &["a"], true);
         let v = h.run(BACKUP, 0);
         assert_eq!(v["data"]["maskedCount"], 1);
         assert_eq!(v["results"][0]["queryOnly"], true);
@@ -140,27 +153,24 @@ fn offline_versions() {
         let before = files(&h.0);
         assert_eq!(h.run(BACKUP, 0)["data"]["changed"], false);
         assert_eq!(files(&h.0), before);
-        versions.push((answer, id));
+        versions.push((title, answer, id));
     }
-    assert_ne!(versions[0].1, versions[1].1);
+    assert_ne!(versions[0].2, versions[1].2);
     fs::remove_file(h.0.join("codex")).unwrap();
     fs::remove_dir(h.0.join("source")).unwrap();
     fs::remove_file(h.0.join(".macaron/comparison")).unwrap();
     let before = files(&h.0);
     h.run("thread read a --snapshot", 2);
-    for (answer, id) in &versions {
+    for (title, answer, id) in &versions {
         let v = h.run(&format!("thread read a --snapshot {id}"), 0);
         let version = &v["data"]["versions"][0];
+        assert_eq!(v["data"]["title"], *title);
         assert_eq!(version["snapshotId"], *id);
+        let revision = format!("thread read a --snapshot {id} --revision");
+        assert_eq!(h.run(&format!("{revision} {id}"), 0), v);
+        h.run(&format!("{revision} wrong"), 1);
         assert_eq!(version["redacted"], true);
         let r = &version["records"];
-        assert_eq!(
-            r[0]["event"]["item"]["content"][0]["text"],
-            "password=*********"
-        );
-        assert_eq!(r[0]["assets"][0]["blob"]["length"], 68);
-        assert_eq!(r[1]["event"]["item"]["aggregatedOutput"], "sample");
-        assert_eq!(r[2]["event"]["item"]["text"], *answer);
         let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &h.0)
@@ -169,8 +179,45 @@ fn offline_versions() {
             .unwrap();
         assert!(text.status.success());
         let body = String::from_utf8(text.stdout).unwrap();
-        for expected in ["附件引用", "commandExecution", answer, "password=*********"] {
-            assert!(body.contains(expected))
+        let labeled = |prefix: &str| {
+            body.lines()
+                .filter_map(|line| line.strip_prefix(prefix))
+                .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+                .collect::<Value>()
+        };
+        assert_eq!(labeled("标题 "), json!([title]));
+        let events: Vec<Value> = body
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let check = |turns: &Value, tools: &Value, assets: &Value| {
+            assert_eq!(turns.as_array().unwrap().len(), 1);
+            assert_eq!(turns[0]["id"], "t");
+            assert_eq!(turns[0]["status"], "completed");
+            assert_eq!(tools, &json!([{"pair":[1,1]}]));
+            // SHA-256 of the decoded PNG fixture.
+            let expected = json!([{
+                "location": r#"{"thread":"a","turn":"t","item":"u","pointer":"/content/1/url","source_key":null,"kind":"Inline"}"#,
+                "blob":{"length":68,"sha256":[67,28,237,105,22,162,162,26,21,110,56,112,26,254,85,187,
+                    215,248,137,105,251,191,197,109,127,224,153,212,127,38,84,96]}
+            }]);
+            assert_eq!(assets, &expected);
+        };
+        check(&version["turns"], &version["tools"], &r[0]["assets"]);
+        let tools = labeled("工具配对 ");
+        check(&labeled("轮次 "), &tools, &labeled("附件引用 "));
+        let records = r.as_array().unwrap();
+        let archived = records.iter().map(|row| row["event"].clone()).collect();
+        for events in [events, archived] {
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0]["item"]["type"], "userMessage");
+            let question = &events[0]["item"]["content"][0]["text"];
+            assert_eq!(question, "password=*********");
+            assert_eq!(events[1]["item"]["type"], "commandExecution");
+            assert_eq!(events[1]["item"]["aggregatedOutput"], "sample");
+            assert_eq!(events[2]["item"]["type"], "agentMessage");
+            assert_eq!(events[2]["item"]["text"], *answer);
         }
         h.run(&format!("thread read b --snapshot {id}"), 1);
     }
@@ -230,7 +277,7 @@ fn denied_only_keeps_previous_snapshot() {
     assert!(text.contains("未发布快照") && text.contains("Denied"));
     assert!(!text.contains("null") && !text.contains("SYNTHETIC"));
     assert_eq!(files(&h.0.join("local")), before);
-    h.configure(&["a"]);
+    h.configure(&["a"], &["a"]);
     let id = saved["data"]["snapshotId"].as_str().unwrap();
     h.run(&format!("thread read a --snapshot {id}"), 0);
 }
@@ -248,7 +295,7 @@ fn protection() {
         h.run(cmd, 1);
     }
     assert_eq!(files(&h.0), pristine);
-    h.configure(&["a", "b"]);
+    h.configure(&["a", "b"], &["a"]);
     let v = h.run(BACKUP, 1);
     assert_eq!(v["results"][0]["threadId"], "b");
     assert!(v["results"][0]["error"]
@@ -272,9 +319,15 @@ fn protection() {
     assert!(!key.exists());
     symlink(h.0.join(".macaron/local.json"), &key).unwrap();
     h.run(BACKUP, 1);
+    fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
+    fs::remove_file(h.0.join("codex")).unwrap();
+    h.run(&read, 0);
+    let denied = h.run("thread read a --snapshot unknown", 1);
     let config = h.0.join(".macaron/local.json");
     let raw = fs::read(&config).unwrap();
     for (field, value) in [
+        ("nativeProject", json!("other")),
+        ("syncId", json!("other")),
         ("device", json!("forged")),
         ("target", json!(h.0.join(".macaron"))),
         ("inlineImages", json!([])),
@@ -284,7 +337,7 @@ fn protection() {
         c[field] = value;
         fs::write(&config, c.to_string()).unwrap();
         let before = files(&h.0);
-        h.run(&read, 1);
+        assert_eq!(h.run(&read, 1), denied);
         assert_eq!(files(&h.0), before);
     }
     fs::write(&config, raw).unwrap();
@@ -303,12 +356,28 @@ fn protection() {
 
 #[test]
 fn degraded_index() {
+    check_damage(false, false);
+}
+
+#[test]
+fn corrupt_index_and_segment() {
+    check_damage(true, false);
+}
+
+#[test]
+fn missing_or_truncated_segment_with_intact_index() {
+    check_damage(false, true);
+    check_damage(true, true);
+}
+
+fn check_damage(corrupt: bool, intact_index: bool) {
     use macaron_core::{objects::ObjectRef, segments::Index};
     let h = Home::new();
     h.host("first", &["a"]);
     let v = h.run(BACKUP, 0);
     let id = v["data"]["snapshotId"].as_str().unwrap();
     let read = format!("thread read a --snapshot {id}");
+    fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
     fs::remove_file(h.0.join("codex")).unwrap();
     let objects = files(&h.0.join("local"));
     let index = objects
@@ -323,12 +392,41 @@ fn degraded_index() {
             .unwrap()
             .0
     };
-    fs::remove_file(find(
-        &serde_json::from_value(part.messages["object"].clone()).unwrap(),
-    ))
-    .unwrap();
+    let messages = serde_json::from_value(part.messages["object"].clone()).unwrap();
+    let messages = find(&messages);
+    let segment = find(&part.segment);
+    let unknown = h.run("thread read a --snapshot unknown", 1);
+    assert!(unknown.get("data").is_none());
+    let damage = |path: &Path| {
+        if corrupt {
+            let mut bytes = fs::read(path).unwrap();
+            bytes.pop().unwrap();
+            fs::write(path, bytes).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    };
+    if intact_index {
+        let intact = h.run(&read, 0);
+        let version = &intact["data"]["versions"][0];
+        assert_eq!(version["degradedMessageIndexParts"], json!([]));
+        assert_eq!(version["records"][2]["event"]["item"]["text"], "first");
+        let index = fs::read(messages).unwrap();
+        damage(segment);
+        assert_eq!(fs::read(messages).unwrap(), index);
+    } else {
+        damage(messages);
+        check_degraded(&h, &read, id);
+        damage(segment);
+    }
     let before = files(&h.0);
-    let report = h.run(&read, 0);
+    assert_eq!(h.run(&read, 1), unknown);
+    assert_eq!(files(&h.0), before);
+}
+
+fn check_degraded(h: &Home, read: &str, id: &str) {
+    let before = files(&h.0);
+    let report = h.run(read, 0);
     let version = &report["data"]["versions"][0];
     assert_eq!(version["degradedMessageIndexParts"], json!([0]));
     assert_eq!(version["records"][2]["event"]["item"]["text"], "first");
@@ -345,10 +443,6 @@ fn degraded_index() {
                 .contains("消息索引降级")
     );
     h.run(&format!("thread read b --snapshot {id}"), 1);
-    assert_eq!(files(&h.0), before);
-    fs::remove_file(find(&part.segment)).unwrap();
-    let before = files(&h.0);
-    h.run(&read, 1);
     assert_eq!(files(&h.0), before);
 }
 
@@ -388,4 +482,47 @@ fn cancel() {
         "{body}"
     );
     assert_eq!(files(&h.0), before);
+}
+
+#[test]
+fn offline_denials_are_indistinguishable() {
+    let h = Home::new();
+    h.host_sample("history-default", "first", &["a", "b"], false);
+    h.configure(&["a", "b"], &[]);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    let read = format!("thread read a --snapshot {id}");
+    fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
+    let trap = "#!/bin/sh\n: > \"$HOME/started\"\nexit 1\n";
+    fs::write(h.0.join("codex"), trap).unwrap();
+    let before = files(&h.0);
+    let ok = h.run(&read, 0);
+    let records = ok["data"]["versions"][0]["records"].as_array().unwrap();
+    assert_eq!(records[2]["event"]["item"]["text"], "first");
+    assert!(records.iter().all(|r| r["assets"] == json!([])));
+    let denied = h.run("thread read a --snapshot unknown", 1);
+    assert!(denied.get("data").is_none());
+    assert_eq!(files(&h.0), before);
+    let reject = || {
+        let before = files(&h.0);
+        assert_eq!(h.run(&read, 1), denied);
+        assert_eq!(files(&h.0), before);
+    };
+    let setup = h.0.join(".macaron/setup.json");
+    fs::write(&setup, br#"{"bound":false,"version":2}"#).unwrap();
+    mode(&setup, 0o600);
+    reject();
+    fs::remove_file(setup).unwrap();
+    h.configure(&["b"], &[]);
+    reject();
+    let before = files(&h.0);
+    h.run(&format!("thread read b --snapshot {id}"), 0);
+    assert_eq!(files(&h.0), before);
+    h.configure(&["a", "b"], &[]);
+    let empty = h.0.join(".macaron/identity");
+    fs::rename(&empty, h.0.join("saved")).unwrap();
+    fs::create_dir(&empty).unwrap();
+    mode(&empty, 0o700);
+    reject();
+    assert!(!h.0.join("started").exists() && !h.0.join("source").exists());
 }

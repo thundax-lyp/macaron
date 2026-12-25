@@ -9,6 +9,7 @@
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录。[终端字段复验](#9-2026-12-25-la09-终端字段复验)独立核对轮次、配对、操作结果与附件。[主线复验通过](#10-2026-12-25-la09-主线复验)。[入口整合后两版读回通过](#11-2026-12-25-la09-入口整合复验)。[旧配置断源读回两版通过](#12-2026-12-25-la09-配置整合) | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -143,3 +144,99 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 ### 写入与恢复读回
 
 先用独立进程发布首版，随后通过系统 script 分配伪终端执行第二次备份并取消。进程退出后重读隔离目录全部文件，文件集合和内容与取消前一致，设备引用未推进。降级和拒绝读取均未写回索引或修复段。未验证真实宿主和人工交互、加密解锁或跨设备，正式验收仍受阻。
+
+## 6. 2026-12-25 LA09 Linux 离线读取
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | [QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) TEST-26、[QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) TEST-27、TEST-28 的 Core 与 CLI 补证，[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01) TEST-35 的 Core 与 CLI 读取子集 |
+| 构建 | 基线 e647eaf，含本轮变更的 crates Git 树 b30c95ef89a6599b8ce76f589e560de86ea1ac1d，Linux x86_64，Rust 1.99.1，pnpm 12.15.0，锁定依赖 |
+| 样本 | [CLI 用例](../../../crates/macaron-cli/tests/archive.rs)独立临时 HOME、来源、设备与单项目明文 Local。合成 stdio RPC 两遍采集，预置线程 a 和内嵌图许可，默认遮盖。无真实宿主。[Core 用例](../../../crates/macaron-core/tests/backup.rs)独立设备与 Local，合成两轮和同一 PNG |
+| 对照 | 预置答案 first、second，操作位置 1，CLI 图片 68 字节，Core 以输入 PNG 独立计算引用。比较访问前后文件名和字节，包含发布引用与身份 |
+
+### 执行与复跑
+
+根目录设独立临时 CODEX_HOME，编译和测试并行度各 2。用例自动建样和释放。初版 `unshare -Urn pnpm run test:rust --test archive --test backup` 在独立无外网网络命名空间通过 22 项。分开保留删除和内容损坏两类故障后执行 `pnpm check:rust`、`pnpm build:rust`、上述断网命令和 `pnpm run test:rust`，均退出 0。断网 CLI 8、Core 15 项通过。工作区 141 项通过，含专项，不重复计数。失败 0。App Server 库、CLI 库和二进制单元目标及三包文档测试各 0 项。
+
+### LA09 QRY-01-02
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 断源后按指定版本读标题、问答、轮次、工具和附件 | offline_versions 删除合成程序、来源和比较密钥。独立 JSON 与终端读回两版，标题分别含 first、second，遮盖输入、对应回答、completed 轮次 t、工具配对 [1,1]、结果 sample 和 68 字节引用相符。相同 revision 结果一致 | 本层通过 |
+| 反向 | 离线不创建身份、不调用来源、不混版 | offline_denials_are_indistinguishable 移走来源并放置启动标记探针，正常读退出 0，空身份目录退出 1，未创建来源、标记或身份文件。offline_versions 不同 revision 退出 1，文件不变 | 本层通过 |
+
+### LA09 QRY-04-01
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 目录和续页绑定授权版本 | published_handles_recheck_policy_and_shared_assets 按发布顺序列出两版。打开第二版后旧版单记录续页仍为 first，附件按记录及槽位核对成功 | 本层通过 |
+| 反向 | 跨项目、猜测 ID、旧授权无标题、计数或正文 | 同例切换数据集、设备、项目或取消图片许可，目录与读取拒绝。撤权后目录、打开、旧句柄、附件和续页均拒绝。published_rechecks_during_read_and_on_resume 在读取中撤权拒绝。offline_denials_are_indistinguishable 更改两个项目标识之一、撤销线程或图片时均退出 1，与未知版本错误完全一致，无 data | 本层通过 |
+
+### LA09 BKP-02-01
+
+| 方向 | 预期 | 实测与定位 | 判定 |
+|---|---|---|---|
+| 正向 | 派生索引损坏可降级 | degraded_index、corrupt_index_and_segment 分别删除和改坏消息索引，终端提示降级，JSON 段号 [0] 和 first，均退出 0 | 本层通过 |
+| 反向 | 必需段或附件损坏拒读，不修复 | 同例再删除或改坏必需段，退出 1，结果与未知版本相同。published_rechecks_during_read_and_on_resume 改坏首页附件后，目录、正文、附件和下一页均拒绝。各故障读前后文件一致 | 本层通过 |
+
+### 写入与独立读回
+
+| 操作 | 回执 | 独立读回 | 副作用 |
+|---|---|---|---|
+| 两次合成 `backup --project sync --json` | 均退出 0，不同 snapshotId，各遮盖 1 处 | 来源移除后另启进程执行 `thread read a --snapshot <id>` 及 JSON 形式，结果见上 | 每版立即重复备份均 changed=false，文件相同。断源读取前后文件相同 |
+| Core 两次 publish | 分别取得版本引用 | 重开 Local，目录与两个回执逐一一致 | 撤权测试前后设备与归档文件相同 |
+
+### 限制与复验
+
+仅验证预置许可、协作锁和合成样本。正式配置与快照接入后需复验。未覆盖 RPC 主测、真实宿主、用户与模型独立授权、加密解锁、完整性恢复与基线推进，三项正式验收仍受阻。
+
+## 7. 2026-12-25 LA09 终端回答复验
+
+[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron-cli/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。第 6 轮标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
+
+| 方向 | 预期 | 实测 | 判定 |
+|---|---|---|---|
+| 反向 | 漏打回答必须使 offline_versions 失败 | 临时从终端 stdout 断言输入中过滤含 agentMessage 的行，保留 JSON 入口。根目录两次运行 `unshare -Urn pnpm run test:rust --test archive offline_versions`。旧版 1 项误通过。新样本和断言下 1 项预期失败，退出 101，实际 []，预期 ["first"] | 复现并检出漏答，已撤除过滤 |
+| 正向 | 两版标题独立，终端各有且仅有一条对应回答 | 预置 history-blue 和 history-gold，逐行解析终端事件，筛选 item.type 为 agentMessage 的 item.text，分别得到 ["first"] 和 ["second"]。标题行和 JSON 入口分别核对通过 | 本层通过 |
+
+两次合成备份各退出 0、遮盖 1 处，版本 ID 不同，各自重试 changed=false。删除合成程序、来源目录和比较密钥，另启进程按 ID 执行 `thread read a --snapshot <id>` 及 JSON 形式，读回如上，轮次、工具、附件和遮盖对照同第 6 轮，读取前后文件名和字节一致。
+
+撤除注入后，根目录 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup` 和 `pnpm run test:rust` 均退出 0。断网 CLI 8、Core 15 项通过，工作区共 141 项通过，含专项，失败 0。App Server 库、CLI 库与二进制单元目标和三包文档测试各 0 项。其余 CLI 样本标题改为 history-default，拒绝响应不含该标题。[QRY-04-01](#la09-qry-04-01) 和 [BKP-02-01](#la09-bkp-02-01) 正反断言复跑通过。仍缺正式配置、真实宿主、解锁和 RPC 主测，正式验收受阻。
+
+## 8. 2026-12-25 LA09 目录读取复验
+
+基于 3aaa9be，最终 crates Git 树 `696b5bff793c2accf0438ceb46687cd848bc7997`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的 Linux x86_64、工具链、隔离和并行度 2，CLI 样本沿用[第 7 轮](#7-2026-12-25-la09-终端回答复验)。新增 [published_list_reads_catalog_once_and_rechecks_head](../../../crates/macaron-core/tests/backup.rs)，在 Local 适配器外记录 get 的键和 read_ref 的结果，按发布引用所指的键统计完整目录读取次数。
+
+| 场景 | 预期 | 实测与判定 |
+|---|---|---|
+| QRY-01-02 正向 | 每次列举读取一次完整目录，发布顺序不变 | 合成 reply-0 至 reply-4 逐版发布。每次用独立 Local 读回，1 至 5 版均按回执顺序返回，完整目录各读 1 次，发布引用各读 2 次且前后一致。断源终端及 JSON 两版对照同第 7 轮，通过 |
+| QRY-04-01 反向 | 授权或发布引用变化时不返回部分目录 | 读取目录及首个清单后撤权，返回 Denied，对象读取止于 2 次。另一次列举中发布 next，返回 Denied，重开独立读回共 6 版。跨项目与旧句柄拒绝同[第 6 轮](#la09-qry-04-01)，通过 |
+| BKP-02-01 正反 | 保留降级和拒读 | [索引、段与附件断言](#la09-bkp-02-01)复跑通过，损坏附件时列举仍拒绝。原故障样本与 CLI 离线读取前后文件对照一致 |
+
+根目录执行 `unshare -Urn pnpm run test:rust --test backup published_list`，旧实现首版实际 4 次，预期 1 次，1 项失败，退出 101。修复后同命令 1 项通过。补入列举中撤权断言后执行 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup`、`pnpm run test:rust` 均退出 0。断网 CLI 8、Core 16 项通过，工作区共 142 项通过，含专项，失败 0，零测试目标同第 6 轮共 6 个。只测目录读取次数，正文和附件仍逐版校验。正式配置、RPC、真实宿主、解锁和恢复缺口不变，正式验收仍受阻。
+
+## 9. 2026-12-25 LA09 终端字段复验
+
+[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron-cli/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)隔离与工具链、[第 7 轮](#7-2026-12-25-la09-终端回答复验)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
+
+| 方向 | 预期 | 实测与判定 |
+|---|---|---|
+| 正向 | 终端和 JSON 分别与合成输入一致 | 两次备份各退出 0、遮盖 1 处，版本不同，重试 changed=false。移除合成程序、来源和比较密钥后，分别启动独立进程按 ID 读回，两种格式均退出 0。逐行解析终端标签后的 JSON 和三条事件，两版各有一轮 t，状态 completed，配对 [1,1]，位置 1 的 commandExecution 输出 sample。遮盖问题、标题和回答符合第 7 轮，文件名与内容读前读后相同。本层通过 |
+| 正向 | 每版仅一条终端附件引用，指向预置 PNG | 两版均为线程 a、轮次 t、条目 u、路径 /content/1/url、Inline、source_key 为空。长度 68 字节，SHA-256 与样本经 `base64 -d \| sha256sum` 独立计算的 `431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460` 一致。本层通过 |
+| 反向 | JSON 正确时仍能检出终端错误 | 仅在测试解析前逐次替换终端 stdout，将 completed 改为 wrong、[1,1] 改为 [0,1]、sample 改为 wrong、68 改为 69。四次各在对应断言失败 1 项，退出 101。全部撤除后文件摘要与注入前一致 |
+
+根目录设独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。专项 `unshare -Urn pnpm run test:rust --test archive offline_versions` 初查用空数组对照已有附件，1 项预期失败，补全样本后两次各 1 项通过。以上四次注入使用同一命令。最终 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup`、`pnpm run test:rust` 均通过。断网 CLI 8、Core 16 项通过。工作区含专项共 142 项通过、0 失败，owned_service 留给 TypeScript 生命周期测试，忽略 1 项，零测试目标同第 6 轮共 6 个。用例自动回收合成目录。生产代码未改，[第 8 轮](#8-2026-12-25-la09-目录读取复验)目录、授权与损坏断言复跑通过。未验证正式配置、真实宿主、RPC 主测和加密解锁，正式验收仍受阻。
+
+## 10. 2026-12-25 LA09 主线复验
+
+QRY-01-02 / TEST-26，沿用[第 9 轮](#9-2026-12-25-la09-终端字段复验)的 offline_versions。合入 875bec1 后断网、断源，独立进程读回两版标题、问答、轮次、工具结果和附件摘要均相符，错误 revision 拒绝，文件不变。Linux 本层通过。[构建与执行记录](BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)共用同一轮。正式配置、真实宿主、RPC 和解锁仍待验证。
+
+## 11. 2026-12-25 LA09 入口整合复验
+
+QRY-01-02 / TEST-26，共用[构建、命令和计数](QRY-04-VERIFICATION.md#4-2026-12-25-la09-独立撤销线程授权)。合入 3534608 后按[第 9 轮](#9-2026-12-25-la09-终端字段复验)断网断源读回两版，终端和 JSON 的标题、问答、轮次、工具配对、结果和 PNG 引用与独立样本一致。错误 revision 拒读，文件不变。Linux 本层通过。原 CLI 线程撤权样本同时撤销图片许可，独立结论见本轮共用记录。仍缺正式配置、真实宿主、RPC 和解锁验证。
+
+## 12. 2026-12-25 LA09 配置整合
+
+QRY-01-02 / TEST-26，按第 9 轮合成样本备份并移除来源、合成程序及比较密钥。独立进程断网按两版 ID 读回，终端与 JSON 的标题、问答、轮次、工具配对和结果、PNG 引用均符合预期。相同 revision 成功，错误 revision 拒读。读前后文件一致。Linux 本层通过，正式配置、解锁、真实宿主和 RPC 仍待验证。本轮共用[构建、隔离、命令和计数](QRY-04-VERIFICATION.md#5-2026-12-25-la09-配置隔离)。

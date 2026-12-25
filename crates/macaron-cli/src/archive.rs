@@ -3,14 +3,15 @@
 use crate::Request;
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
-    backup, capture,
+    backup,
+    backup::published::Published,
+    capture,
     identity::Device,
     local::Local,
     objects::ObjectRef,
     provider::{Client, StdioServer, Transport},
-    reader::{self, Access},
+    reader,
     review_a::Decision,
-    segments::Source,
     storage,
 };
 use serde_json::{json, Value};
@@ -128,6 +129,11 @@ fn decide(req: &Request, notice: &macaron_core::review_a::Notice) -> Decision {
     }
     Decision::Confirm
 }
+fn legacy_only(dir: &Path) -> Option<()> {
+    // As in setup, conflicting configuration must never imply a legacy grant.
+    (dir.join("setup.json").symlink_metadata().err()?.kind() == io::ErrorKind::NotFound)
+        .then_some(())
+}
 fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     // Canonical encoding rejects duplicate keys as well as ambiguous settings.
     let canonical = c.to_string();
@@ -152,14 +158,14 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     }
     Some(())
 }
-fn execute(req: &Request) -> Option<Value> {
+fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let publish = req.command == "backup";
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && values == &["mask"] => (),
-            "snapshot" if !publish => (),
+            "snapshot" | "revision" if !publish => (),
             _ => return None,
         }
     }
@@ -179,8 +185,10 @@ fn execute(req: &Request) -> Option<Value> {
     if publish {
         lock.try_lock().ok()?
     } else {
-        lock.try_lock_shared().ok()?
+        lock.try_lock_shared().ok()?;
+        *guard = Some(lock);
     }
+    legacy_only(&dir)?;
     private(&path, owner, false)?;
     let raw = fs::read(&path).ok()?;
     let c: Value = serde_json::from_slice(&raw).ok()?;
@@ -263,31 +271,21 @@ fn execute(req: &Request) -> Option<Value> {
     if !publish {
         let thread = req.positional[0];
         let snapshot = req.options["snapshot"][0];
-        let version = backup::versions(&store, &scope)
-            .ok()?
-            .into_iter()
-            .find(|v| v.snapshot == snapshot)?;
-        let (_, info) = backup::metadata(&store, &scope, &version, thread).ok()?;
-        let source = Source {
-            thread: thread.into(),
-            snapshot: snapshot.into(),
-            revision: snapshot.into(),
-        };
-        let history = reader::read(&store, &source, |_| {
-            if !current() {
-                return Err(Access::Denied);
-            }
-            backup::locate(&store, &scope, &version, thread).map_err(|_| Access::Denied)
-        })
-        .ok()?;
-        if !history.gaps.is_empty()
-            || (!images.contains(&thread) && history.records.iter().any(|r| !r.assets.is_empty()))
+        if req
+            .options
+            .get("revision")
+            .is_some_and(|v| v != &[snapshot])
         {
             return None;
         }
+        let view = Published::new(&store, scope, &images, &current);
+        let (_, opened) = view.open(thread, snapshot).ok()?;
+        let info = opened.info;
+        let history = opened.reading;
         return Some(json!({"success":true,"data":{
-            "threadId":thread,"title":info.title,"projectId":sync,"updatedAt":null,
-            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[version.device],
+            "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":null,
+            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device.source().id().to_string()],
+                         "turns":info.turns,"tools":history.tools,
                          "degradedMessageIndexParts":history.degraded,
                          "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
         }}));
@@ -385,7 +383,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     if !matches!(req.command, "backup" | "thread read") {
         return Err("不支持的归档请求");
     }
-    let mut report = execute(&req)
+    let mut guard = None;
+    let mut report = execute(&req, &mut guard)
         .ok_or("操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。")?;
     report["schemaVersion"] = json!(1);
     if req.options.contains_key("json") {
@@ -396,6 +395,19 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             "会话 {}  快照 {}",
             data["threadId"], data["versions"][0]["snapshotId"]
         );
+        println!("标题 {}", data["title"]);
+        for field in ["turns", "tools"] {
+            if let Some(entries) = data["versions"][0][field].as_array() {
+                let label = if field == "turns" {
+                    "轮次"
+                } else {
+                    "工具配对"
+                };
+                for entry in entries {
+                    println!("{label} {entry}");
+                }
+            }
+        }
         let degraded = &data["versions"][0]["degradedMessageIndexParts"];
         if degraded != &json!([]) {
             println!("消息索引降级，已读取校验通过的历史。受影响分段 {degraded}")
@@ -445,6 +457,7 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     lock.try_lock_shared().ok()?;
     let owner = lock.metadata().ok()?.uid();
     let path = dir.join("local.json");
+    legacy_only(&dir)?;
     private(&path, owner, false)?;
     let raw = fs::read(path).ok()?;
     let c: Value = serde_json::from_slice(&raw).ok()?;
