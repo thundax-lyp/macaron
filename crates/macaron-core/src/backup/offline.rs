@@ -216,7 +216,15 @@ pub(super) fn pending_ids(dir: &Path, sync: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
-    let mut state = State::load(dir, Some(sync))?;
+    if absent(&dir.join("offline.json")).ok()? {
+        return Some(());
+    }
+    // A different project can own the single pending reading question.
+    // Its request is independent of this publication decision.
+    let mut state = State::load(dir, None)?;
+    if state.scope["project"]["syncId"] != sync {
+        return Some(());
+    }
     if state
         .pending
         .as_ref()

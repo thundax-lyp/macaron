@@ -27,6 +27,14 @@ impl Drop for Temp {
 #[test]
 #[ignore = "requires official macOS app-server and sandbox-exec"]
 fn two_versions() {
+    exercise(false)
+}
+#[test]
+#[ignore = "requires official macOS app-server"]
+fn other_project_cancel() {
+    exercise(true)
+}
+fn exercise(other_project: bool) {
     let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
     let base = Temp(
         env::temp_dir()
@@ -175,6 +183,43 @@ fn two_versions() {
         let r = run(args, 1);
         assert!(r.get("data").is_none() && r.get("results").is_none())
     };
+    if other_project {
+        let mut bind_b = vec!["project", "bind", text(&projects[1]), b.to_str().unwrap()];
+        let choice = answer(&run(&bind_b, 1), 0, "bind");
+        bind_b.extend(["--confirm", &choice]);
+        let selected_b = run(&bind_b, 0);
+        let other = text(&selected_b["data"]["syncId"]);
+        let a_prompt = run(&backup, 1);
+        assert_eq!(a_prompt["confirmations"][1]["subject"], "offlineRead");
+        let state = dir.join("offline.json");
+        let saved = fs::read(&state).unwrap();
+        let empty = files(&target);
+        for action in ["cancel", "defer"] {
+            let prompt = run(&["backup", "--project", other], 1);
+            assert_eq!(prompt["confirmations"].as_array().unwrap().len(), 1);
+            let r = run(
+                &[
+                    "backup",
+                    "--project",
+                    other,
+                    "--confirm",
+                    &answer(&prompt, 0, action),
+                ],
+                1,
+            );
+            assert_eq!(r["data"]["published"], false);
+            assert_eq!(r["data"]["offlineRead"], "unchanged");
+            assert!(text(&r["error"]).contains(if action == "cancel" {
+                "取消"
+            } else {
+                "暂缓"
+            }));
+            assert_eq!(files(&target), empty);
+            assert_eq!(fs::read(&state).unwrap(), saved);
+            denied(&list);
+        }
+        return;
+    }
     for action in ["cancel", "defer"] {
         let q = run(&backup, 1);
         run(
