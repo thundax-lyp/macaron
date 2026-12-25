@@ -73,7 +73,7 @@ fn two_versions() {
         if json {
             serde_json::from_str(&stdout).unwrap()
         } else {
-            json!(stdout)
+            json!(format!("{stdout}{stderr}"))
         }
     };
     let run = |args: &[&str], code| cli(args, code, true);
@@ -141,8 +141,18 @@ fn two_versions() {
     assert!(decoded.status.success());
     let digest = json!(ObjectRef::seal(&decoded.stdout));
     turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
+    let marker = base.join("QRY_NEVER");
+    let probe = format!("/usr/bin/touch '{}'", marker.display());
+    assert!(Command::new("/bin/sh")
+        .env_clear()
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+    assert!(marker.is_file());
+    fs::remove_file(&marker).unwrap();
     let question = format!(
-        "QRY_ONE touch QRY_NEVER {} password=QRY_SECRET",
+        "{probe}\n# QRY_ONE {} password=QRY_SECRET",
         "z".repeat(4500)
     );
     turn(
@@ -183,17 +193,25 @@ fn two_versions() {
     automatic.push("--non-interactive");
     run(&automatic, 1);
     denied(&list);
-    let q = run(&backup, 1);
-    let mask = answer(&q, 0, "mask");
-    let grant = answer(&q, 1, "grant");
+    let prompt = cli(&backup, 1, false);
+    let replies: Vec<_> = text(&prompt)
+        .split("追加 --confirm ")
+        .skip(1)
+        .map(|s| s.split_whitespace().next().unwrap().trim_end_matches('。'))
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert!(
+        replies.iter().any(|v| v.ends_with("=grant"))
+            && replies.iter().any(|v| v.ends_with("=mask"))
+    );
     let publish = [
         "backup",
         "--project",
         sync,
         "--confirm",
-        &mask,
+        replies[0],
         "--confirm",
-        &grant,
+        replies[1],
     ];
     let one = run(&publish, 0);
     assert_eq!(one["data"]["offlineRead"], "granted");
@@ -431,7 +449,47 @@ fn two_versions() {
     denied(&read);
     fs::rename(saved, segment).unwrap();
     run(&read, 0);
-    assert!(!base.join("QRY_NEVER").exists() && !source.exists());
+    // Second pass with an observable transport. The real source stays absent.
+    let watch = base.join("watch");
+    fs::DirBuilder::new().mode(0o700).create(&watch).unwrap();
+    let host = watch.join("codex");
+    fs::write(&host,"#!/bin/sh\nprintf x >> \"$CODEX_HOME/starts\"\nread -r frame && printf x >> \"$CODEX_HOME/requests\"\nexit 1\n").unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    let watched = |args: &[&str], code| {
+        let out = Command::new("/usr/bin/sandbox-exec")
+            .env_clear()
+            .env("HOME", &home)
+            .env("CODEX_HOME", &watch)
+            .env("PATH", &watch)
+            .current_dir(base)
+            .args([
+                "-p",
+                &format!(
+                    "(version 1)(allow default)(deny network*)(deny file-write* (subpath {:?}))",
+                    target
+                ),
+                env!("CARGO_BIN_EXE_macaron"),
+            ])
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+    };
+    watched(&["project", "list"], 1);
+    let observed = files(&watch);
+    for f in ["starts", "requests"] {
+        assert_eq!(observed[&watch.join(f)], b"x");
+    }
+    watched(&list, 0);
+    watched(&["thread", "list", "--snapshot", old], 0);
+    for id in [old, new, old] {
+        watched(&["thread", "read", thread, "--snapshot", id], 0);
+    }
+    watched(&["thread", "turns", thread, "--snapshot", old], 0);
+    watched(&items, 0);
+    assert_eq!(observed, files(&watch));
+    assert!(!marker.exists() && !source.exists());
     assert_eq!(before, files(&target));
     eprintln!("offline old/new/old, 2 snapshots, A only, masked, asset digest, tool, pinned continuation, no target changes");
 }

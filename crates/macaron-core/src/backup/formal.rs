@@ -142,6 +142,9 @@ impl Selection<'_> {
             [(_, "mask"), second] if matches!(second.1, "grant" | "cancel" | "defer") => {
                 (&answer[..1], Some(*second))
             }
+            [first, (_, "mask")] if matches!(first.1, "grant" | "cancel" | "defer") => {
+                (&answer[1..], Some(*first))
+            }
             [_, _, ..] => return None,
             _ => (answer, None),
         };
