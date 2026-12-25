@@ -173,3 +173,193 @@ impl Transport for Observed {
         self.0.close()
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "set LA03_CODEX to official binary >= 0.179"]
+fn bind_local() {
+    use macaron_core::setup::{select, Outcome, Selection};
+    let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
+    let base = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(Uuid::new_v4().to_string());
+    let home = base.join("private");
+    let source = base.join("source");
+    let target = base.join("store");
+    let roots = [base.join("a"), base.join("b")];
+    for path in [&home, &source, &target, &roots[0], &roots[1]] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(path)
+            .unwrap();
+    }
+    let mut s = StdioServer::spawn(&program, &source).unwrap();
+    rpc(
+        &mut s,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+    );
+    s.send(json!({"method":"initialized"})).unwrap();
+    for (n, path) in roots.iter().enumerate() {
+        fs::write(path.join("marker"), [n as u8]).unwrap();
+        rpc(
+            &mut s,
+            n as u64 + 1,
+            "project/create",
+            json!({"name":"same","roots":[{"path":path}],"idempotencyKey":Uuid::new_v4().to_string()}),
+        );
+    }
+    let cli = |args: &[&str], code: i32| {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("CODEX_HOME", &source)
+            .env("PATH", program.parent().unwrap())
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{v}");
+        v
+    };
+    let token = |v: Value| v["confirmations"][0]["id"].as_str().unwrap().to_string();
+    let mut setup = vec![
+        "setup",
+        "--storage",
+        "local",
+        "--path",
+        target.to_str().unwrap(),
+        "--encrypted",
+        "false",
+    ];
+    let save = format!("{}=save", token(cli(&setup, 1)));
+    setup.extend(["--confirm", &save]);
+    assert_eq!(cli(&setup, 0)["data"]["bound"], false);
+    let rows = cli(&["project", "list"], 0);
+    let item = &rows["data"]["items"][0];
+    let id = item["id"].as_str().unwrap();
+    let path = item["roots"][0].as_str().unwrap();
+    let other = rows["data"]["items"][1]["roots"][0].as_str().unwrap();
+    let snapshot = |p: &std::path::Path| {
+        fs::read_dir(p)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let repo = snapshot(&target);
+    let identity = home.join(".macaron/identity");
+    let before = snapshot(&identity);
+    let bind = ["project", "bind", id, path];
+    let old = token(cli(&bind, 1));
+    let reply = |answer: &str, code| cli(&["project", "bind", id, path, "--confirm", answer], code);
+    let cancel = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("CODEX_HOME", base.join("offline"))
+        .env("PATH", "")
+        .args(bind)
+        .args(["--confirm", &format!("{old}=cancel"), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(1));
+    assert!(String::from_utf8(cancel.stdout)
+        .unwrap()
+        .contains("已暂缓绑定"));
+    assert!(!base.join("offline").exists());
+    reply(&format!("{old}=bind"), 1);
+    assert_eq!(cli(&["setup"], 0)["data"]["bound"], false);
+    let old = token(cli(&bind, 1));
+    let b = rows["data"]["items"][1]["id"].as_str().unwrap();
+    token(cli(&["project", "bind", b, other], 1));
+    reply(&format!("{old}=bind"), 1);
+    assert_eq!(cli(&["setup"], 0)["data"]["bindings"], json!([]));
+    let old = token(cli(&bind, 1));
+    cli(&["project", "bind", b, path], 1);
+    reply(&format!("{old}=bind"), 1);
+    assert_eq!(cli(&["setup"], 0)["data"]["bindings"], json!([]));
+    cli(&["project", "bind", id, other], 1);
+    cli(&["project", "bind", id, path, other], 1);
+    for (wrong_id, wrong_path) in [(id, other), ("unknown", path)] {
+        let answer = format!("{}=bind", token(cli(&bind, 1)));
+        cli(
+            &[
+                "project",
+                "bind",
+                wrong_id,
+                wrong_path,
+                "--confirm",
+                &answer,
+            ],
+            1,
+        );
+        reply(&answer, 1);
+        assert_eq!(cli(&["setup"], 0)["data"]["bindings"], json!([]));
+    }
+    let old = token(cli(&bind, 1));
+    let moved = base.join("moved");
+    fs::rename(path, &moved).unwrap();
+    reply(&format!("{old}=bind"), 1);
+    assert!(!std::path::Path::new(path).exists());
+    fs::rename(&moved, path).unwrap();
+    let old = token(cli(&bind, 1));
+    fs::rename(path, &moved).unwrap();
+    fs::create_dir(path).unwrap();
+    reply(&format!("{old}=bind"), 1);
+    assert_eq!(snapshot(&identity), before);
+    fs::remove_dir(path).unwrap();
+    fs::rename(&moved, path).unwrap();
+    let answer = format!("{}=bind", token(cli(&bind, 1)));
+    let lock = fs::File::open(home.join(".macaron")).unwrap();
+    lock.try_lock().unwrap();
+    reply(&answer, 1);
+    drop(lock);
+    let data = reply(&answer, 0)["data"].clone();
+    let sync = data["syncId"].as_str().unwrap();
+    assert_eq!(data["collectionAuthorized"], false);
+    reply(&answer, 1);
+    assert_eq!(cli(&bind, 0)["data"], data);
+    let saved = cli(&["setup"], 0);
+    assert_eq!(
+        saved["data"]["bindings"],
+        json!([{"syncId":sync,"nativeProject":id,"roots":[path]}])
+    );
+    let project = macaron_core::capture::Candidate {
+        id: id.into(),
+        name: "same".into(),
+        roots: vec![path.into()],
+    };
+    let check = |sync: &str| {
+        select(
+            &home,
+            &source,
+            macaron_cli::archive::key,
+            Selection {
+                project: &project,
+                sync: Some(sync),
+                answer: None,
+            },
+        )
+    };
+    assert!(matches!(check(sync),Ok(Outcome::Saved(v)) if v==data));
+    assert!(check("unknown").is_err());
+    cli(&["backup", "--project", sync], 1);
+    cli(&["backup", "--project", sync, "--thread", "other"], 2);
+    cli(&["backup", "--project", sync, "--project", "other"], 1);
+    assert_eq!(snapshot(&target), repo);
+    for (n, path) in roots.iter().enumerate() {
+        assert_eq!(
+            snapshot(path).into_values().collect::<Vec<_>>(),
+            vec![vec![n as u8]]
+        );
+    }
+    assert!(!home.join(".macaron/local.json").exists());
+    drop(s);
+    fs::remove_dir_all(base).unwrap();
+}
