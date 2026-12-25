@@ -9,7 +9,7 @@
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
-| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过 | 补正式配置、RPC 与解锁 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录 | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -204,3 +204,15 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 两次合成备份各退出 0、遮盖 1 处，版本 ID 不同，各自重试 changed=false。删除合成程序、来源目录和比较密钥，另启进程按 ID 执行 `thread read a --snapshot <id>` 及 JSON 形式，读回如上，轮次、工具、附件和遮盖对照同第 6 轮，读取前后文件名和字节一致。
 
 撤除注入后，根目录 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup` 和 `pnpm run test:rust` 均退出 0。断网 CLI 8、Core 15 项通过，工作区共 141 项通过，含专项，失败 0。App Server 库、CLI 库与二进制单元目标和三包文档测试各 0 项。其余 CLI 样本标题改为 history-default，拒绝响应不含该标题。[QRY-04-01](#la09-qry-04-01) 和 [BKP-02-01](#la09-bkp-02-01) 正反断言复跑通过。仍缺正式配置、真实宿主、解锁和 RPC 主测，正式验收受阻。
+
+## 8. 2026-12-25 LA09 目录读取复验
+
+基于 3aaa9be，最终 crates Git 树 `696b5bff793c2accf0438ceb46687cd848bc7997`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的 Linux x86_64、工具链、隔离和并行度 2，CLI 样本沿用[第 7 轮](#7-2026-12-25-la09-终端回答复验)。新增 [published_list_reads_catalog_once_and_rechecks_head](../../../crates/macaron-core/tests/backup.rs)，在 Local 适配器外记录 get 的键和 read_ref 的结果，按发布引用所指的键统计完整目录读取次数。
+
+| 场景 | 预期 | 实测与判定 |
+|---|---|---|
+| QRY-01-02 正向 | 每次列举读取一次完整目录，发布顺序不变 | 合成 reply-0 至 reply-4 逐版发布。每次用独立 Local 读回，1 至 5 版均按回执顺序返回，完整目录各读 1 次，发布引用各读 2 次且前后一致。断源终端及 JSON 两版对照同第 7 轮，通过 |
+| QRY-04-01 反向 | 授权或发布引用变化时不返回部分目录 | 读取目录及首个清单后撤权，返回 Denied，对象读取止于 2 次。另一次列举中发布 next，返回 Denied，重开独立读回共 6 版。跨项目与旧句柄拒绝同[第 6 轮](#la09-qry-04-01)，通过 |
+| BKP-02-01 正反 | 保留降级和拒读 | [索引、段与附件断言](#la09-bkp-02-01)复跑通过，损坏附件时列举仍拒绝。原故障样本与 CLI 离线读取前后文件对照一致 |
+
+根目录执行 `unshare -Urn pnpm run test:rust --test backup published_list`，旧实现首版实际 4 次，预期 1 次，1 项失败，退出 101。修复后同命令 1 项通过。补入列举中撤权断言后执行 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup`、`pnpm run test:rust` 均退出 0。断网 CLI 8、Core 16 项通过，工作区共 142 项通过，含专项，失败 0，零测试目标同第 6 轮共 6 个。只测目录读取次数，正文和附件仍逐版校验。正式配置、RPC、真实宿主、解锁和恢复缺口不变，正式验收仍受阻。

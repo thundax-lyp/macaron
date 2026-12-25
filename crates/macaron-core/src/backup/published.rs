@@ -1,6 +1,8 @@
 //! Read-only, single-project Local view. Neither a snapshot ID nor a cursor
 //! confers authority. Keep the trusted binding locked through response delivery.
-use super::{load, locate, metadata, source, versions, Scope, ThreadInfo};
+use super::{
+    catalog_at, load, locate, member_grant, metadata, source, versions, Grant, Scope, ThreadInfo,
+};
 use crate::{
     objects::{AssetRef, Record, VersionRef},
     reader::{self, Access, Reading},
@@ -72,22 +74,49 @@ impl<'a> Published<'a> {
     /// Oldest first. Never expose project-wide counts or skipped members.
     /// Validate content before revealing even the existence of a version.
     pub fn list(&self, thread: &str) -> Result<Vec<String>, Access> {
+        self.check(thread)?;
+        let name = self.scope.name().map_err(|_| Access::Denied)?;
+        let head = self.store.read_ref(&name).map_err(|_| Access::Denied)?;
+        let catalog = catalog_at(self.store, &self.scope, &head).map_err(|_| Access::Denied)?;
         let mut ids = Vec::new();
-        for version in self.catalog(thread)? {
+        for version in catalog.versions {
             self.check(thread)?;
             let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
-            if snapshot.members.iter().any(|m| m.thread == thread) {
-                let handle = Handle {
-                    view: self,
-                    thread: thread.into(),
-                    version,
-                };
-                handle.read()?;
-                ids.push(handle.version.snapshot);
+            if let Some(member) = snapshot.members.into_iter().find(|m| m.thread == thread) {
+                let grant = member_grant(&version, member);
+                self.read_version(thread, &version, || Ok(grant.clone()))?;
+                ids.push(version.snapshot);
             }
+        }
+        // Immutable member pins are valid only for this observed publication.
+        self.check(thread)?;
+        if self.store.read_ref(&name).map_err(|_| Access::Denied)? != head {
+            return Err(Access::Denied);
         }
         self.check(thread)?;
         Ok(ids)
+    }
+
+    fn read_version(
+        &self,
+        thread: &str,
+        version: &VersionRef,
+        resolve: impl Fn() -> Result<Grant, Access>,
+    ) -> Result<Reading, Access> {
+        let requested = source(thread, &version.snapshot);
+        let reading = reader::read(self.store, &requested, |_| {
+            self.check(thread)?;
+            resolve()
+        })
+        .map_err(|_| Access::Denied)?;
+        if !reading.gaps.is_empty()
+            || (!self.images.contains(&thread)
+                && reading.records.iter().any(|r| !r.assets.is_empty()))
+        {
+            return Err(Access::Denied);
+        }
+        self.check(thread)?;
+        Ok(reading)
     }
 
     /// Resolve and read in one operation for the CLI. The returned handle
@@ -115,19 +144,9 @@ impl Handle<'_> {
         view.check(thread)?;
         let (_, info) =
             metadata(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)?;
-        let requested = source(thread, &self.version.snapshot);
-        let reading = reader::read(view.store, &requested, |_| {
-            view.check(thread)?;
+        let reading = view.read_version(thread, &self.version, || {
             locate(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)
-        })
-        .map_err(|_| Access::Denied)?;
-        if !reading.gaps.is_empty()
-            || (!view.images.contains(&thread)
-                && reading.records.iter().any(|r| !r.assets.is_empty()))
-        {
-            return Err(Access::Denied);
-        }
-        view.check(thread)?;
+        })?;
         Ok(History { info, reading })
     }
 

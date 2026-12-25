@@ -248,6 +248,14 @@ impl Scope<'_> {
 
 fn catalog(store: &dyn ObjectStore, scope: &Scope) -> Result<Catalog> {
     let head = store.read_ref(&scope.name()?)?;
+    catalog_at(store, scope, &head)
+}
+
+fn catalog_at(
+    store: &dyn ObjectStore,
+    scope: &Scope,
+    head: &crate::storage::Reference,
+) -> Result<Catalog> {
     let data = store.get(&head.object)?;
     if ObjectRef::seal(&data).key() != head.object {
         return Err(Error::Invalid);
@@ -330,11 +338,15 @@ pub fn locate(
     thread: &str,
 ) -> Result<Grant> {
     let (_, member) = resolve(store, scope, version, thread)?;
-    Ok(Grant {
-        source: source(thread, &version.snapshot),
+    Ok(member_grant(version, member))
+}
+
+fn member_grant(version: &VersionRef, member: Member) -> Grant {
+    Grant {
+        source: source(&member.thread, &version.snapshot),
         pin: Pin::Receipt(member.receipt),
         gaps: vec![],
-    })
+    }
 }
 
 fn resolve(
