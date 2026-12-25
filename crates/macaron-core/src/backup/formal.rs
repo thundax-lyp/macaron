@@ -31,7 +31,7 @@ impl Selection<'_> {
         answer: &[(&str, &str)],
         redaction: Option<&str>,
     ) -> Option<Value> {
-        self.execute(connect, answer, redaction, None)
+        self.execute(connect, answer, redaction, None, true)
     }
     pub fn execute<T: Transport>(
         &self,
@@ -39,7 +39,11 @@ impl Selection<'_> {
         answer: &[(&str, &str)],
         redaction: Option<&str>,
         bound: Option<&offline::Binding>,
+        allow_reading: bool,
     ) -> Option<Value> {
+        if !allow_reading && answer.len() > 1 {
+            return None;
+        }
         let Self {
             home,
             source,
@@ -344,7 +348,9 @@ impl Selection<'_> {
             let token = ticket.as_str();
             if answer != [(token, "mask")] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
-                    offline::discard(&dir, sync, token)?;
+                    if allow_reading {
+                        offline::discard(&dir, sync, token)?;
+                    }
                     let reason = if answer[0].1 == "cancel" {
                         "已取消，未发布。"
                     } else {
@@ -361,14 +367,17 @@ impl Selection<'_> {
                     .collect::<Vec<_>>();
                 let mut report = json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
                     "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
-                if let Some(q) = offline::offer(&dir, sync, token) {
+                if let Some(q) = allow_reading
+                    .then(|| offline::offer(&dir, sync, token, bound.is_some()))
+                    .flatten()
+                {
                     report["confirmations"].as_array_mut()?.push(q)
                 }
                 return Some(report);
             }
             if let Some(second) = reading {
-                approval = offline::approve(&dir, sync, token, second);
-            } else {
+                approval = offline::approve(&dir, sync, token, bound.is_some(), second);
+            } else if allow_reading {
                 offline::discard(&dir, sync, token);
             }
             let intent = batch(token)?;

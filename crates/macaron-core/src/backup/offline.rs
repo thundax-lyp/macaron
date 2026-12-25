@@ -29,6 +29,8 @@ struct State {
     scope: Value,
     epoch: Uuid,
     granted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rpc: bool,
     pending: Option<Pending>,
 }
 
@@ -86,6 +88,7 @@ impl State {
                 scope: scope(dir, sync?)?,
                 epoch: Uuid::new_v4(),
                 granted: false,
+                rpc: false,
                 pending: None,
             });
         }
@@ -129,12 +132,17 @@ impl State {
         });
         self.save(dir)?;
         let c = &self.scope;
+        let (action, channel) = match action {
+            "rpc" => ("grant", "CLI 和获授权的本机数据 RPC"),
+            "revoke" => ("revoke", "CLI 和本机数据 RPC"),
+            _ => ("grant", "仅 CLI，不含 RPC"),
+        };
         let verb = if action == "grant" {
             "授权"
         } else {
             "撤销"
         };
-        let question=format!("{}本机离线阅读？用户 {} 本机设备 {} 仓库 {} 数据集 {} 来源设备 {} 绑定项目 {}。覆盖已发布和后续全部默认遮盖版本的标题、问答、操作、工具结果和附件引用。不含原始附件、未遮盖原文、模型或 RPC。默认不变，五分钟有效。",verb,c["uid"],c["setup"]["device"],c["setup"]["target"],c["setup"]["dataset"],c["setup"]["device"],c["project"]);
+        let question=format!("{}本机离线阅读（{channel}）？用户 {} 本机设备 {} 仓库 {} 数据集 {} 来源设备 {} 绑定项目 {}。覆盖已发布和后续全部默认遮盖版本的标题、问答、操作、工具结果和附件引用。不含原始附件、未遮盖原文、模型或远程接口。默认不变，五分钟有效。",verb,c["uid"],c["setup"]["device"],c["setup"]["target"],c["setup"]["dataset"],c["setup"]["device"],c["project"]);
         Some(
             json!({"id":id,"subject":"offlineRead","question":question,"options":[{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"},{"value":action,"label":verb}]}),
         )
@@ -157,18 +165,20 @@ impl State {
         if now()?.checked_sub(p.issued)? >= 300 {
             return None;
         }
+        let choice = if action == "rpc" { "grant" } else { action };
         match answer.1 {
             "cancel" | "defer" => Some(false),
-            v if v == action => Some(true),
+            v if v == choice => Some(true),
             _ => None,
         }
     }
-    fn set(&mut self, dir: &Path, grant: bool) -> Option<()> {
+    fn set(&mut self, dir: &Path, grant: bool, rpc: bool) -> Option<()> {
         if Self::load(dir, None)? != *self {
             return None;
         }
         self.epoch = Uuid::new_v4();
         self.granted = grant;
+        self.rpc = grant && rpc;
         self.save(dir)
     }
 }
@@ -192,7 +202,7 @@ pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -
             report["error"] = json!("请确认本机阅读范围。");
         }
         [answer] => match s.consume(&dir, action, None, *answer) {
-            Some(true) if s.set(&dir, action == "grant").is_some() => {
+            Some(true) if s.set(&dir, action == "grant", s.rpc).is_some() => {
                 return Some(result(if action == "grant" {
                     "granted"
                 } else {
@@ -236,25 +246,26 @@ pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
     }
     Some(())
 }
-pub(super) fn offer(dir: &Path, sync: &str, token: &str) -> Option<Value> {
+pub(super) fn offer(dir: &Path, sync: &str, token: &str, rpc: bool) -> Option<Value> {
     let mut s = State::load(dir, Some(sync))?;
-    if s.granted {
+    if s.granted && (!rpc || s.rpc) {
         return None;
     }
-    s.ask(dir, "grant", Some(token))
+    s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token))
 }
 pub(super) fn approve(
     dir: &Path,
     sync: &str,
     token: &str,
+    rpc: bool,
     answer: (&str, &str),
 ) -> Option<impl FnOnce() -> bool + use<>> {
     let mut s = State::load(dir, Some(sync))?;
-    if !s.consume(dir, "grant", Some(token), answer)? {
+    if !s.consume(dir, if rpc { "rpc" } else { "grant" }, Some(token), answer)? {
         return None;
     }
     let path = dir.to_owned();
-    Some(move || s.set(&path, true).is_some())
+    Some(move || s.set(&path, true, rpc).is_some())
 }
 
 /// Resolve an authorized project against the published catalog, never the live source.
@@ -312,6 +323,40 @@ impl Binding {
     }
     pub fn check(&self, dir: &Path, sync: &str) -> Option<()> {
         (scope(dir, sync)? == self.0).then_some(())
+    }
+    pub fn consent(&self, dir: &Path, sync: &str, answer: Option<(&str, &str)>) -> Option<Value> {
+        let _home = lock(dir.parent()?).ok()?;
+        let _guard = lock(dir).ok()?;
+        self.check(dir, sync)?;
+        let mut state = State::load(dir, Some(sync))?;
+        if let Some(a) = answer {
+            if !state.consume(dir, "rpc", None, a)? {
+                return Some(result("unchanged"));
+            }
+            state.set(dir, true, true)?;
+            return Some(result("granted"));
+        }
+        let mut report = result("unchanged");
+        report["confirmations"] = json!([state.ask(dir, "rpc", None)?]);
+        Some(report)
+    }
+    pub fn read(
+        &self,
+        dir: &Path,
+        sync: &str,
+        render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+    ) -> Option<Value> {
+        self.check(dir, sync)?;
+        let state = State::load(dir, Some(sync))?;
+        if !state.granted || !state.rpc {
+            return None;
+        }
+        read(dir, |view, c, device, epoch| {
+            if epoch != state.epoch {
+                return None;
+            }
+            render(view, c, device, epoch)
+        })
     }
     /// Caller holds the directory lock. No source, task dispatch or confirmation.
     pub fn batch(&self, dir: &Path, sync: &str, id: &str) -> Option<Value> {

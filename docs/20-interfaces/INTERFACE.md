@@ -64,7 +64,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 ### macOS Local 数据会话 v1
 
-[DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用上节环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询，Both 兼有两者且可答复附带的阅读申请。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
+[DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用上节环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询，Both 兼有两者，可答复附带的阅读申请或单独调用 Consent。Publish 不产生、替换、取消或消费阅读问题。旧许可和 CLI 单独授权不开放 RPC。用户明确选择 grant 后，许可覆盖 CLI 和获授权的本机数据 RPC。CLI revoke 同时撤销两者。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
 
 首帧 Initialize 传数字 version=1，结果回显 version。以下每次请求必传字符串 project，值为绑定的 syncId，其他 ID 和选项也用字符串。除握手外，result 沿用 CLI 的 success、data 及适用时的 error、results、confirmations，不含 CLI 外层 schemaVersion。一次连接最多一个待确认计划。
 
@@ -72,6 +72,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 |---|---|---|
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |
+| Consent | 首次不传额外字段，答复传 confirmation 和 choice | 仅 Both。首次返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
 | Batch | batch | 以预览批次核对 Journal 和设备发布链，不采集或发布。已核实返回 projectId、published=true、snapshotId、manifest、skipped，部分完成 success=false |
 | Snapshots | 无 | items 给出版本 id、覆盖范围和授权内计数 |
 | Threads | snapshot | items 给出 threadId、标题及版本引用 |

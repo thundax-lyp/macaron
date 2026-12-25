@@ -1,10 +1,6 @@
 //! Native-only issuance. No wire method upgrades a configuration connection.
 use super::*;
-use macaron_core::backup::{
-    formal::Selection,
-    history,
-    offline::{self, Binding},
-};
+use macaron_core::backup::{formal::Selection, history, offline::Binding};
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
@@ -65,6 +61,13 @@ struct Answer {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Consent {
+    project: String,
+    confirmation: Option<String>,
+    choice: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Page {
     project: String,
     snapshot: Option<String>,
@@ -122,6 +125,7 @@ impl DataServer {
         let mut reader = BufReader::new(socket);
         let mut ready = false;
         let mut pending = None;
+        let mut consent: Option<String> = None;
         let dir = self.local.home.join(".macaron");
         loop {
             let mut line = Vec::new();
@@ -139,6 +143,7 @@ impl DataServer {
             let method = msg.method.as_str();
             let op = match method {
                 "Initialize" if !ready => Operation::Handshake,
+                "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
                 "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
                 "Snapshots" | "Threads" | "Turns" | "Items" if ready => Operation::ReadHistory,
                 _ => return Ok(()),
@@ -176,6 +181,28 @@ impl DataServer {
 
                 if op == Operation::ReadHistory {
                     return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
+                }
+                if method == "Consent" {
+                    let c: Consent = serde_json::from_str(msg.params.get()).ok()?;
+                    if c.project != self.project || pending.is_some() {
+                        return None;
+                    }
+                    return match (c.confirmation, c.choice) {
+                        (None, None) if consent.is_none() => {
+                            let q = self.binding.consent(&dir, &self.project, None)?;
+                            consent = Some(q["confirmations"][0]["id"].as_str()?.into());
+                            Some(q)
+                        }
+                        (Some(id), Some(choice)) if consent.as_ref() == Some(&id) => {
+                            consent = None;
+                            self.binding
+                                .consent(&dir, &self.project, Some((&id, &choice)))
+                        }
+                        _ => None,
+                    };
+                }
+                if method == "Backup" && consent.is_some() {
+                    return None;
                 }
                 self.task(&dir, method, msg.params.get(), &mut pending)
             })();
@@ -241,13 +268,16 @@ impl DataServer {
             sync: &self.project,
             key,
         };
-        let mut report =
-            selection.execute(|| local.client().ok(), &answers, None, Some(&self.binding))?;
+        let mut report = selection.execute(
+            || local.client().ok(),
+            &answers,
+            None,
+            Some(&self.binding),
+            matches!(self.access, Access::Both),
+        )?;
         if let Some(q) = report.get_mut("confirmations") {
             let questions = q.as_array_mut()?;
-            if !matches!(self.access, Access::Both) {
-                questions.truncate(1)
-            }
+
             let batch = questions.first()?["id"].as_str()?.to_owned();
             let read = questions
                 .get(1)
@@ -289,16 +319,17 @@ impl DataServer {
             since: None,
             until: None,
         };
-        offline::read(dir, |view, c, device, epoch| {
-            if c["syncId"] != self.project {
-                return None;
-            }
-            let report = if ids.is_empty() {
-                history::list(&req, view, c, device)?
-            } else {
-                history::page(&req, view, &self.project, &device.to_string(), Some(epoch))?
-            };
-            (report["success"] == true).then_some(report)
-        })
+        self.binding
+            .read(dir, &self.project, |view, c, device, epoch| {
+                if c["syncId"] != self.project {
+                    return None;
+                }
+                let report = if ids.is_empty() {
+                    history::list(&req, view, c, device)?
+                } else {
+                    history::page(&req, view, &self.project, &device.to_string(), Some(epoch))?
+                };
+                (report["success"] == true).then_some(report)
+            })
     }
 }

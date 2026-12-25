@@ -359,6 +359,19 @@ fn independent() {
     assert_eq!(w.call("Snapshots", json!({})), false);
     assert_eq!(files(&target), before);
     let q = w.call("Backup", json!({}));
+    assert!(text(&q["confirmations"][1]["question"]).contains("本机数据 RPC"));
+    let mut publisher = start(Access::Publish);
+    let only = publisher.call("Backup", json!({}));
+    assert_eq!(only["confirmations"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        publisher.call(
+            "Confirm",
+            json!({"batch":only["data"]["batch"],"choice":"cancel"})
+        )["data"]["published"],
+        false
+    );
+    assert!(publisher.call("Consent", json!({})).is_null());
+    publisher.finish();
     let one = w.call(
         "Confirm",
         json!({"batch":q["data"]["batch"],"choice":"mask","reading":"grant"}),
@@ -511,6 +524,17 @@ fn independent() {
     args.extend(["--confirm", &permission]);
     run(&args, 0);
     assert_eq!(w.call("Items", continuation), false);
+    assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
+    assert_eq!(run(&["snapshot", "list"], 0)["success"], true);
+    assert_eq!(w.call("Snapshots", json!({})), false);
+    let q = w.call("Consent", json!({}));
+    assert!(text(&q["confirmations"][0]["question"]).contains("本机数据 RPC"));
+    let confirm = json!({"confirmation":q["confirmations"][0]["id"],"choice":"grant"});
+    assert_eq!(
+        w.call("Consent", confirm.clone())["data"]["offlineRead"],
+        "granted"
+    );
+    assert_eq!(w.call("Consent", confirm), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(w.call("Snapshots", json!({}))["success"], true);
     fs::rename(&target, base.join("original")).unwrap();
