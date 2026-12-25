@@ -52,7 +52,10 @@ pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
             archive::legacy_summary(&home, &source).ok_or("请检查旧版预置状态。")?,
             "旧版预置配置".into(),
         ),
-        Outcome::Saved(data) => (data, "已配置 Local 明文仓库，尚未绑定项目。".into()),
+        Outcome::Saved(data) => (
+            data,
+            "已配置 Local 明文仓库。使用 setup --json 查看绑定。".into(),
+        ),
         Outcome::Candidate(id) if !dry => {
             let question = format!("{warning} 确认在指定空目录初始化仓库并保存本机身份？");
             if output {

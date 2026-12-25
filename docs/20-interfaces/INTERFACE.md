@@ -16,6 +16,10 @@ macOS 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATIO
 
 [本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实空目录后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
 
+macOS 首次初始化后，从 `project list --json` 取同一项的 id 和唯一根目录，运行 `macaron project bind <id> <root> --json`。也可用 `--map <root> <root>` 指定同一现有目录。五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel。确认前不保存，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
+
+本轮仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。尚未接通此路径的备份预览和发布，预置路径保持原行为。
+
 下文为目标契约。CLI 已定义命令和机器结果。Sync App Server JSON-RPC 的目标契约定义以下业务输入、结果与授权边界，待 CLI 与 Core 原型验证后再冻结方法、版本协商、取消、进度、确认续办、凭证交互、断线及退出行为。
 
 ## 规划中的调用关系

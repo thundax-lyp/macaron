@@ -195,6 +195,38 @@ pub fn configure(
     answer: Option<&str>,
     key: Comparison,
 ) -> Result<Outcome> {
+    configure_inner(home, source, requested, answer, key, None)
+}
+
+/// Supply a freshly enumerated native candidate. With sync set, only verify
+/// the saved mapping. This never grants access to threads or attachments.
+/// Recheck before capture and publication, since locks end on return.
+pub struct Selection<'a> {
+    pub project: &'a crate::capture::Candidate,
+    pub sync: Option<&'a str>,
+    pub answer: Option<&'a str>,
+}
+
+pub fn select(
+    home: &Path,
+    source: &Path,
+    key: Comparison,
+    choice: Selection<'_>,
+) -> Result<Outcome> {
+    match configure_inner(home, source, None, None, key, Some(choice))? {
+        Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
+        result => Ok(result),
+    }
+}
+
+fn configure_inner(
+    home: &Path,
+    source: &Path,
+    requested: Option<&Path>,
+    answer: Option<&str>,
+    key: Comparison,
+    selection: Option<Selection<'_>>,
+) -> Result<Outcome> {
     let home_lock = lock(home)?;
     let dir = home.join(".macaron");
     if !source.is_absolute()
@@ -275,8 +307,23 @@ pub fn configure(
             return Err(STATE);
         }
         key(&dir, owner, false, &config(dataset, id)).ok_or(STATE)?;
+        drop(_identity_lock);
+        let dataset_name = dataset.to_string();
+        if let Some(choice) = &selection {
+            let context = Context {
+                home,
+                source,
+                target,
+                dataset: &dataset_name,
+                device: id,
+            };
+            return context.apply(choice);
+        }
+        let bindings = crate::binding::Settings::open(&identity, &dataset_name, &[])
+            .map_err(|_| STATE)?
+            .bindings();
         Ok(Outcome::Saved(
-            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":false,"device":id,"bound":false,"redaction":"mask"}),
+            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":false,"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
     if let Some(ref c) = saved {
@@ -373,4 +420,136 @@ pub fn configure(
     }
     sync(&config_lock)?;
     Ok(result)
+}
+
+struct Context<'a> {
+    home: &'a Path,
+    source: &'a Path,
+    target: &'a Path,
+    dataset: &'a str,
+    device: Uuid,
+}
+
+impl Context<'_> {
+    fn apply(&self, selection: &Selection<'_>) -> Result<Outcome> {
+        use crate::binding::{Candidate, Choice, Policy, Root, Settings};
+        let p = selection.project;
+        let [path] = p.roots.as_slice() else {
+            return Err(STALE);
+        };
+        let root = Path::new(path);
+        let dir = self.home.join(".macaron");
+        private(self.source)?;
+        let identity = dir.join("identity");
+        let fingerprint = |path: &Path| -> Result<Value> {
+            let m = path.symlink_metadata().map_err(|_| STALE)?;
+            if !m.is_dir()
+                || path.canonicalize().map_err(|_| STALE)?.as_os_str() != path.as_os_str()
+            {
+                return Err(STALE);
+            }
+            Ok(json!([
+                path,
+                m.dev(),
+                m.ino(),
+                m.created().map_err(|_| STALE)?
+            ]))
+        };
+        if [&dir, self.source, self.target]
+            .iter()
+            .any(|other| root.starts_with(other) || other.starts_with(root))
+        {
+            return Err(UNSAFE);
+        }
+        let digest = |v: Value| format!("{:x}", Sha256::digest(v.to_string()));
+        let scope = || -> Result<String> {
+            Ok(digest(json!([
+                "local-project-v1",
+                self.dataset,
+                self.device,
+                p.id,
+                fingerprint(self.source)?,
+                fingerprint(root)?
+            ])))
+        };
+        let sync = scope()?;
+        let grant = Candidate {
+            native_id: p.id.clone(),
+            name: p.name.clone(),
+            target: root.into(),
+        };
+        let grants = std::slice::from_ref(&grant);
+        let open = || Settings::open(&identity, self.dataset, grants).map_err(|_| STATE);
+        let mut settings = open()?;
+        let key = Root {
+            sync_id: &sync,
+            source: self.device,
+            path,
+        };
+        let bound = |s: &Settings<'_>| -> Result<bool> {
+            Ok(matches!(
+                s.resolve(key, "", Policy::ExplicitOnly)
+                    .map_err(|_| STATE)?,
+                Choice::Bound(_)
+            ))
+        };
+        let data = json!({"syncId":sync,"nativeProject":p.id,"roots":p.roots,"redaction":"mask","collectionAuthorized":false});
+        if let Some(id) = selection.sync {
+            if id != sync || !bound(&settings)? || selection.answer.is_some() {
+                return Err(STALE);
+            }
+            return Ok(Outcome::Saved(data));
+        }
+        if bound(&settings)? {
+            return if selection.answer.is_none() {
+                Ok(Outcome::Saved(data))
+            } else {
+                Err(STALE)
+            };
+        }
+        if settings
+            .bindings()
+            .iter()
+            .any(|b| b["nativeProject"] == p.id)
+        {
+            return Err(STALE);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| STALE)?
+            .as_secs();
+        let token = |time: u64| -> Result<String> {
+            let hash = digest(json!([
+                "bind-mask-v1",
+                time,
+                data,
+                p.name,
+                settings.revision(),
+                fingerprint(self.target)?,
+                fingerprint(&identity)?
+            ]));
+            Ok(format!("{time}-{hash}"))
+        };
+        let Some(answer) = selection.answer else {
+            return Ok(Outcome::Candidate(token(now)?));
+        };
+        let id = answer.strip_suffix("=bind").ok_or(STALE)?;
+        let time = id
+            .split_once('-')
+            .ok_or(STALE)?
+            .0
+            .parse()
+            .map_err(|_| STALE)?;
+        if !(now.saturating_sub(300)..=now).contains(&time)
+            || token(time)? != id
+            || scope()? != sync
+        {
+            return Err(STALE);
+        }
+        settings.confirm(key, Some(&grant)).map_err(|_| STATE)?;
+        if !bound(&open()?)? || scope()? != sync {
+            return Err(STATE);
+        }
+        Ok(Outcome::Saved(data))
+    }
 }

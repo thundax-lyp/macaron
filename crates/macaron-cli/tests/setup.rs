@@ -455,3 +455,57 @@ fn renewed_answer_can_save_only_after_new_decision() {
     assert_eq!(s.json(&[], 0)["data"]["configured"], true);
     assert_eq!(fs::read_dir(s.0.join("old")).unwrap().count(), 0)
 }
+
+#[test]
+fn replaced_root_or_source_invalidates_saved_selection() {
+    use macaron_core::{
+        capture::Candidate,
+        setup::{select, Outcome, Selection},
+    };
+    let s = Site::new();
+    s.save();
+    let root = s.0.join("project");
+    fs::create_dir(&root).unwrap();
+    let source = s.0.join("source");
+    let p = Candidate {
+        id: "one".into(),
+        name: "example".into(),
+        roots: vec![root.to_str().unwrap().into()],
+    };
+    let run = |sync: Option<&str>, answer: Option<&str>| {
+        select(
+            &s.0.join("home"),
+            &source,
+            macaron_cli::archive::key,
+            Selection {
+                project: &p,
+                sync,
+                answer,
+            },
+        )
+    };
+    let Outcome::Candidate(id) = run(None, None).unwrap() else {
+        panic!()
+    };
+    let Outcome::Saved(v) = run(None, Some(&format!("{id}=bind"))).unwrap() else {
+        panic!()
+    };
+    let sync = v["syncId"].as_str().unwrap();
+    let before = tree(&s.0);
+    for path in [&root, &source] {
+        let moved = s.0.join("missing");
+        fs::rename(path, &moved).unwrap();
+        assert!(run(Some(sync), None).is_err());
+        assert!(!path.exists());
+        symlink(&moved, path).unwrap();
+        assert!(run(Some(sync), None).is_err());
+        fs::remove_file(path).unwrap();
+        fs::create_dir(path).unwrap();
+        mode(path, 0o700);
+        assert!(run(Some(sync), None).is_err());
+        fs::remove_dir(path).unwrap();
+        fs::rename(moved, path).unwrap();
+        assert!(matches!(run(Some(sync),None),Ok(Outcome::Saved(data)) if data==v));
+    }
+    assert_eq!(tree(&s.0), before);
+}
