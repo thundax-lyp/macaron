@@ -9,7 +9,7 @@
 | QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
-| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取本层通过 | 补正式配置、RPC 与解锁 |
+| QRY-01-02 | Linux 单项目 Local | 受阻 | [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过 | 补正式配置、RPC 与解锁 |
 
 ## 2. 2026-12-24 B09 离线读取
 
@@ -191,3 +191,16 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 ### 限制与复验
 
 仅验证预置许可、协作锁和合成样本。正式配置与快照接入后需复验。未覆盖 RPC 主测、真实宿主、用户与模型独立授权、加密解锁、完整性恢复与基线推进，三项正式验收仍受阻。
+
+## 7. 2026-12-25 LA09 终端回答复验
+
+[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron-cli/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。第 6 轮标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
+
+| 方向 | 预期 | 实测 | 判定 |
+|---|---|---|---|
+| 反向 | 漏打回答必须使 offline_versions 失败 | 临时从终端 stdout 断言输入中过滤含 agentMessage 的行，保留 JSON 入口。根目录两次运行 `unshare -Urn pnpm run test:rust --test archive offline_versions`。旧版 1 项误通过。新样本和断言下 1 项预期失败，退出 101，实际 []，预期 ["first"] | 复现并检出漏答，已撤除过滤 |
+| 正向 | 两版标题独立，终端各有且仅有一条对应回答 | 预置 history-blue 和 history-gold，逐行解析终端事件，筛选 item.type 为 agentMessage 的 item.text，分别得到 ["first"] 和 ["second"]。标题行和 JSON 入口分别核对通过 | 本层通过 |
+
+两次合成备份各退出 0、遮盖 1 处，版本 ID 不同，各自重试 changed=false。删除合成程序、来源目录和比较密钥，另启进程按 ID 执行 `thread read a --snapshot <id>` 及 JSON 形式，读回如上，轮次、工具、附件和遮盖对照同第 6 轮，读取前后文件名和字节一致。
+
+撤除注入后，根目录 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup` 和 `pnpm run test:rust` 均退出 0。断网 CLI 8、Core 15 项通过，工作区共 141 项通过，含专项，失败 0。App Server 库、CLI 库与二进制单元目标和三包文档测试各 0 项。其余 CLI 样本标题改为 history-default，拒绝响应不含该标题。[QRY-04-01](#la09-qry-04-01) 和 [BKP-02-01](#la09-bkp-02-01) 正反断言复跑通过。仍缺正式配置、真实宿主、解锁和 RPC 主测，正式验收受阻。

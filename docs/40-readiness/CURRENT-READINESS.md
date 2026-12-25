@@ -134,7 +134,7 @@
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [QRY-01](ACCEPTANCE-MATRIX.md#qry-01) | 离线归档项目 | RPC | 部分实现 | 受阻 | [LA09](evidence/QRY-01-VERIFICATION.md#la09-qry-01-02) Linux 断网断源读回两版标题、轮次、工具配对与附件引用。[B16 返修复验](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[QRY-01-02 B16](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)断源重开独立终端和 JSON 选读两版对话、操作与附件引用。[QRY-01-02 Core 补证](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)通过 Local 两版重开、配对及身份冲突、降级和拒绝测试 | 接入真实授权及解锁，断网验证正式配置下的 RPC 和终端阅读、默认跳过和显式恢复 |
+| [QRY-01](ACCEPTANCE-MATRIX.md#qry-01) | 离线归档项目 | RPC | 部分实现 | 受阻 | [LA09](evidence/QRY-01-VERIFICATION.md#la09-qry-01-02) Linux 断网断源读回两版标题、轮次、工具配对与附件引用。[终端复验](evidence/QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)逐版独立核对回答正文。[B16 返修复验](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[QRY-01-02 B16](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)断源重开独立终端和 JSON 选读两版对话、操作与附件引用。[QRY-01-02 Core 补证](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)通过 Local 两版重开、配对及身份冲突、降级和拒绝测试 | 接入真实授权及解锁，断网验证正式配置下的 RPC 和终端阅读、默认跳过和显式恢复 |
 | [QRY-02](ACCEPTANCE-MATRIX.md#qry-02) | 历史命中集合 | RPC | 待实现 | 受阻 | 无授权正文索引和覆盖范围报告 | 核对命中位置、时间边界与不同入口结果 |
 | [QRY-03](ACCEPTANCE-MATRIX.md#qry-03) | 固定版本的历史页 | RPC | 待实现 | 受阻 | 无固定快照的分页游标 | 对照完整历史、页边界及来源 |
 | [QRY-04](ACCEPTANCE-MATRIX.md#qry-04) | 获准返回的历史内容 | RPC | 部分实现 | 受阻 | [LA09](evidence/QRY-04-VERIFICATION.md#2-2026-12-25-la09) 单项目 Local 拒绝跨项目 ID，撤权后目录、旧句柄、附件和续页均拒绝 | 补正式配置、RPC 与用户和模型分开的读取授权，核对被拒响应、模型输入和仍获授权的本机阅读 |

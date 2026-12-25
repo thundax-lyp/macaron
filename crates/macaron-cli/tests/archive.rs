@@ -78,6 +78,9 @@ impl Home {
     }
     // One host process per capture. Serve two scans, checking the ordered RPCs.
     fn host(&self, answer: &str, threads: &[&str]) {
+        self.host_with_title("history-default", answer, threads)
+    }
+    fn host_with_title(&self, title: &str, answer: &str, threads: &[&str]) {
         let mut script = String::from("#!/bin/sh\nset -eu\n");
         let mut n = 0;
         let mut send = |method: &str, result: Value| {
@@ -93,7 +96,7 @@ impl Home {
         );
         send("initialized", Value::Null);
         let page = |rows: Value| json!({"nextCursor":null,"data":rows});
-        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":format!("history-{answer}"),"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":7,"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
         for _ in 0..2 {
             send(
                 "project/list",
@@ -131,8 +134,8 @@ impl Home {
 fn offline_versions() {
     let h = Home::new();
     let mut versions = vec![];
-    for answer in ["first", "second"] {
-        h.host(answer, &["a"]);
+    for (title, answer) in [("history-blue", "first"), ("history-gold", "second")] {
+        h.host_with_title(title, answer, &["a"]);
         let v = h.run(BACKUP, 0);
         assert_eq!(v["data"]["maskedCount"], 1);
         assert_eq!(v["results"][0]["queryOnly"], true);
@@ -140,18 +143,18 @@ fn offline_versions() {
         let before = files(&h.0);
         assert_eq!(h.run(BACKUP, 0)["data"]["changed"], false);
         assert_eq!(files(&h.0), before);
-        versions.push((answer, id));
+        versions.push((title, answer, id));
     }
-    assert_ne!(versions[0].1, versions[1].1);
+    assert_ne!(versions[0].2, versions[1].2);
     fs::remove_file(h.0.join("codex")).unwrap();
     fs::remove_dir(h.0.join("source")).unwrap();
     fs::remove_file(h.0.join(".macaron/comparison")).unwrap();
     let before = files(&h.0);
     h.run("thread read a --snapshot", 2);
-    for (answer, id) in &versions {
+    for (title, answer, id) in &versions {
         let v = h.run(&format!("thread read a --snapshot {id}"), 0);
         let version = &v["data"]["versions"][0];
-        assert_eq!(v["data"]["title"], format!("history-{answer}"));
+        assert_eq!(v["data"]["title"], *title);
         assert_eq!(version["snapshotId"], *id);
         assert_eq!(version["turns"][0]["id"], "t");
         assert_eq!(version["turns"][0]["status"], "completed");
@@ -181,13 +184,21 @@ fn offline_versions() {
             .unwrap();
         assert!(text.status.success());
         let body = String::from_utf8(text.stdout).unwrap();
-        assert!(body.contains(&format!("history-{answer}")));
+        assert!(body
+            .lines()
+            .any(|line| line == format!("标题 {}", json!(title))));
+        let answers: Vec<_> = body
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["item"]["type"] == "agentMessage")
+            .map(|event| event["item"]["text"].clone())
+            .collect();
+        assert_eq!(answers, [json!(answer)]);
         for expected in [
             "轮次",
             "工具配对",
             "附件引用",
             "commandExecution",
-            answer,
             "password=*********",
         ] {
             assert!(body.contains(expected))
@@ -445,7 +456,7 @@ fn offline_denials_are_indistinguishable() {
     h.run(&read, 0);
     let denied = h.run("thread read a --snapshot unknown", 1);
     assert!(denied.get("data").is_none());
-    assert!(!denied.to_string().contains("history-first"));
+    assert!(!denied.to_string().contains("history-default"));
     assert_eq!(files(&h.0), before);
     let config = h.0.join(".macaron/local.json");
     let raw = fs::read(&config).unwrap();
