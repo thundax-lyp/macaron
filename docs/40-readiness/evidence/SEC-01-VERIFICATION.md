@@ -8,6 +8,7 @@
 |---|---|---|---|---|
 | SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
 | SEC-01-02 | macOS arm64，Core 合成输入 | 受阻 | [SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 验证依赖跳过、授权失效与重复标识拒绝 | 待接入转换、复核与真实发布 |
+| SEC-01-01、SEC-01-02 | Linux 单项目明文 Local | 受阻 | [LA07](#11-2026-12-25-la07-本地遮盖复核) 本层通过，风险摘要、独立项继续及旧答复失效 | 补正式入口、RPC 与 Skill 输出 |
 
 ## 2. 2026-12-24 B05 扫描层
 
@@ -174,3 +175,33 @@ SEC-01-01、SEC-01-02 在 `62bcc1b8f7c1d718f4e2baa9704747d579b1da0d` 通过 Core
 合并提交标题误写为附件恢复，实际合入 B06 遮盖模块与 risk 扫描器变更。另在 crates 执行 `cargo test --locked -p macaron-core --test risk --test redaction`，两组各 6 项通过，0 失败、0 忽略。未联调转换器与 review_a。
 
 review_a 定向两轮各 4 项通过、0 失败、0 忽略。工作区 Clippy、Rust 检查和构建通过，工作区 101 项通过、0 失败、1 忽略，6 个目标各 0 项。仓库检查 12 项通过。临时目录已清理。真实转换、加密、业务发布、RPC、日志与 Skill 待联调，正式验收受阻。
+
+## 11. 2026-12-25 LA07 本地遮盖复核
+
+### 版本与验证条件
+
+- [确认契约](../../20-interfaces/INTERFACE.md#确认与再次调用)与矩阵按基线 `e647eaf0435e97170602aeff7afb29651783a428`。被测构建为该基线加 `crates/macaron-core` Git 子树 `c8ba4aab0cf57b94f9db7ce404fbed0f78f648e7`。SEC-01、ENT-03 为 RPC 前的 Core 补证，SEC-02、MED-01 为 Core 子集，涉及 TEST-01、02、07、12。
+- Linux x86_64，rustc/Cargo 1.99.1、Node 22.23.2、pnpm 12.15.0，并行度 2。临时 CODEX_HOME，独立临时设备目录与空 Local 目标。每例重新生成设备及操作 ID，使用 M1 结构合成一个项目、1～2 条会话。内嵌 PNG 沿用 [CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，外置图片以受控 Uploads 返回。未访问宿主。
+- [复跑用例](../../../crates/macaron-core/tests/backup.rs) 以下省略 `local_review_` 前缀。每次运行自动创建并释放临时测试目录。测试先固定预期类别、星号个数、候选位置及目标文件对照，再核对预览、写入参数和独立打开的存储。
+
+### 执行与复跑
+
+1. 在 crates 下运行 `cargo test --locked -p macaron-core --test backup local_review`。新增接口前编译失败，扩展用例时误用 degraded 方法，改读字段后 4 项通过，补内嵌与版本对照后 5 项通过。两次编译失败均未执行测试。
+2. 根目录首次 `pnpm check:rust` 因 large_enum_variant 失败。将预览装箱并复验。最终 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust` 均退出 0。38 组共 142 项通过、0 失败，5 个新增用例及转义用例均通过。owned_service 由 TS 生命周期测试启动，本轮忽略 1 项。App Server 库、CLI 库与二进制及三个包的文档测试共 6 组零测试。
+3. 检查测试标准输出和错误输出，4 个独立的合成标记均未出现。预览与结果的 Debug 文本、每次 Local.put 前的字节及写后文件均检查 7 个标记。检查范围限本层，未采集正式入口日志。
+
+### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| [SEC-01-01](../ACCEPTANCE-MATRIX.md#sec-01-01) | 正向 | 提示类别、数量、未检查范围及遮盖后果 | 密码 6、令牌 1、未知 1。提示不可逆、仅供查询，预览与结果无标记 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| SEC-01-01 | 反向 | 取消、暂缓、无效答复及原文请求不写入 | 取消和暂缓分别返回 Cancelled、Paused，空答复、重复、冲突、未知值和原文策略均拒绝，目标为空 | 本层通过 | requires_exactly_one_supported_choice |
+| [SEC-01-02](../ACCEPTANCE-MATRIX.md#sec-01-02) | 反向 | 未知依赖不回退原文，独立项继续 | 位置 1 跳过，仅位置 0 为候选且仅查询，部分完成码 1 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| [SEC-02-01](../ACCEPTANCE-MATRIX.md#sec-02-01) | 正向 | 问答正文、派生索引、工具记录一致遮盖 | 两条问答的预期遮盖字符串各出现两次，命令参数 7 星，工具输出 15 星，读回无索引降级 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| [SEC-02-02](../ACCEPTANCE-MATRIX.md#sec-02-02) | 正向 | 按 JSON 序列化区间替换 | ASCII 3 星、双汉字 6 星、反斜杠样本 4 星，独立原始 JSON 单个 Unicode 转义 6 星 | 本层通过 | 同上与 [complete_escapes](../../../crates/macaron-core/src/redaction.rs) |
+| [MED-01-03](../ACCEPTANCE-MATRIX.md#med-01-03) | 反向 | 越权附件不得进入候选，同路径换图失效 | 拒绝源读取时读次数 0。拒绝外置或内嵌许可时无候选、无 ID。2×3 改 3×2 后须新确认 | 本层通过 | rechecks_each_image_grant_and_digest、inline_and_catalog_change |
+| [ENT-03-01](../ACCEPTANCE-MATRIX.md#ent-03-01)、SEC-01-02 | 反向 | 旧答复不得批准变化的内容或范围 | 等长敏感值、项目根、目标、数据集、同步 ID、显式策略、已有版本变化均返回新问题，目标无额外写入 | 本层通过 | recomputes_masked_input_and_target、inline_and_catalog_change |
+
+### 写入与限制
+
+匹配答复返回一次性结果时目标仍为空。修改来源项目标题后消费结果，写前检查与写后扫描均未发现替换标记。重新打开 Local，独立解析授权记录，读回一个版本、遮盖标志及遮盖后的工具输出。未重启进程。调用方须重新采集并保持授权至提交，确认 ID 不授予数据权限。操作 UUID 每次新建，绑定已发布版本和候选内容。仅覆盖明文单项目，缺 LA08 正式 CLI 确认及成品读回、RPC、Skill、真实宿主、加密、导出、压缩和继承等证据，业务验收仍受阻。

@@ -336,6 +336,9 @@ mod tests {
     use super::*;
     #[test]
     fn complete_escapes() {
+        let mut single = br#"{"password":"\u0041"}"#.to_vec();
+        assert_eq!(mask_line(&mut single), Ok(1));
+        assert_eq!(single, br#"{"password":"******"}"#);
         let mut line = br#"{"password":"\u0041\ud83d\ude00","tail":"x"}"#.to_vec();
         assert_eq!(mask_line(&mut line), Ok(1));
         assert_eq!(line, br#"{"password":"******************","tail":"x"}"#);
