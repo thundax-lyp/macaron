@@ -102,7 +102,10 @@ impl Home {
         let mut send = |method: &str, result: Value| {
             script.push_str(&format!("IFS= read -r req\ncase \"$req\" in *'\"method\":\"{method}\"'*) ;; *) exit 1;; esac\n"));
             if method != "initialized" {
-                script.push_str(&format!("echo '{}'\n", json!({"id":n,"result":result})));
+                script.push_str(&format!(
+                    "printf '%s\\n' '{}'\n",
+                    json!({"id":n,"result":result})
+                ));
                 n += 1
             }
         };
@@ -714,6 +717,12 @@ fn navigate_offline_by_lists_only() {
 #[test]
 fn offline_media_boundaries() {
     for (answer, code) in [
+        ("data:image/png;name=\"a\\\t\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\t\";base64,", 0),
+        ("data:image/png;name=\"a\\\r\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\r\";base64,", 0),
+        ("data:image/png;name=\"a\\\n\";base64,QUJD", 1),
+        ("data:image/png;name=\"a\\\n\";base64,", 0),
         (r#"data:image/png;name="a;b.png";base64,QUJD"#, 1),
         ("metadata: use image/png and ;base64,QUJD", 0),
         ("data:image/png;name=a\u{3000}b;base64,QUJD", 1),
@@ -735,7 +744,8 @@ fn offline_media_boundaries() {
         for cmd in ["read a", "turns a", "items a t"] {
             let result = h.run(&format!("thread {cmd} --snapshot {id}"), code);
             if code == 0 {
-                assert!(human(&h, &format!("thread {cmd} --snapshot {id}")).contains(answer));
+                assert!(human(&h, &format!("thread {cmd} --snapshot {id}"))
+                    .contains(&json!(answer).to_string()));
             }
             assert_eq!(
                 result.to_string().contains("QUJD"),

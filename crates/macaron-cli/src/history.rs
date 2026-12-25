@@ -278,13 +278,13 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
     let mut next = Vec::new();
     for (i, c) in s.char_indices() {
         let b = u8::try_from(c).unwrap_or(0xff).to_ascii_lowercase();
-        if matches!(b, b'\r' | b'\n' | b'\t') {
-            continue;
-        }
         let b = if c.is_whitespace() { b' ' } else { b };
         let token = b.is_ascii_alphanumeric() || b"!$%&'*+-.^_~|".contains(&b);
         for state in active.drain(..) {
             let to = match (state, b) {
+                // A quoted pair consumes exactly one character, even a line break.
+                (Escape, _) => Quoted,
+                _ if matches!(c, '\r' | '\n' | '\t') => state,
                 (Scheme(4, boundary), b':') => Media(boundary),
                 (Scheme(n, boundary), _) if b"data:".get(n) == Some(&b) => Scheme(n + 1, boundary),
                 (Media(true) | Type(true), b';') => Param,
@@ -310,7 +310,7 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
                 (BeforeValue, b'"') => Quoted,
                 (Quoted, b'\\') => Escape,
                 (Quoted, b'"') => End,
-                (Quoted | Escape, _) => Quoted,
+                (Quoted, _) => Quoted,
                 // Whitespace inside an unquoted filename does not end the value.
                 (BeforeValue | Bare, _) if !b",\"#<>".contains(&b) => Bare,
                 (Payload, _) if c.is_whitespace() => Payload,

@@ -495,6 +495,41 @@ fn quoted_parameters() {
 }
 
 #[test]
+fn quoted_whitespace() {
+    for gap in ["\t", "\r", "\n", "\r\n", "\t\n\r", " ", "\u{3000}"] {
+        if gap.is_ascii() && gap != " " {
+            let url = r#"data:image/png;x=ab;name="a";base64,QUJD"#;
+            reject_splits(&format!("data:;name=\"a\\{gap}\";base64,QUJD"));
+            for cut in 0..url.len() {
+                reject_splits(&format!("{}{gap}{}", &url[..cut], &url[cut..]));
+            }
+        }
+        for before in ["", "\\", "\\\\", "\\\\\\"] {
+            for after in ["", "\\", "\\\\", "\\\\\\"] {
+                let prefix = format!("data:image/png;name=\"a{before}{gap}{after}\";base64,");
+                // Only backslashes immediately before the quote can escape it.
+                for tail in ["", "QUJD", "QUJD\";base64,"] {
+                    let url = format!("{prefix}{tail}");
+                    let readable = tail.is_empty() || after.len() % 2 == 1;
+                    for value in [url.clone(), json!({"output":url}).to_string()] {
+                        let mut record = macaron_core::objects::Record {
+                            assets: vec![],
+                            event: json!({"turnId":"t","item":{"id":"x","type":"commandExecution",
+                                "command":"ls","aggregatedOutput":value}}),
+                        };
+                        assert_eq!(
+                            history::project_record("a", &mut record).is_some(),
+                            readable,
+                            "{value:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn media_whitespace_matrix() {
     for parts in [
         [
@@ -537,17 +572,22 @@ fn check_splits(parts: [&str; 10]) {
                 "{empty:?}"
             );
         }
-        for (cut, _) in url.char_indices() {
-            let mut record = Record {
-                assets: vec![],
-                event: json!({"turnId":"t","item":{"id":"u","type":"userMessage","content":[
+        reject_splits(&url);
+    }
+}
+
+fn reject_splits(url: &str) {
+    use macaron_core::objects::Record;
+    for (cut, _) in url.char_indices() {
+        let mut record = Record {
+            assets: vec![],
+            event: json!({"turnId":"t","item":{"id":"u","type":"userMessage","content":[
                 {"type":"text","text":"prefix_"},{"type":"text","text":&url[..cut]},{"type":"text","text":&url[cut..]}]}}),
-            };
-            assert!(
-                history::project_record("a", &mut record).is_none(),
-                "{url:?} at {cut}"
-            );
-        }
+        };
+        assert!(
+            history::project_record("a", &mut record).is_none(),
+            "{url:?} at {cut}"
+        );
     }
 }
 
