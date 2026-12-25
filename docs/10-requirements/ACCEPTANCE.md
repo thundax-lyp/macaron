@@ -1,4 +1,4 @@
-# Session Sync 用户验收
+# Macaron Session Sync 用户验收
 
 待验收。通过正式产品入口执行。每个 FLOW 独立判定，关联[验收矩阵](../40-readiness/ACCEPTANCE-MATRIX.md)的场景和[集成测试](../40-readiness/INTEGRATION-TESTS.md)仅供追踪。每个 FLOW 验证用户实际操作，公共规则复用对应主输出物的证据。
 

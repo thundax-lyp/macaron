@@ -1,4 +1,4 @@
-//! Session Sync domain and storage boundary.
+//! Macaron Session Sync domain and storage boundary.
 
 pub mod assets;
 pub mod backup;

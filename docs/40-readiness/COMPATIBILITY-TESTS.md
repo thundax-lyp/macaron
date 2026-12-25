@@ -1,4 +1,4 @@
-# Session Sync 兼容性测试
+# Macaron Session Sync 兼容性测试
 
 待执行。TEST 编号引用[集成测试](INTEGRATION-TESTS.md)。
 

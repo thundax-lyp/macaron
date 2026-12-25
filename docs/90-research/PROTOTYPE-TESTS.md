@@ -1,4 +1,4 @@
-# Session Sync 技术原型验证
+# Macaron Session Sync 技术原型验证
 
 现行原生调研仅经官方 JSON-RPC，遵守[架构约束](../00-governance/ARCHITECTURE.md#codex-集成基本原则强制)。能力协商见 [TR-01](evidence/TR-01.md)。
 

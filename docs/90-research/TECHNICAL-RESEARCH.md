@@ -1,4 +1,4 @@
-# Session Sync 技术调研
+# Macaron Session Sync 技术调研
 
 Codex 接入使用官方 App Server RPC。[最低支持版本](../10-requirements/REQUIREMENTS.md#1-业务目标)为 `0.179.0`。当前归档的 Codex 实验证据使用内置 `0.180.0-alpha.5`。默认能力与实验能力的区别见 [TR-01](evidence/TR-01.md)。独立存储和客户端实验按各自环境判断。产品验收状态见 [Readiness](../40-readiness/INDEX.md)。
 

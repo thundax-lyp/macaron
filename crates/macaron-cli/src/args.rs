@@ -356,7 +356,7 @@ fn guide(prefix: &str) {
 }
 
 fn help(prefix: &str) {
-    println!("Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
+    println!("Macaron Session Sync\nUsage: macaron {prefix} [options]\n-h --help   -V --version   --non-interactive");
     #[cfg(target_os = "macos")]
     guide(prefix);
     for &(cmd, usage, options) in TREE.iter().filter(|l| l.0.starts_with(prefix)) {
@@ -408,7 +408,7 @@ pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'sta
                 serde_json::json!({"schemaVersion":1,"success":false,"error":msg})
             )
         } else {
-            eprintln!("Session Sync: {msg}")
+            eprintln!("Macaron Session Sync: {msg}")
         }
         code
     };

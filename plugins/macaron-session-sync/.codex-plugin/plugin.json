@@ -2,10 +2,10 @@
     "name": "session-sync",
     "license": "Apache-2.0",
     "version": "0.1.0-dev",
-    "description": "Session Sync for Codex. Development scaffold only.",
+    "description": "Macaron Session Sync for Codex. Development scaffold only.",
     "skills": "./skills/",
     "interface": {
-        "displayName": "Session Sync",
+        "displayName": "Macaron Session Sync",
         "shortDescription": "Codex session backup, restore and sync (in development)"
     }
 }

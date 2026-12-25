@@ -4,6 +4,7 @@ import { mkdtemp, cp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const shell = process.env.MACARON_HEADLESS_SHELL;
@@ -65,11 +66,12 @@ root.textContent = 'passed';
         const { stdout } = await promisify(execFile)(
             shell!,
             [
+                '--headless',
                 '--allow-file-access-from-files',
                 '--user-data-dir=' + join(dir, 'profile'),
                 '--virtual-time-budget=3000',
                 '--dump-dom',
-                'file://' + page,
+                pathToFileURL(page).href,
             ],
             { timeout: 15000 },
         );
