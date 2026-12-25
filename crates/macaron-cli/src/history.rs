@@ -222,6 +222,33 @@ fn check_text(s: &str, starts: &[usize]) -> bool {
     true
 }
 
+// Only a complete image MIME from core/assets followed by separate words
+// and the marker itself is a prose example. Never exempt a parameter list.
+// Lookahead stops at the first non-word separator (including the next ':').
+fn image_example(before: &str, after: &str) -> bool {
+    let Some((_, mime)) = before.rsplit_once([':', ' ']) else {
+        return false;
+    };
+    if !["image/png", "image/jpeg", "image/webp"]
+        .iter()
+        .any(|ty| mime.eq_ignore_ascii_case(ty))
+    {
+        return false;
+    }
+    let Some(end) = after.find(|c: char| !c.is_ascii_alphabetic() && !c.is_ascii_whitespace())
+    else {
+        return false;
+    };
+    let (words, marker) = after.split_at(end);
+    !words.trim().is_empty()
+        && words.split_ascii_whitespace().all(|word| word.len() >= 2)
+        && marker.strip_prefix(';').is_some_and(|tail| {
+            tail.trim_ascii_start()
+                .get(..7)
+                .is_some_and(|m| m.eq_ignore_ascii_case("base64,"))
+        })
+}
+
 // Run all candidate URLs in parallel so a nested scheme cannot hide the
 // enclosing URL. Equal states have identical futures, independent of length.
 fn no_payload(s: &str, starts: &[usize]) -> bool {
@@ -231,10 +258,7 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
         // attached prefix requires an immediate type/subtype pair.
         Scheme(usize, bool),
         Media(bool),
-        Leading,
         Type(bool),
-        SplitType,
-        OpaqueSpace,
         Subtype,
         Typed,
         Param,
@@ -257,31 +281,18 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
         if matches!(b, b'\r' | b'\n' | b'\t') {
             continue;
         }
+        let b = if c.is_whitespace() { b' ' } else { b };
         let token = b.is_ascii_alphanumeric() || b"!$%&'*+-.^_~|".contains(&b);
         for state in active.drain(..) {
             let to = match (state, b) {
                 (Scheme(4, boundary), b':') => Media(boundary),
                 (Scheme(n, boundary), _) if b"data:".get(n) == Some(&b) => Scheme(n + 1, boundary),
-                (Media(true), b';') => Param,
-                (Media(true), b' ') => Leading,
-                (Leading, b' ') => Leading,
-                (Leading, b';') => Param,
-                (Leading, _) if token => SplitType,
+                (Media(true) | Type(true), b';') => Param,
+                (Media(true) | Type(_), b' ') => state,
                 (Media(boundary), _) if token => Type(boundary),
-                (Type(true), b';') => Param,
-                (Type(true), b' ') => OpaqueSpace,
-                (OpaqueSpace, b' ') => state,
-                (OpaqueSpace, b';') => Param,
-                (OpaqueSpace, _) if token => SplitType,
-                (Type(false), b' ') => SplitType,
-                (SplitType, _) if token || b == b' ' => SplitType,
-                (Type(_) | SplitType | OpaqueSpace, b'/') => Subtype,
+                (Type(_), b'/') => Subtype,
                 (Type(_), _) if token => state,
-                // A separate prose conjunction before a semicolon ends a MIME
-                // example. Otherwise spaces never erase a completed subtype.
-                (Typed, b' ') if s[i..].starts_with(" and ;") || s[i..].starts_with(" or ;") => {
-                    continue
-                }
+                (Typed, b' ') if c == ' ' && image_example(&s[..i], &s[i..]) => continue,
                 (Subtype | Typed, b' ') => state,
                 (Subtype | Typed, _) if token => Typed,
                 (Typed | End | Bare | BeforeValue | Param | Key(_), b';') => Param,

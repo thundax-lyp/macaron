@@ -716,6 +716,10 @@ fn offline_media_boundaries() {
     for (answer, code) in [
         (r#"data:image/png;name="a;b.png";base64,QUJD"#, 1),
         ("metadata: use image/png and ;base64,QUJD", 0),
+        ("data: opaque;base64,QUJD", 1),
+        ("data:  op aque  ; name=x ; b ase64 , QUJD", 1),
+        ("data:image/png AND ;base64,QUJD", 0),
+        ("data:image/png followed by ;base64,QUJD", 0),
         ("data:image/p ng ;base64,QUJD", 1),
         ("data: im age / p n g  ; flag ; base64 , QUJD", 1),
     ] {
@@ -728,6 +732,9 @@ fn offline_media_boundaries() {
         let before = files(&h.0);
         for cmd in ["read a", "turns a", "items a t"] {
             let result = h.run(&format!("thread {cmd} --snapshot {id}"), code);
+            if code == 0 {
+                assert!(human(&h, &format!("thread {cmd} --snapshot {id}")).contains(answer));
+            }
             assert_eq!(result.to_string().contains("QUJD"), code == 0);
         }
         assert_eq!(files(&h.0), before);
