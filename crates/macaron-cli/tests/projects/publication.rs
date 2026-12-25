@@ -325,7 +325,7 @@ echo '{"id":1,"result":{"data":[]}}'
     .unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
     let run = |path: &Path, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_macaron"))
+        Command::new(crate::binary())
             .env_clear()
             .env("HOME", home)
             .env("CODEX_HOME", source)
@@ -475,12 +475,48 @@ echo '{"id":1,"result":{"data":[]}}'
     }
     let token = prompt();
     let partial = confirm(&token, 1);
+    let rows = partial["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["success"] == true && r["snapshotId"] == partial["data"]["snapshotId"])
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["success"] == false && r["error"].is_string())
+            .count(),
+        1
+    );
     lost(&token, 1, 0);
     assert_eq!(partial["data"]["skipped"], 1);
     assert_eq!(partial["data"]["published"], true);
     change(3);
     let prior = snapshot();
+    let batch = fs::read(&journal).unwrap();
     let all = cli(&backup, 1);
+    assert_eq!(batch, fs::read(&journal).unwrap());
+    let program = env::var_os("LA03_CODEX").map(PathBuf::from);
+    let path = if native == "p" {
+        home
+    } else {
+        program.as_ref().unwrap().parent().unwrap()
+    };
+    let out = run(path, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let summary = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        summary.contains("所有会话均已跳过，未发布快照")
+            && summary.matches("未备份：").count() == 2
+    );
+    assert_eq!(batch, fs::read(&journal).unwrap());
+    assert!(all["data"]["snapshotId"].is_null());
+    let rows = all["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|r| r["success"] == false && r["error"].is_string()));
     assert_eq!(all["data"]["skipped"], 2);
     assert_eq!(all["data"]["published"], false);
     assert_eq!(prior, snapshot());
@@ -585,7 +621,7 @@ fn synthetic_local() {
     };
     change(0);
     let cli = |args: &[&str], code| {
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::binary())
             .env_clear()
             .env("HOME", &home)
             .env("CODEX_HOME", &source)

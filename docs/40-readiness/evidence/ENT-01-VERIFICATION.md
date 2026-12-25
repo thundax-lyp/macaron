@@ -6,6 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| ENT-01-03 | macOS 明文单项目 CLI 子集 | 通过 | [许可提示复验](#11-2026-12-25-许可提示复验)、[独立解包、正式配置及断源选版](#10-2026-12-25-原生候选包) | 其余入口、跨平台、正式分发和最终重建 |
 | ENT-01-03 | Darwin arm64，客户端层 | 通过 | [6/6](#4-2026-12-24-k10-集成复验) | 仅限下列合成样本 |
 | ENT-01-02 | Darwin arm64，模拟宿主安装层 | 通过 | [两渠道各 7 组](#6-2026-12-24-k11-主线复验) | 真实插件渠道及网络安装待验 |
 | ENT-01-03 | Darwin arm64，独立原生包和启动器 | 通过 | [进程测试 5 项与实包对照](#6-2026-12-24-k11-主线复验) | 缺跨平台及独立业务闭环 |
@@ -105,3 +106,21 @@ ENT-01-01 为 CLI 补证。原生 CLI 独立备份与查阅，核对成功、部
 ## 9. 2026-12-24 B16 返修复验
 
 ENT-01-01 在 Darwin arm64 复跑上一轮 CLI 样本，伪终端取消明确未发布，退出 1。本层通过，详见[同轮条件、断言和写入对照](QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)。正式验收缺口沿用上一轮。
+
+## 10. 2026-12-25 原生候选包
+
+ENT-01-03 / TEST-01。macOS 26.5.1 arm64，原生 Codex 0.180.0，Rust 1.99.1，Node 22.23.2 和 pnpm 12.15.0 用于构建。基线 d9bd8218ec36eb610647957f4c1fe3e55216ec23 加 archive.rs、args.rs、native.mjs，Git blob 分别为 42b3ac6d8f0e75593b7a78084ce1a74f0866baeb、706ab2f245eceb0439bcc7b0a6814d1b8304dff9、29deed22290b4a3dcd99c6302d2f58f963341fb7。
+
+根目录 `pnpm build:native "$OUT"`，输出 candidate-Xwguky/macaron-0.1.0-dev-darwin-arm64.tar.gz，SHA-256 为 `8756627299063c7292a3c5cdd7a3633eff2c6119945ba0f1ddcc5d58b9656ab7`。执行 `shasum -a 256 -c *.sha256` 原包成功，副本追加一字节后退出 1。独立空目录 `tar -xzf "$ARCHIVE"` 后仅有 macaron 和 version.json，空环境指定临时 HOME、空 PATH，`./macaron --version --json | diff - version.json` 一致，0.1.0-dev。
+
+在 crates/ 执行 `LA03_CODEX="$HOST" ENT_BIN="$EXTRACT/macaron" cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`。HOST 指向官方原生二进制。四项通过，失败 0，bind_local 另起 publication::reopen 1/1。首轮待确认提示放错分支，独立启动 reopen 缺父进程样本，3 过 2 败。修正分支和筛选后 4/4。增加终端配置后两次 2 过 2 败，绑定答复提取混入中文逗号及后文，按标点分隔后通过。
+
+沿用[断源对照](QRY-01-VERIFICATION.md#35-2026-12-25-联合确认与断源复验)。每组新 HOME、CODEX_HOME、私有空 Local。只经官方 RPC 创建同名不同根项目 A/B 和非空合成会话。CLI 在线 PATH 只含原生宿主目录。顶层、setup、backup、thread 帮助无配置写入。按提示取 save 与 bind，核对项目 ID 和根，取同步 ID。仅确认 mask 后拒读，单独 grant 可读，revoke 后拒读。另一组从终端提取 mask 和 grant 联合确认，新增轮次再发布。移走来源和根目录，禁网、禁止写目标，独立进程按列表旧新旧读回 1、2、1 轮。核对遮盖、工具与内嵌图引用，其他项目及秘密标记未出现。空 PATH 读回成功，另以探针核对七次读取宿主启动和请求增量均 0，目标不变。自动化验证，未做人类可用性研究。仅同机明文单项目，最终候选另建，未发布。
+
+本地 `pnpm run ci` 首次因测试命令多余借用被 Clippy 拒绝，修正后两轮通过。最终 Rust 208 通过、0 失败、7 忽略，6 个零测试结果。TypeScript 启动器 6、App 9、Web 16 通过，0 失败。另执行 `pnpm check:repo` 通过。以上不替代远端 CI 或整项验收。
+
+## 11. 2026-12-25 许可提示复验
+
+ENT-01-03。439383b 自审 P2 指出备份后可能误读为已获许可。修正文案与测试，archive.rs Git blob 14a27a10eeb903a82bb84ff19d7b326e11f0eb2b，其他生产代码同上。按[上轮环境与命令](#10-2026-12-25-原生候选包)重建 candidate-jlfdXZ/macaron-0.1.0-dev-darwin-arm64.tar.gz，SHA-256 为 9f11eb65d25d972a5f57153fd6764eca4ea3747ce276d3141112729049382aee。原包校验通过，损坏副本退出 1，空 PATH 版本对照一致。解包程序四项正式宿主测试及独立子进程 1 项通过，包含仅备份拒读、单独授权与撤销、联合确认及断源选版。范围和缺口同上。
+
+本地 `pnpm run ci` 通过，Rust 209 通过、0 失败、7 忽略、5 个零测试结果。TypeScript 31 通过、0 失败。

@@ -510,6 +510,33 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
 }
 #[cfg(target_os = "macos")]
 mod preview;
+#[cfg(target_os = "macos")]
+fn next_read_step(project: &str, status: Option<&str>) -> String {
+    let prefix = match status {
+        Some("granted") => return "已授权，可用 snapshot list 选择快照。".into(),
+        Some("failed") => "阅读授权失败，不能据此断源。请重新核对范围。",
+        _ => "备份不代表已获阅读许可。若已有许可，可用 snapshot list 核对。",
+    };
+    format!("{prefix}需要许可时使用 backup --project {project} --offline-read grant 并确认。")
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn reading_guidance_requires_positive_grant() {
+    for state in [None, Some("unchanged"), Some("failed")] {
+        let line = next_read_step("project", state);
+        assert!(!line.contains("已授权"));
+        assert!(line.contains("--project project --offline-read grant"));
+        assert_eq!(line.contains("授权失败"), state == Some("failed"));
+    }
+    let line = next_read_step("project", Some("granted"));
+    assert!(
+        line.contains("已授权")
+            && line.contains("snapshot list")
+            && !line.contains("--offline-read")
+    );
+}
+
 pub fn run(req: Request) -> Result<u8, &'static str> {
     if req.command == "backup"
         && req.options.contains_key("project")
@@ -547,7 +574,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         if let Some(status) = report["data"]["offlineRead"].as_str() {
             eprintln!(
                 "本机离线阅读 {}，发布 {}",
-                status, report["data"]["published"]
+                match status {
+                    "granted" => "已授权，可用 snapshot list",
+                    "revoked" => "已撤销",
+                    "unchanged" => "许可未改变",
+                    _ => "操作失败，请核对许可",
+                },
+                report["data"]["published"]
             );
         }
         if let Some(q) = report["confirmations"]
@@ -625,23 +658,51 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     } else if req.command != "backup" {
         println!("{}", history::terminal(&report["data"]));
     } else if report["data"]["published"] == false && report.get("results").is_none() {
+        if report["confirmations"].is_array() {
+            eprintln!("待确认，未发布。核对后在原命令追加答复。");
+            if report["confirmations"][1]["subject"] == "offlineRead" {
+                eprintln!("仅备份只答 mask，同时授权再答 grant，两项同次提交。");
+            }
+        }
         if let Some(error) = report["error"].as_str() {
             eprintln!("{error}");
         }
     } else {
         let d = &report["data"];
         if let Some(snapshot) = d["snapshotId"].as_str() {
+            if d["changed"] == false {
+                println!("沿用已有快照，本次未重复发布。");
+            } else if d["changed"] == true {
+                println!("已发布新快照。");
+            }
+            if report["success"] == false {
+                println!("部分完成，请核对跳过项和阅读许可。");
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(project) = d["projectId"].as_str() {
+                println!("{}", next_read_step(project, d["offlineRead"].as_str()));
+            }
             println!(
                 "本地备份  快照 {snapshot}  变更 {}  跳过 {}",
                 d["changed"], d["skipped"]
             );
-        } else {
+        } else if d["skipped"]
+            .as_u64()
+            .is_some_and(|n| n > 0 && d["threads"] == n)
+        {
             println!("所有会话均已跳过，未发布快照。跳过 {}", d["skipped"]);
+        }
+        if let Some(error) = report["error"].as_str() {
+            println!("{}", history::safe(error));
         }
         if let Some(results) = report["results"].as_array() {
             for r in results {
                 if r["success"] == false {
-                    println!("{} {}", r["threadId"], r["error"])
+                    println!(
+                        "{} {}",
+                        history::safe(&r["threadId"].to_string()),
+                        r["error"]
+                    )
                 } else if r["queryOnly"] == true {
                     println!("{} 遮盖 {} 处，仅供查询", r["threadId"], r["maskedCount"])
                 } else {
@@ -652,9 +713,6 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             (d["queryOnly"].as_u64(), d["restorePending"].as_u64())
         {
             println!("{restricted} 个遮盖会话仅供查询，不可恢复，{pending} 个会话恢复资格待核验。");
-            if let Some(error) = report["error"].as_str() {
-                println!("{error}")
-            }
         }
     }
     Ok(u8::from(report["success"] != true))
