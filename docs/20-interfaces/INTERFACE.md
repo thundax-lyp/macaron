@@ -4,6 +4,10 @@
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
+Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
+
+指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
+
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。其余未接通的合法请求退出 1。
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。

@@ -289,3 +289,74 @@ fn handshake_does_not_grant_enumeration() {
         assert_eq!(client.capture(SELECTED), Err(Gap::Unavailable(method)));
     }
 }
+
+#[test]
+fn candidate_pages_only_request_projects() {
+    let row = |i| json!({"id":i,"name":"same","roots":[{"path":"/a/same","private":"CANARY"}],"createdAt":1,"updatedAt":2,"metadata":{"secret":"CANARY"}});
+    let pages = [
+        page(json!([row("a")]), Some("continue")),
+        last(json!([row("b")])),
+    ];
+    let server = rpc(pages.iter().cycle().take(12).cloned().collect());
+    let sent = server.sent.clone();
+    let client = Client::connect_capture(server).unwrap();
+    let first = client.projects("local", 1, None).unwrap();
+    assert_eq!(
+        json!(first.items),
+        json!([{"id":"a","name":"same","roots":["/a/same"]}])
+    );
+    assert_eq!(
+        client
+            .projects("local", 1, first.next.as_deref())
+            .unwrap()
+            .items[0]
+            .id,
+        "b"
+    );
+    assert!(matches!(
+        client.projects("other", 1, first.next.as_deref()),
+        Err(Gap::Changed)
+    ));
+    let frames = sent.borrow();
+    assert_eq!(frames[0]["params"]["capabilities"]["experimentalApi"], true);
+    assert_eq!(frames[1]["method"], "initialized");
+    assert_eq!(frames.len(), 14);
+    for pair in frames[2..].as_chunks::<2>().0 {
+        assert!(pair.iter().all(|r| r["method"] == "project/list"));
+        assert_eq!(pair[0]["params"], json!({"limit":50}));
+        assert_eq!(pair[1]["params"], json!({"limit":50,"cursor":"continue"}));
+    }
+}
+
+#[test]
+fn candidates_fail_closed() {
+    let valid = json!({"name":"a","id":"1","roots":[],"createdAt":0,"updatedAt":1});
+    for replies in [
+        vec![],
+        vec![json!({"future":[]})],
+        vec![last(json!([{"id":"1"}]))],
+        vec![last(json!([valid, valid]))],
+        vec![last(json!([valid])), last(json!([]))],
+        vec![page(json!([]), Some("loop"))],
+    ] {
+        assert!(Client::connect_capture(rpc(replies))
+            .unwrap()
+            .projects("local", 20, None)
+            .is_err());
+    }
+    let server = rpc(vec![]);
+    let sent = server.sent.clone();
+    let client = Client::connect(
+        server,
+        Capabilities {
+            read: true,
+            inject: false,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        client.projects("local", 20, None),
+        Err(Gap::Unavailable("project/list"))
+    ));
+    assert_eq!(sent.borrow().len(), 2);
+}

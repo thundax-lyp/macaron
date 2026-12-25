@@ -367,8 +367,7 @@ fn put_checked(store: &mut dyn ObjectStore, key: Key, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-struct Staged<'a> {
-    history: &'a History,
+struct Staged {
     copy: Copy,
     text: Vec<u8>,
     original: Vec<u8>,
@@ -488,19 +487,61 @@ pub fn publish(
     allow_image: impl Fn(&Expected) -> bool,
     decide: impl FnOnce(&Notice) -> Decision,
 ) -> Result<Outcome> {
+    let prepared = prepare(store, &request, project, uploads, allow_image)?;
+    if prepared.selected.is_empty() {
+        return Ok(prepared.outcome);
+    }
+    match decide(&prepared.notice) {
+        Decision::Cancel => Err(Error::Cancelled),
+        Decision::Defer => Err(Error::Paused),
+        Decision::Confirm => commit(store, request, prepared),
+    }
+}
+
+mod confirmation;
+pub use confirmation::{review_local, Action, Preview, Review, Reviewed};
+
+struct Selected {
+    member: Member,
+    copy: Copy,
+    same_business: bool,
+}
+
+struct Prepared {
+    notice: Notice,
+    selected: Vec<Selected>,
+    outcome: Outcome,
+    info: ProjectInfo,
+    catalog: Catalog,
+    previous: Option<Snapshot>,
+    intent: [u8; 32],
+}
+
+fn check_device(request: &Request, name: &str) -> Result<()> {
+    let scope = &request.scope;
+    let ns = request
+        .device
+        .namespace(scope.dataset)
+        .map_err(|_| Error::Denied)?;
+    if ns.device_ref() != name || !clean(request.device.source().name()) {
+        return Err(Error::Denied);
+    }
+    Ok(())
+}
+
+fn prepare(
+    store: &dyn ObjectStore,
+    request: &Request,
+    project: &Project,
+    uploads: &mut dyn Uploads,
+    allow_image: impl Fn(&Expected) -> bool,
+) -> Result<Prepared> {
     let scope = &request.scope;
     let name = scope.name()?;
-    let check = || {
-        let ns = request
-            .device
-            .namespace(scope.dataset)
-            .map_err(|_| Error::Denied)?;
-        if ns.device_ref() != name || !clean(request.device.source().name()) {
-            return Err(Error::Denied);
-        }
-        Ok(())
-    };
-    check()?;
+    check_device(request, &name)?;
+    if request.destination.trim().is_empty() {
+        return Err(Error::Invalid);
+    }
     let caps = store.capabilities();
     if !caps.conditional || !caps.write || !caps.read {
         return Err(Storage::Unsupported.into());
@@ -532,7 +573,7 @@ pub fn publish(
     if request.expected.is_none() {
         bootstrap(store, &name, &intent)?;
     }
-    let mut c = match request.expected {
+    let c = match request.expected {
         None => Catalog {
             format: FORMAT,
             sync_id: scope.sync_id.into(),
@@ -661,7 +702,6 @@ pub fn publish(
                     masked: business_masked,
                 };
                 staged.push(Staged {
-                    history,
                     copy,
                     text,
                     original,
@@ -672,8 +712,32 @@ pub fn publish(
             Err(reason) => outcome.skipped.push((id.into(), reason)),
         }
     }
+    let inputs: Vec<_> = project.threads.iter().map(input).collect();
+    let mut risks = risk::scan(&inputs);
+    for (category, count) in project_risks.counts {
+        *risks.counts.entry(category).or_default() += count;
+    }
+    let selected = select(staged, request.destination, &mut outcome)?;
+    Ok(Prepared {
+        notice: Notice {
+            risks,
+            mode: Mode::Interactive,
+            protection: Protection::Plain,
+        },
+        selected,
+        outcome,
+        info,
+        catalog: c,
+        previous,
+        intent,
+    })
+}
+
+// Resolve representation safety before asking the user. This step alone
+// grants no permission to publish, even for a fully verified copy.
+fn select(staged: Vec<Staged>, destination: &str, outcome: &mut Outcome) -> Result<Vec<Selected>> {
     if staged.is_empty() {
-        return Ok(outcome);
+        return Ok(vec![]);
     }
     let items: Vec<_> = staged
         .iter()
@@ -686,77 +750,111 @@ pub fn publish(
         })
         .collect();
     let plan = || Plan {
-        destination: request.destination,
+        destination,
         protection: Protection::Plain,
         mode: Mode::Interactive,
         items: &items,
     };
     let pending = review_a::review(plan()).map_err(|_| Error::Invalid)?;
-    let inputs: Vec<_> = staged.iter().map(|s| input(s.history)).collect();
-    let mut risks = risk::scan(&inputs);
-    for (category, count) in project_risks.counts {
-        *risks.counts.entry(category).or_default() += count;
-    }
-    let decision = decide(&Notice {
-        risks,
-        mode: pending.notice().mode,
-        protection: pending.notice().protection,
-    });
-    match decision {
-        Decision::Cancel => return Err(Error::Cancelled),
-        Decision::Defer => return Err(Error::Paused),
-        Decision::Confirm => {}
-    }
+
     let approved = pending
-        .decide(decision, plan())
+        .decide(Decision::Confirm, plan())
         .map_err(|_| Error::Invalid)?;
     for &(i, reason) in approved.skipped() {
         outcome
             .skipped
             .push((staged[i].member.thread.clone(), Skip::Review(reason)));
     }
-    if approved.writes().is_empty() {
-        return Ok(outcome);
-    }
-    check()?;
-    let mut members = vec![];
+    let mut keep = vec![false; staged.len()];
     for &(i, _) in approved.writes() {
-        members.push(staged[i].member.clone());
+        keep[i] = true;
     }
-    members.sort_by(|a, b| a.thread.cmp(&b.thread));
-    if let (Some(last), Some(previous)) = (c.versions.last(), previous) {
-        if approved
-            .writes()
-            .iter()
-            .all(|&(i, _)| staged[i].same_business)
-            && previous.project.business() == info.business()
-            && previous.skipped == outcome.skipped.len()
-            && previous.members.len() == members.len()
-            && previous.members.iter().zip(&members).all(|(a, b)| {
-                a.thread == b.thread
-                    && a.info == b.info
-                    && a.content == b.content
-                    && a.masked == b.masked
-            })
+    Ok(staged
+        .into_iter()
+        .zip(keep)
+        .filter(|(_, ok)| *ok)
+        .map(|(s, _)| Selected {
+            member: s.member,
+            copy: s.copy,
+            same_business: s.same_business,
+        })
+        .collect())
+}
+
+struct Reuse {
+    version: VersionRef,
+    query_only: HashSet<String>,
+}
+
+impl Prepared {
+    // Roots affect the receipt, but do not create a new business version.
+    fn reuse(&self, store: &dyn ObjectStore, scope: &Scope) -> Result<Option<Reuse>> {
+        let (Some(last), Some(previous)) = (self.catalog.versions.last(), &self.previous) else {
+            return Ok(None);
+        };
+        if !self.selected.iter().all(|s| s.same_business)
+            || previous.project.business() != self.info.business()
+            || previous.skipped != self.outcome.skipped.len()
+            || previous.members.len() != self.selected.len()
         {
-            for member in previous.members {
-                let src = source(&member.thread, &last.snapshot);
-                crate::redaction::reopen(store, &member.receipt, &src)
-                    .map_err(|_| Error::Invalid)?;
-            }
-            if versions(store, scope)? != c.versions {
-                return Err(Storage::Conflict.into());
-            }
-            outcome.version = Some(last.clone());
-            return Ok(outcome);
+            return Ok(None);
         }
+        let mut members: Vec<_> = self.selected.iter().map(|s| &s.member).collect();
+        members.sort_by(|a, b| a.thread.cmp(&b.thread));
+        if !previous.members.iter().zip(members).all(|(a, b)| {
+            a.thread == b.thread
+                && a.info == b.info
+                && a.content == b.content
+                && a.masked == b.masked
+        }) {
+            return Ok(None);
+        }
+        let mut query_only = HashSet::new();
+        for member in &previous.members {
+            let src = source(&member.thread, &last.snapshot);
+            let opened = crate::redaction::reopen(store, &member.receipt, &src)
+                .map_err(|_| Error::Invalid)?;
+            if opened.masked_count() > 0 {
+                query_only.insert(member.thread.clone());
+            }
+        }
+        if versions(store, scope)? != self.catalog.versions {
+            return Err(Storage::Conflict.into());
+        }
+        Ok(Some(Reuse {
+            version: last.clone(),
+            query_only,
+        }))
     }
+}
+
+fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> Result<Outcome> {
+    let scope = &request.scope;
+    let name = scope.name()?;
+    check_device(&request, &name)?;
+    if let Some(reuse) = prepared.reuse(store, scope)? {
+        return Ok(Outcome {
+            version: Some(reuse.version),
+            ..prepared.outcome
+        });
+    }
+    let Prepared {
+        selected,
+        mut outcome,
+        info,
+        catalog: mut c,
+        intent,
+        ..
+    } = prepared;
+    let snapshot = request.snapshot.to_string();
+    let mut members: Vec<_> = selected.iter().map(|s| s.member.clone()).collect();
+    members.sort_by(|a, b| a.thread.cmp(&b.thread));
     if request.expected.is_none() {
         bootstrap(store, &name, &intent)?;
         put_checked(store, Key::Named(INTENT.into()), &intent)?;
     }
-    for &(i, _) in approved.writes() {
-        let copy = &staged[i].copy;
+    for item in &selected {
+        let copy = &item.copy;
         let archive = &copy.archive;
         for data in copy
             .images
@@ -787,7 +885,7 @@ pub fn publish(
     };
     c.versions.push(v.clone());
     let root = put(store, &bytes(&c)?)?;
-    check()?;
+    check_device(&request, &name)?;
     if request.expected.is_none() {
         put_checked(store, Key::Named(CLOSED.into()), &bytes(&root)?)?;
     }
