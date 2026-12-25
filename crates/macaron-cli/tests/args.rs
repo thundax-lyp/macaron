@@ -193,3 +193,18 @@ fn isolated_binary() {
     }
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn thread_read_separator() {
+    check("thread read --snapshot s -- -a", true);
+    for line in [
+        "thread read -a",
+        "thread read --",
+        "thread read a --",
+        "thread read -- a --json",
+        "thread read --snapshot -- -a",
+        "thread search -- -a",
+    ] {
+        check(line, false);
+    }
+}

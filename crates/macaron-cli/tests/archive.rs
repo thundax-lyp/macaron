@@ -55,13 +55,15 @@ impl Home {
         mode(&p, 0o600)
     }
     fn run(&self, line: &str, code: i32) -> Value {
+        let mut args: Vec<_> = line.split_whitespace().collect();
+        let index = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+        args.insert(index, "--json");
         let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .env("CODEX_HOME", self.0.join("source"))
-            .args(line.split_whitespace())
-            .arg("--json")
+            .args(args)
             .output()
             .unwrap();
         let body = String::from_utf8(r.stdout).unwrap();

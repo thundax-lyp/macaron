@@ -158,7 +158,8 @@ impl<'a> Published<'a> {
         let scope = &self.scope;
         let entries = self.scan(scope.threads, q.snapshot, through).ok()?;
         let matches = q.projects.is_none_or(|ids| ids.contains(&scope.sync_id));
-        let unavailable = matches && entries.iter().any(|e| e.unavailable);
+        let mut unavailable =
+            q.snapshot.is_some() && matches && entries.iter().any(|e| e.unavailable);
         let binding = (destination, scope, self.images, &q, &entries);
         let digest = Sha256::digest(serde_json::to_vec(&binding).ok()?);
         let end = entries
@@ -180,22 +181,28 @@ impl<'a> Published<'a> {
         let mut add = |time: Option<(i64, u32)>, item: Item| {
             // Match chrono DateTime<Utc>::MIN_UTC ..= MAX_UTC used for display.
             let time = time.filter(|(s, _)| (-8_334_601_228_800..=8_210_266_876_799).contains(s));
+            if time
+                .is_some_and(|t| q.since.is_some_and(|s| t < s) || q.until.is_some_and(|u| t >= u))
+            {
+                return;
+            }
             let id = match &item {
-                Item::Snapshot(e) => &e.snapshot,
+                Item::Snapshot(e) => {
+                    unavailable |= e.unavailable;
+                    if e.threads.is_empty() {
+                        return;
+                    }
+                    &e.snapshot
+                }
                 Item::Thread(_, t) => &t.thread,
             };
             if time.is_none() && (q.since.is_some() || q.until.is_some()) {
                 unknown_time.push(id.clone());
-            } else if q.since.is_none_or(|s| time >= Some(s))
-                && q.until.is_none_or(|u| time < Some(u))
-            {
+            } else {
                 rows.push((std::cmp::Reverse(time), id.clone(), item));
             }
         };
-        for entry in entries
-            .into_iter()
-            .filter(|e| matches && !e.threads.is_empty())
-        {
+        for entry in entries.into_iter().filter(|_| matches) {
             if q.snapshot.is_none() {
                 let time = entry
                     .created_at_ms

@@ -56,6 +56,16 @@ fn list_pages_keep_original_versions() {
     assert_eq!(one(&partial)["id"], latest);
     assert_eq!(partial["data"]["gaps"], json!([{"reason":"unavailable"}]));
     assert!(!partial.to_string().contains(&pinned));
+    let time = one(&partial)["createdAt"].as_str().unwrap();
+    let recent = h.run(&format!("{snaps} --since {time}"), 0);
+    assert_eq!(one(&recent)["id"], latest);
+    assert_eq!(recent["data"]["gaps"], json!([]));
+    let future = h.run(&format!("{snaps} --since 9999-01-01"), 0);
+    assert_eq!(future["data"]["items"], json!([]));
+    assert_eq!(future["data"]["gaps"], json!([]));
+    let older = h.run(&format!("{snaps} --until {time}"), 1);
+    assert_eq!(older["data"]["items"], json!([]));
+    assert_eq!(older["data"]["gaps"], partial["data"]["gaps"]);
     h.run(&next, 1);
     h.configure(&ids, &["b"]);
     let mixed = h.run(&threads, 1);
@@ -65,4 +75,38 @@ fn list_pages_keep_original_versions() {
     h.configure(&["a"], &["a"]);
     h.run(&next, 1);
     assert_eq!(one(&h.run(snaps, 0))["threadCount"], 1);
+}
+
+#[test]
+fn open_dash_prefixed_ids() {
+    let h = Home::new();
+    let ids = ["--", "--json", "-a"];
+    h.configure(&ids, &[]);
+    h.host_sample("history", "by-id", &ids, false);
+    let saved = h.run(BACKUP, 0);
+    fs::remove_file(h.0.join("codex")).unwrap();
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let cmd = format!(
+        "thread list --snapshot {}",
+        saved["data"]["snapshotId"].as_str().unwrap()
+    );
+    let list = h.run(&cmd, 0);
+    let printed = human(&h, &cmd);
+    let rows = list["data"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), ids.len());
+    for (row, id) in rows.iter().zip(ids) {
+        let v = &row["versions"][0];
+        let [s, r, t] =
+            [&v["snapshotId"], &v["versionId"], &row["threadId"]].map(|x| x.as_str().unwrap());
+        assert_eq!(t, id);
+        let read = format!("thread read --snapshot {s} --revision {r} -- {t}");
+        assert!(printed.contains(&read));
+        assert!(human(&h, &read).contains(&format!("会话 \"{id}\"")));
+        let opened = h.run(&read, 0);
+        assert_eq!(opened["data"]["threadId"], id);
+        assert_eq!(
+            opened["data"]["versions"][0]["records"][2]["event"]["item"]["text"],
+            format!("reply-{id}")
+        );
+    }
 }

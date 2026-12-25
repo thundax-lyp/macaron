@@ -72,13 +72,19 @@ pub(super) fn print(report: &Value) {
             );
         } else {
             let v = &item["versions"][0];
+            let id = item["threadId"].as_str().unwrap();
+            let snapshot = v["snapshotId"].as_str().unwrap();
+            let revision = v["versionId"].as_str().unwrap();
+            let options = format!("--snapshot {snapshot} --revision {revision}");
+            let args = if id.starts_with('-') {
+                format!("{options} -- {id}")
+            } else {
+                format!("{id} {options}")
+            };
             println!(
-                "{}  标题 {}  thread read {} --snapshot {} --revision {}",
+                "{}  标题 {}  thread read {args}",
                 time(&item["updatedAt"]),
-                item["title"],
-                item["threadId"].as_str().unwrap(),
-                v["snapshotId"].as_str().unwrap(),
-                v["versionId"].as_str().unwrap()
+                item["title"]
             );
         }
     }
