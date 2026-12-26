@@ -232,10 +232,18 @@ fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
                 for part in event["item"]["content"].as_array_mut()? {
                     if matches!(part["type"].as_str(), Some("image" | "localImage")) {
                         let asset = resources.next()?;
-                        if asset["record"] != ordinal || asset["missing"] != false {
+                        if asset["record"] != ordinal {
                             return None;
                         }
-                        *part = json!({"type":"image","url":asset["url"]});
+                        if asset["missing"].as_bool()? {
+                            if part["type"] != "localImage" {
+                                return None;
+                            }
+                            // Keep the original locator as inert history. Selected
+                            // regenerates the verified placeholder without file I/O.
+                        } else {
+                            *part = json!({"type":"image","url":asset["url"]});
+                        }
                     }
                 }
             }

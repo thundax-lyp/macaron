@@ -1223,7 +1223,7 @@ impl Restore<'_> {
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
-                let id = client
+                let (id, policy) = client
                     .start_checked(
                         &p.cwd,
                         Some(&p.project),
@@ -1235,6 +1235,7 @@ impl Restore<'_> {
                 if id.0 == self.replica.thread {
                     return None;
                 }
+                data["targetPolicy"] = policy;
                 persist(&created, &json!(id.0))?;
                 verify_project(&client)?;
                 current()?;

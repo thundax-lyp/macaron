@@ -2499,7 +2499,7 @@ fn root_mapping() {
     );
     assert_eq!(resumed["thread"]["cwd"], json!(expected));
     assert_eq!(resumed["runtimeWorkspaceRoots"], json!([left, right]));
-    // The product starts read-only. Authorize the synthetic tool for this turn only.
+    // Supply an explicit sandbox override for this synthetic turn only.
     rpc(
         &mut restarted,
         24,
@@ -2909,15 +2909,45 @@ fn restore_chain() {
         (&b, "fixture-model-b", "never"),
         (&c, "fixture-model-c", "on-request"),
     ] {
+        let sandbox = if policy == "never" {
+            "read-only"
+        } else {
+            "workspace-write"
+        };
         let cfg = m.host.join("config.toml");
         let budget = m.home.join(".macaron/context-budget.json");
         let config = fs::read_to_string(&cfg)
             .unwrap()
             .replace("fixture-model", name);
-        fs::write(&cfg, format!("approval_policy = {policy:?}\n{config}")).unwrap();
+        fs::write(
+            &cfg,
+            format!("approval_policy = {policy:?}\nsandbox_mode = {sandbox:?}\n{config}"),
+        )
+        .unwrap();
         let raw = fs::read_to_string(&budget).unwrap();
         fs::write(&budget, raw.replace("fixture-model", name)).unwrap();
     }
+    let skill = a.host.join("skills/only-chain-a");
+    private_dir(&skill);
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: only-chain-a\ndescription: synthetic source skill\n---\nfixture",
+    )
+    .unwrap();
+    let has_skill = |m: &Machine| {
+        let result = rpc(
+            &mut m.start(),
+            9,
+            "skills/list",
+            json!({"cwds":[m.root],"forceReload":true}),
+        );
+        result["data"][0]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "only-chain-a")
+    };
+    assert!(has_skill(&a) && !has_skill(&b) && !has_skill(&c));
     let native_config = |m: &Machine| fs::read(m.host.join("config.toml")).unwrap();
     let settings = [native_config(&a), native_config(&b), native_config(&c)];
     let config = |m: &Machine| fs::read(m.home.join(".macaron/setup.json")).unwrap();
@@ -2929,12 +2959,15 @@ fn restore_chain() {
     assert_eq!(devices.len(), 3);
     fs::write(a.root.join("probe.txt"), "CHAIN_TOOL_OK").unwrap();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":ap,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":fixture(true),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    let missing = a.root.join("absent.png");
+    fs::write(&missing,base64::Engine::decode(&base64::engine::general_purpose::STANDARD,"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap()).unwrap();
+    mode(&missing, 0o600);
     let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     rpc(
         &mut s,
         3,
         "turn/start",
-        json!({"threadId":id,"input":[{"type":"text","text":"CHAIN_A_FIRST"},{"type":"image","url":image}]}),
+        json!({"threadId":id,"input":[{"type":"text","text":"CHAIN_A_FIRST"},{"type":"image","url":image},{"type":"localImage","path":missing}]}),
     );
     loop {
         let e = s.receive().unwrap();
@@ -2966,7 +2999,21 @@ fn restore_chain() {
         )["data"]["snapshotId"]
             .clone()
     };
-    let first = publish(&a, &asyn);
+    fs::remove_file(&missing).unwrap();
+    let first = a.confirm(
+        &[
+            "backup",
+            "--project",
+            &asyn,
+            "--redaction",
+            "original",
+            "--allow-image",
+            missing.to_str().unwrap(),
+        ],
+        "original",
+    )["data"]["snapshotId"]
+        .clone();
+    let placeholder = std::cell::RefCell::new(None::<Value>);
     let restore = |from: &Machine,
                    to: &Machine,
                    sync: &str,
@@ -3022,9 +3069,29 @@ fn restore_chain() {
             assert!(old == files_for_intent(&to.home));
         }
         fs::write(&budget, raw).unwrap();
+        if let Some(saved) = placeholder.borrow().as_ref() {
+            let encoded = text(&saved["url"]).split_once(',').unwrap().1;
+            let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+                .unwrap();
+            let blob = files(&from.store)
+                .into_iter()
+                .find(|(_, v)| *v == bytes)
+                .unwrap()
+                .0;
+            fs::write(&blob, b"bad marker").unwrap();
+            to.run(&apply, 1);
+            assert!(old == files_for_intent(&to.home));
+            fs::write(blob, bytes).unwrap();
+        }
         let applied = to.run(&apply, 0);
         let target = applied["data"]["targetThreadId"].clone();
         assert_ne!(target, *thread);
+        let policy = if msg == "CHAIN_B_NEW" {
+            json!({"approvalPolicy":"never","sandbox":"readOnly"})
+        } else {
+            json!({"approvalPolicy":"on-request","sandbox":"workspaceWrite"})
+        };
+        assert_eq!(applied["data"]["targetPolicy"], policy);
         let read = to.run(
             &[
                 "thread",
@@ -3039,6 +3106,17 @@ fn restore_chain() {
         );
         let v = &read["data"]["versions"][0];
         assert_eq!(v["resources"][0]["url"], image);
+        let marker = &v["resources"][1];
+        assert_eq!(marker["missing"], true);
+        assert_eq!(marker["record"], 0);
+        assert_eq!(marker["slot"], 1);
+        assert_ne!(marker["url"], image);
+        assert_eq!(
+            placeholder
+                .borrow_mut()
+                .get_or_insert_with(|| marker.clone()),
+            marker
+        );
         let expected = if msg == "CHAIN_B_NEW" { 2 } else { 3 };
         assert_eq!(v["turns"].as_array().unwrap().len(), expected);
         if expected == 3 {
@@ -3055,6 +3133,8 @@ fn restore_chain() {
             json!({"threadId":target,"projectId":project,"cwd":to.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
         );
         assert_eq!(resumed["model"], model);
+        assert_eq!(resumed["approvalPolicy"], policy["approvalPolicy"]);
+        assert_eq!(resumed["sandbox"]["type"], policy["sandbox"]);
         assert_eq!(resumed["thread"]["projectId"], *project);
         assert_eq!(resumed["thread"]["cwd"], json!(to.root));
         assert_eq!(resumed["thread"]["turns"], json!([]));
@@ -3079,6 +3159,9 @@ fn restore_chain() {
                 .position(|i| i.to_string().contains(marker))
                 .unwrap()
         };
+        let first_input = &input[pos("CHAIN_A_FIRST")]["content"];
+        assert_eq!(first_input[1]["image_url"], image);
+        assert_eq!(first_input[2]["image_url"], marker["url"]);
         let tool = pos("CHAIN_TOOL_OK");
         assert!(
             pos("CHAIN_A_FIRST") < tool
@@ -3114,6 +3197,48 @@ fn restore_chain() {
     assert_ne!(end, id);
     assert!(unchanged == files(&b.store));
     fs::rename(disconnected, &a.store).unwrap();
+    for (m, target, writable) in [(&b, &middle, false), (&c, &end, true)] {
+        let mut probe = m.start();
+        let cmd = if cfg!(windows) {
+            "Set-Content policy.txt CHAIN_POLICY"
+        } else {
+            "printf CHAIN_POLICY > policy.txt"
+        };
+        let endpoint = command_fixture(true, None, cmd);
+        rpc(
+            &mut probe,
+            45,
+            "thread/resume",
+            json!({"threadId":target,"cwd":m.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}),
+        );
+        rpc(
+            &mut probe,
+            46,
+            "turn/start",
+            json!({"threadId":target,"input":[{"type":"text","text":"POLICY_CHECK"}]}),
+        );
+        loop {
+            let e = probe.receive().unwrap();
+            assert_ne!(e["method"], "item/commandExecution/requestApproval");
+            if e["method"] == "turn/completed" {
+                break;
+            }
+        }
+        let after = rpc(
+            &mut probe,
+            47,
+            "thread/read",
+            json!({"threadId":target,"includeTurns":true}),
+        );
+        let tool = after["thread"]["turns"][1]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "commandExecution")
+            .unwrap();
+        assert_eq!(tool["exitCode"] == 0, writable);
+        assert_eq!(m.root.join("policy.txt").exists(), writable);
+    }
     // Model refusal is a failed new turn. It cannot invalidate or replay the
     // completed handoff. This server accepts no credentials or external calls.
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3150,6 +3275,7 @@ fn restore_chain() {
     denied.join().unwrap();
     drop(host);
     assert!(receipts == files_for_intent(&c.home));
+    assert!(has_skill(&a) && !has_skill(&b) && !has_skill(&c));
     assert!(settings == [native_config(&a), native_config(&b), native_config(&c)]);
     assert_eq!(configs, [config(&a), config(&b), config(&c)]);
     let args = [

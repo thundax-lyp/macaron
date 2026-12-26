@@ -600,6 +600,7 @@ impl Selection<'_> {
             threads: &threads,
         };
         let mut uploads = uploads::Selected {
+            histories: &captured.threads,
             archived: None,
             paths,
             client: &client,

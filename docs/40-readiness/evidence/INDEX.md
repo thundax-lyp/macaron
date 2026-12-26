@@ -26,7 +26,7 @@
 
 [来源推进复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
 
-[连续换机](RST-04-VERIFICATION.md#9-2026-12-27-连续换机) · macOS CLI 三个独立宿主，含 DEV-01、DEV-02、BND-03、MED-02 开发补证。
+[目标策略和缺图复验](RST-04-VERIFICATION.md#10-2026-12-27-目标策略和缺图复验) · [连续换机](RST-04-VERIFICATION.md#9-2026-12-27-连续换机) · macOS CLI 三个独立宿主，含 DEV-01、DEV-02、BND-03、MED-02 开发补证。
 
 [主线整合专项复验](RST-04-VERIFICATION.md#8-2026-12-27-主线整合专项复验) 仅计 macOS 开发补证。
 

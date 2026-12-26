@@ -53,6 +53,7 @@ pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) 
 }
 
 pub(super) struct Selected<'a, T> {
+    pub histories: &'a [History],
     pub archived: Option<&'a Index>,
     pub paths: &'a [&'a str],
     pub client: &'a Client<T>,
@@ -61,6 +62,18 @@ pub(super) struct Selected<'a, T> {
 }
 
 impl<T: Transport> Selected<'_, T> {
+    // prepend replaces every verified real image with inline bytes. Only a
+    // verified absent slot remains localImage in its trusted prefix. Native
+    // turns cannot opt in: extend removes the reserved field before joining.
+    fn inherited_missing(&self, p: &Position) -> bool {
+        p.kind == Kind::LocalImage
+            && self.histories.iter().any(|h| {
+                h.metadata["id"] == p.thread
+                    && h.turns
+                        .iter()
+                        .any(|t| t["id"] == p.turn && t.get("macaronInherited").is_some())
+            })
+    }
     // Inspect only the explicitly named file's identity. All bytes come
     // from the bound source RPC. Never follow a link to another upload.
     fn stamp(&self, p: &Position, name: &str) -> Option<(Value, Option<Value>)> {
@@ -113,7 +126,7 @@ impl<T: Transport> Selected<'_, T> {
 }
 impl<T: Transport> Uploads for Selected<'_, T> {
     fn authorized(&self, p: &Position, path: &str) -> bool {
-        self.stamp(p, path).is_some()
+        self.inherited_missing(p) || self.stamp(p, path).is_some()
     }
     fn read(
         &mut self,
@@ -122,6 +135,10 @@ impl<T: Transport> Uploads for Selected<'_, T> {
         limit: usize,
     ) -> std::result::Result<Vec<u8>, ReadFailure> {
         use ReadFailure::*;
+        if self.inherited_missing(p) {
+            (self.live)().ok_or(Denied)?;
+            return Err(ConfirmedAbsent);
+        }
         let before = self.stamp(p, path).ok_or(Denied)?;
         let size = before.1.as_ref().and_then(|m| m[0].as_u64());
         if size.is_some_and(|s| s > limit as u64) {

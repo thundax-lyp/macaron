@@ -317,6 +317,8 @@ macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=r
 
 使用正式 Local 的 restore 指定快照、会话、副本及根映射。在 B 分别确认恢复和该版本的阅读许可，重启后手动续写，再执行 backup --project <B 的同步 ID> --redaction original。B 须能访问获准的 A 副本。C 使用 B 的快照、B 的目标线程 ID 和 B 的项目映射重复恢复。thread read 返回的 turns 中，继承轮附带 inherited，字段 dataset、device、snapshot、thread、turn 指向来源版本和原始轮次。本机新增轮不带此字段。只注入上下文，旧轮保留在归档中。
 
+正式快照恢复不指定审批与沙箱覆盖值，由宿主按目标 cwd 解析本机策略。单线程首次准备成功时 data.targetPolicy 返回 thread/start 的 approvalPolicy 及 sandbox 类型。重启时以 thread/resume 的当前策略为准。不会从归档安装技能。已核实的 404 保留原槽、缺失标记和占位图摘要，续存时不读取旧路径。
+
 正式快照恢复在创建原生目标前要求本机用户提供私有文件 ~/.macaron/context-budget.json。Unix 权限 0600，Windows 使用私有 ACL。文件按下表填写 JSON 对象。由操作者核实模型供应方的可靠上界，无法提供时保留归档，暂停准备。此检查也适用于共用该流程的项目恢复、加密仓库和远端快照。不会读取副本中的预算配置。旧回执复核、只读查询、撤权和独立包沿用各自路径。
 
 | 字段 | 含义 |

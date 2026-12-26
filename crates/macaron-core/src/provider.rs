@@ -376,6 +376,7 @@ impl<T: Transport> Client<T> {
         roots: &Value,
     ) -> Result<NativeThreadId, Failure> {
         self.start_checked(cwd, project, roots, None)
+            .map(|(id, _)| id)
     }
     pub(crate) fn start_checked(
         &mut self,
@@ -383,10 +384,12 @@ impl<T: Transport> Client<T> {
         project: Option<&str>,
         roots: &Value,
         model: Option<(&str, &str)>,
-    ) -> Result<NativeThreadId, Failure> {
+    ) -> Result<(NativeThreadId, Value), Failure> {
         let mut params =
             json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
         if let Some((name, provider)) = model {
+            // Use the host policy resolved for the destination cwd. Never copy the source policy.
+            params = json!({"cwd":cwd,"ephemeral":false});
             params["modelProvider"] = json!(provider);
             params["model"] = json!(name);
         }
@@ -413,12 +416,15 @@ impl<T: Transport> Client<T> {
                 return Err(unknown());
             }
         }
-        Ok(NativeThreadId(
-            res["thread"]["id"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(failed)?
-                .to_owned(),
+        Ok((
+            NativeThreadId(
+                res["thread"]["id"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(failed)?
+                    .to_owned(),
+            ),
+            json!({"approvalPolicy":res["approvalPolicy"],"sandbox":res["sandbox"]["type"]}),
         ))
     }
     /// Dedicated read-only capture connection.

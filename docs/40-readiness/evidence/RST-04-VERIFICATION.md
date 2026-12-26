@@ -12,7 +12,7 @@
 | SEC-03-02、SEC-03-04 | CLI | 受阻 | 默认遮盖、原文风险及失效确认 | 其他发布入口 |
 | RST-01-01 | CLI 补证 | 受阻 | 固定旧版预览、未发布拒绝 | RPC 和更大范围 |
 | BND-03-01、BND-03-02 | 单根 | 受阻 | 真实 cwd、缺目录和链接 | 跨端映射、工具落点 |
-| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回 | 三端验收、真实模型和同步回传 |
+| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回，策略及缺图以[第 10 轮](#10-2026-12-27-目标策略和缺图复验)为准 | 三端验收、真实模型和同步回传 |
 | RST-04-01、RST-04-04 | 独立宿主 | 受阻 | 重启后显式续聊，丢应答冻结 | Desktop 与其他故障点 |
 | RST-02-02、RST-03-03 | 单线程 | 受阻 | 复用 ID，未重放 | 多线程增量、并发续写及关联补偿 |
 
@@ -250,3 +250,20 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 - 调试过程保留失败。首轮 CI 在 Clippy unused_unit 停止，删除空表达式。第二轮 publication::synthetic_local 的模拟宿主未提供 attachment/list，补空页后通过。中间 CI 未指定浏览器，最终轮已指定。宿主子集首轮 7/9，混合项目使用无输出的失败命令导致备份跳过，多根样本未授权读取来源。改用有失败输出的缺文件读取以及明确的版本阅读授权，复跑 4/4。扩展宿主首轮 46/47，s3_restore 缺少 MACARON_RUSTFS，未启动服务。
 - 最终树 cargo test -q -p macaron-cli --test projects s3_restore -- --ignored 单独复跑 1 通过、0 失败、58 过滤。MACARON_RUSTFS 指向临时 RustFS 1.0.7，SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef，与[隔离服务记录](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27)一致。只覆盖既有远端恢复入口，连续换机限 Local。
 - 最终树 cargo test -q -p macaron-cli --test projects project_hundred -- --ignored 单独执行 1 通过、0 失败、58 过滤，881.87 秒。固定 100 条，首轮 99 准备；新增 21 个独立线程并续写已准备目标，补齐目录后仅新增 1 个目标，续写项冻结，再执行其余全部复用，来源仓库、目标配置和已有可见轮次不变。
+
+## 10. 2026-12-27 目标策略和缺图复验
+
+### 版本与条件
+
+第 9 轮提交 01e6f1de36d28137d074d08b20f621d7252963b3 的首轮静态自审未通过。恢复目标固定使用 never 和 read-only，未核对目标实际策略及技能，连续换机缺少 404 证据。本轮沿用第 9 轮环境及场景，修正正式恢复启动参数和继承缺图处理。独立包仍沿用原路径。被测 crates 树 ec66a860b453529f76f79c16b54fd602d4e8a0e4，scripts 树不变。debug CLI SHA-256 为 d4352e2e7dba1a06b2e9c44c05b082f824e229fc6ec08fd7df9e55027716660f。相对派单基线，生产增加 422 行、删除 36 行，测试增加 448 行、删除 18 行。
+
+### 预期与独立读回
+
+- DEV-02-03、BND-03-01。正式目标不带审批与沙箱覆盖值。B 的 thread/start 回执与重启 thread/resume 均为 never、readOnly，C 均为 on-request、workspaceWrite。两端均在目标项目根执行相同的隔离工具写入，未额外覆盖沙箱。thread/read 回查 B 命令未成功且文件不存在，C 退出 0 且文件存在。两次均未收到额外审批请求。A 在临时宿主配置独有合成技能，迁移前后分别用 skills/list 强制刷新，A 可见、B 和 C 均不可见。三者配置未变。
+- MED-02-01～02。A 首轮在原图后再附独立 localImage，发布前移走并显式授权路径。B 续存未授权重读 A 路径。两站 thread read 核对 record 0、slot 1、missing=true，整项含 blob 摘要和占位 PNG 完全一致，区别于原图。回环核对原图和占位图分别在首轮内容索引 1、2。C 首次执行前损坏 B 的占位对象，退出 1，未产生恢复回执。还原字节后再执行成功。
+- RST-04-01～04、DEV-01-04。第 9 轮来源、目录、命令配对、有效轮数、容量、模型拒绝、失联、撤权及仓库不变的断言随同一用例复跑。正式三端、真实模型和同步仍未验收。
+
+### 命令和结果
+
+- pnpm run ci 退出 0，Rust 含子进程 262 通过、64 忽略，5 个零测试目标同第 9 轮，TypeScript 32 通过含 Chromium，均 0 失败。pnpm check:repo 通过。
+- 在 crates 执行 cargo test -q -p macaron-cli --test projects -- --ignored --test-threads=3 offline::restore:: --skip ::driver --skip project_hundred 共 47 通过、0 失败、12 过滤。另用 cargo build --release --locked -p macaron-cli 构建，ENT_BIN 指向 SHA-256 为 e7be3f295b6e0c5e496f92b90cb1f8a2eabc5b2e18db460306c89651a9756bc8 的本克隆 release CLI，按第 9 轮命令重跑 project_hundred，1 通过、0 失败、58 过滤。上述进程启动后源码仅更新 root_mapping 一行测试注释，测试逻辑未变。
