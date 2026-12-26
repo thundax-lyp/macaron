@@ -1,8 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[allow(dead_code)]
-#[path = "../src/setup/credentials.rs"]
-mod credentials;
 use credentials::operate;
+use local_setup::credentials;
 use macaron_core::credential::*;
 use std::{
     cell::RefCell,
@@ -450,4 +448,96 @@ fn encrypted_or_local_without_verifier_is_not_a_credential_target() {
             0
         );
     }
+}
+
+#[allow(dead_code)]
+#[path = "../src/setup.rs"]
+mod local_setup;
+#[test]
+#[ignore = "macOS isolated Chromium with real Local verifier"]
+fn encrypted_page() {
+    use macaron_core::{
+        setup::{configure_local, Outcome, Preview},
+        vault,
+    };
+    let h = Home::new();
+    let home = h.0.join("home");
+    let source = h.0.join("codex");
+    let root = h.0.join("target");
+    let sample = uuid::Uuid::new_v4().to_string();
+    let browser = h.0.join("browser");
+    fs::create_dir(&browser).unwrap();
+    let prompt = |action: &str| {
+        let mut url = String::new();
+        let input = local_setup::prompt_with(action, &root, |u, g, _| {
+            url = u.into();
+            let mut child = h
+                .command("node")
+                .env("HOME", &browser)
+                .arg("../../scripts/tests/credential.mjs")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(&serde_json::json!([u, g, action, sample])).unwrap())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
+                "browser {action}"
+            );
+            true
+        })
+        .unwrap();
+        closed(&url);
+        input
+    };
+    let configure = |answer: Option<&str>, input| {
+        configure_local(
+            &home,
+            &source,
+            &root,
+            answer,
+            macaron_cli::archive::key,
+            &mut Preview {
+                encrypted: true,
+                input,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let Outcome::Candidate(id) = configure(None, None) else {
+        panic!()
+    };
+    let create = prompt("create");
+    assert!(tree(&root).is_empty());
+    assert!(matches!(
+        configure(Some(&format!("{id}=save")), Some(create)),
+        Outcome::Saved(_)
+    ));
+    assert_eq!(h.cli(&[], 0)["data"]["encrypted"], true);
+    let data = tree(&root);
+    let state = tree(&home.join(".macaron"));
+    let store = std::rc::Rc::new(Memory::default());
+    vault::with_store(store.clone(), || {
+        vault::manage(
+            &home,
+            &source,
+            &root,
+            "remember",
+            || Ok(Some(prompt("remember"))),
+            || (),
+        )
+        .unwrap();
+        assert_eq!(store.0.borrow().len(), 1);
+        vault::manage(&home, &source, &root, "forget", || Ok(None), || ()).unwrap();
+        assert!(store.0.borrow().is_empty());
+    });
+    assert!(tree(&root) == data && tree(&home.join(".macaron")) == state);
 }

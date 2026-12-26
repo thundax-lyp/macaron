@@ -96,11 +96,20 @@ try {
         ))
     )
         throw Error('scope');
+    if (action === 'create') {
+        await evaluate(`document.querySelector("input").value=${JSON.stringify(value)};
+            document.querySelector('section input[type=password]').value=${JSON.stringify(value)};
+            document.querySelector("button").click()`);
+        await until('document.querySelector("[role=status]").textContent.includes("另存确认")');
+        await evaluate('document.querySelector("section input[type=checkbox]").click()');
+    }
     await evaluate(
         'document.querySelector("input").value=' +
             JSON.stringify(value) +
             ';document.querySelectorAll("button")[' +
-            ['update', 'cancel', 'reuse', 'revoke'].indexOf(action) +
+            (action === 'create' || action === 'remember'
+                ? 0
+                : ['update', 'cancel', 'reuse', 'revoke'].indexOf(action)) +
             '].click()',
     );
     await until(

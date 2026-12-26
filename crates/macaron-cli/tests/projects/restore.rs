@@ -1,3 +1,89 @@
+mod encrypted {
+    include!("encrypted.rs");
+
+    // All three platforms use the same isolated CLI driver and memory vault.
+    #[test]
+    #[ignore = "set LA03_CODEX to Codex 0.180.0"]
+    fn encrypted_project_plan() {
+        let tmp = Temp(
+            env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string()),
+        );
+        let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
+        let repo = tmp.0.join("vault");
+        private_dir(&repo);
+        a.encrypted(&repo, "create");
+        let sync = a.rebind(&project, "recovery");
+        let endpoint = responder();
+        let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+        turn(&mut host, 3, &id, "ENCRYPTED_PROJECT_RST");
+        drop(host);
+        let backup = ["backup", "--project", &sync, "--unlock"];
+        let yes = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
+        let saved = a.vault(&[&backup[..], &["--confirm", &yes]].concat(), "recovery", 0);
+        let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
+        drop(server);
+        b.encrypted(&repo, "recovery");
+        b.rebind(&target, "recovery");
+        let before = files(&repo);
+        let args = [
+            "restore",
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let unlocked = [&args[..], &["--unlock"]].concat();
+        let locked_preview = b.vault(&[&args[..], &["--dry-run"]].concat(), "locked", 1);
+        assert!(locked_preview.get("results").is_none());
+        let q = b.vault(&unlocked, "recovery", 1);
+        assert_eq!(q["data"]["snapshotId"], saved["data"]["snapshotId"]);
+        assert_eq!(q["results"][0]["decision"], "prepare");
+        let permit = answer(&q, 0, "restore");
+        let confirm = ["--confirm", &permit];
+        let apply = [&unlocked[..], &confirm].concat();
+        let locked = b.vault(&[&args[..], &confirm].concat(), "locked", 1);
+        assert!(locked.get("results").is_none());
+        b.vault(&apply, "wrong-recovery", 1);
+        assert!(files_for_intent(&b.home).is_empty());
+        assert!(b.host_threads().is_empty());
+        assert!(before == files(&repo));
+        let done = b.vault(&apply, "recovery", 0);
+        let item = &done["results"][0];
+        assert_eq!(item["threadId"], id);
+        assert_eq!(item["association"], "verified");
+        assert_eq!(item["prepared"], true);
+        let verify = || {
+            b.verify_handoff(&json!({"data":{"operationId":item["preview"]["operationId"],"targetThreadId":item["targetThreadId"]}}))
+        };
+        verify();
+        let after = files_for_intent(&b.home);
+        let again = answer(&b.vault(&unlocked, "recovery", 1), 0, "restore");
+        b.vault(&[&args[..], &["--confirm", &again]].concat(), "locked", 1);
+        assert!(files_for_intent(&b.home) == after);
+        let retry = b.vault(
+            &[&unlocked[..], &["--confirm", &again]].concat(),
+            "recovery",
+            0,
+        );
+        assert_eq!(retry["results"][0]["reused"], true);
+        assert_eq!(
+            retry["results"][0]["targetThreadId"],
+            item["targetThreadId"]
+        );
+        verify();
+        let check = rpc(
+            &mut b.start(),
+            6,
+            "thread/read",
+            json!({"threadId":item["targetThreadId"],"includeTurns":false}),
+        );
+        assert_eq!(check["thread"]["projectId"], target);
+        assert!(before == files(&repo));
+    }
+}
 // macOS/Linux/Windows: same CLI, two independent homes, no source RPC after copy.
 use super::*;
 struct Machine {

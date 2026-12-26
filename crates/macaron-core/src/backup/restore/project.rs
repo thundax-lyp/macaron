@@ -27,7 +27,7 @@ impl ProjectRestore<'_> {
     fn select(&self, config: &Value) -> Option<Selection> {
         private(self.root).ok()?;
         ensure_files(self.root).ok()?;
-        let store = Local::open(self.root).ok()?;
+        let store = Local::repository(self.root, &self.home.join(".macaron"))?;
         let dataset = config["dataset"].as_str()?;
         let (key, bytes_expected) = metadata_key(dataset)?;
         let r = store.read_ref("repository").ok()?;
@@ -49,13 +49,23 @@ impl ProjectRestore<'_> {
                 continue;
             }
             ensure_file(&entry.path()).ok()?;
-            let hint: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
-            let reference = hint["name"].as_str()?;
-            if name != format!("ref-{:x}", Sha256::digest(reference)) {
-                return None;
-            }
-            if reference == "repository" {
+            if name == format!("ref-{:x}", Sha256::digest("repository")) {
                 continue;
+            }
+            let raw = std::fs::read(entry.path()).ok()?;
+            let data = match &store.codec {
+                Some(codec) => codec.decode(name, &raw).ok()?,
+                None => raw,
+            };
+            let hint: Value = serde_json::from_slice(&data).ok()?;
+            let reference = hint["name"].as_str()?;
+            let file = format!("ref-{:x}", Sha256::digest(reference));
+            let expected = store
+                .codec
+                .as_ref()
+                .map_or_else(|| file.clone(), |c| c.address(&file));
+            if name != expected {
+                return None;
             }
             let id = reference.strip_prefix("device:")?.split_once(':')?.0;
             if self.device.is_some_and(|s| s != id) {
@@ -316,7 +326,7 @@ impl ProjectRestore<'_> {
                     return Some("queryOnly");
                 }
                 let Some(plan) = item.plan(&dir) else {
-                    return Some(if item.replica.verify(Purpose::Restore).is_none() {
+                    return Some(if item.replica.verify(&dir, Purpose::Restore).is_none() {
                         "missingOrUnverifiedSource"
                     } else {
                         "unsupportedContentOrMapping"

@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)、[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)与[第 4 轮](#4-2026-12-26-项目与新版回执整合复验)的 macOS CLI 开发断言。新版回执以第 4 轮为准。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
+仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)、[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)、[第 4 轮](#4-2026-12-26-项目与新版回执整合复验)与[第 5 轮](#5-2026-12-26-加密-local-整合复验)的 macOS CLI 开发断言。当前构建以第 5 轮为准。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
 
 | 场景 | 层次 | 状态 | 判据与剩余缺口 |
 |---|---|---|---|
@@ -65,7 +65,7 @@
 
 ### 版本与调整
 
-- 8b26aae01b842c23b378d959454bbf6f56be981c 整合 main ec381ec5370b0df642fb8fcb91847e4c7cbf7f90 及项目适配。保留 [RST-03 复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验)的续办、关联与损坏用例。环境同第 2 节，debug macaron SHA-256 为 57e793a26d843fe37c84dcdfcbd39a9dc422600944cf7e507abfe5db36ad5bf0，release 为 11e03218fa7363184b0fdd5a727f2f7ddb21e2e3faced580ceb184bcd4c9e2f6。
+- 第 4 轮最终 CI、debug 和 release 复跑使用合并工作区，随后提交为 d193a2a684f9e63ed8072720042870af7fcf5694。其 crates 树为 8b09b811eeca01899f2c1b2658d82c87edff2356。8b26aae01b842c23b378d959454bbf6f56be981c 与 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90 分别是两个父提交。保留 [RST-03 复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验)的续办、关联与损坏用例。环境同第 2 节，debug macaron SHA-256 为 57e793a26d843fe37c84dcdfcbd39a9dc422600944cf7e507abfe5db36ad5bf0，release 为 11e03218fa7363184b0fdd5a727f2f7ddb21e2e3faced580ceb184bcd4c9e2f6。
 - 第 2、3 轮为旧回执版本观察。新意图以 association 保存原绑定，确认绑定身份和目录头。关联交接完成后，目标端每个成功项有 4 个文件，新增 handed 标记。复核遇已续写目标时须暂停该项，保留目标历史，整批退出 1。旧轮“全部 reused”不再适用。
 
 ### 观察与复跑
@@ -76,3 +76,26 @@
 - 在 crates 执行 `CARGO_TARGET_DIR=target/rst01final cargo test --release -p macaron-cli --test projects offline::restore:: -- --ignored --test-threads=1`，project_hundred、project_plan、restart、retry_pinned_version_after_publication 4 通过，0 失败，449.18 秒。整合初版尚未补同目录切换和损坏断言时，使用 target/rst01 执行同组 4 通过，不累加。
 - RST-02-01、RST-02-02、RST-02-04。百条样本与第 3 轮的四次目标状态核对均通过。固定旧版未引入第 101 条。补缺和重跑均仅已续写的 1 条冻结，退出 1。其余 99 条关联均验证通过，补缺时仅 1 条新建，重跑 99 条均复用。独立读取新目标归属，21 条新增与分歧历史不变，仓库及目标端其他状态不变。正式 Sync、自动收纳分叉、跨端、动态成员权限及真实删除接入缺口同前。
 - 根目录 pnpm check:repo 通过。复核场景、轮次、链接及两条分支的记录，保留 RST-03、RST-04 和 REL-02 新版证据。
+
+## 5. 2026-12-26 加密 Local 整合复验
+
+### 版本与验证条件
+
+第 4 轮的版本说明已更正，原记录只列父提交，实际整合提交为 d193a2a684f9e63ed8072720042870af7fcf5694。该轮初版运行仅供调试。当前结论以本轮重新执行为准。
+
+本轮在上述提交与 main 28324626d6d974847580561ee0ed21f60745d6cb 的合并工作区执行，测试前通过 git write-tree 固定源码。根目录 CI 和下列宿主用例共用 crates 树 **610b9854ffafb8e8fcf08295d39d2eefd4d6609a**，可用 `git rev-parse HEAD:crates` 核对。除 crates 和文档外，与该 main 无差异。debug macaron SHA-256 为 fbdb50c12ae3d3c3050282051f66d1cea97cc0840ef21e8ebf80270aff51c415，release 为 3ecf747e7058dedacd01b2713bbb4ee9a3c268ebaeef03fb1294cfb9e8a7f5f2。环境及隔离同第 2 节，沿用[加密 Local 夹具](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)，仅替换凭证交互和系统凭证存储。
+
+### 加密项目与锁定
+
+RST-01-01～03、RST-05-04。通过 [encrypted_project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) 在两套隔离配置中发布、加入同一加密库并绑定项目。预期仅解锁后可发现并准备合格原文，凭证不能代替恢复确认。
+
+- 锁定预览与锁定确认均退出 1，不返回成员结果。错误恢复凭证确认退出 1。目标无意图，独立枚举活动和归档线程均为空，仓库文件名和字节未变。
+- 单次解锁后默认最新版本等于发布版本，确认退出 0。按操作 ID 核对四份交接文件，原生关联和唯一未归档归属匹配。再次锁定确认退出 1，回执不变。重新解锁后复用同一目标，按 ID 读回项目及关联，仓库字节不变。真实系统凭证库及跨端正式验收仍未覆盖。
+
+### 执行与读回
+
+- 根目录 `pnpm run ci` 退出 0。Rust 按结果行含子进程 244 通过、0 失败、18 默认忽略，5 个零测试目标为 App Server 库、CLI 主程序及三个 doc-tests。TypeScript App 9、Web 17、启动器 6 全部通过，含 Mac Chromium。
+- crates 目录设置 LA03_CODEX、LA12_CLI 和 MACARON_HEADLESS_SHELL 同第 2 节。`cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip encrypted::driver --skip project_hundred --test-threads=1` 主进程 11 通过，reopen 子进程两次各 1 通过，driver 由加密用例启动。包含加密与明文项目、重启及来源推进后固定版本重试。受控授权仍按第 3 节核对，交接损坏和同目录复用按第 4 节核对。
+- `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过。`cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。`cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 8 通过，含隔离 Chromium。以上未与 CI 合并计数。
+- `CARGO_TARGET_DIR=target/rst01final cargo test --release --locked -p macaron-cli --test projects offline::restore:: -- --ignored --skip encrypted::driver --test-threads=1` 6 通过，0 失败，412.35 秒。包含加密项目与加密重启、明文项目和百条补缺、重启和来源推进后续办。RST-02-01、RST-02-02、RST-02-04 的百条样本按第 4 轮判定，仍仅补 1 条，重跑复用 99 条，已续写的 1 条冻结并保留，整体退出 1。21 条新增轮次、四次本机状态读回及来源文件比较通过。
+- 根目录 pnpm check:repo 通过。核对 53 项，17 项待实现、36 项部分实现，验收状态均受阻。RST-05-01 删除仍只验证受控规则，其他未验范围同第 3、4 轮。
