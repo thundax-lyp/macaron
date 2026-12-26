@@ -423,7 +423,7 @@ impl Restore<'_> {
         }
         let target = || self.target(&dir, &read_setup(&dir.join("setup.json")).ok()?, v);
         let selected = target()?;
-        let (cwd, project, binding, host) = &selected;
+        let (cwd, project, binding, host, _) = &selected;
         let _cwd = lock(cwd).ok()?;
         let key = digest(json!(["single-v1", origin.dataset, v.member.thread]));
         let path = dir.join(format!("single-{key}"));
@@ -491,7 +491,7 @@ impl Restore<'_> {
                 peer,
                 source,
                 pack.report,
-                selected,
+                (cwd, project, binding, host),
                 intent,
                 previous
             ]))
@@ -545,7 +545,9 @@ impl Restore<'_> {
         };
         let id = if fresh {
             persist(&path, &intent)?;
-            let id = client.start_in_project(cwd, Some(project)).ok()?;
+            let id = client
+                .start_in_project(cwd, Some(project), &binding["project"]["roots"])
+                .ok()?;
             Uuid::parse_str(&id.0).ok()?;
             if id.0 == v.member.thread {
                 return None;

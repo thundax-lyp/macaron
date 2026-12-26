@@ -213,7 +213,11 @@ fn single(
                     snapshot: data["snapshotId"].as_str()?,
                     thread: data["threadId"].as_str()?,
                 },
-                map: req.mappings.iter().next().map(|(&(s, f), &t)| (s, f, t)),
+                map: &req
+                    .mappings
+                    .iter()
+                    .map(|(&(s, f), &t)| (s, f, t))
+                    .collect::<Vec<_>>(),
             }
             .import(&pack, answer, dry, || {
                 let (p, server) = projects::host()?;

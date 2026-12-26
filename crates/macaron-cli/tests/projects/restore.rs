@@ -648,7 +648,7 @@ fn restart() {
                 snapshot: snap,
                 thread: text(&id),
             },
-            map: Some((&sync, Some(input[9]), input[10])),
+            map: &[(&sync, Some(input[9]), input[10])],
         };
         let lost = std::rc::Rc::new(std::cell::Cell::new(false));
         let read_id = text(&prompt["confirmations"][1]["id"]);
@@ -925,7 +925,7 @@ fn retry_pinned_version_after_publication() {
             thread: text(&thread),
             snapshot: text(&v1),
         },
-        map: Some((&sync, Some(args[9]), args[10])),
+        map: &[(&sync, Some(args[9]), args[10])],
     };
     let lost = std::rc::Rc::new(std::cell::Cell::new(false));
     let ask = || b.run(&args, 1);
@@ -1327,7 +1327,7 @@ fn project_plan() {
         device: None,
         project: Some(&sync),
         snapshot: None,
-        map: Some((&sync, Some(map[2]), c.root.to_str().unwrap())),
+        map: &[(&sync, Some(map[2]), c.root.to_str().unwrap())],
     };
     let connect = || Client::connect_restore(StdioServer::spawn(&c.program, &c.host).ok()?).ok();
     let unrestricted = request.execute(&[], false, connect).unwrap();
@@ -2313,3 +2313,316 @@ mod s3;
 
 #[path = "single.rs"]
 mod single;
+
+// BND-01..03. Same expectations on macOS, Linux and Windows with a working shell sandbox.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0 and sandbox required"]
+fn root_mapping() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut src, _, _) = Machine::new(&tmp.0.join("a"));
+    let (b, mut dst, _, _) = Machine::new(&tmp.0.join("b"));
+    let outer = a.home.parent().unwrap().join("outer");
+    let inner = outer.join("inner");
+    let original = inner.join("leaf");
+    let left = b.home.parent().unwrap().join("left");
+    let right = b.home.parent().unwrap().join("right");
+    let expected = right.join("leaf");
+    for p in [&original, &left.join("inner/leaf"), &right] {
+        private_dir(p)
+    }
+    let create = |server: &mut StdioServer, roots: Vec<&Path>| {
+        rpc(server,20,"project/create",json!({"name":"fixture","roots":roots.iter().map(|p|json!({"path":p})).collect::<Vec<_>>(),"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone()
+    };
+    let ap = create(&mut src, vec![&inner, &outer]);
+    let bp = create(&mut dst, vec![&right, &left]);
+    let x = outer.to_str().unwrap();
+    let y = inner.to_str().unwrap();
+    let l = left.to_str().unwrap();
+    let r = right.to_str().unwrap();
+    let sync = a.confirm(&["project", "bind", text(&ap), x, y], "bind")["data"]["syncId"].clone();
+    let bind = ["project", "bind", text(&bp), "--map", y, r, "--map", x, l];
+    let before = b.run(&["setup"], 0)["data"]["bindings"].clone();
+    let pending = answer(&b.run(&bind, 1), 0, "bind");
+    let lost = tmp.0.join("lost");
+    fs::rename(&right, &lost).unwrap();
+    b.run(&[&bind[..], &["--confirm", &pending]].concat(), 1);
+    assert!(!right.exists());
+    assert_eq!(b.run(&["setup"], 0)["data"]["bindings"], before);
+    fs::rename(&lost, &right).unwrap();
+    let bsync = b.confirm(&bind, "bind")["data"]["syncId"].clone();
+    let again = b.run(
+        &["project", "bind", text(&bp), "--map", x, l, "--map", y, r],
+        0,
+    );
+    assert_eq!(again["data"]["mappings"][x], l);
+    assert_eq!(again["data"]["mappings"][y], r);
+    let endpoint = responder();
+    let id=rpc(&mut src,21,"thread/start",json!({"cwd":original,"projectId":ap,"runtimeWorkspaceRoots":[outer,inner],"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut src, 22, &id, "BND_SOURCE");
+    let snap =
+        a.confirm(&["backup", "--project", text(&sync)], "mask")["data"]["snapshotId"].clone();
+    let archive = files(&a.store);
+    drop(src);
+    drop(dst);
+    let base = [
+        "restore",
+        "--replica",
+        a.store.to_str().unwrap(),
+        "--thread",
+        text(&id),
+        "--snapshot",
+        text(&snap),
+    ];
+    let map = ["--map", text(&sync), y, r, "--map", text(&sync), x, l];
+    let args = [&base[..], &map].concat();
+    b.run(&base, 1);
+    b.run(&[&base[..], &map[4..]].concat(), 1);
+    assert!(b.run(&args, 1)["confirmations"].is_null());
+    assert!(!expected.exists());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&left, &expected).unwrap();
+        assert!(b.run(&args, 1)["confirmations"].is_null());
+        fs::remove_file(&expected).unwrap();
+    }
+    private_dir(&expected);
+    let q = b.run(&args, 1);
+    assert_eq!(q["data"]["cwd"], json!(expected));
+    assert_eq!(q["data"]["mappings"][x], l);
+    assert_eq!(q["data"]["mappings"][y], r);
+    let permit = answer(&q, 0, "restore");
+    fs::rename(&left, &lost).unwrap();
+    b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
+    assert!(!left.exists());
+    fs::rename(&lost, &left).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = observed_fixture(true, Some(tx));
+    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let restored = b.confirm(&args, "restore");
+    let target = &restored["data"]["targetThreadId"];
+    let retry = b.confirm(&base, "restore");
+    assert_eq!(retry["data"]["targetThreadId"], *target);
+    fs::write(expected.join("probe.txt"), "BND_ACTUAL_LEAF").unwrap();
+    let mut restarted = b.start();
+    let resumed = rpc(
+        &mut restarted,
+        23,
+        "thread/resume",
+        json!({"threadId":target}),
+    );
+    assert_eq!(resumed["thread"]["cwd"], json!(expected));
+    assert_eq!(resumed["runtimeWorkspaceRoots"], json!([left, right]));
+    turn(&mut restarted, 24, target, "BND_RETURN");
+    let seen = rx.try_iter().map(|v| v.to_string()).collect::<String>();
+    assert!(seen.contains("BND_ACTUAL_LEAF") && seen.contains("BND_SOURCE"));
+    drop(restarted);
+    let backup = [
+        "backup",
+        "--project",
+        text(&bsync),
+        "--redaction",
+        "original",
+    ];
+    let uploaded = b.confirm(&backup, "original");
+    assert!(uploaded["data"]["snapshotId"].is_string());
+    let read = rpc(
+        &mut b.start(),
+        25,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(read["thread"]["cwd"], json!(expected));
+    assert!(read["thread"]["turns"].to_string().contains("BND_RETURN"));
+    assert!(archive == files(&a.store));
+    let again = b.run(&backup, 0);
+    assert_eq!(again["data"]["snapshotId"], uploaded["data"]["snapshotId"]);
+    let archived = |store: &Path, snapshot: &Value, thread: &Value| {
+        files(store)
+            .values()
+            .filter_map(|v| serde_json::from_slice::<Value>(v).ok())
+            .find(|m| m["snapshot"] == *snapshot && m["members"].is_array())
+            .unwrap()["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["thread"] == *thread)
+            .unwrap()["original"]["cwd"]
+            .clone()
+    };
+    assert_eq!(archived(&a.store, &snap, &id), json!(original));
+    assert_eq!(
+        archived(&b.store, &uploaded["data"]["snapshotId"], target),
+        json!(expected)
+    );
+    let (c, mut host, _, _) = Machine::new(&tmp.0.join("third"));
+    let first = tmp.0.join("first");
+    let second = tmp.0.join("second");
+    private_dir(&first);
+    private_dir(&second.join("leaf"));
+    let cp = create(&mut host, vec![&first, &second]);
+    drop(host);
+    c.configure(&a.store);
+    let one = first.to_str().unwrap();
+    let two = second.to_str().unwrap();
+    c.confirm(&["project", "bind", text(&cp), two, one], "bind");
+    let request = [
+        "restore",
+        "--project",
+        text(&sync),
+        "--map",
+        text(&sync),
+        x,
+        one,
+        "--map",
+        text(&sync),
+        y,
+        two,
+    ];
+    let project = c.confirm(&request, "restore");
+    assert_eq!(project["results"][0]["prepared"], true);
+    let restarted = c.confirm(&request[..3], "restore");
+    assert_eq!(
+        restarted["results"][0]["targetThreadId"],
+        project["results"][0]["targetThreadId"]
+    );
+    assert_eq!(
+        restarted["results"][0]["preview"]["cwd"],
+        json!(second.join("leaf"))
+    );
+    assert!(archive == files(&a.store));
+    let old = rpc(
+        &mut a.start(),
+        26,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":false}),
+    );
+    assert_eq!(old["thread"]["cwd"], json!(original));
+}
+
+// BND-01-01..03 and BND-02-01..04. All three platforms require local Git.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, git"]
+fn root_mapping_clones() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (m, mut s, _, _) = Machine::new(&tmp.0);
+    let git = |args: &[&str]| {
+        assert!(Command::new("git")
+            .args(args)
+            .current_dir(&tmp.0)
+            .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env("HOME", &m.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .unwrap()
+            .status
+            .success())
+    };
+    git(&["init", "--bare", "origin"]);
+    let mut projects = vec![];
+    for i in 0..3 {
+        let name = format!("p{i}/same");
+        git(&["clone", "origin", &name]);
+        let root = tmp.0.join(name);
+        let extra = tmp.0.join(format!("extra{i}"));
+        let spare = tmp.0.join(format!("spare{i}"));
+        private_dir(&spare);
+        private_dir(&extra);
+        let id=rpc(&mut s,31+i,"project/create",json!({"name":"same","roots":[{"path":extra},{"path":root},{"path":spare}],"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone();
+        projects.push((id, root, extra, spare));
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut saved = vec![];
+    for (id, root, extra, spare) in &projects {
+        let x = root.to_str().unwrap();
+        let y = extra.to_str().unwrap();
+        let bind = [
+            "project",
+            "bind",
+            text(id),
+            "--map",
+            "/src",
+            x,
+            "--map",
+            "/web",
+            y,
+        ];
+        let before = m.run(&["setup"], 0)["data"]["bindings"].clone();
+        m.run(&[&bind[..], &["--non-interactive"]].concat(), 1);
+        assert_eq!(before, m.run(&["setup"], 0)["data"]["bindings"]);
+        m.confirm(
+            &["project", "bind", text(id), x, y, spare.to_str().unwrap()],
+            "bind",
+        );
+        let row = m.confirm(&bind, "bind")["data"].clone();
+        assert!(ids.insert(row["syncId"].clone()));
+        saved.push(row);
+    }
+    let reload = |i: usize| {
+        let (id, x, y, z) = &projects[i];
+        m.run(
+            &[
+                "project",
+                "bind",
+                text(id),
+                y.to_str().unwrap(),
+                x.to_str().unwrap(),
+                z.to_str().unwrap(),
+            ],
+            0,
+        )["data"]
+            .clone()
+    };
+    let (id, x, y, z) = &projects[0];
+    let rebind = [
+        "project",
+        "bind",
+        text(id),
+        "--map",
+        "/src",
+        z.to_str().unwrap(),
+    ];
+    let q = m.run(&rebind, 1);
+    let question = text(&q["confirmations"][0]["question"]);
+    assert!(question.contains("same") && question.contains("spare0"));
+    assert_eq!(reload(0), saved[0]);
+    let q = m.run(&rebind, 1);
+    let cancel = answer(&q, 0, "cancel");
+    m.run(&[&rebind[..], &["--confirm", &cancel]].concat(), 1);
+    assert_eq!(reload(0), saved[0]);
+    m.confirm(&rebind, "bind");
+    let mut updated = saved[0].clone();
+    updated["mappings"]["/src"] = json!(z);
+    assert_eq!(reload(0), updated);
+    let gone = tmp.0.join("gone");
+    fs::rename(x, &gone).unwrap();
+    let snapshot = files(&m.store);
+    m.run(
+        &[
+            "backup",
+            "--project",
+            text(&updated["syncId"]),
+            "--non-interactive",
+        ],
+        1,
+    );
+    assert!(!x.exists() && files(&m.store) == snapshot);
+    assert_eq!(reload(1), saved[1]);
+    assert_eq!(reload(2), saved[2]);
+    fs::rename(gone, x).unwrap();
+    assert_eq!(reload(0), updated);
+    let absent = Uuid::new_v4().to_string();
+    let err = m.run(&["project", "bind", &absent, y.to_str().unwrap()], 1);
+    assert!(err.to_string().contains("绑定失效"));
+}

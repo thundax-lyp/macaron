@@ -67,6 +67,8 @@ struct Project {
     preferences: Preferences,
     native: Option<String>,
     roots: BTreeMap<Uuid, BTreeMap<String, PathBuf>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    aliases: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,6 +98,13 @@ impl State {
                     .native
                     .as_ref()
                     .is_some_and(|n| !valid(n) || !seen.insert(n))
+                || project.aliases.iter().any(|(from, to)| {
+                    !valid(from)
+                        || !project
+                            .roots
+                            .values()
+                            .any(|roots| roots.values().any(|v| v == Path::new(to)))
+                })
                 || project.roots.iter().any(|(source, roots)| {
                     source.is_nil()
                         || roots.is_empty()
@@ -295,6 +304,7 @@ impl<'a> Settings<'a> {
             .unwrap_or_default();
         if project.native.as_ref() != Some(&c.native_id) {
             project.roots.clear();
+            project.aliases.clear();
         }
         project.native = Some(c.native_id.clone());
         project
@@ -308,6 +318,40 @@ impl<'a> Settings<'a> {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Settings<'_> {
+    pub(crate) fn local_roots(
+        &mut self,
+        sync: &str,
+        device: Uuid,
+        aliases: BTreeMap<String, String>,
+    ) -> Result<()> {
+        let first = self.grants.first().ok_or(Failure::Invalid)?;
+        let mut p = self.state.projects.get(sync).cloned().unwrap_or_default();
+        p.native = Some(first.native_id.clone());
+        for c in self.grants {
+            let path = c.target.to_str().ok_or(Failure::Invalid)?;
+            self.check(Root {
+                sync_id: sync,
+                source: device,
+                path,
+            })?;
+            if c.native_id != first.native_id {
+                return Err(Failure::Invalid);
+            }
+            p.roots
+                .entry(device)
+                .or_default()
+                .insert(path.into(), c.target.clone());
+        }
+        p.aliases = aliases;
+        self.update(sync, p)
+    }
+    pub(crate) fn aliases(&self, sync: &str) -> BTreeMap<String, String> {
+        self.state
+            .projects
+            .get(sync)
+            .map(|p| p.aliases.clone())
+            .unwrap_or_default()
+    }
     pub(crate) fn bindings(&self) -> Vec<serde_json::Value> {
         self.state
             .projects

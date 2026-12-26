@@ -298,14 +298,147 @@ fn messages(v: &Verified, media: &Value) -> Option<Value> {
     Some(Value::Array(items))
 }
 
+type Pair<'a> = (&'a str, Option<&'a str>, &'a str);
+type Pairs = std::collections::BTreeMap<String, String>;
+#[derive(PartialEq)]
+struct Mapping {
+    path: PathBuf,
+    previous: Value,
+    pairs: Pairs,
+    row: Value,
+    pin: Value,
+}
+impl Mapping {
+    fn save(&self, dir: &Path) -> Option<()> {
+        let value = json!({"target":self.row["syncId"],"pairs":self.pairs,"pin":self.pin});
+        if self.previous == value {
+            return Some(());
+        }
+        let tmp = dir.join(format!(".mapping-{}", Uuid::new_v4()));
+        persist(&tmp, &value)?;
+        #[cfg(windows)]
+        crate::local::ntfs::replace(&tmp, &self.path).ok()?;
+        #[cfg(unix)]
+        {
+            std::fs::rename(tmp, &self.path).ok()?;
+            File::open(dir).ok()?.sync_all().ok()?;
+        }
+        (read_setup(&self.path).ok()? == value).then_some(())
+    }
+}
+fn mapping(
+    dir: &Path,
+    c: &Value,
+    v: &VersionRef,
+    sync: &str,
+    sources: &[String],
+    map: &[Pair<'_>],
+) -> Option<Mapping> {
+    let sources = crate::setup::sorted(sources.to_vec())?;
+    let dataset = c["dataset"].as_str()?;
+    let key = digest(json!(["roots-v1", v.dataset, v.device, sync]));
+    let path = crate::setup::state_path(dir, c, &format!("roots-{key}"))?;
+    let previous = if absent(&path).ok()? {
+        Value::Null
+    } else {
+        read_setup(&path).ok()?
+    };
+    let saved = !previous.is_null();
+    let mut pairs: Pairs = if saved {
+        serde_json::from_value(previous["pairs"].clone()).ok()?
+    } else {
+        Pairs::new()
+    };
+    let own = c["device"] == v.device && dataset == v.dataset;
+    if map.is_empty() && !saved {
+        if !own {
+            return None;
+        }
+        for source in &sources {
+            pairs.insert(source.clone(), source.clone());
+        }
+    }
+    if saved {
+        let pin = &previous["pin"];
+        if previous["target"].as_str()?.is_empty()
+            || match pairs.len() {
+                1 => {
+                    let (from, to) = pairs.first_key_value()?;
+                    *pin != json!([sync, from, to]) && *pin != json!([sync, null, to])
+                }
+                _ => *pin != json!(pairs),
+            }
+        {
+            return None;
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for &(project, from, to) in map {
+        let source = from.or_else(|| (sources.len() == 1).then_some(sources[0].as_str()))?;
+        if project != sync || !seen.insert(source) || !sources.iter().any(|s| s == source) {
+            return None;
+        }
+        pairs.insert(source.into(), to.into());
+    }
+    if !pairs.keys().eq(sources.iter()) || !sources.iter().all(|s| source_valid(s)) {
+        return None;
+    }
+    let targets = crate::setup::sorted(pairs.values().cloned().collect())?;
+    let settings = Settings::open(&dir.join("identity"), dataset, &[]).ok()?;
+    let rows = settings.bindings();
+    // A local binding may have extra roots. Never grant them by prefix or name.
+    // Require explicit per-source authorization on that particular local project.
+    let mut matches = rows.iter().filter(|b| {
+        if own {
+            return b["syncId"] == sync
+                && b["roots"] == json!(targets)
+                && pairs.iter().all(|(from, to)| from == to);
+        }
+        if saved && seen.len() != sources.len() && b["syncId"] != previous["target"] {
+            return false;
+        }
+        let Some(id) = b["syncId"].as_str() else {
+            return false;
+        };
+        let aliases = settings.aliases(id);
+        let exact = b["roots"] == json!(targets);
+        pairs.iter().all(|(from, to)| {
+            aliases.get(from).map_or(exact, |p| p == to)
+                && b["roots"]
+                    .as_array()
+                    .is_some_and(|roots| roots.iter().any(|r| r == to))
+        })
+    });
+    let row = matches.next()?.clone();
+    if matches.next().is_some() {
+        return None;
+    }
+    let pin = if map.is_empty() && saved {
+        previous["pin"].clone()
+    } else {
+        match map {
+            [] => Value::Null,
+            [one] if sources.len() == 1 => json!(one),
+            _ => json!(pairs),
+        }
+    };
+    Some(Mapping {
+        path,
+        previous,
+        pairs,
+        row,
+        pin,
+    })
+}
 pub struct Restore<'a> {
     pub from_default: bool,
     pub home: &'a Path,
     pub host: &'a Path,
     pub replica: Replica<'a>,
-    pub map: Option<(&'a str, Option<&'a str>, &'a str)>,
+    pub map: &'a [Pair<'a>],
 }
 struct Plan {
+    mapping: Mapping,
     binding: Value,
     cwd: PathBuf,
     project: String,
@@ -330,11 +463,14 @@ fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> b
 
 // Parse source paths independently of the destination OS.
 fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
-    if value.contains('\0') {
+    if value.chars().any(char::is_control) || value.starts_with("//") {
         return None;
     }
     let unix = value.starts_with('/');
-    let value = if unix {
+    let extended_unc = value.strip_prefix(r"\\?\UNC\");
+    let value = if let Some(tail) = extended_unc {
+        tail
+    } else if unix {
         value
     } else {
         value.strip_prefix(r"\\?\").unwrap_or(value)
@@ -345,10 +481,21 @@ fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
         let b = value.as_bytes();
         let drive =
             b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && split(b[2] as char);
-        let unc = value.starts_with(r"\\") && parts.len() >= 2 && parts[0] != "?";
-        if !drive && !unc {
+        let unc = (value.starts_with(r"\\") || extended_unc.is_some())
+            && parts.len() >= 2
+            && parts[0] != "?"
+            && !parts[0].contains(':');
+        if extended_unc.is_some() && !unc || !drive && !unc {
             return None;
         }
+    }
+    if !unix
+        && parts.iter().enumerate().any(|(i, p)| {
+            !(i == 0 && p.len() == 2 && p.ends_with(':') && !value.starts_with(r"\\"))
+                && (p.contains(':') || p.ends_with(['.', ' ']))
+        })
+    {
+        return None;
     }
     if parts.iter().any(|s| matches!(*s, "." | "..")) {
         return None;
@@ -356,6 +503,40 @@ fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
     Some((unix, parts))
 }
 
+pub(crate) fn source_valid(path: &str) -> bool {
+    source_parts(path).is_some()
+}
+fn deepest<'a>(pairs: &'a Pairs, cwd: &str) -> Option<(&'a str, &'a str)> {
+    let (unix, full) = source_parts(cwd)?;
+    let mut found = None;
+    let mut depth = None;
+    let mut ambiguous = false;
+    for (root, to) in pairs {
+        let (kind, parts) = source_parts(root)?;
+        if kind != unix
+            || parts.len() > full.len()
+            || !parts
+                .iter()
+                .zip(&full)
+                .all(|(a, b)| a == b || (!unix && a.eq_ignore_ascii_case(b)))
+        {
+            continue;
+        }
+        if depth == Some(parts.len()) {
+            ambiguous = true
+        }
+        if depth.is_none_or(|n| parts.len() > n) {
+            depth = Some(parts.len());
+            ambiguous = false;
+            found = Some((root.as_str(), to.as_str()))
+        }
+    }
+    if ambiguous {
+        None
+    } else {
+        found
+    }
+}
 fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
     let (unix, base) = source_parts(root.to_str()?)?;
     let (cwd_unix, full) = source_parts(cwd.to_str()?)?;
@@ -394,10 +575,14 @@ fn project_matches(
 ) -> Option<()> {
     let mut next = None;
     let mut found = false;
+    let mut cursors = std::collections::HashSet::new();
     loop {
+        if !cursors.insert(next.clone()) {
+            return None;
+        }
         let page = fetch(next.as_deref())?;
         for row in page.items.into_iter().filter(|r| r.id == id) {
-            if found || json!(row.roots) != *roots {
+            if found || json!(crate::setup::sorted(row.roots)?) != *roots {
                 return None;
             }
             found = true;
@@ -419,76 +604,58 @@ impl Restore<'_> {
         dir: &Path,
         c: &Value,
         v: &Verified,
-    ) -> Option<(PathBuf, String, Value, Value)> {
+    ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
-        let [source_root] = v.project.roots.as_ref()?.as_slice() else {
-            return None;
-        };
-        let target = match self.map {
-            Some((sync, from, to))
-                if sync == v.proof.sync && from.is_none_or(|s| s == source_root) =>
-            {
-                to
-            }
-            None => source_root,
-            _ => return None,
-        };
-        let root = Path::new(target);
-        if [dir, self.host, replica, local]
-            .iter()
-            .any(|p| overlap(root, p))
-        {
-            return None;
-        }
-        let cwd = mapped(
-            Path::new(source_root),
-            Path::new(&v.member.original.as_ref()?.cwd),
-            root,
+        let mapping = mapping(
+            dir,
+            c,
+            &v.proof.version,
+            &v.proof.sync,
+            v.project.roots.as_ref()?,
+            self.map,
         )?;
+        let cwd = &v.member.original.as_ref()?.cwd;
+        let (source_root, target) = deepest(&mapping.pairs, cwd)?;
+        let cwd = mapped(Path::new(source_root), Path::new(cwd), Path::new(target))?;
         let dataset = c["dataset"].as_str()?;
-        let rows = Settings::open(&dir.join("identity"), dataset, &[])
-            .ok()?
-            .bindings();
-        let mut matches = rows.iter().filter(|b| b["roots"] == json!([target]));
-        let row = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let row = &mapping.row;
         let project = row["nativeProject"].as_str()?.to_owned();
         let sync = row["syncId"].as_str()?;
         let binding = offline::scope(dir, sync)?;
-        let grants = [Candidate {
-            native_id: project.clone(),
-            name: String::new(),
-            target: root.to_owned(),
-        }];
+        let roots: Vec<String> = serde_json::from_value(row["roots"].clone()).ok()?;
+        let grants: Vec<_> = roots
+            .iter()
+            .map(|path| Candidate {
+                native_id: project.clone(),
+                name: String::new(),
+                target: path.into(),
+            })
+            .collect();
         let current = Settings::open(&dir.join("identity"), dataset, &grants).ok()?;
-        let assigned = Root {
-            sync_id: sync,
-            source: Uuid::parse_str(c["device"].as_str()?).ok()?,
-            path: target,
-        };
-        if !matches!(
-            current.resolve(assigned, "", Policy::ExplicitOnly).ok()?,
-            Choice::Bound(_)
-        ) {
-            return None;
+        let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
+        for path in &roots {
+            let root = Path::new(path);
+            let assigned = Root {
+                sync_id: sync,
+                source: device,
+                path,
+            };
+            if [dir, self.host, replica, local]
+                .iter()
+                .any(|p| overlap(root, p))
+                || !matches!(current.resolve(assigned,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==root)
+            {
+                return None;
+            }
         }
         let host = fingerprint(self.host).ok()?;
-        if digest(json!([
-            "local-project-v1",
-            dataset,
-            c["device"],
-            project,
-            host,
-            fingerprint(root).ok()?
-        ])) != sync
+        if crate::setup::project_id(dataset, device, &project, self.host, &roots).ok()? != sync
             || binding["project"] != *row
         {
             return None;
         }
-        Some((cwd, project, binding, host))
+        Some((cwd, project, binding, host, mapping))
     }
     fn plan(&self, dir: &Path) -> Option<Plan> {
         private(self.host).ok()?;
@@ -503,15 +670,12 @@ impl Restore<'_> {
             return None;
         }
         let v = self.replica.verify(dir, Purpose::Restore)?;
-        let (cwd, project, binding, host) = self.target(dir, &c, &v)?;
+        let (cwd, project, binding, host, mapping) = self.target(dir, &c, &v)?;
         let dataset = c["dataset"].as_str()?;
         let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
             let own = v.proof.version.device == c["device"];
-            if v.proof.version.dataset != dataset
-                || (own && v.proof.sync != sync)
-                || (!own && self.map.is_none())
-            {
+            if v.proof.version.dataset != dataset || (own && v.proof.sync != sync) {
                 return None;
             }
         }
@@ -555,12 +719,18 @@ impl Restore<'_> {
             binding,
             host,
             fingerprint(&cwd).ok()?,
-            self.map
+            mapping.pin
         ]));
         let pin = json!([identity, v.head]);
         let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
+        let mut preview = preview;
+
+        preview["runtimeWorkspaceRoots"] = binding["project"]["roots"].clone();
+        preview["mappings"] = json!(mapping.pairs);
+        preview["previousMappings"] = mapping.previous["pairs"].clone();
         Some(Plan {
+            mapping,
             binding,
             cwd,
             project,
@@ -647,7 +817,7 @@ impl Restore<'_> {
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,connect).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(&dir,answers,dry,connect,false).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
@@ -656,7 +826,7 @@ impl Restore<'_> {
                 return Some(report);
             }
         }
-        self.native(&dir, answers, dry, connect)
+        self.native(&dir, answers, dry, connect, false)
     }
 
     fn native<T: Transport>(
@@ -665,6 +835,7 @@ impl Restore<'_> {
         answers: &[(&str, &str)],
         dry: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
+        batch: bool,
     ) -> Option<Value> {
         let Ok(_host) = lock(self.host) else {
             return Some(
@@ -677,7 +848,10 @@ impl Restore<'_> {
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let current = || (self.plan(dir)?.pin == p.pin).then_some(());
+        let current = || {
+            let live = self.plan(dir)?;
+            (live.pin == p.pin && live.mapping == p.mapping).then_some(())
+        };
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");
@@ -747,6 +921,7 @@ impl Restore<'_> {
             p.pin,
             granted,
             fresh,
+            p.mapping.previous,
             epoch(dir, &p.key)?
         ]));
         let read = digest(json!(["read-v1", token]));
@@ -848,6 +1023,7 @@ impl Restore<'_> {
             if lookup()? != peer {
                 return Some(frozen());
             }
+            // A package owns this handoff. A cross-entry verification is read-only.
             return result.or_else(|| Some(frozen()));
         }
         if fresh
@@ -884,7 +1060,9 @@ impl Restore<'_> {
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
-                let id = client.start_in_project(&p.cwd, Some(&p.project)).ok()?;
+                let id = client
+                    .start_in_project(&p.cwd, Some(&p.project), &p.binding["project"]["roots"])
+                    .ok()?;
                 Uuid::parse_str(&id.0).ok()?;
                 if id.0 == self.replica.thread {
                     return None;
@@ -951,11 +1129,13 @@ impl Restore<'_> {
                 if !fresh {
                     let Ok(resumed) = client.restore_rpc(
                         "thread/resume",
-                        json!({"threadId":id.0,"projectId":p.project,"cwd":p.cwd}),
+                        json!({"threadId":id.0,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":p.binding["project"]["roots"]}),
                     ) else {
                         return Some(pause("无法独占目标，请先释放会话。"));
                     };
-                    if !recovery::unchanged(&resumed["thread"], &id, &p.project, &p.cwd, true) {
+                    if resumed["runtimeWorkspaceRoots"] != p.binding["project"]["roots"]
+                        || !recovery::unchanged(&resumed["thread"], &id, &p.project, &p.cwd, true)
+                    {
                         return Some(pause("目标已有变化，停止交接。"));
                     }
                 }
@@ -993,6 +1173,9 @@ impl Restore<'_> {
         };
         if valid(&client, false).is_none() {
             return Some(frozen());
+        }
+        if !batch && !legacy && !self.map.is_empty() {
+            p.mapping.save(dir)?;
         }
         data["listed"] = json!(listed);
         data["association"] = json!(if legacy { "legacyReadOnly" } else { "verified" });
@@ -1049,6 +1232,44 @@ pub(super) fn advance(dir: &Path, key: &str) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn origin_syntax_and_deepest_root_are_independent_of_destination() {
+        use super::*;
+        let pairs = Pairs::from([
+            ("/src".into(), "one".into()),
+            ("/src/ui".into(), "two".into()),
+        ]);
+        for (cwd, expected) in [
+            ("/src", Some("one")),
+            ("/src/uix", Some("one")),
+            ("/src/ui/work", Some("two")),
+            ("/src/ui/../work", None),
+            ("/src2", None),
+            ("/SRC", None),
+            ("//src/ui", None),
+        ] {
+            assert_eq!(deepest(&pairs, cwd).map(|p| p.1), expected);
+        }
+        let mut windows = Pairs::from([
+            (r"C:\src".into(), "one".into()),
+            ("c:/src/UI".into(), "two".into()),
+        ]);
+        assert_eq!(deepest(&windows, r"\\?\C:\src\ui\sub").unwrap().1, "two");
+        windows.insert("C:/SRC/ui".into(), "three".into());
+        assert!(deepest(&windows, "C:/src/UI").is_none());
+        for invalid in [
+            r"C:src",
+            r"C:\src\.. \escape",
+            r"\\.\drive\foo",
+            r"\\?\GLOBALROOT\Device",
+            r"C:\src\a:ads",
+            r"\\host",
+            "relative",
+            "/x/./y",
+        ] {
+            assert!(!source_valid(invalid));
+        }
+    }
     #[test]
     fn all_pages_must_agree_on_one_project() {
         use crate::capture::{Candidate, Candidates};
@@ -1121,6 +1342,7 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         for (root, cwd) in [
             (r"C:\work", r"C:\work\sub"),
+            (r"\\?\UNC\host\share", r"\\host\share\sub"),
             (r"\\?\C:\work", "C:/work/sub"),
             (r"\\server\share", r"\\server\share\sub"),
             ("C:/Work", "c:/work/sub"),

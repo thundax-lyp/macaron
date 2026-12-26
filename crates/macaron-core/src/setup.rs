@@ -211,19 +211,36 @@ pub fn bind_project_at(
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
+    bind_pairs(home, requested, key, answer, &[], enumerate).map(|v| v.0)
+}
+pub fn bind_pairs(
+    home: &Path,
+    requested: Option<&Path>,
+    key: Comparison,
+    answer: Option<&str>,
+    pairs: &[(&str, &str)],
+    enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
+) -> Result<(Outcome, Value)> {
+    let review = std::cell::Cell::new(Value::Null);
     let guard = begin(home, answer, requested)?;
     let (source, project) = enumerate()?;
-    selected(
+    let choice = Selection {
+        project: &project,
+        sync: None,
+        answer,
+    };
+    match configure_inner(
         home,
         &source,
+        None,
+        None,
         key,
-        Selection {
-            project: &project,
-            sync: None,
-            answer,
-        },
-        guard,
-    )
+        Some((choice, guard, pairs, Some(&review))),
+        None,
+    )? {
+        Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
+        result => Ok((result, review.into_inner())),
+    }
 }
 
 fn verify_pending(path: &Path, id: &str) -> Result<()> {
@@ -258,19 +275,33 @@ fn selected(
     choice: Selection<'_>,
     guard: File,
 ) -> Result<Outcome> {
-    match configure_inner(home, source, None, None, key, Some((choice, guard)), None)? {
+    match configure_inner(
+        home,
+        source,
+        None,
+        None,
+        key,
+        Some((choice, guard, &[], None)),
+        None,
+    )? {
         Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
         result => Ok(result),
     }
 }
 
+type LockedSelection<'a> = (
+    Selection<'a>,
+    File,
+    &'a [(&'a str, &'a str)],
+    Option<&'a std::cell::Cell<Value>>,
+);
 fn configure_inner(
     home: &Path,
     source: &Path,
     requested: Option<&Path>,
     answer: Option<&str>,
     key: Comparison,
-    selection: Option<(Selection<'_>, File)>,
+    selection: Option<LockedSelection<'_>>,
     preview: Option<&mut Preview>,
 ) -> Result<Outcome> {
     let home_lock = lock(home).map_err(|error| match error {
@@ -289,7 +320,7 @@ fn configure_inner(
             return Err(UNSAFE);
         }
     }
-    let mut config_lock = if let Some((_, guard)) = &selection {
+    let mut config_lock = if let Some((_, guard, _, _)) = &selection {
         Some(guard.try_clone().map_err(|_| STATE)?)
     } else if absent(&dir)? {
         None
@@ -407,7 +438,7 @@ fn configure_inner(
         key(&dir, owner, false, c).ok_or(STATE)?;
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
-        if let Some((choice, _)) = &selection {
+        if let Some((choice, _, pairs, review)) = &selection {
             if c["encrypted"] == true {
                 let mut check = open(target)?;
                 check.attach(&dir, c)?;
@@ -419,7 +450,7 @@ fn configure_inner(
                 dataset: &dataset_name,
                 device: id,
             };
-            return context.apply(choice);
+            return context.apply(choice, pairs, *review);
         }
         let bindings = crate::binding::Settings::open(&identity, &dataset_name, &[])
             .map_err(|_| STATE)?
@@ -650,60 +681,120 @@ struct Context<'a> {
     device: Uuid,
 }
 
+pub(crate) fn sorted(mut roots: Vec<String>) -> Option<Vec<String>> {
+    roots.sort();
+    (!roots.is_empty() && !roots.windows(2).any(|w| w[0] == w[1])).then_some(roots)
+}
+pub(crate) fn live_roots(row: &Value) -> Option<Vec<String>> {
+    sorted(
+        row["roots"]
+            .as_array()?
+            .iter()
+            .map(|r| Some(r["path"].as_str()?.to_owned()))
+            .collect::<Option<_>>()?,
+    )
+}
+pub(crate) fn project_id(
+    dataset: &str,
+    device: Uuid,
+    id: &str,
+    host: &Path,
+    roots: &[String],
+) -> Result<String> {
+    let mut ids = roots
+        .iter()
+        .map(|p| fingerprint(Path::new(p)).map_err(|_| "项目目录不可用，请核对挂载和路径。"))
+        .collect::<Result<Vec<_>>>()?;
+    let scope = if ids.len() == 1 {
+        json!([
+            "local-project-v1",
+            dataset,
+            device,
+            id,
+            fingerprint(host)?,
+            ids.remove(0)
+        ])
+    } else {
+        json!([
+            "local-project-v2",
+            dataset,
+            device,
+            id,
+            fingerprint(host)?,
+            ids
+        ])
+    };
+    Ok(format!("{:x}", Sha256::digest(scope.to_string())))
+}
 impl Context<'_> {
-    fn apply(&self, selection: &Selection<'_>) -> Result<Outcome> {
+    fn apply(
+        &self,
+        selection: &Selection<'_>,
+        pairs: &[(&str, &str)],
+        review: Option<&std::cell::Cell<Value>>,
+    ) -> Result<Outcome> {
         use crate::binding::{Candidate, Choice, Policy, Root, Settings};
         let p = selection.project;
-        let [path] = p.roots.as_slice() else {
-            return Err(STALE);
-        };
-        let root = Path::new(path);
+        let roots = sorted(p.roots.clone()).ok_or(STALE)?;
         let dir = self.home.join(".macaron");
         private(self.source)?;
         let identity = dir.join("identity");
-        // One outstanding prompt per locked local configuration. Consume a
-        // matching answer before checking mutable directory identities.
         let pending = dir.join("bind.pending");
-
-        if [&dir, self.source, self.target]
-            .iter()
-            .any(|other| crate::local::overlap(root, other))
-        {
+        if roots.iter().any(|root| {
+            [&dir, self.source, self.target]
+                .iter()
+                .any(|other| crate::local::overlap(Path::new(root), other))
+        }) {
             return Err(UNSAFE);
         }
         let digest = |v: Value| format!("{:x}", Sha256::digest(v.to_string()));
-        let scope = || -> Result<String> {
-            Ok(digest(json!([
-                "local-project-v1",
-                self.dataset,
-                self.device,
-                p.id,
-                fingerprint(self.source)?,
-                fingerprint(root)?
-            ])))
-        };
+        let scope = || project_id(self.dataset, self.device, &p.id, self.source, &roots);
         let sync = scope()?;
-        let grant = Candidate {
-            native_id: p.id.clone(),
-            name: p.name.clone(),
-            target: root.into(),
-        };
-        let grants = std::slice::from_ref(&grant);
-        let open = || Settings::open(&identity, self.dataset, grants).map_err(|_| STATE);
+        let grants: Vec<_> = roots
+            .iter()
+            .map(|path| Candidate {
+                native_id: p.id.clone(),
+                name: p.name.clone(),
+                target: path.into(),
+            })
+            .collect();
+        let open = || Settings::open(&identity, self.dataset, &grants).map_err(|_| STATE);
         let mut settings = open()?;
-        let key = Root {
-            sync_id: &sync,
-            source: self.device,
-            path,
-        };
+        let previous = settings.aliases(&sync);
+        let mut aliases = previous.clone();
+        for &(from, to) in pairs {
+            if !roots.iter().any(|p| p == to) || !crate::backup::restore::source_valid(from) {
+                return Err(STALE);
+            }
+            aliases.insert(from.into(), to.into());
+        }
+        if !pairs.is_empty()
+            && !settings.bindings().iter().any(|b| b["syncId"] == sync)
+            && sorted(pairs.iter().map(|p| p.1.to_owned()).collect()).as_ref() != Some(&roots)
+        {
+            return Err(STALE);
+        }
+        if let Some(review) = review {
+            review.set(json!({"previous":previous,"mappings":aliases,"roots":roots}));
+        }
         let bound = |s: &Settings<'_>| -> Result<bool> {
-            Ok(matches!(
-                s.resolve(key, "", Policy::ExplicitOnly)
-                    .map_err(|_| STATE)?,
-                Choice::Bound(_)
-            ))
+            for path in &roots {
+                let key = Root {
+                    sync_id: &sync,
+                    source: self.device,
+                    path,
+                };
+                if !matches!(s.resolve(key,"",Policy::ExplicitOnly).map_err(|_|STATE)?,Choice::Bound(c) if c.target==Path::new(path))
+                {
+                    return Ok(false);
+                }
+            }
+            Ok(s.aliases(&sync) == aliases)
         };
-        let data = json!({"syncId":sync,"nativeProject":p.id,"roots":p.roots,"redaction":"mask","collectionAuthorized":false});
+        let mut data = json!({"syncId":sync,"nativeProject":p.id,"roots":roots,"redaction":"mask","collectionAuthorized":false});
+        if !aliases.is_empty() {
+            data["mappings"] = json!(aliases);
+        }
         if let Some(id) = selection.sync {
             if id != sync || !bound(&settings)? || selection.answer.is_some() {
                 return Err(STALE);
@@ -720,7 +811,7 @@ impl Context<'_> {
         if settings
             .bindings()
             .iter()
-            .any(|b| b["nativeProject"] == p.id)
+            .any(|b| b["nativeProject"] == p.id && b["syncId"] != sync)
         {
             return Err(STALE);
         }
@@ -772,7 +863,9 @@ impl Context<'_> {
         {
             return Err(STALE);
         }
-        settings.confirm(key, Some(&grant)).map_err(|_| STATE)?;
+        settings
+            .local_roots(&sync, self.device, aliases.clone())
+            .map_err(|_| STATE)?;
         if !bound(&open()?)? || scope()? != sync {
             return Err(STATE);
         }
@@ -808,14 +901,14 @@ pub fn preview<T: crate::provider::Transport>(
     let dir = home.join(".macaron");
     let guard = lock(&dir).map_err(|_| Gap::InvalidScope)?;
     let project = client.preview_project(id, |row| {
-        let roots = row["roots"].as_array().ok_or(Gap::Changed)?;
-        if roots.len() != 1 || roots[0]["path"] != binding["roots"][0] {
+        let roots = live_roots(row).ok_or(Gap::Changed)?;
+        if json!(roots) != binding["roots"] {
             return Err(Gap::Changed);
         }
         let project = Candidate {
             id: id.into(),
             name: row["name"].as_str().ok_or(Gap::Changed)?.into(),
-            roots: vec![roots[0]["path"].as_str().ok_or(Gap::Changed)?.into()],
+            roots,
         };
         if directory_id(&dir).map_err(|_| Gap::Changed)?
             != handle_id(&guard).map_err(|_| Gap::Changed)?

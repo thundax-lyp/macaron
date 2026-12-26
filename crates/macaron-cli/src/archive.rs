@@ -893,8 +893,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                     | "replica"
                     | "non-interactive"
             )
-        }) || req.mappings.len() > 1
-        {
+        }) {
             return None;
         }
         let home = crate::home_dir()?;
@@ -909,12 +908,12 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             .flatten()
             .map(|v| v.split_once('='))
             .collect::<Option<Vec<_>>>()?;
-        let map = req
+        let pairs: Vec<_> = req
             .mappings
             .iter()
-            .next()
-            .map(|(&(sync, from), &to)| (sync, from, to));
-
+            .map(|(&(sync, from), &to)| (sync, from, to))
+            .collect();
+        let map = pairs.as_slice();
         let local = backup::restore::configured_root(&home)?;
         if !req.options.contains_key("thread") {
             if ["project", "from"]

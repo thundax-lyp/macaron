@@ -14,7 +14,7 @@ pub struct ProjectRestore<'a> {
     pub device: Option<&'a str>,
     pub project: Option<&'a str>,
     pub snapshot: Option<&'a str>,
-    pub map: Option<(&'a str, Option<&'a str>, &'a str)>,
+    pub map: &'a [Pair<'a>],
 }
 
 struct Selection {
@@ -34,8 +34,8 @@ impl ProjectRestore<'_> {
         if r.version != 1 || r.object != key || store.get(&key).ok()? != bytes_expected {
             return None;
         }
-        let project = self.project.or(self.map.map(|m| m.0));
-        if self.map.is_some_and(|m| Some(m.0) != project) {
+        let project = self.project.or(self.map.first().map(|m| m.0));
+        if self.map.iter().any(|m| Some(m.0) != project) {
             return None;
         }
         let mut selection = None;
@@ -168,9 +168,9 @@ fn inventory<T: Transport>(
     client: &Client<T>,
     host: &Path,
     project: &str,
-    root: &str,
+    roots: &Value,
 ) -> Option<Inventory> {
-    project_matches(project, &json!([root]), |cursor| {
+    project_matches(project, roots, |cursor| {
         client.projects(host.to_str()?, 100, cursor).ok()
     })?;
     let mut rows = Inventory::new();
@@ -279,43 +279,37 @@ impl ProjectRestore<'_> {
         }) {
             return None;
         }
-        let [source] = s.project.roots.as_ref()?.as_slice() else {
-            return None;
-        };
+        let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
-        let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"recommendedRoot":source,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
-        if !own && self.map.is_none() {
-            return Some(
-                json!({"success":false,"data":data,"error":"需要 --map 指定已绑定目标目录。"}),
-            );
+        let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
+        if let [source] = sources.as_slice() {
+            data["recommendedRoot"] = json!(source)
         }
-        let root = match self.map {
-            Some((_, from, to)) if from.is_none_or(|f| f == source) => to,
-            None => source,
-            _ => return None,
+        let Some(mapping) = mapping(&dir, &config, v, &s.sync_id, sources, self.map) else {
+            return Some(
+                json!({"success":false,"data":data,"error":"请用 --map 逐根核对已绑定目标。"}),
+            );
         };
-        let bindings = Settings::open(&dir.join("identity"), &v.dataset, &[])
-            .ok()?
-            .bindings();
-        let mut rows = bindings.iter().filter(|b| b["roots"] == json!([root]));
-        let row = rows.next()?;
+        let row = &mapping.row;
+        data["mappings"] = json!(mapping.pairs);
+        data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
-        if rows.next().is_some()
-            || binding["project"] != *row
-            || (own && row["syncId"] != s.sync_id)
-        {
+        if binding["project"] != *row || (own && row["syncId"] != s.sync_id) {
             return None;
         }
         private(self.host).ok()?;
         let scan = |mut client: Client<T>| {
-            let list = inventory(&client, self.host, project, root);
+            let list = inventory(&client, self.host, project, &row["roots"]);
             client.close();
             list
         };
         let existing = scan(connect()?)?;
         data["targetProject"] = json!(project);
-        data["targetRoot"] = json!(root);
+        data["targetRoots"] = row["roots"].clone();
+        if sources.len() == 1 {
+            data["targetRoot"] = row["roots"][0].clone();
+        }
         data["localCount"] = json!(existing.len());
         let mut results = Vec::new();
         let mut actions = Vec::new();
@@ -371,7 +365,7 @@ impl ProjectRestore<'_> {
                 if plan.sensitive {
                     return Some("risk");
                 }
-                let report = item.native::<T>(&dir, &[], false, || None)?;
+                let report = item.native::<T>(&dir, &[], false, || None, true)?;
                 if report["data"]["frozen"] == true {
                     return Some("frozen");
                 }
@@ -457,6 +451,7 @@ impl ProjectRestore<'_> {
                         &[(&permit, "restore")],
                         false,
                         &mut connect,
+                        true,
                     )
                 })
                 .flatten();
@@ -481,6 +476,9 @@ impl ProjectRestore<'_> {
                 });
                 ok = false;
             }
+        }
+        if ok && !self.map.is_empty() {
+            mapping.save(&dir)?;
         }
         report["success"] = json!(ok);
         Some(report)
