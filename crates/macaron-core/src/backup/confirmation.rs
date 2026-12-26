@@ -106,6 +106,7 @@ fn identifier(
                 &h.metadata,
                 &h.turns,
                 &h.entries,
+                h.raw_entries.as_ref().map(|r| &r.0),
             ))?,
         );
     }

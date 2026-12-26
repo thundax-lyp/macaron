@@ -66,6 +66,25 @@ pub struct History {
     pub turns: Vec<Value>,
     /// Parallel to turns. Retains additional fields on item envelopes.
     pub entries: Vec<Vec<Value>>,
+    /// Flattened thread/items/list fragments. Value-only fixtures have no wire bytes.
+    pub raw_entries: Option<Fragments>,
+}
+
+#[derive(PartialEq)]
+pub struct Fragments(pub(crate) Vec<String>);
+impl std::fmt::Debug for Fragments {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Fragments").field(&self.0.len()).finish()
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Frame {
+    result: Page,
+}
+#[derive(serde::Deserialize)]
+struct Page {
+    data: Vec<Box<serde_json::value::RawValue>>,
 }
 
 fn id(row: &Value) -> Checked<&str> {
@@ -83,20 +102,75 @@ fn member(row: &Value, project: &str) -> Checked<()> {
     }
     Ok(())
 }
+/// Codex 0.180.0 ThreadItem. Opaque, encrypted and mixed outputs
+/// require separate dependency checks. A marker has no summary payload.
+pub(crate) fn plain_history(item: &Value) -> bool {
+    let Some(fields) = item.as_object() else {
+        return false;
+    };
+    if id(item).is_err() {
+        return false;
+    }
+    if ["startedAtMs", "completedAtMs"]
+        .iter()
+        .any(|k| !item[*k].is_null() && !item[*k].is_i64())
+    {
+        return false;
+    }
+    match item["type"].as_str() {
+        Some("contextCompaction") => fields
+            .keys()
+            .all(|k| matches!(k.as_str(), "id" | "type" | "startedAtMs" | "completedAtMs")),
+        Some("functionCallOutput") => {
+            fields.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "type"
+                        | "id"
+                        | "name"
+                        | "namespace"
+                        | "isSteer"
+                        | "kind"
+                        | "output"
+                        | "startedAtMs"
+                        | "completedAtMs"
+                )
+            }) && item["name"].is_string()
+                && (item["namespace"].is_null() || item["namespace"].is_string())
+                && item.get("isSteer").is_none_or(Value::is_boolean)
+                && (item["kind"].is_null()
+                    || matches!(
+                        item["kind"].as_str(),
+                        Some("toolResult" | "delegation" | "automation")
+                    ))
+                && (item["output"].is_string()
+                    || item["output"].as_array().is_some_and(|parts| {
+                        !parts.is_empty()
+                            && parts.iter().all(|p| {
+                                p["type"] == "input_text"
+                                    && p["text"].is_string()
+                                    && p.as_object().is_some_and(|m| m.len() == 2)
+                            })
+                    }))
+        }
+        _ => false,
+    }
+}
+
 fn items(row: &Value) -> Checked<&Vec<Value>> {
     row["items"].as_array().ok_or(Gap::MissingHistory)
 }
 
 impl<T: Transport> Client<T> {
     fn pages(&self, method: &'static str, args: Value) -> Checked<Vec<Value>> {
-        self.guarded_pages(method, args, &|| Ok(()), |_, _, _| Ok(()))
+        self.guarded_pages(method, args, &|| Ok(()), |_, _, _, _| Ok(()))
     }
     fn guarded_pages(
         &self,
         method: &'static str,
         mut args: Value,
         check: &dyn Fn() -> Checked<()>,
-        mut validate: impl FnMut(usize, &[Value], bool) -> Checked<()>,
+        mut validate: impl FnMut(usize, &[Value], bool, Option<String>) -> Checked<()>,
     ) -> Checked<Vec<Value>> {
         let mut cursors = HashSet::new();
         let mut rows = Vec::new();
@@ -117,7 +191,7 @@ impl<T: Transport> Client<T> {
                 }
                 _ => return Err(Gap::Cursor(method)),
             };
-            validate(rows.len(), data, more)?;
+            validate(rows.len(), data, more, self.take_frame())?;
             for row in data {
                 let entity = if method == "thread/items/list" {
                     &row["item"]
@@ -279,7 +353,14 @@ impl<T: Transport> Client<T> {
                 "sessionId",
             ]
             .iter()
-            .all(|field| other[*field] == metadata[*field])
+            .all(|field| {
+                other[*field] == metadata[*field] ||
+                // 0.180.0 lists a paginated fork with null lineage. Its read
+                // must still agree across both scans. Never fetch a parent.
+                (*field=="forkedFromId" && metadata["historyMode"]=="paginated"
+                 && other.get(*field)==Some(&Value::Null)
+                 && metadata[*field].as_str().is_some_and(|v|!v.trim().is_empty() && v!=key))
+            })
         };
         if listed.is_some_and(|(_, row)| !stable(row)) {
             return Err(Gap::Changed);
@@ -301,7 +382,7 @@ impl<T: Transport> Client<T> {
                 "threadId":key,"sortDirection":if reverse {"desc"}else{"asc"},"itemsView":"full","deferImages":false
             }),
             &check,
-            |_, data, _| {
+            |_, data, _, _| {
                 for turn in data {
                     if turn.get("itemsView").is_some_and(|v| v != "full")
                         || !turn["metadata"]["nextCursor"].is_null()
@@ -324,6 +405,8 @@ impl<T: Transport> Client<T> {
             return Err(Gap::MissingHistory);
         }
         let mut entries = Vec::new();
+        let mut raw = Vec::new();
+        let mut wire = None;
         for turn in &turns {
             let tid = id(turn)?;
             let expected = items(turn)?;
@@ -333,7 +416,26 @@ impl<T: Transport> Client<T> {
                     "threadId":key,"turnId":tid,"sortDirection":"asc","deferImages":false
                 }),
                 &check,
-                |offset, data, more| {
+                |offset, data, more, frame| {
+                    if wire
+                        .replace(frame.is_some())
+                        .is_some_and(|prev| prev != frame.is_some())
+                    {
+                        return Err(Gap::PartialView);
+                    }
+                    if let Some(frame) = frame {
+                        let page: Frame =
+                            serde_json::from_str(&frame).map_err(|_| Gap::PartialView)?;
+                        if page.result.data.len() != data.len() {
+                            return Err(Gap::PartialView);
+                        }
+                        for (fragment, entry) in page.result.data.into_iter().zip(data) {
+                            if !crate::segments::matches_entry(fragment.get(), entry) {
+                                return Err(Gap::PartialView);
+                            }
+                            raw.push(fragment.get().to_owned());
+                        }
+                    }
                     let end = offset + data.len();
                     if end > expected.len() || more != (end < expected.len()) {
                         return Err(Gap::MissingHistory);
@@ -397,6 +499,7 @@ impl<T: Transport> Client<T> {
             metadata,
             turns,
             entries,
+            raw_entries: wire.unwrap_or(false).then_some(Fragments(raw)),
         })
     }
 }
@@ -507,7 +610,7 @@ impl<T: Transport> Client<T> {
                         "sourceKinds":SOURCES
                     }),
                     &check,
-                    |_, data, _| {
+                    |_, data, _, _| {
                         for row in data {
                             member(row, project)?;
                             if !seen.insert(id(row)?.to_owned()) {

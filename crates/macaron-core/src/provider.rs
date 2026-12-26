@@ -27,6 +27,10 @@ pub trait Transport {
     }
     fn send(&mut self, frame: Value) -> io::Result<()>;
     fn receive(&mut self) -> io::Result<Value>;
+    /// Exact last response, when provided by a byte-oriented transport.
+    fn take_frame(&mut self) -> Option<String> {
+        None
+    }
     fn close(&mut self) {}
 }
 
@@ -38,7 +42,8 @@ pub struct StdioServer {
     pipes: Vec<std::os::windows::io::OwnedHandle>,
     child: Child,
     input: Option<Sender<Value>>,
-    output: Option<Receiver<Value>>,
+    output: Option<Receiver<String>>,
+    frame: Option<String>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl StdioServer {
@@ -113,7 +118,7 @@ impl StdioServer {
         });
         let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
-                let Some(frame) = line.ok().and_then(|s| serde_json::from_str(&s).ok()) else {
+                let Some(frame) = line.ok() else {
                     break;
                 };
                 if responses.send(frame).is_err() {
@@ -129,6 +134,7 @@ impl StdioServer {
             child,
             input: Some(input),
             output: Some(output),
+            frame: None,
             workers: vec![writer, reader],
         }))
     }
@@ -151,11 +157,18 @@ impl Transport for StdioServer {
             .map_err(|_| io::ErrorKind::BrokenPipe.into())
     }
     fn receive(&mut self) -> io::Result<Value> {
-        self.output
+        let line = self
+            .output
             .as_ref()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| io::ErrorKind::TimedOut.into())
+            .map_err(|_| io::ErrorKind::TimedOut)?;
+        let value = serde_json::from_str(&line)?;
+        self.frame = Some(line);
+        Ok(value)
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.frame.take()
     }
     fn close(&mut self) {
         #[cfg(unix)]
@@ -389,6 +402,9 @@ impl<T: Transport> Client<T> {
             _ => return Err(unavailable()),
         }
         conn.batch(method, vec![params], false).pop().unwrap()
+    }
+    pub(crate) fn take_frame(&self) -> Option<String> {
+        self.0.borrow_mut().transport.take_frame()
     }
     fn initialize(transport: T, caps: Capabilities, experimental: bool) -> Result<Self, Failure> {
         let mut conn = Connection {

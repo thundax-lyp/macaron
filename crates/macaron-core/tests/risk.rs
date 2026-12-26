@@ -12,6 +12,7 @@ fn history(items: Vec<Value>) -> History {
         .map(|item| json!({"turnId":"t","item":item}))
         .collect();
     History {
+        raw_entries: None,
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: Value::Null,

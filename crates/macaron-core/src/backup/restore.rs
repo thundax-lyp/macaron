@@ -31,7 +31,16 @@ pub(super) fn marker(id: &str) -> Key {
     Key::Named(format!("published-v1:{id}"))
 }
 
-pub(super) fn complete(store: &mut Local, scope: &Scope, name: &str, v: &VersionRef) -> Option<()> {
+pub(super) fn complete(
+    store: &mut dyn ObjectStore,
+    scope: &Scope,
+    name: &str,
+    v: &VersionRef,
+) -> Option<()> {
+    // Replaying a mask-only legacy receipt must not add a new-format marker.
+    if load(store, scope, v).ok()?.publication.is_none() {
+        return Some(());
+    }
     let mut c = catalog_at(store, scope, &store.read_ref(name).ok()?).ok()?;
     let generation = c.versions.iter().position(|entry| entry == v)? + 1;
     c.versions.truncate(generation);
@@ -735,5 +744,54 @@ mod tests {
             assert_eq!(mapped(&source, &invalid, &target), None)
         }
         std::fs::remove_dir_all(base).unwrap()
+    }
+}
+
+#[test]
+fn legacy_replay_keeps_project_access() {
+    let mut store = Memory::default();
+    let device = Uuid::new_v4();
+    let scope = Scope {
+        dataset: "db",
+        device,
+        sync_id: "sync",
+        native_project: "project",
+        threads: &["thread"],
+    };
+    let snapshot = Uuid::new_v4().to_string();
+    let dependency = ObjectRef::seal(b"fixture");
+    let manifest=put(&mut store,&bytes(&json!({
+        "dataset":"db","origin":{"deviceId":device,"deviceName":"test"},
+        "sync_id":"sync","native_project":"project","snapshot":snapshot,"project":{},
+        "members":[{"thread":"thread","business":(vec![0u8;32]),"info":{},"receipt":dependency,"content":dependency,"masked":1}],"skipped":0
+    })).unwrap()).unwrap();
+    let v = VersionRef {
+        dataset: "db".into(),
+        device: device.to_string(),
+        snapshot,
+        manifest,
+    };
+    let catalog = put(
+        &mut store,
+        &bytes(&Catalog {
+            format: FORMAT,
+            sync_id: "sync".into(),
+            native_project: "project".into(),
+            versions: vec![v.clone()],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    store
+        .compare_exchange("head", None, &catalog.key())
+        .unwrap();
+    for _ in 0..2 {
+        let saved = load(&store, &scope, &v).unwrap();
+        assert!(offline::project_readable(&store, &saved, &v.snapshot));
+        complete(&mut store, &scope, "head", &v).unwrap();
+        assert!(matches!(
+            store.get(&marker(&v.snapshot)),
+            Err(Storage::Missing)
+        ));
     }
 }

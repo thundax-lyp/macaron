@@ -314,19 +314,7 @@ pub fn read(
     let mut allowed = Vec::new();
     for version in catalog_at(&store, &scope, &head).ok()?.versions {
         let snapshot = load(&store, &scope, &version).ok()?;
-        // Old, mask-only writers had neither an original proof nor a
-        // completion marker. Fail closed for unlabelled mixed-format data.
-        let permitted = match snapshot.publication {
-            Some(Publication::Mask) => true,
-            Some(Publication::Original) => false,
-            None => {
-                snapshot.members.iter().all(|m| m.original.is_none())
-                    && matches!(
-                        store.get(&restore::marker(&version.snapshot)),
-                        Err(Storage::Missing)
-                    )
-            }
-        };
+        let permitted = project_readable(&store, &snapshot, &version.snapshot);
         if permitted {
             ids.extend(snapshot.members.into_iter().map(|m| m.thread));
             allowed.push(version);
@@ -414,5 +402,18 @@ impl Binding {
         let skipped = load(&store, &scope, version).ok()?.skipped;
         self.check(dir, sync)?;
         (store.read_ref(&name).ok()?==head).then(||json!({"success":skipped==0,"data":{"projectId":sync,"published":true,"snapshotId":snapshot,"manifest":version.manifest,"skipped":skipped}}))
+    }
+}
+
+pub(super) fn project_readable(store: &dyn ObjectStore, snapshot: &Snapshot, id: &str) -> bool {
+    // Old, mask-only writers had neither an original proof nor a
+    // completion marker. Fail closed for unlabelled mixed-format data.
+    match snapshot.publication {
+        Some(Publication::Mask) => true,
+        Some(Publication::Original) => false,
+        None => {
+            snapshot.members.iter().all(|m| m.original.is_none())
+                && matches!(store.get(&restore::marker(id)), Err(Storage::Missing))
+        }
     }
 }
