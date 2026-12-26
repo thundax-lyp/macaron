@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 21 轮整合复验](#21-2026-12-27-多项目与远端恢复整合) 覆盖加密 Default、远端范围拒绝、日志与撤权。[第 20 轮加密远端补证](#20-2026-12-27-加密远端完成记录补证) 复核缺记录与错代停写、第三客户端拒绝恢复和独立目录前缀读回。[第 19 轮 Mac CLI](#19-2026-12-27-三种存储批次复验) 验证三后端明密文、项目恢复与撤权，正式三端验收受阻。此前见 [LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[第 22 轮 Local 多项目补回执](#22-2026-12-27-local-多项目补回执) 验证历史逐项结果和缺口数。[第 21 轮整合复验](#21-2026-12-27-多项目与远端恢复整合) 覆盖加密 Default、远端范围拒绝、日志与撤权。[第 20 轮加密远端补证](#20-2026-12-27-加密远端完成记录补证) 复核缺记录与错代停写、第三客户端拒绝恢复和独立目录前缀读回。[第 19 轮 Mac CLI](#19-2026-12-27-三种存储批次复验) 验证三后端明密文、项目恢复与撤权，正式三端验收受阻。此前见 [LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
@@ -472,3 +472,25 @@ cargo test -p macaron-cli --test projects -- --ignored sealed_default_batch seal
 - [加密 Local](../../../crates/macaron-cli/tests/projects/restore.rs) 的命名项目及 Default 各一条，发布两项。重放确认返回原 batchId、changed=false。另一客户端仅选 Default，错误恢复材料下活动和归档列表均空。正确解锁后来源 ID 一致、关联 verified。单独初跑 sealed_default_batch 失败 1 次，准备后 thread/list 实际 0，原断言预期 1。改用 thread/read 按返回 ID 直接核实原生项目，并重新确认，目标 ID 不变、reused=true、恢复意图文件不变。仓库文件与首次发布后逐字节相同。未据此断言未续写目标的列表可见性。
 - [Git 和 S3 加密批次](../../../crates/macaron-cli/tests/projects/s3.rs) 均先尝试 Default 和命名项目加 Default，退出 1、无 results、物理 HEAD 不变。随后单项目改密竞争、旧密码拒绝、新客户端读取、补关联和续写冻结均通过。remote_proofs 2 通过、61 过滤，缺失及错代时两端停写，修复后只补一帧，引用代次及前缀核对同第 20 轮。
 - 按第 19 轮命令另跑 s3::tests、credential_handoff、storage_config、五项媒体及版本专项，分别通过 2、3、25、5，过滤 30、7、0、58，均 0 失败。Git revoked_http_read 在 CI 复核服务拒绝对象读取，S3 恢复专项中撤权后原发布确认失败、无新确认、HEAD 不变。未验证撤回离线副本。未扩展远端多项目发布，未覆盖真实云、整机断电、跨版本实机和正式三端 54 格。Readiness 保留部分实现、验收受阻。
+
+## 22. 2026-12-27 Local 多项目补回执
+
+REL-02-01、REL-02-05，关联 REL-03-01。第 3 轮独审 P2，起点 cc27f376ab43f7e4057999393044e81780c0cb75，被测提交 8ed67b9ff57cc5d52a529fb02df5bf4a4a15736e。沿用[第 21 轮](#21-2026-12-27-多项目与远端恢复整合)的 macOS arm64 隔离环境、合成会话及 Codex 0.180.0 stdio RPC。三端预期一致，仅实测 Mac。相对上轮生产新增 31 行、测试 69 行（含内联 8 行），相对 #74 累计 292、1079 行，分别比估算少 858 行、多 129 行。
+
+根目录 pnpm check:repo、pnpm run ci 均退出 0。Rust 含子进程 264 通过、0 失败、69 忽略，macaron-app-server lib、macaron main 和三个 doc-tests 零测试。TypeScript 启动器 6、App 9、Web 17 通过，0 失败。以下命令在 crates 执行，各组重叠。
+
+```sh
+cargo test -p macaron-cli --test projects -- --ignored mixed_scan_failures batch_representation_orders sealed_default_batch --test-threads=3
+cargo test -p macaron-cli --test projects -- --ignored dynamic_and_fixed mixed_scan_failures batch_representation_orders sealed_default_batch --test-threads=3
+cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_batch --test-threads=3
+```
+
+初跑夹具把 Published 标记误写为 2，3 项失败。按日志定义改为 4 后，修复前 3 项均复现 publicationStatus 为 null。修复后 3 项通过，扩展固定范围后 4 项通过，最终范围集 27 通过、0 失败、36 过滤。
+
+[共用断言](../../../crates/macaron-cli/tests/projects/scope.rs)在确认发布后截去最后 129 字节，连续两次提交原确认。每次读回 verified、published=true、changed=false，batchId、versions、success、skipped 与首次一致，complete=false、enumeration=unknown。按项目、快照、会话和 queryOnly 逐项比对，核对成员数与发布标记。首次日志逐字节恢复到完整对照，第二次仍相同。两次独立读回仓库全部文件包括设备引用，差异均为 0。
+
+- 固定两项目仅新增一个版本，另一个复用先前单项目快照，回执覆盖两项。固定项目与 Default 的遮盖样本逐项区分可恢复成员和仅查询成员。
+- 动态部分发布注入读取不可用、格式错误、身份不符和成员缺失。仅返回已保存的独立更新及 Default，保留 success=false 和首次 gaps 条数。skipped 按缺口计，不推算受影响会话总数。
+- [加密动态批次](../../../crates/macaron-cli/tests/projects/restore.rs)包含命名项目及 Default 各一条，补帧后另一客户端仍可单独恢复 Default 并复用同一目标。
+
+[旧部分批次序列化回归](../../../crates/macaron-core/src/backup/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
