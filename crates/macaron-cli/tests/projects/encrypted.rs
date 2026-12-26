@@ -184,7 +184,7 @@ impl Machine {
     }
     // Query the whole isolated host, including archived threads. The fixture
     // fits one page per state. Never compare a partial result as a full set.
-    fn host_threads(&self) -> std::collections::BTreeSet<(bool, String)> {
+    pub(super) fn host_threads(&self) -> std::collections::BTreeSet<(bool, String)> {
         let mut host = self.start();
         let mut threads = std::collections::BTreeSet::new();
         for archived in [false, true] {
@@ -201,7 +201,7 @@ impl Machine {
         }
         threads
     }
-    fn verify_handoff(&self, done: &Value) {
+    pub(super) fn verify_handoff(&self, done: &Value) {
         let target = &done["data"]["targetThreadId"];
         let operation = text(&done["data"]["operationId"]);
         let path = self
@@ -692,7 +692,23 @@ fn representation_sealed() {
         assert!(before == files(&repo));
     }
     drop(host);
+    for kind in ["package", "rescue"] {
+        a.vault(&["snapshot", "list", "--unlock"], kind, 1);
+    }
     fs::rename(&repo, tmp.0.join("detached")).unwrap();
+    fs::rename(&a.home, tmp.0.join("offline-home")).unwrap();
+    let target = tmp.0.join("transfer");
+    private_dir(&target);
+    let copy = |path: PathBuf| {
+        let out = target.join(path.file_name().unwrap());
+        fs::copy(&path, &out).unwrap();
+        assert!(
+            ObjectRef::seal(&fs::read(&out).unwrap()) == ObjectRef::seal(&fs::read(&path).unwrap())
+        );
+        fs::remove_file(path).unwrap();
+        out
+    };
+    let [first, masked, risky] = [first, masked, risky].map(copy);
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
     let (b, server, dest, _) = Machine::new(&tmp.0.join("destination"));
     drop(server);
@@ -700,6 +716,7 @@ fn representation_sealed() {
     for (path, snapshot) in [&first, &masked, &risky].into_iter().zip(&snapshots) {
         let name = path.to_str().unwrap();
         let verify = ["verify", "--source", name, "--unlock"];
+        b.vault(&verify, "password", 1);
         b.vault(&verify, "recovery", 1);
         let check = b.vault(&verify, "rescue", 0);
         assert_eq!(&check["data"]["snapshotId"], snapshot);
@@ -735,6 +752,8 @@ fn representation_sealed() {
             a.root.to_str().unwrap(),
             b.root.to_str().unwrap(),
         ];
+        b.vault(&restore, "wrong", 1);
+        assert!(b.host_threads().is_empty() && files_for_intent(&b.home).is_empty());
         let q = b.vault(&restore, "package", 1);
         if path == &bad || path == &masked {
             assert!(q["confirmations"].is_null());
@@ -748,6 +767,14 @@ fn representation_sealed() {
             if ok {
                 assert_eq!(done["data"]["prepared"], true);
                 let imported = &done["data"]["targetThreadId"];
+                let found = rpc(
+                    &mut b.start(),
+                    50,
+                    "thread/read",
+                    json!({"threadId":imported,"includeTurns":false}),
+                );
+                assert_eq!(found["thread"]["id"], *imported);
+                assert_eq!(found["thread"]["projectId"], dest);
                 let (tx, rx) = std::sync::mpsc::channel();
                 let url = observed_fixture(false, Some(tx));
                 let mut reopened = b.start();
