@@ -34,3 +34,6 @@ pub fn version_line(component: &str) -> Option<String> {
 pub mod portable;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod setup;
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod credential;

@@ -98,3 +98,11 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 - BND-03-01、BND-03-02 [来源路径](https://github.com/thundax-lyp/macaron/pull/62#discussion_r5060958767)。Windows 盘符、扩展盘符、UNC 和 Unix 来源映射到同一 macOS 已有子目录，跨盘、父级、伪前缀、相对路径和混合分隔符逃逸均拒绝。未在 Windows 目标执行。
 - RST-01-01 [后续跳过项](https://github.com/thundax-lyp/macaron/pull/62#discussion_r5060958771)。Core 资格判断在后续缺少成员且有跳过项时仅允许阅读继续校验，恢复拒绝。项目归档或无跳过项的缺失均拒绝。未构造完整多版部分备份端到端样本。
 - 按第 4 节的命令串行复跑隔离宿主，projects 7 通过（两次子进程各 1 通过），local official 1 通过，storage_config 25 通过。重启续聊、拒绝写入、切库和冻结撤权仍满足第 2 至 4 节的断言。根目录 `pnpm run ci` 通过，Rust 232 通过、0 失败、10 默认忽略、5 个零测试目标，TypeScript 32 通过含 Chromium。仍为 macOS 开发验证。
+
+### 整合凭证交付后的复验
+
+3dd7f44 只读自审发现 Windows 来源大小写差异和设计缺口表述不一致。718cca20f6de14d7d0ecd1b2567227e07c5dc998 补上盘符、UNC 和普通前缀组件 ASCII 大小写对照，Unix 前缀仍严格区分。重复第 6 节 Core 命令，4 通过。非 ASCII 前缀仍要求精确匹配，不推断来源卷的大小写策略。
+
+合入 #63 的 fed3a4c7450e33b5b1f483c906e8db2bca10eddb 后沿用主线依赖锁。核对配置、接口、设计、场景和证据索引，保留双方记录。环境和隔离同第 2 节，debug macaron SHA-256 为 214b1cd159dae151bf68259e1aad120a1b4f044c372c46639cf862945a563109。按第 4 节命令串行重跑 projects 7 通过（两次子进程各 1 通过）、local official 1 通过、storage_config 25 通过，重启与重试、授权、切库、加入和只读副本断言保持。第 6 节所列实机及端到端缺口不变。
+
+根目录 `pnpm run ci` 通过，Rust 238 通过、0 失败、11 默认忽略、5 个零测试目标，TypeScript 32 通过，含隔离 Chromium。未单独复验 #63 的系统凭证链。
