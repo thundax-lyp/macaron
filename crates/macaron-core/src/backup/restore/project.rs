@@ -452,7 +452,9 @@ impl ProjectRestore<'_> {
             client.close();
             list
         };
-        let existing = scan(connect()?)?;
+        let mut client = connect()?;
+        let existing = inventory(&client, self.host, project, &row["roots"])?;
+        let own_default = own && s.sync_id == directory::DEFAULT;
         data["targetProject"] = json!(project);
         data["targetRoots"] = row["roots"].clone();
         if let [source] = sources.as_slice() {
@@ -481,8 +483,21 @@ impl ProjectRestore<'_> {
                     prior |= !absent(&path).ok()?;
                 }
                 // Current Local format has no deletion records. M4 owns ingestion.
-                if let Some(reason) = blocked(Some(false), existing.contains_key(id), own, prior) {
+                // A Default source cannot be in the destination project.
+                // Keep target collisions and other-version reservations blocked.
+                if let Some(reason) = blocked(
+                    Some(false),
+                    existing.contains_key(id),
+                    own && !own_default,
+                    prior,
+                ) {
                     return Some(reason);
+                }
+                if own_default
+                    && (s.native_project != crate::capture::UNASSIGNED
+                        || client.verify_unassigned(id).is_err())
+                {
+                    return Some("missingOrUnverifiedSource");
                 }
                 if !include && m.info.archived == Some(true) {
                     return Some("archived");
@@ -536,6 +551,7 @@ impl ProjectRestore<'_> {
             result["decision"] = json!(decide().unwrap_or("unverified"));
             results.push(result);
         }
+        client.close();
         if existing != scan(connect()?)?
             || bytes(&self.select(&config)?.catalog).ok()? != bytes(&selected.catalog).ok()?
         {

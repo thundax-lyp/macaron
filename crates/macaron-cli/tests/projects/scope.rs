@@ -1850,6 +1850,14 @@ fn multi_root_and_default() {
 #[test]
 #[ignore = "requires official Codex 0.180.0"]
 fn same_device_default() {
+    same_device_restore(false);
+}
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn same_device_default_project() {
+    same_device_restore(true);
+}
+fn same_device_restore(project_first: bool) {
     let tmp = temp();
     let (m, mut s, target, _) = Machine::new(&tmp.0);
     let free = add(&mut s, 2, &m.root, &Value::Null);
@@ -1872,10 +1880,18 @@ fn same_device_default() {
     ];
     fs::write(m.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     let before = files(&m.store);
-    let first = m.confirm(&args, "restore");
-    let id = &first["data"]["targetThreadId"];
+    let group = ["restore", "--project", "default", "--map", &map];
+    let first = if project_first {
+        let preview = m.run(&group, 1);
+        assert_eq!(preview["results"][0]["decision"], "prepare");
+        let permit = answer(&preview, 0, "restore");
+        m.run(&[group.as_slice(), &["--confirm", &permit]].concat(), 0)["results"][0].clone()
+    } else {
+        m.confirm(&args, "restore")["data"].clone()
+    };
+    let id = &first["targetThreadId"];
     assert_ne!(id, &free);
-    assert_eq!(first["data"]["association"], "verified");
+    assert_eq!(first["association"], "verified");
     let intents = files_for_intent(&m.home);
     let created: Vec<_> = intents
         .iter()
@@ -1883,6 +1899,9 @@ fn same_device_default() {
         .collect();
     assert_eq!(created.len(), 1);
     assert_eq!(&serde_json::from_slice::<Value>(created[0].1).unwrap(), id);
+    let project_retry = m.confirm(&group[..3], "restore");
+    assert_eq!(project_retry["results"][0]["reused"], true);
+    assert_eq!(&project_retry["results"][0]["targetThreadId"], id);
     let retry = m.confirm(&args[..5], "restore");
     assert!(intents == files_for_intent(&m.home));
     assert_eq!(retry["data"]["reused"], true);
@@ -1971,6 +1990,9 @@ fn same_device_default_moved() {
     drop(s);
     let before = files(&m.store);
     m.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 1);
+    let conflict = m.run(&["restore", "--project", "default", "--map", &map], 1);
+    assert_eq!(conflict["results"][0]["decision"], "relationshipUnknown");
+    assert!(conflict.get("confirmations").is_none());
     assert!(files_for_intent(&m.home).is_empty());
     assert!(before == files(&m.store));
     let mut h = m.start();
@@ -2140,4 +2162,44 @@ impl Transport for UnavailableImage<'_> {
     fn close(&mut self) {
         self.host.close()
     }
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn same_device_project_moved_elsewhere() {
+    let tmp = temp();
+    let (m, mut s, p, x) = Machine::new(&tmp.0);
+    let free = add(&mut s, 3, &m.root, &Value::Null);
+    let ordinary = add(&mut s, 5, &m.root, &p);
+    m.confirm(&["backup", "--redaction", "original"], "original");
+    let (other, _, _) = bind(&m, &mut s, 8);
+    let map = format!("default={}", m.root.display());
+    let args = ["restore", "--project", "default", "--map", &map];
+    let permit = answer(&m.run(&args, 1), 0, "restore");
+    for (i, id) in [&free, &ordinary].into_iter().enumerate() {
+        rpc(
+            &mut s,
+            10 + i as u64,
+            "thread/metadata/update",
+            json!({"threadId":id,"projectId":other}),
+        );
+        let read = rpc(
+            &mut s,
+            20 + i as u64,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+        );
+        assert_eq!(read["thread"]["projectId"], other);
+    }
+    drop(s);
+    let before = files(&m.store);
+    m.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 1);
+    let moved = m.run(&args, 1);
+    assert!(moved.get("confirmations").is_none());
+    assert_eq!(moved["results"][0]["decision"], "missingOrUnverifiedSource");
+    let normal = m.run(&["restore", "--project", &x], 1);
+    assert_eq!(normal["results"][0]["decision"], "localMissing");
+    assert!(normal.get("confirmations").is_none());
+    assert!(files_for_intent(&m.home).is_empty());
+    assert!(before == files(&m.store));
 }
