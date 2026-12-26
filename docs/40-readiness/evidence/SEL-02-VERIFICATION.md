@@ -9,7 +9,7 @@
 | 场景编号 | 实测范围 | 验收状态 | 待补 |
 |---|---|---|---|
 | SEL-02-01 | 单成员和共享图片、断源核验与重复引入 | 受阻 | 三端，工具混合历史及更大包 |
-| SEL-02-02 | 未选成员保留和单会话 Sync 拒绝 | 受阻 | 三端及项目部分覆盖组合 |
+| SEL-02-02 | [部分项目恢复后拒绝 Sync](#3-2026-12-27-部分快照补证)，核对所有成员 | 受阻 | 三端正式验收 |
 | BKP-01-02 | 改名、追加、两版导出与两种顺序 | 受阻 | 三端，安全追加未实现 |
 | SEC-02-03 | 同机遮盖版和续写后重试 | 受阻 | 三端，其他入口 |
 | SEC-02-04 | 空白目标查询，恢复和单会话 Sync 拒绝 | 受阻 | 三端及项目级 Sync |
@@ -54,3 +54,24 @@ cargo test --locked -p macaron-cli --test projects offline::restore::media_round
 - B 先晚后早。确认创建后重启核验同一目标和唯一关联，重试 reused=true。旧版前缀只补版本回执，最终两份回执。C 先早后晚。早版恢复和重试成功，晚版因无法安全追加退出 1，仅一份回执。**晚版未补入，不计成功。**
 - 暂移成功回执时两端均因未决暂停，状态未变。还原测试回执后经独立 App Server 重连、续写一轮，回环请求含原图和恰一次前缀，无父尾。thread/list 分页及 thread/read、thread/attachment/list 核对各目标从 1 到 2 个成员，新增线程只有一份关联。续写后重试退出 1，无状态和列表变化。
 - 仅本机开发，未测 Linux、Windows、真实模型、Desktop、跨机、原生旧轮重建、同步回源或远端后续删除。包依赖用户独立核对来源和摘要，未验证非可信发布者。覆盖已完成问答及受支持图片，4 MiB 以内。不推断加密、Git 或 S3 路径通过。
+
+## 3. 2026-12-27 部分快照补证
+
+### 版本与验证条件
+
+基线 31d1c61286d0b36642879589d1f104a4099a3f93 到 2b99b34e5863b4ecc1aa962dba9d0e59ea6682ae 的首次静态自审核对 16 个文件，未发现代码问题。SEL-02-02 缺少先恢复部分项目快照再拒绝 Sync 的组合，首轮自审未通过。结束审查后补充 [single_pack_versions 和 partial_project](../../../crates/macaron-cli/tests/projects/single.rs)。本轮 crates 树 46b308e9242e6d0bcd75a781d4530e4517f532e4，测试增加 78 行，累计生产 628 行、测试 668 行。Core 和 CLI 生产树与第 2 节完全一致，沿用其环境及 Local 既有两项回归。
+
+### 执行与读回
+
+按第 2 节设置环境，进入 crates，先运行 `cargo test --locked -p macaron-cli --test projects single_pack_versions -- --ignored --test-threads=1`，1 通过、22 过滤。补入独立包恢复后再拒绝 Sync 的读回后，执行第 2 节前两条命令，Core 2 通过、22 过滤，CLI 3 通过、20 过滤，均 0 失败。
+
+| SEL-02-02 操作 | 预期和实际结果 |
+|---|---|
+| A 三个成员，不提供图片授权，backup --project S --redaction original，核对后追加原文确认 | 两个共享图片的成员跳过，只有无图的 U 被发布。退出 1，published=true，skipped=2 |
+| 隔离目标 D 预置一条本地线程，加入测试库并绑定。分页记录原成员的轮次和关联，读取设备基线与仓库文件 | 恢复前 1 个成员，基线缺失。固定上述版本执行 restore --snapshot V --map S OLD NEW 并确认，因部分覆盖退出 1。skipped=2，baselineAdvanced=false，唯一结果为 U，prepared=true，association=verified |
+| 独立宿主按目标 ID 读回 thread/read 和 thread/attachment/list，分页遍历项目 | 目标归属 D，关联 1 份。原有成员轮次和关联不变，列表无其他成员。未续写的目标可仅按 ID 发现。配置、身份状态摘要未变，基线仍缺失，存在恢复回执 |
+| 随即 sync --thread U，重复上述读回 | 参数预检退出 2。分页成员、已覆盖线程的轮次和关联、未覆盖成员、恢复回执及仓库文件与请求前一致，基线仍缺失。B、C 在独立包恢复和续写后同样拒绝单会话 Sync，再次核对状态及全部列出成员未变 |
+
+结论为 SEL-02-02 Mac 开发断言通过。未验证 Linux、Windows 或完整项目级 Sync，三端正式验收仍受阻。
+
+本轮根目录 pnpm check:repo、pnpm run ci 均退出 0。Rust 257 通过、0 失败、25 忽略，5 组零测试同第 2 节。TypeScript 9、17、6 通过，0 失败。调试 CLI SHA-256 与第 2 节一致。

@@ -100,6 +100,13 @@ fn single_pack_versions() {
     ];
     let denied = a.run(&save[..5], 1);
     assert_eq!(denied["data"]["mediaIssues"][0]["reason"], "Denied");
+    let partial = a.run(
+        &[&save[..5], &["--confirm", &answer(&denied, 0, "original")]].concat(),
+        1,
+    );
+    assert_eq!(partial["data"]["published"], true);
+    assert_eq!(partial["data"]["skipped"], 2);
+    partial_project(&a, &sync, &other, text(&partial["data"]["snapshotId"]));
     let first = a.confirm(&save, "original");
     let segments = || {
         files(&a.store)
@@ -328,6 +335,9 @@ fn single_pack_versions() {
         assert!(text(&paused["error"]).contains("新增"));
         assert!(before == state(&b));
         assert!(after == members(&b, &dest));
+        b.run(&["sync", "--thread", text(&id)], 2);
+        assert!(before == state(&b));
+        assert!(after == members(&b, &dest));
         let receipts = fs::read_dir(b.home.join(".macaron"))
             .unwrap()
             .flatten()
@@ -459,4 +469,72 @@ fn single_pack_legacy() {
     run(&["verify", "--source", source], 1);
     run(&["restore", "--source", source, "--dry-run"], 1);
     assert!(!home.join(".macaron-imports").exists());
+}
+
+// SEL-02-02 on all hosts: two members without image grants must stay out.
+fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &str) {
+    let (b, mut host, dest, _) = Machine::new(&a.home.parent().unwrap().join("partial"));
+    let keep = start(&b, &mut host, &dest);
+    turn(&mut host, 41, &keep, "KEEP_PARTIAL");
+    drop(host);
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&dest), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let initial = members(&b, &dest);
+    assert_eq!(initial.len(), 1);
+    let before = state(&b);
+    let storage = files(&a.store);
+    let args = [
+        "restore",
+        "--snapshot",
+        snap,
+        "--map",
+        sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let yes = answer(&b.run(&args, 1), 0, "restore");
+    let result = b.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
+    assert_eq!(result["data"]["skipped"], 2);
+    assert_eq!(result["data"]["baselineAdvanced"], false);
+    let [only] = result["results"].as_array().unwrap().as_slice() else {
+        panic!("scope")
+    };
+    assert_eq!(only["threadId"], *covered);
+    assert_eq!(only["prepared"], true);
+    assert_eq!(only["association"], "verified");
+    let id = &only["targetThreadId"];
+    let observe = || {
+        let mut s = b.start();
+        let t = rpc(
+            &mut s,
+            60,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert_eq!(t["thread"]["projectId"], dest);
+        let links = rpc(
+            &mut s,
+            61,
+            "thread/attachment/list",
+            json!({"threadId":id,"limit":100}),
+        );
+        assert_eq!(links["data"].as_array().unwrap().len(), 1);
+        json!([t["thread"]["turns"], links["data"]])
+    };
+    let got = observe();
+    let after = members(&b, &dest);
+    assert_eq!(after[text(&keep)], initial[text(&keep)]);
+    assert!(after.keys().all(|k| k == text(&keep) || k == text(id)));
+    assert!(before == state(&b));
+    let operations = files_for_intent(&b.home);
+    assert!(!operations.is_empty());
+    b.run(&["sync", "--thread", text(covered)], 2);
+    assert!(after == members(&b, &dest));
+    assert!(got == observe());
+    assert!(before == state(&b));
+    assert!(operations == files_for_intent(&b.home));
+    assert!(storage == files(&a.store));
 }
