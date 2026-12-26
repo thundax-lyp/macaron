@@ -561,3 +561,71 @@ rustc --edition=2021 -L dependency=target/debug/deps \
 
 - [原生包校验](ENT-01-VERIFICATION.md#arm64-原生包-2026-12-26)后，把 ENT_BIN 与 LA12_CLI 都设为 Linux 解包程序绝对路径，重复上面的宿主测试。配置服务 1 项、项目组 5 项通过，数据 RPC 86 帧。服务为 Rust 集成测试内启动的真实 Server 和 DataServer，未验证独立服务安装、桌面或插件入口。
 - Docker 全量 CI 通过。Rust 208 通过、8 忽略、5 个零测试目标。TypeScript 31 通过，隔离 Chromium 1 项跳过。额外宿主测试单列，不叠加计数。macOS 全目标 cargo check 与 setup 16 项通过，未在该端重跑全部 RPC。
+
+## 三端集成复验 2026-12-26
+
+CFG-01、BND-01、BKP-01、QRY-01 与 AUT-01 的限定复验。基于 27ea938cb4e945e705fcd2f14fcdeee6d64c3499 含工作区变更的 270 文件快照，三端源码包 SHA-256 均为 `b14a19bc2f43b59026b2367a81410e24821894a913f7bc95a2290cd100fc927d`。本节在运行后补记。Node.js 24.19.0，pnpm 12.15.0，ARM64，执行 `pnpm run ci`。
+
+| 环境 | 退出码 | Rust 通过 / 忽略 | TypeScript 通过 / 跳过 |
+| --- | --- | --- | --- |
+| macOS 26.5.1 | 0 | 211 / 8 | 32 / 0 |
+| Docker Ubuntu 24.04 | 0 | 209 / 9 | 31 / 1 |
+| UTM Windows 11 SYSTEM | 0 | 212 / 3 | 31 / 1 |
+
+Rust 按测试结果行汇总，含子进程，每端另有 5 个零测试目标。macOS 多 2 个文件标志用例，Windows 多 3 个锁用例。仅 Mac 指定 MACARON_HEADLESS_SHELL，以本机 Google Chrome 159 无头执行 AUT-01 编译面板，另两端按分工跳过。
+
+三端另测 Codex CLI 0.180.0 官方 App Server，使用隔离 CODEX_HOME、合成会话和本地模拟模型响应。创建并绑定同名不同路径项目，确认授权前拒绝，发布两版脱敏备份。停止宿主、移走源和原项目、清空 PATH 后，新 CLI 按旧版、新版、旧版查询快照、列表、详情、轮次及条目。核对项目隔离、脱敏、撤权后拒绝和仓库摘要不变，三端通过。macOS 和 Linux 另通过系统沙箱断网只读测试，Windows 未验证系统级断网。未调用线上模型。
+
+Windows 普通 Users 账号为中完整性，无管理员权限。私有目录可用，宽松 ACL 在写入前被拒绝，上述闭环和独立 official 测试通过。普通账号全量 CI 在 protection 退出 101。另跑 cargo test --locked --workspace --no-fail-fast，193 通过、4 失败、3 忽略，setup 测试程序在启动前报 os error 740。逐字节相同的副本改名为 config_cases.exe 后 13 通过、2 失败。合计 6 项在创建符号链接时遇到 Windows error 1314，涉及 protection、escape、two_versions、windows_lock_is_reserved_and_never_follows_links、rejects_aliases_and_overlap 和 replaced_root_or_source_invalidates_saved_selection。独立 test:ts 31 通过、1 跳过。未提升权限，未将诊断复跑计作全量通过。
+
+## 三端逐例复验 2026-12-26
+
+同一源码包，基线 27ea938cb4e945e705fcd2f14fcdeee6d64c3499 含工作区改动。272 个文件，SHA-256 `a1ace1ed36291bbf7689a46e065b36beac1ae80c84e598505537202c73ad47ba`，正文及索引在运行后补记。三端 ARM64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。先按冻结锁文件安装，再从根目录执行 `pnpm run ci`。分开记录默认和补测结果。
+
+| 环境 | CI 退出码 | Rust 通过 / 忽略 | TS 通过 / 跳过 | 256 个用例名合并补测后，通过 / 失败 / 不适用 |
+| --- | --- | --- | --- | --- |
+| macOS 26.5.1 | 0 | 212 / 8 | 32 / 0 | 251 / 0 / 5 |
+| Docker Ubuntu 24.04.5 | 0 | 210 / 9 | 31 / 1 | 249 / 0 / 7 |
+| UTM Windows 11 10.0.26300.9457 普通 Users 账号 | 0 | 212 / 8 | 31 / 1 | 247 / 3 / 6 |
+
+每端有 5 个零测试目标。按包、测试目标和用例名去重，跨进程 publication::reopen 已实际执行，不重复计数。信号转发与 Windows 强制终止回收按不同名称配对。macOS 文件标志及 ACL、Linux 只读挂载、Windows 文件共享与专用锁文件的限定范围见逐项表。AUT-01 编译面板使用 Mac 本机 Chrome 159，另两端按分工不适用。Web 其余用例三端实测。
+
+CFG-01-02、ENT-02、BND-01 限定复验。普通用户为中完整性，无管理员组。storage_config 目标可直接启动。protection、escape、two_versions、windows_lock_is_reserved_and_never_follows_links、rejects_aliases_and_overlap、replaced_root_or_source_invalidates_saved_selection 全部通过。另补 isolated_binary 的 Windows 别名拒绝断言。遇到 1314 时实际创建 NTFS 目录联接并核对目标，保留重解析点拒绝和原值保护断言。普通用户未实测真正的文件符号链接。暂存项仅在确认重解析点占位时跳到下一名称。
+
+以隔离 CODEX_HOME、合成会话和回环模型响应复验。进入 crates，用 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1` 运行五个宿主用例，reopen 由发布测试带入样本调用。另跑 macaron-app-server 的 local 目标 official 和 K10_SERVER 指向 parent 测试程序的 lifecycle.test.ts。Linux 另跑 storage_config 只读挂载用例。三端 official、official_projects、bind_local、owned_service 均通过。
+
+QRY-01 与 BKP-01 补测仍有缺口。Windows 的 data_rpc::independent、offline::other_project_cancel、offline::two_versions 在官方宿主只读沙箱内读取合成文件时，commandExecution 状态 failed，退出 -1073741502（0xC0000142），未取得预期工具输出，后续断言未完成。未确认系统级根因。macOS 与 Linux 通过。Windows 未验证系统级断网，不以之前的简化离线闭环代替。
+
+### 九组备份读回与恢复
+
+BKP-01-01 与 RST-01-01 限定复验。三个来源各用 publication::synthetic_local 生成两版合成脱敏仓库，以 MACARON_SYNTHETIC_EXPORT 指定新目录，仅转移对象、引用和测试索引。目标端在独立目录核对传输摘要，用本机 publication::reopen 核对版本、清单、线程、两版正文差异和遮盖。每格分别列 Core 读回与实际恢复。
+
+| 来源 ＼ 目标 | macOS | Linux | Windows 普通用户 |
+| --- | --- | --- | --- |
+| macOS | 通过 / 受阻 | 通过 / 受阻 | 通过 / 受阻 |
+| Linux | 通过 / 受阻 | 通过 / 受阻 | 通过 / 受阻 |
+| Windows 普通用户 | 通过 / 受阻 | 通过 / 受阻 | 通过 / 受阻 |
+
+每格分别调用 `restore --source <合成夹具文件> --json`、同命令加 `--dry-run`、`restore --snapshot <版本> --json`。全部退出 1，返回 Command unavailable in this build。CLI 注册参数但未分派恢复实现。夹具仅用于传输合成测试仓库，不能证明正式导出格式兼容，脱敏内容只读。未写入原生宿主，未验证可恢复的未遮盖样本。整体验收受阻。
+
+仓库外轮次 ci.AcXDsXx8。逐项 cases.csv SHA-256 `4c3cb88ef805c7dde68e013a1afb6ea44f5e978f59227ef6650e9f08e7a6eebd`。组合 restore.csv SHA-256 `4216aceefa03856bc86cb792565e36a6040b3ed6f3df385e61c52a1835b16d21`。同轮 evidence.zip 含各端 CI、补测和组合日志。
+
+## 第七批普通用户复验 2026-12-26
+
+ENT-02、CFG-01、BND-01、BKP-01-01、QRY-01 与 RST-01-01。基线 27ea938cb4e945e705fcd2f14fcdeee6d64c3499 加工作区变更。三端核对同一份 272 文件快照，SHA-256 `11bbc2c4dc0939de0882c1e50a8d4c73a563f6e28769b5e67c28449e7cb1e38d`。本节及索引在运行后补记。环境、隔离样本与命令沿用[三端逐例复验](#三端逐例复验-2026-12-26)，Windows 启动差异如下。
+
+Windows 11 ARM64，Codex 0.180.0。Mac 通过 utmctl exec 直接调度 Guest Agent，未启动自主 Worker。普通用户在服务会话 0 直接运行 PowerShell 读取合成文件成功，同用户经官方 command/exec 只读沙箱返回 -1073741502。另由已登录控制台的限权一次性任务通过 CreateProcessWithLogonW 启动独立普通账号进程，直接执行与沙箱执行均返回 0，内容核对一致。账号为 Users、中完整性，无管理员组。执行无人值守，依赖 VM 已有登录会话，未解决纯服务会话 0 的宿主初始化限制。
+
+第一次宿主补测中两项 offline 用例已通过，data_rpc::independent 在 Items 返回中缺少预期的截断标志。将 DataServer 历史查询和 Batch 改用 Windows 原生 NTFS 配置目录锁，Unix 保留原有共享读锁和独占锁。补验独占写锁期间 Snapshots 和 Batch 都拒绝且仓库不变，释放后同一连接恢复查询。修复后重新同步三端运行。
+
+| 平台 | pnpm run ci | Rust 通过 / 忽略 | TS 通过 / 跳过 | 并集补测后通过 / 失败 / 不适用 |
+| --- | --- | --- | --- | --- |
+| macOS | 0 | 212 / 8 | 32 / 0 | 251 / 0 / 5 |
+| Linux Docker | 0 | 210 / 9 | 31 / 1 | 249 / 0 / 7 |
+| Windows UTM 普通用户 | 0 | 212 / 8 | 31 / 1 | 250 / 0 / 6 |
+
+三端各 5 个零测试目标。256 个用例名逐项与上轮一致，唯一结果变化是 Windows 的 data_rpc::independent、offline::other_project_cancel、offline::two_versions 全部由失败转为通过。检查真实宿主合成工具调用的完成状态和实际文件内容，未放宽只读沙箱或审批。覆盖范围仍受平台限制，Chromium 仅 Mac 实测，普通用户目录联接不证明真实文件符号链接，Windows 冷读不证明系统级断网。
+
+按[九组备份读回与恢复](#九组备份读回与恢复)重复执行。三端来源与三端目标 9 个组合全部验证传输摘要并独立读回两版合成脱敏数据。每组外部来源、试运行和按快照恢复均退出 1，Command unavailable in this build。未执行原生写回，恢复验收仍受阻。
+
+本机证据轮次 ci.vzwOgB27。cases.csv SHA-256 `379476bcfc3716b6e5840b03a36178a0b0abd496ffb1cce51fc7713d7884a6dd`，restore.csv SHA-256 `bd23465e13638c8e01fd2c2849237af54348afc012c750f4ba2c1773d42516a3`。evidence.zip 包含对照、CI、补测和组合日志。

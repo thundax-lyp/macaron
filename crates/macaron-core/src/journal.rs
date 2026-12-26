@@ -270,13 +270,13 @@ impl Journal {
 
 // A dedicated Local journal covers exactly one device catalog. Its snapshot
 // UUID commits to the keyed review ID and boundary via Intent::identity.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Intent {
     pub(crate) fn snapshot(&self) -> uuid::Uuid {
         uuid::Builder::from_random_bytes(self.identity[..16].try_into().unwrap()).into_uuid()
     }
 }
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[derive(Default)]
 pub(crate) struct Recovery {
     pub epoch: Hash,
@@ -285,7 +285,7 @@ pub(crate) struct Recovery {
     pub repaired: bool,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Journal {
     pub(crate) fn reconcile(
         path: &Path,

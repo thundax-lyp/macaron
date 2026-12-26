@@ -1,7 +1,11 @@
 //! Official App Server stdio and trusted host adapters.
+#[cfg(windows)]
+mod windows;
 use crate::contracts::{Failure, NativeThreadId, Provider};
 use semver::Version;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::{
     cell::RefCell,
     io,
@@ -9,10 +13,8 @@ use std::{
     sync::mpsc::{Receiver, Sender},
     time::Duration,
 };
-#[cfg(unix)]
 use std::{
     io::{BufRead, BufReader, Write},
-    os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     process::{Command, Stdio},
     sync::mpsc,
@@ -32,22 +34,26 @@ pub trait Transport {
 pub struct StdioServer {
     #[cfg(unix)]
     socket: Option<UnixStream>,
+    #[cfg(windows)]
+    pipes: Vec<std::os::windows::io::OwnedHandle>,
     child: Child,
     input: Option<Sender<Value>>,
     output: Option<Receiver<Value>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl StdioServer {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn spawn(program: &Path, home: &Path) -> Result<Self, Failure> {
         Self::spawn_if_permitted(program, home)?.ok_or_else(unavailable)
     }
 
     /// None only when the OS denied process creation. Setup and RPC failures
     /// must never cause a caller to try another host.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn spawn_if_permitted(program: &Path, home: &Path) -> Result<Option<Self>, Failure> {
+        #[cfg(unix)]
         let (socket, peer) = UnixStream::pair().map_err(|_| unavailable())?;
+        #[cfg(unix)]
         let (mut stdin, stdout) = (
             socket.try_clone().map_err(|_| unavailable())?,
             socket.try_clone().map_err(|_| unavailable())?,
@@ -58,6 +64,19 @@ impl StdioServer {
             .env_clear()
             .env("CODEX_HOME", home)
             .env("HOME", home);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command
+                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                .env("USERPROFILE", home)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                command.env("SystemRoot", root);
+            }
+        }
+        #[cfg(unix)]
         command
             .stdin(OwnedFd::from(peer.try_clone().map_err(|_| unavailable())?))
             .stdout(OwnedFd::from(peer));
@@ -65,6 +84,23 @@ impl StdioServer {
             Ok(child) => child,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
             Err(_) => return Err(unavailable()),
+        };
+        #[cfg(windows)]
+        let (child, mut stdin, stdout, pipes) = {
+            use std::os::windows::io::AsHandle;
+            let mut child = child;
+            let input = child.stdin.take().ok_or_else(unavailable)?;
+            let output = child.stdout.take().ok_or_else(unavailable)?;
+            let pipes = [input.as_handle(), output.as_handle()]
+                .map(|h| h.try_clone_to_owned())
+                .into_iter()
+                .collect::<io::Result<Vec<_>>>()
+                .map_err(|_| {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    unavailable()
+                })?;
+            (child, windows::Pipe(input), windows::Pipe(output), pipes)
         };
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
@@ -86,7 +122,10 @@ impl StdioServer {
             }
         });
         Ok(Some(Self {
+            #[cfg(unix)]
             socket: Some(socket),
+            #[cfg(windows)]
+            pipes,
             child,
             input: Some(input),
             output: Some(output),
@@ -131,8 +170,30 @@ impl Transport for StdioServer {
             let _ = self.child.try_wait();
         }
         for worker in self.workers.drain(..) {
+            // A descendant may still hold either pipe. Cancel only our own
+            // blocked I/O, never terminate unrelated or inherited processes.
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::AsRawHandle;
+                use windows_sys::Win32::System::IO::CancelSynchronousIo;
+                while !worker.is_finished() {
+                    // SAFETY: the join handle owns this thread until join.
+                    unsafe {
+                        CancelSynchronousIo(worker.as_raw_handle());
+                        for pipe in &self.pipes {
+                            windows_sys::Win32::System::IO::CancelIoEx(
+                                pipe.as_raw_handle(),
+                                std::ptr::null(),
+                            );
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
             let _ = worker.join();
         }
+        #[cfg(windows)]
+        self.pipes.clear();
     }
 }
 impl Drop for StdioServer {

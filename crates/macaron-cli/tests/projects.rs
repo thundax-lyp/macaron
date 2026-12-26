@@ -1,12 +1,60 @@
-#![cfg(unix)]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(windows)]
+#[path = "support/host.rs"]
+mod host;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "projects/publication.rs"]
 mod publication;
+#[cfg(windows)]
+#[path = "support/windows.rs"]
+mod windows;
 use macaron_core::provider::{StdioServer, Transport};
 use serde_json::{json, Value};
-use std::{env, fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::Command};
+use std::{env, fs, process::Command};
 use uuid::Uuid;
 
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
+fn private_dir(path: &std::path::Path) {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(path).unwrap();
+    #[cfg(windows)]
+    windows::mode(path, 0o700);
+}
+fn command_probe(marker: &std::path::Path) -> String {
+    #[cfg(unix)]
+    let (shell, flag, probe) = (
+        "/bin/sh",
+        "-c",
+        format!("/usr/bin/touch '{}'", marker.display()),
+    );
+    #[cfg(unix)]
+    assert!(Command::new(shell)
+        .args([flag, &probe])
+        .status()
+        .unwrap()
+        .success());
+    #[cfg(windows)]
+    let probe = {
+        use std::os::windows::process::CommandExt;
+        let probe = format!(
+            "type nul > \"{}\"",
+            marker.display().to_string().trim_start_matches(r"\\?\")
+        );
+        assert!(Command::new("cmd.exe")
+            .args(["/d", "/v:off", "/c"])
+            .raw_arg(&probe)
+            .status()
+            .unwrap()
+            .success());
+        probe
+    };
+    assert!(marker.is_file());
+    fs::remove_file(marker).unwrap();
+    probe
+}
+use std::path::PathBuf;
 fn rpc(s: &mut StdioServer, id: u64, method: &str, params: Value) -> Value {
     s.send(json!({"method":method,"id":id,"params":params}))
         .unwrap();
@@ -31,6 +79,7 @@ fn official_projects() {
     }
 }
 fn verify_path(mode: u32) {
+    #[cfg(unix)]
     use std::os::unix::fs::{symlink, PermissionsExt};
     let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
     assert!(program.is_absolute());
@@ -39,11 +88,7 @@ fn verify_path(mode: u32) {
         .unwrap()
         .join(Uuid::new_v4().to_string());
     let home = base.join("home");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&home)
-        .unwrap();
+    private_dir(&home);
     let mut s = StdioServer::spawn(&program, &home).unwrap();
     rpc(
         &mut s,
@@ -54,6 +99,9 @@ fn verify_path(mode: u32) {
     s.send(json!({"method":"initialized"})).unwrap();
     // A non-executable file must not shadow the usable Codex later in PATH.
     fs::write(base.join("codex"), b"not executable").unwrap();
+    #[cfg(windows)]
+    windows::mode(&base.join("codex"), mode);
+    #[cfg(unix)]
     fs::set_permissions(base.join("codex"), fs::Permissions::from_mode(mode)).unwrap();
     let search = env::join_paths([base.as_path(), program.parent().unwrap()]).unwrap();
     let cli = |args: &[&str]| {
@@ -150,6 +198,16 @@ fn verify_path(mode: u32) {
     }
     assert!(page["data"]["nextCursor"].is_null());
     fs::remove_file(base.join("codex")).unwrap();
+    #[cfg(windows)]
+    fs::copy(
+        env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap()
+            .join("System32/hostname.exe"),
+        base.join("codex.exe"),
+    )
+    .unwrap();
+    #[cfg(unix)]
     symlink("/usr/bin/true", base.join("codex")).unwrap();
     assert_eq!(
         cli(&[])["success"],
@@ -180,7 +238,6 @@ impl Transport for Observed {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 #[ignore = "set LA03_CODEX to official binary >= 0.179"]
 fn bind_local() {
@@ -195,11 +252,7 @@ fn bind_local() {
     let target = base.join("store");
     let roots = [base.join("a"), base.join("b")];
     for path in [&home, &source, &target, &roots[0], &roots[1]] {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(path)
-            .unwrap();
+        private_dir(path);
     }
     let mut s = StdioServer::spawn(&program, &source).unwrap();
     rpc(
@@ -322,7 +375,11 @@ fn bind_local() {
     fs::remove_dir(path).unwrap();
     fs::rename(&moved, path).unwrap();
     let answer = format!("{}=bind", token(cli(&bind, 1)));
+    #[cfg(windows)]
+    let lock = macaron_core::local::ntfs::lock(&home.join(".macaron")).unwrap();
+    #[cfg(unix)]
     let lock = fs::File::open(home.join(".macaron")).unwrap();
+    #[cfg(unix)]
     lock.try_lock().unwrap();
     reply(&answer, 1);
     drop(lock);
@@ -541,14 +598,11 @@ fn bind_local() {
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn responder() -> String {
     fixture(false)
 }
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "projects/offline.rs"]
 mod offline;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn fixture(tool: bool) -> String {
     use std::{
         io::{Read, Write},
@@ -593,7 +647,7 @@ fn fixture(tool: bool) -> String {
                 for event in [
                     json!({"type":"response.created","response":{"id":"resp_1"}}),
                     if first {
-                        json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":"printf QRY_TOOL_OK","login":false}).to_string()}})
+                        json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":if cfg!(windows){"Get-Content probe.txt"}else{"/bin/cat probe.txt"},"login":false}).to_string()}})
                     } else {
                         json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}})
                     },
@@ -615,11 +669,9 @@ fn binary() -> String {
     env::var("ENT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_macaron").to_owned())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "projects/data_rpc.rs"]
 mod data_rpc;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn offline_command(
     target: &std::path::Path,
     source: Option<&std::path::Path>,
@@ -660,6 +712,18 @@ fn offline_command(
         c.arg("--");
         c
     };
+    #[cfg(unix)]
     cmd.env_clear().env("PATH", "").arg(bin);
+    #[cfg(windows)]
+    let cmd = {
+        assert!(target.is_dir());
+        if let Some(p) = source {
+            assert!(!p.exists());
+        }
+        // Cold CLI with no host. This does not claim OS network isolation.
+        let mut c = Command::new(bin);
+        c.env_clear().env("PATH", "");
+        c
+    };
     cmd
 }

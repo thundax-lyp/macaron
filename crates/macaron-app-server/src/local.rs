@@ -3,6 +3,8 @@ use crate::{
     parent::Parent,
     session::{Operation, Request, Scope, Session},
 };
+#[cfg(windows)]
+use macaron_core::local::ntfs;
 use macaron_core::{
     objects::ObjectRef,
     provider::{Client, StdioServer},
@@ -10,15 +12,21 @@ use macaron_core::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+pub(crate) fn private(p: &Path, _: u32, dir: bool) -> Option<()> {
+    ntfs::private(p, dir)
+}
+#[cfg(unix)]
 fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
     let m = path.symlink_metadata().ok()?;
     (m.uid() == uid
@@ -37,15 +45,14 @@ fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
     if new {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).ok()?;
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .ok()?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.create_new(true).write(true).open(&path).ok()?;
         file.write_all(&secret).ok()?;
         file.write_all(&checksum(&secret)).ok()?;
         file.sync_all().ok()?;
+        #[cfg(unix)]
         fs::File::open(dir).ok()?.sync_all().ok()?;
     }
     private(&path, uid, false)?;
@@ -211,6 +218,9 @@ type ResultOf<T> = Result<T, &'static str>;
 impl Local {
     fn client(&self) -> ResultOf<Client<StdioServer>> {
         // SAFETY: geteuid has no pointer arguments.
+        #[cfg(windows)]
+        private(&self.source, 0, true).ok_or(INVALID)?;
+        #[cfg(unix)]
         private(&self.source, unsafe { libc::geteuid() }, true).ok_or(INVALID)?;
         if !self.program.is_absolute() {
             return Err(INVALID);
@@ -234,7 +244,7 @@ impl Local {
                             .projects(self.source.to_str().ok_or(INVALID)?, 100, cursor.as_deref())
                             .map_err(|_| INVALID)?;
                         if let Some(p) = page.items.into_iter().find(|p| &p.id == project) {
-                            if p.roots.as_slice() != [root.as_str()] {
+                            if !setup::matches_root(&p.roots, root) {
                                 return Err(INVALID);
                             }
                             return Ok((self.source.clone(), p));

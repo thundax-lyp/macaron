@@ -2,15 +2,16 @@ use crate::{local::Local, storage::ObjectStore};
 use std::{
     fs::{self, File},
     io::ErrorKind,
-    os::unix::fs::MetadataExt,
     path::Path,
 };
 
 pub(crate) type Result<T> = std::result::Result<T, &'static str>;
-pub(crate) const UNSAFE: &str = "请使用当前用户独占的规范绝对目录，权限设为 0700。";
+pub(crate) const UNSAFE: &str =
+    "请使用当前用户独占的规范绝对目录，Unix 权限设为 0700，Windows 使用私有且可继承的 NTFS ACL。";
 pub(crate) const ACCESS: &str =
     "无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。";
 
+#[cfg(unix)]
 pub(crate) fn private(path: &Path) -> Result<()> {
     let m = path.symlink_metadata().map_err(|_| UNSAFE)?;
     // SAFETY: geteuid takes no pointers.
@@ -138,7 +139,7 @@ pub(crate) fn writable_local(dir: &File, path: &Path) -> Result<()> {
 }
 
 pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Result<(Local, File)> {
-    private(target).map_err(|_| "Local 目标须为当前用户所有的规范绝对目录，权限为 0700。")?;
+    private(target).map_err(|_| "Local 目标须为当前用户所有的规范绝对目录，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。")?;
     let config = home.join(".macaron");
     // Accept an absent source leaf only under a canonical existing parent.
     let existing = if absent(source)? {
@@ -146,14 +147,11 @@ pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Resul
     } else {
         source
     };
-    if !source.is_absolute()
-        || !existing.is_dir()
-        || existing.canonicalize().map_err(|_| UNSAFE)?.as_os_str() != existing.as_os_str()
-    {
+    if !source.is_absolute() || !existing.is_dir() || !canonical(existing) {
         return Err(UNSAFE);
     }
     for (a, b) in [(source, target), (source, &config), (&config, target)] {
-        if a.starts_with(b) || b.starts_with(a) {
+        if crate::local::overlap(a, b) {
             return Err("来源、本机配置和存储目录必须相互独立。");
         }
     }
@@ -162,9 +160,7 @@ pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Resul
     if !(caps.read && caps.write && caps.conditional) {
         return Err(ACCESS);
     }
-    let dir = File::open(target).map_err(|_| ACCESS)?;
-    dir.try_lock().map_err(|_| ACCESS)?;
-    writable_local(&dir, target)?;
+    let dir = lock(target)?;
     Ok((local, dir))
 }
 
@@ -172,6 +168,7 @@ pub(crate) const STALE: &str = "确认已失效或已取消。请重新检查目
 pub(crate) const STATE: &str = "本机状态不完整或与仓库不符，请保留现场并检查配置和仓库引用。";
 pub(crate) type Comparison = fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>;
 
+#[cfg(unix)]
 pub(crate) fn lock(path: &Path) -> Result<File> {
     private(path)?;
     let file = File::open(path).map_err(|_| ACCESS)?;
@@ -186,6 +183,7 @@ pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(unix)]
 pub(crate) fn ensure_file(path: &Path) -> Result<()> {
     let m = path.symlink_metadata().map_err(|_| STATE)?;
     // SAFETY: geteuid takes no pointers.
@@ -217,9 +215,15 @@ pub(crate) fn read_setup(path: &Path) -> Result<Value> {
 }
 pub(crate) fn fingerprint(path: &Path) -> Result<Value> {
     let m = path.symlink_metadata().map_err(|_| STALE)?;
-    if !m.is_dir() || path.canonicalize().map_err(|_| STALE)?.as_os_str() != path.as_os_str() {
+    if !m.is_dir() || !canonical(path) {
         return Err(STALE);
     }
+    #[cfg(windows)]
+    {
+        let [volume, id] = super::ntfs::directory_id(path).ok_or(STALE)?;
+        Ok(json!([path, volume, id, m.created().map_err(|_| STALE)?]))
+    }
+    #[cfg(unix)]
     Ok(json!([
         path,
         m.dev(),
@@ -229,10 +233,12 @@ pub(crate) fn fingerprint(path: &Path) -> Result<Value> {
 }
 use crate::storage::Key;
 use serde_json::{json, Value};
-use std::os::fd::AsRawFd;
+#[cfg(unix)]
+use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
 use uuid::Uuid;
 
 /// Publish only if the destination is absent. Never fall back to replacing rename.
+#[cfg(unix)]
 pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     let from = CString::new(from.as_os_str().as_encoded_bytes())?;
@@ -277,4 +283,67 @@ fn exclusive_commit_preserves_existing_config_and_pending() {
     assert_eq!(fs::read(&config).unwrap(), b"original");
     assert_eq!(fs::read(&pending).unwrap(), b"candidate");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+fn canonical(p: &Path) -> bool {
+    p.canonicalize()
+        .is_ok_and(|c| c.as_os_str() == p.as_os_str())
+}
+#[cfg(windows)]
+use super::ntfs::canonical;
+#[cfg(windows)]
+pub(crate) fn private(p: &Path) -> Result<()> {
+    super::ntfs::private(p, true).ok_or(UNSAFE)
+}
+#[cfg(windows)]
+pub(crate) fn ensure_file(p: &Path) -> Result<()> {
+    super::ntfs::private(p, false).ok_or(STATE)
+}
+#[cfg(windows)]
+pub(crate) fn lock(p: &Path) -> Result<File> {
+    private(p)?;
+    super::ntfs::lock(p).ok_or(ACCESS)
+}
+#[cfg(windows)]
+pub(crate) fn writable_local(f: &File, p: &Path) -> Result<()> {
+    if handle_id(f)? != directory_id(p)? {
+        return Err(ACCESS);
+    }
+    private(p)
+}
+pub(crate) fn directory_id(path: &Path) -> Result<[u64; 2]> {
+    #[cfg(windows)]
+    {
+        super::ntfs::directory_id(path).ok_or(ACCESS)
+    }
+    #[cfg(unix)]
+    {
+        let m = path.symlink_metadata().map_err(|_| ACCESS)?;
+        Ok([m.dev(), m.ino()])
+    }
+}
+pub(crate) fn handle_id(file: &File) -> Result<[u64; 2]> {
+    #[cfg(windows)]
+    {
+        super::ntfs::identity(file).ok_or(ACCESS)
+    }
+    #[cfg(unix)]
+    {
+        let m = file.metadata().map_err(|_| ACCESS)?;
+        Ok([m.dev(), m.ino()])
+    }
+}
+#[cfg(windows)]
+pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (a, b) = (wide(from), wide(to));
+    // SAFETY: both buffers are NUL terminated and live throughout the call.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }

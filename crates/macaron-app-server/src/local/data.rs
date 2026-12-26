@@ -164,7 +164,11 @@ impl DataServer {
             let mut lock = None;
             let result = (|| {
                 if op == Operation::ReadHistory || method == "Batch" {
+                    #[cfg(windows)]
+                    let file = ntfs::lock(&dir)?;
+                    #[cfg(unix)]
                     let file = fs::File::open(&dir).ok()?;
+                    #[cfg(unix)]
                     if method == "Batch" {
                         file.try_lock().ok()?
                     } else {

@@ -1,18 +1,32 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 use macaron_core::{
     contracts::{Failure, LogicalThreadId, Revision, Storage, WriteAttempt},
     local::Local,
     objects::ObjectRef,
     storage::{Error::*, Key, ObjectStore},
 };
+#[cfg(unix)]
+use std::os::unix::fs::{symlink as link_dir, symlink as link_file};
+#[cfg(windows)]
+#[path = "../../tests/windows_links.rs"]
+mod windows_links;
 use std::{
     fs,
     io::{BufRead, BufReader},
-    os::unix::fs::symlink,
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
+#[cfg(windows)]
+use windows_links::{link_dir, link_file};
+
+fn lock_handle(root: &std::path::Path) -> fs::File {
+    #[cfg(unix)]
+    let path = root;
+    #[cfg(windows)]
+    let path = root.join(".macaron.lock");
+    fs::File::open(path).unwrap()
+}
 
 struct Temp(PathBuf);
 impl Temp {
@@ -29,7 +43,10 @@ impl Temp {
     }
     fn files(&self) -> Vec<PathBuf> {
         let entries = fs::read_dir(&self.0).unwrap();
-        entries.map(|e| e.unwrap().path()).collect()
+        entries
+            .map(|e| e.unwrap().path())
+            .filter(|p| !cfg!(windows) || p.file_name().unwrap() != ".macaron.lock")
+            .collect()
     }
 }
 impl Drop for Temp {
@@ -112,7 +129,7 @@ fn two_versions() {
         let stale = dir.0.join(".pending-0");
         fs::write(&stale, b"partial").unwrap();
         let link = dir.0.join(".pending-1");
-        symlink(&sentinel, &link).unwrap();
+        link_file(&sentinel, &link).unwrap();
         check(&dir.open(), "head", 1, b"old");
         let mut s = dir.open();
 
@@ -120,7 +137,7 @@ fn two_versions() {
         check(&dir.open(), "head", 2, b"new");
         check(&dir.open(), "keep", 1, b"old");
         assert_eq!(fs::read(&stale).unwrap(), b"partial");
-        assert!(link.is_symlink());
+        assert!(fs::read_link(&link).is_ok());
         assert_eq!(fs::read(&sentinel).unwrap(), b"protected");
         assert_eq!(dir.files().len(), 6);
         for p in dir
@@ -146,7 +163,7 @@ fn one_winner() {
             return;
         }
         assert!(matches!(
-            fs::File::open(".").unwrap().try_lock(),
+            lock_handle(std::path::Path::new(".")).try_lock(),
             Err(fs::TryLockError::WouldBlock)
         ));
         println!("READY");
@@ -163,7 +180,7 @@ fn one_winner() {
     }
     s.compare_exchange("head", None, &key(b"a")).unwrap();
 
-    let lock = fs::File::open(&d.0).unwrap();
+    let lock = lock_handle(&d.0);
     lock.lock().unwrap();
     let spawn = |role: &str| {
         Command::new(std::env::current_exe().unwrap())
@@ -207,23 +224,111 @@ fn escape() {
     let reference = d.files().into_iter().find(|p| p != &obj).unwrap();
     for p in [reference, obj] {
         fs::remove_file(&p).unwrap();
-        symlink(&sentinel, &p).unwrap();
+        link_file(&sentinel, &p).unwrap();
         assert_eq!(s.compare_exchange("head", Some(1), &k), Err(Denied));
-        assert!(p.is_symlink());
+        assert!(fs::read_link(&p).is_ok());
     }
     assert_eq!(s.get(&k), Err(Denied));
     assert_eq!(s.put(&k, b"x"), Err(Denied));
 
-    symlink(&outside.0, d.0.join("link")).unwrap();
+    link_dir(&outside.0, d.0.join("link")).unwrap();
+    // Joining ".." to a verbatim Windows path would erase the component before open.
+    #[cfg(windows)]
+    let root = std::env::temp_dir().join(d.0.file_name().unwrap());
+    #[cfg(unix)]
+    let root = &d.0;
     for alias in [
         "link", "link/", "link//", "link/.", "link/./", "link/..", "..",
     ] {
         assert!(
-            matches!(Local::open(d.0.join(alias)), Err(Denied)),
+            matches!(Local::open(root.join(alias)), Err(Denied)),
             "{alias}"
         );
     }
     assert!(Local::open(d.0.join("./")).is_ok());
     assert_eq!(outside.files(), std::slice::from_ref(&sentinel));
     assert_eq!(fs::read(sentinel).unwrap(), b"protected");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_busy_reference_keeps_previous_version() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = Temp::new();
+    let mut store = d.open();
+    for bytes in [b"old", b"new"] {
+        store.put(&key(bytes), bytes).unwrap();
+    }
+    store.compare_exchange("head", None, &key(b"old")).unwrap();
+    let reference = d
+        .files()
+        .into_iter()
+        .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
+        .unwrap();
+    // Permit reads, but withhold FILE_SHARE_DELETE so replacement must fail.
+    let reader = fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(reference)
+        .unwrap();
+    assert!(matches!(
+        store.compare_exchange("head", Some(1), &key(b"new")),
+        Err(Denied | Unknown)
+    ));
+    check(&d.open(), "head", 1, b"old");
+    assert_eq!(d.files().len(), 3);
+    drop(reader);
+    store
+        .compare_exchange("head", Some(1), &key(b"new"))
+        .unwrap();
+    check(&d.open(), "head", 2, b"new");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_lock_is_reserved_and_never_follows_links() {
+    let d = Temp::new();
+    let mut s = d.open();
+    let lock = d.0.join(".macaron.lock");
+    assert!(!lock.exists());
+    s.interrupt_next_write();
+    assert_eq!(s.put(&key(b"x"), b"x"), Err(Unknown));
+    assert_eq!(s.is_empty(), Ok(true));
+    fs::write(&lock, b"foreign").unwrap();
+    assert_eq!(s.is_empty(), Ok(false));
+    assert_eq!(s.put(&key(b"x"), b"x"), Err(Denied));
+    assert_eq!(fs::read(&lock).unwrap(), b"foreign");
+    fs::remove_file(&lock).unwrap();
+    let outside = Temp::new();
+    let sentinel = outside.0.join("sentinel");
+    fs::write(&sentinel, []).unwrap();
+    link_file(&sentinel, &lock).unwrap();
+    assert_eq!(s.put(&key(b"x"), b"x"), Err(Denied));
+    assert_eq!(s.is_empty(), Ok(false));
+    assert!(d.files().is_empty());
+}
+
+#[test]
+fn preview_excludes_plain_writers_without_creating_a_lock_file() {
+    let d = Temp::new();
+    let mut store = d.open();
+    #[cfg(unix)]
+    let guard = {
+        let guard = lock_handle(&d.0);
+        guard.try_lock().unwrap();
+        // Unix writers block on the directory. Probe the same lock without waiting.
+        assert!(matches!(
+            lock_handle(&d.0).try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        guard
+    };
+    #[cfg(windows)]
+    let guard = macaron_core::local::ntfs::lock(&d.0).unwrap();
+    #[cfg(windows)]
+    assert!(store.put(&key(b"pending"), b"pending").is_err());
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
+    drop(guard);
+    store.put(&key(b"pending"), b"pending").unwrap();
+    assert_eq!(store.get(&key(b"pending")).unwrap(), b"pending");
 }

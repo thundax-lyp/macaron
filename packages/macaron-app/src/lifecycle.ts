@@ -36,6 +36,9 @@ export function createLifecycle(options: Options) {
         const server = spawn(options.executable, options.args ?? [], {
             stdio: ['pipe', 'ignore', 'ignore'],
             windowsHide: true,
+            // Keep the stdin pipe and process handle, but avoid the Windows kill-on-close job.
+            // On host death the service must drain active writes before exiting.
+            detached: process.platform === 'win32',
             env: { ...(options.env ?? process.env), MACARON_APP_PARENT: 'stdin' },
         });
         child = server;

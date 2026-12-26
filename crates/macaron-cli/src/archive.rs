@@ -1,7 +1,9 @@
-//! Unix M1. Pre-provisioned private directories, stable ancestors and cooperative
+//! Local M1. Pre-provisioned private directories, stable ancestors and cooperative
 //! writers as required by Local. Only pre-approved masked publication is enabled.
 mod listing;
 use crate::{history, Request};
+#[cfg(windows)]
+use macaron_core::local::ntfs;
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
     backup,
@@ -16,12 +18,12 @@ use macaron_core::{
     storage,
 };
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    process::Command,
 };
 use uuid::Uuid;
 
@@ -56,6 +58,11 @@ impl Uploads for NoFiles {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn private(p: &Path, _: u32, dir: bool) -> Option<()> {
+    ntfs::private(p, dir)
+}
+#[cfg(unix)]
 pub(crate) fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
     let m = path.symlink_metadata().ok()?;
     (m.uid() == uid
@@ -67,6 +74,19 @@ pub(crate) fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
         })
     .then_some(())
 }
+#[cfg(windows)]
+fn empty(path: &Path, _: u32) -> Option<bool> {
+    let mut empty = true;
+    for entry in fs::read_dir(path).ok()? {
+        let p = entry.ok()?.path();
+        ntfs::private(&p, false)?;
+        if p.file_name()? != ".macaron.lock" || fs::metadata(p).ok()?.len() != 0 {
+            empty = false
+        }
+    }
+    Some(empty)
+}
+#[cfg(unix)]
 fn empty(path: &Path, uid: u32) -> Option<bool> {
     let mut empty = true;
     for f in fs::read_dir(path).ok()? {
@@ -84,15 +104,14 @@ pub fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]>
     if new {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).ok()?;
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .ok()?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.create_new(true).write(true).open(&path).ok()?;
         file.write_all(&secret).ok()?;
         file.write_all(&checksum(&secret)).ok()?;
         file.sync_all().ok()?;
+        #[cfg(unix)]
         fs::File::open(dir).ok()?.sync_all().ok()?;
     }
     private(&path, uid, false)?;
@@ -166,7 +185,7 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
     }
     Some(())
 }
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn configured(req: &Request, home: &Path) -> Option<Value> {
     let sync = req.options.get("project")?.first()?;
     let answers = req
@@ -252,18 +271,22 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             _ => return None,
         }
     }
-    let home = PathBuf::from(env::var_os("HOME")?);
-    let uid = Command::new("/usr/bin/id")
+    let home = crate::home_dir()?;
+    #[cfg(unix)]
+    let uid = std::process::Command::new("/usr/bin/id")
         .arg("-u")
         .env_clear()
         .output()
         .ok()?;
+    #[cfg(windows)]
+    let owner = 0;
+    #[cfg(unix)]
     let owner = std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?;
     private(&home, owner, true)?;
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
     private(&dir, owner, true)?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if publish && dir.join("setup.json").symlink_metadata().is_ok() {
         return configured(req, &home);
     }
@@ -271,14 +294,19 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         return None;
     }
     // Provisioners take the exclusive directory lock before changing grants.
+    #[cfg(windows)]
+    let lock = ntfs::lock(&dir)?;
+    #[cfg(unix)]
     let lock = fs::File::open(&dir).ok()?;
     if publish {
+        #[cfg(unix)]
         lock.try_lock().ok()?
     } else {
+        #[cfg(unix)]
         lock.try_lock_shared().ok()?;
         *guard = Some(lock);
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
@@ -323,7 +351,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     let root = Path::new(target);
     let state = dir.join("identity");
-    let separate = |a: &Path, b: &Path| !a.starts_with(b) && !b.starts_with(a);
+    let separate = |a: &Path, b: &Path| !macaron_core::local::overlap(a, b);
     if !separate(root, &dir) {
         return None;
     }
@@ -343,7 +371,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let collect = || {
         let program = env::split_paths(&env::var_os("PATH")?)
             .filter(|p| p.is_absolute())
-            .map(|p| p.join("codex"))
+            .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
             .find(|p| p.is_file())?;
         let server = StdioServer::spawn(&program, &source).ok()?;
         let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
@@ -508,9 +536,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     Some(report)
 }
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod preview;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn next_read_step(project: &str, status: Option<&str>) -> String {
     let prefix = match status {
         Some("granted") => return "已授权，可用 snapshot list 选择快照。".into(),
@@ -520,7 +548,7 @@ fn next_read_step(project: &str, status: Option<&str>) -> String {
     format!("{prefix}需要许可时使用 backup --project {project} --offline-read grant 并确认。")
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 #[test]
 fn reading_guidance_requires_positive_grant() {
     for state in [None, Some("unchanged"), Some("failed")] {
@@ -544,7 +572,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     {
         eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if req.command == "backup" && req.options.contains_key("dry-run") {
         return preview::run(req);
     }
@@ -678,7 +706,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             if report["success"] == false {
                 println!("部分完成，请核对跳过项和阅读许可。");
             }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             if let Some(project) = d["projectId"].as_str() {
                 println!("{}", next_read_step(project, d["offlineRead"].as_str()));
             }
@@ -718,11 +746,20 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     Ok(u8::from(report["success"] != true))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     let dir = home.join(".macaron");
+    #[cfg(windows)]
+    let lock = ntfs::lock(&dir)?;
+    #[cfg(unix)]
     let lock = fs::File::open(&dir).ok()?;
+    #[cfg(unix)]
     lock.try_lock_shared().ok()?;
+    #[cfg(windows)]
+    let owner = 0;
+    #[cfg(windows)]
+    let _guard = lock;
+    #[cfg(unix)]
     let owner = lock.metadata().ok()?.uid();
     let path = dir.join("local.json");
     legacy_only(&dir)?;
@@ -735,7 +772,7 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     private(target, owner, true)?;
     private(&identity, owner, true)?;
     for (a, b) in [(source, target), (source, &dir), (&dir, target)] {
-        if !source.is_absolute() || a.starts_with(b) || b.starts_with(a) {
+        if !source.is_absolute() || macaron_core::local::overlap(a, b) {
             return None;
         }
     }

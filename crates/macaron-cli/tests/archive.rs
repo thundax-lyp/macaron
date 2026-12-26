@@ -1,8 +1,33 @@
-#![cfg(unix)]
+#[cfg(windows)]
+#[path = "support/host.rs"]
+mod host;
+#[cfg(windows)]
+#[path = "support/windows.rs"]
+mod windows;
+#[cfg(unix)]
+use std::os::unix::fs::{symlink, PermissionsExt};
+#[cfg(windows)]
+#[path = "../../tests/windows_links.rs"]
+mod windows_links;
+#[cfg(windows)]
+use windows_links::link_file as symlink;
+#[cfg(windows)]
+fn mode(p: &Path, bits: u32) {
+    if p.file_name().unwrap() == "codex" {
+        host::install(p)
+    } else {
+        windows::mode(p, bits)
+    }
+}
+fn remove_host(root: &Path) {
+    fs::remove_file(root.join("codex")).unwrap();
+    #[cfg(windows)]
+    fs::remove_file(root.join("codex.exe")).unwrap();
+}
+
 use serde_json::{json, Value};
 use std::{
     fs,
-    os::unix::fs::{symlink, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -17,6 +42,7 @@ impl Drop for Home {
         fs::remove_dir_all(&self.0).unwrap()
     }
 }
+#[cfg(unix)]
 fn mode(p: &Path, m: u32) {
     fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap()
 }
@@ -42,7 +68,11 @@ impl Home {
                 .join(Uuid::new_v4().to_string()),
         );
         for name in ["", ".macaron", ".macaron/identity", "source", "local"] {
-            let p = h.0.join(name);
+            let p = if name.is_empty() {
+                h.0.clone()
+            } else {
+                h.0.join(name)
+            };
             fs::create_dir(&p).unwrap();
             mode(&p, 0o700)
         }
@@ -180,7 +210,7 @@ fn offline_versions() {
         versions.push((title, answer, id));
     }
     assert_ne!(versions[0].2, versions[1].2);
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     fs::remove_file(h.0.join(".macaron/comparison")).unwrap();
     let before = files(&h.0);
@@ -345,7 +375,7 @@ fn protection() {
     symlink(h.0.join(".macaron/local.json"), &key).unwrap();
     h.run(BACKUP, 1);
     fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     h.run(&read, 0);
     let denied = h.run("thread read a --snapshot unknown", 1);
     let config = h.0.join(".macaron/local.json");
@@ -403,7 +433,7 @@ fn check_damage(corrupt: bool, intact_index: bool) {
     let id = v["data"]["snapshotId"].as_str().unwrap();
     let read = format!("thread read a --snapshot {id}");
     fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     let objects = files(&h.0.join("local"));
     let index = objects
         .iter()
@@ -559,7 +589,7 @@ fn offline_pages() {
     h.host(&answer, &["a"]);
     let saved = h.run(BACKUP, 0);
     let id = saved["data"]["snapshotId"].as_str().unwrap();
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     let before = files(&h.0);
     let turns = format!("thread turns a --snapshot {id}");
@@ -675,7 +705,7 @@ fn navigate_offline_by_lists_only() {
         assert_eq!(files(&h.0), before);
         expected.push((id, answer));
     }
-    fs::remove_file(h.0.join("codex")).unwrap();
+    remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
     let before = files(&h.0);
     let page = h.run("snapshot list --project sync --project sync", 0);
@@ -738,7 +768,7 @@ fn offline_media_boundaries() {
         h.host(answer, &["a"]);
         let saved = h.run(BACKUP, 0);
         let id = saved["data"]["snapshotId"].as_str().unwrap();
-        fs::remove_file(h.0.join("codex")).unwrap();
+        remove_host(&h.0);
         fs::remove_dir(h.0.join("source")).unwrap();
         let before = files(&h.0);
         for cmd in ["read a", "turns a", "items a t"] {
@@ -1004,4 +1034,75 @@ while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
             assert_eq!(state(), before);
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn cancel() {
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use windows_sys::Win32::System::{Console::*, Threading::CREATE_NO_WINDOW};
+    // Allocate a private console in a disposable child, never write to the
+    // invoking terminal or the developer's input queue.
+    if std::env::var_os("MACARON_CANCEL_CONSOLE").is_none() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cancel", "--nocapture"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .env("MACARON_CANCEL_CONSOLE", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        return;
+    }
+    let h = Home::new();
+    h.host("first", &["a"]);
+    h.run(BACKUP, 0);
+    h.host("second", &["a"]);
+    let before = files(&h.0);
+    // SAFETY: only a detached test process allocates this console.
+    unsafe {
+        FreeConsole();
+    }
+    assert_ne!(unsafe { AllocConsole() }, 0);
+    let input = fs::File::options()
+        .read(true)
+        .write(true)
+        .open("CONIN$")
+        .unwrap();
+    let events = (*b"n\r").map(|ch| INPUT_RECORD {
+        EventType: KEY_EVENT as u16,
+        Event: INPUT_RECORD_0 {
+            KeyEvent: KEY_EVENT_RECORD {
+                bKeyDown: 1,
+                wRepeatCount: 1,
+                wVirtualKeyCode: ch.to_ascii_uppercase().into(),
+                uChar: KEY_EVENT_RECORD_0 {
+                    UnicodeChar: ch.into(),
+                },
+                ..Default::default()
+            },
+        },
+    });
+    let mut count = 0;
+    // SAFETY: valid console handle, live events array and count pointer.
+    assert_ne!(
+        unsafe { WriteConsoleInputW(input.as_raw_handle(), events.as_ptr(), 2, &mut count) },
+        0
+    );
+    assert_eq!(count, 2);
+    let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("PATH", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .stdin(input)
+        .args(BACKUP.split_whitespace())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let body = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        body.contains("已取消备份，未发布快照") && !body.contains("结果不明"),
+        "{body}"
+    );
+    assert_eq!(files(&h.0), before);
 }

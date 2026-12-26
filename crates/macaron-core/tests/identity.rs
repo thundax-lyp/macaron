@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 use macaron_core::{
     identity::{Device, IdentityError::*, Source},
     local::Local,

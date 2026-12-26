@@ -34,6 +34,7 @@ export function probe(
     const result = spawnSync(command, ['--version', '--json'], {
         env,
         encoding: 'utf8',
+        windowsHide: true,
         timeout: 5000,
         killSignal: 'SIGKILL',
         maxBuffer: 65536,
@@ -64,7 +65,7 @@ export async function launch(root: string, version: string, args: string[]) {
         );
     }
     return new Promise<number>((resolve, reject) => {
-        const child = spawn(file, args, { stdio: 'inherit' });
+        const child = spawn(file, args, { stdio: 'inherit', windowsHide: true });
         const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
             const forward = () => child.kill(signal);
             process.on(signal, forward);

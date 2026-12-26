@@ -306,7 +306,7 @@ impl<'a> Settings<'a> {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Settings<'_> {
     pub(crate) fn bindings(&self) -> Vec<serde_json::Value> {
         self.state
@@ -319,7 +319,7 @@ impl Settings<'_> {
             })
             .collect()
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn revision(&self) -> Option<u64> {
         self.version
     }

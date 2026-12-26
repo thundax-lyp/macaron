@@ -123,6 +123,10 @@ setup --include-device 00000000-0000-4000-8000-000000000001 --exclude-device 000
 --json --json".lines(){check(line,false)}
 }
 
+#[cfg(windows)]
+#[path = "../../tests/windows_links.rs"]
+mod windows_links;
+
 #[test]
 fn isolated_binary() {
     let home = std::env::temp_dir().join(format!("macaron-f06-{}", std::process::id()));
@@ -131,8 +135,30 @@ fn isolated_binary() {
     fs::create_dir(&vault).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&vault, home.join("alias")).unwrap();
+    #[cfg(windows)]
+    windows_links::link_dir(&vault, home.join("alias")).unwrap();
     let protected = vault.join("protected");
     fs::write(&protected, "unchanged").unwrap();
+    // Unix children use New York across the DST change. Windows uses the system zone
+    // regardless of TZ, so compare each local midnight with its explicit UTC instant.
+    #[cfg(not(windows))]
+    let (start, end) = ("2024-03-10T05:00:00Z", "2024-03-11T04:00:00Z");
+    #[cfg(windows)]
+    let (start, end) = {
+        use chrono::{Local, TimeZone};
+        let midnight = |day| {
+            Local
+                .with_ymd_and_hms(2024, 3, day, 0, 0, 0)
+                .single()
+                .unwrap()
+                .to_utc()
+                .to_rfc3339()
+        };
+        (midnight(10), midnight(11))
+    };
+    let valid = format!("thread list --since 2024-03-10 --until {end} --json");
+    let empty_end = format!("thread list --since 2024-03-11 --until {end} --json");
+    let empty_start = format!("thread list --since 2024-03-10 --until {start} --json");
     for _ in 0..2 {
         for (line, code) in [
             ("--version --json", 0),
@@ -145,21 +171,11 @@ fn isolated_binary() {
             ("restore --source SECRET/protected --json", 2),
             ("restore --source ./SECRET --json", 2),
             ("restore --source other/../SECRET/missing --json", 2),
-            #[cfg(unix)]
             ("restore --source alias/protected --json", 2),
             ("restore --source SECRET-other --json", 1),
-            (
-                "thread list --since 2024-03-10 --until 2024-03-11T04:00:00Z --json",
-                1,
-            ),
-            (
-                "thread list --since 2024-03-11 --until 2024-03-11T04:00:00Z --json",
-                2,
-            ),
-            (
-                "thread list --since 2024-03-10 --until 2024-03-10T05:00:00Z --json",
-                2,
-            ),
+            (valid.as_str(), 1),
+            (empty_end.as_str(), 2),
+            (empty_start.as_str(), 2),
             ("thread --help", 0),
             ("thread items -h", 0),
         ] {
@@ -187,7 +203,7 @@ fn isolated_binary() {
                 assert!(text.contains("thread items"))
             }
         }
-        let count = 1 + usize::from(cfg!(unix));
+        let count = 2; // The isolated home contains the vault and its alias on every OS.
         assert_eq!(fs::read_dir(&home).unwrap().count(), count);
         assert_eq!(fs::read_to_string(&protected).unwrap(), "unchanged");
     }

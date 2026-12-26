@@ -1,14 +1,20 @@
 use crate::Request;
 use macaron_core::provider::{Client, StdioServer};
 use serde_json::json;
-use std::{env, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{env, path::PathBuf};
+#[cfg(unix)]
+use std::{os::unix::fs::PermissionsExt, process::Command};
 
 pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let home = match env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("HOME")?).join(".codex"),
+        None => crate::home_dir()?.join(".codex"),
     };
+    #[cfg(unix)]
     let uid = Command::new("/usr/bin/id").arg("-u").output().ok()?;
+    #[cfg(windows)]
+    crate::archive::private(&home, 0, true)?;
+    #[cfg(unix)]
     crate::archive::private(
         &home,
         std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?,
@@ -17,8 +23,13 @@ pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let path = env::var_os("PATH")?;
     let server = env::split_paths(&path)
         .filter(|p| p.is_absolute())
-        .map(|p| p.join("codex"))
+        .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
         .filter(|p| {
+            #[cfg(windows)]
+            {
+                p.is_file()
+            }
+            #[cfg(unix)]
             p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
@@ -68,7 +79,7 @@ pub fn run(req: Request) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn bind(req: Request) -> Result<u8, &'static str> {
     use macaron_core::setup::{bind_project, Outcome};
     const INVALID: &str =
@@ -79,7 +90,7 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
         Some([a]) => Some(*a),
         _ => return Err(INVALID),
     };
-    let home = PathBuf::from(env::var_os("HOME").ok_or(INVALID)?);
+    let home = crate::home_dir().ok_or(INVALID)?;
     let json = req.options.contains_key("json");
     let mut root = String::new();
     let result = bind_project(&home, crate::archive::key, answer, || {
@@ -105,7 +116,7 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
             }
             next = Some(page.next.ok_or(INVALID)?);
         };
-        if project.roots != [target] {
+        if !macaron_core::setup::matches_root(&project.roots, target) {
             return Err(INVALID);
         }
         root = target.into();

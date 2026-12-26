@@ -292,7 +292,12 @@ fn handshake_does_not_grant_enumeration() {
 
 #[test]
 fn candidate_pages_only_request_projects() {
-    let row = |i| json!({"id":i,"name":"same","roots":[{"path":"/a/same","private":"CANARY"}],"createdAt":1,"updatedAt":2,"metadata":{"secret":"CANARY"}});
+    let root = if cfg!(windows) {
+        r"C:\a\same"
+    } else {
+        "/a/same"
+    };
+    let row = |i| json!({"id":i,"name":"same","roots":[{"path":root,"private":"CANARY"}],"createdAt":1,"updatedAt":2,"metadata":{"secret":"CANARY"}});
     let pages = [
         page(json!([row("a")]), Some("continue")),
         last(json!([row("b")])),
@@ -303,7 +308,7 @@ fn candidate_pages_only_request_projects() {
     let first = client.projects("local", 1, None).unwrap();
     assert_eq!(
         json!(first.items),
-        json!([{"id":"a","name":"same","roots":["/a/same"]}])
+        json!([{"id":"a","name":"same","roots":[root]}])
     );
     assert_eq!(
         client

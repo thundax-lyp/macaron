@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 use macaron_core::{
     binding::{Candidate, Choice::*, Failure, Policy::*, Root, Settings},
     identity::Device,
@@ -39,8 +39,12 @@ fn candidate(id: &str) -> Candidate {
     Candidate {
         native_id: id.into(),
         name: "same".into(),
-        target: format!("/{id}/same").into(),
+        target: target(&format!("{id}/same")),
     }
+}
+
+fn target(path: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { "C:/" } else { "/" }).join(path)
 }
 
 #[test]
@@ -94,7 +98,7 @@ fn path_cannot_grant_or_replace() {
     let grants = [
         candidate("a"),
         Candidate {
-            target: "/second".into(),
+            target: target("second"),
             ..candidate("a")
         },
     ];

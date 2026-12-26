@@ -1,9 +1,9 @@
 //! Single-project Local catalog. Bind the trusted store and Scope to the
 //! current principal outside the archive. Never infer authorization from a
 //! catalog, query, captured metadata or the presence of a blob.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod formal;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod offline;
 pub mod published;
 

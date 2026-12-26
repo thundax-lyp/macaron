@@ -33,7 +33,7 @@ fn help_distinguishes_available_handlers_from_syntax() {
             .unwrap();
         assert!(output.status.success() && output.stderr.is_empty());
         let text = String::from_utf8(output.stdout).unwrap();
-        let unavailable = !cfg!(unix) && matches!(command, "backup" | "thread read");
+        let unavailable = !cfg!(any(unix, windows)) && matches!(command, "backup" | "thread read");
         assert!(text.contains(if unavailable {
             "仅支持参数解析"
         } else {

@@ -1,6 +1,10 @@
 //! Flat, private local directory. Requires cooperative writers, stable ancestors,
-//! directory locks and atomic same-directory rename. No network filesystem or
+//! per-store locks and atomic same-directory rename. No network filesystem or
 //! hostile concurrent filesystem mutation support.
+#[cfg(windows)]
+pub mod ntfs;
+#[cfg(windows)]
+mod windows;
 use crate::{
     contracts::{Failure, LogicalThreadId, Revision, Storage},
     storage::{Capabilities, Error, Key, ObjectStore, Reference},
@@ -79,9 +83,26 @@ pub struct Local {
     lose_ack: bool,
 }
 
+fn regular(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    if windows::reparse(m) {
+        return false;
+    }
+    m.is_file()
+}
+
 fn check_directory(root: &Path) -> Result<()> {
     for path in root.ancestors().filter(|p| !p.as_os_str().is_empty()) {
-        if !fs::symlink_metadata(path).map_err(failure)?.is_dir() {
+        #[cfg(windows)]
+        if !path.has_root() {
+            break; // A bare drive prefix refers to the drive's current directory.
+        }
+        let meta = fs::symlink_metadata(path).map_err(failure)?;
+        #[cfg(windows)]
+        if windows::reparse(&meta) {
+            return Err(Error::Denied);
+        }
+        if !meta.is_dir() {
             return Err(Error::Denied);
         }
     }
@@ -90,7 +111,7 @@ fn check_directory(root: &Path) -> Result<()> {
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() => fs::read(path).map_err(failure),
+        Ok(m) if regular(&m) => fs::read(path).map_err(failure),
         Ok(_) => Err(Error::Denied),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Error::Missing),
         Err(e) => Err(failure(e)),
@@ -108,9 +129,11 @@ impl Local {
     /// Open an existing directory. Resolve trusted system aliases (e.g. /tmp)
     /// before supplying the path. Never initialize a missing store implicitly.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        if !cfg!(unix) {
+        if !cfg!(any(unix, windows)) {
             return Err(Error::Unsupported);
         }
+        #[cfg(windows)]
+        windows::validate_root(root.as_ref())?;
         let root = std::path::absolute(root).map_err(failure)?;
         // Strip trailing separators without resolving links or parent components.
         let root: PathBuf = root.components().collect();
@@ -148,7 +171,7 @@ impl Local {
     }
 
     // Each operation owns its own descriptor. Drop releases the lock on all exits.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(super) fn initialize_empty(&mut self, dir: &File, key: &Key, bytes: &[u8]) -> Result<()> {
         if !self.is_empty()? {
             return Err(Error::Conflict);
@@ -167,7 +190,7 @@ impl Local {
     }
 
     // Only the checked setup pair is outside the publication namespace.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn configured(&mut self, dir: File, key: &Key, bytes: &[u8]) -> Result<()> {
         let r = self.read_ref("repository")?;
         if r.version != 1 || &r.object != key || self.get(key)? != bytes {
@@ -179,7 +202,7 @@ impl Local {
 
     /// Before a first publication only the setup pair, the bootstrap marker
     /// and intact immutable staged objects may coexist. Reject foreign refs.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn check_staging(&self, markers: &[Key]) -> Result<()> {
         let (_, object) = self.configured.as_ref().ok_or(Error::Denied)?;
         let reference = self.reference("repository")?;
@@ -189,6 +212,10 @@ impl Local {
             .collect::<Result<std::collections::HashSet<_>>>()?;
         for entry in fs::read_dir(&self.root).map_err(failure)? {
             let path = entry.map_err(failure)?.path();
+            #[cfg(windows)]
+            if windows::is_lock(&path)? {
+                continue;
+            }
             if &path == object || path == reference || allowed.contains(&path) {
                 continue;
             }
@@ -199,27 +226,43 @@ impl Local {
         Ok(())
     }
 
-    fn writer(&self) -> Result<File> {
+    fn writer(&self) -> Result<(File, Option<File>)> {
         if let Some((dir, _)) = &self.configured {
-            return dir.try_clone().map_err(failure);
+            return Ok((dir.try_clone().map_err(failure)?, None));
         }
         check_directory(&self.root)?;
+        #[cfg(windows)]
+        let pin = Some(ntfs::writer_pin(&self.root)?);
+        #[cfg(not(windows))]
+        let pin = None;
+        #[cfg(windows)]
+        let dir = windows::open_lock(&self.root)?;
+        #[cfg(not(windows))]
         let dir = File::open(&self.root).map_err(failure)?;
         dir.lock().map_err(failure)?;
-        Ok(dir)
+        Ok((dir, pin))
     }
 
     fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
-        let (mut file, stage) = loop {
+        let (stage, mut file) = loop {
             let temp = self.root.join(format!(".pending-{index}"));
             let mut options = File::options();
             options.create_new(true).write(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             match options.open(&temp) {
-                Ok(file) => break (file, Stage(temp)),
+                Ok(file) => break (Stage(temp), file),
+                // Windows may report access denied for CREATE_NEW on a junction.
+                // Skip only a confirmed occupied slot, never a missing or inaccessible path.
+                #[cfg(windows)]
+                Err(e)
+                    if e.kind() == io::ErrorKind::PermissionDenied
+                        && temp.symlink_metadata().is_ok_and(|m| windows::reparse(&m)) =>
+                {
+                    index = index.checked_add(1).ok_or(Error::Unknown)?;
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     index = index.checked_add(1).ok_or(Error::Unknown)?;
                 }
@@ -233,8 +276,13 @@ impl Local {
         file.write_all(bytes).map_err(failure)?;
         file.sync_all().map_err(failure)?;
         drop(file);
-        fs::rename(&stage.0, path).map_err(failure)?;
-        dir.sync_all().map_err(|_| Error::Unknown)?;
+        #[cfg(windows)]
+        windows::publish(dir, &stage.0, path)?;
+        #[cfg(not(windows))]
+        {
+            fs::rename(&stage.0, path).map_err(failure)?;
+            dir.sync_all().map_err(|_| Error::Unknown)?;
+        }
         if std::mem::take(&mut self.lose_ack) {
             return Err(Error::Unknown);
         }
@@ -257,18 +305,23 @@ impl ObjectStore for Local {
             let reference = self.reference("repository")?;
             for entry in fs::read_dir(&self.root).map_err(failure)? {
                 let path = entry.map_err(failure)?.path();
+                #[cfg(windows)]
+                if windows::is_lock(&path)? {
+                    continue;
+                }
                 if &path != object && path != reference {
                     return Ok(false);
                 }
             }
             return Ok(true);
         }
-        Ok(fs::read_dir(&self.root)
-            .map_err(failure)?
-            .next()
-            .transpose()
-            .map_err(failure)?
-            .is_none())
+        let mut entries = fs::read_dir(&self.root).map_err(failure)?;
+        #[cfg(windows)]
+        {
+            windows::empty(&mut entries)
+        }
+        #[cfg(not(windows))]
+        Ok(entries.next().transpose().map_err(failure)?.is_none())
     }
 
     fn get(&self, key: &Key) -> Result<Vec<u8>> {
@@ -277,7 +330,7 @@ impl ObjectStore for Local {
     }
 
     fn put(&mut self, key: &Key, bytes: &[u8]) -> Result<()> {
-        let dir = self.writer()?;
+        let (dir, _pin) = self.writer()?;
         let path = self.object(key)?;
         match read(&path) {
             Ok(old) if old == bytes => Ok(()),
@@ -303,7 +356,7 @@ impl ObjectStore for Local {
     }
 
     fn compare_exchange(&mut self, name: &str, expected: Option<u64>, object: &Key) -> Result<()> {
-        let dir = self.writer()?;
+        let (dir, _pin) = self.writer()?;
         let current = match self.read_ref(name) {
             Ok(r) => Some(r.version),
             Err(Error::Missing) => None,
@@ -335,5 +388,22 @@ impl Storage for Local {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) mod checks;
+
+/// Compare directory boundaries, including mixed drive and verbatim paths.
+pub fn overlap(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let normalize = |p: &Path| {
+            let text = p.to_string_lossy();
+            PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_uppercase())
+        };
+        let (a, b) = (normalize(a), normalize(b));
+        a.starts_with(&b) || b.starts_with(&a)
+    }
+    #[cfg(not(windows))]
+    {
+        a.starts_with(b) || b.starts_with(a)
+    }
+}

@@ -11,10 +11,13 @@ use crate::{
     provider::{Client, Transport},
 };
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::fs;
+use std::path::Path;
+#[cfg(unix)]
 use std::{
-    fs::{self, File},
+    fs::File,
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
 };
 
 pub struct Selection<'a> {
@@ -55,6 +58,9 @@ impl Selection<'_> {
         let _home = lock(home).ok()?;
         let guard = lock(&dir).ok()?;
         let _identity = lock(&identity).ok()?;
+        #[cfg(windows)]
+        let owner = 0;
+        #[cfg(unix)]
         let owner = guard.metadata().ok()?.uid();
         let config = dir.join("setup.json");
         let c = read_setup(&config).ok()?;
@@ -81,19 +87,17 @@ impl Selection<'_> {
             ensure_files(&identity).ok()?;
             ensure_files(root).ok()?;
             ensure_file(&dir.join("comparison")).ok()?;
-            let m = root.symlink_metadata().ok()?;
-            let now = dir.symlink_metadata().ok()?;
-            let old = guard.metadata().ok()?;
-            if (now.dev(), now.ino()) != (old.dev(), old.ino())
+            let root_id = directory_id(root).ok()?;
+            if directory_id(&dir).ok()? != handle_id(&guard).ok()?
                 || !absent(&dir.join("local.json")).ok()?
                 || read_setup(&config).ok()? != c
-                || c != json!({"version":2,"target":target,"directory":[m.dev(),m.ino()],"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
+                || c != json!({"version":2,"target":target,"directory":root_id,"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
                 || key(&dir, owner, false, &c)? != comparison
                 || Device::open(Local::open(&identity).ok()?).ok()?.source() != device.source()
                 || binding["roots"] != json!([path])
                 || [dir.as_path(), source, root]
                     .iter()
-                    .any(|p| project.starts_with(p) || p.starts_with(project))
+                    .any(|p| crate::local::overlap(project, p))
             {
                 return None;
             }
@@ -397,7 +401,9 @@ impl Selection<'_> {
             current()?;
             if missing {
                 Journal::create(&journal).ok()?;
+                #[cfg(unix)]
                 fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).ok()?;
+                #[cfg(unix)]
                 File::open(&journal).ok()?.sync_all().ok()?;
             }
             ensure_file(&journal).ok()?;
