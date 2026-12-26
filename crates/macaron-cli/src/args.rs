@@ -7,7 +7,7 @@ type Leaf = (&'static str, &'static str, &'static str);
 const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
-    ("backup", "", "project thread output redaction dry-run confirm offline-read"),
+    ("backup", "", "project thread output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
@@ -152,6 +152,9 @@ fn value_ok(key: &str, value: &str) -> bool {
                 && !rest.contains(char::is_whitespace)
                 && !rest.contains(char::is_control)
         }
+        "allow-image" => {
+            std::path::Path::new(value).is_absolute() && !value.contains(char::is_control)
+        }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
         "source" => external_source(value) == Some(true),
         "replica" => {
@@ -178,6 +181,15 @@ impl Request<'_> {
             || !exclusive("source snapshot from")
             || (has("confirm") && (has("dry-run") || has("non-interactive")))
             || (has("asset") && (has("cursor") || has("limit")))
+        {
+            return false;
+        }
+        if has("allow-image")
+            && (opts.get("project").is_none_or(|v| v.len() != 1)
+                || opts.get("redaction").is_none_or(|v| v != &["original"])
+                || has("offline-read")
+                || has("output")
+                || has("dry-run"))
         {
             return false;
         }
@@ -280,7 +292,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             }
             continue;
         }
-        let repeat = matches!(key, "project" | "from" | "confirm") || key.ends_with("-device");
+        let repeat = matches!(key, "project" | "from" | "confirm" | "allow-image")
+            || key.ends_with("-device");
         if !repeat && req.options.contains_key(key) {
             return None;
         }
@@ -352,6 +365,7 @@ fn guide(prefix: &str) {
     仅备份追加 --confirm <发布ID>=mask，不改变已有阅读许可
     正式配置保留明文用 --redaction original，再追加 --confirm <发布ID>=original，注意泄露风险
     同时授权离线阅读再追加 --confirm <阅读ID>=grant。两项同次提交，阅读答复五分钟有效
+    正式 Local 原文备份可重复 --allow-image <绝对路径>，仅授权本次匹配的用户图片，确认时重复提供。
     单独管理用 backup --project <同步ID> --offline-read grant 或 revoke，按提示确认，不发布
   仅采集获准的内嵌图片，可能漏采。部分成功请核对逐项结果，不能据此判断删除或保证可恢复。"
         );

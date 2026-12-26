@@ -366,6 +366,8 @@ T 继承来源前缀，与未选 U 共用图片，来源尾部和 U 各含独立
 
 ## TEST-12 复杂原生历史恢复
 
+[CLI 媒体往返](../../crates/macaron-cli/tests/projects/restore.rs)与[Core 对照](../../crates/macaron-core/src/backup/media_tests.rs)在 macOS、Linux、Windows 预期一致。逐路径授权仅对匹配的用户图片生效。拒权或链接不能变成缺图。逐引用核对原图、404、生成及工具资源，复用对象不能复用读取权。断源后两条分支分别恢复，重启核对回环请求顺序、摘要与撤销轮缺席。破坏共享对象后旧确认不能创建目标或阅读许可。Unix 使用权限位与链接，Windows 需用等价 ACL 和重解析点另验。正式验收另跑九向组合、真实模型和新增轮同步。
+
 **宿主** · RICH_HISTORY · 关联 BKP-02-02、RST-03-02、RST-04-01～04、RST-05-04、MED-01、MED-02
 
 | 步骤 | 操作 | 判定 |

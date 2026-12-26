@@ -16,7 +16,7 @@ use std::{
 
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     Inline,
     LocalImage,
@@ -27,7 +27,7 @@ pub enum Kind {
 }
 
 /// Serialized as AssetRef.location. Pointer is relative to the original item.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
     pub thread: String,

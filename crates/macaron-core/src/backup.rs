@@ -141,6 +141,8 @@ struct Member {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Original {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    media: Vec<media_a::ArchivedGrant>,
     cwd: String,
     records: ObjectRef,
 }
@@ -425,6 +427,7 @@ fn collect(
     history: &History,
     uploads: &mut dyn Uploads,
     allow: &impl Fn(&Expected) -> bool,
+    preserve: bool,
 ) -> std::result::Result<(Memory, media_a::Report), Skip> {
     let mut scratch = Memory::default();
     let report = media_a::collect(history, uploads, &mut scratch).map_err(Skip::Media)?;
@@ -438,10 +441,12 @@ fn collect(
         .grants
         .iter()
         .filter(|g| {
-            matches!(
-                g.expected().position.kind,
-                crate::assets::Kind::Inline | crate::assets::Kind::LocalImage
-            )
+            g.expected().position.pointer.ends_with("/data")
+                || g.expected().position.pointer.ends_with("/imageUrl")
+                || matches!(
+                    g.expected().position.kind,
+                    crate::assets::Kind::Inline | crate::assets::Kind::LocalImage
+                )
         })
         .count();
     if risks.unchecked.remove(&risk::Gap::NonText).unwrap_or(0) != images
@@ -450,7 +455,7 @@ fn collect(
         return Err(Skip::Review(review_a::Skip::Unchecked));
     }
     for grant in &report.grants {
-        if grant.expected().missing {
+        if grant.expected().missing && !preserve {
             return Err(Skip::Media(Gap::Eligible404));
         }
         if !allow(grant.expected()) {
@@ -718,7 +723,7 @@ fn prepare(
             archived: history.archived,
             turns: Some(turns),
         };
-        let (scratch, report) = match collect(history, uploads, &allow_image) {
+        let (scratch, report) = match collect(history, uploads, &allow_image, preserve) {
             Ok(collected) => collected,
             Err(reason) => {
                 outcome.skipped.push((id.into(), reason));
@@ -754,6 +759,12 @@ fn prepare(
             thread = pristine_thread;
             hits = 0;
         }
+        let media = report
+            .grants
+            .iter()
+            .cloned()
+            .map(media_a::ArchivedGrant)
+            .collect();
         match stage(
             source(id, &snapshot),
             scratch,
@@ -787,6 +798,7 @@ fn prepare(
                                 || mask(&mut path.to_string(), &mut risk::Summary::default()) == 0)
                     })
                     .map(|path| Original {
+                        media,
                         cwd: path.into(),
                         records,
                     });
@@ -1039,3 +1051,6 @@ fn comparison_tag_matches_rfc4231_case_one() {
 }
 
 pub mod history;
+
+#[cfg(test)]
+mod media_tests;

@@ -4,13 +4,13 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| MED-01-01 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)离线分段重开核对 5 处归属及字节 | 联调正式发布与查看 |
+| MED-01-01 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)离线分段重开核对 5 处归属及字节 | 补真实生成和跨端读取 |
 | MED-01-02 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)合成工具与回放引用分列 6 处缺口 | 核对真实协议覆盖 |
-| MED-01-03 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)确认缺失、越权与损坏分流，遮盖独立读回 | 联调宿主授权和同步保护 |
+| MED-01-03 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)确认缺失、越权与损坏分流，遮盖独立读回 | 补跨端授权与同步保护 |
 | MED-01-01 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)重复图片保留 5 处归属 | 联调真实来源、授权与发布 |
 | MED-01-02 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)工具附件逐处计数，外置与回放缺口分列 | 联调真实来源、授权与发布 |
 | MED-01-03 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)非法指针、错误摘要与占位声明均拒绝 | 联调真实来源、授权与发布 |
@@ -198,3 +198,38 @@ Linux 单项目明文 Local，MED-01-03 越权图片排除和换图失效通过�
 MED-01-01 A 条目图片引用匹配独立 PNG 摘要，未输出内嵌原图。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## 10. 2026-12-26 Local 媒体往返
+
+### 版本与验证条件
+
+基线 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90，Mac 开发验证。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，Codex CLI 0.180.0 实验接口 stdio。按 [TEST-12](../INTEGRATION-TESTS.md#test-12-复杂原生历史恢复) 使用两个临时 HOME、CODEX_HOME、项目和明文 Local 库，正式 setup 与绑定，来源库由目标只读选择。回环 Responses 合成助手答复，不连接真实模型。正文路径指向无效图片，上传一张 PNG、相同内嵌图与一张随后移除的上传图。所有会话操作经官方 RPC。
+
+### 执行与复跑
+
+根目录设置 MACARON_HEADLESS_SHELL 为本机 Google Chrome 可执行文件，运行 `pnpm check:repo`、`pnpm run ci`。进入 crates，设置 LA03_CODEX 为 /Volumes/storage/utm-data/setup/macaron-ci/bin/codex，LA12_CLI 为 target/debug/macaron 的绝对路径。依次执行以下补测。
+
+```sh
+cargo test -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --test-threads=1
+cargo test -p macaron-app-server --test local official -- --ignored
+cargo test -p macaron-cli --test storage_config -- --ignored --test-threads=1
+cargo test -p macaron-cli --test credential_handoff chromium -- --ignored
+```
+
+初次编译因 Result 别名不明确失败，零测试，显式限定后通过。单跑 projects 的 media_roundtrip 先后各失败一次，thread/rollback 返回 -32600，改为按第二轮 ID 调 thread/revert。增加拒写检查时扁平目录夹具误读子目录报 IsADirectory，改为逐字节比较恢复记录并独立验证未授权。补证中索引先于正文，CI 在仓库检查因缺第 10 轮锚点退出 1，零测试，补齐后复跑。
+
+本轮 debug macaron SHA-256 为 70c48790a2f6d5fc7c804b1892997c3b618e54d74996f0393af3784109597608。按 Git 新增行计算生产 365、测试 389，未计文档。最终仓库检查与 CI 退出 0。Rust 按结果行含子进程 245 通过、0 失败、13 默认忽略，App Server 库、CLI 主程序及三个文档测试目标为零测试。TypeScript App 9、Web 17、启动器 6 通过，含隔离 Chromium。补测退出 0，projects 9 通过，另两次 reopen 子进程各 1 通过，local official、storage_config 忽略项、credential_handoff chromium 各 1 通过，owned_service 由生命周期用例驱动。补测不与 CI 相加。
+
+### 逐项实测与写入读回
+
+| 场景 | 独立预期、操作与实测 | 判定 |
+|---|---|---|
+| MED-01-01、BKP-02-01 | [宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)经 thread/start、两轮 turn/start、thread/fork 和 thread/revert 构造两个分支。仅显式 original 且重复提供两条 allow-image 路径时可发布。预览去重后原图 1、缺失引用 2。按合成 PNG 原始字节清点库内独立对象仅 1 份 | Mac 子集通过 |
+| MED-01-02、BKP-02-02 | [Core 合成](../../../crates/macaron-core/src/backup/media_tests.rs)经原文暂存及回执重开。生成、动态工具、MCP 图片及二进制共 4 引用、2 对象，逐项核对内容、摘要与投影，错位授权和错误指针拒绝。Compacted 和 ReplaySource 各两处依赖分别列出，不能封存 | Core 子集通过 |
+| MED-01-03、MED-02-03 | 无许可、硬链接、符号链接均无 404。Unix 无读权限时两条分支各拒绝 1 处，另 2 处明确缺图仍单列。损坏来源后旧确认失败。脚本化 RPC 同码不同消息、异码同消息均不能证明缺失。正文、未知 fileId、占位和冲突来源未请求读取。参数互斥见 [CLI](../../../crates/macaron-cli/tests/args.rs) | Mac 子集通过 |
+| MED-02-01、MED-02-03 | 移除原图并移走来源宿主目录。目标按版本、线程与映射确认，破坏共享对象后分别拒绝，两次恢复记录均未变化、阅读失败，未收到模型请求。修复合成样本后重新执行原确认并独立 thread read，原线程 1 轮，Fork 2 轮。各 3 引用，前两图与独立输入相等，第 3 图标记 missing 且异于原图 | Mac 子集通过 |
+| MED-02-02 | 每个目标另起 App Server，thread/resume 后主动续聊。逐项核对回环 input 中正文后连续三图的 image_url 与断源阅读结果完全相同，撤销轮只在 Fork 中出现 | 仅回环通过 |
+
+### 限制与复验
+
+三端预期见 TEST-12。未验证 Linux、Windows、九向组合、真实模型、同步回传或连续换机。生成图及工具只验证合成 Core 归档，未验证真实宿主生成和工具、压缩载荷、原生转换或界面展示。路径式 RPC 无原子句柄保证，未模拟同用户并发换入换出。未验证真实用户数据。维持三个需求部分实现、正式验收受阻。

@@ -1035,3 +1035,204 @@ fn append_without_member(root: &Path, preview: &Value, project: &str, removed: &
         .unwrap();
     assert_eq!(backup::skipped(&store, &scope, &version).unwrap(), 0);
 }
+
+// macOS, Linux and Windows: identical byte, grant and post-restart assertions.
+#[test]
+#[ignore = "isolated Codex 0.180.0 and loopback Responses fixture"]
+fn media_roundtrip() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    const PNG:&str="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
+    drop(other);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = observed_fixture(false, Some(tx));
+    fs::write(b.host.join("config.toml"), format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let endpoint = responder();
+    let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    let one = a.root.join("one.png");
+    let gone = a.root.join("gone.png");
+    let body = a.root.join("body.png");
+    let raw = STANDARD.decode(PNG).unwrap();
+    let inline = format!("data:image/png;base64,{PNG}");
+    for p in [&one, &gone] {
+        fs::write(p, &raw).unwrap();
+        mode(p, 0o600)
+    }
+    fs::write(&body, b"invalid").unwrap();
+    rpc(
+        &mut s,
+        3,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":body},{"type":"localImage","path":one},{"type":"image","url":inline},{"type":"localImage","path":gone}]}),
+    );
+    loop {
+        let e = s.receive().unwrap();
+        if e["method"] == "turn/completed" {
+            assert_eq!(e["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
+    turn(&mut s, 4, &id, "DISCARD_MED");
+    let before = rpc(
+        &mut s,
+        41,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    )["thread"]["turns"][1]["id"]
+        .clone();
+    let fork = rpc(
+        &mut s,
+        5,
+        "thread/fork",
+        json!({"threadId":id,"cwd":a.root}),
+    )["thread"]["id"]
+        .clone();
+    rpc(
+        &mut s,
+        6,
+        "thread/revert",
+        json!({"threadId":id,"beforeTurnId":before}),
+    );
+    drop(s);
+    fs::remove_file(&gone).unwrap();
+    let backup = [
+        "backup",
+        "--project",
+        &sync,
+        "--redaction",
+        "original",
+        "--allow-image",
+        one.to_str().unwrap(),
+        "--allow-image",
+        gone.to_str().unwrap(),
+    ];
+    let denied = a.run(&backup[..5], 1);
+    assert_eq!(
+        denied["data"]["mediaIssues"][0]["reason"], "Denied",
+        "{:?}",
+        denied["error"]
+    );
+    assert_eq!(denied["data"]["missing"], 0);
+    #[cfg(unix)]
+    {
+        fs::hard_link(&one, &gone).unwrap();
+        let links = a.run(&backup, 1);
+        assert_eq!(links["data"]["missing"], 0);
+        assert_eq!(links["data"]["mediaIssues"].as_array().unwrap().len(), 4);
+        fs::remove_file(&gone).unwrap();
+        std::os::unix::fs::symlink(&one, &gone).unwrap();
+        let linked = a.run(&backup, 1);
+        assert_eq!(linked["data"]["mediaIssues"][0]["reason"], "Denied");
+        assert_eq!(linked["data"]["missing"], 0);
+        fs::remove_file(&gone).unwrap();
+        mode(&one, 0o000);
+        let refused = a.run(&backup, 1);
+        assert_eq!(refused["data"]["missing"], 2);
+        assert_eq!(refused["data"]["mediaIssues"][0]["reason"], "Denied");
+        assert_eq!(refused["data"]["mediaIssues"].as_array().unwrap().len(), 2);
+        mode(&one, 0o600);
+    }
+    let q = a.run(&backup, 1);
+    assert_eq!(
+        q["data"]["missing"], 2,
+        "{:?} {:?}",
+        q["error"], q["data"]["mediaIssues"]
+    );
+    assert_eq!(q["data"]["resources"], 1);
+    let yes = answer(&q, 0, "original");
+    fs::write(&one, b"invalid").unwrap();
+    a.run(&[&backup[..], &["--confirm", &yes]].concat(), 1);
+    fs::write(&one, &raw).unwrap();
+    let saved = a.confirm(&backup, "original");
+    let snap = text(&saved["data"]["snapshotId"]);
+    fs::remove_file(&one).unwrap();
+    fs::rename(&a.host, tmp.0.join("offline")).unwrap();
+    let copy = a.store.to_str().unwrap();
+    let blobs: Vec<_> = files(&a.store)
+        .into_iter()
+        .filter(|(_, b)| *b == raw)
+        .collect();
+    assert_eq!(blobs.len(), 1);
+    let blob = &blobs[0].0;
+    for (source, count) in [(&id, 1), (&fork, 2)] {
+        let args = [
+            "restore",
+            "--snapshot",
+            snap,
+            "--thread",
+            text(source),
+            "--replica",
+            copy,
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let read = [
+            "thread",
+            "read",
+            text(source),
+            "--snapshot",
+            snap,
+            "--replica",
+            copy,
+        ];
+        b.run(&read, 1);
+        let q = b.run(&args, 1);
+        assert_eq!(q["data"]["resources"], 3, "{:?}", q["error"]);
+        assert_eq!(q["data"]["missing"], 1);
+        let yes = answer(&q, 0, "restore");
+        let grant = answer(&q, 1, "grant");
+        let before = files_for_intent(&b.home);
+        fs::write(blob, b"corrupt").unwrap();
+        b.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            1,
+        );
+        assert!(before == files_for_intent(&b.home));
+        b.run(&read, 1);
+        assert!(rx.try_recv().is_err());
+        fs::write(blob, &raw).unwrap();
+        let applied = b.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            0,
+        );
+        let target = &applied["data"]["targetThreadId"];
+        let history = b.run(&read, 0);
+        let v = &history["data"]["versions"][0];
+        assert_eq!(v["turns"].as_array().unwrap().len(), count);
+        let media = &v["resources"];
+        for i in 0..2 {
+            assert!(media[i]["url"] == inline);
+            assert_eq!(media[i]["missing"], false)
+        }
+        assert_eq!(media[2]["missing"], true);
+        assert!(media[2]["url"] != inline);
+        let mut restarted = b.start();
+        rpc(
+            &mut restarted,
+            10,
+            "thread/resume",
+            json!({"threadId":target,"projectId":dest,"cwd":b.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        turn(&mut restarted, 11, target, "NEW_MED");
+        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(request.to_string().contains("DISCARD_MED"), count == 2);
+        let msg = request["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["content"][0]["text"] == json!(body))
+            .unwrap();
+        for i in 0..3 {
+            assert!(msg["content"][i + 1]["image_url"] == media[i]["url"])
+        }
+    }
+}

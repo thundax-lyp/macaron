@@ -224,3 +224,33 @@ fn thread_read_separator() {
         check(line, false);
     }
 }
+
+// Identical policy on macOS, Linux and Windows, using native absolute paths.
+#[test]
+fn explicit_uploads() {
+    let path = if cfg!(windows) {
+        r"C:\fixture.png"
+    } else {
+        "/fixture.png"
+    };
+    let valid = format!("backup --project p --redaction original --allow-image {path}");
+    check(&format!("{valid} --allow-image {path}.png"), true);
+    for suffix in [
+        "--offline-read grant",
+        "--output x",
+        "--dry-run",
+        "--project q",
+        "--allow-image relative.png",
+    ] {
+        check(&format!("{valid} {suffix}"), false)
+    }
+    for prefix in [
+        "restore --thread t",
+        "setup",
+        "backup --project p",
+        "backup --project p --redaction mask",
+        "backup --thread t --redaction original",
+    ] {
+        check(&format!("{prefix} --allow-image {path}"), false)
+    }
+}

@@ -7,7 +7,7 @@ use crate::{
     contracts::{self, Failure, LogicalThreadId, Revision, Task},
     journal::{Intent, Journal},
     local::{checks::*, Local},
-    media_preview::{self, EmbeddedOnly},
+    media_preview,
     provider::{Client, Transport},
 };
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
+mod uploads;
 pub struct Selection<'a> {
     pub home: &'a Path,
     pub source: &'a Path,
@@ -36,6 +37,18 @@ impl Selection<'_> {
     ) -> Option<Value> {
         self.execute(connect, answer, redaction, None, true)
     }
+    pub fn backup_with_images<T: Transport>(
+        &self,
+        paths: &[&str],
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+    ) -> Option<Value> {
+        if !paths.is_empty() && redaction != Some("original") {
+            return None;
+        }
+        self.run(connect, answer, redaction, None, true, paths)
+    }
     pub fn execute<T: Transport>(
         &self,
         connect: impl FnOnce() -> Option<Client<T>>,
@@ -43,6 +56,17 @@ impl Selection<'_> {
         redaction: Option<&str>,
         bound: Option<&offline::Binding>,
         allow_reading: bool,
+    ) -> Option<Value> {
+        self.run(connect, answer, redaction, bound, allow_reading, &[])
+    }
+    fn run<T: Transport>(
+        &self,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+        bound: Option<&offline::Binding>,
+        allow_reading: bool,
+        paths: &[&str],
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -306,7 +330,21 @@ impl Selection<'_> {
             native_project: native,
             threads: &threads,
         };
-        let media = media_preview::preview(&captured.threads).ok()?;
+        let mut uploads = uploads::Selected {
+            paths,
+            client: &client,
+            excluded: [source, root, &dir, &home.join(".codex")],
+            live: &current,
+        };
+        let media = media_preview::with_uploads(&captured.threads, &mut uploads).ok()?;
+        let issues:Vec<_>=media.gaps().iter().enumerate().map(|(n,(pos,g))|{
+            json!({"index":n,"thread":pos.thread,"pointer":pos.pointer,"reason":format!("{g:?}")})
+        }).collect();
+        let inventory: std::collections::HashSet<_> = media
+            .resources()
+            .iter()
+            .flat_map(|r| r.owners.iter().map(|p| (p, r.blob.sha256)))
+            .collect();
         let request = |snapshot| Request {
             scope: scope(),
             device: &device,
@@ -315,13 +353,15 @@ impl Selection<'_> {
             comparison_key: &comparison,
             expected: (!versions.is_empty()).then_some(versions.len() as u64),
         };
-        let allow =
-            |e: &crate::media_restore::Expected| e.position.kind == crate::assets::Kind::Inline;
+        let allow = |e: &crate::media_restore::Expected| {
+            (e.position.kind == crate::assets::Kind::Inline || redaction == Some("original"))
+                && inventory.contains(&(&e.position, e.blob.sha256))
+        };
         let Review::Pending(p) = confirmation::review_at(
             &mut store,
             request(Uuid::new_v4()),
             &captured,
-            &mut EmbeddedOnly,
+            &mut uploads,
             allow,
             (redaction, &closed),
             Action::Preview,
@@ -393,7 +433,7 @@ impl Selection<'_> {
                     .map(|(value, label)| json!({"value":value,"label":label}))
                     .collect::<Vec<_>>();
                 let mut report = json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
-                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len(),"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
+                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len()-usize::from(media.missing>0),"missing":media.missing,"mediaIssues":issues,"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
                 if let Some(q) = allow_reading
                     .then(|| offline::offer(&dir, sync, token, bound.is_some()))
                     .flatten()
@@ -412,7 +452,7 @@ impl Selection<'_> {
                 &mut store,
                 request(intent.snapshot()),
                 &captured,
-                &mut EmbeddedOnly,
+                &mut uploads,
                 allow,
                 (redaction, &closed),
                 Action::Answer(&[(review_id, policy)]),
@@ -499,7 +539,7 @@ impl Selection<'_> {
         }
         current()?;
         let ok = version.is_some() && p.skipped.is_empty();
-        let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
+        let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"mediaIssues":issues,"missing":media.missing,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
         if !ok {
             report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")
         }

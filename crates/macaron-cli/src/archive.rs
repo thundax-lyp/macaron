@@ -207,7 +207,11 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         key,
         sync,
     };
-    let mut report = selection.backup(
+    let mut report = selection.backup_with_images(
+        req.options
+            .get("allow-image")
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
         || {
             let (actual, client) = crate::projects::connect()?;
             (actual == source).then_some(client)
@@ -272,7 +276,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
-            "confirm" | "offline-read" if publish => (),
+            "confirm" | "offline-read" | "allow-image" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "project" if publish && values.len() == 1 => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
@@ -340,8 +344,12 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             {
                 return None;
             }
-            let (history, sync, device) = source.read(&dir)?;
-            return detail(history, source.thread, source.snapshot, &sync, device);
+            let (history, sync, device, media) = source.read_media(&dir)?;
+            let mut value = detail(history, source.thread, source.snapshot, &sync, device)?;
+            if req.options.contains_key("json") && media != json!([]) {
+                value["data"]["versions"][0]["resources"] = media;
+            }
+            return Some(value);
         }
         return backup::offline::read(&dir, |view, c, device, epoch| {
             if req
@@ -634,6 +642,16 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     )?;
     report["schemaVersion"] = json!(1);
     if !req.options.contains_key("json") {
+        if let Some(missing) = report["data"]["missing"].as_u64().filter(|n| *n > 0) {
+            eprintln!("来源缺图 {missing} 处，404 占位不计入原图。");
+        }
+        for issue in report["data"]["mediaIssues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            eprintln!("附件受阻 {}", history::safe(&issue.to_string()));
+        }
         if let Some(status) = report["data"]["offlineRead"].as_str() {
             eprintln!(
                 "本机离线阅读 {}，发布 {}",
