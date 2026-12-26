@@ -275,3 +275,7 @@ MED-01-02、MED-02-01～03，关联 REL-03-01 与 TEST-12。第 13 轮 bcb4956d2
 - `cargo test --locked -p macaron-core --lib original_tool_attachments` 1 通过。新格式校验阳性对照成功。删除 media、置空、未知 V2、空 V1、删除引用字段均在反序列化或写入计划共用的原文校验处被拒绝。此为 Core 反例，不涉及篡改宿主存储。缺索引且保留新版摘要无法通过旧记录校验。
 - 根目录 pnpm run ci 通过。Rust 249 通过、0 失败、22 默认忽略、5 个零测试目标，TypeScript 32 通过含 Mac Chromium。沿用第 13 轮串行命令并设置 MED01_PREVIOUS_CLI，projects 15 通过、3 过滤，两次 reopen 各 1 通过，credential_handoff 8、storage_config 25、local official 1 通过。无零测试或失败。
 - 第 13 轮 release 百线程命令 1 通过、17 过滤，用时 430.71 秒。pnpm check:repo 通过。仅覆盖 #66 明文 Local 升级样本，未验证更早版本或旧加密库升级。第 13 轮其余限制保持，正式验收仍受阻。
+
+### 兼容范围静态核对
+
+650dfb1bc7bb4f49a069f8550be15be03818f8b7 复审指出未合入候选 43f7798 和 bcb4956 的 media 裸数组不能读取。按 REL-03-01 的支持矩阵，本轮承诺限上述 #66 主线明文 Local 样本，不承诺迁移分支中间格式。保留拒绝行为。静态检查 [清单加载与发布](../../../crates/macaron-core/src/backup.rs) 中的 MediaIndex 和 load，裸数组不符合 V1 枚举，解码失败返回 Invalid。末版加载失败时备份准备提前返回，不推进目录。[单项验证](../../../crates/macaron-core/src/backup/restore.rs) 核对选中版本至末版，[项目发现](../../../crates/macaron-core/src/backup/restore/project.rs) 核对来源清单，遇该格式均无法生成对应写入计划或成功回执。后续版本不受支持也可能阻止早期版本的副本验证。未对临时格式执行运行时测试。此补充只涉及文档，沿用第 14 轮被测代码树。
