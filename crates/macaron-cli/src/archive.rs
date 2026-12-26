@@ -891,6 +891,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                 return None;
             }
             return backup::restore::ProjectRestore {
+                source_scope: None,
                 home: &home,
                 host: &host,
                 from_default: root.is_none(),
@@ -956,5 +957,10 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             eprintln!("{err}")
         }
     }
-    Ok(u8::from(report["success"] != true))
+    Ok(restore_status(&report))
+}
+
+/// A partial project report must survive rendering and exit nonzero.
+pub fn restore_status(report: &Value) -> u8 {
+    u8::from(report["success"] != true)
 }

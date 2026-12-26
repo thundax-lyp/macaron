@@ -741,7 +741,119 @@ fn project_plan() {
     }
     fs::write(object, raw).unwrap();
     mode(object, 0o600);
+    // Same intact source, independent target. The restricted member is a
+    // verified original, so only the trusted scope can explain this refusal.
+    use macaron_core::{
+        backup::{restore::ProjectRestore, Scope},
+        provider::Client,
+    };
+    let (c, server, third, _) = Machine::new(&tmp.0.join("restricted"));
+    drop(server);
+    c.configure(&a.store);
+    c.confirm(
+        &["project", "bind", text(&third), c.root.to_str().unwrap()],
+        "bind",
+    );
+    let scope = Scope {
+        dataset: text(&latest_plan["data"]["dataset"]),
+        device: Uuid::parse_str(text(&latest_plan["data"]["sourceDevice"])).unwrap(),
+        native_project: text(&project),
+        sync_id: &sync,
+        threads: &[text(&independent), text(&masked)],
+    };
+    let mut request = ProjectRestore {
+        source_scope: None,
+        home: &c.home,
+        host: &c.host,
+        root: &a.store,
+        from_default: true,
+        device: None,
+        project: Some(&sync),
+        snapshot: None,
+        map: Some((&sync, Some(map[2]), c.root.to_str().unwrap())),
+    };
+    let connect = || Client::connect_restore(StdioServer::spawn(&c.program, &c.host).ok()?).ok();
+    let unrestricted = request.execute(&[], false, connect).unwrap();
+    assert_eq!(row(&unrestricted, &damaged)["decision"], "prepare");
+    request.source_scope = Some(&scope);
+    let prior = text(&unrestricted["confirmations"][0]["id"]);
+    assert!(request
+        .execute(&[(prior, "restore")], false, connect)
+        .is_none());
+    let prompt = request.execute(&[], false, connect).unwrap();
+    let restricted = row(&prompt, &damaged);
+    assert_eq!(restricted["decision"], "sourceDenied");
+    assert!(restricted.get("preview").is_none());
+    assert!(files_for_intent(&c.home).is_empty());
+    let token = text(&prompt["confirmations"][0]["id"]);
+    let done = request
+        .execute(&[(token, "restore")], false, connect)
+        .unwrap();
+    assert_eq!(macaron_cli::archive::restore_status(&done), 1);
+    assert_eq!(row(&done, &damaged), restricted);
+    assert_eq!(restricted["prepared"], false);
+    assert_eq!(row(&done, &masked)["decision"], "queryOnly");
+    let allowed = row(&done, &independent);
+    assert_eq!(allowed["prepared"], true);
+    let intents = files_for_intent(&c.home);
+    assert_eq!(intents.len(), 3);
+    let (_, reservation) = intents
+        .iter()
+        .find(|(p, _)| p.extension().is_none())
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(reservation).unwrap()[4],
+        independent
+    );
+    let restored = rpc(
+        &mut c.start(),
+        50,
+        "thread/read",
+        json!({"threadId":allowed["targetThreadId"],"includeTurns":false}),
+    );
+    assert_eq!(restored["thread"]["projectId"], third);
     assert!(files(&a.store) == before);
+}
+
+// Only restoration receipts and confirmation epochs may change. Compare
+// all other Macaron state, including the complete local identity store.
+fn target_state(
+    machine: &Machine,
+    dataset: &str,
+) -> std::collections::BTreeMap<PathBuf, ObjectRef> {
+    use macaron_core::{
+        identity::Device,
+        local::Local,
+        storage::{Error, ObjectStore},
+    };
+    let dir = machine.home.join(".macaron");
+    let identity = dir.join("identity");
+    let device = Device::open(Local::open(&identity).unwrap()).unwrap();
+    let ns = device.namespace(dataset).unwrap();
+    let store = Local::open(&identity).unwrap();
+    assert_eq!(store.read_ref(&ns.baseline()), Err(Error::Missing));
+    let mut state = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.clone()];
+    while let Some(parent) = todo.pop() {
+        for entry in fs::read_dir(&parent).unwrap() {
+            let e = entry.unwrap();
+            let path = e.path();
+            let name = e.file_name();
+            let name = name.to_str().unwrap();
+            if e.file_type().unwrap().is_dir() {
+                todo.push(path);
+                continue;
+            }
+            assert!(e.file_type().unwrap().is_file());
+            if parent == dir && (name.starts_with("restore-") || name.starts_with("confirmation-"))
+            {
+                continue;
+            }
+            state.insert(path, ObjectRef::seal(&fs::read(e.path()).unwrap()));
+        }
+    }
+    assert!(state.contains_key(&dir.join("setup.json")));
+    state
 }
 
 // All three hosts: 100 published, 99 prepared, one divergent continuation,
@@ -774,11 +886,13 @@ fn project_hundred() {
     drop(s);
     let newer = a.confirm(&["backup", "--project", &sync], "mask");
     assert_eq!(newer["results"].as_array().unwrap().len(), 101);
-    b.configure(&a.store);
+    let joined = b.configure(&a.store);
     b.confirm(
         &["project", "bind", text(&target), b.root.to_str().unwrap()],
         "bind",
     );
+    let state = || target_state(&b, text(&joined["repository"]));
+    let original = state();
     let before = files(&a.store);
     let args = [
         "restore",
@@ -797,6 +911,7 @@ fn project_hundred() {
     };
     fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let initial = apply(1);
+    assert!(state() == original);
     let rows = initial["results"].as_array().unwrap();
     assert_eq!(rows.len(), 100);
     assert!(rows.iter().all(|r| r["threadId"] != later));
@@ -851,6 +966,7 @@ fn project_hundred() {
         assert_eq!(existing[text(id)].as_array().unwrap().len(), 1);
     }
     let result = apply(0);
+    assert!(state() == original);
     assert_eq!(result["data"]["snapshotId"], backup["data"]["snapshotId"]);
     let added: Vec<_> = result["results"]
         .as_array()
@@ -879,6 +995,7 @@ fn project_hundred() {
         assert!(after[&id] == history)
     }
     let retry = apply(0);
+    assert!(state() == original);
     assert!(retry["results"]
         .as_array()
         .unwrap()

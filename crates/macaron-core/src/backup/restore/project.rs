@@ -4,6 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub struct ProjectRestore<'a> {
+    /// Trusted caller's optional restriction on full-history access. Never
+    /// derive this from the replica. Project metadata access is independent.
+    pub source_scope: Option<&'a Scope<'a>>,
     pub home: &'a Path,
     pub host: &'a Path,
     pub root: &'a Path,
@@ -233,6 +236,14 @@ impl ProjectRestore<'_> {
         let s = &selected.snapshot;
         let versions = &selected.catalog.versions;
         let v = &versions[selected.index];
+        if self.source_scope.is_some_and(|scope| {
+            scope.dataset != v.dataset
+                || scope.device.to_string() != v.device
+                || scope.sync_id != s.sync_id
+                || scope.native_project != s.native_project
+        }) {
+            return None;
+        }
         let [source] = s.project.roots.as_ref()?.as_slice() else {
             return None;
         };
@@ -280,6 +291,12 @@ impl ProjectRestore<'_> {
             let item = self.item(&v.snapshot, id);
             let mut decide = || -> Option<&'static str> {
                 Uuid::parse_str(id).ok()?;
+                if self
+                    .source_scope
+                    .is_some_and(|scope| !scope.threads.contains(&id.as_str()))
+                {
+                    return Some("sourceDenied");
+                }
                 let mut prior = false;
                 for other in versions.iter().filter(|o| o.snapshot != v.snapshot) {
                     let replica = self.item(&other.snapshot, id).replica;
@@ -338,6 +355,7 @@ impl ProjectRestore<'_> {
         let token = digest(json!([
             &key,
             epoch(&dir, &key)?,
+            self.source_scope,
             self.snapshot,
             self.project,
             self.device,

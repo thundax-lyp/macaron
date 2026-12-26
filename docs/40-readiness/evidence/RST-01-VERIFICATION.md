@@ -4,14 +4,14 @@
 
 ## 1. 当前结论
 
-仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)的 macOS CLI 开发断言。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
+仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)与[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)的 macOS CLI 开发断言。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
 
 | 场景 | 层次 | 状态 | 判据与剩余缺口 |
 |---|---|---|---|
 | RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。单来源 Local，未验 RPC、远端、独立包组合及多根 |
-| SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B。未验同版双表示顺序、目标持续活动写入及完整媒体 |
+| SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B 及第 3 轮受控来源限制。未验正式成员权限配置、同版双表示顺序、目标持续活动写入及完整媒体 |
 | RST-05-01 | Core 受控 | 受阻 | C。仅计划规则，真实入口无删除证据 |
-| RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D。自动收纳分叉、单方增量及后续 Sync 未验 |
+| RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D 及第 3 轮目标端独立读回。自动收纳分叉、单方增量及后续 Sync 未验 |
 
 ## 2. 2026-12-26 Mac 开发轮次
 
@@ -43,3 +43,20 @@
 - `cargo test -p macaron-cli --test credential_handoff chromium -- --ignored` 1 通过。
 - 根目录 `pnpm run ci` 退出 0。Rust 按结果行含子进程 239 通过、0 失败、13 默认忽略、5 个零测试目标（App Server 库、CLI 主程序、三个 doc-tests）。TypeScript App 9、Web 17、启动器 6 通过，含 Chromium，0 失败、0 跳过。owned_service 由生命周期测试驱动。默认忽略与补测分列，不累加。
 - CARGO_TARGET_DIR=target/rst01 下执行 `cargo test --release -p macaron-cli --test projects offline::restore:: -- --ignored --test-threads=1`，project_hundred、project_plan、restart 共 3 通过，0 失败，耗时 332.65 秒。项目批量准备逐项重验并重连，大样本耗时未作性能验收。根目录 `pnpm check:repo` 通过，核对 10 个场景及 53 项状态计数。
+
+## 3. 2026-12-26 来源授权和目标状态复验
+
+### 条件与边界
+
+以 f8dcbcc1f6ca6fb44c5e52ace1f80506b87020ac 加本轮返修为准，沿用第 2 节隔离环境。debug macaron SHA-256 为 c68710e4d3f13dc98e42e8dc2aabb72787f201417b437b39c8ed1d9e9e019b92，release 为 979f92bc32fa60ce3faf61bfebbfc1c3feb319bc4a8ba3704ac9e400da430495。复跑 [project_plan 和 project_hundred](../../../crates/macaron-cli/tests/projects/restore.rs)，三端预期相同，本轮只在 Mac 执行。
+
+**RST-05-04，TEST-12。** 第 2 节错误来源只能证明选择层拒绝。复验在同一完整快照、同一绑定目标上先确认一条完整原文可准备，再用受信调用方的 [Scope](../../../crates/macaron-core/src/backup.rs) 限制可读成员。旧确认拒绝，无恢复意图。新计划该成员单独返回 sourceDenied，无预览详情，执行后仍未准备。遮盖项为 queryOnly，独立原文成功。目标端仅有一组 3 个恢复文件，独立读取意图核对来源 ID 只属于获准原文，重连 thread/read 核对目标项目。结果经 [CLI 退出码函数](../../../crates/macaron-cli/src/archive.rs) 返回 1。受控限制由 Core 入参提供，未模拟 CLI 存在逐成员授权开关，CLI 实际进程非零仍由混合缺项样本验证。正式持久化成员权限及运行中动态撤权未验。
+
+**RST-02-04，TEST-11、TEST-37。** [Namespace](../../../crates/macaron-core/src/identity.rs) 定义本机设备与数据集的 baseline 名称。搜索 crates 下的 .baseline() 调用仅命中测试，当前 [CLI 分派](../../../crates/macaron-cli/src/main.rs) 未实现正式 Sync。项目路径的 advance 更新确认代次，[单项恢复](../../../crates/macaron-core/src/backup/restore.rs) 写入意图、创建和就绪记录。不能以 baselineAdvanced 字段或仓库不变替代目标端检查。本轮在绑定后、部分完成 99 条后、补齐第 100 条后和重跑后，独立打开目标 identity 存储，用本机 Device 和已加入的数据集定位 namespace。四次 read_ref 均为 Error::Missing。递归比较目标 .macaron 常规文件的相对位置与内容摘要，仅排除根下 restore- 和 confirmation- 前缀文件，其余文件含配置和完整身份存储均一致。来源仓库逐字节比较也通过。未验证已有正式同步基线、首次 Sync 或后续传播。
+
+### 执行
+
+- 在 crates 运行 `cargo test -p macaron-cli --test projects project_plan -- --ignored`，1 通过，0 失败。
+- 根目录 pnpm run ci 退出 0。Rust 按结果行含子进程 239 通过、0 失败、13 默认忽略，5 个零测试目标同第 2 轮。TypeScript App 9、Web 17、启动器 6 通过，含 Chromium，0 失败。
+- 第 2 轮 release 命令串行复跑 project_hundred、project_plan、restart，3 通过，0 失败，322.30 秒。按第 2 轮 debug 命令复跑其余 projects 6 通过（另两次 reopen 子进程各 1 通过）、local official 1 通过、storage_config 25 通过、credential_handoff chromium 1 通过。与 CI 重叠不累加。
+- 根目录 pnpm check:repo 通过。核对场景和索引，53 项状态仍为 18 项待实现、35 项部分实现，全部受阻。
