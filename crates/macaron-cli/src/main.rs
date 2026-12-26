@@ -16,6 +16,11 @@ fn main() -> ExitCode {
             return Ok(());
         }
         #[cfg(any(unix, windows))]
+        if request.command == "restore" && request.options.contains_key("snapshot") {
+            status = macaron_cli::archive::restore(request)?;
+            return Ok(());
+        }
+        #[cfg(any(unix, windows))]
         if request.command == "project list" {
             return macaron_cli::projects::run(request);
         }

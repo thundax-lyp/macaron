@@ -269,6 +269,17 @@ pub(super) fn exercise(
         })
         .unwrap();
     fs::remove_file(reference).unwrap();
+    // The post-CAS completion record cannot exist at this staging boundary.
+    let completion = committed
+        .iter()
+        .find(|(_, raw)| {
+            serde_json::from_slice::<Value>(raw)
+                .is_ok_and(|v| v["generation"] == 1 && v["version"]["snapshot"].is_string())
+        })
+        .unwrap()
+        .0;
+    assert!(cli(&backup, 1).get("confirmations").is_none());
+    fs::remove_file(completion).unwrap();
     let denied = snapshot();
     assert!(cli(&backup, 1).get("confirmations").is_none()); // published ref lost
     let ack = fs::read(&journal).unwrap();

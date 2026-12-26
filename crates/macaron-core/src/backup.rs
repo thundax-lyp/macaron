@@ -6,6 +6,8 @@ pub mod formal;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod offline;
 pub mod published;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod restore;
 
 use crate::{
     assets::{Gap, Uploads},
@@ -103,6 +105,10 @@ struct Catalog {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    // Independent of restoration eligibility. A clean default-mask capture
+    // and a deliberate original publication can contain identical records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publication: Option<Publication>,
     created_at_ms: Option<i64>,
     dataset: String,
     origin: Origin,
@@ -121,11 +127,22 @@ struct Member {
     updated_at: Option<i64>,
     thread: String,
     business: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<Original>,
     info: ThreadInfo,
     receipt: ObjectRef,
     content: ObjectRef,
     // Comparison count only. The receipt also counts masked roots.
     masked: usize,
+}
+
+// Set only after the staged representation independently reopens with
+// exactly the same records, turn metadata, roots and native cwd.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Original {
+    cwd: String,
+    records: ObjectRef,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -447,6 +464,7 @@ fn stage(
     source: Source,
     mut scratch: Memory,
     report: media_a::Report,
+    preserve: bool,
     raw: Option<&crate::capture::Fragments>,
 ) -> std::result::Result<Copy, Skip> {
     let permit = report.permit.ok_or(Skip::Mask)?;
@@ -457,13 +475,8 @@ fn stage(
     }
     let index = archive.index.bytes().map_err(|_| Skip::Mask)?;
     let root = put(&mut scratch, &index).map_err(|_| Skip::Mask)?;
-    Defaults {
-        operation: Operation::Backup,
-        interactive: true,
-        encrypted: false,
-    }
-    .prepare_media(&scratch, &root, &source, &permit)
-    .map_err(|_| Skip::Mask)
+    crate::redaction::stage(&scratch, &root, &source, Some(&permit), preserve)
+        .map_err(|_| Skip::Mask)
 }
 
 fn field<T: serde::de::DeserializeOwned>(m: &serde_json::Value, key: &str) -> Result<Option<T>> {
@@ -510,7 +523,15 @@ pub fn publish(
     allow_image: impl Fn(&Expected) -> bool,
     decide: impl FnOnce(&Notice) -> Decision,
 ) -> Result<Outcome> {
-    let prepared = prepare(store, &request, project, uploads, allow_image, CLOSED)?;
+    let prepared = prepare(
+        store,
+        &request,
+        project,
+        uploads,
+        allow_image,
+        CLOSED,
+        false,
+    )?;
     if prepared.selected.is_empty() {
         return Ok(prepared.outcome);
     }
@@ -530,7 +551,15 @@ struct Selected {
     same_business: bool,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Publication {
+    Mask,
+    Original,
+}
+
 struct Prepared {
+    publication: Publication,
     notice: Notice,
     selected: Vec<Selected>,
     outcome: Outcome,
@@ -560,6 +589,7 @@ fn prepare(
     uploads: &mut dyn Uploads,
     allow_image: impl Fn(&Expected) -> bool,
     closed: &str,
+    preserve: bool,
 ) -> Result<Prepared> {
     let scope = &request.scope;
     let name = scope.name()?;
@@ -651,6 +681,7 @@ fn prepare(
         request.comparison_key,
         &bytes(&("backup:business", &intent, &coverage, info.business()))?,
     );
+    let pristine_info = bytes(&info)?;
     let mut project_risks = risk::Summary::default();
     let project_hits: usize = info
         .name
@@ -664,6 +695,9 @@ fn prepare(
         .flatten()
         .map(|s| mask(s, &mut project_risks))
         .sum();
+    if preserve {
+        info = decode(&pristine_info).map_err(|_| Error::Invalid)?;
+    }
     let mut staged = vec![];
     for history in &project.threads {
         let id = history.metadata["id"].as_str().ok_or(Error::Denied)?;
@@ -693,9 +727,12 @@ fn prepare(
         };
         // Compare the authorized input and verified media before transforming
         // it. Even a match must pass review and representation integrity checks.
+        let cwd = history.metadata["cwd"].as_str();
+        let records = ObjectRef::seal(&bytes(&report.records)?);
+        let pristine_thread = thread.clone();
         let original = match &history.raw_entries {
-            Some(raw) => bytes(&(&context, id, &thread, &report.records, &raw.0))?,
-            None => bytes(&(&context, id, &thread, &report.records))?,
+            Some(raw) => bytes(&(&context, id, &thread, &report.records, cwd, &raw.0))?,
+            None => bytes(&(&context, id, &thread, &report.records, cwd))?,
         };
         let business = tag(request.comparison_key, &original);
         let same_business = prior.get(id) == Some(&business);
@@ -713,15 +750,22 @@ fn prepare(
                 }
             }
         }
+        if preserve {
+            thread = pristine_thread;
+            hits = 0;
+        }
         match stage(
             source(id, &snapshot),
             scratch,
             report,
+            preserve,
             history.raw_entries.as_ref(),
         ) {
             Ok(mut copy) => {
                 let business_masked = copy.masked + hits;
-                hits += root_hits;
+                if !preserve {
+                    hits += root_hits;
+                }
                 if hits > 0 {
                     // The query reader derives the whole version's native
                     // eligibility from this receipt, even for clean messages.
@@ -736,7 +780,18 @@ fn prepare(
                 let content = ObjectRef::seal(&text);
                 // Review the full representation, including masked source paths.
                 text.extend(bytes(&info.roots)?);
+                let provenance = cwd
+                    .filter(|path| {
+                        copy.masked == 0
+                            && (preserve
+                                || mask(&mut path.to_string(), &mut risk::Summary::default()) == 0)
+                    })
+                    .map(|path| Original {
+                        cwd: path.into(),
+                        records,
+                    });
                 let member = Member {
+                    original: provenance,
                     updated_at: history.metadata["updatedAt"].as_i64(),
                     thread: id.into(),
                     business,
@@ -761,8 +816,13 @@ fn prepare(
     for (category, count) in project_risks.counts {
         *risks.counts.entry(category).or_default() += count;
     }
-    let selected = select(staged, request.destination, &mut outcome)?;
+    let selected = select(staged, request.destination, &mut outcome, preserve)?;
     Ok(Prepared {
+        publication: if preserve {
+            Publication::Original
+        } else {
+            Publication::Mask
+        },
         notice: Notice {
             risks,
             mode: Mode::Interactive,
@@ -780,7 +840,12 @@ fn prepare(
 
 // Resolve representation safety before asking the user. This step alone
 // grants no permission to publish, even for a fully verified copy.
-fn select(staged: Vec<Staged>, destination: &str, outcome: &mut Outcome) -> Result<Vec<Selected>> {
+fn select(
+    staged: Vec<Staged>,
+    destination: &str,
+    outcome: &mut Outcome,
+    preserve: bool,
+) -> Result<Vec<Selected>> {
     if staged.is_empty() {
         return Ok(vec![]);
     }
@@ -790,7 +855,11 @@ fn select(staged: Vec<Staged>, destination: &str, outcome: &mut Outcome) -> Resu
             identity: &s.member.thread,
             content: Content::Text(&s.original),
             display: false,
-            representation: Representation::VerifiedMask(&s.text),
+            representation: if preserve {
+                Representation::Original
+            } else {
+                Representation::VerifiedMask(&s.text)
+            },
             requires: &[],
         })
         .collect();
@@ -837,7 +906,8 @@ impl Prepared {
         let (Some(last), Some(previous)) = (self.catalog.versions.last(), &self.previous) else {
             return Ok(None);
         };
-        if !self.selected.iter().all(|s| s.same_business)
+        if previous.publication != Some(self.publication)
+            || !self.selected.iter().all(|s| s.same_business)
             || previous.project.business() != self.info.business()
             || previous.skipped != self.outcome.skipped.len()
             || previous.members.len() != self.selected.len()
@@ -848,6 +918,7 @@ impl Prepared {
         members.sort_by(|a, b| a.thread.cmp(&b.thread));
         if !previous.members.iter().zip(members).all(|(a, b)| {
             a.thread == b.thread
+                && a.original == b.original
                 && a.info == b.info
                 && a.content == b.content
                 && a.masked == b.masked
@@ -914,6 +985,7 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
         put(store, &copy.receipt)?;
     }
     let manifest = Snapshot {
+        publication: Some(prepared.publication),
         created_at_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()

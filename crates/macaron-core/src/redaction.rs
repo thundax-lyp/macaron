@@ -57,7 +57,7 @@ impl Defaults {
         source: &Source,
         permit: &crate::media_a::Permit,
     ) -> Result<Copy, Skip> {
-        stage(store, root, source, Some(permit))
+        stage(store, root, source, Some(permit), false)
     }
 
     pub fn notice(&self) -> &'static str {
@@ -68,7 +68,7 @@ impl Defaults {
         Batch {
             items: selected
                 .iter()
-                .map(|(root, source)| stage(store, root, source, None))
+                .map(|(root, source)| stage(store, root, source, None, false))
                 .collect(),
         }
     }
@@ -159,17 +159,20 @@ fn check_fragments(record: &Record) -> Result<(), Skip> {
     Ok(())
 }
 
-fn stage(
+pub(crate) fn stage(
     store: &dyn ObjectStore,
     root: &ObjectRef,
     source: &Source,
     permit: Option<&crate::media_a::Permit>,
+    preserve: bool,
 ) -> Result<Copy, Skip> {
     let original = segments::read(store, root, source).map_err(|_| Skip::Integrity)?;
     if !original.degraded.is_empty() {
         return Err(Skip::Unsupported);
     }
-    original.records.iter().try_for_each(check_fragments)?;
+    if !preserve {
+        original.records.iter().try_for_each(check_fragments)?;
+    }
     let mut index: Index = decode(&checked(store, root)?).map_err(|_| Skip::Integrity)?;
     for s in [&source.thread, &source.snapshot, &source.revision] {
         if !ranges("", s)?.is_empty() {
@@ -194,14 +197,16 @@ fn stage(
         let mut bytes = checked(store, &part.segment)?;
         let mut records = Vec::new();
         for line in bytes.split_inclusive_mut(|b| *b == b'\n') {
-            masked += mask_line(line)?;
+            if !preserve {
+                masked += mask_line(line)?;
+            }
             let mut v: Value = decode(line).map_err(|_| Skip::UnsafeRange)?;
             records.push(serde_json::from_value(v["record"].take()).map_err(|_| Skip::Integrity)?);
         }
         let projection = segments::project(&source.thread, &records);
         // Joining user text fragments may expose a new, unmappable hit.
         for row in projection.bytes.split_inclusive(|b| *b == b'\n') {
-            if mask_line(&mut row.to_vec())? != 0 {
+            if !preserve && mask_line(&mut row.to_vec())? != 0 {
                 return Err(Skip::UnsafeRange);
             }
         }
@@ -220,7 +225,11 @@ fn stage(
     let opened = reopen(&scratch, &pin, source)?;
     crate::media_a::unchanged(&original.records, opened.query(), permit)
         .map_err(|_| Skip::UnsafeRange)?;
-    if !opened.degraded().is_empty() {
+    if !opened.degraded().is_empty()
+        || (masked == 0
+            && encode(&opened.query()).ok()
+                != Some(encode(&original.records).map_err(|_| Skip::Integrity)?))
+    {
         return Err(Skip::Integrity);
     }
     Ok(Copy {

@@ -604,6 +604,9 @@ fn responder() -> String {
 #[path = "projects/offline.rs"]
 mod offline;
 fn fixture(tool: bool) -> String {
+    observed_fixture(tool, None)
+}
+fn observed_fixture(tool: bool, observe: Option<std::sync::mpsc::Sender<Value>>) -> String {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -614,6 +617,7 @@ fn fixture(tool: bool) -> String {
     std::thread::spawn(move || {
         for stream in server.incoming().flatten() {
             let first = call;
+            let observe = observe.clone();
             call = false;
             std::thread::spawn(move || {
                 let mut stream = stream;
@@ -639,6 +643,9 @@ fn fixture(tool: bool) -> String {
                             })
                             .unwrap_or(0);
                         if body.len() >= size {
+                            if let Some(channel) = observe {
+                                let _ = channel.send(serde_json::from_str(&body[..size]).unwrap());
+                            }
                             break;
                         }
                     }

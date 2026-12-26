@@ -1,0 +1,943 @@
+//! Read a formal Local replica without importing the publisher's identity.
+//! Completion records locate a generation. The current device ref and the
+//! exact catalog prefix must independently agree with it.
+use super::*;
+use crate::{
+    binding::{Candidate, Choice, Policy, Root, Settings},
+    contracts::{NativeThreadId, Provider},
+    local::{checks::*, overlap, Local},
+    provider::{Client, Transport},
+};
+use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::{
+    fs::File,
+    io::Write,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Completion {
+    version: VersionRef,
+    generation: usize,
+    catalog: ObjectRef,
+    sync: String,
+    native: String,
+}
+
+pub(super) fn marker(id: &str) -> Key {
+    Key::Named(format!("published-v1:{id}"))
+}
+
+pub(super) fn complete(
+    store: &mut dyn ObjectStore,
+    scope: &Scope,
+    name: &str,
+    v: &VersionRef,
+) -> Option<()> {
+    // Replaying a mask-only legacy receipt must not add a new-format marker.
+    if load(store, scope, v).ok()?.publication.is_none() {
+        return Some(());
+    }
+    let mut c = catalog_at(store, scope, &store.read_ref(name).ok()?).ok()?;
+    let generation = c.versions.iter().position(|entry| entry == v)? + 1;
+    c.versions.truncate(generation);
+    let catalog = ObjectRef::seal(&bytes(&c).ok()?);
+    if store.get(&catalog.key()).ok()? != bytes(&c).ok()? {
+        return None;
+    }
+    let proof = Completion {
+        version: v.clone(),
+        generation,
+        catalog,
+        sync: scope.sync_id.into(),
+        native: scope.native_project.into(),
+    };
+    put_checked(store, marker(&v.snapshot), &bytes(&proof).ok()?).ok()
+}
+
+pub struct Replica<'a> {
+    pub root: &'a Path,
+    pub snapshot: &'a str,
+    pub thread: &'a str,
+}
+struct Verified {
+    proof: Completion,
+    selection: Value,
+    head: ObjectRef,
+    project: ProjectInfo,
+    member: Member,
+    data: crate::redaction::Opened,
+}
+impl Replica<'_> {
+    fn verify(&self, purpose: Purpose) -> Option<Verified> {
+        let root = self.root;
+        private(root).ok()?;
+        ensure_files(root).ok()?;
+        let stamp = fingerprint(root).ok()?;
+        Uuid::parse_str(self.snapshot).ok()?;
+        let store = Local::open(root).ok()?;
+        let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
+        let v = &p.version;
+        if v.snapshot != self.snapshot || p.generation == 0 {
+            return None;
+        }
+        let dataset = Uuid::parse_str(&v.dataset).ok()?;
+        let (k, b) = crate::local::checks::metadata(dataset);
+        let r = store.read_ref("repository").ok()?;
+        if r.version != 1 || r.object != k || store.get(&k).ok()? != b {
+            return None;
+        }
+        let scope = Scope {
+            dataset: &v.dataset,
+            device: Uuid::parse_str(&v.device).ok()?,
+            sync_id: &p.sync,
+            native_project: &p.native,
+            threads: &[self.thread],
+        };
+        let mut c = catalog(&store, &scope).ok()?;
+        if c.versions.get(p.generation - 1) != Some(v) {
+            return None;
+        }
+        let head = ObjectRef::seal(&bytes(&c).ok()?);
+        // A later disappearance cannot be interpreted as permission to resurrect.
+        for entry in &c.versions[p.generation - 1..] {
+            let s = load(&store, &scope, entry).ok()?;
+            if !visible(
+                s.project.archived == Some(true),
+                s.members.iter().any(|m| m.thread == self.thread),
+                s.skipped,
+                purpose,
+            ) {
+                return None;
+            }
+        }
+        c.versions.truncate(p.generation);
+        let prefix = bytes(&c).ok()?;
+        if ObjectRef::seal(&prefix) != p.catalog || store.get(&p.catalog.key()).ok()? != prefix {
+            return None;
+        }
+        let (project, member) = resolve(&store, &scope, v, self.thread).ok()?;
+        let data =
+            crate::redaction::reopen(&store, &member.receipt, &source(self.thread, self.snapshot))
+                .ok()?;
+        let selection = json!([stamp, p, self.thread]);
+        Some(Verified {
+            proof: p,
+            head,
+            selection,
+            project,
+            member,
+            data,
+        })
+    }
+
+    fn operation_key(&self, version: &VersionRef) -> String {
+        digest(json!([
+            version.dataset,
+            version.device,
+            self.snapshot,
+            self.thread
+        ]))
+    }
+    fn read_key(&self, dir: &Path) -> Option<PathBuf> {
+        crate::setup::state_path(
+            dir,
+            &read_setup(&dir.join("setup.json")).ok()?,
+            &format!(
+                "reading-{:x}",
+                Sha256::digest(json!([self.snapshot, self.thread]).to_string())
+            ),
+        )
+    }
+
+    pub fn read(&self, dir: &Path) -> Option<(published::History, String, Uuid)> {
+        let path = self.read_key(dir)?;
+        let auth = read_setup(&path).ok()?;
+        let sync = auth["binding"]["project"]["syncId"].as_str()?;
+        let live = || {
+            offline::scope(dir, sync).as_ref() == Some(&auth["binding"])
+                && read_setup(&path).ok().as_ref() == Some(&auth)
+        };
+        if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
+            return None;
+        }
+        let verified = self.verify(Purpose::Read)?;
+        if verified.selection != auth["selection"] {
+            return None;
+        }
+        let p = verified.proof;
+        let store = Local::open(self.root).ok()?;
+        let device = Uuid::parse_str(&p.version.device).ok()?;
+        let ids = [self.thread];
+        let scope = Scope {
+            dataset: &p.version.dataset,
+            device,
+            sync_id: &p.sync,
+            native_project: &p.native,
+            threads: &ids,
+        };
+        let view = published::Published::new(&store, scope, &ids, &live);
+        let report = (
+            history::open(&view, self.thread, self.snapshot)?,
+            p.sync,
+            device,
+        );
+        (live() && self.verify(Purpose::Read)?.selection == verified.selection).then_some(report)
+    }
+}
+
+fn messages(v: &Verified) -> Option<Value> {
+    let records = v.data.native_candidate().ok()?;
+    let turns = v.member.info.turns.as_ref()?;
+    if v.member.original.as_ref()?.records != ObjectRef::seal(&bytes(&records).ok()?)
+        || !v.data.degraded().is_empty()
+        || turns.is_empty()
+        || records.len() != turns.len().checked_mul(2)?
+    {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mut ids = HashSet::new();
+    for (turn, pair) in turns.iter().zip(records.as_chunks::<2>().0) {
+        if turn.status != "completed"
+            || !ids.insert(&turn.id)
+            || pair
+                .iter()
+                .any(|r| !r.assets.is_empty() || r.event["turnId"] != turn.id)
+        {
+            return None;
+        }
+        let user = &pair[0].event["item"];
+        let assistant = &pair[1].event["item"];
+        let [part] = user["content"].as_array()?.as_slice() else {
+            return None;
+        };
+        if user["type"] != "userMessage"
+            || part["type"] != "text"
+            || assistant["type"] != "agentMessage"
+        {
+            return None;
+        }
+        for (role, kind, text) in [
+            ("user", "input_text", part["text"].as_str()?),
+            ("assistant", "output_text", assistant["text"].as_str()?),
+        ] {
+            if text.trim().is_empty() {
+                return None;
+            }
+            items.push(json!({"type":"message","role":role,"content":[{"type":kind,"text":text}]}));
+        }
+    }
+    Some(Value::Array(items))
+}
+
+pub struct Restore<'a> {
+    pub from_default: bool,
+    pub home: &'a Path,
+    pub host: &'a Path,
+    pub replica: Replica<'a>,
+    pub map: Option<(&'a str, Option<&'a str>, &'a str)>,
+}
+struct Plan {
+    binding: Value,
+    cwd: PathBuf,
+    project: String,
+    items: Value,
+    pin: Value,
+    key: String,
+    selection: Value,
+    proof: Completion,
+    sensitive: bool,
+    preview: Value,
+}
+#[derive(Clone, Copy)]
+enum Purpose {
+    Read,
+    Restore,
+}
+
+fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
+    !archived && (present || (matches!(purpose, Purpose::Read) && skipped > 0))
+}
+
+// Parse source paths independently of the destination OS.
+fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
+    if value.contains('\0') {
+        return None;
+    }
+    let unix = value.starts_with('/');
+    let value = if unix {
+        value
+    } else {
+        value.strip_prefix(r"\\?\").unwrap_or(value)
+    };
+    let split = |ch| ch == '/' || (!unix && ch == '\\');
+    let parts: Vec<_> = value.split(split).filter(|s| !s.is_empty()).collect();
+    if !unix {
+        let b = value.as_bytes();
+        let drive =
+            b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && split(b[2] as char);
+        let unc = value.starts_with(r"\\") && parts.len() >= 2 && parts[0] != "?";
+        if !drive && !unc {
+            return None;
+        }
+    }
+    if parts.iter().any(|s| matches!(*s, "." | "..")) {
+        return None;
+    }
+    Some((unix, parts))
+}
+
+fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
+    let (unix, base) = source_parts(root.to_str()?)?;
+    let (cwd_unix, full) = source_parts(cwd.to_str()?)?;
+    if unix != cwd_unix
+        || !target.is_absolute()
+        || target
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return None;
+    }
+    let mut path = target.to_owned();
+    fingerprint(&path).ok()?;
+    let prefix = full.get(..base.len())?;
+    if !base
+        .iter()
+        .zip(prefix)
+        .all(|(a, b)| a == b || (!unix && a.eq_ignore_ascii_case(b)))
+    {
+        return None;
+    }
+    for part in &full[base.len()..] {
+        if part.contains(['\\', ':']) {
+            return None;
+        }
+        path.push(part);
+        fingerprint(&path).ok()?;
+    }
+    Some(path)
+}
+
+fn project_matches(
+    id: &str,
+    roots: &Value,
+    mut fetch: impl FnMut(Option<&str>) -> Option<crate::capture::Candidates>,
+) -> Option<()> {
+    let mut next = None;
+    let mut found = false;
+    loop {
+        let page = fetch(next.as_deref())?;
+        for row in page.items.into_iter().filter(|r| r.id == id) {
+            if found || json!(row.roots) != *roots {
+                return None;
+            }
+            found = true;
+        }
+        next = page.next;
+        if next.is_none() {
+            return found.then_some(());
+        }
+    }
+}
+
+fn digest(value: Value) -> String {
+    format!("{:x}", Sha256::digest(value.to_string()))
+}
+
+impl Restore<'_> {
+    fn plan(&self, dir: &Path) -> Option<Plan> {
+        private(self.host).ok()?;
+        let c = read_setup(&dir.join("setup.json")).ok()?;
+        let local = Path::new(c["target"].as_str()?);
+        let replica = self.replica.root;
+        if [dir, self.host]
+            .iter()
+            .any(|p| overlap(p, replica) || overlap(p, local))
+            || replica != local && overlap(local, replica)
+        {
+            return None;
+        }
+        let v = self.replica.verify(Purpose::Restore)?;
+        let [source_root] = v.project.roots.as_ref()?.as_slice() else {
+            return None;
+        };
+        let target = match self.map {
+            Some((sync, from, to))
+                if sync == v.proof.sync && from.is_none_or(|s| s == source_root) =>
+            {
+                to
+            }
+            None => source_root,
+            _ => return None,
+        };
+        let root = Path::new(target);
+        if [dir, self.host, replica, local]
+            .iter()
+            .any(|p| overlap(root, p))
+        {
+            return None;
+        }
+        let cwd = mapped(
+            Path::new(source_root),
+            Path::new(&v.member.original.as_ref()?.cwd),
+            root,
+        )?;
+        let dataset = c["dataset"].as_str()?;
+        let rows = Settings::open(&dir.join("identity"), dataset, &[])
+            .ok()?
+            .bindings();
+        let mut matches = rows.iter().filter(|b| b["roots"] == json!([target]));
+        let row = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let project = row["nativeProject"].as_str()?.to_owned();
+        let sync = row["syncId"].as_str()?;
+        let binding = offline::scope(dir, sync)?;
+        let grants = [Candidate {
+            native_id: project.clone(),
+            name: String::new(),
+            target: root.to_owned(),
+        }];
+        let current = Settings::open(&dir.join("identity"), dataset, &grants).ok()?;
+        let assigned = Root {
+            sync_id: sync,
+            source: Uuid::parse_str(c["device"].as_str()?).ok()?,
+            path: target,
+        };
+        if !matches!(
+            current.resolve(assigned, "", Policy::ExplicitOnly).ok()?,
+            Choice::Bound(_)
+        ) {
+            return None;
+        }
+        let host = fingerprint(self.host).ok()?;
+        if digest(json!([
+            "local-project-v1",
+            dataset,
+            c["device"],
+            project,
+            host,
+            fingerprint(root).ok()?
+        ])) != sync
+            || binding["project"] != *row
+        {
+            return None;
+        }
+        if replica == local {
+            let own = v.proof.version.device == c["device"];
+            if v.proof.version.dataset != dataset
+                || (own && v.proof.sync != sync)
+                || (!own && self.map.is_none())
+            {
+                return None;
+            }
+        }
+        let items = messages(&v)?;
+        // Native writes require a version that also opens in the archive reader.
+        let store = Local::open(replica).ok()?;
+        let ids = [self.replica.thread];
+        let scope = Scope {
+            dataset: &v.proof.version.dataset,
+            device: Uuid::parse_str(&v.proof.version.device).ok()?,
+            sync_id: &v.proof.sync,
+            native_project: &v.proof.native,
+            threads: &ids,
+        };
+        let authorized = || {
+            self.replica
+                .verify(Purpose::Restore)
+                .is_some_and(|live| live.selection == v.selection && live.head == v.head)
+        };
+        let view = published::Published::new(&store, scope, &ids, &authorized);
+        history::open(&view, self.replica.thread, self.replica.snapshot)?;
+        let payload = items.to_string();
+        let risks = risk::scan(&[risk::Input::Authorized {
+            display: false,
+            source: risk::Source::Text(&ObjectRef::seal(payload.as_bytes()), payload.as_bytes()),
+        }]);
+        let pin = json!([
+            self.from_default,
+            v.selection,
+            v.head,
+            binding,
+            host,
+            fingerprint(&cwd).ok()?,
+            self.map
+        ]);
+        let key = self.replica.operation_key(&v.proof.version);
+        let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":0,"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":true});
+        Some(Plan {
+            binding,
+            cwd,
+            project,
+            items,
+            pin,
+            key,
+            selection: v.selection,
+            proof: v.proof,
+            sensitive: !risks.counts.is_empty() || !risks.unchecked.is_empty(),
+            preview,
+        })
+    }
+}
+
+fn persist(path: &Path, value: &Value) -> Option<()> {
+    let mut o = File::options();
+    o.create_new(true).write(true);
+    #[cfg(unix)]
+    o.mode(0o600);
+    let mut f = o.open(path).ok()?;
+    ensure_file(path).ok()?;
+    f.write_all(value.to_string().as_bytes()).ok()?;
+    f.sync_all().ok()?;
+    #[cfg(unix)]
+    File::open(path.parent()?).ok()?.sync_all().ok()?;
+    (read_setup(path).ok().as_ref() == Some(value)).then_some(())
+}
+
+impl Restore<'_> {
+    pub fn execute<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
+        dry: bool,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
+        let _home = lock(self.home).ok()?;
+        let _config = lock(&dir).ok()?;
+        if self.from_default && configured_root(self.home)? != self.replica.root {
+            return None;
+        }
+        // Revocation needs only the local grant and its bound source. It
+        // must stay available with an unavailable host or a frozen intent.
+        if !dry && (answers.is_empty() || matches!(answers, [(_, "revoke")])) {
+            let path = self.replica.read_key(&dir)?;
+            if !absent(&path).ok()? {
+                let grant = read_setup(&path).ok()?;
+                let selected = &grant["selection"];
+                let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
+                if selected[2] != self.replica.thread
+                    || proof.version.snapshot != self.replica.snapshot
+                    || grant["root"] != fingerprint(self.replica.root).ok()?
+                    || selected[0] != grant["root"]
+                    || offline::scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
+                        != grant["binding"]
+                {
+                    return None;
+                }
+                let key = self.replica.operation_key(&proof.version);
+                let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
+                let intent = dir.join(format!("restore-{key}"));
+                let frozen =
+                    !absent(&intent).ok()? && read_setup(&intent.with_extension("ready")).is_err();
+                if let [(given, "revoke")] = answers {
+                    if *given != id {
+                        return None;
+                    }
+                    advance(&dir, &key)?;
+                    std::fs::remove_file(&path).ok()?;
+                    #[cfg(unix)]
+                    File::open(&dir).ok()?.sync_all().ok()?;
+                    absent(&path).ok()?.then_some(())?;
+                    return Some(
+                        json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
+                    );
+                }
+                let mut report=self.native(&dir,answers,dry,connect).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                if report["confirmations"].is_null() {
+                    report["confirmations"] = json!([])
+                }
+                report["data"]["readGranted"] = json!(true);
+                report["confirmations"].as_array_mut()?.push(json!({"id":id,"subject":"offlineRead","question":"撤销此版本的副本阅读许可？","options":[{"value":"revoke","label":"撤销阅读"}]}));
+                return Some(report);
+            }
+        }
+        self.native(&dir, answers, dry, connect)
+    }
+
+    fn native<T: Transport>(
+        &self,
+        dir: &Path,
+        answers: &[(&str, &str)],
+        dry: bool,
+        mut connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let _host = lock(self.host).ok()?;
+        let p = self.plan(dir)?;
+        let _cwd = lock(&p.cwd).ok()?;
+        let current = || (self.plan(dir)?.pin == p.pin).then_some(());
+        current()?;
+        let reservation = dir.join(format!("restore-{}", p.key));
+        let created = reservation.with_extension("created");
+        let receipt = reservation.with_extension("ready");
+        let fresh = absent(&reservation).ok()?;
+        let mut data = p.preview.clone();
+        data["newThread"] = json!(fresh);
+        let frozen = || json!({"success":false,"error":"结果未知或关联已变化，已冻结写入，请核对原目标。","data":{"frozen":true}});
+        if fresh && (!absent(&created).ok()? || !absent(&receipt).ok()?) {
+            return Some(frozen());
+        }
+        let association = json!([
+            p.proof,
+            p.binding,
+            fingerprint(self.host).ok()?,
+            fingerprint(&p.cwd).ok()?,
+            self.replica.thread
+        ]);
+        if !fresh
+            && (read_setup(&reservation).ok().as_ref() != Some(&association)
+                || read_setup(&receipt).is_err())
+        {
+            return Some(frozen());
+        }
+        let access = self.replica.read_key(dir)?;
+        let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?});
+        let granted = !absent(&access).ok()?;
+        if granted && read_setup(&access).ok()? != grant {
+            return None;
+        }
+        data["readGranted"] = json!(granted);
+        let token = digest(json!([
+            "restore-v1",
+            p.pin,
+            granted,
+            fresh,
+            epoch(dir, &p.key)?
+        ]));
+        let read = digest(json!(["read-v1", token]));
+        if dry {
+            return answers
+                .is_empty()
+                .then(|| json!({"success":true,"data":data,"dryRun":true}));
+        }
+        let mut questions = vec![
+            json!({"id":token,"subject":"restore","question":"确认来源设备和版本，并在已绑定项目准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
+        ];
+        if !granted {
+            questions.push(json!({"id":read,"subject":"offlineRead","question":"另行授权本机阅读此副本的指定会话版本？","options":[{"value":"grant","label":"允许阅读"},{"value":"cancel","label":"暂不授权"}]}))
+        }
+        if answers.is_empty() {
+            return Some(
+                json!({"success":false,"data":data,"confirmations":questions,"error":"请核对来源、目标和风险。"}),
+            );
+        }
+        if matches!(answers,[(id,"cancel")] if *id==token) {
+            advance(dir, &p.key)?;
+            return Some(json!({"success":false,"error":"已取消恢复。","data":data}));
+        }
+        let mut apply = false;
+        let mut allow = false;
+        let mut read_answered = false;
+        for &(id, choice) in answers {
+            if id == token && !apply && choice == "restore" {
+                apply = true
+            } else if id == read
+                && !granted
+                && !read_answered
+                && matches!(choice, "grant" | "cancel")
+            {
+                read_answered = true;
+                allow = choice == "grant"
+            } else {
+                return None;
+            }
+        }
+        if !apply && !allow {
+            return None;
+        }
+        if allow {
+            current()?;
+            persist(&access, &grant)?;
+            data["readGranted"] = json!(true);
+        }
+        if !apply {
+            return Some(json!({"success":false,"data":data,"error":"仅授权阅读，未恢复。"}));
+        }
+        if p.sensitive {
+            return Some(
+                json!({"success":false,"data":data,"error":"原文含风险，暂停向模型提供上下文。"}),
+            );
+        }
+        let mut client = connect()?;
+        let verify_project = |client: &Client<T>| {
+            project_matches(&p.project, &p.binding["project"]["roots"], |cursor| {
+                client.projects(self.host.to_str()?, 100, cursor).ok()
+            })?;
+            if p.proof.version.device == p.binding["setup"]["device"] {
+                let live = client
+                    .inspect(
+                        "thread/read",
+                        json!({"threadId":self.replica.thread,"includeTurns":false}),
+                    )
+                    .ok()?;
+                let original = &live["thread"];
+                if original["id"] != self.replica.thread
+                    || original["projectId"] != p.proof.native
+                    || !original["attachedToThreadId"].is_null()
+                {
+                    return None;
+                }
+            }
+            Some(())
+        };
+        verify_project(&client)?;
+        let check = |client: &Client<T>, id: &NativeThreadId| {
+            let thread = &client.read(id).ok()?["thread"];
+            (thread["projectId"] == p.project
+                && thread["cwd"] == json!(p.cwd)
+                && thread["attachedToThreadId"].is_null())
+            .then_some(())
+        };
+        let ready = || {
+            let id = NativeThreadId(read_setup(&created).ok()?.as_str()?.to_owned());
+            Uuid::parse_str(&id.0).ok()?;
+            if read_setup(&receipt).ok()? != json!([association, id.0]) {
+                return None;
+            }
+            Some(id)
+        };
+        if fresh {
+            current()?;
+            persist(&reservation, &association)?;
+            let mut write = || {
+                current()?;
+                let id = client.start_in_project(&p.cwd, Some(&p.project)).ok()?;
+                Uuid::parse_str(&id.0).ok()?;
+                if id.0 == self.replica.thread {
+                    return None;
+                }
+                persist(&created, &json!(id.0))?;
+                verify_project(&client)?;
+                current()?;
+                client.inject(&id, &p.items).ok()?;
+                persist(&receipt, &json!([association, id.0]))?;
+                Some(())
+            };
+            if write().is_none() {
+                return Some(frozen());
+            }
+            client.close();
+            client = connect()?;
+        }
+        let Some(id) = ready() else {
+            return Some(frozen());
+        };
+        current()?;
+        verify_project(&client)?;
+        check(&client, &id)?;
+        data["targetThreadId"] = json!(id.0);
+        data["prepared"] = json!(true);
+        data["reused"] = json!(!fresh);
+        data["discovery"] = json!("readById");
+        Some(json!({"success":true,"data":data}))
+    }
+}
+
+pub fn configured_root(home: &Path) -> Option<PathBuf> {
+    let dir = home.join(".macaron");
+    private(home).ok()?;
+    private(&dir).ok()?;
+    Some(PathBuf::from(
+        read_setup(&dir.join("setup.json")).ok()?["target"].as_str()?,
+    ))
+}
+
+// Cancellation and revocation invalidate prior answers even when the data
+// and target fingerprints later return to the exact same state.
+pub(super) fn epoch(dir: &Path, key: &str) -> Option<Value> {
+    let path = crate::setup::state_path(
+        dir,
+        &read_setup(&dir.join("setup.json")).ok()?,
+        &format!("confirmation-{key}"),
+    )?;
+    if absent(&path).ok()? {
+        return Some(Value::Null);
+    }
+    let value = read_setup(&path).ok()?;
+    Uuid::parse_str(value.as_str()?).ok()?;
+    Some(value)
+}
+pub(super) fn advance(dir: &Path, key: &str) -> Option<()> {
+    let path = crate::setup::state_path(
+        dir,
+        &read_setup(&dir.join("setup.json")).ok()?,
+        &format!("confirmation-{key}"),
+    )?;
+    let tmp = dir.join(format!(".approval-{}", Uuid::new_v4()));
+    let value = json!(Uuid::new_v4());
+    persist(&tmp, &value)?;
+    #[cfg(windows)]
+    crate::local::ntfs::replace(&tmp, &path).ok()?;
+    #[cfg(unix)]
+    {
+        std::fs::rename(tmp, path).ok()?;
+        File::open(dir).ok()?.sync_all().ok()?;
+    }
+    (epoch(dir, key)? == value).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_pages_must_agree_on_one_project() {
+        use crate::capture::{Candidate, Candidates};
+        for (matches, expected) in [
+            (vec![0], true),
+            (vec![100], true),
+            (vec![1, 100], false),
+            (vec![], false),
+        ] {
+            let mut calls = 0;
+            let result = project_matches("target", &json!(["root"]), |cursor| {
+                let (range, next) = match cursor {
+                    None => (0..100, Some("next".into())),
+                    Some("next") => (100..101, None),
+                    _ => panic!("unexpected cursor"),
+                };
+                calls += 1;
+                Some(Candidates {
+                    items: range
+                        .map(|i| Candidate {
+                            id: if matches.contains(&i) {
+                                "target".into()
+                            } else {
+                                i.to_string()
+                            },
+                            name: String::new(),
+                            roots: vec!["root".into()],
+                        })
+                        .collect(),
+                    next,
+                })
+            });
+            assert_eq!(calls, 2);
+            assert_eq!(result.is_some(), expected);
+        }
+        assert!(
+            project_matches("target", &json!(["root"]), |_| Some(Candidates {
+                items: vec![Candidate {
+                    id: "target".into(),
+                    name: String::new(),
+                    roots: vec!["changed".into()]
+                }],
+                next: None
+            }))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn skipped_later_member_does_not_cancel_existing_history_access() {
+        assert!(visible(false, false, 1, Purpose::Read));
+        assert!(!visible(false, false, 1, Purpose::Restore));
+        for purpose in [Purpose::Read, Purpose::Restore] {
+            assert!(!visible(false, false, 0, purpose));
+            assert!(!visible(true, false, 1, purpose));
+            assert!(visible(false, true, 1, purpose));
+        }
+    }
+    use super::*;
+    #[test]
+    fn mapping_requires_the_exact_origin_and_existing_descendants() {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string());
+        let target = base.join("target");
+        let source = base.join("offline");
+        let nested = target.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        for (root, cwd) in [
+            (r"C:\work", r"C:\work\sub"),
+            (r"\\?\C:\work", "C:/work/sub"),
+            (r"\\server\share", r"\\server\share\sub"),
+            ("C:/Work", "c:/work/sub"),
+            (r"\\Server\SHARE\Root", r"\\server\share\root\sub"),
+            ("/work", "/work/sub"),
+        ] {
+            assert_eq!(
+                mapped(Path::new(root), Path::new(cwd), &target),
+                Some(nested.clone())
+            );
+        }
+        for (root, cwd) in [
+            ("/Work", "/work/sub"),
+            (r"C:\work", r"D:\work\sub"),
+            (r"C:\work", r"C:\work\..\sub"),
+            (r"C:\work", r"C:\work-other\sub"),
+            ("/work", r"/work/..\sub"),
+            ("/work", "/work/C:/sub"),
+            ("/work", r"C:\work\sub"),
+            (r"C:work", r"C:work\sub"),
+        ] {
+            assert!(mapped(Path::new(root), Path::new(cwd), &target).is_none());
+        }
+        assert_eq!(
+            mapped(&source, &source.join("sub"), &target),
+            Some(nested.clone())
+        );
+        for invalid in [
+            base.join("offline-other"),
+            source.join("../target"),
+            source.join("missing"),
+            PathBuf::from("sub"),
+        ] {
+            assert_eq!(mapped(&source, &invalid, &target), None)
+        }
+        std::fs::remove_dir_all(base).unwrap()
+    }
+}
+
+#[test]
+fn legacy_replay_keeps_project_access() {
+    let mut store = Memory::default();
+    let device = Uuid::new_v4();
+    let scope = Scope {
+        dataset: "db",
+        device,
+        sync_id: "sync",
+        native_project: "project",
+        threads: &["thread"],
+    };
+    let snapshot = Uuid::new_v4().to_string();
+    let dependency = ObjectRef::seal(b"fixture");
+    let manifest=put(&mut store,&bytes(&json!({
+        "dataset":"db","origin":{"deviceId":device,"deviceName":"test"},
+        "sync_id":"sync","native_project":"project","snapshot":snapshot,"project":{},
+        "members":[{"thread":"thread","business":(vec![0u8;32]),"info":{},"receipt":dependency,"content":dependency,"masked":1}],"skipped":0
+    })).unwrap()).unwrap();
+    let v = VersionRef {
+        dataset: "db".into(),
+        device: device.to_string(),
+        snapshot,
+        manifest,
+    };
+    let catalog = put(
+        &mut store,
+        &bytes(&Catalog {
+            format: FORMAT,
+            sync_id: "sync".into(),
+            native_project: "project".into(),
+            versions: vec![v.clone()],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    store
+        .compare_exchange("head", None, &catalog.key())
+        .unwrap();
+    for _ in 0..2 {
+        let saved = load(&store, &scope, &v).unwrap();
+        assert!(offline::project_readable(&store, &saved, &v.snapshot));
+        complete(&mut store, &scope, "head", &v).unwrap();
+        assert!(matches!(
+            store.get(&marker(&v.snapshot)),
+            Err(Storage::Missing)
+        ));
+    }
+}

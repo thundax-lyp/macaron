@@ -8,7 +8,7 @@ const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
     ("backup", "", "project thread output redaction dry-run confirm offline-read"),
-    ("restore", "", "project thread source snapshot from map include-archived dry-run confirm"),
+    ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
     ("diff", "", "project from limit cursor"),
@@ -23,7 +23,7 @@ const TREE: &[Leaf] = &[
     ("project unarchive", "<project>", "confirm"),
     ("snapshot list", "", "from project since until limit cursor"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
-    ("thread read", "<thread-id>", "source snapshot from revision"),
+    ("thread read", "<thread-id>", "source snapshot replica from revision"),
     ("thread search", "<text>", "source snapshot from project since until limit cursor"),
     ("thread occurrences", "<thread-id> <text>", "source snapshot from revision since until limit cursor"),
     ("thread turns", "<thread-id>", "source snapshot from revision since until limit cursor"),
@@ -154,6 +154,13 @@ fn value_ok(key: &str, value: &str) -> bool {
         }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
         "source" => external_source(value) == Some(true),
+        "replica" => {
+            std::path::Path::new(value)
+                .join("repository")
+                .to_str()
+                .and_then(external_source)
+                == Some(true)
+        }
         "offline-read" => matches!(value, "grant" | "revoke"),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
@@ -167,6 +174,7 @@ impl Request<'_> {
         let has = |k: &str| opts.contains_key(k);
         let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
         if !exclusive("project thread")
+            || has("replica") && !has("snapshot")
             || !exclusive("source snapshot from")
             || (has("confirm") && (has("dry-run") || has("non-interactive")))
             || (has("asset") && (has("cursor") || has("limit")))
@@ -342,6 +350,7 @@ fn guide(prefix: &str) {
             "备份与许可（backup --help）
   backup --project <同步ID> 默认遮盖，核对范围、风险和跳过项后重跑原命令
     仅备份追加 --confirm <发布ID>=mask，不改变已有阅读许可
+    正式配置保留明文用 --redaction original，再追加 --confirm <发布ID>=original，注意泄露风险
     同时授权离线阅读再追加 --confirm <阅读ID>=grant。两项同次提交，阅读答复五分钟有效
     单独管理用 backup --project <同步ID> --offline-read grant 或 revoke，按提示确认，不发布
   仅采集获准的内嵌图片，可能漏采。部分成功请核对逐项结果，不能据此判断删除或保证可恢复。"
@@ -382,7 +391,9 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，仅支持遮盖策略 mask",
+            "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，默认 mask，正式配置可选 --redaction original",
+            #[cfg(any(unix,windows))]
+            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。独立包使用 --source。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]

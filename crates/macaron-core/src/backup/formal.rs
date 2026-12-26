@@ -44,6 +44,9 @@ impl Selection<'_> {
         bound: Option<&offline::Binding>,
         allow_reading: bool,
     ) -> Option<Value> {
+        // This question grants default-mask access only. Explicit original
+        // reading is a separate, version-specific capability.
+        let allow_reading = allow_reading && redaction != Some("original");
         if !allow_reading && answer.len() > 1 {
             return None;
         }
@@ -158,11 +161,16 @@ impl Selection<'_> {
         }
         let journal = crate::setup::state_path(&dir, &c, "publication.journal")?;
         let mut approval = None;
+        let policy = redaction.unwrap_or("mask");
         let (answer, reading) = match answer {
-            [(_, "mask"), second] if matches!(second.1, "grant" | "cancel" | "defer") => {
+            [(_, "mask" | "original"), second]
+                if matches!(second.1, "grant" | "cancel" | "defer") =>
+            {
                 (&answer[..1], Some(*second))
             }
-            [first, (_, "mask")] if matches!(first.1, "grant" | "cancel" | "defer") => {
+            [first, (_, "mask" | "original")]
+                if matches!(first.1, "grant" | "cancel" | "defer") =>
+            {
                 (&answer[1..], Some(*first))
             }
             // Both questions offer cancel/defer. Only the stored ID pair
@@ -187,7 +195,7 @@ impl Selection<'_> {
             _ => (answer, None),
         };
         let ticket = match answer {
-            [(token, "mask")] => Some(*token),
+            [(token, choice)] if *choice == policy => Some(*token),
             _ => None,
         };
         for v in &versions {
@@ -204,6 +212,13 @@ impl Selection<'_> {
             ensure_file(&journal).ok()?;
             Journal::reconcile(&journal, &versions, ticket).ok()?
         };
+        // A lost post-CAS acknowledgement can leave a confirmed, published
+        // version without its replica locator. Repair only an exact journal replay.
+        if let Some(id) = recovery.receipt.as_ref() {
+            let published = versions.iter().find(|v| v.snapshot == *id)?;
+            current()?;
+            restore::complete(&mut store, &local, &name, published)?;
+        }
         let receipt = || {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
@@ -343,17 +358,25 @@ impl Selection<'_> {
         if let Some(review_id) = p.id.as_deref() {
             // Failed or rejected attempts advance the journal even when CAS
             // generation stays fixed. Require a fresh confirmation in that case.
+            let policy_epoch = if policy == "original" {
+                restore::epoch(&dir, "original")?
+            } else {
+                Value::Null
+            };
             let ticket = tag(
                 &comparison,
-                &bytes(&("local-confirm-v1", epoch, review_id)).ok()?,
+                &bytes(&("local-confirm-v1", epoch, review_id, policy_epoch)).ok()?,
             )
             .map(|b| format!("{b:02x}"))
             .concat();
             let token = ticket.as_str();
-            if answer != [(token, "mask")] {
+            if answer != [(token, policy)] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
                     if allow_reading {
                         offline::discard(&dir, sync, token)?;
+                    }
+                    if policy == "original" {
+                        restore::advance(&dir, "original")?;
                     }
                     let reason = if answer[0].1 == "cancel" {
                         "已取消，未发布。"
@@ -392,7 +415,7 @@ impl Selection<'_> {
                 &mut EmbeddedOnly,
                 allow,
                 (redaction, &closed),
-                Action::Answer(&[(review_id, "mask")]),
+                Action::Answer(&[(review_id, policy)]),
             )
             .ok()?
             else {
@@ -430,12 +453,17 @@ impl Selection<'_> {
             )
             .ok()?;
         } else if !answer.is_empty() {
-            let [(token, "mask")] = answer else {
+            let [(token, choice)] = answer else {
                 return None;
             };
-            if version.as_ref()?.snapshot != batch(token)?.snapshot().to_string() {
+            if *choice != policy
+                || version.as_ref()?.snapshot != batch(token)?.snapshot().to_string()
+            {
                 return None;
             }
+        }
+        if changed {
+            restore::complete(&mut store, &local, &name, version.as_ref()?)?;
         }
         let mut results = vec![];
         let mut total = 0usize;
@@ -443,11 +471,18 @@ impl Selection<'_> {
             results.push(json!({"threadId":threads[*i],"projectId":sync,"success":false,"error":format!("未备份：{reason:?}")}));
         }
         if let Some(v) = &version {
+            let snapshot = load(&store, &scope(), v).ok()?;
             let live = || current().is_some();
             let view = published::Published::new(&store, scope(), &threads, &live);
             for &i in &p.candidates {
                 let thread = threads[i];
                 let (_, history) = view.open(thread, &v.snapshot).ok()?;
+                let original = snapshot
+                    .members
+                    .iter()
+                    .find(|m| m.thread == thread)?
+                    .original
+                    .is_some();
                 let grant = locate(&store, &scope(), v, thread).ok()?;
                 let Pin::Receipt(pin) = grant.pin else {
                     return None;
@@ -458,7 +493,7 @@ impl Selection<'_> {
                 total = total.checked_add(count)?;
                 results.push(json!({"threadId":thread,"projectId":sync,"success":true,
                     "published":true,"direction":"publish","maskedCount":count,
-                    "queryOnly":history.reading.masked,"snapshotId":v.snapshot,
+                    "queryOnly":history.reading.masked,"originalVerified":original,"snapshotId":v.snapshot,
                     "restorable":if history.reading.masked{Some(false)}else{None}}));
             }
         }

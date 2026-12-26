@@ -434,8 +434,34 @@ fn independent() {
         false
     );
     assert_eq!(files(&target), saved);
+    // Existing RPC and CLI grants cover only the default mask representation.
+    let original = ["backup", "--project", sync, "--redaction", "original"];
+    let permit = answer(&run(&original, 1), 0, "original");
+    let raw = run(&[&original[..], &["--confirm", &permit]].concat(), 0);
+    let excluded = text(&raw["data"]["snapshotId"]);
+    assert_ne!(excluded, new);
+    let saved = files(&target);
     drop(s);
     fs::rename(&source, base.join("removed")).unwrap();
+    assert_eq!(w.call("Threads", json!({"snapshot":excluded})), false);
+    assert_eq!(
+        w.call("Turns", json!({"snapshot":excluded,"thread":ids[0]})),
+        false
+    );
+    assert_eq!(
+        w.call(
+            "Items",
+            json!({"snapshot":excluded,"thread":ids[0],"turn":tid})
+        ),
+        false
+    );
+    let allowed = w.call("Snapshots", json!({}));
+    assert_eq!(allowed["data"]["items"].as_array().unwrap().len(), 2);
+    assert!(!allowed.to_string().contains(excluded));
+    run(
+        &["thread", "read", text(&ids[0]), "--snapshot", excluded],
+        1,
+    );
     assert_eq!(w.call("Batch", json!({"batch":batch})), two);
     let mut resized = continuation.clone();
     resized["limit"] = json!(100);
@@ -573,6 +599,7 @@ fn independent() {
     assert_eq!(w.call("Consent", confirm), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(w.call("Snapshots", json!({}))["success"], true);
+    assert_eq!(w.call("Threads", json!({"snapshot":excluded})), false);
     fs::rename(&target, base.join("original")).unwrap();
     private_dir(&target);
     assert_eq!(w.call("Snapshots", json!({})), false);
