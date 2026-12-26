@@ -100,7 +100,8 @@ impl Selection<'_> {
         answer: &[(&str, &str)],
         redaction: Option<&str>,
     ) -> Option<Value> {
-        if (!paths.is_empty() && (ids.len() != 1 || redaction != Some("original")))
+        if (!paths.is_empty()
+            && (ids.len() != 1 || (archive.is_none() && redaction != Some("original"))))
             || ids.first().copied().unwrap_or("") != self.sync
         {
             return None;
@@ -108,7 +109,7 @@ impl Selection<'_> {
         if dry && (archive.is_some() || !answer.is_empty()) {
             return None;
         }
-        if archive.is_some() && (ids.len() != 1 || redaction.is_some() || !paths.is_empty()) {
+        if archive.is_some() && (ids.len() != 1 || redaction.is_some()) {
             return None;
         }
         self.run(
@@ -580,6 +581,7 @@ impl Selection<'_> {
             threads: &threads,
         };
         let mut uploads = uploads::Selected {
+            archived: None,
             paths,
             client: &client,
             excluded: [source, root, &dir, &home.join(".codex")],

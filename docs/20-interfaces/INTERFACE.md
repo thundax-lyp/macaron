@@ -73,7 +73,7 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 - `backup` 每次解析当前配置绑定的本机项目及确证无归属的会话。新增项目须先完成本机绑定。`backup --project A --project B` 按同步 ID 固定选择，重复 ID 只处理一次。保留 ID `default` 专指 Default，原生同名项目仍用自己的同步 ID。空值、未知 ID 或混入 all 均拒绝。Git、S3、预置配置和数据 RPC 仍限原有单项目路径。
 - 批次预览用 `--dry-run`，不提供写入许可。正式请求核对 data.scope、projectVersions、selected、gaps、遮盖策略和未检查项后，原命令追加 `--confirm <id>=mask` 或显式原文策略对应的 original。取消或暂缓用 cancel、defer。范围变化需新确认。data.batchId 定位已提交批次，versions 只列变化项目，单个 snapshot 用于按版本读取。无变化不新建版本。覆盖未知或漏项不推断删除，独立项目可能已发布，退出 1 时核对 published 和 gaps。首次批次准备中断后，核实未进入提交阶段才可重新确认，旧确认不可复用。重新确认按当前项目范围执行，可以从动态全部改为只选一个普通项目，首项目增减不要求恢复原排序。旧项目失联的成员暂停移动，独立更新可发布。结果不明时暂停。
-- `project archive default` 和 `project unarchive default` 也接受普通项目同步 ID。先完整备份，状态变更时按提示确认 archive 或 unarchive。源项目、原生会话及目录不变。归档项目在恢复时默认列为跳过，`--include-archived` 只影响本次恢复。归档前已获许可的指定版本可继续用 `thread read --replica` 阅读，仍须通过绑定、成员与版本校验，撤销后不可读。
+- `project archive default` 和 `project unarchive default` 也接受普通项目同步 ID。先完整备份，状态变更时按提示确认 archive 或 unarchive。若当前完整原文含本地图片，预览和确认均须逐路径重复传入 `--allow-image <绝对路径>`，不继承备份或上次归档授权。仅核对该项目当前原文索引内的同一资源。缺少、额外、变更或无法核实均暂停，不自动升级遮盖版。源项目、原生会话及目录不变。归档项目在恢复时默认列为跳过，`--include-archived` 只影响本次恢复。归档前已获许可的指定版本可继续用 `thread read --replica` 阅读，仍须通过绑定、成员与版本校验，撤销后不可读。
 - `restore --project A --project default --map A=/work/a --map default=/work/free` 在同数据集内分别映射到已绑定的本机项目，目标不可重用。普通项目有多个根时按同步 ID 分组，组内逐根指定映射。Default 只绑定到已授权的单根项目，不从多个根中自动选取。成功确认准备时保存 Default 本机映射，后续可省略其映射。单条用 `restore --snapshot <项目版本> --thread <id>`。批次 ID 可用于项目恢复，限定到实际覆盖的项目版本。省略项目及映射时动态选择唯一来源设备上的项目。多项目确认冻结全部预览，逐项目执行，跳过或中断按 results 读回，不自动重复创建。
 - 批次发布不授予阅读许可。已有单项目离线许可仍限定原范围。可单独授权 `backup --project default --offline-read grant`，随后用 `snapshot list --project default` 取得可读版本，再用 `thread list --project default --snapshot <版本>`。同配置同时仅一个项目阅读许可，切换前先撤销旧许可并处理待答问题。
 
@@ -267,7 +267,7 @@ macaron
 | `device list` | 分页 | 显示设备身份及本机授权、排除状态，不泄露未授权历史 |
 | `project list` | `--source`、`--snapshot`、`--from`、分页 | 默认本机项目，明确来源时列出其可读项目 |
 | `project bind` | 路径列表或逐根 --map，二者互斥 | 首次绑定或更新本机一个或多个根目录，确认映射，不移动项目文件 |
-| `project archive`、`project unarchive` | 见命令树位置参数 | 设置项目离线归档状态，复用既有保护检查，不批量更改原生 Thread 归档 |
+| `project archive`、`project unarchive` | 见命令树位置参数，Local 已保存完整原文可重复指定 `--allow-image <绝对路径>` | 设置项目离线归档状态，复用既有保护检查，不批量更改原生 Thread 归档 |
 | `snapshot list` | `--from`、`--project`、时间范围、分页 | 列出获授权且已正式发布的快照，按创建时间倒序 |
 
 `--project <name-or-id>` 和 `--from <name-or-uuid>` 可重复并去重。正式 Local CLI 用同步 ID 指定项目，省略项目范围时覆盖全部已授权项目。首次发布仍须确认范围。`--thread <id>` 与项目选择互斥。映射不筛选项目或扩大授权。
@@ -280,7 +280,7 @@ macaron
 
 **正式 Local 快照续聊**　使用正式 setup 和已绑定的单根或多根项目。默认 mask。要在正式 Local 库保存未经遮盖的原文，先运行 `backup --project <同步ID> --redaction original --json`，核对风险类别、数量及未检查范围后在原命令追加 `--confirm <发布ID>=original`。取消选择 cancel。发布许可不授予阅读。普通 CLI 和本机数据 RPC 项目许可只覆盖默认 mask 发布，列表、轮次和条目均排除显式 original，即使内容没有命中风险。显式原文不提供联合项目授权。originalVerified 表示已核实原文表示和来源工作目录，恢复前仍检查版本、依赖、风险和目标。
 
-**正式 Local 媒体**　仅上述单项目 original 允许重复传入 `--allow-image <绝对路径>`，与 thread、output、dry-run、offline-read 和 mask 互斥。预览及确认都要传入本次允许的路径。授权只覆盖该项目有效历史中路径完全一致的用户 localImage，同路径的 Fork 也在所选项目范围内。使用当前用户私有的规范父目录（Unix 0700，Windows 私有 NTFS），不支持链接、内部目录或目录授权。终端历史可能留存命令参数。加密库须已在当前配置加入，绑定后通过自动解锁或每次操作附加 `--unlock`。单次解锁不替代图片授权或阅读授权。拒绝、不可用及损坏等按 mediaIssues 逐项报告并跳过相关线程。预览 resources 为按内容去重的有效资源数，missing 单列明确缺图的引用数。预览与现场发布报告中，mediaIssues 和 missingMedia 分别列出受阻引用和明确缺失引用。两者均以 thread、record 和 pointer 定位。record 从 0 起，按该线程有效轮次依序展开所有条目，含助手回复。pointer 相对该条目的 item。mediaIssues 的 index 仅表示缺口列表序号。位置不含来源路径、来源键或原生轮次及条目 ID。两表和计数均覆盖本次采集，包括跳过的线程，缺图数不代表已经发布的占位数。发布结果按 results 核对。
+**正式 Local 媒体**　备份时仅上述单项目 original 允许重复传入 `--allow-image <绝对路径>`，与 thread、output、dry-run、offline-read 和 mask 互斥。预览及确认都要传入本次允许的路径。授权只覆盖该项目有效历史中路径完全一致的用户 localImage，同路径的 Fork 也在所选项目范围内。使用当前用户私有的规范父目录（Unix 0700，Windows 私有 NTFS），不支持链接、内部目录或目录授权。终端历史可能留存命令参数。加密库须已在当前配置加入，绑定后通过自动解锁或每次操作附加 `--unlock`。单次解锁不替代图片授权或阅读授权。拒绝、不可用及损坏等按 mediaIssues 逐项报告并跳过相关线程。预览 resources 为按内容去重的有效资源数，missing 单列明确缺图的引用数。预览与现场发布报告中，mediaIssues 和 missingMedia 分别列出受阻引用和明确缺失引用。两者均以 thread、record 和 pointer 定位。record 从 0 起，按该线程有效轮次依序展开所有条目，含助手回复。pointer 相对该条目的 item。mediaIssues 的 index 仅表示缺口列表序号。位置不含来源路径、来源键或原生轮次及条目 ID。两表和计数均覆盖本次采集，包括跳过的线程，缺图数不代表已经发布的占位数。发布结果按 results 核对。
 
 经单版本 grant 后，`thread read <ID> --snapshot <SNAP> --replica <COPY> --json` 的 versions[0].resources 在附件索引可验证时返回逐引用的 record、slot（均从 0 起）、kind、missing、blob 及 url。url 含原始附件或 404 的 Base64 数据，按敏感原文处理，禁止写日志。终端文本只列引用。项目许可、旧配置和普通分页不提供该载荷。恢复预览 resources 按位置计数，含 missing 所列占位。archiveOnly 为真时只支持另行授权阅读，不提供原生写入确认。升级前含附件且无媒体索引的原文副本只可按单版本许可查阅历史，省略 resources，不导出图片。旧项目的普通查阅权限不变。新版索引缺失、损坏或版本未知时拒绝恢复。已验证的旧格式限 #66 主线明文 Local。开发分支曾使用的 media 裸数组不在支持范围内，读取该清单时拒绝处理，不迁移或覆盖原库。
 

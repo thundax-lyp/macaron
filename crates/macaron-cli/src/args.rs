@@ -19,8 +19,8 @@ const TREE: &[Leaf] = &[
     ("device list", "", "limit cursor"),
     ("project list", "", "source snapshot from limit cursor"),
     ("project bind", "<project> [<path>...]", "map confirm"),
-    ("project archive", "<project>", "confirm"),
-    ("project unarchive", "<project>", "confirm"),
+    ("project archive", "<project>", "confirm allow-image"),
+    ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
     ("thread read", "<thread-id>", "source snapshot replica from revision"),
@@ -213,6 +213,7 @@ impl Request<'_> {
             return false;
         }
         if has("allow-image")
+            && !matches!(self.command, "project archive" | "project unarchive")
             && (opts.get("project").is_none_or(|v| v.len() != 1)
                 || opts.get("redaction").is_none_or(|v| v != &["original"])
                 || has("offline-read")
@@ -467,7 +468,7 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            "project archive" | "project unarchive" => "Local 项目需先完整备份，核实无变化后确认归档状态。恢复时使用 --include-archived 显式纳入。",
+            "project archive" | "project unarchive" => "Local 项目需先完整备份，核实无变化后确认归档状态。原文中的本地图片须在预览和确认时逐一重传 --allow-image <绝对路径>。恢复时使用 --include-archived 显式纳入。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <已有根目录>... 或重复 --map <来源根> <目标根>，首次指定全部根，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]

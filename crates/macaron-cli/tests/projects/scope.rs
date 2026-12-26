@@ -1984,3 +1984,160 @@ fn same_device_default_moved() {
     assert_eq!(page["data"].as_array().unwrap().len(), 1);
     assert_eq!(page["data"][0]["id"], free);
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn archive_local_images() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let tmp = temp();
+    let (m, mut s, p, x) = Machine::new(&tmp.0);
+    let (q, y, root) = bind(&m, &mut s, 2);
+    add(&mut s, 3, &root, &q);
+    let other = ["backup", "--project", &y];
+    m.confirm(&other, "mask");
+    let raw=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+    let paths = ["one.png", "two.png"].map(|name| m.root.join(name));
+    for path in &paths {
+        fs::write(path, &raw).unwrap();
+        mode(path, 0o600);
+    }
+    let [one, two] = &paths;
+    let id=rpc(&mut s,5,"thread/start",json!({"cwd":m.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    rpc(
+        &mut s,
+        6,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"PRJ_MEDIA"},{"type":"localImage","path":one},{"type":"localImage","path":two}]}),
+    );
+    loop {
+        let e = s.receive().unwrap();
+        if e["method"] == "turn/completed" {
+            assert_eq!(e["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
+    drop(s);
+    let grants = [
+        "--allow-image",
+        one.to_str().unwrap(),
+        "--allow-image",
+        two.to_str().unwrap(),
+    ];
+    let backup = ["backup", "--project", &x, "--redaction", "original"];
+    let saved = m.confirm(&[backup.as_slice(), &grants].concat(), "original");
+    let old = manifests(&m, &saved);
+    assert_eq!(old[0]["members"][0]["thread"], id);
+    let initial = current(&m);
+    let project = |head: &Value, sync: &str| {
+        head["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["sync_id"] == sync)
+            .unwrap()
+            .clone()
+    };
+    for (action, archived) in [("archive", true), ("unarchive", false)] {
+        let base = ["project", action, &x];
+        let args = [base.as_slice(), &grants].concat();
+        let before = files(&m.store);
+        let head = current(&m);
+        let plan = m.run(&args, 1);
+        let ticket = answer(&plan, 0, action);
+        let confirm = ["--confirm", &ticket];
+        let probe =
+            |sync: &str, paths: &[&str], expected_read: bool| {
+                use macaron_core::{backup::formal::Selection, provider::Client};
+                let hit = std::cell::Cell::new(false);
+                let result = Selection {
+                    home: &m.home,
+                    source: &m.host,
+                    key: macaron_cli::archive::key,
+                    sync,
+                }
+                .projects(
+                    &[sync],
+                    (Some(archived), false),
+                    paths,
+                    || {
+                        Client::connect_capture(UnavailableImage {
+                            host: StdioServer::spawn(&m.program, &m.host).ok()?,
+                            hit: &hit,
+                        })
+                        .ok()
+                    },
+                    &[(&ticket, action)],
+                    None,
+                );
+                assert_eq!(hit.get(), expected_read);
+                assert!(result.is_none_or(
+                    |v| v["data"]["published"] != true && v.get("confirmations").is_none()
+                ));
+                assert!(before == files(&m.store));
+            };
+        let authorized = [grants[1], grants[3]];
+        probe(&x, &authorized, true);
+        probe(&x, &authorized[..1], false);
+        probe(&y, &authorized, false);
+        for supplied in [&grants[..0], &grants[..2]] {
+            m.run(&[base.as_slice(), supplied, &confirm].concat(), 1);
+        }
+        m.run(&[&["project", action, &y][..], &grants].concat(), 1);
+        let extra = root.join("unknown.png");
+        m.run(
+            &[args.as_slice(), &["--allow-image", extra.to_str().unwrap()]].concat(),
+            1,
+        );
+        probe(&x, &[grants[1], grants[3], extra.to_str().unwrap()], false);
+        fs::write(one, b"changed").unwrap();
+        m.run(&[args.as_slice(), &confirm].concat(), 1);
+        fs::remove_file(one).unwrap();
+        m.run(&[args.as_slice(), &confirm].concat(), 1);
+        fs::write(one, &raw).unwrap();
+        mode(one, 0o600);
+        assert!(before == files(&m.store));
+        assert_eq!(current(&m), head);
+        let result = m.confirm(&args, action);
+        let rows = manifests(&m, &result);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["project"]["archived"] == true, archived);
+        assert_eq!(
+            rows[0]["members"][0]["original"],
+            old[0]["members"][0]["original"]
+        );
+        let now = current(&m);
+        assert_eq!(now.0, head.0 + 1);
+        assert_eq!(project(&now.1, &y), project(&initial.1, &y));
+        assert_eq!(
+            project(&now.1, &x)["versions"].as_array().unwrap().len(),
+            if archived { 2 } else { 3 }
+        );
+        assert_eq!(manifests(&m, &saved), old);
+    }
+}
+
+struct UnavailableImage<'a> {
+    host: StdioServer,
+    hit: &'a std::cell::Cell<bool>,
+}
+impl Transport for UnavailableImage<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, v: Value) -> std::io::Result<()> {
+        if v["method"] == "fs/readFile" {
+            self.hit.set(true);
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.host.send(v)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.host.receive()
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.host.take_frame()
+    }
+    fn close(&mut self) {
+        self.host.close()
+    }
+}

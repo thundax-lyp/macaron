@@ -403,6 +403,7 @@ impl Context<'_> {
         } else {
             Protection::Plain
         };
+        let mut archived_images = None;
         let mut changes = vec![];
         let mut reviews = vec![];
         let mut summary = vec![];
@@ -476,7 +477,14 @@ impl Context<'_> {
             };
             let snapshot = Uuid::new_v4();
             let request = self.request(scope, snapshot, generation)?;
+            if self.archive.is_some() && !self.paths.is_empty() {
+                if !gaps.is_empty() || moved_out {
+                    return None;
+                }
+                archived_images = Some(uploads::archive_index(store, old.as_ref()?, self.paths)?);
+            }
             let mut uploads = uploads::Selected {
+                archived: archived_images.as_ref(),
                 paths: self.paths,
                 client: &client,
                 excluded: [self.source, self.root, self.dir, &self.home.join(".codex")],
@@ -484,7 +492,10 @@ impl Context<'_> {
             };
             let media = media_preview::with_uploads(&p.threads, &mut uploads).ok()?;
             let allow = |e: &Expected| {
-                (e.position.kind == crate::assets::Kind::Inline || policy == "original")
+                (e.position.kind == crate::assets::Kind::Inline
+                    || policy == "original"
+                    || (archived_images.is_some()
+                        && e.position.kind == crate::assets::Kind::LocalImage))
                     && media
                         .resources()
                         .iter()
@@ -622,9 +633,26 @@ impl Context<'_> {
         }
         let current = || {
             let (p, g) = self.capture(&client, &ids, all)?;
-            (source_stamp == fingerprint(self.source).ok()?
-                && observed == self.signature(&p, &g)?)
-            .then_some(())
+            if source_stamp != fingerprint(self.source).ok()?
+                || observed != self.signature(&p, &g)?
+            {
+                return None;
+            }
+            if let Some(index) = &archived_images {
+                let mut uploads = uploads::Selected {
+                    archived: Some(index),
+                    paths: self.paths,
+                    client: &client,
+                    excluded: [self.source, self.root, self.dir, &self.home.join(".codex")],
+                    live: self.valid,
+                };
+                for (position, (name, _)) in index {
+                    uploads
+                        .read(position, name, crate::assets::MAX_BYTES)
+                        .ok()?;
+                }
+            }
+            Some(())
         };
         current()?;
         let task = Task {
