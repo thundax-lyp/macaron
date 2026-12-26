@@ -642,3 +642,92 @@ fn git_anonymous_probe() {
         );
     }
 }
+
+#[path = "../../tests/s3_service.rs"]
+mod s3_service;
+#[test]
+#[ignore = "requires MACARON_RUSTFS and Chromium"]
+fn s3_handoff() {
+    isolated("s3_handoff", |h| {
+        let service = s3_service::Service::start();
+        let sample = service.secret.clone();
+        let v = Memory::default();
+        let t = Target::new(
+            "s3",
+            &[&service.bucket, "us-east-1", &service.url, "private"],
+        )
+        .unwrap();
+        let endpoint =
+            macaron_core::s3::Endpoint::new(&service.bucket, "us-east-1", &service.url, "private")
+                .unwrap();
+        assert!(!endpoint.verify(&h.0.join("home"), &t, b"wrong:invalid"));
+        let url = RefCell::new(String::new());
+        for action in ["update", "cancel", "reuse", "revoke"] {
+            let before = h.binding();
+            let verify = |_: &Target, value: &[u8]| {
+                closed(&url.borrow());
+                endpoint.verify(&h.0.join("home"), &t, value)
+            };
+
+            let r = operate(
+                Maintenance {
+                    target: &t,
+                    vault: &v,
+                    verify: if action == "revoke" {
+                        None
+                    } else {
+                        Some(&verify)
+                    },
+                },
+                TTL,
+                |u, g, _| {
+                    *url.borrow_mut() = u.to_owned();
+                    let mut child = h
+                        .command("node")
+                        .arg("../../scripts/tests/credential.mjs")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .unwrap();
+                    let mut input = child.stdin.take().unwrap();
+                    input
+                        .write_all(
+                            serde_json::json!([u, g, action, sample])
+                                .to_string()
+                                .as_bytes(),
+                        )
+                        .unwrap();
+                    drop(input);
+                    let out = child.wait_with_output().unwrap();
+                    assert!(
+                        out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
+                        "browser {action}"
+                    );
+                    true
+                },
+            );
+            closed(&url.borrow());
+            assert!(before == h.binding());
+            if action == "cancel" {
+                assert!(r.unwrap_err().contains("取消"))
+            } else {
+                assert_eq!(r, Ok(action != "revoke"))
+            }
+            assert!(
+                v.read(&t).unwrap().as_deref()
+                    == if action == "revoke" {
+                        None
+                    } else {
+                        Some(sample.as_bytes())
+                    }
+            );
+        }
+
+        let list = service.request("GET", "?list-type=2");
+        assert_eq!(list.0, 200);
+        assert!(String::from_utf8(list.1)
+            .unwrap()
+            .contains("<KeyCount>0</KeyCount>"));
+    });
+}

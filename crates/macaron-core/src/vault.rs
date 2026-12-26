@@ -388,3 +388,7 @@ pub fn manage<T>(
 #[cfg(test)]
 #[path = "vault_tests.rs"]
 mod tests;
+
+pub(crate) fn credential(t: &Target) -> Result<Vec<u8>> {
+    STORE.with_borrow(|store| store.read(t)?.ok_or(crate::credential::MISSING))
+}

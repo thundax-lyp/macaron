@@ -8,6 +8,7 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
+| CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | macOS S3 CLI 和 Core | 已测子项通过 | 受阻 | [S3 隔离服务](#s3-隔离服务-2026-12-27)与[探测和正式批次复验](#s3-探测与正式批次复验-2026-12-27) | 系统库、加密、其他服务与三端组合待验 |
 | CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | Mac Git CLI、Core | 已测子项通过 | 受阻 | [Git 专用仓库](#git-专用仓库-2026-12-26)和[批次与匿名探测复验](#git-批次与匿名探测复验-2026-12-26) | 远端认证、加密组合与跨端验收 |
 | CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
 | CFG-01-02 | macOS 本机 RPC | 通过 | 受阻 | [目标复验](#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12](#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。 | 补加密加入、其他存储与正式入口 |
@@ -310,3 +311,64 @@ Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 
 - `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 9 通过。
 - `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过、1 被过滤。
 - `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。
+
+## S3 隔离服务 2026-12-27
+
+### 版本与条件
+
+Mac CLI 开发验证，关联 [TEST-01](../INTEGRATION-TESTS.md#test-01-首次安装与配置)、TEST-07、TEST-34。基线 31d1c61286d0b36642879589d1f104a4099a3f93 含 #62、#63、#65、#68、#69 和 #67。相对基线的 `git diff --binary HEAD -- crates` SHA-256 为 6a8ce67b7210a15d1875a1fa09f1caf13400c298158d9b7a600fec22fc555adc。新增生产 867 行含清单、测试 728 行，另计 Cargo.lock。debug macaron SHA-256 为 a01b396d7b8afc3011ac3177063017489e0f72cac757313dca5cdd18dc431144，projects 测试程序为 9782cdf636117c955b7cfb3dc055fd3c0e06e20938e7082e67b0104197aa885e。
+
+macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113、curl 8.7.1。MinIO 镜像不可用，改用本机 RustFS 1.0.7，程序 SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef。启动预检只见 127.0.0.1 监听，未授权请求返回 403。每个样本使用[独立临时服务](../../../crates/tests/s3_service.rs)、动态回环端口、临时桶、合成访问键、私有 HOME 和临时 CODEX_HOME，无真实云账号。官方宿主只经 stdio RPC 使用合成会话。
+
+### 场景与独立读回
+
+| 断言 | 操作与预期 | 实测 |
+|---|---|---|
+| CFG-01-01～02 | [Core](../../../crates/macaron-core/src/s3_tests.rs) 区分缺桶、无权、空桶、未知内容，拒绝穿越及不支持条件写的目标 | 缺桶和错误授权分别返回不存在与拒绝。空前缀下加入未知文件后拒绝，HEAD 仍为 404。移走合成文件后初始化。回环转发器对条件探测返回 501，未进入提交回调，直连服务列桶仍为空。不同前缀 dev/a、dev/ab 的相邻哨兵在两版恢复后仍为原状态及字节 |
+| CFG-02-03、CFG-01-01 | [凭证交接](../../../crates/macaron-cli/tests/credential_handoff.rs) 先保存 Local 默认配置，独立进程和 Chromium 页面交接合成凭证 | 错误凭证验证失败。更新、取消、复用、撤销分别核对内存库，页面关闭后才验证。每次经新 CLI 进程及本机配置、身份文件复核默认绑定不变。列桶为零。另在 CLI dispatch 子进程用缺凭证和错误凭证执行非交互 setup，均退出 1，分别报告缺少授权与拒绝 |
+| BKP-01-01 | [官方宿主](../../../crates/macaron-cli/tests/projects/s3.rs) 在同一线程追加两轮并依次备份，断开来源后各用新设备加入并恢复一版 | 两个不同快照。curl 独立取 HEAD、清单和设备引用，版本依次为 1、2。来源目录改名后，两组新 HOME 读回相同数据集、不同设备。未映射时拒绝，映射后预览分别为 2、4 条消息，确认恢复成功。重启后 thread/read 核对目标项目及新线程，原生旧轮为空。resume 后新增一轮，合成服务收到的上下文分别只有首轮和前两轮，顺序和新输入均匹配。两次恢复未移动 HEAD |
+| REL-02-01、REL-02-05 | 对真实服务转发请求并断开第二次对象上传，另在清单上传完毕、提交前中止，竞争更新同一设备引用 | 两次中断均未改变原 HEAD，新视图无候选引用。两客户端从同一父版本开始，胜者先提交，落后者条件写拒绝。独立 GET 与胜者 HEAD 相同，重新打开引用只读到胜者对象 |
+| REL-02-01、REL-02-05 | 服务接受 HEAD 后抛弃 HTTP 200 响应。另模拟本地最终回执未落盘 | 回环转发器观察到初始化与发布各一次 HEAD PUT。直连服务查到版本 1 和预期对象。CLI 两版均重放原确认，第二版先移除合成 Macaron 日志末尾成功帧。新子进程复用原快照，changed 为 false，HEAD 不变。预览和重放附加 Local 专属图片路径均拒绝，published 为 false |
+
+### 命令与结果
+
+根目录设置 PATH 首项为 /Volumes/storage/utm-data/setup/macaron-ci/bin，LA03_CODEX 指向其中的 codex 0.180.0，LA12_CLI 指向 crates/target/debug/macaron，MACARON_HEADLESS_SHELL 指向本机 Chrome，MACARON_RUSTFS 指向上述临时程序。每条命令另设临时 CODEX_HOME。进入 crates 后执行以下命令。
+
+- `cargo test --locked -p macaron-core --lib s3:: -- --include-ignored --test-threads=1` 最终 3 通过、22 过滤。首次编译发现条件探测闭包引用生命周期错误，修正后通过。末次仅追加未知非空桶断言，以下 CLI 和凭证样本沿用相同产品代码。
+- `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 10 通过，含 S3 临时页及默认绑定对照。
+- `cargo test --locked -p macaron-cli --test projects s3_restore -- --ignored --test-threads=1` 1 通过、21 过滤。首次测试宏构造失败，修正后误将非交互与确认合用，实测退出 2。拆开缺凭证非交互路径与交互确认后通过。CLI 子进程直接调用正式 dispatch，仅将系统凭证库替换为内存库，凭证通过匿名管道交接。
+- `cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip ::driver --skip project_hundred --test-threads=1` 18 通过、4 过滤，覆盖 Git、Local、加密、媒体和 S3。reopen 子进程两次各 1 通过，两个 driver 由对应父用例驱动。未重跑独立百线程容量样本。
+- 根目录 `pnpm run ci` 退出 0，含 Rust 格式、检查、Clippy、构建与测试。Rust 255 通过、0 失败、28 默认忽略，5 个零测试目标。TypeScript 32 通过、0 失败，含隔离 Chromium。上述补跑单列，不累加。
+
+### 限制与复验
+
+仅 macOS → macOS 两个独立目标的本机开发样本。Linux、Windows 尚未执行，Chromium UI 仅 Mac 适用。中间六组与最终九组正式组合未验。未使用真实用户数据、真实系统凭证条目或云账号。未验 Skill、业务 RPC、其他 S3 实现、生产 TLS 端点、真实模型及断电恢复。开发版只接明文、单对象上传及指定版本恢复，未验证加密 S3、分片、双向同步或跨设备回源。故障转发器只改变指定请求或响应，数据由真实服务存储。条件探测不能证明任意服务都满足原子写和一致读取要求。
+
+## S3 探测与正式批次复验 2026-12-27
+
+### 版本与问题复现
+
+沿用[首轮](#s3-隔离服务-2026-12-27)的隔离环境、宿主、工具、业务场景和限制。针对首轮独审指出的探测响应丢失及三组证据缺口，先在 191f66002f504a320efed63c5cb601ae6325d592 增加反例。首次探测 PUT 已收到服务的 200，代理丢弃响应后直连 LIST 仍非空，wire_faults 失败 1 项。第二版发布后重新提交第一版确认，CLI 退出 1，s3_restore 失败 1 项。首轮只覆盖同一版本的重放，不能据此推断已有更新版本时的行为。
+
+修正探测查证、条件删除及旧批次回执。相对 191f660 的 `git diff --binary HEAD -- crates` SHA-256 为 a0b36b2ac3baa529323be85971c9d09fc0ec6deef3e2199d16a91a9989f6ee9c，相对 31d1c61286d0b36642879589d1f104a4099a3f93 的同范围摘要为 43de82df7ebe3a5655b666b1af69a51403508069b28fe29dcf7cc7e830cfe056。相对主线新增生产 911 行、测试 1007 行，另计锁文件。debug macaron SHA-256 为 be68ec47d01df6515bc9866212f902163afa54db640ed98f029d03f28fdd1b19，projects 为 362b9885d2fbcd4da683ec43c21ea7d33682d0deb5787aeb8bfe8eba02fb5454。
+
+### 故障注入与读回
+
+[回环代理](../../../crates/tests/s3_proxy.rs)在内存转发签名请求。下表用 A1、A2、B1、B2 代指四个独立快照 ID。A 为正常发布端，B 为竞争端。读回使用独立 curl 请求、未经过代理的客户端、Macaron 自有日志及官方宿主 RPC。
+
+| 场景与预期 | 操作与实测 |
+|---|---|
+| CFG-01-02 首次写成功但响应丢失，清理仅限本次探测 | [wire_faults](../../../crates/macaron-core/src/s3_tests.rs) 丢弃首个探测 PUT 的 HTTP 200。本次未发布，独立 GET HEAD 返回 404，直连 LIST 的桶、前缀和零条目检查通过。同一前缀再次连接并初始化成功，HEAD 可读。相邻前缀的哨兵状态与字节不变。探测 DELETE 均携带 If-Match |
+| CFG-01-02 不能确认归属时保留现场 | 另一次丢弃首次 200，并在回读时返回异于本次随机内容的对象。返回可能残留错误，未发 DELETE。直连 LIST 探测子前缀为 1 项，原 HEAD 和相邻哨兵不变。测试结束随隔离实例销毁 |
+| REL-02-05 上传中断及候选不可见 | [正式 CLI 样本](../../../crates/macaron-cli/tests/projects/s3.rs) 在 A1 后加入 B。B1 第二个对象 PUT 在转发前断开。CLI 退出 1，日志失败帧导出 B1，HEAD 仍指向 A1。B 重新预览并单独确认生成 B2，B2 与 B1 不同。B2 清单已写、HEAD PUT 尚未转发时，独立读取候选清单，发现 B2 对应设备的第 1 代完成记录，已发布 HEAD 仍未变 |
+| REL-02-01、REL-02-05 竞争与响应丢失 | 暂停 B2 时发布 A2。RustFS 返回 200，代理丢弃该响应。A 读回核实成功，CLI 退出 0。放行 B2 后实收 412，CLI 退出 1，日志拒绝帧的 ID 等于此前待发帧的 B2。HEAD 与 A2 胜出时逐字节相同，独立读取发布清单只有 A1、A2 两条完成记录，代次、设备、快照及清单摘要与各次回执一致，设备引用版本从 1 前进到 2 |
+| BKP-01-01、REL-02-05 恢复边界 | 独立观察端在 B1 中断后、B2 暂停时分别请求对应 ID，竞争结束后再次请求两个 ID。四次映射恢复均退出 1，无确认和目标线程。每次另起宿主枚举活动及归档线程，两者均为空。断开来源后分别从两个新设备恢复 A1、A2，重启和合成请求的上下文顺序断言与首轮一致 |
+| REL-02-01、REL-02-05 已有新版时查证旧批次 | 按首轮方式移除 A2 最后成功帧后重放 A2，返回同一 ID。随后重放 A1，退出 0，返回 A1 且 changed 为 false。前后日志、HEAD 和设备引用字节不变。代理在 A 端累计只见 3 次 HEAD PUT，分别为初始化、A1 和 A2 |
+
+### 命令与边界
+
+沿用首轮环境变量。曾因跨模块调用私有测试方法导致编译失败，改用观察端的官方 thread/list 直接检查活动及归档线程。进入 crates 执行 `cargo test --locked -p macaron-cli --test projects s3_restore -- --ignored --test-threads=1`，最终 1 通过、21 过滤。该用例及 Core 故障样本三端业务预期一致，当前仅 macOS 开发复验。
+
+复跑首轮列出的 projects 串行命令，18 通过、4 过滤，另有 reopen 子进程两次各 1 通过。相同过滤原因，未跑百线程容量。credential_handoff 全量补跑 10 通过，覆盖 CFG-02-03 及临时页回归。Core s3:: 补跑 3 通过、22 过滤。根目录 `pnpm run ci` 退出 0，Rust 255 通过、0 失败、28 默认忽略、5 个零测试目标，TypeScript 32 通过、0 失败，含隔离 Chromium。专项补跑不计入 CI 数量。
+
+CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01 和 REL-02-05 本轮所测子项通过。正式验收仍受阻，未扩大到其他系统、云服务或个人凭证库。探测归属不明样本由代理替换回读内容，未模拟生产存储故障或证明所有 S3 服务的条件删除语义。
