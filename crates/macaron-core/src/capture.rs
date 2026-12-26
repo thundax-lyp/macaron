@@ -611,6 +611,30 @@ impl<T: Transport> Client<T> {
         }
         self.observed(project, authorize)
     }
+    // Same-device restore only checks membership. Never fetch other histories.
+    pub(crate) fn verify_unassigned(&self, thread: &str) -> Checked<()> {
+        let mut found = false;
+        for archived in [false, true] {
+            let filter = json!({
+                "projectId": null, "includedThreadIds": [thread],
+                "archived": archived, "modelProviders": [], "sourceKinds": SOURCES
+            });
+            for row in self.pages("thread/list", filter)? {
+                if id(&row)? == thread {
+                    member(&row, UNASSIGNED)?;
+                    if found {
+                        return Err(Gap::WrongIdentity);
+                    }
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return Err(Gap::WrongIdentity);
+        }
+        self.read_member(UNASSIGNED, thread, false)?;
+        Ok(())
+    }
     pub(crate) fn unassigned(&self, authorize: impl Fn(&Value) -> Checked<()>) -> Checked<Project> {
         self.observed(UNASSIGNED, authorize)
     }

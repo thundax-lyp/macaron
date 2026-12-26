@@ -1846,3 +1846,141 @@ fn multi_root_and_default() {
     }
     assert!(before == files(&a.store));
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn same_device_default() {
+    let tmp = temp();
+    let (m, mut s, target, _) = Machine::new(&tmp.0);
+    let free = add(&mut s, 2, &m.root, &Value::Null);
+    drop(s);
+    let saved = m.confirm(
+        &["backup", "--project", "default", "--redaction", "original"],
+        "original",
+    );
+    let rows = manifests(&m, &saved);
+    let snap = text(&rows[0]["snapshot"]);
+    let map = format!("default={}", m.root.display());
+    let args = [
+        "restore",
+        "--snapshot",
+        snap,
+        "--thread",
+        text(&free),
+        "--map",
+        &map,
+    ];
+    fs::write(m.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    let before = files(&m.store);
+    let first = m.confirm(&args, "restore");
+    let id = &first["data"]["targetThreadId"];
+    assert_ne!(id, &free);
+    assert_eq!(first["data"]["association"], "verified");
+    let intents = files_for_intent(&m.home);
+    let created: Vec<_> = intents
+        .iter()
+        .filter(|(p, _)| p.extension().is_some_and(|e| e == "created"))
+        .collect();
+    assert_eq!(created.len(), 1);
+    assert_eq!(&serde_json::from_slice::<Value>(created[0].1).unwrap(), id);
+    let retry = m.confirm(&args[..5], "restore");
+    assert!(intents == files_for_intent(&m.home));
+    assert_eq!(retry["data"]["reused"], true);
+    assert_eq!(&retry["data"]["targetThreadId"], id);
+    let mut h = m.start();
+    let read = rpc(
+        &mut h,
+        10,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":false}),
+    );
+    assert_eq!(read["thread"]["projectId"], target);
+    assert_eq!(read["thread"]["cwd"], json!(m.root));
+    let src = rpc(
+        &mut h,
+        11,
+        "thread/read",
+        json!({"threadId":free,"includeTurns":false}),
+    );
+    assert_eq!(src["thread"].get("projectId"), Some(&Value::Null));
+    rpc(
+        &mut h,
+        20,
+        "thread/resume",
+        json!({"threadId":id,"projectId":target,"cwd":m.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    turn(&mut h, 21, id, "SAME_DEVICE");
+    drop(h);
+    let mut h = m.start();
+    for archived in [false, true] {
+        let page = rpc(
+            &mut h,
+            12 + u64::from(archived),
+            "thread/list",
+            json!({"projectId":target,"archived":archived,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":50}),
+        );
+        assert!(page["nextCursor"].is_null());
+        assert_eq!(
+            page["data"].as_array().unwrap().len(),
+            usize::from(!archived)
+        );
+        if !archived {
+            assert_eq!(&page["data"][0]["id"], id);
+        }
+    }
+    assert!(before == files(&m.store));
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn same_device_default_moved() {
+    let tmp = temp();
+    let (m, mut s, target, _) = Machine::new(&tmp.0);
+    let free = add(&mut s, 2, &m.root, &Value::Null);
+    let rows = manifests(
+        &m,
+        &m.confirm(
+            &["backup", "--project", "default", "--redaction", "original"],
+            "original",
+        ),
+    );
+    let map = format!("default={}", m.root.display());
+    let args = [
+        "restore",
+        "--snapshot",
+        text(&rows[0]["snapshot"]),
+        "--thread",
+        text(&free),
+        "--map",
+        &map,
+    ];
+    let permit = answer(&m.run(&args, 1), 0, "restore");
+    rpc(
+        &mut s,
+        5,
+        "thread/metadata/update",
+        json!({"threadId":free,"projectId":target}),
+    );
+    let read = rpc(
+        &mut s,
+        6,
+        "thread/read",
+        json!({"threadId":free,"includeTurns":false}),
+    );
+    assert_eq!(read["thread"]["projectId"], target);
+    drop(s);
+    let before = files(&m.store);
+    m.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 1);
+    assert!(files_for_intent(&m.home).is_empty());
+    assert!(before == files(&m.store));
+    let mut h = m.start();
+    let page = rpc(
+        &mut h,
+        7,
+        "thread/list",
+        json!({"projectId":target,"archived":false,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":50}),
+    );
+    assert!(page["nextCursor"].is_null());
+    assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(page["data"][0]["id"], free);
+}

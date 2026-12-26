@@ -1113,6 +1113,12 @@ impl Restore<'_> {
                 client.projects(self.host.to_str()?, 100, cursor).ok()
             })?;
             if p.proof.version.device == p.binding["setup"]["device"] {
+                if p.proof.sync == directory::DEFAULT {
+                    if p.proof.native != crate::capture::UNASSIGNED {
+                        return None;
+                    }
+                    return client.verify_unassigned(self.replica.thread).ok();
+                }
                 let live = client
                     .inspect(
                         "thread/read",
