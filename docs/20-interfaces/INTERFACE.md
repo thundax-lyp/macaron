@@ -4,7 +4,13 @@
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
-开发版 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。当前仅支持撤销该目标的本机授权，不能更新或复用未经验证的秘密。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
+加密 Local 开发入口与 [CFG-03 实测范围](../40-readiness/evidence/CFG-03-VERIFICATION.md)如下。
+
+- `macaron setup --storage local --path <directory> --encrypted true` 预览空库创建或已有加密库加入。沿用 Local 目录检查和五分钟 `--confirm <id>=save`。确认后在临时本机页输入至少 12 个字符的新密码、重复密码并确认已另存恢复密钥，或在加入时输入现有密码或勾选恢复密钥。页面关闭后再次核验候选。仅保存本机配置，不继承发布者的设备、项目和许可。与明文配置不可互换。
+- `setup --json` 显示 encrypted 和本机绑定，不能证明当前可解锁。绑定、正式备份、快照恢复、列表及线程读取可追加 `--unlock`，在本机页仅解锁本次默认仓库。每次确认重跑均需解锁。新机先加入，再绑定本机目标并按原有恢复流程独立确认。加密副本须先设为默认库。禁止用参数、模型或 JSON 回传密码及恢复密钥。
+- `setup --storage local --path <directory> --credentials --vault-action <remember|change|forget>` 仅维护当前加密目标。页面单独确认。remember 校验后将主密钥存入本机系统凭证库并读回，change 用密码或恢复密钥验证后更新密码封装，forget 清除本机自动解锁并核对缺失。成功时 data.action 为操作名。改密保留其他既有授权、恢复密钥和旧副本。无凭证时非交互操作暂停，禁止自动转明文。交互开页与非交互参数互斥。撤销冻结恢复的本机阅读许可无需解密正文。
+
+开发版 Git、S3 的 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。当前仅支持撤销该目标的本机授权，不能更新或复用未经验证的秘密。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
 
 Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
 
@@ -218,7 +224,7 @@ macaron
 | `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
 | `setup` 设置偏好 | `--encrypted true` 或 `false` 用于新仓库。独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。已有仓库不隐式改密或降级 |
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
-| `setup --credentials` | 仅开启凭证页面。用户在页面选择解锁、用恢复密钥重设密码、改密或启停本机自动解锁。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
+| `setup --credentials` | 加密 Local 开发版须同时指定目标与 `--vault-action`，单次解锁用业务命令的 `--unlock`。长期契约仅开启凭证页面。用户在页面选择解锁、用恢复密钥重设密码、改密或启停本机自动解锁。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |
 | `server [--port <1..65535>]` | 启动前台本机 Web 和 JSON-RPC，默认动态端口，仅环回监听。进程退出即停止，不接受业务确认参数 |
 

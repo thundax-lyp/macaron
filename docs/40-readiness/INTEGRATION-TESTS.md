@@ -198,7 +198,9 @@ Local CLI 补测同时覆盖 TEST-03、TEST-37。macOS、Linux、Windows 使用�
 
 ## TEST-02 加密和凭证生命周期
 
-**受控** · BASIC、SENSITIVE · 关联 CFG-03-01～02、CFG-02-01、AUT-02-03、QRY-04-02
+**受控** · BASIC、SENSITIVE · 关联 CFG-03-01～03、CFG-02-01、AUT-02-03、QRY-04-02
+
+三端均运行 [Core 格式与范围](../../crates/macaron-core/src/vault_tests.rs)和[隔离宿主](../../crates/macaron-cli/tests/projects/encrypted.rs)。预期两种凭证分别在新设备断源恢复、重启续聊。错误输入或损坏密文不建恢复意图，旧句柄、续页和图片在锁定后拒读，冻结仍可撤销本机许可且不重注。临时页 Chromium 仅 Mac 执行。内存凭证适配器结果与以下正式系统库验收分列。
 
 使用独立系统凭证库和两个干净客户端。凭证通过专用输入通道提供，泄露检查仅记录是否命中。
 

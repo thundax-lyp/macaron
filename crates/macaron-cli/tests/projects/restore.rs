@@ -1,3 +1,5 @@
+#[path = "encrypted.rs"]
+mod encrypted;
 // macOS/Linux/Windows: same CLI, two independent homes, no source RPC after copy.
 use super::*;
 struct Machine {
