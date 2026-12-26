@@ -40,7 +40,7 @@
 
 [主线整合专项复验](RST-04-VERIFICATION.md#8-2026-12-27-主线整合专项复验) 仅计 macOS 开发补证。
 
-[M1 正式验收](RST-04-VERIFICATION.md#7-2026-12-26-m1-正式验收) 已执行 3/6 组，整体受阻。
+[M1 修复候选复验](RST-04-VERIFICATION.md#13-2026-12-27-m1-修复候选复验) · 同版标题风险旧版 14/16、修复版 16/16，含两端 326 项清单及 S3 补验。Local 3/6，Windows 受阻。保留[旧候选正式验收](RST-04-VERIFICATION.md#7-2026-12-26-m1-正式验收)。
 
 [PR 62 返修复验](RST-04-VERIFICATION.md#6-2026-12-26-pr-62-返修复验) · [原始条目和旧版重放复验](RST-04-VERIFICATION.md#5-2026-12-26-原始条目和旧版重放复验) · [加入与切换复验](RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [原文许可和冻结撤权复验](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验) · [RST-04 正式 Local 旧版恢复与重启续聊](RST-04-VERIFICATION.md) · macOS CLI，含 BKP-01、SEC-03、RST-01～03 和 BND-03 的开发断言。
 
