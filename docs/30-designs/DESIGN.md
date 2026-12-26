@@ -53,6 +53,10 @@ Sync Core
 
 ### 开发版 Local 路径
 
+[存储探测](../../crates/macaron-core/src/storage.rs)要求读取、写入和条件发布能力齐备。只有成功枚举为空才允许初始化。已有目标须核对 repository 引用版本、规范 UUID 和对应版本 1 明文元数据。加密标记只用于拒绝降级。元数据识别不证明历史完整或授予来源权限。
+
+[CLI 配置](../../crates/macaron-core/src/setup.rs)在 HOME、配置目录和目标锁下复核确认范围。设备身份仅从本机独立读取。首库保留 v2 配置及原文件名。其他库用 v3 保存首库 UUID，comparison、offline.json、publication.journal 以当前数据集 UUID 为后缀，项目映射沿用设备和数据集命名空间。路径由本机固定文件名和解析后的 UUID 生成。准备新密钥及候选文件后重读仓库和身份，最后原子替换 setup.json。提交前失败时保留原指针，可能留下未启用的准备文件。提交后目录刷盘异常须读回，不能把它当作回滚。读取方持配置锁，已固定的作用域在切换后须重新匹配。
+
 [CLI 分派](../../crates/macaron-cli/src/main.rs)将 Unix 的备份和指定快照查阅交给[本地适配器](../../crates/macaron-cli/src/archive.rs)。预置路径复用私有配置、设备身份和授权范围，无需启动本项目的 Sync App Server。正式 setup 的单项目发布另经 [Selection::backup](../../crates/macaron-core/src/backup/formal.rs) 复核绑定、预览及确认。发布回执不授予 CLI 离线查阅权限。正式配置另由用户确认阅读许可。
 
 [Local 数据会话 v1](../20-interfaces/INTERFACE.md#local-数据会话-v1) 使用独立监听器。原生启动方指定项目、目标及操作集合。Core 固定本机用户、设备、身份目录、数据集、目标目录和项目绑定，每帧重新校验，备份在锁内再核对。环回连接使用持有者令牌，不根据客户端自报身份授权。配置服务无法签发数据会话。Parent 许可覆盖已接收操作到写回结束，启动方负责关停监听。

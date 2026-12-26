@@ -47,6 +47,66 @@ fn sync(file: &File) -> Result<()> {
     }
     file.sync_all().map_err(|_| STATE)
 }
+
+fn uuid(v: &Value) -> Option<Uuid> {
+    Uuid::parse_str(v.as_str()?).ok().filter(|id| !id.is_nil())
+}
+fn primary(c: &Value) -> Option<Uuid> {
+    match c["version"].as_u64()? {
+        2 => uuid(&c["dataset"]),
+        3 => uuid(&c["primary"]),
+        _ => None,
+    }
+}
+fn config(first: Uuid, target: &Path, directory: [u64; 2], dataset: Uuid, device: Uuid) -> Value {
+    let mut c = json!({"version":2,"target":target,"directory":directory,"dataset":dataset,"encrypted":false,"device":device,"bound":false,"redaction":"mask"});
+    if first != dataset {
+        c["version"] = json!(3);
+        c["primary"] = json!(first);
+    }
+    c
+}
+pub(crate) fn expected(
+    c: &Value,
+    target: &Path,
+    directory: [u64; 2],
+    dataset: Uuid,
+    device: Uuid,
+) -> Option<Value> {
+    Some(config(primary(c)?, target, directory, dataset, device))
+}
+pub(crate) fn state_path(dir: &Path, c: &Value, name: &str) -> Option<std::path::PathBuf> {
+    let id = uuid(&c["dataset"])?;
+    Some(if primary(c)? == id {
+        dir.join(name)
+    } else {
+        dir.join(format!("{name}-{id}"))
+    })
+}
+pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
+    if c["version"] == 3 {
+        state_path(dir, c, "comparison")
+    } else {
+        Some(dir.join("comparison"))
+    }
+}
+
+#[derive(Default)]
+pub struct Preview {
+    pub existing: Option<Uuid>,
+    pub previous: Option<Uuid>,
+}
+/// Only the CLI can explicitly request a join or a switch.
+pub fn configure_local(
+    home: &Path,
+    source: &Path,
+    target: &Path,
+    answer: Option<&str>,
+    key: Comparison,
+    preview: &mut Preview,
+) -> Result<Outcome> {
+    configure_inner(home, source, Some(target), answer, key, None, Some(preview))
+}
 pub enum Outcome {
     Empty,
     Candidate(String),
@@ -60,7 +120,7 @@ pub fn configure(
     answer: Option<&str>,
     key: Comparison,
 ) -> Result<Outcome> {
-    configure_inner(home, source, requested, answer, key, None)
+    configure_inner(home, source, requested, answer, key, None, None)
 }
 
 /// Supply a freshly enumerated native candidate. With sync set, only verify
@@ -175,7 +235,7 @@ fn selected(
     choice: Selection<'_>,
     guard: File,
 ) -> Result<Outcome> {
-    match configure_inner(home, source, None, None, key, Some((choice, guard)))? {
+    match configure_inner(home, source, None, None, key, Some((choice, guard)), None)? {
         Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
         result => Ok(result),
     }
@@ -188,6 +248,7 @@ fn configure_inner(
     answer: Option<&str>,
     key: Comparison,
     selection: Option<(Selection<'_>, File)>,
+    preview: Option<&mut Preview>,
 ) -> Result<Outcome> {
     let home_lock = lock(home).map_err(|error| match error {
         UNSAFE => "HOME 须为当前用户所有的规范绝对目录，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。请使用独立的私有 HOME。",
@@ -226,9 +287,6 @@ fn configure_inner(
         return Ok(Outcome::Legacy);
     }
     let saved = if config_lock.is_some() && !absent(&path)? {
-        if answer.is_some() {
-            return Err(STALE);
-        }
         Some(read_setup(&path)?)
     } else {
         if config_lock.is_some() && !open(&dir)?.is_empty().map_err(|_| STATE)? {
@@ -236,28 +294,34 @@ fn configure_inner(
         }
         None
     };
-    let target = match &saved {
-        Some(c) => {
-            let p = Path::new(c["target"].as_str().ok_or(STATE)?);
-            if requested.is_some_and(|r| r.as_os_str() != p.as_os_str()) {
-                return Err(STALE);
-            }
-            p
+    let previous = if let Some(c) = &saved {
+        let p = Path::new(c["target"].as_str().ok_or(STATE)?);
+        let dataset = uuid(&c["dataset"]).ok_or(STATE)?;
+        let device = uuid(&c["device"]).ok_or(STATE)?;
+        let recorded: [u64; 2] =
+            serde_json::from_value(c["directory"].clone()).map_err(|_| STATE)?;
+        if expected(c, p, recorded, dataset, device).as_ref() != Some(c) {
+            return Err(STATE);
         }
-        None => match requested {
-            Some(p) => p,
-            None => return Ok(Outcome::Empty),
-        },
+        Some((p, dataset, device))
+    } else {
+        None
     };
+    let Some(target) = requested.or_else(|| previous.map(|v| v.0)) else {
+        return Ok(Outcome::Empty);
+    };
+    let switching = previous.is_some_and(|v| v.0.as_os_str() != target.as_os_str());
+    if switching && preview.is_none() {
+        return Err(STALE);
+    }
     let (mut local, guard) = checked_target(home, source, target)?;
 
     target.to_str().ok_or(UNSAFE)?;
     let target_id = handle_id(&guard)?;
-    let config = |dataset: Uuid, id: Uuid| json!({"version":2,"target":target,"directory":target_id,"dataset":dataset,"encrypted":false,"device":id,"bound":false,"redaction":"mask"});
-    let verify = |store: &Local, dataset: Uuid, id: Uuid| -> Result<Outcome> {
+    let verify = |store: &Local, dataset: Uuid, id: Uuid, c: &Value| -> Result<Outcome> {
         ensure_files(target)?;
         let _identity_lock = lock(&identity)?;
-        ensure_file(&dir.join("comparison"))?;
+        ensure_file(&comparison_path(&dir, c).ok_or(STATE)?)?;
         ensure_files(&identity)?;
         let device = Device::open(open(&identity)?).map_err(|_| STATE)?;
         let (object, bytes) = metadata(dataset);
@@ -269,7 +333,7 @@ fn configure_inner(
         {
             return Err(STATE);
         }
-        key(&dir, owner, false, &config(dataset, id)).ok_or(STATE)?;
+        key(&dir, owner, false, c).ok_or(STATE)?;
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
         if let Some((choice, _)) = &selection {
@@ -289,16 +353,42 @@ fn configure_inner(
             json!({"configured":true,"storage":"local","repository":dataset,"encrypted":false,"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
-    if let Some(ref c) = saved {
-        let dataset = Uuid::parse_str(c["dataset"].as_str().ok_or(STATE)?).map_err(|_| STATE)?;
-        let id = Uuid::parse_str(c["device"].as_str().ok_or(STATE)?).map_err(|_| STATE)?;
-        if *c != config(dataset, id) {
+    if let (Some(c), Some((_, dataset, id))) = (&saved, previous) {
+        if !switching {
+            if answer.is_some() || c["directory"] != json!(target_id) {
+                return Err(STALE);
+            }
+            return verify(&local, dataset, id, c);
+        }
+        ensure_file(&comparison_path(&dir, c).ok_or(STATE)?)?;
+        key(&dir, owner, false, c).ok_or(STATE)?;
+        let _lock = lock(&identity)?;
+        ensure_files(&identity)?;
+        if Device::open(open(&identity)?)
+            .map_err(|_| STATE)?
+            .source()
+            .id()
+            != id
+        {
             return Err(STATE);
         }
-        return verify(&local, dataset, id);
     }
-    if !local.is_empty().map_err(|_| ACCESS)? {
-        return Err("目录非空，可能为锁定仓库或未知数据。请另选空目录，已有仓库须先验证并解锁。");
+    use crate::storage::{probe, Repository};
+    let existing = match probe(&local).map_err(|_| ACCESS)? {
+        Repository::Empty => None,
+        Repository::Plain(id) if preview.is_some() => {
+            ensure_files(target)?;
+            if previous.is_some_and(|v| v.1 == id) {
+                return Err(STALE);
+            }
+            Some(id)
+        }
+        Repository::Locked => return Err("已有加密仓库处于锁定状态，无法以明文加入。"),
+        _ => return Err("目录非空，无法确认已有仓库，禁止初始化。"),
+    };
+    if let Some(p) = preview {
+        p.existing = existing;
+        p.previous = previous.map(|v| v.1);
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -306,7 +396,9 @@ fn configure_inner(
         .as_secs();
     let token = |time: u64| -> Result<String> {
         let plan = json!([
-            "local-mask-v2",
+            "local-mask-v3",
+            saved,
+            existing,
             time,
             home,
             stamp(home)?,
@@ -340,13 +432,32 @@ fn configure_inner(
         sync(&home_lock)?;
     }
     let config_lock = config_lock.ok_or(STATE)?;
-    mkdir(&identity)?;
-    let device = Device::initialize(open(&identity)?).map_err(|_| STATE)?;
-    let id = device.source().id();
-    let dataset = Uuid::new_v4();
-    let c = config(dataset, id);
-    key(&dir, owner, true, &c).ok_or(STATE)?;
-    let pending = dir.join("pending");
+    let dataset = existing.unwrap_or_else(Uuid::new_v4);
+    let (first, id) = if let Some(c) = &saved {
+        (primary(c).ok_or(STATE)?, uuid(&c["device"]).ok_or(STATE)?)
+    } else {
+        mkdir(&identity)?;
+        let device = Device::initialize(open(&identity)?).map_err(|_| STATE)?;
+        (dataset, device.source().id())
+    };
+    let c = config(first, target, target_id, dataset, id);
+    // Only the original dataset uses the unsuffixed v2 files.
+    let comparison = comparison_path(&dir, &c).ok_or(STATE)?;
+    let new = absent(&comparison)?;
+    if new
+        && switching
+        && (dataset == first
+            || !absent(&state_path(&dir, &c, "publication.journal").ok_or(STATE)?)?
+            || !absent(&state_path(&dir, &c, "offline.json").ok_or(STATE)?)?)
+    {
+        return Err(STATE);
+    }
+    key(&dir, owner, new, &c).ok_or(STATE)?;
+    let pending = if switching {
+        dir.join(format!("pending-{}", Uuid::new_v4()))
+    } else {
+        dir.join("pending")
+    };
     let mut options = File::options();
     #[cfg(unix)]
     options.mode(0o600);
@@ -365,13 +476,29 @@ fn configure_inner(
     }
     private(target)?;
     writable_local(&guard, target)?;
-    local
-        .initialize_empty(&guard, &object, &bytes)
-        .map_err(|_| STATE)?;
-    let result = verify(&local, dataset, id)?;
-    // Only the final exclusive rename commits. Preserve interrupted preparations.
-    rename_exclusive(&pending, &path).map_err(|_| STATE)?;
-    sync(&config_lock)?;
+    if existing.is_none() {
+        local
+            .initialize_empty(&guard, &object, &bytes)
+            .map_err(|_| STATE)?;
+    }
+    let result = verify(&local, dataset, id, &c)?;
+    drop(file);
+    if read_setup(&pending)? != c || directory_id(target)? != target_id {
+        return Err(STALE);
+    }
+    // Readers hold the configuration lock and resolve all files through this pointer.
+    if let Some(old) = saved {
+        if read_setup(&path)? != old {
+            return Err(STALE);
+        }
+        #[cfg(unix)]
+        fs::rename(&pending, &path).map_err(|_| STATE)?;
+        #[cfg(windows)]
+        crate::local::ntfs::replace(&pending, &path).map_err(|_| STATE)?;
+    } else {
+        rename_exclusive(&pending, &path).map_err(|_| STATE)?;
+    }
+    sync(&config_lock).map_err(|_| "配置已提交，持久化未确认，请用 setup --json 核对。")?;
     Ok(result)
 }
 

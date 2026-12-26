@@ -695,3 +695,6 @@ fn native_home_without_shell_profile() {
     assert_eq!(report["data"]["configured"], false);
     assert_eq!(tree(&site.0), before);
 }
+
+#[path = "setup/switch.rs"]
+mod switch;
