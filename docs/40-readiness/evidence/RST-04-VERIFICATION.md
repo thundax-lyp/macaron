@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-第 2～6 轮保留 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)、[加入与切换复验](#4-2026-12-26-加入与切换复验)和[阅读权限复验](#3-2026-12-26-阅读权限复验)及[原始条目和旧版重放复验](#5-2026-12-26-原始条目和旧版重放复验)及[PR 62 返修复验](#6-2026-12-26-pr-62-返修复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。M1 已执行 3/6 组，整体验收受阻。两端复验及剩余组合见[M1 正式验收](#7-2026-12-26-m1-正式验收)。
+第 2～6 轮保留 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)、[加入与切换复验](#4-2026-12-26-加入与切换复验)和[阅读权限复验](#3-2026-12-26-阅读权限复验)及[原始条目和旧版重放复验](#5-2026-12-26-原始条目和旧版重放复验)及[PR 62 返修复验](#6-2026-12-26-pr-62-返修复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。M1 已执行 3/6 组，整体验收受阻。两端复验及剩余组合见[M1 正式验收](#7-2026-12-26-m1-正式验收)。[主线整合专项](#8-2026-12-27-主线整合专项复验)仅覆盖 Mac。
 
 | 场景编号 | 条件 | 验收状态 | 本轮判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -211,3 +211,12 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 - [正式宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)覆盖 project_hundred 目标基线缺失与非回执状态不变、project_plan 受限成员与可独立准备项、restart 更换目标后旧确认失效、创建及注入丢应答冻结、仅关联修复、重复 owner 拒绝及冻结撤权。retry_pinned_version_after_publication 核对新发布使旧确认失效、固定旧版关联复用。上述故障点按端补证，跨端直接断连点为关联前。未将受控成员限制视为正式权限配置。
 - 本轮隔离目录 `ci.EBsP7s7m/cases.csv` 的 SHA-256 为 `7909a805a543d55dc587a8f111bb9dd0d4c45ade666a8b4e2c9ff87d5fb5f313`。按包、测试目标、名称对照 CI 与补测，M、L 已发现并集 294，M 适用 293、L 适用 289，均有执行证据。Windows 未发现清单，专有用例和跨平台等价验证待补，不以此数作为三端并集。M、L 分端日志为 `{macos,linux}-{ci,extra,switch,service}.log`，其他补测为 `macos-browser.log`、`linux-readonly.log`。组合以脚本名和来源、目标代号定位，darwin 表示 M，linux 表示 L。
 - 12 月 27 日 00:14 再查 Guest Agent 为 RUNNING，控制台仍为 Conn。未创建 Windows 测试用户，未执行其 CI 或三组恢复。未完成跨端全量故障点、真实活动写入排他、多根工具落点、Desktop 发现或回传。九项需求验收状态保持受阻，统计不变。矩阵明文副本已清理，待 Windows 复验的 Linux 合成样本在隔离区临时加密保存，完整性已回读，不入库。
+
+## 8. 2026-12-27 主线整合专项复验
+
+[主线 #68](https://github.com/thundax-lyp/macaron/pull/68) 变更了 Local 共用的配置、仓库打开、发布日志和恢复入口。对整合提交 `0f04d34b7e2d4f3b5dc8f7e5750d2626f6fa7e55` 做 macOS 开发补证。其 crates 与主线 `93b56fe7b296074961074f0eb2d784eb19c65eca` 一致。第 7 轮 M1 被测版本仍为 `4a3c871`，3/6、整体受阻。本轮不增加组合数。
+
+- 同第 7 轮 M 端工具版本。在独立目录解出该提交的 crates，使用独立 TMPDIR、CODEX_HOME、指定宿主、debug CLI 和回环模型。CLI SHA-256 为 `6cac2e5d0d507f65c7e78a7c47c4b50fdc64f452db9a4010c67550665f047ac7`。在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::restart offline::restore::project_plan offline::restore::retry_pinned_version_after_publication --test-threads=1`，3 通过，0 失败，13 过滤。
+- BKP-01-01、SEC-03-02、SEC-03-04、RST-01-01、RST-02-02、RST-04-01、RST-05-05、BND-03-01。上述[宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)核对遮盖仅供查询、指定遮盖拒绝、风险原文单独授权阅读且不写模型。固定可用旧版重复恢复复用 ID，RPC 读回项目和子目录，回环按序包含两轮历史及新增输入，重启读回一轮。来源推进后旧确认失效，重新确认只补关联。
+- RST-03-03、RST-04-04、REL-02-02、REL-02-03。独立执行 `node small.mjs pack`、`node verify.mjs`、`node mixed.mjs read darwin`，脚本指向本轮 debug CLI。直接核对两份发布清单各 3、4 条。断源包 SHA-256 为 `ecec323a1764ac7b74cf7395944cb3ed5f155954d59c8fef97d6ae8efc55b413`。与第 7 轮混合中断预期一致，1 项完成、1 项关联前断开、1 项缺目录。重试复用两个目标，创建和注入累计各 2，关联从 1 增至 2。两项各有唯一 owner，项目和 cwd 正确。回环收到 3 项，重启读回 1 轮，续写后重试冻结且计数未增。归档清单 SHA-256 保持 `2187445287c1e34242bd69a5df32a6302991d6caafd74747057d1422011f5d07`，已清理明文样本。
+- 证据位于 `ci.EBsP7s7m/integration.ngHxfYSa` 下的 host.log、pack.log、mixed.log 和独立 cases.csv，清单 SHA-256 为 `4fe452a36c61a1060723c123048723063dfaff6e37cc4eb612212ccc79d0f50b`。未复跑百条矩阵或其他平台，未解除 SEC-03-05 前提缺口。既有冻结版和主线 Git 证据分别保留。
