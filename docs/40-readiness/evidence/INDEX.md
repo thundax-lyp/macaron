@@ -2,6 +2,8 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[单项目查询限制](REL-02-VERIFICATION.md#23-2026-12-27-单项目查询限制) · REL-02-01、REL-02-05，根路径遮盖与补帧。
+
 [Local 多项目补回执](REL-02-VERIFICATION.md#22-2026-12-27-local-多项目补回执) · REL-02-01、REL-02-05，动态、固定、Default 和部分成功。
 
 [多项目与远端恢复整合](REL-02-VERIFICATION.md#21-2026-12-27-多项目与远端恢复整合) · Mac CLI，加密 Default 与远端范围、日志和撤权复验。
