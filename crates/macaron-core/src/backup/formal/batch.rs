@@ -1,0 +1,645 @@
+//! Local only. No project ref is made visible before the device CAS.
+use super::*;
+use crate::capture::UNASSIGNED;
+use directory::{Batch, Directory, DEFAULT};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct Context<'a> {
+    pub archive: Option<bool>,
+    pub dry: bool,
+    pub home: &'a Path,
+    pub source: &'a Path,
+    pub dir: &'a Path,
+    pub root: &'a Path,
+    pub device: &'a Device,
+    pub dataset: &'a str,
+    pub settings: &'a [Value],
+    pub key: &'a [u8; 32],
+    pub valid: &'a dyn Fn() -> Option<()>,
+    pub paths: &'a [&'a str],
+}
+struct Change {
+    prepared: Prepared,
+    snapshot: Uuid,
+    carry: Vec<Member>,
+}
+type Captures = BTreeMap<String, Project>;
+
+impl Context<'_> {
+    fn check(&self, sync: &str, native: &str, path: &str) -> Option<()> {
+        (self.valid)()?;
+        let root = Path::new(path);
+        let device = self.device.source().id();
+        let source = fingerprint(self.source).ok()?;
+        if sync == DEFAULT {
+            return (native == UNASSIGNED).then_some(());
+        }
+        let binding = self.settings.iter().find(|b| b["syncId"] == sync)?;
+        if native == UNASSIGNED
+            || binding["nativeProject"] != native
+            || binding["roots"] != json!([path])
+            || [self.dir, self.source, self.root]
+                .iter()
+                .any(|p| crate::local::overlap(p, root))
+        {
+            return None;
+        }
+        let scope = json!([
+            "local-project-v1",
+            self.dataset,
+            device,
+            native,
+            source,
+            fingerprint(root).ok()?
+        ]);
+        if sync != format!("{:x}", Sha256::digest(scope.to_string())) {
+            return None;
+        }
+        let grants = [Candidate {
+            native_id: native.into(),
+            name: String::new(),
+            target: root.into(),
+        }];
+        let live = Settings::open(&self.dir.join("identity"), self.dataset, &grants).ok()?;
+        matches!(
+            live.resolve(
+                Root {
+                    sync_id: sync,
+                    source: device,
+                    path
+                },
+                "",
+                Policy::ExplicitOnly
+            )
+            .ok()?,
+            Choice::Bound(_)
+        )
+        .then_some(())
+    }
+
+    fn capture<T: Transport>(
+        &self,
+        client: &Client<T>,
+        ids: &BTreeSet<&str>,
+        all: bool,
+    ) -> Option<(Captures, Vec<Value>)> {
+        let mut captures = BTreeMap::new();
+        let mut gaps = vec![];
+        let mut members = HashSet::new();
+        for &sync in ids {
+            let (native, path) = if sync == DEFAULT {
+                (UNASSIGNED, "default")
+            } else {
+                let b = self.settings.iter().find(|b| b["syncId"] == sync)?;
+                (b["nativeProject"].as_str()?, b["roots"][0].as_str()?)
+            };
+            let check = |row: &Value| {
+                if row["roots"].as_array().map(Vec::len) != Some(1)
+                    || row["roots"][0]["path"] != path
+                {
+                    return Err(CaptureGap::WrongIdentity);
+                }
+                self.check(sync, native, path)
+                    .ok_or(CaptureGap::InvalidScope)
+            };
+            let observed = if sync == DEFAULT {
+                client.unassigned(check)
+            } else {
+                client.preview_project(native, check)
+            };
+            match observed {
+                Ok(p) => {
+                    if p.threads
+                        .iter()
+                        .any(|h| !members.insert(h.metadata["id"].clone()))
+                    {
+                        return None;
+                    }
+                    captures.insert(sync.into(), p);
+                }
+                Err(e) if all && !matches!(e, CaptureGap::Attached | CaptureGap::InvalidScope) => {
+                    gaps.push(json!({"projectId":sync,"reason":format!("{e:?}")}))
+                }
+                Err(_) => return None,
+            }
+        }
+        Some((captures, gaps))
+    }
+
+    fn request<'a>(
+        &'a self,
+        scope: Scope<'a>,
+        snapshot: Uuid,
+        generation: Option<u64>,
+    ) -> Option<Request<'a>> {
+        Some(Request {
+            scope,
+            device: self.device,
+            destination: self.root.to_str()?,
+            snapshot,
+            comparison_key: self.key,
+            expected: generation,
+        })
+    }
+
+    pub(super) fn execute<T: Transport>(
+        &self,
+        store: &mut Local,
+        prior: Option<Directory>,
+        requested: &[&str],
+        answers: &[(&str, &str)],
+        redaction: Option<&str>,
+        connect: impl FnOnce() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let all = requested.is_empty();
+        let mut ids: BTreeSet<_> = requested.iter().copied().collect();
+        if all {
+            for b in self.settings {
+                ids.insert(b["syncId"].as_str()?);
+            }
+            ids.insert(DEFAULT);
+        }
+        if ids
+            .iter()
+            .any(|s| *s != DEFAULT && !self.settings.iter().any(|b| b["syncId"] == **s))
+            || answers.len() > 1
+            || !matches!(redaction, None | Some("mask" | "original"))
+        {
+            return None;
+        }
+        let selection: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        let policy = match self.archive {
+            Some(true) => "archive",
+            Some(false) => "unarchive",
+            None => redaction.unwrap_or("mask"),
+        };
+        let device = self.device.source().id();
+        let dataset = self.dataset;
+        let name = self.device.namespace(dataset).ok()?.device_ref();
+        let target = self.root.to_str()?;
+        let generation = prior.as_ref().map(|d| d.receipts.len() as u64);
+        let mut directory = prior.unwrap_or(Directory {
+            projects: vec![],
+            source_tag: None,
+            receipts: vec![],
+            batches: vec![],
+        });
+        let source_stamp = fingerprint(self.source).ok()?;
+        let source_tag = tag(
+            self.key,
+            &bytes(&("batch-source", dataset, device, &source_stamp)).ok()?,
+        );
+        if directory.source_tag.is_some_and(|old| old != source_tag) {
+            return None;
+        }
+        directory.source_tag = Some(source_tag);
+        let intent = if let Some(first) = directory.projects.first() {
+            tag(
+                self.key,
+                &bytes(&(INTENT, &name, &first.sync_id, &first.native_project, target)).ok()?,
+            )
+        } else {
+            [0; 32]
+        };
+        if generation.is_some() {
+            if store.get(&Key::Named(INTENT.into())).ok()? != intent {
+                return None;
+            }
+        } else if !store.is_empty().ok()? {
+            return None;
+        }
+        let journal = crate::setup::state_path(
+            self.dir,
+            &read_setup(&self.dir.join("setup.json")).ok()?,
+            "publication.journal",
+        )?;
+        let missing = absent(&journal).ok()?;
+        let recovery = if self.dry {
+            crate::journal::Recovery::default()
+        } else if missing {
+            if generation.is_some() {
+                return None;
+            }
+            crate::journal::Recovery::default()
+        } else {
+            ensure_file(&journal).ok()?;
+            Journal::reconcile(
+                &journal,
+                &directory.receipts,
+                answers.first().filter(|a| a.1 == policy).map(|a| a.0),
+            )
+            .ok()?
+        };
+        let mut prior_owner = BTreeMap::new();
+        for c in &directory.projects {
+            let scope = c.scope(dataset, device);
+            for v in &c.versions {
+                verify(store, &scope, v)?;
+            }
+            let latest = c.versions.last()?;
+            restore::check_marker(store, c, latest)?;
+            for m in load(store, &scope, latest).ok()?.members {
+                if prior_owner.insert(m.thread, c.sync_id.clone()).is_some() {
+                    return None;
+                }
+            }
+        }
+        if let Some(receipt) = recovery.receipt {
+            let b = directory.batches.iter().find(|b| b.id == receipt)?;
+            if b.selection != selection || b.dynamic != all || b.action != policy {
+                return None;
+            }
+            return Some(
+                json!({"success":!b.partial,"data":{"scope":if all{"all"}else{"fixed"},"published":true,"changed":false,"batchId":b.id,"versions":b.changed}}),
+            );
+        }
+        let client = connect()?;
+        let (mut captures, mut gaps) = self.capture(&client, &ids, all)?;
+        // Keep the full observation for a second check immediately before CAS.
+        let observed = self.signature(&captures, &gaps)?;
+        let mut owner = BTreeMap::new();
+        let scanned = captures.keys().cloned().collect::<BTreeSet<_>>();
+        for (sync, p) in &mut captures {
+            p.threads.retain(|h| {
+                let id = h.metadata["id"].as_str().expect("validated capture");
+                if prior_owner
+                    .get(id)
+                    .is_some_and(|old| old != sync && !scanned.contains(old))
+                {
+                    gaps.push(json!({"projectId":sync,"reason":"moveNeedsBoth"}));
+                    return false;
+                }
+                owner.insert(id.to_owned(), sync.clone());
+                true
+            });
+        }
+        let mut changes = vec![];
+        let mut reviews = vec![];
+        let mut summary = vec![];
+        let mut covered = BTreeMap::new();
+        let mut count = 0;
+        let mut query_only = 0;
+        for (sync, p) in &captures {
+            let native = p.metadata["id"].as_str()?;
+            let c = directory
+                .projects
+                .iter()
+                .find(|c| &c.sync_id == sync)
+                .cloned()
+                .unwrap_or_else(|| Catalog {
+                    format: FORMAT,
+                    sync_id: sync.clone(),
+                    native_project: native.into(),
+                    versions: vec![],
+                });
+            if c.native_project != native {
+                return None;
+            }
+            let old = c
+                .versions
+                .last()
+                .map(|v| load(store, &c.scope(dataset, device), v))
+                .transpose()
+                .ok()?;
+            let carry: Vec<Member> = old
+                .iter()
+                .flat_map(|s| &s.members)
+                .filter(|m| !owner.contains_key(&m.thread))
+                .cloned()
+                .collect();
+            if !carry.is_empty() {
+                gaps.push(json!({"projectId":sync,"reason":"missingOrMoved","count":carry.len()}))
+            }
+            let moved_out = old
+                .iter()
+                .flat_map(|s| &s.members)
+                .any(|m| owner.get(&m.thread).is_some_and(|to| to != sync));
+            if p.threads.is_empty() && !moved_out {
+                if sync != DEFAULT || !all {
+                    gaps.push(json!({"projectId":sync,"reason":"noObservedMembers"}))
+                }
+                continue;
+            }
+            let threads = p
+                .threads
+                .iter()
+                .map(|h| h.metadata["id"].as_str())
+                .collect::<Option<Vec<_>>>()?;
+            let scope = Scope {
+                dataset,
+                device,
+                sync_id: sync,
+                native_project: native,
+                threads: if threads.is_empty() {
+                    &["outgoing"]
+                } else {
+                    &threads
+                },
+            };
+            let snapshot = Uuid::new_v4();
+            let request = self.request(scope, snapshot, generation)?;
+            let mut uploads = uploads::Selected {
+                paths: self.paths,
+                client: &client,
+                excluded: [self.source, self.root, self.dir, &self.home.join(".codex")],
+                live: self.valid,
+            };
+            let media = media_preview::with_uploads(&p.threads, &mut uploads).ok()?;
+            let allow = |e: &Expected| {
+                (e.position.kind == crate::assets::Kind::Inline || policy == "original")
+                    && media
+                        .resources()
+                        .iter()
+                        .any(|r| r.blob.sha256 == e.blob.sha256 && r.owners.contains(&e.position))
+            };
+            let preserve = if self.archive.is_some() {
+                old.as_ref()?.publication? == Publication::Original
+            } else {
+                policy == "original"
+            };
+            let mut prepared = prepare(
+                store,
+                &request,
+                p,
+                &mut uploads,
+                allow,
+                (CLOSED, preserve),
+                Some((c, &carry)),
+            )
+            .ok()?;
+            if !carry.is_empty() && old.as_ref()?.publication != Some(prepared.publication) {
+                return Some(
+                    json!({"success":false,"error":"未核实成员阻止切换原文或遮盖策略。请保持原策略或先核实完整归属。","data":{"published":false}}),
+                );
+            }
+            if !prepared.outcome.skipped.is_empty() {
+                return Some(
+                    json!({"success":false,"error":"部分成员未通过检查，整批暂停。","data":{"published":false,"skipped":prepared.outcome.skipped.len()}}),
+                );
+            }
+            prepared.info.archived = old.as_ref().and_then(|s| s.project.archived);
+            let mut reused = if carry.is_empty() {
+                prepared.reuse(store, &request.scope).ok()?.is_some()
+            } else {
+                old.as_ref().is_some_and(|s| {
+                    s.publication == Some(prepared.publication)
+                        && s.project.business() == prepared.info.business()
+                        && s.members.len() == prepared.selected.len() + carry.len()
+                        && prepared.selected.iter().all(|t| t.same_business)
+                })
+            };
+            if let Some(archive) = self.archive {
+                if !reused
+                    || !gaps.is_empty()
+                    || !media.missing.is_empty()
+                    || !media.gaps().is_empty()
+                {
+                    return Some(
+                        json!({"success":false,"error":"归档状态未变。请先完整备份并核对项目。"}),
+                    );
+                }
+                reused = prepared.info.archived.unwrap_or(false) == archive;
+                prepared.info.archived = archive.then_some(true);
+            }
+            count += threads.len();
+            query_only += prepared
+                .selected
+                .iter()
+                .filter(|s| s.member.original.is_none())
+                .count();
+            reviews.push(
+                confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
+            );
+            summary.push(json!({"projectId":sync,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
+            covered.insert(
+                sync.clone(),
+                if reused {
+                    prepared.catalog.versions.last()?.snapshot.clone()
+                } else {
+                    snapshot.to_string()
+                },
+            );
+            if !reused {
+                changes.push(Change {
+                    prepared,
+                    snapshot,
+                    carry,
+                })
+            }
+        }
+        let partial = !gaps.is_empty();
+        let mut report = json!({"success":false,"data":{"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
+        if self.dry {
+            report["data"]["dryRun"] = json!(true);
+            report["success"] = json!(!partial && count > 0);
+            return Some(report);
+        }
+        if changes.is_empty() || count == 0 {
+            report["success"] = json!(!partial && count > 0 && answers.is_empty());
+            if report["success"] != true {
+                report["error"] = json!("未发布，请核对范围、失联成员和移动两侧。")
+            }
+            return Some(report);
+        }
+        let ticket = tag(
+            self.key,
+            &bytes(&(
+                "batch-v1",
+                policy,
+                recovery.epoch,
+                restore::epoch(self.dir, "batch")?,
+                all,
+                &selection,
+                observed,
+                &directory,
+                &reviews,
+                &report,
+                fingerprint(self.source).ok()?,
+            ))
+            .ok()?,
+        )
+        .map(|b| format!("{b:02x}"))
+        .concat();
+        if answers != [(ticket.as_str(), policy)] {
+            if matches!(answers,[(id,"cancel"|"defer")] if *id==ticket) {
+                restore::advance(self.dir, "batch")?;
+                report["error"] = json!("已取消或暂缓，未发布。");
+                return Some(report);
+            }
+            report["error"] = json!("请核对项目范围、风险、缺口及移动后确认。");
+            report["data"]["warning"] = json!("覆盖未知，未检查图片与语义。原文可能包含敏感信息。");
+            report["data"]["risks"] =
+                json!(summary.iter().map(|p| &p["risks"]).collect::<Vec<_>>());
+            report["data"]["unchecked"] =
+                json!(summary.iter().map(|p| &p["unchecked"]).collect::<Vec<_>>());
+            report["confirmations"] = json!([{"id":ticket,"subject":"projects","question":format!("确认按 {policy} 发布本批项目？"),"options":[{"value":policy,"label":"确认发布"},{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"}]}]);
+            return Some(report);
+        }
+        let current = || {
+            let (p, g) = self.capture(&client, &ids, all)?;
+            (source_stamp == fingerprint(self.source).ok()?
+                && observed == self.signature(&p, &g)?)
+            .then_some(())
+        };
+        current()?;
+        let task = Task {
+            action: contracts::Action::Backup,
+            selected: owner
+                .iter()
+                .map(|(id, sync)| contracts::Item {
+                    operation_id: sync.clone(),
+                    revision: Revision {
+                        logical_thread_id: LogicalThreadId(id.clone()),
+                        source_revision: ticket.clone(),
+                    },
+                    target_thread_id: None,
+                })
+                .collect(),
+        };
+        let tx = Intent::new(&ticket, target, &ticket, &task).ok()?;
+        let mut batch = Batch {
+            id: tx.snapshot().to_string(),
+            dynamic: all,
+            action: policy.into(),
+            covered,
+            selection,
+            changed: vec![],
+            partial,
+        };
+        if missing {
+            Journal::create(&journal).ok()?;
+            #[cfg(unix)]
+            {
+                fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).ok()?;
+                File::open(&journal).ok()?.sync_all().ok()?;
+            }
+        }
+        ensure_file(&journal).ok()?;
+        let mut results = vec![];
+        let publish = |store: &mut Local| -> Option<(ObjectRef, [u8; 32])> {
+            if generation.is_none() {
+                let first = &changes.first()?.prepared.intent;
+                bootstrap(store, &name, first, CLOSED).ok()?;
+                put_checked(store, Key::Named(INTENT.into()), first).ok()?;
+            }
+            for change in changes {
+                let c = change.prepared.catalog.clone();
+                let scope = c.scope(dataset, device);
+                let req = self.request(scope, change.snapshot, generation)?;
+                let carry = change
+                    .carry
+                    .into_iter()
+                    .map(|m| reindex(store, m, change.snapshot))
+                    .collect::<Option<Vec<_>>>()?;
+                let (_, v, c, root) =
+                    stage_project(store, &req, change.prepared, false, carry).ok()?;
+                restore::stage_marker(store, &c, &v, root)?;
+                let scope = c.scope(dataset, device);
+                verify(store, &scope, &v)?;
+                for m in load(store, &scope, &v).ok()?.members {
+                    results.push(json!({"threadId":m.thread,"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
+                }
+                batch.changed.push(v);
+                if let Some(old) = directory
+                    .projects
+                    .iter_mut()
+                    .find(|p| p.sync_id == c.sync_id)
+                {
+                    *old = c
+                } else {
+                    directory.projects.push(c)
+                }
+            }
+            let manifest = put(store, &bytes(&batch).ok()?).ok()?;
+            directory.receipts.push(VersionRef {
+                dataset: dataset.into(),
+                device: device.to_string(),
+                snapshot: batch.id.clone(),
+                manifest: manifest.clone(),
+            });
+            report["data"]["batchId"] = json!(batch.id);
+            report["data"]["versions"] = json!(batch.changed);
+            directory.batches.push(batch);
+            let root = put(store, &bytes(&directory).ok()?).ok()?;
+            let reference = crate::storage::Reference {
+                version: generation.unwrap_or(0) + 1,
+                object: root.key(),
+            };
+            directory::read(store, dataset, device, &reference).ok()?;
+            current()?;
+            if generation.is_none() {
+                put_checked(store, Key::Named(CLOSED.into()), &bytes(&root).ok()?).ok()?;
+            }
+            Some((root, manifest.sha256))
+        };
+        let mut staged = None;
+        Journal::run(
+            &journal,
+            &tx,
+            |_| None,
+            |_| {
+                let (root, receipt) =
+                    publish(store).ok_or_else(|| Failure::Failed(String::new()))?;
+                (self.valid)().ok_or_else(|| Failure::Rejected(String::new()))?;
+                store
+                    .compare_exchange(&name, generation, &root.key())
+                    .map_err(Failure::from)?;
+                staged = Some(root);
+                Ok(receipt)
+            },
+        )
+        .ok()?;
+        let root = staged?;
+        let head = store.read_ref(&name).ok()?;
+        if head.object != root.key()
+            || directory::read(store, dataset, device, &head)
+                .ok()?
+                .receipts
+                != directory.receipts
+        {
+            return None;
+        }
+        report["data"]["published"] = json!(true);
+        report["data"]["changed"] = json!(true);
+        report["results"] = json!(results);
+        report["success"] = json!(!partial);
+        if partial {
+            report["error"] = json!("已发布独立更新，缺口保留原归属，请核对并补选移动两端。")
+        }
+        Some(report)
+    }
+
+    fn signature(&self, captures: &Captures, gaps: &[Value]) -> Option<[u8; 32]> {
+        let mut digest = tag(self.key, &bytes(&gaps).ok()?);
+        for (id, p) in captures {
+            digest = tag(self.key, &bytes(&(digest, id, &p.metadata)).ok()?);
+            for h in &p.threads {
+                digest = tag(
+                    self.key,
+                    &bytes(&(
+                        digest,
+                        h.archived,
+                        &h.metadata,
+                        &h.turns,
+                        &h.entries,
+                        h.raw_entries.as_ref().map(|f| &f.0),
+                    ))
+                    .ok()?,
+                );
+            }
+        }
+        Some(digest)
+    }
+}
+
+// Keep the previously verified bytes, changing only the snapshot locator.
+// Missing observations never become evidence of removal.
+fn reindex(store: &mut Local, mut m: Member, snapshot: Uuid) -> Option<Member> {
+    let mut receipt: Value = decode(&store.get(&m.receipt.key()).ok()?).ok()?;
+    let pin: ObjectRef = serde_json::from_value(receipt["index"].clone()).ok()?;
+    let mut index: segments::Index = decode(&store.get(&pin.key()).ok()?).ok()?;
+    index.source = source(&m.thread, &snapshot.to_string());
+    receipt["index"] = json!(put(store, &index.bytes().ok()?).ok()?);
+    m.receipt = put(store, &bytes(&receipt).ok()?).ok()?;
+    Some(m)
+}

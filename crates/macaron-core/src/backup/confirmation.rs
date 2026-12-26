@@ -64,7 +64,7 @@ const QUESTION: &str = "是否将通过检查的会话保存至本机明文目�
 // catalog and deterministic content instead. Segment descriptors include
 // message projections and asset digests, even for external files. Use the
 // private comparison key so the public ID cannot test guesses for a secret.
-fn identifier(
+pub(super) fn identifier(
     request: &Request,
     project: &Project,
     p: &Prepared,
@@ -180,8 +180,8 @@ pub(super) fn review_at<'a>(
         project,
         uploads,
         allow_image,
-        closed,
-        preserve,
+        (closed, preserve),
+        None,
     )?;
     let warning = if preserve {
         "风险命中内容将以原文保存，明文仓库可读。未检查图片和语义。"

@@ -187,7 +187,22 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn configured(req: &Request, home: &Path) -> Option<Value> {
-    let sync = req.options.get("project")?.first()?;
+    let ids = req
+        .options
+        .get("project")
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let archive = match req.command {
+        "project archive" => Some(true),
+        "project unarchive" => Some(false),
+        _ => None,
+    };
+    let ids = if archive.is_some() {
+        req.positional.as_slice()
+    } else {
+        ids
+    };
+    let sync = ids.first().copied().unwrap_or("");
     let answers = req
         .options
         .get("confirm")
@@ -207,7 +222,9 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         key,
         sync,
     };
-    let mut report = selection.backup_with_images(
+    let mut report = selection.projects(
+        ids,
+        (archive, req.options.contains_key("dry-run")),
         req.options
             .get("allow-image")
             .map(Vec::as_slice)
@@ -271,14 +288,17 @@ fn detail(
 }
 
 fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
-    let publish = req.command == "backup";
+    let publish = matches!(
+        req.command,
+        "backup" | "project archive" | "project unarchive"
+    );
     let list = matches!(req.command, "snapshot list" | "thread list");
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
-            "confirm" | "offline-read" | "allow-image" if publish => (),
+            "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
-            "project" if publish && values.len() == 1 => (),
+            "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
             "replica" if req.command == "thread read" => (),
             "snapshot" | "revision" | "since" | "until" | "limit" | "cursor" if !publish => (),
@@ -303,6 +323,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if publish && dir.join("setup.json").symlink_metadata().is_ok() {
         return configured(req, &home);
+    }
+    if publish && req.options.get("project").is_none_or(|ids| ids.len() != 1) {
+        return None;
     }
     if req.options.contains_key("confirm")
         || req.options.contains_key("offline-read")
@@ -609,19 +632,24 @@ fn reading_guidance_requires_positive_grant() {
 }
 
 pub fn run(req: Request) -> Result<u8, &'static str> {
-    if req.command == "backup"
-        && req.options.contains_key("project")
-        && !req.options.contains_key("offline-read")
-    {
-        eprintln!("执行宿主为本机，仅连接本机 Codex App Server，限已授权单项目。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
+    if req.command == "backup" && !req.options.contains_key("offline-read") {
+        eprintln!("执行宿主为本机，仅连接本机 Codex App Server，省略 --project 动态选择全部已绑定项目和确证无归属的 Default，重复指定可固定范围。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
     }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    if req.command == "backup" && req.options.contains_key("dry-run") {
+    if req.command == "backup"
+        && req.options.contains_key("dry-run")
+        && req
+            .options
+            .get("project")
+            .is_some_and(|v| v.len() == 1 && v[0] != "default")
+    {
         return preview::run(req);
     }
     if !matches!(
         req.command,
         "backup"
+            | "project archive"
+            | "project unarchive"
             | "thread read"
             | "thread turns"
             | "thread items"
@@ -635,7 +663,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         if req.command.ends_with(" list") && req.options.contains_key("cursor") {
             "游标失效或列表不可读，请核对授权与查询条件并从首页重试。"
         } else if req.command == "backup" {
-            "备份未完成，请核对本机单项目选择、授权、归属与历史完整性。结果不明时先核对仓库。"
+            "备份未完成，请核对本机项目范围、授权、归属与历史完整性。结果不明时先核对仓库。"
         } else {
             "操作未完成，请核对本机配置、授权、来源及指定版本完整性。结果不明时先核对仓库。"
         },
@@ -703,6 +731,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     }
     if req.options.contains_key("json") {
         println!("{}", history::safe(&report.to_string()))
+    } else if report["data"]["scope"].is_string() {
+        println!("{}", history::safe(&report["data"].to_string()));
     } else if req.command.ends_with(" list") {
         listing::print(&report);
     } else if req.command == "thread read" {
@@ -891,9 +921,10 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                     | "confirm"
                     | "dry-run"
                     | "replica"
+                    | "include-archived"
                     | "non-interactive"
             )
-        }) || req.mappings.len() > 1
+        }) || (req.options.contains_key("thread") && req.mappings.len() > 1)
         {
             return None;
         }
@@ -917,30 +948,48 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
 
         let local = backup::restore::configured_root(&home)?;
         if !req.options.contains_key("thread") {
-            if ["project", "from"]
+            if ["from"]
                 .iter()
                 .any(|k| req.options.get(k).is_some_and(|v| v.len() != 1))
             {
                 return None;
             }
+            let ids = req
+                .options
+                .get("project")
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let maps = req
+                .mappings
+                .iter()
+                .map(|(&(id, from), &to)| (id, from, to))
+                .collect::<Vec<_>>();
+            let group = ids.len() > 1 || maps.len() > 1;
             return backup::restore::ProjectRestore {
                 source_scope: None,
                 home: &home,
                 host: &host,
                 from_default: root.is_none(),
                 root: root.as_deref().unwrap_or(&local),
-                map,
+                map: if group { None } else { map },
                 snapshot: req.options.get("snapshot").map(|v| v[0]),
-                project: req.options.get("project").map(|v| v[0]),
+                project: if group { None } else { ids.first().copied() },
                 device: req.options.get("from").map(|v| v[0]),
             }
-            .execute(&answers, req.options.contains_key("dry-run"), || {
-                let (path, server) = crate::projects::host()?;
-                if path != host {
-                    return None;
-                }
-                macaron_core::provider::Client::connect_restore(server).ok()
-            });
+            .projects(
+                if group { ids } else { &[] },
+                if group { &maps } else { &[] },
+                &answers,
+                req.options.contains_key("dry-run"),
+                req.options.contains_key("include-archived"),
+                || {
+                    let (path, server) = crate::projects::host()?;
+                    if path != host {
+                        return None;
+                    }
+                    macaron_core::provider::Client::connect_restore(server).ok()
+                },
+            );
         }
         let snapshot = req.options.get("snapshot")?[0];
         let thread = req.options.get("thread")?[0];
@@ -955,13 +1004,18 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                 thread,
             },
         }
-        .execute(&answers, req.options.contains_key("dry-run"), || {
-            let (path, server) = crate::projects::host()?;
-            if path != host {
-                return None;
-            }
-            macaron_core::provider::Client::connect_restore(server).ok()
-        })
+        .with_archived(
+            &answers,
+            req.options.contains_key("dry-run"),
+            req.options.contains_key("include-archived"),
+            || {
+                let (path, server) = crate::projects::host()?;
+                if path != host {
+                    return None;
+                }
+                macaron_core::provider::Client::connect_restore(server).ok()
+            },
+        )
     };
     let mut report = execute().ok_or(
         "恢复暂停，请核对项目或单会话、正式原文、目标绑定、目录和确认。结果未知时请核对原目标。",

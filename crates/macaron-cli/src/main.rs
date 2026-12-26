@@ -34,6 +34,8 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
             if matches!(
                 request.command,
                 "backup"
+                    | "project archive"
+                    | "project unarchive"
                     | "thread read"
                     | "thread turns"
                     | "thread items"

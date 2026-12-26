@@ -1,4 +1,4 @@
-//! Single-project Local catalog. Bind the trusted store and Scope to the
+//! Project catalogs and atomic Local device directory. Bind the trusted store and Scope to the
 //! current principal outside the archive. Never infer authorization from a
 //! catalog, query, captured metadata or the presence of a blob.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -93,7 +93,8 @@ impl Outcome {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+mod directory;
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalog {
     format: u32,
@@ -316,30 +317,14 @@ fn catalog_at(
     scope: &Scope,
     head: &crate::storage::Reference,
 ) -> Result<Catalog> {
-    let data = store.get(&head.object)?;
-    if ObjectRef::seal(&data).key() != head.object {
-        return Err(Error::Invalid);
-    }
-    let c: Catalog = decode(&data).map_err(|_| Error::Invalid)?;
-    let mut ids = HashSet::new();
-    if c.format != FORMAT
-        || c.sync_id != scope.sync_id
-        || c.native_project != scope.native_project
-        || c.versions.len() as u64 != head.version
-        || head.version == 0
-        || c.versions.iter().any(|v| {
-            v.dataset != scope.dataset
-                || v.device != scope.device.to_string()
-                || !ids.insert(&v.snapshot)
-                || Uuid::parse_str(&v.snapshot).is_err()
-        })
-    {
-        return Err(Error::Invalid);
-    }
-    Ok(c)
+    directory::read(store, scope.dataset, scope.device, head)?
+        .projects
+        .into_iter()
+        .find(|c| c.sync_id == scope.sync_id && c.native_project == scope.native_project)
+        .ok_or(Error::Invalid)
 }
 
-/// Oldest first. The count is the observed CAS generation.
+/// Oldest first. Project versions may advance less frequently than the device reference.
 pub fn versions(store: &dyn ObjectStore, scope: &Scope) -> Result<Vec<VersionRef>> {
     Ok(catalog(store, scope)?.versions)
 }
@@ -354,7 +339,7 @@ fn load(store: &dyn ObjectStore, scope: &Scope, v: &VersionRef) -> Result<Snapsh
         || s.dataset != scope.dataset
         || s.sync_id != scope.sync_id
         || s.native_project != scope.native_project
-        || s.members.is_empty()
+        || (s.members.is_empty() && s.publication.is_none())
         || s.members.iter().any(|m| !seen.insert(&m.thread))
     {
         return Err(Error::Invalid);
@@ -567,8 +552,8 @@ pub fn publish(
         project,
         uploads,
         allow_image,
-        CLOSED,
-        false,
+        (CLOSED, false),
+        None,
     )?;
     if prepared.selected.is_empty() {
         return Ok(prepared.outcome);
@@ -626,9 +611,10 @@ fn prepare(
     project: &Project,
     uploads: &mut dyn Uploads,
     allow_image: impl Fn(&Expected) -> bool,
-    closed: &str,
-    preserve: bool,
+    policy: (&str, bool),
+    batch: Option<(Catalog, &[Member])>,
 ) -> Result<Prepared> {
+    let (closed, preserve) = policy;
     let scope = &request.scope;
     let name = scope.name()?;
     check_device(request, &name)?;
@@ -642,7 +628,8 @@ fn prepare(
     let mut seen = HashSet::new();
     if project.metadata["id"] != scope.native_project
         || request.snapshot.is_nil()
-        || project.threads.len() != scope.threads.len()
+        || (project.threads.len() != scope.threads.len()
+            && !(batch.is_some() && project.threads.is_empty()))
         || project.threads.iter().any(|h| {
             h.metadata["projectId"] != scope.native_project
                 || h.metadata["id"]
@@ -663,25 +650,39 @@ fn prepare(
             request.destination,
         ))?,
     );
-    if request.expected.is_none() {
+    if batch.is_none() && request.expected.is_none() {
         bootstrap(store, &name, &intent, closed)?;
     }
-    let c = match request.expected {
-        None => Catalog {
-            format: FORMAT,
-            sync_id: scope.sync_id.into(),
-            native_project: scope.native_project.into(),
-            versions: vec![],
-        },
-        Some(n) => {
-            if store.get(&Key::Named(INTENT.into()))? != intent {
-                return Err(Error::Denied);
+    let mut coverage = scope.threads.to_vec();
+    let c = if let Some((c, carry)) = batch {
+        if project.threads.is_empty() {
+            coverage.clear()
+        }
+        coverage.extend(carry.iter().map(|m| m.thread.as_str()));
+        c
+    } else {
+        match request.expected {
+            None => Catalog {
+                format: FORMAT,
+                sync_id: scope.sync_id.into(),
+                native_project: scope.native_project.into(),
+                versions: vec![],
+            },
+            Some(n) => {
+                if store.get(&Key::Named(INTENT.into()))? != intent {
+                    return Err(Error::Denied);
+                }
+                // Legacy writers must never flatten a multi-project head,
+                // even when a project's length happens to equal the CAS counter.
+                let head = store.read_ref(&name)?;
+                decode::<Catalog>(&store.get(&head.object)?).map_err(|_| Error::Invalid)?;
+                let c = catalog_at(store, scope, &head)?;
+                if c.versions.len() as u64 != n || c.versions.iter().any(|v| v.snapshot == snapshot)
+                {
+                    return Err(Storage::Conflict.into());
+                }
+                c
             }
-            let c = catalog(store, scope)?;
-            if c.versions.len() as u64 != n || c.versions.iter().any(|v| v.snapshot == snapshot) {
-                return Err(Storage::Conflict.into());
-            }
-            c
         }
     };
     let mut outcome = Outcome {
@@ -699,7 +700,6 @@ fn prepare(
         .flat_map(|s| &s.members)
         .map(|m| (m.thread.as_str(), m.business))
         .collect();
-    let mut coverage = scope.threads.to_vec();
     coverage.sort_unstable();
     let m = &project.metadata;
     let mut info = ProjectInfo {
@@ -1005,9 +1005,56 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
             ..prepared.outcome
         });
     }
+    let closed = prepared.closed.clone();
+    let (mut outcome, v, _, root) = stage_project(store, &request, prepared, true, vec![])?;
+    check_device(&request, &name)?;
+    if request.expected.is_none() {
+        put_checked(store, Key::Named(closed), &bytes(&root)?)?;
+    }
+    match store.compare_exchange(&name, request.expected, &root.key()) {
+        Err(Storage::Unknown) => return Err(Error::Unknown(v)),
+        result => result?,
+    }
+    if !versions(store, scope).is_ok_and(|list| list.contains(&v)) {
+        return Err(Error::Unknown(v));
+    }
+    outcome.version = Some(v);
+    outcome.changed = true;
+    Ok(outcome)
+}
+
+#[test]
+fn comparison_tag_matches_rfc4231_case_one() {
+    // Zero padding a short HMAC key to 32 bytes preserves its block.
+    let mut key = [0; 32];
+    key[..20].fill(0x0b);
+    assert_eq!(
+        tag(&key, b"Hi There"),
+        [
+            0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
+            0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c,
+            0x2e, 0x32, 0xcf, 0xf7
+        ]
+    );
+}
+
+pub mod history;
+
+#[cfg(test)]
+mod media_tests;
+
+fn stage_project(
+    store: &mut dyn ObjectStore,
+    request: &Request,
+    prepared: Prepared,
+    bootstrap_first: bool,
+    carried: Vec<Member>,
+) -> Result<(Outcome, VersionRef, Catalog, ObjectRef)> {
+    let scope = &request.scope;
+    let name = scope.name()?;
     let Prepared {
         selected,
-        mut outcome,
+        outcome,
         info,
         catalog: mut c,
         intent,
@@ -1016,8 +1063,9 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
     } = prepared;
     let snapshot = request.snapshot.to_string();
     let mut members: Vec<_> = selected.iter().map(|s| s.member.clone()).collect();
+    members.extend(carried);
     members.sort_by(|a, b| a.thread.cmp(&b.thread));
-    if request.expected.is_none() {
+    if bootstrap_first && request.expected.is_none() {
         bootstrap(store, &name, &intent, &closed)?;
         put_checked(store, Key::Named(INTENT.into()), &intent)?;
     }
@@ -1058,38 +1106,5 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
     };
     c.versions.push(v.clone());
     let root = put(store, &bytes(&c)?)?;
-    check_device(&request, &name)?;
-    if request.expected.is_none() {
-        put_checked(store, Key::Named(closed), &bytes(&root)?)?;
-    }
-    match store.compare_exchange(&name, request.expected, &root.key()) {
-        Err(Storage::Unknown) => return Err(Error::Unknown(v)),
-        result => result?,
-    }
-    if !versions(store, scope).is_ok_and(|list| list.contains(&v)) {
-        return Err(Error::Unknown(v));
-    }
-    outcome.version = Some(v);
-    outcome.changed = true;
-    Ok(outcome)
+    Ok((outcome, v, c, root))
 }
-
-#[test]
-fn comparison_tag_matches_rfc4231_case_one() {
-    // Zero padding a short HMAC key to 32 bytes preserves its block.
-    let mut key = [0; 32];
-    key[..20].fill(0x0b);
-    assert_eq!(
-        tag(&key, b"Hi There"),
-        [
-            0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
-            0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c,
-            0x2e, 0x32, 0xcf, 0xf7
-        ]
-    );
-}
-
-pub mod history;
-
-#[cfg(test)]
-mod media_tests;

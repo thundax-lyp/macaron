@@ -260,6 +260,8 @@ Local CLI 补测同时覆盖 TEST-03、TEST-37。macOS、Linux、Windows 使用�
 
 **宿主** · MULTI_PROJECT · 关联 PRJ-02-01～03
 
+[CLI 项目专项](../../crates/macaron-cli/tests/projects/scope.rs) 在 macOS、Linux、Windows 预期一致。使用隔离宿主和独立 Local 仓库。先固定 A、B 和全量答复，再新增绑定 C。确认固定集合去重，旧全量答复零发布，刷新纳入 C，空值或混合非法 ID 零写入。比较设备引用代次、两版清单、未选项目及逻辑 ID。仅选一侧移动时原归属保留，独立更新可继续，双选变化只推进一个设备代次。删除本机项目后区分漏扫与正向无归属，混入同名项目，核对归档与显式纳入、目标绑定、重启复用和原生 thread/read。对应 SEL-01-01～04、PRJ-01-01～03、PRJ-02-01～03、PRJ-03-01～03，补充 TEST-05、TEST-06、TEST-17、TEST-24。
+
 PRJ-02-01 补测同一合成 ID 在项目筛选下缺失、按 ID 可见但 projectId 为空且映射冲突。与已确认无归属者对照，读回 Default 成员及源状态。
 
 **操作顺序**　A 全量 Backup 包含无归属会话 → B Restore 并绑定 Default 的本机路径 → B Sync → A Sync

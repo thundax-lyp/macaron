@@ -1,0 +1,160 @@
+//! One device CAS, one journal entry per batch. Project catalogs remain
+//! prefix-compatible with v1 completion proofs, including after migration.
+use super::*;
+use crate::storage::Reference;
+
+pub(super) const DEFAULT: &str = "default";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Directory {
+    pub projects: Vec<Catalog>,
+    pub source_tag: Option<[u8; 32]>,
+    // Journal representatives. A legacy generation changed one project.
+    pub receipts: Vec<VersionRef>,
+    pub batches: Vec<Batch>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Batch {
+    pub id: String,
+    pub selection: Vec<String>,
+    pub dynamic: bool,
+    pub action: String,
+    pub changed: Vec<VersionRef>,
+    pub covered: std::collections::BTreeMap<String, String>,
+    pub partial: bool,
+}
+
+impl Catalog {
+    pub(super) fn scope<'a>(&'a self, dataset: &'a str, device: Uuid) -> Scope<'a> {
+        Scope {
+            dataset,
+            device,
+            sync_id: &self.sync_id,
+            native_project: &self.native_project,
+            threads: &["selection"],
+        }
+    }
+}
+
+pub(super) fn read(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+) -> Result<Directory> {
+    let raw = store.get(&head.object)?;
+    if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
+        return Err(Error::Invalid);
+    }
+    let d = if let Ok(c) = decode::<Catalog>(&raw) {
+        Directory {
+            receipts: c.versions.clone(),
+            source_tag: None,
+            projects: vec![c],
+            batches: vec![],
+        }
+    } else {
+        decode::<Directory>(&raw).map_err(|_| Error::Invalid)?
+    };
+    if d.source_tag.is_some() == d.batches.is_empty()
+        || d.projects.is_empty()
+        || (d.batches.is_empty() && d.projects.len() != 1)
+    {
+        return Err(Error::Invalid);
+    }
+    let mut projects = HashSet::new();
+    let mut natives = HashSet::new();
+    let mut ids = std::collections::HashMap::new();
+    let mut owners = HashSet::new();
+    for c in &d.projects {
+        if c.format != FORMAT
+            || !clean(&c.sync_id)
+            || !clean(&c.native_project)
+            || (c.sync_id == DEFAULT) != (c.native_project == crate::capture::UNASSIGNED)
+            || !projects.insert(&c.sync_id)
+            || !natives.insert(&c.native_project)
+        {
+            return Err(Error::Invalid);
+        }
+        for v in &c.versions {
+            if v.dataset != dataset
+                || v.device != device.to_string()
+                || Uuid::parse_str(&v.snapshot).is_err()
+                || ids.insert(&v.snapshot, v).is_some()
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        if !d.batches.is_empty() {
+            let latest = c.versions.last().ok_or(Error::Invalid)?;
+            let snapshot = load(store, &c.scope(dataset, device), latest)?;
+            if snapshot
+                .members
+                .into_iter()
+                .any(|m| !owners.insert(m.thread))
+            {
+                return Err(Error::Invalid);
+            }
+        }
+    }
+    if d.receipts.len() as u64 != head.version || d.batches.len() > d.receipts.len() {
+        return Err(Error::Invalid);
+    }
+    let (legacy, batches) = d.receipts.split_at(d.receipts.len() - d.batches.len());
+    if !d.projects[0].versions.starts_with(legacy) {
+        return Err(Error::Invalid);
+    }
+    let mut heads = std::collections::HashMap::new();
+    if !legacy.is_empty() {
+        heads.insert(d.projects[0].sync_id.as_str(), legacy.len());
+    }
+    for v in legacy {
+        if ids.remove(&v.snapshot) != Some(v) {
+            return Err(Error::Invalid);
+        }
+    }
+    for (b, v) in d.batches.iter().zip(batches) {
+        let mut advanced = HashSet::new();
+        for changed in &b.changed {
+            let c = d
+                .projects
+                .iter()
+                .find(|c| {
+                    c.versions.get(*heads.get(c.sync_id.as_str()).unwrap_or(&0)) == Some(changed)
+                })
+                .ok_or(Error::Invalid)?;
+            if !advanced.insert(&c.sync_id) || b.covered.get(&c.sync_id) != Some(&changed.snapshot)
+            {
+                return Err(Error::Invalid);
+            }
+            *heads.entry(c.sync_id.as_str()).or_default() += 1;
+        }
+        for (id, snapshot) in &b.covered {
+            let n = heads.get(id.as_str()).ok_or(Error::Invalid)?;
+            let c = d
+                .projects
+                .iter()
+                .find(|c| c.sync_id == *id)
+                .ok_or(Error::Invalid)?;
+            if !b.selection.contains(id) || c.versions[n - 1].snapshot != *snapshot {
+                return Err(Error::Invalid);
+            }
+        }
+        if b.id != v.snapshot
+            || b.changed.is_empty()
+            || ObjectRef::seal(&bytes(b)?) != v.manifest
+            || store.get(&v.manifest.key())? != bytes(b)?
+            || v.dataset != dataset
+            || v.device != device.to_string()
+            || b.changed.iter().any(|p| ids.remove(&p.snapshot) != Some(p))
+        {
+            return Err(Error::Invalid);
+        }
+    }
+    if !ids.is_empty() {
+        return Err(Error::Invalid);
+    }
+    Ok(d)
+}

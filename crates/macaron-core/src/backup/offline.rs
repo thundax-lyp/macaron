@@ -86,7 +86,12 @@ fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
         return None;
     }
     let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
-    let binding = bindings.iter().find(|b| b["syncId"] == sync)?;
+    let default = json!({"syncId":directory::DEFAULT,"nativeProject":crate::capture::UNASSIGNED,"roots":["default"]});
+    let binding = if sync == directory::DEFAULT {
+        &default
+    } else {
+        bindings.iter().find(|b| b["syncId"] == sync)?
+    };
     if binding["roots"].as_array()?.len() != 1 {
         return None;
     }
@@ -118,11 +123,20 @@ impl State {
         let raw = read_setup(&path).ok()?;
         let state: Self = serde_json::from_value(raw["state"].clone()).ok()?;
         let project = state.scope["project"]["syncId"].as_str()?;
-        if sync.is_some_and(|s| s != project)
-            || state.scope != scope(dir, project)?
-            || state.encoded()? != raw
-        {
+        if state.scope != scope(dir, project)? || state.encoded()? != raw {
             return None;
+        }
+        if let Some(id) = sync.filter(|s| *s != project) {
+            if state.granted || state.pending.is_some() {
+                return None;
+            }
+            return Some(Self {
+                scope: scope(dir, id)?,
+                epoch: Uuid::new_v4(),
+                granted: false,
+                rpc: false,
+                pending: None,
+            });
         }
         Some(state)
     }
@@ -348,6 +362,9 @@ pub fn read(
 pub struct Binding(Value);
 impl Binding {
     pub fn pin(dir: &Path, sync: &str, target: &Path) -> Option<Self> {
+        if sync == directory::DEFAULT {
+            return None;
+        }
         let value = scope(dir, sync)?;
         (value["setup"]["target"].as_str()? == target.to_str()?).then_some(Self(value))
     }

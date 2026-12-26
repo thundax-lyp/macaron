@@ -295,6 +295,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
                     "backup"
                         | "restore"
                         | "project bind"
+                        | "project archive"
+                        | "project unarchive"
                         | "snapshot list"
                         | "thread list"
                         | "thread read"
@@ -408,6 +410,7 @@ fn guide(prefix: &str) {
     if matches!(prefix, "" | "backup") {
         println!(
             "备份与许可（backup --help）
+  backup 省略 --project 动态选择本机已绑定项目和确证无归属的 default。重复 --project 固定选择多个项目。
   backup --project <同步ID> 默认遮盖，核对范围、风险和跳过项后重跑原命令
     仅备份追加 --confirm <发布ID>=mask，不改变已有阅读许可
     正式配置保留明文用 --redaction original，再追加 --confirm <发布ID>=original，注意泄露风险
@@ -450,11 +453,13 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            "project archive" | "project unarchive" => "Local 项目需先完整备份，核实无变化后确认归档状态。恢复时使用 --include-archived 显式纳入。",
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "单项目 Local 或 Git：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "Local 动态全部，backup --project <sync-id> 可重复指定以固定范围，Default 使用 default。Git 和 S3 限单项目，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
-            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 --source。",
+            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>]... [--include-archived] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 --source。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]
