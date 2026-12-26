@@ -4,6 +4,7 @@ use crate::{
     git,
     local::{checks::Result, Local},
     s3,
+    storage::{self, Key, ObjectStore, Repository},
 };
 use serde_json::Value;
 use std::{
@@ -63,9 +64,6 @@ impl Store {
             Endpoint::S3(e) => s3::Store::connect(e).map(|v| Self::S3(Box::new(v))),
         }
     }
-    pub fn dataset(&self) -> Option<Uuid> {
-        delegate!(self, s, s.dataset)
-    }
     pub fn base(&self) -> &str {
         delegate!(self, s, &s.base)
     }
@@ -81,8 +79,12 @@ impl Store {
     pub fn device(&self, id: Uuid) -> Result<(Local, File)> {
         delegate!(self, s, s.device(id))
     }
-    pub fn snapshot(&self, id: &str) -> Option<Local> {
-        delegate!(self, s, s.snapshot(id))
+    pub fn snapshot(&self, id: &str, dir: &Path, c: &Value) -> Option<Local> {
+        let mut header = Local::open(self.view()).ok()?;
+        header.attach(dir, c).ok()?;
+        let mut local = delegate!(self, s, s.snapshot(id, header.codec.as_ref()))?;
+        local.attach(dir, c).ok()?;
+        Some(local)
     }
     pub fn still_current(&self) -> bool {
         delegate!(self, s, s.still_current())
@@ -109,4 +111,27 @@ impl Store {
                 }),
         }
     }
+}
+
+pub(crate) fn dataset(local: &Local) -> Option<Uuid> {
+    match storage::probe(local).ok()? {
+        Repository::Plain(id) => Some(id),
+        Repository::Locked => {
+            let Key::Named(name) = local.read_ref("repository").ok()?.object else {
+                return None;
+            };
+            let id = Uuid::parse_str(&name).ok()?;
+            crate::vault::Header::read(local, id).ok()?;
+            Some(id)
+        }
+        _ => None,
+    }
+}
+pub(crate) fn identical(a: &Local, b: &Local) -> bool {
+    let check = || {
+        let id = dataset(a)?;
+        let key = Key::Named(id.to_string());
+        Some(dataset(b)? == id && a.get(&key).ok()? == b.get(&key).ok()?)
+    };
+    check() == Some(true)
 }

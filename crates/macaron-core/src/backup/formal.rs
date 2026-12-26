@@ -176,7 +176,13 @@ impl Selection<'_> {
         let target = c["target"].as_str()?;
         let root = Path::new(target);
         let (anchor, guard_root) = checked_target(home, source, root).ok()?;
-        let backend = if c.get("s3").is_some() { "s3" } else { "git" };
+        let backend = if c.get("s3").is_some() {
+            "s3"
+        } else if c.get("git").is_some() {
+            "git"
+        } else {
+            "local"
+        };
         if !paths.is_empty() && (c.get("git").is_some() || c.get("s3").is_some()) {
             return Some(
                 json!({"success":false,"error":"--allow-image 仅支持 Local 原文备份。","data":{"published":false,"storage":backend}}),
@@ -185,7 +191,9 @@ impl Selection<'_> {
         let git = match crate::remote::Store::configured(&c) {
             Ok(g) => g,
             Err(reason) => {
-                return Some(json!({"success":false,"error":reason,"data":{"published":false}}))
+                return Some(
+                    json!({"success":false,"error":reason,"data":{"storage":backend,"publicationStatus":"unknown"}}),
+                )
             }
         };
         let allow_reading = allow_reading && git.is_none();
@@ -201,7 +209,7 @@ impl Selection<'_> {
         let (mut store, writer) = if let Some(g) = &git {
             if !g.separate(source)
                 || !g.separate(&dir)
-                || !matches!(crate::storage::probe(&anchor).ok()?,crate::storage::Repository::Plain(saved) if saved==uuid)
+                || !crate::remote::identical(&anchor, &Local::open(g.view()).ok()?)
             {
                 return None;
             }
@@ -412,8 +420,25 @@ impl Selection<'_> {
             [(token, choice)] if *choice == policy => Some(*token),
             _ => None,
         };
+        // Remote commits include their completion record atomically. Never
+        // repair a journal on the strength of a catalog alone.
+        let mut missing_markers = Vec::new();
         for v in &versions {
             verify(&store, &local, v)?;
+            if let Some(expected) = restore::completion(&store, &local, &name, v)? {
+                match store.get(&restore::marker(&v.snapshot)) {
+                    Ok(actual) if actual == expected => (),
+                    Err(Storage::Missing) if git.is_none() => missing_markers.push(v),
+                    _ => {
+                        return Some(
+                            json!({"success":false,"data":{"publicationStatus":"unknown"},"error":"完成记录缺失或不匹配，已暂停发布。"}),
+                        )
+                    }
+                }
+            }
+        }
+        if git.as_ref().is_some_and(|g| !g.still_current()) {
+            return None;
         }
         current()?;
         let missing = absent(&journal).ok()?;
@@ -440,30 +465,33 @@ impl Selection<'_> {
                     && git.as_ref().is_some_and(|g| g.still_current())
             }) {
                 Ok(r) => r,
-                Err(crate::journal::Error::Unknown) if git.is_some() => {
+                Err(crate::journal::Error::Unknown) => {
                     return Some(
-                        json!({"success":false,"error":"无法确认原远端批次，已暂停发布。"}),
+                        json!({"success":false,"data":{"publicationStatus":"unknown","storage":backend},"error":"无法确认原批次，已暂停发布。"}),
                     )
                 }
                 Err(_) => return None,
             }
         };
-        // A lost post-CAS acknowledgement can leave a confirmed, published
-        // version without its replica locator. Repair only an exact journal replay.
-        if let Some(id) = recovery.receipt.as_ref() {
-            let published = versions.iter().find(|v| v.snapshot == *id)?;
+        // Local CAS precedes marker creation. Only an exact journal match
+        // permits filling a missing locator; never overwrite a foreign one.
+        for published in missing_markers {
             current()?;
-            if git.is_some() {
-                store.get(&restore::marker(id)).ok()?;
-            } else {
-                restore::complete(&mut store, &local, &name, published)?;
-            }
+            restore::complete(&mut store, &local, &name, published)?;
         }
         let receipt = || {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
-            let (total, restricted) = verify(&store, &local, v)?;
+            let mut items = Vec::with_capacity(saved.members.len());
+            let (total, restricted) = verify_members(
+                &store,
+                v,
+                &saved.members,
+                |m, query_only| {
+                    items.push(json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":query_only}));
+                },
+            )?;
             current()?;
             // No live selection: return only the original batch summary.
             let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
@@ -471,6 +499,9 @@ impl Selection<'_> {
                 "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
                 "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
+            result["data"]["publicationStatus"] = json!("verified");
+            result["data"]["encrypted"] = c["encrypted"].clone();
+            result["data"]["batchItems"] = Value::Array(items);
             if git.is_some() {
                 result["data"]["storage"] = json!(backend);
             }
@@ -479,14 +510,13 @@ impl Selection<'_> {
             }
             Some(result)
         };
-        // An older S3 confirmation addresses a committed batch. A live
+        // An older confirmation addresses a committed batch. A live
         // capture would compare it to the newer tip instead.
         if recovery.repaired
-            || (backend == "s3"
-                && recovery
-                    .receipt
-                    .as_ref()
-                    .is_some_and(|id| versions.last().is_some_and(|v| v.snapshot != *id)))
+            || (recovery
+                .receipt
+                .as_ref()
+                .is_some_and(|id| versions.last().is_some_and(|v| v.snapshot != *id)))
         {
             return receipt();
         }
@@ -659,7 +689,7 @@ impl Selection<'_> {
             &captured,
             &mut uploads,
             allow,
-            (redaction, &closed, c["encrypted"] == true, git.is_none()),
+            (redaction, &closed, c["encrypted"] == true, true),
             Action::Preview,
         )
         .ok()?
@@ -750,7 +780,7 @@ impl Selection<'_> {
                 &captured,
                 &mut uploads,
                 allow,
-                (redaction, &closed, c["encrypted"] == true, git.is_none()),
+                (redaction, &closed, c["encrypted"] == true, true),
                 Action::Answer(&[(review_id, policy)]),
             )
             .ok()?
@@ -785,6 +815,7 @@ impl Selection<'_> {
                     if let Some(g) = &git {
                         let failed = || Failure::Failed(String::new());
                         let mut staged = Local::open(g.view()).map_err(|_| failed())?;
+                        staged.attach(&dir, &c).map_err(|_| failed())?;
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;
@@ -810,19 +841,29 @@ impl Selection<'_> {
                 },
             );
             if let Err(e) = publication {
-                git.as_ref()?;
                 if residual {
                     return Some(
                         json!({"success":false,"error":crate::s3::RESIDUAL,"data":{"storage":"s3","published":false}}),
                     );
                 }
-                let label = if backend == "s3" { "S3" } else { "Git" };
+                let label = match backend {
+                    "s3" => "S3",
+                    "git" => "Git",
+                    _ => "Local",
+                };
                 let reason = match e {
-                    crate::journal::Error::Rejected => "拒绝发布，请重新读取远端并确认计划。",
+                    crate::journal::Error::Rejected => "拒绝发布，请重新读取仓库并确认计划。",
                     crate::journal::Error::Failed => "候选准备失败，未发布。",
                     _ => "发布回执未确认，请先核对原批次，禁止重发。",
                 };
-                return Some(json!({"success":false,"error":format!("{label} {reason}")}));
+                let status = match e {
+                    crate::journal::Error::Rejected => "rejected",
+                    crate::journal::Error::Failed => "failed",
+                    _ => "unknown",
+                };
+                return Some(
+                    json!({"success":false,"data":{"storage":backend,"publicationStatus":status},"error":format!("{label} {reason}")}),
+                );
             }
         } else if !answer.is_empty() {
             let [(token, choice)] = answer else {
@@ -872,6 +913,10 @@ impl Selection<'_> {
         current()?;
         let ok = version.is_some() && p.skipped.is_empty();
         let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"mediaIssues":issues,"missing":missing_media.len(),"missingMedia":missing_media,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
+        if version.is_some() {
+            report["data"]["publicationStatus"] =
+                json!(if changed { "published" } else { "verified" });
+        }
         if git.is_some() {
             report["data"]["storage"] = json!(backend);
         }
@@ -892,15 +937,25 @@ impl Selection<'_> {
 }
 
 pub(super) fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
+    verify_members(store, v, &load(store, scope, v).ok()?.members, |_, _| {})
+}
+
+fn verify_members(
+    store: &Local,
+    v: &VersionRef,
+    members: &[Member],
+    mut visit: impl FnMut(&Member, bool),
+) -> Option<(usize, usize)> {
     let mut restricted = 0;
     let mut total = 0usize;
-    for member in load(store, scope, v).ok()?.members {
-        let grant = member_grant(v, member);
-        let Pin::Receipt(pin) = grant.pin else {
-            return None;
-        };
-        let copy = crate::redaction::reopen(store, &pin, &grant.source).ok()?;
-        restricted += usize::from(copy.masked_count() > 0);
+    for member in members {
+        // Business comparison omits root redactions. The receipt includes them.
+        let copy =
+            crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot))
+                .ok()?;
+        let query_only = copy.masked_count() > 0;
+        visit(member, query_only);
+        restricted += usize::from(query_only);
         total = total.checked_add(copy.masked_count())?;
     }
     Some((total, restricted))

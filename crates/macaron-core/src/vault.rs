@@ -324,6 +324,12 @@ pub fn manage<T>(
     if selected["encrypted"] != true || selected["target"].as_str() != root.to_str() {
         return Err(LOCKED);
     }
+    // Pin the remote generation before the user supplies credentials.
+    let remote = if action == "forget" {
+        None
+    } else {
+        crate::remote::Store::configured(&selected)?
+    };
     let input = prompt()?;
     let home_lock = lock(home)?;
     let config_lock = lock(&dir)?;
@@ -359,10 +365,23 @@ pub fn manage<T>(
         if r.version != 1 || r.object != Key::Named(id.to_string()) {
             return Err(LOCKED);
         }
-        let mut h = Header::read(&local, id)?;
+        let cached = Header::read(&local, id)?;
+        let mut h = match &remote {
+            Some(g) => Header::read(&Local::open(g.view()).map_err(|_| LOCKED)?, id)?,
+            None => Header::read(&local, id)?,
+        };
         let input = input.ok_or(LOCKED)?;
         let key = h.unlock(&input)?;
+        cached.verify(&key[..])?;
         local.audit(&Codec::new(id, &key))?;
+        if let Some(g) = &remote {
+            if !g.still_current() {
+                return Err("远端版本已变化或不可访问，请重新核对。");
+            }
+            if action != "change" && cached.bytes()? != h.bytes()? {
+                local.replace_header(&guard, &r.object, &h.bytes()?)?;
+            }
+        }
         match action {
             "remember" => STORE.with_borrow(|store| {
                 store.write(&t, &key[..])?;
@@ -378,6 +397,26 @@ pub fn manage<T>(
             })?,
             "change" => {
                 h.change(&key, &input.new)?;
+                if let Some(g) = remote {
+                    let mut staged = Local::open(g.view()).map_err(|_| LOCKED)?;
+                    staged.replace_header(&lock(g.view())?, &r.object, &h.bytes()?)?;
+                    let unknown = "远端改密结果未确认，请重新连接并核实最新密码。";
+                    let outcome = g.publish_with("repository", || Ok(()));
+                    if matches!(
+                        outcome,
+                        Err(crate::contracts::Failure::Rejected(_)
+                            | crate::contracts::Failure::Failed(_))
+                    ) {
+                        return Err("远端拒绝改密，请核对权限和最新版本。");
+                    }
+                    let observed = crate::remote::Store::configured(&c)
+                        .map_err(|_| unknown)?
+                        .ok_or(unknown)?;
+                    let fresh = Local::open(observed.view()).map_err(|_| unknown)?;
+                    if !crate::remote::identical(&staged, &fresh) || !observed.still_current() {
+                        return Err(unknown);
+                    }
+                }
                 local.replace_header(&guard, &r.object, &h.bytes()?)?;
                 Header::read(&local, id)?.verify(&key[..])?;
             }

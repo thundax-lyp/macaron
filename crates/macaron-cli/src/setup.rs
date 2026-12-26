@@ -69,7 +69,26 @@ pub(crate) fn once<T>(prompt: Prompt, run: impl FnOnce() -> T) -> VaultResult<T>
 pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str> {
     if let Some(a) = req.options.get("vault-action") {
         let (home, source) = paths()?;
-        let root = Path::new(req.options["path"][0]);
+        let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
+        let anchor;
+        let root = match get("storage") {
+            "git" => {
+                anchor = macaron_core::git::Endpoint::new(get("repository"), get("branch"))?
+                    .anchor(&home);
+                anchor.as_path()
+            }
+            "s3" => {
+                anchor = macaron_core::s3::Endpoint::new(
+                    get("bucket"),
+                    get("region"),
+                    get("endpoint"),
+                    get("prefix"),
+                )?
+                .anchor(&home);
+                anchor.as_path()
+            }
+            _ => Path::new(req.options["path"][0]),
+        };
         vault::manage(
             &home,
             &source,
@@ -84,7 +103,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
                 json!({"schemaVersion":1,"success":true,"data":{"action":a[0]}})
             )
         } else {
-            println!("已完成本机凭证操作。改密不撤销恢复密钥、其他设备或旧副本。")
+            println!("已完成凭证操作。改密不撤销恢复密钥、其他设备或旧副本。")
         }
         return Ok(0);
     }
@@ -119,8 +138,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
     let mut endpoint = None;
     let anchor;
     let target = if s3 {
-        if encrypted
-            || opts.get("confirm").is_some_and(|v| v.len() != 1)
+        if opts.get("confirm").is_some_and(|v| v.len() != 1)
             || !opts.keys().all(|k| {
                 matches!(
                     *k,
@@ -137,7 +155,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
                 )
             })
         {
-            return Err("S3 当前仅支持明文仓库。");
+            return Err("S3 配置参数无效。");
         }
         let get = |k: &str| opts.get(k).map_or("", |v| v[0]);
         let e = macaron_core::s3::Endpoint::new(
@@ -150,8 +168,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         endpoint = Some(macaron_core::remote::Endpoint::S3(e));
         Some(anchor.as_path())
     } else if git {
-        if encrypted
-            || opts.get("confirm").is_some_and(|v| v.len() != 1)
+        if opts.get("confirm").is_some_and(|v| v.len() != 1)
             || !opts.keys().all(|k| {
                 matches!(
                     *k,
@@ -166,7 +183,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
                 )
             })
         {
-            return Err("Git 当前仅支持明文仓库。");
+            return Err("Git 配置参数无效。");
         }
         let e = macaron_core::git::Endpoint::new(
             opts["repository"][0],
@@ -265,7 +282,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         ),
         Outcome::Saved(data) if data["encrypted"] == true => (
             data,
-            "已配置加密 Local 仓库。使用 --unlock 单次解锁或 remember 开启本机自动解锁。".into(),
+            "已配置加密仓库。使用 --unlock 单次解锁或 remember 开启本机自动解锁。".into(),
         ),
         Outcome::Saved(data) => (
             data,

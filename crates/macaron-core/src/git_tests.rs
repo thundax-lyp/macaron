@@ -127,3 +127,65 @@ fn unknown_nonempty_or_unsafe_target_is_not_empty() {
     assert!(GitStore::connect(&e).is_err());
     assert_eq!(server(&dir, &["rev-parse", "main"]), commit);
 }
+
+// All three hosts: the same synthetic bearer is accepted, then revoked by
+// the loopback service. A cached checkout cannot prove a fresh authorization.
+#[test]
+fn revoked_http_read() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+    };
+    let (dir, e) = bare();
+    init(&e);
+    let tip = server(&dir, &["rev-parse", "main"]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let remote = Endpoint::new(&format!("http://{addr}/store.git"), "main").unwrap();
+    let bearer = Uuid::new_v4().to_string();
+    let credential = bearer.clone();
+    let worker = std::thread::spawn(move || {
+        for index in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let lines = BufReader::new(&stream)
+                .lines()
+                .map(|line| line.unwrap())
+                .take_while(|l| !l.is_empty())
+                .collect::<Vec<_>>();
+            assert!(lines[0].starts_with("GET /store.git/info/refs?service=git-upload-pack "));
+            assert!(lines
+                .iter()
+                .any(|l| l == &format!("Authorization: Bearer {credential}")));
+            if index == 0 {
+                let response = git()
+                    .arg("http-backend")
+                    .env("GIT_PROJECT_ROOT", dir.0.parent().unwrap())
+                    .env("GIT_HTTP_EXPORT_ALL", "1")
+                    .env(
+                        "PATH_INFO",
+                        format!(
+                            "/{}/info/refs",
+                            dir.0.file_name().unwrap().to_str().unwrap()
+                        ),
+                    )
+                    .env("QUERY_STRING", "service=git-upload-pack")
+                    .env("REQUEST_METHOD", "GET")
+                    .output()
+                    .unwrap();
+                assert!(response.status.success());
+                stream.write_all(b"HTTP/1.0 200 OK\r\n").unwrap();
+                stream.write_all(&response.stdout).unwrap();
+            } else {
+                stream
+                    .write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+            }
+        }
+        server(&dir, &["rev-parse", "main"])
+    });
+    // Open the advertised generation, then use the real authenticated fetch.
+    // The service revokes access between advertisement and object transfer.
+    assert!(GitStore::open(&remote, Some(bearer.as_bytes())).is_err());
+    assert!(GitStore::open(&remote, Some(bearer.as_bytes())).is_err());
+    assert_eq!(worker.join().unwrap(), tip);
+}

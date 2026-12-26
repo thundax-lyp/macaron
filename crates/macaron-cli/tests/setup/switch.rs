@@ -10,14 +10,38 @@ use macaron_core::{
 };
 use uuid::Uuid;
 
+// Equality covers paths, permissions and bytes. Only counts are printable.
+// Never enumerate the enclosing fixture: it also owns the live CODEX_HOME.
+#[derive(PartialEq)]
+struct Snapshot(Vec<(PathBuf, u32, Vec<u8>)>);
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} protected entries", self.0.len())
+    }
+}
+impl Snapshot {
+    fn capture(path: &Path) -> Self {
+        Self(tree(path))
+    }
+}
+fn protected(site: &Site, target: &Path) -> [Option<Snapshot>; 4] {
+    [
+        site.0.join("home/.macaron"),
+        site.0.join("target"),
+        site.0.join("second"),
+        target.to_owned(),
+    ]
+    .map(|p| p.try_exists().unwrap().then(|| Snapshot::capture(&p)))
+}
+
 fn ask(site: &Site, target: &Path) -> String {
-    let before = tree(&site.0);
+    let before = protected(site, target);
     let out = command(site, target).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let prompt = &v["confirmations"][0];
     assert!(prompt["question"].as_str().unwrap().contains("明文"));
-    assert_eq!(before, tree(&site.0));
+    assert_eq!(before, protected(site, target));
     format!("{}=save", prompt["id"].as_str().unwrap())
 }
 fn command(site: &Site, target: &Path) -> Command {
@@ -54,9 +78,13 @@ fn commit(site: &Site, target: &Path) -> Value {
         .args(["--confirm", &ask(site, target)])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    assert!(
+        out.status.success(),
+        "setup failed: {:?}",
+        out.status.code()
+    );
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v, status(site));
+    assert!(v == status(site), "saved configuration differs from status");
     v["data"].clone()
 }
 fn device(site: &Site) -> Device {
@@ -75,7 +103,7 @@ fn join_reinstall_and_rename_never_take_a_source_ref() {
     let object = Key::Named("synthetic".into());
     repo.put(&object, b"history").unwrap();
     repo.compare_exchange(&name, None, &object).unwrap();
-    let original = tree(&target);
+    let original = Snapshot::capture(&target);
     let joined = commit(&b, &target);
     assert_eq!(joined["repository"], dataset);
     let second = device(&b);
@@ -95,7 +123,7 @@ fn join_reinstall_and_rename_never_take_a_source_ref() {
     assert_eq!(device(&b).source().name(), old.source().name());
     assert_ne!(third["device"], joined["device"]);
     assert_ne!(third["device"], first["data"]["device"]);
-    assert_eq!(tree(&target), original);
+    assert_eq!(Snapshot::capture(&target), original);
     assert_eq!(
         Local::open(target).unwrap().read_ref(&name).unwrap().object,
         object
@@ -163,9 +191,9 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
         guard.try_lock().unwrap();
         let inherited = guard.try_clone().unwrap();
         drop(guard);
-        let before = tree(&dir);
+        let before = Snapshot::capture(&dir);
         assert!(offline::manage(&home, &second, "grant", &[]).is_none());
-        assert_eq!(tree(&dir), before);
+        assert_eq!(Snapshot::capture(&dir), before);
         drop(inherited);
     }
     let _ = offline::manage(&home, &second, "grant", &[]).unwrap();
@@ -192,8 +220,8 @@ fn temporary_probe_cancel_and_failed_switch_keep_default() {
     let original = a.save();
     let other = b.save();
     let target = b.0.join("target");
-    let before = tree(&a.0);
-    let repo = tree(&target);
+    let before = protected(&a, &target);
+    let repo = Snapshot::capture(&target);
     let out = command(&a, &target).arg("--dry-run").output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["data"]["repository"], other["data"]["repository"]);
@@ -205,7 +233,7 @@ fn temporary_probe_cancel_and_failed_switch_keep_default() {
         .unwrap()
         .status
         .success());
-    assert_eq!(tree(&a.0), before);
+    assert_eq!(protected(&a, &target), before);
     assert_eq!(a.json(&[], 0), original);
     let blocked = a.0.join("home/.macaron").join(format!(
         "comparison-{}",
@@ -218,7 +246,7 @@ fn temporary_probe_cancel_and_failed_switch_keep_default() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert_eq!(tree(&target), repo);
+    assert_eq!(Snapshot::capture(&target), repo);
     assert_eq!(a.json(&[], 0), original);
 }
 #[test]
@@ -288,7 +316,7 @@ fn late_failure_after_preparation_keeps_the_original_pointer() {
     let config = home.join(".macaron/setup.json");
     let before = fs::read(&config).unwrap();
     let other = b.0.join("target");
-    let contents = tree(&other);
+    let contents = Snapshot::capture(&other);
     let reply = ask(&a, &other);
     let result = configure_local(
         &home,
@@ -307,8 +335,8 @@ fn late_failure_after_preparation_keeps_the_original_pointer() {
         .unwrap()
         .flatten()
         .any(|f| f.file_name().to_string_lossy().starts_with("pending-")));
-    assert_eq!(before, fs::read(config).unwrap());
+    assert!(before == fs::read(config).unwrap(), "configuration changed");
     assert_eq!(a.json(&[], 0), old);
-    assert_eq!(contents, tree(&other));
+    assert_eq!(contents, Snapshot::capture(&other));
     assert_eq!(commit(&a, &other)["device"], old["data"]["device"]);
 }
