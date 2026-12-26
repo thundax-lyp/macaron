@@ -400,6 +400,8 @@ fn guide(prefix: &str) {
     setup --storage local --path <绝对路径> --credentials --vault-action <remember|change|forget>
     或用专用 Git 明文仓库，HTTPS 先用同目标 --credentials 验证授权，禁止在 URL 中写凭证。
     setup --storage git --repository <https://地址或file:///私有目录.git> [--branch main] --encrypted false
+    或用 S3 专用桶或前缀。先用 --credentials 在本机页面输入访问键 ID 和密钥（以冒号分隔），再用同一目标配置明文仓库。
+    setup --storage s3 --bucket <桶> --region <区域> [--endpoint <地址>] [--prefix <专用前缀>] [--credentials | --encrypted false]
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
     核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
     }

@@ -2308,3 +2308,5 @@ fn media_pair(previous: Option<String>) {
     assert!(files_for_intent(&a.home).is_empty());
     assert_eq!(head(), tip);
 }
+#[path = "s3.rs"]
+mod s3;

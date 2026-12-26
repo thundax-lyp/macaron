@@ -94,12 +94,13 @@ impl Selection<'_> {
         let target = c["target"].as_str()?;
         let root = Path::new(target);
         let (anchor, guard_root) = checked_target(home, source, root).ok()?;
-        if !paths.is_empty() && c.get("git").is_some() {
+        let backend = if c.get("s3").is_some() { "s3" } else { "git" };
+        if !paths.is_empty() && (c.get("git").is_some() || c.get("s3").is_some()) {
             return Some(
-                json!({"success":false,"error":"--allow-image 仅支持 Local 原文备份。","data":{"published":false,"storage":"git"}}),
+                json!({"success":false,"error":"--allow-image 仅支持 Local 原文备份。","data":{"published":false,"storage":backend}}),
             );
         }
-        let git = match crate::git::GitStore::configured(&c) {
+        let git = match crate::remote::Store::configured(&c) {
             Ok(g) => g,
             Err(reason) => {
                 return Some(json!({"success":false,"error":reason,"data":{"published":false}}))
@@ -262,7 +263,7 @@ impl Selection<'_> {
         let git_base = git.as_ref().map(|g| {
             tag(
                 &comparison,
-                json!(["git-parent-v1", target, dataset, id, sync, native, g.base])
+                json!(["git-parent-v1", target, dataset, id, sync, native, g.base()])
                     .to_string()
                     .as_bytes(),
             )
@@ -282,7 +283,7 @@ impl Selection<'_> {
                 Ok(r) => r,
                 Err(crate::journal::Error::Unknown) if git.is_some() => {
                     return Some(
-                        json!({"success":false,"error":"无法确认原 Git 批次，已暂停发布。"}),
+                        json!({"success":false,"error":"无法确认原远端批次，已暂停发布。"}),
                     )
                 }
                 Err(_) => return None,
@@ -312,7 +313,7 @@ impl Selection<'_> {
                 "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
             if git.is_some() {
-                result["data"]["storage"] = json!("git");
+                result["data"]["storage"] = json!(backend);
             }
             if saved.skipped != 0 {
                 result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
@@ -324,7 +325,7 @@ impl Selection<'_> {
         }
         let mut epoch = recovery.epoch;
         if let Some(g) = &git {
-            epoch = tag(&comparison, &bytes(&(epoch, &g.base)).ok()?);
+            epoch = tag(&comparison, &bytes(&(epoch, &g.base())).ok()?);
         }
         let closed = if versions.is_empty() && !store.is_empty().ok()? {
             retry_slot(&store, &local, recovery.failed)?
@@ -584,7 +585,7 @@ impl Selection<'_> {
                     changed = result.changed;
                     if let Some(g) = &git {
                         let failed = || Failure::Failed(String::new());
-                        let mut staged = Local::open(&g.view).map_err(|_| failed())?;
+                        let mut staged = Local::open(g.view()).map_err(|_| failed())?;
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;
@@ -607,12 +608,13 @@ impl Selection<'_> {
             );
             if let Err(e) = publication {
                 git.as_ref()?;
+                let label = if backend == "s3" { "S3" } else { "Git" };
                 let reason = match e {
-                    crate::journal::Error::Rejected => "Git 拒绝发布，请重新读取远端并确认计划。",
-                    crate::journal::Error::Failed => "Git 候选准备失败，未发布。",
-                    _ => "Git 发布回执未确认，请先核对原批次，禁止重发。",
+                    crate::journal::Error::Rejected => "拒绝发布，请重新读取远端并确认计划。",
+                    crate::journal::Error::Failed => "候选准备失败，未发布。",
+                    _ => "发布回执未确认，请先核对原批次，禁止重发。",
                 };
-                return Some(json!({"success":false,"error":reason}));
+                return Some(json!({"success":false,"error":format!("{label} {reason}")}));
             }
         } else if !answer.is_empty() {
             let [(token, choice)] = answer else {
@@ -663,7 +665,7 @@ impl Selection<'_> {
         let ok = version.is_some() && p.skipped.is_empty();
         let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"mediaIssues":issues,"missing":missing_media.len(),"missingMedia":missing_media,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
         if git.is_some() {
-            report["data"]["storage"] = json!("git");
+            report["data"]["storage"] = json!(backend);
         }
         if !ok {
             report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")

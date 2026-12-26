@@ -15,16 +15,29 @@ pub fn run(req: macaron_cli::Request<'_>) -> Result<u8> {
             )
             .ok()
         });
+    let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
+    let s3 = if get("storage") == "s3" {
+        macaron_core::s3::Endpoint::new(
+            get("bucket"),
+            get("region"),
+            get("endpoint"),
+            get("prefix"),
+        )
+        .ok()
+    } else {
+        None
+    };
     let check = |t: &Target, v: &[u8]| {
-        macaron_cli::home_dir()
-            .is_some_and(|home| endpoint.as_ref().is_some_and(|e| e.verify(&home, t, v)))
+        macaron_cli::home_dir().is_some_and(|home| {
+            s3.as_ref().is_some_and(|e| e.verify(&home, t, v))
+                || endpoint.as_ref().is_some_and(|e| e.verify(&home, t, v))
+        })
     };
     let task = Maintenance {
         target: &target,
         vault: &System,
-        verify: endpoint
-            .as_ref()
-            .map(|_| &check as macaron_core::credential::Verify),
+        verify: (endpoint.is_some() || s3.is_some())
+            .then_some(&check as macaron_core::credential::Verify),
     };
     let ready = operate(task, Duration::from_secs(900), desktop)?;
     if req.options.contains_key("json") {
