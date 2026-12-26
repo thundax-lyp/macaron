@@ -347,3 +347,12 @@ BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒�
 在 crates 执行 `cargo test --offline -p macaron-core --test backup gzip_fixture`，1 通过，26 过滤。按第 30 轮另用 0.180.0 真实宿主复跑 Fork、Revert、compact 和 CLI 发布，原线程回退后由 2 轮降至 1 轮，压缩后新增标记轮，Fork 保留 2 轮。发布跳过 0 条，断源后 6 次逐轮查询均退出 0。这组实测与 gzip 样本独立。
 
 根目录 `pnpm run ci` 退出 0，Rust 按结果行计 222 通过、0 失败、8 忽略、5 个零测试目标。Web 17、App 9、启动器 6 全通过，含 Chromium。按第 30 轮正确入口复跑 projects 5 通过及其读回子进程 1 通过、App Server local 1 通过。本轮新增 Rust 测试 128 行，累计生产 273、测试 467 行。Linux、Windows、原生恢复及真实媒体联验仍未执行。
+
+## 32. 2026-12-26 存储配置整合
+
+BKP-01-02、BKP-02-01、BKP-02-02、SEC-01-01～02、SEC-02-01～02 的 macOS Local 回归。PR #60 后以主线 `2af560e57edd0b2dd946b7ae7d7c75efc37df124` 和候选 `f7350d493c682f7434431b613b92947dfdbc5c8f` 组成测试树 `e8350210eb54d8d17af52f3666b10dbdc1a5a4bc`，与本轮合并暂存树一致（补证文档写入前）。根目录 debug macaron SHA-256 `c454542be9c5d9dc6ec954d469984c51732533a2d2f35611966d872670c6b50c`。环境和隔离条件同第 30 轮。
+
+- 新基线按配置选择版本比较、发布日志和离线许可路径。核对接口、Readiness 和证据索引保留两线记录，53 项中 28 项部分实现、25 项待实现。未改配置任务逻辑。
+- 在仓内隔离导出的拟合并树和根目录整合树分别执行 `pnpm run ci`，各退出 0，Rust 各 228 通过、0 失败、9 忽略、5 个零测试目标，TypeScript 各 32 通过含 Chromium。第 30、31 轮 Core 合成断言均复跑通过。分别按第 30 轮的 projects、local 宿主命令补测，CLI 各 5 通过及读回子进程各 1 通过，App Server 各 1 通过。
+- 整合树另验配置切换。首次指定 `--test setup`，Cargo 无此目标，退出 101、零用例。改在 crates 执行 `cargo test --locked -p macaron-cli --test storage_config -- --ignored --test-threads=1`，1 通过。两个目标独立发布，切回时分别读回对应快照，首目标字节与原日志保持不变。
+- 按第 30 轮真实宿主流程重建分页 Fork、Revert 和压缩标记样本，联合确认发布 2 条，跳过 0 条。断源后两次 turns、四次 items 均退出 0。原线程只有保留问答及标记轮，Fork 仍有两轮问答。第 31 轮压缩包接入边界、真实媒体、原生恢复及 Linux、Windows 缺口不变。
