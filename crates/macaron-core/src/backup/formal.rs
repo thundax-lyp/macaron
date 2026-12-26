@@ -69,13 +69,35 @@ impl Selection<'_> {
         let c = read_setup(&config).ok()?;
         let target = c["target"].as_str()?;
         let root = Path::new(target);
-        let (mut store, writer) = checked_target(home, source, root).ok()?;
+        let (anchor, guard_root) = checked_target(home, source, root).ok()?;
+        let git = match crate::git::GitStore::configured(&c) {
+            Ok(g) => g,
+            Err(reason) => {
+                return Some(json!({"success":false,"error":reason,"data":{"published":false}}))
+            }
+        };
+        let allow_reading = allow_reading && git.is_none();
+        if git.is_some() && answer.len() > 1 {
+            return None;
+        }
         let dataset = c["dataset"].as_str()?;
         let uuid = Uuid::parse_str(dataset).ok()?;
         let device = Device::open(Local::open(&identity).ok()?).ok()?;
         let id = device.source().id();
         let (object, data) = crate::local::checks::metadata(uuid);
         ensure_files(root).ok()?;
+        let (mut store, writer) = if let Some(g) = &git {
+            if !g.separate(source)
+                || !g.separate(&dir)
+                || !matches!(crate::storage::probe(&anchor).ok()?,crate::storage::Repository::Plain(saved) if saved==uuid)
+            {
+                return None;
+            }
+            g.device(id).ok()?
+        } else {
+            (anchor, guard_root.try_clone().ok()?)
+        };
+        let marker_lock = writer.try_clone().ok()?;
         store.attach(&dir, &c).ok()?;
         store.configured(writer, &object, &data).ok()?;
         let comparison = key(&dir, owner, false, &c)?;
@@ -93,7 +115,8 @@ impl Selection<'_> {
             ensure_files(root).ok()?;
             ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
             let root_id = directory_id(root).ok()?;
-            if directory_id(&dir).ok()? != handle_id(&guard).ok()?
+            if git.as_ref().is_some_and(|g| !g.separate(project))
+                || directory_id(&dir).ok()? != handle_id(&guard).ok()?
                 || !absent(&dir.join("local.json")).ok()?
                 || read_setup(&config).ok()? != c
                 || c != crate::setup::expected(&c, root, root_id, uuid, id)?
@@ -219,7 +242,11 @@ impl Selection<'_> {
         if let Some(id) = recovery.receipt.as_ref() {
             let published = versions.iter().find(|v| v.snapshot == *id)?;
             current()?;
-            restore::complete(&mut store, &local, &name, published)?;
+            if git.is_some() {
+                store.get(&restore::marker(id)).ok()?;
+            } else {
+                restore::complete(&mut store, &local, &name, published)?;
+            }
         }
         let receipt = || {
             let snapshot = recovery.receipt.as_deref()?;
@@ -241,7 +268,10 @@ impl Selection<'_> {
         if recovery.repaired {
             return receipt();
         }
-        let epoch = recovery.epoch;
+        let mut epoch = recovery.epoch;
+        if let Some(g) = &git {
+            epoch = tag(&comparison, &bytes(&(epoch, &g.base)).ok()?);
+        }
         let closed = if versions.is_empty() && !store.is_empty().ok()? {
             retry_slot(&store, &local, recovery.failed)?
         } else {
@@ -432,7 +462,7 @@ impl Selection<'_> {
                 File::open(&journal).ok()?.sync_all().ok()?;
             }
             ensure_file(&journal).ok()?;
-            Journal::run(
+            let publication = Journal::run(
                 &journal,
                 &intent,
                 |_| None,
@@ -446,14 +476,38 @@ impl Selection<'_> {
                     })?;
                     version = result.version;
                     changed = result.changed;
+                    if let Some(g) = &git {
+                        let failed = || Failure::Failed(String::new());
+                        let mut staged = Local::open(&g.view).map_err(|_| failed())?;
+                        staged
+                            .configured(marker_lock, &object, &data)
+                            .map_err(|_| failed())?;
+                        restore::complete(
+                            &mut staged,
+                            &local,
+                            &name,
+                            version.as_ref().ok_or_else(failed)?,
+                        )
+                        .ok_or_else(failed)?;
+                        current().ok_or_else(failed)?;
+                        g.publish(&id.to_string())?;
+                    }
                     Ok(version
                         .as_ref()
                         .ok_or_else(|| Failure::Unknown(String::new()))?
                         .manifest
                         .sha256)
                 },
-            )
-            .ok()?;
+            );
+            if let Err(e) = publication {
+                git.as_ref()?;
+                let reason = match e {
+                    crate::journal::Error::Rejected => "Git 拒绝发布，请重新读取远端并确认计划。",
+                    crate::journal::Error::Failed => "Git 候选准备失败，未发布。",
+                    _ => "Git 发布回执未确认，请先核对原批次，禁止重发。",
+                };
+                return Some(json!({"success":false,"error":reason}));
+            }
         } else if !answer.is_empty() {
             let [(token, choice)] = answer else {
                 return None;
@@ -464,7 +518,7 @@ impl Selection<'_> {
                 return None;
             }
         }
-        if changed {
+        if changed && git.is_none() {
             restore::complete(&mut store, &local, &name, version.as_ref()?)?;
         }
         let mut results = vec![];

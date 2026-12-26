@@ -1037,3 +1037,6 @@ fn append_without_member(root: &Path, preview: &Value, project: &str, removed: &
         .unwrap();
     assert_eq!(backup::skipped(&store, &scope, &version).unwrap(), 0);
 }
+
+#[path = "git.rs"]
+mod git;

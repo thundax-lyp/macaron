@@ -265,7 +265,62 @@ fn scoped_and_verified() {
 fn chromium() {
     isolated("chromium", chromium_case);
 }
+// Isolated Git smart HTTP endpoint. Serve the credential probe from a real
+// empty bare repository. Reject wrong values without issuing a challenge.
+fn git_server(h: &Home, sample: String) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead, BufReader};
+    let dir = h.0.join("store.git");
+    assert!(h
+        .command("git")
+        .args(["init", "--bare", "--template="])
+        .arg(&dir)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/store.git", listener.local_addr().unwrap());
+    let job = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let (mut conn, _) = listener.accept().unwrap();
+            let lines = BufReader::new(&conn)
+                .lines()
+                .map(|v| v.unwrap())
+                .take_while(|v| !v.is_empty())
+                .collect::<Vec<_>>();
+            assert!(lines[0].starts_with("GET /store.git/info/refs?service=git-upload-pack "));
+            if !lines
+                .iter()
+                .any(|l| l == &format!("Authorization: Bearer {sample}"))
+            {
+                conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                continue;
+            }
+            let out = Command::new("git")
+                .arg("http-backend")
+                .env("GIT_PROJECT_ROOT", dir.parent().unwrap())
+                .env("GIT_HTTP_EXPORT_ALL", "1")
+                .env("REQUEST_METHOD", "GET")
+                .env("PATH_INFO", "/store.git/info/refs")
+                .env("QUERY_STRING", "service=git-upload-pack")
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            conn.write_all(b"HTTP/1.0 200 OK\r\n").unwrap();
+            conn.write_all(&out.stdout).unwrap();
+        }
+        assert!(Command::new("git")
+            .current_dir(dir)
+            .args(["for-each-ref"])
+            .output()
+            .is_ok_and(|o| o.status.success() && o.stdout.is_empty()));
+    });
+    (url, job)
+}
 fn chromium_case(h: &Home) {
+    let sample = uuid::Uuid::new_v4().to_string();
+    let (repository, server) = git_server(h, sample.clone());
     let v = Memory::default();
     let mut parsed = None;
     assert_eq!(
@@ -276,7 +331,7 @@ fn chromium_case(h: &Home) {
                 "--storage",
                 "git",
                 "--repository",
-                "https://example.org/r",
+                &repository,
                 "--branch",
                 "main",
                 "--json"
@@ -289,14 +344,14 @@ fn chromium_case(h: &Home) {
         0
     );
     let t = parsed.unwrap();
-    assert_eq!(t.id(), git().id());
-    let sample = uuid::Uuid::new_v4().to_string();
+    let endpoint = macaron_core::git::Endpoint::new(&repository, "main").unwrap();
+    assert!(!endpoint.verify(&h.0.join("home"), &t, b"wrong"));
     let url = RefCell::new(String::new());
     for action in ["update", "cancel", "reuse", "revoke"] {
         let before = h.binding();
         let verify = |_: &Target, value: &[u8]| {
             closed(&url.borrow());
-            value == sample.as_bytes()
+            endpoint.verify(&h.0.join("home"), &t, value)
         };
 
         let r = operate(
@@ -353,6 +408,7 @@ fn chromium_case(h: &Home) {
                 }
         );
     }
+    server.join().unwrap();
 }
 
 #[test]

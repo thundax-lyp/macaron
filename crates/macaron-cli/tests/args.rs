@@ -58,6 +58,7 @@ setup --storage local --path /a --encrypted true --dry-run
 setup --storage local --path /a --credentials --vault-action change
 snapshot list --unlock
 setup --storage git --repository https://example.org/r --branch main --credentials
+setup --storage git --repository file:///private/test.git
 setup --storage s3 --bucket b --region r --endpoint https://example.org --prefix p
 setup --include-groups true --include-pins false --confirm a=b
 setup --authorize-device 00000000-0000-4000-8000-000000000001 --exclude-device 00000000-0000-4000-8000-000000000001
@@ -110,6 +111,12 @@ thread items t u --asset ref --limit 1
 thread items t u --asset ../file
 thread items t u --since 2020-01-01
 setup --storage git --repository https://host:bad/path
+setup --storage git --repository file://server/test.git
+setup --storage git --repository file:////host/test.git
+setup --storage git --repository file:///tmp/../test.git
+setup --storage git --repository file:///tmp/test.git?secret
+setup --storage git --repository file:///tmp/a@b.git
+setup --storage git --repository file:///tmp/test.git#fragment
 server --port 0
 server --port 65536
 server --json

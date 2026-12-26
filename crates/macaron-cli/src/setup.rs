@@ -92,10 +92,9 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         return credentials::run(req);
     }
     if req.options.contains_key("non-interactive")
-        && req
-            .options
-            .get("storage")
-            .is_some_and(|v| matches!(v[0], "git" | "s3"))
+        && req.options.get("storage").is_some_and(|v| {
+            v[0] == "s3" || (v[0] == "git" && req.options["repository"][0].starts_with("http://"))
+        })
     {
         return Err(macaron_core::credential::MISSING);
     }
@@ -107,7 +106,37 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
     let encrypted = opts.get("encrypted").is_some_and(|v| v == &["true"]);
     let output = opts.contains_key("json");
     let dry = opts.contains_key("dry-run");
-    let target = if output
+    let git = opts.get("storage").is_some_and(|v| v == &["git"]);
+    let backend = if git { "Git" } else { "Local" };
+    let mut endpoint = None;
+    let anchor;
+    let target = if git {
+        if encrypted
+            || opts.get("confirm").is_some_and(|v| v.len() != 1)
+            || !opts.keys().all(|k| {
+                matches!(
+                    *k,
+                    "storage"
+                        | "repository"
+                        | "branch"
+                        | "encrypted"
+                        | "json"
+                        | "non-interactive"
+                        | "confirm"
+                        | "dry-run"
+                )
+            })
+        {
+            return Err("Git 当前仅支持明文仓库。");
+        }
+        let e = macaron_core::git::Endpoint::new(
+            opts["repository"][0],
+            opts.get("branch").map_or("", |v| v[0]),
+        )?;
+        anchor = e.anchor(&home);
+        endpoint = Some(e);
+        Some(anchor.as_path())
+    } else if output
         && opts
             .keys()
             .all(|k| matches!(*k, "json" | "non-interactive"))
@@ -141,6 +170,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         "推荐加密。明文存储即使默认遮盖，也可能暴露敏感内容。"
     };
     let mut preview = setup::Preview {
+        git: endpoint,
         encrypted,
         ..Default::default()
     };
@@ -171,7 +201,13 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         None => setup::configure(&home, &source, None, None, archive::key)?,
     };
     let action = preview.existing.map_or_else(
-        || "初始化空目录".to_owned(),
+        || {
+            if git {
+                "初始化空 Git 专用仓库".to_owned()
+            } else {
+                "初始化空目录".to_owned()
+            }
+        },
         |id| format!("加入已有数据集 {id}，不继承来源身份或授权"),
     );
     let switch = preview
@@ -192,14 +228,14 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         ),
         Outcome::Saved(data) => (
             data,
-            format!("已配置 Local 明文仓库。使用 setup --json 查看绑定。{warning}"),
+            format!("已配置 {backend} 明文仓库。使用 setup --json 查看绑定。{warning}"),
         ),
         Outcome::Candidate(id) if !dry => {
             let question = format!("{warning} 确认{action}{switch}并保存本机配置？");
             if output {
                 println!(
                     "{}",
-                    json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":id,"subject":"Local","question":question,"options":[{"value":"save","label":"保存"},{"value":"cancel","label":"取消"}]}]})
+                    json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":id,"subject":backend,"question":question,"options":[{"value":"save","label":"保存"},{"value":"cancel","label":"取消"}]}]})
                 )
             } else {
                 println!("{question} 五分钟内追加 --confirm {id}=save 保存，放弃则不操作。")
@@ -207,8 +243,8 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
             return Ok(1);
         }
         Outcome::Candidate(_) => (
-            json!({"configured":false,"storage":"local","repository":preview.existing.map_or_else(||"empty".to_owned(),|id|id.to_string()),"previous":preview.previous,"encrypted":encrypted,"device":null,"dryRun":true,"redaction":"mask","warnings":[warning]}),
-            format!("Local 预览：{action}{switch}，尚未保存。{warning}"),
+            json!({"configured":false,"storage":backend.to_ascii_lowercase(),"repository":preview.existing.map_or_else(||"empty".to_owned(),|id|id.to_string()),"previous":preview.previous,"encrypted":encrypted,"device":null,"dryRun":true,"redaction":"mask","warnings":[warning]}),
+            format!("{backend} 预览：{action}{switch}，尚未保存。{warning}"),
         ),
     };
     if output {

@@ -4,10 +4,27 @@ use std::{net::Ipv4Addr, time::Duration};
 
 pub fn run(req: macaron_cli::Request<'_>) -> Result<u8> {
     let target = target(&req)?;
+    let endpoint = req
+        .options
+        .get("storage")
+        .filter(|v| v == &&["git"])
+        .and_then(|_| {
+            macaron_core::git::Endpoint::new(
+                req.options["repository"][0],
+                req.options.get("branch").map_or("", |v| v[0]),
+            )
+            .ok()
+        });
+    let check = |t: &Target, v: &[u8]| {
+        macaron_cli::home_dir()
+            .is_some_and(|home| endpoint.as_ref().is_some_and(|e| e.verify(&home, t, v)))
+    };
     let task = Maintenance {
         target: &target,
         vault: &System,
-        verify: None,
+        verify: endpoint
+            .as_ref()
+            .map(|_| &check as macaron_core::credential::Verify),
     };
     let ready = operate(task, Duration::from_secs(900), desktop)?;
     if req.options.contains_key("json") {

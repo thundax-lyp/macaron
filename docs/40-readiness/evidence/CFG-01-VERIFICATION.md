@@ -8,6 +8,7 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
+| CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | Mac Git CLI、Core | 已测子项通过 | 受阻 | [Git 专用仓库](#git-专用仓库-2026-12-26) | 远端认证、加密组合与跨端验收 |
 | CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
 | CFG-01-02 | macOS 本机 RPC | 通过 | 受阻 | [目标复验](#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12](#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。 | 补加密加入、其他存储与正式入口 |
 | CFG-01-02 | Core 内存存储 | 通过 | 受阻 | [F05 实测](#逐项实测) | 补真实后端、空目标确认、解锁加入、拒绝降级与零上传验证 |
@@ -206,3 +207,45 @@ CFG-01-02、SEL-03-07，沿用上轮 macOS 环境与隔离样本。首轮 e6a316
 相对 d858d52 的 git diff --binary 限 crates 摘要为 4d6bcd63afdefe388c3536690ad5f6c441679fed96aabb7f1891b9ff8df0aaf6。本次新增测试 55 行，删除 1 行。
 
 返修后在 crates 执行 cargo test --locked -p macaron-cli --test storage_config -- --test-threads=12 连续 10 轮，每轮 24 通过、0 失败、1 个宿主用例另测。按上轮命令执行指定宿主补测，storage_config 25/25、projects 5/5、读回子进程 1/1、App Server 1/1。根目录 pnpm check:repo 和 pnpm run ci 通过，Rust 结果行共 222 通过、0 失败、9 忽略、5 个零测试目标，TypeScript 32/32 含 Chromium。独立测试进程由父用例校验，不重复计数。以上为本机开发复验，不能代替新提交的 GitHub CI。
+
+## Git 专用仓库 2026-12-26
+
+### 版本与验证条件
+
+CFG-01、CFG-02、BKP-01、REL-02 的 macOS 开发补证。前置核对 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)、[CFG-02 第 6 轮](CFG-02-VERIFICATION.md#6-2026-12-26-默认绑定独立读回)和 [CFG-03 整合复验](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)。基线 28324626d6d974847580561ee0ed21f60745d6cb，基线到本轮交付的 `git diff --binary` 限 crates 摘要为 e13b8e6e66c9c78840684ec1fe4a437b6c95d0b9ed02393a9e51c29fcb8d229b。生产与测试新增或修改非空行分别 859、417。debug macaron SHA-256 为 5f7467f24baaf555a69a0e9d6bfa2d96ef9a7df54d01e0640838c928357206bb。
+
+macOS 26.5.1 arm64，Git 2.50.1，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。每次新建私有临时 HOME、CODEX_HOME、项目及合成 bare 仓库。来源和两个目标分别创建原生项目及设备，用正式 CLI 配置 Local 后切换至 Git。官方 Codex 0.180.0 经 stdio RPC 调用，模型服务使用回环样本。浏览器使用独立配置和内存凭证库。产品测试不连接项目远端、个人仓库或真实系统凭证库。
+
+### 执行与复跑
+
+PATH 首项设为 /Volumes/storage/utm-data/setup/macaron-ci/bin，LA03_CODEX 指向该目录 codex，LA12_CLI 指向本克隆 crates/target/debug/macaron，MACARON_HEADLESS_SHELL 指向 Google Chrome。根目录执行 `pnpm build:rust` 后在 crates 执行以下命令。父用例启动私有子进程，临时目录随用例释放。
+
+```sh
+cargo test -p macaron-core --lib git::tests -- --test-threads=1
+cargo test -p macaron-cli --test args
+cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip encrypted::driver --test-threads=1
+cargo test --locked -p macaron-app-server --test local official -- --ignored
+cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1
+cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1
+```
+
+### 逐项实测与独立读回
+
+| 场景 | 样本及预期 | 本轮实测 |
+|---|---|---|
+| CFG-01-01～02、TEST-01 | [参数](../../../crates/macaron-cli/tests/args.rs)与[正式 CLI](../../../crates/macaron-cli/tests/projects/git.rs)仅接受明确的私有本机仓库，预览不写入，已有数据集加入不继承设备 | file 本机绝对路径通过，网络主机、UNC、父级穿越、用户信息、查询和片段拒绝。预览及 dry-run 后 for-each-ref 为空。确认前改为 0500 或插入陌生提交均退出 1，无本机配置，前者仍无引用，后者保留原唯一提交。成功初始化和两次加入由新进程 setup 读回同一数据集、不同于来源的设备 ID |
+| CFG-01-01、CFG-02-03 | [临时页及非交互](../../../crates/macaron-cli/tests/credential_handoff.rs)在端口关闭后调用 Git 验证器，凭证维护不发布 | 隔离 Chromium 向临时页提交合成值。回环 git http-backend 仅对正确 Bearer 授权开放空仓读取，错误或匿名被拒绝。更新、取消、复用、撤销后分别读到新值、新值、新值和空。服务端零引用，默认 Local 绑定不变。无授权非交互 HTTP setup 退出 1，组合凭证页退出 2，目标无连接且目录树不变 |
+| BKP-01-01、TEST-08 | [两版恢复](../../../crates/macaron-cli/tests/projects/git.rs)每批一次提交，重复确认复用，断开来源后指定版本续聊 | 首次初始化后连续备份两次，每次重放同一确认返回原快照且 changed 为 false。独立 rev-list 计数 2、3，ls-tree 与 show 读回设备引用版本 1、2。移走来源目录，两台目标各用新克隆，缺映射拒绝，映射后分别恢复 2、4 条消息。重启后 thread/read 属于目标项目，旧轮为空。thread/resume 和新增轮次的模型请求分别包含第一轮或前两轮问答，随后是新输入。恢复前后分支尖端不变 |
+| REL-02-01、REL-02-05、TEST-07、TEST-34 | [Core 竞争与回执](../../../crates/macaron-core/src/git_tests.rs)同一父提交准备两批，第二批过期拒绝，丢弃成功响应后只查证 | A 推送后 B 的旧候选被拒绝，裸库尖端未变，树仅含 A 设备。B 重读重算后推送并丢弃进程响应，按提交独立查证成功。新客户端读回 A、B 引用均为 1，内容各自匹配，分支仅 3 个提交，父提交为 A。查证过期候选返回未知，不增加提交。分支被删后旧计划无法重建，LFS 指针拒绝且保留初始化提交 |
+
+### 调试与边界
+
+Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 porcelain 拒绝行，结果误判未知。增加专用克隆内的拒绝标记并在核对远端后区分拒绝与未知，重跑 3 通过。参数 4 通过。首次宿主串行补测仅排除 reopen，11 通过、1 失败，独立启动 encrypted::driver 缺父进程的 VAULT_ARGS，报 NotPresent。改按加密 Local 的父子进程分工复跑。
+
+本轮只覆盖 Mac 同机开发样本。HTTP 验证限合成空仓读取，实际发布使用 file 本机 bare 仓库。未验证公网 HTTPS、真实系统库、服务端授权策略、真实断网、原生历史重建、LFS 实体传输、加密组合、三端九组与其他产品入口。竞争和响应丢失在 Core 适配器层注入，未替代完整进程崩溃与重启矩阵。正式验收仍受阻。
+
+### 本轮检查
+
+修正后补测均退出 0。projects 主进程 11 通过，reopen 两个子进程各 1 通过，driver 由 encrypted_restart 启动。official 1、storage_config 25、credential_handoff 8 通过，无失败或零测试补测命令。复验包括 Local 重启续聊、原文拒写、冻结撤权、固定版本重试及临时页。
+
+根目录 pnpm run ci 通过。Rust 结果行含子进程 247 通过、0 失败、16 默认忽略。5 个零测试目标为 App Server 库、CLI 主程序及三个包的文档测试。TypeScript 32 通过、0 失败，含隔离 Chromium 和生命周期场景驱动的 owned_service。补测与 CI 不合计。文档更新后另执行 pnpm check:repo。
