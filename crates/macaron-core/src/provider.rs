@@ -331,7 +331,34 @@ impl<T: Transport> Client<T> {
         )
     }
     pub fn start_restore(&mut self, cwd: &Path) -> Result<NativeThreadId, Failure> {
-        let res=self.0.get_mut().batch("thread/start",vec![json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"})],true).pop().unwrap()?;
+        self.start_in_project(cwd, None)
+    }
+    pub(crate) fn start_in_project(
+        &mut self,
+        cwd: &Path,
+        project: Option<&str>,
+    ) -> Result<NativeThreadId, Failure> {
+        let mut params =
+            json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
+        if let Some(id) = project {
+            params["projectId"] = json!(id);
+        }
+        let res = self
+            .0
+            .get_mut()
+            .batch("thread/start", vec![params], true)
+            .pop()
+            .unwrap()?;
+        if let Some(project) = project {
+            let t = &res["thread"];
+            if t["projectId"] != project
+                || t["cwd"] != json!(cwd)
+                || !t["attachedToThreadId"].is_null()
+                || t["turns"] != json!([])
+            {
+                return Err(unknown());
+            }
+        }
         Ok(NativeThreadId(
             res["thread"]["id"]
                 .as_str()

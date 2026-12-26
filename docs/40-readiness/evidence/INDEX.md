@@ -4,6 +4,8 @@
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
 
+[RST-04 正式 Local 旧版恢复与重启续聊](RST-04-VERIFICATION.md) · macOS CLI，含 BKP-01、SEC-03、RST-01～03 和 BND-03 的开发断言。
+
 ## 本机采集范围核对
 
 [Linux 只读挂载与目录权限复验](CFG-01-VERIFICATION.md#linux-挂载与权限复验-2026-12-26)，只读目标和 HOME 均在初始化写入前拒绝。

@@ -223,7 +223,7 @@ macaron
 | 命令 | 可选参数 | 行为 |
 |---|---|---|
 | `backup` | `--project` 或 `--thread`，`--output <file>`，`--redaction mask` 或 `original`，`--dry-run`，单项目 Local 可用 `--offline-read grant` 或 `--offline-read revoke` 单独管理阅读许可 | 默认保存到绑定仓库，默认 mask。original 表达请求，仍需风险授权。output 生成独立包，不推进设备引用 |
-| `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--from`、`--map`、`--include-archived`、`--dry-run` | 增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
+| `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--replica`、`--from`、`--map`、`--include-archived`、`--dry-run` | 增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
 | `sync` | `--project`、`--from`、`--dry-run` | 只协调当前数据集，按项目选择。拒绝单会话、固定快照和临时来源 |
 | `status` | `--offline` | 默认读取当前状态。离线读取本机状态与上次授权观察，不访问远端，未知值用 null |
 | `diff` | `--project`、`--from`、分页 | 返回待同步差异与阻断原因，不应用变化 |
@@ -245,6 +245,21 @@ macaron
 
 `--source <path>` 只接受独立归档包，禁止传入 Codex 内部目录。`--snapshot <id>` 指当前仓库正式版本。两者与按设备选择的 `--from` 三者互斥。指定快照不能绕过来源授权。排除项约束按设备恢复和同步，历史查询仍按读取授权执行。
 
+**正式 Local 快照续聊**　使用正式 setup 和已绑定的单根项目。默认 mask。要在明文库保存未经遮盖的原文，先运行 `backup --project <同步ID> --redaction original --json`，核对风险类别、数量及未检查范围后在原命令追加 `--confirm <发布ID>=original`。取消选择 cancel。风险原文可能对已经获得阅读许可的人可见。发布许可不授予阅读。originalVerified 表示已核实原文表示和来源工作目录，恢复前仍检查版本、依赖、风险和目标。
+
+换机时从可信来源复制完整 Local 仓库，勿复制设备身份、配置或私有回执。目标机使用独立的正式配置并绑定已有项目。`--replica` 仅为该次操作选择只读的正式仓库目录，使用绝对路径。省略时恢复读取当前本机仓库。核对返回的数据集、设备、快照、目标项目和路径，仓库内摘要不能证明发布者身份。
+
+```sh
+macaron restore --snapshot "$SNAP" --thread "$ID" --replica "$COPY" --map "$SYNC" "$OLD" "$NEW" --dry-run --json
+macaron restore --snapshot "$SNAP" --thread "$ID" --replica "$COPY" --map "$SYNC" "$OLD" "$NEW" --json
+macaron restore --snapshot "$SNAP" --thread "$ID" --replica "$COPY" --map "$SYNC" "$OLD" "$NEW" --confirm "$RESTORE=restore" --confirm "$READ=grant" --json
+macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
+```
+
+SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。也可用单根简写，省略映射时要求原路径已有唯一绑定。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。
+
+仅处理明确单线程的完整纯文本问答。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
+
 当前开发版支持独立明文上下文包。指定私有 HOME、CODEX_HOME 和私有传输目录，以下路径使用绝对路径。仅接收单个原生线程，每轮必须已完成且恰有一条用户文本和一条助手文本，包上限 4 MiB。工具项、图片、混合内容及脱敏查询夹具均不能用于此入口。
 
 ```sh
@@ -255,7 +270,7 @@ macaron restore --source "$FILE" --json
 macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 ```
 
-两次未确认命令分别退出 1，从各自 confirmations 取 id，五分钟内在同一目录确认。预览核对消息数、风险计数与摘要。明文包只交给可信目标，摘要需与独立可信来源比对，包内校验不能证明来源。导出不覆盖已有文件。导入在当前工作目录创建新线程，通过官方 RPC 注入上下文并重新连接读回线程。contextPrepared 表示目标可定位，nativeHistory=false 表示不重建界面旧回合。命令不会发送续聊请求。固定 HOME 下以目标 CODEX_HOME 和包摘要去重，回执在 HOME/.macaron-imports。若写入中断留下空回执，停止自动重试并核对目标，不自行删除回执或换目录重试。正式版本恢复、项目映射与增量同步仍待实现。
+两次未确认命令分别退出 1，从各自 confirmations 取 id，五分钟内在同一目录确认。预览核对消息数、风险计数与摘要。明文包只交给可信目标，摘要需与独立可信来源比对，包内校验不能证明来源。导出不覆盖已有文件。导入在当前工作目录创建新线程，通过官方 RPC 注入上下文并重新连接读回线程。contextPrepared 表示目标可定位，nativeHistory=false 表示不重建界面旧回合。命令不会发送续聊请求。固定 HOME 下以目标 CODEX_HOME 和包摘要去重，回执在 HOME/.macaron-imports。若写入中断留下空回执，停止自动重试并核对目标，不自行删除回执或换目录重试。本入口不处理项目映射和增量同步。
 
 分页使用 `--limit <n>`（默认 20，范围 1～100）和 `--cursor <opaque>`。列表按稳定顺序读取，翻页保留查询条件。时间范围见下文。
 

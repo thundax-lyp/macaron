@@ -1,5 +1,5 @@
 //! Local M1. Pre-provisioned private directories, stable ancestors and cooperative
-//! writers as required by Local. Only pre-approved masked publication is enabled.
+//! writers as required by Local. Formal Local original publication requires separate confirmation.
 mod listing;
 use crate::{history, Request};
 #[cfg(windows)]
@@ -246,6 +246,15 @@ fn render(
         return history::page(req, view, sync, &device.to_string(), epoch);
     }
     let opened = history::open(view, thread, snapshot)?;
+    detail(opened, thread, snapshot, sync, device)
+}
+fn detail(
+    opened: backup::published::History,
+    thread: &str,
+    snapshot: &str,
+    sync: &str,
+    device: Uuid,
+) -> Option<Value> {
     let info = opened.info;
     let history = opened.reading;
     Some(json!({"success":true,"data":{
@@ -266,7 +275,8 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             "confirm" | "offline-read" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "project" if publish && values.len() == 1 => (),
-            "redaction" if publish && values == &["mask"] => (),
+            "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
+            "replica" if req.command == "thread read" => (),
             "snapshot" | "revision" | "since" | "until" | "limit" | "cursor" if !publish => (),
             _ => return None,
         }
@@ -290,7 +300,13 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     if publish && dir.join("setup.json").symlink_metadata().is_ok() {
         return configured(req, &home);
     }
-    if req.options.contains_key("confirm") || req.options.contains_key("offline-read") {
+    if req.options.contains_key("confirm")
+        || req.options.contains_key("offline-read")
+        || req
+            .options
+            .get("redaction")
+            .is_some_and(|v| v[0] == "original")
+    {
         return None;
     }
     // Provisioners take the exclusive directory lock before changing grants.
@@ -311,6 +327,22 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
         }
+        if let Some(root) = req.options.get("replica") {
+            let source = backup::restore::Replica {
+                root: Path::new(root[0]),
+                snapshot: req.options.get("snapshot")?[0],
+                thread: req.positional[0],
+            };
+            if req
+                .options
+                .get("revision")
+                .is_some_and(|v| v != &[source.snapshot])
+            {
+                return None;
+            }
+            let (history, sync, device) = source.read(&dir)?;
+            return detail(history, source.thread, source.snapshot, &sync, device);
+        }
         return backup::offline::read(&dir, |view, c, device, epoch| {
             if req
                 .options
@@ -328,6 +360,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             }
             Some(report)
         });
+    }
+    if req.options.contains_key("replica") {
+        return None;
     }
     legacy_only(&dir)?;
     private(&path, owner, false)?;
@@ -634,9 +669,10 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         );
         if !req.options.contains_key("json") {
             eprintln!(
-                "{} 追加 --confirm {}=mask 确认，或选择 cancel、defer。",
+                "{} 追加 --confirm {}={} 确认，或选择 cancel、defer。",
                 c["question"],
-                c["id"].as_str().unwrap()
+                c["id"].as_str().unwrap(),
+                c["options"][0]["value"].as_str().unwrap()
             );
         }
     }
@@ -689,7 +725,10 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         if report["confirmations"].is_array() {
             eprintln!("待确认，未发布。核对后在原命令追加答复。");
             if report["confirmations"][1]["subject"] == "offlineRead" {
-                eprintln!("仅备份只答 mask，同时授权再答 grant，两项同次提交。");
+                eprintln!(
+                    "仅备份只答 {}，同时授权再答 grant，两项同次提交。",
+                    req.options.get("redaction").map_or("mask", |v| v[0])
+                );
             }
         }
         if let Some(error) = report["error"].as_str() {
@@ -804,4 +843,84 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     Some(
         json!({"configured":true,"storage":"local","repository":"legacy","device":device,"encrypted":false,"bound":true,"redaction":"mask"}),
     )
+}
+
+pub fn restore(req: Request) -> Result<u8, &'static str> {
+    let execute = || {
+        if req.options.keys().any(|k| {
+            !matches!(
+                *k,
+                "json"
+                    | "snapshot"
+                    | "thread"
+                    | "confirm"
+                    | "dry-run"
+                    | "replica"
+                    | "non-interactive"
+            )
+        }) || req.mappings.len() > 1
+        {
+            return None;
+        }
+        let home = crate::home_dir()?;
+        let host = env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"));
+        let root = req.options.get("replica").map(|v| PathBuf::from(v[0]));
+        let answers = req
+            .options
+            .get("confirm")
+            .into_iter()
+            .flatten()
+            .map(|v| v.split_once('='))
+            .collect::<Option<Vec<_>>>()?;
+        let map = req
+            .mappings
+            .iter()
+            .next()
+            .map(|(&(sync, from), &to)| (sync, from, to));
+        let snapshot = req.options.get("snapshot")?[0];
+        let thread = req.options.get("thread")?[0];
+        let local = backup::restore::configured_root(&home)?;
+        backup::restore::Restore {
+            home: &home,
+            host: &host,
+            map,
+            replica: backup::restore::Replica {
+                root: root.as_deref().unwrap_or(&local),
+                snapshot,
+                thread,
+            },
+        }
+        .execute(&answers, req.options.contains_key("dry-run"), || {
+            let (path, server) = crate::projects::host()?;
+            if path != host {
+                return None;
+            }
+            macaron_core::provider::Client::connect_restore(server).ok()
+        })
+    };
+    let mut report = execute().ok_or(
+        "恢复暂停，请核对单会话、正式原文、目标绑定、目录和确认。结果未知时请核对原目标。",
+    )?;
+    report["schemaVersion"] = json!(1);
+    if req.options.contains_key("json") {
+        println!("{}", history::safe(&report.to_string()));
+    } else {
+        println!("{}", history::safe(&report["data"].to_string()));
+        if let Some(qs) = report["confirmations"].as_array() {
+            for q in qs {
+                eprintln!(
+                    "{} 追加 --confirm {}={}",
+                    q["question"],
+                    q["id"].as_str().unwrap(),
+                    q["options"][0]["value"].as_str().unwrap()
+                );
+            }
+        }
+        if let Some(err) = report["error"].as_str() {
+            eprintln!("{err}")
+        }
+    }
+    Ok(u8::from(report["success"] != true))
 }

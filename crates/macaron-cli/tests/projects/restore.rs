@@ -1,0 +1,414 @@
+// macOS/Linux/Windows: same CLI, two independent homes, no source RPC after copy.
+use super::*;
+struct Machine {
+    home: PathBuf,
+    host: PathBuf,
+    root: PathBuf,
+    store: PathBuf,
+    program: PathBuf,
+}
+impl Machine {
+    fn run(&self, args: &[&str], code: i32) -> Value {
+        let out = Command::new(binary())
+            .env_clear()
+            .env("PATH", self.program.parent().unwrap())
+            .env("HOME", &self.home)
+            .env("CODEX_HOME", &self.host)
+            .current_dir(&self.home)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        if args[0] != "thread" {
+            assert!(!String::from_utf8_lossy(&out.stdout).contains("RISK_TEST_VALUE"))
+        }
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{} {} {:?} {}",
+            args[0],
+            args.len(),
+            result["error"],
+            result["data"]["frozen"]
+        );
+        result
+    }
+    fn confirm(&self, args: &[&str], choice: &str) -> Value {
+        let q = self.run(args, 1);
+        let a = answer(&q, 0, choice);
+        self.run(&[args, &["--confirm", &a]].concat(), 0)
+    }
+    fn start(&self) -> StdioServer {
+        let mut s = StdioServer::spawn(&self.program, &self.host).unwrap();
+        rpc(
+            &mut s,
+            0,
+            "initialize",
+            json!({"clientInfo":{"name":"restore","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+        );
+        s.send(json!({"method":"initialized"})).unwrap();
+        s
+    }
+    fn new(base: &Path) -> (Self, StdioServer, Value, String) {
+        let m = Self {
+            home: base.join("home"),
+            host: base.join("host"),
+            root: base.join("project"),
+            store: base.join("archive"),
+            program: env::var_os("LA03_CODEX").unwrap().into(),
+        };
+        for path in [&m.home, &m.host, &m.root, &m.store, &m.root.join("nested")] {
+            private_dir(path)
+        }
+        let mut s = m.start();
+        let id = rpc(
+            &mut s,
+            1,
+            "project/create",
+            json!({"name":"fixture","roots":[{"path":m.root}],"idempotencyKey":Uuid::new_v4()}),
+        )["project"]["id"]
+            .clone();
+        m.confirm(
+            &[
+                "setup",
+                "--storage",
+                "local",
+                "--path",
+                m.store.to_str().unwrap(),
+                "--encrypted",
+                "false",
+            ],
+            "save",
+        );
+        let row = m.confirm(
+            &["project", "bind", text(&id), m.root.to_str().unwrap()],
+            "bind",
+        );
+        (m, s, id, text(&row["data"]["syncId"]).to_owned())
+    }
+}
+fn turn(s: &mut StdioServer, n: u64, id: &Value, msg: &str) {
+    rpc(
+        s,
+        n,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":msg}]}),
+    );
+    loop {
+        let e = s.receive().unwrap();
+        if e["method"] == "turn/completed" && e["params"]["threadId"] == *id {
+            assert_eq!(e["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
+}
+#[test]
+#[ignore = "set LA03_CODEX to Codex 0.180.0"]
+fn restart() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
+    drop(other);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = observed_fixture(false, Some(tx));
+    fs::write(b.host.join("config.toml"), format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let endpoint = responder();
+    let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut s, 3, &id, "FIRST_RST");
+    turn(&mut s, 4, &id, "SECOND_RST");
+    let backup = ["backup", "--project", &sync, "--redaction", "original"];
+    // A clean default-mask capture is eligible only with the new provenance.
+    let old = a.confirm(&["backup", "--project", &sync], "mask");
+    assert_eq!(old["results"][0]["originalVerified"], true);
+    let portable = tmp.0.join("portable");
+    private_dir(&portable);
+    let file = portable.join("portable.bin");
+    a.confirm(
+        &[
+            "backup",
+            "--thread",
+            text(&id),
+            "--output",
+            file.to_str().unwrap(),
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let snap = text(&old["data"]["snapshotId"]);
+    turn(&mut s, 5, &id, "password=RISK_TEST_VALUE");
+    let masked = a.confirm(&["backup", "--project", &sync], "mask");
+    assert_eq!(masked["results"][0]["queryOnly"], true);
+    assert_eq!(masked["results"][0]["originalVerified"], false);
+    let before = files(&a.store);
+    let pending = a.run(&backup, 1);
+    assert!(pending["data"]["risks"].as_str().is_some_and(|v| v != "{}"));
+    a.run(&[&backup[..], &["--non-interactive"]].concat(), 1);
+    let cancelled = answer(&pending, 0, "original");
+    let cancel = answer(&pending, 0, "cancel");
+    a.run(&[&backup[..], &["--confirm", &cancel]].concat(), 1);
+    assert!(files(&a.store) == before);
+    a.run(&[&backup[..], &["--confirm", &cancelled]].concat(), 1);
+    assert!(files(&a.store) == before);
+    let stale = answer(&a.run(&backup, 1), 0, "original");
+    turn(&mut s, 6, &id, "CHANGED_RST");
+    a.run(&[&backup[..], &["--confirm", &stale]].concat(), 1);
+    assert!(files(&a.store) == before);
+    let live = answer(&a.run(&backup, 1), 0, "original");
+    let elsewhere = tmp.0.join("moved");
+    fs::rename(&a.store, &elsewhere).unwrap();
+    private_dir(&a.store);
+    a.run(&[&backup[..], &["--confirm", &live]].concat(), 1);
+    assert!(
+        files(&a.store).is_empty()
+            && files(&elsewhere).into_values().collect::<Vec<_>>()
+                == before.into_values().collect::<Vec<_>>()
+    );
+    fs::remove_dir(&a.store).unwrap();
+    fs::rename(elsewhere, &a.store).unwrap();
+    let new = a.confirm(&backup, "original");
+    assert_ne!(new["data"]["snapshotId"], snap);
+    drop(s);
+    let replica = tmp.0.join("copy");
+    private_dir(&replica);
+    for (p, bytes) in files(&a.store) {
+        let copy = replica.join(p.file_name().unwrap());
+        fs::copy(p, &copy).unwrap();
+        mode(&copy, 0o600);
+        assert!(fs::read(copy).unwrap() == bytes)
+    }
+    fs::rename(tmp.0.join("a"), tmp.0.join("offline")).unwrap();
+    let copy = replica.to_str().unwrap();
+    let read = [
+        "thread",
+        "read",
+        text(&id),
+        "--snapshot",
+        snap,
+        "--replica",
+        copy,
+    ];
+    b.run(&read, 1);
+    let args = [
+        "restore",
+        "--snapshot",
+        snap,
+        "--thread",
+        text(&id),
+        "--replica",
+        copy,
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let mut second = args;
+    second[2] = text(&masked["data"]["snapshotId"]);
+    b.run(&second, 1);
+    second[2] = text(&new["data"]["snapshotId"]);
+    let latest = b.run(&second, 1);
+    assert_eq!(latest["data"]["messages"], 8);
+    let access = answer(&latest, 1, "grant");
+    b.run(&[&second[..], &["--confirm", &access]].concat(), 1);
+    let mut latest_read = read;
+    latest_read[4] = second[2];
+    let saved = b.run(&latest_read, 0);
+    assert!(saved.to_string().contains("RISK_TEST_VALUE"));
+    b.run(&read, 1);
+    let latest = b.run(&second, 1);
+    let refused = answer(&latest, 0, "restore");
+    assert_eq!(
+        b.run(&[&second[..], &["--confirm", &refused]].concat(), 1)["data"]["prepared"],
+        false
+    );
+    let revoke = answer(&latest, 1, "revoke");
+    b.run(&[&second[..], &["--confirm", &revoke]].concat(), 0);
+    b.run(&latest_read, 1);
+    b.run(&[&second[..], &["--confirm", &access]].concat(), 1);
+    b.run(&latest_read, 1);
+    let mut unknown = args;
+    let missing = Uuid::new_v4().to_string();
+    unknown[2] = &missing;
+    b.run(&unknown, 1);
+    let archive = files(&replica);
+    let (marker, raw) = archive
+        .iter()
+        .find(|(_, bytes)| {
+            serde_json::from_slice::<Value>(bytes)
+                .is_ok_and(|v| v["version"]["snapshot"] == snap && v["generation"] == 1)
+        })
+        .unwrap();
+    fs::remove_file(marker).unwrap();
+    b.run(&args, 1);
+    fs::write(marker, raw).unwrap();
+    mode(marker, 0o600);
+    let nested = b.root.join("nested");
+    let stale = answer(&b.run(&args, 1), 0, "restore");
+    fs::remove_dir(&nested).unwrap();
+    b.run(&args, 1);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&portable, &nested).unwrap();
+        b.run(&args, 1);
+        fs::remove_file(&nested).unwrap();
+    }
+    private_dir(&nested);
+    b.run(&[&args[..], &["--confirm", &stale]].concat(), 1);
+    assert!(!fs::read_dir(b.home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("restore-")));
+    let preview = b.run(&[&args[..], &["--dry-run"]].concat(), 0);
+    assert_eq!(preview["data"]["cwd"], json!(nested));
+    assert!(!fs::read_dir(b.home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("restore-")));
+    let q = b.run(&args, 1);
+    let yes = answer(&q, 0, "restore");
+    let grant = answer(&q, 1, "grant");
+    let applied = b.run(
+        &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+        0,
+    );
+    let target = &applied["data"]["targetThreadId"];
+    assert_ne!(target, &id);
+    let history = b.run(&read, 0);
+    assert_eq!(
+        history["data"]["versions"][0]["turns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let retry = b.confirm(&args, "restore");
+    assert_eq!(retry["data"]["targetThreadId"], *target);
+    assert!(archive == files(&replica));
+    assert!(rx.try_recv().is_err());
+    let mut restarted = b.start();
+    let r = rpc(
+        &mut restarted,
+        10,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(r["thread"]["projectId"], dest);
+    assert_eq!(r["thread"]["cwd"], json!(nested));
+    assert_eq!(r["thread"]["turns"], json!([]));
+    let resumed = rpc(
+        &mut restarted,
+        11,
+        "thread/resume",
+        json!({"threadId":target,"projectId":dest,"cwd":nested,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    assert_eq!(resumed["thread"]["id"], *target);
+    turn(&mut restarted, 12, target, "NEW_RST");
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let actual: Vec<_> = request["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| {
+            let t = i["content"][0]["text"].as_str()?;
+            matches!(t, "FIRST_RST" | "SECOND_RST" | "LA05_CANARY" | "NEW_RST")
+                .then(|| (text(&i["role"]), t))
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("user", "FIRST_RST"),
+            ("assistant", "LA05_CANARY"),
+            ("user", "SECOND_RST"),
+            ("assistant", "LA05_CANARY"),
+            ("user", "NEW_RST")
+        ]
+    );
+    let r = rpc(
+        &mut restarted,
+        13,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(r["thread"]["turns"].as_array().unwrap().len(), 1);
+
+    drop(restarted);
+    let package = b.confirm(&["restore", "--source", file.to_str().unwrap()], "restore");
+    assert_ne!(package["data"]["threadId"], *target);
+    // Deliver a real write but drop the reply between Transport and Provider.
+    for method in ["thread/start", "thread/inject_items"] {
+        let (m, host, _, _) = Machine::new(&tmp.0.join(method.replace('/', "-")));
+        drop(host);
+        let mut input = args;
+        input[10] = m.root.to_str().unwrap();
+        let prompt = m.run(&input, 1);
+        let token = text(&prompt["confirmations"][0]["id"]);
+        use macaron_core::{
+            backup::restore::{Replica, Restore},
+            provider::Client,
+        };
+        let restore = Restore {
+            home: &m.home,
+            host: &m.host,
+            replica: Replica {
+                root: &replica,
+                snapshot: snap,
+                thread: text(&id),
+            },
+            map: Some((&sync, Some(input[9]), input[10])),
+        };
+        let lost = std::rc::Rc::new(std::cell::Cell::new(false));
+        let outcome = restore
+            .execute(&[(token, "restore")], false, || {
+                let host = StdioServer::spawn(&m.program, &m.host).ok()?;
+                Client::connect_restore(Lost {
+                    host,
+                    method,
+                    drop_id: None,
+                    observed: lost.clone(),
+                })
+                .ok()
+            })
+            .unwrap();
+        assert!(lost.get());
+        assert_eq!(outcome["data"]["frozen"], true);
+        let retry = restore
+            .execute::<Lost>(&[(token, "restore")], false, || {
+                panic!("must not reconnect")
+            })
+            .unwrap();
+        assert_eq!(retry["data"]["frozen"], true);
+    }
+}
+
+struct Lost {
+    host: StdioServer,
+    method: &'static str,
+    drop_id: Option<Value>,
+    observed: std::rc::Rc<std::cell::Cell<bool>>,
+}
+impl Transport for Lost {
+    fn send(&mut self, frame: Value) -> std::io::Result<()> {
+        if frame["method"] == self.method {
+            self.drop_id = Some(frame["id"].clone())
+        }
+        self.host.send(frame)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        let frame = self.host.receive()?;
+        if Some(&frame["id"]) == self.drop_id.as_ref() && frame.get("result").is_some() {
+            self.observed.set(true);
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(frame)
+    }
+    fn close(&mut self) {
+        self.host.close()
+    }
+}

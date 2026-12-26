@@ -40,7 +40,7 @@ struct State {
 fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
-fn scope(dir: &Path, sync: &str) -> Option<Value> {
+pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
         #[cfg(unix)]

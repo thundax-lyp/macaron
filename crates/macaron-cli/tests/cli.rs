@@ -19,7 +19,7 @@ fn help_and_version_are_available() {
 fn help_distinguishes_available_handlers_from_syntax() {
     for (command, expected) in [
         ("doctor", "静态检查"),
-        ("restore", "仅支持参数解析"),
+        ("restore", "restore --snapshot <id> --thread <id>"),
         ("backup", "backup --project <sync-id>"),
         (
             "thread read",
@@ -33,7 +33,8 @@ fn help_distinguishes_available_handlers_from_syntax() {
             .unwrap();
         assert!(output.status.success() && output.stderr.is_empty());
         let text = String::from_utf8(output.stdout).unwrap();
-        let unavailable = !cfg!(any(unix, windows)) && matches!(command, "backup" | "thread read");
+        let unavailable =
+            !cfg!(any(unix, windows)) && matches!(command, "backup" | "thread read" | "restore");
         assert!(text.contains(if unavailable {
             "仅支持参数解析"
         } else {

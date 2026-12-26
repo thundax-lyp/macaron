@@ -654,3 +654,6 @@ fn exercise(other_project: bool) {
     assert_eq!(before, files(&target));
     eprintln!("offline old/new/old, 2 snapshots, A only, masked, asset digest, tool, pinned continuation, no target changes");
 }
+
+#[path = "restore.rs"]
+mod restore;

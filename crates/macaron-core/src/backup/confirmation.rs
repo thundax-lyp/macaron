@@ -53,6 +53,11 @@ const OPTIONS: &[(&str, &str)] = &[
     ("cancel", "取消保存"),
     ("defer", "暂缓"),
 ];
+const ORIGINAL: &[(&str, &str)] = &[
+    ("original", "确认向明文目标发布未遮盖原文"),
+    ("cancel", "取消保存"),
+    ("defer", "暂缓"),
+];
 const QUESTION: &str = "是否将通过检查的会话保存至本机明文目标？未命中不保证没有敏感内容。";
 
 // The fresh output UUID is not a source revision. Bind the full previous
@@ -70,9 +75,13 @@ fn identifier(
     let mut binding = tag(
         key,
         &bytes(&(
-            "local-backup:plain:mask:v1",
+            "local-backup:plain:representation:v2",
             redaction,
-            OPTIONS,
+            if redaction == Some("original") {
+                ORIGINAL
+            } else {
+                OPTIONS
+            },
             QUESTION,
             warning,
             request.device.source(),
@@ -129,6 +138,9 @@ pub fn review_local<'a>(
     redaction: Option<&str>,
     action: Action<'_>,
 ) -> Result<Review<'a>> {
+    if redaction == Some("original") {
+        return Err(Error::Denied);
+    }
     review_at(
         store,
         request,
@@ -149,30 +161,44 @@ pub(super) fn review_at<'a>(
     (redaction, closed): (Option<&str>, &str),
     action: Action<'_>,
 ) -> Result<Review<'a>> {
-    if !matches!(redaction, None | Some("mask")) {
+    let preserve = redaction == Some("original");
+    let options: &'static [(&str, &str)] = if preserve { ORIGINAL } else { OPTIONS };
+    if !matches!(redaction, None | Some("mask" | "original")) {
         return Err(Error::Denied);
     }
     let answer = match action {
         Action::Preview => None,
-        Action::Answer([(id, value)]) if OPTIONS.iter().any(|(v, _)| v == value) => {
+        Action::Answer([(id, value)]) if options.iter().any(|(v, _)| v == value) => {
             Some((*id, *value))
         }
         Action::Answer(_) => return Err(Error::Invalid),
     };
-    let prepared = prepare(store, &request, project, uploads, allow_image, closed)?;
-    let warning = Defaults {
-        operation: Operation::Backup,
-        interactive: true,
-        encrypted: false,
-    }
-    .notice();
+    let prepared = prepare(
+        store,
+        &request,
+        project,
+        uploads,
+        allow_image,
+        closed,
+        preserve,
+    )?;
+    let warning = if preserve {
+        "风险命中内容将以原文保存，明文仓库可读。未检查图片和语义。"
+    } else {
+        Defaults {
+            operation: Operation::Backup,
+            interactive: true,
+            encrypted: false,
+        }
+        .notice()
+    };
     let reuse = prepared.reuse(store, &request.scope)?;
     let id = (reuse.is_none() && !prepared.selected.is_empty())
         .then(|| identifier(&request, project, &prepared, warning, redaction))
         .transpose()?;
     if let Some((_, choice)) = answer.filter(|(given, _)| Some(*given) == id.as_deref()) {
         return match choice {
-            "mask" => Ok(Review::Ready(Box::new(Reviewed {
+            "mask" | "original" => Ok(Review::Ready(Box::new(Reviewed {
                 store,
                 request,
                 prepared,
@@ -207,7 +233,7 @@ pub(super) fn review_at<'a>(
         .map(|(thread, reason)| (positions[thread.as_str()], reason))
         .collect();
     Ok(Review::Pending(Box::new(Preview {
-        options: if id.is_some() { OPTIONS } else { &[] },
+        options: if id.is_some() { options } else { &[] },
         question: if id.is_some() { QUESTION } else { "" },
         id,
         reused: reuse.map(|r| r.version),
