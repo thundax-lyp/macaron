@@ -247,6 +247,7 @@ struct Plan {
     cwd: PathBuf,
     project: String,
     items: Value,
+    identity: String,
     pin: Value,
     key: String,
     selection: Value,
@@ -461,15 +462,17 @@ impl Restore<'_> {
             display: false,
             source: risk::Source::Text(&ObjectRef::seal(payload.as_bytes()), payload.as_bytes()),
         }]);
-        let pin = json!([
+        // A later eligible publication invalidates a confirmation, not the
+        // immutable version and target identity in an existing receipt.
+        let identity = digest(json!([
             self.from_default,
             v.selection,
-            v.head,
             binding,
             host,
             fingerprint(&cwd).ok()?,
             self.map
-        ]);
+        ]));
+        let pin = json!([identity, v.head]);
         let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":0,"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":true});
         Some(Plan {
@@ -477,6 +480,7 @@ impl Restore<'_> {
             cwd,
             project,
             items,
+            identity,
             pin,
             key,
             selection: v.selection,
@@ -608,7 +612,7 @@ impl Restore<'_> {
             fingerprint(&p.cwd).ok()?,
             self.replica.thread
         ]);
-        let pin = digest(p.pin.clone());
+        let pin = &p.identity;
         let intent = if fresh {
             json!({"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
         } else {
@@ -619,7 +623,7 @@ impl Restore<'_> {
                 || (saved != association
                     && (saved["v"] != 2
                         || saved["association"] != association
-                        || saved["pin"] != pin
+                        || saved["pin"] != *pin
                         || saved["key"]
                             .as_str()
                             .and_then(|k| Uuid::parse_str(k).ok())
@@ -973,6 +977,7 @@ mod tests {
         for purpose in [Purpose::Read, Purpose::Restore] {
             assert!(!visible(false, false, 0, purpose));
             assert!(!visible(true, false, 1, purpose));
+            assert!(!visible(true, true, 0, purpose));
             assert!(visible(false, true, 1, purpose));
         }
     }
