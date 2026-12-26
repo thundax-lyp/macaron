@@ -261,7 +261,7 @@ macaron
 
 **正式 Local 媒体**　仅上述单项目 original 允许重复传入 `--allow-image <绝对路径>`，与 thread、output、dry-run、offline-read 和 mask 互斥。预览及确认都要传入本次允许的路径。授权只覆盖该项目有效历史中路径完全一致的用户 localImage，同路径的 Fork 也在所选项目范围内。使用当前用户私有的规范父目录（Unix 0700，Windows 私有 NTFS），不支持链接、内部目录或目录授权。终端历史可能留存命令参数。加密库须已在当前配置加入，绑定后通过自动解锁或每次操作附加 `--unlock`。单次解锁不替代图片授权或阅读授权。拒绝、不可用及损坏等按 mediaIssues 逐项报告并跳过相关线程。预览 resources 为按内容去重的有效资源数，missing 单列明确缺图的引用数。预览与现场发布报告中，mediaIssues 和 missingMedia 分别列出受阻引用和明确缺失引用。两者均以 thread、record 和 pointer 定位。record 从 0 起，按该线程有效轮次依序展开所有条目，含助手回复。pointer 相对该条目的 item。mediaIssues 的 index 仅表示缺口列表序号。位置不含来源路径、来源键或原生轮次及条目 ID。两表和计数均覆盖本次采集，包括跳过的线程，缺图数不代表已经发布的占位数。发布结果按 results 核对。
 
-经单版本 grant 后，`thread read <ID> --snapshot <SNAP> --replica <COPY> --json` 的 versions[0].resources 在有附件时返回逐引用的 record、slot（均从 0 起）、kind、missing、blob 及 url。url 含原始附件或 404 的 Base64 数据，按敏感原文处理，禁止写日志。终端文本只列引用。项目许可、旧配置和普通分页不提供该载荷。恢复预览 resources 按位置计数，含 missing 所列占位。archiveOnly 为真时只支持另行授权阅读，不提供原生写入确认。
+经单版本 grant 后，`thread read <ID> --snapshot <SNAP> --replica <COPY> --json` 的 versions[0].resources 在附件索引可验证时返回逐引用的 record、slot（均从 0 起）、kind、missing、blob 及 url。url 含原始附件或 404 的 Base64 数据，按敏感原文处理，禁止写日志。终端文本只列引用。项目许可、旧配置和普通分页不提供该载荷。恢复预览 resources 按位置计数，含 missing 所列占位。archiveOnly 为真时只支持另行授权阅读，不提供原生写入确认。升级前含附件且无媒体索引的原文副本只可按单版本许可查阅历史，省略 resources，不导出图片。旧项目的普通查阅权限不变。新版索引缺失、损坏或版本未知时拒绝恢复。
 
 换机时从可信来源复制完整 Local 仓库，勿复制设备身份、配置或私有回执。目标机使用独立的正式配置并绑定已有项目。`--replica` 仅为该次操作选择只读的正式仓库目录，使用绝对路径。省略时恢复读取当前本机仓库。核对返回的数据集、设备、快照、目标项目和路径，仓库内摘要不能证明发布者身份。
 

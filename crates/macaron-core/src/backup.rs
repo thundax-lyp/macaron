@@ -141,10 +141,43 @@ struct Member {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Original {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    media: Vec<media_a::ArchivedGrant>,
+    #[serde(default, skip_serializing_if = "MediaIndex::absent")]
+    media: MediaIndex,
     cwd: String,
     records: ObjectRef,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+enum MediaIndex {
+    #[default]
+    #[serde(skip)]
+    Absent,
+    V1(Vec<media_a::ArchivedGrant>),
+}
+impl Original {
+    fn verified_media(&self, records: &[crate::objects::Record]) -> Option<&MediaIndex> {
+        (self.records == self.media.seal(records).ok()?).then_some(&self.media)
+    }
+}
+impl MediaIndex {
+    fn absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+    // Bind the index to the proof. Removing it cannot turn a V1 proof into
+    // an unindexed pre-upgrade record even if the outer catalog is rebuilt.
+    fn seal(&self, records: &[crate::objects::Record]) -> Result<ObjectRef> {
+        Ok(ObjectRef::seal(&match self {
+            Self::Absent => bytes(&records)?,
+            Self::V1(grants) => {
+                if grants.is_empty()
+                    || grants.len() != records.iter().map(|r| r.assets.len()).sum::<usize>()
+                {
+                    return Err(Error::Invalid);
+                }
+                bytes(&("media-v1", records, self))?
+            }
+        }))
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -733,7 +766,19 @@ fn prepare(
         // Compare the authorized input and verified media before transforming
         // it. Even a match must pass review and representation integrity checks.
         let cwd = history.metadata["cwd"].as_str();
-        let records = ObjectRef::seal(&bytes(&report.records)?);
+        let media = if report.grants.is_empty() {
+            MediaIndex::Absent
+        } else {
+            MediaIndex::V1(
+                report
+                    .grants
+                    .iter()
+                    .cloned()
+                    .map(media_a::ArchivedGrant)
+                    .collect(),
+            )
+        };
+        let records = media.seal(&report.records)?;
         let pristine_thread = thread.clone();
         let original = match &history.raw_entries {
             Some(raw) => bytes(&(&context, id, &thread, &report.records, cwd, &raw.0))?,
@@ -759,12 +804,6 @@ fn prepare(
             thread = pristine_thread;
             hits = 0;
         }
-        let media = report
-            .grants
-            .iter()
-            .cloned()
-            .map(media_a::ArchivedGrant)
-            .collect();
         match stage(
             source(id, &snapshot),
             scratch,

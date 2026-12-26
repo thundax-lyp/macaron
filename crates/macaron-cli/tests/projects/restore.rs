@@ -95,7 +95,10 @@ struct Machine {
 }
 impl Machine {
     fn run(&self, args: &[&str], code: i32) -> Value {
-        let out = Command::new(binary())
+        self.run_with(&binary(), args, code)
+    }
+    fn run_with(&self, bin: &str, args: &[&str], code: i32) -> Value {
+        let out = Command::new(bin)
             .env_clear()
             .env("PATH", self.program.parent().unwrap())
             .env("HOME", &self.home)
@@ -2044,6 +2047,13 @@ fn media_positions() {
 #[test]
 #[ignore = "isolated Codex 0.180.0, project with mixed media eligibility"]
 fn media_project() {
+    media_pair(None);
+    if let Ok(old) = env::var("MED01_PREVIOUS_CLI") {
+        media_pair(Some(old));
+    }
+}
+
+fn media_pair(previous: Option<String>) {
     let tmp = Temp(
         env::temp_dir()
             .canonicalize()
@@ -2073,6 +2083,65 @@ fn media_project() {
         }
         id
     };
+    if let Some(old) = previous {
+        let id = add(2, false);
+        let other = add(4, false);
+        drop(s);
+        let publish = |args: &[&str], choice: &str| {
+            let q = a.run_with(&old, args, 1);
+            let permit = answer(&q, 0, choice);
+            a.run_with(&old, &[args, &["--confirm", &permit]].concat(), 0)
+        };
+        let safe = publish(&["backup", "--project", &sync], "mask");
+        publish(
+            &["backup", "--project", &sync, "--offline-read", "grant"],
+            "grant",
+        );
+        let raw = publish(
+            &["backup", "--project", &sync, "--redaction", "original"],
+            "original",
+        );
+        let before = files(&a.store);
+        let ordinary = [
+            "thread",
+            "read",
+            text(&id),
+            "--snapshot",
+            text(&safe["data"]["snapshotId"]),
+        ];
+        let history = a.run_with(&old, &ordinary, 0);
+        assert!(history.to_string().contains("MEDIA_PROJECT"));
+        assert!(history["data"] == a.run(&ordinary, 0)["data"]);
+        let snap = text(&raw["data"]["snapshotId"]);
+        let single = ["restore", "--snapshot", snap, "--thread", text(&id)];
+        let read = [
+            "thread",
+            "read",
+            text(&id),
+            "--snapshot",
+            snap,
+            "--replica",
+            a.store.to_str().unwrap(),
+        ];
+        a.run_with(&old, &read, 1);
+        a.run(&read, 1);
+        let q = a.run(&single, 1);
+        assert_eq!(q["data"]["archiveOnly"], true);
+        assert_eq!(q["data"]["newThread"], false);
+        assert_eq!(q["confirmations"].as_array().unwrap().len(), 1);
+        let permit = answer(&q, 0, "grant");
+        a.run(&[&single[..], &["--confirm", &permit]].concat(), 1);
+        let now = a.run(&read, 0);
+        assert!(now["data"] == a.run_with(&old, &read, 0)["data"]);
+        assert!(!now.to_string().contains(png));
+        assert!(now["data"]["versions"][0]["resources"].is_null());
+        let mut denied = read;
+        denied[2] = text(&other);
+        a.run(&denied, 1);
+        a.run(&read[..5], 1);
+        assert!(files(&a.store) == before && files_for_intent(&a.home).is_empty());
+        return;
+    }
     let restricted = add(2, true);
     let eligible = add(4, false);
     drop(s);

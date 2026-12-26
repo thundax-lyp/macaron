@@ -53,6 +53,32 @@ fn original_tool_attachments() {
     let receipt = put(&mut store, &copy.receipt).unwrap();
     let opened = crate::redaction::reopen(&store, &receipt, &src).unwrap();
     let records = opened.native_candidate().unwrap();
+    let media = MediaIndex::V1(grants.iter().cloned().map(media_a::ArchivedGrant).collect());
+    let proof = Original {
+        cwd: "fixture".into(),
+        records: media.seal(records).unwrap(),
+        media,
+    };
+    let mut wire = serde_json::to_value(&proof).unwrap();
+    let verify = |value: Value| {
+        serde_json::from_value::<Original>(value)
+            .ok()
+            .is_some_and(|p| p.verified_media(records).is_some())
+    };
+    assert!(verify(wire.clone()));
+    let index = wire.as_object_mut().unwrap().remove("media").unwrap();
+    assert!(!verify(wire.clone()));
+    for invalid in [Value::Null, json!({"V2":index["V1"]}), json!({"V1":[]})] {
+        wire["media"] = invalid;
+        assert!(!verify(wire.clone()));
+    }
+    wire["media"] = index;
+    wire["media"]["V1"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("reference")
+        .unwrap();
+    assert!(!verify(wire));
     let mut n = 0;
     for r in records {
         for slot in 0..r.assets.len() {

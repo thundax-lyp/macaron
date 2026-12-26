@@ -173,7 +173,7 @@ impl Replica<'_> {
             return None;
         }
         let store = Local::repository(self.root, dir)?;
-        let resources = resources(&verified, &store)?;
+        let (resources, _) = resources(&verified, &store)?;
         let p = verified.proof;
         let device = Uuid::parse_str(&p.version.device).ok()?;
         let ids = [self.thread];
@@ -196,15 +196,15 @@ impl Replica<'_> {
     }
 }
 
-fn resources(v: &Verified, store: &Local) -> Option<Value> {
+fn resources(v: &Verified, store: &Local) -> Option<(Value, bool)> {
     use crate::assets::Kind;
     use base64::{engine::general_purpose::STANDARD, Engine};
     let original = v.member.original.as_ref()?;
     let records = v.data.native_candidate().ok()?;
-    if original.records != ObjectRef::seal(&bytes(&records).ok()?) {
-        return None;
-    }
-    let mut grants = original.media.iter();
+    let super::MediaIndex::V1(index) = original.verified_media(records)? else {
+        return Some((json!([]), records.iter().any(|r| !r.assets.is_empty())));
+    };
+    let mut grants = index.iter();
     let mut out = vec![];
     for (ordinal, r) in records.iter().enumerate() {
         for slot in 0..r.assets.len() {
@@ -225,14 +225,16 @@ fn resources(v: &Verified, store: &Local) -> Option<Value> {
             out.push(json!({"record":ordinal,"slot":slot,"kind":e.position.kind,"missing":e.missing,"blob":e.blob,"url":url}));
         }
     }
-    grants.next().is_none().then_some(Value::Array(out))
+    grants
+        .next()
+        .is_none()
+        .then_some((Value::Array(out), false))
 }
 
 fn messages(v: &Verified, media: &Value) -> Option<Value> {
     let records = v.data.native_candidate().ok()?;
     let turns = v.member.info.turns.as_ref()?;
-    if v.member.original.as_ref()?.records != ObjectRef::seal(&bytes(&records).ok()?)
-        || !v.data.degraded().is_empty()
+    if !v.data.degraded().is_empty()
         || turns.is_empty()
         || records.len() != turns.len().checked_mul(2)?
     {
@@ -490,12 +492,16 @@ impl Restore<'_> {
             }
         }
         let store = Local::repository(replica, dir)?;
-        let media = resources(&v, &store)?;
+        let (media, unindexed) = resources(&v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
         // Unsupported mixtures (including compaction markers) can still be
         // inspected under a separate version grant. Never inject a subset.
-        let items = messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?;
+        let items = if unindexed {
+            json!([])
+        } else {
+            messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?
+        };
         // Native writes require a version that also opens in the archive reader.
         let ids = [self.replica.thread];
         let scope = Scope {
@@ -529,7 +535,7 @@ impl Restore<'_> {
         ]));
         let pin = json!([identity, v.head]);
         let key = self.replica.operation_key(&v.proof.version);
-        let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":true});
+        let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
         Some(Plan {
             binding,
             cwd,

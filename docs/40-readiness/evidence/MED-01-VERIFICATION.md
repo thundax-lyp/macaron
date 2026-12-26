@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 13 轮](#13-2026-12-26-项目恢复整合)核对项目恢复的只读边界。[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
+[第 14 轮](#14-2026-12-26-旧快照兼容)验证旧快照查阅和恢复边界。[第 13 轮](#13-2026-12-26-项目恢复整合)核对项目恢复的只读边界。[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -265,3 +265,13 @@ MED-02-01～03、RST-01-01，关联 TEST-12，回归 MED-01-01～03 与 BKP-02-0
 - 根目录 pnpm run ci 退出 0，Rust 含子进程 249 通过、0 失败、22 默认忽略、5 个零测试目标，TypeScript 32 通过含 Mac Chromium。沿用第 11 轮串行补测，projects 另加 `--skip project_hundred`，15 通过、3 过滤，reopen 子进程两次各 1 通过，encrypted::driver 由父用例驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无零测试，不与 CI 相加。
 - 在 crates 单独执行 `CARGO_TARGET_DIR=target/med01release cargo test --release --locked -p macaron-cli --test projects project_hundred -- --ignored --test-threads=1`，1 通过、17 过滤，1300.61 秒。release macaron SHA-256 为 5c90fc98dffb9f4b638a59307653095296dbe0e14e8d387779bda10eff19caf8。该轮启动于修正混合项目列表断言之前，生产代码与百线程用例未变。仅验证功能，不作性能结论。
 - pnpm check:repo 通过。工具轮与用户图片共存样本未验证真实工具返回附件。第 12 轮跨端、模型和同步等限制保持，正式验收仍受阻。
+
+## 14. 2026-12-26 旧快照兼容
+
+MED-01-02、MED-02-01～03，关联 REL-03-01 与 TEST-12。第 13 轮 bcb4956d26ec97a2b8472c9e02ed9e93fadcc4f5 全量只读自审指出缺索引的旧媒体原文无法通过副本读取校验。第 13 轮 Mac 环境不变。修复后 crates 树 54653bbf0b7a4308b1f7c4989f59c535d4bbc849，debug macaron SHA-256 为 60a7437ae290e5ffe6204f12fcd3e2489af43aa5f715af14a21f55872b12c4c1，release 为 a2edb88b42b846c18c787623619e8e8f73437377ba0005d0c34a818c2cddf64f。相对 #66 主线新增生产 472 行、测试 878 行。
+
+- 在 crates 用 `git archive 4a3c87110976e3384fca648884cd69d4704d6907 -- .` 导出到本克隆 target 下独立构建目录，以该目录 Cargo.toml 执行 `cargo build --locked -p macaron-cli`。旧版 SHA-256 为 eada3e76e4c2fb3433a4f1491113dfbcca4882b418cddb0fc8647cabf70b837a。设置 MED01_PREVIOUS_CLI 指向该二进制，运行第 13 轮 media_project 命令。未设置时只运行混合项目部分。
+- 旧版实际发布含相同内嵌图的两条合成线程，分别生成默认快照和原文快照。修复前 1 失败，普通许可读回一致，但原文副本预览 archiveOnly 为 null。修复后单独回归 1 通过，最终合并混合项目再跑 1 通过。普通许可下旧版与新版历史 data 一致，原文未授权时两版均拒读。旧版无法为含图原文生成恢复问题，故单版本阅读许可由新版显式授予，前后两版在同一许可下独立读回 data 一致，无 resources 或图片字节。仅有阅读确认，无新线程或写入意图。共享同图的另一线程与普通入口的原文读取均被拒绝。来源库文件名与内容前后完全一致。
+- `cargo test --locked -p macaron-core --lib original_tool_attachments` 1 通过。新格式校验阳性对照成功。删除 media、置空、未知 V2、空 V1、删除引用字段均在反序列化或写入计划共用的原文校验处被拒绝。此为 Core 反例，不涉及篡改宿主存储。缺索引且保留新版摘要无法通过旧记录校验。
+- 根目录 pnpm run ci 通过。Rust 249 通过、0 失败、22 默认忽略、5 个零测试目标，TypeScript 32 通过含 Mac Chromium。沿用第 13 轮串行命令并设置 MED01_PREVIOUS_CLI，projects 15 通过、3 过滤，两次 reopen 各 1 通过，credential_handoff 8、storage_config 25、local official 1 通过。无零测试或失败。
+- 第 13 轮 release 百线程命令 1 通过、17 过滤，用时 430.71 秒。pnpm check:repo 通过。仅覆盖 #66 明文 Local 升级样本，未验证更早版本或旧加密库升级。第 13 轮其余限制保持，正式验收仍受阻。
