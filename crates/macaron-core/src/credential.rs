@@ -14,8 +14,10 @@ pub struct Target {
 impl Target {
     /// Exact, ordered connection fields. Never fold case or share across branches.
     pub fn new(backend: &str, fields: &[&str]) -> Result<Self> {
-        if !matches!((backend, fields.len()), ("git", 2) | ("s3", 4))
-            || fields[0].is_empty()
+        if !matches!(
+            (backend, fields.len()),
+            ("git", 2) | ("s3", 4) | ("local", 1)
+        ) || fields[0].is_empty()
             || (backend == "s3" && fields[1].is_empty())
             || fields.iter().any(|v| {
                 v.len() > 512

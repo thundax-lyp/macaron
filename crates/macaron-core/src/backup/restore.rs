@@ -73,13 +73,13 @@ struct Verified {
     data: crate::redaction::Opened,
 }
 impl Replica<'_> {
-    fn verify(&self, purpose: Purpose) -> Option<Verified> {
+    fn verify(&self, dir: &Path, purpose: Purpose) -> Option<Verified> {
         let root = self.root;
         private(root).ok()?;
         ensure_files(root).ok()?;
         let stamp = fingerprint(root).ok()?;
         Uuid::parse_str(self.snapshot).ok()?;
-        let store = Local::open(root).ok()?;
+        let store = Local::repository(root, dir)?;
         let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
         let v = &p.version;
         if v.snapshot != self.snapshot || p.generation == 0 {
@@ -165,12 +165,12 @@ impl Replica<'_> {
         if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
             return None;
         }
-        let verified = self.verify(Purpose::Read)?;
+        let verified = self.verify(dir, Purpose::Read)?;
         if verified.selection != auth["selection"] {
             return None;
         }
         let p = verified.proof;
-        let store = Local::open(self.root).ok()?;
+        let store = Local::repository(self.root, dir)?;
         let device = Uuid::parse_str(&p.version.device).ok()?;
         let ids = [self.thread];
         let scope = Scope {
@@ -186,7 +186,8 @@ impl Replica<'_> {
             p.sync,
             device,
         );
-        (live() && self.verify(Purpose::Read)?.selection == verified.selection).then_some(report)
+        (live() && self.verify(dir, Purpose::Read)?.selection == verified.selection)
+            .then_some(report)
     }
 }
 
@@ -363,7 +364,7 @@ impl Restore<'_> {
         {
             return None;
         }
-        let v = self.replica.verify(Purpose::Restore)?;
+        let v = self.replica.verify(dir, Purpose::Restore)?;
         let [source_root] = v.project.roots.as_ref()?.as_slice() else {
             return None;
         };
@@ -441,7 +442,7 @@ impl Restore<'_> {
         }
         let items = messages(&v)?;
         // Native writes require a version that also opens in the archive reader.
-        let store = Local::open(replica).ok()?;
+        let store = Local::repository(replica, dir)?;
         let ids = [self.replica.thread];
         let scope = Scope {
             dataset: &v.proof.version.dataset,
@@ -452,7 +453,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify(Purpose::Restore)
+                .verify(dir, Purpose::Restore)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
@@ -539,7 +540,7 @@ impl Restore<'_> {
                     || proof.version.snapshot != self.replica.snapshot
                     || grant["root"] != fingerprint(self.replica.root).ok()?
                     || selected[0] != grant["root"]
-                    || offline::scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
+                    || offline::revoke_scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
                         != grant["binding"]
                 {
                     return None;

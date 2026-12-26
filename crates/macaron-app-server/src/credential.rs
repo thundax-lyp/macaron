@@ -18,6 +18,36 @@ const [submit, cancel] = document.querySelectorAll("button");
 const status = document.querySelector("[role=status]");
 const reuse = document.getElementById("reuse"), revoke = document.getElementById("revoke");
 const target = document.getElementById("target").textContent;
+const mode = target.startsWith("vault-") ? target.split("-")[1] : "";
+const panel = document.createElement("section");
+const control = (label, type) => {
+    const row = document.createElement("label"), input = document.createElement("input");
+    row.textContent = label;
+    input.type = type;
+    input.autocomplete = "off";
+    row.append(input);
+    panel.append(row, document.createElement("br"));
+    return input;
+};
+let recovery, saved, code, next, repeat;
+const vault = () => {
+    const labels = {create:"创建加密仓库", join:"加入加密仓库", change:"更新密码",
+        remember:"允许本机自动解锁", forget:"关闭本机自动解锁", once:"仅本次解锁"};
+    submit.textContent = labels[mode];
+    field.labels[0].hidden = mode === "forget";
+    field.labels[0].firstChild.textContent = mode === "create" ? "新密码（至少 12 个字符）" : "密码或恢复密钥";
+    submit.before(panel);
+    if (mode === "create") {
+        code = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+        panel.append("请另存恢复密钥，勿发送给模型。",document.createElement("br"),code,document.createElement("br"));
+        saved = control("我已将恢复密钥另存到安全位置", "checkbox");
+    } else if (mode !== "forget") recovery = control("使用恢复密钥", "checkbox");
+    if (mode === "change") {
+        panel.append("改密不会撤销其他设备、恢复密钥或旧副本。");
+        next = control("新密码（至少 12 个字符）", "password");
+    }
+    if (next || saved) repeat = control("再次输入新密码", "password");
+};
 const restricted = target.startsWith("revoke-");
 const maintenance = restricted || target.startsWith("manage-");
 let token = "";
@@ -27,7 +57,10 @@ const post = (path, auth, body, extra = {}) => fetch(path, {
         "X-Target": document.getElementById("target").textContent, ...extra}
 });
 const finish = message => {
-    token = field.value = "";
+    token = field.value = code = "";
+    if (next) next.value = "";
+    if (repeat) repeat.value = "";
+    panel.replaceChildren();
     field.disabled = submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = true;
     status.textContent = message;
 };
@@ -38,6 +71,14 @@ reuse.onclick = revoke.onclick = submit.onclick = cancel.onclick = async event =
     if (token && action !== cancel && maintenance &&
         !confirm("确认对本机目标 " + target + " 执行“" + action.textContent + "”？")) return;
     const value = field.value;
+    if (token && mode && action !== cancel) {
+        const password = next ? next.value : value;
+        if (repeat && (Array.from(password.trim()).length < 12 || password !== repeat.value || (saved && !saved.checked))) {
+            status.textContent = "请核对新密码和另存确认。";
+            return;
+        }
+        if (!confirm("确认执行“" + submit.textContent + "”？")) return;
+    }
     field.value = "";
     submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = true;
     try {
@@ -49,6 +90,7 @@ reuse.onclick = revoke.onclick = submit.onclick = cancel.onclick = async event =
             field.labels[0].firstChild.textContent = "凭证";
             submit.textContent = "提交凭证";
             cancel.hidden = submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = false;
+            if (mode) vault();
             if (maintenance) {
                 revoke.hidden = false;
                 reuse.hidden = restricted;
@@ -58,7 +100,8 @@ reuse.onclick = revoke.onclick = submit.onclick = cancel.onclick = async event =
             }
         } else {
             const abort = event.target === cancel;
-            const body = !maintenance ? value : action === revoke ? "revoke" :
+            const body = mode ? JSON.stringify({kind:saved ? "create" : recovery?.checked ? "recovery" : "password",
+                secret:value, new:code || next?.value || "", saved:!!saved?.checked}) : !maintenance ? value : action === revoke ? "revoke" :
                 action === reuse ? "reuse" : "update:" + value;
             const response = await post(abort ? "/cancel" : "/credential", token, abort ? "" : body);
             if (!response.ok) throw Error();

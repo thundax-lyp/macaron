@@ -75,8 +75,8 @@ pub fn operate(
     }
 }
 
-fn desktop(url: &str, grant: &str, target: &str) -> bool {
-    let message = format!("核对目标和地址。当前仅支持撤销。仅在本机页面输入一次性授权，操作后关闭此提示。若未自动打开，请手动访问。\n{target}\n{url}\n{grant}");
+pub(crate) fn desktop(url: &str, grant: &str, target: &str) -> bool {
+    let message = format!("核对目标和地址。仅在本机页面输入一次性授权，操作后关闭此提示。若未自动打开，请手动访问。\n{target}\n{url}\n{grant}");
     #[cfg(target_os = "macos")]
     {
         use core_foundation::{base::TCFType, string::CFString};

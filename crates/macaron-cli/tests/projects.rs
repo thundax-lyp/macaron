@@ -601,6 +601,10 @@ fn bind_local() {
 fn responder() -> String {
     fixture(false)
 }
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[allow(dead_code)]
+#[path = "../src/main.rs"]
+mod cli;
 #[path = "projects/offline.rs"]
 mod offline;
 fn fixture(tool: bool) -> String {
