@@ -19,8 +19,8 @@ const TREE: &[Leaf] = &[
     ("device list", "", "limit cursor"),
     ("project list", "", "source snapshot from limit cursor"),
     ("project bind", "<project> [<path>...]", "map confirm"),
-    ("project archive", "<project>", "confirm"),
-    ("project unarchive", "<project>", "confirm"),
+    ("project archive", "<project>", "confirm allow-image"),
+    ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
     ("thread read", "<thread-id>", "source snapshot replica from revision"),
@@ -213,6 +213,7 @@ impl Request<'_> {
             return false;
         }
         if has("allow-image")
+            && !matches!(self.command, "project archive" | "project unarchive")
             && (opts.get("project").is_none_or(|v| v.len() != 1)
                 || opts.get("redaction").is_none_or(|v| v != &["original"])
                 || has("offline-read")
@@ -309,6 +310,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
                         | "verify"
                         | "restore"
                         | "project bind"
+                        | "project archive"
+                        | "project unarchive"
                         | "snapshot list"
                         | "thread list"
                         | "thread read"
@@ -423,6 +426,7 @@ fn guide(prefix: &str) {
     if matches!(prefix, "" | "backup") {
         println!(
             "备份与许可（backup --help）
+  backup 省略 --project 动态选择本机已绑定项目和确证无归属的 default。重复 --project 固定选择多个项目。
   backup --project <同步ID> 默认遮盖，核对范围、风险和跳过项后重跑原命令
     仅备份追加 --confirm <发布ID>=mask，不改变已有阅读许可
     正式配置保留明文用 --redaction original，再追加 --confirm <发布ID>=original，注意泄露风险
@@ -465,13 +469,15 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            "project archive" | "project unarchive" => "Local 项目需先完整备份，核实无变化后确认归档状态。原文中的本地图片须在预览和确认时逐一重传 --allow-image <绝对路径>。恢复时使用 --include-archived 显式纳入。",
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <已有根目录>... 或重复 --map <来源根> <目标根>，首次指定全部根，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask [--encrypted true]，离线 verify --source <包>，加密包追加 --unlock。单项目 Local、Git 或 S3：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask [--encrypted true]，离线 verify --source <包>，加密包追加 --unlock。Local 动态全部，backup --project <sync-id> 可重复指定以固定范围，Default 使用 default。Git 和 S3 限单项目，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
             "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
             #[cfg(any(unix, windows))]
-            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>]... [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 restore --source <文件>，已发布单会话包可加 --map <同步ID> <来源根> <目标根>。",
+            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>]... [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>]... [--include-archived] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 restore --source <文件>，已发布单会话包可加 --map <同步ID> <来源根> <目标根>。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]

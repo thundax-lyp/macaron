@@ -72,6 +72,33 @@ pub(super) fn completion(
     Some(Some(bytes(&proof).ok()?))
 }
 
+pub(super) fn stage_marker(
+    store: &mut Local,
+    c: &Catalog,
+    v: &VersionRef,
+    catalog: ObjectRef,
+) -> Option<()> {
+    let proof = Completion {
+        version: v.clone(),
+        generation: c.versions.len(),
+        catalog,
+        sync: c.sync_id.clone(),
+        native: c.native_project.clone(),
+    };
+    put_checked(store, marker(&v.snapshot), &bytes(&proof).ok()?).ok()
+}
+pub(super) fn check_marker(store: &Local, c: &Catalog, v: &VersionRef) -> Option<()> {
+    let p: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;
+    let raw = bytes(c).ok()?;
+    (p.version == *v
+        && p.generation == c.versions.len()
+        && p.sync == c.sync_id
+        && p.native == c.native_project
+        && ObjectRef::seal(&raw) == p.catalog
+        && store.get(&p.catalog.key()).ok()? == raw)
+        .then_some(())
+}
+
 pub struct Replica<'a> {
     pub root: &'a Path,
     pub snapshot: &'a str,
@@ -126,7 +153,25 @@ impl Replica<'_> {
             native_project: &p.native,
             threads: &[self.thread],
         };
-        let mut c = catalog(&store, &scope).ok()?;
+        let reference = store.read_ref(&scope.name().ok()?).ok()?;
+        let directory = directory::read(&store, scope.dataset, scope.device, &reference).ok()?;
+        // A prior restore from another project is not a grant to create a
+        // second target after a move. Stay paused until it can be reconciled.
+        if !matches!(purpose, Purpose::Read | Purpose::GrantedRead) {
+            for other in directory.projects.iter().filter(|c| c.sync_id != p.sync) {
+                for version in &other.versions {
+                    if !absent(&dir.join(format!("restore-{}", self.operation_key(version))))
+                        .ok()?
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        let mut c = directory
+            .projects
+            .into_iter()
+            .find(|c| c.sync_id == p.sync && c.native_project == p.native)?;
         if c.versions.get(p.generation - 1) != Some(v) {
             return None;
         }
@@ -135,7 +180,7 @@ impl Replica<'_> {
         for entry in &c.versions[p.generation - 1..] {
             let s = load(&store, &scope, entry).ok()?;
             if !visible(
-                s.project.archived == Some(true),
+                s.project.archived == Some(true) && !matches!(purpose, Purpose::IncludeArchived),
                 s.members.iter().any(|m| m.thread == self.thread),
                 s.skipped,
                 purpose,
@@ -167,7 +212,7 @@ impl Replica<'_> {
         digest(json!([
             version.dataset,
             version.device,
-            self.snapshot,
+            version.snapshot,
             self.thread
         ]))
     }
@@ -196,7 +241,7 @@ impl Replica<'_> {
         if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
             return None;
         }
-        let verified = self.verify(dir, Purpose::Read)?;
+        let verified = self.verify(dir, Purpose::GrantedRead)?;
         if verified.selection != auth["selection"] {
             return None;
         }
@@ -220,7 +265,7 @@ impl Replica<'_> {
             device,
             resources,
         );
-        (live() && self.verify(dir, Purpose::Read)?.selection == verified.selection)
+        (live() && self.verify(dir, Purpose::GrantedRead)?.selection == verified.selection)
             .then_some(report)
     }
 }
@@ -352,6 +397,35 @@ fn mapping(
     sources: &[String],
     map: &[Pair<'_>],
 ) -> Option<Mapping> {
+    if sync == directory::DEFAULT {
+        if sources != [directory::DEFAULT] {
+            return None;
+        }
+        let saved = default_target(dir, c, sync)?;
+        let to = match map {
+            [] => saved.as_deref()?,
+            [(id, from, to)] if *id == sync && from.is_none_or(|f| f == sync) => *to,
+            _ => return None,
+        };
+        if saved.as_deref().is_some_and(|s| s != to) {
+            return None;
+        }
+        let rows = Settings::open(&dir.join("identity"), c["dataset"].as_str()?, &[])
+            .ok()?
+            .bindings();
+        let mut matches = rows.into_iter().filter(|b| b["roots"] == json!([to]));
+        let row = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        return Some(Mapping {
+            path: crate::setup::state_path(dir, c, "default-target")?,
+            previous: Value::Null,
+            pairs: Pairs::from([(sync.to_owned(), to.to_owned())]),
+            row,
+            pin: json!([sync, null, to]),
+        });
+    }
     let sources = crate::setup::sorted(sources.to_vec())?;
     let dataset = c["dataset"].as_str()?;
     let key = digest(json!(["roots-v1", v.dataset, v.device, sync]));
@@ -471,12 +545,17 @@ struct Plan {
 }
 #[derive(Clone, Copy)]
 enum Purpose {
+    GrantedRead,
     Read,
     Restore,
+    IncludeArchived,
 }
 
 fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
-    !archived && (present || (matches!(purpose, Purpose::Read) && skipped > 0))
+    if archived {
+        return matches!(purpose, Purpose::GrantedRead) && present;
+    }
+    present || (matches!(purpose, Purpose::Read | Purpose::GrantedRead) && skipped > 0)
 }
 
 // Parse source paths independently of the destination OS.
@@ -633,9 +712,13 @@ impl Restore<'_> {
             v.project.roots.as_ref()?,
             self.map,
         )?;
-        let cwd = &v.member.original.as_ref()?.cwd;
-        let (source_root, target) = deepest(&mapping.pairs, cwd)?;
-        let cwd = mapped(Path::new(source_root), Path::new(cwd), Path::new(target))?;
+        let cwd = if v.proof.sync == directory::DEFAULT {
+            PathBuf::from(mapping.pairs.get(directory::DEFAULT)?)
+        } else {
+            let cwd = &v.member.original.as_ref()?.cwd;
+            let (source_root, target) = deepest(&mapping.pairs, cwd)?;
+            mapped(Path::new(source_root), Path::new(cwd), Path::new(target))?
+        };
         let dataset = c["dataset"].as_str()?;
         let row = &mapping.row;
         let project = row["nativeProject"].as_str()?.to_owned();
@@ -675,7 +758,7 @@ impl Restore<'_> {
         }
         Some((cwd, project, binding, host, mapping))
     }
-    fn plan(&self, dir: &Path) -> Option<Plan> {
+    fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
         private(self.host).ok()?;
         let c = read_setup(&dir.join("setup.json")).ok()?;
         let local = Path::new(c["target"].as_str()?);
@@ -687,13 +770,23 @@ impl Restore<'_> {
         {
             return None;
         }
-        let v = self.replica.verify(dir, Purpose::Restore)?;
+        let purpose = if include {
+            Purpose::IncludeArchived
+        } else {
+            Purpose::Restore
+        };
+        let v = self.replica.verify(dir, purpose)?;
+        if !include && v.member.info.archived == Some(true) {
+            return None;
+        }
         let (cwd, project, binding, host, mapping) = self.target(dir, &c, &v)?;
         let dataset = c["dataset"].as_str()?;
         let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
             let own = v.proof.version.device == c["device"];
-            if v.proof.version.dataset != dataset || (own && v.proof.sync != sync) {
+            if v.proof.version.dataset != dataset
+                || (own && v.proof.sync != sync && v.proof.sync != directory::DEFAULT)
+            {
                 return None;
             }
         }
@@ -719,7 +812,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify(dir, Purpose::Restore)
+                .verify(dir, purpose)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
@@ -764,6 +857,19 @@ impl Restore<'_> {
     }
 }
 
+fn default_target(dir: &Path, c: &Value, sync: &str) -> Option<Option<String>> {
+    if sync != directory::DEFAULT {
+        return Some(None);
+    }
+    let path = crate::setup::state_path(dir, c, "default-target")?;
+    if absent(&path).ok()? {
+        return Some(None);
+    }
+    let saved = read_setup(&path).ok()?;
+    let live = offline::scope(dir, saved["syncId"].as_str()?)?;
+    (live["project"] == saved).then_some(Some(saved["roots"][0].as_str()?.to_owned()))
+}
+
 fn persist(path: &Path, value: &Value) -> Option<()> {
     let mut o = File::options();
     o.create_new(true).write(true);
@@ -783,6 +889,15 @@ impl Restore<'_> {
         &self,
         answers: &[(&str, &str)],
         dry: bool,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        self.with_archived(answers, dry, false, connect)
+    }
+    pub fn with_archived<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
+        dry: bool,
+        include: bool,
         connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
@@ -835,7 +950,7 @@ impl Restore<'_> {
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,connect,false).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(&dir,answers,dry,include,connect,false).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
@@ -844,7 +959,7 @@ impl Restore<'_> {
                 return Some(report);
             }
         }
-        self.native(&dir, answers, dry, connect, false)
+        self.native(&dir, answers, dry, include, connect, false)
     }
 
     fn native<T: Transport>(
@@ -852,6 +967,7 @@ impl Restore<'_> {
         dir: &Path,
         answers: &[(&str, &str)],
         dry: bool,
+        include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
         batch: bool,
     ) -> Option<Value> {
@@ -860,14 +976,14 @@ impl Restore<'_> {
                 json!({"success":false,"error":"目标宿主被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let p = self.plan(dir)?;
+        let p = self.plan(dir, include)?;
         let Ok(_cwd) = lock(&p.cwd) else {
             return Some(
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
             );
         };
         let current = || {
-            let live = self.plan(dir)?;
+            let live = self.plan(dir, include)?;
             (live.pin == p.pin && live.mapping == p.mapping).then_some(())
         };
         current()?;
@@ -933,6 +1049,7 @@ impl Restore<'_> {
         data["readGranted"] = json!(granted);
         let token = digest(json!([
             "restore-v2",
+            include,
             peer,
             operation,
             (!fresh).then_some(&intent),
@@ -1014,6 +1131,12 @@ impl Restore<'_> {
                 client.projects(self.host.to_str()?, 100, cursor).ok()
             })?;
             if p.proof.version.device == p.binding["setup"]["device"] {
+                if p.proof.sync == directory::DEFAULT {
+                    if p.proof.native != crate::capture::UNASSIGNED {
+                        return None;
+                    }
+                    return client.verify_unassigned(self.replica.thread).ok();
+                }
                 let live = client
                     .inspect(
                         "thread/read",
@@ -1056,6 +1179,14 @@ impl Restore<'_> {
             .unwrap_or(false)
         {
             return Some(frozen());
+        }
+        if p.proof.sync == directory::DEFAULT {
+            let setup = &p.binding["setup"];
+            let path = crate::setup::state_path(dir, setup, "default-target")?;
+            if absent(&path).ok()? {
+                persist(&path, &p.binding["project"])?;
+            }
+            current()?;
         }
         let pause = |reason: &str| json!({"success":false,"error":reason,"data":{"operationId":operation,"frozen":true,"prepared":false}});
         let check = |client: &Client<T>, id: &NativeThreadId, owned: bool| {
@@ -1192,7 +1323,7 @@ impl Restore<'_> {
         if valid(&client, false).is_none() {
             return Some(frozen());
         }
-        if !batch && !legacy && !self.map.is_empty() {
+        if !batch && !legacy && p.proof.sync != directory::DEFAULT && !self.map.is_empty() {
             p.mapping.save(dir)?;
         }
         data["listed"] = json!(listed);
@@ -1338,6 +1469,8 @@ mod tests {
 
     #[test]
     fn skipped_later_member_does_not_cancel_existing_history_access() {
+        assert!(visible(true, true, 0, Purpose::GrantedRead));
+        assert!(!visible(true, false, 1, Purpose::GrantedRead));
         assert!(visible(false, false, 1, Purpose::Read));
         assert!(!visible(false, false, 1, Purpose::Restore));
         for purpose in [Purpose::Read, Purpose::Restore] {

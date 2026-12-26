@@ -70,7 +70,7 @@ fn question(protection: Protection) -> &'static str {
 // catalog and deterministic content instead. Segment descriptors include
 // message projections and asset digests, even for external files. Use the
 // private comparison key so the public ID cannot test guesses for a secret.
-fn identifier(
+pub(super) fn identifier(
     request: &Request,
     project: &Project,
     p: &Prepared,
@@ -186,8 +186,8 @@ pub(super) fn review_at<'a>(
         project,
         uploads,
         allow_image,
-        closed,
         (
+            closed,
             preserve,
             if encrypted {
                 Protection::Encrypted
@@ -195,6 +195,7 @@ pub(super) fn review_at<'a>(
                 Protection::Plain
             },
         ),
+        None,
     )?;
     prepared.local_pair = local_pair;
     let warning = if preserve && encrypted {

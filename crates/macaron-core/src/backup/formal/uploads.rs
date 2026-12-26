@@ -1,7 +1,59 @@
 use super::*;
 use crate::assets::{Kind, Position, ReadFailure};
 
+// A current path grant is necessary even when an authenticated copy exists.
+// Match the archived occurrence before inspecting the live path.
+pub(super) type Index = std::collections::HashMap<Position, (String, ObjectRef)>;
+pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) -> Option<Index> {
+    if snapshot.publication != Some(Publication::Original) || snapshot.skipped != 0 {
+        return None;
+    }
+    let mut index = Index::new();
+    for m in &snapshot.members {
+        let copy =
+            crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &snapshot.snapshot))
+                .ok()?;
+        let records = copy.native_candidate().ok()?;
+        let grants = match m.original.as_ref()?.verified_media(records)? {
+            MediaIndex::Absent if records.iter().all(|r| r.assets.is_empty()) => continue,
+            MediaIndex::V1(g) => g,
+            _ => return None,
+        };
+        let mut grants = grants.iter();
+        for record in records {
+            for slot in 0..record.assets.len() {
+                let grant = &grants.next()?.0;
+                let e = grant.expected();
+                if e.missing || e.position.thread != m.thread {
+                    return None;
+                }
+                media_a::read(store, record, slot, grant).ok()?;
+                if e.position.kind == Kind::LocalImage {
+                    let path = record.event["item"]
+                        .pointer(&e.position.pointer)?
+                        .as_str()?;
+                    if !paths.contains(&path)
+                        || index
+                            .insert(e.position.clone(), (path.into(), e.blob.clone()))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        if grants.next().is_some() {
+            return None;
+        }
+    }
+    paths
+        .iter()
+        .all(|p| index.values().any(|(name, _)| name == p))
+        .then_some(index)
+}
+
 pub(super) struct Selected<'a, T> {
+    pub archived: Option<&'a Index>,
     pub paths: &'a [&'a str],
     pub client: &'a Client<T>,
     pub excluded: [&'a Path; 4],
@@ -15,6 +67,9 @@ impl<T: Transport> Selected<'_, T> {
         let path = Path::new(name);
         if p.kind != Kind::LocalImage
             || !self.paths.contains(&name)
+            || self
+                .archived
+                .is_some_and(|i| i.get(p).is_none_or(|(s, _)| s != name))
             || !path.is_absolute()
             || path
                 .components()
@@ -77,7 +132,15 @@ impl<T: Transport> Uploads for Selected<'_, T> {
             return Err(Denied);
         }
         match result {
-            Ok(bytes) if size == Some(bytes.len() as u64) => Ok(bytes),
+            Ok(bytes)
+                if size == Some(bytes.len() as u64)
+                    && self.archived.is_none_or(|i| {
+                        i.get(p)
+                            .is_some_and(|(_, blob)| ObjectRef::seal(&bytes) == *blob)
+                    }) =>
+            {
+                Ok(bytes)
+            }
             Err(ConfirmedAbsent) if size.is_none() => Err(ConfirmedAbsent),
             Err(Denied) => Err(Denied),
             Err(TooLarge) => Err(TooLarge),

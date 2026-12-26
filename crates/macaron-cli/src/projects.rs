@@ -52,6 +52,7 @@ fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
     client.projects(home.to_str()?, limit, cursor).ok()
 }
 
+pub(crate) const SCOPE_NOTICE:&str="执行宿主为本机，仅连接本机 Codex App Server。正式 Local 省略 --project 动态选择全部已绑定项目及确证无归属的 default，重复指定可固定范围。SSH 挂载和跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。过滤、失联或权限不足可能漏采，缺口数量未知，不能据此判断删除。";
 pub fn run(req: Request) -> Result<(), &'static str> {
     if req
         .options
@@ -69,10 +70,10 @@ pub fn run(req: Request) -> Result<(), &'static str> {
             .collect();
         println!(
             "{}",
-            json!({"schemaVersion":1,"success":true,"data":{"items":items,"nextCursor":page.next}})
+            json!({"schemaVersion":1,"success":true,"data":{"items":items,"nextCursor":page.next,"scopeWarning":SCOPE_NOTICE}})
         );
     } else {
-        println!("本机可选项目（未更改选择）");
+        println!("{SCOPE_NOTICE}\n本机可选项目（未更改选择）");
         for p in page.items {
             println!("{:?}  ID {:?}  {:?}", p.name, p.id, p.roots);
         }

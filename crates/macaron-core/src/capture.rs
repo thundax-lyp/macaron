@@ -93,11 +93,34 @@ fn id(row: &Value) -> Checked<&str> {
         .filter(|s| !s.trim().is_empty())
         .ok_or(Gap::WrongIdentity)
 }
+// Internal selector only. Never accepted as a native project ID.
+pub(crate) const UNASSIGNED: &str = "macaron:unassigned";
+#[derive(Debug, PartialEq)]
+pub(crate) enum Assignment<'a> {
+    Assigned(&'a str),
+    Unassigned,
+    Unknown,
+}
+fn assignment<'a>(row: &'a Value, filtered: bool) -> Assignment<'a> {
+    match row.get("projectId") {
+        Some(Value::String(id)) if !id.trim().is_empty() && id != UNASSIGNED => {
+            Assignment::Assigned(id)
+        }
+        Some(Value::Null) if filtered => Assignment::Unassigned,
+        _ => Assignment::Unknown,
+    }
+}
 fn member(row: &Value, project: &str) -> Checked<()> {
     if !row["attachedToThreadId"].is_null() {
         return Err(Gap::Attached);
     }
-    if row["projectId"] != project {
+    if assignment(row, project == UNASSIGNED)
+        != if project == UNASSIGNED {
+            Assignment::Unassigned
+        } else {
+            Assignment::Assigned(project)
+        }
+    {
         return Err(Gap::WrongIdentity);
     }
     Ok(())
@@ -219,6 +242,7 @@ impl<T: Transport> Client<T> {
         if scopes.is_empty()
             || scopes.iter().any(|s| {
                 s.project.trim().is_empty()
+                    || s.project == UNASSIGNED
                     || !projects.insert(s.project)
                     || s.known
                         .iter()
@@ -582,7 +606,49 @@ impl<T: Transport> Client<T> {
         project: &str,
         authorize: impl Fn(&Value) -> Checked<()>,
     ) -> Checked<Project> {
+        if project == UNASSIGNED {
+            return Err(Gap::InvalidScope);
+        }
+        self.observed(project, authorize)
+    }
+    // Same-device restore only checks membership. Never fetch other histories.
+    pub(crate) fn verify_unassigned(&self, thread: &str) -> Checked<()> {
+        let mut found = false;
+        for archived in [false, true] {
+            let filter = json!({
+                "projectId": null, "includedThreadIds": [thread],
+                "archived": archived, "modelProviders": [], "sourceKinds": SOURCES
+            });
+            for row in self.pages("thread/list", filter)? {
+                if id(&row)? == thread {
+                    member(&row, UNASSIGNED)?;
+                    if found {
+                        return Err(Gap::WrongIdentity);
+                    }
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return Err(Gap::WrongIdentity);
+        }
+        self.read_member(UNASSIGNED, thread, false)?;
+        Ok(())
+    }
+    pub(crate) fn unassigned(&self, authorize: impl Fn(&Value) -> Checked<()>) -> Checked<Project> {
+        self.observed(UNASSIGNED, authorize)
+    }
+    fn observed(
+        &self,
+        project: &str,
+        authorize: impl Fn(&Value) -> Checked<()>,
+    ) -> Checked<Project> {
         let current = || {
+            if project == UNASSIGNED {
+                return Ok(
+                    json!({"id":project,"name":"Default","roots":[{"path":"default"}],"updatedAt":0}),
+                );
+            }
             self.pages("project/list", json!({}))?
                 .into_iter()
                 .find(|p| p["id"] == project)
@@ -606,7 +672,7 @@ impl<T: Transport> Client<T> {
                 let rows = self.guarded_pages(
                     "thread/list",
                     json!({
-                        "projectId":project,"archived":archived,"modelProviders":[],
+                        "projectId":if project==UNASSIGNED {Value::Null}else{json!(project)},"archived":archived,"modelProviders":[],
                         "sourceKinds":SOURCES
                     }),
                     &check,
@@ -639,15 +705,51 @@ impl<T: Transport> Client<T> {
                 })
                 .collect::<Checked<Vec<_>>>()
         };
-        let threads = scan(false)?;
+        let mut threads = scan(false)?;
         if discover()? != rows || scan(true)? != threads || discover()? != rows {
             return Err(Gap::Changed);
         }
         check()?;
+        // A positive hit on the explicit unassigned filter AND matching thread/read
+        // are required. Normalise only the internal capture after both scans.
+        if project == UNASSIGNED {
+            for t in &mut threads {
+                t.metadata["projectId"] = json!(project);
+            }
+        }
         Ok(Project {
             metadata,
             requested_sources: SOURCES,
             threads,
         })
+    }
+}
+
+#[cfg(test)]
+mod assignment_tests {
+    use super::*;
+    #[test]
+    fn missing_or_null_without_positive_filter_is_unknown() {
+        for row in [
+            json!({}),
+            json!({"projectId":null}),
+            json!({"projectId":""}),
+            json!({"projectId":UNASSIGNED}),
+        ] {
+            assert_eq!(assignment(&row, false), Assignment::Unknown);
+        }
+        assert_eq!(assignment(&json!({}), true), Assignment::Unknown);
+        assert_eq!(
+            assignment(&json!({"projectId":null}), true),
+            Assignment::Unassigned
+        );
+        assert_eq!(
+            assignment(&json!({"projectId":"Default"}), true),
+            Assignment::Assigned("Default")
+        );
+        assert_eq!(
+            member(&json!({"projectId":"other"}), UNASSIGNED),
+            Err(Gap::WrongIdentity)
+        );
     }
 }

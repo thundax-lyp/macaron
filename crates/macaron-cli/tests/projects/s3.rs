@@ -601,6 +601,16 @@ fn batches(
     let data = confirm(&a, &init, "create", "save")["data"].clone();
     assert_eq!(data["encrypted"], true);
     let sync = bind(&a, &project, "password");
+    let initial = head();
+    for extra in [
+        vec!["--project", "default"],
+        vec!["--project", &sync, "--project", "default"],
+    ] {
+        let args = [&["backup", "--unlock"][..], &extra].concat();
+        let rejected = run(&a, &args, "password", 1);
+        assert!(rejected.get("results").is_none());
+        assert!(head() == initial);
+    }
     let endpoint = responder();
     let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut host, 3, &id, "REMOTE_SEALED_BATCH");
