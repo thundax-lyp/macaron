@@ -8,6 +8,7 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
+| CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | Mac Git CLI、Core | 已测子项通过 | 受阻 | [Git 专用仓库](#git-专用仓库-2026-12-26)和[批次与匿名探测复验](#git-批次与匿名探测复验-2026-12-26) | 远端认证、加密组合与跨端验收 |
 | CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
 | CFG-01-02 | macOS 本机 RPC | 通过 | 受阻 | [目标复验](#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12](#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。 | 补加密加入、其他存储与正式入口 |
 | CFG-01-02 | Core 内存存储 | 通过 | 受阻 | [F05 实测](#逐项实测) | 补真实后端、空目标确认、解锁加入、拒绝降级与零上传验证 |
@@ -206,3 +207,106 @@ CFG-01-02、SEL-03-07，沿用上轮 macOS 环境与隔离样本。首轮 e6a316
 相对 d858d52 的 git diff --binary 限 crates 摘要为 4d6bcd63afdefe388c3536690ad5f6c441679fed96aabb7f1891b9ff8df0aaf6。本次新增测试 55 行，删除 1 行。
 
 返修后在 crates 执行 cargo test --locked -p macaron-cli --test storage_config -- --test-threads=12 连续 10 轮，每轮 24 通过、0 失败、1 个宿主用例另测。按上轮命令执行指定宿主补测，storage_config 25/25、projects 5/5、读回子进程 1/1、App Server 1/1。根目录 pnpm check:repo 和 pnpm run ci 通过，Rust 结果行共 222 通过、0 失败、9 忽略、5 个零测试目标，TypeScript 32/32 含 Chromium。独立测试进程由父用例校验，不重复计数。以上为本机开发复验，不能代替新提交的 GitHub CI。
+
+## Git 专用仓库 2026-12-26
+
+### 版本与验证条件
+
+CFG-01、CFG-02、BKP-01、REL-02 的 macOS 开发补证。前置核对 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)、[CFG-02 第 6 轮](CFG-02-VERIFICATION.md#6-2026-12-26-默认绑定独立读回)和 [CFG-03 整合复验](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)。基线 28324626d6d974847580561ee0ed21f60745d6cb，基线到 7e43c3faf864b58d4d6ff5aa27c1b8c7358cda77 的 `git diff --binary` 限 crates 摘要为 e13b8e6e66c9c78840684ec1fe4a437b6c95d0b9ed02393a9e51c29fcb8d229b。生产与测试新增或修改非空行分别 859、417。debug macaron SHA-256 为 5f7467f24baaf555a69a0e9d6bfa2d96ef9a7df54d01e0640838c928357206bb。
+
+macOS 26.5.1 arm64，Git 2.50.1，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。每次新建私有临时 HOME、CODEX_HOME、项目及合成 bare 仓库。来源和两个目标分别创建原生项目及设备，用正式 CLI 配置 Local 后切换至 Git。官方 Codex 0.180.0 经 stdio RPC 调用，模型服务使用回环样本。浏览器使用独立配置和内存凭证库。产品测试不连接项目远端、个人仓库或真实系统凭证库。
+
+### 执行与复跑
+
+PATH 首项设为 /Volumes/storage/utm-data/setup/macaron-ci/bin，LA03_CODEX 指向该目录 codex，LA12_CLI 指向本克隆 crates/target/debug/macaron，MACARON_HEADLESS_SHELL 指向 Google Chrome。根目录执行 `pnpm build:rust` 后在 crates 执行以下命令。父用例启动私有子进程，临时目录随用例释放。
+
+```sh
+cargo test -p macaron-core --lib git::tests -- --test-threads=1
+cargo test -p macaron-cli --test args
+cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip encrypted::driver --test-threads=1
+cargo test --locked -p macaron-app-server --test local official -- --ignored
+cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1
+cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1
+```
+
+### 逐项实测与独立读回
+
+| 场景 | 样本及预期 | 本轮实测 |
+|---|---|---|
+| CFG-01-01～02、TEST-01 | [参数](../../../crates/macaron-cli/tests/args.rs)与[正式 CLI](../../../crates/macaron-cli/tests/projects/git.rs)仅接受明确的私有本机仓库，预览不写入，已有数据集加入不继承设备 | file 本机绝对路径通过，网络主机、UNC、父级穿越、用户信息、查询和片段拒绝。预览及 dry-run 后 for-each-ref 为空。确认前改为 0500 或插入陌生提交均退出 1，无本机配置，前者仍无引用，后者保留原唯一提交。成功初始化和两次加入由新进程 setup 读回同一数据集、不同于来源的设备 ID |
+| CFG-01-01、CFG-02-03 | [临时页及非交互](../../../crates/macaron-cli/tests/credential_handoff.rs)在端口关闭后调用 Git 验证器，凭证维护不发布 | 隔离 Chromium 向临时页提交合成值。回环 git http-backend 仅对正确 Bearer 授权开放空仓读取，错误或匿名被拒绝。更新、取消、复用、撤销后分别读到新值、新值、新值和空。服务端零引用，默认 Local 绑定不变。无授权非交互 HTTP setup 退出 1，组合凭证页退出 2，目标无连接且目录树不变 |
+| BKP-01-01、TEST-08 | [两版恢复](../../../crates/macaron-cli/tests/projects/git.rs)每批一次提交，重复确认复用，断开来源后指定版本续聊 | 首次初始化后连续备份两次，每次重放同一确认返回原快照且 changed 为 false。独立 rev-list 计数 2、3，ls-tree 与 show 读回设备引用版本 1、2。移走来源目录，两台目标各用新克隆，缺映射拒绝，映射后分别恢复 2、4 条消息。重启后 thread/read 属于目标项目，旧轮为空。thread/resume 和新增轮次的模型请求分别包含第一轮或前两轮问答，随后是新输入。恢复前后分支尖端不变 |
+| REL-02-01、REL-02-05、TEST-07、TEST-34 | [Core 竞争与回执](../../../crates/macaron-core/src/git_tests.rs)同一父提交准备两批，第二批过期拒绝，丢弃成功响应后只查证 | A 推送后 B 的旧候选被拒绝，裸库尖端未变，树仅含 A 设备。B 重读重算后推送并丢弃进程响应，按提交独立查证成功。新客户端读回 A、B 引用均为 1，内容各自匹配，分支仅 3 个提交，父提交为 A。查证过期候选返回未知，不增加提交。分支被删后旧计划无法重建，LFS 指针拒绝且保留初始化提交 |
+
+### 调试与边界
+
+Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 porcelain 拒绝行，结果误判未知。增加专用克隆内的拒绝标记并在核对远端后区分拒绝与未知，重跑 3 通过。参数 4 通过。首次宿主串行补测仅排除 reopen，11 通过、1 失败，独立启动 encrypted::driver 缺父进程的 VAULT_ARGS，报 NotPresent。改按加密 Local 的父子进程分工复跑。
+
+本轮只覆盖 Mac 同机开发样本。HTTP 验证限合成空仓读取，实际发布使用 file 本机 bare 仓库。未验证公网 HTTPS、真实系统库、服务端授权策略、真实断网、原生历史重建、LFS 实体传输、加密组合、三端九组与其他产品入口。竞争和响应丢失在 Core 适配器层注入，未替代完整进程崩溃与重启矩阵。正式验收仍受阻。
+
+### 本轮检查
+
+修正后补测均退出 0。projects 主进程 11 通过，reopen 两个子进程各 1 通过，driver 由 encrypted_restart 启动。official 1、storage_config 25、credential_handoff 8 通过，无失败或零测试补测命令。复验包括 Local 重启续聊、原文拒写、冻结撤权、固定版本重试及临时页。
+
+根目录 pnpm run ci 通过。Rust 结果行含子进程 247 通过、0 失败、16 默认忽略。5 个零测试目标为 App Server 库、CLI 主程序及三个包的文档测试。TypeScript 32 通过、0 失败，含隔离 Chromium 和生命周期场景驱动的 owned_service。补测与 CI 不合计。文档更新后另执行 pnpm check:repo。
+
+## Git 批次与匿名探测复验 2026-12-26
+
+### 范围和环境
+
+按独审第 1 轮 P1、P2 复验，原候选 7e43c3faf864b58d4d6ff5aa27c1b8c7358cda77，整合 #66 的 4a3c87110976e3384fca648884cd69d4704d6907。主线到本轮的 `git diff --binary` 限 crates 的 SHA-256 为 c60bfba166324b8cb7b77fb4b7497a42d287dda1aff6d8ce49be9b08628534f2。生产和测试分别 975、573 个新增或修改的非空行。补充 Git 回执显示前的 debug macaron SHA-256 为 aeafcb84bd71cbc97c10c00121fe447a694d006ead1c94fd603c13e19d59a6fa。环境、隔离、版本与前轮相同。
+
+### 逐项实测和独立读回
+
+- CFG-01-01、CFG-02-03、TEST-01。新建五个隔离 [Git HTTP 探测](../../../crates/macaron-cli/tests/credential_handoff.rs)样本，内存凭证库各有旧值。带新凭证读取成功后匿名请求分别返回 503、连接中断、200、401、403。预期仅后两种允许更新。实测前三种拒绝且读回旧值，后两种读回新值，每个裸库独立列举均为零引用。错误、无授权、临时页关闭及撤销继续沿用前轮对照。
+- REL-02-01、REL-02-05、TEST-07、TEST-34。[正式 CLI](../../../crates/macaron-cli/tests/projects/git.rs) 首批持久记录写入后移走专用 bare 仓库，预期无法确认不得重发。实测原确认退出 1 并报告回执未确认。离线重试没有新确认项，日志字节不变。另用独立 bare 仓库在同一路径提供完全相同的树和不同的提交，重试仍暂停，日志和该分支不变。恢复原端点后读回初始树及提交，旧确认只返回新计划，日志追加拒绝，独立计数仍为 1，无设备引用。使用新确认只发布一批。第二批成功后去掉本机最后一个完成记录模拟进程中断。重跑同一确认复用快照，changed 为 false，无重复提交。故障注入点分别位于推送前和本机回执写入边界，不模拟真实网络拥塞。
+- CFG-01-02、BKP-01-01、TEST-08。沿用前轮独立设备加入、断源、按两个版本恢复及 RPC 续聊断言。#66 的 [项目恢复](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验)仍走 Local，Git 目标按快照和单线程恢复。没有扩展 Git 项目批量恢复契约。
+
+### 执行与限制
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test credential_handoff git_anonymous_probe`、`cargo test --locked -p macaron-cli --test credential_handoff chromium -- --ignored` 和 `cargo test --locked -p macaron-cli --test projects git_restore -- --ignored`，分别 1 通过。首次 pnpm check:rust 因 journal.rs 的 clippy::unused_unit 退出 101，去掉多余表达式后通过。
+
+旧 Git 日志没有原始父提交依据时不推断未发布。恢复时仍无法连接或远端已变且找不到原批次，继续停写。正式三端、真实网络与系统凭证库等未测范围同前轮。
+
+### 整合与复跑记录
+
+首轮 pnpm run ci 的 Rust 249 通过、0 失败，TypeScript 31 通过、1 失败。AUT-01 的 Chrome 导出 DOM 已包含 passed，退出报 Teardown watchdog expired。单跑 pnpm --filter macaron-web run test 同样 16 通过、1 失败。保留本机 Chrome 路径，增加 CHROME_HEADLESS=1 后单跑 17 通过，全量 CI 通过。初次 projects 补测与调试构建并行，12 通过、1 失败，Local restart 在启动 CLI 时报 No such file or directory，未单独确认原因。随后将匿名判定收紧为仅接受单一明确状态，复跑 git_anonymous_probe 1 通过，并串行执行完整 CI 与 debug 补测。
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip encrypted::driver --skip project_hundred --test-threads=1`，主套件 13 通过、0 失败，含 Local restart 与项目恢复，另有 reopen 子进程各 1 通过共两次。随后 official 在 local.rs:225 解包 None，0 通过、1 失败，原因未确认，该次串行命令中止。
+
+最终采用独立 CARGO_TARGET_DIR，debug macaron SHA-256 为 6d1364ba61fcc2978b0e700fcd711c5b7bc78dc537825aab784d7299584c21ce。在 crates 执行以下补测，均 0 失败。补测与 CI 有重叠，不累加。
+
+- `cargo test --locked -p macaron-cli --test projects git_restore -- --ignored` 1 通过。独立核对两次发布、回执复用、两版恢复及续聊。首次和复用均标识 Git，终端不提示 Local 离线阅读。
+- `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 9 通过，含 Chromium。
+- `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过、1 被过滤。
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。
+
+最终 `CHROME_HEADLESS=1 pnpm run ci` 退出 0，Rust 249 通过、0 失败、19 默认忽略，App Server lib、CLI main 和三个 doc-tests 共 5 个零测试目标。TypeScript 9、17、6 共 32 通过、0 失败，包含 Chromium AUT-01。
+
+12 月 27 日结束的 #66 Local 专项在 crates 执行 `CARGO_TARGET_DIR=target/cfg01-release cargo test --release --locked -p macaron-cli --test projects project_hundred -- --ignored --test-threads=1`，1 通过、0 失败、15 被过滤，1364.16 秒。release macaron SHA-256 为 b2b179a26c507291b4c3cf486508255e1ffd0f425ff3a7668031d3c35048d0d9，构建早于冗余 unit 清理、匿名多状态收紧、Git 文案与用例补充。实测指定旧版 100 条首次准备 99 条，重试仅补缺失的 1 条，另有已续写 21 轮的目标保持冻结，通过 RPC 枚举和读回核对。此项仅证明 Local 项目回归。pnpm check:repo 通过。
+
+## Git 迟到发布复验 2026-12-27
+
+### 范围与样本
+
+独审第 2 轮 P1，REL-02-01、REL-02-05、BKP-01-01，关联 TEST-07、TEST-34。原候选 6a46b08a194f1f700f504c8ca29fdc94c12eae3c，main 4a3c87110976e3384fca648884cd69d4704d6907。相对 main 的 `git diff --binary origin/main -- crates` SHA-256 为 7eb8242f7b8ae44024e5ea75ca62da30459fa6b2c48f1ba412c0d9fd1bcf8805，生产 1011、测试 655 个新增或修改的非空行。macOS、临时 CODEX_HOME、Codex 0.180.0 官方 RPC、合成会话与隔离 Chromium 同前轮。最终 debug macaron SHA-256 为 5a4b6634139be237cfe8bf335a8b626e005394b2e34c200fe7fdbd82bd839388。
+
+### 预期、实测与独立读回
+
+[git_restore](../../../crates/macaron-cli/tests/projects/git.rs) 使用两个私有 bare 仓库。一库暂存真实 CLI 产生的单父候选，另一库保留原父提交。去掉测试日志的末条成功帧模拟中断，切回仅含父提交的目标。隔离推送进程用临时 pre-receive 钩子暂停真实 receive-pack。只对测试接收进程指定钩子，产品仍拒绝带自定义钩子的本机目标。没有强推或重置分支。
+
+- 推送前断开端点仅留准备帧 6。原父提交与定位记录复核后旧确认不能重发，新确认生成新批次。同树异提交保持停写。
+- 推送启动前已同步帧 5。接收端读到候选提交、尚未更新引用时，新进程用原确认重试，预期暂停且不记拒绝。实测退出 1，无新确认项，日志字节不变。独立 rev-parse 和 rev-list 仍见原父提交、仅 1 个提交，ls-tree 仅有 repository 目录。
+- 放行后读回 main 为原候选，main^ 为原父提交。重放原确认复用原快照，changed 为 false，日志仅追加一个 129 字节成功帧 4。后续第二批正常发布。两次独立读回提交数分别为 2、3，设备引用版本分别为 1、2，断源后两个目标分别按版恢复并核对续聊。并发拒绝与保留其他设备引用由 CI 的 competing_push_and_lost_reply 覆盖。
+- 没有模拟真实公网掉线或杀死生产进程。帧 5 同步后即使尚未启动子进程便中断，缺少终止依据时也保守停写。旧版独立帧 5 同样处理。前轮仅凭父提交排除在途请求的结论由本轮修正。其余未验范围同前轮，未重复执行 Local 百条专项。
+
+### 命令与结果
+
+`CHROME_HEADLESS=1 pnpm run ci` 退出 0，Rust 249 通过、0 失败、19 默认忽略，App Server lib、CLI main 与三个 doc-tests 共 5 个零测试目标。TypeScript 32 通过、0 失败（9、17、6），含 AUT-01 Chromium。独立目标目录执行补测，与 CI 不累加。
+
+在 crates 执行下列补测。首次及收紧准备帧异常状态检查后各一轮，结果相同，各项均 0 失败。pnpm check:repo 和提交标题检查通过。
+
+- `cargo test --locked -p macaron-cli --test projects git_restore -- --ignored` 1 通过、15 被过滤。
+- `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 9 通过。
+- `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过、1 被过滤。
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。

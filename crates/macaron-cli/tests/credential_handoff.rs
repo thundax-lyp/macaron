@@ -265,7 +265,75 @@ fn scoped_and_verified() {
 fn chromium() {
     isolated("chromium", chromium_case);
 }
+// Isolated Git smart HTTP endpoint. Serve the credential probe from a real
+// empty bare repository. Reject wrong values without issuing a challenge.
+fn git_server(
+    h: &Home,
+    sample: String,
+    anonymous: &'static str,
+    requests: usize,
+) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead, BufReader};
+    let dir = h.0.join("store.git");
+    assert!(h
+        .command("git")
+        .args(["init", "--bare", "--template="])
+        .arg(&dir)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/store.git", listener.local_addr().unwrap());
+    let job = std::thread::spawn(move || {
+        for _ in 0..requests {
+            let (mut conn, _) = listener.accept().unwrap();
+            let lines = BufReader::new(&conn)
+                .lines()
+                .map(|v| v.unwrap())
+                .take_while(|v| !v.is_empty())
+                .collect::<Vec<_>>();
+            assert!(lines[0].starts_with("GET /store.git/info/refs?service=git-upload-pack "));
+            let anon = !lines.iter().any(|l| l.starts_with("Authorization:"));
+            if anon && anonymous == "drop" {
+                continue;
+            }
+            if !(anon && anonymous == "200")
+                && !lines
+                    .iter()
+                    .any(|l| l == &format!("Authorization: Bearer {sample}"))
+            {
+                let code = if anon { anonymous } else { "403" };
+                conn.write_all(
+                    format!("HTTP/1.1 {code} Denied\r\nContent-Length: 0\r\n\r\n").as_bytes(),
+                )
+                .unwrap();
+                continue;
+            }
+            let out = Command::new("git")
+                .arg("http-backend")
+                .env("GIT_PROJECT_ROOT", dir.parent().unwrap())
+                .env("GIT_HTTP_EXPORT_ALL", "1")
+                .env("REQUEST_METHOD", "GET")
+                .env("PATH_INFO", "/store.git/info/refs")
+                .env("QUERY_STRING", "service=git-upload-pack")
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            conn.write_all(b"HTTP/1.0 200 OK\r\n").unwrap();
+            conn.write_all(&out.stdout).unwrap();
+        }
+        assert!(Command::new("git")
+            .current_dir(dir)
+            .args(["for-each-ref"])
+            .output()
+            .is_ok_and(|o| o.status.success() && o.stdout.is_empty()));
+    });
+    (url, job)
+}
 fn chromium_case(h: &Home) {
+    let sample = uuid::Uuid::new_v4().to_string();
+    let (repository, server) = git_server(h, sample.clone(), "403", 5);
     let v = Memory::default();
     let mut parsed = None;
     assert_eq!(
@@ -276,7 +344,7 @@ fn chromium_case(h: &Home) {
                 "--storage",
                 "git",
                 "--repository",
-                "https://example.org/r",
+                &repository,
                 "--branch",
                 "main",
                 "--json"
@@ -289,14 +357,14 @@ fn chromium_case(h: &Home) {
         0
     );
     let t = parsed.unwrap();
-    assert_eq!(t.id(), git().id());
-    let sample = uuid::Uuid::new_v4().to_string();
+    let endpoint = macaron_core::git::Endpoint::new(&repository, "main").unwrap();
+    assert!(!endpoint.verify(&h.0.join("home"), &t, b"wrong"));
     let url = RefCell::new(String::new());
     for action in ["update", "cancel", "reuse", "revoke"] {
         let before = h.binding();
         let verify = |_: &Target, value: &[u8]| {
             closed(&url.borrow());
-            value == sample.as_bytes()
+            endpoint.verify(&h.0.join("home"), &t, value)
         };
 
         let r = operate(
@@ -353,6 +421,7 @@ fn chromium_case(h: &Home) {
                 }
         );
     }
+    server.join().unwrap();
 }
 
 #[test]
@@ -540,4 +609,36 @@ fn encrypted_page() {
         assert!(store.0.borrow().is_empty());
     });
     assert!(tree(&root) == data && tree(&home.join(".macaron")) == state);
+}
+
+// Same expectations on macOS, Windows and Linux; no real system vault.
+#[test]
+fn git_anonymous_probe() {
+    for status in ["503", "drop", "200", "401", "403"] {
+        let h = Home::new();
+        let sample = uuid::Uuid::new_v4().to_string();
+        let (url, server) = git_server(&h, sample.clone(), status, 2);
+        let endpoint = macaron_core::git::Endpoint::new(&url, "main").unwrap();
+        let t = Target::new("git", &[&url, "main"]).unwrap();
+        let vault = Memory::default();
+        vault.write(&t, b"previous").unwrap();
+        let m = Maintenance {
+            target: &t,
+            vault: &vault,
+            verify: Some(&|t, value| endpoint.verify(&h.0.join("home"), t, value)),
+        };
+        let result = m.apply(format!("update:{sample}").as_bytes());
+        server.join().unwrap();
+        let authorized = matches!(status, "401" | "403");
+        assert_eq!(result == Ok(true), authorized, "anonymous status {status}");
+        let saved = vault.read(&t).unwrap().unwrap();
+        assert!(
+            saved
+                == if authorized {
+                    sample.as_bytes()
+                } else {
+                    b"previous"
+                }
+        );
+    }
 }

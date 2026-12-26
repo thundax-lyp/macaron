@@ -75,6 +75,13 @@ pub(crate) fn expected(
 ) -> Option<Value> {
     let mut result = config(primary(c)?, target, directory, dataset, device);
     result["encrypted"] = json!(c["encrypted"].as_bool()?);
+    if let Some(v) = c.get("git") {
+        let endpoint = crate::git::Endpoint::parse(v).ok()?;
+        if endpoint.anchor(target.parent()?) != target || result["encrypted"] != false {
+            return None;
+        }
+        result["git"] = v.clone();
+    }
     Some(result)
 }
 pub(crate) fn state_path(dir: &Path, c: &Value, name: &str) -> Option<std::path::PathBuf> {
@@ -96,6 +103,7 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
 pub const INPUT_REQUIRED: &str = "请通过本机凭证页面解锁或创建加密仓库。";
 #[derive(Default)]
 pub struct Preview {
+    pub git: Option<crate::git::Endpoint>,
     pub encrypted: bool,
     pub input: Option<crate::vault::Input>,
     pub existing: Option<Uuid>,
@@ -319,7 +327,49 @@ fn configure_inner(
     if switching && preview.is_none() {
         return Err(STALE);
     }
-    let (mut local, guard) = checked_target(home, source, target)?;
+    let endpoint = preview.as_ref().and_then(|p| p.git.as_ref()).cloned();
+    if requested.is_some()
+        && target.parent() == Some(home)
+        && endpoint.is_none()
+        && target.file_name().is_some_and(|n| {
+            n.to_string_lossy()
+                .strip_prefix(".macaron-git-")
+                .is_some_and(|suffix| {
+                    suffix.len() == 64 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        })
+    {
+        return Err(STATE);
+    }
+    if let Some(e) = &endpoint {
+        if !e.separate(source)
+            || !e.separate(&dir)
+            || !e.separate(target)
+            || e.anchor(home) != target
+            || preview.as_ref().is_some_and(|p| p.encrypted)
+        {
+            return Err(STATE);
+        }
+    }
+    let incoming = endpoint.is_some() && (previous.is_none() || switching);
+    let git = if incoming {
+        if crate::local::overlap(target, source) {
+            return Err(STATE);
+        }
+        let g = crate::git::GitStore::connect(endpoint.as_ref().ok_or(STATE)?)?;
+        if !absent(target)? {
+            let (anchor, _) = checked_target(home, source, target)?;
+            if !matches!(crate::storage::probe(&anchor).map_err(|_|STATE)?,crate::storage::Repository::Plain(id) if Some(id)==g.dataset)
+            {
+                return Err(STATE);
+            }
+        }
+        Some(g)
+    } else {
+        None
+    };
+    let probe_root = git.as_ref().map_or(target, |g| g.view.as_path());
+    let (mut local, guard) = checked_target(home, source, probe_root)?;
 
     target.to_str().ok_or(UNSAFE)?;
     let target_id = handle_id(&guard)?;
@@ -364,11 +414,17 @@ fn configure_inner(
             .map_err(|_| STATE)?
             .bindings();
         Ok(Outcome::Saved(
-            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
+            json!({"configured":true,"storage":if c.get("git").is_some(){"git"}else{"local"},"repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
     if let (Some(c), Some((_, dataset, id))) = (&saved, previous) {
         if !switching {
+            if requested.is_some() && c.get("git").cloned() != endpoint.as_ref().map(|e| json!(e)) {
+                return Err(STATE);
+            }
+            if c.get("git").is_some() {
+                crate::git::GitStore::configured(c)?;
+            }
             if requested.is_some() && c["encrypted"] != encrypted
                 || answer.is_some()
                 || c["directory"] != json!(target_id)
@@ -394,7 +450,7 @@ fn configure_inner(
     let existing = match probe(&local).map_err(|_| ACCESS)? {
         Repository::Empty => None,
         Repository::Plain(id) if preview.is_some() && !encrypted => {
-            ensure_files(target)?;
+            ensure_files(probe_root)?;
             if previous.is_some_and(|v| v.1 == id) {
                 return Err(STALE);
             }
@@ -427,7 +483,7 @@ fn configure_inner(
         .map_err(|_| STALE)?
         .as_secs();
     let token = |time: u64| -> Result<String> {
-        let plan = json!([
+        let mut plan = json!([
             "local-mask-v3",
             encrypted,
             saved,
@@ -441,6 +497,9 @@ fn configure_inner(
             target,
             stamp(target)?
         ]);
+        if let Some(g) = &git {
+            plan = json!(["git-v1", plan, g.base, endpoint]);
+        }
         Ok(format!("{time}-{:x}", Sha256::digest(plan.to_string())))
     };
     let Some(answer) = answer else {
@@ -469,6 +528,29 @@ fn configure_inner(
             bytes = input.enroll(dataset)?
         }
     }
+    let (mut local, guard, target_id, existing) = if let Some(g) = git.as_ref() {
+        if existing.is_none() {
+            local
+                .initialize_empty(&guard, &object, &bytes)
+                .map_err(|_| STATE)?;
+            g.publish("repository")
+                .map_err(|_| "Git 初始化未确认，请重读目标，禁止盲目重发。")?;
+        }
+        let new = absent(target)?;
+        if new {
+            mkdir(target)?;
+        }
+        let (mut anchor, file) = checked_target(home, source, target)?;
+        let stamp = handle_id(&file)?;
+        if new {
+            anchor
+                .initialize_empty(&file, &object, &bytes)
+                .map_err(|_| STATE)?;
+        }
+        (anchor, file, stamp, Some(dataset))
+    } else {
+        (local, guard, target_id, existing)
+    };
     if config_lock.is_none() {
         mkdir(&dir)?;
         config_lock = Some(lock_config(&dir)?);
@@ -484,6 +566,9 @@ fn configure_inner(
     };
     let mut c = config(first, target, target_id, dataset, id);
     c["encrypted"] = json!(encrypted);
+    if let Some(e) = endpoint {
+        c["git"] = json!(e);
+    }
     // Only the original dataset uses the unsuffixed v2 files.
     let comparison = comparison_path(&dir, &c).ok_or(STATE)?;
     let new = absent(&comparison)?;
