@@ -334,6 +334,31 @@ pub(super) fn exercise(
     fs::write(&key, saved).unwrap();
 
     let bytes = fs::read(&journal).unwrap();
+    // Local marker repair never advances the device ref. A mismatched
+    // completion must not finalize the interrupted journal frame.
+    let (marker, proof) = after
+        .iter()
+        .find(|(_, data)| {
+            serde_json::from_slice::<Value>(data)
+                .is_ok_and(|p| p["version"]["snapshot"] == id && p["generation"] == 1)
+        })
+        .unwrap();
+    let pending = &bytes[..bytes.len() - 129];
+    fs::write(&journal, pending).unwrap();
+    let mut damaged: Value = serde_json::from_slice(proof).unwrap();
+    damaged["generation"] = json!(2);
+    fs::write(marker, damaged.to_string()).unwrap();
+    let prior = snapshot();
+    let refused = confirm(&token, 1);
+    assert_eq!(refused["data"]["publicationStatus"], "unknown");
+    assert_eq!(snapshot(), prior);
+    assert_eq!(fs::read(&journal).unwrap(), pending);
+    fs::remove_file(marker).unwrap();
+    let recovered = confirm(&token, 0);
+    assert_eq!(recovered["data"]["batchItems"][0]["threadId"], thread);
+    assert_eq!(recovered["data"]["publicationStatus"], "verified");
+    assert_eq!(snapshot(), after);
+    assert_eq!(fs::read(&journal).unwrap(), bytes);
     // Crash after CAS, before durable Published. Remove only the final J1 frame.
     fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
     // Simulate a still-unresolved batch with no corresponding ref.

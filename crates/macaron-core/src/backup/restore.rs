@@ -39,9 +39,21 @@ pub(super) fn complete(
     name: &str,
     v: &VersionRef,
 ) -> Option<()> {
+    let Some(proof) = completion(store, scope, name, v)? else {
+        return Some(());
+    };
+    put_checked(store, marker(&v.snapshot), &proof).ok()
+}
+
+pub(super) fn completion(
+    store: &dyn ObjectStore,
+    scope: &Scope,
+    name: &str,
+    v: &VersionRef,
+) -> Option<Option<Vec<u8>>> {
     // Replaying a mask-only legacy receipt must not add a new-format marker.
     if load(store, scope, v).ok()?.publication.is_none() {
-        return Some(());
+        return Some(None);
     }
     let mut c = catalog_at(store, scope, &store.read_ref(name).ok()?).ok()?;
     let generation = c.versions.iter().position(|entry| entry == v)? + 1;
@@ -57,7 +69,7 @@ pub(super) fn complete(
         sync: scope.sync_id.into(),
         native: scope.native_project.into(),
     };
-    put_checked(store, marker(&v.snapshot), &bytes(&proof).ok()?).ok()
+    Some(Some(bytes(&proof).ok()?))
 }
 
 pub struct Replica<'a> {

@@ -27,7 +27,9 @@ fn driver() {
         serde_json::from_reader(std::io::stdin()).unwrap();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let status_seen = macaron_core::vault::with_store(Rc::new(Sample(id, value)), || {
-        crate::cli::dispatch(&args, |_, _| panic!())
+        crate::cli::dispatch(&args, |_, _| {
+            encrypted::sample(&env::var("FIXTURE_KIND").unwrap())
+        })
     });
     assert_eq!(status_seen, std::process::ExitCode::from(status));
 }
@@ -35,11 +37,16 @@ struct Session<'a>(&'a Machine, &'a service::Service, &'a str);
 impl Session<'_> {
     #[track_caller]
     fn request(&self, args: &[&str], secret: &str, status: u8) -> Value {
+        self.with_input(args, secret, status, "locked")
+    }
+    #[track_caller]
+    fn with_input(&self, args: &[&str], secret: &str, status: u8, kind: &str) -> Value {
         let m = self.0;
         let svc = self.1;
         let target = Target::new("s3", &[&svc.bucket, "us-east-1", self.2, "dev/a"]).unwrap();
         let mut child = Command::new(env::current_exe().unwrap())
             .env_clear()
+            .env("FIXTURE_KIND", kind)
             .env("PATH", m.program.parent().unwrap())
             .env("HOME", &m.home)
             .env("CODEX_HOME", &m.host)
@@ -150,6 +157,8 @@ fn s3_restore() {
     let origin = format!("http://{addr}");
     let upstream = svc.url.trim_start_matches("http://").to_owned();
     let (stop, done) = std::sync::mpsc::channel();
+    let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let deny = revoked.clone();
     let relay = std::thread::spawn(move || {
         let mut writes = 0;
         for stream in listener.incoming() {
@@ -160,6 +169,14 @@ fn s3_restore() {
             let Some((line, headers, body)) = proxy::read(&stream) else {
                 continue;
             };
+            if deny.load(std::sync::atomic::Ordering::SeqCst) {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+                continue;
+            }
             let response = proxy::forward(&upstream, &headers, &body);
             if line.starts_with("PUT ") && line.contains("/HEAD ") {
                 assert!(response.starts_with(b"HTTP/1.1 200"));
@@ -275,6 +292,11 @@ fn s3_restore() {
         snapshots.push(text(&r["data"]["snapshotId"]).to_owned());
     }
 
+    let prior = head();
+    revoked.store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = source.run(&[&backup[..], &["--confirm", &first]].concat(), 1);
+    assert!(refused.get("confirmations").is_none() && refused["success"] == false);
+    assert_eq!(head(), prior);
     stop.send(()).unwrap();
     drop(std::net::TcpStream::connect(addr).unwrap());
     assert_eq!(relay.join().unwrap(), 3);
@@ -499,4 +521,247 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
     refused(&loser);
     refused(&interrupted);
     winner
+}
+
+// The three operating systems use the same six combinations and assertions.
+// Keep the host and credential stores private to each CLI invocation.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, git"]
+fn git_sealed_batches() {
+    let (repo, url) = git::bare();
+    let setup = ["setup", "--storage", "git", "--repository", &url];
+    batches(
+        &setup,
+        |m, args, kind, status| m.vault(args, kind, status),
+        || git::git(&repo.0, &["rev-parse", "main"]).into_bytes(),
+    );
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, MACARON_RUSTFS 1.0.7"]
+fn s3_sealed_batches() {
+    let svc = service::Service::start();
+    let setup = [
+        "setup",
+        "--storage",
+        "s3",
+        "--bucket",
+        &svc.bucket,
+        "--region",
+        "us-east-1",
+        "--endpoint",
+        &svc.url,
+        "--prefix",
+        "dev/a",
+    ];
+    batches(
+        &setup,
+        |m, args, kind, status| {
+            Session(m, &svc, &svc.url).with_input(args, &svc.secret, status, kind)
+        },
+        || {
+            let (code, bytes) = svc.request("GET", "/dev/a/.macaron-s3-v1/HEAD");
+            assert_eq!(code, 200);
+            bytes
+        },
+    );
+}
+fn batches(
+    setup: &[&str],
+    run: impl Fn(&Machine, &[&str], &str, u8) -> Value + Sync,
+    head: impl Fn() -> Vec<u8>,
+) {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
+    let confirm = |m: &Machine, args: &[&str], kind: &str, choice: &str| {
+        let q = run(m, args, kind, 1);
+        let ticket = answer(&q, 0, choice);
+        run(m, &[args, &["--confirm", &ticket]].concat(), kind, 0)
+    };
+    let init = [setup, &["--encrypted", "true"]].concat();
+    let bind = |m: &Machine, p: &Value, kind: &str| {
+        let result = confirm(
+            m,
+            &[
+                "project",
+                "bind",
+                text(p),
+                m.root.to_str().unwrap(),
+                "--unlock",
+            ],
+            kind,
+            "bind",
+        );
+        text(&result["data"]["syncId"]).to_string()
+    };
+    let data = confirm(&a, &init, "create", "save")["data"].clone();
+    assert_eq!(data["encrypted"], true);
+    let sync = bind(&a, &project, "password");
+    let endpoint = responder();
+    let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut host, 3, &id, "REMOTE_SEALED_BATCH");
+    drop(host);
+    let backup = ["backup", "--project", &sync, "--unlock"];
+    let token = answer(&run(&a, &backup, "password", 1), 0, "mask");
+    let apply = [&backup[..], &["--confirm", &token]].concat();
+    let saved = run(&a, &apply, "password", 0);
+    let tip = head();
+    assert_eq!(saved["results"][0]["encrypted"], true);
+    let journal = a
+        .home
+        .join(".macaron")
+        .join(format!("publication.journal-{}", text(&data["repository"])));
+    let bytes = fs::read(&journal).unwrap();
+    assert_eq!(bytes[bytes.len() - 129], 4);
+    fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
+    let replay = run(&a, &apply, "recovery", 0);
+    assert_eq!(replay["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    assert_eq!(replay["data"]["changed"], false);
+    assert_eq!(replay["data"]["batchItems"][0]["threadId"], id);
+    assert_eq!(fs::read(&journal).unwrap(), bytes);
+    assert_eq!(run(&a, &backup, "password", 0)["data"]["published"], false);
+    assert_eq!(tip, head());
+    let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
+    drop(server);
+    run(
+        &b,
+        &[setup, &["--encrypted", "false"]].concat(),
+        "locked",
+        1,
+    );
+    assert_eq!(tip, head());
+    confirm(&b, &init, "recovery", "save");
+    bind(&b, &target, "password");
+    let change = [setup, &["--credentials", "--vault-action", "change"]].concat();
+    run(&a, &change, "wrong", 1);
+    assert_eq!(tip, head());
+    std::thread::scope(|scope| {
+        let loser = scope.spawn(|| run(&b, &change, "race", 1));
+        let barrier = b.home.join("rotate");
+        for _ in 0..400 {
+            if barrier.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(barrier.exists());
+        run(&a, &change, "change", 0);
+        fs::remove_file(barrier).unwrap();
+        let error = loser.join().unwrap();
+        assert!(text(&error["error"]).contains("远端"));
+    });
+    let rotated = head();
+    assert_ne!(rotated, tip);
+    let url = responder();
+    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let restore = [
+        "restore",
+        "--snapshot",
+        text(&saved["data"]["snapshotId"]),
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+        "--unlock",
+    ];
+    run(&b, &restore, "password", 1);
+    assert!(b.host_threads().is_empty());
+    let done = confirm(&b, &restore, "changed", "restore");
+    assert_eq!(done["results"][0]["association"], "verified");
+    let row = &done["results"][0];
+    let dest = &row["targetThreadId"];
+    let check = || {
+        b.verify_handoff(
+            &json!({"data":{"operationId":row["preview"]["operationId"],"targetThreadId":dest}}),
+        )
+    };
+    check();
+    // Loss of the final handoff receipt after the host added its association.
+    let path = b
+        .home
+        .join(".macaron")
+        .join(format!("restore-{}", text(&row["preview"]["operationId"])));
+    fs::remove_file(path.with_extension("handed")).unwrap();
+    let repaired = confirm(&b, &restore, "changed", "restore");
+    assert_eq!(repaired["results"][0]["targetThreadId"], *dest);
+    check();
+    let mut server = b.start();
+    rpc(
+        &mut server,
+        11,
+        "thread/resume",
+        json!({"threadId":dest,"projectId":target,"cwd":b.root.join("nested"),"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    turn(&mut server, 12, dest, "NEW_REL02");
+    drop(server);
+    let history = || {
+        rpc(
+            &mut b.start(),
+            13,
+            "thread/read",
+            json!({"threadId":dest,"includeTurns":true}),
+        )["thread"]["turns"]
+            .clone()
+    };
+    let before = history();
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    let ticket = answer(&run(&b, &restore, "changed", 1), 0, "restore");
+    let again = run(
+        &b,
+        &[&restore[..], &["--confirm", &ticket]].concat(),
+        "changed",
+        1,
+    );
+    assert_eq!(again["results"][0]["frozen"], true);
+    assert_eq!(again["results"][0]["prepared"], false);
+    assert_eq!(history(), before);
+    check();
+    assert_eq!(b.host_threads().len(), 1);
+    let (c, server, third, _) = Machine::new(&tmp.0.join("reader"));
+    drop(server);
+    let join = answer(&run(&c, &init, "changed", 1), 0, "save");
+    let accept = [&init[..], &["--confirm", &join]].concat();
+    run(&c, &accept, "password", 1);
+    run(&c, &accept, "changed", 0);
+    bind(&c, &third, "changed");
+    let report = run(
+        &c,
+        &[
+            "restore",
+            "--from",
+            text(&data["device"]),
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            c.root.to_str().unwrap(),
+            "--unlock",
+            "--dry-run",
+        ],
+        "changed",
+        0,
+    );
+    assert_eq!(report["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    assert_eq!(report["results"][0]["threadId"], id);
+    assert!(c.host_threads().is_empty());
+    assert_eq!(head(), rotated);
+    // Reuse the two published representations without moving the ref again.
+    let original = [&backup[..], &["--redaction", "original"]].concat();
+    let other = confirm(&a, &original, "changed", "original");
+    assert_ne!(other["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    let latest = head();
+    assert_ne!(latest, rotated);
+    for (args, expected) in [
+        (&backup[..], &saved),
+        (&original[..], &other),
+        (&apply[..], &saved),
+    ] {
+        let reused = run(&a, args, "changed", 0);
+        assert_eq!(reused["data"]["snapshotId"], expected["data"]["snapshotId"]);
+        assert_eq!(reused["data"]["changed"], false);
+        assert_eq!(head(), latest);
+    }
 }
