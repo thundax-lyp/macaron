@@ -29,7 +29,16 @@ type Captures = BTreeMap<String, Project>;
 #[serde(deny_unknown_fields)]
 struct Staging {
     intent: [u8; 32],
+    // Old attempts and the first writer use the immutable legacy slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry: Option<Uuid>,
     projects: Vec<(String, String, Uuid)>,
+}
+fn intent_slot(retry: Option<Uuid>) -> Key {
+    Key::Named(match retry {
+        None => INTENT.into(),
+        Some(snapshot) => format!("{INTENT}:retry:{snapshot}"),
+    })
 }
 fn staging_key(id: [u8; 32]) -> Key {
     Key::Named(format!(
@@ -45,36 +54,40 @@ impl Context<'_> {
             &bytes(&("local-first", self.root, source, id, stage)).ok()?,
         ))
     }
+    fn move_key(&self, thread: &str) -> String {
+        tag(self.key, thread.as_bytes())
+            .map(|b| format!("{b:02x}"))
+            .concat()
+    }
     fn retry(
         &self,
         store: &Local,
         name: &str,
         source: [u8; 32],
         attempts: &[[u8; 32]],
-    ) -> Option<[u8; 32]> {
+    ) -> Option<directory::PendingMoves> {
         if attempts.is_empty()
             || !matches!(store.read_ref(name), Err(Storage::Missing))
             || !matches!(store.get(&Key::Named(CLOSED.into())), Err(Storage::Missing))
         {
             return None;
         }
-        let intent = Key::Named(INTENT.into());
-        let saved = match store.get(&intent) {
-            Ok(v) => Some(v),
-            Err(Storage::Missing) => None,
-            _ => return None,
-        };
-        let mut expected = None;
-        let mut allowed = vec![intent];
+        let mut moves = directory::PendingMoves::new();
+        let mut allowed = vec![];
         for &id in attempts {
             let key = staging_key(id);
             let (stage, mac): (Staging, [u8; 32]) = decode(&store.get(&key).ok()?).ok()?;
-            let (sync, native, _) = stage.projects.first()?;
+            let (sync, native, first) = stage.projects.first()?;
+            if stage.retry.is_some_and(|s| s != *first) {
+                return None;
+            }
+            let slot = intent_slot(stage.retry);
+            let saved = match store.get(&slot) {
+                Ok(value) if value == stage.intent => true,
+                Err(Storage::Missing) => false,
+                _ => return None,
+            };
             if mac != self.seal(source, id, &stage)?
-                || saved.as_ref().is_some_and(|v| v != &stage.intent)
-                || expected
-                    .replace(stage.intent)
-                    .is_some_and(|v| v != stage.intent)
                 || stage.intent
                     != tag(
                         self.key,
@@ -83,12 +96,13 @@ impl Context<'_> {
             {
                 return None;
             }
+            allowed.push(slot);
             allowed.push(key);
             for (sync, native, snapshot) in stage.projects {
                 let marker = restore::marker(&snapshot.to_string());
                 match store.get(&marker) {
                     Err(Storage::Missing) => continue,
-                    Ok(raw) if saved.is_some() => {
+                    Ok(raw) if saved => {
                         let v: Value = decode(&raw).ok()?;
                         let version: VersionRef =
                             serde_json::from_value(v["version"].clone()).ok()?;
@@ -105,11 +119,14 @@ impl Context<'_> {
                             versions: vec![version],
                         };
                         restore::check_marker(store, &c, &c.versions[0])?;
-                        verify(
-                            store,
-                            &c.scope(self.dataset, self.device.source().id()),
-                            &c.versions[0],
-                        )?;
+                        let scope = c.scope(self.dataset, self.device.source().id());
+                        verify(store, &scope, &c.versions[0])?;
+                        for m in load(store, &scope, &c.versions[0]).ok()?.members {
+                            moves
+                                .entry(self.move_key(&m.thread))
+                                .or_default()
+                                .insert(c.sync_id.clone());
+                        }
                         allowed.push(marker);
                     }
                     _ => return None,
@@ -117,7 +134,7 @@ impl Context<'_> {
             }
         }
         store.check_staging(&allowed).ok()?;
-        expected
+        Some(moves)
     }
 
     fn check(&self, sync: &str, native: &str, path: &str) -> Option<()> {
@@ -275,6 +292,8 @@ impl Context<'_> {
         let mut directory = prior.unwrap_or(Directory {
             projects: vec![],
             source_tag: None,
+            pending_moves: Default::default(),
+            retry_snapshot: None,
             receipts: vec![],
             batches: vec![],
         });
@@ -287,16 +306,15 @@ impl Context<'_> {
             return None;
         }
         directory.source_tag = Some(source_tag);
-        let intent = if let Some(first) = directory.projects.first() {
-            tag(
+        if let Some(first) = directory.projects.first() {
+            let expected = tag(
                 self.key,
                 &bytes(&(INTENT, &name, &first.sync_id, &first.native_project, target)).ok()?,
-            )
-        } else {
-            [0; 32]
-        };
-        if generation.is_some() && store.get(&Key::Named(INTENT.into())).ok()? != intent {
-            return None;
+            );
+            let saved = store.get(&intent_slot(directory.retry_snapshot)).ok()?;
+            if saved != expected {
+                return None;
+            }
         }
         let journal = crate::setup::state_path(
             self.dir,
@@ -304,15 +322,16 @@ impl Context<'_> {
             "publication.journal",
         )?;
         let missing = absent(&journal).ok()?;
-        let mut retry_intent = None;
-        if generation.is_none() && !store.is_empty().ok()? {
+        let retry = generation.is_none() && !store.is_empty().ok()?;
+        if retry {
             if missing || self.dry {
                 return None;
             }
             ensure_file(&journal).ok()?;
             Journal::recover_local_first(&journal, |attempts| {
-                retry_intent = self.retry(store, &name, source_tag, attempts);
-                retry_intent.is_some()
+                self.retry(store, &name, source_tag, attempts)
+                    .map(|pending| directory.pending_moves = pending)
+                    .is_some()
             })
             .ok()?;
         }
@@ -364,13 +383,23 @@ impl Context<'_> {
         for (sync, p) in &mut captures {
             p.threads.retain(|h| {
                 let id = h.metadata["id"].as_str().expect("validated capture");
-                if prior_owner
-                    .get(id)
-                    .is_some_and(|old| old != sync && !scanned.contains(old))
+                let pending = self.move_key(id);
+                if directory
+                    .pending_moves
+                    .get(&pending)
+                    .is_some_and(|sources| {
+                        sources
+                            .iter()
+                            .any(|old| old != sync && !scanned.contains(old))
+                    })
+                    || prior_owner
+                        .get(id)
+                        .is_some_and(|old| old != sync && !scanned.contains(old))
                 {
                     gaps.push(json!({"projectId":sync,"reason":"moveNeedsBoth"}));
                     return false;
                 }
+                directory.pending_moves.remove(&pending);
                 owner.insert(id.to_owned(), sync.clone());
                 true
             });
@@ -628,13 +657,8 @@ impl Context<'_> {
             changed: vec![],
             partial,
         };
-        if generation.is_none() {
-            let first = &changes.first()?.prepared.intent;
-            match retry_intent {
-                Some(saved) if &saved != first => return None,
-                Some(_) => (),
-                None => bootstrap(store, &name, first, CLOSED).ok()?,
-            }
+        if generation.is_none() && !retry {
+            bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;
         }
         if missing {
             Journal::create(&journal).ok()?;
@@ -650,8 +674,10 @@ impl Context<'_> {
             if generation.is_none() {
                 let first = &changes.first()?.prepared.intent;
 
+                directory.retry_snapshot = retry.then_some(changes.first()?.snapshot);
                 let stage = Staging {
                     intent: *first,
+                    retry: directory.retry_snapshot,
                     projects: changes
                         .iter()
                         .map(|change| {
@@ -660,6 +686,7 @@ impl Context<'_> {
                         })
                         .collect(),
                 };
+                let slot = intent_slot(stage.retry);
                 let mac = self.seal(source_tag, tx.identity(), &stage)?;
                 put_checked(
                     store,
@@ -667,7 +694,7 @@ impl Context<'_> {
                     &bytes(&(stage, mac)).ok()?,
                 )
                 .ok()?;
-                put_checked(store, Key::Named(INTENT.into()), first).ok()?;
+                put_checked(store, slot, first).ok()?;
             }
             for change in changes {
                 let c = change.prepared.catalog.clone();

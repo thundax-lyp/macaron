@@ -3,6 +3,8 @@
 use super::*;
 use crate::storage::Reference;
 
+pub(super) type PendingMoves =
+    std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 pub(super) const DEFAULT: &str = "default";
 
 #[derive(Serialize, Deserialize)]
@@ -10,6 +12,12 @@ pub(super) const DEFAULT: &str = "default";
 pub(super) struct Directory {
     pub projects: Vec<Catalog>,
     pub source_tag: Option<[u8; 32]>,
+    // Failed first attempts are never published versions. Retain only keyed
+    // thread identifiers and the source projects still needed for move checks.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pending_moves: PendingMoves,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_snapshot: Option<Uuid>,
     // Journal representatives. A legacy generation changed one project.
     pub receipts: Vec<VersionRef>,
     pub batches: Vec<Batch>,
@@ -52,6 +60,8 @@ pub(super) fn read(
         Directory {
             receipts: c.versions.clone(),
             source_tag: None,
+            pending_moves: Default::default(),
+            retry_snapshot: None,
             projects: vec![c],
             batches: vec![],
         }
@@ -60,6 +70,13 @@ pub(super) fn read(
     };
     if d.source_tag.is_some() == d.batches.is_empty()
         || d.projects.is_empty()
+        || d.retry_snapshot.is_some_and(|id| {
+            d.batches.is_empty()
+                || d.projects[0]
+                    .versions
+                    .first()
+                    .is_none_or(|v| v.snapshot != id.to_string())
+        })
         || (d.batches.is_empty() && d.projects.len() != 1)
     {
         return Err(Error::Invalid);
