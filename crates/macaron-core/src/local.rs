@@ -78,6 +78,7 @@ struct Record {
 
 pub struct Local {
     root: PathBuf,
+    pub(crate) codec: Option<crate::vault::Codec>,
     configured: Option<(File, PathBuf)>,
     interrupt: bool,
     lose_ack: bool,
@@ -144,6 +145,7 @@ impl Local {
         Ok(Self {
             root,
             configured: None,
+            codec: None,
             interrupt: false,
             lose_ack: false,
         })
@@ -160,14 +162,80 @@ impl Local {
         self.lose_ack = true;
     }
 
+    pub(crate) fn replace_header(
+        &mut self,
+        guard: &File,
+        key: &Key,
+        data: &[u8],
+    ) -> checks::Result<()> {
+        self.publish_file(guard, &self.object(key).map_err(|_| checks::STATE)?, data)
+            .map_err(|_| checks::STATE)
+    }
+    pub(crate) fn audit(&self, codec: &crate::vault::Codec) -> checks::Result<()> {
+        use crate::vault::LOCKED;
+        let key = Key::Named(codec.id.to_string());
+        let r = self.read_ref("repository").map_err(|_| LOCKED)?;
+        if r.version != 1 || r.object != key {
+            return Err(LOCKED);
+        }
+        let header = self.object(&key).map_err(|_| LOCKED)?;
+        let reference = self.reference("repository").map_err(|_| LOCKED)?;
+        for e in fs::read_dir(&self.root).map_err(|_| LOCKED)? {
+            let path = e.map_err(|_| LOCKED)?.path();
+            #[cfg(windows)]
+            if windows::is_lock(&path).map_err(|_| LOCKED)? {
+                continue;
+            }
+            if path == header || path == reference {
+                continue;
+            }
+            let name = path.file_name().and_then(|s| s.to_str()).ok_or(LOCKED)?;
+            codec
+                .decode(name, &read(&path).map_err(|_| LOCKED)?)
+                .map_err(|_| LOCKED)?;
+        }
+        Ok(())
+    }
+    fn address(&self, name: String) -> PathBuf {
+        self.root.join(
+            self.codec
+                .as_ref()
+                .map_or_else(|| name.clone(), |c| c.address(&name)),
+        )
+    }
+    fn load(&self, path: &Path) -> Result<Vec<u8>> {
+        let data = read(path)?;
+        match &self.codec {
+            Some(c) => c.decode(
+                path.file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or(Error::Denied)?,
+                &data,
+            ),
+            None => Ok(data),
+        }
+    }
     fn object(&self, key: &Key) -> Result<PathBuf> {
         let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
-        Ok(self.root.join(format!("obj-{:x}", Sha256::digest(encoded))))
+        let name = format!("obj-{:x}", Sha256::digest(encoded));
+        if self
+            .codec
+            .as_ref()
+            .is_some_and(|c| key == &Key::Named(c.id.to_string()))
+        {
+            return Ok(self.root.join(name));
+        }
+        Ok(self.address(name))
     }
 
     fn reference(&self, name: &str) -> Result<PathBuf> {
         validate(name)?;
-        Ok(self.root.join(format!("ref-{:x}", Sha256::digest(name))))
+        let file = format!("ref-{:x}", Sha256::digest(name));
+        Ok(if name == "repository" {
+            self.root.join(file)
+        } else {
+            self.address(file)
+        })
     }
 
     // Each operation owns its own descriptor. Drop releases the lock on all exits.
@@ -219,7 +287,7 @@ impl Local {
             if &path == object || path == reference || allowed.contains(&path) {
                 continue;
             }
-            if self.object(&crate::objects::ObjectRef::seal(&read(&path)?).key())? != path {
+            if self.object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())? != path {
                 return Err(Error::Conflict);
             }
         }
@@ -244,6 +312,18 @@ impl Local {
     }
 
     fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
+        let encrypted;
+        let bytes = if let Some(codec) = &self.codec {
+            encrypted = codec.encode(
+                path.file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or(Error::Denied)?,
+                bytes,
+            )?;
+            &encrypted[..]
+        } else {
+            bytes
+        };
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
         let (stage, mut file) = loop {
@@ -326,13 +406,19 @@ impl ObjectStore for Local {
 
     fn get(&self, key: &Key) -> Result<Vec<u8>> {
         check_directory(&self.root)?;
-        read(&self.object(key)?)
+        if let Some(c) = &self.codec {
+            let (k, b) = checks::metadata(c.id);
+            if &k == key {
+                return Ok(b);
+            }
+        }
+        self.load(&self.object(key)?)
     }
 
     fn put(&mut self, key: &Key, bytes: &[u8]) -> Result<()> {
         let (dir, _pin) = self.writer()?;
         let path = self.object(key)?;
-        match read(&path) {
+        match self.load(&path) {
             Ok(old) if old == bytes => Ok(()),
             Ok(_) => Err(Error::Conflict),
             Err(Error::Missing) => self.publish_file(&dir, &path, bytes),
@@ -342,7 +428,12 @@ impl ObjectStore for Local {
 
     fn read_ref(&self, name: &str) -> Result<Reference> {
         check_directory(&self.root)?;
-        let data = read(&self.reference(name)?)?;
+        let path = self.reference(name)?;
+        let data = if name == "repository" {
+            read(&path)?
+        } else {
+            self.load(&path)?
+        };
         let record: Record = serde_json::from_slice(&data).map_err(|_| Error::Unknown)?;
         if record.name != name || record.version == 0 {
             return Err(Error::Unknown);
@@ -357,6 +448,9 @@ impl ObjectStore for Local {
 
     fn compare_exchange(&mut self, name: &str, expected: Option<u64>, object: &Key) -> Result<()> {
         let (dir, _pin) = self.writer()?;
+        if name == "repository" && self.codec.is_some() {
+            return Err(Error::Denied);
+        }
         let current = match self.read_ref(name) {
             Ok(r) => Some(r.version),
             Err(Error::Missing) => None,

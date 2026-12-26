@@ -73,7 +73,9 @@ pub(crate) fn expected(
     dataset: Uuid,
     device: Uuid,
 ) -> Option<Value> {
-    Some(config(primary(c)?, target, directory, dataset, device))
+    let mut result = config(primary(c)?, target, directory, dataset, device);
+    result["encrypted"] = json!(c["encrypted"].as_bool()?);
+    Some(result)
 }
 pub(crate) fn state_path(dir: &Path, c: &Value, name: &str) -> Option<std::path::PathBuf> {
     let id = uuid(&c["dataset"])?;
@@ -91,8 +93,11 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
     }
 }
 
+pub const INPUT_REQUIRED: &str = "请通过本机凭证页面解锁或创建加密仓库。";
 #[derive(Default)]
 pub struct Preview {
+    pub encrypted: bool,
+    pub input: Option<crate::vault::Input>,
     pub existing: Option<Uuid>,
     pub previous: Option<Uuid>,
 }
@@ -318,6 +323,7 @@ fn configure_inner(
 
     target.to_str().ok_or(UNSAFE)?;
     let target_id = handle_id(&guard)?;
+    let encrypted = preview.as_ref().is_some_and(|p| p.encrypted);
     let verify = |store: &Local, dataset: Uuid, id: Uuid, c: &Value| -> Result<Outcome> {
         ensure_files(target)?;
         let _identity_lock = lock(&identity)?;
@@ -328,7 +334,11 @@ fn configure_inner(
         let reference = store.read_ref("repository").map_err(|_| STATE)?;
         if reference.version != 1
             || reference.object != object
-            || store.get(&object).map_err(|_| STATE)? != bytes
+            || if c["encrypted"] == true {
+                crate::vault::Header::read(store, dataset).is_err()
+            } else {
+                store.get(&object).map_err(|_| STATE)? != bytes
+            }
             || device.source().id() != id
         {
             return Err(STATE);
@@ -337,6 +347,10 @@ fn configure_inner(
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
         if let Some((choice, _)) = &selection {
+            if c["encrypted"] == true {
+                let mut check = open(target)?;
+                check.attach(&dir, c)?;
+            }
             let context = Context {
                 home,
                 source,
@@ -350,12 +364,15 @@ fn configure_inner(
             .map_err(|_| STATE)?
             .bindings();
         Ok(Outcome::Saved(
-            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":false,"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
+            json!({"configured":true,"storage":"local","repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
     if let (Some(c), Some((_, dataset, id))) = (&saved, previous) {
         if !switching {
-            if answer.is_some() || c["directory"] != json!(target_id) {
+            if requested.is_some() && c["encrypted"] != encrypted
+                || answer.is_some()
+                || c["directory"] != json!(target_id)
+            {
                 return Err(STALE);
             }
             return verify(&local, dataset, id, c);
@@ -376,8 +393,21 @@ fn configure_inner(
     use crate::storage::{probe, Repository};
     let existing = match probe(&local).map_err(|_| ACCESS)? {
         Repository::Empty => None,
-        Repository::Plain(id) if preview.is_some() => {
+        Repository::Plain(id) if preview.is_some() && !encrypted => {
             ensure_files(target)?;
+            if previous.is_some_and(|v| v.1 == id) {
+                return Err(STALE);
+            }
+            Some(id)
+        }
+        Repository::Locked if encrypted => {
+            ensure_files(target)?;
+            let r = local.read_ref("repository").map_err(|_| STATE)?;
+            let crate::storage::Key::Named(name) = r.object else {
+                return Err(STATE);
+            };
+            let id = Uuid::parse_str(&name).map_err(|_| STATE)?;
+            crate::vault::Header::read(&local, id)?;
             if previous.is_some_and(|v| v.1 == id) {
                 return Err(STALE);
             }
@@ -386,7 +416,9 @@ fn configure_inner(
         Repository::Locked => return Err("已有加密仓库处于锁定状态，无法以明文加入。"),
         _ => return Err("目录非空，无法确认已有仓库，禁止初始化。"),
     };
+    let mut input = None;
     if let Some(p) = preview {
+        input = p.input.take();
         p.existing = existing;
         p.previous = previous.map(|v| v.1);
     }
@@ -397,6 +429,7 @@ fn configure_inner(
     let token = |time: u64| -> Result<String> {
         let plan = json!([
             "local-mask-v3",
+            encrypted,
             saved,
             existing,
             time,
@@ -426,13 +459,22 @@ fn configure_inner(
     if id != token(time)? {
         return Ok(Outcome::Candidate(token(now)?));
     }
+    let dataset = existing.unwrap_or_else(Uuid::new_v4);
+    let (object, mut bytes) = metadata(dataset);
+    if encrypted {
+        let input = input.ok_or(INPUT_REQUIRED)?;
+        if existing.is_some() {
+            input.check(&local, dataset)?
+        } else {
+            bytes = input.enroll(dataset)?
+        }
+    }
     if config_lock.is_none() {
         mkdir(&dir)?;
         config_lock = Some(lock_config(&dir)?);
         sync(&home_lock)?;
     }
     let config_lock = config_lock.ok_or(STATE)?;
-    let dataset = existing.unwrap_or_else(Uuid::new_v4);
     let (first, id) = if let Some(c) = &saved {
         (primary(c).ok_or(STATE)?, uuid(&c["device"]).ok_or(STATE)?)
     } else {
@@ -440,7 +482,8 @@ fn configure_inner(
         let device = Device::initialize(open(&identity)?).map_err(|_| STATE)?;
         (dataset, device.source().id())
     };
-    let c = config(first, target, target_id, dataset, id);
+    let mut c = config(first, target, target_id, dataset, id);
+    c["encrypted"] = json!(encrypted);
     // Only the original dataset uses the unsuffixed v2 files.
     let comparison = comparison_path(&dir, &c).ok_or(STATE)?;
     let new = absent(&comparison)?;
@@ -470,7 +513,6 @@ fn configure_inner(
         .map_err(|_| STATE)?;
     sync(&file)?;
     sync(&config_lock)?;
-    let (object, bytes) = metadata(dataset);
     if directory_id(target)? != target_id {
         return Err(STALE);
     }

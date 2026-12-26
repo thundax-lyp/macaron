@@ -41,6 +41,12 @@ fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
+    checked_scope(dir, sync, false)
+}
+pub(super) fn revoke_scope(dir: &Path, sync: &str) -> Option<Value> {
+    checked_scope(dir, sync, true)
+}
+fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
         #[cfg(unix)]
@@ -68,9 +74,15 @@ pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
         return None;
     }
     let (key, data) = crate::local::checks::metadata(uuid);
-    let store = Local::open(root).ok()?;
+    let mut store = Local::open(root).ok()?;
+    let public_only = revoke && setup["encrypted"] == true;
+    if public_only {
+        crate::vault::Header::read(&store, uuid).ok()?;
+    } else {
+        store.attach(dir, &setup).ok()?;
+    }
     let r = store.read_ref("repository").ok()?;
-    if r.version != 1 || r.object != key || store.get(&key).ok()? != data {
+    if r.version != 1 || r.object != key || !public_only && store.get(&key).ok()? != data {
         return None;
     }
     let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
@@ -299,7 +311,7 @@ pub fn read(
     let project = &s.scope["project"];
     let sync = project["syncId"].as_str()?;
     let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
-    let store = Local::open(c["target"].as_str()?).ok()?;
+    let store = Local::repository(Path::new(c["target"].as_str()?), dir)?;
     let mut scope = Scope {
         dataset: c["dataset"].as_str()?,
         device,
@@ -381,7 +393,7 @@ impl Binding {
         self.check(dir, sync)?;
         let c = &self.0["setup"];
         let device = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
-        let store = Local::open(c["target"].as_str()?).ok()?;
+        let store = Local::repository(Path::new(c["target"].as_str()?), dir)?;
         let scope = Scope {
             dataset: c["dataset"].as_str()?,
             device: device.source().id(),

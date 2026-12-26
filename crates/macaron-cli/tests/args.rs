@@ -54,6 +54,9 @@ thread items t u --asset ref --revision v";
     }
     for line in "setup
 setup --credentials
+setup --storage local --path /a --encrypted true --dry-run
+setup --storage local --path /a --credentials --vault-action change
+snapshot list --unlock
 setup --storage git --repository https://example.org/r --branch main --credentials
 setup --storage s3 --bucket b --region r --endpoint https://example.org --prefix p
 setup --include-groups true --include-pins false --confirm a=b
@@ -114,6 +117,11 @@ setup --storage git --repository https://user:secret@example.org
 setup --storage local --path p --bucket b
 setup --storage s3 --bucket b
 setup --include-pins yes
+setup --credentials --vault-action remember
+setup --storage local --path /a --credentials --vault-action forget --non-interactive
+setup --storage local --path /a --vault-action remember
+setup --storage local --path /a --credentials --vault-action unknown
+backup --project p --non-interactive --unlock
 setup --credentials --dry-run
 setup --credentials --confirm a=b
 setup --credentials --non-interactive

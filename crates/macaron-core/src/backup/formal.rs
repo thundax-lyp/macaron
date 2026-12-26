@@ -99,6 +99,8 @@ impl Selection<'_> {
         let device = Device::open(Local::open(&identity).ok()?).ok()?;
         let id = device.source().id();
         let (object, data) = crate::local::checks::metadata(uuid);
+        ensure_files(root).ok()?;
+        store.attach(&dir, &c).ok()?;
         store.configured(writer, &object, &data).ok()?;
         let comparison = key(&dir, owner, false, &c)?;
         let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();

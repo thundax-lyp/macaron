@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 type Leaf = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
 const TREE: &[Leaf] = &[
-    ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
+    ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials vault-action dry-run confirm"),
     ("server", "", "port"),
     ("backup", "", "project thread output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
@@ -164,6 +164,7 @@ fn value_ok(key: &str, value: &str) -> bool {
                 .and_then(external_source)
                 == Some(true)
         }
+        "vault-action" => matches!(value, "remember" | "change" | "forget"),
         "offline-read" => matches!(value, "grant" | "revoke"),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
@@ -176,6 +177,9 @@ impl Request<'_> {
         let opts = &self.options;
         let has = |k: &str| opts.contains_key(k);
         let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
+        if has("unlock") && (has("non-interactive") || has("source") || has("output")) {
+            return false;
+        }
         if !exclusive("project thread")
             || has("replica") && !has("snapshot")
             || !exclusive("source snapshot from")
@@ -217,6 +221,13 @@ impl Request<'_> {
                 .any(|k| has(k) && !connection(k))
         {
             return false;
+        }
+        if has("vault-action") {
+            return has("credentials")
+                && opts.get("storage").is_some_and(|v| v == &["local"])
+                && opts.keys().all(|k| {
+                    matches!(*k, "credentials" | "vault-action" | "json") || connection(k)
+                });
         }
         if has("credentials") {
             return opts
@@ -267,6 +278,18 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             continue;
         };
         if !(allowed.split_whitespace().any(|k| k == key)
+            || key == "unlock"
+                && matches!(
+                    command,
+                    "backup"
+                        | "restore"
+                        | "project bind"
+                        | "snapshot list"
+                        | "thread list"
+                        | "thread read"
+                        | "thread turns"
+                        | "thread items"
+                )
             || key == "non-interactive"
             || (key == "json" && command != "server"))
         {
@@ -300,7 +323,13 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         let values = req.options.entry(key).or_default();
         if matches!(
             key,
-            "dry-run" | "json" | "non-interactive" | "credentials" | "offline" | "include-archived"
+            "unlock"
+                | "dry-run"
+                | "json"
+                | "non-interactive"
+                | "credentials"
+                | "offline"
+                | "include-archived"
         ) {
             continue;
         }
@@ -352,9 +381,12 @@ fn guide(prefix: &str) {
             "mkdir -m 700 <目录>"
         };
         println!("首次使用（同机单项目，需 PATH 中的 codex 支持实验接口，已有项目、唯一根目录和非空会话）
-  1 仅支持 Local 明文，遮盖仍可能遗漏敏感信息。需要加密请停止。另建私有空目录 {mkdir}
+  1 Local 明文或加密二选一，遮盖仍可能遗漏敏感信息。另建私有空目录 {mkdir}
     setup --storage local --path <绝对路径> --encrypted false
+    setup --storage local --path <绝对路径> --encrypted true
     核对后在原命令追加 --confirm <ID>=save。setup --json 查看状态。
+    加密仓库可在绑定、备份、恢复或读取命令追加 --unlock，仅本次解锁。
+    setup --storage local --path <绝对路径> --credentials --vault-action <remember|change|forget>
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
     核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
     }
