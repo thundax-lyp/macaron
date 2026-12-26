@@ -69,7 +69,26 @@ pub(crate) fn once<T>(prompt: Prompt, run: impl FnOnce() -> T) -> VaultResult<T>
 pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str> {
     if let Some(a) = req.options.get("vault-action") {
         let (home, source) = paths()?;
-        let root = Path::new(req.options["path"][0]);
+        let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
+        let anchor;
+        let root = match get("storage") {
+            "git" => {
+                anchor = macaron_core::git::Endpoint::new(get("repository"), get("branch"))?
+                    .anchor(&home);
+                anchor.as_path()
+            }
+            "s3" => {
+                anchor = macaron_core::s3::Endpoint::new(
+                    get("bucket"),
+                    get("region"),
+                    get("endpoint"),
+                    get("prefix"),
+                )?
+                .anchor(&home);
+                anchor.as_path()
+            }
+            _ => Path::new(req.options["path"][0]),
+        };
         vault::manage(
             &home,
             &source,
@@ -84,7 +103,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
                 json!({"schemaVersion":1,"success":true,"data":{"action":a[0]}})
             )
         } else {
-            println!("已完成本机凭证操作。改密不撤销恢复密钥、其他设备或旧副本。")
+            println!("已完成凭证操作。改密不撤销恢复密钥、其他设备或旧副本。")
         }
         return Ok(0);
     }

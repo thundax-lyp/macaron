@@ -529,17 +529,20 @@ impl GitStore {
                 return Err(BAD);
             }
             if let Some(old) = self.files.get(&format!("repository/{name}")) {
-                if old != &id {
+                if old == &id {
+                    continue;
+                }
+                // Only a header rotation may replace the repository envelope.
+                if scope != "repository" || !name.starts_with("obj-") {
                     return Err(BAD);
                 }
-                continue;
             }
             let key = format!("{scope}/{name}");
             if let Some(old) = self.files.get(&key) {
                 if *old == id {
                     continue;
                 }
-                if !name.starts_with("ref-") {
+                if scope != "repository" && !name.starts_with("ref-") {
                     return Err(BAD);
                 }
             }
