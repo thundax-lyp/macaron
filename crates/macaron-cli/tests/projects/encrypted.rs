@@ -23,6 +23,14 @@ impl Vault for Memory {
         Ok(())
     }
 }
+fn rejected(kind: &str) -> &'static str {
+    match kind {
+        "create" => "unsaved",
+        "changed" => "wrong",
+        "recovery" => "wrong-recovery",
+        _ => panic!("unknown fixture"),
+    }
+}
 fn sample(kind: &str) -> Result<Input> {
     let recovery = STANDARD.encode([71; 32]);
     let password = "synthetic local sample";
@@ -31,6 +39,7 @@ fn sample(kind: &str) -> Result<Input> {
         "create" | "unsaved" => {
             json!({"kind":"create","secret":password,"new":recovery,"saved":kind=="create"})
         }
+        "wrong-recovery" => json!({"kind":"recovery","secret":STANDARD.encode([72;32])}),
         "recovery" => json!({"kind":"recovery","secret":recovery}),
         "change" => json!({"kind":"recovery","secret":recovery,"new":new}),
         _ => {
@@ -144,11 +153,7 @@ impl Machine {
         let apply = [&setup[..], &["--confirm", &yes]].concat();
         let before = files(path);
         let state = fs::read(self.home.join(".macaron/setup.json")).unwrap();
-        self.vault(
-            &apply,
-            if kind == "create" { "unsaved" } else { "wrong" },
-            1,
-        );
+        self.vault(&apply, rejected(kind), 1);
         assert!(
             files(path) == before
                 && fs::read(self.home.join(".macaron/setup.json")).unwrap() == state
@@ -156,7 +161,26 @@ impl Machine {
         let data = self.vault(&apply, kind, 0);
         assert_eq!(data["data"]["encrypted"], true);
     }
-    fn rebind(&self, project: &Value) -> String {
+    // Query the whole isolated host, including archived threads. The fixture
+    // fits one page per state. Never compare a partial result as a full set.
+    fn host_threads(&self) -> std::collections::BTreeSet<(bool, String)> {
+        let mut host = self.start();
+        let mut threads = std::collections::BTreeSet::new();
+        for archived in [false, true] {
+            let page = rpc(
+                &mut host,
+                1 + u64::from(archived),
+                "thread/list",
+                json!({"archived":archived,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":50}),
+            );
+            assert!(page["nextCursor"].is_null());
+            for row in page["data"].as_array().unwrap() {
+                assert!(threads.insert((archived, text(&row["id"]).to_owned())));
+            }
+        }
+        threads
+    }
+    fn rebind(&self, project: &Value, kind: &str) -> String {
         let bind = [
             "project",
             "bind",
@@ -164,8 +188,8 @@ impl Machine {
             self.root.to_str().unwrap(),
             "--unlock",
         ];
-        let yes = answer(&self.vault(&bind, "recovery", 1), 0, "bind");
-        let saved = self.vault(&[&bind[..], &["--confirm", &yes]].concat(), "recovery", 0);
+        let yes = answer(&self.vault(&bind, kind, 1), 0, "bind");
+        let saved = self.vault(&[&bind[..], &["--confirm", &yes]].concat(), kind, 0);
         text(&saved["data"]["syncId"]).to_owned()
     }
 }
@@ -182,7 +206,7 @@ fn encrypted_restart() {
     let repo = tmp.0.join("vault");
     private_dir(&repo);
     a.encrypted(&repo, "create");
-    let sync = a.rebind(&project);
+    let sync = a.rebind(&project, "recovery");
     let endpoint = responder();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut s, 3, &id, "FIRST_RST");
@@ -280,7 +304,7 @@ fn encrypted_restart() {
             mode(&dest, 0o600);
         }
         b.encrypted(&replica, kind);
-        b.rebind(&dest);
+        b.rebind(&dest, kind);
         let args = [
             "restore",
             "--snapshot",
@@ -298,7 +322,12 @@ fn encrypted_restart() {
         let grant = answer(&q, 1, "grant");
         let apply = [&args[..], &["--confirm", &yes, "--confirm", &grant]].concat();
         let before = files(&replica);
-        b.vault(&apply, "wrong", 1);
+        let mut expected = b.host_threads();
+        assert!(expected.is_empty());
+        b.vault(&apply, rejected(kind), 1);
+        assert!(files_for_intent(&b.home).is_empty());
+        assert!(b.host_threads() == expected);
+        assert!(files(&replica) == before);
         let (path, data) = before
             .iter()
             .find(|(_, v)| v.len() > 100 && serde_json::from_slice::<Value>(v).is_err())
@@ -306,7 +335,11 @@ fn encrypted_restart() {
         let mut bad = data.clone();
         *bad.last_mut().unwrap() ^= 1;
         fs::write(path, &bad).unwrap();
-        b.vault(&apply, "recovery", 1);
+        let damaged = files(&replica);
+        assert!(b.host_threads() == expected);
+        b.vault(&apply, kind, 1);
+        assert!(b.host_threads() == expected);
+        assert!(files(&replica) == damaged);
         assert!(files_for_intent(&b.home).is_empty());
         fs::write(path, data).unwrap();
         let done = b.vault(&apply, kind, 0);
@@ -349,6 +382,8 @@ fn encrypted_restart() {
         assert_eq!(input.matches("FIRST_RST").count(), 1);
         assert_eq!(input.matches("NEW_RST").count(), 1);
         drop(restarted);
+        assert!(expected.insert((false, text(target).to_owned())));
+        assert!(b.host_threads() == expected);
         assert!(files(&replica) == before);
         // Model an existing intent whose final acknowledgement is missing.
         let ready = files_for_intent(&b.home)
@@ -361,8 +396,9 @@ fn encrypted_restart() {
         assert_eq!(locked["data"]["frozen"], true);
         let revoke = answer(&locked, 0, "revoke");
         b.vault(&[&args[..9], &["--confirm", &revoke]].concat(), "locked", 0);
-        b.vault(&read, "recovery", 1);
-        assert_eq!(b.vault(&apply, "recovery", 1)["data"]["frozen"], true);
+        b.vault(&read, kind, 1);
+        assert_eq!(b.vault(&apply, kind, 1)["data"]["frozen"], true);
         assert!(files_for_intent(&b.home) == frozen);
+        assert!(b.host_threads() == expected);
     }
 }

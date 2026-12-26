@@ -2,7 +2,7 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
-[加密 Local](CFG-03-VERIFICATION.md) · CFG-03-01～03、CFG-02-01、QRY-04-02 的 Mac CLI 开发验证，含恢复及锁定撤权。
+[加密 Local](CFG-03-VERIFICATION.md) · CFG-03-01～03、CFG-02-01、QRY-04-02 的 Mac CLI 开发验证，含恢复及锁定撤权。[独审补证](CFG-03-VERIFICATION.md#3-2026-12-26-独审补证)核对单一凭证路径、宿主线程集合与固定版本摘要。
 
 [Local 加入与切换](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26) · CFG-01、DEV-01、SEL-03 的 macOS CLI 开发验证及[配置锁竞争复验](CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26)。
 
