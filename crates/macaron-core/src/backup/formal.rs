@@ -492,7 +492,7 @@ impl Selection<'_> {
                 &intent,
                 git_base,
                 |_| None,
-                |_| {
+                |_, before_push| {
                     current().ok_or_else(|| Failure::Rejected(String::new()))?;
                     let result = approved.commit().map_err(|e| match e {
                         Error::Unknown(_) | Error::Storage(Storage::Unknown) => {
@@ -516,7 +516,7 @@ impl Selection<'_> {
                         )
                         .ok_or_else(failed)?;
                         current().ok_or_else(failed)?;
-                        g.publish(&id.to_string())?;
+                        g.publish_with(&id.to_string(), before_push)?;
                     }
                     Ok(version
                         .as_ref()

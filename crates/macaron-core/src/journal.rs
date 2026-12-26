@@ -99,6 +99,8 @@ pub enum Point {
     Intent,
     /// Unresolved Git operation, bound to its exact pre-push observation.
     GitIntent(Hash),
+    /// No push can start until GitIntent is synced under the same lock.
+    GitPrepared(Hash),
     Unknown,
     Failed,
     Rejected,
@@ -153,7 +155,7 @@ impl History {
             let key: Hash = record[1..33].try_into().unwrap();
             let identity: Hash = record[33..65].try_into().unwrap();
             let version: Hash = record[65..97].try_into().unwrap();
-            if !matches!(record[0], 4 | 5) && version != [0; 32] {
+            if !matches!(record[0], 4..=6) && version != [0; 32] {
                 return Err(Error::Corrupt);
             }
             let point = match record[0] {
@@ -163,12 +165,21 @@ impl History {
                 3 => Point::Rejected,
                 4 => Point::Published(version),
                 5 => Point::GitIntent(version),
+                6 => Point::GitPrepared(version),
                 _ => return Err(Error::Corrupt),
             };
             match (h.entries.get(&key), point) {
-                (None, Point::Intent | Point::GitIntent(_)) => (),
+                (None, Point::Intent | Point::GitIntent(_) | Point::GitPrepared(_)) => (),
+                (Some((id, Point::GitPrepared(base))), Point::GitIntent(sent))
+                    if *id == identity && *base == sent => {}
+                (Some((id, Point::GitPrepared(_))), Point::Failed | Point::Rejected)
+                    if *id == identity => {}
                 (Some((id, Point::Intent | Point::GitIntent(_))), p)
-                    if *id == identity && !matches!(p, Point::Intent | Point::GitIntent(_)) => {}
+                    if *id == identity
+                        && !matches!(
+                            p,
+                            Point::Intent | Point::GitIntent(_) | Point::GitPrepared(_)
+                        ) => {}
                 (Some((id, Point::Unknown)), Point::Published(_)) if *id == identity => (),
                 _ => return Err(Error::Corrupt),
             }
@@ -188,6 +199,10 @@ impl History {
         let mut record = [0; SIZE];
         record[0] = match p {
             Point::Intent => 0,
+            Point::GitPrepared(base) => {
+                record[65..97].copy_from_slice(&base);
+                6
+            }
             Point::GitIntent(base) => {
                 record[65..97].copy_from_slice(&base);
                 5
@@ -235,14 +250,14 @@ impl Journal {
         lookup: impl FnOnce(&str) -> Option<Receipt>,
         publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
-        Self::run_at(path, i, None, lookup, publish)
+        Self::run_at(path, i, None, lookup, |intent, _| publish(intent))
     }
     pub(crate) fn run_at(
         path: &Path,
         i: &Intent,
         git_base: Option<Hash>,
         lookup: impl FnOnce(&str) -> Option<Receipt>,
-        publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
+        publish: impl FnOnce(&Intent, &mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
         let mut file = File::options().read(true).append(true).open(path)?;
         file.try_lock().map_err(|_| Error::Busy)?;
@@ -251,6 +266,7 @@ impl Journal {
             return Err(Error::Truncated);
         }
         match h.point(i)? {
+            Some(Point::GitPrepared(_)) => return Err(Error::Unknown),
             Some(Point::Rejected) => return Err(Error::Rejected),
             Some(Point::Failed) => return Err(Error::Failed),
             Some(point) => {
@@ -270,12 +286,16 @@ impl Journal {
             None => h.append(
                 &mut file,
                 i,
-                git_base.map_or(Point::Intent, Point::GitIntent),
+                git_base.map_or(Point::Intent, Point::GitPrepared),
             )?,
         }
         let mut version = [0; 32];
         let result = WriteAttempt::default().run(|| {
-            version = publish(i)?;
+            version = publish(i, &mut || {
+                let base = git_base.ok_or_else(|| Failure::Unknown(String::new()))?;
+                h.append(&mut file, i, Point::GitIntent(base))
+                    .map_err(|_| Failure::Unknown(String::new()))
+            })?;
             Ok(())
         });
         let (point, outcome) = match result {
@@ -348,7 +368,7 @@ impl Journal {
                 continue;
             }
             let Some(v) = versions.iter().find(|v| v.snapshot == snapshot) else {
-                if let Point::GitIntent(base) = point {
+                if let Point::GitPrepared(base) = point {
                     if confirmed_absent(base, &snapshot) {
                         resolved.push((intent, Point::Rejected));
                         continue;
@@ -356,6 +376,9 @@ impl Journal {
                 }
                 return Err(Error::Unknown);
             };
+            if matches!(point, Point::GitPrepared(_)) {
+                return Err(Error::IdentityMismatch);
+            }
             if ticket == Some(key) {
                 recovery.receipt = Some(snapshot.clone());
                 recovery.repaired = !matches!(point, Point::Published(_));

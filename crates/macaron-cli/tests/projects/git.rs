@@ -86,7 +86,11 @@ fn git_restore() {
             token = interrupt_before_push(&a, &repo.0, &tmp.0, &journal, &backup, &token);
         }
         let confirmed = [&backup[..], &["--confirm", &token]].concat();
-        let r = a.run(&confirmed, 0);
+        let r = if i == 0 {
+            delayed_push(&a, &repo.0, &journal, &confirmed)
+        } else {
+            a.run(&confirmed, 0)
+        };
         if i == 1 {
             // Simulate a process loss after the ref is updated, before the
             // final journal frame is durable. A new process must find this batch.
@@ -277,7 +281,7 @@ fn interrupt_before_push(
         assert!(text(&out["error"]).contains("回执未确认"));
     });
     let pending = fs::read(journal).unwrap();
-    assert_eq!(pending[pending.len() - 129], 5);
+    assert_eq!(pending[pending.len() - 129], 6);
     assert!(a.run(&submission, 1)["confirmations"].is_null());
     assert_eq!(fs::read(journal).unwrap(), pending);
     // A different tip is inconclusive even if it has exactly the same tree.
@@ -330,4 +334,84 @@ fn interrupt_before_push(
     assert_eq!(git(repo, &["rev-list", "--count", "main"]), "1");
     assert_eq!(git(repo, &["ls-tree", "-r", "main"]), initial);
     retry
+}
+
+// Stage the exact CLI candidate in a private relay. The destination starts
+// at the original parent and never rewinds. Drop the local completion frame
+// to model client loss while receive-pack is still running.
+fn delayed_push(a: &Machine, repo: &Path, journal: &Path, args: &[&str]) -> Value {
+    let (relay, _) = bare();
+    let parent = git(repo, &["rev-parse", "main"]);
+    git(&relay.0, &["fetch", repo.to_str().unwrap(), "main:main"]);
+    let result = a.run(args, 0);
+    let candidate = git(repo, &["rev-parse", "main"]);
+    let staging = relay.0.with_extension("staging");
+    fs::rename(repo, &staging).unwrap();
+    fs::rename(&relay.0, repo).unwrap();
+    fs::rename(staging, &relay.0).unwrap();
+    let mut pending = fs::read(journal).unwrap();
+    assert_eq!(pending[pending.len() - 129], 4);
+    pending.truncate(pending.len() - 129);
+    assert_eq!(pending[pending.len() - 129], 5);
+    assert_eq!(pending[pending.len() - 258], 6);
+    fs::write(journal, &pending).unwrap();
+
+    let hooks = relay.0.join("test-hooks");
+    private_dir(&hooks);
+    let hook = hooks.join("pre-receive");
+    fs::write(
+        &hook,
+        br#"#!/bin/sh
+read -r old new name || exit 1
+echo "$new" > received
+i=0
+while test ! -f release; do
+    i=$((i+1))
+    test "$i" -lt 120 || exit 1
+    sleep 1
+done
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    mode(&hook, 0o700);
+    let path = hooks
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .replace(char::from(39), "'\"'\"'");
+    let command = format!("--receive-pack=git -c core.hooksPath='{path}' receive-pack");
+    std::thread::scope(|scope| {
+        let child = scope.spawn(|| {
+            git(
+                &relay.0,
+                &["push", &command, repo.to_str().unwrap(), "main:main"],
+            )
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !fs::read_to_string(repo.join("received")).is_ok_and(|v| v.trim() == candidate) {
+            assert!(!child.is_finished() && std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let blocked = a.run(args, 1);
+        assert!(text(&blocked["error"]).contains("暂停发布") && blocked["confirmations"].is_null());
+        assert_eq!(fs::read(journal).unwrap(), pending);
+        assert_eq!(git(repo, &["rev-parse", "main"]), parent);
+        assert_eq!(git(repo, &["rev-list", "--count", "main"]), "1");
+        assert!(git(repo, &["ls-tree", "-r", "--name-only", "main"])
+            .lines()
+            .all(|l| l.starts_with("repository/")));
+        fs::write(repo.join("release"), []).unwrap();
+        child.join().unwrap();
+    });
+    assert_eq!(git(repo, &["rev-parse", "main"]), candidate);
+    assert_eq!(git(repo, &["rev-parse", "main^"]), parent);
+    let receipt = a.run(args, 0);
+    assert_eq!(receipt["data"]["changed"], false);
+    assert_eq!(receipt["data"]["snapshotId"], result["data"]["snapshotId"]);
+    let resolved = fs::read(journal).unwrap();
+    assert!(resolved.starts_with(&pending));
+    assert_eq!(resolved.len(), pending.len() + 129);
+    assert_eq!(resolved[pending.len()], 4);
+    result
 }

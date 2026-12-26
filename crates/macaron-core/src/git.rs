@@ -552,6 +552,13 @@ impl GitStore {
         self.run(&args)
     }
     pub(crate) fn publish(&self, scope: &str) -> std::result::Result<(), Failure> {
+        self.publish_with(scope, || Ok(()))
+    }
+    pub(crate) fn publish_with(
+        &self,
+        scope: &str,
+        before_push: impl FnOnce() -> std::result::Result<(), Failure>,
+    ) -> std::result::Result<(), Failure> {
         let denied = || Failure::Rejected(BAD.into());
         let commit = self.candidate(scope).map_err(|_| denied())?;
         // Normal push alone permits recreation after deletion. Compare the
@@ -563,6 +570,7 @@ impl GitStore {
         {
             return Err(denied());
         }
+        before_push()?;
         self.push(&commit)
     }
     fn install_guard(&self) -> std::result::Result<(), Failure> {
@@ -603,9 +611,12 @@ exit 1
             commit,
             self.temp.0.join(".git/stale").is_file()
                 || result.is_ok_and(|v| {
-                    v.stdout
-                        .split(|b| *b == b'\n')
-                        .any(|l| l.starts_with(b"!\t"))
+                    v.stdout.split(|b| *b == b'\n').any(|l| {
+                        l.starts_with(b"!\t")
+                            && l.split(|b| *b == b'\t').nth(2).is_some_and(|s| {
+                                s.starts_with(b"[rejected]") || s.starts_with(b"[remote rejected]")
+                            })
+                    })
                 }),
         )
     }

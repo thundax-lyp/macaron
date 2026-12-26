@@ -284,3 +284,29 @@ Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 
 最终 `CHROME_HEADLESS=1 pnpm run ci` 退出 0，Rust 249 通过、0 失败、19 默认忽略，App Server lib、CLI main 和三个 doc-tests 共 5 个零测试目标。TypeScript 9、17、6 共 32 通过、0 失败，包含 Chromium AUT-01。
 
 12 月 27 日结束的 #66 Local 专项在 crates 执行 `CARGO_TARGET_DIR=target/cfg01-release cargo test --release --locked -p macaron-cli --test projects project_hundred -- --ignored --test-threads=1`，1 通过、0 失败、15 被过滤，1364.16 秒。release macaron SHA-256 为 b2b179a26c507291b4c3cf486508255e1ffd0f425ff3a7668031d3c35048d0d9，构建早于冗余 unit 清理、匿名多状态收紧、Git 文案与用例补充。实测指定旧版 100 条首次准备 99 条，重试仅补缺失的 1 条，另有已续写 21 轮的目标保持冻结，通过 RPC 枚举和读回核对。此项仅证明 Local 项目回归。pnpm check:repo 通过。
+
+## Git 迟到发布复验 2026-12-27
+
+### 范围与样本
+
+独审第 2 轮 P1，REL-02-01、REL-02-05、BKP-01-01，关联 TEST-07、TEST-34。原候选 6a46b08a194f1f700f504c8ca29fdc94c12eae3c，main 4a3c87110976e3384fca648884cd69d4704d6907。相对 main 的 `git diff --binary origin/main -- crates` SHA-256 为 7eb8242f7b8ae44024e5ea75ca62da30459fa6b2c48f1ba412c0d9fd1bcf8805，生产 1011、测试 655 个新增或修改的非空行。macOS、临时 CODEX_HOME、Codex 0.180.0 官方 RPC、合成会话与隔离 Chromium 同前轮。最终 debug macaron SHA-256 为 5a4b6634139be237cfe8bf335a8b626e005394b2e34c200fe7fdbd82bd839388。
+
+### 预期、实测与独立读回
+
+[git_restore](../../../crates/macaron-cli/tests/projects/git.rs) 使用两个私有 bare 仓库。一库暂存真实 CLI 产生的单父候选，另一库保留原父提交。去掉测试日志的末条成功帧模拟中断，切回仅含父提交的目标。隔离推送进程用临时 pre-receive 钩子暂停真实 receive-pack。只对测试接收进程指定钩子，产品仍拒绝带自定义钩子的本机目标。没有强推或重置分支。
+
+- 推送前断开端点仅留准备帧 6。原父提交与定位记录复核后旧确认不能重发，新确认生成新批次。同树异提交保持停写。
+- 推送启动前已同步帧 5。接收端读到候选提交、尚未更新引用时，新进程用原确认重试，预期暂停且不记拒绝。实测退出 1，无新确认项，日志字节不变。独立 rev-parse 和 rev-list 仍见原父提交、仅 1 个提交，ls-tree 仅有 repository 目录。
+- 放行后读回 main 为原候选，main^ 为原父提交。重放原确认复用原快照，changed 为 false，日志仅追加一个 129 字节成功帧 4。后续第二批正常发布。两次独立读回提交数分别为 2、3，设备引用版本分别为 1、2，断源后两个目标分别按版恢复并核对续聊。并发拒绝与保留其他设备引用由 CI 的 competing_push_and_lost_reply 覆盖。
+- 没有模拟真实公网掉线或杀死生产进程。帧 5 同步后即使尚未启动子进程便中断，缺少终止依据时也保守停写。旧版独立帧 5 同样处理。前轮仅凭父提交排除在途请求的结论由本轮修正。其余未验范围同前轮，未重复执行 Local 百条专项。
+
+### 命令与结果
+
+`CHROME_HEADLESS=1 pnpm run ci` 退出 0，Rust 249 通过、0 失败、19 默认忽略，App Server lib、CLI main 与三个 doc-tests 共 5 个零测试目标。TypeScript 32 通过、0 失败（9、17、6），含 AUT-01 Chromium。独立目标目录执行补测，与 CI 不累加。
+
+在 crates 执行下列补测。首次及收紧准备帧异常状态检查后各一轮，结果相同，各项均 0 失败。pnpm check:repo 和提交标题检查通过。
+
+- `cargo test --locked -p macaron-cli --test projects git_restore -- --ignored` 1 通过、15 被过滤。
+- `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 9 通过。
+- `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过、1 被过滤。
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。
