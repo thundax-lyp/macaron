@@ -765,3 +765,6 @@ fn batches(
         assert_eq!(head(), latest);
     }
 }
+
+#[path = "proofs.rs"]
+mod proofs;
