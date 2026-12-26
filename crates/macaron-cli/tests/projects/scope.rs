@@ -230,10 +230,12 @@ fn default_binding_and_restore_set() {
     let (a, mut s, p, x) = Machine::new(&tmp.0.join("source"));
     let free = add(&mut s, 10, &a.root, &Value::Null);
     let t = add(&mut s, 12, &a.root, &p);
-    let saved = a.confirm(&["backup"], "mask");
+    let saved = a.confirm(&["backup", "--redaction", "original"], "original");
     let rows = manifests(&a, &saved);
     assert_eq!(owners(&rows, &t), std::slice::from_ref(&x));
     assert_eq!(owners(&rows, &free), ["default"]);
+    let row = rows.iter().find(|r| r["sync_id"] == "default").unwrap();
+    assert_eq!(row["members"][0]["original"]["cwd"], json!(a.root));
     let (b, mut h, target, _) = Machine::new(&tmp.0.join("destination"));
     b.configure(&a.store);
     b.confirm(
@@ -242,6 +244,7 @@ fn default_binding_and_restore_set() {
     );
     let (other, _, path) = bind(&b, &mut h, 20);
     drop(h);
+    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     let map = format!("default={}", path.display());
     let named = format!("{x}={}", b.root.display());
     let args = [
@@ -274,6 +277,7 @@ fn default_binding_and_restore_set() {
     assert_ne!(invalid["success"], true);
     assert!(files_for_intent(&b.home).is_empty());
     let restored = b.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 0);
+    let mut imported = Value::Null;
     let mut h = b.start();
     for r in restored["results"].as_array().unwrap() {
         let item = &r["results"][0];
@@ -285,6 +289,9 @@ fn default_binding_and_restore_set() {
             json!({"threadId":item["targetThreadId"],"includeTurns":false}),
         );
         let is_default = item["threadId"] == free;
+        if is_default {
+            imported = item["targetThreadId"].clone();
+        }
         assert_eq!(
             &read["thread"]["projectId"],
             if is_default { &other } else { &target }
@@ -298,6 +305,28 @@ fn default_binding_and_restore_set() {
     let retry = b.confirm(&["restore", "--project", "default"], "restore");
     assert_eq!(retry["results"][0]["reused"], true);
     assert_eq!(retry["results"][0]["threadId"], free);
+    assert_eq!(retry["results"][0]["targetThreadId"], imported);
+    let mut h = b.start();
+    rpc(
+        &mut h,
+        31,
+        "thread/resume",
+        json!({"threadId":imported,"projectId":other,"cwd":path,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    turn(&mut h, 32, &imported, "FOLLOW_UP");
+    drop(h);
+    let mut h = b.start();
+    let r = rpc(
+        &mut h,
+        33,
+        "thread/read",
+        json!({"threadId":imported,"includeTurns":true}),
+    );
+    assert_eq!(r["thread"]["id"], imported);
+    assert_eq!(r["thread"]["cwd"], json!(path));
+    assert_eq!(r["thread"]["projectId"], other);
+    assert!(r["thread"]["turns"].to_string().contains("FOLLOW_UP"));
+    assert_eq!(rows, manifests(&a, &saved));
     assert_eq!(before, files(&a.store));
 }
 
@@ -552,4 +581,278 @@ fn batch_and_single_package_share_target() {
         assert_eq!(read["thread"]["projectId"], project);
     }
     assert_eq!(before, files(&a.store));
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn project_time_and_frozen_restore() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let (b, y, path) = bind(&m, &mut s, 5);
+    let u = add(&mut s, 6, &path, &b);
+    let first = m.confirm(&["backup"], "mask");
+    let mut prior = manifests(&m, &first);
+    let mut head = current(&m);
+    for (n, id, sync) in [(10, &t, &x), (11, &u, &y)] {
+        turn(&mut s, n, id, "UPDATE");
+        let args = ["backup", "--project", sync];
+        let saved = m.confirm(&args, "mask");
+        let rows = manifests(&m, &saved);
+        assert_eq!(rows.len(), 1);
+        let old = prior.iter_mut().find(|r| r["sync_id"] == *sync).unwrap();
+        assert_eq!(rows[0]["sync_id"], *sync);
+        assert_ne!(rows[0]["snapshot"], old["snapshot"]);
+        assert!(
+            rows[0]["created_at_ms"].as_i64().unwrap() > old["created_at_ms"].as_i64().unwrap()
+        );
+        *old = rows[0].clone();
+        let after = current(&m);
+        assert_eq!(after.0, head.0 + 1);
+        for p in after.1["projects"].as_array().unwrap() {
+            if p["sync_id"] != *sync {
+                assert!(head.1["projects"].as_array().unwrap().contains(p));
+            }
+        }
+        head = after;
+        m.run(&args, 0);
+        assert_eq!(head, current(&m));
+    }
+    let (d, mut h, target, _) = Machine::new(&tmp.0.join("destination"));
+    d.configure(&m.store);
+    d.confirm(
+        &["project", "bind", text(&target), d.root.to_str().unwrap()],
+        "bind",
+    );
+    let (_, _, other) = bind(&d, &mut h, 31);
+    drop(h);
+    let map1 = format!("{x}={}", d.root.display());
+    let map2 = format!("{y}={}", other.display());
+    let args = ["restore", "--map", &map1, "--map", &map2];
+    let q = d.run(&args, 1);
+    assert_eq!(q["data"]["projects"], 2);
+    for r in &prior {
+        assert!(q["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["data"]["snapshotId"] == r["snapshot"]));
+    }
+    let (c, _, root) = bind(&m, &mut s, 20);
+    add(&mut s, 21, &root, &c);
+    m.confirm(&["backup"], "mask");
+    let intents = files_for_intent(&d.home);
+    let stale = d.run(
+        &[args.as_slice(), &["--confirm", &answer(&q, 0, "restore")]].concat(),
+        1,
+    );
+    assert_ne!(stale["success"], true);
+    assert_eq!(d.run(&args, 1)["data"]["projects"], 3);
+    assert_eq!(intents, files_for_intent(&d.home));
+    let old = m.run(
+        &[
+            "restore",
+            "--snapshot",
+            text(&first["data"]["batchId"]),
+            "--dry-run",
+        ],
+        1,
+    );
+    assert_eq!(old["data"]["projects"], 2);
+    for r in manifests(&m, &first) {
+        assert!(old["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["data"]["snapshotId"] == r["snapshot"]));
+    }
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn default_package_refused() {
+    let tmp = temp();
+    let (m, mut s, initial, _) = Machine::new(&tmp.0);
+    add(&mut s, 2, &m.root, &initial);
+    let (p, y, root) = bind(&m, &mut s, 5);
+    let t = add(&mut s, 6, &root, &p);
+    let free = add(&mut s, 8, &root, &Value::Null);
+    let saved = m.confirm(&["backup", "--redaction", "original"], "original");
+    let rows = manifests(&m, &saved);
+    assert_eq!(owners(&rows, &t), [y]);
+    assert_eq!(owners(&rows, &free), ["default"]);
+    let snap = &rows.iter().find(|r| r["sync_id"] == "default").unwrap()["snapshot"];
+    let output = tmp.0.join("default.bin");
+    let before = files(&m.store);
+    fn settings(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                out.extend(settings(&p));
+            } else {
+                out.insert(p.clone(), fs::read(p).unwrap());
+            }
+        }
+        out
+    }
+    let config = m.home.join(".macaron");
+    let state = settings(&config);
+    for id in [&free, &t] {
+        let r = m.run(
+            &[
+                "backup",
+                "--thread",
+                text(id),
+                "--snapshot",
+                text(snap),
+                "--output",
+                output.to_str().unwrap(),
+                "--redaction",
+                "original",
+            ],
+            1,
+        );
+        assert!(text(&r["error"]).contains("独立包不可用"));
+        assert!(r.get("confirmations").is_none());
+        assert!(!output.exists());
+        assert_eq!(before, files(&m.store));
+        assert!(state == settings(&config));
+    }
+}
+
+struct Faults<'a> {
+    host: StdioServer,
+    projects: &'a [Value],
+    denied: &'a Value,
+    pending: Option<(Value, usize)>,
+}
+impl Transport for Faults<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, v: Value) -> std::io::Result<()> {
+        let fault = match v["method"].as_str() {
+            Some("thread/list") => self
+                .projects
+                .iter()
+                .position(|p| *p == v["params"]["projectId"]),
+            Some("thread/read") if &v["params"]["threadId"] == self.denied => Some(3),
+            _ => None,
+        };
+        if let Some(n) = fault {
+            self.pending = Some((v["id"].clone(), n));
+        }
+        self.host.send(v)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        let mut v = self.host.receive()?;
+        if let Some((id, n)) = &self.pending {
+            if *id == v["id"] && v.get("result").is_some() {
+                match n {
+                    0 => v["result"]["data"] = Value::Null,
+                    1 => v["result"]["data"][0]["projectId"] = Value::Null,
+                    2 => v["result"]["data"] = json!([]),
+                    _ => {
+                        v = json!({"id":id,"error":{"code":-32603,"message":"Permission denied (os error 13)"}})
+                    }
+                }
+                self.pending = None;
+            }
+        }
+        Ok(v)
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.host.take_frame()
+    }
+    fn close(&mut self) {
+        self.host.close()
+    }
+}
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn mixed_scan_failures() {
+    use macaron_core::{backup::formal::Selection, provider::Client};
+    let tmp = temp();
+    let (m, mut s, p, x) = Machine::new(&tmp.0);
+    let denied = add(&mut s, 2, &m.root, &p);
+    let mut projects = vec![];
+    let mut blocked = vec![];
+    for n in [10, 20, 30] {
+        let (a, y, root) = bind(&m, &mut s, n);
+        let id = add(&mut s, n + 1, &root, &a);
+        projects.push(a);
+        blocked.push((id, y));
+    }
+    let first = m.confirm(&["backup"], "mask");
+    let prior = current(&m);
+    let (normal, y, root) = bind(&m, &mut s, 40);
+    let good = add(&mut s, 41, &root, &normal);
+    let free = add(&mut s, 43, &root, &Value::Null);
+    let run = |answers: &[(&str, &str)]| {
+        Selection {
+            home: &m.home,
+            source: &m.host,
+            sync: "",
+            key: macaron_cli::archive::key,
+        }
+        .projects(
+            &[],
+            (None, false),
+            &[],
+            || {
+                Client::connect_capture(Faults {
+                    host: StdioServer::spawn(&m.program, &m.host).ok()?,
+                    projects: &projects,
+                    denied: &denied,
+                    pending: None,
+                })
+                .ok()
+            },
+            answers,
+            None,
+        )
+        .unwrap()
+    };
+    let q = run(&[]);
+    let r = run(&[(text(&q["confirmations"][0]["id"]), "mask")]);
+    assert_eq!(r["success"], false);
+    assert_eq!(r["data"]["published"], true);
+    let gaps = r["data"]["gaps"].as_array().unwrap();
+    for (sync, reason) in [
+        (&blocked[0].1, "Malformed"),
+        (&blocked[1].1, "WrongIdentity"),
+        (&blocked[2].1, "missingOrMoved"),
+        (&x, "Unavailable"),
+    ] {
+        assert!(
+            gaps.iter()
+                .any(|g| g["projectId"] == *sync && text(&g["reason"]).starts_with(reason)),
+            "{gaps:?}"
+        );
+    }
+    let rows = manifests(&m, &r);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(owners(&rows, &good), [y]);
+    assert_eq!(owners(&rows, &free), ["default"]);
+    let after = current(&m);
+    assert_eq!(after.0, prior.0 + 1);
+    for c in prior.1["projects"].as_array().unwrap() {
+        assert!(after.1["projects"].as_array().unwrap().contains(c));
+    }
+    let old = manifests(&m, &first);
+    blocked.push((denied, x));
+    for (id, sync) in blocked {
+        assert!(owners(&rows, &id).is_empty());
+        assert_eq!(owners(&old, &id), [sync]);
+    }
+    for (id, project) in [(good, normal), (free, Value::Null)] {
+        let t = rpc(
+            &mut s,
+            55,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+        );
+        assert_eq!(t["thread"].get("projectId"), Some(&project));
+    }
 }
