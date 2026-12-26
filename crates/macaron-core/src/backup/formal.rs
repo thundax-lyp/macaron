@@ -1,4 +1,4 @@
-//! Explicit one-project selection. Locks cover fresh capture, review and CAS.
+//! Explicit project selection or dynamic authorized scope. Locks cover fresh capture, review and CAS.
 //! A binding alone never starts collection or authorizes external file reads.
 use super::*;
 use crate::{
@@ -20,7 +20,32 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
+mod batch;
 mod uploads;
+
+// Constructed only after checking the live project and its published move.
+#[derive(Serialize)]
+pub(crate) struct EmptyArchive {
+    sync: String,
+    native: String,
+    prior: VersionRef,
+    moved: VersionRef,
+    archive: bool,
+}
+struct ProjectOptions<'a> {
+    paths: &'a [&'a str],
+    ids: Option<&'a [&'a str]>,
+    archive: Option<bool>,
+    dry: bool,
+}
+impl ProjectOptions<'_> {
+    const SINGLE: Self = Self {
+        paths: &[],
+        ids: None,
+        archive: None,
+        dry: false,
+    };
+}
 pub struct Selection<'a> {
     pub home: &'a Path,
     pub source: &'a Path,
@@ -47,7 +72,17 @@ impl Selection<'_> {
         if !paths.is_empty() && redaction != Some("original") {
             return None;
         }
-        self.run(connect, answer, redaction, None, true, paths)
+        self.run(
+            connect,
+            answer,
+            redaction,
+            None,
+            true,
+            ProjectOptions {
+                paths,
+                ..ProjectOptions::SINGLE
+            },
+        )
     }
     pub fn execute<T: Transport>(
         &self,
@@ -57,7 +92,49 @@ impl Selection<'_> {
         bound: Option<&offline::Binding>,
         allow_reading: bool,
     ) -> Option<Value> {
-        self.run(connect, answer, redaction, bound, allow_reading, &[])
+        self.run(
+            connect,
+            answer,
+            redaction,
+            bound,
+            allow_reading,
+            ProjectOptions::SINGLE,
+        )
+    }
+    pub fn projects<T: Transport>(
+        &self,
+        ids: &[&str],
+        (archive, dry): (Option<bool>, bool),
+        paths: &[&str],
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+    ) -> Option<Value> {
+        if (!paths.is_empty()
+            && (ids.len() != 1 || (archive.is_none() && redaction != Some("original"))))
+            || ids.first().copied().unwrap_or("") != self.sync
+        {
+            return None;
+        }
+        if dry && (archive.is_some() || !answer.is_empty()) {
+            return None;
+        }
+        if archive.is_some() && (ids.len() != 1 || redaction.is_some()) {
+            return None;
+        }
+        self.run(
+            connect,
+            answer,
+            redaction,
+            None,
+            true,
+            ProjectOptions {
+                paths,
+                ids: Some(ids),
+                archive,
+                dry,
+            },
+        )
     }
     fn run<T: Transport>(
         &self,
@@ -66,7 +143,12 @@ impl Selection<'_> {
         redaction: Option<&str>,
         bound: Option<&offline::Binding>,
         allow_reading: bool,
-        paths: &[&str],
+        ProjectOptions {
+            paths,
+            ids: selection,
+            archive,
+            dry,
+        }: ProjectOptions,
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -132,6 +214,87 @@ impl Selection<'_> {
         store.configured(writer, &object, &data).ok()?;
         let comparison = key(&dir, owner, false, &c)?;
         let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
+        if let Some(ids) = selection {
+            let name = device.namespace(dataset).ok()?.device_ref();
+            let multiple = dry || archive.is_some() || ids.len() != 1 || sync == directory::DEFAULT;
+            if git.is_some() && multiple {
+                return None;
+            }
+            if git.is_none() {
+                let head = match store.read_ref(&name) {
+                    Ok(r) => Some(r),
+                    Err(Storage::Missing) => None,
+                    _ => return None,
+                };
+                let prior = head
+                    .as_ref()
+                    .map(|r| directory::read(&store, dataset, id, r))
+                    .transpose()
+                    .ok()?;
+                // The current selection can be narrower than the interrupted
+                // batch. Route by validated Local history before testing the
+                // legacy single-project intent against the new selection.
+                let resume_batch = if prior.is_none() {
+                    let journal = crate::setup::state_path(&dir, &c, "publication.journal")?;
+                    if absent(&journal).ok()? {
+                        false
+                    } else {
+                        ensure_file(&journal).ok()?;
+                        Journal::has_local_preparation(&journal).ok()?
+                    }
+                } else {
+                    false
+                };
+                if resume_batch && store.is_empty().ok()? {
+                    // No authenticated staging evidence remains.
+                    return None;
+                }
+                if multiple
+                    || resume_batch
+                    || prior
+                        .as_ref()
+                        .is_some_and(|d| !d.batches.is_empty() || d.projects[0].sync_id != sync)
+                {
+                    let validate = || {
+                        private(source).ok()?;
+                        ensure_files(&identity).ok()?;
+                        ensure_files(root).ok()?;
+                        ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
+                        (directory_id(&dir).ok()? == handle_id(&guard).ok()?
+                            && absent(&dir.join("local.json")).ok()?
+                            && read_setup(&config).ok()? == c
+                            && c == crate::setup::expected(
+                                &c,
+                                root,
+                                directory_id(root).ok()?,
+                                uuid,
+                                id,
+                            )?
+                            && key(&dir, owner, false, &c)? == comparison
+                            && Device::open(Local::open(&identity).ok()?).ok()?.source()
+                                == device.source()
+                            && Settings::open(&identity, dataset, &[]).ok()?.bindings() == settings)
+                            .then_some(())
+                    };
+                    validate()?;
+                    let ctx = batch::Context {
+                        home,
+                        source,
+                        dir: &dir,
+                        root,
+                        device: &device,
+                        dataset,
+                        settings: &settings,
+                        key: &comparison,
+                        valid: &validate,
+                        archive,
+                        dry,
+                        paths,
+                    };
+                    return ctx.execute(&mut store, prior, ids, answer, redaction, connect);
+                }
+            }
+        }
         let binding = settings.iter().find(|b| b["syncId"] == sync)?;
         let native = binding["nativeProject"].as_str()?;
         let roots = crate::setup::sorted(serde_json::from_value(binding["roots"].clone()).ok()?)?;
@@ -384,6 +547,36 @@ impl Selection<'_> {
                 .iter()
                 .any(|m| !observed.contains(m.thread.as_str()))
             {
+                // Only a bound Local CLI request may migrate a legacy catalog.
+                // Reuse its locked client but collect and confirm the batch afresh.
+                if let Some(ids) = selection.filter(|_| git.is_none() && reading.is_none()) {
+                    current()?;
+                    let head = store.read_ref(&name).ok()?;
+                    let prior = directory::read(&store, dataset, id, &head).ok()?;
+                    let ctx = batch::Context {
+                        home,
+                        source,
+                        dir: &dir,
+                        root,
+                        device: &device,
+                        dataset,
+                        settings: &settings,
+                        key: &comparison,
+                        valid: &current,
+                        archive,
+                        dry,
+                        paths,
+                    };
+                    let mut report =
+                        ctx.execute(&mut store, Some(prior), ids, answer, redaction, || {
+                            Some(client)
+                        })?;
+                    if let Some(reason) = report["error"].as_str() {
+                        report["error"] =
+                            json!(format!("本机枚举缺少已保存会话，无法判断删除。{reason}"));
+                    }
+                    return Some(report);
+                }
                 return gap(
                     "本机枚举缺少已保存会话，无法判断删除，保留原基线。",
                     Some(threads.len()),
@@ -398,6 +591,7 @@ impl Selection<'_> {
             threads: &threads,
         };
         let mut uploads = uploads::Selected {
+            archived: None,
             paths,
             client: &client,
             excluded: [source, root, &dir, &home.join(".codex")],
