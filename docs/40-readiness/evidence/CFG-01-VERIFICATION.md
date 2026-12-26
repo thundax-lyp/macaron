@@ -4,10 +4,11 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。另见[Linux 挂载与权限复验](#linux-挂载与权限复验-2026-12-26)。
+[Local 加入与切换](#local-加入与切换-2026-12-26) 为 macOS 开发验证，另见[配置锁竞争复验](#配置锁竞争复验-2026-12-26)。三端正式验收受阻。历史轮次见 [LV01](#lv01-macos-2026-12-25)。另见[Linux 挂载与权限复验](#linux-挂载与权限复验-2026-12-26)。
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
+| CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
 | CFG-01-02 | macOS 本机 RPC | 通过 | 受阻 | [目标复验](#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12](#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。 | 补加密加入、其他存储与正式入口 |
 | CFG-01-02 | Core 内存存储 | 通过 | 受阻 | [F05 实测](#逐项实测) | 补真实后端、空目标确认、解锁加入、拒绝降级与零上传验证 |
 | CFG-01-02 | macOS CLI，TEST-01 | 通过 | 受阻 | [LA01 ACL 复验](#5-2026-12-25-la01-acl-复验) 空目录返回候选，非空、扩展 ACL、仅追加、锁冲突、权限和路径异常拒绝 | 缺 RPC、实际加密库，明文提交见 LA02 |
@@ -170,3 +171,38 @@ CFG-01-02，基线 27ea938 加工作区修复。Ubuntu 24.04.5 ARM64 Docker，Ov
 - 在 crates 运行 `cargo test --offline --locked -p macaron-cli --test setup -- --include-ignored`，16 项通过。[只读挂载回归](../../../crates/macaron-cli/tests/setup.rs)需 bwrap，普通 CI 默认忽略。分别只读绑定 HOME 或目标，测试预览、请求确认和提交此前在可写环境获取的有效确认。六次均退出 1，提示只读，不返回确认，目录树不变。恢复可写后初始化及重开成功。HOME、.macaron、目标各设 0750 均指出对应目录及 0700 要求，不回显路径。
 - 运行 pnpm build:native，Linux ARM64 包 SHA-256 为 `3eda22bfd92cd79cf8855ad95cd841c847d4aaae2dca21888e6634591d3e3bb6`。独立校验并解包，版本 JSON 一致。用解包 CLI 重做六次只读拒绝、0750 HOME 拒绝和可写重开。按[解包运行方法](QRY-01-VERIFICATION.md#解包运行与回归范围)复跑官方 Codex 0.180.0 合成会话，配置服务 1 项、项目组 5 项通过，数据 RPC 86 帧。
 - Docker 根目录 pnpm run ci 通过。Rust 209 通过、9 忽略、5 个零测试目标。TypeScript 31 通过，隔离 Chromium 1 项跳过。macOS setup 17 项通过。未模拟校验后并发重新挂载，未验 Linux x86_64，不改变 LV01 状态。
+
+## Local 加入与切换 2026-12-26
+
+开发验证关联 TEST-01、TEST-03、TEST-37，限 Local 明文配置。基线 d858d52cd8c74834e0f3687a81af74b3b9de9132，基线到首轮 e6a31690588cfb80faadfa5b098c6e10b5ec7f82的 git diff --binary 限 crates 的 SHA-256 为 6f18c2c6e77df1bdb9cb6d11eb818feb8d552a0717244e9897aff346788af14e。生产新增 256 行、删除 61 行，测试新增 505 行。macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。每例独立临时 HOME、CODEX_HOME、项目及仓库。官方 Codex 0.180.0 通过 stdio RPC 创建合成项目和会话，模型响应来自本机回环样本。
+
+### 命令与结果
+
+根目录 pnpm install --frozen-lockfile、pnpm check:repo 和 pnpm run ci 通过。Rust 按结果行含子进程统计 222 通过、0 失败、9 忽略，另有 5 个零测试目标。TypeScript 32/32，含 Chromium，无跳过。宿主补测单独列示，不与 CI 相加。LA03_CODEX 指定 /Volumes/storage/utm-data/setup/macaron-ci/bin/codex，PATH 优先使用该目录，MACARON_HEADLESS_SHELL 指向本机 Google Chrome 可执行文件。宿主补测从 crates 执行以下命令。
+
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25/25，含 [切换与身份](../../../crates/macaron-cli/tests/setup/switch.rs) 及[真实发布读回](../../../crates/macaron-cli/tests/setup/host.rs)。
+- `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1` 主用例 5/5，父用例另启独立读回 1/1。
+- LA12_CLI 指向本轮 target/debug/macaron，执行 `cargo test --locked -p macaron-app-server --test local -- --ignored --exact official` 通过 1/1。
+- 初次指定不存在的 setup 测试目标，未执行。改用 storage_config 后原 18 项通过。新增用例首跑 22 通过、1 失败，通用无路径断言误拒合法绑定根，改为对照受支持的绑定摘要。首次 projects 直接运行全部忽略项时 5 通过、1 失败，单独启动的子进程缺 LA08_SAMPLE。按上述父用例入口复跑通过。
+
+### 场景与独立读回
+
+| 场景 | 预期与实测 |
+|---|---|
+| CFG-01-01～02 | 空目标仅确认后初始化。预览、取消、未知非空、只读权限、锁冲突及加密标记均未误写。逐项撤去内存适配器读、写或条件发布能力后拒绝，独立统计对象为零。已知明文库经确认加入，未改变原仓库。 |
+| DEV-01-01、DEV-01-03～05 | 同主机不同安装同名但 UUID 与引用名不同。改名重开 UUID 不变，重装后新号与两旧号均不同。指定旧身份被拒。独立打开 Local 读取原引用和对象，加入前后目录树一致。 |
+| SEL-03-07 | 临时预览 B 读出其 UUID。取消、损坏候选密钥和准备后校验失败，重启仍读 A。两进程确认不同目标仅一方提交。A→B→A→B 各自绑定同一项目并授权，原读取句柄在 B 拒绝。实际发布后新进程 snapshot list 逐库读回对应快照，B 发布未改 A 的日志及仓库。 |
+
+未验证 Linux、Windows、新旧版本升级、三种后端的 Skill 问答、凭证页、加密解锁、来源历史临时读取、旧设备重新授权及恢复后首次发布。识别仓库元数据不保证可发布到已有来源仓库。原有单项目发布限制保留。以上不作为三端正式验收。
+
+## 配置锁竞争复验 2026-12-26
+
+CFG-01-02、SEL-03-07，沿用上轮 macOS 环境与隔离样本。首轮 e6a3169 在 Ubuntu 24.04 上两次 storage_config 均为 21 通过、1 失败、2 忽略。[首次](https://github.com/thundax-lyp/macaron/actions/runs/51956112288/job/160638805159) 来源移回后旧绑定答复仍可使用。[第二次](https://github.com/thundax-lyp/macaron/actions/runs/51956112288/job/160639551211) 首次失败项通过，切到 B 后申请离线许可返回 None。两次必需门禁均失败。
+
+原取消测试只断言返回错误。锁不可用与已取消都满足该断言，但只有后者会移除 bind.pending。该断言、锁获取和取消逻辑与基线相同。临时诊断在来源离线时持有配置锁，取消返回目录锁错误，原确认项内容不变。释放锁并恢复来源后可提交旧答复。对照组在释放锁后先成功取消，独立检查待确认文件消失，恢复来源后旧答复被拒。两条路径分别用 cargo test --locked -p macaron-cli --test storage_config -- --exact replaced_root_or_source_invalidates_saved_selection 执行，各 1/1。移除诊断后原用例单跑 1/1。
+
+两个用例都在其他线程启动 CLI 的测试进程内连续获取非阻塞锁。Unix 下复制的文件描述符仍能持锁，原描述符关闭后立即重取可能失败。新增对照显式复制描述符并关闭原件，分别复现取消未生效和离线许可返回 None。原 CI 未记录锁持有者，无法追溯确认是否由并发启动继承。两条直接调用 Core 的用例改在独立测试进程执行，保留真实并发确认和所有原有业务断言，增加取消结果与文件读回。未改生产逻辑或重试业务请求。
+
+相对 d858d52 的 git diff --binary 限 crates 摘要为 4d6bcd63afdefe388c3536690ad5f6c441679fed96aabb7f1891b9ff8df0aaf6。本次新增测试 55 行，删除 1 行。
+
+返修后在 crates 执行 cargo test --locked -p macaron-cli --test storage_config -- --test-threads=12 连续 10 轮，每轮 24 通过、0 失败、1 个宿主用例另测。按上轮命令执行指定宿主补测，storage_config 25/25、projects 5/5、读回子进程 1/1、App Server 1/1。根目录 pnpm check:repo 和 pnpm run ci 通过，Rust 结果行共 222 通过、0 失败、9 忽略、5 个零测试目标，TypeScript 32/32 含 Chromium。独立测试进程由父用例校验，不重复计数。以上为本机开发复验，不能代替新提交的 GitHub CI。
