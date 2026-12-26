@@ -180,6 +180,49 @@ impl Machine {
         }
         threads
     }
+    fn verify_handoff(&self, done: &Value) {
+        let target = &done["data"]["targetThreadId"];
+        let operation = text(&done["data"]["operationId"]);
+        let path = self
+            .home
+            .join(".macaron")
+            .join(format!("restore-{operation}"));
+        let read = |p: &Path| serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap();
+        let intent = read(&path);
+        assert_eq!(intent["v"], 2);
+        Uuid::parse_str(text(&intent["key"])).unwrap();
+        assert!(read(&path.with_extension("created")) == *target);
+        let receipt = read(&path.with_extension("ready"));
+        assert!(receipt == json!([intent, target]));
+        let payload = ObjectRef::seal(receipt.to_string().as_bytes())
+            .sha256
+            .map(|b| format!("{b:02x}"))
+            .concat();
+        assert!(read(&path.with_extension("handed")) == payload);
+        let mut server = self.start();
+        let links = rpc(
+            &mut server,
+            1,
+            "thread/attachment/list",
+            json!({"threadId":target}),
+        );
+        assert!(links["nextCursor"].is_null());
+        assert_eq!(links["data"].as_array().unwrap().len(), 1);
+        let link = &links["data"][0];
+        assert!(
+            link["attachmentType"] == "macaron.restore.v2"
+                && link["identityKey"] == intent["key"]
+                && link["payload"] == payload
+        );
+        let owners = rpc(
+            &mut server,
+            2,
+            "thread/attachmentOwner/list",
+            json!({"attachmentType":"macaron.restore.v2","identityKey":intent["key"]}),
+        );
+        assert!(owners["nextCursor"].is_null());
+        assert!(owners["data"] == json!([{"threadId":target,"archived":false}]));
+    }
     fn rebind(&self, project: &Value, kind: &str) -> String {
         let bind = [
             "project",
@@ -345,6 +388,29 @@ fn encrypted_restart() {
         let done = b.vault(&apply, kind, 0);
         let target = &done["data"]["targetThreadId"];
         assert!(target.is_string() && *target != id);
+        assert_eq!(done["data"]["association"], "verified");
+        assert_eq!(done["data"]["reused"], false);
+        b.verify_handoff(&done);
+        let committed = files_for_intent(&b.home);
+        let handed = committed
+            .keys()
+            .find(|p| p.extension().is_some_and(|x| x == "handed"))
+            .unwrap();
+        // Model an acknowledged remote link but missing local handoff marker.
+        fs::remove_file(handed).unwrap();
+        let incomplete = files_for_intent(&b.home);
+        b.vault(&args[..9], "locked", 1);
+        assert!(files_for_intent(&b.home) == incomplete);
+        for _ in 0..2 {
+            let token = answer(&b.vault(&args, kind, 1), 0, "restore");
+            let retry = b.vault(&[&args[..], &["--confirm", &token]].concat(), kind, 0);
+            assert!(retry["data"]["targetThreadId"] == *target);
+            assert!(retry["data"]["operationId"] == done["data"]["operationId"]);
+            assert_eq!(retry["data"]["reused"], true);
+            assert_eq!(retry["data"]["association"], "verified");
+            assert!(files_for_intent(&b.home) == committed);
+            b.verify_handoff(&done);
+        }
         let read = [
             "thread",
             "read",

@@ -8,7 +8,7 @@
 
 | 场景 | 环境 | 验收 | [首轮](#2-2026-12-26-mac-cli)与[独审补证](#3-2026-12-26-独审补证) | 缺口 |
 |---|---|---|---|---|
-| CFG-03-01 | Mac Local | 受阻 | 新密码与恢复密钥各自完成加入、绑定、恢复、读回及重启续聊，内存库非交互读 | 三端系统库跨重启、Sync |
+| CFG-03-01 | Mac Local | 受阻 | 新密码与恢复密钥各自完成加入、绑定、恢复、[v2 交接复核](#4-2026-12-26-整合新版回执)、读回及重启续聊，内存库非交互读 | 三端系统库跨重启、Sync |
 | CFG-03-02 | Mac Local | 受阻 | 两种错误凭证和损坏密文分别拒绝，RPC 对照目标线程集合未变，仓库扫描无样本命中 | 独立加密导出及安全评审 |
 | CFG-03-03 | Mac Local | 受阻 | 只改头，旧密码拒绝，恢复密钥与已记住的主密钥仍有效 | 另一实机、远端撤权和旧副本 |
 | CFG-02-01 | Mac Chromium | 受阻 | 临时页面创建及记住密码解锁所得主密钥，实际头验证与内存凭证读回 | 原生提示及独立系统凭证库 |
@@ -93,3 +93,21 @@ git diff --binary --abbrev=7 --no-color --no-ext-diff --no-textconv "$base" "$fi
 沿用第 2 节环境，先从 crates 执行 cargo test --locked -p macaron-cli --test projects encrypted_restart -- --ignored，首次补入集合断言后 1 通过。随后把恢复密钥端的错误样本也改为错误恢复密钥，按第 2 节四条补测命令串行复跑最终测试文件，全部退出 0。projects 主进程 8 通过，另有两次 reopen 各 1 通过，driver 按父用例逐次调用。credential_handoff 8、storage_config 25、官方宿主 1 均通过，无失败和零测试补测命令。
 
 根目录 pnpm check:repo、pnpm run ci 退出 0。Rust 含子进程 241 通过、0 失败、14 默认忽略、5 个零测试目标，TypeScript 32 通过、0 失败，含 Mac Chromium。未与补测合计。三端系统凭证、加密导出和存储端撤权未补测。
+
+## 4. 2026-12-26 整合新版回执
+
+CFG-03-01～03、CFG-02-01、QRY-04-02，关联 [RST-03 第 3 轮](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验)。第 3 节候选 bada208771d9da2c425eb364afb725d351fc7e88 的追加自审无有效发现。此次将 #64 的 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90 合入原分支，保留双方回归和历史证据。未另改生产逻辑。环境、隔离、原生接口及样本同第 2～3 节。
+
+按第 3 节第二条原生命令，以 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90 为左端、本轮候选为右端，限定 crates 和 scripts/tests/credential.mjs，差异 SHA-256 为 dc5f2f64bfc2543447f52b16e9036815ba588d775728f2191ba59f33b6db3e5d。加密测试 blob 为 ba80fbcc2c7474a9b1661b5217328b817f74e3d0，debug macaron SHA-256 为 d44c20c5ccc705b54c7b5a1de5e6429460671b403db5c46234564c8cc73608c1。相对最新基线生产 829 行、测试 697 行。
+
+### 加密恢复与交接
+
+在 crates 执行 cargo build --workspace --locked 和 cargo test --locked -p macaron-cli --test projects encrypted_restart -- --ignored，退出 0，专项 1 通过。[用例](../../../crates/macaron-cli/tests/projects/encrypted.rs)在两台隔离目标分别使用新密码和恢复密钥。
+
+- 独立解析本机 v2 意图、created、ready、handed。created 与返回的目标 ID 一致，ready 包含同一意图及目标，handed 等于 ready 规范字节的 SHA-256。通过新启官方宿主 thread/attachment/list 和 thread/attachmentOwner/list 各读回一条，类型 macaron.restore.v2，键及载荷与本机回执相符，唯一归属为未归档的原目标。
+- 仅删除测试目录的 handed，保留原生关联和其余回执。锁定时不能补写。解锁重新确认后复用同一操作及目标，第一次只补回缺失的交接摘要，第二次复核不改变任何回执。两次独立重查关联及归属均唯一。此样本覆盖已有关联的本机交接中断，未声称在加密路径注入了全部故障。
+- 两端重启续聊后，原消息与新消息各出现一次。保留原错误凭证、损坏拒绝、锁定拒读和缺失 ready 的冻结撤权断言。重放后每台宿主仍仅有一条目标线程，回执未变。三端、真实系统库、安全评审、加密导出和远端撤权缺口保持。
+
+### 集成复跑
+
+沿用第 2 节四条补测命令，退出均为 0。projects 主进程 9 通过，包含加密恢复、明文恢复及 #64 来源追加版本后固定快照重试。另两次 reopen 各 1 通过，driver 仍由父场景驱动。credential_handoff 8、storage_config 25、official 1 通过，无失败和零测试补测命令。根目录 pnpm check:repo 和 pnpm run ci 通过。Rust 含子进程 243 通过、0 失败、15 默认忽略，5 个零测试目标同第 2 节。TypeScript 32 通过、0 失败，含 Mac Chromium。补测与 CI 不相加。
