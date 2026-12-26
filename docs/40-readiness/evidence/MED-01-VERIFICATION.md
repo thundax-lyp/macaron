@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
+[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -243,3 +243,13 @@ MED-01-01、MED-01-03、MED-02-01、MED-02-03、BKP-02-01，关联 [CFG-03 第 4
 [加密媒体用例](../../../crates/macaron-cli/tests/projects/restore.rs)经隔离子进程调用正式 CLI 分派，复用内存凭证库及合成解锁输入。来源和目标各自绑定，官方宿主与回环响应器同第 10 轮。锁定发布失败且库字节不变。解锁后明确授权外置 PNG，原文发布并删除来源图片，移走来源宿主目录。目标加入同一加密库，物理文件未命中 PNG、对应 Base64、图片文件名和合成正文。错误恢复密钥及锁定确认均未产生恢复意图。解锁并确认恢复、阅读后 prepared 为真，独立读取的图片数据 URL 与输入一致。再次锁定拒读，库字节未变。未用真实系统凭证库，未在该加密样本单独重启续聊。重启与 404 的媒体位置由明文组核对。其他限制同第 10 轮。
 
 根目录 `pnpm check:repo` 与 `pnpm run ci` 均退出 0。Rust 含子进程 248 通过、0 失败、17 默认忽略、5 个零测试目标同第 10 轮。TypeScript 32 通过含 Mac Chromium。按 [CFG-03 第 2 轮](CFG-03-VERIFICATION.md) 四条带 --locked 的串行命令复跑，projects 11 通过（含第 10 轮媒体往返、第 11 轮加密媒体及 #65 原有恢复），另两次 reopen 各 1 通过，encrypted::driver 由父场景逐次驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无失败或零测试，不与 CI 累加。MED-01、MED-02、BKP-02 仍为部分实现，验收受阻。
+
+## 12. 2026-12-26 跨轮定位
+
+MED-01-01～03、BKP-02-01～02，关联 TEST-12。独审第 1 轮 P2。上次自审与候选为 f67e05e8987e8f17cfe444ab06228e56c9c8774c，主线仍为 28324626d6d974847580561ee0ed21f60745d6cb。第 11 轮环境不变。提交前同内容 crates 树 bb82166dabc71a2789d18c1f9f6e5d45d6294889，debug macaron SHA-256 为 0477e5214728d13b8e66556b8c8af3c7d203005bd17b9a9c8e16ed2124bdee9e。相对上次候选新增生产 50 行、测试 87 行，相对主线合计生产 409、测试 650 行。
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_positions -- --ignored`。新增[隔离宿主样本](../../../crates/macaron-cli/tests/projects/restore.rs)先复现 1 失败，第一处 record 为 null，预期 0。修复后 1 通过。一个项目的第一条线程连续三轮，用户图片均位于 /content/1/path。第二条线程仅有可发布的文本问答。完成合成对话后第一张不授予读取权，第二张截断为 PNG 文件头，第三张删除，原文备份仅允许后两张。
+
+- 预览和答复 original 后的现场结果都按同一线程及相同指针定位。按输入顺序计入助手回复，mediaIssues 的 Denied、Corrupt 分别在记录 0、2，missingMedia 仅含记录 4。两次结果均未命中图片文件名或 sourceKey。预览去重资源 0，受阻 2，明确缺失 1，404 不计入原图。第二线程发布成功，问题线程跳过，部分结果退出 1。位置描述本次来源采集，不承诺被跳过线程已归档。
+- 独立读回沿用第 10 轮 media_roundtrip。预览和成功发布均返回两个分支各自的记录 0、指针 /content/3/path。断源后重新授权读取及重启回环的原图、占位与分支顺序断言仍通过。
+- 根目录 pnpm run ci、pnpm check:repo 退出 0。Rust 含子进程 248 通过、0 失败、18 默认忽略、5 个零测试目标同第 10 轮，TypeScript 32 通过含 Mac Chromium。第 11 轮四条串行补测退出 0，projects 12 通过、两次 reopen 各 1 通过，encrypted::driver 由父用例驱动，credential_handoff 8、storage_config 25、local official 1 通过。补测无零测试或失败，不与 CI 相加。第 10、11 轮跨端、真实模型和工具、同步及其他限制保持。正式验收仍受阻。

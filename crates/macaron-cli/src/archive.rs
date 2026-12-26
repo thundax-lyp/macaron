@@ -645,6 +645,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         if let Some(missing) = report["data"]["missing"].as_u64().filter(|n| *n > 0) {
             eprintln!("来源缺图 {missing} 处，404 占位不计入原图。");
         }
+        for slot in report["data"]["missingMedia"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            eprintln!("缺图位置 {}", history::safe(&slot.to_string()));
+        }
         for issue in report["data"]["mediaIssues"]
             .as_array()
             .into_iter()

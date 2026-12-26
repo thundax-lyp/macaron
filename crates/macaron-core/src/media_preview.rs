@@ -30,7 +30,7 @@ pub struct Resource {
 
 #[derive(Debug, Default)]
 pub struct Preview {
-    pub(crate) missing: usize,
+    pub(crate) missing: Vec<Position>,
     resources: Vec<Resource>,
     gaps: Vec<(Position, Gap)>,
 }
@@ -97,11 +97,13 @@ pub(crate) fn with_uploads(
             for slot in 0..record.assets.len() {
                 let grant = grants.next().ok_or(Gap::Denied)?;
                 let expected = grant.expected();
-                out.missing += usize::from(expected.missing);
                 let owner = expected.position.clone();
                 if let Err(gap) = media_a::read(&scratch, record, slot, grant) {
                     out.gaps.push((owner, gap));
                     continue;
+                }
+                if expected.missing {
+                    out.missing.push(owner.clone());
                 }
                 let index = indices.entry(expected.blob.sha256).or_insert_with(|| {
                     out.resources.push(Resource {

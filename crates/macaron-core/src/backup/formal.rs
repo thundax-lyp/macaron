@@ -339,9 +339,43 @@ impl Selection<'_> {
             live: &current,
         };
         let media = media_preview::with_uploads(&captured.threads, &mut uploads).ok()?;
-        let issues:Vec<_>=media.gaps().iter().enumerate().map(|(n,(pos,g))|{
-            json!({"index":n,"thread":pos.thread,"pointer":pos.pointer,"reason":format!("{g:?}")})
-        }).collect();
+        // Resolve ordinals independently of gaps or deduplicated resources.
+        // Only expose thread-local record numbers and typed relative pointers.
+        let mut ordinals = std::collections::HashMap::new();
+        for history in &captured.threads {
+            let thread = history.metadata["id"].as_str()?;
+            for (n, event) in history.entries.iter().flatten().enumerate() {
+                let key = (
+                    thread,
+                    event["turnId"].as_str()?,
+                    event["item"]["id"].as_str()?,
+                );
+                if ordinals.insert(key, n).is_some() {
+                    return None;
+                }
+            }
+        }
+        let locate_issue = |pos: &crate::assets::Position| {
+            let key = (pos.thread.as_str(), pos.turn.as_str(), pos.item.as_str());
+            let record = ordinals.get(&key)?;
+            Some(json!({"thread":pos.thread,"record":record,"pointer":pos.pointer}))
+        };
+        let issues = media
+            .gaps()
+            .iter()
+            .enumerate()
+            .map(|(n, (pos, g))| {
+                let mut issue = locate_issue(pos)?;
+                issue["index"] = json!(n);
+                issue["reason"] = json!(format!("{g:?}"));
+                Some(issue)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let missing_media = media
+            .missing
+            .iter()
+            .map(locate_issue)
+            .collect::<Option<Vec<_>>>()?;
         let inventory: std::collections::HashSet<_> = media
             .resources()
             .iter()
@@ -435,7 +469,7 @@ impl Selection<'_> {
                     .map(|(value, label)| json!({"value":value,"label":label}))
                     .collect::<Vec<_>>();
                 let mut report = json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
-                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len()-usize::from(media.missing>0),"missing":media.missing,"mediaIssues":issues,"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
+                    "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len()-usize::from(!missing_media.is_empty()),"missing":missing_media.len(),"missingMedia":missing_media,"mediaIssues":issues,"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
                 if let Some(q) = allow_reading
                     .then(|| offline::offer(&dir, sync, token, bound.is_some()))
                     .flatten()
@@ -541,7 +575,7 @@ impl Selection<'_> {
         }
         current()?;
         let ok = version.is_some() && p.skipped.is_empty();
-        let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"mediaIssues":issues,"missing":media.missing,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
+        let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"mediaIssues":issues,"missing":missing_media.len(),"missingMedia":missing_media,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
         if !ok {
             report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")
         }

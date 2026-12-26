@@ -1153,6 +1153,15 @@ fn media_roundtrip() {
     a.run(&[&backup[..], &["--confirm", &yes]].concat(), 1);
     fs::write(&one, &raw).unwrap();
     let saved = a.confirm(&backup, "original");
+    for report in [&q, &saved] {
+        let slots = report["data"]["missingMedia"].as_array().unwrap();
+        assert_eq!(slots.len(), 2);
+        for thread in [&id, &fork] {
+            assert!(
+                slots.contains(&json!({"thread":thread,"record":0,"pointer":"/content/3/path"}))
+            );
+        }
+    }
     let snap = text(&saved["data"]["snapshotId"]);
     fs::remove_file(&one).unwrap();
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
@@ -1411,4 +1420,82 @@ fn media_locked() {
     let locked = invoke(&b, &read[..7], "locked", 1);
     assert!(!locked.to_string().contains(png));
     assert!(files(&repo) == sealed);
+}
+
+// macOS/Linux/Windows: record numbers refer to all effective entries, including replies.
+#[test]
+#[ignore = "isolated Codex 0.180.0 and loopback Responses fixture"]
+fn media_positions() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, sync) = Machine::new(&tmp.0);
+    let endpoint = responder();
+    let mut start = |n| {
+        rpc(&mut s,n,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone()
+    };
+    let mixed = start(2);
+    let good = start(3);
+    let paths = ["hidden.png", "corrupt.png", "absent.png"].map(|name| a.root.join(name));
+    let png=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+    for (n, path) in paths.iter().enumerate() {
+        fs::write(path, &png).unwrap();
+        mode(path, 0o600);
+        rpc(
+            &mut s,
+            4 + n as u64,
+            "turn/start",
+            json!({"threadId":mixed,"input":[{"type":"text","text":"FIXTURE"},{"type":"localImage","path":path}]}),
+        );
+        loop {
+            let e = s.receive().unwrap();
+            if e["method"] == "turn/completed" && e["params"]["threadId"] == mixed {
+                assert_eq!(e["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+    }
+    turn(&mut s, 7, &good, "KEEP");
+    drop(s);
+    fs::write(&paths[1], &png[..8]).unwrap();
+    fs::remove_file(&paths[2]).unwrap();
+    let args = [
+        "backup",
+        "--project",
+        &sync,
+        "--redaction",
+        "original",
+        "--allow-image",
+        paths[1].to_str().unwrap(),
+        "--allow-image",
+        paths[2].to_str().unwrap(),
+    ];
+    let q = a.run(&args, 1);
+    let yes = answer(&q, 0, "original");
+    let result = a.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
+    assert_eq!(q["data"]["resources"], 0);
+    assert_eq!(q["data"]["gaps"], 2);
+    assert_eq!(result["data"]["published"], true);
+    assert_eq!(result["data"]["skipped"], 1);
+    for report in [q, result] {
+        let d = &report["data"];
+        assert_eq!(d["missing"], 1);
+        let issues = d["mediaIssues"].as_array().unwrap();
+        assert_eq!(issues.len(), 2);
+        for (i, why) in ["Denied", "Corrupt"].iter().enumerate() {
+            assert_eq!(issues[i]["record"], 2 * i);
+            assert_eq!(issues[i]["reason"], *why);
+            assert_eq!(issues[i]["thread"], mixed);
+            assert_eq!(issues[i]["pointer"], "/content/1/path");
+        }
+        assert_eq!(
+            d["missingMedia"],
+            json!([{"thread":mixed,"record":4,"pointer":"/content/1/path"}])
+        );
+        assert!(!report.to_string().contains(".png") && !report.to_string().contains("sourceKey"));
+    }
 }
