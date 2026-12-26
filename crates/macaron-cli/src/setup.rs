@@ -1,3 +1,4 @@
+mod credentials;
 use macaron_cli::archive;
 use macaron_core::setup::{self, Outcome};
 use serde_json::json;
@@ -7,6 +8,17 @@ use std::{
 };
 
 pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
+    if req.options.contains_key("credentials") {
+        return credentials::run(req);
+    }
+    if req.options.contains_key("non-interactive")
+        && req
+            .options
+            .get("storage")
+            .is_some_and(|v| matches!(v[0], "git" | "s3"))
+    {
+        return Err(macaron_core::credential::MISSING);
+    }
     let opts = req.options;
     let home = macaron_cli::home_dir().ok_or("请设置 HOME。")?;
     let source = env::var_os("CODEX_HOME")

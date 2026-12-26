@@ -7,14 +7,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Macaron</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <h1>本机凭证</h1><p id="target">TARGET</p>
 <label>一次性授权<input type="password" autocomplete="off"></label>
 <button disabled>授权</button><button hidden>取消</button>
-<p role="status"></p><script src="/credential.js"></script>"#;
+<button hidden id="reuse">复用</button><button hidden id="revoke">撤销本机授权</button><p role="status"></p><script src="/credential.js"></script>"#;
 const SCRIPT: &str = r#"(() => {
 const field = document.querySelector("input");
 const [submit, cancel] = document.querySelectorAll("button");
 const status = document.querySelector("[role=status]");
+const reuse = document.getElementById("reuse"), revoke = document.getElementById("revoke");
+const target = document.getElementById("target").textContent;
+const restricted = target.startsWith("revoke-");
+const maintenance = restricted || target.startsWith("manage-");
 let token = "";
 const post = (path, auth, body, extra = {}) => fetch(path, {
     method: "POST", redirect: "error", credentials: "omit", body,
@@ -23,15 +28,18 @@ const post = (path, auth, body, extra = {}) => fetch(path, {
 });
 const finish = message => {
     token = field.value = "";
-    field.disabled = submit.disabled = cancel.disabled = true;
+    field.disabled = submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = true;
     status.textContent = message;
 };
 window.addEventListener("pagehide", () => finish("已离开页面"));
 submit.disabled = false;
-submit.onclick = cancel.onclick = async event => {
+reuse.onclick = revoke.onclick = submit.onclick = cancel.onclick = async event => {
+    const action = event.target;
+    if (token && action !== cancel && maintenance &&
+        !confirm("确认对本机目标 " + target + " 执行“" + action.textContent + "”？")) return;
     const value = field.value;
     field.value = "";
-    submit.disabled = cancel.disabled = true;
+    submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = true;
     try {
         if (!token) {
             const key = Array.from(crypto.getRandomValues(new Uint8Array(32)),
@@ -40,12 +48,21 @@ submit.onclick = cancel.onclick = async event => {
             token = key;
             field.labels[0].firstChild.textContent = "凭证";
             submit.textContent = "提交凭证";
-            cancel.hidden = submit.disabled = cancel.disabled = false;
+            cancel.hidden = submit.disabled = cancel.disabled = reuse.disabled = revoke.disabled = false;
+            if (maintenance) {
+                revoke.hidden = false;
+                reuse.hidden = restricted;
+                field.labels[0].hidden = submit.hidden = restricted;
+                submit.textContent = "验证并更新";
+                if (restricted) status.textContent = "验证器不可用，仅可撤销本机授权。";
+            }
         } else {
             const abort = event.target === cancel;
-            const response = await post(abort ? "/cancel" : "/credential", token, abort ? "" : value);
+            const body = !maintenance ? value : action === revoke ? "revoke" :
+                action === reuse ? "reuse" : "update:" + value;
+            const response = await post(abort ? "/cancel" : "/credential", token, abort ? "" : body);
             if (!response.ok) throw Error();
-            finish(abort ? "已取消" : "凭证已就绪，请返回 Codex");
+            finish(abort ? "已取消" : "已提交，请返回 CLI 核对最终结果");
         }
     } catch { finish("未确认完成，请返回 Codex 核对"); }
 };
