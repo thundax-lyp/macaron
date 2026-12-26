@@ -570,8 +570,32 @@ fn renewed_answer_can_save_only_after_new_decision() {
     assert_eq!(fs::read_dir(s.0.join("old")).unwrap().count(), 0)
 }
 
+// A parallel CLI spawn can inherit another thread's flock until exec.
+// Run direct Core lock sequences without sibling spawns. CLI race tests
+// still start competing processes explicitly.
+fn isolated_core_case() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    if std::env::var("MACARON_CORE_CASE").as_deref() == Ok(name) {
+        return true;
+    }
+    let out = Command::new(std::env::current_exe().unwrap())
+        .env("MACARON_CORE_CASE", name)
+        .args(["--exact", name, "--test-threads=1"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed;"),
+        "{out:?}"
+    );
+    false
+}
+
 #[test]
 fn replaced_root_or_source_invalidates_saved_selection() {
+    if !isolated_core_case() {
+        return;
+    }
     use macaron_core::{
         capture::Candidate,
         setup::{select, Outcome, Selection},
@@ -643,7 +667,23 @@ fn replaced_root_or_source_invalidates_saved_selection() {
     };
     let moved = s.0.join("lost");
     fs::rename(&source, &moved).unwrap();
-    assert!(run(None, Some(&format!("{id}=cancel"))).is_err());
+    let pending = s.0.join("home/.macaron/bind.pending");
+    let cancel = format!("{id}=cancel");
+    #[cfg(unix)]
+    {
+        let guard = File::open(pending.parent().unwrap()).unwrap();
+        guard.try_lock().unwrap();
+        let inherited = guard.try_clone().unwrap();
+        drop(guard);
+        assert!(run(None, Some(&cancel)).err().unwrap().contains("目录锁"));
+        assert_eq!(fs::read_to_string(&pending).unwrap(), id);
+        drop(inherited);
+    }
+    assert_eq!(
+        run(None, Some(&cancel)).err(),
+        Some("已暂缓绑定，原确认项已失效。")
+    );
+    assert!(!pending.exists());
     fs::rename(moved, &source).unwrap();
     assert!(run(None, Some(&format!("{id}=bind"))).is_err());
     assert_eq!(s.json(&[], 0)["data"]["bound"], false);

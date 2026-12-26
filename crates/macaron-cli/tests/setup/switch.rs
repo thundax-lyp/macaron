@@ -135,6 +135,9 @@ fn bind(site: &Site) -> String {
 }
 #[test]
 fn round_trip_isolates_grants_and_invalidates_reader() {
+    if !isolated_core_case() {
+        return;
+    }
     let a = Site::new();
     let b = Site::new();
     a.save();
@@ -154,6 +157,17 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
     assert_eq!(data["bound"], false);
     assert!(pin.check(&dir, &sync).is_none());
     let second = bind(&a);
+    #[cfg(unix)]
+    {
+        let guard = File::open(&dir).unwrap();
+        guard.try_lock().unwrap();
+        let inherited = guard.try_clone().unwrap();
+        drop(guard);
+        let before = tree(&dir);
+        assert!(offline::manage(&home, &second, "grant", &[]).is_none());
+        assert_eq!(tree(&dir), before);
+        drop(inherited);
+    }
     let _ = offline::manage(&home, &second, "grant", &[]).unwrap();
     let suffix = data["repository"].as_str().unwrap();
     assert_ne!(
