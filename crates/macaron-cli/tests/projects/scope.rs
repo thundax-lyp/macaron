@@ -991,3 +991,214 @@ fn archive_preserves_replica_grant() {
         assert_eq!(before, files(&m.store));
     }
 }
+
+// Interrupt only the last capture, after the first directory has been staged.
+struct LastScan<'a> {
+    host: StdioServer,
+    store: &'a Path,
+    hit: &'a std::cell::Cell<bool>,
+}
+impl Transport for LastScan<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, v: Value) -> std::io::Result<()> {
+        if v["method"] == "thread/list"
+            && files(self.store)
+                .values()
+                .any(|b| serde_json::from_slice::<Value>(b).is_ok_and(|v| v["batches"].is_array()))
+        {
+            self.hit.set(true);
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.host.send(v)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.host.receive()
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.host.take_frame()
+    }
+    fn close(&mut self) {
+        self.host.close()
+    }
+}
+fn points(path: &Path) -> Vec<u8> {
+    let raw = fs::read(path).unwrap();
+    let records = raw.strip_prefix(b"MACARON-J1\n").unwrap();
+    assert_eq!(records.len() % 129, 0);
+    records.as_chunks::<129>().0.iter().map(|r| r[0]).collect()
+}
+fn interrupted_first(window: &str) {
+    use macaron_core::{
+        backup::formal::Selection,
+        local::Local,
+        provider::Client,
+        storage::{Error, Key, ObjectStore},
+    };
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let free = add(&mut s, 4, &m.root, &Value::Null);
+    let args = match window {
+        "objects" => vec!["backup", "--project", "default"],
+        "prepared" => vec!["backup", "--project", &x, "--project", "default"],
+        _ => vec!["backup"],
+    };
+    let ids = args[1..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| p[1])
+        .collect::<Vec<_>>();
+    let q = m.run(&args, 1);
+    let ticket = text(&q["confirmations"][0]["id"]);
+    let hit = std::cell::Cell::new(false);
+    let r = Selection {
+        home: &m.home,
+        source: &m.host,
+        key: macaron_cli::archive::key,
+        sync: ids.first().copied().unwrap_or(""),
+    }
+    .projects(
+        &ids,
+        (None, false),
+        &[],
+        || {
+            Client::connect_capture(LastScan {
+                host: StdioServer::spawn(&m.program, &m.host).ok()?,
+                store: &m.store,
+                hit: &hit,
+            })
+            .ok()
+        },
+        &[(ticket, "mask")],
+        None,
+    );
+    assert!(hit.get() && r.is_none());
+    let journal = m.home.join(".macaron/publication.journal");
+    assert_eq!(points(&journal), [7, 2]);
+    let files_before = files(&m.store);
+    let decoded = files_before
+        .iter()
+        .filter_map(|(p, b)| Some((p, serde_json::from_slice::<Value>(b).ok()?)))
+        .collect::<Vec<_>>();
+    let (path, dir) = decoded
+        .iter()
+        .find(|(_, v)| v["batches"].is_array())
+        .unwrap();
+    let old = dir["batches"][0]["changed"].as_array().unwrap();
+    assert_eq!(old.len(), if window == "objects" { 1 } else { 2 });
+    // Recreate the durable prefix before the error was reported. These are
+    // synthetic Macaron files only. No host persistence is opened.
+    if window != "failed" {
+        let raw = fs::read(&journal).unwrap();
+        fs::write(&journal, &raw[..raw.len() - 129]).unwrap();
+        assert_eq!(points(&journal), [7]);
+    }
+    if window == "objects" {
+        fs::remove_file(path).unwrap();
+        for (p, v) in &decoded {
+            if v["generation"] == 1 || v["changed"].is_array() {
+                fs::remove_file(p).unwrap();
+            }
+        }
+    }
+    let staged = files(&m.store);
+    let local = Local::open(&m.store).unwrap();
+    assert_eq!(
+        local.get(&Key::Named("backup:first:closed".into())),
+        Err(Error::Missing)
+    );
+    assert!(!staged.values().any(|b| serde_json::from_slice::<Value>(b)
+        .is_ok_and(|v| v["name"].as_str().is_some_and(|s| s.starts_with("device:")))));
+    drop(local);
+    for v in old {
+        let denied = m.run(
+            &["restore", "--snapshot", text(&v["snapshot"]), "--dry-run"],
+            1,
+        );
+        assert!(denied["data"]["snapshotId"].is_null());
+    }
+    if window == "prepared" {
+        let foreign = m.store.join("foreign");
+        fs::write(&foreign, b"unknown").unwrap();
+        mode(&foreign, 0o600);
+        let denied = m.run(&args, 1);
+        assert!(denied.get("confirmations").is_none());
+        assert_eq!(points(&journal), [7]);
+        fs::remove_file(foreign).unwrap();
+        let (claim, raw) = staged
+            .iter()
+            .find(|(_, raw)| {
+                serde_json::from_slice::<Value>(raw).is_ok_and(|v| v[0]["intent"].is_array())
+            })
+            .unwrap();
+        let mut bad: Value = serde_json::from_slice(raw).unwrap();
+        bad[1][0] = json!(bad[1][0].as_u64().unwrap() ^ 1);
+        fs::write(claim, serde_json::to_vec(&bad).unwrap()).unwrap();
+        assert!(m.run(&args, 1).get("confirmations").is_none());
+        assert_eq!(points(&journal), [7]);
+        fs::write(claim, raw).unwrap();
+    }
+    let stale = m.run(
+        &[args.as_slice(), &["--confirm", &answer(&q, 0, "mask")]].concat(),
+        1,
+    );
+    assert_ne!(stale["confirmations"][0]["id"], ticket);
+    assert_eq!(points(&journal), [7, 2]);
+    assert!(files(&m.store) == staged);
+    let saved = m.confirm(&args, "mask");
+    assert_eq!(points(&journal), [7, 2, 7, 0, 4]);
+    let head = current(&m);
+    assert_eq!(head.0, 1);
+    assert_eq!(head.1["batches"].as_array().unwrap().len(), 1);
+    assert_eq!(head.1["receipts"].as_array().unwrap().len(), 1);
+    assert_eq!(head.1["batches"][0]["id"], saved["data"]["batchId"]);
+    let rows = manifests(&m, &saved);
+    assert_eq!(owners(&rows, &free), ["default"]);
+    if window != "objects" {
+        assert_eq!(owners(&rows, &t), std::slice::from_ref(&x));
+    }
+    for v in old {
+        assert!(!head.1.to_string().contains(text(&v["snapshot"])));
+        let denied = m.run(
+            &["restore", "--snapshot", text(&v["snapshot"]), "--dry-run"],
+            1,
+        );
+        assert!(denied["data"]["snapshotId"].is_null());
+    }
+    assert_eq!(m.run(&args, 0)["data"]["changed"], false);
+    assert_eq!(head, current(&m));
+}
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn first_batch_interrupted() {
+    for window in ["failed", "objects", "prepared"] {
+        interrupted_first(window);
+    }
+}
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn first_batch_uncertain() {
+    let tmp = temp();
+    let (m, mut s, a, _) = Machine::new(&tmp.0);
+    add(&mut s, 2, &m.root, &a);
+    m.confirm(&["backup"], "mask");
+    let journal = m.home.join(".macaron/publication.journal");
+    assert_eq!(points(&journal), [7, 0, 4]);
+    let raw = fs::read(&journal).unwrap();
+    fs::write(&journal, &raw[..raw.len() - 129]).unwrap();
+    for (p, b) in files(&m.store) {
+        if serde_json::from_slice::<Value>(&b)
+            .is_ok_and(|v| v["name"].as_str().is_some_and(|s| s.starts_with("device:")))
+        {
+            fs::remove_file(p).unwrap();
+        }
+    }
+    let before = files(&m.store);
+    let denied = m.run(&["backup"], 1);
+    assert!(denied.get("confirmations").is_none());
+    assert_eq!(points(&journal), [7, 0]);
+    assert!(before == files(&m.store));
+}

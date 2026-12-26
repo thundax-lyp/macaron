@@ -96,6 +96,8 @@ pub struct Receipt {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
+    /// Local first batch only. Intent must be synced before entering CAS.
+    LocalPrepared,
     Intent,
     /// Unresolved Git operation, bound to its exact pre-push observation.
     GitIntent(Hash),
@@ -160,6 +162,7 @@ impl History {
             }
             let point = match record[0] {
                 0 => Point::Intent,
+                7 => Point::LocalPrepared,
                 1 => Point::Unknown,
                 2 => Point::Failed,
                 3 => Point::Rejected,
@@ -169,7 +172,15 @@ impl History {
                 _ => return Err(Error::Corrupt),
             };
             match (h.entries.get(&key), point) {
-                (None, Point::Intent | Point::GitIntent(_) | Point::GitPrepared(_)) => (),
+                (
+                    None,
+                    Point::Intent
+                    | Point::GitIntent(_)
+                    | Point::GitPrepared(_)
+                    | Point::LocalPrepared,
+                ) => (),
+                (Some((id, Point::LocalPrepared)), Point::Intent | Point::Failed)
+                    if *id == identity => {}
                 (Some((id, Point::GitPrepared(base))), Point::GitIntent(sent))
                     if *id == identity && *base == sent => {}
                 (Some((id, Point::GitPrepared(_))), Point::Failed | Point::Rejected)
@@ -178,7 +189,10 @@ impl History {
                     if *id == identity
                         && !matches!(
                             p,
-                            Point::Intent | Point::GitIntent(_) | Point::GitPrepared(_)
+                            Point::LocalPrepared
+                                | Point::Intent
+                                | Point::GitIntent(_)
+                                | Point::GitPrepared(_)
                         ) => {}
                 (Some((id, Point::Unknown)), Point::Published(_)) if *id == identity => (),
                 _ => return Err(Error::Corrupt),
@@ -199,6 +213,7 @@ impl History {
         let mut record = [0; SIZE];
         record[0] = match p {
             Point::Intent => 0,
+            Point::LocalPrepared => 7,
             Point::GitPrepared(base) => {
                 record[65..97].copy_from_slice(&base);
                 6
@@ -266,7 +281,7 @@ impl Journal {
             return Err(Error::Truncated);
         }
         match h.point(i)? {
-            Some(Point::GitPrepared(_)) => return Err(Error::Unknown),
+            Some(Point::GitPrepared(_) | Point::LocalPrepared) => return Err(Error::Unknown),
             Some(Point::Rejected) => return Err(Error::Rejected),
             Some(Point::Failed) => return Err(Error::Failed),
             Some(point) => {
@@ -330,6 +345,78 @@ pub(crate) struct Recovery {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Journal {
+    // Never infer non-publication from a missing reference alone. The caller
+    // holds the repository lock and authenticates all staged attempts together.
+    pub(crate) fn recover_local_first(
+        path: &Path,
+        verify: impl FnOnce(&[Hash]) -> bool,
+    ) -> Result<(), Error> {
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        let mut attempts = vec![];
+        let mut pending = None;
+        for (&key, &(identity, point)) in &h.entries {
+            match point {
+                Point::LocalPrepared if pending.is_none() => {
+                    pending = Some(Intent {
+                        key,
+                        identity,
+                        batch: String::new(),
+                    })
+                }
+                Point::Failed => (),
+                _ => return Err(Error::Unknown),
+            }
+            attempts.push(identity);
+        }
+        if !verify(&attempts) {
+            return Err(Error::Unknown);
+        }
+        if let Some(i) = pending {
+            h.append(&mut file, &i, Point::Failed)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn run_local_first(
+        path: &Path,
+        i: &Intent,
+        publish: impl FnOnce(&mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
+    ) -> Result<(), Error> {
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        if h.point(i)?.is_some() || h.entries.values().any(|(_, p)| *p != Point::Failed) {
+            return Err(Error::Unknown);
+        }
+        h.append(&mut file, i, Point::LocalPrepared)?;
+        let mut entered = false;
+        let result = publish(&mut || {
+            if entered {
+                return Err(Failure::Unknown(String::new()));
+            }
+            entered = true;
+            h.append(&mut file, i, Point::Intent)
+                .map_err(|_| Failure::Unknown(String::new()))
+        });
+        match result {
+            Ok(hash) if entered => h.append(&mut file, i, Point::Published(hash)),
+            Err(_) if !entered => {
+                h.append(&mut file, i, Point::Failed)?;
+                Err(Error::Failed)
+            }
+            // Includes a failed Intent sync. Never append over a partial tail.
+            _ => Err(Error::Unknown),
+        }
+    }
+
     pub(crate) fn reconcile(
         path: &Path,
         versions: &[crate::objects::VersionRef],
@@ -376,7 +463,7 @@ impl Journal {
                 }
                 return Err(Error::Unknown);
             };
-            if matches!(point, Point::GitPrepared(_)) {
+            if matches!(point, Point::GitPrepared(_) | Point::LocalPrepared) {
                 return Err(Error::IdentityMismatch);
             }
             if ticket == Some(key) {

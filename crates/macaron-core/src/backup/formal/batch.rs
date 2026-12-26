@@ -25,7 +25,101 @@ struct Change {
 }
 type Captures = BTreeMap<String, Project>;
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Staging {
+    intent: [u8; 32],
+    projects: Vec<(String, String, Uuid)>,
+}
+fn staging_key(id: [u8; 32]) -> Key {
+    Key::Named(format!(
+        "batch-stage:{}",
+        Uuid::from_bytes(id[..16].try_into().unwrap())
+    ))
+}
+
 impl Context<'_> {
+    fn seal(&self, source: [u8; 32], id: [u8; 32], stage: &Staging) -> Option<[u8; 32]> {
+        Some(tag(
+            self.key,
+            &bytes(&("local-first", self.root, source, id, stage)).ok()?,
+        ))
+    }
+    fn retry(
+        &self,
+        store: &Local,
+        name: &str,
+        source: [u8; 32],
+        attempts: &[[u8; 32]],
+    ) -> Option<[u8; 32]> {
+        if attempts.is_empty()
+            || !matches!(store.read_ref(name), Err(Storage::Missing))
+            || !matches!(store.get(&Key::Named(CLOSED.into())), Err(Storage::Missing))
+        {
+            return None;
+        }
+        let intent = Key::Named(INTENT.into());
+        let saved = match store.get(&intent) {
+            Ok(v) => Some(v),
+            Err(Storage::Missing) => None,
+            _ => return None,
+        };
+        let mut expected = None;
+        let mut allowed = vec![intent];
+        for &id in attempts {
+            let key = staging_key(id);
+            let (stage, mac): (Staging, [u8; 32]) = decode(&store.get(&key).ok()?).ok()?;
+            let (sync, native, _) = stage.projects.first()?;
+            if mac != self.seal(source, id, &stage)?
+                || saved.as_ref().is_some_and(|v| v != &stage.intent)
+                || expected
+                    .replace(stage.intent)
+                    .is_some_and(|v| v != stage.intent)
+                || stage.intent
+                    != tag(
+                        self.key,
+                        &bytes(&(INTENT, name, sync, native, self.root.to_str()?)).ok()?,
+                    )
+            {
+                return None;
+            }
+            allowed.push(key);
+            for (sync, native, snapshot) in stage.projects {
+                let marker = restore::marker(&snapshot.to_string());
+                match store.get(&marker) {
+                    Err(Storage::Missing) => continue,
+                    Ok(raw) if saved.is_some() => {
+                        let v: Value = decode(&raw).ok()?;
+                        let version: VersionRef =
+                            serde_json::from_value(v["version"].clone()).ok()?;
+                        if version.snapshot != snapshot.to_string()
+                            || version.dataset != self.dataset
+                            || version.device != self.device.source().id().to_string()
+                        {
+                            return None;
+                        }
+                        let c = Catalog {
+                            format: FORMAT,
+                            sync_id: sync,
+                            native_project: native,
+                            versions: vec![version],
+                        };
+                        restore::check_marker(store, &c, &c.versions[0])?;
+                        verify(
+                            store,
+                            &c.scope(self.dataset, self.device.source().id()),
+                            &c.versions[0],
+                        )?;
+                        allowed.push(marker);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        store.check_staging(&allowed).ok()?;
+        expected
+    }
+
     fn check(&self, sync: &str, native: &str, path: &str) -> Option<()> {
         (self.valid)()?;
         let root = Path::new(path);
@@ -201,11 +295,7 @@ impl Context<'_> {
         } else {
             [0; 32]
         };
-        if generation.is_some() {
-            if store.get(&Key::Named(INTENT.into())).ok()? != intent {
-                return None;
-            }
-        } else if !store.is_empty().ok()? {
+        if generation.is_some() && store.get(&Key::Named(INTENT.into())).ok()? != intent {
             return None;
         }
         let journal = crate::setup::state_path(
@@ -214,6 +304,18 @@ impl Context<'_> {
             "publication.journal",
         )?;
         let missing = absent(&journal).ok()?;
+        let mut retry_intent = None;
+        if generation.is_none() && !store.is_empty().ok()? {
+            if missing || self.dry {
+                return None;
+            }
+            ensure_file(&journal).ok()?;
+            Journal::recover_local_first(&journal, |attempts| {
+                retry_intent = self.retry(store, &name, source_tag, attempts);
+                retry_intent.is_some()
+            })
+            .ok()?;
+        }
         let recovery = if self.dry {
             crate::journal::Recovery::default()
         } else if missing {
@@ -514,6 +616,14 @@ impl Context<'_> {
             changed: vec![],
             partial,
         };
+        if generation.is_none() {
+            let first = &changes.first()?.prepared.intent;
+            match retry_intent {
+                Some(saved) if &saved != first => return None,
+                Some(_) => (),
+                None => bootstrap(store, &name, first, CLOSED).ok()?,
+            }
+        }
         if missing {
             Journal::create(&journal).ok()?;
             #[cfg(unix)]
@@ -527,7 +637,24 @@ impl Context<'_> {
         let publish = |store: &mut Local| -> Option<(ObjectRef, [u8; 32])> {
             if generation.is_none() {
                 let first = &changes.first()?.prepared.intent;
-                bootstrap(store, &name, first, CLOSED).ok()?;
+
+                let stage = Staging {
+                    intent: *first,
+                    projects: changes
+                        .iter()
+                        .map(|change| {
+                            let c = &change.prepared.catalog;
+                            (c.sync_id.clone(), c.native_project.clone(), change.snapshot)
+                        })
+                        .collect(),
+                };
+                let mac = self.seal(source_tag, tx.identity(), &stage)?;
+                put_checked(
+                    store,
+                    staging_key(tx.identity()),
+                    &bytes(&(stage, mac)).ok()?,
+                )
+                .ok()?;
                 put_checked(store, Key::Named(INTENT.into()), first).ok()?;
             }
             for change in changes {
@@ -575,28 +702,32 @@ impl Context<'_> {
             };
             directory::read(store, dataset, device, &reference).ok()?;
             current()?;
-            if generation.is_none() {
-                put_checked(store, Key::Named(CLOSED.into()), &bytes(&root).ok()?).ok()?;
-            }
             Some((root, manifest.sha256))
         };
         let mut staged = None;
-        Journal::run(
-            &journal,
-            &tx,
-            |_| None,
-            |_| {
-                let (root, receipt) =
-                    publish(store).ok_or_else(|| Failure::Failed(String::new()))?;
-                (self.valid)().ok_or_else(|| Failure::Rejected(String::new()))?;
-                store
-                    .compare_exchange(&name, generation, &root.key())
-                    .map_err(Failure::from)?;
-                staged = Some(root);
-                Ok(receipt)
-            },
-        )
-        .ok()?;
+        let commit = |begin: &mut dyn FnMut() -> std::result::Result<(), Failure>| {
+            let (root, receipt) = publish(store).ok_or_else(|| Failure::Failed(String::new()))?;
+            (self.valid)().ok_or_else(|| Failure::Rejected(String::new()))?;
+            begin()?;
+            if generation.is_none() {
+                put_checked(
+                    store,
+                    Key::Named(CLOSED.into()),
+                    &bytes(&root).map_err(|_| Failure::Unknown(String::new()))?,
+                )
+                .map_err(|_| Failure::Unknown(String::new()))?;
+            }
+            store
+                .compare_exchange(&name, generation, &root.key())
+                .map_err(Failure::from)?;
+            staged = Some(root);
+            Ok(receipt)
+        };
+        if generation.is_none() {
+            Journal::run_local_first(&journal, &tx, commit).ok()?;
+        } else {
+            Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(()))).ok()?;
+        }
         let root = staged?;
         let head = store.read_ref(&name).ok()?;
         if head.object != root.key()
