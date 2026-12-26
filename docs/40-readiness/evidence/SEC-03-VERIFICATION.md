@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[Mac 开发断言](#2-2026-12-27-mac-开发验证)与[同版及断源补证](#3-2026-12-27-同版及断源补证)通过，正式验收受阻。覆盖 Local Backup、单会话导出和用于交叉核验的读取、恢复。SEC-03-01、Sync、Skill、真实凭证库和跨实机不在本轮。沿用 [SEL-02 第 4～5 轮](SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重)的旧包及恢复边界、[CFG-03](CFG-03-VERIFICATION.md)的加密 Local 前提。
+[Mac 开发断言](#2-2026-12-27-mac-开发验证)、[同版及断源补证](#3-2026-12-27-同版及断源补证)及 [Mac → Linux 单向专项](#4-2026-12-27-mac-到-linux-加密包)通过，正式验收受阻。覆盖 Local Backup、单会话导出和用于交叉核验的读取、恢复。SEC-03-01、Sync、Skill、真实凭证库和跨实机不在本轮。沿用 [SEL-02 第 4～5 轮](SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重)的旧包及恢复边界、[CFG-03](CFG-03-VERIFICATION.md)的加密 Local 前提。
 
 | 场景 | 环境 | 验收 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -12,7 +12,7 @@
 | SEC-02-01～04 | Mac Local | 受阻 | 两种存储读回、压缩分支偏移和真实继承遮盖包拒写 | 跨端继承历史、Sync |
 | SEC-03-02～04 | Mac CLI | 受阻 | 两种顺序及独立目标确认 | Sync、Skill 和三端正式验收 |
 | SEC-03-05 | Mac CLI | 受阻 | 两种顺序均恢复标题命中而正文安全的同版原文。正文命中仍阻断模型 | 三端正式验收和 Sync |
-| CFG-03-02 | Mac 隔离目标 | 受阻 | 独立凭证、断源续聊及损坏拒写 | 异机实测及独立安全评审 |
+| CFG-03-02 | Mac 隔离目标及 Docker Linux | 受阻 | 包密码和恢复密钥分别离线打开、断源续聊及损坏拒写 | 物理跨机、三端正式验收及独立安全评审 |
 
 ## 2. 2026-12-27 Mac 开发验证
 
@@ -81,3 +81,38 @@ cargo test --locked -p macaron-cli --test credential_handoff encrypted_page -- -
 - SEC-02-01、SEC-02-02。[压缩分支](../../../crates/macaron-core/tests/backup/effective.rs) 按原始合成 JSONL 生成 gzip，解压后送入模拟 RPC，非宿主内部压缩格式。发布 5 条前缀、再加分支 1 条，重开两版。前 5 段索引完全相同。按压缩前原文构造预期，逐条比较完整原始 JSON，重复命中、中文及转义分别按 3、6、6 字节替换，未命中区不变。核对 ordinal、first、消息来源及对象摘要、用户和分支消息索引，降级 0。第 2 节未知依赖隔离和两种存储检查在 CI 中重跑。
 - SEC-02-03、SEC-02-04。[继承包](../../../crates/macaron-cli/tests/projects/single.rs) 通过官方 thread/fork 建立继承，父子分别续写。移走源库后读取默认遮盖包，4 条记录含前缀和分支，两个命中各 8 星，无原值和父线程后续。空白目标及新增 1 条本机历史后各拒绝一次，无确认。拒绝前后分别比较活动和归档线程集合、项目轮次和关联、Macaron 状态及恢复意图，全部不变，基线仍缺失。原有同机续写重试也通过。
 - CFG-03-02。[独立包](../../../crates/macaron-cli/tests/projects/encrypted.rs) 移走来源 HOME、仓库及宿主，在独立传输目录复制 3 包，逐包核对摘要一致并删除原文件。目标另建 HOME、项目、配置、仓库和宿主，凭证库每次重新创建。包密码和包恢复密钥不能解源仓库，仓库两种凭证均不能解包。包恢复密钥通过 verify，包密码可读取三份内容。错误密码、损坏密文、遮盖包及正文风险原文均无新增目标。干净原文确认后按 ID 读取目标和项目归属，重连续聊正文仅 1 次，重启后列出该 ID。真实物理传输、跨端与系统凭证库不计通过。
+
+## 4. 2026-12-27 Mac 到 Linux 加密包
+
+### 版本与验证条件
+
+[CFG-03-02](../ACCEPTANCE-MATRIX.md#cfg-03-02)，TEST-02。第 3 节补证版 1835450a3ed61970f18f15ec0990ee1ce1932d37 相对 8ecf488 的只读自审通过。首次独审未发现实现问题，要求补充跨系统隔离读回。结束审查后仅执行 Mac → Docker Linux 一组专项。本轮只更新文证，生产代码仍为 8ecf488，源码和测试摘要同第 3 节。
+
+| 项目 | Mac 来源 | Linux 目标 |
+|---|---|---|
+| 环境 | macOS 26.5.1 arm64，指定 Codex 0.180.0 | Docker Ubuntu 24.04.5 aarch64，非特权 ubuntu 用户，Codex 0.180.0，不设 MACARON_HEADLESS_SHELL |
+| 独立构建 | Rust 1.99.1，debug macaron 摘要同第 2 节 | Rust 1.99.1，debug macaron SHA-256 为 21d99595962578364ce0e118539de1d7c5fc1dd0b40058d36d0df392210a6cd4 |
+| projects 测试可执行文件 SHA-256 | 0db925e2af2266b7ebdd7f710a34f0a7f3192dc22e45f66cea0a629a24d90e6e | ab6ec7f48a70805be0117c24877891d256c3b40444302d9a48eaa9fdeed77955 |
+| 传输前后文件 | 私有权限 0600，6822 字节 | 私有权限 0600，6822 字节 |
+
+两端包 SHA-256 均为 f00cac80632d3609d4262277eda688efaf8aa54a2fbd322d3fbdc33c7f942cee。来源用正式加密 Local、单个合成线程和一次问答，选择已确认的干净原文。目标无来源挂载，未传仓库、HOME、宿主、授权记录或凭证库。Linux 从源码独立构建，使用相同的合成凭证输入别名，每个命令均新建空内存凭证库。只传加密包、非秘密映射参数和验证指令。运行时所有 HOME、CODEX_HOME、项目、存储均为本轮新建，官方宿主仅经 stdio RPC 访问。
+
+### 执行与复跑
+
+1. Mac 工作区确认无差异，从根目录以 git archive HEAD 输出源码到 Linux 独立临时目录，归档 SHA-256 为 e82486a36109b94cf7039b3a85489fcb750dcc9eff5077fcc9cb2a0c5bb2484d。两端分别进入 crates 运行 `cargo test --locked -p macaron-cli --test projects --no-run`，Mac 加 --offline。Linux 初次离线缺 quick-xml，切换到隔离 CARGO_HOME 和独立 target，按锁文件取依赖后成功。编译不计用例。
+2. Mac 按第 2 节环境设置独占 TMPDIR，运行 `cargo test --locked --offline -p macaron-cli --test projects representation_sealed -- --ignored`。在 [来源用例](../../../crates/macaron-cli/tests/projects/encrypted.rs) 清理前将 transfer/first 另存为私有包，用 cmp 比对。初次取件用了 zsh 特殊变量 path，cp 未执行，该次不计。换新临时目录复跑 1 通过、28 过滤。确认来源根已移除，再经 docker exec -i 传入密文，复核两端摘要及目标不存在来源路径。
+3. Linux 临时 Node 24.19.0 ES 模块按下表驱动实际入口。调用 projects 的 `--ignored --exact offline::restore::encrypted::driver --nocapture`，按 Machine::vault 传 VAULT_ARGS、FIXTURE_KIND、EXPECTED_STATUS，逐个核对 JSON 与退出码。包密码用 package，包恢复密钥用 rescue，仓库两项用 password、recovery，错误项用 wrong。解包、读取及反向恢复均在命令前加 `strace -qq -f -e trace=connect -e inject=connect:error=ENETUNREACH -o /dev/null`，阻断这些进程的 connect，不落跟踪日志。另用实际 Linux CLI 初始化目标 Local 并绑定全新项目。仅续聊使用本机回环合成模型。未改容器网络或其他任务环境。
+4. 目标专项 1 组通过，13 次 driver 分派和 4 次实际配置、绑定 CLI 调用均符合预期。独立验证模块只输出计数、摘要与判定，退出 0。验证使用临时编排，复跑需按本节操作重建目标，重新导出的密文随机，比较同一次传输的两端摘要。
+
+### 逐项实测与写入读回
+
+| 方向 | 操作及独立预期 | 读回 |
+|---|---|---|
+| 正向 | 尚无本机配置时，两种包凭证分别执行 verify --source 和 thread read --source，均追加 --unlock | 各自验证 1 个线程、2 条记录、0 个资源。检查 original、encrypted、queryOnly 和密文摘要。逐条比对合成问答与来源预置值，完整读取 JSON 摘要相同 |
+| 反向 | 错误密码、仓库密码、仓库恢复密钥、末字节翻转后用包恢复密钥验证 | 4 次均退出 1，无目标配置生成 |
+| 反向 | 目标建好后分别用错误密码、仓库恢复密钥和损坏包尝试映射恢复 | 3 次拒绝，均无确认。每次 RPC 重查活动与归档列表均为 0/0，目标 .macaron 及 Local 全部文件相对路径和内容摘要不变 |
+| 正向 | 对完好包用包密码预览，明确确认映射恢复，重启 App Server 按 ID 读取、续聊，再重启 | prepared 为真，association 为 verified。目标项目匹配，原生关联 1 条。模型仅收 1 次请求，原问题、原回答、新问题各出现 1 次。完成后活动及归档为 1/0，ID 一致，新回合 1 条且包含新增问答，关联仍为 1 条 |
+
+Mac 根目录 pnpm check:repo 和 pnpm run ci 均退出 0。Rust 260 通过（含 publication::reopen 子进程 1），34 忽略，0 失败，第 2 节列出的 5 个目标各 0 测试。TS 分别 6、9、17 通过。Linux 仅本专项，不运行其他平台组合或 Chromium。
+
+结论仅覆盖该单向、纯文本、隔离凭证库的开发专项。容器与来源共用物理 Mac，不计物理异机、M1 正式通过或全量平台组合。未验证真实系统凭证库、跨端媒体、Windows、同步回源或独立安全评审。
