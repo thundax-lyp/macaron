@@ -82,6 +82,16 @@ pub(crate) fn expected(
         }
         result["git"] = v.clone();
     }
+    if let Some(v) = c.get("s3") {
+        let endpoint = crate::s3::Endpoint::parse(v).ok()?;
+        if c.get("git").is_some()
+            || endpoint.anchor(target.parent()?) != target
+            || result["encrypted"] != false
+        {
+            return None;
+        }
+        result["s3"] = v.clone();
+    }
     Some(result)
 }
 pub(crate) fn state_path(dir: &Path, c: &Value, name: &str) -> Option<std::path::PathBuf> {
@@ -103,7 +113,7 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
 pub const INPUT_REQUIRED: &str = "请通过本机凭证页面解锁或创建加密仓库。";
 #[derive(Default)]
 pub struct Preview {
-    pub git: Option<crate::git::Endpoint>,
+    pub remote: Option<crate::remote::Endpoint>,
     pub encrypted: bool,
     pub input: Option<crate::vault::Input>,
     pub existing: Option<Uuid>,
@@ -327,13 +337,14 @@ fn configure_inner(
     if switching && preview.is_none() {
         return Err(STALE);
     }
-    let endpoint = preview.as_ref().and_then(|p| p.git.as_ref()).cloned();
+    let endpoint = preview.as_ref().and_then(|p| p.remote.as_ref()).cloned();
     if requested.is_some()
         && target.parent() == Some(home)
         && endpoint.is_none()
         && target.file_name().is_some_and(|n| {
-            n.to_string_lossy()
-                .strip_prefix(".macaron-git-")
+            let name = n.to_string_lossy();
+            name.strip_prefix(".macaron-git-")
+                .or_else(|| name.strip_prefix(".macaron-s3-"))
                 .is_some_and(|suffix| {
                     suffix.len() == 64 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
                 })
@@ -356,10 +367,10 @@ fn configure_inner(
         if crate::local::overlap(target, source) {
             return Err(STATE);
         }
-        let g = crate::git::GitStore::connect(endpoint.as_ref().ok_or(STATE)?)?;
+        let g = crate::remote::Store::connect(endpoint.as_ref().ok_or(STATE)?)?;
         if !absent(target)? {
             let (anchor, _) = checked_target(home, source, target)?;
-            if !matches!(crate::storage::probe(&anchor).map_err(|_|STATE)?,crate::storage::Repository::Plain(id) if Some(id)==g.dataset)
+            if !matches!(crate::storage::probe(&anchor).map_err(|_|STATE)?,crate::storage::Repository::Plain(id) if Some(id)==g.dataset())
             {
                 return Err(STATE);
             }
@@ -368,7 +379,7 @@ fn configure_inner(
     } else {
         None
     };
-    let probe_root = git.as_ref().map_or(target, |g| g.view.as_path());
+    let probe_root = git.as_ref().map_or(target, |g| g.view());
     let (mut local, guard) = checked_target(home, source, probe_root)?;
 
     target.to_str().ok_or(UNSAFE)?;
@@ -414,16 +425,19 @@ fn configure_inner(
             .map_err(|_| STATE)?
             .bindings();
         Ok(Outcome::Saved(
-            json!({"configured":true,"storage":if c.get("git").is_some(){"git"}else{"local"},"repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
+            json!({"configured":true,"storage":if c.get("s3").is_some(){"s3"}else if c.get("git").is_some(){"git"}else{"local"},"repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
     if let (Some(c), Some((_, dataset, id))) = (&saved, previous) {
         if !switching {
-            if requested.is_some() && c.get("git").cloned() != endpoint.as_ref().map(|e| json!(e)) {
+            if requested.is_some()
+                && c.get("git").or_else(|| c.get("s3")).cloned()
+                    != endpoint.as_ref().map(|e| json!(e))
+            {
                 return Err(STATE);
             }
-            if c.get("git").is_some() {
-                crate::git::GitStore::configured(c)?;
+            if c.get("git").is_some() || c.get("s3").is_some() {
+                crate::remote::Store::configured(c)?;
             }
             if requested.is_some() && c["encrypted"] != encrypted
                 || answer.is_some()
@@ -498,7 +512,7 @@ fn configure_inner(
             stamp(target)?
         ]);
         if let Some(g) = &git {
-            plan = json!(["git-v1", plan, g.base, endpoint]);
+            plan = json!(["git-v1", plan, g.base(), endpoint]);
         }
         Ok(format!("{time}-{:x}", Sha256::digest(plan.to_string())))
     };
@@ -533,8 +547,7 @@ fn configure_inner(
             local
                 .initialize_empty(&guard, &object, &bytes)
                 .map_err(|_| STATE)?;
-            g.publish("repository")
-                .map_err(|_| "Git 初始化未确认，请重读目标，禁止盲目重发。")?;
+            g.initialize()?;
         }
         let new = absent(target)?;
         if new {
@@ -567,7 +580,7 @@ fn configure_inner(
     let mut c = config(first, target, target_id, dataset, id);
     c["encrypted"] = json!(encrypted);
     if let Some(e) = endpoint {
-        c["git"] = json!(e);
+        c[e.name()] = json!(e);
     }
     // Only the original dataset uses the unsuffixed v2 files.
     let comparison = comparison_path(&dir, &c).ok_or(STATE)?;

@@ -92,9 +92,10 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         return credentials::run(req);
     }
     if req.options.contains_key("non-interactive")
-        && req.options.get("storage").is_some_and(|v| {
-            v[0] == "s3" || (v[0] == "git" && req.options["repository"][0].starts_with("http://"))
-        })
+        && req
+            .options
+            .get("storage")
+            .is_some_and(|v| v[0] == "git" && req.options["repository"][0].starts_with("http://"))
     {
         return Err(macaron_core::credential::MISSING);
     }
@@ -107,10 +108,48 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
     let output = opts.contains_key("json");
     let dry = opts.contains_key("dry-run");
     let git = opts.get("storage").is_some_and(|v| v == &["git"]);
-    let backend = if git { "Git" } else { "Local" };
+    let s3 = opts.get("storage").is_some_and(|v| v == &["s3"]);
+    let backend = if s3 {
+        "S3"
+    } else if git {
+        "Git"
+    } else {
+        "Local"
+    };
     let mut endpoint = None;
     let anchor;
-    let target = if git {
+    let target = if s3 {
+        if encrypted
+            || opts.get("confirm").is_some_and(|v| v.len() != 1)
+            || !opts.keys().all(|k| {
+                matches!(
+                    *k,
+                    "storage"
+                        | "bucket"
+                        | "region"
+                        | "endpoint"
+                        | "prefix"
+                        | "encrypted"
+                        | "json"
+                        | "non-interactive"
+                        | "confirm"
+                        | "dry-run"
+                )
+            })
+        {
+            return Err("S3 当前仅支持明文仓库。");
+        }
+        let get = |k: &str| opts.get(k).map_or("", |v| v[0]);
+        let e = macaron_core::s3::Endpoint::new(
+            get("bucket"),
+            get("region"),
+            get("endpoint"),
+            get("prefix"),
+        )?;
+        anchor = e.anchor(&home);
+        endpoint = Some(macaron_core::remote::Endpoint::S3(e));
+        Some(anchor.as_path())
+    } else if git {
         if encrypted
             || opts.get("confirm").is_some_and(|v| v.len() != 1)
             || !opts.keys().all(|k| {
@@ -134,7 +173,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
             opts.get("branch").map_or("", |v| v[0]),
         )?;
         anchor = e.anchor(&home);
-        endpoint = Some(e);
+        endpoint = Some(macaron_core::remote::Endpoint::Git(e));
         Some(anchor.as_path())
     } else if output
         && opts
@@ -170,7 +209,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
         "推荐加密。明文存储即使默认遮盖，也可能暴露敏感内容。"
     };
     let mut preview = setup::Preview {
-        git: endpoint,
+        remote: endpoint,
         encrypted,
         ..Default::default()
     };
@@ -202,7 +241,9 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
     };
     let action = preview.existing.map_or_else(
         || {
-            if git {
+            if s3 {
+                "初始化空 S3 专用桶或前缀".to_owned()
+            } else if git {
                 "初始化空 Git 专用仓库".to_owned()
             } else {
                 "初始化空目录".to_owned()

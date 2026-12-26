@@ -39,4 +39,8 @@ pub mod setup;
 pub mod credential;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod git;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod remote;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod s3;
 pub mod vault;

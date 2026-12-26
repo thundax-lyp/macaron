@@ -74,10 +74,10 @@ struct Verified {
     data: crate::redaction::Opened,
 }
 impl Replica<'_> {
-    fn open(&self, dir: &Path) -> Option<(Local, Option<crate::git::GitStore>)> {
+    fn open(&self, dir: &Path) -> Option<(Local, Option<crate::remote::Store>)> {
         let c = read_setup(&dir.join("setup.json")).ok()?;
         if c["target"].as_str().map(Path::new) == Some(self.root) {
-            if let Some(g) = crate::git::GitStore::configured(&c).ok()? {
+            if let Some(g) = crate::remote::Store::configured(&c).ok()? {
                 return Some((g.snapshot(self.snapshot)?, Some(g)));
             }
         }

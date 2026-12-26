@@ -403,6 +403,8 @@ fn guide(prefix: &str) {
     setup --storage local --path <绝对路径> --credentials --vault-action <remember|change|forget>
     或用专用 Git 明文仓库，HTTPS 先用同目标 --credentials 验证授权，禁止在 URL 中写凭证。
     setup --storage git --repository <https://地址或file:///私有目录.git> [--branch main] --encrypted false
+    或用 S3 专用桶或前缀。先用 --credentials 在本机页面输入访问键 ID 和密钥（以冒号分隔），再用同一目标配置明文仓库。
+    setup --storage s3 --bucket <桶> --region <区域> [--endpoint <地址>] [--prefix <专用前缀>] [--credentials | --encrypted false]
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
     核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
     }
@@ -453,7 +455,7 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask，离线 verify --source <包>。单项目 Local 或 Git：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask，离线 verify --source <包>。单项目 Local、Git 或 S3：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
             "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
             #[cfg(any(unix, windows))]

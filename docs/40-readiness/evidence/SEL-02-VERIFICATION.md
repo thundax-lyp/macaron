@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 2 节](#2-2026-12-27-mac-开发验证)覆盖明文 Local 已发布版本到 CLI 明文包的 Mac 开发子集。三端正式验收受阻。
+[第 5 节整合复验](#5-2026-12-27-s3-主线整合)覆盖明文 Local 已发布版本到 CLI 明文包的 Mac 开发子集。三端正式验收受阻。
 
 | 场景编号 | 实测范围 | 验收状态 | 待补 |
 |---|---|---|---|
@@ -91,3 +91,19 @@ cargo test --locked -p macaron-cli --test projects offline::restore::media_round
 两组交叉成功前后、续写后拒写前后分别比较项目分页成员、线程轮次、原生关联、配置和两类回执。续写后各有原成员和新增目标各 1，原成员未变，目标关联各 1，设备基线始终缺失。仅证明同版可核实目标的双向去重；缺少联合摘要的既有回执不跨入口猜测复用，仍需保留原目标。三端正式验收未执行。
 
 本轮调试 CLI SHA-256 为 a838327835728081ee667bb50529d6a82bbaafda823623d3a8790bb079e1521a。pnpm check:repo 与 pnpm run ci 退出 0。Rust 257 通过、25 忽略、5 组零测试同第 2 节，TypeScript 9、17、6 通过，均 0 失败。
+
+## 5. 2026-12-27 S3 主线整合
+
+第 4 节返修提交 b19101553512b75c853a43a0498e3fcf5d71be1e 整合 #70 主线 264f35e924b8c99921f61a95d032384b60c09ec9。保留两套测试注册、BKP-01 的双方证据及缺口。复核参数表、帮助、远端存储分派和恢复路径。正式恢复经 remote::Store 选择 Git 或 S3，固定版本导出仍限明文 Local。相对新 main 的新增量为生产 768、测试 777，共 1545 行。
+
+被测 crates 树 823b94db35454326376804c099959cbff12a0b7e，调试 macaron SHA-256 为 76b3c480e34fa8eeac01b3b9e22b8da5d5a61884fb68c0a28eb570f6f28a157e。沿用第 2 节 Mac 环境。专项 PATH 首项为指定 0.180.0 所在目录，另设临时 CODEX_HOME。MACARON_RUSTFS 指向独立下载并校验的 RustFS 1.0.7，程序 SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef，与 [S3 隔离服务](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27)一致。仅本机动态回环服务、临时桶和合成凭证。
+
+根目录 pnpm check:repo、pnpm run ci 退出 0。Rust 258 通过、30 忽略、0 失败，5 组零测试同第 2 节。TypeScript 9、17、6 通过，0 失败。在 crates 执行以下补测。
+
+```sh
+cargo test --locked -p macaron-core --lib single_pack
+cargo test --locked -p macaron-core --lib s3:: -- --include-ignored --test-threads=1
+cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip ::driver --skip project_hundred --test-threads=1
+```
+
+分别 2、3、21 通过，0 失败，过滤 25、24、4。reopen 子进程另两次各 1 通过，driver 由父用例驱动；未跑百线程容量。复验 SEL-02-01～02、BKP-01-02、SEC-02-03～04，逐项预期与读回同第 2～4 节。两个跨入口顺序仍各创建及注入一次，续写后拒绝再次引入，成员、回执和基线对照一致。S3 条件发布、命名空间、故障样本与 [s3_restore](../../../crates/macaron-cli/tests/projects/s3.rs) 通过，另覆盖 Local、加密、Git 与媒体回归。未测真实云服务或三端正式验收。
