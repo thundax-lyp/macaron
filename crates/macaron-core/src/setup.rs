@@ -77,17 +77,14 @@ pub(crate) fn expected(
     result["encrypted"] = json!(c["encrypted"].as_bool()?);
     if let Some(v) = c.get("git") {
         let endpoint = crate::git::Endpoint::parse(v).ok()?;
-        if endpoint.anchor(target.parent()?) != target || result["encrypted"] != false {
+        if endpoint.anchor(target.parent()?) != target {
             return None;
         }
         result["git"] = v.clone();
     }
     if let Some(v) = c.get("s3") {
         let endpoint = crate::s3::Endpoint::parse(v).ok()?;
-        if c.get("git").is_some()
-            || endpoint.anchor(target.parent()?) != target
-            || result["encrypted"] != false
-        {
+        if c.get("git").is_some() || endpoint.anchor(target.parent()?) != target {
             return None;
         }
         result["s3"] = v.clone();
@@ -388,7 +385,6 @@ fn configure_inner(
             || !e.separate(&dir)
             || !e.separate(target)
             || e.anchor(home) != target
-            || preview.as_ref().is_some_and(|p| p.encrypted)
         {
             return Err(STATE);
         }
@@ -401,8 +397,7 @@ fn configure_inner(
         let g = crate::remote::Store::connect(endpoint.as_ref().ok_or(STATE)?)?;
         if !absent(target)? {
             let (anchor, _) = checked_target(home, source, target)?;
-            if !matches!(crate::storage::probe(&anchor).map_err(|_|STATE)?,crate::storage::Repository::Plain(id) if Some(id)==g.dataset())
-            {
+            if !crate::remote::identical(&anchor, &open(g.view())?) {
                 return Err(STATE);
             }
         }
@@ -502,7 +497,7 @@ fn configure_inner(
             Some(id)
         }
         Repository::Locked if encrypted => {
-            ensure_files(target)?;
+            ensure_files(probe_root)?;
             let r = local.read_ref("repository").map_err(|_| STATE)?;
             let crate::storage::Key::Named(name) = r.object else {
                 return Err(STATE);
@@ -568,7 +563,8 @@ fn configure_inner(
     if encrypted {
         let input = input.ok_or(INPUT_REQUIRED)?;
         if existing.is_some() {
-            input.check(&local, dataset)?
+            input.check(&local, dataset)?;
+            bytes = local.get(&object).map_err(|_| STATE)?;
         } else {
             bytes = input.enroll(dataset)?
         }

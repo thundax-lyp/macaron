@@ -74,6 +74,7 @@ fn git_restore() {
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     let backup = ["backup", "--project", &sync];
     let mut snapshots = vec![];
+    let mut first = String::new();
     for (i, msg) in ["FIRST_RST", "SECOND_RST"].into_iter().enumerate() {
         turn(&mut s, 3 + i as u64, &id, msg);
         let pending = a.run(&backup, 1);
@@ -84,6 +85,9 @@ fn git_restore() {
         ));
         if i == 0 {
             token = interrupt_before_push(&a, &repo.0, &tmp.0, &journal, &backup, &token);
+        }
+        if i == 0 {
+            first = token.clone();
         }
         let confirmed = [&backup[..], &["--confirm", &token]].concat();
         let r = if i == 0 {
@@ -133,6 +137,13 @@ fn git_restore() {
         let remote: Value =
             serde_json::from_str(&git(&repo.0, &["show", &format!("main:{reference}")])).unwrap();
         assert_eq!(remote["version"], i + 1);
+        if i == 1 {
+            let head = git(&repo.0, &["rev-parse", "main"]);
+            let old = a.run(&[&backup[..], &["--confirm", &first]].concat(), 0);
+            assert_eq!(old["data"]["snapshotId"], snapshots[0]);
+            assert_eq!(old["data"]["publicationStatus"], "verified");
+            assert_eq!(git(&repo.0, &["rev-parse", "main"]), head);
+        }
         snapshots.push(snap);
     }
     assert_ne!(snapshots[0], snapshots[1]);
@@ -163,7 +174,15 @@ fn git_restore() {
         b.run(&args[..5], 1);
         let q = b.run(&args, 1);
         assert_eq!(q["data"]["messages"], (i + 1) * 2);
+        let ticket = answer(&q, 0, "restore");
+        b.budget_gate(|| b.run(&[&args[..], &["--confirm", &ticket]].concat(), 1));
         let done = b.confirm(&args, "restore");
+        let retry = b.without_budget(|| b.confirm(&args, "restore"));
+        assert_eq!(
+            retry["data"]["targetThreadId"],
+            done["data"]["targetThreadId"]
+        );
+        assert_eq!(retry["data"]["reused"], true);
         let target = &done["data"]["targetThreadId"];
         assert!(target.is_string() && target != &id);
         let mut host = b.start();

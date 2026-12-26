@@ -31,7 +31,30 @@ impl ProjectRestore<'_> {
     fn discover(&self, config: &Value) -> Option<Vec<Selection>> {
         private(self.root).ok()?;
         ensure_files(self.root).ok()?;
-        let store = Local::repository(self.root, &self.home.join(".macaron"))?;
+        let dir = self.home.join(".macaron");
+        let remote = if config["target"].as_str().map(Path::new) == Some(self.root) {
+            crate::remote::Store::configured(config).ok()?
+        } else {
+            None
+        };
+        let (store, root) = if let Some(g) = &remote {
+            if !crate::remote::identical(
+                &Local::open(self.root).ok()?,
+                &Local::open(g.view()).ok()?,
+            ) {
+                return None;
+            }
+            let store = if let Some(id) = self.snapshot {
+                g.snapshot(id, &dir, config)?
+            } else {
+                let (mut local, _guard) = g.device(Uuid::parse_str(self.device?).ok()?).ok()?;
+                local.attach(&dir, config).ok()?;
+                local
+            };
+            (store, g.view())
+        } else {
+            (Local::repository(self.root, &dir)?, self.root)
+        };
         let dataset = config["dataset"].as_str()?;
         let (key, bytes_expected) = metadata_key(dataset)?;
         let r = store.read_ref("repository").ok()?;
@@ -45,7 +68,7 @@ impl ProjectRestore<'_> {
         let mut selection = Vec::new();
         // Local has no index of devices. Names are only discovery hints.
         // Reopen the hashed reference and validate its entire catalog.
-        for entry in std::fs::read_dir(self.root).ok()? {
+        for entry in std::fs::read_dir(root).ok()? {
             let entry = entry.ok()?;
             let name = entry.file_name();
             let name = name.to_str()?;
@@ -159,6 +182,9 @@ impl ProjectRestore<'_> {
                     index: selected_index,
                 });
             }
+        }
+        if remote.is_some_and(|g| !g.still_current()) {
+            return None;
         }
         Some(selection)
     }
@@ -421,6 +447,14 @@ impl ProjectRestore<'_> {
         let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
+        if self.root == local && (config.get("git").is_some() || config.get("s3").is_some()) {
+            data["storage"] = json!(if config.get("git").is_some() {
+                "git"
+            } else {
+                "s3"
+            });
+            data["warning"] = json!("按选定远端来源复核，访问失败或版本变化时停止写入。");
+        }
         if let [source] = sources.as_slice() {
             data["recommendedRoot"] = json!(source)
         }
@@ -621,6 +655,9 @@ impl ProjectRestore<'_> {
                     )
                 })
                 .flatten();
+            if let Some(capacity) = response.as_ref().and_then(|r| r["data"].get("capacity")) {
+                result["capacity"] = capacity.clone();
+            }
             if let Some(r) = response.as_ref().filter(|r| r["success"] == true) {
                 result["association"] = r["data"]["association"].clone();
                 result["listed"] = r["data"]["listed"].clone();

@@ -31,7 +31,16 @@ fn rejected(kind: &str) -> &'static str {
         _ => panic!("unknown fixture"),
     }
 }
-fn sample(kind: &str) -> Result<Input> {
+pub(super) fn sample(kind: &str) -> Result<Input> {
+    if kind=="race" {
+        let barrier=PathBuf::from(env::var_os("HOME").unwrap()).join("rotate");
+        fs::write(&barrier,[]).unwrap();
+        for _ in 0..600{
+            if !barrier.exists(){return sample("change");}
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("timed out waiting for rotation")
+    }
     let recovery = STANDARD.encode([71; 32]);
     let password = "synthetic local sample";
     let new = "synthetic changed sample";
@@ -120,7 +129,7 @@ fn driver() {
 }
 impl Machine {
     #[track_caller]
-    fn vault(&self, args: &[&str], kind: &str, code: u8) -> Value {
+    pub(super) fn vault(&self, args: &[&str], kind: &str, code: u8) -> Value {
         let args = [args, &["--json"]].concat();
         let out = Command::new(env::current_exe().unwrap())
             .env_clear()
@@ -406,6 +415,7 @@ fn encrypted_restart() {
         assert!(files(&replica) == damaged);
         assert!(files_for_intent(&b.home).is_empty());
         fs::write(path, data).unwrap();
+        b.budget_gate(||b.vault(&[&args[..],&["--confirm",&yes]].concat(),kind,1));
         let done = b.vault(&apply, kind, 0);
         let target = &done["data"]["targetThreadId"];
         assert!(target.is_string() && *target != id);
@@ -424,7 +434,7 @@ fn encrypted_restart() {
         assert!(files_for_intent(&b.home) == incomplete);
         for _ in 0..2 {
             let token = answer(&b.vault(&args, kind, 1), 0, "restore");
-            let retry = b.vault(&[&args[..], &["--confirm", &token]].concat(), kind, 0);
+            let retry = b.without_budget(||b.vault(&[&args[..], &["--confirm", &token]].concat(), kind, 0));
             assert!(retry["data"]["targetThreadId"] == *target);
             assert!(retry["data"]["operationId"] == done["data"]["operationId"]);
             assert_eq!(retry["data"]["reused"], true);

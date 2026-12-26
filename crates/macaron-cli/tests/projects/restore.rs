@@ -1,5 +1,72 @@
 mod encrypted {
     include!("encrypted.rs");
+    // Identical expectations on macOS, Linux and Windows.
+    #[test]
+    #[ignore = "requires official Codex 0.180.0"]
+    fn sealed_default_batch() {
+        let tmp = Temp(
+            env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string()),
+        );
+        let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
+        let repo = tmp.0.join("vault");
+        private_dir(&repo);
+        a.encrypted(&repo, "create");
+        let sync = a.rebind(&project, "recovery");
+        let free = scope::add(&mut host, 10, &a.root, &Value::Null);
+        scope::add(&mut host, 12, &a.root, &project);
+        drop(host);
+        let backup = ["backup", "--unlock"];
+        let token = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
+        let apply = [&backup[..], &["--confirm", &token]].concat();
+        let saved = a.vault(&apply, "recovery", 0);
+        assert_eq!(saved["data"]["encrypted"], true);
+        assert_eq!(saved["results"].as_array().unwrap().len(), 2);
+        let before = files(&repo);
+        scope::lost_receipt(&a, &repo, &saved, || a.vault(&apply, "recovery", 0));
+        let retry = a.vault(&apply, "recovery", 0);
+        assert_eq!(retry["data"]["changed"], false);
+        assert_eq!(
+            text(&retry["data"]["batchId"]),
+            text(&saved["data"]["batchId"])
+        );
+        let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
+        drop(server);
+        b.encrypted(&repo, "recovery");
+        b.rebind(&target, "recovery");
+        let map = format!("default={}", b.root.display());
+        let args = ["restore", "--project", "default", "--map", &map, "--unlock"];
+        let q = b.vault(&args, "recovery", 1);
+        let permit = answer(&q, 0, "restore");
+        let apply = [&args[..], &["--confirm", &permit]].concat();
+        b.vault(&apply, "wrong-recovery", 1);
+        assert!(b.host_threads().is_empty());
+        let restored = b.vault(&apply, "recovery", 0);
+        assert_eq!(restored["results"][0]["threadId"], free);
+        assert_eq!(restored["results"][0]["association"], "verified");
+        let id = &restored["results"][0]["targetThreadId"];
+        let read = rpc(
+            &mut b.start(),
+            6,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+        );
+        assert_eq!(read["thread"]["projectId"], target);
+        let prior = files_for_intent(&b.home);
+        let again = answer(&b.vault(&args, "recovery", 1), 0, "restore");
+        let retry = b.vault(&[&args[..], &["--confirm", &again]].concat(), "recovery", 0);
+        assert_eq!(retry["results"][0]["targetThreadId"], *id);
+        assert_eq!(retry["results"][0]["reused"], true);
+        assert!(prior == files_for_intent(&b.home));
+        assert!(files(&repo) == before);
+        assert!(saved["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["projectId"] == sync));
+    }
 
     // All three platforms use the same isolated CLI driver and memory vault.
     #[test]
@@ -94,6 +161,25 @@ struct Machine {
     program: PathBuf,
 }
 impl Machine {
+    // Exercise default behavior on a real host with no local budget contract.
+    fn without_budget(&self, run: impl FnOnce() -> Value) -> Value {
+        let path = self.home.join(".macaron/context-budget.json");
+        let saved = path.with_extension("offline");
+        fs::rename(&path, &saved).unwrap();
+        let result = run();
+        fs::rename(saved, path).unwrap();
+        result
+    }
+    fn budget_gate(&self, run: impl FnOnce() -> Value) {
+        let before = files_for_intent(&self.home);
+        let report = self.without_budget(run);
+        let error = report["results"][0]["error"]
+            .as_str()
+            .or_else(|| report["error"].as_str())
+            .unwrap();
+        assert!(error.contains("context-budget.json"));
+        assert!(before == files_for_intent(&self.home));
+    }
     fn run(&self, args: &[&str], code: i32) -> Value {
         self.run_with(&binary(), args, code)
     }
@@ -3047,6 +3133,7 @@ fn restore_chain() {
         let budget = to.home.join(".macaron/context-budget.json");
         let raw = fs::read(&budget).unwrap();
         let old = files_for_intent(&to.home);
+        to.budget_gate(|| to.run(&[&args[..], &["--confirm", &yes]].concat(), 1));
         let cfg = to.host.join("config.toml");
         let initial = fs::read_to_string(&cfg).unwrap();
         for missing in [
@@ -3084,6 +3171,14 @@ fn restore_chain() {
             fs::write(blob, bytes).unwrap();
         }
         let applied = to.run(&apply, 0);
+        assert_eq!(applied["data"]["capacity"]["limit"], 1000000);
+        assert!(applied["data"]["capacity"]["upperBound"].as_u64().unwrap() > 65536 + 8192);
+        let retry = to.without_budget(|| to.confirm(&args, "restore"));
+        assert_eq!(retry["data"]["reused"], true);
+        assert_eq!(
+            retry["data"]["targetThreadId"],
+            applied["data"]["targetThreadId"]
+        );
         let target = applied["data"]["targetThreadId"].clone();
         assert_ne!(target, *thread);
         let policy = if msg == "CHAIN_B_NEW" {

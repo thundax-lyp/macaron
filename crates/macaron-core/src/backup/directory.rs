@@ -32,6 +32,9 @@ pub(super) struct Batch {
     pub changed: Vec<VersionRef>,
     pub covered: std::collections::BTreeMap<String, String>,
     pub partial: bool,
+    // Preserve legacy receipt digests. Old partial batches lack an exact count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<usize>,
 }
 
 impl Catalog {
@@ -180,7 +183,8 @@ pub(super) fn read(
                 }
             }
         }
-        if b.id != v.snapshot
+        if b.skipped.is_some_and(|n| !b.partial || n == 0)
+            || b.id != v.snapshot
             || b.changed.is_empty()
             || ObjectRef::seal(&bytes(b)?) != v.manifest
             || store.get(&v.manifest.key())? != bytes(b)?
@@ -195,4 +199,12 @@ pub(super) fn read(
         return Err(Error::Invalid);
     }
     Ok(d)
+}
+
+#[test]
+fn legacy_partial_receipt_preserves_manifest_bytes() {
+    let raw = br#"{"id":"old","selection":["default"],"dynamic":true,"action":"mask","changed":[],"covered":{},"partial":true}"#;
+    let batch: Batch = decode(raw).unwrap();
+    assert!(batch.partial && batch.skipped.is_none());
+    assert_eq!(bytes(&batch).unwrap(), raw);
 }

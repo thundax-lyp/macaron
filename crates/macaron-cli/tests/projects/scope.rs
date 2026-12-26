@@ -1,5 +1,48 @@
 //! Same assertions on macOS, Linux and Windows using the official 0.180.0 host.
 use super::*;
+pub(super) fn lost_receipt(
+    m: &Machine,
+    store: &Path,
+    saved: &Value,
+    mut retry: impl FnMut() -> Value,
+) {
+    let dir = m.home.join(".macaron");
+    let cfg: Value = serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
+    let other = dir.join(format!("publication.journal-{}", text(&cfg["dataset"])));
+    let journal = if other.exists() {
+        other
+    } else {
+        dir.join("publication.journal")
+    };
+    let full = fs::read(&journal).unwrap();
+    assert_eq!(points(&journal).last(), Some(&4));
+    fs::write(&journal, &full[..full.len() - 129]).unwrap();
+    let before = files(store);
+    for _ in 0..2 {
+        let r = retry();
+        let d = &r["data"];
+        assert_eq!(d["publicationStatus"], "verified");
+        assert_eq!(d["published"], true);
+        assert_eq!(d["complete"], false);
+        assert_eq!(d["enumeration"], "unknown");
+        assert_eq!(d["versions"], saved["data"]["versions"]);
+        assert_eq!(d["changed"], false);
+        assert_eq!(r["success"], saved["success"]);
+        assert_eq!(d["skipped"], saved["data"]["skipped"]);
+        assert_eq!(text(&d["batchId"]), text(&saved["data"]["batchId"]));
+        let rows = d["batchItems"].as_array().unwrap();
+        let expected = saved["results"].as_array().unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for item in expected {
+            assert!(rows.iter().any(|row| row["published"] == true
+                && ["projectId", "threadId", "snapshotId", "queryOnly"]
+                    .iter()
+                    .all(|k| row[*k] == item[*k])));
+        }
+        assert!(fs::read(&journal).unwrap() == full);
+        assert!(before == files(store));
+    }
+}
 fn bind(m: &Machine, s: &mut StdioServer, n: u64) -> (Value, String, PathBuf) {
     let root = m.home.join(n.to_string());
     private_dir(&root);
@@ -16,7 +59,7 @@ fn bind(m: &Machine, s: &mut StdioServer, n: u64) -> (Value, String, PathBuf) {
     );
     (p, text(&b["data"]["syncId"]).into(), root)
 }
-fn add(s: &mut StdioServer, n: u64, root: &Path, p: &Value) -> Value {
+pub(super) fn add(s: &mut StdioServer, n: u64, root: &Path, p: &Value) -> Value {
     let endpoint = responder();
     let id=rpc(s,n,"thread/start",json!({"cwd":root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(s, n + 1, &id, "SCOPE_TEST");
@@ -120,6 +163,16 @@ fn dynamic_and_fixed() {
         &[fixed.as_slice(), &["--confirm", &answer(&q, 0, "mask")]].concat(),
         0,
     );
+    // The fixed batch covers both the unchanged single-project snapshot
+    // and the newly published version. Only the latter is in versions.
+    let mut covered = saved.clone();
+    covered["results"].as_array_mut().unwrap().push(json!({"projectId":x,"threadId":t,"snapshotId":old["data"]["snapshotId"],"queryOnly":false}));
+    lost_receipt(&m, &m.store, &covered, || {
+        m.run(
+            &[fixed.as_slice(), &["--confirm", &answer(&q, 0, "mask")]].concat(),
+            0,
+        )
+    });
     let rows = manifests(&m, &saved);
     assert_eq!(rows.len(), 1);
     assert_eq!(owners(&rows, &u), std::slice::from_ref(&y));
@@ -835,6 +888,9 @@ fn mixed_scan_failures() {
     let r = run(&[(text(&q["confirmations"][0]["id"]), "mask")]);
     assert_eq!(r["success"], false);
     assert_eq!(r["data"]["published"], true);
+    lost_receipt(&m, &m.store, &r, || {
+        run(&[(text(&q["confirmations"][0]["id"]), "mask")])
+    });
     let gaps = r["data"]["gaps"].as_array().unwrap();
     for (sync, reason) in [
         (&blocked[0].1, "Malformed"),
@@ -1262,7 +1318,10 @@ fn batch_representation_orders() {
         let (o, k) = if original_first {
             (m.confirm(&original, "original"), m.confirm(&mask, "mask"))
         } else {
-            let k = m.confirm(&mask, "mask");
+            let token = answer(&m.run(&mask, 1), 0, "mask");
+            let apply = [&mask[..], &["--confirm", &token]].concat();
+            let k = m.run(&apply, 0);
+            lost_receipt(&m, &m.store, &k, || m.run(&apply, 0));
             (m.confirm(&original, "original"), k)
         };
         let version = |r: &Value| {
@@ -2365,5 +2424,39 @@ fn empty_archive() {
             assert_eq!(rows, manifests(&m, &moved));
             assert_eq!(first, manifests(&m, &saved));
         }
+    }
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn root_only_receipt() {
+    let tmp = temp();
+    let (m, mut host, project, sync) = Machine::new(&tmp.0.join("password=SYNTHETIC_ROOT"));
+    let id = add(&mut host, 2, &m.root, &project);
+    drop(host);
+    let args = ["backup", "--project", &sync];
+    let token = answer(&m.run(&args, 1), 0, "mask");
+    let apply = [&args[..], &["--confirm", &token]].concat();
+    let first = m.run(&apply, 0);
+    assert_eq!(first["results"][0]["queryOnly"], true);
+    let before = files(&m.store);
+    let journal = m.home.join(".macaron/publication.journal");
+    let full = fs::read(&journal).unwrap();
+    fs::write(&journal, &full[..full.len() - 129]).unwrap();
+    for repaired in [true, false] {
+        let r = m.run(&apply, 0);
+        let d = &r["data"];
+        assert_eq!(d["publicationStatus"], "verified");
+        assert_eq!(d["snapshotId"], first["data"]["snapshotId"]);
+        if repaired {
+            assert_eq!(d["queryOnly"], 1);
+            assert_eq!(d["batchItems"][0]["threadId"], id);
+            assert_eq!(d["batchItems"][0]["queryOnly"], true);
+        } else {
+            assert_eq!(r["results"][0]["threadId"], id);
+            assert_eq!(r["results"][0]["queryOnly"], true);
+        }
+        assert!(full == fs::read(&journal).unwrap());
+        assert!(before == files(&m.store));
     }
 }

@@ -2,6 +2,16 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[单项目查询限制](REL-02-VERIFICATION.md#23-2026-12-27-单项目查询限制) · REL-02-01、REL-02-05，根路径遮盖与补帧。
+
+[Local 多项目补回执](REL-02-VERIFICATION.md#22-2026-12-27-local-多项目补回执) · REL-02-01、REL-02-05，动态、固定、Default 和部分成功。
+
+[多项目与远端恢复整合](REL-02-VERIFICATION.md#21-2026-12-27-多项目与远端恢复整合) · Mac CLI，加密 Default 与远端范围、日志和撤权复验。
+
+[加密远端完成记录补证](REL-02-VERIFICATION.md#20-2026-12-27-加密远端完成记录补证) · REL-02-01、REL-02-05，Git 和 S3 缺失、错代及修复后独立读回。
+
+[三种存储批次复验](REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验) · Mac CLI，REL-02、REL-01、REL-03、CFG-03，覆盖两种保护模式、未决恢复、条件改密与撤权。
+
 [CFG-03-02 加密包 Mac → Linux](SEC-03-VERIFICATION.md#4-2026-12-27-mac-到-linux-加密包) · 单向离线解锁、损坏拒写与续聊读回。
 
 [同版原文恢复与断源补证](SEC-03-VERIFICATION.md#3-2026-12-27-同版及断源补证) · [原文与遮盖表示](SEC-03-VERIFICATION.md#2-2026-12-27-mac-开发验证) · SEC-01-01～02、SEC-02-01～04、SEC-03-02～05、CFG-03-02 的 Mac Local 复用、授权与加密包断源验证。
@@ -26,7 +36,7 @@
 
 [来源推进复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
 
-[目标策略和缺图复验](RST-04-VERIFICATION.md#10-2026-12-27-目标策略和缺图复验) · [连续换机](RST-04-VERIFICATION.md#9-2026-12-27-连续换机) · macOS CLI 三个独立宿主，含 DEV-01、DEV-02、BND-03、MED-02 开发补证。
+[三后端整合](RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) · [目标策略和缺图复验](RST-04-VERIFICATION.md#10-2026-12-27-目标策略和缺图复验) · [连续换机](RST-04-VERIFICATION.md#9-2026-12-27-连续换机) · macOS CLI 三个独立宿主，含 DEV-01、DEV-02、BND-03、MED-02 开发补证。
 
 [主线整合专项复验](RST-04-VERIFICATION.md#8-2026-12-27-主线整合专项复验) 仅计 macOS 开发补证。
 

@@ -41,9 +41,21 @@ pub(super) fn complete(
     name: &str,
     v: &VersionRef,
 ) -> Option<()> {
+    let Some(proof) = completion(store, scope, name, v)? else {
+        return Some(());
+    };
+    put_checked(store, marker(&v.snapshot), &proof).ok()
+}
+
+pub(super) fn completion(
+    store: &dyn ObjectStore,
+    scope: &Scope,
+    name: &str,
+    v: &VersionRef,
+) -> Option<Option<Vec<u8>>> {
     // Replaying a mask-only legacy receipt must not add a new-format marker.
     if load(store, scope, v).ok()?.publication.is_none() {
-        return Some(());
+        return Some(None);
     }
     let mut c = catalog_at(store, scope, &store.read_ref(name).ok()?).ok()?;
     let generation = c.versions.iter().position(|entry| entry == v)? + 1;
@@ -59,7 +71,7 @@ pub(super) fn complete(
         sync: scope.sync_id.into(),
         native: scope.native_project.into(),
     };
-    put_checked(store, marker(&v.snapshot), &bytes(&proof).ok()?).ok()
+    Some(Some(bytes(&proof).ok()?))
 }
 
 pub(super) fn stage_marker(
@@ -107,7 +119,13 @@ impl Replica<'_> {
         let c = read_setup(&dir.join("setup.json")).ok()?;
         if c["target"].as_str().map(Path::new) == Some(self.root) {
             if let Some(g) = crate::remote::Store::configured(&c).ok()? {
-                return Some((g.snapshot(self.snapshot)?, Some(g)));
+                if !crate::remote::identical(
+                    &Local::open(self.root).ok()?,
+                    &Local::open(g.view()).ok()?,
+                ) {
+                    return None;
+                }
+                return Some((g.snapshot(self.snapshot, dir, &c)?, Some(g)));
             }
         }
         Some((Local::repository(self.root, dir)?, None))
@@ -1215,11 +1233,18 @@ impl Restore<'_> {
         };
         if fresh {
             current()?;
-            let Some(budget) = chain::budget(&client, dir, &p.cwd, &p.items) else {
+            let Some(checked) = chain::budget(&client, dir, &p.cwd, &p.items) else {
                 return Some(
-                    json!({"success":false,"data":data,"error":"容量未知或超限，未创建线程。请核对本机 context-budget.json 与模型、提供方、model_context_window 及压缩阈值，保留归档。"}),
+                    json!({"success":false,"data":data,"error":"容量未知，未创建线程。请核对 ~/.macaron/context-budget.json 与目标模型、提供方和显式 model_context_window，详见 restore --help。归档保留。"}),
                 );
             };
+            let (budget, needed, limit) = &checked;
+            data["capacity"] = json!({"upperBound":needed,"limit":limit});
+            if needed > limit {
+                return Some(
+                    json!({"success":false,"data":data,"error":"上下文容量超限，未创建线程。请核对预算、窗口和压缩阈值，或选择容量足够的模型。归档保留。"}),
+                );
+            }
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
@@ -1246,7 +1271,7 @@ impl Restore<'_> {
                 {
                     return None;
                 }
-                if chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&budget)
+                if chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&checked)
                     || client
                         .restore_rpc(
                             "thread/inject_items",

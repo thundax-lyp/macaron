@@ -416,9 +416,31 @@ impl Context<'_> {
             if b.selection != selection || b.dynamic != all || b.action != policy {
                 return None;
             }
-            return Some(
-                json!({"success":!b.partial,"data":{"encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},"published":true,"changed":false,"batchId":b.id,"versions":b.changed}}),
-            );
+            // A covered project may reuse an earlier representation. Never
+            // substitute the current tip or enumerate the live host here.
+            let mut items = Vec::new();
+            for (id, snapshot) in &b.covered {
+                let c = directory.projects.iter().find(|c| &c.sync_id == id)?;
+                let v = c.versions.iter().find(|v| &v.snapshot == snapshot)?;
+                let saved = load(store, &c.scope(dataset, device), v).ok()?;
+                items.extend(saved.members.iter().map(|m| {
+                    json!({
+                        "projectId":id,"snapshotId":snapshot,"threadId":m.thread,
+                        "published":true,"queryOnly":m.original.is_none()
+                    })
+                }));
+            }
+            let skipped = if b.partial { b.skipped } else { Some(0) };
+            let mut result = json!({"success":!b.partial,"data":{
+                "encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},
+                "published":true,"changed":false,"batchId":b.id,"versions":b.changed,
+                "publicationStatus":"verified","batchItems":items,"skipped":skipped,
+                "complete":false,"enumeration":"unknown"
+            }});
+            if b.partial {
+                result["error"] = json!("原批次仅部分发布，未重新扫描来源。");
+            }
+            return Some(result);
         }
         let client = connect()?;
         let (mut captures, mut gaps) = self.capture(&client, &ids, all)?;
@@ -742,6 +764,7 @@ impl Context<'_> {
             selection,
             changed: vec![],
             partial,
+            skipped: partial.then_some(gaps.len()),
         };
         if generation.is_none() && !retry {
             bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;

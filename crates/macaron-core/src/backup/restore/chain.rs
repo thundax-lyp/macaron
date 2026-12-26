@@ -18,7 +18,7 @@ pub(super) fn budget<T: Transport>(
     dir: &Path,
     cwd: &Path,
     items: &Value,
-) -> Option<Budget> {
+) -> Option<(Budget, u64, u64)> {
     let path = dir.join("context-budget.json");
     ensure_file(&path).ok()?;
     let b: Budget = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
@@ -55,7 +55,7 @@ pub(super) fn budget<T: Transport>(
         Value::Null => b.window,
         threshold => threshold.as_u64()?.min(b.window),
     };
-    (needed <= limit).then_some(b)
+    Some((b, needed, limit))
 }
 
 // A native attachment is only a locator. A private matching handoff and a

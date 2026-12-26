@@ -202,3 +202,120 @@ fn representation_wire_offsets() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+// Private child of the CLI remote evidence tests. The parent obtains the
+// physical files via Git plumbing / signed GET, without either Store adapter.
+// Use only the v1 envelope and codec here, never the publication or restore API.
+#[test]
+#[ignore = "private child of remote proof tests"]
+fn physical_reader() {
+    use crate::objects::ObjectRef;
+    use serde_json::Value;
+    let (files, dataset, device, versions, fault): (
+        std::collections::BTreeMap<String, Vec<u8>>,
+        Uuid,
+        Uuid,
+        Vec<Value>,
+        String,
+    ) = serde_json::from_reader(std::io::stdin()).unwrap();
+    let obj = |key: &str| format!("obj-{:x}", Sha256::digest(json!({"Named":key}).to_string()));
+    let raw = &files[&format!("repository/{}", obj(&dataset.to_string()))];
+    let header: Header = serde_json::from_slice(raw).unwrap();
+    assert_eq!(header.dataset, dataset);
+    let input = Input::parse(
+        json!({"kind":"recovery","secret":STANDARD.encode([71;32])})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    let codec = Codec::new(dataset, &header.unlock(&input).unwrap());
+    let device_files = files
+        .iter()
+        .filter_map(|(path, bytes)| {
+            let name = path.strip_prefix(&format!("{device}/"))?;
+            Some((name, codec.decode(name, bytes).unwrap()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let parse = |raw: &[u8]| serde_json::from_slice::<Value>(raw).unwrap();
+    let name = format!("device:{device}:{:x}", Sha256::digest(dataset.to_string()));
+    let address = codec.address(&format!("ref-{:x}", Sha256::digest(&name)));
+    let reference = parse(&device_files[address.as_str()]);
+    assert_eq!(
+        device_files
+            .keys()
+            .filter(|k| k.starts_with("ref-"))
+            .count(),
+        1
+    );
+    assert!(reference["name"] == name && reference["version"] == versions.len());
+    let fetch = |key: &str| &device_files[codec.address(&obj(key)).as_str()];
+    let latest = reference["target"]["Named"].as_str().unwrap();
+    let raw = fetch(latest);
+    assert!(latest == format!("sha256:{:x}", Sha256::digest(raw)));
+    let catalog = parse(raw);
+    assert_eq!(
+        catalog["versions"].as_array().unwrap().len(),
+        versions.len()
+    );
+    let seals = device_files
+        .values()
+        .filter(|bytes| {
+            serde_json::from_slice::<Value>(bytes)
+                .is_ok_and(|v| v["generation"].is_number() && v["version"]["snapshot"].is_string())
+        })
+        .count();
+    assert_eq!(seals, versions.len() - usize::from(fault == "missing"));
+    let mut result = Value::Null;
+    for (i, saved) in versions.iter().enumerate() {
+        let version = &catalog["versions"][i];
+        assert!(
+            version["dataset"] == json!(dataset)
+                && version["device"] == json!(device)
+                && version["snapshot"] == saved["snapshotId"]
+                && version["manifest"] == saved["manifest"]
+        );
+        let key = format!("published-v1:{}", saved["snapshotId"].as_str().unwrap());
+        let physical = codec.address(&obj(&key));
+        let last = i + 1 == versions.len();
+        if last && fault == "missing" {
+            assert!(!device_files.contains_key(physical.as_str()));
+            continue;
+        }
+        let mut proof = parse(fetch(&key));
+        assert!(
+            proof["version"] == *version
+                && proof["sync"] == catalog["sync_id"]
+                && proof["native"] == catalog["native_project"]
+        );
+        let generation = if last && fault == "mismatch" {
+            i + 2
+        } else {
+            i + 1
+        };
+        assert_eq!(proof["generation"], generation);
+        let seal: ObjectRef = serde_json::from_value(proof["catalog"].clone()).unwrap();
+        let Key::Named(prefix_key) = seal.key() else {
+            unreachable!()
+        };
+        let prefix = fetch(&prefix_key);
+        assert!(ObjectRef::seal(prefix) == seal);
+        let mut expected = catalog.clone();
+        expected["versions"].as_array_mut().unwrap().truncate(i + 1);
+        assert!(parse(prefix) == expected);
+        if last && fault == "valid" {
+            // Authenticated fixture at the same address but with a wrong
+            // generation. Authentication failure would test a different path.
+            proof["generation"] = json!(i + 2);
+            let raw = std::str::from_utf8(fetch(&key)).unwrap().replacen(
+                &format!(r#""generation":{}"#, i + 1),
+                &format!(r#""generation":{}"#, i + 2),
+                1,
+            );
+            assert!(parse(raw.as_bytes()) == proof);
+            let wrong = codec.encode(&physical, raw.as_bytes()).unwrap();
+            result = json!([format!("{device}/{physical}"), wrong]);
+        }
+    }
+    // Only the synthetic locator and encrypted negative fixture enter the pipe.
+    println!("READER {result}");
+}
