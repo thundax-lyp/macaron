@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 20 轮加密远端补证](#20-2026-12-27-加密远端完成记录补证) 复核缺记录与错代停写、第三客户端拒绝恢复和独立目录前缀读回。[第 19 轮 Mac CLI](#19-2026-12-27-三种存储批次复验) 验证三后端明密文、项目恢复与撤权，正式三端验收受阻。此前见 [LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[第 21 轮整合复验](#21-2026-12-27-多项目与远端恢复整合) 覆盖加密 Default、远端范围拒绝、日志与撤权。[第 20 轮加密远端补证](#20-2026-12-27-加密远端完成记录补证) 复核缺记录与错代停写、第三客户端拒绝恢复和独立目录前缀读回。[第 19 轮 Mac CLI](#19-2026-12-27-三种存储批次复验) 验证三后端明密文、项目恢复与撤权，正式三端验收受阻。此前见 [LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
@@ -450,3 +450,25 @@ cargo test -p macaron-cli --test projects remote_proofs -- --ignored --nocapture
 每种异常分别执行 A 原确认、A 无确认预览、C 新恢复预览、C 故障前的恢复确认。A 两次均退出 1、unknown、无确认，未决日志逐字节不变。C 两次均退出 1、无确认，无恢复意图，RPC 读回活动和归档目标合计 0。每组操作前后对照物理引用、全部文件和写入计数，差异均为 0。
 
 Git 夹具为缺失、错代、恢复分别创建一个后继提交，最终提交数 6，其中产品 3、故障夹具 3。S3 夹具直写隔离服务，产品经过计数代理，最终产品 HEAD PUT 仍为 3。独立核对每次夹具写入后的 HEAD 和完整文件集合，未把故障注入计作产品发布。只验证受控中断及重试，未模拟整机断电，不代替正式三端 54 格。
+
+## 21. 2026-12-27 多项目与远端恢复整合
+
+### 范围与版本
+
+REL-02-01～03、REL-02-05，回归 REL-01-01～02、REL-03-01、CFG-03-03。将 #74 基线 05e2732b3e92005b5a2cdfdadfdebdec01957e85 整合到 74a666b9b16057f66f0c4b36e31121f6f3d11a29，被测提交 e84ef80e39abfa92c05efafc006de7aefd9a7a18。相对新基线生产新增 261 行，测试新增 1010 行，分别比估算少 889 行、多 60 行。第 20 轮后增加的 77 行测试覆盖加密 Default、远端范围拒绝和共用夹具。项目发现返回列表前复核远端，单项入口仍要求唯一匹配。Local 多项目及 Default 沿用 #74 的目录与首批日志，远端仍限单项目。
+
+沿用[第 19 轮](#19-2026-12-27-三种存储批次复验)环境、隔离与命令，macOS arm64、Codex 0.180.0、Chrome、Git、RustFS 1.0.7。三个平台业务预期一致，本轮仅 Mac。根目录 pnpm check:repo 和 pnpm run ci 均退出 0。Rust 含子进程 263 通过、69 忽略、0 失败，macaron-app-server lib、macaron main 和三个 doc-tests 为零测试。TypeScript 启动器 6、App 9、Web 17 通过，无失败。
+
+### 宿主与独立读回
+
+在 crates 运行以下两组，另按[第 20 轮](#20-2026-12-27-加密远端完成记录补证)重新构建独立读回程序并运行 remote_proofs。各组存在交叉，不累加。
+
+```sh
+cargo test -p macaron-cli --test projects scope:: -- --ignored --test-threads=3
+cargo test -p macaron-cli --test projects -- --ignored sealed_default_batch sealed_batches git_restore s3_restore retry_pinned_version_after_publication encrypted_project_plan encrypted_restart representation_orders representation_sealed root_mapping project_plan restart --test-threads=4
+```
+
+- scope 首跑及最终各 26 通过，最终 37 过滤。覆盖首批中断、结果未明、切换范围、移动、多根、同机 Default、归档和独立包。第二组 16 通过、47 过滤，含 Git/S3 明密文、来源推进、同版表示和加密项目恢复。两组最终均 0 失败。
+- [加密 Local](../../../crates/macaron-cli/tests/projects/restore.rs) 的命名项目及 Default 各一条，发布两项。重放确认返回原 batchId、changed=false。另一客户端仅选 Default，错误恢复材料下活动和归档列表均空。正确解锁后来源 ID 一致、关联 verified。单独初跑 sealed_default_batch 失败 1 次，准备后 thread/list 实际 0，原断言预期 1。改用 thread/read 按返回 ID 直接核实原生项目，并重新确认，目标 ID 不变、reused=true、恢复意图文件不变。仓库文件与首次发布后逐字节相同。未据此断言未续写目标的列表可见性。
+- [Git 和 S3 加密批次](../../../crates/macaron-cli/tests/projects/s3.rs) 均先尝试 Default 和命名项目加 Default，退出 1、无 results、物理 HEAD 不变。随后单项目改密竞争、旧密码拒绝、新客户端读取、补关联和续写冻结均通过。remote_proofs 2 通过、61 过滤，缺失及错代时两端停写，修复后只补一帧，引用代次及前缀核对同第 20 轮。
+- 按第 19 轮命令另跑 s3::tests、credential_handoff、storage_config、五项媒体及版本专项，分别通过 2、3、25、5，过滤 30、7、0、58，均 0 失败。Git revoked_http_read 在 CI 复核服务拒绝对象读取，S3 恢复专项中撤权后原发布确认失败、无新确认、HEAD 不变。未验证撤回离线副本。未扩展远端多项目发布，未覆盖真实云、整机断电、跨版本实机和正式三端 54 格。Readiness 保留部分实现、验收受阻。
