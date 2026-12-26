@@ -2308,3 +2308,6 @@ fn media_pair(previous: Option<String>) {
     assert!(files_for_intent(&a.home).is_empty());
     assert_eq!(head(), tip);
 }
+
+#[path = "single.rs"]
+mod single;

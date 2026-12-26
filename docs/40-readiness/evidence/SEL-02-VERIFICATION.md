@@ -1,0 +1,56 @@
+# SEL-02 单会话可移植副本验收证据
+
+[需求](../../10-requirements/REQUIREMENTS.md#req-sel-02) · [验收矩阵](../ACCEPTANCE-MATRIX.md#sel-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+[第 2 节](#2-2026-12-27-mac-开发验证)覆盖明文 Local 已发布版本到 CLI 明文包的 Mac 开发子集。三端正式验收受阻。
+
+| 场景编号 | 实测范围 | 验收状态 | 待补 |
+|---|---|---|---|
+| SEL-02-01 | 单成员和共享图片、断源核验与重复引入 | 受阻 | 三端，工具混合历史及更大包 |
+| SEL-02-02 | 未选成员保留和单会话 Sync 拒绝 | 受阻 | 三端及项目部分覆盖组合 |
+| BKP-01-02 | 改名、追加、两版导出与两种顺序 | 受阻 | 三端，安全追加未实现 |
+| SEC-02-03 | 同机遮盖版和续写后重试 | 受阻 | 三端，其他入口 |
+| SEC-02-04 | 空白目标查询，恢复和单会话 Sync 拒绝 | 受阻 | 三端及项目级 Sync |
+
+## 2. 2026-12-27 Mac 开发验证
+
+### 版本与验证条件
+
+- 基线 31d1c61286d0b36642879589d1f104a4099a3f93，暂存 crates 树 c18685282964da9acbf74488d0b42e98e06e11f9。新增生产 628 行、测试 590 行。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。官方 Codex CLI 0.180.0，App Server stdio，合成会话、回环 Responses，不访问真实账户。
+- [TEST-09](../INTEGRATION-TESTS.md#test-09-单会话可移植副本)、TEST-07、TEST-08。主测 [Core UT-11](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/projects/single.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [MED-01 第 15 轮](MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合)核对图片位置与授权。沿用 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)的隔离驱动，未把 Local 撤权证据算作包内许可。
+
+### 执行与复跑
+
+根目录设 MACARON_HEADLESS_SHELL 为本机 Google Chrome 可执行文件、CODEX_HOME 为隔离临时目录、LA03_CODEX 为 /Volumes/storage/utm-data/setup/macaron-ci/bin/codex，LA12_CLI 为 crates/target/debug/macaron 的绝对路径。进入 crates 执行以下命令。
+
+```sh
+cargo test --locked -p macaron-core --lib single_pack
+cargo test --locked -p macaron-cli --test projects single_pack -- --include-ignored --test-threads=1
+cargo test --locked -p macaron-cli --test projects offline::restore::restart -- --ignored --exact
+cargo test --locked -p macaron-cli --test projects offline::restore::media_roundtrip -- --ignored --exact
+```
+
+四次分别 2、3、1、1 通过，0 失败，过滤 22、20、22、22。后两项为 [Local 回归](../../../crates/macaron-cli/tests/projects/restore.rs)，包括原文拒写、重启、旧包及媒体位置和缺图处理。专项与全量重叠，不累加。
+
+根目录两轮 `pnpm check:repo` 和 `pnpm run ci` 均退出 0，末轮覆盖帮助修改。Rust 按 test result 汇总 257 通过、0 失败、25 忽略。App Server lib、CLI main 和三个 crate 的 doc-tests 共 5 组零测试。TypeScript App 9、Web 17、启动器 6 通过，0 失败。调试 macaron SHA-256 为 6fea8d9ca0faca4e64f53834026b2312a4a21e3858554b4bdee6b4f66e29ba16。
+
+开发初测中 fork 后额外 resume 返回 -32600，改为在同一宿主继续已加载分支。导出目录误判重叠，改查文件本身。新线程首次注入前读取失败，改用创建响应核对项目与空历史，注入后读回。首次续写前列表只有原成员，增加按 ID 重连及续写后分页核对。遮盖测试读取多级目录遇 IsADirectory，改用递归状态摘要。中间编译的转义和借用错误已修正。以上均重跑。
+
+### 逐项实测
+
+| 场景 | 预期与实际读回 | 本轮判定 |
+|---|---|---|
+| SEL-02-01 | T 继承父线程一轮，与父线程共用一张 PNG。父线程另有尾部，U 有独立标记。逐包遍历全部对象，解码并独立比对 SHA-256，图片恰 1 份。正文含前缀，无父尾、U 标记或两者 ID。移走原库、宿主和图片后 verify 退出 0，coverage 仅 T。thread read 还原相同图片，早晚各 2、6 条记录 | Mac 子集通过 |
+| SEL-02-01 反例 | 缺原图授权报告 Denied。确认前破坏库中图片、错用导出确认均退出 1，无输出文件。破坏包、错版恢复答复均退出 1，成员及本地状态未变。Core 重算外层摘要后逐个移除依赖、夹带尾部、改来源、改原文证明或版本均拒绝。旧纯文本包校验及预览成功，映射、错误查询及附加字节拒绝 | Mac 子集通过 |
+| BKP-01-02 | 改名产生新快照，记录段集合相同。追加两轮保留原段并增加 4 段。原库文件导出前后相同。两版分别在新目标首次恢复，回环请求的晚版新增内容仅出现在晚版目标 | Mac 子集通过 |
+| SEL-02-02 | 两个目标原有线程的轮次和关联逐项相同，存储文件未变。单会话 Sync 退出 2。遮盖路径另核对基线仍缺失 | Mac 子集通过 |
+| SEC-02-03 | 默认 mask 捕获含合成风险值的会话，强选 original 退出 1。遮盖包在来源机续写前后恢复均退出 1，queryOnly=true，无确认项。列表逐项核对轮次分别为 1 和 2，关联与配置未变 | Mac 子集通过 |
+| SEC-02-04 | 移走源库，空目标查询仅见遮盖文本，无原值和后续新增。恢复和伪造确认退出 1，Sync 指定来源或线程退出 2。再次分页核对仍为空，配置、关联和基线未变 | Mac 子集通过 |
+
+### 写入与恢复读回
+
+- B 先晚后早。确认创建后重启核验同一目标和唯一关联，重试 reused=true。旧版前缀只补版本回执，最终两份回执。C 先早后晚。早版恢复和重试成功，晚版因无法安全追加退出 1，仅一份回执。**晚版未补入，不计成功。**
+- 暂移成功回执时两端均因未决暂停，状态未变。还原测试回执后经独立 App Server 重连、续写一轮，回环请求含原图和恰一次前缀，无父尾。thread/list 分页及 thread/read、thread/attachment/list 核对各目标从 1 到 2 个成员，新增线程只有一份关联。续写后重试退出 1，无状态和列表变化。
+- 仅本机开发，未测 Linux、Windows、真实模型、Desktop、跨机、原生旧轮重建、同步回源或远端后续删除。包依赖用户独立核对来源和摘要，未验证非可信发布者。覆盖已完成问答及受支持图片，4 MiB 以内。不推断加密、Git 或 S3 路径通过。

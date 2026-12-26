@@ -15,7 +15,8 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
         let unlock = request.options.remove("unlock").is_some();
         let action = || {
             #[cfg(any(unix, windows))]
-            if request.command == "restore" && request.options.contains_key("source")
+            if matches!(request.command, "restore" | "verify" | "thread read")
+                && request.options.contains_key("source")
                 || request.command == "backup" && request.options.contains_key("output")
             {
                 status = macaron_cli::portable::run(request)?;

@@ -7,7 +7,7 @@ type Leaf = (&'static str, &'static str, &'static str);
 const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials vault-action dry-run confirm"),
     ("server", "", "port"),
-    ("backup", "", "project thread output redaction dry-run confirm offline-read allow-image"),
+    ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
@@ -186,6 +186,9 @@ impl Request<'_> {
         let opts = &self.options;
         let has = |k: &str| opts.contains_key(k);
         let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
+        if self.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
+            return false;
+        }
         if has("unlock") && (has("non-interactive") || has("source") || has("output")) {
             return false;
         }
@@ -450,15 +453,17 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "单项目 Local 或 Git：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask，离线 verify --source <包>。单项目 Local 或 Git：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
-            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 --source。",
+            "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
+            #[cfg(any(unix, windows))]
+            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 restore --source <文件>，已发布单会话包可加 --map <同步ID> <来源根> <目标根>。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
-            "thread read" => "已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
+            "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(any(unix, windows))]
             "thread turns" => "已授权单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(any(unix, windows))]

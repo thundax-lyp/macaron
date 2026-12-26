@@ -2,6 +2,7 @@
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
 mod recovery;
+pub mod single;
 use super::*;
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
@@ -206,7 +207,7 @@ impl Replica<'_> {
     }
 }
 
-fn resources(v: &Verified, store: &Local) -> Option<(Value, bool)> {
+fn resources(v: &Verified, store: &dyn ObjectStore) -> Option<(Value, bool)> {
     use crate::assets::Kind;
     use base64::{engine::general_purpose::STANDARD, Engine};
     let original = v.member.original.as_ref()?;
@@ -413,19 +414,14 @@ fn digest(value: Value) -> String {
 }
 
 impl Restore<'_> {
-    fn plan(&self, dir: &Path) -> Option<Plan> {
-        private(self.host).ok()?;
-        let c = read_setup(&dir.join("setup.json")).ok()?;
+    fn target(
+        &self,
+        dir: &Path,
+        c: &Value,
+        v: &Verified,
+    ) -> Option<(PathBuf, String, Value, Value)> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
-        if [dir, self.host]
-            .iter()
-            .any(|p| overlap(p, replica) || overlap(p, local))
-            || replica != local && overlap(local, replica)
-        {
-            return None;
-        }
-        let v = self.replica.verify(dir, Purpose::Restore)?;
         let [source_root] = v.project.roots.as_ref()?.as_slice() else {
             return None;
         };
@@ -492,6 +488,24 @@ impl Restore<'_> {
         {
             return None;
         }
+        Some((cwd, project, binding, host))
+    }
+    fn plan(&self, dir: &Path) -> Option<Plan> {
+        private(self.host).ok()?;
+        let c = read_setup(&dir.join("setup.json")).ok()?;
+        let local = Path::new(c["target"].as_str()?);
+        let replica = self.replica.root;
+        if [dir, self.host]
+            .iter()
+            .any(|p| overlap(p, replica) || overlap(p, local))
+            || replica != local && overlap(local, replica)
+        {
+            return None;
+        }
+        let v = self.replica.verify(dir, Purpose::Restore)?;
+        let (cwd, project, binding, host) = self.target(dir, &c, &v)?;
+        let dataset = c["dataset"].as_str()?;
+        let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
             let own = v.proof.version.device == c["device"];
             if v.proof.version.dataset != dataset
