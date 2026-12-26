@@ -15,27 +15,135 @@ use std::{
     time::Duration,
 };
 const TTL: Duration = Duration::from_secs(20);
+
+#[cfg(windows)]
+#[path = "support/windows.rs"]
+mod windows;
 struct Home(PathBuf);
+
+fn tree(dir: &std::path::Path) -> HashMap<PathBuf, Vec<u8>> {
+    let mut snapshot = HashMap::new();
+    for item in fs::read_dir(dir).unwrap() {
+        let item = item.unwrap();
+        let path = item.path();
+        if item.file_type().unwrap().is_dir() {
+            snapshot.extend(tree(&path));
+            snapshot.insert(path, vec![]);
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            snapshot.insert(path, bytes);
+        }
+    }
+    snapshot
+}
+
 impl Home {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let p = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&p).unwrap();
-        fs::write(p.join("binding"), b"old").unwrap();
+        for leaf in ["home", "codex", "target"] {
+            let path = p.join(leaf);
+            fs::create_dir(&path).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            #[cfg(windows)]
+            windows::mode(&path, 0o700);
+        }
         Self(p)
+    }
+
+    fn cli(&self, options: &[&str], code: i32) -> serde_json::Value {
+        let out = self
+            .command(env!("CARGO_BIN_EXE_macaron"))
+            .args(["setup", "--json"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        assert!(out.stderr.is_empty());
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+    fn configure(&self) {
+        let target = self.0.join("target");
+        let mut args = vec![
+            "--storage",
+            "local",
+            "--encrypted",
+            "false",
+            "--path",
+            target.to_str().unwrap(),
+        ];
+        let preview = self.cli(&args, 1);
+        let answer = format!(
+            "{}=save",
+            preview["confirmations"][0]["id"].as_str().unwrap()
+        );
+        args.extend(["--confirm", &answer]);
+        let saved = self.cli(&args, 0);
+        assert!(self.binding().0 == saved);
+    }
+    fn binding(&self) -> (serde_json::Value, HashMap<PathBuf, Vec<u8>>) {
+        use macaron_core::{identity::Device, local::Local};
+        let dir = self.0.join("home/.macaron");
+        let before = tree(&dir);
+        let state = self.cli(&[], 0);
+        let data = &state["data"];
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["storage"], "local");
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
+        assert!(config["dataset"] == data["repository"] && data["repository"].is_string());
+        let device = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
+        assert!(device.source().id().to_string() == data["device"]);
+        assert!(before == tree(&dir));
+        (state, before)
     }
     fn command(&self, program: &str) -> Command {
         let mut cmd = Command::new(program);
-        cmd.env("HOME", &self.0)
+        cmd.env("HOME", self.0.join("home"))
             .env("CODEX_HOME", self.0.join("codex"))
-            .env("USERPROFILE", &self.0);
+            .env("USERPROFILE", self.0.join("home"));
         cmd
     }
 }
 impl Drop for Home {
     fn drop(&mut self) {
-        assert_eq!(fs::read(self.0.join("binding")).unwrap(), b"old");
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+// Only the parent owns cleanup. The operation and every CLI read use the same private roots.
+fn isolated(name: &str, run: impl FnOnce(&Home)) {
+    const MARKER: &str = "CFG02_CONFIGURED_TEST";
+    if let Some(root) = std::env::var_os(MARKER) {
+        let h = std::mem::ManuallyDrop::new(Home(root.into()));
+        assert_eq!(macaron_cli::home_dir().unwrap(), h.0.join("home"));
+        assert_eq!(
+            PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()),
+            h.0.join("codex")
+        );
+        run(&h);
+        return;
+    }
+    let h = Home::new();
+    h.configure();
+    let before = h.binding();
+    let out = h
+        .command(std::env::current_exe().unwrap().to_str().unwrap())
+        .args(["--exact", name, "--include-ignored"])
+        .env(MARKER, &h.0)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "isolated {name} failed"
+    );
+    assert!(before == h.binding());
 }
 #[derive(Default)]
 struct Memory(RefCell<HashMap<String, Vec<u8>>>);
@@ -64,6 +172,7 @@ fn unattended() {
     let h = Home::new();
     let sink = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     sink.set_nonblocking(true).unwrap();
+    let before = tree(&h.0);
     for extra in ["", "--credentials"] {
         let out = h
             .command(env!("CARGO_BIN_EXE_macaron"))
@@ -93,15 +202,19 @@ fn unattended() {
         sink.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    assert_eq!(fs::read_dir(&h.0).unwrap().count(), 1);
+    assert!(before == tree(&h.0));
 }
 
 #[test]
 fn no_channel_and_expiry() {
+    isolated("no_channel_and_expiry", no_channel_and_expiry_case);
+}
+fn no_channel_and_expiry_case(h: &Home) {
     let v = Memory::default();
     let t = git();
     v.write(&t, b"old").unwrap();
     for available in [false, true] {
+        let before = h.binding();
         let url = RefCell::new(String::new());
         let r = operate(
             Maintenance {
@@ -121,6 +234,7 @@ fn no_channel_and_expiry() {
             .contains(if available { "过期" } else { "无法安全" }));
         closed(&url.borrow());
         assert!(v.read(&t).unwrap().unwrap() == b"old");
+        assert!(before == h.binding());
     }
 }
 
@@ -151,7 +265,9 @@ fn scoped_and_verified() {
 #[test]
 #[ignore = "isolated Chromium"]
 fn chromium() {
-    let h = Home::new();
+    isolated("chromium", chromium_case);
+}
+fn chromium_case(h: &Home) {
     let v = Memory::default();
     let mut parsed = None;
     assert_eq!(
@@ -179,6 +295,7 @@ fn chromium() {
     let sample = uuid::Uuid::new_v4().to_string();
     let url = RefCell::new(String::new());
     for action in ["update", "cancel", "reuse", "revoke"] {
+        let before = h.binding();
         let verify = |_: &Target, value: &[u8]| {
             closed(&url.borrow());
             value == sample.as_bytes()
@@ -223,6 +340,7 @@ fn chromium() {
             },
         );
         closed(&url.borrow());
+        assert!(before == h.binding());
         if action == "cancel" {
             assert!(r.unwrap_err().contains("取消"))
         } else {
@@ -242,7 +360,13 @@ fn chromium() {
 #[test]
 fn abrupt_exit() {
     let marker = "CFG02_TEST_CHILD";
-    if std::env::var_os(marker).is_some() {
+    if let Some(root) = std::env::var_os(marker) {
+        let root = PathBuf::from(root);
+        assert_eq!(macaron_cli::home_dir().unwrap(), root.join("home"));
+        assert_eq!(
+            PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()),
+            root.join("codex")
+        );
         let t = git();
         let v = Memory::default();
         let _ = operate(
@@ -262,25 +386,28 @@ fn abrupt_exit() {
         return;
     }
     let h = Home::new();
+    h.configure();
+    let before = h.binding();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut child = h
         .command(std::env::current_exe().unwrap().to_str().unwrap())
         .args(["--exact", "abrupt_exit"])
-        .env(marker, "1")
+        .env(marker, &h.0)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
     for _ in 0..300 {
-        if h.0.join("url").exists() {
+        if h.0.join("home/url").exists() {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let url = fs::read_to_string(h.0.join("url")).unwrap();
+    let url = fs::read_to_string(h.0.join("home/url")).unwrap();
     assert!(TcpStream::connect(&url[7..url.len() - 1]).is_ok());
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
     closed(&url);
+    assert!(before == h.binding());
     assert!(TcpStream::connect(listener.local_addr().unwrap()).is_ok());
 }
 
