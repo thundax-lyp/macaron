@@ -304,14 +304,26 @@ pub fn read(
     let local = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
     let name = local.namespace(scope.dataset).ok()?.device_ref();
     let head = store.read_ref(&name).ok()?;
+    let mut allowed = Vec::new();
     for version in catalog_at(&store, &scope, &head).ok()?.versions {
-        ids.extend(
-            load(&store, &scope, &version)
-                .ok()?
-                .members
-                .into_iter()
-                .map(|m| m.thread),
-        );
+        let snapshot = load(&store, &scope, &version).ok()?;
+        // Old, mask-only writers had neither an original proof nor a
+        // completion marker. Fail closed for unlabelled mixed-format data.
+        let permitted = match snapshot.publication {
+            Some(Publication::Mask) => true,
+            Some(Publication::Original) => false,
+            None => {
+                snapshot.members.iter().all(|m| m.original.is_none())
+                    && matches!(
+                        store.get(&restore::marker(&version.snapshot)),
+                        Err(Storage::Missing)
+                    )
+            }
+        };
+        if permitted {
+            ids.extend(snapshot.members.into_iter().map(|m| m.thread));
+            allowed.push(version);
+        }
     }
     let threads: Vec<_> = ids.iter().map(String::as_str).collect();
     scope.threads = &threads;
@@ -319,7 +331,7 @@ pub fn read(
         State::load(dir, None).as_ref() == Some(&s)
             && store.read_ref(&name).ok().as_ref() == Some(&head)
     };
-    let view = published::Published::new(&store, scope, &threads, &current);
+    let view = published::Published::new(&store, scope, &threads, &current).restricted(&allowed);
     let config = json!({"target":format!("{}:{}",c["target"],s.epoch),"syncId":sync});
     let report = render(&view, &config, device, s.epoch)?;
     current().then_some(report)

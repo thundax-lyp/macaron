@@ -60,6 +60,7 @@ fn boundary(pin: &ObjectRef) -> String {
 }
 
 pub struct Published<'a> {
+    allowed: Option<&'a [VersionRef]>,
     store: &'a dyn ObjectStore,
     scope: Scope<'a>,
     images: &'a [&'a str],
@@ -130,9 +131,20 @@ impl<'a> Published<'a> {
             scope,
             images,
             current,
+            allowed: None,
         }
     }
 
+    // A thread can occur in both authorized and restricted versions.
+    // Pin the full reference, including the digest, before projecting titles,
+    // assembling pagination boundaries or resolving a handle.
+    pub(super) fn restricted(mut self, versions: &'a [VersionRef]) -> Self {
+        self.allowed = Some(versions);
+        self
+    }
+    fn permits(&self, version: &VersionRef) -> bool {
+        self.allowed.is_none_or(|refs| refs.contains(version))
+    }
     fn check(&self, thread: &str) -> Result<(), Access> {
         if (self.current)() && self.scope.threads.contains(&thread) {
             Ok(())
@@ -289,7 +301,7 @@ impl<'a> Published<'a> {
             if unrelated {
                 break;
             }
-            if fixed.is_some_and(|id| id != version.snapshot) {
+            if !self.permits(&version) || fixed.is_some_and(|id| id != version.snapshot) {
                 continue;
             }
             self.check(thread)?;
@@ -392,7 +404,7 @@ impl<'a> Published<'a> {
         let version = self
             .catalog(thread)?
             .into_iter()
-            .find(|v| v.snapshot == snapshot)
+            .find(|v| v.snapshot == snapshot && self.permits(v))
             .ok_or(Access::Denied)?;
         let handle = Handle {
             view: self,

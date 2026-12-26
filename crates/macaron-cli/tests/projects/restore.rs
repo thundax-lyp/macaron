@@ -126,6 +126,11 @@ fn restart() {
     // A clean default-mask capture is eligible only with the new provenance.
     let old = a.confirm(&["backup", "--project", &sync], "mask");
     assert_eq!(old["results"][0]["originalVerified"], true);
+    let clean_original = a.confirm(&backup, "original");
+    assert_ne!(
+        old["data"]["snapshotId"],
+        clean_original["data"]["snapshotId"]
+    );
     let portable = tmp.0.join("portable");
     private_dir(&portable);
     let file = portable.join("portable.bin");
@@ -146,6 +151,10 @@ fn restart() {
     let masked = a.confirm(&["backup", "--project", &sync], "mask");
     assert_eq!(masked["results"][0]["queryOnly"], true);
     assert_eq!(masked["results"][0]["originalVerified"], false);
+    a.confirm(
+        &["backup", "--project", &sync, "--offline-read", "grant"],
+        "grant",
+    );
     let before = files(&a.store);
     let pending = a.run(&backup, 1);
     assert!(pending["data"]["risks"].as_str().is_some_and(|v| v != "{}"));
@@ -174,6 +183,45 @@ fn restart() {
     fs::rename(elsewhere, &a.store).unwrap();
     let new = a.confirm(&backup, "original");
     assert_ne!(new["data"]["snapshotId"], snap);
+    let original = text(&new["data"]["snapshotId"]);
+    let ordinary = ["thread", "read", text(&id), "--snapshot", original];
+    a.run(&ordinary, 1);
+    a.run(
+        &[
+            "thread",
+            "read",
+            text(&id),
+            "--snapshot",
+            text(&clean_original["data"]["snapshotId"]),
+        ],
+        1,
+    );
+    let visible = a.run(&["snapshot", "list"], 0);
+    assert_eq!(visible["data"]["items"].as_array().unwrap().len(), 2);
+    assert!(!visible.to_string().contains(original));
+    a.run(&["thread", "list", "--snapshot", original], 1);
+    a.run(&["thread", "turns", text(&id), "--snapshot", original], 1);
+    let safe = a.run(
+        &[
+            "thread",
+            "read",
+            text(&id),
+            "--snapshot",
+            text(&masked["data"]["snapshotId"]),
+        ],
+        0,
+    );
+    assert!(!safe.to_string().contains("RISK_TEST_VALUE"));
+    let request = ["restore", "--snapshot", original, "--thread", text(&id)];
+    let personal = [&ordinary[..], &["--replica", a.store.to_str().unwrap()]].concat();
+    a.run(&personal, 1);
+    let permit = answer(&a.run(&request, 1), 1, "grant");
+    a.run(&[&request[..], &["--confirm", &permit]].concat(), 1);
+    assert!(a.run(&personal, 0).to_string().contains("RISK_TEST_VALUE"));
+    a.run(&ordinary, 1);
+    let withdraw = answer(&a.run(&request, 1), 1, "revoke");
+    a.run(&[&request[..], &["--confirm", &withdraw]].concat(), 0);
+    a.run(&personal, 1);
     drop(s);
     let replica = tmp.0.join("copy");
     private_dir(&replica);
@@ -364,8 +412,9 @@ fn restart() {
             map: Some((&sync, Some(input[9]), input[10])),
         };
         let lost = std::rc::Rc::new(std::cell::Cell::new(false));
+        let read_id = text(&prompt["confirmations"][1]["id"]);
         let outcome = restore
-            .execute(&[(token, "restore")], false, || {
+            .execute(&[(token, "restore"), (read_id, "grant")], false, || {
                 let host = StdioServer::spawn(&m.program, &m.host).ok()?;
                 Client::connect_restore(Lost {
                     host,
@@ -378,6 +427,42 @@ fn restart() {
             .unwrap();
         assert!(lost.get());
         assert_eq!(outcome["data"]["frozen"], true);
+        m.run(&read, 0);
+        let before = || files_for_intent(&m.home);
+        let intent = before();
+        assert!(!intent.is_empty());
+        let unavailable = tmp.0.join("absent-host");
+        if method == "thread/start" {
+            fs::rename(&m.host, &unavailable).unwrap()
+        }
+        let stopped = m.run(&input, 1);
+        assert_eq!(stopped["data"]["frozen"], true);
+        let q = &stopped["confirmations"][0];
+        assert_eq!(q["subject"], "offlineRead");
+        let revoke = text(&q["id"]);
+        let reply = if method == "thread/start" {
+            let command = format!("{revoke}=revoke");
+            let reply = m.run(&[&input[..], &["--confirm", &command]].concat(), 0);
+            fs::rename(unavailable, &m.host).unwrap();
+            reply
+        } else {
+            restore
+                .execute::<Lost>(&[(revoke, "revoke")], false, || {
+                    panic!("revoke must not connect")
+                })
+                .unwrap()
+        };
+        assert_eq!(reply["success"], true);
+        assert_eq!(reply["data"]["frozen"], true);
+        m.run(&read, 1);
+        assert_eq!(before(), intent);
+        let replay = restore
+            .execute::<Lost>(&[(token, "restore"), (read_id, "grant")], false, || {
+                panic!("no replay")
+            })
+            .unwrap();
+        assert_eq!(replay["data"]["frozen"], true);
+        m.run(&read, 1);
         let retry = restore
             .execute::<Lost>(&[(token, "restore")], false, || {
                 panic!("must not reconnect")
@@ -411,4 +496,13 @@ impl Transport for Lost {
     fn close(&mut self) {
         self.host.close()
     }
+}
+
+fn files_for_intent(home: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fs::read_dir(home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("restore-"))
+        .map(|e| (e.path(), fs::read(e.path()).unwrap()))
+        .collect()
 }

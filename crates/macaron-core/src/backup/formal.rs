@@ -44,6 +44,9 @@ impl Selection<'_> {
         bound: Option<&offline::Binding>,
         allow_reading: bool,
     ) -> Option<Value> {
+        // This question grants default-mask access only. Explicit original
+        // reading is a separate, version-specific capability.
+        let allow_reading = allow_reading && redaction != Some("original");
         if !allow_reading && answer.len() > 1 {
             return None;
         }

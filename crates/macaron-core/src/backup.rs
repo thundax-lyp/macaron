@@ -105,6 +105,10 @@ struct Catalog {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    // Independent of restoration eligibility. A clean default-mask capture
+    // and a deliberate original publication can contain identical records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publication: Option<Publication>,
     created_at_ms: Option<i64>,
     dataset: String,
     origin: Origin,
@@ -546,7 +550,15 @@ struct Selected {
     same_business: bool,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Publication {
+    Mask,
+    Original,
+}
+
 struct Prepared {
+    publication: Publication,
     notice: Notice,
     selected: Vec<Selected>,
     outcome: Outcome,
@@ -796,6 +808,11 @@ fn prepare(
     }
     let selected = select(staged, request.destination, &mut outcome, preserve)?;
     Ok(Prepared {
+        publication: if preserve {
+            Publication::Original
+        } else {
+            Publication::Mask
+        },
         notice: Notice {
             risks,
             mode: Mode::Interactive,
@@ -879,7 +896,8 @@ impl Prepared {
         let (Some(last), Some(previous)) = (self.catalog.versions.last(), &self.previous) else {
             return Ok(None);
         };
-        if !self.selected.iter().all(|s| s.same_business)
+        if previous.publication != Some(self.publication)
+            || !self.selected.iter().all(|s| s.same_business)
             || previous.project.business() != self.info.business()
             || previous.skipped != self.outcome.skipped.len()
             || previous.members.len() != self.selected.len()
@@ -957,6 +975,7 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
         put(store, &copy.receipt)?;
     }
     let manifest = Snapshot {
+        publication: Some(prepared.publication),
         created_at_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()

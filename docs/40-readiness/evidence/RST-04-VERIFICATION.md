@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-以下均为 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)的局部证据。正式验收受阻。对 Linux、Windows 和九个来源目标组合尚无此版本的结论。
+以下均为 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)和[阅读权限复验](#3-2026-12-26-阅读权限复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。正式验收受阻。对 Linux、Windows 和九个来源目标组合尚无此版本的结论。
 
 | 场景编号 | 条件 | 验收状态 | 本轮判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -53,3 +53,21 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 - 根目录执行 `pnpm install --frozen-lockfile`，设置 MACARON_HEADLESS_SHELL 为本机 Google Chrome 可执行文件。修正后 `pnpm check:repo`、`pnpm run ci` 退出 0。Rust 按结果行含子进程共 217 通过、0 失败、9 默认忽略。App Server 库、CLI 主程序及三个文档测试目标共 5 个零测试。TypeScript App 9、Web 17、启动器 6 全部通过，含 Chromium。
 - 上述单项补测 1 通过。另在 crates 目录设置同一 LA03_CODEX 和指向 target/debug/macaron 的绝对路径 LA12_CLI。执行 `cargo test -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --test-threads=1`，主进程 7 通过，包含本轮用例。reopen 由两个父用例分别启动，各 1 通过。执行 `cargo test -p macaron-app-server --test local official -- --ignored`，1 通过。owned_service 由生命周期用例驱动。补测与 CI 存在重复，未相加。
 - Git 新增行按生产 983、测试 466 统计，含源码内 28 行测试。未计文档和删除行。未改 setup、依赖锁和比较密钥定位。
+
+## 3. 2026-12-26 阅读权限复验
+
+### 版本与复跑
+
+- 首次候选 428606c7a6c98a8dc6d23b6a2d0cddb9131b10bc 上补两项独审反例，再在同分支修复。基线仍为 d858d52。平台、隔离和正式入口沿用第 2 节，修复后 debug macaron SHA-256 为 59b26827a647b903523c90be0818d8d4e7b5deb34a390a03bfaeb77962015da0。
+- 在 crates 配置第 2 节的 LA03_CODEX 和 LA12_CLI。运行 `cargo test -p macaron-cli --test projects -- offline::restore data_rpc::independent --ignored`。本轮在原样本增加内容与首版一致的显式原文，共四次成功发布。
+- 初始反例 0/2 通过。CLI 查询原文错误退出 0，RPC Threads 错误返回成员。仅修正共享读取后 1/2 通过，创建响应丢失时复现无撤销问题。两处修复后 2/2 通过。增加相同内容不同策略和宿主目录离线后，一次并行运行 1/2 通过，另一项在原文发布前的配置写锁释放后首个 Snapshots 断言失败。未更改断言，串行全组通过，随后同命令并行连续三次各 2/2 通过，未定位该次波动原因。
+
+### 逐项实测
+
+| 场景及独审项 | 预期与实测 | 判定 |
+|---|---|---|
+| SEC-03-02、SEC-03-04、BKP-01-01，P1-01 | [CLI](../../../crates/macaron-cli/tests/projects/restore.rs) 先授权项目阅读，再单独发布风险原文。列表只见两份默认版本，已遮盖版仍可读，内容相同和有风险的显式原文均拒读。仅对指定原文另答 grant 后，指定仓库详情可读，普通查询仍拒绝。单独 revoke 后该详情拒读 | Mac 子集通过 |
+| SEC-03-02，P1-01 | [独立数据 RPC](../../../crates/macaron-cli/tests/projects/data_rpc.rs) 已持有 Both 许可。断源后 Snapshots 仅两份默认版本，原文 Threads、Turns、Items 均拒绝，旧版仍可翻页，重新授权后仍拒绝原文。全文搜索尚未接通，无对应运行结论 | Mac 子集通过 |
+| RST-03-03、RST-04-04、RST-02-02，P1-02 | [丢回执测试](../../../crates/macaron-cli/tests/projects/restore.rs) 同次确认恢复和阅读。创建、注入分别丢响应，两次冻结后读回成功。前者移走宿主目录后从 CLI 撤权，后者用禁止连接的工厂撤权。两次撤权后读取失败，恢复意图和已有创建记录逐字节不变，旧联合确认和恢复重试均不重连，仍冻结 | Mac 子集通过 |
+
+根目录 pnpm check:repo、pnpm run ci 通过。按第 2 节同一口径 Rust 217 通过、0 失败、9 默认忽略、5 个零测试目标，TypeScript 32 通过（含 Chromium）。指定宿主串行补跑 projects 7/7，子进程 reopen 两次各 1/1，App Server official 1/1。新增生产 127 行、测试 122 行，按本轮 Git 增行统计。其余平台、配置方加入已有库、Desktop、关联补偿和正式验收缺口同第 2 节。

@@ -27,7 +27,7 @@ struct Completion {
     native: String,
 }
 
-fn marker(id: &str) -> Key {
+pub(super) fn marker(id: &str) -> Key {
     Key::Named(format!("published-v1:{id}"))
 }
 
@@ -122,6 +122,14 @@ impl Replica<'_> {
         })
     }
 
+    fn operation_key(&self, version: &VersionRef) -> String {
+        digest(json!([
+            version.dataset,
+            version.device,
+            self.snapshot,
+            self.thread
+        ]))
+    }
     fn read_key(&self, dir: &Path) -> PathBuf {
         dir.join(format!(
             "reading-{:x}",
@@ -375,12 +383,7 @@ impl Restore<'_> {
             fingerprint(&cwd).ok()?,
             self.map
         ]);
-        let key = digest(json!([
-            v.proof.version.dataset,
-            v.proof.version.device,
-            self.replica.snapshot,
-            self.replica.thread
-        ]));
+        let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":0,"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":true});
         Some(Plan {
             binding,
@@ -416,15 +419,69 @@ impl Restore<'_> {
         &self,
         answers: &[(&str, &str)],
         dry: bool,
-        mut connect: impl FnMut() -> Option<Client<T>>,
+        connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let _home = lock(self.home).ok()?;
         let _config = lock(&dir).ok()?;
+        // Revocation needs only the local grant and its bound source. It
+        // must stay available with an unavailable host or a frozen intent.
+        if !dry && (answers.is_empty() || matches!(answers, [(_, "revoke")])) {
+            let path = self.replica.read_key(&dir);
+            if !absent(&path).ok()? {
+                let grant = read_setup(&path).ok()?;
+                let selected = &grant["selection"];
+                let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
+                if selected[2] != self.replica.thread
+                    || proof.version.snapshot != self.replica.snapshot
+                    || grant["root"] != fingerprint(self.replica.root).ok()?
+                    || selected[0] != grant["root"]
+                    || offline::scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
+                        != grant["binding"]
+                {
+                    return None;
+                }
+                let key = self.replica.operation_key(&proof.version);
+                let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
+                let intent = dir.join(format!("restore-{key}"));
+                let frozen =
+                    !absent(&intent).ok()? && read_setup(&intent.with_extension("ready")).is_err();
+                if let [(given, "revoke")] = answers {
+                    if *given != id {
+                        return None;
+                    }
+                    advance(&dir, &key)?;
+                    std::fs::remove_file(&path).ok()?;
+                    #[cfg(unix)]
+                    File::open(&dir).ok()?.sync_all().ok()?;
+                    absent(&path).ok()?.then_some(())?;
+                    return Some(
+                        json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
+                    );
+                }
+                let mut report=self.native(&dir,answers,dry,connect).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                if report["confirmations"].is_null() {
+                    report["confirmations"] = json!([])
+                }
+                report["data"]["readGranted"] = json!(true);
+                report["confirmations"].as_array_mut()?.push(json!({"id":id,"subject":"offlineRead","question":"撤销此版本的副本阅读许可？","options":[{"value":"revoke","label":"撤销阅读"}]}));
+                return Some(report);
+            }
+        }
+        self.native(&dir, answers, dry, connect)
+    }
+
+    fn native<T: Transport>(
+        &self,
+        dir: &Path,
+        answers: &[(&str, &str)],
+        dry: bool,
+        mut connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
         let _host = lock(self.host).ok()?;
-        let p = self.plan(&dir)?;
+        let p = self.plan(dir)?;
         let _cwd = lock(&p.cwd).ok()?;
-        let current = || (self.plan(&dir)?.pin == p.pin).then_some(());
+        let current = || (self.plan(dir)?.pin == p.pin).then_some(());
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");
@@ -449,7 +506,7 @@ impl Restore<'_> {
         {
             return Some(frozen());
         }
-        let access = self.replica.read_key(&dir);
+        let access = self.replica.read_key(dir);
         let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?});
         let granted = !absent(&access).ok()?;
         if granted && read_setup(&access).ok()? != grant {
@@ -461,7 +518,7 @@ impl Restore<'_> {
             p.pin,
             granted,
             fresh,
-            epoch(&dir, &p.key)?
+            epoch(dir, &p.key)?
         ]));
         let read = digest(json!(["read-v1", token]));
         if dry {
@@ -475,26 +532,13 @@ impl Restore<'_> {
         if !granted {
             questions.push(json!({"id":read,"subject":"offlineRead","question":"另行授权本机阅读此副本的指定会话版本？","options":[{"value":"grant","label":"允许阅读"},{"value":"cancel","label":"暂不授权"}]}))
         }
-        if granted {
-            questions.push(json!({"id":read,"subject":"offlineRead","question":"撤销此版本的副本阅读许可？","options":[{"value":"revoke","label":"撤销阅读"}]}))
-        }
         if answers.is_empty() {
             return Some(
                 json!({"success":false,"data":data,"confirmations":questions,"error":"请核对来源、目标和风险。"}),
             );
         }
-        if granted && matches!(answers,[(id,"revoke")] if *id==read) {
-            current()?;
-            advance(&dir, &p.key)?;
-            std::fs::remove_file(&access).ok()?;
-            #[cfg(unix)]
-            File::open(&dir).ok()?.sync_all().ok()?;
-            absent(&access).ok()?.then_some(())?;
-            data["readGranted"] = json!(false);
-            return Some(json!({"success":true,"data":data}));
-        }
         if matches!(answers,[(id,"cancel")] if *id==token) {
-            advance(&dir, &p.key)?;
+            advance(dir, &p.key)?;
             return Some(json!({"success":false,"error":"已取消恢复。","data":data}));
         }
         let mut apply = false;

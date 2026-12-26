@@ -109,7 +109,7 @@
 |---|---|---|---|---|---|---|
 | [RST-01](ACCEPTANCE-MATRIX.md#rst-01) | 恢复计划 | RPC | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 固定版本预览和确认，未覆盖 RPC | 比较目标计划、来源版本和实际引入范围 |
 | [RST-02](ACCEPTANCE-MATRIX.md#rst-02) | 目标项目与会话集合 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 同版本专属线程复用，缺通用增量引入 | 核对换机前后成员、时间、重复执行和后续同步 |
-| [RST-03](ACCEPTANCE-MATRIX.md#rst-03) | 归档增量与重试 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 创建和注入未知结果冻结，缺分叉处置 | 复查旧线程、目标映射和新增版本 |
+| [RST-03](ACCEPTANCE-MATRIX.md#rst-03) | 归档增量与重试 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [冻结后仍可撤销阅读](evidence/RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)，缺分叉处置 | 复查旧线程、目标映射和新增版本 |
 | [RST-04](ACCEPTANCE-MATRIX.md#rst-04) | 跨端上下文续聊 | Codex | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · Mac 独立宿主重启后续聊，缺 Desktop 与跨平台验证 | 分别核对归档、定位、重启后上下文和三端续写 |
 | [RST-05](ACCEPTANCE-MATRIX.md#rst-05) | 逐项恢复资格 | RPC | 待实现 | 受阻 | 无逐项授权、删除及依赖检查 | 核对跳过原因、已有数据、有效后继及重连结果 |
 
@@ -154,7 +154,7 @@
 |---|---|---|---|---|---|---|
 | [SEC-01](ACCEPTANCE-MATRIX.md#sec-01) | 敏感风险摘要 | RPC | 部分实现 | 受阻 | [LV01 macOS](evidence/SEC-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[SEC-01-01 扫描层复验](evidence/SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验)覆盖分类计数、展示权限与未检查范围。[SEC-01-01、02 公开接口复验](evidence/SEC-01-VERIFICATION.md#10-2026-12-24-sec01a-遮盖规则整合复验)覆盖两类目标的模拟取消、重复标识拒绝、授权失效、依赖跳过与独立项继续。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖风险摘要、独立项继续及旧答复失效 | 待联调 Backup、独立导出及 Sync 的明文与加密写入、确认失效、取消和失败保护，核对提示、日志与 Skill 输出 |
 | [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [LV01 macOS](evidence/SEC-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[LA08 双平台 CLI 复验](evidence/SEC-02-VERIFICATION.md#23-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/SEC-02-VERIFICATION.md#19-2026-12-25-la08-linux-列表整合) 遮盖副本仅供查询。 [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖复用版本用途、正文、消息索引、命令输出与 JSON 转义字节对照 | Linux 官方宿主未验。[Local CLI](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)已验证遮盖计数和仅查询提示。待联调独立导出、加密存储、历史分支及继承，并通过原生 RPC 验证续写和重试 |
-| [SEC-03](ACCEPTANCE-MATRIX.md#sec-03) | 已授权的原文版本 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 显式原文确认及遮盖隔离 | 核对实际发布内容、授权范围和重复执行 |
+| [SEC-03](ACCEPTANCE-MATRIX.md#sec-03) | 已授权的原文版本 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [原文与默认项目许可隔离](evidence/RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)，CLI 和数据 RPC 补证 | 核对实际发布内容、授权范围和重复执行 |
 
 ### REL 可靠性与兼容性
 
