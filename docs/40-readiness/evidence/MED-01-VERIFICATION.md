@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 14 轮](#14-2026-12-26-旧快照兼容)验证旧快照查阅和恢复边界。[第 13 轮](#13-2026-12-26-项目恢复整合)核对项目恢复的只读边界。[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
+[第 15 轮](#15-2026-12-27-git-发布整合)核对 Git 发布边界。[第 14 轮](#14-2026-12-26-旧快照兼容)验证旧快照查阅和恢复边界。[第 13 轮](#13-2026-12-26-项目恢复整合)核对项目恢复的只读边界。[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -279,3 +279,14 @@ MED-01-02、MED-02-01～03，关联 REL-03-01 与 TEST-12。第 13 轮 bcb4956d2
 ### 兼容范围静态核对
 
 650dfb1bc7bb4f49a069f8550be15be03818f8b7 复审指出未合入候选 43f7798 和 bcb4956 的 media 裸数组不能读取。按 REL-03-01 的支持矩阵，本轮承诺限上述 #66 主线明文 Local 样本，不承诺迁移分支中间格式。保留拒绝行为。静态检查 [清单加载与发布](../../../crates/macaron-core/src/backup.rs) 中的 MediaIndex 和 load，裸数组不符合 V1 枚举，解码失败返回 Invalid。末版加载失败时备份准备提前返回，不推进目录。[单项验证](../../../crates/macaron-core/src/backup/restore.rs) 核对选中版本至末版，[项目发现](../../../crates/macaron-core/src/backup/restore/project.rs) 核对来源清单，遇该格式均无法生成对应写入计划或成功回执。后续版本不受支持也可能阻止早期版本的副本验证。未对临时格式执行运行时测试。此补充只涉及文档，沿用第 14 轮被测代码树。
+
+## 15. 2026-12-27 Git 发布整合
+
+MED-01-01～03、MED-02-01～03、BKP-02-01～02，关联 TEST-12、REL-03-01。第 3 轮独审候选 f3b11f5dd51b9cc709dcadc8de4a4018569da65a 的远端检查和 GitHub Codex Review 已通过，因 #68 主线推进及冲突，结论不沿用到新提交。整合主线 93b56fe7b296074961074f0eb2d784eb19c65eca，保留 Git 批次对账、单项来源打开方式及媒体逐引用校验，Readiness 按行保留双方证据。
+
+沿用第 14 轮 Mac 环境和隔离宿主，Codex 0.180.0。提交前 crates 树 d8131d2726cba65415999ff7036f9a73fd9d6d18，macaron SHA-256 分别为 debug ff803e5e135683ebb5188a902ba88db2766fd25bf9d2e1f8a2f47111151ce9f7、release dc122b37f4c4b7ea459740b418524d540e5bb793ef4c938390cfdedafab028ff。相对 #68 新增生产 479 行、测试 948 行，共 1427 行。测试比估算多 48 行，用于 Git 组合验证。仅放宽 [Git 样本](../../../crates/macaron-cli/tests/projects/git.rs) 三个辅助函数至父测试模块可见。
+
+- 在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_project -- --ignored`。独立样本、复用 Git 辅助函数、补齐授权读回后三次各 1 通过，19 过滤。最终[混合项目测试](../../../crates/macaron-cli/tests/projects/restore.rs)将同一合成项目绑定到私有 file 裸仓库。两条线程内嵌同图，其中一条含回环工具轮。预览、原文确认、原确认重放附加 --allow-image 均退出 1，published 为 false、storage 为 git，分别用 git rev-parse HEAD 读回引用未动。
+- 不带路径授权时首次确认成功且引用推进，重放复用同一快照并返回 changed=false，引用不再推进。两次均标识 Git，无 Local 离线授权结果。含图项只给出 offlineRead，archiveOnly 为真，newThread 为假。副本读取先拒绝，另行授权后读回正文，无原图字节或 resources 字段，无恢复写入意图，Git 引用未变。
+- 根目录 `CHROME_HEADLESS=1 pnpm run ci` 退出 0。Rust 254 通过、0 失败、23 默认忽略、5 个零测试目标。TypeScript 32 通过含 Mac Chromium。第 14 轮串行补测沿用 MED01_PREVIOUS_CLI 并设置 CHROME_HEADLESS=1，projects 17 通过、3 过滤，reopen 两次各 1 通过，credential_handoff 9、storage_config 25、local official 1 通过，无失败或零测试。包括 Git 原批次中断、迟到推送和文本两版恢复，Local 混合计划、旧格式升级、缺图定位、断源回环、加密及锁定。Git 中断样本使用文本，含图样本验证正常重放，未模拟含图批次中途断连。
+- 第 13 轮 release 百线程命令 1 通过、19 过滤，367.73 秒。pnpm check:repo 通过。仅覆盖 macOS 开发验证，Git 使用本机隔离仓库。未验证真实远端、其他平台及九向组合、真实模型与工具附件、同步回传和旧加密库升级。第 14 轮兼容范围不变，三项需求仍部分实现、正式验收受阻。

@@ -1125,6 +1125,8 @@ fn append_without_member(root: &Path, preview: &Value, project: &str, removed: &
     assert_eq!(backup::skipped(&store, &scope, &version).unwrap(), 0);
 }
 
+#[path = "git.rs"]
+mod git;
 // macOS, Linux and Windows: independent homes, same dataset, exact source
 // selection, no fallback to an older clear member and no baseline updates.
 #[test]
@@ -2238,4 +2240,71 @@ fn media_pair(previous: Option<String>) {
     check(&retry);
     assert_eq!(member(&retry, &eligible)["decision"], "verifyExisting");
     assert!(files_for_intent(&b.home) == receipts && files(&a.store) == before);
+
+    // Same media on Git: refuse Local-only paths even on a receipt replay.
+    let (repo, url) = git::bare();
+    let sync = git::attach(&a, &project, &url);
+    let cmd = ["backup", "--project", &sync, "--redaction", "original"];
+    let head = || git::git(&repo.0, &["rev-parse", "HEAD"]);
+    let mut published = None;
+    let permit = answer(&a.run(&cmd, 1), 0, "original");
+    let confirmed = [&cmd[..], &["--confirm", &permit]].concat();
+    for args in [&cmd[..], &confirmed, &confirmed] {
+        let prior = head();
+        let denied = a.run(
+            &[
+                args,
+                &["--allow-image", a.root.join("probe.txt").to_str().unwrap()],
+            ]
+            .concat(),
+            1,
+        );
+        assert!(
+            denied["data"]["published"] == false
+                && denied["data"]["storage"] == "git"
+                && head() == prior
+        );
+        if args.len() > cmd.len() {
+            let result = a.run(args, 0);
+            let data = &result["data"];
+            assert_eq!(data["storage"], "git");
+            assert_eq!(data["changed"], published.is_none());
+            assert!(data["offlineRead"].is_null());
+            if let Some(ref snapshot) = published {
+                assert_eq!(&data["snapshotId"], snapshot);
+                assert_eq!(head(), prior);
+            } else {
+                assert_ne!(head(), prior);
+                published = Some(data["snapshotId"].clone());
+            }
+        }
+    }
+    let tip = head();
+    let snap = published.unwrap();
+    let id = text(&eligible);
+    let snap = text(&snap);
+    let request = ["restore", "--snapshot", snap, "--thread", id];
+    let check = a.run(&request, 1);
+    assert_eq!(check["data"]["archiveOnly"], true);
+    assert_eq!(check["data"]["newThread"], false);
+    assert_eq!(check["confirmations"].as_array().unwrap().len(), 1);
+    assert_eq!(check["confirmations"][0]["subject"], "offlineRead");
+    let root = macaron_core::backup::restore::configured_root(&a.home).unwrap();
+    let read = [
+        "thread",
+        "read",
+        id,
+        "--snapshot",
+        snap,
+        "--replica",
+        root.to_str().unwrap(),
+    ];
+    a.run(&read, 1);
+    let grant = answer(&check, 0, "grant");
+    a.run(&[&request[..], &["--confirm", &grant]].concat(), 1);
+    let history = a.run(&read, 0);
+    assert!(history.to_string().contains("MEDIA_PROJECT") && !history.to_string().contains(png));
+    assert!(history["data"]["versions"][0]["resources"].is_null());
+    assert!(files_for_intent(&a.home).is_empty());
+    assert_eq!(head(), tip);
 }

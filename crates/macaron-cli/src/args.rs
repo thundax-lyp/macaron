@@ -141,6 +141,15 @@ fn value_ok(key: &str, value: &str) -> bool {
         "port" => matches!(value.parse::<u16>(), Ok(1..)),
         "encrypted" | "include-pins" | "include-groups" => matches!(value, "true" | "false"),
         "redaction" => matches!(value, "mask" | "original"),
+        "repository" if value.starts_with("file:") => {
+            value.strip_prefix("file:///").is_some_and(|p| {
+                !p.starts_with('/')
+                    && !p.contains(['@', '?', '#', '%', '\\'])
+                    && !p.contains(char::is_control)
+                    && p.ends_with(".git")
+                    && p.split('/').all(|c| !matches!(c, "" | "." | ".."))
+            })
+        }
         "repository" | "endpoint" => {
             let Some((scheme, rest)) = value.split_once("://") else {
                 return false;
@@ -389,6 +398,8 @@ fn guide(prefix: &str) {
     核对后在原命令追加 --confirm <ID>=save。setup --json 查看状态。
     加密仓库可在绑定、备份、恢复或读取命令追加 --unlock，仅本次解锁。
     setup --storage local --path <绝对路径> --credentials --vault-action <remember|change|forget>
+    或用专用 Git 明文仓库，HTTPS 先用同目标 --credentials 验证授权，禁止在 URL 中写凭证。
+    setup --storage git --repository <https://地址或file:///私有目录.git> [--branch main] --encrypted false
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
     核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
     }
@@ -439,7 +450,7 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，默认 mask，正式配置可选 --redaction original",
+            "backup" => "单项目 Local 或 Git：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
             "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 --source。",
             #[cfg(any(unix, windows))]

@@ -73,13 +73,22 @@ struct Verified {
     data: crate::redaction::Opened,
 }
 impl Replica<'_> {
+    fn open(&self, dir: &Path) -> Option<(Local, Option<crate::git::GitStore>)> {
+        let c = read_setup(&dir.join("setup.json")).ok()?;
+        if c["target"].as_str().map(Path::new) == Some(self.root) {
+            if let Some(g) = crate::git::GitStore::configured(&c).ok()? {
+                return Some((g.snapshot(self.snapshot)?, Some(g)));
+            }
+        }
+        Some((Local::repository(self.root, dir)?, None))
+    }
     fn verify(&self, dir: &Path, purpose: Purpose) -> Option<Verified> {
         let root = self.root;
         private(root).ok()?;
         ensure_files(root).ok()?;
         let stamp = fingerprint(root).ok()?;
         Uuid::parse_str(self.snapshot).ok()?;
-        let store = Local::repository(root, dir)?;
+        let (store, _git) = self.open(dir)?;
         let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
         let v = &p.version;
         if v.snapshot != self.snapshot || p.generation == 0 {
@@ -172,8 +181,9 @@ impl Replica<'_> {
         if verified.selection != auth["selection"] {
             return None;
         }
-        let store = Local::repository(self.root, dir)?;
+        let (store, git) = self.open(dir)?;
         let (resources, _) = resources(&verified, &store)?;
+        let resources = if git.is_some() { json!([]) } else { resources };
         let p = verified.proof;
         let device = Uuid::parse_str(&p.version.device).ok()?;
         let ids = [self.thread];
@@ -491,13 +501,13 @@ impl Restore<'_> {
                 return None;
             }
         }
-        let store = Local::repository(replica, dir)?;
+        let (store, git) = self.replica.open(dir)?;
         let (media, unindexed) = resources(&v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
         // Unsupported mixtures (including compaction markers) can still be
         // inspected under a separate version grant. Never inject a subset.
-        let items = if unindexed {
+        let items = if unindexed || (git.is_some() && !resources.is_empty()) {
             json!([])
         } else {
             messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?

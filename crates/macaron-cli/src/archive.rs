@@ -219,7 +219,7 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         &answers,
         req.options.get("redaction").map(|v| v[0]),
     )?;
-    if report["data"]["offlineRead"].is_null() {
+    if report["data"]["storage"] != "git" && report["data"]["offlineRead"].is_null() {
         report["data"]["offlineRead"] = json!("unchanged");
     }
     Some(report)
@@ -771,12 +771,18 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 println!("部分完成，请核对跳过项和阅读许可。");
             }
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            if let Some(project) = d["projectId"].as_str() {
+            if let Some(project) = d["projectId"].as_str().filter(|_| d["storage"] != "git") {
                 println!("{}", next_read_step(project, d["offlineRead"].as_str()));
             }
             println!(
-                "本地备份  快照 {snapshot}  变更 {}  跳过 {}",
-                d["changed"], d["skipped"]
+                "{}备份  快照 {snapshot}  变更 {}  跳过 {}",
+                if d["storage"] == "git" {
+                    "Git "
+                } else {
+                    "本地"
+                },
+                d["changed"],
+                d["skipped"]
             );
         } else if d["skipped"]
             .as_u64()
