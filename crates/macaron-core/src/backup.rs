@@ -141,8 +141,43 @@ struct Member {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Original {
+    #[serde(default, skip_serializing_if = "MediaIndex::absent")]
+    media: MediaIndex,
     cwd: String,
     records: ObjectRef,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+enum MediaIndex {
+    #[default]
+    #[serde(skip)]
+    Absent,
+    V1(Vec<media_a::ArchivedGrant>),
+}
+impl Original {
+    fn verified_media(&self, records: &[crate::objects::Record]) -> Option<&MediaIndex> {
+        (self.records == self.media.seal(records).ok()?).then_some(&self.media)
+    }
+}
+impl MediaIndex {
+    fn absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+    // Bind the index to the proof. Removing it cannot turn a V1 proof into
+    // an unindexed pre-upgrade record even if the outer catalog is rebuilt.
+    fn seal(&self, records: &[crate::objects::Record]) -> Result<ObjectRef> {
+        Ok(ObjectRef::seal(&match self {
+            Self::Absent => bytes(&records)?,
+            Self::V1(grants) => {
+                if grants.is_empty()
+                    || grants.len() != records.iter().map(|r| r.assets.len()).sum::<usize>()
+                {
+                    return Err(Error::Invalid);
+                }
+                bytes(&("media-v1", records, self))?
+            }
+        }))
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -425,6 +460,7 @@ fn collect(
     history: &History,
     uploads: &mut dyn Uploads,
     allow: &impl Fn(&Expected) -> bool,
+    preserve: bool,
 ) -> std::result::Result<(Memory, media_a::Report), Skip> {
     let mut scratch = Memory::default();
     let report = media_a::collect(history, uploads, &mut scratch).map_err(Skip::Media)?;
@@ -438,10 +474,12 @@ fn collect(
         .grants
         .iter()
         .filter(|g| {
-            matches!(
-                g.expected().position.kind,
-                crate::assets::Kind::Inline | crate::assets::Kind::LocalImage
-            )
+            g.expected().position.pointer.ends_with("/data")
+                || g.expected().position.pointer.ends_with("/imageUrl")
+                || matches!(
+                    g.expected().position.kind,
+                    crate::assets::Kind::Inline | crate::assets::Kind::LocalImage
+                )
         })
         .count();
     if risks.unchecked.remove(&risk::Gap::NonText).unwrap_or(0) != images
@@ -450,7 +488,7 @@ fn collect(
         return Err(Skip::Review(review_a::Skip::Unchecked));
     }
     for grant in &report.grants {
-        if grant.expected().missing {
+        if grant.expected().missing && !preserve {
             return Err(Skip::Media(Gap::Eligible404));
         }
         if !allow(grant.expected()) {
@@ -718,7 +756,7 @@ fn prepare(
             archived: history.archived,
             turns: Some(turns),
         };
-        let (scratch, report) = match collect(history, uploads, &allow_image) {
+        let (scratch, report) = match collect(history, uploads, &allow_image, preserve) {
             Ok(collected) => collected,
             Err(reason) => {
                 outcome.skipped.push((id.into(), reason));
@@ -728,7 +766,19 @@ fn prepare(
         // Compare the authorized input and verified media before transforming
         // it. Even a match must pass review and representation integrity checks.
         let cwd = history.metadata["cwd"].as_str();
-        let records = ObjectRef::seal(&bytes(&report.records)?);
+        let media = if report.grants.is_empty() {
+            MediaIndex::Absent
+        } else {
+            MediaIndex::V1(
+                report
+                    .grants
+                    .iter()
+                    .cloned()
+                    .map(media_a::ArchivedGrant)
+                    .collect(),
+            )
+        };
+        let records = media.seal(&report.records)?;
         let pristine_thread = thread.clone();
         let original = match &history.raw_entries {
             Some(raw) => bytes(&(&context, id, &thread, &report.records, cwd, &raw.0))?,
@@ -787,6 +837,7 @@ fn prepare(
                                 || mask(&mut path.to_string(), &mut risk::Summary::default()) == 0)
                     })
                     .map(|path| Original {
+                        media,
                         cwd: path.into(),
                         records,
                     });
@@ -1039,3 +1090,6 @@ fn comparison_tag_matches_rfc4231_case_one() {
 }
 
 pub mod history;
+
+#[cfg(test)]
+mod media_tests;

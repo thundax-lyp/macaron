@@ -164,6 +164,9 @@ impl Replica<'_> {
     }
 
     pub fn read(&self, dir: &Path) -> Option<(published::History, String, Uuid)> {
+        self.read_media(dir).map(|(h, s, d, _)| (h, s, d))
+    }
+    pub fn read_media(&self, dir: &Path) -> Option<(published::History, String, Uuid, Value)> {
         let path = self.read_key(dir)?;
         let auth = read_setup(&path).ok()?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
@@ -178,8 +181,10 @@ impl Replica<'_> {
         if verified.selection != auth["selection"] {
             return None;
         }
+        let (store, git) = self.open(dir)?;
+        let (resources, _) = resources(&verified, &store)?;
+        let resources = if git.is_some() { json!([]) } else { resources };
         let p = verified.proof;
-        let (store, _git) = self.open(dir)?;
         let device = Uuid::parse_str(&p.version.device).ok()?;
         let ids = [self.thread];
         let scope = Scope {
@@ -194,17 +199,52 @@ impl Replica<'_> {
             history::open(&view, self.thread, self.snapshot)?,
             p.sync,
             device,
+            resources,
         );
         (live() && self.verify(dir, Purpose::Read)?.selection == verified.selection)
             .then_some(report)
     }
 }
 
-fn messages(v: &Verified) -> Option<Value> {
+fn resources(v: &Verified, store: &Local) -> Option<(Value, bool)> {
+    use crate::assets::Kind;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let original = v.member.original.as_ref()?;
+    let records = v.data.native_candidate().ok()?;
+    let super::MediaIndex::V1(index) = original.verified_media(records)? else {
+        return Some((json!([]), records.iter().any(|r| !r.assets.is_empty())));
+    };
+    let mut grants = index.iter();
+    let mut out = vec![];
+    for (ordinal, r) in records.iter().enumerate() {
+        for slot in 0..r.assets.len() {
+            let g = &grants.next()?.0;
+            let e = g.expected();
+            if e.position.thread != v.member.thread {
+                return None;
+            }
+            let bytes = media_a::read(store, r, slot, g).ok()?;
+            let url = if e.position.kind == Kind::ToolBlob {
+                format!(
+                    "data:application/octet-stream;base64,{}",
+                    STANDARD.encode(bytes)
+                )
+            } else {
+                crate::media_restore::convert(&bytes, e.missing).ok()?
+            };
+            out.push(json!({"record":ordinal,"slot":slot,"kind":e.position.kind,"missing":e.missing,"blob":e.blob,"url":url}));
+        }
+    }
+    grants
+        .next()
+        .is_none()
+        .then_some((Value::Array(out), false))
+}
+
+fn messages(v: &Verified, media: &Value) -> Option<Value> {
     let records = v.data.native_candidate().ok()?;
     let turns = v.member.info.turns.as_ref()?;
-    if v.member.original.as_ref()?.records != ObjectRef::seal(&bytes(&records).ok()?)
-        || !v.data.degraded().is_empty()
+    if !v.data.degraded().is_empty()
         || turns.is_empty()
         || records.len() != turns.len().checked_mul(2)?
     {
@@ -212,36 +252,48 @@ fn messages(v: &Verified) -> Option<Value> {
     }
     let mut items = Vec::new();
     let mut ids = HashSet::new();
-    for (turn, pair) in turns.iter().zip(records.as_chunks::<2>().0) {
+    let mut resources = media.as_array()?.iter();
+    for (n, (turn, pair)) in turns.iter().zip(records.as_chunks::<2>().0).enumerate() {
         if turn.status != "completed"
             || !ids.insert(&turn.id)
-            || pair
-                .iter()
-                .any(|r| !r.assets.is_empty() || r.event["turnId"] != turn.id)
+            || pair.iter().any(|r| r.event["turnId"] != turn.id)
         {
             return None;
         }
         let user = &pair[0].event["item"];
         let assistant = &pair[1].event["item"];
-        let [part] = user["content"].as_array()?.as_slice() else {
-            return None;
-        };
         if user["type"] != "userMessage"
-            || part["type"] != "text"
             || assistant["type"] != "agentMessage"
+            || !pair[1].assets.is_empty()
         {
             return None;
         }
-        for (role, kind, text) in [
-            ("user", "input_text", part["text"].as_str()?),
-            ("assistant", "output_text", assistant["text"].as_str()?),
-        ] {
-            if text.trim().is_empty() {
-                return None;
+        let mut content = vec![];
+        for part in user["content"].as_array()? {
+            match part["type"].as_str()? {
+                "text" => content.push(json!({"type":"input_text","text":part["text"].as_str()?})),
+                "image" | "localImage" => {
+                    let resource = resources.next()?;
+                    if resource["record"] != 2 * n {
+                        return None;
+                    }
+                    content.push(json!({"type":"input_image","image_url":resource["url"]}))
+                }
+                _ => return None,
             }
-            items.push(json!({"type":"message","role":role,"content":[{"type":kind,"text":text}]}));
         }
+        let text = assistant["text"].as_str()?;
+        if text.trim().is_empty()
+            || content
+                .iter()
+                .all(|p| p["text"].as_str().is_some_and(|t| t.trim().is_empty()))
+        {
+            return None;
+        }
+        items.push(json!({"type":"message","role":"user","content":content}));
+        items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}));
     }
+    resources.next().is_none().then_some(())?;
     Some(Value::Array(items))
 }
 
@@ -449,9 +501,18 @@ impl Restore<'_> {
                 return None;
             }
         }
-        let items = messages(&v)?;
+        let (store, git) = self.replica.open(dir)?;
+        let (media, unindexed) = resources(&v, &store)?;
+        let resources = media.as_array()?;
+        let missing = resources.iter().filter(|r| r["missing"] == true).count();
+        // Unsupported mixtures (including compaction markers) can still be
+        // inspected under a separate version grant. Never inject a subset.
+        let items = if unindexed || (git.is_some() && !resources.is_empty()) {
+            json!([])
+        } else {
+            messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?
+        };
         // Native writes require a version that also opens in the archive reader.
-        let (store, _git) = self.replica.open(dir)?;
         let ids = [self.replica.thread];
         let scope = Scope {
             dataset: &v.proof.version.dataset,
@@ -484,7 +545,7 @@ impl Restore<'_> {
         ]));
         let pin = json!([identity, v.head]);
         let key = self.replica.operation_key(&v.proof.version);
-        let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":0,"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":true});
+        let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
         Some(Plan {
             binding,
             cwd,
@@ -610,7 +671,7 @@ impl Restore<'_> {
         let handed = reservation.with_extension("handed");
         let fresh = absent(&reservation).ok()?;
         let mut data = p.preview.clone();
-        data["newThread"] = json!(fresh);
+        data["newThread"] = json!(fresh && p.items != json!([]));
         let frozen = || json!({"success":false,"error":"结果未知或关联已变化，已冻结写入，请核对原目标。","data":{"operationId":p.key,"frozen":true}});
         if fresh && (!absent(&handed).ok()? || !absent(&created).ok()? || !absent(&receipt).ok()?) {
             return Some(frozen());
@@ -678,6 +739,9 @@ impl Restore<'_> {
                 "确认复核原目标，必要时独占未交接线程并补关联？不会再次注入。"
             });
         }
+        if p.items == json!([]) {
+            questions.clear();
+        }
         if !granted {
             questions.push(json!({"id":read,"subject":"offlineRead","question":"另行授权本机阅读此副本的指定会话版本？","options":[{"value":"grant","label":"允许阅读"},{"value":"cancel","label":"暂不授权"}]}))
         }
@@ -694,7 +758,7 @@ impl Restore<'_> {
         let mut allow = false;
         let mut read_answered = false;
         for &(id, choice) in answers {
-            if id == token && !apply && choice == "restore" {
+            if id == token && !apply && choice == "restore" && p.items != json!([]) {
                 apply = true
             } else if id == read
                 && !granted

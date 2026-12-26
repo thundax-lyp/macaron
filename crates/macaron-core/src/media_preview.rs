@@ -30,6 +30,7 @@ pub struct Resource {
 
 #[derive(Debug, Default)]
 pub struct Preview {
+    pub(crate) missing: Vec<Position>,
     resources: Vec<Resource>,
     gaps: Vec<(Position, Gap)>,
 }
@@ -74,6 +75,12 @@ impl Preview {
 /// reject the selection. Individual media failures do not hide other slots.
 /// Keep source identities inside Core, out of logs and untrusted responses.
 pub fn preview(histories: &[History]) -> Result<Preview, Gap> {
+    with_uploads(histories, &mut EmbeddedOnly)
+}
+pub(crate) fn with_uploads(
+    histories: &[History],
+    uploads: &mut dyn Uploads,
+) -> Result<Preview, Gap> {
     let mut threads = HashSet::new();
     let mut indices = HashMap::new();
     let mut out = Preview::default();
@@ -83,7 +90,7 @@ pub fn preview(histories: &[History]) -> Result<Preview, Gap> {
             return Err(Gap::UnknownSource);
         }
         let mut scratch = Memory::default();
-        let report = media_a::collect(history, &mut EmbeddedOnly, &mut scratch)?;
+        let report = media_a::collect(history, uploads, &mut scratch)?;
         out.gaps.extend(report.gaps);
         let mut grants = report.grants.iter();
         for record in &report.records {
@@ -94,6 +101,9 @@ pub fn preview(histories: &[History]) -> Result<Preview, Gap> {
                 if let Err(gap) = media_a::read(&scratch, record, slot, grant) {
                     out.gaps.push((owner, gap));
                     continue;
+                }
+                if expected.missing {
+                    out.missing.push(owner.clone());
                 }
                 let index = indices.entry(expected.blob.sha256).or_insert_with(|| {
                     out.resources.push(Resource {

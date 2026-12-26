@@ -11,7 +11,8 @@ use std::{collections::HashSet, io::Cursor};
 
 /// Trusted archive manifest, independent of the available blob inventory.
 /// missing means a confirmed and already archived local-image 404 PNG.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Expected {
     pub position: Position,
     pub blob: ObjectRef,
@@ -87,7 +88,7 @@ fn valid_pointer(kind: Kind, pointer: &str) -> bool {
     })
 }
 
-fn convert(bytes: &[u8], missing: bool) -> Result<String, Error> {
+pub(crate) fn convert(bytes: &[u8], missing: bool) -> Result<String, Error> {
     let format = image::guess_format(bytes).map_err(|_| Error::Conversion)?;
     if !matches!(
         format,

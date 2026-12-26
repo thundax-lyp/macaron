@@ -308,7 +308,30 @@ impl<T: Transport> Connection<T> {
                     replies[index] = Ok(value.clone());
                 }
                 (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
-                    if error["code"] == -32601 {
+                    if method == "fs/readFile"
+                        && error["code"] == -32603
+                        && matches!(
+                            error["message"].as_str(),
+                            Some(
+                                "No such file or directory (os error 2)"
+                                    | "The system cannot find the file specified. (os error 2)"
+                            )
+                        )
+                    {
+                        replies[index] = Err(Failure::Rejected("confirmed absent".into()));
+                    } else if method == "fs/readFile"
+                        && error["code"] == -32603
+                        && matches!(
+                            error["message"].as_str(),
+                            Some(
+                                "Permission denied (os error 13)"
+                                    | "Operation not permitted (os error 1)"
+                                    | "Access is denied. (os error 5)"
+                            )
+                        )
+                    {
+                        replies[index] = Err(Failure::Rejected("upload denied".into()));
+                    } else if error["code"] == -32601 {
                         if write {
                             self.caps.inject = false
                         } else {
@@ -405,6 +428,34 @@ impl<T: Transport> Client<T> {
             _ => return Err(unavailable()),
         };
         conn.batch(method, vec![params], write).pop().unwrap()
+    }
+    pub(crate) fn upload(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, crate::assets::ReadFailure> {
+        use crate::assets::ReadFailure::*;
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut conn = self.0.borrow_mut();
+        if !conn.experimental || !conn.transport.local_capture() || conn.caps.inject {
+            return Err(Denied);
+        }
+        match conn
+            .batch("fs/readFile", vec![json!({"path":path})], false)
+            .pop()
+            .unwrap()
+        {
+            Err(Failure::Rejected(s)) if s == "confirmed absent" => Err(ConfirmedAbsent),
+            Err(Failure::Rejected(s)) if s == "upload denied" => Err(Denied),
+            Err(_) => Err(Unavailable),
+            Ok(v) => {
+                let data = v["dataBase64"].as_str().ok_or(Unavailable)?;
+                if data.len() > limit.div_ceil(3) * 4 {
+                    return Err(TooLarge);
+                }
+                STANDARD.decode(data).map_err(|_| Unavailable)
+            }
+        }
     }
     pub(crate) fn inspect(&self, method: &str, params: Value) -> Reply {
         let mut conn = self.0.borrow_mut();

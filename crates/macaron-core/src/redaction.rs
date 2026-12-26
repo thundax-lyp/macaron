@@ -179,8 +179,9 @@ pub(crate) fn stage(
             return Err(Skip::UnsafeRange);
         }
     }
-    let images = crate::media_a::safe_copy(store, &source.thread, &original.records, permit)
-        .map_err(|_| Skip::Unsupported)?;
+    let images =
+        crate::media_a::safe_copy(store, &source.thread, &original.records, permit, preserve)
+            .map_err(|_| Skip::Unsupported)?;
     let mut scratch = Memory::default();
     let mut save = |bytes: &[u8]| {
         let r = ObjectRef::seal(bytes);

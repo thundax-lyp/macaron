@@ -10,8 +10,17 @@ use crate::{
 use serde_json::Value;
 use std::io::Cursor;
 
-#[derive(Clone)]
+// Public callers cannot deserialize arbitrary JSON into a read capability.
+#[derive(Clone, PartialEq)]
 pub struct Grant {
+    expected: Expected,
+    reference: ObjectRef,
+}
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ArchivedGrant(#[serde(with = "GrantFields")] pub Grant);
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Grant", deny_unknown_fields)]
+struct GrantFields {
     expected: Expected,
     reference: ObjectRef,
 }
@@ -116,9 +125,15 @@ fn bound(entry: &Value, p: &Position) -> Result<(), Gap> {
     }
     let mut key = None;
     for level in [entry, item, part, &part["resource"]] {
-        if ["missing", "placeholder", "isPlaceholder"]
-            .iter()
-            .any(|k| level.get(k).is_some())
+        if [
+            "missing",
+            "placeholder",
+            "isPlaceholder",
+            "fileId",
+            "file_id",
+        ]
+        .iter()
+        .any(|k| level.get(k).is_some())
         {
             return Err(Gap::UnknownSource);
         }
@@ -315,6 +330,7 @@ pub(crate) fn safe_copy(
     thread: &str,
     records: &[Record],
     permit: Option<&Permit>,
+    original: bool,
 ) -> Result<Vec<Vec<u8>>, Gap> {
     let Some(permit) = permit else {
         for r in records {
@@ -353,7 +369,9 @@ pub(crate) fn safe_copy(
     for r in records {
         for i in 0..r.assets.len() {
             let g = grants.next().ok_or(Gap::Denied)?;
-            if g.expected.position.thread != thread || g.expected.position.kind == Kind::ToolBlob {
+            if g.expected.position.thread != thread
+                || !original && g.expected.position.kind == Kind::ToolBlob
+            {
                 return Err(Gap::Unsupported);
             }
             let bytes = read(store, r, i, g)?;

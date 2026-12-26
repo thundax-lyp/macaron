@@ -338,6 +338,13 @@ impl ProjectRestore<'_> {
                 {
                     return None;
                 }
+                // Read-only media has no native action, whether or not the
+                // user has already granted access to this replica.
+                if plan.items.as_array()?.is_empty() {
+                    result["preview"] = plan.preview;
+                    result["preview"]["newThread"] = json!(false);
+                    return Some("archiveOnly");
+                }
                 if plan.sensitive {
                     return Some("risk");
                 }
@@ -346,7 +353,14 @@ impl ProjectRestore<'_> {
                     return Some("frozen");
                 }
                 result["preview"] = report["data"].clone();
-                let token = report["confirmations"][0]["id"].as_str()?;
+                let mut permits = report["confirmations"]
+                    .as_array()?
+                    .iter()
+                    .filter(|q| q["subject"] == "restore");
+                let token = permits.next()?["id"].as_str()?;
+                if permits.next().is_some() {
+                    return None;
+                }
                 actions.push((results.len(), token.to_owned()));
                 Some(if report["data"]["newThread"] == true {
                     "prepare"

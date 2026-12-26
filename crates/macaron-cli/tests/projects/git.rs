@@ -1,6 +1,6 @@
 // macOS, Linux and Windows: identical isolated bare repository and host expectations.
 use super::*;
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)
@@ -14,7 +14,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     assert!(out.status.success());
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
-fn bare() -> (Temp, String) {
+pub(super) fn bare() -> (Temp, String) {
     let dir = Temp(
         env::temp_dir()
             .canonicalize()
@@ -47,7 +47,7 @@ fn setup(url: &str) -> [&str; 7] {
         "false",
     ]
 }
-fn attach(m: &Machine, project: &Value, url: &str) -> String {
+pub(super) fn attach(m: &Machine, project: &Value, url: &str) -> String {
     let saved = m.confirm(&setup(url), "save");
     assert_eq!(saved["data"]["storage"], "git");
     assert_eq!(m.run(&["setup"], 0)["data"], saved["data"]);

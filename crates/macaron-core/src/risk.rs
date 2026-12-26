@@ -137,6 +137,7 @@ impl Summary {
                             self.gap(Gap::Missing);
                         }
                     }
+                    Some("imageGeneration") if item["result"].is_string() => {}
                     Some("mcpToolCall" | "dynamicToolCall") => {
                         if item["result"].is_null() && item["contentItems"].is_null() {
                             self.gap(Gap::Missing);
