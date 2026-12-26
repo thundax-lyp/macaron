@@ -210,6 +210,8 @@ pub struct ThreadInfo {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TurnInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherited: Option<OriginTurn>,
     pub id: String,
     pub status: String,
     pub started_at: Option<TurnTime>,
@@ -222,6 +224,16 @@ pub struct TurnInfo {
 pub enum TurnTime {
     Integer(i64),
     Text(String),
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct OriginTurn {
+    dataset: String,
+    device: String,
+    snapshot: String,
+    thread: String,
+    turn: String,
 }
 
 fn turns(history: &History) -> Result<Vec<TurnInfo>> {
@@ -240,6 +252,7 @@ fn turns(history: &History) -> Result<Vec<TurnInfo>> {
                 return Err(Error::Invalid);
             };
             Ok(TurnInfo {
+                inherited: field(turn, "macaronInherited")?,
                 id: id.into(),
                 status: status.into(),
                 started_at: field(turn, "startedAt")?,

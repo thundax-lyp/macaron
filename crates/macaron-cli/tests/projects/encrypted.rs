@@ -358,7 +358,7 @@ fn encrypted_restart() {
         drop(other);
         let (tx, rx) = std::sync::mpsc::channel();
         let url = observed_fixture(false, Some(tx));
-        fs::write(b.host.join("config.toml"), format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+        fs::write(b.host.join("config.toml"), format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
 
         let replica = tmp.0.join(format!("copy-{kind}"));
         private_dir(&replica);
@@ -712,7 +712,7 @@ fn representation_sealed() {
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
     let (b, server, dest, _) = Machine::new(&tmp.0.join("destination"));
     drop(server);
-    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     for (path, snapshot) in [&first, &masked, &risky].into_iter().zip(&snapshots) {
         let name = path.to_str().unwrap();
         let verify = ["verify", "--source", name, "--unlock"];

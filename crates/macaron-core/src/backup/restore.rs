@@ -1,7 +1,9 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
+mod chain;
 mod recovery;
+pub(in crate::backup) use chain::extend;
 pub mod single;
 use super::*;
 use crate::{
@@ -287,19 +289,26 @@ fn resources(v: &Verified, store: &dyn ObjectStore) -> Option<(Value, bool)> {
         .then_some((Value::Array(out), false))
 }
 
-fn messages(v: &Verified, media: &Value) -> Option<Value> {
+fn messages(v: &Verified, media: &Value, allow_commands: bool) -> Option<Value> {
     let records = v.data.native_candidate().ok()?;
     let turns = v.member.info.turns.as_ref()?;
-    if !v.data.degraded().is_empty()
-        || turns.is_empty()
-        || records.len() != turns.len().checked_mul(2)?
-    {
+    if !v.data.degraded().is_empty() || turns.is_empty() {
         return None;
     }
     let mut items = Vec::new();
     let mut ids = HashSet::new();
     let mut resources = media.as_array()?.iter();
-    for (n, (turn, pair)) in turns.iter().zip(records.as_chunks::<2>().0).enumerate() {
+    let mut offset = 0;
+    let mut calls = HashSet::new();
+    for turn in turns {
+        let n = offset;
+        while offset < records.len() && records[offset].event["turnId"] == turn.id {
+            offset += 1;
+        }
+        let pair = &records[n..offset];
+        if pair.len() < 2 || (!allow_commands && pair.len() != 2) {
+            return None;
+        }
         if turn.status != "completed"
             || !ids.insert(&turn.id)
             || pair.iter().any(|r| r.event["turnId"] != turn.id)
@@ -307,10 +316,10 @@ fn messages(v: &Verified, media: &Value) -> Option<Value> {
             return None;
         }
         let user = &pair[0].event["item"];
-        let assistant = &pair[1].event["item"];
+        let assistant = &pair.last()?.event["item"];
         if user["type"] != "userMessage"
             || assistant["type"] != "agentMessage"
-            || !pair[1].assets.is_empty()
+            || pair[1..].iter().any(|r| !r.assets.is_empty())
         {
             return None;
         }
@@ -320,7 +329,7 @@ fn messages(v: &Verified, media: &Value) -> Option<Value> {
                 "text" => content.push(json!({"type":"input_text","text":part["text"].as_str()?})),
                 "image" | "localImage" => {
                     let resource = resources.next()?;
-                    if resource["record"] != 2 * n {
+                    if resource["record"] != n {
                         return None;
                     }
                     content.push(json!({"type":"input_image","image_url":resource["url"]}))
@@ -337,9 +346,26 @@ fn messages(v: &Verified, media: &Value) -> Option<Value> {
             return None;
         }
         items.push(json!({"type":"message","role":"user","content":content}));
+        for r in &pair[1..pair.len() - 1] {
+            let tool = &r.event["item"];
+            let id = tool["id"].as_str()?;
+            let command = tool["command"].as_str()?;
+            let output = tool["aggregatedOutput"].as_str()?;
+            let exit = tool["exitCode"].as_i64()?;
+            if tool["type"] != "commandExecution"
+                || tool["status"] != "completed"
+                || id.trim().is_empty()
+                || command.trim().is_empty()
+                || !calls.insert(id)
+            {
+                return None;
+            }
+            items.push(json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":json!({"cmd":command}).to_string()}));
+            items.push(json!({"type":"function_call_output","call_id":id,"output":json!({"exitCode":exit,"output":output}).to_string()}));
+        }
         items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}));
     }
-    resources.next().is_none().then_some(())?;
+    (offset == records.len() && resources.next().is_none()).then_some(())?;
     Some(Value::Array(items))
 }
 
@@ -781,7 +807,8 @@ impl Restore<'_> {
         let items = if unindexed || (git.is_some() && !resources.is_empty()) {
             json!([])
         } else {
-            messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?
+            messages(&v, &media, git.is_none())
+                .or_else(|| (!resources.is_empty()).then(|| json!([])))?
         };
         // Native writes require a version that also opens in the archive reader.
         let ids = [self.replica.thread];
@@ -1000,7 +1027,7 @@ impl Restore<'_> {
         }
         let pin = &p.identity;
         let intent = if fresh {
-            json!({"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
+            json!({"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
@@ -1188,11 +1215,21 @@ impl Restore<'_> {
         };
         if fresh {
             current()?;
+            let Some(budget) = chain::budget(&client, dir, &p.cwd, &p.items) else {
+                return Some(
+                    json!({"success":false,"data":data,"error":"容量未知或超限，未创建线程。请核对本机 context-budget.json 与模型、提供方、model_context_window 及压缩阈值，保留归档。"}),
+                );
+            };
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
                 let id = client
-                    .start_in_project(&p.cwd, Some(&p.project), &p.binding["project"]["roots"])
+                    .start_checked(
+                        &p.cwd,
+                        Some(&p.project),
+                        &p.binding["project"]["roots"],
+                        Some((&budget.model, &budget.provider)),
+                    )
                     .ok()?;
                 Uuid::parse_str(&id.0).ok()?;
                 if id.0 == self.replica.thread {
@@ -1208,13 +1245,14 @@ impl Restore<'_> {
                 {
                     return None;
                 }
-                if client
-                    .restore_rpc(
-                        "thread/inject_items",
-                        json!({"threadId":id.0,"items":p.items}),
-                    )
-                    .ok()?
-                    != json!({})
+                if chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&budget)
+                    || client
+                        .restore_rpc(
+                            "thread/inject_items",
+                            json!({"threadId":id.0,"items":p.items}),
+                        )
+                        .ok()?
+                        != json!({})
                 {
                     return None;
                 }

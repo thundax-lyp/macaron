@@ -1,0 +1,261 @@
+use super::*;
+
+// An operator-supplied upper bound, never inferred from a model name. The
+// reserve includes system instructions, tools, framing and response headroom.
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Budget {
+    pub model: String,
+    pub provider: String,
+    window: u64,
+    reserve: u64,
+    tokens_per_byte: u64,
+    tokens_per_image: u64,
+}
+
+pub(super) fn budget<T: Transport>(
+    client: &Client<T>,
+    dir: &Path,
+    cwd: &Path,
+    items: &Value,
+) -> Option<Budget> {
+    let path = dir.join("context-budget.json");
+    ensure_file(&path).ok()?;
+    let b: Budget = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let response = client
+        .inspect("config/read", json!({"cwd":cwd,"includeLayers":false}))
+        .ok()?;
+    let config = &response["config"];
+    if config["model"] != b.model
+        || config["model_provider"] != b.provider
+        || config["model_context_window"] != b.window
+        || b.model.trim().is_empty()
+        || b.provider.trim().is_empty()
+        || b.reserve == 0
+        || b.tokens_per_byte == 0
+    {
+        return None;
+    }
+    let images = items
+        .as_array()?
+        .iter()
+        .filter_map(|i| i["content"].as_array())
+        .flatten()
+        .filter(|p| p["type"] == "input_image")
+        .count() as u64;
+    if images > 0 && b.tokens_per_image == 0 {
+        return None;
+    }
+    let bytes = serde_json::to_vec(items).ok()?.len() as u64;
+    let needed = bytes
+        .checked_mul(b.tokens_per_byte)?
+        .checked_add(b.reserve)?
+        .checked_add(images.checked_mul(b.tokens_per_image)?)?;
+    let limit = match &config["model_auto_compact_token_limit"] {
+        Value::Null => b.window,
+        threshold => threshold.as_u64()?.min(b.window),
+    };
+    (needed <= limit).then_some(b)
+}
+
+// A native attachment is only a locator. A private matching handoff and a
+// current, version-specific reading grant must independently authorize reuse.
+pub(in crate::backup) fn extend<T: Transport>(
+    client: &Client<T>,
+    dir: &Path,
+    host: &Path,
+    sync: &str,
+    project: &mut Project,
+) -> Option<bool> {
+    let mut created = std::collections::HashMap::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.file_name()?.to_str()?.starts_with("restore-")
+            && path.extension().is_some_and(|e| e == "created")
+        {
+            let id = read_setup(&path).ok()?;
+            if created
+                .insert(id.as_str()?.to_owned(), path.with_extension(""))
+                .is_some()
+            {
+                return None;
+            }
+        }
+    }
+    let mut changed = false;
+    for h in &mut project.threads {
+        for t in &mut h.turns {
+            t.as_object_mut()?.remove("macaronInherited");
+        }
+        let id = NativeThreadId(h.metadata["id"].as_str()?.into());
+        let links = recovery::pages(|cursor| {
+            client
+                .inspect(
+                    "thread/attachment/list",
+                    json!({"threadId":id.0,"cursor":cursor,"limit":100}),
+                )
+                .ok()
+        })?;
+        let Some(path) = created.get(&id.0) else {
+            if links
+                .iter()
+                .any(|a| a["attachmentType"] == "macaron.restore.v2")
+            {
+                return None;
+            }
+            continue;
+        };
+        let setup = read_setup(&dir.join("setup.json")).ok()?;
+        if setup.get("git").is_some() || setup.get("s3").is_some() {
+            return None;
+        }
+        let intent = read_setup(path).ok()?;
+        let a = &intent["association"];
+        let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
+        let replica = Replica {
+            root: Path::new(intent["replica"].as_str()?),
+            snapshot: &proof.version.snapshot,
+            thread: a[4].as_str()?,
+        };
+        let binding = offline::scope(dir, sync)?;
+        let cwd = Path::new(h.metadata["cwd"].as_str()?);
+        let ready = json!([intent, id.0]);
+        let link = recovery::Link {
+            id: &id,
+            key: intent["key"].as_str()?,
+            payload: digest(ready.clone()),
+        };
+        if intent["v"] != 2
+            || *path != dir.join(format!("restore-{}", replica.operation_key(&proof.version)))
+            || read_setup(&path.with_extension("ready")).ok()? != ready
+            || read_setup(&path.with_extension("handed")).ok()? != link.payload
+            || !link.inspect(client)?
+            || !recovery::listed(client, &id)?
+            || a[1] != binding
+            || a[2] != json!(fingerprint(host).ok()?)
+            || a[3] != json!(fingerprint(cwd).ok()?)
+            || h.metadata["projectId"] != binding["project"]["nativeProject"]
+            || !h.metadata["forkedFromId"].is_null()
+            || h.turns.is_empty()
+        {
+            return None;
+        }
+        let auth = read_setup(&replica.read_key(dir)?).ok()?;
+        if auth["binding"] != binding || auth["root"] != json!(fingerprint(replica.root).ok()?) {
+            return None;
+        }
+        let v = replica.verify(dir, Purpose::Restore)?;
+        if auth["selection"] != v.selection
+            || a[0] != json!(v.proof)
+            || v.member.info.archived == Some(true)
+        {
+            return None;
+        }
+        let restore = Restore {
+            home: dir.parent()?,
+            host,
+            replica,
+            from_default: intent["fromDefault"].as_bool()?,
+            map: &[],
+        };
+
+        let (mapped, _, current, stamp, mapping) = restore.target(dir, &setup, &v)?;
+        if mapped != cwd
+            || current != binding
+            || intent["pin"]
+                != digest(json!([
+                    restore.from_default,
+                    v.selection,
+                    current,
+                    stamp,
+                    fingerprint(cwd).ok()?,
+                    mapping.pin
+                ]))
+        {
+            return None;
+        }
+        let (store, remote) = restore.replica.open(dir)?;
+        if remote.is_some() {
+            return None;
+        }
+        let (media, unindexed) = resources(&v, &store)?;
+        if unindexed || intent["cross"] != digest(json!([a, messages(&v, &media, true)?])) {
+            return None;
+        }
+        // Bind the confirmation to the currently authorized catalog as well as
+        // the exact immutable source. Never expose local paths in the archive.
+        h.metadata["macaronParentHead"] = json!(v.head);
+        prepend(h, &v, &media)?;
+        changed = true;
+    }
+    Some(changed)
+}
+
+fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
+    let source = &v.proof.version;
+    let mut turns = vec![];
+    let mut entries = vec![];
+    let mut fragments = vec![];
+    let mut records = v
+        .data
+        .native_candidate()
+        .ok()?
+        .iter()
+        .enumerate()
+        .peekable();
+    let mut resources = media.as_array()?.iter();
+    let mut seen: HashSet<_> = h.turns.iter().map(|t| t["id"].clone()).collect();
+    for t in v.member.info.turns.as_ref()? {
+        if !seen.insert(json!(t.id)) {
+            return None;
+        }
+        let origin = t.inherited.clone().unwrap_or_else(|| OriginTurn {
+            dataset: source.dataset.clone(),
+            device: source.device.clone(),
+            snapshot: source.snapshot.clone(),
+            thread: v.member.thread.clone(),
+            turn: t.id.clone(),
+        });
+        let mut turn = serde_json::to_value(t).ok()?;
+        turn["macaronInherited"] = json!(origin);
+        let mut page = vec![];
+        while records
+            .peek()
+            .is_some_and(|(_, r)| r.event["turnId"] == t.id)
+        {
+            let (ordinal, r) = records.next()?;
+            let mut event = r.event.clone();
+            if event.get("threadId").is_some() {
+                event["threadId"] = h.metadata["id"].clone();
+            }
+            if event["item"]["type"] == "userMessage" {
+                for part in event["item"]["content"].as_array_mut()? {
+                    if matches!(part["type"].as_str(), Some("image" | "localImage")) {
+                        let asset = resources.next()?;
+                        if asset["record"] != ordinal || asset["missing"] != false {
+                            return None;
+                        }
+                        *part = json!({"type":"image","url":asset["url"]});
+                    }
+                }
+            }
+            fragments.push(event.to_string());
+            page.push(event);
+        }
+        turn["items"] = Value::Array(page.iter().map(|e| e["item"].clone()).collect());
+        turns.push(turn);
+        entries.push(page);
+    }
+    if records.next().is_some() || resources.next().is_some() {
+        return None;
+    }
+    if let Some(raw) = &mut h.raw_entries {
+        fragments.append(&mut raw.0);
+        raw.0 = fragments;
+    }
+    turns.append(&mut h.turns);
+    entries.append(&mut h.entries);
+    h.turns = turns;
+    h.entries = entries;
+    Some(())
+}

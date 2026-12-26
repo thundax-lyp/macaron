@@ -213,7 +213,8 @@ impl Context<'_> {
                 client.preview_project(native, check)
             };
             match observed {
-                Ok(p) => {
+                Ok(mut p) => {
+                    restore::extend(client, self.dir, self.source, sync, &mut p)?;
                     if p.threads
                         .iter()
                         .any(|h| !members.insert(h.metadata["id"].clone()))

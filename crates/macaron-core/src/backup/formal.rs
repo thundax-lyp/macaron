@@ -509,7 +509,7 @@ impl Selection<'_> {
                 json!({"success":false,"error":reason,"data":{"projectId":sync,"published":false,"threads":count,"complete":false,"enumeration":"unknown"}}),
             )
         };
-        let captured = match client.preview_project(native, |row| {
+        let mut captured = match client.preview_project(native, |row| {
             if crate::setup::live_roots(row).as_ref() != Some(&roots) {
                 return Err(CaptureGap::Changed);
             }
@@ -527,6 +527,15 @@ impl Selection<'_> {
             }
             Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
         };
+        let Some(inherited) = restore::extend(&client, &dir, source, sync, &mut captured) else {
+            return gap(
+                "无法验证续聊来源、唯一关联或阅读权限，请核对原归档及授权。",
+                None,
+            );
+        };
+        if inherited && git.is_some() {
+            return gap("连续换机仅支持 Local。", None);
+        }
         let threads = captured
             .threads
             .iter()
@@ -774,6 +783,16 @@ impl Selection<'_> {
                 |_| None,
                 |_, before_push| {
                     current().ok_or_else(|| Failure::Rejected(String::new()))?;
+                    if inherited {
+                        let mut live = client
+                            .preview_project(native, |_| current().ok_or(CaptureGap::InvalidScope))
+                            .map_err(|_| Failure::Rejected(String::new()))?;
+                        if restore::extend(&client, &dir, source, sync, &mut live) != Some(true)
+                            || live != captured
+                        {
+                            return Err(Failure::Rejected(String::new()));
+                        }
+                    }
                     let result = approved.commit().map_err(|e| match e {
                         Error::Unknown(_) | Error::Storage(Storage::Unknown) => {
                             Failure::Unknown(String::new())

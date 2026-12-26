@@ -36,6 +36,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         'project/list': page([{ id: 'p', name: 'sample', updatedAt: 1, roots: [{ path }] }]),
         'thread/list': page(params?.archived ? [] : rows),
         'thread/read': { thread: rows.find((r) => r.id === params?.threadId) },
+        'thread/attachment/list': page([]),
         'thread/turns/list': page([{ id: 't', status: 'completed', items }]),
         'thread/items/list': page(items.map((item) => ({ item, turnId: 't' }))),
     }[method];

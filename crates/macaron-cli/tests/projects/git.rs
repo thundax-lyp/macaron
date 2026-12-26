@@ -148,7 +148,7 @@ fn git_restore() {
         assert_ne!(joined["device"], dataset["device"]);
         let (tx, rx) = std::sync::mpsc::channel();
         let service = observed_fixture(false, Some(tx));
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
         let args = [
             "restore",
             "--snapshot",

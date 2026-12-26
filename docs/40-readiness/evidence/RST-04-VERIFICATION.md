@@ -12,6 +12,7 @@
 | SEC-03-02、SEC-03-04 | CLI | 受阻 | 默认遮盖、原文风险及失效确认 | 其他发布入口 |
 | RST-01-01 | CLI 补证 | 受阻 | 固定旧版预览、未发布拒绝 | RPC 和更大范围 |
 | BND-03-01、BND-03-02 | 单根 | 受阻 | 真实 cwd、缺目录和链接 | 跨端映射、工具落点 |
+| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回 | 三端验收、真实模型和同步回传 |
 | RST-04-01、RST-04-04 | 独立宿主 | 受阻 | 重启后显式续聊，丢应答冻结 | Desktop 与其他故障点 |
 | RST-02-02、RST-03-03 | 单线程 | 受阻 | 复用 ID，未重放 | 多线程增量、并发续写及关联补偿 |
 
@@ -220,3 +221,32 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 - BKP-01-01、SEC-03-02、SEC-03-04、RST-01-01、RST-02-02、RST-04-01、RST-05-05、BND-03-01。上述[宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)核对遮盖仅供查询、指定遮盖拒绝、风险原文单独授权阅读且不写模型。固定可用旧版重复恢复复用 ID，RPC 读回项目和子目录，回环按序包含两轮历史及新增输入，重启读回一轮。来源推进后旧确认失效，重新确认只补关联。
 - RST-03-03、RST-04-04、REL-02-02、REL-02-03。独立执行 `node small.mjs pack`、`node verify.mjs`、`node mixed.mjs read darwin`，脚本指向本轮 debug CLI。直接核对两份发布清单各 3、4 条。断源包 SHA-256 为 `ecec323a1764ac7b74cf7395944cb3ed5f155954d59c8fef97d6ae8efc55b413`。与第 7 轮混合中断预期一致，1 项完成、1 项关联前断开、1 项缺目录。重试复用两个目标，创建和注入累计各 2，关联从 1 增至 2。两项各有唯一 owner，项目和 cwd 正确。回环收到 3 项，重启读回 1 轮，续写后重试冻结且计数未增。归档清单 SHA-256 保持 `2187445287c1e34242bd69a5df32a6302991d6caafd74747057d1422011f5d07`，已清理明文样本。
 - 证据位于 `ci.EBsP7s7m/integration.ngHxfYSa` 下的 host.log、pack.log、mixed.log 和独立 cases.csv，清单 SHA-256 为 `4fe452a36c61a1060723c123048723063dfaff6e37cc4eb612212ccc79d0f50b`。未复跑百条矩阵或其他平台，未解除 SEC-03-05 前提缺口。既有冻结版和主线 Git 证据分别保留。
+
+## 9. 2026-12-27 连续换机
+
+### 版本与验证条件
+
+- 基线 05e2732b3e92005b5a2cdfdadfdebdec01957e85，crates 树 084f54518c66d0d6eba9e7dab3d2d3bb12a03323，scripts 树 33565705b6ba80110d039756f2db2e09e758d865。debug CLI SHA-256 为 c51ea78a5f1d873e3beaa432be5aaeb25ba5a8a8b8486cd3c7d4c34e942fe151。生产增加 379 行、删除 28 行，测试增加 321 行、删除 17 行。
+- macOS 26.5.1 arm64、Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。[正式入口](../../../crates/macaron-cli/tests/projects/restore.rs)使用私有 HOME、CODEX_HOME、独立项目和 Local 仓库。仅通过 Codex 0.180.0 stdio App Server RPC 访问合成会话。回环 Responses，未向真实模型发送数据。
+- TEST-03、TEST-04、TEST-10、TEST-12、TEST-16 的 Mac 开发补证。专项在 crates 下运行，PATH 首项为 /Volumes/storage/utm-data/setup/macaron-ci/bin，LA03_CODEX 指向其中的 codex，LA12_CLI 指向本克隆 debug macaron。最终复跑另设临时 CODEX_HOME，Mac Chromium 使用 MACARON_HEADLESS_SHELL 指向本机 Google Chrome。
+
+### 正向与独立读回
+
+| 场景 | 预期及实测 |
+|---|---|
+| RST-04-01、RST-04-03、MED-02-01～02 | restore_chain 从 A 有效首轮、含图命令结果、回退后末轮开始。B 对明确副本确认恢复和阅读，重启后续写一轮，经正式原文备份发布。断开 A 仓库后 C 独立读 B 快照。两次 thread read 分别 2、3 轮。后者前两轮引用 A 的快照及线程，新增轮无继承标记。每次恢复后 RPC resume 均为 0 个旧轮，续写重启后 read 各 1 个本机轮。两次回环输入均按序命中首轮、命令输出、末轮和 B 输入，各出现一次，撤销标识 0 次。命令和结果相邻且 call_id 一致。原图数据 URL 与归档及输入一致 |
+| DEV-01-04、DEV-02-03、BND-03-01 | 三个不同设备 UUID。B 恢复及首次发布前后 A 仓库文件逐字节一致，C 恢复前后 B 仓库一致。三份 setup 和宿主配置未改，B 与 C 使用不同审批配置和不同模型，resume 核对各自模型、项目、cwd。root_mapping 另核验嵌套根、相对读写工具实际落点、两侧原目录和重复发布 |
+| RST-04-02、RST-04-04 | restart 和 retry_pinned_version_after_publication 对照丢应答、断连、重连、关联补偿、多 owner 和来源推进。已核实的原目标重复执行保留 ID，未决或冲突项冻结，不重注 |
+
+### 反例与限制
+
+- 两次换机逐项移除窗口、替换模型、置空预算对象、将预留量调至整个窗口。各次退出 1，报告容量问题，私有恢复回执集合未变。恢复配置后重新执行成功。合成窗口 1000000、预留 65536、每字节 1、每图 4096 仅为回环契约样本，不能推广到实际模型。C 已准备后的独立续写收到 HTTP 400，turn/completed 为 failed，交接回执未改。
+- B 失去来源或撤销版本阅读许可后再次请求备份，无确认、未发布，B 原仓库字节未改。单次 404 位置和普通图片见 media_roundtrip。已含 404 的来源再备份、旧版缺定位回执、未支持的工具转换均暂停。未做 Desktop、Linux、Windows、真实模型计量、技能配置迁移、跨设备同步及任务时间验收。
+
+### 执行与复跑
+
+- 根目录 pnpm run ci 退出 0。Rust 结果行合计 262 通过（含 publication::reopen 子进程 1 项）、64 默认忽略、0 失败。App Server 库、CLI main 和三组 doc-tests 共 5 组零测试，不计覆盖。TypeScript App 9、Web 17、启动器 6 通过，0 失败、0 跳过，含 Chromium。pnpm check:repo 通过。
+- cargo test -q -p macaron-cli --test projects -- --ignored --test-threads=3 offline::restore:: --skip ::driver --skip project_hundred --skip s3_restore 共 46 通过、0 失败、13 过滤。含中断、目录、媒体、加密、Git、独立包和范围回归。该组启动后只增强了 restore_chain 的不同目标模型、配置和来源仓库对照，最终树用 cargo test -q -p macaron-cli --test projects restore_chain -- --ignored 单独复跑 1 通过、0 失败、58 过滤。
+- 调试过程保留失败。首轮 CI 在 Clippy unused_unit 停止，删除空表达式。第二轮 publication::synthetic_local 的模拟宿主未提供 attachment/list，补空页后通过。中间 CI 未指定浏览器，最终轮已指定。宿主子集首轮 7/9，混合项目使用无输出的失败命令导致备份跳过，多根样本未授权读取来源。改用有失败输出的缺文件读取以及明确的版本阅读授权，复跑 4/4。扩展宿主首轮 46/47，s3_restore 缺少 MACARON_RUSTFS，未启动服务。
+- 最终树 cargo test -q -p macaron-cli --test projects s3_restore -- --ignored 单独复跑 1 通过、0 失败、58 过滤。MACARON_RUSTFS 指向临时 RustFS 1.0.7，SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef，与[隔离服务记录](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27)一致。只覆盖既有远端恢复入口，连续换机限 Local。
+- 最终树 cargo test -q -p macaron-cli --test projects project_hundred -- --ignored 单独执行 1 通过、0 失败、58 过滤，881.87 秒。固定 100 条，首轮 99 准备；新增 21 个独立线程并续写已准备目标，补齐目录后仅新增 1 个目标，续写项冻结，再执行其余全部复用，来源仓库、目标配置和已有可见轮次不变。

@@ -165,6 +165,7 @@ impl Machine {
         for path in [&m.home, &m.host, &m.root, &m.store, &m.root.join("nested")] {
             private_dir(path)
         }
+        fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
         let mut s = m.start();
         let id = rpc(
             &mut s,
@@ -189,6 +190,9 @@ impl Machine {
             &["project", "bind", text(&id), m.root.to_str().unwrap()],
             "bind",
         );
+        let budget = m.home.join(".macaron/context-budget.json");
+        fs::write(&budget,json!({"model":"fixture-model","provider":"fixture","window":1000000,"reserve":65536,"tokensPerByte":1,"tokensPerImage":4096}).to_string()).unwrap();
+        mode(&budget, 0o600);
         (m, s, id, text(&row["data"]["syncId"]).to_owned())
     }
 }
@@ -221,7 +225,7 @@ fn restart() {
     drop(other);
     let (tx, rx) = std::sync::mpsc::channel();
     let url = observed_fixture(false, Some(tx));
-    fs::write(b.host.join("config.toml"), format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    fs::write(b.host.join("config.toml"), format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let endpoint = responder();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut s, 3, &id, "FIRST_RST");
@@ -1467,7 +1471,7 @@ fn project_hundred() {
         let permit = answer(&q, 0, "restore");
         b.run(&[&args[..], &["--confirm", &permit]].concat(), code)
     };
-    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let initial = apply(1);
     assert!(state() == original);
     let rows = initial["results"].as_array().unwrap();
@@ -1599,7 +1603,7 @@ fn media_roundtrip() {
     drop(other);
     let (tx, rx) = std::sync::mpsc::channel();
     let url = observed_fixture(false, Some(tx));
-    fs::write(b.host.join("config.toml"), format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    fs::write(b.host.join("config.toml"), format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let endpoint = responder();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     let one = a.root.join("one.png");
@@ -2068,7 +2072,15 @@ fn media_pair(previous: Option<String>) {
     fs::write(a.root.join("probe.txt"), "MEDIA_TOOL_OK").unwrap();
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let mut add = |n, tool| {
-        let endpoint = fixture(tool);
+        let endpoint = command_fixture(
+            tool,
+            None,
+            if cfg!(windows) {
+                "Get-Content absent.txt"
+            } else {
+                "/bin/cat absent.txt"
+            },
+        );
         let id=rpc(&mut s,n,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
         rpc(
             &mut s,
@@ -2468,8 +2480,12 @@ fn root_mapping() {
             "/bin/cp probe.txt actual.txt && /bin/cat actual.txt"
         },
     );
-    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
-    let restored = b.confirm(&args, "restore");
+    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\nmodel = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let granted = answer(&q, 1, "grant");
+    let restored = b.run(
+        &[&args[..], &["--confirm", &permit, "--confirm", &granted]].concat(),
+        0,
+    );
     let target = &restored["data"]["targetThreadId"];
     let retry = b.confirm(&base, "restore");
     assert_eq!(retry["data"]["targetThreadId"], *target);
@@ -2873,4 +2889,290 @@ fn root_mapping_nonfirst() {
     assert_eq!(resumed["thread"]["cwd"], json!(expected));
     assert_eq!(resumed["runtimeWorkspaceRoots"], json!([left, right]));
     assert!(before == files(&a.store));
+}
+
+// Same on macOS, Linux and Windows. Three independent homes and stores.
+#[test]
+#[ignore = "set LA03_CODEX to Codex 0.180.0"]
+fn restore_chain() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, ap, asyn) = Machine::new(&tmp.0.join("a"));
+    let (b, bs, bp, bsyn) = Machine::new(&tmp.0.join("b"));
+    let (c, cs, cp, _) = Machine::new(&tmp.0.join("c"));
+    drop((bs, cs));
+    for (m, name, policy) in [
+        (&b, "fixture-model-b", "never"),
+        (&c, "fixture-model-c", "on-request"),
+    ] {
+        let cfg = m.host.join("config.toml");
+        let budget = m.home.join(".macaron/context-budget.json");
+        let config = fs::read_to_string(&cfg)
+            .unwrap()
+            .replace("fixture-model", name);
+        fs::write(&cfg, format!("approval_policy = {policy:?}\n{config}")).unwrap();
+        let raw = fs::read_to_string(&budget).unwrap();
+        fs::write(&budget, raw.replace("fixture-model", name)).unwrap();
+    }
+    let native_config = |m: &Machine| fs::read(m.host.join("config.toml")).unwrap();
+    let settings = [native_config(&a), native_config(&b), native_config(&c)];
+    let config = |m: &Machine| fs::read(m.home.join(".macaron/setup.json")).unwrap();
+    let configs = [config(&a), config(&b), config(&c)];
+    let devices: std::collections::HashSet<_> = configs
+        .iter()
+        .map(|bytes| serde_json::from_slice::<Value>(bytes).unwrap()["device"].clone())
+        .collect();
+    assert_eq!(devices.len(), 3);
+    fs::write(a.root.join("probe.txt"), "CHAIN_TOOL_OK").unwrap();
+    let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":ap,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":fixture(true),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    rpc(
+        &mut s,
+        3,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"CHAIN_A_FIRST"},{"type":"image","url":image}]}),
+    );
+    loop {
+        let e = s.receive().unwrap();
+        if e["method"] == "turn/completed" {
+            assert_eq!(e["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
+    turn(&mut s, 4, &id, "CHAIN_REVERT");
+    let before = rpc(
+        &mut s,
+        5,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    )["thread"]["turns"][1]["id"]
+        .clone();
+    rpc(
+        &mut s,
+        6,
+        "thread/revert",
+        json!({"threadId":id,"beforeTurnId":before}),
+    );
+    turn(&mut s, 7, &id, "CHAIN_A_LAST");
+    drop(s);
+    let publish = |m: &Machine, sync: &str| {
+        m.confirm(
+            &["backup", "--project", sync, "--redaction", "original"],
+            "original",
+        )["data"]["snapshotId"]
+            .clone()
+    };
+    let first = publish(&a, &asyn);
+    let restore = |from: &Machine,
+                   to: &Machine,
+                   sync: &str,
+                   snap: &Value,
+                   thread: &Value,
+                   project: &Value,
+                   msg: &str| {
+        let args = [
+            "restore",
+            "--snapshot",
+            text(snap),
+            "--thread",
+            text(thread),
+            "--replica",
+            from.store.to_str().unwrap(),
+            "--map",
+            sync,
+            from.root.to_str().unwrap(),
+            to.root.to_str().unwrap(),
+        ];
+        let model = if msg == "CHAIN_B_NEW" {
+            "fixture-model-b"
+        } else {
+            "fixture-model-c"
+        };
+        let q = to.run(&args, 1);
+        assert_eq!(q["data"]["archiveOnly"], false, "{:?}", q["error"]);
+        let yes = answer(&q, 0, "restore");
+        let grant = answer(&q, 1, "grant");
+        let apply = [&args[..], &["--confirm", &yes, "--confirm", &grant]].concat();
+        let budget = to.home.join(".macaron/context-budget.json");
+        let raw = fs::read(&budget).unwrap();
+        let old = files_for_intent(&to.home);
+        let cfg = to.host.join("config.toml");
+        let initial = fs::read_to_string(&cfg).unwrap();
+        for missing in [
+            initial.replace("model_context_window = 1000000\n", ""),
+            initial.replace("fixture-model", "other-model"),
+        ] {
+            fs::write(&cfg, missing).unwrap();
+            let denied = to.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
+            assert!(text(&denied["error"]).contains("容量"));
+            assert!(old == files_for_intent(&to.home));
+        }
+        fs::write(&cfg, initial).unwrap();
+        for value in [
+            json!({}),
+            json!({"model":model,"provider":"fixture","window":1000000,"reserve":1000000,"tokensPerByte":1,"tokensPerImage":4096}),
+        ] {
+            fs::write(&budget, value.to_string()).unwrap();
+            let denied = to.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
+            assert!(text(&denied["error"]).contains("容量"));
+            assert!(old == files_for_intent(&to.home));
+        }
+        fs::write(&budget, raw).unwrap();
+        let applied = to.run(&apply, 0);
+        let target = applied["data"]["targetThreadId"].clone();
+        assert_ne!(target, *thread);
+        let read = to.run(
+            &[
+                "thread",
+                "read",
+                text(thread),
+                "--snapshot",
+                text(snap),
+                "--replica",
+                from.store.to_str().unwrap(),
+            ],
+            0,
+        );
+        let v = &read["data"]["versions"][0];
+        assert_eq!(v["resources"][0]["url"], image);
+        let expected = if msg == "CHAIN_B_NEW" { 2 } else { 3 };
+        assert_eq!(v["turns"].as_array().unwrap().len(), expected);
+        if expected == 3 {
+            assert_eq!(v["turns"][0]["inherited"]["snapshot"], first);
+            assert_eq!(v["turns"][1]["inherited"]["thread"], id);
+            assert!(v["turns"][2].get("inherited").is_none());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut host = to.start();
+        let resumed = rpc(
+            &mut host,
+            2,
+            "thread/resume",
+            json!({"threadId":target,"projectId":project,"cwd":to.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
+        );
+        assert_eq!(resumed["model"], model);
+        assert_eq!(resumed["thread"]["projectId"], *project);
+        assert_eq!(resumed["thread"]["cwd"], json!(to.root));
+        assert_eq!(resumed["thread"]["turns"], json!([]));
+        turn(&mut host, 3, &target, msg);
+        drop(host);
+        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let input = request["input"].as_array().unwrap();
+        let joined = request["input"].to_string();
+        for marker in [
+            "CHAIN_A_FIRST",
+            "CHAIN_TOOL_OK",
+            "CHAIN_A_LAST",
+            "CHAIN_B_NEW",
+            image,
+        ] {
+            assert_eq!(joined.matches(marker).count(), 1, "{marker}");
+        }
+        assert!(!joined.contains("CHAIN_REVERT"));
+        let pos = |marker: &str| {
+            input
+                .iter()
+                .position(|i| i.to_string().contains(marker))
+                .unwrap()
+        };
+        let tool = pos("CHAIN_TOOL_OK");
+        assert!(
+            pos("CHAIN_A_FIRST") < tool
+                && tool < pos("CHAIN_A_LAST")
+                && pos("CHAIN_A_LAST") < pos("CHAIN_B_NEW")
+        );
+        assert_eq!(input[tool - 1]["type"], "function_call");
+        assert_eq!(input[tool]["type"], "function_call_output");
+        assert_eq!(input[tool - 1]["call_id"], input[tool]["call_id"]);
+        let mut restart = to.start();
+        let native = rpc(
+            &mut restart,
+            2,
+            "thread/read",
+            json!({"threadId":target,"includeTurns":true}),
+        );
+        assert_eq!(native["thread"]["turns"].as_array().unwrap().len(), 1);
+        target
+    };
+    let source_before = files(&a.store);
+    let middle = restore(&a, &b, &asyn, &first, &id, &bp, "CHAIN_B_NEW");
+    let second = publish(&b, &bsyn);
+    assert!(source_before == files(&a.store));
+    let disconnected = tmp.0.join("disconnected");
+    fs::rename(&a.store, &disconnected).unwrap();
+    let unchanged = files(&b.store);
+    let denied = b.run(
+        &["backup", "--project", &bsyn, "--redaction", "original"],
+        1,
+    );
+    assert!(denied["confirmations"].is_null() && unchanged == files(&b.store));
+    let end = restore(&b, &c, &bsyn, &second, &middle, &cp, "CHAIN_C_NEW");
+    assert_ne!(end, id);
+    assert!(unchanged == files(&b.store));
+    fs::rename(disconnected, &a.store).unwrap();
+    // Model refusal is a failed new turn. It cannot invalidate or replay the
+    // completed handoff. This server accepts no credentials or external calls.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    let denied = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut socket, _) = server.accept().unwrap();
+        let mut buffer = [0; 8192];
+        assert!(socket.read(&mut buffer).unwrap() > 0);
+        let body = r#"{"error":{"message":"fixture context rejection","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+        write!(socket,"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+    });
+    let receipts = files_for_intent(&c.home);
+    let mut host = c.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":end,"projectId":cp,"cwd":c.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    rpc(
+        &mut host,
+        3,
+        "turn/start",
+        json!({"threadId":end,"input":[{"type":"text","text":"REJECT"}]}),
+    );
+    loop {
+        let e = host.receive().unwrap();
+        if e["method"] == "turn/completed" {
+            assert_eq!(e["params"]["turn"]["status"], "failed");
+            break;
+        }
+    }
+    denied.join().unwrap();
+    drop(host);
+    assert!(receipts == files_for_intent(&c.home));
+    assert!(settings == [native_config(&a), native_config(&b), native_config(&c)]);
+    assert_eq!(configs, [config(&a), config(&b), config(&c)]);
+    let args = [
+        "restore",
+        "--snapshot",
+        text(&first),
+        "--thread",
+        text(&id),
+        "--replica",
+        a.store.to_str().unwrap(),
+        "--map",
+        &asyn,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let q = b.run(&args, 1);
+    let revoke = answer(&q, 1, "revoke");
+    b.run(&[&args[..], &["--confirm", &revoke]].concat(), 0);
+    let old = files(&b.store);
+    let denied = b.run(
+        &["backup", "--project", &bsyn, "--redaction", "original"],
+        1,
+    );
+    assert!(denied["confirmations"].is_null());
+    assert!(old == files(&b.store));
 }

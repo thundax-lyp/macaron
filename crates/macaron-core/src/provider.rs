@@ -375,8 +375,21 @@ impl<T: Transport> Client<T> {
         project: Option<&str>,
         roots: &Value,
     ) -> Result<NativeThreadId, Failure> {
+        self.start_checked(cwd, project, roots, None)
+    }
+    pub(crate) fn start_checked(
+        &mut self,
+        cwd: &Path,
+        project: Option<&str>,
+        roots: &Value,
+        model: Option<(&str, &str)>,
+    ) -> Result<NativeThreadId, Failure> {
         let mut params =
             json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
+        if let Some((name, provider)) = model {
+            params["modelProvider"] = json!(provider);
+            params["model"] = json!(name);
+        }
         if let Some(id) = project {
             params["projectId"] = json!(id);
             params["runtimeWorkspaceRoots"] = roots.clone();
@@ -389,7 +402,9 @@ impl<T: Transport> Client<T> {
             .unwrap()?;
         if let Some(project) = project {
             let t = &res["thread"];
-            if res["runtimeWorkspaceRoots"] != *roots
+            if model.is_some_and(|(name, provider)| {
+                res["model"] != name || res["modelProvider"] != provider
+            }) || res["runtimeWorkspaceRoots"] != *roots
                 || t["projectId"] != project
                 || t["cwd"] != json!(cwd)
                 || !t["attachedToThreadId"].is_null()
@@ -463,7 +478,11 @@ impl<T: Transport> Client<T> {
     pub(crate) fn inspect(&self, method: &str, params: Value) -> Reply {
         let mut conn = self.0.borrow_mut();
         match method {
-            "project/list" if conn.experimental => (),
+            "project/list"
+            | "config/read"
+            | "thread/attachment/list"
+            | "thread/attachmentOwner/list"
+                if conn.experimental => {}
             "thread/list" | "thread/read" | "thread/turns/list" | "thread/items/list" => (),
             _ => return Err(unavailable()),
         }
