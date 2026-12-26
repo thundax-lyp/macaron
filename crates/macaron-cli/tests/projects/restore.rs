@@ -39,6 +39,21 @@ impl Machine {
         let a = answer(&q, 0, choice);
         self.run(&[args, &["--confirm", &a]].concat(), 0)
     }
+    fn configure(&self, store: &Path) -> Value {
+        self.confirm(
+            &[
+                "setup",
+                "--storage",
+                "local",
+                "--path",
+                store.to_str().unwrap(),
+                "--encrypted",
+                "false",
+            ],
+            "save",
+        )["data"]
+            .clone()
+    }
     fn start(&self) -> StdioServer {
         let mut s = StdioServer::spawn(&self.program, &self.host).unwrap();
         rpc(
@@ -296,6 +311,79 @@ fn restart() {
     b.run(&args, 1);
     fs::write(marker, raw).unwrap();
     mode(marker, 0o600);
+    // Compare a detached read-only replica with the same bytes after
+    // joining that repository under an independent target device.
+    let (c, c_server, c_project, _) = Machine::new(&tmp.0.join("joined"));
+    drop(c_server);
+    let original_config = c.run(&["setup"], 0)["data"].clone();
+    let mut external = args;
+    external[10] = c.root.to_str().unwrap();
+    let first = c.run(&external, 1);
+    let permit = answer(&first, 1, "grant");
+    c.run(&[&external[..], &["--confirm", &permit]].concat(), 1);
+    c.run(&read, 0);
+    assert_eq!(c.run(&["setup"], 0)["data"], original_config);
+    assert!(archive == files(&replica));
+    let previous = c.run(&external, 1);
+    let stale = answer(&previous, 0, "restore");
+    let stale_revoke = answer(&previous, 1, "revoke");
+    let joined = c.configure(&replica);
+    assert_eq!(joined["device"], original_config["device"]);
+    assert_ne!(joined["device"], first["data"]["sourceDevice"]);
+    assert_eq!(joined["repository"], first["data"]["dataset"]);
+    assert_ne!(joined["repository"], original_config["repository"]);
+    assert_eq!(joined["bound"], false);
+    c.run(&read, 1);
+    c.run(&["snapshot", "list"], 1);
+    let local = [&external[..5], &external[7..]].concat();
+    c.run(&[&local[..], &["--dry-run"]].concat(), 1);
+    c.confirm(
+        &[
+            "project",
+            "bind",
+            text(&c_project),
+            c.root.to_str().unwrap(),
+        ],
+        "bind",
+    );
+    c.run(&read, 1);
+    c.run(&read[..5], 1);
+    c.run(&[&local[..5], &["--dry-run"]].concat(), 1);
+    let preview = c.run(&[&local[..], &["--dry-run"]].concat(), 0);
+    assert_eq!(preview["data"]["readGranted"], false);
+    assert_eq!(preview["data"]["targetProject"], c_project);
+    c.run(&[&external[..], &["--confirm", &stale]].concat(), 1);
+    c.run(&[&external[..], &["--confirm", &permit]].concat(), 1);
+    assert!(files_for_intent(&c.home).is_empty());
+    let q = c.run(&local, 1);
+    let accept = answer(&q, 0, "restore");
+    let allow = answer(&q, 1, "grant");
+    let restored = c.run(
+        &[&local[..], &["--confirm", &accept, "--confirm", &allow]].concat(),
+        0,
+    );
+    let joined_id = &restored["data"]["targetThreadId"];
+    assert!(joined_id.is_string());
+    c.run(&read, 0);
+    c.run(&read[..5], 1);
+    c.run(&[&local[..], &["--confirm", &stale_revoke]].concat(), 1);
+    c.run(&read, 0);
+    let intent = files_for_intent(&c.home);
+    assert_eq!(c.configure(&c.store), original_config);
+    c.run(&read, 0);
+    c.run(&[&local[..], &["--dry-run"]].concat(), 1);
+    let collision = c.run(&external, 1);
+    assert_eq!(collision["data"]["frozen"], true);
+    let withdraw = answer(&collision, 0, "revoke");
+    c.run(&[&external[..], &["--confirm", &withdraw]].concat(), 0);
+    c.run(&read, 1);
+    assert_eq!(files_for_intent(&c.home), intent);
+    c.configure(&replica);
+    c.run(&read, 0);
+    let repeated = c.confirm(&local, "restore");
+    assert_eq!(repeated["data"]["targetThreadId"], *joined_id);
+    assert_eq!(files_for_intent(&c.home), intent);
+    assert!(archive == files(&replica));
     let nested = b.root.join("nested");
     let stale = answer(&b.run(&args, 1), 0, "restore");
     fs::remove_dir(&nested).unwrap();
@@ -402,6 +490,7 @@ fn restart() {
             provider::Client,
         };
         let restore = Restore {
+            from_default: false,
             home: &m.home,
             host: &m.host,
             replica: Replica {

@@ -2,9 +2,11 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[Local 加入与切换](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26) · CFG-01、DEV-01、SEL-03 的 macOS CLI 开发验证及[配置锁竞争复验](CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26)。
+
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
 
-[原文许可和冻结撤权复验](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验) · [RST-04 正式 Local 旧版恢复与重启续聊](RST-04-VERIFICATION.md) · macOS CLI，含 BKP-01、SEC-03、RST-01～03 和 BND-03 的开发断言。
+[加入与切换复验](RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [原文许可和冻结撤权复验](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验) · [RST-04 正式 Local 旧版恢复与重启续聊](RST-04-VERIFICATION.md) · macOS CLI，含 BKP-01、SEC-03、RST-01～03 和 BND-03 的开发断言。
 
 ## 本机采集范围核对
 

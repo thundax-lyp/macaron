@@ -37,13 +37,27 @@ pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
             })
             || opts.get("confirm").is_some_and(|v| v.len() != 1)
         {
-            return Err("仅支持本机 Local 明文配置，不能切换或降级。");
+            return Err("仅支持本机 Local 明文配置，不能降级。");
         }
         Some(Path::new(opts["path"][0]))
     };
     let answer = opts.get("confirm").map(|v| v[0]);
     let warning = "推荐加密。明文存储即使默认遮盖，也可能暴露敏感内容。";
-    let (data, message) = match setup::configure(&home, &source, target, answer, archive::key)? {
+    let mut preview = setup::Preview::default();
+    let outcome = match target {
+        Some(path) => {
+            setup::configure_local(&home, &source, path, answer, archive::key, &mut preview)?
+        }
+        None => setup::configure(&home, &source, None, None, archive::key)?,
+    };
+    let action = preview.existing.map_or_else(
+        || "初始化空目录".to_owned(),
+        |id| format!("加入已有数据集 {id}，不继承来源身份或授权"),
+    );
+    let switch = preview
+        .previous
+        .map_or(String::new(), |id| format!("，从 {id} 切换默认配置"));
+    let (data, message) = match outcome {
         Outcome::Empty => (
             json!({"configured":false,"storage":null,"repository":null,"encrypted":null,"device":null}),
             "未配置".into(),
@@ -54,10 +68,10 @@ pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
         ),
         Outcome::Saved(data) => (
             data,
-            "已配置 Local 明文仓库。使用 setup --json 查看绑定。".into(),
+            format!("已配置 Local 明文仓库。使用 setup --json 查看绑定。{warning}"),
         ),
         Outcome::Candidate(id) if !dry => {
-            let question = format!("{warning} 确认在指定空目录初始化仓库并保存本机身份？");
+            let question = format!("{warning} 确认{action}{switch}并保存本机配置？");
             if output {
                 println!(
                     "{}",
@@ -69,8 +83,8 @@ pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
             return Ok(1);
         }
         Outcome::Candidate(_) => (
-            json!({"configured":false,"storage":"local","repository":"empty","encrypted":false,"device":null,"dryRun":true,"redaction":"mask","warnings":[warning]}),
-            format!("Local 空目录可作为候选，尚未保存。{warning}"),
+            json!({"configured":false,"storage":"local","repository":preview.existing.map_or_else(||"empty".to_owned(),|id|id.to_string()),"previous":preview.previous,"encrypted":false,"device":null,"dryRun":true,"redaction":"mask","warnings":[warning]}),
+            format!("Local 预览：{action}{switch}，尚未保存。{warning}"),
         ),
     };
     if output {

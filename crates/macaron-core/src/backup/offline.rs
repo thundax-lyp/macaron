@@ -64,9 +64,7 @@ pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
     let device = Device::open(Local::open(&identity).ok()?).ok()?;
     let id = device.source().id();
     let root_id = directory_id(root).ok()?;
-    if setup
-        != json!({"version":2,"target":root,"directory":root_id,"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
-    {
+    if setup != crate::setup::expected(&setup, root, root_id, uuid, id)? {
         return None;
     }
     let (key, data) = crate::local::checks::metadata(uuid);
@@ -89,9 +87,13 @@ pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
     )
 }
 
+fn offline_path(dir: &Path) -> Option<std::path::PathBuf> {
+    let c = read_setup(&dir.join("setup.json")).ok()?;
+    crate::setup::state_path(dir, &c, "offline.json")
+}
 impl State {
     fn load(dir: &Path, sync: Option<&str>) -> Option<Self> {
-        let path = dir.join("offline.json");
+        let path = offline_path(dir)?;
         if absent(&path).ok()? {
             return Some(Self {
                 scope: scope(dir, sync?)?,
@@ -117,6 +119,11 @@ impl State {
         Some(json!({"state":data,"checksum":format!("{:x}",Sha256::digest(data.to_string()))}))
     }
     fn save(&self, dir: &Path) -> Option<()> {
+        let setup = &self.scope["setup"];
+        if read_setup(&dir.join("setup.json")).ok()?.ne(setup) {
+            return None;
+        }
+        let destination = crate::setup::state_path(dir, setup, "offline.json")?;
         let tmp = dir.join(format!(".offline-{}", Uuid::new_v4()));
         let mut options = fs::OpenOptions::new();
         #[cfg(unix)]
@@ -126,9 +133,9 @@ impl State {
         f.sync_all().ok()?;
         ensure_file(&tmp).ok()?;
         #[cfg(windows)]
-        crate::local::ntfs::replace(&tmp, &dir.join("offline.json")).ok()?;
+        crate::local::ntfs::replace(&tmp, &destination).ok()?;
         #[cfg(unix)]
-        fs::rename(tmp, dir.join("offline.json")).ok()?;
+        fs::rename(tmp, destination).ok()?;
         #[cfg(unix)]
         File::open(dir).ok()?.sync_all().ok()?;
         (Self::load(dir, None)?.eq(self)).then_some(())
@@ -237,7 +244,7 @@ pub(super) fn pending_ids(dir: &Path, sync: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
-    if absent(&dir.join("offline.json")).ok()? {
+    if absent(&offline_path(dir)?).ok()? {
         return Some(());
     }
     // A different project can own the single pending reading question.
@@ -397,7 +404,7 @@ impl Binding {
         let name = device.namespace(scope.dataset).ok()?.device_ref();
         let head = store.read_ref(&name).ok()?;
         let versions = catalog_at(&store, &scope, &head).ok()?.versions;
-        let journal = dir.join("publication.journal");
+        let journal = crate::setup::state_path(dir, c, "publication.journal")?;
         ensure_file(&journal).ok()?;
         let snapshot = crate::journal::Journal::reconcile(&journal, &versions, Some(id))
             .ok()?

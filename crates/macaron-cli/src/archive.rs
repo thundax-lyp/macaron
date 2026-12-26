@@ -99,7 +99,7 @@ fn empty(path: &Path, uid: u32) -> Option<bool> {
     Some(empty)
 }
 pub fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
-    let path = dir.join("comparison");
+    let path = macaron_core::setup::comparison_path(dir, binding)?;
     let checksum = |k: &[u8]| ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256;
     if new {
         let mut secret = [0; 32];
@@ -883,6 +883,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
         let thread = req.options.get("thread")?[0];
         let local = backup::restore::configured_root(&home)?;
         backup::restore::Restore {
+            from_default: root.is_none(),
             home: &home,
             host: &host,
             map,

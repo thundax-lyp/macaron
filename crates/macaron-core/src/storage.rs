@@ -189,3 +189,50 @@ impl Storage for Memory {
         Ok(self.put(&Key::Archive(revision.clone()), content)?)
     }
 }
+
+/// A successful empty listing is required even when the root reference is absent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Repository {
+    Empty,
+    Plain(uuid::Uuid),
+    Locked,
+    Unknown,
+}
+
+pub fn probe(store: &impl ObjectStore) -> Result<Repository, Error> {
+    let caps = store.capabilities();
+    if !(caps.read && caps.write && caps.conditional) {
+        return Err(Error::Unsupported);
+    }
+    if store.is_empty()? {
+        return Ok(Repository::Empty);
+    }
+    let root = match store.read_ref("repository") {
+        Ok(r) if r.version == 1 => r,
+        Ok(_) | Err(Error::Missing) => return Ok(Repository::Unknown),
+        Err(e) => return Err(e),
+    };
+    let Key::Named(name) = &root.object else {
+        return Ok(Repository::Unknown);
+    };
+    let Ok(id) = uuid::Uuid::parse_str(name) else {
+        return Ok(Repository::Unknown);
+    };
+    if id.is_nil() || id.to_string() != *name {
+        return Ok(Repository::Unknown);
+    }
+    let bytes = store.get(&root.object)?;
+    let header = serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| Error::Unknown)?;
+    if header["dataset"] == *name && header["encrypted"] == true {
+        return Ok(Repository::Locked);
+    }
+    if bytes
+        == serde_json::json!({"dataset":id,"version":1,"encrypted":false})
+            .to_string()
+            .as_bytes()
+    {
+        Ok(Repository::Plain(id))
+    } else {
+        Ok(Repository::Unknown)
+    }
+}

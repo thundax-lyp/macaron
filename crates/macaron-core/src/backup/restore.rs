@@ -130,15 +130,19 @@ impl Replica<'_> {
             self.thread
         ]))
     }
-    fn read_key(&self, dir: &Path) -> PathBuf {
-        dir.join(format!(
-            "reading-{:x}",
-            Sha256::digest(json!([self.snapshot, self.thread]).to_string())
-        ))
+    fn read_key(&self, dir: &Path) -> Option<PathBuf> {
+        crate::setup::state_path(
+            dir,
+            &read_setup(&dir.join("setup.json")).ok()?,
+            &format!(
+                "reading-{:x}",
+                Sha256::digest(json!([self.snapshot, self.thread]).to_string())
+            ),
+        )
     }
 
     pub fn read(&self, dir: &Path) -> Option<(published::History, String, Uuid)> {
-        let path = self.read_key(dir);
+        let path = self.read_key(dir)?;
         let auth = read_setup(&path).ok()?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
         let live = || {
@@ -219,6 +223,7 @@ fn messages(v: &Verified) -> Option<Value> {
 }
 
 pub struct Restore<'a> {
+    pub from_default: bool,
     pub home: &'a Path,
     pub host: &'a Path,
     pub replica: Replica<'a>,
@@ -345,12 +350,14 @@ impl Restore<'_> {
         {
             return None;
         }
-        if replica == local
-            && (v.proof.sync != sync
-                || v.proof.version.device != c["device"]
-                || v.proof.version.dataset != dataset)
-        {
-            return None;
+        if replica == local {
+            let own = v.proof.version.device == c["device"];
+            if v.proof.version.dataset != dataset
+                || (own && v.proof.sync != sync)
+                || (!own && self.map.is_none())
+            {
+                return None;
+            }
         }
         let items = messages(&v)?;
         // Native writes require a version that also opens in the archive reader.
@@ -376,6 +383,7 @@ impl Restore<'_> {
             source: risk::Source::Text(&ObjectRef::seal(payload.as_bytes()), payload.as_bytes()),
         }]);
         let pin = json!([
+            self.from_default,
             v.selection,
             v.head,
             binding,
@@ -424,10 +432,13 @@ impl Restore<'_> {
         let dir = self.home.join(".macaron");
         let _home = lock(self.home).ok()?;
         let _config = lock(&dir).ok()?;
+        if self.from_default && configured_root(self.home)? != self.replica.root {
+            return None;
+        }
         // Revocation needs only the local grant and its bound source. It
         // must stay available with an unavailable host or a frozen intent.
         if !dry && (answers.is_empty() || matches!(answers, [(_, "revoke")])) {
-            let path = self.replica.read_key(&dir);
+            let path = self.replica.read_key(&dir)?;
             if !absent(&path).ok()? {
                 let grant = read_setup(&path).ok()?;
                 let selected = &grant["selection"];
@@ -506,7 +517,7 @@ impl Restore<'_> {
         {
             return Some(frozen());
         }
-        let access = self.replica.read_key(dir);
+        let access = self.replica.read_key(dir)?;
         let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?});
         let granted = !absent(&access).ok()?;
         if granted && read_setup(&access).ok()? != grant {
@@ -667,7 +678,11 @@ pub fn configured_root(home: &Path) -> Option<PathBuf> {
 // Cancellation and revocation invalidate prior answers even when the data
 // and target fingerprints later return to the exact same state.
 pub(super) fn epoch(dir: &Path, key: &str) -> Option<Value> {
-    let path = dir.join(format!("confirmation-{key}"));
+    let path = crate::setup::state_path(
+        dir,
+        &read_setup(&dir.join("setup.json")).ok()?,
+        &format!("confirmation-{key}"),
+    )?;
     if absent(&path).ok()? {
         return Some(Value::Null);
     }
@@ -676,7 +691,11 @@ pub(super) fn epoch(dir: &Path, key: &str) -> Option<Value> {
     Some(value)
 }
 pub(super) fn advance(dir: &Path, key: &str) -> Option<()> {
-    let path = dir.join(format!("confirmation-{key}"));
+    let path = crate::setup::state_path(
+        dir,
+        &read_setup(&dir.join("setup.json")).ok()?,
+        &format!("confirmation-{key}"),
+    )?;
     let tmp = dir.join(format!(".approval-{}", Uuid::new_v4()));
     let value = json!(Uuid::new_v4());
     persist(&tmp, &value)?;

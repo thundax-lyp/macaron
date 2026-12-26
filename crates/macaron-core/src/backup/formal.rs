@@ -89,12 +89,12 @@ impl Selection<'_> {
             private(source).ok()?;
             ensure_files(&identity).ok()?;
             ensure_files(root).ok()?;
-            ensure_file(&dir.join("comparison")).ok()?;
+            ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
             let root_id = directory_id(root).ok()?;
             if directory_id(&dir).ok()? != handle_id(&guard).ok()?
                 || !absent(&dir.join("local.json")).ok()?
                 || read_setup(&config).ok()? != c
-                || c != json!({"version":2,"target":target,"directory":root_id,"dataset":uuid,"encrypted":false,"device":id,"bound":false,"redaction":"mask"})
+                || c != crate::setup::expected(&c, root, root_id, uuid, id)?
                 || key(&dir, owner, false, &c)? != comparison
                 || Device::open(Local::open(&identity).ok()?).ok()?.source() != device.source()
                 || binding["roots"] != json!([path])
@@ -159,7 +159,7 @@ impl Selection<'_> {
                 return None;
             }
         }
-        let journal = dir.join("publication.journal");
+        let journal = crate::setup::state_path(&dir, &c, "publication.journal")?;
         let mut approval = None;
         let policy = redaction.unwrap_or("mask");
         let (answer, reading) = match answer {
