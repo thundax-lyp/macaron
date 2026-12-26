@@ -6,6 +6,8 @@
 
 [加密 Local](CFG-03-VERIFICATION.md) · CFG-03-01～03、CFG-02-01、QRY-04-02 的 Mac CLI 开发验证，含恢复及锁定撤权。[独审补证](CFG-03-VERIFICATION.md#3-2026-12-26-独审补证)核对单一凭证路径、宿主线程集合与固定版本摘要。[整合新版回执](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)复核加密恢复关联和交接重试。
 
+[Git 专用仓库](CFG-01-VERIFICATION.md#git-专用仓库-2026-12-26) · CFG-01、CFG-02、BKP-01、REL-02 的 Mac 配置、凭证交接、批次发布与新设备按版恢复。[独审返修复验](CFG-01-VERIFICATION.md#git-批次与匿名探测复验-2026-12-26)覆盖未知批次查证和匿名探测。[迟到发布复验](CFG-01-VERIFICATION.md#git-迟到发布复验-2026-12-27)核对推送中断与回执收敛。
+
 [Local 加入与切换](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26) · CFG-01、DEV-01、SEL-03 的 macOS CLI 开发验证及[配置锁竞争复验](CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26)。
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。

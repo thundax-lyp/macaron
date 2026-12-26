@@ -1122,6 +1122,8 @@ fn append_without_member(root: &Path, preview: &Value, project: &str, removed: &
     assert_eq!(backup::skipped(&store, &scope, &version).unwrap(), 0);
 }
 
+#[path = "git.rs"]
+mod git;
 // macOS, Linux and Windows: independent homes, same dataset, exact source
 // selection, no fallback to an older clear member and no baseline updates.
 #[test]
