@@ -54,12 +54,18 @@ const OPTIONS: &[(&str, &str)] = &[
     ("defer", "暂缓"),
 ];
 const ORIGINAL: &[(&str, &str)] = &[
-    ("original", "确认向明文目标发布未遮盖原文"),
+    ("original", "确认向所选目标发布未遮盖原文"),
     ("cancel", "取消保存"),
     ("defer", "暂缓"),
 ];
 const QUESTION: &str = "是否将通过检查的会话保存至本机明文目标？未命中不保证没有敏感内容。";
 
+fn question(protection: Protection) -> &'static str {
+    match protection {
+        Protection::Plain => QUESTION,
+        Protection::Encrypted => "是否保存至加密目标？解锁不代表同意发布原文。",
+    }
+}
 // The fresh output UUID is not a source revision. Bind the full previous
 // catalog and deterministic content instead. Segment descriptors include
 // message projections and asset digests, even for external files. Use the
@@ -75,14 +81,14 @@ fn identifier(
     let mut binding = tag(
         key,
         &bytes(&(
-            "local-backup:plain:representation:v2",
+            "local-backup:representation:v3",
             redaction,
             if redaction == Some("original") {
                 ORIGINAL
             } else {
                 OPTIONS
             },
-            QUESTION,
+            question(p.notice.protection),
             warning,
             request.device.source(),
             request.destination,
@@ -148,7 +154,7 @@ pub fn review_local<'a>(
         project,
         uploads,
         allow_image,
-        (redaction, CLOSED),
+        (redaction, CLOSED, false, false),
         action,
     )
 }
@@ -159,7 +165,7 @@ pub(super) fn review_at<'a>(
     project: &Project,
     uploads: &mut dyn Uploads,
     allow_image: impl Fn(&Expected) -> bool,
-    (redaction, closed): (Option<&str>, &str),
+    (redaction, closed, encrypted, local_pair): (Option<&str>, &str, bool, bool),
     action: Action<'_>,
 ) -> Result<Review<'a>> {
     let preserve = redaction == Some("original");
@@ -174,22 +180,32 @@ pub(super) fn review_at<'a>(
         }
         Action::Answer(_) => return Err(Error::Invalid),
     };
-    let prepared = prepare(
+    let mut prepared = prepare(
         store,
         &request,
         project,
         uploads,
         allow_image,
         closed,
-        preserve,
+        (
+            preserve,
+            if encrypted {
+                Protection::Encrypted
+            } else {
+                Protection::Plain
+            },
+        ),
     )?;
-    let warning = if preserve {
+    prepared.local_pair = local_pair;
+    let warning = if preserve && encrypted {
+        "风险命中内容将以原文保存，解锁后可读。未检查图片和语义。"
+    } else if preserve {
         "风险命中内容将以原文保存，明文仓库可读。未检查图片和语义。"
     } else {
         Defaults {
             operation: Operation::Backup,
             interactive: true,
-            encrypted: false,
+            encrypted,
         }
         .notice()
     };
@@ -235,7 +251,11 @@ pub(super) fn review_at<'a>(
         .collect();
     Ok(Review::Pending(Box::new(Preview {
         options: if id.is_some() { options } else { &[] },
-        question: if id.is_some() { QUESTION } else { "" },
+        question: if id.is_none() {
+            ""
+        } else {
+            question(prepared.notice.protection)
+        },
         id,
         reused: reuse.map(|r| r.version),
         notice: prepared.notice,

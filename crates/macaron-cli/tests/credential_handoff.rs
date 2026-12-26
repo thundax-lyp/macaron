@@ -537,8 +537,13 @@ fn encrypted_page() {
     let browser = h.0.join("browser");
     fs::create_dir(&browser).unwrap();
     let prompt = |action: &str| {
+        let mode = if action == "packCancel" {
+            "pack"
+        } else {
+            action
+        };
         let mut url = String::new();
-        let input = local_setup::prompt_with(action, &root, |u, g, _| {
+        let input = local_setup::prompt_with(mode, &root, |u, g, _| {
             url = u.into();
             let mut child = h
                 .command("node")
@@ -561,8 +566,7 @@ fn encrypted_page() {
                 "browser {action}"
             );
             true
-        })
-        .unwrap();
+        });
         closed(&url);
         input
     };
@@ -584,7 +588,9 @@ fn encrypted_page() {
     let Outcome::Candidate(id) = configure(None, None) else {
         panic!()
     };
-    let create = prompt("create");
+    assert!(prompt("packCancel").is_err());
+    assert!(prompt("pack").is_ok());
+    let create = prompt("create").unwrap();
     assert!(tree(&root).is_empty());
     assert!(matches!(
         configure(Some(&format!("{id}=save")), Some(create)),
@@ -600,7 +606,7 @@ fn encrypted_page() {
             &source,
             &root,
             "remember",
-            || Ok(Some(prompt("remember"))),
+            || Ok(Some(prompt("remember").unwrap())),
             || (),
         )
         .unwrap();

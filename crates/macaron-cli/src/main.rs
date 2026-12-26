@@ -13,13 +13,14 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
     let mut status = 0;
     let code = macaron_cli::run(args, |mut request| {
         let unlock = request.options.remove("unlock").is_some();
+        let package_unlock = unlock && request.options.contains_key("source");
         let action = || {
             #[cfg(any(unix, windows))]
             if matches!(request.command, "restore" | "verify" | "thread read")
                 && request.options.contains_key("source")
                 || request.command == "backup" && request.options.contains_key("output")
             {
-                status = macaron_cli::portable::run(request)?;
+                status = macaron_cli::portable::run(request, prompt, package_unlock)?;
                 return Ok(());
             }
             #[cfg(any(unix, windows))]
@@ -60,7 +61,7 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
             }
             Err("Command unavailable in this build. Check for updates.")
         };
-        if unlock {
+        if unlock && !package_unlock {
             setup::once(prompt, action)?
         } else {
             action()
