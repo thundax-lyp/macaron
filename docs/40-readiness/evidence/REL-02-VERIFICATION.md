@@ -494,3 +494,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 - [加密动态批次](../../../crates/macaron-cli/tests/projects/restore.rs)包含命名项目及 Default 各一条，补帧后另一客户端仍可单独恢复 Default 并复用同一目标。
 
 [旧部分批次序列化回归](../../../crates/macaron-core/src/backup/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
+
+### 文档版本复核
+
+首次静态复审指出原记录未区分代码验证与完成文证更新后的检查。返回开发验证，在干净提交 7472ba27e371596ca4ace787d6dbe79714dfc27d 根目录运行 pnpm check:repo，退出 0，3251 个本地链接、工程结构与格式检查通过。用 grep 核对 Readiness 和证据索引指向本节的锚点与标题一致，REL-02-01、REL-02-05、REL-03-01 均在验收矩阵及证据中存在，退出 0。补记本段及 Readiness 后的相同检查以提交说明中的完整 Git 树标识为准，本次仅复核文档，未新增或重跑产品测试。
