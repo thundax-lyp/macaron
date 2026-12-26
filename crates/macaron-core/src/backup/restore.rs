@@ -78,7 +78,13 @@ impl Replica<'_> {
         let c = read_setup(&dir.join("setup.json")).ok()?;
         if c["target"].as_str().map(Path::new) == Some(self.root) {
             if let Some(g) = crate::remote::Store::configured(&c).ok()? {
-                return Some((g.snapshot(self.snapshot)?, Some(g)));
+                if !crate::remote::identical(
+                    &Local::open(self.root).ok()?,
+                    &Local::open(g.view()).ok()?,
+                ) {
+                    return None;
+                }
+                return Some((g.snapshot(self.snapshot, dir, &c)?, Some(g)));
             }
         }
         Some((Local::repository(self.root, dir)?, None))

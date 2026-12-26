@@ -4,7 +4,6 @@ use crate::{
     contracts::Failure,
     credential::Target,
     local::{checks::*, Local},
-    storage::{self, Repository},
 };
 use hmac::{Hmac, Mac};
 use reqwest::{
@@ -145,9 +144,7 @@ impl Endpoint {
             if !absent(&anchor)? {
                 private(&anchor)?;
                 let local = Local::open(&anchor).map_err(|_| BAD)?;
-                let Repository::Plain(id) = storage::probe(&local).map_err(|_| BAD)? else {
-                    return Err(BAD);
-                };
+                let id = crate::remote::dataset(&local).ok_or(BAD)?;
                 if expected.is_some_and(|old| old != id) {
                     return Err(BAD);
                 }
@@ -441,10 +438,7 @@ impl Store {
     pub fn configured(c: &Value) -> Result<Self> {
         let e = Endpoint::parse(&c["s3"])?;
         let root = Path::new(c["target"].as_str().ok_or(BAD)?);
-        if c.get("git").is_some()
-            || c["encrypted"] != false
-            || e.anchor(root.parent().ok_or(BAD)?) != root
-        {
+        if c.get("git").is_some() || e.anchor(root.parent().ok_or(BAD)?) != root {
             return Err(BAD);
         }
         let s = Self::connect(&e)?;
@@ -514,9 +508,7 @@ impl Store {
         private(&s.view)?;
         if !s.files.is_empty() {
             let local = s.extract("repository")?;
-            let Repository::Plain(id) = storage::probe(&local).map_err(|_| BAD)? else {
-                return Err(BAD);
-            };
+            let id = crate::remote::dataset(&local).ok_or(BAD)?;
             s.dataset = Some(id);
         }
         Ok(s)
@@ -541,11 +533,12 @@ impl Store {
     pub fn device(&self, id: Uuid) -> Result<(Local, fs::File)> {
         Ok((self.extract(&id.to_string())?, lock(&self.view)?))
     }
-    pub fn snapshot(&self, id: &str) -> Option<Local> {
+    pub fn snapshot(&self, id: &str, codec: Option<&crate::vault::Codec>) -> Option<Local> {
         let key = format!(
             "obj-{}",
             hash(json!({"Named":format!("published-v1:{id}")}).to_string())
         );
+        let key = codec.map_or_else(|| key.clone(), |c| c.address(&key));
         let mut found = self
             .files
             .keys()
@@ -556,7 +549,12 @@ impl Store {
             return None;
         }
         let local = self.extract(scope).ok()?;
-        let proof: Value = serde_json::from_slice(&fs::read(self.view.join(key)).ok()?).ok()?;
+        let raw = fs::read(self.view.join(&key)).ok()?;
+        let bytes = match codec {
+            Some(c) => c.decode(&key, &raw).ok()?,
+            None => raw,
+        };
+        let proof: Value = serde_json::from_slice(&bytes).ok()?;
         (proof["version"]["device"] == scope).then_some(local)
     }
     pub fn still_current(&self) -> bool {

@@ -4,7 +4,6 @@ use crate::{
     contracts::Failure,
     credential::{System, Target, Vault, MISSING},
     local::{checks::*, Local},
-    storage::{self, Repository},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -404,11 +403,7 @@ impl GitStore {
                 return Err(BAD);
             }
             g.extract("repository", &g.view)?;
-            let Repository::Plain(id) =
-                storage::probe(&Local::open(&g.view).map_err(|_| BAD)?).map_err(|_| BAD)?
-            else {
-                return Err(BAD);
-            };
+            let id = crate::remote::dataset(&Local::open(&g.view).map_err(|_| BAD)?).ok_or(BAD)?;
             g.dataset = Some(id);
         }
         Ok(g)
@@ -470,7 +465,7 @@ impl GitStore {
         }
         let g = Self::connect(&e)?;
         let id = g.dataset.ok_or(BAD)?;
-        if c["dataset"] != json!(id) || c["encrypted"] != false {
+        if c["dataset"] != json!(id) {
             return Err(BAD);
         }
         Ok(Some(g))
@@ -482,11 +477,12 @@ impl GitStore {
         self.extract(&id.to_string(), &self.view)?;
         Ok((Local::open(&self.view).map_err(|_| BAD)?, lock(&self.view)?))
     }
-    pub(crate) fn snapshot(&self, id: &str) -> Option<Local> {
+    pub(crate) fn snapshot(&self, id: &str, codec: Option<&crate::vault::Codec>) -> Option<Local> {
         let key = format!(
             "obj-{:x}",
             Sha256::digest(json!({"Named":format!("published-v1:{id}")}).to_string())
         );
+        let key = codec.map_or_else(|| key.clone(), |c| c.address(&key));
         let mut matches = self
             .files
             .keys()
@@ -497,7 +493,12 @@ impl GitStore {
             return None;
         }
         self.extract(scope, &self.view).ok()?;
-        let proof: Value = serde_json::from_slice(&fs::read(self.view.join(key)).ok()?).ok()?;
+        let raw = fs::read(self.view.join(&key)).ok()?;
+        let bytes = match codec {
+            Some(c) => c.decode(&key, &raw).ok()?,
+            None => raw,
+        };
+        let proof: Value = serde_json::from_slice(&bytes).ok()?;
         if proof["version"]["device"] != scope {
             return None;
         }

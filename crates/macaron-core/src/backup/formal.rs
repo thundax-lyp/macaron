@@ -119,7 +119,7 @@ impl Selection<'_> {
         let (mut store, writer) = if let Some(g) = &git {
             if !g.separate(source)
                 || !g.separate(&dir)
-                || !matches!(crate::storage::probe(&anchor).ok()?,crate::storage::Repository::Plain(saved) if saved==uuid)
+                || !crate::remote::identical(&anchor, &Local::open(g.view()).ok()?)
             {
                 return None;
             }
@@ -591,6 +591,7 @@ impl Selection<'_> {
                     if let Some(g) = &git {
                         let failed = || Failure::Failed(String::new());
                         let mut staged = Local::open(g.view()).map_err(|_| failed())?;
+                        staged.attach(&dir, &c).map_err(|_| failed())?;
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;

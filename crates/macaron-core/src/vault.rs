@@ -377,6 +377,9 @@ pub fn manage<T>(
                 Ok(())
             })?,
             "change" => {
+                if c.get("git").is_some() || c.get("s3").is_some() {
+                    return Err("远端仓库不支持仅修改本机仓库头。");
+                }
                 h.change(&key, &input.new)?;
                 local.replace_header(&guard, &r.object, &h.bytes()?)?;
                 Header::read(&local, id)?.verify(&key[..])?;
