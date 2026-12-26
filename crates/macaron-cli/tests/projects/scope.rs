@@ -856,3 +856,61 @@ fn mixed_scan_failures() {
         assert_eq!(t["thread"].get("projectId"), Some(&project));
     }
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn legacy_move_keeps_unrelated_update() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let u = add(&mut s, 4, &m.root, &a);
+    let (b, y, _) = bind(&m, &mut s, 6);
+    let args = ["backup", "--project", &x];
+    let first = m.confirm(&args, "mask");
+    let head = current(&m);
+    assert!(head.1.get("projects").is_none());
+    assert_eq!(head.1["sync_id"], x);
+    let versions = json!({"data":{"versions":head.1["versions"]}});
+    let old = manifests(&m, &versions);
+    assert_eq!(old[0]["snapshot"], first["data"]["snapshotId"]);
+    rpc(
+        &mut s,
+        7,
+        "thread/metadata/update",
+        json!({"threadId":t,"projectId":b}),
+    );
+    turn(&mut s, 8, &u, "INDEPENDENT");
+    let q = m.run(&args, 1);
+    let r = m.run(
+        &[args.as_slice(), &["--confirm", &answer(&q, 0, "mask")]].concat(),
+        1,
+    );
+    assert_eq!(r["data"]["published"], true);
+    let interim = current(&m);
+    assert_eq!(interim.0, head.0 + 1);
+    assert_eq!(interim.1["projects"].as_array().unwrap().len(), 1);
+    let rows = manifests(&m, &r);
+    assert_eq!(owners(&rows, &t), std::slice::from_ref(&x));
+    assert_eq!(owners(&rows, &u), std::slice::from_ref(&x));
+    let member = |rows: &[Value], id: &Value| {
+        rows[0]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["thread"] == *id)
+            .unwrap()
+            .clone()
+    };
+    for field in ["content", "business", "original", "info"] {
+        assert_eq!(member(&old, &t)[field], member(&rows, &t)[field]);
+    }
+    assert_ne!(member(&old, &u)["business"], member(&rows, &u)["business"]);
+    let both = ["backup", "--project", &x, "--project", &y];
+    let moved = m.confirm(&both, "mask");
+    let latest = manifests(&m, &moved);
+    assert_eq!(owners(&latest, &t), std::slice::from_ref(&y));
+    assert_eq!(owners(&latest, &u), std::slice::from_ref(&x));
+    assert_eq!(current(&m).0, interim.0 + 1);
+    assert_eq!(old, manifests(&m, &versions));
+    assert_eq!(m.run(&both, 0)["data"]["changed"], false);
+}

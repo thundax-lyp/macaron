@@ -521,6 +521,36 @@ impl Selection<'_> {
                 .iter()
                 .any(|m| !observed.contains(m.thread.as_str()))
             {
+                // Only a bound Local CLI request may migrate a legacy catalog.
+                // Reuse its locked client but collect and confirm the batch afresh.
+                if let Some(ids) = selection.filter(|_| git.is_none() && reading.is_none()) {
+                    current()?;
+                    let head = store.read_ref(&name).ok()?;
+                    let prior = directory::read(&store, dataset, id, &head).ok()?;
+                    let ctx = batch::Context {
+                        home,
+                        source,
+                        dir: &dir,
+                        root,
+                        device: &device,
+                        dataset,
+                        settings: &settings,
+                        key: &comparison,
+                        valid: &current,
+                        archive,
+                        dry,
+                        paths,
+                    };
+                    let mut report =
+                        ctx.execute(&mut store, Some(prior), ids, answer, redaction, || {
+                            Some(client)
+                        })?;
+                    if let Some(reason) = report["error"].as_str() {
+                        report["error"] =
+                            json!(format!("本机枚举缺少已保存会话，无法判断删除。{reason}"));
+                    }
+                    return Some(report);
+                }
                 return gap(
                     "本机枚举缺少已保存会话，无法判断删除，保留原基线。",
                     Some(threads.len()),
