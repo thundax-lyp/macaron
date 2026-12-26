@@ -265,6 +265,7 @@ fn candidates(history: &History) -> Result<Vec<Candidate<'_>>, Gap> {
                     add(Kind::Generated, "/result".into(), item);
                     continue;
                 }
+                _ if crate::capture::plain_history(item) => continue,
                 "agentMessage" | "reasoning" | "plan" | "commandExecution" | "fileChange" => {
                     continue
                 }

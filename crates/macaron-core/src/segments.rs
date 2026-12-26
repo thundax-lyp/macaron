@@ -98,6 +98,63 @@ struct Line<T> {
 }
 
 pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result<Archive, Fault> {
+    encode_entries(source, records, target_bytes, None)
+}
+
+// serde_json accepts duplicate keys with last-value wins. Count structural
+// colons outside strings against all parsed members to reject hidden values.
+pub(crate) fn matches_entry(raw: &str, event: &Value) -> bool {
+    fn members(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => m.len() + m.values().map(members).sum::<usize>(),
+            Value::Array(a) => a.iter().map(members).sum(),
+            _ => 0,
+        }
+    }
+    if !event.is_object() || !serde_json::from_str::<Value>(raw).is_ok_and(|v| &v == event) {
+        return false;
+    }
+    let mut quoted = false;
+    let mut count = 0;
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => {
+                bytes.next();
+            }
+            b':' if !quoted => count += 1,
+            _ => {}
+        }
+    }
+    count == members(event)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireLine<'a, A = Vec<crate::objects::AssetRef>> {
+    ordinal: u64,
+    #[serde(borrow)]
+    record: WireRecord<'a, A>,
+    rpc: bool,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRecord<'a, A> {
+    assets: A,
+    #[serde(borrow)]
+    event: &'a serde_json::value::RawValue,
+}
+
+pub(crate) fn encode_entries(
+    source: Source,
+    records: &[Record],
+    target_bytes: usize,
+    raw: Option<&crate::capture::Fragments>,
+) -> Result<Archive, Fault> {
+    if raw.is_some_and(|r| r.0.len() != records.len()) {
+        return Err(Fault::Index);
+    }
     if target_bytes == 0 || !valid_source(&source) {
         return Err(Fault::Index);
     }
@@ -121,10 +178,27 @@ pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result
     for (i, record) in records.iter().enumerate() {
         let ordinal = i as u64;
         validate_record(record, ordinal)?;
-        let bytes = canonical(&Line { ordinal, record })?;
+        let bytes = if let Some(raw) = raw {
+            let event = &raw.0[i];
+            if !matches_entry(event, &record.event) || event.contains(['\n', '\r']) {
+                return Err(Fault::Record(ordinal));
+            }
+            let raw = serde_json::from_str(event).map_err(|_| Fault::Record(ordinal))?;
+            serde_json::to_vec(&WireLine {
+                ordinal,
+                record: WireRecord {
+                    assets: &record.assets,
+                    event: raw,
+                },
+                rpc: true,
+            })
+            .map_err(|_| Fault::Record(ordinal))?
+        } else {
+            canonical(&Line { ordinal, record })?
+        };
         // Reject numbers or deeply nested values that cannot round-trip.
         parse(&bytes, ordinal)?;
-        if !buf.is_empty() && buf.len() + bytes.len() >= target_bytes {
+        if !buf.is_empty() && (raw.is_some() || buf.len() + bytes.len() >= target_bytes) {
             flush(first, ordinal, std::mem::take(&mut buf));
             first = ordinal;
         }
@@ -149,6 +223,27 @@ pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result
 }
 
 fn parse(bytes: &[u8], ordinal: u64) -> Result<Record, Fault> {
+    if bytes.ends_with(br#","rpc":true}"#) {
+        let fail = || Fault::Record(ordinal);
+        let line: WireLine = serde_json::from_slice(bytes).map_err(|_| fail())?;
+        if !line.rpc
+            || line.ordinal != ordinal
+            || serde_json::to_vec(&line).map_err(|_| fail())? != bytes
+        {
+            return Err(fail());
+        }
+        let raw = line.record.event.get();
+        let event = serde_json::from_str(raw).map_err(|_| fail())?;
+        if !matches_entry(raw, &event) {
+            return Err(fail());
+        }
+        let record = Record {
+            event,
+            assets: line.record.assets,
+        };
+        validate_record(&record, ordinal)?;
+        return Ok(record);
+    }
     let line: Line<Record> = decode(bytes).map_err(|_| Fault::Record(ordinal))?;
     if line.ordinal != ordinal || canonical(&line)? != bytes {
         return Err(Fault::Record(ordinal));
@@ -337,6 +432,8 @@ pub fn project(thread: &str, records: &[Record]) -> Projection {
             }
             Some(
                 "commandExecution"
+                | "contextCompaction"
+                | "functionCallOutput"
                 | "reasoning"
                 | "fileChange"
                 | "mcpToolCall"
