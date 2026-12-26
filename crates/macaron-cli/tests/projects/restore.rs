@@ -595,3 +595,295 @@ fn files_for_intent(home: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>>
         .map(|e| (e.path(), fs::read(e.path()).unwrap()))
         .collect()
 }
+
+// macOS, Linux and Windows: independent homes, same dataset, exact source
+// selection, no fallback to an older clear member and no baseline updates.
+#[test]
+#[ignore = "set LA03_CODEX to Codex 0.180.0"]
+fn project_plan() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
+    let (b, t, target, _) = Machine::new(&tmp.0.join("destination"));
+    drop(t);
+    let endpoint = responder();
+    let add = |s: &mut StdioServer, n, root: &Path, p: &Value| {
+        let id=rpc(s,n,"thread/start",json!({"cwd":root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+        turn(s, n + 1, &id, "PROJECT_RST");
+        id
+    };
+    let masked = add(&mut s, 10, &a.root, &project);
+    let backup = ["backup", "--project", &sync];
+    let old = a.confirm(&backup, "mask");
+    turn(&mut s, 12, &masked, "password=RISK_TEST_VALUE");
+    turn(&mut s, 13, &masked, "CLEAN_SUFFIX");
+    let independent = add(&mut s, 14, &a.root, &project);
+    let damaged = add(&mut s, 16, &a.root, &project);
+    let latest = a.confirm(&backup, "mask");
+    drop(s);
+    let root = a.store.to_str().unwrap();
+    let map = [
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let args = [&["restore"][..], &map].concat();
+    let preview = [&args[..], &["--dry-run"]].concat();
+    let explicit = [&preview[..], &["--replica", root]].concat();
+    b.run(&explicit, 1);
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&target), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let before = files(&a.store);
+    let missing = b.run(&["restore", "--project", &sync, "--dry-run"], 1);
+    assert_eq!(missing["data"]["recommendedRoot"], json!(a.root));
+    let manifest = before
+        .values()
+        .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .find(|m| m["snapshot"] == latest["data"]["snapshotId"] && m["members"].is_array())
+        .unwrap();
+    let seal = &manifest["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["thread"] == damaged)
+        .unwrap()["receipt"];
+    let (object, raw) = before
+        .iter()
+        .find(|(_, bytes)| json!(macaron_core::objects::ObjectRef::seal(bytes)) == *seal)
+        .unwrap();
+    fs::remove_file(object).unwrap();
+    b.run(&[&preview[..], &["--project", "unrelated"]].concat(), 1);
+    b.run(
+        &[&preview[..], &["--from", &Uuid::new_v4().to_string()]].concat(),
+        1,
+    );
+    let latest_plan = b.run(&preview, 1);
+    assert_eq!(
+        latest_plan["data"]["snapshotId"],
+        latest["data"]["snapshotId"]
+    );
+    assert_eq!(latest_plan, b.run(&explicit, 1));
+    assert_eq!(
+        latest_plan,
+        b.run(
+            &[
+                &preview[..],
+                &["--from", text(&latest_plan["data"]["sourceDevice"])]
+            ]
+            .concat(),
+            1
+        )
+    );
+    let pinned = [
+        &preview[..],
+        &["--snapshot", text(&old["data"]["snapshotId"])],
+    ]
+    .concat();
+    let earlier = b.run(&pinned, 0);
+    assert_eq!(earlier["results"].as_array().unwrap().len(), 1);
+    assert_eq!(earlier["data"]["snapshotId"], old["data"]["snapshotId"]);
+    let row = |v: &Value, id: &Value| {
+        v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["threadId"] == *id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(&latest_plan, &masked)["decision"], "queryOnly");
+    assert_eq!(row(&latest_plan, &independent)["decision"], "prepare");
+    assert_eq!(
+        row(&latest_plan, &damaged)["decision"],
+        "missingOrUnverifiedSource"
+    );
+    let pending = b.run(&args, 1);
+    let cancelled = answer(&pending, 0, "restore");
+    let cancel = answer(&pending, 0, "cancel");
+    b.run(&[&args[..], &["--confirm", &cancel]].concat(), 1);
+    b.run(&[&args[..], &["--confirm", &cancelled]].concat(), 1);
+    let stale = answer(&b.run(&args, 1), 0, "restore");
+    let mut local = b.start();
+    let extra = add(&mut local, 20, &b.root, &target);
+    drop(local);
+    let apply = |token: &str| b.run(&[&args[..], &["--confirm", token]].concat(), 1);
+    apply(&stale);
+    let current = b.run(&args, 1);
+    assert_eq!(current["data"]["localCount"], 1);
+    let permit = answer(&current, 0, "restore");
+    let result = apply(&permit);
+    let prepared = row(&result, &independent);
+    assert_eq!(prepared["prepared"], true);
+    assert_eq!(prepared["reused"], false);
+    assert_eq!(row(&result, &masked)["prepared"], false);
+    apply(&permit);
+    let retry = apply(&answer(&b.run(&args, 1), 0, "restore"));
+    let reused = row(&retry, &independent);
+    assert_eq!(reused["reused"], true);
+    assert_eq!(reused["targetThreadId"], prepared["targetThreadId"]);
+    let mut host = b.start();
+    for id in [&extra, &prepared["targetThreadId"]] {
+        let result = rpc(
+            &mut host,
+            30,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+        );
+        assert_eq!(result["thread"]["projectId"], target);
+    }
+    fs::write(object, raw).unwrap();
+    mode(object, 0o600);
+    assert!(files(&a.store) == before);
+}
+
+// All three hosts: 100 published, 99 prepared, one divergent continuation,
+// 21 independent local additions. Verify the target through fresh RPC sessions.
+#[test]
+#[ignore = "set LA03_CODEX to Codex 0.180.0"]
+fn project_hundred() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
+    let (b, t, target, _) = Machine::new(&tmp.0.join("destination"));
+    drop(t);
+    let endpoint = responder();
+    let add = |s: &mut StdioServer, n, root: &Path, p: &Value| {
+        let id=rpc(s,n,"thread/start",json!({"cwd":root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+        turn(s, n + 1, &id, &format!("PROJECT_RST_{n}"));
+        id
+    };
+    for i in 0..99 {
+        add(&mut s, 10 + i * 2, &a.root, &project);
+    }
+    let missing = add(&mut s, 220, &a.root.join("nested"), &project);
+    let backup = a.confirm(&["backup", "--project", &sync], "mask");
+    assert_eq!(backup["results"].as_array().unwrap().len(), 100);
+    let later = add(&mut s, 222, &a.root, &project);
+    drop(s);
+    let newer = a.confirm(&["backup", "--project", &sync], "mask");
+    assert_eq!(newer["results"].as_array().unwrap().len(), 101);
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&target), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let before = files(&a.store);
+    let args = [
+        "restore",
+        "--snapshot",
+        text(&backup["data"]["snapshotId"]),
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    fs::remove_dir(b.root.join("nested")).unwrap();
+    let apply = |code| {
+        let q = b.run(&args, 1);
+        let permit = answer(&q, 0, "restore");
+        b.run(&[&args[..], &["--confirm", &permit]].concat(), code)
+    };
+    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let initial = apply(1);
+    let rows = initial["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 100);
+    assert!(rows.iter().all(|r| r["threadId"] != later));
+    assert_eq!(rows.iter().filter(|r| r["prepared"] == true).count(), 99);
+    let diverged = &rows.iter().find(|r| r["prepared"] == true).unwrap()["targetThreadId"];
+    private_dir(&b.root.join("nested"));
+
+    let mut t = b.start();
+    rpc(
+        &mut t,
+        250,
+        "thread/resume",
+        json!({"threadId":diverged,"projectId":target,"cwd":b.root,"modelProvider":"fixture"}),
+    );
+    turn(&mut t, 251, diverged, "LOCAL_DIVERGENCE");
+    let extras: Vec<_> = (0..21)
+        .map(|i| add(&mut t, 260 + i * 2, &b.root, &target))
+        .collect();
+    drop(t);
+    let enumerate = || {
+        let mut host = b.start();
+        let mut members = std::collections::BTreeMap::new();
+        let mut cursor = Value::Null;
+        loop {
+            let page = rpc(
+                &mut host,
+                350,
+                "thread/list",
+                json!({"projectId":target,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":40,"cursor":cursor}),
+            );
+            for row in page["data"].as_array().unwrap() {
+                let id = text(&row["id"]);
+                let history = rpc(
+                    &mut host,
+                    351,
+                    "thread/read",
+                    json!({"threadId":id,"includeTurns":true}),
+                );
+                assert!(members
+                    .insert(id.to_owned(), history["thread"]["turns"].clone())
+                    .is_none());
+            }
+            cursor = page["nextCursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+        }
+        members
+    };
+    let existing = enumerate();
+    for id in extras.iter().chain([diverged]) {
+        assert_eq!(existing[text(id)].as_array().unwrap().len(), 1);
+    }
+    let result = apply(0);
+    assert_eq!(result["data"]["snapshotId"], backup["data"]["snapshotId"]);
+    let added: Vec<_> = result["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["reused"] == false)
+        .collect();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["threadId"], missing);
+    let after = enumerate();
+    let mut readback = b.start();
+    let added_id = &added[0]["targetThreadId"];
+    let check = rpc(
+        &mut readback,
+        400,
+        "thread/read",
+        json!({"threadId":added_id,"includeTurns":false}),
+    );
+    assert_eq!(check["thread"]["projectId"], target);
+    drop(readback);
+    assert_eq!(
+        after.len(),
+        existing.len() + usize::from(after.contains_key(text(added_id)))
+    );
+    for (id, history) in existing {
+        assert!(after[&id] == history)
+    }
+    let retry = apply(0);
+    assert!(retry["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["reused"] == true));
+    assert!(after == enumerate());
+    assert!(before == files(&a.store));
+}

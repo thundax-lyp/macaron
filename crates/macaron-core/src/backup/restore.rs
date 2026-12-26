@@ -941,3 +941,6 @@ fn legacy_replay_keeps_project_access() {
         ));
     }
 }
+
+mod project;
+pub use project::ProjectRestore;

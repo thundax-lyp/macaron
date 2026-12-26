@@ -174,7 +174,9 @@ impl Request<'_> {
         let has = |k: &str| opts.contains_key(k);
         let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
         if !exclusive("project thread")
-            || has("replica") && !has("snapshot")
+            || has("replica")
+                && !has("snapshot")
+                && (self.command != "restore" || has("thread") || has("source"))
             || !exclusive("source snapshot from")
             || (has("confirm") && (has("dry-run") || has("non-interactive")))
             || (has("asset") && (has("cursor") || has("limit")))
@@ -393,7 +395,7 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "backup" => "单项目 Local：backup --project <sync-id> [--offline-read grant|revoke]，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
-            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。独立包使用 --source。",
+            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>] [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。项目使用 restore [--project <同步ID>] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 --source。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]

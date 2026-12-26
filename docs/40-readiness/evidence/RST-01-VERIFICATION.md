@@ -1,0 +1,45 @@
+# RST-01 正式 Local 项目恢复
+
+[需求](../../10-requirements/REQUIREMENTS.md#req-rst-01) · [验收矩阵](../ACCEPTANCE-MATRIX.md#rst-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)的 macOS CLI 开发断言。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
+
+| 场景 | 层次 | 状态 | 判据与剩余缺口 |
+|---|---|---|---|
+| RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。单来源 Local，未验 RPC、远端、独立包组合及多根 |
+| SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B。未验同版双表示顺序、目标持续活动写入及完整媒体 |
+| RST-05-01 | Core 受控 | 受阻 | C。仅计划规则，真实入口无删除证据 |
+| RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D。自动收纳分叉、单方增量及后续 Sync 未验 |
+
+## 2. 2026-12-26 Mac 开发轮次
+
+### 版本与验证条件
+
+- 基线 b36b5ef2d42afa3c660af4570a442672781f5a4c 加本轮工作区差异。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。正式 Local 明文，临时 HOME、CODEX_HOME、双设备身份、独立项目，合成消息与回环模型。仅官方 Codex 0.180.0 App Server stdio RPC，不接触真实用户会话。前置见 [RST-04](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)第 3～6 节。
+- [宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs) 对应 TEST-07、TEST-10～12、TEST-37，删除规则对应 TEST-22。crates 目录设置 LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex，LA12_CLI 指向本次 target/debug/macaron。MACARON_HEADLESS_SHELL 指向本机 Google Chrome。release macaron SHA-256 为 596514e36b97e04339815b4042ed23b3cc0e593f386b8acbc56787736e63602c。
+
+### 场景与独立读回
+
+| 标识 | 输入与预期 | 实际观察 |
+|---|---|---|
+| A | project_plan 先跨库选择副本，再加入同库并绑定。比较默认、显式同源、单设备及历史版本，缺映射提示，错误范围拒绝 | 跨库、错误来源设备、冲突项目均退出 1。缺映射返回来源根。三份最新预览一致，指定旧版只含当时 1 条，退出 0。取消和新增本机成员后原确认失效 |
+| B | 最新版含遮盖祖先与干净后缀、移除必要回执的成员、独立原文。确认不得回退、拼接、补取或整批报成功 | 分别 queryOnly、missingOrUnverifiedSource、prepare。仅独立项 prepared，首次 reused=false，重试复用同 ID，部分完成退出 1。重连按 ID 读回新目标和本机新增的项目归属。放回夹具后比对仓库字节一致 |
+| C | [计划层](../../../crates/macaron-core/src/backup/restore/project.rs) 混合有效删除、删除证据无法核实和无删除三种受控输入 | verified_deletion_and_uncertainty_stop_only_the_affected_member 通过。前两项停为 deleted 和 deletionUnknown，独立项可继续核验。缺项不判删除，本机来源缺失和未知关系暂停。未向真实仓库写入删除证据 |
+| D | project_hundred 固定 100 条旧版，后版有 101 条。暂缺子目录先准备 99 条，再恢复目录。在一条目标续写，另增 21 条，补缺后重复 | 旧版计划仅 100 条。后版新增未入选。按 thread/list 分页及 thread/read 对比 21 条新增和 1 条分歧的全部原生轮次，均保持。仅缺项目标首次创建，按 ID 重连核对目标项目。重跑全部 reused，列表及轮次未变。恢复前后比较仓库全部文件名及字节，含设备引用和目录，均未变化。未执行 Sync，未验证自动收纳来源分叉 |
+
+### 调试及限制
+
+初次检查移除对单项 Plan 不存在字段的访问，修正新增测试片段位置后 Clippy 通过。百条样本早期 debug 轮在准备完目标后才设置回环提供方，续写返回 failed。改在准备前配置。早期 release 轮补缺后列表仍为 22 条，预期 23 条失败。零轮目标未列出，改用已知 ID 独立读回并另验原列表，不能凭列表数量认定恢复失败、成功或删除。初轮两次各 1 失败，不计为通过。
+
+### 复跑命令与结果
+
+在 crates 执行下列宿主补测，debug macaron SHA-256 为 66b4b4b6e2b307f20f12bfaaa8bab469c5f81b48ba55d4211308dd76457d75b8。与 CI 重叠的用例分别计数。
+
+- `cargo test -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip offline::restore:: --test-threads=1` 6 通过，reopen 两个子进程各 1 通过。
+- `cargo test -p macaron-app-server --test local official -- --ignored` 1 通过。
+- `cargo test -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。
+- `cargo test -p macaron-cli --test credential_handoff chromium -- --ignored` 1 通过。
+- 根目录 `pnpm run ci` 退出 0。Rust 按结果行含子进程 239 通过、0 失败、13 默认忽略、5 个零测试目标（App Server 库、CLI 主程序、三个 doc-tests）。TypeScript App 9、Web 17、启动器 6 通过，含 Chromium，0 失败、0 跳过。owned_service 由生命周期测试驱动。默认忽略与补测分列，不累加。
+- CARGO_TARGET_DIR=target/rst01 下执行 `cargo test --release -p macaron-cli --test projects offline::restore:: -- --ignored --test-threads=1`，project_hundred、project_plan、restart 共 3 通过，0 失败，耗时 332.65 秒。项目批量准备逐项重验并重连，大样本耗时未作性能验收。根目录 `pnpm check:repo` 通过，核对 10 个场景及 53 项状态计数。
