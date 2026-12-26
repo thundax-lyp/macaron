@@ -655,6 +655,9 @@ impl ProjectRestore<'_> {
                     )
                 })
                 .flatten();
+            if let Some(capacity) = response.as_ref().and_then(|r| r["data"].get("capacity")) {
+                result["capacity"] = capacity.clone();
+            }
             if let Some(r) = response.as_ref().filter(|r| r["success"] == true) {
                 result["association"] = r["data"]["association"].clone();
                 result["listed"] = r["data"]["listed"].clone();

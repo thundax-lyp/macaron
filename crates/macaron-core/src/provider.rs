@@ -375,8 +375,24 @@ impl<T: Transport> Client<T> {
         project: Option<&str>,
         roots: &Value,
     ) -> Result<NativeThreadId, Failure> {
+        self.start_checked(cwd, project, roots, None)
+            .map(|(id, _)| id)
+    }
+    pub(crate) fn start_checked(
+        &mut self,
+        cwd: &Path,
+        project: Option<&str>,
+        roots: &Value,
+        model: Option<(&str, &str)>,
+    ) -> Result<(NativeThreadId, Value), Failure> {
         let mut params =
             json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
+        if let Some((name, provider)) = model {
+            // Use the host policy resolved for the destination cwd. Never copy the source policy.
+            params = json!({"cwd":cwd,"ephemeral":false});
+            params["modelProvider"] = json!(provider);
+            params["model"] = json!(name);
+        }
         if let Some(id) = project {
             params["projectId"] = json!(id);
             params["runtimeWorkspaceRoots"] = roots.clone();
@@ -389,7 +405,9 @@ impl<T: Transport> Client<T> {
             .unwrap()?;
         if let Some(project) = project {
             let t = &res["thread"];
-            if res["runtimeWorkspaceRoots"] != *roots
+            if model.is_some_and(|(name, provider)| {
+                res["model"] != name || res["modelProvider"] != provider
+            }) || res["runtimeWorkspaceRoots"] != *roots
                 || t["projectId"] != project
                 || t["cwd"] != json!(cwd)
                 || !t["attachedToThreadId"].is_null()
@@ -398,12 +416,15 @@ impl<T: Transport> Client<T> {
                 return Err(unknown());
             }
         }
-        Ok(NativeThreadId(
-            res["thread"]["id"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(failed)?
-                .to_owned(),
+        Ok((
+            NativeThreadId(
+                res["thread"]["id"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(failed)?
+                    .to_owned(),
+            ),
+            json!({"approvalPolicy":res["approvalPolicy"],"sandbox":res["sandbox"]["type"]}),
         ))
     }
     /// Dedicated read-only capture connection.
@@ -463,7 +484,11 @@ impl<T: Transport> Client<T> {
     pub(crate) fn inspect(&self, method: &str, params: Value) -> Reply {
         let mut conn = self.0.borrow_mut();
         match method {
-            "project/list" if conn.experimental => (),
+            "project/list"
+            | "config/read"
+            | "thread/attachment/list"
+            | "thread/attachmentOwner/list"
+                if conn.experimental => {}
             "thread/list" | "thread/read" | "thread/turns/list" | "thread/items/list" => (),
             _ => return Err(unavailable()),
         }

@@ -8,7 +8,7 @@ pub(super) struct Link<'a> {
     pub payload: String,
 }
 
-fn pages(mut fetch: impl FnMut(Option<&str>) -> Option<Value>) -> Option<Vec<Value>> {
+pub(super) fn pages(mut fetch: impl FnMut(Option<&str>) -> Option<Value>) -> Option<Vec<Value>> {
     let mut all = Vec::new();
     let mut cursor = None::<String>;
     let mut seen = std::collections::HashSet::new();
@@ -50,14 +50,14 @@ impl Link<'_> {
     }
     pub fn inspect<T: Transport>(&self, c: &Client<T>) -> Option<bool> {
         let owners = pages(|cursor| {
-            c.restore_rpc(
+            c.inspect(
                 "thread/attachmentOwner/list",
                 json!({"attachmentType":KIND,"identityKey":self.key,"cursor":cursor,"limit":100}),
             )
             .ok()
         })?;
         let local = pages(|cursor| {
-            c.restore_rpc(
+            c.inspect(
                 "thread/attachment/list",
                 json!({"threadId":self.id.0,"cursor":cursor,"limit":100}),
             )

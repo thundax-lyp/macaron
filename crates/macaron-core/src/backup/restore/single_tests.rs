@@ -40,6 +40,7 @@ fn specimen() -> Package {
         title: None,
         archived: Some(false),
         turns: Some(vec![TurnInfo {
+            inherited: None,
             id: "t".into(),
             status: "completed".into(),
             started_at: None,

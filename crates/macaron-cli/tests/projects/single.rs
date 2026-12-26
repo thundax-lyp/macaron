@@ -211,7 +211,7 @@ fn single_pack_versions() {
     fs::remove_file(image).unwrap();
     for (n, paths) in [[&late, &early], [&early, &late]].iter().enumerate() {
         let (b, mut s, dest, _) = Machine::new(&tmp.0.join(format!("b{n}")));
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
         let existing = start(&b, &mut s, &dest);
         turn(&mut s, 40, &existing, "KEEP_LOCAL");
         drop(s);
@@ -547,7 +547,7 @@ fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path) {
     let pack = inspect(&fs::read(file).unwrap()).unwrap();
     for first in [true, false] {
         let (b, mut s, p, _) = Machine::new(&file.with_extension(first.to_string()));
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
         let keep = start(&b, &mut s, &p);
         turn(&mut s, 70, &keep, "OTHER");
         drop(s);
@@ -662,7 +662,7 @@ fn representation_title() {
         let (a, mut s, p, sync) = Machine::new(&tmp.0.join("a"));
         let (b, t, dest, _) = Machine::new(&tmp.0.join("b"));
         drop(t);
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
         let id = start(&a, &mut s, &p);
         turn(&mut s, 21, &id, "SAFE_BODY_SEC");
         rpc(

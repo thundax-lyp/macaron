@@ -213,7 +213,8 @@ impl Context<'_> {
                 client.preview_project(native, check)
             };
             match observed {
-                Ok(p) => {
+                Ok(mut p) => {
+                    restore::extend(client, self.dir, self.source, sync, &mut p)?;
                     if p.threads
                         .iter()
                         .any(|h| !members.insert(h.metadata["id"].clone()))
@@ -559,6 +560,7 @@ impl Context<'_> {
                 archived_images = Some(uploads::archive_index(store, old.as_ref()?, self.paths)?);
             }
             let mut uploads = uploads::Selected {
+                histories: &p.threads,
                 archived: archived_images.as_ref(),
                 paths: self.paths,
                 client: &client,
@@ -716,6 +718,7 @@ impl Context<'_> {
             }
             if let Some(index) = &archived_images {
                 let mut uploads = uploads::Selected {
+                    histories: &[],
                     archived: Some(index),
                     paths: self.paths,
                     client: &client,

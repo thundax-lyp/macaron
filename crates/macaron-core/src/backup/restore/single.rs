@@ -289,7 +289,7 @@ pub fn inspect(raw: &[u8]) -> Option<Checked> {
         return None;
     }
     let items = if original {
-        messages(&v, &media)?
+        messages(&v, &media, false)?
     } else {
         json!([])
     };

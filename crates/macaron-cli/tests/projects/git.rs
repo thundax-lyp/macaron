@@ -159,7 +159,7 @@ fn git_restore() {
         assert_ne!(joined["device"], dataset["device"]);
         let (tx, rx) = std::sync::mpsc::channel();
         let service = observed_fixture(false, Some(tx));
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
         let args = [
             "restore",
             "--snapshot",
@@ -174,7 +174,15 @@ fn git_restore() {
         b.run(&args[..5], 1);
         let q = b.run(&args, 1);
         assert_eq!(q["data"]["messages"], (i + 1) * 2);
+        let ticket = answer(&q, 0, "restore");
+        b.budget_gate(|| b.run(&[&args[..], &["--confirm", &ticket]].concat(), 1));
         let done = b.confirm(&args, "restore");
+        let retry = b.without_budget(|| b.confirm(&args, "restore"));
+        assert_eq!(
+            retry["data"]["targetThreadId"],
+            done["data"]["targetThreadId"]
+        );
+        assert_eq!(retry["data"]["reused"], true);
         let target = &done["data"]["targetThreadId"];
         assert!(target.is_string() && target != &id);
         let mut host = b.start();

@@ -314,7 +314,7 @@ fn default_binding_and_restore_set() {
     );
     let (other, _, path) = bind(&b, &mut h, 20);
     drop(h);
-    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     let map = format!("default={}", path.display());
     let named = format!("{x}={}", b.root.display());
     let args = [
@@ -1389,7 +1389,7 @@ fn batch_representation_orders() {
             &["project", "bind", text(&target), d.root.to_str().unwrap()],
             "bind",
         );
-        fs::write(d.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        fs::write(d.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
         let map = format!("default={}", d.root.display());
         let restore = ["restore", "--project", "default", "--map", &map];
         let pinned = |v: &Value| d.run(&[restore.as_slice(), &["--snapshot", text(v)]].concat(), 1);
@@ -1865,7 +1865,7 @@ fn multi_root_and_default() {
     );
     let (other, _, [left, right]) = create(&b, &mut h);
     drop(h);
-    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     let map = format!("default={}", b.root.display());
     let args = [
         "restore",
@@ -1945,7 +1945,7 @@ fn same_device_restore(project_first: bool) {
         "--map",
         &map,
     ];
-    fs::write(m.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
     let before = files(&m.store);
     let group = ["restore", "--project", "default", "--map", &map];
     let first = if project_first {

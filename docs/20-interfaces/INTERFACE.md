@@ -319,7 +319,31 @@ macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=r
 
 **单线程范围**
 
-原生应用仅处理明确单线程的完整问答，每轮允许一条含文本或已验证图片的用户消息及一条助手文本。生成图和工具附件可在支持的原文记录中查阅，未支持的转换暂停注入。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
+正式 Local 每轮接收一条含文本或已验证图片的用户消息、一条助手文本，中间允许已完成且可唯一配对的 commandExecution。独立包、Git 和 S3 不扩展工具转换。生成图和工具附件可在支持的原文记录中查阅，未支持的转换暂停注入。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
+
+**连续换机与容量**
+
+使用正式 Local 的 restore 指定快照、会话、副本及根映射。在 B 分别确认恢复和该版本的阅读许可，重启后手动续写，再执行 backup --project <B 的同步 ID> --redaction original。B 须能访问获准的 A 副本。C 使用 B 的快照、B 的目标线程 ID 和 B 的项目映射重复恢复。thread read 返回的 turns 中，继承轮附带 inherited，字段 dataset、device、snapshot、thread、turn 指向来源版本和原始轮次。本机新增轮不带此字段。只注入上下文，旧轮保留在归档中。
+
+正式快照恢复不指定审批与沙箱覆盖值，由宿主按目标 cwd 解析本机策略。单线程首次准备成功时 data.targetPolicy 返回 thread/start 的 approvalPolicy 及 sandbox 类型。重启时以 thread/resume 的当前策略为准。不会从归档安装技能。已核实的 404 保留原槽、缺失标记和占位图摘要，续存时不读取旧路径。
+
+正式快照恢复在创建原生目标前要求本机用户提供私有文件 ~/.macaron/context-budget.json。Unix 权限 0600，Windows 使用私有 ACL。文件按下表填写 JSON 对象。由操作者核实模型供应方的可靠上界，无法提供时保留归档，暂停准备。此检查也适用于共用该流程的项目恢复、加密仓库和远端快照。不会读取副本中的预算配置。旧回执复核、只读查询、撤权和独立包沿用各自路径。
+
+| 字段 | 含义 |
+|---|---|
+| model、provider | 非空字符串，分别与目标 cwd 的 config/read 生效 model、model_provider 严格匹配 |
+| window | 正整数，等于显式 model_context_window。配置自动压缩阈值时再取两者较小值 |
+| reserve | 正整数，覆盖系统与开发者指令、工具定义、消息封装、续写及输出等未计入注入项的最大 token 开销 |
+| tokensPerByte | 正整数，注入项紧凑 JSON 每个 UTF-8 字节的保守 token 上界，覆盖模型编码及转换差异 |
+| tokensPerImage | 每张图的额外 token 上界，含图时须为正整数，无图可填 0 |
+
+**默认行为和核对步骤。** Macaron 不内置模型名单、窗口或测试预算。用户可用 macaron restore --help 查看入口说明。对 Local、Git、S3 的明文和加密正式快照按以下顺序核实。
+
+1. 在目标设备上按恢复预览的 cwd 调用官方 App Server config/read，参数为 cwd 和 includeLayers=false。只核对 config 中的 model、model_provider、model_context_window 和可选的 model_auto_compact_token_limit，不导出完整配置。模型或窗口未明确时先在本机核实并配置，不根据来源设备或模型名称推算。
+2. 用所选提供方、具体模型及目标指令与工具的可靠计量资料确定上表各上界。按表中字段在目标用户的 Macaron 目录保存一个私有 JSON 对象。没有可信数据时不要复制测试数字，仍可按已获许可查阅归档。切换模型、指令、技能、工具或提供方后重新核定。
+3. 预览不创建线程，也不承诺容量。确认后在首次原生写入前核验。可计算时，单线程返回 data.capacity，项目逐项返回 results[].capacity。upperBound 为 reserve + 紧凑注入 JSON 的 UTF-8 字节数 × tokensPerByte + 图片数 × tokensPerImage，limit 为有效上限。二者单位均为 token。超限时保留两个数值，便于核对差额。未知时不返回伪造计数。未配置预算也能复核既有回执、补关联或撤权。
+
+配置缺失、型号不匹配、计算溢出或超限时退出 1。核对本机预算和有效配置后重新确认。prepared 仅证明准备完成，后续模型拒绝按实际 turn/completed 报告续聊失败，不重注。预算依据由用户提供，Macaron 无法通过 0.180.0 RPC 验证供应方的计量规则。
 
 正式 Local 单项恢复的 data.operationId 按数据集、来源设备、快照和线程定位。来源目录推进后旧确认失效。原快照及后续可见性仍合格时，重试使用原命令重新确认。成功时 association=verified 表示目标关联及唯一归属均已核验，legacyReadOnly 表示旧回执仅做只读复核。listed=false 表示本次列表未发现，按 ID 读回仍有效，不代表删除。遇写入争用、用户新增、关联冲突或回执不明，退出 1 并报告暂停原因。只允许对有注入成功回执且未交接的新格式目标取得独占后补关联。
 

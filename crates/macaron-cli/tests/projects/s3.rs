@@ -315,7 +315,7 @@ fn s3_restore() {
         assert_ne!(joined["device"], dataset["device"]);
         let (tx, rx) = std::sync::mpsc::channel();
         let service = observed_fixture(false, Some(tx));
-        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
         let args = [
             "restore",
             "--snapshot",
@@ -330,7 +330,15 @@ fn s3_restore() {
         session.run(&args[..5], 1);
         let q = session.run(&args, 1);
         assert_eq!(q["data"]["messages"], (i + 1) * 2);
+        let ticket = answer(&q, 0, "restore");
+        b.budget_gate(|| session.run(&[&args[..], &["--confirm", &ticket]].concat(), 1));
         let done = session.confirm(&args, "restore");
+        let retry = b.without_budget(|| session.confirm(&args, "restore"));
+        assert_eq!(
+            retry["data"]["targetThreadId"],
+            done["data"]["targetThreadId"]
+        );
+        assert_eq!(retry["data"]["reused"], true);
         let target = &done["data"]["targetThreadId"];
         assert!(target.is_string() && target != &id);
         let mut host = b.start();
@@ -668,7 +676,7 @@ fn batches(
     let rotated = head();
     assert_ne!(rotated, tip);
     let url = responder();
-    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let restore = [
         "restore",
         "--snapshot",
@@ -680,6 +688,18 @@ fn batches(
         "--unlock",
     ];
     run(&b, &restore, "password", 1);
+    assert!(b.host_threads().is_empty());
+    let disconnected = tmp.0.join("source-offline");
+    fs::rename(&a.host, &disconnected).unwrap();
+    let ticket = answer(&run(&b, &restore, "changed", 1), 0, "restore");
+    b.budget_gate(|| {
+        run(
+            &b,
+            &[&restore[..], &["--confirm", &ticket]].concat(),
+            "changed",
+            1,
+        )
+    });
     assert!(b.host_threads().is_empty());
     let done = confirm(&b, &restore, "changed", "restore");
     assert_eq!(done["results"][0]["association"], "verified");
@@ -697,7 +717,7 @@ fn batches(
         .join(".macaron")
         .join(format!("restore-{}", text(&row["preview"]["operationId"])));
     fs::remove_file(path.with_extension("handed")).unwrap();
-    let repaired = confirm(&b, &restore, "changed", "restore");
+    let repaired = b.without_budget(|| confirm(&b, &restore, "changed", "restore"));
     assert_eq!(repaired["results"][0]["targetThreadId"], *dest);
     check();
     let mut server = b.start();
@@ -759,6 +779,7 @@ fn batches(
     assert_eq!(report["results"][0]["threadId"], id);
     assert!(c.host_threads().is_empty());
     assert_eq!(head(), rotated);
+    fs::rename(disconnected, &a.host).unwrap();
     // Reuse the two published representations without moving the ref again.
     let original = [&backup[..], &["--redaction", "original"]].concat();
     let other = confirm(&a, &original, "changed", "original");
