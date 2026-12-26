@@ -611,6 +611,21 @@ fn fixture(tool: bool) -> String {
     observed_fixture(tool, None)
 }
 fn observed_fixture(tool: bool, observe: Option<std::sync::mpsc::Sender<Value>>) -> String {
+    command_fixture(
+        tool,
+        observe,
+        if cfg!(windows) {
+            "Get-Content probe.txt"
+        } else {
+            "/bin/cat probe.txt"
+        },
+    )
+}
+fn command_fixture(
+    tool: bool,
+    observe: Option<std::sync::mpsc::Sender<Value>>,
+    command: &'static str,
+) -> String {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -658,7 +673,7 @@ fn observed_fixture(tool: bool, observe: Option<std::sync::mpsc::Sender<Value>>)
                 for event in [
                     json!({"type":"response.created","response":{"id":"resp_1"}}),
                     if first {
-                        json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":if cfg!(windows){"Get-Content probe.txt"}else{"/bin/cat probe.txt"},"login":false}).to_string()}})
+                        json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":command,"login":false}).to_string()}})
                     } else {
                         json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}})
                     },

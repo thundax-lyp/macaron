@@ -85,9 +85,9 @@ pub fn run(req: Request) -> Result<(), &'static str> {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn bind(req: Request) -> Result<u8, &'static str> {
-    use macaron_core::setup::{bind_project, Outcome};
+    use macaron_core::setup::{bind_pairs, Outcome};
     const INVALID: &str =
-        "请用 project list 查看本机项目，指定一个原生 ID 和该项目唯一的现有根目录。";
+        "请用 project list 查看本机项目，指定一个原生 ID 和该项目全部现有根目录。";
     let id = req.positional[0];
     let answer = match req.options.get("confirm").map(Vec::as_slice) {
         None => None,
@@ -96,42 +96,53 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
     };
     let home = crate::home_dir().ok_or(INVALID)?;
     let json = req.options.contains_key("json");
-    let mut root = String::new();
-    let result = bind_project(&home, crate::archive::key, answer, || {
-        let target = match req.positional.as_slice() {
-            [_, path] if req.mappings.is_empty() => *path,
-            [_] if req.mappings.len() == 1 => {
-                let ((_, source), target) = req.mappings.first_key_value().ok_or(INVALID)?;
-                if *source != Some(*target) {
-                    return Err(INVALID);
-                }
-                *target
-            }
-            _ => return Err(INVALID),
-        };
-        let (source, client) = connect().ok_or(INVALID)?;
+    let pairs: Vec<_> = req
+        .mappings
+        .iter()
+        .map(|((_, from), to)| (from.unwrap_or_default(), *to))
+        .collect();
+    let mut targets = if pairs.is_empty() {
+        req.positional[1..].to_vec()
+    } else {
+        pairs.iter().map(|p| p.1).collect()
+    };
+    targets.sort();
+    let (result, review) = bind_pairs(&home, None, crate::archive::key, answer, &pairs, || {
+        let (source, client) = connect().ok_or("无法核验项目，请检查宿主。")?;
         let mut next = None;
-        let project = loop {
+        let mut found = None;
+        let mut cursors = std::collections::HashSet::new();
+        loop {
             let page = client
                 .projects(source.to_str().ok_or(INVALID)?, 100, next.as_deref())
-                .map_err(|_| INVALID)?;
-            if let Some(p) = page.items.into_iter().find(|p| p.id == id) {
-                break p;
+                .map_err(|_| "无法核验项目，请检查宿主。")?;
+            for p in page.items.into_iter().filter(|p| p.id == id) {
+                if found.replace(p).is_some() {
+                    return Err(INVALID);
+                }
             }
-            next = Some(page.next.ok_or(INVALID)?);
-        };
-        if !macaron_core::setup::matches_root(&project.roots, target) {
+            next = page.next;
+            if next.is_none() {
+                break;
+            }
+            if !cursors.insert(next.clone()) {
+                return Err(INVALID);
+            }
+        }
+        let project = found.ok_or("项目已不在宿主清单中，绑定失效，请核对项目。")?;
+        let mut roots = project.roots.clone();
+        roots.sort();
+        if pairs.is_empty()
+            && roots != targets
+            && !(targets.len() == 1 && macaron_core::setup::matches_root(&roots, targets[0]))
+        {
             return Err(INVALID);
         }
-        root = target.into();
         Ok((source, project))
     })?;
     match result {
         Outcome::Candidate(token) => {
-            let question = format!(
-                "确认绑定项目（ID {:?}）到 {:?} 并选择该项目作为默认遮盖备份范围？本次不授权采集。",
-                id, root
-            );
+            let question=format!("确认绑定项目 {id:?} 的根目录 {}？原映射 {}，确认后映射 {}。仅设为默认遮盖备份范围，本次不授权采集。",review["roots"],review["previous"],review["mappings"]);
             if json {
                 println!(
                     "{}",

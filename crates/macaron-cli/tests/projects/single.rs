@@ -279,7 +279,7 @@ fn single_pack_versions() {
                 imported = restored["data"]["targetThreadId"].clone();
             }
             assert_eq!(restored["data"]["targetThreadId"], imported);
-            let retry = b.confirm(&args, "restore");
+            let retry = b.confirm(&args[..3], "restore");
             assert_eq!(retry["data"]["reused"], true);
             assert_eq!(retry["data"]["targetThreadId"], imported);
             if i == 0 {
@@ -589,7 +589,7 @@ fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path) {
                 home: &b.home,
                 host: &b.host,
                 from_default: false,
-                map: Some((sync, Some(old), new)),
+                map: &[(sync, Some(old), new)],
                 replica: Replica {
                     thread: text(id),
                     snapshot: snap,
@@ -732,6 +732,31 @@ fn representation_title() {
             &[&args[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
             0,
         );
+        // A complete formal project handoff now saves exactly its confirmed
+        // source-to-target mapping. Pin this file as well for the later refusal.
+        let mut expected = before;
+        let current = state(&b);
+        let added = current
+            .keys()
+            .filter(|path| !expected.contains_key(*path))
+            .collect::<Vec<_>>();
+        let [path] = added.as_slice() else {
+            panic!("expected one mapping")
+        };
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("roots-"));
+        let local = b.run(&["setup"], 0)["data"]["bindings"][0]["syncId"].clone();
+        let value = json!({"target":local,"pairs":{(a.root.to_str().unwrap()):b.root},"pin":[sync,a.root,b.root]});
+        expected.insert(
+            (*path).clone(),
+            ObjectRef::seal(&serde_json::to_vec(&value).unwrap()),
+        );
+        assert!(current == expected);
+        let before = expected;
         let item = &done["results"][0];
         assert_eq!(item["association"], "verified");
         assert_eq!(item["prepared"], true);
