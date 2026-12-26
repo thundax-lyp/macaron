@@ -28,7 +28,8 @@ const BAD: &str = "无法确认 S3 专用桶、前缀或数据集，请核对目
 const DENIED: &str = "S3 拒绝访问，请检查授权和桶权限。";
 const ABSENT: &str = "S3 桶或已引用对象不存在。";
 pub(crate) const UNSUPPORTED: &str = "S3 条件写未通过或版本冲突，未降级覆盖。";
-const IO: &str = "S3 响应未确认，请重新读取。";
+pub(crate) const RESIDUAL: &str = "S3 探测对象状态不明，可能残留，请核对专用前缀，已停止写入。";
+pub(crate) const IO: &str = "S3 响应未确认，请重新读取。";
 const ROOT: &str = ".macaron-s3-v1";
 const LIMIT: u64 = 128 * 1024 * 1024;
 fn hash(data: impl AsRef<[u8]>) -> String {
@@ -369,18 +370,27 @@ impl Api {
             self.send(Method::PUT, &key, body, Some(tag))
                 .map(|r| r.status().as_u16())
         };
-        if put("*", b"probe")? != 200 {
-            return Err(UNSUPPORTED);
-        }
+
+        // A dropped first reply can still leave an object. The random body is
+        // independent of the key, so a matching name alone never permits cleanup.
+        let nonce = Uuid::new_v4();
+        let bodies =
+            ["first", "duplicate", "changed", "stale"].map(|phase| format!("{nonce}-{phase}"));
         let check = || -> Result<()> {
+            if put("*", bodies[0].as_bytes())? != 200 {
+                return Err(UNSUPPORTED);
+            }
             let (tag, data) = self.get(&key)?.ok_or(IO)?;
-            if data != b"probe" || put("*", b"duplicate")? != 412 || put(&tag, b"changed")? != 200 {
+            if data != bodies[0].as_bytes()
+                || put("*", bodies[1].as_bytes())? != 412
+                || put(&tag, bodies[2].as_bytes())? != 200
+            {
                 return Err(UNSUPPORTED);
             }
             let (updated, data) = self.get(&key)?.ok_or(IO)?;
             if updated == tag
-                || data != b"changed"
-                || put(&tag, b"stale")? != 412
+                || data != bodies[2].as_bytes()
+                || put(&tag, bodies[3].as_bytes())? != 412
                 || self.get(&key)?.ok_or(IO)? != (updated, data)
             {
                 return Err(UNSUPPORTED);
@@ -388,8 +398,20 @@ impl Api {
             Ok(())
         };
         let result = check();
-        if self.send(Method::DELETE, &key, &[], None)?.status() != 204 || self.get(&key)?.is_some()
-        {
+        let Some((tag, data)) = self.get(&key).map_err(|_| RESIDUAL)? else {
+            return match result {
+                Err(UNSUPPORTED) => Err(UNSUPPORTED),
+                _ => Err(RESIDUAL),
+            };
+        };
+        if !bodies.iter().any(|b| b.as_bytes() == data) {
+            return Err(RESIDUAL);
+        }
+        let deleted = self.send(Method::DELETE, &key, &[], Some(&tag));
+        if !matches!(self.get(&key), Ok(None)) {
+            return Err(RESIDUAL);
+        }
+        if !matches!(deleted,Ok(r) if r.status()==204) {
             return Err(IO);
         }
         result

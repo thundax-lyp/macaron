@@ -320,7 +320,15 @@ impl Selection<'_> {
             }
             Some(result)
         };
-        if recovery.repaired {
+        // An older S3 confirmation addresses a committed batch. A live
+        // capture would compare it to the newer tip instead.
+        if recovery.repaired
+            || (backend == "s3"
+                && recovery
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|id| versions.last().is_some_and(|v| v.snapshot != *id)))
+        {
             return receipt();
         }
         let mut epoch = recovery.epoch;
@@ -568,6 +576,7 @@ impl Selection<'_> {
                 File::open(&journal).ok()?.sync_all().ok()?;
             }
             ensure_file(&journal).ok()?;
+            let mut residual = false;
             let publication = Journal::run_at(
                 &journal,
                 &intent,
@@ -597,7 +606,11 @@ impl Selection<'_> {
                         )
                         .ok_or_else(failed)?;
                         current().ok_or_else(failed)?;
-                        g.publish_with(&id.to_string(), before_push)?;
+                        g.publish_with(&id.to_string(), before_push)
+                            .inspect_err(|e| {
+                                residual = backend == "s3"
+                                    && matches!(e, Failure::Rejected(msg) if msg == crate::s3::RESIDUAL);
+                            })?;
                     }
                     Ok(version
                         .as_ref()
@@ -608,6 +621,11 @@ impl Selection<'_> {
             );
             if let Err(e) = publication {
                 git.as_ref()?;
+                if residual {
+                    return Some(
+                        json!({"success":false,"error":crate::s3::RESIDUAL,"data":{"storage":"s3","published":false}}),
+                    );
+                }
                 let label = if backend == "s3" { "S3" } else { "Git" };
                 let reason = match e {
                     crate::journal::Error::Rejected => "拒绝发布，请重新读取远端并确认计划。",

@@ -4,6 +4,8 @@ use crate::{
     storage::{Key, ObjectStore},
 };
 use std::rc::Rc;
+#[path = "../../tests/s3_proxy.rs"]
+mod proxy;
 #[path = "../../tests/s3_service.rs"]
 mod service;
 struct Memory(String);
@@ -125,7 +127,6 @@ fn isolated_cas() {
 #[ignore = "set MACARON_RUSTFS to local binary"]
 fn wire_faults() {
     use std::{
-        io::{BufRead, BufReader},
         net::{TcpListener, TcpStream},
         sync::{
             atomic::{AtomicUsize, Ordering::SeqCst},
@@ -149,31 +150,9 @@ fn wire_faults() {
             if state.load(SeqCst) == 9 {
                 break;
             }
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line.is_empty() {
+            let Some((line, headers, body)) = proxy::read(&stream) else {
                 continue;
-            }
-            let mut headers = line.clone();
-            let mut size = 0;
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                if header == "\r\n" {
-                    break;
-                }
-                assert!(!header.is_empty());
-                if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length: ") {
-                    size = v.trim().parse().unwrap()
-                }
-                headers.push_str(&header);
-            }
-            let mut body = vec![0; size];
-            reader.read_exact(&mut body).unwrap();
+            };
             if line.starts_with("PUT ") && line.contains("/probe/") && state.load(SeqCst) == 1 {
                 stream.write_all(b"HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
                 continue;
@@ -184,13 +163,28 @@ fn wire_faults() {
                     continue;
                 }
             }
-            let mut dest = TcpStream::connect(&upstream).unwrap();
-            dest.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            dest.write_all(headers.as_bytes()).unwrap();
-            dest.write_all(b"connection: close\r\n\r\n").unwrap();
-            dest.write_all(&body).unwrap();
-            let mut result = Vec::new();
-            dest.read_to_end(&mut result).unwrap();
+
+            if state.load(SeqCst) == 5 && line.contains("/probe/") {
+                assert!(!line.starts_with("DELETE "));
+                if line.starts_with("GET ") {
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nETag: \"other\"\r\nContent-Length: 7\r\nConnection: close\r\n\r\nforeign").unwrap();
+                    continue;
+                }
+            }
+            if line.starts_with("DELETE ") {
+                assert!(headers.to_ascii_lowercase().contains("if-match: "))
+            }
+            let result = proxy::forward(&upstream, &headers, &body);
+            if state.load(SeqCst) == 5 && line.starts_with("PUT ") && line.contains("/probe/") {
+                assert!(result.starts_with(b"HTTP/1.1 200"));
+                continue;
+            }
+
+            if line.starts_with("PUT ") && line.contains("/probe/") && state.load(SeqCst) == 4 {
+                assert!(result.starts_with(b"HTTP/1.1 200"));
+                state.store(0, SeqCst);
+                continue;
+            }
             if line.starts_with("PUT ") && line.contains("/HEAD ") {
                 changes += 1;
                 if state.load(SeqCst) == 3 {
@@ -217,9 +211,23 @@ fn wire_faults() {
             Err(Failure::Rejected(_))
         ));
         assert!(api.empty().unwrap());
-        mode.store(0, SeqCst);
+
+        let neighbor = "/suite/c2/sentinel";
+        assert_eq!(server.request("PUT", neighbor).0, 200);
+        let sentinel = server.request("GET", neighbor);
+        assert_eq!(sentinel.0, 200);
+        mode.store(4, SeqCst);
+        assert!(s.publish_with("repository", || panic!()).is_err());
+        assert_eq!(mode.load(SeqCst), 0);
+        assert_eq!(server.request("GET", "/suite/c/.macaron-s3-v1/HEAD").0, 404);
+        assert!(
+            api.empty().unwrap(),
+            "residual probe after dropped PUT response"
+        );
+        assert_eq!(server.request("GET", neighbor), sentinel);
         init(&e);
         let initial = api.get("HEAD").unwrap().unwrap();
+        assert_eq!(server.request("GET", neighbor), sentinel);
         mode.store(2, SeqCst);
         let incomplete = stage(&e, id, b"partial");
         assert!(matches!(
@@ -238,6 +246,19 @@ fn wire_faults() {
         let ready = stage(&e, id, b"complete");
         ready.publish_with(&id.to_string(), || Ok(())).unwrap();
         assert_ne!(api.get("HEAD").unwrap().unwrap(), initial);
+        let tip = api.get("HEAD").unwrap();
+        mode.store(5, SeqCst);
+        assert_eq!(s.api.probe(), Err(RESIDUAL));
+        let list = server.request(
+            "GET",
+            "?list-type=2&prefix=suite%2Fc%2F.macaron-s3-v1%2Fprobe%2F",
+        );
+        assert_eq!(list.0, 200);
+        assert!(String::from_utf8(list.1)
+            .unwrap()
+            .contains("<KeyCount>1</KeyCount>"));
+        assert_eq!(api.get("HEAD").unwrap(), tip);
+        assert_eq!(server.request("GET", neighbor), sentinel);
         let current = Store::connect(&direct).unwrap();
         let (view, _guard) = current.device(id).unwrap();
         let record = view.read_ref("latest").unwrap();

@@ -3,6 +3,8 @@
 use super::*;
 use macaron_core::credential::{Result, Target, Vault};
 use std::{io::Write, process::Stdio, rc::Rc};
+#[path = "../../../tests/s3_proxy.rs"]
+mod proxy;
 #[path = "../../../tests/s3_service.rs"]
 mod service;
 struct Sample(String, String);
@@ -29,13 +31,13 @@ fn driver() {
     });
     assert_eq!(status_seen, std::process::ExitCode::from(status));
 }
-struct Session<'a>(&'a Machine, &'a service::Service);
+struct Session<'a>(&'a Machine, &'a service::Service, &'a str);
 impl Session<'_> {
     #[track_caller]
     fn request(&self, args: &[&str], secret: &str, status: u8) -> Value {
         let m = self.0;
         let svc = self.1;
-        let target = Target::new("s3", &[&svc.bucket, "us-east-1", &svc.url, "dev/a"]).unwrap();
+        let target = Target::new("s3", &[&svc.bucket, "us-east-1", self.2, "dev/a"]).unwrap();
         let mut child = Command::new(env::current_exe().unwrap())
             .env_clear()
             .env("PATH", m.program.parent().unwrap())
@@ -97,7 +99,7 @@ impl Session<'_> {
             "--region",
             "us-east-1",
             "--endpoint",
-            &service.url,
+            self.2,
             "--prefix",
             "dev/a",
             "--encrypted",
@@ -141,12 +143,42 @@ fn s3_restore() {
     );
     let (a, mut s, project, _) = Machine::new(&tmp.0.join("source"));
 
-    let source = Session(&a, &svc);
+    // Drop the second successful publication reply, and count all HEAD
+    // writes, including replays, independently from the returned summaries.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let origin = format!("http://{addr}");
+    let upstream = svc.url.trim_start_matches("http://").to_owned();
+    let (stop, done) = std::sync::mpsc::channel();
+    let relay = std::thread::spawn(move || {
+        let mut writes = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            if done.try_recv().is_ok() {
+                break;
+            }
+            let Some((line, headers, body)) = proxy::read(&stream) else {
+                continue;
+            };
+            let response = proxy::forward(&upstream, &headers, &body);
+            if line.starts_with("PUT ") && line.contains("/HEAD ") {
+                assert!(response.starts_with(b"HTTP/1.1 200"));
+                writes += 1;
+                if writes == 3 {
+                    continue;
+                }
+            }
+            stream.write_all(&response).unwrap();
+        }
+        writes
+    });
+    let source = Session(&a, &svc, &origin);
     let sync = source.attach(&project);
     let dataset = source.run(&["setup"], 0)["data"].clone();
     let endpoint = responder();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     let backup = ["backup", "--project", &sync];
+    let mut first = String::new();
     let mut snapshots = vec![];
     for (i, msg) in ["FIRST_RST", "SECOND_RST"].into_iter().enumerate() {
         turn(&mut s, 3 + i as u64, &id, msg);
@@ -157,6 +189,9 @@ fn s3_restore() {
             text(&dataset["repository"])
         ));
 
+        if i == 0 {
+            first = token.clone()
+        }
         let confirmed = [&backup[..], &["--confirm", &token]].concat();
 
         let denied = |args: &[&str]| {
@@ -175,7 +210,12 @@ fn s3_restore() {
         };
         let original = ["backup", "--project", &sync, "--redaction", "original"];
         denied(&original);
-        let r = source.run(&confirmed, 0);
+        let publish = || source.run(&confirmed, 0);
+        let r = if i == 1 {
+            competition(&svc, &tmp.0, publish)
+        } else {
+            publish()
+        };
         let tip = head();
         assert_eq!(tip.0, 200);
         let read = |id: &[u8]| {
@@ -190,6 +230,12 @@ fn s3_restore() {
             object.1
         };
         let index: Value = serde_json::from_slice(&read(&tip.1)).unwrap();
+        let proofs = markers(&svc, &tip.1);
+        assert_eq!(proofs.len(), i + 1);
+        assert!(proofs.iter().any(|p| p["generation"] == i + 1
+            && p["version"]["snapshot"] == r["data"]["snapshotId"]
+            && p["version"]["device"] == dataset["device"]
+            && p["version"]["manifest"] == r["data"]["manifest"]));
         let prefix = format!("{}/ref-", text(&dataset["device"]));
         let reference = index["files"]
             .as_object()
@@ -198,7 +244,8 @@ fn s3_restore() {
             .find(|(k, _)| k.starts_with(&prefix))
             .unwrap()
             .1;
-        let remote: Value = serde_json::from_slice(&read(text(reference).as_bytes())).unwrap();
+        let observed = read(text(reference).as_bytes());
+        let remote: Value = serde_json::from_slice(&observed).unwrap();
         assert_eq!(remote["version"], i + 1);
         if i == 1 {
             // Simulate a process loss after the ref is updated, before the
@@ -216,9 +263,21 @@ fn s3_restore() {
             assert!(report["data"]["offlineRead"].is_null());
         }
 
+        if i == 1 {
+            let frames = fs::read(&journal).unwrap();
+            let reply = source.run(&[&backup[..], &["--confirm", &first]].concat(), 0);
+            assert_eq!(reply["data"]["snapshotId"], snapshots[0]);
+            assert_eq!(reply["data"]["changed"], false);
+            assert!(frames == fs::read(&journal).unwrap());
+            assert_eq!(read(text(reference).as_bytes()), observed);
+        }
         assert_eq!(head(), tip);
         snapshots.push(text(&r["data"]["snapshotId"]).to_owned());
     }
+
+    stop.send(()).unwrap();
+    drop(std::net::TcpStream::connect(addr).unwrap());
+    assert_eq!(relay.join().unwrap(), 3);
     assert_ne!(snapshots[0], snapshots[1]);
     drop(s);
     fs::rename(tmp.0.join("source"), tmp.0.join("disconnected")).unwrap();
@@ -227,7 +286,7 @@ fn s3_restore() {
     for (i, snap) in snapshots.iter().enumerate() {
         let (b, other, dest, _) = Machine::new(&tmp.0.join(format!("target-{i}")));
         drop(other);
-        let session = Session(&b, &svc);
+        let session = Session(&b, &svc, &svc.url);
         session.attach(&dest);
         let joined = session.run(&["setup"], 0)["data"].clone();
         assert_eq!(joined["repository"], dataset["repository"]);
@@ -287,4 +346,157 @@ fn s3_restore() {
         assert_eq!(head(), tip);
         assert_eq!(svc.request("GET", neighbor), before);
     }
+}
+
+// Read the physical index and completion records independently of Core.
+fn markers(svc: &service::Service, head: &[u8]) -> Vec<Value> {
+    let read = |id: &str| {
+        let (code, body) = svc.request("GET", &format!("/dev/a/.macaron-s3-v1/objects/{id}"));
+        assert_eq!(code, 200);
+        serde_json::from_slice::<Value>(&body).unwrap_or_default()
+    };
+    let index = read(std::str::from_utf8(head).unwrap());
+    index["files"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|id| read(text(id)))
+        .filter(|v| v["version"]["snapshot"].is_string() && v["generation"].is_number())
+        .collect()
+}
+
+fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Value) -> Value {
+    use std::{
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}");
+    let upstream = svc.url.trim_start_matches("http://").to_owned();
+    let (ready, wait) = mpsc::channel();
+    let (release, hold) = mpsc::channel();
+    let (stop, done) = mpsc::channel();
+    let relay = thread::spawn(move || {
+        let mut uploads = 0;
+        let mut conflicts = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            if done.try_recv().is_ok() {
+                break;
+            }
+            let Some((line, headers, body)) = proxy::read(&stream) else {
+                continue;
+            };
+            if line.starts_with("PUT ") && line.contains("/objects/") {
+                uploads += 1;
+                if uploads == 2 {
+                    continue;
+                }
+            }
+            let cas = line.starts_with("PUT ") && line.contains("/HEAD ");
+            if cas {
+                ready.send(body.clone()).unwrap();
+                hold.recv_timeout(Duration::from_secs(25)).unwrap();
+            }
+            let response = proxy::forward(&upstream, &headers, &body);
+            if cas {
+                assert!(response.starts_with(b"HTTP/1.1 412"));
+                conflicts += 1;
+            }
+            stream.write_all(&response).unwrap();
+        }
+        conflicts
+    });
+    let (m, mut host, project, _) = Machine::new(&tmp.join("competitor"));
+    let client = Session(&m, svc, &endpoint);
+    let sync = client.attach(&project);
+    let dataset = client.run(&["setup"], 0)["data"].clone();
+    let fixture = responder();
+    let id=rpc(&mut host,2,"thread/start",json!({"cwd":m.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":fixture,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut host, 3, &id, "COMPETING_RST");
+    let backup = ["backup", "--project", &sync];
+    let attempt = || {
+        let token = answer(&client.run(&backup, 1), 0, "mask");
+        client.run(&[&backup[..], &["--confirm", &token]].concat(), 1)
+    };
+    let candidate = |point: u8| {
+        let frames = fs::read(m.home.join(".macaron").join(format!(
+            "publication.journal-{}",
+            text(&dataset["repository"])
+        )))
+        .unwrap();
+        let last = &frames[frames.len() - 129..];
+        assert_eq!(last[0], point);
+        uuid::Builder::from_random_bytes(last[33..49].try_into().unwrap())
+            .into_uuid()
+            .to_string()
+    };
+    let head = || svc.request("GET", "/dev/a/.macaron-s3-v1/HEAD");
+    let original = head();
+    assert!(text(&attempt()["error"]).contains("未发布"));
+    let interrupted = candidate(2);
+    assert_eq!(head(), original);
+    let (target, other, dest, _) = Machine::new(&tmp.join("observer"));
+    drop(other);
+    let observer = Session(&target, svc, &svc.url);
+    observer.attach(&dest);
+    let refused = |snap: &str| {
+        let args = [
+            "restore",
+            "--snapshot",
+            snap,
+            "--thread",
+            text(&id),
+            "--map",
+            &sync,
+            m.root.to_str().unwrap(),
+            target.root.to_str().unwrap(),
+        ];
+        let report = observer.run(&args, 1);
+        assert!(report["confirmations"].is_null() && report["data"]["targetThreadId"].is_null());
+        let mut host = target.start();
+        for archived in [false, true] {
+            let page = rpc(
+                &mut host,
+                1 + u64::from(archived),
+                "thread/list",
+                json!({"archived":archived,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES,"limit":50}),
+            );
+            assert!(page["nextCursor"].is_null() && page["data"] == json!([]));
+        }
+    };
+    refused(&interrupted);
+    let (winner, loser) = thread::scope(|scope| {
+        let losing = scope.spawn(attempt);
+        let index = wait.recv_timeout(Duration::from_secs(25)).unwrap();
+        let loser = candidate(5);
+        assert_ne!(loser, interrupted);
+        let staged = markers(svc, &index);
+        assert!(staged.iter().any(|p| p["version"]["snapshot"] == loser
+            && p["version"]["device"] == dataset["device"]
+            && p["generation"] == 1));
+        assert_eq!(head(), original);
+        refused(&loser);
+        let winner = publish();
+        let tip = head();
+        assert_ne!(tip, original);
+        release.send(()).unwrap();
+        assert!(text(&losing.join().unwrap()["error"]).contains("拒绝发布"));
+        assert_eq!(candidate(3), loser);
+        assert_eq!(head(), tip);
+        (winner, loser)
+    });
+    stop.send(()).unwrap();
+    drop(TcpStream::connect(addr).unwrap());
+    assert_eq!(relay.join().unwrap(), 1);
+    let published = markers(svc, &head().1);
+    assert!(published
+        .iter()
+        .all(|p| p["version"]["snapshot"] != loser && p["version"]["snapshot"] != interrupted));
+    refused(&loser);
+    refused(&interrupted);
+    winner
 }

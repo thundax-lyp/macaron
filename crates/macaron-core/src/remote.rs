@@ -102,6 +102,8 @@ impl Store {
             Self::S3(s) => s
                 .publish_with("repository", || Ok(()))
                 .map_err(|err| match err {
+                    Failure::Rejected(msg) if msg == s3::RESIDUAL => s3::RESIDUAL,
+                    Failure::Rejected(msg) if msg == s3::IO => s3::IO,
                     Failure::Rejected(_) => s3::UNSUPPORTED,
                     _ => "S3 初始化未确认，请重读目标，禁止盲目重发。",
                 }),
