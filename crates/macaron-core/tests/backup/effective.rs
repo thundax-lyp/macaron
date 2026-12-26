@@ -308,3 +308,131 @@ fn review_binds_exact_bytes_and_skips_only_unverifiable_thread() {
         .iter()
         .all(|(_, b)| !String::from_utf8_lossy(b).contains("HIDDEN")));
 }
+
+// TEST-12 step 1: gzip is a test input container, never an App Server field.
+// Node zlib.gzipSync over SOURCE, with the final LF. Do not round-trip the
+// source through the product serializer when deriving the expected bytes.
+const SOURCE: &str = r#"{"turnId":"kept", "item":{"id":"u1","type":"userMessage","content":[{"type":"localImage","path":"photo"}]},"future":{"tag":"\u0041","n":1.00}}
+{"item":{"id":"c","type":"commandExecution","command":"echo ok","status":"completed","cwd":".","commandActions":[],"aggregatedOutput":"合成结果","future":42},"turnId":"kept"}
+{"turnId":"kept","item":{"type":"userMessage","id":"u2","content":[{"type":"text","text":"again"},{"type":"localImage","path":"photo"}]}}
+"#;
+const GZIP: &str = "H4sIAAAAAAAAE42QsU7DMBCG9z5F9c9WlVadvDEwdEA8QOlgOYcTNbGt+CyKIu8dK7EiXoTnobwGOBFEVB2YfLr7/d9/Xw+Ond2UkNiTZ4g5aqYWskedm3EJAX72lOtA3R2FoAxBQDvLZBly2/8IGqdVs2nHuVdcQcJXjh3SLgk8Ro4dZWtWBhIPsSjW2d9CLhdFkdKs/7tdT8u1a1tly9sD6ci1s0OCoQUJ0pWbuz0EAiuOYdT7hpjKLHzKosX05UZniwC53QkoYzoyiqm8j+wjf/t9nI7n4+nz/eX89oop+HqVxAWvHPmC4O8JV7GNVFfXATIdssHwSCijaosk/sc3zb4A9j1uLswBAAA=";
+const SOURCE_SHA: &str = "215ac80d1e6660efb5c00978fc918966c3568bbc4298eaa94c20d4b08e505f35";
+
+#[derive(serde::Deserialize)]
+struct SavedLine<'a> {
+    ordinal: usize,
+    #[serde(borrow)]
+    record: SavedRecord<'a>,
+}
+#[derive(serde::Deserialize)]
+struct SavedRecord<'a> {
+    #[serde(borrow)]
+    event: &'a serde_json::value::RawValue,
+}
+
+#[test]
+fn gzip_fixture_rebuilt_from_detached_local_snapshot() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use flate2::read::GzDecoder;
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let replica = Dir::new();
+    let compressed = STANDARD.decode(GZIP).unwrap();
+    let id = {
+        let mut inflated = String::new();
+        GzDecoder::new(compressed.as_slice())
+            .read_to_string(&mut inflated)
+            .unwrap();
+        assert_eq!(inflated, SOURCE);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(inflated.as_bytes())),
+            SOURCE_SHA
+        );
+        let (home, dir) = (Dir::new(), Dir::new());
+        let d = home.device();
+        let p = capture(&inflated.lines().collect::<Vec<_>>(), true).unwrap();
+        let out = publish_project(&dir, request(&d, None), &p);
+        assert!(out.changed && out.skipped.is_empty(), "{:?}", out.skipped);
+        for (file, data) in dir.files() {
+            fs::write(replica.0.join(file), data).unwrap();
+        }
+        d.source().id()
+    };
+    let store = replica.open();
+    let s = scope(id);
+    let versions = versions(&store, &s).unwrap();
+    assert_eq!(versions.len(), 1);
+    let grant = locate(&store, &s, &versions[0], "a").unwrap();
+    let read = || reader::read(&store, &grant.source, |_| Ok(grant.clone()));
+    let history = read().unwrap();
+    assert!(!history.masked && history.degraded.is_empty() && history.gaps.is_empty());
+    assert_eq!(history.tools, [Tool::Pair(1, 1)]);
+    assert_eq!(history.records.len(), 4);
+    let (_, idx) = index(&store, &grant);
+    let parts = idx["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 4);
+    let mut rebuilt = String::new();
+    let mut segments = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let r: ObjectRef = serde_json::from_value(part["segment"].clone()).unwrap();
+        let data = store.get(&r.key()).unwrap();
+        assert_eq!(r.length, data.len() as u64);
+        assert_eq!(r.sha256[..], Sha256::digest(&data)[..]);
+        let line: SavedLine = serde_json::from_slice(&data).unwrap();
+        assert_eq!(
+            (line.ordinal, &part["first"], &part["count"]),
+            (i, &json!(i), &json!(1))
+        );
+        let raw = line.record.event.get();
+        assert_eq!(
+            history.records[i].event,
+            serde_json::from_str::<Value>(raw).unwrap()
+        );
+        if i < 3 {
+            rebuilt.push_str(raw);
+            rebuilt.push('\n');
+        } else {
+            assert_eq!(raw, NEXT);
+        }
+        segments.push(data);
+    }
+    assert_eq!(rebuilt.as_bytes(), SOURCE.as_bytes());
+    assert_eq!(format!("{:x}", Sha256::digest(&rebuilt)), SOURCE_SHA);
+    let image = png();
+    for (n, item, pointer) in [(0, "u1", "/content/0/path"), (2, "u2", "/content/1/path")] {
+        let [asset] = history.records[n].assets.as_slice() else {
+            panic!()
+        };
+        let pos: Position = serde_json::from_str(&asset.location).unwrap();
+        assert_eq!(
+            (
+                pos.thread.as_str(),
+                pos.turn.as_str(),
+                pos.item.as_str(),
+                pos.pointer.as_str()
+            ),
+            ("a", "kept", item, pointer)
+        );
+        assert_eq!(store.get(&asset.blob.key()).unwrap(), image);
+        assert_eq!(asset.blob.sha256[..], Sha256::digest(&image)[..]);
+    }
+    assert_eq!(
+        replica.files().iter().filter(|(_, b)| *b == image).count(),
+        1
+    );
+    let before = replica.files();
+    for (good, bad) in [
+        (&segments[0], compressed),
+        (&segments[1], segments[2].clone()),
+        (&image, image[..8].to_vec()),
+    ] {
+        let file = &before.iter().find(|(_, b)| b == good).unwrap().0;
+        let path = replica.0.join(file);
+        fs::write(&path, bad).unwrap();
+        assert!(read().is_err());
+        fs::write(&path, good).unwrap();
+        assert!(read().is_ok());
+    }
+    assert_eq!(before, replica.files());
+}

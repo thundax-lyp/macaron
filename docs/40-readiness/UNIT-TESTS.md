@@ -25,7 +25,9 @@
 
 ## 历史、资源与保存表示
 
-UT-08、UT-09、UT-12、UT-13 的 [Local 组合用例](../../crates/macaron-core/tests/backup/effective.rs)在 macOS、Linux、Windows 预期一致。校验 Fork 有效前缀、回退后序列、只含工具或压缩标记的零消息段、原始 JSON 区间、改名追加复用、授权失效和单线程跳过。各端再用隔离的官方宿主对照回退前后与分支的轮次，断开源目录后按快照逐轮核对。
+UT-08、UT-09、UT-12、UT-13 的 [Local 组合用例](../../crates/macaron-core/tests/backup/effective.rs)在 macOS、Linux、Windows 预期一致。用例预置有效记录与追加轮次，核对工具和压缩标记的零消息段、原始 JSON 区间、改名追加复用、确认失效和单线程跳过。另从 [gzip 合成归档](evidence/BKP-02-VERIFICATION.md#31-2026-12-26-压缩归档样本)解压预置前缀，经 Core 发布后对照快照重建字节、顺序、摘要及重复图片位置。两组样本都不执行原生 Fork 或 Revert。
+
+真实 Fork、Revert、contextCompaction 与断源逐轮核对见[第 30 轮 macOS 宿主实测](evidence/BKP-02-VERIFICATION.md#30-2026-12-26-有效历史)。Linux、Windows 按同一流程另验。
 
 | 编号 | 主需求 | 输入或变化 | 预期 |
 |---|---|---|---|
