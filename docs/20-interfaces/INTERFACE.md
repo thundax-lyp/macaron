@@ -274,6 +274,18 @@ macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
 
 SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。也可用单根简写，省略映射时要求原路径已有唯一绑定。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。读取本机正式库中的指定原文时，同样用上述单会话流程，COPY 指向本机正式库，单独答 grant 后用 thread read 加 --replica 查阅。授权仅覆盖该线程和快照的 CLI 详情，不开放项目列表或 RPC。即使恢复结果未知，仍可重跑原命令，单独回答 offlineRead 项的 revoke。撤权只使该许可和旧答复失效，保留原生写入冻结和关联。
 
+**Local 项目恢复**　省略 --thread 和 --source 时，restore 从当前正式 Local 仓库选唯一来源。--replica 可改用同数据集的绝对目录，--from 选一个来源设备，--snapshot 固定历史版本，与 --from 互斥。--project 按来源同步 ID 限定，单根 --map 也能指定项目。只给项目、设备或副本均可预览来源。加密 Local 需先加入并绑定到当前配置。未启用自动解锁时，预览和每次确认均需 --unlock。锁定或凭证错误时整次拒绝，不回退其他来源。其他设备未映射时退出 1，按 data.recommendedRoot 核对来源根后补充已绑定目标。多源歧义、跨库、来源不可用、未完成的最新发布或冲突范围均停止。当前不含归档项目和归档成员。
+
+~~~sh
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --dry-run --json
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --json
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=restore" --json
+~~~
+
+核对 data 的 dataset、sourceDevice、snapshotId、projectId、targetProject、targetRoot、localCount、skipped 和 warning。localCount 只计宿主两类列表观察数，skipped 是发布时未收录数。results 每项按 threadId 给出 decision。prepare 准备缺项，verifyExisting 复核同版回执，queryOnly、archived、risk、missingOrUnverifiedSource、unsupportedContentOrMapping 分别表示仅查询、归档、风险、来源缺失或无法核验、内容或映射不支持。relationshipUnknown、localMissing、frozen、unverified、targetOrSourceChanged、paused 均不算完成。确认后按 prepared、targetThreadId、reused 核实实际结果。成功项沿用单项 association 和 listed，已续写、关联不符等失败项按单项回执返回 frozen 和 error。复核未交接目标时可能独占线程补关联，不重复注入。--dry-run 全部合格退出 0，预览不创建目标。待确认、取消、部分跳过或未完成退出 1。取消用 --confirm "$PLAN=cancel"。项目确认不授权阅读。显式选择当前默认目录时，须按本次命令重新确认，项目恢复复用同一目录的已验证目标。当前无法查询正式删除记录，离线时也未核对其他来源的后续变化。
+
+**单线程范围**
+
 仅处理明确单线程的完整纯文本问答。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
 
 正式 Local 单项恢复的 data.operationId 按数据集、来源设备、快照和线程定位。来源目录推进后旧确认失效。原快照及后续可见性仍合格时，重试使用原命令重新确认。成功时 association=verified 表示目标关联及唯一归属均已核验，legacyReadOnly 表示旧回执仅做只读复核。listed=false 表示本次列表未发现，按 ID 读回仍有效，不代表删除。遇写入争用、用户新增、关联冲突或回执不明，退出 1 并报告暂停原因。只允许对有注入成功回执且未交接的新格式目标取得独占后补关联。
