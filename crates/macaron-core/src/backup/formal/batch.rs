@@ -137,55 +137,48 @@ impl Context<'_> {
         Some(moves)
     }
 
-    fn check(&self, sync: &str, native: &str, path: &str) -> Option<()> {
+    fn check(&self, sync: &str, native: &str, roots: &[String]) -> Option<()> {
         (self.valid)()?;
-        let root = Path::new(path);
-        let device = self.device.source().id();
-        let source = fingerprint(self.source).ok()?;
         if sync == DEFAULT {
             return (native == UNASSIGNED).then_some(());
         }
         let binding = self.settings.iter().find(|b| b["syncId"] == sync)?;
+        let identity = self.dir.join("identity");
+        let dataset = self.dataset;
+        let id = self.device.source().id();
         if native == UNASSIGNED
             || binding["nativeProject"] != native
-            || binding["roots"] != json!([path])
-            || [self.dir, self.source, self.root]
-                .iter()
-                .any(|p| crate::local::overlap(p, root))
+            || binding["roots"] != json!(roots)
+            || roots.iter().any(|p| {
+                [self.dir, self.source, self.root]
+                    .iter()
+                    .any(|r| crate::local::overlap(r, Path::new(p)))
+            })
+            || crate::setup::project_id(dataset, id, native, self.source, roots).ok()? != sync
         {
             return None;
         }
-        let scope = json!([
-            "local-project-v1",
-            self.dataset,
-            device,
-            native,
-            source,
-            fingerprint(root).ok()?
-        ]);
-        if sync != format!("{:x}", Sha256::digest(scope.to_string())) {
-            return None;
+        let grants: Vec<_> = roots
+            .iter()
+            .map(|path| Candidate {
+                native_id: native.into(),
+                name: String::new(),
+                target: path.into(),
+            })
+            .collect();
+        let live = Settings::open(&identity, dataset, &grants).ok()?;
+        for path in roots {
+            let key = Root {
+                sync_id: sync,
+                source: id,
+                path,
+            };
+            if !matches!(live.resolve(key,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==Path::new(path))
+            {
+                return None;
+            }
         }
-        let grants = [Candidate {
-            native_id: native.into(),
-            name: String::new(),
-            target: root.into(),
-        }];
-        let live = Settings::open(&self.dir.join("identity"), self.dataset, &grants).ok()?;
-        matches!(
-            live.resolve(
-                Root {
-                    sync_id: sync,
-                    source: device,
-                    path
-                },
-                "",
-                Policy::ExplicitOnly
-            )
-            .ok()?,
-            Choice::Bound(_)
-        )
-        .then_some(())
+        live.bindings().contains(binding).then_some(())
     }
 
     fn capture<T: Transport>(
@@ -198,19 +191,20 @@ impl Context<'_> {
         let mut gaps = vec![];
         let mut members = HashSet::new();
         for &sync in ids {
-            let (native, path) = if sync == DEFAULT {
-                (UNASSIGNED, "default")
+            let (native, roots): (&str, Vec<String>) = if sync == DEFAULT {
+                (UNASSIGNED, vec![DEFAULT.into()])
             } else {
                 let b = self.settings.iter().find(|b| b["syncId"] == sync)?;
-                (b["nativeProject"].as_str()?, b["roots"][0].as_str()?)
+                (
+                    b["nativeProject"].as_str()?,
+                    serde_json::from_value(b["roots"].clone()).ok()?,
+                )
             };
             let check = |row: &Value| {
-                if row["roots"].as_array().map(Vec::len) != Some(1)
-                    || row["roots"][0]["path"] != path
-                {
+                if crate::setup::live_roots(row).as_ref() != Some(&roots) {
                     return Err(CaptureGap::WrongIdentity);
                 }
-                self.check(sync, native, path)
+                self.check(sync, native, &roots)
                     .ok_or(CaptureGap::InvalidScope)
             };
             let observed = if sync == DEFAULT {

@@ -92,7 +92,10 @@ fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
     } else {
         bindings.iter().find(|b| b["syncId"] == sync)?
     };
-    if binding["roots"].as_array()?.len() != 1 {
+    if json!(crate::setup::sorted(
+        serde_json::from_value(binding["roots"].clone()).ok()?
+    )?) != binding["roots"]
+    {
         return None;
     }
     #[cfg(windows)]

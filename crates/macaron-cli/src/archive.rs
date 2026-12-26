@@ -924,8 +924,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                     | "include-archived"
                     | "non-interactive"
             )
-        }) || (req.options.contains_key("thread") && req.mappings.len() > 1)
-        {
+        }) {
             return None;
         }
         let home = crate::home_dir()?;
@@ -940,12 +939,12 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             .flatten()
             .map(|v| v.split_once('='))
             .collect::<Option<Vec<_>>>()?;
-        let map = req
+        let pairs: Vec<_> = req
             .mappings
             .iter()
-            .next()
-            .map(|(&(sync, from), &to)| (sync, from, to));
-
+            .map(|(&(sync, from), &to)| (sync, from, to))
+            .collect();
+        let map = pairs.as_slice();
         let local = backup::restore::configured_root(&home)?;
         if !req.options.contains_key("thread") {
             if ["from"]
@@ -959,26 +958,21 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                 .get("project")
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let maps = req
-                .mappings
-                .iter()
-                .map(|(&(id, from), &to)| (id, from, to))
-                .collect::<Vec<_>>();
-            let group = ids.len() > 1 || maps.len() > 1;
+            let group = ids.len() > 1 || map.iter().any(|m| m.0 != map[0].0);
             return backup::restore::ProjectRestore {
                 source_scope: None,
                 home: &home,
                 host: &host,
                 from_default: root.is_none(),
                 root: root.as_deref().unwrap_or(&local),
-                map: if group { None } else { map },
+                map: if group { &[] } else { map },
                 snapshot: req.options.get("snapshot").map(|v| v[0]),
                 project: if group { None } else { ids.first().copied() },
                 device: req.options.get("from").map(|v| v[0]),
             }
             .projects(
                 if group { ids } else { &[] },
-                if group { &maps } else { &[] },
+                if group { map } else { &[] },
                 &answers,
                 req.options.contains_key("dry-run"),
                 req.options.contains_key("include-archived"),

@@ -367,17 +367,19 @@ impl<T: Transport> Client<T> {
         )
     }
     pub fn start_restore(&mut self, cwd: &Path) -> Result<NativeThreadId, Failure> {
-        self.start_in_project(cwd, None)
+        self.start_in_project(cwd, None, &Value::Null)
     }
     pub(crate) fn start_in_project(
         &mut self,
         cwd: &Path,
         project: Option<&str>,
+        roots: &Value,
     ) -> Result<NativeThreadId, Failure> {
         let mut params =
             json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
         if let Some(id) = project {
             params["projectId"] = json!(id);
+            params["runtimeWorkspaceRoots"] = roots.clone();
         }
         let res = self
             .0
@@ -387,7 +389,8 @@ impl<T: Transport> Client<T> {
             .unwrap()?;
         if let Some(project) = project {
             let t = &res["thread"];
-            if t["projectId"] != project
+            if res["runtimeWorkspaceRoots"] != *roots
+                || t["projectId"] != project
                 || t["cwd"] != json!(cwd)
                 || !t["attachedToThreadId"].is_null()
                 || t["turns"] != json!([])

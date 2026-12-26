@@ -244,6 +244,8 @@ Local CLI 补测同时覆盖 TEST-03、TEST-37。macOS、Linux、Windows 使用�
 
 **受控** · MULTI_PROJECT · 关联 BND-02-01～03、BND-01-01～02、BND-02-04、BND-03-01～02、BND-01-03
 
+macOS、Linux、Windows 开发补测共用 [root_mapping 与 root_mapping_clones](../../crates/macaron-cli/tests/projects/restore.rs)。预期三份同名克隆独立、重排不改映射、重绑只改指定对、失联时不创建。重启 App Server 后仅按 ID 重开，核对根、普通子目录与嵌套根的 cwd 和完整根列表。为合成轮次单独授权写入，检查相对文件只在嵌套目标落地。独立原文包首次逐根确认后省略映射复用目标，分别从源与目标 Local 清单读回 cwd。root_mapping_nonfirst 将唯一来源根绑定到排序第二的目标根。两根下均有同名子目录，核对首次及省略映射后的预览、确认和重开结果，单根字段指向第二根，完整根集合保留两根。Unix 用符号链接，Windows 验收另补目录联接。正式跨端和 Desktop 步骤如下。
+
 同一仓库的两个独立克隆和一个多根项目分别绑定到目标。准备可卸载目录与同名候选。
 
 | 步骤 | 用户操作 | 判定与证据 |

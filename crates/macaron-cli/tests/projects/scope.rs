@@ -1705,3 +1705,144 @@ fn retry_switch_batch_scope() {
         assert_eq!(current(&m), head);
     }
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn multi_root_and_default() {
+    let tmp = temp();
+    let (a, mut s, _, _) = Machine::new(&tmp.0.join("src"));
+    let create = |m: &Machine, h: &mut StdioServer| {
+        let paths = ["left", "right"].map(|p| m.home.join(p));
+        for p in &paths {
+            private_dir(p);
+        }
+        let [l, r] = &paths;
+        let id=rpc(h,20,"project/create",json!({"name":"Default","roots":[{"path":r},{"path":l}],"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone();
+        let bound = m.confirm(
+            &[
+                "project",
+                "bind",
+                text(&id),
+                l.to_str().unwrap(),
+                r.to_str().unwrap(),
+            ],
+            "bind",
+        );
+        (id, text(&bound["data"]["syncId"]).to_owned(), paths)
+    };
+    let (p, x, [l, r]) = create(&a, &mut s);
+    let t=rpc(&mut s,21,"thread/start",json!({"cwd":r,"projectId":p,"runtimeWorkspaceRoots":[l,r],"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut s, 22, &t, "BOTH_ROOTS");
+    let free = add(&mut s, 24, &a.root, &Value::Null);
+    let args = [
+        "backup",
+        "--project",
+        &x,
+        "--project",
+        "default",
+        "--redaction",
+        "original",
+    ];
+    let masked = manifests(&a, &a.confirm(&args[..5], "mask"));
+    let saved = a.confirm(&args, "original");
+    let rows = manifests(&a, &saved);
+    assert_eq!(owners(&rows, &t), [x.as_str()]);
+    assert_eq!(owners(&rows, &free), ["default"]);
+    assert_eq!(a.run(&args, 0)["data"]["changed"], false);
+    for id in [x.as_str(), "default"] {
+        a.confirm(
+            &["backup", "--project", id, "--offline-read", "grant"],
+            "grant",
+        );
+        a.run(
+            &[
+                "snapshot",
+                "list",
+                "--project",
+                if id == "default" { &x } else { "default" },
+            ],
+            1,
+        );
+        let snap = a.run(&["snapshot", "list", "--project", id], 0);
+        assert_eq!(snap["data"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            snap["data"]["items"][0]["id"],
+            masked.iter().find(|r| r["sync_id"] == id).unwrap()["snapshot"]
+        );
+        let list = a.run(
+            &[
+                "thread",
+                "list",
+                "--project",
+                id,
+                "--snapshot",
+                text(&snap["data"]["items"][0]["id"]),
+            ],
+            0,
+        );
+        assert_eq!(
+            &list["data"]["items"][0]["threadId"],
+            if id == "default" { &free } else { &t }
+        );
+        a.confirm(
+            &["backup", "--project", id, "--offline-read", "revoke"],
+            "revoke",
+        );
+        a.run(&["snapshot", "list", "--project", id], 1);
+    }
+    let (b, mut h, target, _) = Machine::new(&tmp.0.join("dst"));
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&target), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let (other, _, [left, right]) = create(&b, &mut h);
+    drop(h);
+    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    let map = format!("default={}", b.root.display());
+    let args = [
+        "restore",
+        "--project",
+        &x,
+        "--project",
+        "default",
+        "--map",
+        &map,
+        "--map",
+        &x,
+        l.to_str().unwrap(),
+        left.to_str().unwrap(),
+        "--map",
+        &x,
+        r.to_str().unwrap(),
+        right.to_str().unwrap(),
+    ];
+    let before = files(&a.store);
+    let q = b.run(&args, 1);
+    let permit = answer(&q, 0, "restore");
+    b.run(&[&args[..11], &["--confirm", &permit]].concat(), 1);
+    assert!(files_for_intent(&b.home).is_empty());
+    let saved = b.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 0);
+    let mut h = b.start();
+    let results = saved["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for result in results {
+        let item = &result["results"][0];
+        let read = rpc(
+            &mut h,
+            30,
+            "thread/read",
+            json!({"threadId":item["targetThreadId"],"includeTurns":false}),
+        );
+        let default = item["threadId"] == free;
+        assert_eq!(
+            &read["thread"]["projectId"],
+            if default { &target } else { &other }
+        );
+        assert_eq!(
+            read["thread"]["cwd"],
+            json!(if default { &b.root } else { &right })
+        );
+    }
+    assert!(before == files(&a.store));
+}

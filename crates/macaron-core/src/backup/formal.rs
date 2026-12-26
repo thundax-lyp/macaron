@@ -286,8 +286,15 @@ impl Selection<'_> {
         }
         let binding = settings.iter().find(|b| b["syncId"] == sync)?;
         let native = binding["nativeProject"].as_str()?;
-        let path = binding["roots"][0].as_str()?;
-        let project = Path::new(path);
+        let roots = crate::setup::sorted(serde_json::from_value(binding["roots"].clone()).ok()?)?;
+        let grants: Vec<_> = roots
+            .iter()
+            .map(|path| Candidate {
+                native_id: native.into(),
+                name: String::new(),
+                target: path.into(),
+            })
+            .collect();
         let current = || -> Option<()> {
             if let Some(b) = bound {
                 b.check(&dir, sync)?;
@@ -297,49 +304,38 @@ impl Selection<'_> {
             ensure_files(root).ok()?;
             ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
             let root_id = directory_id(root).ok()?;
-            if git.as_ref().is_some_and(|g| !g.separate(project))
+            if grants
+                .iter()
+                .any(|c| git.as_ref().is_some_and(|g| !g.separate(&c.target)))
                 || directory_id(&dir).ok()? != handle_id(&guard).ok()?
                 || !absent(&dir.join("local.json")).ok()?
                 || read_setup(&config).ok()? != c
                 || c != crate::setup::expected(&c, root, root_id, uuid, id)?
                 || key(&dir, owner, false, &c)? != comparison
                 || Device::open(Local::open(&identity).ok()?).ok()?.source() != device.source()
-                || binding["roots"] != json!([path])
-                || [dir.as_path(), source, root]
-                    .iter()
-                    .any(|p| crate::local::overlap(project, p))
+                || binding["roots"] != json!(roots)
+                || grants.iter().any(|c| {
+                    [dir.as_path(), source, root]
+                        .iter()
+                        .any(|p| crate::local::overlap(&c.target, p))
+                })
+                || crate::setup::project_id(dataset, id, native, source, &roots).ok()? != sync
             {
                 return None;
             }
-            let scope = json!([
-                "local-project-v1",
-                dataset,
-                id,
-                native,
-                fingerprint(source).ok()?,
-                fingerprint(project).ok()?
-            ]);
-            if format!("{:x}", Sha256::digest(scope.to_string())) != sync {
-                return None;
-            }
-            let grants = [Candidate {
-                native_id: native.into(),
-                name: String::new(),
-                target: project.into(),
-            }];
             let live = Settings::open(&identity, dataset, &grants).ok()?;
-            let bound = live
-                .resolve(
-                    Root {
-                        sync_id: sync,
-                        source: id,
-                        path,
-                    },
-                    "",
-                    Policy::ExplicitOnly,
-                )
-                .ok()?;
-            (matches!(bound, Choice::Bound(_)) && live.bindings().contains(binding)).then_some(())
+            for path in &roots {
+                let key = Root {
+                    sync_id: sync,
+                    source: id,
+                    path,
+                };
+                if !matches!(live.resolve(key,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==Path::new(path))
+                {
+                    return None;
+                }
+            }
+            live.bindings().contains(binding).then_some(())
         };
         current()?;
         // Only inspect the bound catalog here. No thread authority is inferred
@@ -503,7 +499,7 @@ impl Selection<'_> {
             )
         };
         let captured = match client.preview_project(native, |row| {
-            if row["roots"].as_array().map(Vec::len) != Some(1) || row["roots"][0]["path"] != path {
+            if crate::setup::live_roots(row).as_ref() != Some(&roots) {
                 return Err(CaptureGap::Changed);
             }
             current().ok_or(CaptureGap::InvalidScope)
