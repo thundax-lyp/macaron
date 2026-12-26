@@ -4,11 +4,13 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[Mac CLI 开发复验](#5-2026-12-27-macos-项目批次)已核对动态全部、多项目、无归属与恢复。保留 [LV01](#lv01-macos-2026-12-25) 的受阻结论，正式三端未验。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| PRJ-02-01 | 本机单项目范围 | 受阻 | [零命中复验](#4-2026-12-25-la16-零命中复验) PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。[LA16](#3-2026-12-25-la16) PRJ-02-01 同路径下原生项目为空或不符，正文请求为零，未按路径绑定或划入 Default。 | Default 正向归类与绑定待实现 |
+| PRJ-02-01 | 本机单项目范围 | 受阻 | [零命中复验](#4-2026-12-25-la16-零命中复验) PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。[LA16](#3-2026-12-25-la16) PRJ-02-01 同路径下原生项目为空或不符，正文请求为零，未按路径绑定或划入 Default。 | [第 5 轮](#5-2026-12-27-macos-项目批次) 已补正向归类，稳定漏扫与权限撤销待验 |
+| PRJ-02-02 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 新设备绑定、重用及按版查询 | 跨端映射、其他入口待验 |
+| PRJ-02-03 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 归档、跳过及显式纳入 | 跨设备状态和同步待验 |
 
 ## 2. 2026-12-25 LA15 文档核对
 
@@ -35,3 +37,47 @@ PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。
 PRJ-02-01 Core local_scope_before_body 对同路径空归属及错误归属拒绝，未推入 Default。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## 5. 2026-12-27 macOS 项目批次
+
+### 版本与验证条件
+
+- PRJ-02 按动态全部或固定项目备份并恢复 Default。范围为 SEL-01-01～04、PRJ-01-01～03、PRJ-02-01～03、PRJ-03-01～03 的本机 CLI 开发断言，对照 [TEST-05、06、17、24](../INTEGRATION-TESTS.md) 和[矩阵](../ACCEPTANCE-MATRIX.md#prj-02)。其他入口、双向同步和真实用户历史未测。
+- 基线 264f35e924b8c99921f61a95d032384b60c09ec9 含 #66、#67、#68、#70。首提交 c42f29554c42e7195c00cbc2e86e400f7e55cd10，随后整合 #71 的 6dffcd75707b8abfbc1a3e4cd20c71b40631d4ea。整合提交 9ed2246de746021914d44511cc20cd79fb7f5aa0，crates 树 24c5900d586d65dc69eee55c3cec1f71b76df83a，调试 macaron SHA-256 为 c06c933a8eb1dddd8b20c11c62ef13d1b0b7952e7a71921089def40b8a321747。沿用 [RST-01 第 5 轮](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) 项目计划、混合中断与冻结规则。
+- macOS 26.5.1 arm64、Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。指定 LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex 0.180.0，专项 PATH 首项为该目录，LA12_CLI 指向当前克隆 crates/target/debug/macaron。MACARON_HEADLESS_SHELL 使用本机 Google Chrome，MACARON_RUSTFS 使用与 [CFG-01](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 同摘要的临时程序。每组独立临时 CODEX_HOME，测试创建私有 HOME、项目根和仓库，使用合成会话、回环模型及临时端口，复跑重新生成，测试结束释放样本。
+- 在隔离环境用指定 codex 执行 `app-server generate-json-schema --experimental --out <临时目录>`。ThreadListParams 明确区分省略项目与显式 null 筛选无归属，ThreadReadResponse 将 projectId 列为必需的规范归属字段。通过官方 stdio 初始化 experimentalApi，使用 project/list、thread/list、thread/read 和历史分页。仅显式筛选命中及多次同 ID 读回一致才归入 Default。枚举完整性未知。
+- [专项用例](../../../crates/macaron-cli/tests/projects/scope.rs) 的 manifests 按清单引用摘要独立查找并解码不可变对象，current 另开 Local 读设备引用和目录，files 对照全部仓库文件。目标归属由新建宿主连接 thread/read 独立核对。未访问宿主内部持久化。
+
+### 逐项实测
+
+| 场景 | 操作、预期和独立读回 | 本轮判定 |
+|---|---|---|
+| SEL-01-01～04 | dynamic_and_fixed 先保存 A，固定 A、B、B 命中 2 条，全量含无归属共 3 条。新增绑定 C 后提交旧全量答复，刷新显示 4 条但未写入，固定旧答复仍只更新 B。混入 all、未知 ID 退出 1，空值退出 2，仓库字节不变。project list 的 scopeWarning 含本机服务、SSH、附属线程、遗漏和删除限制 | CLI 样本通过。无真实 SSH 挂载、自动化和 RPC 全量入口验证 |
+| PRJ-01-01～02 | 随后新全量只生成 C 和 default 两版，A 仍可按旧 ID 选择。固定先前批次只见 2 个项目。无变化重跑 changed=false，仓库不变。move_both 对照两侧项目版本计数与设备引用 | 项目版本增量通过。单会话局部版本、业务时间独立推进及跨设备 Sync 未验 |
+| PRJ-01-03、PRJ-02-01 | removed_project_is_a_gap 调用 project/delete 使绑定失联。缺口退出 1，引用及文件不变。新增独立无归属后仅该条进入 Default，旧项目清单逐项不变，代次仅加 1。dynamic_and_fixed 中同名普通项目与无归属分开，源 thread/read 仍为显式空值。[三态用例](../../../crates/macaron-core/src/capture.rs) 另验字段缺失、孤立空值、保留标识及错误归属 | 宿主正向及受控反向通过。不能据此排除稳定漏扫，失联项目中原有成员去向未核实则保留 |
+| PRJ-02-02 | default_binding_and_restore_set 对普通项目和 default 分别绑定两个目标。缩小范围套用组合答复退出 1，恢复意图为空。按原计划恢复，两个目标关联均 verified，读回项目 ID 和 cwd 与各自绑定一致。Default 不再传映射重试 reused=true。dynamic_and_fixed 单独授权后按项目及版本列出无归属线程 | Mac 同端新设备样本通过。未证明原生旧轮重建、修改默认绑定或跨系统路径行为 |
+| PRJ-02-03 | archive_default 只新增 Default 的 archived 版本，不含普通项目成员。默认恢复未写意图，另选普通项目只返回其同步 ID。显式纳入后 verified，重跑备份无变化，解档清单不再标记归档 | 已验证 CLI 归档筛选，未验证跨设备归档同步 |
+| PRJ-03-01～03 | move_both 用 thread/metadata/update 将 T 从 A 移至 B。单选 A 或 B 均不发布，文件不变。独立续写后退出 1 且 published=true，A 仍有 T。补选两侧后一次设备代次同时新增两份项目版本，T 同 ID 只属 B。重新读取旧清单仍只属 A。move_last_member_and_restore 另验最后一条移出、原批次重放、目标项目与 cwd，复验两条均复用 | Mac 通过。移动样本的 cwd 已在目标根内，未验证旧目标原地改绑和跨端移动 |
+| #71 交界 | batch_and_single_package_share_target 从双项目明文原文批次导出一条普通项目版本。verify 后分别先正式恢复、先独立包恢复。对向入口都复用相同目标 ID，association=verified，正式意图及源仓库不变，目标项目读回正确。[原有独立包用例](../../../crates/macaron-cli/tests/projects/single.rs) 另核对调用次数及续写冻结 | 普通项目两种顺序通过。独立包沿用 #71 的 64 位十六进制项目标识限制，未扩展到保留标识 default |
+
+### 执行与复跑
+
+前期 2 项宿主样本中 1 项失败，单侧移出导致比较范围缩小，未变化项也请求发布。保留旧成员参与覆盖比较后 2/2。增加跨项目旧意图检查和离线查询时 4 项中 3 项失败，改用被检查版本生成意图键并补齐查询的 --snapshot 后 5/5，随后 6/6。首轮 CI 在 Rust 49 通过、1 失败、2 忽略时中止，CLI 帮助断言 1 项失败，恢复命令示例后首提交全量 CI 退出 0（Rust 256 通过、34 忽略，TypeScript 32 通过，零测试组同下）。首轮宿主集 24 通过、0 失败，最终结论使用整合后复验。编译阶段的借用、临时值及 Clippy 告警均已修正。
+
+整合 #71 时保留原独立包处理、目标关联和两组用例注册，合并 CLI 帮助及映射复核。根目录 `pnpm check:repo`、`pnpm run ci`。crates 目录执行以下专项，单独计数。
+
+```sh
+cargo test --locked -p macaron-cli --test projects scope:: -- --ignored --test-threads=1
+cargo test --locked -p macaron-core --lib single_pack
+cargo test --locked -p macaron-core --lib s3:: -- --include-ignored --test-threads=1
+cargo test --locked -p macaron-app-server --test local official -- --ignored
+cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip ::driver --skip project_hundred --test-threads=1
+```
+
+整合版检查退出 0。Rust 按结果行含子进程 259 通过、0 失败、37 默认忽略。5 组零测试为 App Server 库、CLI 主程序和三个 doc-tests。TypeScript App 9、Web 17、启动器 6 通过，0 失败、0 跳过，含 Mac Chromium。专项依次 7、2、3、1、28 通过，均 0 失败，过滤 25、26、25、1、4。前 7 项是在范围提示、移空重试和汇总错误处理调整前执行，最终宿主集含全部 7 项及调整后断言。完整宿主集耗时 179.69 秒，reopen 子进程另两次各 1 通过，driver 由父用例启动，project_hundred 未重跑。覆盖正式配置与历史读取、加密 Local、媒体、Git、RustFS、项目混合跳过、独立包和两种去重顺序。三态用例在 CI 中通过。各组有重叠，不相加。
+
+### 范围、规模和回退
+
+原估算生产 1100 行、测试 800 行。按相对 #71 的 git diff --numstat 统计 Rust 新增 2140 行、删除 214 行。新增中 CLI 测试及注册 558 行，capture.rs 内联测试 28 行，测试共 586 行（少 214），生产 1554 行（多 454），合计比估算多 240 行。差额包括目录迁移与历史校验、单次条件发布、三态分类和跨入口恢复。按 Provider、目录与计划、恢复、CLI 与宿主用例分组审阅。回退须先停止写入并保留仓库、设备身份及日志，未升级目录可回退旧程序。写入批次目录后旧写入器不兼容，不能直接降级覆盖，应保持兼容读取版本或在独立副本核对升级前备份。
+
+仅为 Mac 开发验证。Linux、Windows 期望与 Mac 相同，正式三端验收未执行。未验证强制中断每个 CAS 窗口、首批准备残留自动恢复、动态撤权或百线程容量。本轮不改变四项需求的整体验收状态。
