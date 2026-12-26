@@ -632,6 +632,7 @@ fn batches(
     assert_eq!(replay["data"]["snapshotId"], saved["data"]["snapshotId"]);
     assert_eq!(replay["data"]["changed"], false);
     assert_eq!(replay["data"]["batchItems"][0]["threadId"], id);
+    assert_eq!(replay["data"]["batchItems"][0]["queryOnly"], false);
     assert_eq!(fs::read(&journal).unwrap(), bytes);
     assert_eq!(run(&a, &backup, "password", 0)["data"]["published"], false);
     assert_eq!(tip, head());

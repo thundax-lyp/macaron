@@ -2426,3 +2426,37 @@ fn empty_archive() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn root_only_receipt() {
+    let tmp = temp();
+    let (m, mut host, project, sync) = Machine::new(&tmp.0.join("password=SYNTHETIC_ROOT"));
+    let id = add(&mut host, 2, &m.root, &project);
+    drop(host);
+    let args = ["backup", "--project", &sync];
+    let token = answer(&m.run(&args, 1), 0, "mask");
+    let apply = [&args[..], &["--confirm", &token]].concat();
+    let first = m.run(&apply, 0);
+    assert_eq!(first["results"][0]["queryOnly"], true);
+    let before = files(&m.store);
+    let journal = m.home.join(".macaron/publication.journal");
+    let full = fs::read(&journal).unwrap();
+    fs::write(&journal, &full[..full.len() - 129]).unwrap();
+    for repaired in [true, false] {
+        let r = m.run(&apply, 0);
+        let d = &r["data"];
+        assert_eq!(d["publicationStatus"], "verified");
+        assert_eq!(d["snapshotId"], first["data"]["snapshotId"]);
+        if repaired {
+            assert_eq!(d["queryOnly"], 1);
+            assert_eq!(d["batchItems"][0]["threadId"], id);
+            assert_eq!(d["batchItems"][0]["queryOnly"], true);
+        } else {
+            assert_eq!(r["results"][0]["threadId"], id);
+            assert_eq!(r["results"][0]["queryOnly"], true);
+        }
+        assert!(full == fs::read(&journal).unwrap());
+        assert!(before == files(&m.store));
+    }
+}

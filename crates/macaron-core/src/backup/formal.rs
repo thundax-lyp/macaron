@@ -483,7 +483,15 @@ impl Selection<'_> {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
-            let (total, restricted) = verify(&store, &local, v)?;
+            let mut items = Vec::with_capacity(saved.members.len());
+            let (total, restricted) = verify_members(
+                &store,
+                v,
+                &saved.members,
+                |m, query_only| {
+                    items.push(json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":query_only}));
+                },
+            )?;
             current()?;
             // No live selection: return only the original batch summary.
             let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
@@ -493,7 +501,7 @@ impl Selection<'_> {
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
             result["data"]["publicationStatus"] = json!("verified");
             result["data"]["encrypted"] = c["encrypted"].clone();
-            result["data"]["batchItems"]=json!(saved.members.iter().map(|m|json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":m.masked>0})).collect::<Vec<_>>());
+            result["data"]["batchItems"] = Value::Array(items);
             if git.is_some() {
                 result["data"]["storage"] = json!(backend);
             }
@@ -929,15 +937,25 @@ impl Selection<'_> {
 }
 
 pub(super) fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
+    verify_members(store, v, &load(store, scope, v).ok()?.members, |_, _| {})
+}
+
+fn verify_members(
+    store: &Local,
+    v: &VersionRef,
+    members: &[Member],
+    mut visit: impl FnMut(&Member, bool),
+) -> Option<(usize, usize)> {
     let mut restricted = 0;
     let mut total = 0usize;
-    for member in load(store, scope, v).ok()?.members {
-        let grant = member_grant(v, member);
-        let Pin::Receipt(pin) = grant.pin else {
-            return None;
-        };
-        let copy = crate::redaction::reopen(store, &pin, &grant.source).ok()?;
-        restricted += usize::from(copy.masked_count() > 0);
+    for member in members {
+        // Business comparison omits root redactions. The receipt includes them.
+        let copy =
+            crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot))
+                .ok()?;
+        let query_only = copy.masked_count() > 0;
+        visit(member, query_only);
+        restricted += usize::from(query_only);
         total = total.checked_add(copy.masked_count())?;
     }
     Some((total, restricted))
