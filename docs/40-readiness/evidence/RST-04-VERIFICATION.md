@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-以下均为 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)、[加入与切换复验](#4-2026-12-26-加入与切换复验)和[阅读权限复验](#3-2026-12-26-阅读权限复验)及[原始条目和旧版重放复验](#5-2026-12-26-原始条目和旧版重放复验)及[PR 62 返修复验](#6-2026-12-26-pr-62-返修复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。正式验收受阻。对 Linux、Windows 和九个来源目标组合尚无此版本的结论。
+第 2～6 轮保留 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)、[加入与切换复验](#4-2026-12-26-加入与切换复验)和[阅读权限复验](#3-2026-12-26-阅读权限复验)及[原始条目和旧版重放复验](#5-2026-12-26-原始条目和旧版重放复验)及[PR 62 返修复验](#6-2026-12-26-pr-62-返修复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。M1 已执行 3/6 组，整体验收受阻。两端复验及剩余组合见[M1 正式验收](#7-2026-12-26-m1-正式验收)。
 
 | 场景编号 | 条件 | 验收状态 | 本轮判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -106,3 +106,108 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 合入 #63 的 fed3a4c7450e33b5b1f483c906e8db2bca10eddb 后沿用主线依赖锁。核对配置、接口、设计、场景和证据索引，保留双方记录。环境和隔离同第 2 节，debug macaron SHA-256 为 214b1cd159dae151bf68259e1aad120a1b4f044c372c46639cf862945a563109。按第 4 节命令串行重跑 projects 7 通过（两次子进程各 1 通过）、local official 1 通过、storage_config 25 通过，重启与重试、授权、切库、加入和只读副本断言保持。第 6 节所列实机及端到端缺口不变。
 
 根目录 `pnpm run ci` 通过，Rust 238 通过、0 失败、11 默认忽略、5 个零测试目标，TypeScript 32 通过，含隔离 Chromium。未单独复验 #63 的系统凭证链。
+
+## 7. 2026-12-26 M1 正式验收
+
+### 版本与验证条件
+
+按用户确认的[阶段范围](../../00-governance/VERIFICATION-RULES.md#三端用例与验收)，M1 核对三端自验和 macOS → Linux → Windows → macOS，合计六组。已执行 3/6 组，涉及 Windows 的三组未执行，M1 整体受阻。调整前已执行的反向结果单列。本轮计划中 M2 可反向，完整九组在最终阶段 M5 执行。
+
+轮次 `ci.EBsP7s7m` 固定 [#66](https://github.com/thundax-lyp/macaron/pull/66) 的 `4a3c87110976e3384fca648884cd69d4704d6907`，含 [#62](https://github.com/thundax-lyp/macaron/pull/62) 和 [#64](https://github.com/thundax-lyp/macaron/pull/64)。沿用第 3～6 轮、[来源推进](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验)和[项目整合](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验)的断言，旧结果不计入本轮。用 `git archive --format=tar.gz HEAD` 打包，逐项对应 291 个 tracked 文件。源码 SHA-256 为 `d087af757204c30c505d274bd86ce5a058cc003250f83ec02ce3d8e579a8cab0`。
+
+三端版本探针均为 Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。Mac 调度，Linux 为 Docker 普通用户，隔离 HOME、CODEX_HOME、Local 目录和回环模型。只用官方 App Server RPC 操作合成会话。各端独立解包，执行 `pnpm install --frozen-lockfile`、`pnpm run ci`，在 crates 执行 `cargo build --release --locked -p macaron-cli`。下表列 CLI SHA-256。
+
+| 端 | debug | release |
+|---|---|---|
+| M · macOS 26.5.1 ARM64 | `24633fdfecc638cf5cedd3b6ae35c9378e3daa550d09d4bbe4ee4365a383d957` | `3ecf747e7058dedacd01b2713bbb4ee9a3c268ebaeef03fb1294cfb9e8a7f5f2` |
+| L · Ubuntu 24.04.5 LTS ARM64 | `ce82f737eeb41781967163170945653f4c49d5f081c01d09e11b3a7c3f962db8` | `b3e9e7765d477d8a7876b0c0703a82cdf4c09bd30816f7ef95731a473569b154` |
+| W · Windows 11 ARM64 10.0.26300.9457 | Guest Agent 已运行，控制台 Conn，无普通用户 Active 会话 | 受阻，未用 SYSTEM 代测 |
+
+### 执行与复跑
+
+- M、L 的 CI 均退出 0。Rust 汇总 M 244 通过、18 忽略，L 242 通过、19 忽略。各含一次嵌套 publication::reopen 的 1 通过，按用例去重。两端各有 5 个零测试目标（app-server 库、CLI main、三个 doc-tests），均不计覆盖。TypeScript M 32 通过，L 31 通过、1 个 Chromium 跳过。
+- `cargo test --locked -p macaron-cli --test storage_config -- --ignored --exact switch::host::independent_publications_after_switch` 两端各 1 通过。M 首次误用 setup 目标，退出 101，改用清单登记名后通过。L 同目标单独运行 readonly_mount_rejects_preview_and_confirmation_before_writes，1 通过。M 的 uappnd、delete_child ACL 与 L 的 bwrap 只读挂载分别记录。M 另跑 `cargo test --locked -p macaron-cli --test credential_handoff -- --ignored --test-threads=1`，2 通过。L 不运行浏览器。
+- K10_SERVER 指向各端 parent 测试二进制，运行 `node --experimental-strip-types --test tests/lifecycle.test.ts`，两端各 8 通过，含真实 owned_service 终止回收。父进程中途返回的 isolated_core_case 要求子进程输出 1 passed。publication::reopen 由 synthetic_local 提供样本，CI 核对两版各 2 条记录和子进程结果。加密 driver 仅由携带参数的父用例调用。
+
+### 正式来源与单线程读回
+
+`node formal.mjs pack` 在独立项目创建 99 条根目录会话及 1 条子目录会话，经 CLI setup、project bind、backup --project 指定 original 并确认。再新增 1 条发布第二版。仅搬运 Local 存储及定位清单，移除源环境。各格独立解包并核对下列两个 SHA-256，写后重算排序文件清单，拒绝归档变化。
+
+| 来源 | 传输包 | Local 文件清单 |
+|---|---|---|
+| M | `d88cef5b44d16e7607e652dcd1a86a4b0f455be1f98c1664c3fd46f83a434dfe` | `7bd4ec62c446d2196a79c5960e63d0caba139f87e8cc19af615a60091fa45da6` |
+| L | `0dca2a0036f87f7c90d32ba2ff0338a3ab182e1e12ff5a1f3ac5217ba3d1d53d` | `b93a8b0659c28e23fd1ac09020c340fa282a7f538c1cc4a30df76bfd9c5ecc0b` |
+
+BKP-01-01、SEC-03-04、BND-03-01～02、RST-04-01～02、RST-03-03。运行 `node scoped.mjs read <来源>`，目标使用独立默认库和显式副本。首次脚本误期望旧版授权可读新版，四格均被拒。修正预期，复验旧版可读、新版仍拒，另答 grant 后两版各读回 1 轮。缺目录拒写，手动建目录后旧版恢复并重复确认复用同一新 ID。独立启动宿主核对项目、cwd、唯一 owner、原生旧轮 0。resume 后回环收到旧用户、旧助手、新用户三项有序内容。重启读回 1 个真实新增轮，重试冻结，再次重启核对新增轮未变。
+
+| 来源 → 目标 | 单线程原文 | 独立包回归 |
+|---|---|---|
+| M → M | 通过 | 通过 |
+| M → L | 通过 | 通过 |
+| L → L | 通过 | 通过 |
+| W → W | 受阻 | 受阻 |
+| L → W | 受阻 | 受阻 |
+| W → M | 受阻 | 受阻 |
+
+范围调整前 L → M 单线程及独立包均通过，仅保留实测，不计 M1 六组。
+
+独立包用 `node portable.mjs pack` 和 `node portable.mjs <来源>`，四格各注入 4 项、原生旧轮 0、新增 1、重复 0、篡改拒绝。该结果不计正式快照。未验证 Desktop、原生旧轮重建、双向同步或真实删除，M1 删除仅核对计划层。
+
+### 项目恢复与注入中断
+
+以下三组为 M → M、M → L、L → L。另用 release CLI 按相同发布方法制备 3 条、4 条两版样本。M、L 传输包 SHA-256 分别为 `67eb5d7d8dd86a87cf613c47b2f3e313f8ec310bf67fd93eda84d102dbc3835c`、`f4f7c245875ac42017affa22f3517585229805b07dbd23176acec4c89f073585`。各组独立执行下列脚本，预期与实测一致。
+
+| 场景 | 取证方法和实测 |
+|---|---|
+| RST-01-01、RST-01-02、RST-01-03、BND-03-02 | `node small.mjs read <来源>`。缺映射时报告推荐根。单独给映射、另加同库副本、另加正确设备均得到相同最新 4 条计划。错误设备、项目不匹配、取消后重放均拒绝。固定旧版 3 条，缺子目录时仅写 2 条。补目录、续写其一并新增 21 条后确认显式副本，只补 1 条。再执行新增 0，分歧项冻结。重启按 ID 核对 3 个目标和 21 个新增，根和子目录各一次回环续聊，原仓库摘要不变。调整前 L → M 同样通过 |
+| RST-03-01、RST-05-04、REL-02-03 | `node negative.mjs read <来源>`。拒绝空副本，用户新增使旧确认失效，无恢复意图。按正式成员 receipt 摘要移除 1 个对象，该项 missingOrUnverifiedSource，其他 3 项写入。还原对象、损坏一份本轮 Macaron handed 回执，1 项冻结且不覆盖损坏值。还原回执后 4 项复用，RPC 核对 4 个目标和原新增，配置和归档未变。空副本不代表另一个有效数据集 |
+| RST-03-03、RST-04-01、RST-04-02、RST-04-04、REL-02-02、REL-02-03 | `node mixed.mjs read <来源>`。隔离 RPC 转发器只计方法，在第 2 次 attachment/add 送达前断开。首轮有 1 项完成、1 项冻结、1 项缺目录。重启 CLI 重试后 start、inject_items 累计各 2 次不增，关联从 1 次变为 2 次。两项目标复用，RPC 各见唯一 owner。补关联目标续写，模型收到 3 项有序内容，重启读回 1 轮。再次重试冻结续写项，另一项复用，三种写入计数均不变，轮次与仓库未变 |
+| RST-05-01 | M、L CI 均执行 verified_deletion_and_uncertainty_stop_only_the_affected_member，受控计划层分别停止有效删除及删除不明项，独立项继续。真实删除接入留到 M4 |
+
+### 原文授权与遮盖反例
+
+SEC-03-02、SEC-03-04、SEC-03-05、RST-05-05。各来源取同一线程两轮纯文本，第二轮放合成风险标记。分别按 mask → original、original → mask 通过正式 backup 确认发布，期间不续写。将两版复制到独立目标，删除源环境。直接比对 Macaron 清单，两个 snapshotId 不同，但成员 thread、business、updated_at 和 info 一致。原文有 original 证据且 masked 为 0，另一份无 original 且 masked 为 1。两端每种顺序均核对。最小复验只需上述一条线程和两次发布。
+
+- `node dual.mjs pack <来源> <顺序首项>`。非交互、取消后重放和内容变化后使用旧确认均拒绝，仓库未变。首轮在已发布相同内容上尝试索取新确认，命中幂等返回 0，未用于失效判定。改为新增一轮取得待确认，再续写后验证旧确认失效。
+- `node authorized.mjs read <来源> <顺序首项> same`。先拒绝原文详情，单独 grant 后读回 2 轮含合成标记。下表为三组各自的计划和实际执行。指定遮盖版不改取原文。初版脚本误期望含风险原文可直接写入，六次均退出 1。按[接口](../../20-interfaces/INTERFACE.md#业务与资源参数)复核，阅读许可不解除模型风险暂停。逐项确认原文后 prepared=false，无目标 ID，列表为空。撤销后详情拒读，重放旧授权仍拒。归档摘要未变。
+
+| 发布顺序 | 默认项目 | 指定遮盖 | 指定原文 | 实际写入 |
+|---|---|---|---|---|
+| mask → original | risk | queryOnly | risk | 均未准备目标 |
+| original → mask | queryOnly | queryOnly | risk | 均未准备目标 |
+
+- `node clean.mjs read <来源> <顺序首项> clean` 对照无风险两轮。两种顺序各三组，清单 business 相等，默认策略和显式原文均有 original 证据。默认及两个指定版本计划均 prepare。默认确认后实际建 1 个目标，回环按序收到 5 项，重启新增 1 轮。
+- `node dual.mjs read <来源> <顺序首项> new` 在原风险前缀后续写并新增独立原文，只发布新版 mask。两种顺序各三组，默认选新版，风险项 queryOnly，不取旧原文或后缀，独立项准备 1 条并按 ID 读回归属。
+- **SEC-03-05 同版原文优先受阻。** 默认选择随顺序变化。真正遮盖的同版对中，原文虽获准发布和阅读，仍不具备模型写入资格。无风险对照的两份均为完整原文。解除条件为获得同版且可区分的仅遮盖表示和获准用于模型的完整原文，在两种发布顺序下验证默认均选后者、指定遮盖不写，并重启核对实际目标。上述结果不证明 Sync、必需祖先和媒体依赖。
+
+### 选择范围复核
+
+RST-01-01～03。三组分别运行 `node selection.mjs read <来源>`。省略参数、只给设备和只给项目均返回推荐根并暂停。完整映射后默认恢复最新 4 条，显式传入副本、项目和设备重试，4 项均复用原目标 ID。逐项 RPC 读回项目。另将同一平台独立发布的百条库作为有效异库，预览和执行均拒绝，未建意图。核对两库文件清单及 setup 不变。未验证远端后端或自动同步。
+
+### 百条项目与重启读回（12 月 26～27 日）
+
+RST-02-01、RST-02-02、RST-02-04、RST-03-01、RST-04-01、REL-02-03。使用本轮 100 和 101 条正式原文来源，目标独立配置并绑定，固定旧快照。M → M 用 `node hundred.mjs read darwin`，M → L 和 L → L 分别用 `node fast.mjs read darwin`、`node fast.mjs read linux`。来源标识和两项摘要见上表。两端使用 release 目标，按 RPC 读回判定。
+
+| 来源 → 目标 | 缺目录时已准备 | 建目录后新增 / 冻结 | 再执行新增 | 重启独立读回 | 判定 |
+|---|---:|---:|---:|---|---|
+| M → M | 99 | 1 / 1 | 0 | 100 个不同目标、21 条新增、2 次续聊 | 通过 |
+| M → L | 99 | 1 / 1 | 0 | 100 个不同目标、21 条新增、2 次续聊 | 通过 |
+| L → L | 99 | 1 / 1 | 0 | 100 个不同目标、21 条新增、2 次续聊 | 通过 |
+| W → W、L → W、W → M | 未执行 | 未执行 | 未执行 | 普通用户会话不可用 | 受阻 |
+
+- 每组先在根目录对首次准备的目标续写，另建 21 条，再按显式副本确认。原续写项冻结，99 项关联通过，其中仅子目录一项新建。重复确认 99 项均复用。对新建项续写后重启宿主，逐 ID 核对项目、目录及轮数。根与子目录两次回环均按序核对源用户、助手及新增用户输入。归档摘要未变。不从列表数量推断零轮目标数。未执行后续 Sync。
+- 首轮 debug 取证脚本的单命令上限为 300 秒。M → M 和调整前启动的 L → M 在确认时未取得退出码。M → L、L → L 已输出重复新增 0，未完成最终读回即触及脚本总时限。M → M 首次 release 同样触及单命令时限。以上均不计通过。M → M 另以全新隔离目标放宽时限执行写入及读回，沿用已核对的最新 101 条和固定 100 条计划。L → M 不在调整后的范围内，未追加复验。
+
+### 宿主补测、清单和限制（12 月 27 日）
+
+两端在 crates 下设置 LA03_CODEX 为各端指定的 0.180.0，LA12_CLI 为本轮 debug CLI。执行以下命令。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --skip offline::restore::encrypted::driver --test-threads=1
+cargo test --locked -p macaron-app-server --test local -- --ignored --exact official
+```
+
+- M、L 各 11 + 1 通过，0 失败。projects 分别耗时 1793.42、936.74 秒，另各见嵌套 reopen 1 通过。两个 skip 名称是需父样本的子进程，driver 由加密用例校验非空结果，未单独空跑。projects 第三个过滤项为 CI 已运行的 synthetic_local。official 各执行 1 项，非零测试。
+- [正式宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)覆盖 project_hundred 目标基线缺失与非回执状态不变、project_plan 受限成员与可独立准备项、restart 更换目标后旧确认失效、创建及注入丢应答冻结、仅关联修复、重复 owner 拒绝及冻结撤权。retry_pinned_version_after_publication 核对新发布使旧确认失效、固定旧版关联复用。上述故障点按端补证，跨端直接断连点为关联前。未将受控成员限制视为正式权限配置。
+- 本轮隔离目录 `ci.EBsP7s7m/cases.csv` 的 SHA-256 为 `7909a805a543d55dc587a8f111bb9dd0d4c45ade666a8b4e2c9ff87d5fb5f313`。按包、测试目标、名称对照 CI 与补测，M、L 已发现并集 294，M 适用 293、L 适用 289，均有执行证据。Windows 未发现清单，专有用例和跨平台等价验证待补，不以此数作为三端并集。M、L 分端日志为 `{macos,linux}-{ci,extra,switch,service}.log`，其他补测为 `macos-browser.log`、`linux-readonly.log`。组合以脚本名和来源、目标代号定位，darwin 表示 M，linux 表示 L。
+- 12 月 27 日 00:14 再查 Guest Agent 为 RUNNING，控制台仍为 Conn。未创建 Windows 测试用户，未执行其 CI 或三组恢复。未完成跨端全量故障点、真实活动写入排他、多根工具落点、Desktop 发现或回传。九项需求验收状态保持受阻，统计不变。矩阵明文副本已清理，待 Windows 复验的 Linux 合成样本在隔离区临时加密保存，完整性已回读，不入库。
