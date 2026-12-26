@@ -290,3 +290,5 @@ MED-01-01～03、MED-02-01～03、BKP-02-01～02，关联 TEST-12、REL-03-01。
 - 不带路径授权时首次确认成功且引用推进，重放复用同一快照并返回 changed=false，引用不再推进。两次均标识 Git，无 Local 离线授权结果。含图项只给出 offlineRead，archiveOnly 为真，newThread 为假。副本读取先拒绝，另行授权后读回正文，无原图字节或 resources 字段，无恢复写入意图，Git 引用未变。
 - 根目录 `CHROME_HEADLESS=1 pnpm run ci` 退出 0。Rust 254 通过、0 失败、23 默认忽略、5 个零测试目标。TypeScript 32 通过含 Mac Chromium。第 14 轮串行补测沿用 MED01_PREVIOUS_CLI 并设置 CHROME_HEADLESS=1，projects 17 通过、3 过滤，reopen 两次各 1 通过，credential_handoff 9、storage_config 25、local official 1 通过，无失败或零测试。包括 Git 原批次中断、迟到推送和文本两版恢复，Local 混合计划、旧格式升级、缺图定位、断源回环、加密及锁定。Git 中断样本使用文本，含图样本验证正常重放，未模拟含图批次中途断连。
 - 第 13 轮 release 百线程命令 1 通过、19 过滤，367.73 秒。pnpm check:repo 通过。仅覆盖 macOS 开发验证，Git 使用本机隔离仓库。未验证真实远端、其他平台及九向组合、真实模型与工具附件、同步回传和旧加密库升级。第 14 轮兼容范围不变，三项需求仍部分实现、正式验收受阻。
+
+整合 #69 文档主线 eb8e6eb72569db9276cfa95e3ea7b2b7027ec286 时按行保留 M1 与本轮证据。#68 和 #69 的 crates 树均为 0e92db8b4372c0d263f7ab79da836ddca38d75e4，合入文档后候选 crates 树仍为上述 d8131d2，沿用 11a3c5664587af37c41b487f0fa72aaf49429e83 的开发验证。仅重新检查文档与仓库规范。本轮不计入中间阶段 6 组或最终阶段 9 组验收。
