@@ -55,7 +55,26 @@ fn driver() {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let store = Rc::new(Memory::default());
     vault::with_store(store.clone(), || {
-        let prompt = |_: &str, _: &Path| sample(&env::var("FIXTURE_KIND").unwrap());
+        let prompt = |mode: &str, _: &Path| {
+            if mode == "pack" {
+                return Input::parse(&serde_json::to_vec(&json!({"kind":"create","secret":"synthetic package sample","new":STANDARD.encode([73;32]),"saved":true})).unwrap());
+            }
+            match env::var("FIXTURE_KIND").unwrap().as_str() {
+                "package" => Input::parse(
+                    &serde_json::to_vec(
+                        &json!({"kind":"password","secret":"synthetic package sample"}),
+                    )
+                    .unwrap(),
+                ),
+                "rescue" => Input::parse(
+                    &serde_json::to_vec(
+                        &json!({"kind":"recovery","secret":STANDARD.encode([73;32])}),
+                    )
+                    .unwrap(),
+                ),
+                k => sample(k),
+            }
+        };
         if args[0] == "auto-cycle" {
             let home = PathBuf::from(env::var_os("HOME").unwrap());
             let host = PathBuf::from(env::var_os("CODEX_HOME").unwrap());
@@ -123,6 +142,8 @@ impl Machine {
         let output = String::from_utf8(out.stdout).unwrap();
         assert!(
             !output.contains("synthetic local sample")
+                && !output.contains("synthetic package sample")
+                && !output.contains(&STANDARD.encode([73; 32]))
                 && !output.contains(&STANDARD.encode([71; 32]))
         );
         let result: Value = output
@@ -163,7 +184,7 @@ impl Machine {
     }
     // Query the whole isolated host, including archived threads. The fixture
     // fits one page per state. Never compare a partial result as a full set.
-    fn host_threads(&self) -> std::collections::BTreeSet<(bool, String)> {
+    pub(super) fn host_threads(&self) -> std::collections::BTreeSet<(bool, String)> {
         let mut host = self.start();
         let mut threads = std::collections::BTreeSet::new();
         for archived in [false, true] {
@@ -180,7 +201,7 @@ impl Machine {
         }
         threads
     }
-    fn verify_handoff(&self, done: &Value) {
+    pub(super) fn verify_handoff(&self, done: &Value) {
         let target = &done["data"]["targetThreadId"];
         let operation = text(&done["data"]["operationId"]);
         let path = self
@@ -467,4 +488,318 @@ fn encrypted_restart() {
         assert!(files_for_intent(&b.home) == frozen);
         assert!(b.host_threads() == expected);
     }
+}
+
+// Same on macOS, Linux, Windows. Only synthetic RPC threads and temporary stores.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn representation_orders() {
+    for original_first in [false, true] {
+        let tmp = Temp(
+            env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string()),
+        );
+        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("source"));
+        let (b, server, target, _) = Machine::new(&tmp.0.join("dest"));
+        drop(server);
+        let endpoint = responder();
+        let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+        turn(&mut host, 3, &id, "password=RISK_TEST_VALUE");
+        let mask = &["backup", "--project", &sync][..];
+        let original = &[mask, &["--redaction", "original"]].concat()[..];
+        let before = files(&a.store);
+        let q = a.run(original, 1);
+        assert!(!q.to_string().contains("RISK_TEST_VALUE"));
+        a.run(
+            &[original, &["--confirm", &answer(&q, 0, "cancel")]].concat(),
+            1,
+        );
+        a.run(
+            &[original, &["--confirm", &answer(&q, 0, "original")]].concat(),
+            1,
+        );
+        assert!(before == files(&a.store));
+        let (m, o) = if original_first {
+            let o = a.confirm(original, "original");
+            (a.confirm(mask, "mask"), o)
+        } else {
+            (a.confirm(mask, "mask"), a.confirm(original, "original"))
+        };
+        assert_ne!(o["data"]["snapshotId"], m["data"]["snapshotId"]);
+        assert_eq!(m["results"][0]["queryOnly"], true);
+        assert_eq!(o["results"][0]["originalVerified"], true);
+        let before = files(&a.store);
+        for _ in 0..2 {
+            for (args, saved) in [(original, &o), (mask, &m)] {
+                let r = a.run(args, 0);
+                assert_eq!(r["data"]["published"], false);
+                assert_eq!(r["data"]["snapshotId"], saved["data"]["snapshotId"]);
+                assert!(files(&a.store) == before);
+            }
+        }
+        b.configure(&a.store);
+        b.confirm(
+            &["project", "bind", text(&target), b.root.to_str().unwrap()],
+            "bind",
+        );
+        let preview = [
+            "restore",
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+            "--dry-run",
+        ];
+        let read = b.run(&preview, 1);
+        assert_eq!(read["data"]["snapshotId"], o["data"]["snapshotId"]);
+        assert_eq!(read["results"][0]["decision"], "risk");
+        let exact = b.run(
+            &[
+                &preview[..],
+                &["--snapshot", text(&m["data"]["snapshotId"])],
+            ]
+            .concat(),
+            1,
+        );
+        assert_eq!(exact["results"][0]["decision"], "queryOnly");
+        turn(&mut host, 4, &id, "SECOND");
+        let stale = answer(&a.run(original, 1), 0, "original");
+        turn(&mut host, 5, &id, "THIRD");
+        a.run(&[original, &["--confirm", &stale]].concat(), 1);
+        assert!(before == files(&a.store));
+        let fresh = a.confirm(mask, "mask");
+        let read = b.run(&preview, 1);
+        assert_eq!(read["data"]["snapshotId"], fresh["data"]["snapshotId"]);
+        assert_eq!(read["results"][0]["decision"], "queryOnly");
+        assert!(b.host_threads().is_empty() && files_for_intent(&b.home).is_empty());
+    }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn representation_sealed() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut host, p, _) = Machine::new(&tmp.0.join("source"));
+    let repo = tmp.0.join("vault");
+    private_dir(&repo);
+    a.encrypted(&repo, "create");
+    let sync = a.rebind(&p, "recovery");
+    let endpoint = responder();
+    let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut host, 3, &id, "SEALED_SYNTHETIC");
+    let first = tmp.0.join("first");
+    let masked = tmp.0.join("masked");
+    let risky = tmp.0.join("risky");
+    let mut snapshots = vec![];
+    for (path, choice) in [
+        (&first, "original"),
+        (&masked, "mask"),
+        (&risky, "original"),
+    ] {
+        if path == &masked {
+            turn(&mut host, 4, &id, "password=RISK_TEST_VALUE");
+        }
+        let mut args = vec!["backup", "--project", &sync, "--unlock"];
+        if choice == "original" {
+            args.extend(["--redaction", "original"]);
+        }
+        let before = files(&repo);
+        let q = a.vault(&args, "recovery", 1);
+        assert!(q["confirmations"][0]["question"]
+            .as_str()
+            .unwrap()
+            .contains("加密"));
+        assert!(!q.to_string().contains("RISK_TEST_VALUE"));
+        assert!(before == files(&repo));
+        let permit = answer(&q, 0, choice);
+        let saved = a.vault(
+            &[&args[..], &["--confirm", &permit]].concat(),
+            "recovery",
+            0,
+        );
+        let snap = text(&saved["data"]["snapshotId"]);
+        snapshots.push(snap.to_owned());
+        assert_eq!(saved["results"][0]["publication"], choice);
+        assert_eq!(saved["results"][0]["encrypted"], true);
+        let before = files(&repo);
+        if path == &risky {
+            let mask = a.vault(&["backup", "--project", &sync, "--unlock"], "recovery", 0);
+            assert_eq!(mask["data"]["snapshotId"], snapshots[1]);
+            assert_eq!(mask["data"]["published"], false);
+            assert!(files(&repo) == before);
+        }
+        let mut export = vec![
+            "backup",
+            "--snapshot",
+            snap,
+            "--thread",
+            text(&id),
+            "--output",
+            path.to_str().unwrap(),
+            "--unlock",
+        ];
+        if choice == "original" {
+            export.extend(["--redaction", "original"]);
+        }
+        a.vault(&export, "recovery", 1);
+        export.extend(["--encrypted", "true"]);
+        let preview = a.vault(&export, "recovery", 1);
+        assert_eq!(preview["data"]["queryOnly"], choice == "mask");
+        assert!(!preview.to_string().contains("RISK_TEST_VALUE"));
+        if path == &masked {
+            assert_eq!(preview["data"]["maskedCount"], 1);
+        }
+        let permit = answer(&preview, 0, choice);
+        assert_eq!(preview["data"]["plaintext"], false);
+        let mut swapped = export.clone();
+        let other = tmp.0.join("elsewhere");
+        swapped[6] = other.to_str().unwrap();
+        a.vault(
+            &[&swapped[..], &["--confirm", &permit]].concat(),
+            "recovery",
+            1,
+        );
+        assert!(!other.exists() && !path.exists());
+        let done = a.vault(
+            &[&export[..], &["--confirm", &permit]].concat(),
+            "recovery",
+            0,
+        );
+        let raw = fs::read(path).unwrap();
+        assert_eq!(
+            done["data"]["sha256"],
+            ObjectRef::seal(&raw)
+                .sha256
+                .map(|b| format!("{b:02x}"))
+                .concat()
+        );
+        for needle in [
+            snap,
+            text(&id),
+            "SEALED_SYNTHETIC",
+            "RISK_TEST_VALUE",
+            "synthetic package sample",
+        ] {
+            assert!(!raw.windows(needle.len()).any(|w| w == needle.as_bytes()));
+        }
+        assert!(before == files(&repo));
+    }
+    drop(host);
+    for kind in ["package", "rescue"] {
+        a.vault(&["snapshot", "list", "--unlock"], kind, 1);
+    }
+    fs::rename(&repo, tmp.0.join("detached")).unwrap();
+    fs::rename(&a.home, tmp.0.join("offline-home")).unwrap();
+    let target = tmp.0.join("transfer");
+    private_dir(&target);
+    let copy = |path: PathBuf| {
+        let out = target.join(path.file_name().unwrap());
+        fs::copy(&path, &out).unwrap();
+        assert!(
+            ObjectRef::seal(&fs::read(&out).unwrap()) == ObjectRef::seal(&fs::read(&path).unwrap())
+        );
+        fs::remove_file(path).unwrap();
+        out
+    };
+    let [first, masked, risky] = [first, masked, risky].map(copy);
+    fs::rename(&a.host, tmp.0.join("offline")).unwrap();
+    let (b, server, dest, _) = Machine::new(&tmp.0.join("destination"));
+    drop(server);
+    fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    for (path, snapshot) in [&first, &masked, &risky].into_iter().zip(&snapshots) {
+        let name = path.to_str().unwrap();
+        let verify = ["verify", "--source", name, "--unlock"];
+        b.vault(&verify, "password", 1);
+        b.vault(&verify, "recovery", 1);
+        let check = b.vault(&verify, "rescue", 0);
+        assert_eq!(&check["data"]["snapshotId"], snapshot);
+        let read = b.vault(
+            &["thread", "read", text(&id), "--source", name, "--unlock"],
+            "package",
+            0,
+        );
+        assert!(read.to_string().contains("SEALED_SYNTHETIC"));
+        assert_eq!(read.to_string().contains("RISK_TEST_VALUE"), path == &risky);
+        if path == &masked {
+            assert!(read.to_string().contains("***************"));
+        }
+    }
+    let mut damaged = fs::read(&first).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    let bad = tmp.0.join("damaged");
+    fs::write(&bad, damaged).unwrap();
+    mode(&bad, 0o600);
+    b.vault(
+        &["verify", "--source", bad.to_str().unwrap(), "--unlock"],
+        "package",
+        1,
+    );
+    for path in [&bad, &masked, &risky, &first] {
+        let restore = [
+            "restore",
+            "--source",
+            path.to_str().unwrap(),
+            "--unlock",
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        b.vault(&restore, "wrong", 1);
+        assert!(b.host_threads().is_empty() && files_for_intent(&b.home).is_empty());
+        let q = b.vault(&restore, "package", 1);
+        if path == &bad || path == &masked {
+            assert!(q["confirmations"].is_null());
+        } else {
+            let ok = path == &first;
+            let done = b.vault(
+                &[&restore[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+                "package",
+                u8::from(!ok),
+            );
+            if ok {
+                assert_eq!(done["data"]["prepared"], true);
+                let imported = &done["data"]["targetThreadId"];
+                let found = rpc(
+                    &mut b.start(),
+                    50,
+                    "thread/read",
+                    json!({"threadId":imported,"includeTurns":false}),
+                );
+                assert_eq!(found["thread"]["id"], *imported);
+                assert_eq!(found["thread"]["projectId"], dest);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let url = observed_fixture(false, Some(tx));
+                let mut reopened = b.start();
+                rpc(
+                    &mut reopened,
+                    51,
+                    "thread/resume",
+                    json!({"threadId":imported,"projectId":dest,"cwd":b.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+                );
+                turn(&mut reopened, 52, imported, "FOLLOW_UP");
+                drop(reopened);
+                let request = rx
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .to_string();
+                assert_eq!(request.matches("SEALED_SYNTHETIC").count(), 1);
+                assert!(!request.contains("RISK_TEST_VALUE"));
+                assert!(b
+                    .host_threads()
+                    .contains(&(false, text(imported).to_owned())));
+                return;
+            }
+            assert!(done["error"].as_str().unwrap().contains("不向模型"));
+        }
+        assert!(b.host_threads().is_empty() && files_for_intent(&b.home).is_empty());
+    }
+    panic!("expected clean import");
 }

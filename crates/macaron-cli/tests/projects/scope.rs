@@ -1202,3 +1202,155 @@ fn first_batch_uncertain() {
     assert_eq!(points(&journal), [7, 0]);
     assert!(before == files(&m.store));
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn batch_representation_orders() {
+    for original_first in [true, false] {
+        let tmp = temp();
+        let (m, mut s, p, x) = Machine::new(&tmp.0.join("source"));
+        let ordinary = add(&mut s, 2, &m.root, &p);
+        let free = add(&mut s, 4, &m.root, &Value::Null);
+        rpc(
+            &mut s,
+            6,
+            "thread/name/set",
+            json!({"threadId":free,"name":"password=TITLE_SYNTHETIC"}),
+        );
+        let mask = ["backup", "--project", &x, "--project", "default"];
+        let original = ["backup", "--redaction", "original"];
+        let (o, k) = if original_first {
+            (m.confirm(&original, "original"), m.confirm(&mask, "mask"))
+        } else {
+            let k = m.confirm(&mask, "mask");
+            (m.confirm(&original, "original"), k)
+        };
+        let version = |r: &Value| {
+            manifests(&m, r)
+                .into_iter()
+                .find(|p| p["sync_id"] == "default")
+                .unwrap()
+        };
+        for (r, policy, count) in [(&o, "original", 0), (&k, "mask", 1)] {
+            assert_eq!(r["data"]["encrypted"], false);
+            let item = r["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["threadId"] == free)
+                .unwrap();
+            assert_eq!(item["publication"], policy);
+            assert_eq!(item["maskedCount"], count);
+            assert_eq!(item["queryOnly"], count > 0);
+            assert_eq!(item["originalVerified"], count == 0);
+        }
+        let unmasked = version(&o);
+        let masked = version(&k);
+        let a = &unmasked["members"][0];
+        let b = &masked["members"][0];
+        assert_eq!(a["thread"], free);
+        assert_eq!(a["business"], b["business"]);
+        assert!(a["info"].to_string().contains("TITLE_SYNTHETIC"));
+        assert!(b["info"].to_string().contains("***************"));
+        assert!(a["original"].is_object() && b["original"].is_null());
+        let before = files(&m.store);
+        for (args, expected) in [(original.as_slice(), &unmasked), (mask.as_slice(), &masked)] {
+            let retry = m.run(args, 0);
+            assert_eq!(retry["data"]["changed"], false);
+            let entry = retry["data"]["projectVersions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["projectId"] == "default")
+                .unwrap();
+            assert_eq!(entry["reusedSnapshot"], expected["snapshot"]);
+            assert_eq!(entry["publication"], expected["publication"]);
+        }
+        assert!(before == files(&m.store));
+        let head = current(&m);
+        turn(&mut s, 7, &ordinary, "ONLY_OTHER");
+        let mixed = if original_first {
+            m.confirm(&original, "original")
+        } else {
+            m.confirm(&mask, "mask")
+        };
+        let changed = manifests(&m, &mixed);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0]["sync_id"], x);
+        let after = current(&m);
+        assert_eq!(after.0, head.0 + 1);
+        let batch = after.1["batches"].as_array().unwrap().last().unwrap();
+        let expected = if original_first { &unmasked } else { &masked };
+        assert_eq!(batch["covered"]["default"], expected["snapshot"]);
+        assert_eq!(batch["id"], mixed["data"]["batchId"]);
+        let (d, h, target, _) = Machine::new(&tmp.0.join("target"));
+        drop(h);
+        d.configure(&m.store);
+        d.confirm(
+            &["project", "bind", text(&target), d.root.to_str().unwrap()],
+            "bind",
+        );
+        fs::write(d.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        let map = format!("default={}", d.root.display());
+        let restore = ["restore", "--project", "default", "--map", &map];
+        let pinned = |v: &Value| d.run(&[restore.as_slice(), &["--snapshot", text(v)]].concat(), 1);
+        let frozen = pinned(&batch["id"]);
+        assert_eq!(frozen["data"]["snapshotId"], expected["snapshot"]);
+        for pin in [&masked["snapshot"], &k["data"]["batchId"]] {
+            let denied = pinned(pin);
+            assert_eq!(denied["results"][0]["decision"], "queryOnly");
+            assert!(
+                denied["confirmations"].is_null()
+                    && d.host_threads().is_empty()
+                    && files_for_intent(&d.home).is_empty()
+            );
+        }
+        let q = d.run(&restore, 1);
+        assert_eq!(q["data"]["snapshotId"], unmasked["snapshot"]);
+        assert_eq!(q["results"][0]["decision"], "prepare");
+        let r = d.run(
+            &[
+                restore.as_slice(),
+                &["--confirm", &answer(&q, 0, "restore")],
+            ]
+            .concat(),
+            0,
+        );
+        let item = &r["results"][0];
+        assert_eq!(item["threadId"], free);
+        assert_eq!(item["association"], "verified");
+        let imported = &item["targetThreadId"];
+        let (tx, rx) = std::sync::mpsc::channel();
+        let url = observed_fixture(false, Some(tx));
+        let mut host = d.start();
+        rpc(
+            &mut host,
+            51,
+            "thread/resume",
+            json!({"threadId":imported,"projectId":target,"cwd":d.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        turn(&mut host, 52, imported, "FOLLOW_SEC");
+        drop(host);
+        let request = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .to_string();
+        assert_eq!(request.matches("SCOPE_TEST").count(), 1);
+        assert!(!request.contains("TITLE_SYNTHETIC") && !request.contains("***************"));
+        let receipts = files_for_intent(&d.home);
+        let threads = d.host_threads();
+        assert_eq!(threads.len(), 1);
+        turn(&mut s, 8, &free, "NEWER_BODY");
+        let later = m.confirm(&mask, "mask");
+        let latest = version(&later);
+        assert_ne!(latest["members"][0]["business"], a["business"]);
+        let stop = d.run(&restore, 1);
+        assert_eq!(stop["data"]["snapshotId"], latest["snapshot"]);
+        // The existing receipt for another snapshot blocks native writes first.
+        assert!(latest["members"][0]["original"].is_null());
+        assert_eq!(stop["results"][0]["decision"], "relationshipUnknown");
+        assert!(stop["confirmations"].is_null());
+        assert_eq!(threads, d.host_threads());
+        assert!(receipts == files_for_intent(&d.home));
+    }
+}

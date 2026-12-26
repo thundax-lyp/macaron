@@ -38,11 +38,14 @@ const ENTRIES: &[&str] = &[
 const NEXT: &str = r#"{"turnId":"branch","item":{"id":"b","type":"agentMessage","text":"branch"}}"#;
 
 fn capture(rows: &[&str], append: bool) -> Result<Project, capture::Gap> {
+    capture_branch(rows, append.then_some(NEXT))
+}
+fn capture_branch(rows: &[&str], tail: Option<&str>) -> Result<Project, capture::Gap> {
     let thread = json!({"id":"a","projectId":"project","source":"cli","updatedAt":7,
         "status":{"type":"idle"},"turns":[],"historyMode":"legacy","forkedFromId":"parent"});
     let mut turns = vec![];
     let mut pages = vec![];
-    for entries in [rows, if append { &[NEXT][..] } else { &[] }]
+    for entries in [rows, tail.as_slice()]
         .into_iter()
         .filter(|a| !a.is_empty())
     {
@@ -435,4 +438,78 @@ fn gzip_fixture_rebuilt_from_detached_local_snapshot() {
         assert!(read().is_ok());
     }
     assert_eq!(before, replica.files());
+}
+
+// Same on all platforms. Inflate before the RPC fixture, compare against the
+// pre-compression source, including repeated hits on either side of the fork.
+#[test]
+fn representation_gzip_branch() {
+    use flate2::{
+        read::{GzDecoder, GzEncoder},
+        Compression,
+    };
+    use std::io::Read;
+    let branch = NEXT.replace("\"text\":\"branch\"", "\"text\":\"branch password=ABC\"");
+    let mut raw = ENTRIES.to_vec();
+    raw.push(&branch);
+    let source = raw.join("\n");
+    let mut gzip = Vec::new();
+    GzEncoder::new(source.as_bytes(), Compression::default())
+        .read_to_end(&mut gzip)
+        .unwrap();
+    let mut decoded = String::new();
+    GzDecoder::new(gzip.as_slice())
+        .read_to_string(&mut decoded)
+        .unwrap();
+    assert!(decoded == source);
+    let rows = decoded.lines().collect::<Vec<_>>();
+    let (tail, base) = rows.split_last().unwrap();
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    for (rev, append) in [(None, None), (Some(1), Some(*tail))] {
+        let project = capture_branch(base, append).unwrap();
+        let out = publish_project(&dir, request(&d, rev), &project);
+        assert!(out.changed && out.skipped.is_empty());
+    }
+    let s = scope(d.source().id());
+    let store = dir.open();
+    let versions = versions(&store, &s).unwrap();
+    assert_eq!(versions.len(), 2);
+    let mut prefix = vec![];
+    for (n, v) in versions.iter().enumerate() {
+        let g = locate(&store, &s, v, "a").unwrap();
+        let h = reader::read(&store, &g.source, |_| Ok(g.clone())).unwrap();
+        assert!(h.masked && h.degraded.is_empty());
+        let (_, idx) = index(&store, &g);
+        let parts = idx["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), base.len() + n);
+        if n == 0 {
+            prefix = parts.clone();
+        } else {
+            assert_eq!(prefix, parts[..base.len()]);
+        }
+        for (i, part) in parts.iter().enumerate() {
+            let r: ObjectRef = serde_json::from_value(part["segment"].clone()).unwrap();
+            let data = store.get(&r.key()).unwrap();
+            let line: SavedLine = serde_json::from_slice(&data).unwrap();
+            let expected = raw[i]
+                .replace("password=ABC", "password=***")
+                .replace("password=密码", "password=******")
+                .replace(r"password=\u0041", "password=******");
+            assert_eq!(raw[i].len(), expected.len());
+            assert!(line.record.event.get() == expected);
+            assert_eq!(part["first"], i);
+            assert_eq!(line.ordinal, i);
+            assert_eq!(part["messages"]["source"], json!(ObjectRef::seal(&data)));
+            let msg: ObjectRef =
+                serde_json::from_value(part["messages"]["object"].clone()).unwrap();
+            let payload = store.get(&msg.key()).unwrap();
+            assert_eq!(msg, ObjectRef::seal(&payload));
+            if i == 0 || i == base.len() {
+                let row: Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(row["recordIndex"], 0);
+                assert!(row["text"].as_str().unwrap().ends_with("password=***"));
+            }
+        }
+    }
 }

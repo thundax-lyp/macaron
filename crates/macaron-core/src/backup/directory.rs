@@ -138,8 +138,29 @@ pub(super) fn read(
                 .iter()
                 .find(|c| c.sync_id == *id)
                 .ok_or(Error::Invalid)?;
-            if !b.selection.contains(id) || c.versions[n - 1].snapshot != *snapshot {
+            if !b.selection.contains(id) {
                 return Err(Error::Invalid);
+            }
+            if c.versions[n - 1].snapshot != *snapshot {
+                // An unchanged project may pin the adjacent representation of
+                // this exact business revision, never an older revision.
+                let want = match b.action.as_str() {
+                    "original" => Publication::Original,
+                    "mask" => Publication::Mask,
+                    _ => return Err(Error::Invalid),
+                };
+                if *n < 2 || c.versions[n - 2].snapshot != *snapshot {
+                    return Err(Error::Invalid);
+                }
+                let scope = c.scope(dataset, device);
+                let tip = load(store, &scope, &c.versions[n - 1])?;
+                let other = load(store, &scope, &c.versions[n - 2])?;
+                if tip.publication.is_none()
+                    || tip.publication == Some(want)
+                    || !pair_matches(&tip, &other, want)
+                {
+                    return Err(Error::Invalid);
+                }
             }
         }
         if b.id != v.snapshot

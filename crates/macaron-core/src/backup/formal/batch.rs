@@ -352,7 +352,7 @@ impl Context<'_> {
                 return None;
             }
             return Some(
-                json!({"success":!b.partial,"data":{"scope":if all{"all"}else{"fixed"},"published":true,"changed":false,"batchId":b.id,"versions":b.changed}}),
+                json!({"success":!b.partial,"data":{"encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},"published":true,"changed":false,"batchId":b.id,"versions":b.changed}}),
             );
         }
         let client = connect()?;
@@ -375,6 +375,11 @@ impl Context<'_> {
                 true
             });
         }
+        let protection = if store.codec.is_some() {
+            Protection::Encrypted
+        } else {
+            Protection::Plain
+        };
         let mut changes = vec![];
         let mut reviews = vec![];
         let mut summary = vec![];
@@ -473,7 +478,7 @@ impl Context<'_> {
                 p,
                 &mut uploads,
                 allow,
-                (CLOSED, preserve),
+                (CLOSED, preserve, protection),
                 Some((c, &carry)),
             )
             .ok()?;
@@ -488,8 +493,14 @@ impl Context<'_> {
                 );
             }
             prepared.info.archived = old.as_ref().and_then(|s| s.project.archived);
+            prepared.local_pair = true;
+            let mut reuse_id = None;
             let mut reused = if carry.is_empty() {
-                prepared.reuse(store, &request.scope).ok()?.is_some()
+                reuse_id = prepared
+                    .reuse(store, &request.scope)
+                    .ok()?
+                    .map(|r| r.version.snapshot);
+                reuse_id.is_some()
             } else {
                 old.as_ref().is_some_and(|s| {
                     s.publication == Some(prepared.publication)
@@ -520,14 +531,15 @@ impl Context<'_> {
             reviews.push(
                 confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
             );
-            summary.push(json!({"projectId":sync,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
+            let reused_snapshot = if reused {
+                Some(reuse_id.unwrap_or(prepared.catalog.versions.last()?.snapshot.clone()))
+            } else {
+                None
+            };
+            summary.push(json!({"projectId":sync,"publication":prepared.publication,"reusedSnapshot":reused_snapshot,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
             covered.insert(
                 sync.clone(),
-                if reused {
-                    prepared.catalog.versions.last()?.snapshot.clone()
-                } else {
-                    snapshot.to_string()
-                },
+                reused_snapshot.unwrap_or_else(|| snapshot.to_string()),
             );
             if !reused {
                 changes.push(Change {
@@ -538,7 +550,7 @@ impl Context<'_> {
             }
         }
         let partial = !gaps.is_empty();
-        let mut report = json!({"success":false,"data":{"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
+        let mut report = json!({"success":false,"data":{"encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
         if self.dry {
             report["data"]["dryRun"] = json!(true);
             report["success"] = json!(!partial && count > 0);
@@ -671,8 +683,16 @@ impl Context<'_> {
                 restore::stage_marker(store, &c, &v, root)?;
                 let scope = c.scope(dataset, device);
                 verify(store, &scope, &v)?;
-                for m in load(store, &scope, &v).ok()?.members {
-                    results.push(json!({"threadId":m.thread,"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
+                let written = load(store, &scope, &v).ok()?;
+                for m in written.members {
+                    let masked = crate::redaction::reopen(
+                        store,
+                        &m.receipt,
+                        &source(&m.thread, &v.snapshot),
+                    )
+                    .ok()?
+                    .masked_count();
+                    results.push(json!({"threadId":m.thread,"publication":written.publication,"encrypted":store.codec.is_some(),"maskedCount":masked,"queryOnly":m.original.is_none(),"originalVerified":m.original.is_some(),"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
                 }
                 batch.changed.push(v);
                 if let Some(old) = directory

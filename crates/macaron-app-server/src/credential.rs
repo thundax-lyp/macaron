@@ -31,13 +31,14 @@ const control = (label, type) => {
 };
 let recovery, saved, code, next, repeat;
 const vault = () => {
-    const labels = {create:"创建加密仓库", join:"加入加密仓库", change:"更新密码",
+    const labels = {pack:"创建独立加密包",create:"创建加密仓库", join:"加入加密仓库", change:"更新密码",
         remember:"允许本机自动解锁", forget:"关闭本机自动解锁", once:"仅本次解锁"};
     submit.textContent = labels[mode];
     field.labels[0].hidden = mode === "forget";
-    field.labels[0].firstChild.textContent = mode === "create" ? "新密码（至少 12 个字符）" : "密码或恢复密钥";
+    field.labels[0].firstChild.textContent = (mode === "create" || mode === "pack") ? "新密码（至少 12 个字符）" : "密码或恢复密钥";
     submit.before(panel);
-    if (mode === "create") {
+    if (mode === "create" || mode === "pack") {
+        if (mode === "pack") panel.append("独立包使用单独密码，不会更改仓库凭证。");
         code = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
         panel.append("请另存恢复密钥，勿发送给模型。",document.createElement("br"),code,document.createElement("br"));
         saved = control("我已将恢复密钥另存到安全位置", "checkbox");

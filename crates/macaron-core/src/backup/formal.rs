@@ -632,7 +632,7 @@ impl Selection<'_> {
             &captured,
             &mut uploads,
             allow,
-            (redaction, &closed),
+            (redaction, &closed, c["encrypted"] == true, git.is_none()),
             Action::Preview,
         )
         .ok()?
@@ -723,7 +723,7 @@ impl Selection<'_> {
                 &captured,
                 &mut uploads,
                 allow,
-                (redaction, &closed),
+                (redaction, &closed, c["encrypted"] == true, git.is_none()),
                 Action::Answer(&[(review_id, policy)]),
             )
             .ok()?
@@ -837,7 +837,7 @@ impl Selection<'_> {
                     .masked_count();
                 total = total.checked_add(count)?;
                 results.push(json!({"threadId":thread,"projectId":sync,"success":true,
-                    "published":true,"direction":"publish","maskedCount":count,
+                    "published":true,"publication":snapshot.publication,"encrypted":c["encrypted"],"direction":"publish","maskedCount":count,
                     "queryOnly":history.reading.masked,"originalVerified":original,"snapshotId":v.snapshot,
                     "restorable":if history.reading.masked{Some(false)}else{None}}));
             }
