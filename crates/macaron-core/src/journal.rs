@@ -78,6 +78,24 @@ impl Intent {
             identity: digest.finalize().into(),
         })
     }
+    // This is a Local project metadata operation, not an empty thread task.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(crate) fn local_empty_archive(
+        batch: &str,
+        destination: &str,
+        proof: &crate::backup::formal::EmptyArchive,
+    ) -> Result<Self, Error> {
+        if batch.trim().is_empty() || destination.trim().is_empty() {
+            return Err(Error::InvalidIntent);
+        }
+        let input = serde_json::to_vec(&("local-empty-archive-v1", batch, destination, proof))
+            .map_err(|_| Error::InvalidIntent)?;
+        Ok(Self {
+            batch: batch.into(),
+            key: Sha256::digest(batch).into(),
+            identity: Sha256::digest(input).into(),
+        })
+    }
     pub fn batch(&self) -> &str {
         &self.batch
     }

@@ -1050,6 +1050,14 @@ fn points(path: &Path) -> Vec<u8> {
     records.as_chunks::<129>().0.iter().map(|r| r[0]).collect()
 }
 fn fail_final_scan(m: &Machine, ids: &[&str], ticket: &str) {
+    fail_scan_for(m, ids, ticket, None);
+}
+fn fail_scan_for(m: &Machine, ids: &[&str], ticket: &str, archive: Option<bool>) {
+    let action = match archive {
+        None => "mask",
+        Some(true) => "archive",
+        Some(false) => "unarchive",
+    };
     use macaron_core::{backup::formal::Selection, provider::Client};
     let hit = std::cell::Cell::new(false);
     let r = Selection {
@@ -1060,7 +1068,7 @@ fn fail_final_scan(m: &Machine, ids: &[&str], ticket: &str) {
     }
     .projects(
         ids,
-        (None, false),
+        (archive, false),
         &[],
         || {
             Client::connect_capture(LastScan {
@@ -1071,7 +1079,7 @@ fn fail_final_scan(m: &Machine, ids: &[&str], ticket: &str) {
             })
             .ok()
         },
-        &[(ticket, "mask")],
+        &[(ticket, action)],
         None,
     );
     assert!(hit.get() && r.is_none());
@@ -2202,4 +2210,160 @@ fn same_device_project_moved_elsewhere() {
     assert!(normal.get("confirmations").is_none());
     assert!(files_for_intent(&m.home).is_empty());
     assert!(before == files(&m.store));
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn empty_archive() {
+    use macaron_core::{
+        contracts::{Action, Task},
+        journal::{Error, Intent},
+    };
+    for action in [Action::Backup, Action::Sync] {
+        assert!(matches!(
+            Intent::new(
+                "batch",
+                "local",
+                "scope",
+                &Task {
+                    action,
+                    selected: vec![]
+                }
+            ),
+            Err(Error::InvalidIntent)
+        ));
+    }
+    for default in [false, true] {
+        let tmp = temp();
+        let (m, mut s, p, x) = Machine::new(&tmp.0);
+        let (other, y, path) = bind(&m, &mut s, 2);
+        let sync = if default { "default" } else { x.as_str() };
+        let source = if default { Value::Null } else { p };
+
+        let mut both = vec!["backup", "--project", sync, "--project", &y];
+        let policy = if default {
+            both.extend(["--redaction", "original"]);
+            "original"
+        } else {
+            "mask"
+        };
+        let before = files(&m.store);
+        let archive = ["project", "archive", sync];
+        assert!(m.run(&archive, 1).get("confirmations").is_none());
+        assert!(before == files(&m.store));
+        let t = add(&mut s, 4, &path, &source);
+        add(&mut s, 6, &path, &other);
+        let saved = m.confirm(&both, policy);
+        let first = manifests(&m, &saved);
+        rpc(
+            &mut s,
+            8,
+            "thread/metadata/update",
+            json!({"threadId":t,"projectId":other}),
+        );
+        let before = files(&m.store);
+        assert!(m.run(&archive, 1).get("confirmations").is_none());
+        assert!(before == files(&m.store));
+        let moved = m.confirm(&both, policy);
+        let rows = manifests(&m, &moved);
+        assert_eq!(owners(&rows, &t), [y.as_str()]);
+        let empty = rows.iter().find(|r| r["sync_id"] == sync).unwrap();
+        assert_eq!(empty["members"], json!([]));
+        let journal = m.home.join(".macaron/publication.journal");
+        let stable = files(&m.store);
+        let (file, _) = stable
+            .iter()
+            .find(|(_, b)| serde_json::from_slice::<Value>(b).is_ok_and(|v| v == *empty))
+            .unwrap();
+        let held = tmp.0.join("held");
+        fs::rename(file, &held).unwrap();
+        let incomplete = files(&m.store);
+        assert!(m.run(&archive, 1).get("confirmations").is_none());
+        assert!(incomplete == files(&m.store));
+        fs::rename(&held, file).unwrap();
+        for (action, state) in [("archive", true), ("unarchive", false)] {
+            let base = ["project", action, sync];
+            let head = current(&m);
+            let before = files(&m.store);
+            let preview = m.run(&base, 1);
+            assert_eq!(preview["data"]["selected"], 0);
+            assert_eq!(preview["data"]["projectVersions"][0]["members"], 0);
+            let permit = answer(&preview, 0, action);
+            let args = [base.as_slice(), &["--confirm", &permit]].concat();
+            let cancel = answer(&preview, 0, "cancel");
+            m.run(&[base.as_slice(), &["--confirm", &cancel]].concat(), 1);
+            m.run(&args, 1);
+            assert!(before == files(&m.store));
+            let failed = m.run(&base, 1);
+            let failed_id = text(&failed["confirmations"][0]["id"]);
+            fail_scan_for(&m, &[sync], failed_id, Some(state));
+            assert!(points(&journal).ends_with(&[0, 2]));
+            assert_eq!(current(&m), head);
+            let staged = files(&m.store);
+            let full = fs::read(&journal).unwrap();
+            let pending = &full[..full.len() - 129];
+            fs::write(&journal, pending).unwrap();
+            assert!(m.run(&base, 1).get("confirmations").is_none());
+            assert_eq!(fs::read(&journal).unwrap(), pending);
+            fs::write(&journal, &full).unwrap();
+            m.run(
+                &[base.as_slice(), &["--confirm", &answer(&failed, 0, action)]].concat(),
+                1,
+            );
+            assert!(staged == files(&m.store));
+            let plan = m.run(&base, 1);
+            assert_ne!(plan["confirmations"][0]["id"], failed_id);
+            let ok = answer(&plan, 0, action);
+            let confirm = [base.as_slice(), &["--confirm", &ok]].concat();
+            let result = m.run(&confirm, 0);
+            let versions = manifests(&m, &result);
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0]["sync_id"], sync);
+            assert_eq!(versions[0]["members"], json!([]));
+            assert_eq!(versions[0]["project"]["archived"] == true, state);
+            let now = current(&m);
+            assert_eq!(now.0, head.0 + 1);
+            let catalog = |h: &Value, id: &str| {
+                h["projects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["sync_id"] == id)
+                    .unwrap()
+                    .clone()
+            };
+            assert_eq!(catalog(&now.1, &y), catalog(&head.1, &y));
+            assert_eq!(
+                catalog(&now.1, sync)["versions"].as_array().unwrap().len(),
+                if state { 3 } else { 4 }
+            );
+            let batch = now.1["batches"].as_array().unwrap().last().unwrap();
+            assert_eq!(batch["action"], action);
+            assert_eq!(batch["covered"], json!({(sync):versions[0]["snapshot"]}));
+            assert_eq!(
+                batch["id"],
+                now.1["receipts"].as_array().unwrap().last().unwrap()["snapshot"]
+            );
+            let frozen = files(&m.store);
+            let log = fs::read(&journal).unwrap();
+            assert_eq!(m.run(&confirm, 0)["data"]["batchId"], batch["id"]);
+            assert_eq!(m.run(&base, 0)["data"]["changed"], false);
+            assert_eq!(m.run(&both, 0)["data"]["changed"], false);
+            assert!(m
+                .run(&["backup", "--project", sync], 1)
+                .get("confirmations")
+                .is_none());
+            let restore = ["restore", "--project", sync, "--dry-run"];
+            let check = m.run(&restore, i32::from(state));
+            assert_eq!(check["success"], !state);
+            assert_eq!(
+                m.run(&[restore.as_slice(), &["--include-archived"]].concat(), 0)["data"]["empty"],
+                true
+            );
+            assert!(log == fs::read(&journal).unwrap());
+            assert!(frozen == files(&m.store));
+            assert_eq!(rows, manifests(&m, &moved));
+            assert_eq!(first, manifests(&m, &saved));
+        }
+    }
 }

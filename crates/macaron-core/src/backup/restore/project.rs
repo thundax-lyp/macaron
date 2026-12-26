@@ -424,12 +424,12 @@ impl ProjectRestore<'_> {
         if let [source] = sources.as_slice() {
             data["recommendedRoot"] = json!(source)
         }
+        if s.project.archived == Some(true) && !include {
+            return Some(json!({"success":false,"error":"项目已归档，默认跳过。","data":data}));
+        }
         if s.members.is_empty() {
             data["empty"] = json!(true);
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
-        }
-        if s.project.archived == Some(true) && !include {
-            return Some(json!({"success":false,"error":"项目已归档，默认跳过。","data":data}));
         }
         let Some(mapping) = mapping(&dir, &config, v, &s.sync_id, sources, self.map) else {
             return Some(

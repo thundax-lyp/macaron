@@ -231,6 +231,57 @@ impl Context<'_> {
         Some((captures, gaps))
     }
 
+    // Walk back through status-only versions to the batch that actually
+    // transferred every member. An empty observation alone proves nothing.
+    fn empty_archive(&self, store: &Local, d: &Directory, c: &Catalog) -> Option<EmptyArchive> {
+        let prior = c.versions.last()?;
+        let scope = c.scope(self.dataset, self.device.source().id());
+        let mut moved = None;
+        for v in c.versions.iter().rev() {
+            let snapshot = load(store, &scope, v).ok()?;
+            if snapshot.skipped != 0 {
+                return None;
+            }
+            if snapshot.members.is_empty() {
+                moved = Some(v);
+                continue;
+            }
+            let first = moved?;
+            let batch = d.batches.iter().find(|b| b.changed.contains(first))?;
+            if !matches!(batch.action.as_str(), "mask" | "original") {
+                return None;
+            }
+            let mut transferred = HashSet::new();
+            for version in batch.changed.iter().filter(|v| *v != first) {
+                let other = d.projects.iter().find(|p| p.versions.contains(version))?;
+                if other.sync_id == c.sync_id {
+                    return None;
+                }
+                let to = other.scope(self.dataset, self.device.source().id());
+                for member in load(store, &to, version).ok()?.members {
+                    if !transferred.insert(member.thread) {
+                        return None;
+                    }
+                }
+            }
+            if !snapshot
+                .members
+                .iter()
+                .all(|m| transferred.contains(&m.thread))
+            {
+                return None;
+            }
+            return Some(EmptyArchive {
+                sync: c.sync_id.clone(),
+                native: c.native_project.clone(),
+                prior: prior.clone(),
+                moved: first.clone(),
+                archive: self.archive?,
+            });
+        }
+        None
+    }
+
     fn request<'a>(
         &'a self,
         scope: Scope<'a>,
@@ -403,6 +454,7 @@ impl Context<'_> {
         } else {
             Protection::Plain
         };
+        let mut empty_archive = None;
         let mut archived_images = None;
         let mut changes = vec![];
         let mut reviews = vec![];
@@ -445,7 +497,12 @@ impl Context<'_> {
                 .iter()
                 .flat_map(|s| &s.members)
                 .any(|m| owner.get(&m.thread).is_some_and(|to| to != sync));
-            if p.threads.is_empty() && !moved_out {
+            if p.threads.is_empty() && self.archive.is_some() {
+                if !gaps.is_empty() || moved_out || !self.paths.is_empty() || !carry.is_empty() {
+                    return None;
+                }
+                empty_archive = Some(self.empty_archive(store, &directory, &c)?);
+            } else if p.threads.is_empty() && !moved_out {
                 if old.as_ref().is_some_and(|s| s.members.is_empty()) {
                     // The last confirmed outgoing move already left this project
                     // empty. Reuse that version without inferring a new deletion.
@@ -469,11 +526,7 @@ impl Context<'_> {
                 device,
                 sync_id: sync,
                 native_project: native,
-                threads: if threads.is_empty() {
-                    &["outgoing"]
-                } else {
-                    &threads
-                },
+                threads: &threads,
             };
             let snapshot = Uuid::new_v4();
             let request = self.request(scope, snapshot, generation)?;
@@ -590,8 +643,9 @@ impl Context<'_> {
             report["success"] = json!(!partial && count > 0);
             return Some(report);
         }
-        if changes.is_empty() || count == 0 {
-            report["success"] = json!(!partial && count > 0 && answers.is_empty());
+        let eligible = count > 0 || empty_archive.is_some();
+        if changes.is_empty() || !eligible {
+            report["success"] = json!(!partial && eligible && answers.is_empty());
             if report["success"] != true {
                 report["error"] = json!("未发布，请核对范围、失联成员和移动两侧。")
             }
@@ -669,7 +723,14 @@ impl Context<'_> {
                 })
                 .collect(),
         };
-        let tx = Intent::new(&ticket, target, &ticket, &task).ok()?;
+        let tx = if let Some(proof) = empty_archive {
+            if !task.selected.is_empty() || changes.len() != 1 || partial || generation.is_none() {
+                return None;
+            }
+            Intent::local_empty_archive(&ticket, target, &proof).ok()?
+        } else {
+            Intent::new(&ticket, target, &ticket, &task).ok()?
+        };
         let mut batch = Batch {
             id: tx.snapshot().to_string(),
             dynamic: all,

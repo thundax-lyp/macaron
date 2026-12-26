@@ -290,11 +290,18 @@ fn clean(id: &str) -> bool {
 
 impl Scope<'_> {
     fn name(&self) -> Result<String> {
+        if self.threads.is_empty() {
+            return Err(Error::Denied);
+        }
+        self.project_name()
+    }
+
+    // Internal catalog access is independent of thread read authorization.
+    fn project_name(&self) -> Result<String> {
         if self.device.is_nil()
             || ![self.dataset, self.sync_id, self.native_project]
                 .into_iter()
                 .all(clean)
-            || self.threads.is_empty()
             || !self.threads.iter().all(|s| clean(s))
         {
             return Err(Error::Denied);
@@ -616,7 +623,11 @@ fn prepare(
     batch: Option<(Catalog, &[Member])>,
 ) -> Result<Prepared> {
     let scope = &request.scope;
-    let name = scope.name()?;
+    let name = if batch.is_some() && project.threads.is_empty() {
+        scope.project_name()?
+    } else {
+        scope.name()?
+    };
     check_device(request, &name)?;
     if request.destination.trim().is_empty() {
         return Err(Error::Invalid);
@@ -628,8 +639,7 @@ fn prepare(
     let mut seen = HashSet::new();
     if project.metadata["id"] != scope.native_project
         || request.snapshot.is_nil()
-        || (project.threads.len() != scope.threads.len()
-            && !(batch.is_some() && project.threads.is_empty()))
+        || project.threads.len() != scope.threads.len()
         || project.threads.iter().any(|h| {
             h.metadata["projectId"] != scope.native_project
                 || h.metadata["id"]
@@ -1037,7 +1047,12 @@ impl Prepared {
                 query_only.insert(member.thread.clone());
             }
         }
-        if versions(store, scope)? != self.catalog.versions {
+        let current = if self.local_pair && scope.threads.is_empty() {
+            catalog_at(store, scope, &store.read_ref(&scope.project_name()?)?)?.versions
+        } else {
+            versions(store, scope)?
+        };
+        if current != self.catalog.versions {
             return Err(Storage::Conflict.into());
         }
         Ok(Some(Reuse {
@@ -1103,7 +1118,6 @@ fn stage_project(
     carried: Vec<Member>,
 ) -> Result<(Outcome, VersionRef, Catalog, ObjectRef)> {
     let scope = &request.scope;
-    let name = scope.name()?;
     let Prepared {
         selected,
         outcome,
@@ -1118,6 +1132,7 @@ fn stage_project(
     members.extend(carried);
     members.sort_by(|a, b| a.thread.cmp(&b.thread));
     if bootstrap_first && request.expected.is_none() {
+        let name = scope.name()?;
         bootstrap(store, &name, &intent, &closed)?;
         put_checked(store, Key::Named(INTENT.into()), &intent)?;
     }

@@ -22,6 +22,16 @@ use std::{
 
 mod batch;
 mod uploads;
+
+// Constructed only after checking the live project and its published move.
+#[derive(Serialize)]
+pub(crate) struct EmptyArchive {
+    sync: String,
+    native: String,
+    prior: VersionRef,
+    moved: VersionRef,
+    archive: bool,
+}
 struct ProjectOptions<'a> {
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,

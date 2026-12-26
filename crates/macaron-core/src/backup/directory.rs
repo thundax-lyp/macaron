@@ -41,7 +41,7 @@ impl Catalog {
             device,
             sync_id: &self.sync_id,
             native_project: &self.native_project,
-            threads: &["selection"],
+            threads: &[],
         }
     }
 }
