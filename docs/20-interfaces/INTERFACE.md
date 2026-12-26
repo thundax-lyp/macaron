@@ -245,7 +245,7 @@ macaron
 
 | 命令 | 可选参数 | 行为 |
 |---|---|---|
-| `backup` | `--project` 或 `--thread`，`--output <file>`，`--redaction mask` 或 `original`，`--dry-run`，正式单项目 Local 原文可重复指定 `--allow-image <绝对路径>`，单项目 Local 可用 `--offline-read grant` 或 `--offline-read revoke` 单独管理阅读许可 | 默认保存到绑定仓库，默认 mask。original 表达请求，仍需风险授权。output 生成独立包，不推进设备引用 |
+| `backup` | `--project` 或 `--thread`，单会话可用 `--snapshot <id>` 固定已发布版本，`--output <file>`，`--redaction mask` 或 `original`，`--dry-run`，正式单项目 Local 原文可重复指定 `--allow-image <绝对路径>`，单项目 Local 可用 `--offline-read grant` 或 `--offline-read revoke` 单独管理阅读许可 | 默认保存到绑定仓库，默认 mask。original 表达请求，仍需风险授权。output 生成独立包，不推进设备引用 |
 | `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--replica`、`--from`、`--map`、`--include-archived`、`--dry-run` | 增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
 | `sync` | `--project`、`--from`、`--dry-run` | 只协调当前数据集，按项目选择。拒绝单会话、固定快照和临时来源 |
 | `status` | `--offline` | 默认读取当前状态。离线读取本机状态与上次授权观察，不访问远端，未知值用 null |
@@ -305,7 +305,27 @@ macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=r
 
 正式 Local 单项恢复的 data.operationId 按数据集、来源设备、快照和线程定位。来源目录推进后旧确认失效。原快照及后续可见性仍合格时，重试使用原命令重新确认。成功时 association=verified 表示目标关联及唯一归属均已核验，legacyReadOnly 表示旧回执仅做只读复核。listed=false 表示本次列表未发现，按 ID 读回仍有效，不代表删除。遇写入争用、用户新增、关联冲突或回执不明，退出 1 并报告暂停原因。只允许对有注入成功回执且未交接的新格式目标取得独占后补关联。
 
-当前开发版支持独立明文上下文包。指定私有 HOME、CODEX_HOME 和私有传输目录，以下路径使用绝对路径。仅接收单个原生线程，每轮必须已完成且恰有一条用户文本和一条助手文本，包上限 4 MiB。工具项、图片、混合内容及脱敏查询夹具均不能用于此入口。
+**已发布单会话包**
+
+从本机已绑定的明文 Local 项目选择一个正式版本和一个成员。原图在发布时用 --allow-image 逐路径授权。导出不读取原路径。文件和父目录须私有，使用绝对路径，不覆盖，包上限 4 MiB。
+
+```sh
+macaron backup --thread "$ID" --snapshot "$SNAP" --output "$FILE" --redaction original --json
+macaron backup --thread "$ID" --snapshot "$SNAP" --output "$FILE" --redaction original --confirm "$EXPORT_ID=original" --json
+macaron verify --source "$FILE" --json
+macaron thread read "$ID" --source "$FILE" --json
+macaron restore --source "$FILE" --map "$SYNC" "$OLD" "$NEW" --dry-run --json
+macaron restore --source "$FILE" --map "$SYNC" "$OLD" "$NEW" --json
+macaron restore --source "$FILE" --map "$SYNC" "$OLD" "$NEW" --confirm "$IMPORT_ID=restore" --json
+```
+
+verify 和 thread read 不需要仓库或宿主。核对 format 为 macaron.single.1、coverage 仅含该 ID、snapshotId、projectId、original、queryOnly、records、resources 和 sha256。通过可信渠道独立比对摘要。包内校验无法认证发布者。thread read 会输出正文和资源，只在可信终端查看。遮盖版本使用 mask 导出及确认，queryOnly=true，恢复退出 1，不提问、不写入。不能用 original 提升遮盖版资格。
+
+目标需已有唯一项目绑定。SYNC 为包内项目同步 ID，OLD 和 NEW 为来源根和目标根。原路径匹配时可省略映射。导出和恢复各自退出 1 请求确认，五分钟内沿用原参数答复。仅支持逐轮用户文本或图片与助手文本配对的完整原文。原图缺失、无法隔离、校验失败或恢复风险未排除时暂停。成功按 targetThreadId、association、prepared 和 reused 读回。listed=false 时可按 ID 读取。已包含旧版时核对目标并记版本回执。同版在正式恢复和包导入之间切换时，先核对 newThread。已有另一入口的可验证回执则只读复核关联，成功返回 reused=true。旧回执缺少跨入口凭据、写入未决或目标改变时暂停，保留原回执。不能安全追加、出现分叉或本机新增时退出 1，不推断已补入。不核对远端后续变化，不推进同步基线。
+
+**旧版纯文本上下文包**
+
+不指定 --snapshot 时，沿用纯文本上下文包。verify --source 可校验其摘要，format 为 context.1。指定私有 HOME、CODEX_HOME 和私有传输目录，以下路径使用绝对路径。仅接收单个原生线程，每轮必须已完成且恰有一条用户文本和一条助手文本，包上限 4 MiB。工具项、图片、混合内容及脱敏查询夹具均不能用于此入口。
 
 ```sh
 macaron backup --thread "$ID" --output "$FILE" --redaction original --json
