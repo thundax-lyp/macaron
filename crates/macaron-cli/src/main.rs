@@ -22,7 +22,7 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
                 return Ok(());
             }
             #[cfg(any(unix, windows))]
-            if request.command == "restore" && request.options.contains_key("snapshot") {
+            if request.command == "restore" {
                 status = macaron_cli::archive::restore(request)?;
                 return Ok(());
             }

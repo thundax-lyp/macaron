@@ -877,6 +877,8 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                 *k,
                 "json"
                     | "snapshot"
+                    | "project"
+                    | "from"
                     | "thread"
                     | "confirm"
                     | "dry-run"
@@ -904,9 +906,36 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             .iter()
             .next()
             .map(|(&(sync, from), &to)| (sync, from, to));
+
+        let local = backup::restore::configured_root(&home)?;
+        if !req.options.contains_key("thread") {
+            if ["project", "from"]
+                .iter()
+                .any(|k| req.options.get(k).is_some_and(|v| v.len() != 1))
+            {
+                return None;
+            }
+            return backup::restore::ProjectRestore {
+                source_scope: None,
+                home: &home,
+                host: &host,
+                from_default: root.is_none(),
+                root: root.as_deref().unwrap_or(&local),
+                map,
+                snapshot: req.options.get("snapshot").map(|v| v[0]),
+                project: req.options.get("project").map(|v| v[0]),
+                device: req.options.get("from").map(|v| v[0]),
+            }
+            .execute(&answers, req.options.contains_key("dry-run"), || {
+                let (path, server) = crate::projects::host()?;
+                if path != host {
+                    return None;
+                }
+                macaron_core::provider::Client::connect_restore(server).ok()
+            });
+        }
         let snapshot = req.options.get("snapshot")?[0];
         let thread = req.options.get("thread")?[0];
-        let local = backup::restore::configured_root(&home)?;
         backup::restore::Restore {
             from_default: root.is_none(),
             home: &home,
@@ -927,13 +956,18 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
         })
     };
     let mut report = execute().ok_or(
-        "恢复暂停，请核对单会话、正式原文、目标绑定、目录和确认。结果未知时请核对原目标。",
+        "恢复暂停，请核对项目或单会话、正式原文、目标绑定、目录和确认。结果未知时请核对原目标。",
     )?;
     report["schemaVersion"] = json!(1);
     if req.options.contains_key("json") {
         println!("{}", history::safe(&report.to_string()));
     } else {
         println!("{}", history::safe(&report["data"].to_string()));
+        if let Some(rows) = report["results"].as_array() {
+            for row in rows {
+                println!("{}", history::safe(&row.to_string()));
+            }
+        }
         if let Some(qs) = report["confirmations"].as_array() {
             for q in qs {
                 eprintln!(
@@ -948,5 +982,10 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             eprintln!("{err}")
         }
     }
-    Ok(u8::from(report["success"] != true))
+    Ok(restore_status(&report))
+}
+
+/// A partial project report must survive rendering and exit nonzero.
+pub fn restore_status(report: &Value) -> u8 {
+    u8::from(report["success"] != true)
 }

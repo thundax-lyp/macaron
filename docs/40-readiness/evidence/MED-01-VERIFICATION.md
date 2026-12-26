@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
+[第 13 轮](#13-2026-12-26-项目恢复整合)核对项目恢复的只读边界。[第 12 轮](#12-2026-12-26-跨轮定位)补测跨轮缺口和缺图定位。[第 10 轮](#10-2026-12-26-local-媒体往返)覆盖正式 Local 用户图片发布、断源读回、原位恢复及回环续聊。保留 [LV01](#lv01-macos-2026-12-25) 结论，三端验收仍受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -253,3 +253,15 @@ MED-01-01～03、BKP-02-01～02，关联 TEST-12。独审第 1 轮 P2。上次�
 - 预览和答复 original 后的现场结果都按同一线程及相同指针定位。按输入顺序计入助手回复，mediaIssues 的 Denied、Corrupt 分别在记录 0、2，missingMedia 仅含记录 4。两次结果均未命中图片文件名或 sourceKey。预览去重资源 0，受阻 2，明确缺失 1，404 不计入原图。第二线程发布成功，问题线程跳过，部分结果退出 1。位置描述本次来源采集，不承诺被跳过线程已归档。
 - 独立读回沿用第 10 轮 media_roundtrip。预览和成功发布均返回两个分支各自的记录 0、指针 /content/3/path。断源后重新授权读取及重启回环的原图、占位与分支顺序断言仍通过。
 - 根目录 pnpm run ci、pnpm check:repo 退出 0。Rust 含子进程 248 通过、0 失败、18 默认忽略、5 个零测试目标同第 10 轮，TypeScript 32 通过含 Mac Chromium。第 11 轮四条串行补测退出 0，projects 12 通过、两次 reopen 各 1 通过，encrypted::driver 由父用例驱动，credential_handoff 8、storage_config 25、local official 1 通过。补测无零测试或失败，不与 CI 相加。第 10、11 轮跨端、真实模型和工具、同步及其他限制保持。正式验收仍受阻。
+
+## 13. 2026-12-26 项目恢复整合
+
+MED-02-01～03、RST-01-01，关联 TEST-12，回归 MED-01-01～03 与 BKP-02-01～02。第 12 轮候选 43f779817da4f6a25c272b553014d423775f35aa 通过独立复审后整合 #66 主线 4a3c87110976e3384fca648884cd69d4704d6907。沿用第 11 轮 Mac 环境及指定 Codex 0.180.0。提交前 crates 树 c072c3a0cb973b17a6d6b612c2d8f414aae8bad1，debug macaron SHA-256 为 715b2feca25a4fbd3c305f6ebe57af1dcb990b7aae0c20ed42095c15f7df32a7。相对主线新增生产 424 行、测试 782 行。
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_project -- --ignored`。两个隔离宿主，合成来源项目两个线程含相同内嵌 PNG，其中一个含回环模型触发的只读工具轮。预期后者只供查阅。整合初测 1 失败，dry-run 误退 0。项目计划改为单列 archiveOnly 并仅从唯一 restore 问题取写入确认后 1 通过。追加列表核对时，首次串行 projects 14 通过、1 失败，限定项目再跑 1 失败，均因预期列表立即显示 1 项，实际为 0。改为按 ID 验证写入，列表仅检查无额外项，单测 1 通过。
+
+- 预览、待确认、部分执行均退出 1。只读项 prepared 为 false，无目标 ID。确认前无写入意图，确认后仅有一个目标对应的 4 个回执文件。可恢复项 prepared 为 true，association 为 verified。重启后经 thread/read 核实目标项目，活动和归档列表未发现其他目标。列表不证明隐藏线程不存在。
+- 项目确认后直接查阅受限项仍退出 1。单项另授 offlineRead 后可读回相同 PNG。再次规划只读项仍为 archiveOnly，成功项为 verifyExisting，回执与来源归档文件保持不变。
+- 根目录 pnpm run ci 退出 0，Rust 含子进程 249 通过、0 失败、22 默认忽略、5 个零测试目标，TypeScript 32 通过含 Mac Chromium。沿用第 11 轮串行补测，projects 另加 `--skip project_hundred`，15 通过、3 过滤，reopen 子进程两次各 1 通过，encrypted::driver 由父用例驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无零测试，不与 CI 相加。
+- 在 crates 单独执行 `CARGO_TARGET_DIR=target/med01release cargo test --release --locked -p macaron-cli --test projects project_hundred -- --ignored --test-threads=1`，1 通过、17 过滤，1300.61 秒。release macaron SHA-256 为 5c90fc98dffb9f4b638a59307653095296dbe0e14e8d387779bda10eff19caf8。该轮启动于修正混合项目列表断言之前，生产代码与百线程用例未变。仅验证功能，不作性能结论。
+- pnpm check:repo 通过。工具轮与用户图片共存样本未验证真实工具返回附件。第 12 轮跨端、模型和同步等限制保持，正式验收仍受阻。
