@@ -12,7 +12,7 @@
 | SEC-03-02、SEC-03-04 | CLI | 受阻 | 默认遮盖、原文风险及失效确认 | 其他发布入口 |
 | RST-01-01 | CLI 补证 | 受阻 | 固定旧版预览、未发布拒绝 | RPC 和更大范围 |
 | BND-03-01、BND-03-02 | 单根 | 受阻 | 真实 cwd、缺目录和链接 | 跨端映射、工具落点 |
-| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回，[策略及缺图](#10-2026-12-27-目标策略和缺图复验)和[三后端整合](#11-2026-12-27-三后端整合)通过 Mac 开发断言 | 三端验收、真实模型和同步回传 |
+| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回，[策略及缺图](#10-2026-12-27-目标策略和缺图复验)和[三后端整合](#11-2026-12-27-三后端整合)通过 Mac 开发断言。独立读回见[发布身份与逐轮来源](#12-2026-12-27-发布身份与逐轮来源) | 三端验收、真实模型和同步回传 |
 | RST-04-01、RST-04-04 | 独立宿主 | 受阻 | 重启后显式续聊，丢应答冻结 | Desktop 与其他故障点 |
 | RST-02-02、RST-03-03 | 单线程 | 受阻 | 复用 ID，未重放 | 多线程增量、并发续写及关联补偿 |
 
@@ -286,3 +286,24 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 1. 根目录 pnpm run ci 退出 0，Rust 含子进程 264 通过、71 默认忽略、0 失败。5 个零测试目标同第 9 轮。TypeScript 32 通过含 Chromium，0 失败、0 跳过。
 2. 在 crates 按 [REL-02 第 20 轮](REL-02-VERIFICATION.md#20-2026-12-27-加密远端完成记录补证)构建 MACARON_REL02_READER。cargo test -q -p macaron-cli --test projects -- --ignored --test-threads=3 offline::restore:: --skip ::driver --skip project_hundred 共 53 通过、0 失败、12 过滤，212.90 秒。子驱动由父用例启动。单独运行 restore_chain 另 1 通过、64 过滤，重复用例不累计。
 3. 按第 10 轮构建 release CLI，SHA-256 为 834c65530486e3b0be03e486db264ed8119d0f7e2cd045f485b578c5d904c329。ENT_BIN 指向该构建，cargo test -q -p macaron-cli --test projects project_hundred -- --ignored 共 1 通过、0 失败、64 过滤，425.22 秒。百会话、缺目录补项、续写冻结和再次复用断言同第 9 轮。最终根目录 pnpm check:repo 通过。
+
+## 12. 2026-12-27 发布身份与逐轮来源
+
+### 版本与条件
+
+第 1 轮独审对 1c991ad76757f978e61a34e5183558e518557c57 提出两项读回缺口。本轮仅增强 [restore_chain](../../../crates/macaron-cli/tests/projects/restore.rs) 及文证。相对 06e1c775a1cd16a2f968b75249359d3c6a747e6c 累计生产增加 433 行、删除 37 行，测试增加 590 行、删除 21 行。被测 crates 树 876600b3f374e673d2a32e2bf3493bc09bd87c57，scripts 树和 debug CLI SHA-256 与第 11 轮相同。
+
+适用 TEST-03、TEST-10、TEST-12、TEST-16。沿用第 11 轮 macOS arm64、指定 Codex 0.180.0、三个临时 HOME 和 CODEX_HOME、回环模型以及独立 Local 仓库。所有会话读回均经官方 stdio RPC。以下仅记录相等关系和数量，不保存会话、设备 UUID 或原始内容。
+
+### 预期与实测
+
+| 场景 | 独立核对方式及结果 |
+|---|---|
+| DEV-01-04 | 从 A、B 本机身份库分别读 UUID，与各自配置一致。按 B 数据集独立生成两个候选引用名。首次发布前 B 仓库物理引用只有 repository，两设备引用均返回 Missing。正式 backup 返回 published，按结果中的 manifest 重开对象，重新计算摘要与长度一致，清单 origin.deviceId 等于 B 且不同于 A，数据集、快照与目标线程匹配。发布后物理引用共 2 条，repository 字节不变，唯一新增为 B，第 1 代目录仅 1 个版本，设备、数据集、快照、清单均匹配。A 的候选引用仍为 Missing。A 仓库、C 恢复前后 B 仓库和各机配置字节不变 |
+| RST-04-03、MED-02-01 | A 回退前用 thread/read 记录撤销轮 ID，续写后再读 2 个不同的有效轮 ID，按消息标记核对顺序并排除撤销 ID。B 重启后独立读回唯一新增轮 ID。断开 A 仓库，C 用 thread read 读取 B 版本，sources 仅 B。前 2 轮 ID 及各自 inherited 的 dataset、device、snapshot、thread、turn 全部匹配 A 的本机配置、发布结果、原线程和对应 RPC 轮次。含原图和 404 的首轮保持原位。第 3 轮 ID 等于 B 重启读回且没有 inherited 字段。整版查无撤销轮 ID，回环仍无撤销内容 |
+
+### 验证范围
+
+在 crates 执行 cargo test -q -p macaron-cli --test projects restore_chain -- --ignored，1 通过、0 失败、64 过滤。本轮没有改变生产调用方、存储格式及其他夹具，第 11 轮三后端及百会话结果作为既有证据保留，未重复计数。正式三端、真实模型和同步回传未验收。需求开发状态和验收缺口不变。
+
+根目录 pnpm run ci 退出 0。Rust 含子进程 264 通过、71 默认忽略、0 失败，App Server 库、CLI main 及三个 doc-tests 共 5 个零测试目标不计覆盖。TypeScript 32 通过、0 失败、0 跳过，含 Mac Chromium。更新文证后 pnpm check:repo 通过。

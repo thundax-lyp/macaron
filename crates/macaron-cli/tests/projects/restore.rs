@@ -3043,6 +3043,9 @@ fn restore_chain() {
         .map(|bytes| serde_json::from_slice::<Value>(bytes).unwrap()["device"].clone())
         .collect();
     assert_eq!(devices.len(), 3);
+    let [source_config, middle_config, _] = configs
+        .each_ref()
+        .map(|raw| serde_json::from_slice::<Value>(raw).unwrap());
     fs::write(a.root.join("probe.txt"), "CHAIN_TOOL_OK").unwrap();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":ap,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":fixture(true),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
     let missing = a.root.join("absent.png");
@@ -3077,14 +3080,21 @@ fn restore_chain() {
         json!({"threadId":id,"beforeTurnId":before}),
     );
     turn(&mut s, 7, &id, "CHAIN_A_LAST");
+    let effective = rpc(
+        &mut s,
+        8,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    let kept = effective["thread"]["turns"].as_array().unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(before.is_string());
+    assert_ne!(kept[0]["id"], kept[1]["id"]);
+    for (turn, marker) in kept.iter().zip(["CHAIN_A_FIRST", "CHAIN_A_LAST"]) {
+        assert!(turn["id"].is_string() && turn["id"] != before);
+        assert_eq!(turn["items"][0]["content"][0]["text"], marker);
+    }
     drop(s);
-    let publish = |m: &Machine, sync: &str| {
-        m.confirm(
-            &["backup", "--project", sync, "--redaction", "original"],
-            "original",
-        )["data"]["snapshotId"]
-            .clone()
-    };
     fs::remove_file(&missing).unwrap();
     let first = a.confirm(
         &[
@@ -3214,11 +3224,6 @@ fn restore_chain() {
         );
         let expected = if msg == "CHAIN_B_NEW" { 2 } else { 3 };
         assert_eq!(v["turns"].as_array().unwrap().len(), expected);
-        if expected == 3 {
-            assert_eq!(v["turns"][0]["inherited"]["snapshot"], first);
-            assert_eq!(v["turns"][1]["inherited"]["thread"], id);
-            assert!(v["turns"][2].get("inherited").is_none());
-        }
         let (tx, rx) = std::sync::mpsc::channel();
         let mut host = to.start();
         let resumed = rpc(
@@ -3274,11 +3279,75 @@ fn restore_chain() {
             json!({"threadId":target,"includeTurns":true}),
         );
         assert_eq!(native["thread"]["turns"].as_array().unwrap().len(), 1);
-        target
+        let added = &native["thread"]["turns"][0];
+        assert!(added["id"].is_string());
+        assert_eq!(added["items"][0]["content"][0]["text"], msg);
+        (target, added["id"].clone(), v.clone())
     };
     let source_before = files(&a.store);
-    let middle = restore(&a, &b, &asyn, &first, &id, &bp, "CHAIN_B_NEW");
-    let second = publish(&b, &bsyn);
+    let (middle, added, _) = restore(&a, &b, &asyn, &first, &id, &bp, "CHAIN_B_NEW");
+    // Derive both candidate names from local identities and B's dataset,
+    // independently of the publication receipt and the restore reader.
+    use macaron_core::{
+        identity::Device,
+        local::Local,
+        storage::{Error, ObjectStore},
+    };
+    let dataset = text(&middle_config["dataset"]);
+    let namespace = |m: &Machine, cfg: &Value| {
+        let device = Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+        assert_eq!(json!(device.source().id()), cfg["device"]);
+        device.namespace(dataset).unwrap().device_ref()
+    };
+    let own = namespace(&b, &middle_config);
+    let foreign = namespace(&a, &source_config);
+    assert_ne!(own, foreign);
+    let refs = || {
+        files(&b.store)
+            .into_iter()
+            .filter(|(p, _)| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
+            .map(|(_, raw)| {
+                let row: Value = serde_json::from_slice(&raw).unwrap();
+                (text(&row["name"]).to_owned(), raw)
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = refs();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].0, "repository");
+    let store = Local::open(&b.store).unwrap();
+    for name in [&own, &foreign] {
+        assert_eq!(store.read_ref(name), Err(Error::Missing));
+    }
+    drop(store);
+    let saved = b.confirm(
+        &["backup", "--project", &bsyn, "--redaction", "original"],
+        "original",
+    );
+    assert_eq!(saved["data"]["publicationStatus"], "published");
+    let second = saved["data"]["snapshotId"].clone();
+    let manifest: ObjectRef = serde_json::from_value(saved["data"]["manifest"].clone()).unwrap();
+    let after = refs();
+    assert_eq!(after.len(), 2);
+    assert!(after.contains(&initial[0]) && after.iter().any(|(name, _)| *name == own));
+    let store = Local::open(&b.store).unwrap();
+    assert_eq!(store.read_ref(&foreign), Err(Error::Missing));
+    let head = store.read_ref(&own).unwrap();
+    assert_eq!(head.version, 1);
+    let catalog: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
+    assert_eq!(
+        catalog["versions"],
+        json!([{"dataset":dataset,"device":middle_config["device"],"snapshot":second,"manifest":manifest}])
+    );
+    let raw = store.get(&manifest.key()).unwrap();
+    assert_eq!(ObjectRef::seal(&raw), manifest);
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(snapshot["origin"]["deviceId"], middle_config["device"]);
+    assert_ne!(snapshot["origin"]["deviceId"], source_config["device"]);
+    assert_eq!(snapshot["dataset"], dataset);
+    assert_eq!(snapshot["snapshot"], second);
+    assert_eq!(snapshot["members"][0]["thread"], middle);
+    drop(store);
     assert!(source_before == files(&a.store));
     let disconnected = tmp.0.join("disconnected");
     fs::rename(&a.store, &disconnected).unwrap();
@@ -3288,8 +3357,20 @@ fn restore_chain() {
         1,
     );
     assert!(denied["confirmations"].is_null() && unchanged == files(&b.store));
-    let end = restore(&b, &c, &bsyn, &second, &middle, &cp, "CHAIN_C_NEW");
+    let (end, _, version) = restore(&b, &c, &bsyn, &second, &middle, &cp, "CHAIN_C_NEW");
     assert_ne!(end, id);
+    assert_eq!(version["sources"], json!([middle_config["device"]]));
+    let turns = version["turns"].as_array().unwrap();
+    for (actual, original) in turns[..2].iter().zip(kept) {
+        assert_eq!(actual["id"], original["id"]);
+        assert_eq!(
+            actual["inherited"],
+            json!({"dataset":source_config["dataset"],"device":source_config["device"],"snapshot":first,"thread":id,"turn":original["id"]})
+        );
+    }
+    assert_eq!(turns[2]["id"], added);
+    assert!(turns[2].get("inherited").is_none());
+    assert!(!version.to_string().contains(text(&before)));
     assert!(unchanged == files(&b.store));
     fs::rename(disconnected, &a.store).unwrap();
     for (m, target, writable) in [(&b, &middle, false), (&c, &end, true)] {
