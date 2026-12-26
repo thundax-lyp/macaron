@@ -139,7 +139,7 @@ impl Replica<'_> {
         let directory = directory::read(&store, scope.dataset, scope.device, &reference).ok()?;
         // A prior restore from another project is not a grant to create a
         // second target after a move. Stay paused until it can be reconciled.
-        if !matches!(purpose, Purpose::Read) {
+        if !matches!(purpose, Purpose::Read | Purpose::GrantedRead) {
             for other in directory.projects.iter().filter(|c| c.sync_id != p.sync) {
                 for version in &other.versions {
                     if !absent(&dir.join(format!("restore-{}", self.operation_key(version))))
@@ -223,7 +223,7 @@ impl Replica<'_> {
         if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
             return None;
         }
-        let verified = self.verify(dir, Purpose::Read)?;
+        let verified = self.verify(dir, Purpose::GrantedRead)?;
         if verified.selection != auth["selection"] {
             return None;
         }
@@ -247,7 +247,7 @@ impl Replica<'_> {
             device,
             resources,
         );
-        (live() && self.verify(dir, Purpose::Read)?.selection == verified.selection)
+        (live() && self.verify(dir, Purpose::GrantedRead)?.selection == verified.selection)
             .then_some(report)
     }
 }
@@ -365,13 +365,17 @@ struct Plan {
 }
 #[derive(Clone, Copy)]
 enum Purpose {
+    GrantedRead,
     Read,
     Restore,
     IncludeArchived,
 }
 
 fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
-    !archived && (present || (matches!(purpose, Purpose::Read) && skipped > 0))
+    if archived {
+        return matches!(purpose, Purpose::GrantedRead) && present;
+    }
+    present || (matches!(purpose, Purpose::Read | Purpose::GrantedRead) && skipped > 0)
 }
 
 // Parse source paths independently of the destination OS.
@@ -1204,6 +1208,8 @@ mod tests {
 
     #[test]
     fn skipped_later_member_does_not_cancel_existing_history_access() {
+        assert!(visible(true, true, 0, Purpose::GrantedRead));
+        assert!(!visible(true, false, 1, Purpose::GrantedRead));
         assert!(visible(false, false, 1, Purpose::Read));
         assert!(!visible(false, false, 1, Purpose::Restore));
         for purpose in [Purpose::Read, Purpose::Restore] {

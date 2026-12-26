@@ -914,3 +914,80 @@ fn legacy_move_keeps_unrelated_update() {
     assert_eq!(old, manifests(&m, &versions));
     assert_eq!(m.run(&both, 0)["data"]["changed"], false);
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn archive_preserves_replica_grant() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0.join("source"));
+    let t = add(&mut s, 2, &m.root, &a);
+    let free = add(&mut s, 4, &m.root, &Value::Null);
+    let saved = m.confirm(&["backup", "--redaction", "original"], "original");
+    let rows = manifests(&m, &saved);
+    for (id, sync) in [(&t, x.as_str()), (&free, "default")] {
+        let (d, h, target, _) = Machine::new(&tmp.0.join(sync));
+        drop(h);
+        let snap = text(&rows.iter().find(|r| r["sync_id"] == sync).unwrap()["snapshot"]);
+        let map = format!("{sync}={}", d.root.display());
+        let root = m.store.to_str().unwrap();
+        let args = [
+            "restore",
+            "--snapshot",
+            snap,
+            "--thread",
+            text(id),
+            "--replica",
+            root,
+            "--map",
+            &map,
+        ];
+        let read = [
+            "thread",
+            "read",
+            text(id),
+            "--snapshot",
+            snap,
+            "--replica",
+            root,
+        ];
+        d.run(&read, 1);
+        let q = d.run(&args, 1);
+        let permit = answer(&q, 1, "grant");
+        d.run(&[args.as_slice(), &["--confirm", &permit]].concat(), 1);
+        let old = d.run(&read, 0);
+        assert!(old.to_string().contains("SCOPE_TEST"));
+        m.confirm(&["project", "archive", sync], "archive");
+        let before = files(&m.store);
+        assert_eq!(old, d.run(&read, 0));
+        let skip = d.run(&args, 1);
+        assert_eq!(skip["confirmations"].as_array().unwrap().len(), 1);
+        assert_eq!(skip["confirmations"][0]["subject"], "offlineRead");
+        assert!(files_for_intent(&d.home).is_empty());
+        let included = d.confirm(
+            &[args.as_slice(), &["--include-archived"]].concat(),
+            "restore",
+        );
+        assert_eq!(included["data"]["association"], "verified");
+        let mut h = d.start();
+        let r = rpc(
+            &mut h,
+            44,
+            "thread/read",
+            json!({"threadId":included["data"]["targetThreadId"],"includeTurns":false}),
+        );
+        assert_eq!(r["thread"]["projectId"], target);
+        drop(h);
+        let again = d.run(&args, 1);
+        assert_eq!(again["confirmations"].as_array().unwrap().len(), 1);
+        d.run(
+            &[
+                args.as_slice(),
+                &["--confirm", &answer(&again, 0, "revoke")],
+            ]
+            .concat(),
+            0,
+        );
+        d.run(&read, 1);
+        assert_eq!(before, files(&m.store));
+    }
+}
