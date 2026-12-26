@@ -6,6 +6,10 @@ use std::{env, path::PathBuf};
 use std::{os::unix::fs::PermissionsExt, process::Command};
 
 pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
+    let (home, server) = host()?;
+    Some((home, Client::connect_capture(server).ok()?))
+}
+pub(crate) fn host() -> Option<(PathBuf, StdioServer)> {
     let home = match env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
         None => crate::home_dir()?.join(".codex"),
@@ -35,7 +39,7 @@ pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
         })
         .find_map(|p| StdioServer::spawn_if_permitted(&p, &home).transpose())?
         .ok()?;
-    Some((home, Client::connect_capture(server).ok()?))
+    Some((home, server))
 }
 fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
     let (home, client) = connect()?;

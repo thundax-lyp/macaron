@@ -9,6 +9,13 @@ fn main() -> ExitCode {
     let mut status = 0;
     let code = macaron_cli::run(&args, |request| {
         #[cfg(any(unix, windows))]
+        if request.command == "restore" && request.options.contains_key("source")
+            || request.command == "backup" && request.options.contains_key("output")
+        {
+            status = macaron_cli::portable::run(request)?;
+            return Ok(());
+        }
+        #[cfg(any(unix, windows))]
         if request.command == "project list" {
             return macaron_cli::projects::run(request);
         }

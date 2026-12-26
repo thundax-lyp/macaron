@@ -319,7 +319,28 @@ impl<T: Transport> Client<T> {
     pub fn connect(transport: T, caps: Capabilities) -> Result<Self, Failure> {
         Self::initialize(transport, caps, false)
     }
-    /// Opt in only on a dedicated read-only capture connection.
+    /// Dedicated connection for confirmed context imports.
+    pub fn connect_restore(transport: T) -> Result<Self, Failure> {
+        Self::initialize(
+            transport,
+            Capabilities {
+                read: true,
+                inject: true,
+            },
+            true,
+        )
+    }
+    pub fn start_restore(&mut self, cwd: &Path) -> Result<NativeThreadId, Failure> {
+        let res=self.0.get_mut().batch("thread/start",vec![json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"})],true).pop().unwrap()?;
+        Ok(NativeThreadId(
+            res["thread"]["id"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or_else(failed)?
+                .to_owned(),
+        ))
+    }
+    /// Dedicated read-only capture connection.
     pub fn connect_capture(transport: T) -> Result<Self, Failure> {
         if !transport.local_capture() {
             return Err(unavailable());

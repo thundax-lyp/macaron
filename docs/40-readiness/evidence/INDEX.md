@@ -2,6 +2,8 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
+
 ## 本机采集范围核对
 
 [Linux 只读挂载与目录权限复验](CFG-01-VERIFICATION.md#linux-挂载与权限复验-2026-12-26)，只读目标和 HOME 均在初始化写入前拒绝。
