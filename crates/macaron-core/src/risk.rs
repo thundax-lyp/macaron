@@ -130,6 +130,7 @@ impl Summary {
                             self.gap(Gap::Missing);
                         }
                     }
+                    _ if crate::capture::plain_history(item) => {}
                     Some("agentMessage") if item["text"].is_string() => {}
                     Some("commandExecution") if item["command"].is_string() => {
                         if !item["aggregatedOutput"].is_string() {

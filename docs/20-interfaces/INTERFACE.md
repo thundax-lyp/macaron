@@ -16,6 +16,8 @@ Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/Q
 
 说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
 
+Local 默认遮盖路径以 Codex 0.180.0 的有效轮次为准。分页 Fork 的列表父 ID 可为空，按同一线程的稳定读回核对，非空冲突中止。回退后不从父线程或旧快照补轮次。`thread items` 展示 `contextCompaction` 标记和可验证的纯文本 `functionCallOutput`（字符串或仅含 `input_text` 的非空数组）。标记不含压缩正文。工具输出缺少配对依据时单列，不推断调用。二者均不进入问答消息索引。未识别依赖、混合媒体或无法安全遮盖时跳过相关线程。归档保留的扩展字段仍受展示检查限制，展示片段偏移仅适用于投影后的 JSON。
+
 - `macaron thread turns <thread-id> --snapshot <snapshot-id>` 按原生轮次逆序返回问答、工具数和附件数。会话 ID 以 `-` 开头时，用 `macaron thread turns --snapshot <snapshot-id> -- <thread-id>`。每轮预览最多 20 条消息、合计 4096 个 UTF-8 字节，截断时 `truncated=true`，用 items 从轮首展开。按 startedAt 筛选时排除时间未知的轮次，并以 `timeCoverageIncomplete=true` 和终端提示说明缺口。
 - `macaron thread items <thread-id> <turn-id> --snapshot <snapshot-id>` 按记录顺序展开。会话或轮次 ID 以 `-` 开头时，用 `macaron thread items --snapshot <snapshot-id> -- <thread-id> <turn-id>`。以遮盖和附件替换后的 Item 紧凑 JSON 为准，`content` 每段最多 4096 个 UTF-8 字节，区间为 `[byteStart, byteEnd)`，全长为 `totalBytes`。首段附引用表。按 `recordIndex` 拼接解码后的字符串再解析。若 `truncated=true`，下一页从本段末尾续读。
 - turns 和 items 使用 `--` 时，所有选项（含 `--cursor` 和 `--json`）放在分隔符前，之后至少有一个非空白位置参数，且不能再传选项。两者支持 `--limit`（1 至 100，默认 20）和 `--cursor`。续页保持相同页大小，升级前未绑定页大小的游标须从首页重新获取。JSON 的 `data` 包含项目、会话、来源、snapshotId、versionId、items、degradedMessageIndexParts 和 nextCursor。翻页保持定位与时间范围，末页 nextCursor 为 null。

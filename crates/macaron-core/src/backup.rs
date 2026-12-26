@@ -447,10 +447,11 @@ fn stage(
     source: Source,
     mut scratch: Memory,
     report: media_a::Report,
+    raw: Option<&crate::capture::Fragments>,
 ) -> std::result::Result<Copy, Skip> {
     let permit = report.permit.ok_or(Skip::Mask)?;
-    let archive =
-        segments::encode(source.clone(), &report.records, 1024 * 1024).map_err(|_| Skip::Mask)?;
+    let archive = segments::encode_entries(source.clone(), &report.records, 1024 * 1024, raw)
+        .map_err(|_| Skip::Mask)?;
     for bytes in archive.segments.iter().chain(&archive.messages) {
         put(&mut scratch, bytes).map_err(|_| Skip::Mask)?;
     }
@@ -692,7 +693,10 @@ fn prepare(
         };
         // Compare the authorized input and verified media before transforming
         // it. Even a match must pass review and representation integrity checks.
-        let original = bytes(&(&context, id, &thread, &report.records))?;
+        let original = match &history.raw_entries {
+            Some(raw) => bytes(&(&context, id, &thread, &report.records, &raw.0))?,
+            None => bytes(&(&context, id, &thread, &report.records))?,
+        };
         let business = tag(request.comparison_key, &original);
         let same_business = prior.get(id) == Some(&business);
         let mut hits = project_hits
@@ -709,7 +713,12 @@ fn prepare(
                 }
             }
         }
-        match stage(source(id, &snapshot), scratch, report) {
+        match stage(
+            source(id, &snapshot),
+            scratch,
+            report,
+            history.raw_entries.as_ref(),
+        ) {
             Ok(mut copy) => {
                 let business_masked = copy.masked + hits;
                 hits += root_hits;

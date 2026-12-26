@@ -153,7 +153,7 @@ fn pair(records: &[Record]) -> Vec<Tool> {
         };
         let (family, output) = match kind {
             "function_call" => ("function", false),
-            "function_call_output" => ("function", true),
+            "functionCallOutput" | "function_call_output" => ("function", true),
             "custom_tool_call" => ("custom", false),
             "custom_tool_call_output" => ("custom", true),
             "toolCall" => ("tool", false),

@@ -14,6 +14,7 @@ const PNG: &str =
 
 fn history(id: &str, items: Vec<Value>) -> History {
     History {
+        raw_entries: None,
         verification: Verification::LegacyFullRead,
         archived: Some(false),
         metadata: json!({"id":id}),

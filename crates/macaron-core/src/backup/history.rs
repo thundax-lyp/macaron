@@ -62,6 +62,24 @@ pub fn project_record(thread: &str, record: &mut Record) -> Option<()> {
             replace(result, "/result".into(), "", &[Generated])?;
             ""
         }
+        _ if crate::capture::plain_history(item) => {
+            if let Some(parts) = item["output"].as_array() {
+                let mut joined = String::new();
+                let mut starts = Vec::new();
+                for part in parts {
+                    starts.push(joined.len());
+                    joined.push_str(part["text"].as_str()?);
+                }
+                check_text(&joined, &starts).then_some(())?;
+            }
+            for key in ["name", "namespace", "isSteer", "kind"] {
+                if let Some(mut value) = item.as_object_mut()?.remove(key) {
+                    displayable(&mut value).then_some(())?;
+                    metadata.insert(key.into(), value);
+                }
+            }
+            ""
+        }
         "plan" | "reasoning" => "",
         "agentMessage" if item["text"].is_string() => "",
         "commandExecution"

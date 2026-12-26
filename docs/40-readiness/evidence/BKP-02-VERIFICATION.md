@@ -4,10 +4,11 @@
 
 ## 1. 当前结论
 
-[LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[有效历史开发复验](#30-2026-12-26-有效历史)和 [LV01](#lv01-macos-2026-12-25) 仅覆盖部分路径，三端正式验收受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| BKP-02-01、BKP-02-02 | macOS arm64 Local | 受阻 | [有效历史](#30-2026-12-26-有效历史) 开发断言通过 | 缺压缩来源正文、媒体联验及跨平台验收 |
 | BKP-02-01 | macOS 正式 Local CLI 同机子集 | 通过 | [联合确认与断源复验](#29-2026-12-25-联合确认与断源复验) 配置冲突和必需段损坏拒绝复验通过。[正式配置断源读回](#28-2026-12-25-正式配置断源读回) | 补其他存储后端、资源复用与恢复 |
 | BKP-02-01 | macOS arm64 正式配置 Local CLI | 受阻 | [6b22799 双平台复验](#27-2026-12-25-la08-双平台复验)、[回执用途](#26-2026-12-25-la08-回执用途)、[连续取回](#25-2026-12-25-la08-连续取回)、[离线核实](#24-2026-12-25-la08-离线核实)、[首发暂存](#22-2026-12-25-la08-首发暂存)、[列表整合](#21-2026-12-25-la08-列表整合)、[失败重试](#19-2026-12-25-la08-失败重试)、[原确认复验](#18-2026-12-25-la08-原确认复验)、[LA08](#17-2026-12-25-la08-macos) 必需段损坏拒绝，本层通过 | 完整故障矩阵与恢复未验 |
 | BKP-02-01 | Linux x86_64 合成 stdio、真实 Local CLI | 受阻 | [6b22799 双平台复验](#27-2026-12-25-la08-双平台复验)、[c1d4bc2 历史补验](#linux-c1d4bc2-历史补验)、[eced720](#23-2026-12-25-la08-linux-列表整合)、[4f5bed2](#20-2026-12-25-la08-linux) 必需段损坏拒绝，本层通过 | 官方宿主未验。完整故障矩阵与恢复未验 |
@@ -297,3 +298,30 @@ BKP-02-01。配置冲突和必需段损坏拒绝复验通过。[复验版本、�
 BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒绝，恢复原段后成功。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## 30. 2026-12-26 有效历史
+
+### 版本与验证条件
+
+开发断言限 macOS 26.5.1 arm64、Local 明文、默认 mask。基线 `d858d52cd8c74834e0f3687a81af74b3b9de9132` 加本轮 crates 差异，debug macaron SHA-256 `086ad2ff2201007f42c28ef34bbf402823b87da306425c1c84000cae7002dde4`。Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113。指定 codex-cli 0.180.0，经 stdio initialize 协商 experimentalApi。仅使用临时 HOME、CODEX_HOME、独立项目和存储，模型由回环 Responses 合成服务提供。Core 样本与[断言](../../../crates/macaron-core/tests/backup/effective.rs)同版。源码新增 273 行、Rust 测试新增 339 行，另启用 serde_json raw_value，无锁文件变化。
+
+### 执行与独立读回
+
+1. 根目录 `pnpm install --frozen-lockfile`。指定宿主执行 `codex app-server generate-json-schema --experimental --out "$OUT"`。核对 v2 ThreadItemsListResponse、ThreadTurnsListResponse 和 ThreadRevertParams。ThreadItem 的 contextCompaction 只声明类型和 ID，分页实测还带 startedAtMs、completedAtMs。functionCallOutput.output 可为字符串或内容数组，纯文本数组元素为 input_text。未观察到可解压的二进制来源，不推断其格式。
+2. 隔离 RPC 先 project/create、thread/start（paginated），两次 turn/start，分别等 turn/completed。thread/fork 后，原线程 thread/revert 指向第二轮 beforeTurnId。按 thread/turns/list、thread/items/list 正序核对，原线程 2 轮变 1 轮，第二轮标记消失，Fork 保留 2 轮。再执行 thread/compact/start 等完成，原线程增加一轮，唯一条目为 contextCompaction。关闭宿主并重新启动独立 App Server 核对条目类型和归属。
+3. 首次探针源目录权限不符合绑定要求，改用 0700。随后备份因 Fork 的列表父字段为 null、读回有值而误判变化。限定兼容分页列表这一差异并识别时间字段后复跑，非空冲突仍由 [capture 回归](../../../crates/macaron-core/tests/capture.rs)拒绝。正式 CLI setup --storage local --path TARGET --encrypted false、project bind、backup --project 分别预览再确认 save、bind、mask 和 grant。预览退出 1，确认均退出 0，发布 2 条、跳过 0。移走隔离源目录并将 PATH 设为无宿主目录，按发布快照调用 thread turns 和 thread items 共 6 次均退出 0。原线程逆序为压缩标记、保留问答，未读到已撤销内容。Fork 仍为两轮问答。
+4. 在 crates 执行 `cargo test -p macaron-core --test backup --test capture`，26 + 12 通过。下表列新增 5 项测试覆盖的开发断言。正式宿主与 Core 合成记录分开判定。
+
+| 场景 | 对照与实测 | 限制 |
+|---|---|---|
+| BKP-01-02 | 首版、改名、追加分别为 5、5、6 段。复制到独立目录后按三版索引对照，前五个 Part 完全一致 | 未测大规模历史 |
+| BKP-02-01 | 按回执分别读索引和段，核对长度、摘要、序号。截短首段、换入次段、交换索引项分别拒读，逐次还原后恢复可读 | 未执行原生恢复 |
+| BKP-02-02 | 合成条目逐字节对照，保留扩展字段。命令一对、两个无调用依据的输出、一个压缩标记按序读回，工具和标记均无问答行。正式宿主结果见上 | functionCallOutput 仅核对 schema 与合成样本。压缩正文、来源解压摘要和媒体联验受阻 |
+| SEC-01-01 | 预览统计 4 处风险，提示无合成赋值，取消后零文件 | 未验加密和 Skill |
+| SEC-01-02 | 相同解析值改变原始转义后旧确认失效。跨片段风险线程跳过，独立线程发布，部分成功退出 1。重复键、混合或不透明输出、未知标记载荷均未发布 | 采集层无法确认时项目停止 |
+| SEC-02-01 | 独立扫描复制目标未见风险赋值和信封标记，源解析值不变，读回标为仅查询 | 未验导出和原文续聊 |
+| SEC-02-02 | ABC、密码、字面转义 `\u0041` 分别为 3、6、6 个星号。按预置字符串独立构造整行核对，区间外字节和总长不变，JSON 可解析 | 仅未压缩 RPC 条目 |
+
+### 检查与缺口
+
+根目录 `pnpm run ci` 含 check:repo、check:rust、build:rust、test:rust，退出 0。按 Rust 结果行含子进程合计 221 通过、0 失败、8 忽略，5 个零测试目标。初跑未指定浏览器跳过 1 项，设置 MACARON_HEADLESS_SHELL 后复跑 Web 17、App 9、启动器 6 全通过。LA03_CODEX 指定上述二进制，首次直接运行 projects 全部 ignored，5 通过，独立执行子进程 publication::reopen 因缺 LA08_SAMPLE 失败。由 bind_local 传参启动该子进程成功。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`，5 通过，另有读回子进程 1 通过。LA12_CLI 指向本轮 debug 构建，`cargo test --locked -p macaron-app-server --test local -- --ignored` 1 通过。未单独启动生命周期子进程。Linux、Windows 预期同 [UT-08、09、12、13](../UNIT-TESTS.md#历史资源与保存表示)，本轮未运行。四项需求仍为部分实现、正式验收受阻。
