@@ -1238,3 +1238,177 @@ fn media_roundtrip() {
         }
     }
 }
+
+// Same expectations on all three hosts. Reuse the encrypted Local driver's
+// isolated prompt and in-memory system store, including for locked requests.
+#[test]
+#[ignore = "isolated Codex 0.180.0, encrypted Local CLI dispatch"]
+fn media_locked() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, project, _) = Machine::new(&tmp.0.join("source"));
+    let (b, other, dest, _) = Machine::new(&tmp.0.join("target"));
+    drop(other);
+    let repo = tmp.0.join("encrypted");
+    private_dir(&repo);
+    let root = repo.to_str().unwrap();
+    let invoke = |m: &Machine, args: &[&str], kind: &str, code: u8| {
+        let output = Command::new(env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", &m.home)
+            .env("CODEX_HOME", &m.host)
+            .env("PATH", m.program.parent().unwrap())
+            .env(
+                "VAULT_ARGS",
+                json!([args, &["--json"]].concat()).to_string(),
+            )
+            .env("FIXTURE_KIND", kind)
+            .env("EXPECTED_STATUS", code.to_string())
+            .args([
+                "--ignored",
+                "--exact",
+                "offline::restore::encrypted::driver",
+                "--nocapture",
+            ])
+            .current_dir(&m.home)
+            .output()
+            .unwrap();
+        let v: Value = std::str::from_utf8(&output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|l| serde_json::from_str(l).ok())
+            .unwrap();
+        assert!(output.status.success(), "{} {:?}", args[0], v["error"]);
+        v
+    };
+    let configure = |m: &Machine, project: &Value, kind: &str| {
+        let setup = [
+            "setup",
+            "--storage",
+            "local",
+            "--path",
+            root,
+            "--encrypted",
+            "true",
+        ];
+        let yes = answer(&invoke(m, &setup, kind, 1), 0, "save");
+        invoke(m, &[&setup[..], &["--confirm", &yes]].concat(), kind, 0);
+        let bind = [
+            "project",
+            "bind",
+            text(project),
+            m.root.to_str().unwrap(),
+            "--unlock",
+        ];
+        let yes = answer(&invoke(m, &bind, "recovery", 1), 0, "bind");
+        let result = invoke(
+            m,
+            &[&bind[..], &["--confirm", &yes]].concat(),
+            "recovery",
+            0,
+        );
+        text(&result["data"]["syncId"]).to_owned()
+    };
+    let sync = configure(&a, &project, "create");
+    let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let image = a.root.join("media-private.png");
+    let raw = STANDARD.decode(png).unwrap();
+    fs::write(&image, &raw).unwrap();
+    mode(&image, 0o600);
+    let endpoint = responder();
+    let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+    rpc(
+        &mut s,
+        3,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"MEDIA_PRIVATE"},{"type":"localImage","path":image}]}),
+    );
+    loop {
+        let e = s.receive().unwrap();
+        if e["method"] == "turn/completed" {
+            assert_eq!(e["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
+    drop(s);
+    let backup = [
+        "backup",
+        "--project",
+        &sync,
+        "--redaction",
+        "original",
+        "--allow-image",
+        image.to_str().unwrap(),
+        "--unlock",
+    ];
+    let before = files(&repo);
+    invoke(&a, &backup[..7], "locked", 1);
+    assert!(files(&repo) == before);
+    let yes = answer(&invoke(&a, &backup, "recovery", 1), 0, "original");
+    let saved = invoke(
+        &a,
+        &[&backup[..], &["--confirm", &yes]].concat(),
+        "recovery",
+        0,
+    );
+    let snap = text(&saved["data"]["snapshotId"]);
+    fs::remove_file(&image).unwrap();
+    fs::rename(&a.host, tmp.0.join("offline")).unwrap();
+    configure(&b, &dest, "recovery");
+    let sealed = files(&repo);
+    for bytes in sealed.values() {
+        for sample in [
+            raw.as_slice(),
+            png.as_bytes(),
+            b"MEDIA_PRIVATE",
+            b"media-private.png",
+        ] {
+            assert!(!bytes.windows(sample.len()).any(|s| s == sample))
+        }
+    }
+    let args = [
+        "restore",
+        "--snapshot",
+        snap,
+        "--thread",
+        text(&id),
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+        "--unlock",
+    ];
+    let q = invoke(&b, &args, "recovery", 1);
+    assert_eq!(q["data"]["resources"], 1, "{:?}", q["error"]);
+    let yes = answer(&q, 0, "restore");
+    let grant = answer(&q, 1, "grant");
+    let apply = [&args[..], &["--confirm", &yes, "--confirm", &grant]].concat();
+    invoke(&b, &apply, "wrong-recovery", 1);
+    invoke(&b, &[&args[..9], &apply[10..]].concat(), "locked", 1);
+    assert!(files_for_intent(&b.home).is_empty());
+    let done = invoke(&b, &apply, "recovery", 0);
+    assert_eq!(done["data"]["prepared"], true);
+    let read = [
+        "thread",
+        "read",
+        text(&id),
+        "--snapshot",
+        snap,
+        "--replica",
+        root,
+        "--unlock",
+    ];
+    let opened = invoke(&b, &read, "recovery", 0);
+    assert!(
+        opened["data"]["versions"][0]["resources"][0]["url"]
+            == format!("data:image/png;base64,{png}")
+    );
+    let locked = invoke(&b, &read[..7], "locked", 1);
+    assert!(!locked.to_string().contains(png));
+    assert!(files(&repo) == sealed);
+}

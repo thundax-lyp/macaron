@@ -172,9 +172,9 @@ impl Replica<'_> {
         if verified.selection != auth["selection"] {
             return None;
         }
-        let resources = resources(&verified, self.root)?;
-        let p = verified.proof;
         let store = Local::repository(self.root, dir)?;
+        let resources = resources(&verified, &store)?;
+        let p = verified.proof;
         let device = Uuid::parse_str(&p.version.device).ok()?;
         let ids = [self.thread];
         let scope = Scope {
@@ -196,10 +196,9 @@ impl Replica<'_> {
     }
 }
 
-fn resources(v: &Verified, root: &Path) -> Option<Value> {
+fn resources(v: &Verified, store: &Local) -> Option<Value> {
     use crate::assets::Kind;
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let store = Local::open(root).ok()?;
     let original = v.member.original.as_ref()?;
     let records = v.data.native_candidate().ok()?;
     if original.records != ObjectRef::seal(&bytes(&records).ok()?) {
@@ -214,7 +213,7 @@ fn resources(v: &Verified, root: &Path) -> Option<Value> {
             if e.position.thread != v.member.thread {
                 return None;
             }
-            let bytes = media_a::read(&store, r, slot, g).ok()?;
+            let bytes = media_a::read(store, r, slot, g).ok()?;
             let url = if e.position.kind == Kind::ToolBlob {
                 format!(
                     "data:application/octet-stream;base64,{}",
@@ -490,14 +489,14 @@ impl Restore<'_> {
                 return None;
             }
         }
-        let media = resources(&v, replica)?;
+        let store = Local::repository(replica, dir)?;
+        let media = resources(&v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
         // Unsupported mixtures (including compaction markers) can still be
         // inspected under a separate version grant. Never inject a subset.
         let items = messages(&v, &media).or_else(|| (!resources.is_empty()).then(|| json!([])))?;
         // Native writes require a version that also opens in the archive reader.
-        let store = Local::repository(replica, dir)?;
         let ids = [self.replica.thread];
         let scope = Scope {
             dataset: &v.proof.version.dataset,

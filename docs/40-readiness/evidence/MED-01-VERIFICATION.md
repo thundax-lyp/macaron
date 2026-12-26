@@ -233,3 +233,13 @@ cargo test -p macaron-cli --test credential_handoff chromium -- --ignored
 ### 限制与复验
 
 三端预期见 TEST-12。未验证 Linux、Windows、九向组合、真实模型、同步回传或连续换机。生成图及工具只验证合成 Core 归档，未验证真实宿主生成和工具、压缩载荷、原生转换或界面展示。路径式 RPC 无原子句柄保证，未模拟同用户并发换入换出。未验证真实用户数据。维持三个需求部分实现、正式验收受阻。
+
+## 11. 2026-12-26 加密整合
+
+整合 #65 的 28324626d6d974847580561ee0ed21f60745d6cb 与第 10 轮 e53f340ecee7f178a20a9f87f96b8eebdda80b7c，合并点 f79211c875bd959b516257251ae3da2c451286fe。未改编解码、凭证库、依赖锁或单项回执。第 10 轮环境，修复后 debug macaron SHA-256 为 8e6b6b40470d812727dae417bf490623e88c56eac79cf08abef9920514fd14c5。相对 #65 按 Git 新增行统计生产 366、测试 563。
+
+MED-01-01、MED-01-03、MED-02-01、MED-02-03、BKP-02-01，关联 [CFG-03 第 4 轮](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)。在 crates 运行 `cargo test --locked -p macaron-cli --test projects media_locked -- --ignored`。初次 1 失败，加密备份成功，目标已解锁但媒体单独按明文打开，恢复预览失败。改用当前配置下已附加解锁能力的同一 Local 实例后 1 通过。
+
+[加密媒体用例](../../../crates/macaron-cli/tests/projects/restore.rs)经隔离子进程调用正式 CLI 分派，复用内存凭证库及合成解锁输入。来源和目标各自绑定，官方宿主与回环响应器同第 10 轮。锁定发布失败且库字节不变。解锁后明确授权外置 PNG，原文发布并删除来源图片，移走来源宿主目录。目标加入同一加密库，物理文件未命中 PNG、对应 Base64、图片文件名和合成正文。错误恢复密钥及锁定确认均未产生恢复意图。解锁并确认恢复、阅读后 prepared 为真，独立读取的图片数据 URL 与输入一致。再次锁定拒读，库字节未变。未用真实系统凭证库，未在该加密样本单独重启续聊。重启与 404 的媒体位置由明文组核对。其他限制同第 10 轮。
+
+根目录 `pnpm check:repo` 与 `pnpm run ci` 均退出 0。Rust 含子进程 248 通过、0 失败、17 默认忽略、5 个零测试目标同第 10 轮。TypeScript 32 通过含 Mac Chromium。按 [CFG-03 第 2 轮](CFG-03-VERIFICATION.md) 四条带 --locked 的串行命令复跑，projects 11 通过（含第 10 轮媒体往返、第 11 轮加密媒体及 #65 原有恢复），另两次 reopen 各 1 通过，encrypted::driver 由父场景逐次驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无失败或零测试，不与 CI 累加。MED-01、MED-02、BKP-02 仍为部分实现，验收受阻。
