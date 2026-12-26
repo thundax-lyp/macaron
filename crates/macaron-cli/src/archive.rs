@@ -633,7 +633,7 @@ fn reading_guidance_requires_positive_grant() {
 
 pub fn run(req: Request) -> Result<u8, &'static str> {
     if req.command == "backup" && !req.options.contains_key("offline-read") {
-        eprintln!("执行宿主为本机，仅连接本机 Codex App Server，省略 --project 动态选择全部已绑定项目和确证无归属的 Default，重复指定可固定范围。SSH 挂载及跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。可能漏采，缺口数量未知，不能据此判断删除。");
+        eprintln!("{}", crate::projects::SCOPE_NOTICE);
     }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if req.command == "backup"

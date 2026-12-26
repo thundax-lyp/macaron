@@ -2,6 +2,7 @@
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
 mod recovery;
+pub mod single;
 use super::*;
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
@@ -251,7 +252,7 @@ impl Replica<'_> {
     }
 }
 
-fn resources(v: &Verified, store: &Local) -> Option<(Value, bool)> {
+fn resources(v: &Verified, store: &dyn ObjectStore) -> Option<(Value, bool)> {
     use crate::assets::Kind;
     use base64::{engine::general_purpose::STANDARD, Engine};
     let original = v.member.original.as_ref()?;
@@ -459,28 +460,15 @@ fn digest(value: Value) -> String {
 }
 
 impl Restore<'_> {
-    fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
-        private(self.host).ok()?;
-        let c = read_setup(&dir.join("setup.json")).ok()?;
+    fn target(
+        &self,
+        dir: &Path,
+        c: &Value,
+        v: &Verified,
+    ) -> Option<(PathBuf, String, Value, Value)> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
-        if [dir, self.host]
-            .iter()
-            .any(|p| overlap(p, replica) || overlap(p, local))
-            || replica != local && overlap(local, replica)
-        {
-            return None;
-        }
-        let purpose = if include {
-            Purpose::IncludeArchived
-        } else {
-            Purpose::Restore
-        };
-        let v = self.replica.verify(dir, purpose)?;
-        if !include && v.member.info.archived == Some(true) {
-            return None;
-        }
-        let saved = default_target(dir, &c, &v.proof.sync)?;
+        let saved = default_target(dir, c, &v.proof.sync)?;
         let map = self
             .map
             .or_else(|| saved.as_deref().map(|p| (directory::DEFAULT, None, p)));
@@ -557,6 +545,36 @@ impl Restore<'_> {
         {
             return None;
         }
+        Some((cwd, project, binding, host))
+    }
+    fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
+        private(self.host).ok()?;
+        let c = read_setup(&dir.join("setup.json")).ok()?;
+        let local = Path::new(c["target"].as_str()?);
+        let replica = self.replica.root;
+        if [dir, self.host]
+            .iter()
+            .any(|p| overlap(p, replica) || overlap(p, local))
+            || replica != local && overlap(local, replica)
+        {
+            return None;
+        }
+        let purpose = if include {
+            Purpose::IncludeArchived
+        } else {
+            Purpose::Restore
+        };
+        let v = self.replica.verify(dir, purpose)?;
+        if !include && v.member.info.archived == Some(true) {
+            return None;
+        }
+        let saved = default_target(dir, &c, &v.proof.sync)?;
+        let map = self
+            .map
+            .or_else(|| saved.as_deref().map(|p| (directory::DEFAULT, None, p)));
+        let (cwd, project, binding, host) = self.target(dir, &c, &v)?;
+        let dataset = c["dataset"].as_str()?;
+        let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
             let own = v.proof.version.device == c["device"];
             if v.proof.version.dataset != dataset
@@ -607,7 +625,7 @@ impl Restore<'_> {
             host,
             fingerprint(&cwd).ok()?,
             if v.proof.sync == directory::DEFAULT {
-                Some((directory::DEFAULT, None, target))
+                Some((directory::DEFAULT, None, cwd.to_str()?))
             } else {
                 map
             }
@@ -775,9 +793,20 @@ impl Restore<'_> {
             fingerprint(&p.cwd).ok()?,
             self.replica.thread
         ]);
+        let cross = digest(json!([association, p.items]));
+        let lookup = || self.peer(dir, &p.proof.version, &cross, false);
+        let Some(peer) = lookup() else {
+            return Some(frozen());
+        };
+        if !peer.is_null() {
+            if !fresh {
+                return Some(frozen());
+            }
+            data["newThread"] = json!(false);
+        }
         let pin = &p.identity;
         let intent = if fresh {
-            json!({"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
+            json!({"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
@@ -809,6 +838,7 @@ impl Restore<'_> {
         let token = digest(json!([
             "restore-v2",
             include,
+            peer,
             operation,
             (!fresh).then_some(&intent),
             p.pin,
@@ -825,7 +855,9 @@ impl Restore<'_> {
         let mut questions = vec![
             json!({"id":token,"subject":"restore","question":"确认来源设备和版本，并在已绑定项目准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
-        if !fresh {
+        if !peer.is_null() {
+            questions[0]["question"] = json!("只读复核独立包已准备的同版目标和关联？");
+        } else if !fresh {
             questions[0]["question"] = json!(if legacy {
                 "确认只读复核旧回执和原目标？"
             } else {
@@ -903,6 +935,31 @@ impl Restore<'_> {
             Some(())
         };
         verify_project(&client)?;
+        current()?;
+        if lookup()? != peer {
+            return Some(frozen());
+        }
+        if !peer.is_null() {
+            let result = single::reuse(&client, &peer, &p.project, &p.cwd, data);
+            current()?;
+            if lookup()? != peer {
+                return Some(frozen());
+            }
+            return result.or_else(|| Some(frozen()));
+        }
+        if fresh
+            && !single::unclaimed(
+                &client,
+                &digest(json!([
+                    "single-v1",
+                    p.proof.version.dataset,
+                    self.replica.thread
+                ])),
+            )
+            .unwrap_or(false)
+        {
+            return Some(frozen());
+        }
         if p.proof.sync == directory::DEFAULT {
             let setup = &p.binding["setup"];
             let path = crate::setup::state_path(dir, setup, "default-target")?;

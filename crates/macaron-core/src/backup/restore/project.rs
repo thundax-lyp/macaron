@@ -329,6 +329,9 @@ impl ProjectRestore<'_> {
             &previews
         ]));
         let mut report = json!({"success":dry&&previews.iter().all(|p|p["success"]==true),"data":{"projects":plans.len()},"results":previews});
+        if report["success"] != true {
+            report["error"] = json!("请核对各项目映射、跳过项与恢复确认。")
+        }
         for p in report["results"].as_array_mut()? {
             p.as_object_mut()?.remove("confirmations");
         }
@@ -361,6 +364,9 @@ impl ProjectRestore<'_> {
             .as_array()?
             .iter()
             .all(|p| p["success"] == true));
+        if report["success"] == true {
+            report.as_object_mut()?.remove("error");
+        }
         Some(report)
     }
     fn locked<T: Transport>(

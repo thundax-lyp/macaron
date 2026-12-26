@@ -1,4 +1,4 @@
-//! Explicit original-text export and confirmed fresh-thread import.
+//! Published single-thread packages and legacy text-only contexts.
 use crate::{archive::private, projects, Request};
 use macaron_core::{
     contracts::{NativeThreadId, Provider},
@@ -118,20 +118,121 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     }
     Some(id.0)
 }
-fn execute(req: Request) -> Option<(Value, u8)> {
-    let opts = req.options;
+fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<(Value, u8)> {
+    use macaron_core::backup::restore::{single, Replica, Restore};
+    let opts = &req.options;
+    let get = |k: &str| opts.get(k)?.first().copied();
     let export = req.command == "backup";
-    let allowed = if export {
-        ["thread", "redaction", "output"]
-    } else {
-        ["source"; 3]
+    let allowed = match req.command {
+        "backup" => "thread snapshot output redaction dry-run confirm",
+        "restore" => "source dry-run confirm",
+        "verify" | "thread read" => "source",
+        _ => return None,
     };
-    if opts.keys().any(|k| {
-        !allowed.contains(k) && !matches!(*k, "json" | "dry-run" | "confirm" | "non-interactive")
-    }) || !req.mappings.is_empty()
+    if req.mappings.len() > usize::from(req.command == "restore")
+        || opts.keys().any(|k| {
+            !matches!(*k, "json" | "non-interactive")
+                && !allowed.split_whitespace().any(|a| a == *k)
+        })
     {
         return None;
     }
+    let answer = match opts.get("confirm").map(Vec::as_slice) {
+        None => None,
+        Some([a]) => Some(a.split_once('=')?),
+        _ => return None,
+    };
+    let dry = opts.contains_key("dry-run");
+    let bytes = if export {
+        if path.try_exists().ok()? {
+            return None;
+        }
+        single::export(&crate::home_dir()?, get("snapshot")?, get("thread")?, path)?
+    } else {
+        raw?
+    };
+    if bytes.len() > LIMIT as usize {
+        return None;
+    }
+    if req.command == "verify" {
+        if let Some(ctx) = Context::decode(&bytes) {
+            uuid::Uuid::parse_str(&ctx.thread).ok()?;
+            return Some((
+                json!({"success":true,"data":{"format":"context.1","coverage":[ctx.thread],"nativeHistory":false,"sha256":digest(&bytes),"messages":ctx.messages().as_array()?.len(),"plaintext":true}}),
+                0,
+            ));
+        }
+    }
+    let pack = single::inspect(&bytes)?;
+    let data = pack.report();
+    let result = match req.command {
+        "verify" => json!({"success":true,"data":data}),
+        "thread read" => json!({"success":true,"data":pack.query(req.positional.first()?)?}),
+        "backup" => {
+            let choice = if data["original"] == true {
+                "original"
+            } else {
+                "mask"
+            };
+            if get("redaction").unwrap_or("mask") != choice {
+                return None;
+            }
+            let stamp = chrono::Utc::now().timestamp();
+            let token = |t| {
+                digest(
+                    json!(["single-export", path, data, t])
+                        .to_string()
+                        .as_bytes(),
+                )
+            };
+            if !dry {
+                let Some((id, action)) = answer else {
+                    return Some((
+                        json!({"success":false,"data":data,"confirmations":[{"id":token(stamp),"choice":choice,"question":"确认导出所选版本及引用图片到明文包？"}]}),
+                        1,
+                    ));
+                };
+                if action != choice || !(0..300).any(|i| token(stamp - i) == id) {
+                    return None;
+                }
+                save(create(path, uid)?, &bytes)?;
+                if read(path, uid)? != bytes {
+                    return None;
+                }
+            }
+            json!({"success":true,"data":data,"dryRun":dry})
+        }
+        _ => {
+            let home = crate::home_dir()?;
+            let host = std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".codex"));
+            Restore {
+                from_default: false,
+                home: &home,
+                host: &host,
+                replica: Replica {
+                    root: path,
+                    snapshot: data["snapshotId"].as_str()?,
+                    thread: data["threadId"].as_str()?,
+                },
+                map: req.mappings.iter().next().map(|(&(s, f), &t)| (s, f, t)),
+            }
+            .import(&pack, answer, dry, || {
+                let (p, server) = projects::host()?;
+                if p != host {
+                    return None;
+                }
+                Client::connect_restore(server).ok()
+            })?
+        }
+    };
+    let code = u8::from(result["success"] != true);
+    Some((result, code))
+}
+fn execute(req: Request) -> Option<(Value, u8)> {
+    let opts = &req.options;
+    let export = req.command == "backup";
     let get = |k: &str| opts.get(k)?.first().copied();
     let name = get(if export { "output" } else { "source" })?;
     if crate::args::external_source(name) != Some(true) {
@@ -156,6 +257,23 @@ fn execute(req: Request) -> Option<(Value, u8)> {
     #[cfg(windows)]
     let uid = 0;
     private(path.parent()?, uid, true)?;
+    let raw = if export { None } else { Some(read(path, uid)?) };
+    if export && opts.contains_key("snapshot")
+        || !export && (req.command != "restore" || Context::decode(raw.as_deref()?).is_none())
+    {
+        return single(&req, path, uid, raw);
+    }
+    let allowed = if export {
+        ["thread", "redaction", "output"]
+    } else {
+        ["source"; 3]
+    };
+    if opts.keys().any(|k| {
+        !allowed.contains(k) && !matches!(*k, "json" | "dry-run" | "confirm" | "non-interactive")
+    }) || !req.mappings.is_empty()
+    {
+        return None;
+    }
     let (ctx, home) = if export {
         if get("redaction")? != "original" || path.try_exists().ok()? {
             return None;
@@ -166,7 +284,7 @@ fn execute(req: Request) -> Option<(Value, u8)> {
         (Context::capture(&client.read(&id).ok()?["thread"])?, home)
     } else {
         (
-            Context::decode(&read(path, uid)?)?,
+            Context::decode(&raw?)?,
             PathBuf::from(std::env::var_os("CODEX_HOME")?),
         )
     };
@@ -218,12 +336,21 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     let machine = req.options.contains_key("json");
     let preview = req.options.contains_key("dry-run");
     let (mut result, status) = execute(req).ok_or(
-        "Portable context unavailable. Check private paths, completed text turns and prior import reservations.",
+        "独立包不可用，请检查范围、权限、完整性、目标绑定和未决写入。Portable context unavailable. Check private paths, completed text turns and prior import reservations.",
     )?;
     if machine {
         result["schemaVersion"] = json!(1);
         result["success"] = json!(status == 0);
         println!("{result}");
+    } else if result.get("success").is_some() {
+        println!("{}", crate::history::safe(&result.to_string()));
+        if let Some(item) = result["confirmations"].get(0) {
+            println!(
+                "核对可信来源、摘要和路径后追加 --confirm {}={}",
+                item["id"].as_str().unwrap(),
+                item["choice"].as_str().unwrap()
+            );
+        }
     } else {
         let data = &result["data"];
         println!(

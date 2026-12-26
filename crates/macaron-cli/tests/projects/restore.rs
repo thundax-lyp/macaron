@@ -2313,3 +2313,6 @@ mod s3;
 
 #[path = "scope.rs"]
 mod scope;
+
+#[path = "single.rs"]
+mod single;

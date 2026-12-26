@@ -315,7 +315,15 @@ impl Context<'_> {
                 .flat_map(|s| &s.members)
                 .any(|m| owner.get(&m.thread).is_some_and(|to| to != sync));
             if p.threads.is_empty() && !moved_out {
-                if sync != DEFAULT || !all {
+                if old.as_ref().is_some_and(|s| s.members.is_empty()) {
+                    // The last confirmed outgoing move already left this project
+                    // empty. Reuse that version without inferring a new deletion.
+                    let prior = &c.versions.last()?.snapshot;
+                    covered.insert(sync.clone(), prior.clone());
+                    summary.push(
+                        json!({"projectId":sync,"members":0,"changed":false,"previous":prior}),
+                    );
+                } else if sync != DEFAULT || !all {
                     gaps.push(json!({"projectId":sync,"reason":"noObservedMembers"}))
                 }
                 continue;

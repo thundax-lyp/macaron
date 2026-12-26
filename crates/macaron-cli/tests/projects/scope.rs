@@ -70,6 +70,16 @@ fn dynamic_and_fixed() {
     let (b, y, path) = bind(&m, &mut s, 5);
     let u = add(&mut s, 6, &path, &b);
     let free = add(&mut s, 8, &m.root, &Value::Null);
+    let list = m.run(&["project", "list"], 0);
+    for expected in [
+        "本机 Codex App Server",
+        "SSH",
+        "附属",
+        "缺口数量未知",
+        "不能据此判断删除",
+    ] {
+        assert!(text(&list["data"]["scopeWarning"]).contains(expected));
+    }
     let fixed = ["backup", "--project", &x, "--project", &y, "--project", &y];
     let before = files(&m.store);
     let dry = m.run(&["backup", "--dry-run"], 0);
@@ -407,6 +417,7 @@ fn move_last_member_and_restore() {
     let saved = m.run(&args, 0);
     let after = current(&m);
     let replay = m.run(&args, 0);
+    assert_eq!(m.run(&both, 0)["data"]["changed"], false);
     assert_eq!(replay["data"]["batchId"], saved["data"]["batchId"]);
     assert_eq!(current(&m), after);
     let new = manifests(&m, &saved);
@@ -449,4 +460,96 @@ fn move_last_member_and_restore() {
         .iter()
         .all(|r| r["reused"] == true));
     assert_eq!(current(&m), after);
+}
+
+// A v2 device ref contains two project catalogs, but #71 packages still
+// describe exactly one immutable source member.
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn batch_and_single_package_share_target() {
+    let tmp = temp();
+    let (a, mut s, p, x) = Machine::new(&tmp.0.join("source"));
+    let t = add(&mut s, 3, &a.root, &p);
+    let (b, y, path) = bind(&a, &mut s, 8);
+    add(&mut s, 9, &path, &b);
+    let saved = a.confirm(
+        &[
+            "backup",
+            "--project",
+            &x,
+            "--project",
+            &y,
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let rows = manifests(&a, &saved);
+    let snap = text(&rows.iter().find(|m| m["sync_id"] == x).unwrap()["snapshot"]);
+    let package = tmp.0.join("single.bin");
+    let file = package.to_str().unwrap();
+    let before = files(&a.store);
+    a.confirm(
+        &[
+            "backup",
+            "--thread",
+            text(&t),
+            "--snapshot",
+            snap,
+            "--output",
+            file,
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    a.run(&["verify", "--source", file], 0);
+    for formal_first in [true, false] {
+        let (dest, h, project, _) = Machine::new(&tmp.0.join(formal_first.to_string()));
+        drop(h);
+        let mapping = [
+            "--map",
+            &x,
+            a.root.to_str().unwrap(),
+            dest.root.to_str().unwrap(),
+        ];
+        let run = |formal: bool| {
+            let request = if formal {
+                vec![
+                    "restore",
+                    "--snapshot",
+                    snap,
+                    "--replica",
+                    a.store.to_str().unwrap(),
+                    "--thread",
+                    text(&t),
+                ]
+            } else {
+                vec!["restore", "--source", file]
+            };
+            dest.confirm(
+                &[request.as_slice(), mapping.as_slice()].concat(),
+                "restore",
+            )
+        };
+        let first = run(formal_first);
+        let prior = files_for_intent(&dest.home);
+        let again = run(!formal_first);
+        assert_eq!(again["data"]["association"], "verified");
+        assert_eq!(again["data"]["reused"], true);
+        assert_eq!(
+            first["data"]["targetThreadId"],
+            again["data"]["targetThreadId"]
+        );
+        assert_eq!(files_for_intent(&dest.home), prior);
+        let mut host = dest.start();
+        let read = rpc(
+            &mut host,
+            45,
+            "thread/read",
+            json!({"threadId":again["data"]["targetThreadId"],"includeTurns":false}),
+        );
+        assert_eq!(read["thread"]["projectId"], project);
+    }
+    assert_eq!(before, files(&a.store));
 }
