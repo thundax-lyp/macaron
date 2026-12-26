@@ -4,6 +4,8 @@
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
+开发版 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。当前仅支持撤销该目标的本机授权，不能更新或复用未经验证的秘密。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
+
 Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
 
 指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。

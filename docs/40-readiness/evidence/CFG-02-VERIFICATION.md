@@ -6,10 +6,10 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| CFG-02-01 | macOS 环回 HTTP | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 一次性授权与合成交付通过 | 接真实 Core、维护动作和浏览器 |
-| CFG-02-02 | 同进程独立 Web | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 四种结束路径通过 | 补 CLI 异常终止和独立 App |
-| CFG-02-03 | 服务启动前置条件 | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 非交互拒绝 | 补无人值守退出码 |
-| CFG-02-04 | 地址与可信交接接口 | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 地址无秘密，交接失败停止 | 补自动开页失败和手动回退 |
+| CFG-02-01 | macOS 环回 HTTP | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 一次性授权与合成交付通过。[CLI 开发验证](#4-2026-12-26-cli-与临时页) | 补真实后端与系统库 |
+| CFG-02-02 | 同进程独立 Web | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 四种结束路径通过。[默认绑定独立读回](#6-2026-12-26-默认绑定独立读回) | 补桌面与独立 App 联测 |
+| CFG-02-03 | 服务启动前置条件 | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 非交互拒绝。[CLI 开发验证](#4-2026-12-26-cli-与临时页) | 补实际后端无人值守任务 |
+| CFG-02-04 | 地址与可信交接接口 | 受阻 | [K06 复验](#3-2026-12-24-k06-主线复验) 地址无秘密，交接失败停止。[CLI 开发验证](#4-2026-12-26-cli-与临时页) | 补原生桌面开页失败和手动回退 |
 
 ## 2. 2026-12-24 K06 服务层
 
@@ -73,3 +73,49 @@
 ### 限制与复验
 
 沿用首轮限制。合成回调未写入本地存储，未证明真实绑定及凭证在重启后保持不变。完整流程仍受阻。
+
+## 4. 2026-12-26 CLI 与临时页
+
+Mac 开发补证，关联 CFG-01-01、CFG-02-01～04 和 TEST-01、TEST-02、TEST-37、TEST-38。基线 2af560e57edd0b2dd946b7ae7d7c75efc37df124，限 crates 和 scripts/tests/credential.mjs 的 git diff --binary 摘要 SHA-256 为 5b87e3b84a660abdd344a0e806b7563befad2f08c8f7c2482869e56446bd2fd7。生产新增 335 行含清单，测试新增 455 行，另计自动生成锁文件。macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113。临时 HOME、CODEX_HOME、配置对照文件、动态端口、浏览器目录与进程内测试库均隔离，合成输入经匿名管道交接。未向系统凭证库写入测试条目。
+
+| 场景 | 预期与实测 | 开发结论 |
+|---|---|---|
+| CFG-01-01、CFG-02-01 | CLI 解析合成 Git 目标，Chromium 授权后重放返回 403。分别确认更新、复用、撤销，独立读取内存库得到新值、新值、空。验证时端口已关闭。错误输入保留旧值，另一分支和 S3 无条目，锁库操作返回错误。浏览器未见控制台调用，输入清空，Cookie、localStorage、sessionStorage 为空，子进程输出为空 | 隔离验证通过。正式版本无验证器，仅支持明确目标撤销 |
+| CFG-02-02 | Chromium 取消后仍为旧值。100 ms 期限到达或杀死运行 CLI 交接函数的测试进程后原端口不可连接，杀进程时独立监听仍可连接。对照文件未变。服务既有用例另测独立 Web | 通过，未杀真实桌面进程 |
+| CFG-02-03 | 正式 macaron 二进制传非交互 Git setup 退出 1，重复加凭证页参数退出 2。JSON 失败、标准错误为空，回环目标无连接，目录无新增 | 通过，限配置入口 |
+| CFG-02-04 | 注入无安全交接返回失败并关端口。浏览器以手动地址访问仍须授权。首轮及诊断复跑均卡在导航，3 通过 1 失败。改用 mock keychain、禁代理并调整隔离启动选项后通过，未单独归因 | 交接接口通过，系统提示和真实自动开页失败待验 |
+
+根目录 pnpm run ci 通过，Rust 结果行共 228 通过、0 失败、10 忽略、5 个零测试目标，TypeScript 32/32。此前页面脚本的 Rust 字符串分隔符冲突已修复。指定 PATH 首项及 LA03_CODEX 使用 /Volumes/storage/utm-data/setup/macaron-ci/bin/codex 0.180.0，MACARON_HEADLESS_SHELL 指向 Google Chrome，LA12_CLI 指向本轮 target/debug/macaron。由 crates 执行下列补测，官方宿主用合成会话与 stdio RPC。结果单列，不与 CI 相加。
+
+- `cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 7/7，含 [Chromium 驱动](../../../scripts/tests/credential.mjs)。
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25/25，含 Local 加入、切换及确认。
+- `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1` 5/5，另有独立读回子进程 1/1。
+- `cargo test --locked -p macaron-app-server --test local -- --ignored --exact official` 1/1。
+
+[新增用例](../../../crates/macaron-cli/tests/credential_handoff.rs)中 6 项非浏览器用例三端预期相同，Linux、Windows 未执行。Chromium 仅 Mac 适用。三端仍需隔离真实系统库与原生桌面、无浏览器宿主及异常退出实测。CFG-03 补加密、解锁、恢复密钥与改密，Git、S3 分别补真实数据集校验、授权更新和重新打开复用、拒绝及上传边界。未完成 Skill、RPC 主测及三端正式验收，状态仍受阻。
+
+## 5. 2026-12-26 整合主线复验
+
+第 4 轮提交 98a808106a3c9095939e1eca66c363529ded1c5f 整合主线 010e1658ddb275d03e0d641a57e8e1eacb417a56。相对该主线按第 4 轮范围计算的差异摘要为 6b7f05ffd4fe56b8729f8859f0a2ea6283609ade52eb59ae8862b64ded88d077。保留 Core 的 serde_json/raw_value、flate2 测试依赖与分平台凭证适配。cargo check --locked 通过。环境、隔离样本、命令、场景及判断条件沿用第 4 轮。
+
+CFG-01-01、CFG-02-01～04 按上轮命令复验。credential_handoff 7/7，storage_config 25/25，projects 5/5 及独立读回 1/1，App Server official 1/1，均退出 0。临时页面关闭、合成授权读回、无上传与拒绝断言保持通过，Local 切换后两个目标可独立发布。未增加正式验收覆盖。
+
+根目录 pnpm check:repo、pnpm run ci 通过。Rust 结果行共 234 通过、0 失败、10 忽略、5 个零测试目标。TypeScript 32/32，含 Chromium 面板。
+
+## 6. 2026-12-26 默认绑定独立读回
+
+CFG-02-02，关联 CFG-01-01、TEST-01。第 4、5 轮的 binding 对照文件只能说明该文件未变，不能证明默认配置保持原样。本轮删除该对照，补测正式 Local 配置与设备身份。基于 42ffb70e3d4c53c4bb39ce02d0bd9d897e0f36a8，限定 crates 的 git diff --binary 摘要 SHA-256 为 52b280b58a8e609248204633b1385b02ea50f8a47048ddce5cef8d85d2fb54d0。本轮仅调整[凭证测试](../../../crates/macaron-cli/tests/credential_handoff.rs)与文档，测试相对主线共 582 行，生产代码未变。
+
+沿用第 4 轮环境和命令。3 个独立样本各用私有 HOME、CODEX_HOME 和空 Local 目录，以正式二进制执行 `setup --json --storage local --encrypted false --path <目标>`，退出 1 后取本次确认 ID，追加 `--confirm <ID>=save`，退出 0。另起进程读 `setup --json`，完整结果与保存结果一致。凭证操作在继承同组 HOME 和 CODEX_HOME 的独立测试进程执行，启动时核对两个目录。浏览器只接收合成数据，凭证仍使用内存库。
+
+每次操作前后均启动新的 CLI 进程读配置。预期已配置的 Local 数据集及设备身份保持不变。另读 setup.json 的 dataset 与 CLI 的 repository 比对，通过 Device::open 打开 identity 并核对 CLI 的 device。比较 .macaron 全目录相对同一根的路径与文件字节，读回本身也不得改变目录内容。
+
+| 样本 | 操作及实测 |
+|---|---|
+| A · chromium | Chromium 更新、取消、复用、撤销各自前后完整结果一致，4/4 数据集和设备 ID 相符，目录内容不变。取消后内存库仍为更新后的值 |
+| B · no_channel_and_expiry | 交接拒绝、100 ms 期限届满分别读回，2/2 配置、身份及目录内容一致，原授权未变，监听关闭 |
+| C · abrupt_exit | 父进程确认页面端口可连接后强制终止交接进程并等待退出，独立读回 1/1 配置和身份一致，目录内容未变。原端口不可连接，独立监听仍可连接 |
+
+以上 7 组为 3 个用例内的操作断言，不另计测试数。配置建立、确认和状态读回使用正式 CLI，运行交接函数的进程注入测试库和交接通道。未验证真实桌面及系统库。三端业务预期相同，Chromium 仅 Mac 适用。Linux、Windows 本轮未执行，其余缺口沿用第 4 轮。
+
+根目录 pnpm check:repo、pnpm run ci 均通过。Rust 结果行共 234 通过、0 失败、10 忽略、5 个零测试目标，TypeScript 32/32。补测 credential_handoff 7/7、storage_config 25/25、projects 5/5、独立读回子进程 1/1、App Server official 1/1，各命令退出 0。

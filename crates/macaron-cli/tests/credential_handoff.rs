@@ -1,0 +1,453 @@
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[allow(dead_code)]
+#[path = "../src/setup/credentials.rs"]
+mod credentials;
+use credentials::operate;
+use macaron_core::credential::*;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fs,
+    io::Write,
+    net::TcpStream,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::Duration,
+};
+const TTL: Duration = Duration::from_secs(20);
+
+#[cfg(windows)]
+#[path = "support/windows.rs"]
+mod windows;
+struct Home(PathBuf);
+
+fn tree(dir: &std::path::Path) -> HashMap<PathBuf, Vec<u8>> {
+    let mut snapshot = HashMap::new();
+    for item in fs::read_dir(dir).unwrap() {
+        let item = item.unwrap();
+        let path = item.path();
+        if item.file_type().unwrap().is_dir() {
+            snapshot.extend(tree(&path));
+            snapshot.insert(path, vec![]);
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            snapshot.insert(path, bytes);
+        }
+    }
+    snapshot
+}
+
+impl Home {
+    fn new() -> Self {
+        let p = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&p).unwrap();
+        for leaf in ["home", "codex", "target"] {
+            let path = p.join(leaf);
+            fs::create_dir(&path).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            #[cfg(windows)]
+            windows::mode(&path, 0o700);
+        }
+        Self(p)
+    }
+
+    fn cli(&self, options: &[&str], code: i32) -> serde_json::Value {
+        let out = self
+            .command(env!("CARGO_BIN_EXE_macaron"))
+            .args(["setup", "--json"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        assert!(out.stderr.is_empty());
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+    fn configure(&self) {
+        let target = self.0.join("target");
+        let mut args = vec![
+            "--storage",
+            "local",
+            "--encrypted",
+            "false",
+            "--path",
+            target.to_str().unwrap(),
+        ];
+        let preview = self.cli(&args, 1);
+        let answer = format!(
+            "{}=save",
+            preview["confirmations"][0]["id"].as_str().unwrap()
+        );
+        args.extend(["--confirm", &answer]);
+        let saved = self.cli(&args, 0);
+        assert!(self.binding().0 == saved);
+    }
+    fn binding(&self) -> (serde_json::Value, HashMap<PathBuf, Vec<u8>>) {
+        use macaron_core::{identity::Device, local::Local};
+        let dir = self.0.join("home/.macaron");
+        let before = tree(&dir);
+        let state = self.cli(&[], 0);
+        let data = &state["data"];
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["storage"], "local");
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
+        assert!(config["dataset"] == data["repository"] && data["repository"].is_string());
+        let device = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
+        assert!(device.source().id().to_string() == data["device"]);
+        assert!(before == tree(&dir));
+        (state, before)
+    }
+    fn command(&self, program: &str) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.env("HOME", self.0.join("home"))
+            .env("CODEX_HOME", self.0.join("codex"))
+            .env("USERPROFILE", self.0.join("home"));
+        cmd
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+// Only the parent owns cleanup. The operation and every CLI read use the same private roots.
+fn isolated(name: &str, run: impl FnOnce(&Home)) {
+    const MARKER: &str = "CFG02_CONFIGURED_TEST";
+    if let Some(root) = std::env::var_os(MARKER) {
+        let h = std::mem::ManuallyDrop::new(Home(root.into()));
+        assert_eq!(macaron_cli::home_dir().unwrap(), h.0.join("home"));
+        assert_eq!(
+            PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()),
+            h.0.join("codex")
+        );
+        run(&h);
+        return;
+    }
+    let h = Home::new();
+    h.configure();
+    let before = h.binding();
+    let out = h
+        .command(std::env::current_exe().unwrap().to_str().unwrap())
+        .args(["--exact", name, "--include-ignored"])
+        .env(MARKER, &h.0)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "isolated {name} failed"
+    );
+    assert!(before == h.binding());
+}
+#[derive(Default)]
+struct Memory(RefCell<HashMap<String, Vec<u8>>>);
+impl Vault for Memory {
+    fn read(&self, t: &Target) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.borrow().get(t.id()).cloned())
+    }
+    fn write(&self, t: &Target, v: &[u8]) -> Result<()> {
+        self.0.borrow_mut().insert(t.id().into(), v.to_vec());
+        Ok(())
+    }
+    fn remove(&self, t: &Target) -> Result<()> {
+        self.0.borrow_mut().remove(t.id());
+        Ok(())
+    }
+}
+fn git() -> Target {
+    Target::new("git", &["https://example.org/r", "main"]).unwrap()
+}
+fn closed(url: &str) {
+    assert!(TcpStream::connect(&url[7..url.len() - 1]).is_err());
+}
+
+#[test]
+fn unattended() {
+    let h = Home::new();
+    let sink = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    sink.set_nonblocking(true).unwrap();
+    let before = tree(&h.0);
+    for extra in ["", "--credentials"] {
+        let out = h
+            .command(env!("CARGO_BIN_EXE_macaron"))
+            .args(
+                format!(
+                    "setup --storage git --repository http://{}/r --non-interactive --json",
+                    sink.local_addr().unwrap()
+                )
+                .split_whitespace(),
+            )
+            .args(extra.split_whitespace())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(if extra.is_empty() { 1 } else { 2 })
+        );
+        assert!(out.stderr.is_empty());
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["success"], false);
+        if extra.is_empty() {
+            assert_eq!(data["error"], MISSING);
+        }
+    }
+    assert_eq!(
+        sink.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(before == tree(&h.0));
+}
+
+#[test]
+fn no_channel_and_expiry() {
+    isolated("no_channel_and_expiry", no_channel_and_expiry_case);
+}
+fn no_channel_and_expiry_case(h: &Home) {
+    let v = Memory::default();
+    let t = git();
+    v.write(&t, b"old").unwrap();
+    for available in [false, true] {
+        let before = h.binding();
+        let url = RefCell::new(String::new());
+        let r = operate(
+            Maintenance {
+                target: &t,
+                vault: &v,
+                verify: None,
+            },
+            Duration::from_millis(100),
+            |u, g, label| {
+                assert!(label.contains(t.id()) && !u.contains(g));
+                *url.borrow_mut() = u.into();
+                available
+            },
+        );
+        assert!(r
+            .unwrap_err()
+            .contains(if available { "过期" } else { "无法安全" }));
+        closed(&url.borrow());
+        assert!(v.read(&t).unwrap().unwrap() == b"old");
+        assert!(before == h.binding());
+    }
+}
+
+#[test]
+fn scoped_and_verified() {
+    let v = Memory::default();
+    let t = git();
+    let mut m = Maintenance {
+        target: &t,
+        vault: &v,
+        verify: None,
+    };
+    assert_eq!(m.apply(b"update:new"), Err(UNAVAILABLE));
+    m.verify = Some(&|_, v| v == b"new");
+    assert_eq!(m.apply(b"reuse"), Err(MISSING));
+    assert_eq!(m.apply(b"update:new"), Ok(true));
+    assert!(m.apply(b"update:wrong").is_err());
+    assert_eq!(m.apply(b"reuse"), Ok(true));
+    for other in [
+        Target::new("git", &["https://example.org/r", "other"]).unwrap(),
+        Target::new("s3", &["bucket", "region", "", ""]).unwrap(),
+    ] {
+        assert!(v.read(&other).unwrap().is_none());
+    }
+    assert!(Target::new("git", &["https://user@example.org/r", ""]).is_err());
+}
+
+#[test]
+#[ignore = "isolated Chromium"]
+fn chromium() {
+    isolated("chromium", chromium_case);
+}
+fn chromium_case(h: &Home) {
+    let v = Memory::default();
+    let mut parsed = None;
+    assert_eq!(
+        macaron_cli::run(
+            &[
+                "setup",
+                "--credentials",
+                "--storage",
+                "git",
+                "--repository",
+                "https://example.org/r",
+                "--branch",
+                "main",
+                "--json"
+            ],
+            |req| {
+                parsed = Some(credentials::target(&req)?);
+                Ok(())
+            }
+        ),
+        0
+    );
+    let t = parsed.unwrap();
+    assert_eq!(t.id(), git().id());
+    let sample = uuid::Uuid::new_v4().to_string();
+    let url = RefCell::new(String::new());
+    for action in ["update", "cancel", "reuse", "revoke"] {
+        let before = h.binding();
+        let verify = |_: &Target, value: &[u8]| {
+            closed(&url.borrow());
+            value == sample.as_bytes()
+        };
+
+        let r = operate(
+            Maintenance {
+                target: &t,
+                vault: &v,
+                verify: if action == "revoke" {
+                    None
+                } else {
+                    Some(&verify)
+                },
+            },
+            TTL,
+            |u, g, _| {
+                *url.borrow_mut() = u.to_owned();
+                let mut child = h
+                    .command("node")
+                    .arg("../../scripts/tests/credential.mjs")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut input = child.stdin.take().unwrap();
+                input
+                    .write_all(
+                        serde_json::json!([u, g, action, sample])
+                            .to_string()
+                            .as_bytes(),
+                    )
+                    .unwrap();
+                drop(input);
+                let out = child.wait_with_output().unwrap();
+                assert!(
+                    out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
+                    "browser {action}"
+                );
+                true
+            },
+        );
+        closed(&url.borrow());
+        assert!(before == h.binding());
+        if action == "cancel" {
+            assert!(r.unwrap_err().contains("取消"))
+        } else {
+            assert_eq!(r, Ok(action != "revoke"))
+        }
+        assert!(
+            v.read(&t).unwrap().as_deref()
+                == if action == "revoke" {
+                    None
+                } else {
+                    Some(sample.as_bytes())
+                }
+        );
+    }
+}
+
+#[test]
+fn abrupt_exit() {
+    let marker = "CFG02_TEST_CHILD";
+    if let Some(root) = std::env::var_os(marker) {
+        let root = PathBuf::from(root);
+        assert_eq!(macaron_cli::home_dir().unwrap(), root.join("home"));
+        assert_eq!(
+            PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()),
+            root.join("codex")
+        );
+        let t = git();
+        let v = Memory::default();
+        let _ = operate(
+            Maintenance {
+                target: &t,
+                vault: &v,
+                verify: None,
+            },
+            TTL,
+            |u, _, _| {
+                let dir = macaron_cli::home_dir().unwrap();
+                fs::write(dir.join("pending"), u).unwrap();
+                fs::rename(dir.join("pending"), dir.join("url")).unwrap();
+                true
+            },
+        );
+        return;
+    }
+    let h = Home::new();
+    h.configure();
+    let before = h.binding();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut child = h
+        .command(std::env::current_exe().unwrap().to_str().unwrap())
+        .args(["--exact", "abrupt_exit"])
+        .env(marker, &h.0)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..300 {
+        if h.0.join("home/url").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let url = fs::read_to_string(h.0.join("home/url")).unwrap();
+    assert!(TcpStream::connect(&url[7..url.len() - 1]).is_ok());
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    closed(&url);
+    assert!(before == h.binding());
+    assert!(TcpStream::connect(listener.local_addr().unwrap()).is_ok());
+}
+
+#[test]
+fn blocked_store_never_falls_back() {
+    struct Locked;
+    impl Vault for Locked {
+        fn read(&self, _: &Target) -> Result<Option<Vec<u8>>> {
+            Err("locked")
+        }
+        fn write(&self, _: &Target, _: &[u8]) -> Result<()> {
+            Err("locked")
+        }
+        fn remove(&self, _: &Target) -> Result<()> {
+            Err("locked")
+        }
+    }
+    let t = git();
+    let m = Maintenance {
+        target: &t,
+        vault: &Locked,
+        verify: Some(&|_, _| true),
+    };
+    for body in ["update:test", "reuse", "revoke"] {
+        assert_eq!(m.apply(body.as_bytes()), Err("locked"))
+    }
+}
+
+#[test]
+fn encrypted_or_local_without_verifier_is_not_a_credential_target() {
+    for args in [
+        "setup --credentials",
+        "setup --credentials --storage local --path /tmp",
+    ] {
+        assert_eq!(
+            macaron_cli::run(&args.split_whitespace().collect::<Vec<_>>(), |req| {
+                assert!(credentials::target(&req).is_err());
+                Ok(())
+            }),
+            0
+        );
+    }
+}
