@@ -219,7 +219,12 @@ impl Input {
         if self.kind != "create" || !self.saved {
             return Err("请先另存恢复密钥并确认。");
         }
-        let master = Secret::new(random()?);
+        self.enroll_with(id, &Secret::new(random()?))
+    }
+    fn enroll_with(&self, id: Uuid, master: &Secret) -> Result<Vec<u8>> {
+        if self.kind != "create" || !self.saved {
+            return Err(LOCKED);
+        }
         let mut h = Header {
             version: 1,
             encrypted: true,
@@ -233,7 +238,7 @@ impl Input {
             )?,
             tag: [0; 32],
         };
-        h.change(&master, &self.secret)?;
+        h.change(master, &self.secret)?;
         h.bytes()
     }
     pub(crate) fn check(&self, local: &Local, id: Uuid) -> Result<()> {
@@ -391,4 +396,35 @@ mod tests;
 
 pub(crate) fn credential(t: &Target) -> Result<Vec<u8>> {
     STORE.with_borrow(|store| store.read(t)?.ok_or(crate::credential::MISSING))
+}
+
+// The package has no repository address, credential store or session lookup.
+const PACKAGE: &[u8] = b"macaron.sealed.1\n";
+pub(crate) fn wrap_package(input: &Input, raw: &[u8]) -> Option<Vec<u8>> {
+    let id = Uuid::new_v4();
+    let master = Secret::new(random().ok()?);
+    let header = input.enroll_with(id, &master).ok()?;
+    let body = Codec::new(id, &master)
+        .encode("single-package-v1", raw)
+        .ok()?;
+    Some([PACKAGE, &header, b"\n", &body].concat())
+}
+pub(crate) fn unwrap_package(input: &Input, raw: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let fields = raw.strip_prefix(PACKAGE)?;
+    let n = fields.iter().take(2048).position(|b| *b == b'\n')?;
+    let h: Header = serde_json::from_slice(&fields[..n]).ok()?;
+    if h.version != 1
+        || !h.encrypted
+        || h.password.len() != 72
+        || h.recovery.len() != 72
+        || h.bytes().ok()? != fields[..n]
+    {
+        return None;
+    }
+    let key = h.unlock(input).ok()?;
+    Some(Zeroizing::new(
+        Codec::new(h.dataset, &key)
+            .decode("single-package-v1", &fields[n + 1..])
+            .ok()?,
+    ))
 }

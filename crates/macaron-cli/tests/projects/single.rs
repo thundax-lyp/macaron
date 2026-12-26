@@ -647,3 +647,189 @@ fn follow(b: &Machine, imported: &Value, dest: &Value, late: bool) {
     assert_eq!(request.contains("LATER_TWO"), late);
     assert!(!request.contains("PARENT_PRIVATE"));
 }
+
+// SEC-03-05: the title is in the archive but never in the injected messages.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn representation_title() {
+    for first in [true, false] {
+        let tmp = Temp(
+            env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string()),
+        );
+        let (a, mut s, p, sync) = Machine::new(&tmp.0.join("a"));
+        let (b, t, dest, _) = Machine::new(&tmp.0.join("b"));
+        drop(t);
+        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        let id = start(&a, &mut s, &p);
+        turn(&mut s, 21, &id, "SAFE_BODY_SEC");
+        rpc(
+            &mut s,
+            22,
+            "thread/name/set",
+            json!({"threadId":id,"name":"password=TITLE_SYNTHETIC"}),
+        );
+        let mask = || a.confirm(&["backup", "--project", &sync], "mask");
+        let orig = || {
+            a.confirm(
+                &["backup", "--project", &sync, "--redaction", "original"],
+                "original",
+            )
+        };
+        let (o, m) = if first {
+            (orig(), mask())
+        } else {
+            let m = mask();
+            (orig(), m)
+        };
+        assert_eq!(m["results"][0]["maskedCount"], 1);
+        assert_eq!(m["results"][0]["queryOnly"], true);
+        assert_eq!(o["results"][0]["originalVerified"], true);
+        let all = files(&a.store);
+        let manifest = |r: &Value| {
+            all.values()
+                .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
+                .find(|v| v["snapshot"] == r["data"]["snapshotId"] && v["members"].is_array())
+                .unwrap()["members"][0]
+                .clone()
+        };
+        let original = manifest(&o);
+        let masked = manifest(&m);
+        assert!(original["business"].is_array() && original["business"] == masked["business"]);
+        assert!(original["info"].to_string().contains("TITLE_SYNTHETIC"));
+        assert!(masked["info"].to_string().contains("***************"));
+        assert!(masked["original"].is_null() && original["original"].is_object());
+        b.configure(&a.store);
+        b.confirm(
+            &["project", "bind", text(&dest), b.root.to_str().unwrap()],
+            "bind",
+        );
+        let args = [
+            "restore",
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let before = state(&b);
+        let denied = b.run(
+            &[&args[..], &["--snapshot", text(&m["data"]["snapshotId"])]].concat(),
+            1,
+        );
+        assert_eq!(denied["results"][0]["decision"], "queryOnly");
+        assert!(
+            denied["confirmations"].is_null()
+                && b.host_threads().is_empty()
+                && files_for_intent(&b.home).is_empty()
+        );
+        assert!(before == state(&b));
+        let q = b.run(&args, 1);
+        assert_eq!(q["data"]["snapshotId"], o["data"]["snapshotId"]);
+        assert_eq!(q["results"][0]["decision"], "prepare");
+        let done = b.run(
+            &[&args[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+            0,
+        );
+        let item = &done["results"][0];
+        assert_eq!(item["association"], "verified");
+        assert_eq!(item["prepared"], true);
+        let imported = &item["targetThreadId"];
+        b.verify_handoff(&json!({"data":{"operationId":item["preview"]["operationId"],"targetThreadId":imported}}));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let url = observed_fixture(false, Some(tx));
+        let mut reopened = b.start();
+        rpc(
+            &mut reopened,
+            51,
+            "thread/resume",
+            json!({"threadId":imported,"cwd":b.root,"projectId":dest,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        turn(&mut reopened, 52, imported, "SAFE_FOLLOW_UP");
+        drop(reopened);
+        let request = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .to_string();
+        assert_eq!(request.matches("SAFE_BODY_SEC").count(), 1);
+        assert!(!request.contains("TITLE_SYNTHETIC") && !request.contains("***************"));
+        let after = members(&b, &dest);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[text(imported)][1].as_array().unwrap().len(), 1);
+        assert!(after[text(imported)][0]
+            .to_string()
+            .contains("SAFE_FOLLOW_UP"));
+        let receipts = files_for_intent(&b.home);
+        assert!(!receipts.is_empty());
+        turn(&mut s, 23, &id, "LATER_TITLE_BODY");
+        let later = mask();
+        assert_eq!(later["results"][0]["queryOnly"], true);
+        let stopped = b.run(&args, 1);
+        assert_eq!(stopped["data"]["snapshotId"], later["data"]["snapshotId"]);
+        assert!(stopped["confirmations"].is_null());
+        assert!(
+            after == members(&b, &dest)
+                && receipts == files_for_intent(&b.home)
+                && before == state(&b)
+        );
+    }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn representation_inherited_mask() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut s, p, sync) = Machine::new(&tmp.0.join("a"));
+    let parent = start(&a, &mut s, &p);
+    turn(&mut s, 21, &parent, "INHERITED password=REPEATED");
+    let child=rpc(&mut s,22,"thread/fork",json!({"threadId":parent,"cwd":a.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+    turn(&mut s, 23, &parent, "EXCLUDED_PARENT");
+    turn(&mut s, 24, &child, "BRANCH password=REPEATED");
+    drop(s);
+    let saved = a.confirm(&["backup", "--project", &sync], "mask");
+    let file = tmp.0.join("child");
+    let name = file.to_str().unwrap();
+    a.confirm(
+        &[
+            "backup",
+            "--thread",
+            text(&child),
+            "--snapshot",
+            text(&saved["data"]["snapshotId"]),
+            "--output",
+            name,
+        ],
+        "mask",
+    );
+    fs::rename(&a.store, tmp.0.join("detached")).unwrap();
+    let (b, mut t, dest, _) = Machine::new(&tmp.0.join("b"));
+    let read = b.run(&["thread", "read", text(&child), "--source", name], 0);
+    let rows = &read["data"]["records"];
+    assert_eq!(rows.as_array().unwrap().len(), 4);
+    assert!(rows[0].to_string().contains("INHERITED") && rows[2].to_string().contains("BRANCH"));
+    assert_eq!(rows.to_string().matches("********").count(), 2);
+    assert!(
+        !rows.to_string().contains("REPEATED") && !rows.to_string().contains("EXCLUDED_PARENT")
+    );
+    for n in 0..2 {
+        if n == 1 {
+            let local = start(&b, &mut t, &dest);
+            turn(&mut t, 31, &local, "KEEP_LOCAL");
+        }
+        let old = members(&b, &dest);
+        let initial = b.host_threads();
+        assert_eq!(initial.len(), n);
+        assert_eq!(old.len(), n);
+        let ledger = state(&b);
+        let report = b.run(&["restore", "--source", name], 1);
+        assert!(report["data"]["queryOnly"] == true && report["confirmations"].is_null());
+        assert!(initial == b.host_threads() && old == members(&b, &dest));
+        assert!(ledger == state(&b) && files_for_intent(&b.home).is_empty());
+    }
+}

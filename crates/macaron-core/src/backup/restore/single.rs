@@ -51,56 +51,151 @@ fn closure(
     Some(objects)
 }
 
-pub fn export(home: &Path, snapshot: &str, thread: &str, output: &Path) -> Option<Vec<u8>> {
-    let dir = home.join(".macaron");
-    let _guard = lock(&dir).ok()?;
-    let root = configured_root(home)?;
-    if overlap(&root, output) || overlap(&dir, output) {
-        return None;
+pub struct Export<'a> {
+    pub home: &'a Path,
+    pub snapshot: &'a str,
+    pub thread: &'a str,
+    pub output: &'a Path,
+    pub encrypted: bool,
+    pub representation: &'a str,
+}
+impl Export<'_> {
+    pub fn review(
+        &self,
+        key: impl Fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>,
+        answer: Option<(&str, &str)>,
+        dry: bool,
+        prompt: impl FnOnce() -> Option<crate::vault::Input>,
+    ) -> Option<(Value, Option<Vec<u8>>)> {
+        let Self {
+            home,
+            snapshot,
+            thread,
+            output,
+            encrypted,
+            representation,
+        } = *self;
+        let dir = home.join(".macaron");
+        let _guard = lock(&dir).ok()?;
+        let root = configured_root(home)?;
+        if overlap(&root, output) || overlap(&dir, output) {
+            return None;
+        }
+        let r = Replica {
+            root: &root,
+            snapshot,
+            thread,
+        };
+        let v = r.verify(&dir, Purpose::Read)?;
+        let c = offline::scope(&dir, &v.proof.sync)?;
+        let version = &v.proof.version;
+        if c["setup"]["device"] != version.device
+            || c["setup"]["dataset"] != version.dataset
+            || c["project"]["nativeProject"] != v.proof.native
+            || (c["setup"]["encrypted"].as_bool()? && !encrypted)
+        {
+            return None;
+        }
+        let (store, git) = r.open(&dir)?;
+        if git.is_some() {
+            return None;
+        }
+        let scope = Scope {
+            dataset: &version.dataset,
+            device: Uuid::parse_str(&version.device).ok()?,
+            sync_id: &v.proof.sync,
+            native_project: &v.proof.native,
+            threads: &[thread],
+        };
+        let publication = load(&store, &scope, version).ok()?.publication?;
+        let objects = closure(&store, &v.project, &v.member, &v.data)?;
+        let mut member = v.member;
+        if publication == Publication::Mask {
+            member.original = None;
+        }
+        let package = Package {
+            format: "macaron.single.1".into(),
+            proof: v.proof,
+            project: v.project,
+            member,
+            publication,
+            objects,
+        };
+        let bytes = package.encode()?;
+        let mut data = inspect(&bytes)?.report;
+        let choice = if publication == Publication::Original {
+            "original"
+        } else {
+            "mask"
+        };
+        if choice != representation || bytes.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let parent = output.parent()?;
+        let identity = fingerprint(parent).ok()?;
+        let secret = key(
+            &dir,
+            c["uid"].as_u64()?.try_into().ok()?,
+            false,
+            &c["setup"],
+        )?;
+        let binding = tag(
+            &secret,
+            &encode(&(
+                "single-export-v2",
+                &c,
+                output,
+                &identity,
+                &data,
+                encrypted,
+                choice,
+            ))
+            .ok()?,
+        );
+        let token = |time| digest(json!([binding, time]));
+        if encrypted {
+            data["encrypted"] = json!(true);
+            data["plaintext"] = json!(false);
+            data["format"] = json!("macaron.sealed.1");
+            data.as_object_mut()?.remove("sha256");
+        }
+        if publication == Publication::Mask {
+            data["warning"] = json!("遮盖不可逆，遮盖包仅供查询。");
+        }
+        let success = |data: Value| json!({"success":true,"data":data,"dryRun":dry});
+        if dry {
+            return Some((success(data), None));
+        }
+        let stamp = chrono::Utc::now().timestamp();
+        let Some((id, action)) = answer else {
+            let question = if encrypted {
+                "确认导出所选版本及引用图片到独立加密包？"
+            } else {
+                "确认导出所选版本及引用图片到明文包？"
+            };
+            return Some((
+                json!({"success":false,"data":data,"confirmations":[{"id":token(stamp),"choice":choice,"question":question}]}),
+                None,
+            ));
+        };
+        if action != choice || !(0..300).any(|i| token(stamp - i) == id) {
+            return None;
+        }
+        let result = if encrypted {
+            let sealed = crate::vault::wrap_package(&prompt()?, &bytes)?;
+            data["sha256"] = json!(hash(&sealed));
+            sealed
+        } else {
+            bytes
+        };
+        if fingerprint(parent).ok()? != identity
+            || offline::scope(&dir, &package.proof.sync)? != c
+            || r.verify(&dir, Purpose::Read)?.selection != v.selection
+        {
+            return None;
+        }
+        Some((success(data), Some(result)))
     }
-    let r = Replica {
-        root: &root,
-        snapshot,
-        thread,
-    };
-    let v = r.verify(&dir, Purpose::Read)?;
-    let c = offline::scope(&dir, &v.proof.sync)?;
-    let version = &v.proof.version;
-    if c["setup"]["device"] != version.device
-        || c["setup"]["dataset"] != version.dataset
-        || c["project"]["nativeProject"] != v.proof.native
-        || c["setup"]["encrypted"] != false
-    {
-        return None;
-    }
-    let (store, git) = r.open(&dir)?;
-    if git.is_some() {
-        return None;
-    }
-    let scope = Scope {
-        dataset: &version.dataset,
-        device: Uuid::parse_str(&version.device).ok()?,
-        sync_id: &v.proof.sync,
-        native_project: &v.proof.native,
-        threads: &[thread],
-    };
-    let publication = load(&store, &scope, version).ok()?.publication?;
-    let objects = closure(&store, &v.project, &v.member, &v.data)?;
-    let mut member = v.member;
-    if publication == Publication::Mask {
-        member.original = None;
-    }
-    let package = Package {
-        format: "macaron.single.1".into(),
-        proof: v.proof,
-        project: v.project,
-        member,
-        publication,
-        objects,
-    };
-    let bytes = package.encode()?;
-    inspect(&bytes)?;
-    Some(bytes)
 }
 impl Package {
     fn encode(&self) -> Option<Vec<u8>> {
@@ -112,6 +207,16 @@ pub struct Checked {
     items: Value,
     report: Value,
     media: Value,
+}
+pub fn unlock_package(input: &crate::vault::Input, raw: &[u8]) -> Option<Checked> {
+    let bytes = crate::vault::unwrap_package(input, raw)?;
+    let mut pack = inspect(&bytes)?;
+    pack.v.head = ObjectRef::seal(raw);
+    pack.report["sha256"] = json!(hash(raw));
+    pack.report["plaintext"] = json!(false);
+    pack.report["encrypted"] = json!(true);
+    pack.report["format"] = json!("macaron.sealed.1");
+    Some(pack)
 }
 pub fn inspect(raw: &[u8]) -> Option<Checked> {
     let (_, p): (String, Package) = decode(raw).ok()?;
@@ -202,7 +307,8 @@ pub fn inspect(raw: &[u8]) -> Option<Checked> {
     let report = json!({"format":"macaron.single.1","sha256":hash(raw),"threadId":v.member.thread,
         "snapshotId":v.proof.version.snapshot,"projectId":v.proof.sync,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,
         "coverage":[v.member.thread],"records":projected.len(),"resources":media.as_array()?.len(),"original":original,
-        "queryOnly":!original,"nativeHistory":false,"plaintext":true,"remoteChecked":false,
+        "queryOnly":!original,"maskedCount":v.data.masked_count(),"publication":p.publication,"nativeHistory":false,"plaintext":true,"encrypted":false,"remoteChecked":false,
+        "risks":format!("{:?}",risks.counts),
         "riskCount":risks.counts.values().sum::<usize>(),"unchecked":risks.unchecked.values().sum::<usize>()});
     Some(Checked {
         v,
@@ -397,7 +503,7 @@ impl Restore<'_> {
         }
         if answer.is_none() {
             return Some(
-                json!({"success":false,"data":report,"confirmations":[{"id":token(stamp),"choice":"restore","question":"确认包的来源、摘要、目标和明文内容？未核对远端后续变化。"}]}),
+                json!({"success":false,"data":report,"confirmations":[{"id":token(stamp),"choice":"restore","question":"确认包的来源、摘要、目标和解码内容？未核对远端后续变化。"}]}),
             );
         }
         if !(0..300).any(|i| answer == Some((token(stamp - i).as_str(), "restore"))) {

@@ -96,7 +96,16 @@ try {
         ))
     )
         throw Error('scope');
-    if (action === 'create') {
+    const pack = action === 'pack' || action === 'packCancel';
+    const cancel = action === 'cancel' || action === 'packCancel';
+    if (
+        pack &&
+        !(await evaluate(
+            'document.querySelector("button").textContent==="创建独立加密包" && document.body.innerText.includes("不会更改仓库凭证")',
+        ))
+    )
+        throw Error('package scope');
+    if (action === 'create' || pack) {
         await evaluate(`document.querySelector("input").value=${JSON.stringify(value)};
             document.querySelector('section input[type=password]').value=${JSON.stringify(value)};
             document.querySelector("button").click()`);
@@ -107,19 +116,21 @@ try {
         'document.querySelector("input").value=' +
             JSON.stringify(value) +
             ';document.querySelectorAll("button")[' +
-            (action === 'create' || action === 'remember'
-                ? 0
-                : ['update', 'cancel', 'reuse', 'revoke'].indexOf(action)) +
+            (cancel
+                ? 1
+                : pack || action === 'create' || action === 'remember'
+                  ? 0
+                  : ['update', 'cancel', 'reuse', 'revoke'].indexOf(action)) +
             '].click()',
     );
     await until(
         'document.querySelector("[role=status]").textContent.includes("' +
-            (action === 'cancel' ? '已取消' : '已提交') +
+            (cancel ? '已取消' : '已提交') +
             '")',
     );
     if (
         logged ||
-        confirmations !== (action === 'cancel' ? 0 : 1) ||
+        confirmations !== (cancel ? 0 : 1) ||
         !(await evaluate(
             `!localStorage.length && !sessionStorage.length && !document.cookie && !document.querySelector('input').value && !document.body.innerText.includes(${JSON.stringify(value)}) && !document.body.innerText.includes(${JSON.stringify(grant)})`,
         ))

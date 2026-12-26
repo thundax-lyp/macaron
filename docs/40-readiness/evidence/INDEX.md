@@ -2,6 +2,10 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[CFG-03-02 加密包 Mac → Linux](SEC-03-VERIFICATION.md#4-2026-12-27-mac-到-linux-加密包) · 单向离线解锁、损坏拒写与续聊读回。
+
+[同版原文恢复与断源补证](SEC-03-VERIFICATION.md#3-2026-12-27-同版及断源补证) · [原文与遮盖表示](SEC-03-VERIFICATION.md#2-2026-12-27-mac-开发验证) · SEC-01-01～02、SEC-02-01～04、SEC-03-02～05、CFG-03-02 的 Mac Local 复用、授权与加密包断源验证。
+
 [单会话独立包](SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) · SEL-02-01～02、BKP-01-02、SEC-02-03～04 的 macOS 开发验证，含断源、两种导入顺序和遮盖拒写。[部分快照补证](SEL-02-VERIFICATION.md#3-2026-12-27-部分快照补证)核对恢复后单会话 Sync 拒绝。[跨入口去重](SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重)覆盖正式恢复和独立包两种次序。[主线整合复验](SEL-02-VERIFICATION.md#5-2026-12-27-s3-主线整合)包括 S3。
 
 [加密项目与锁定复验](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [项目与新版回执整合](RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · [来源授权与目标状态复验](RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · [RST-01 项目预览和增量恢复](RST-01-VERIFICATION.md) · macOS CLI，关联 RST-02、RST-05 与 SEC-03。删除仅核对计划层。

@@ -7,7 +7,7 @@ type Leaf = (&'static str, &'static str, &'static str);
 const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials vault-action dry-run confirm"),
     ("server", "", "port"),
-    ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
+    ("backup", "", "project thread snapshot output encrypted redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
@@ -189,7 +189,17 @@ impl Request<'_> {
         if self.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
             return false;
         }
-        if has("unlock") && (has("non-interactive") || has("source") || has("output")) {
+        if self.command == "backup"
+            && has("encrypted")
+            && (!has("snapshot") || has("non-interactive"))
+        {
+            return false;
+        }
+        if has("unlock")
+            && (has("non-interactive")
+                || has("output") && !has("snapshot")
+                || self.command == "verify" && !has("source"))
+        {
             return false;
         }
         if !exclusive("project thread")
@@ -296,6 +306,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
                 && matches!(
                     command,
                     "backup"
+                        | "verify"
                         | "restore"
                         | "project bind"
                         | "snapshot list"
@@ -455,7 +466,7 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <唯一根目录>，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask，离线 verify --source <包>。单项目 Local、Git 或 S3：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask [--encrypted true]，离线 verify --source <包>，加密包追加 --unlock。单项目 Local、Git 或 S3：backup --project <sync-id>，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
             "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
             #[cfg(any(unix, windows))]
