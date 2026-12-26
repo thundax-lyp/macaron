@@ -394,6 +394,18 @@ impl<T: Transport> Client<T> {
             true,
         )
     }
+    pub(crate) fn restore_rpc(&self, method: &str, params: Value) -> Reply {
+        let mut conn = self.0.borrow_mut();
+        if !conn.experimental || !conn.caps.inject {
+            return Err(unavailable());
+        }
+        let write = match method {
+            "thread/attachment/list" | "thread/attachmentOwner/list" => false,
+            "thread/resume" | "thread/attachment/add" | "thread/inject_items" => true,
+            _ => return Err(unavailable()),
+        };
+        conn.batch(method, vec![params], write).pop().unwrap()
+    }
     pub(crate) fn inspect(&self, method: &str, params: Value) -> Reply {
         let mut conn = self.0.borrow_mut();
         match method {

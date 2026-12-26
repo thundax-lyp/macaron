@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)与[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)的 macOS CLI 开发断言。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
+仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)、[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)与[第 4 轮](#4-2026-12-26-项目与新版回执整合复验)的 macOS CLI 开发断言。新版回执以第 4 轮为准。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
 
 | 场景 | 层次 | 状态 | 判据与剩余缺口 |
 |---|---|---|---|
@@ -60,3 +60,19 @@
 - 根目录 pnpm run ci 退出 0。Rust 按结果行含子进程 239 通过、0 失败、13 默认忽略，5 个零测试目标同第 2 轮。TypeScript App 9、Web 17、启动器 6 通过，含 Chromium，0 失败。
 - 第 2 轮 release 命令串行复跑 project_hundred、project_plan、restart，3 通过，0 失败，322.30 秒。按第 2 轮 debug 命令复跑其余 projects 6 通过（另两次 reopen 子进程各 1 通过）、local official 1 通过、storage_config 25 通过、credential_handoff chromium 1 通过。与 CI 重叠不累加。
 - 根目录 pnpm check:repo 通过。核对场景和索引，53 项状态仍为 18 项待实现、35 项部分实现，全部受阻。
+
+## 4. 2026-12-26 项目与新版回执整合复验
+
+### 版本与调整
+
+- 8b26aae01b842c23b378d959454bbf6f56be981c 整合 main ec381ec5370b0df642fb8fcb91847e4c7cbf7f90 及项目适配。保留 [RST-03 复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验)的续办、关联与损坏用例。环境同第 2 节，debug macaron SHA-256 为 57e793a26d843fe37c84dcdfcbd39a9dc422600944cf7e507abfe5db36ad5bf0，release 为 11e03218fa7363184b0fdd5a727f2f7ddb21e2e3faced580ceb184bcd4c9e2f6。
+- 第 2、3 轮为旧回执版本观察。新意图以 association 保存原绑定，确认绑定身份和目录头。关联交接完成后，目标端每个成功项有 4 个文件，新增 handed 标记。复核遇已续写目标时须暂停该项，保留目标历史，整批退出 1。旧轮“全部 reused”不再适用。
+
+### 观察与复跑
+
+- RST-01-01～03、SEC-03-05、RST-05-04～05。project_plan 在第 2、3 轮混合样本上核对受限成员、单项写入和回执。唯一获准写入项 association=verified。默认目录和显式同目录的确认 ID 不同，重新确认后复用同一目标。仅破坏测试交接标记时该项 paused、frozen=true、prepared=false，整体退出 1，损坏后的回执集合逐字节不变。RST-05-01 仍限受控计划判断。
+- 根目录 pnpm run ci 退出 0。Rust 按结果行含子进程 241 通过、0 失败、14 默认忽略，零测试目标 5 个同第 2 节。TypeScript 9、17、6 通过，含 Mac Chromium。
+- crates 目录执行 `cargo test -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip project_hundred --test-threads=1`，9 通过，另两个 reopen 子进程各 1 通过。第 2 节 local official、storage_config、credential_handoff chromium 分别 1、25、1 通过。未与 CI 累加。
+- 在 crates 执行 `CARGO_TARGET_DIR=target/rst01final cargo test --release -p macaron-cli --test projects offline::restore:: -- --ignored --test-threads=1`，project_hundred、project_plan、restart、retry_pinned_version_after_publication 4 通过，0 失败，449.18 秒。整合初版尚未补同目录切换和损坏断言时，使用 target/rst01 执行同组 4 通过，不累加。
+- RST-02-01、RST-02-02、RST-02-04。百条样本与第 3 轮的四次目标状态核对均通过。固定旧版未引入第 101 条。补缺和重跑均仅已续写的 1 条冻结，退出 1。其余 99 条关联均验证通过，补缺时仅 1 条新建，重跑 99 条均复用。独立读取新目标归属，21 条新增与分歧历史不变，仓库及目标端其他状态不变。正式 Sync、自动收纳分叉、跨端、动态成员权限及真实删除接入缺口同前。
+- 根目录 pnpm check:repo 通过。复核场景、轮次、链接及两条分支的记录，保留 RST-03、RST-04 和 REL-02 新版证据。

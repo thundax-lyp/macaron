@@ -276,11 +276,13 @@ macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --json
 macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=restore" --json
 ~~~
 
-核对 data 的 dataset、sourceDevice、snapshotId、projectId、targetProject、targetRoot、localCount、skipped 和 warning。localCount 只计宿主两类列表观察数，skipped 是发布时未收录数。results 每项按 threadId 给出 decision。prepare 准备缺项，verifyExisting 复核同版回执，queryOnly、archived、risk、missingOrUnverifiedSource、unsupportedContentOrMapping 分别表示仅查询、归档、风险、来源缺失或无法核验、内容或映射不支持。relationshipUnknown、localMissing、frozen、unverified、targetOrSourceChanged、paused 均不算完成。确认后按 prepared、targetThreadId、reused 核实实际结果。--dry-run 全部合格退出 0，预览不创建目标。待确认、取消、部分跳过或未完成退出 1。取消用 --confirm "$PLAN=cancel"。项目确认不授权阅读。当前无法查询正式删除记录，离线时也未核对其他来源的后续变化。
+核对 data 的 dataset、sourceDevice、snapshotId、projectId、targetProject、targetRoot、localCount、skipped 和 warning。localCount 只计宿主两类列表观察数，skipped 是发布时未收录数。results 每项按 threadId 给出 decision。prepare 准备缺项，verifyExisting 复核同版回执，queryOnly、archived、risk、missingOrUnverifiedSource、unsupportedContentOrMapping 分别表示仅查询、归档、风险、来源缺失或无法核验、内容或映射不支持。relationshipUnknown、localMissing、frozen、unverified、targetOrSourceChanged、paused 均不算完成。确认后按 prepared、targetThreadId、reused 核实实际结果。成功项沿用单项 association 和 listed，已续写、关联不符等失败项按单项回执返回 frozen 和 error。复核未交接目标时可能独占线程补关联，不重复注入。--dry-run 全部合格退出 0，预览不创建目标。待确认、取消、部分跳过或未完成退出 1。取消用 --confirm "$PLAN=cancel"。项目确认不授权阅读。显式选择当前默认目录时，须按本次命令重新确认，项目恢复复用同一目录的已验证目标。当前无法查询正式删除记录，离线时也未核对其他来源的后续变化。
 
 **单线程范围**
 
 仅处理明确单线程的完整纯文本问答。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
+
+正式 Local 单项恢复的 data.operationId 按数据集、来源设备、快照和线程定位。来源目录推进后旧确认失效。原快照及后续可见性仍合格时，重试使用原命令重新确认。成功时 association=verified 表示目标关联及唯一归属均已核验，legacyReadOnly 表示旧回执仅做只读复核。listed=false 表示本次列表未发现，按 ID 读回仍有效，不代表删除。遇写入争用、用户新增、关联冲突或回执不明，退出 1 并报告暂停原因。只允许对有注入成功回执且未交接的新格式目标取得独占后补关联。
 
 当前开发版支持独立明文上下文包。指定私有 HOME、CODEX_HOME 和私有传输目录，以下路径使用绝对路径。仅接收单个原生线程，每轮必须已完成且恰有一条用户文本和一条助手文本，包上限 4 MiB。工具项、图片、混合内容及脱敏查询夹具均不能用于此入口。
 

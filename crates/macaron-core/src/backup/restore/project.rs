@@ -201,9 +201,11 @@ fn blocked(
 }
 
 impl ProjectRestore<'_> {
-    fn item<'a>(&'a self, snapshot: &'a str, thread: &'a str) -> Restore<'a> {
+    fn item<'a>(&'a self, local: &Path, snapshot: &'a str, thread: &'a str) -> Restore<'a> {
         Restore {
-            from_default: self.from_default,
+            // One receipt identity for the configured repository, even when
+            // explicitly selected. The project token still binds the spelling.
+            from_default: self.root == local,
             home: self.home,
             host: self.host,
             map: self.map,
@@ -288,7 +290,7 @@ impl ProjectRestore<'_> {
         for m in &s.members {
             let id = &m.thread;
             let mut result = json!({"threadId":id,"prepared":false});
-            let item = self.item(&v.snapshot, id);
+            let item = self.item(&local, &v.snapshot, id);
             let mut decide = || -> Option<&'static str> {
                 Uuid::parse_str(id).ok()?;
                 if self
@@ -299,7 +301,7 @@ impl ProjectRestore<'_> {
                 }
                 let mut prior = false;
                 for other in versions.iter().filter(|o| o.snapshot != v.snapshot) {
-                    let replica = self.item(&other.snapshot, id).replica;
+                    let replica = self.item(&local, &other.snapshot, id).replica;
                     let path = dir.join(format!("restore-{}", replica.operation_key(other)));
                     prior |= !absent(&path).ok()?;
                 }
@@ -322,7 +324,7 @@ impl ProjectRestore<'_> {
                 };
                 if plan.project != project
                     || plan.binding != binding
-                    || plan.pin[2] != expected_head
+                    || plan.pin != json!([plan.identity, expected_head])
                 {
                     return None;
                 }
@@ -376,7 +378,7 @@ impl ProjectRestore<'_> {
             return Some(report);
         }
         if answers.is_empty() {
-            report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认仅准备合格缺项并核对已有回执？跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
+            report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
             return Some(report);
         }
         let [(answer, choice)] = answers else {
@@ -403,7 +405,7 @@ impl ProjectRestore<'_> {
             });
             let response = current
                 .then(|| {
-                    self.item(&v.snapshot, &member.thread).native(
+                    self.item(&local, &v.snapshot, &member.thread).native(
                         &dir,
                         &[(&permit, "restore")],
                         false,
@@ -411,7 +413,9 @@ impl ProjectRestore<'_> {
                     )
                 })
                 .flatten();
-            if let Some(r) = response.filter(|r| r["success"] == true) {
+            if let Some(r) = response.as_ref().filter(|r| r["success"] == true) {
+                result["association"] = r["data"]["association"].clone();
+                result["listed"] = r["data"]["listed"].clone();
                 result["prepared"] = json!(true);
                 result["targetThreadId"] = r["data"]["targetThreadId"].clone();
                 result["reused"] = r["data"]["reused"].clone();
@@ -419,6 +423,10 @@ impl ProjectRestore<'_> {
                     created.insert(result["targetThreadId"].as_str()?.to_owned());
                 }
             } else {
+                if let Some(r) = response {
+                    result["frozen"] = json!(r["data"]["frozen"] == true);
+                    result["error"] = r["error"].clone();
+                }
                 result["decision"] = json!(if current {
                     "paused"
                 } else {
