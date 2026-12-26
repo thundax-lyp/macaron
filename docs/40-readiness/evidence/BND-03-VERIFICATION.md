@@ -69,3 +69,27 @@ A 从内根的 leaf 发出一轮并正式备份。B 反序提交两对路径，�
 ### 复跑结果
 
 三条宿主命令依次 14、1、3 通过，0 失败；另有 publication::reopen 子进程 1 通过。pnpm run ci 退出 0，Rust 261 通过、0 失败、36 默认忽略，零测试目标仍为第 2 轮列出的 5 个。TypeScript 32 通过、0 跳过。pnpm check:repo 通过，检查本地链接 3110 个。按相对基线非空变更行核算，生产约 586 行、测试约 548 行。
+
+## 4. 2026-12-27 单来源根与非首目标根
+
+### 版本与验证条件
+
+第 1 轮独审 P2，关联 BND-02-01、BND-03-01 和 TEST-04。原候选 `99c7563c319598ade8bd20a653832c3b6e7b7df9`。修复后 crates 树 `e2d91579388b8638fecdc1b77be003ea8b91a4b3`，debug macaron SHA-256 为 `1df982f3879c9c1b72449b4efbdc18f9e978f4cfa067f2668a9a78717c22ab51`。环境与第 2 轮一致，单独创建本轮临时 CODEX_HOME。新增 [root_mapping_nonfirst](../../../crates/macaron-cli/tests/projects/restore.rs)，macOS、Linux 和 Windows 预期相同，本轮仅执行 macOS。
+
+A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项目以 right、left 顺序创建，两根下都建有 nested。先确认完整本机根，再单独确认 src → right。保留源库逐文件对照。进入 crates 运行 `cargo test --locked -p macaron-cli --test projects root_mapping_nonfirst -- --ignored`。
+
+### 失败、修复和独立读回
+
+| 步骤 | 预期与实测 |
+|---|---|
+| 原候选仅加回归用例 | 退出 101，0 通过、1 失败。dry-run 的 mappings 指向 right，targetRoot 却是排序后的首根 left。断言在恢复确认前失败。 |
+| 按唯一来源根查询映射后复跑 | 退出 0，1 通过、0 失败。dry-run 退出 0，待确认预览退出 1。两次均为 targetRoot = mappings[src] = right，targetRoots = [left, right]，线程预览为 right/nested。 |
+| 确认与独立读取 | CLI 退出 0，prepared 为真，reused 为假。新宿主按目标 ID 执行 thread/read，cwd 为 right/nested。 |
+| 省略映射重试 | 新 CLI 仅指定来源同步项目，重复上述两种预览，路径及根集合不变。再次确认退出 0，reused 为真，目标 ID 相同。 |
+| 重启后重开 | 独立宿主仅传 threadId 执行 thread/resume，项目 ID 与 B 的目标相同，cwd 为 right/nested，runtimeWorkspaceRoots 为 [left, right]。源库逐文件相等。 |
+
+修复仅改变单来源根的项目预览取值，完整根集合、实际工作目录选择、同版选择与跨入口去重保持原逻辑。正式验收限制沿用第 3 轮。
+
+### 回归与范围
+
+按第 2 轮三条命令重跑，分别 15、1、3 通过，0 失败。另有 publication::reopen 子进程 1 通过。第一条的 root_mapping 过滤包含新增用例，单项复跑不再计入总数。pnpm run ci 退出 0，Rust 261 通过、0 失败、37 默认忽略，其中新增的宿主用例已单独执行。零测试目标仍为第 2 轮列出的 5 个。TypeScript 32 通过、0 跳过，含 Chromium 面板。pnpm check:repo 通过，本地链接 3114 个。相对派单基线生产约 586 行、测试约 639 行。

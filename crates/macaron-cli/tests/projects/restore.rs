@@ -2779,3 +2779,95 @@ fn root_mapping_clones() {
     let err = m.run(&["project", "bind", &absent, y.to_str().unwrap()], 1);
     assert!(err.to_string().contains("绑定失效"));
 }
+
+// BND-02-01 / BND-03-01: all platforms must report the mapped root, even when
+// the destination project has another authorized root sorting before it.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn root_mapping_nonfirst() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (a, mut src, project, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, mut dst, _, _) = Machine::new(&tmp.0.join("b"));
+    let left = tmp.0.join("left");
+    let right = tmp.0.join("right");
+    let expected = right.join("nested");
+    private_dir(&left.join("nested"));
+    private_dir(&expected);
+    let dest = rpc(
+        &mut dst,
+        2,
+        "project/create",
+        json!({
+            "name":"fixture","roots":[{"path":right},{"path":left}],"idempotencyKey":Uuid::new_v4()
+        }),
+    )["project"]["id"]
+        .clone();
+    drop(dst);
+    let id=rpc(&mut src,2,"thread/start",json!({
+        "projectId":project,"cwd":a.root.join("nested"),"modelProvider":"fixture",
+        "config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}
+    }))["thread"]["id"].clone();
+    turn(&mut src, 3, &id, "NONFIRST");
+    a.confirm(&["backup", "--project", &sync], "mask");
+    drop(src);
+    b.configure(&a.store);
+    let source = a.root.to_str().unwrap();
+    let to = right.to_str().unwrap();
+    b.confirm(
+        &["project", "bind", text(&dest), to, left.to_str().unwrap()],
+        "bind",
+    );
+    b.confirm(
+        &["project", "bind", text(&dest), "--map", source, to],
+        "bind",
+    );
+    let before = files(&a.store);
+    let request = ["restore", "--project", &sync, "--map", &sync, source, to];
+    let execute = |args: &[&str]| {
+        let preview = b.run(&[args, &["--dry-run"]].concat(), 0);
+        let q = b.run(args, 1);
+        for report in [&preview, &q] {
+            let data = &report["data"];
+            assert_eq!(data["targetProject"], dest);
+            assert_eq!(data["targetRoots"], json!([left, right]));
+            assert_eq!(data["mappings"][source], json!(right));
+            assert_eq!(
+                data["targetRoot"], data["mappings"][source],
+                "single source must select the mapped root"
+            );
+            assert_eq!(report["results"][0]["preview"]["cwd"], json!(expected));
+        }
+        let result = b.run(
+            &[args, &["--confirm", &answer(&q, 0, "restore")]].concat(),
+            0,
+        );
+        let row = &result["results"][0];
+        assert_eq!(row["prepared"], true);
+        assert_eq!(row["reused"], args.len() == 3);
+        row["targetThreadId"].clone()
+    };
+    let target = execute(&request);
+    let read = rpc(
+        &mut b.start(),
+        5,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":false}),
+    );
+    assert_eq!(read["thread"]["cwd"], json!(expected));
+    assert_eq!(execute(&request[..3]), target);
+    let resumed = rpc(
+        &mut b.start(),
+        6,
+        "thread/resume",
+        json!({"threadId":target}),
+    );
+    assert_eq!(resumed["thread"]["projectId"], dest);
+    assert_eq!(resumed["thread"]["cwd"], json!(expected));
+    assert_eq!(resumed["runtimeWorkspaceRoots"], json!([left, right]));
+    assert!(before == files(&a.store));
+}

@@ -307,8 +307,8 @@ impl ProjectRestore<'_> {
         let existing = scan(connect()?)?;
         data["targetProject"] = json!(project);
         data["targetRoots"] = row["roots"].clone();
-        if sources.len() == 1 {
-            data["targetRoot"] = row["roots"][0].clone();
+        if let [source] = sources.as_slice() {
+            data["targetRoot"] = json!(mapping.pairs.get(source)?);
         }
         data["localCount"] = json!(existing.len());
         let mut results = Vec::new();

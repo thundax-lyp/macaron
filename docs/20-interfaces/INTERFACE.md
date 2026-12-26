@@ -291,7 +291,7 @@ macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
 
 SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。单根支持简写。首次跨设备恢复须对同一 SYNC 逐根重复 `--map SYNC OLD NEW`。预览核对 data.previousMappings、data.mappings、cwd 和 runtimeWorkspaceRoots。已有映射时可只改一对，其余按来源根保留。正式单线程、完整项目和已发布原文独立包首次交接成功后保存映射。独立包可用 `restore --source <文件> --map SYNC OLD NEW`，多根重复参数。后续相同数据集、来源设备和来源项目可省略映射，仍需确认恢复。核对另一入口已有的关联仅作只读复用，不更新映射。项目绑定与恢复授权分开，改绑不会移动已有线程。来源根外、嵌套根失效、越界及链接路径均暂停。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。读取本机正式库中的指定原文时，同样用上述单会话流程，COPY 指向本机正式库，单独答 grant 后用 thread read 加 --replica 查阅。授权仅覆盖该线程和快照的 CLI 详情，不开放项目列表或 RPC。即使恢复结果未知，仍可重跑原命令，单独回答 offlineRead 项的 revoke。撤权只使该许可和旧答复失效，保留原生写入冻结和关联。
 
-**Local 项目恢复**　省略 --thread 和 --source 时，restore 从当前正式 Local 仓库选唯一来源。--replica 可改用同数据集的绝对目录，--from 选一个来源设备，--snapshot 固定历史版本，与 --from 互斥。--project 按来源同步 ID 限定，逐根 --map 也能指定同一项目。只给项目、设备或副本均可预览来源。加密 Local 需先加入并绑定到当前配置。未启用自动解锁时，预览和每次确认均需 --unlock。锁定或凭证错误时整次拒绝，不回退其他来源。其他设备未映射时退出 1，按 data.sourceRoots 核对全部来源根，单根另有 data.recommendedRoot，再补充已绑定目标。多源歧义、跨库、来源不可用、未完成的最新发布或冲突范围均停止。当前不含归档项目和归档成员。
+**Local 项目恢复**　省略 --thread 和 --source 时，restore 从当前正式 Local 仓库选唯一来源。--replica 可改用同数据集的绝对目录，--from 选一个来源设备，--snapshot 固定历史版本，与 --from 互斥。--project 按来源同步 ID 限定，逐根 --map 也能指定同一项目。只给项目、设备或副本均可预览来源。加密 Local 需先加入并绑定到当前配置。未启用自动解锁时，预览和每次确认均需 --unlock。锁定或凭证错误时整次拒绝，不回退其他来源。其他设备未映射时退出 1，按 data.sourceRoots 核对全部来源根，单根另有 data.recommendedRoot，再补充已绑定目标。项目恢复的 data.targetRoots 列出完整本机授权根集合。单来源根时 data.targetRoot 取 data.mappings 中该来源根对应的目标，即使目标项目另有排序更靠前的根。多源歧义、跨库、来源不可用、未完成的最新发布或冲突范围均停止。当前不含归档项目和归档成员。
 
 ~~~sh
 macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --dry-run --json
