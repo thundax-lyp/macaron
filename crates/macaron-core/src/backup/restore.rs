@@ -72,7 +72,7 @@ struct Verified {
     data: crate::redaction::Opened,
 }
 impl Replica<'_> {
-    fn verify(&self) -> Option<Verified> {
+    fn verify(&self, purpose: Purpose) -> Option<Verified> {
         let root = self.root;
         private(root).ok()?;
         ensure_files(root).ok()?;
@@ -105,9 +105,12 @@ impl Replica<'_> {
         // A later disappearance cannot be interpreted as permission to resurrect.
         for entry in &c.versions[p.generation - 1..] {
             let s = load(&store, &scope, entry).ok()?;
-            if s.project.archived == Some(true)
-                || !s.members.iter().any(|m| m.thread == self.thread)
-            {
+            if !visible(
+                s.project.archived == Some(true),
+                s.members.iter().any(|m| m.thread == self.thread),
+                s.skipped,
+                purpose,
+            ) {
                 return None;
             }
         }
@@ -161,7 +164,7 @@ impl Replica<'_> {
         if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
             return None;
         }
-        let verified = self.verify()?;
+        let verified = self.verify(Purpose::Read)?;
         if verified.selection != auth["selection"] {
             return None;
         }
@@ -182,7 +185,7 @@ impl Replica<'_> {
             p.sync,
             device,
         );
-        (live() && self.verify()?.selection == verified.selection).then_some(report)
+        (live() && self.verify(Purpose::Read)?.selection == verified.selection).then_some(report)
     }
 }
 
@@ -250,31 +253,89 @@ struct Plan {
     sensitive: bool,
     preview: Value,
 }
-fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
-    if !root.is_absolute()
-        || !target.is_absolute()
-        || !cwd.is_absolute()
-        || [root, cwd, target]
-            .iter()
-            .any(|p| p.components().any(|c| matches!(c, Component::ParentDir)))
-    {
+#[derive(Clone, Copy)]
+enum Purpose {
+    Read,
+    Restore,
+}
+
+fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
+    !archived && (present || (matches!(purpose, Purpose::Read) && skipped > 0))
+}
+
+// Parse source paths independently of the destination OS.
+fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
+    if value.contains('\0') {
         return None;
     }
-    let suffix = cwd.strip_prefix(root).ok()?;
-    if !suffix
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)))
+    let unix = value.starts_with('/');
+    let value = if unix {
+        value
+    } else {
+        value.strip_prefix(r"\\?\").unwrap_or(value)
+    };
+    let split = |ch| ch == '/' || (!unix && ch == '\\');
+    let parts: Vec<_> = value.split(split).filter(|s| !s.is_empty()).collect();
+    if !unix {
+        let b = value.as_bytes();
+        let drive =
+            b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && split(b[2] as char);
+        let unc = value.starts_with(r"\\") && parts.len() >= 2 && parts[0] != "?";
+        if !drive && !unc {
+            return None;
+        }
+    }
+    if parts.iter().any(|s| matches!(*s, "." | "..")) {
+        return None;
+    }
+    Some((unix, parts))
+}
+
+fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
+    let (unix, base) = source_parts(root.to_str()?)?;
+    let (cwd_unix, full) = source_parts(cwd.to_str()?)?;
+    if unix != cwd_unix
+        || !target.is_absolute()
+        || target
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
     {
         return None;
     }
     let mut path = target.to_owned();
     fingerprint(&path).ok()?;
-    for part in suffix.components() {
+    for part in full.strip_prefix(base.as_slice())? {
+        if part.contains(['\\', ':']) {
+            return None;
+        }
         path.push(part);
         fingerprint(&path).ok()?;
     }
     Some(path)
 }
+
+fn project_matches(
+    id: &str,
+    roots: &Value,
+    mut fetch: impl FnMut(Option<&str>) -> Option<crate::capture::Candidates>,
+) -> Option<()> {
+    let mut next = None;
+    let mut found = false;
+    loop {
+        let page = fetch(next.as_deref())?;
+        for row in page.items.into_iter().filter(|r| r.id == id) {
+            if found || json!(row.roots) != *roots {
+                return None;
+            }
+            found = true;
+        }
+        next = page.next;
+        if next.is_none() {
+            return found.then_some(());
+        }
+    }
+}
+
 fn digest(value: Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string()))
 }
@@ -292,7 +353,7 @@ impl Restore<'_> {
         {
             return None;
         }
-        let v = self.replica.verify()?;
+        let v = self.replica.verify(Purpose::Restore)?;
         let [source_root] = v.project.roots.as_ref()?.as_slice() else {
             return None;
         };
@@ -381,7 +442,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify()
+                .verify(Purpose::Restore)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
@@ -596,15 +657,9 @@ impl Restore<'_> {
         }
         let mut client = connect()?;
         let verify_project = |client: &Client<T>| {
-            let page = client.projects(self.host.to_str()?, 100, None).ok()?;
-            let projects = page
-                .items
-                .iter()
-                .filter(|r| r.id == p.project)
-                .collect::<Vec<_>>();
-            let [row] = projects.as_slice() else {
-                return None;
-            };
+            project_matches(&p.project, &p.binding["project"]["roots"], |cursor| {
+                client.projects(self.host.to_str()?, 100, cursor).ok()
+            })?;
             if p.proof.version.device == p.binding["setup"]["device"] {
                 let live = client
                     .inspect(
@@ -620,7 +675,7 @@ impl Restore<'_> {
                     return None;
                 }
             }
-            (page.next.is_none() && json!(row.roots) == p.binding["project"]["roots"]).then_some(())
+            Some(())
         };
         verify_project(&client)?;
         let check = |client: &Client<T>, id: &NativeThreadId| {
@@ -720,6 +775,64 @@ pub(super) fn advance(dir: &Path, key: &str) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn all_pages_must_agree_on_one_project() {
+        use crate::capture::{Candidate, Candidates};
+        for (matches, expected) in [
+            (vec![0], true),
+            (vec![100], true),
+            (vec![1, 100], false),
+            (vec![], false),
+        ] {
+            let mut calls = 0;
+            let result = project_matches("target", &json!(["root"]), |cursor| {
+                let (range, next) = match cursor {
+                    None => (0..100, Some("next".into())),
+                    Some("next") => (100..101, None),
+                    _ => panic!("unexpected cursor"),
+                };
+                calls += 1;
+                Some(Candidates {
+                    items: range
+                        .map(|i| Candidate {
+                            id: if matches.contains(&i) {
+                                "target".into()
+                            } else {
+                                i.to_string()
+                            },
+                            name: String::new(),
+                            roots: vec!["root".into()],
+                        })
+                        .collect(),
+                    next,
+                })
+            });
+            assert_eq!(calls, 2);
+            assert_eq!(result.is_some(), expected);
+        }
+        assert!(
+            project_matches("target", &json!(["root"]), |_| Some(Candidates {
+                items: vec![Candidate {
+                    id: "target".into(),
+                    name: String::new(),
+                    roots: vec!["changed".into()]
+                }],
+                next: None
+            }))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn skipped_later_member_does_not_cancel_existing_history_access() {
+        assert!(visible(false, false, 1, Purpose::Read));
+        assert!(!visible(false, false, 1, Purpose::Restore));
+        for purpose in [Purpose::Read, Purpose::Restore] {
+            assert!(!visible(false, false, 0, purpose));
+            assert!(!visible(true, false, 1, purpose));
+            assert!(visible(false, true, 1, purpose));
+        }
+    }
     use super::*;
     #[test]
     fn mapping_requires_the_exact_origin_and_existing_descendants() {
@@ -731,6 +844,28 @@ mod tests {
         let source = base.join("offline");
         let nested = target.join("sub");
         std::fs::create_dir_all(&nested).unwrap();
+        for (root, cwd) in [
+            (r"C:\work", r"C:\work\sub"),
+            (r"\\?\C:\work", "C:/work/sub"),
+            (r"\\server\share", r"\\server\share\sub"),
+            ("/work", "/work/sub"),
+        ] {
+            assert_eq!(
+                mapped(Path::new(root), Path::new(cwd), &target),
+                Some(nested.clone())
+            );
+        }
+        for (root, cwd) in [
+            (r"C:\work", r"D:\work\sub"),
+            (r"C:\work", r"C:\work\..\sub"),
+            (r"C:\work", r"C:\work-other\sub"),
+            ("/work", r"/work/..\sub"),
+            ("/work", "/work/C:/sub"),
+            ("/work", r"C:\work\sub"),
+            (r"C:work", r"C:work\sub"),
+        ] {
+            assert!(mapped(Path::new(root), Path::new(cwd), &target).is_none());
+        }
         assert_eq!(
             mapped(&source, &source.join("sub"), &target),
             Some(nested.clone())

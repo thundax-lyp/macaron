@@ -262,6 +262,8 @@ macaron restore --snapshot "$SNAP" --thread "$ID" --replica "$COPY" --map "$SYNC
 macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
 ```
 
+恢复会核对目标宿主的全部项目页，要求目标 ID 唯一且根目录与绑定一致。来源根和工作目录按来源的 Unix 或 Windows 绝对路径拆分，映射时只把相对后缀逐级追加到本机目标。后续版本有跳过项且缺少该成员时，保留已获准的完整旧版阅读，暂停原生恢复。
+
 SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。也可用单根简写，省略映射时要求原路径已有唯一绑定。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。读取本机正式库中的指定原文时，同样用上述单会话流程，COPY 指向本机正式库，单独答 grant 后用 thread read 加 --replica 查阅。授权仅覆盖该线程和快照的 CLI 详情，不开放项目列表或 RPC。即使恢复结果未知，仍可重跑原命令，单独回答 offlineRead 项的 revoke。撤权只使该许可和旧答复失效，保留原生写入冻结和关联。
 
 仅处理明确单线程的完整纯文本问答。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。

@@ -110,7 +110,7 @@
 | [RST-01](ACCEPTANCE-MATRIX.md#rst-01) | 恢复计划 | RPC | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 固定版本预览和确认，未覆盖 RPC | 比较目标计划、来源版本和实际引入范围 |
 | [RST-02](ACCEPTANCE-MATRIX.md#rst-02) | 目标项目与会话集合 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 同版本专属线程复用，缺通用增量引入 | 核对换机前后成员、时间、重复执行和后续同步 |
 | [RST-03](ACCEPTANCE-MATRIX.md#rst-03) | 归档增量与重试 | Core | 部分实现 | 受阻 | [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [冻结后仍可撤销阅读](evidence/RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)，缺分叉处置 | 复查旧线程、目标映射和新增版本 |
-| [RST-04](ACCEPTANCE-MATRIX.md#rst-04) | 跨端上下文续聊 | Codex | 部分实现 | 受阻 | [加入与切换复验](evidence/RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · Mac 独立宿主重启后续聊，缺 Desktop 与跨平台验证 | 分别核对归档、定位、重启后上下文和三端续写 |
+| [RST-04](ACCEPTANCE-MATRIX.md#rst-04) | 跨端上下文续聊 | Codex | 部分实现 | 受阻 | [PR 62 返修复验](evidence/RST-04-VERIFICATION.md#6-2026-12-26-pr-62-返修复验) · [加入与切换复验](evidence/RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · Mac 独立宿主重启后续聊，缺 Desktop 与跨平台验证 | 分别核对归档、定位、重启后上下文和三端续写 |
 | [RST-05](ACCEPTANCE-MATRIX.md#rst-05) | 逐项恢复资格 | RPC | 待实现 | 受阻 | 无逐项授权、删除及依赖检查 | 核对跳过原因、已有数据、有效后继及重连结果 |
 
 ### SYN 双向同步与冲突处理
