@@ -185,18 +185,21 @@ fn independent_publications_after_switch() {
         (snapshot, data["repository"].clone())
     };
     let (old, _) = publish(&first);
-    let before = tree(&first);
+    let before = Snapshot::capture(&first);
     let journal = dir.join("publication.journal");
     let bytes = fs::read(&journal).unwrap();
     let (new, dataset) = publish(&second);
     assert_ne!(old, new);
-    assert_eq!(fs::read(&journal).unwrap(), bytes);
+    assert!(
+        fs::read(&journal).unwrap() == bytes,
+        "original journal changed"
+    );
     assert!(dir
         .join(format!("publication.journal-{}", dataset.as_str().unwrap()))
         .is_file());
     commit(&site, &first);
     assert_eq!(old, list());
-    assert_eq!(before, tree(&first));
+    assert_eq!(before, Snapshot::capture(&first));
     commit(&site, &second);
     assert_eq!(new, list());
 }
