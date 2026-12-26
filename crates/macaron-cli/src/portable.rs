@@ -137,7 +137,7 @@ fn single(
         "verify" | "thread read" => "source",
         _ => return None,
     };
-    if req.mappings.len() > usize::from(req.command == "restore")
+    if (!req.mappings.is_empty() && req.command != "restore")
         || opts.keys().any(|k| {
             !matches!(*k, "json" | "non-interactive")
                 && !allowed.split_whitespace().any(|a| a == *k)

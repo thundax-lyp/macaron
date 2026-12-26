@@ -279,7 +279,7 @@ fn single_pack_versions() {
                 imported = restored["data"]["targetThreadId"].clone();
             }
             assert_eq!(restored["data"]["targetThreadId"], imported);
-            let retry = b.confirm(&args, "restore");
+            let retry = b.confirm(&args[..3], "restore");
             assert_eq!(retry["data"]["reused"], true);
             assert_eq!(retry["data"]["targetThreadId"], imported);
             if i == 0 {

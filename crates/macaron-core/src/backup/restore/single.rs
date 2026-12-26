@@ -423,7 +423,7 @@ impl Restore<'_> {
         }
         let target = || self.target(&dir, &read_setup(&dir.join("setup.json")).ok()?, v);
         let selected = target()?;
-        let (cwd, project, binding, host, _) = &selected;
+        let (cwd, project, binding, host, mapping) = &selected;
         let _cwd = lock(cwd).ok()?;
         let key = digest(json!(["single-v1", origin.dataset, v.member.thread]));
         let path = dir.join(format!("single-{key}"));
@@ -492,10 +492,16 @@ impl Restore<'_> {
                 source,
                 pack.report,
                 (cwd, project, binding, host),
+                mapping.previous,
+                mapping.pairs,
                 intent,
                 previous
             ]))
         };
+        report["cwd"] = json!(cwd);
+        report["runtimeWorkspaceRoots"] = binding["project"]["roots"].clone();
+        report["mappings"] = json!(mapping.pairs);
+        report["previousMappings"] = mapping.previous["pairs"].clone();
         report["targetProject"] = json!(project);
         report["newThread"] = json!(fresh && peer.is_null());
         if dry {
@@ -608,6 +614,10 @@ impl Restore<'_> {
         }
         if read_setup(&receipt).ok()? != result {
             return None;
+        }
+        if !self.map.is_empty() {
+            current(&client)?;
+            mapping.save(&dir)?;
         }
         report["targetThreadId"] = json!(id.0);
         report["reused"] = json!(!fresh);

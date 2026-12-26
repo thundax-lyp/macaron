@@ -2364,8 +2364,56 @@ fn root_mapping() {
     let endpoint = responder();
     let id=rpc(&mut src,21,"thread/start",json!({"cwd":original,"projectId":ap,"runtimeWorkspaceRoots":[outer,inner],"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut src, 22, &id, "BND_SOURCE");
+    let ordinary = outer.join("ordinary");
+    private_dir(&ordinary);
+    let mut others = vec![];
+    for (index, path) in [&outer, &ordinary].into_iter().enumerate() {
+        let n = 40 + index as u64 * 2;
+        let source=rpc(&mut src,n,"thread/start",json!({"cwd":path,"projectId":ap,"runtimeWorkspaceRoots":[outer,inner],"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}))["thread"]["id"].clone();
+        turn(&mut src, n + 1, &source, "BND_OTHER");
+        others.push(source)
+    }
     let snap =
         a.confirm(&["backup", "--project", text(&sync)], "mask")["data"]["snapshotId"].clone();
+    let original_snap = a.confirm(
+        &[
+            "backup",
+            "--project",
+            text(&sync),
+            "--redaction",
+            "original",
+        ],
+        "original",
+    )["data"]["snapshotId"]
+        .clone();
+    let out = tmp.0.join("exports");
+    private_dir(&out);
+    let file = out.join("one.bin");
+    let name = file.to_str().unwrap();
+    a.confirm(
+        &[
+            "backup",
+            "--thread",
+            text(&id),
+            "--snapshot",
+            text(&original_snap),
+            "--output",
+            name,
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    a.confirm(
+        &[
+            "backup",
+            "--project",
+            text(&sync),
+            "--offline-read",
+            "grant",
+        ],
+        "grant",
+    );
     let archive = files(&a.store);
     drop(src);
     drop(dst);
@@ -2380,8 +2428,11 @@ fn root_mapping() {
     ];
     let map = ["--map", text(&sync), y, r, "--map", text(&sync), x, l];
     let args = [&base[..], &map].concat();
+    let setup = b.run(&["setup"], 0);
+    let state = || target_state(&b, text(&setup["data"]["repository"]));
+    let baseline = state();
     b.run(&base, 1);
-    b.run(&[&base[..], &map[4..]].concat(), 1);
+    assert!(b.run(&[&base[..], &map[4..]].concat(), 1)["confirmations"].is_null());
     assert!(b.run(&args, 1)["confirmations"].is_null());
     assert!(!expected.exists());
     #[cfg(unix)]
@@ -2390,6 +2441,7 @@ fn root_mapping() {
         assert!(b.run(&args, 1)["confirmations"].is_null());
         fs::remove_file(&expected).unwrap();
     }
+    assert!(baseline == state() && files_for_intent(&b.home).is_empty());
     private_dir(&expected);
     let q = b.run(&args, 1);
     assert_eq!(q["data"]["cwd"], json!(expected));
@@ -2400,9 +2452,20 @@ fn root_mapping() {
     b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
     assert!(!left.exists());
     fs::rename(&lost, &left).unwrap();
+    assert!(baseline == state() && files_for_intent(&b.home).is_empty());
+    let read = a.run(&["thread", "read", text(&id), "--snapshot", text(&snap)], 0);
+    assert!(read.to_string().contains("BND_SOURCE"));
     let (tx, rx) = std::sync::mpsc::channel();
-    let url = observed_fixture(true, Some(tx));
-    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let url = command_fixture(
+        true,
+        Some(tx),
+        if cfg!(windows) {
+            "Copy-Item probe.txt actual.txt; Get-Content actual.txt"
+        } else {
+            "/bin/cp probe.txt actual.txt && /bin/cat actual.txt"
+        },
+    );
+    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let restored = b.confirm(&args, "restore");
     let target = &restored["data"]["targetThreadId"];
     let retry = b.confirm(&base, "restore");
@@ -2417,8 +2480,28 @@ fn root_mapping() {
     );
     assert_eq!(resumed["thread"]["cwd"], json!(expected));
     assert_eq!(resumed["runtimeWorkspaceRoots"], json!([left, right]));
-    turn(&mut restarted, 24, target, "BND_RETURN");
+    // The product starts read-only. Authorize the synthetic tool for this turn only.
+    rpc(
+        &mut restarted,
+        24,
+        "turn/start",
+        json!({"threadId":target,"input":[{"type":"text","text":"BND_RETURN"}],"sandboxPolicy":{"type":"workspaceWrite","writableRoots":[right],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}}),
+    );
+    loop {
+        let frame = restarted.receive().unwrap();
+        if frame["method"] == "turn/completed" && frame["params"]["threadId"] == *target {
+            assert_eq!(frame["params"]["turn"]["status"], "completed");
+            break;
+        }
+    }
     let seen = rx.try_iter().map(|v| v.to_string()).collect::<String>();
+    assert_eq!(
+        fs::read_to_string(expected.join("actual.txt")).unwrap(),
+        "BND_ACTUAL_LEAF"
+    );
+    for wrong in [&left, &right, &left.join("inner/leaf")] {
+        assert!(!wrong.join("actual.txt").exists())
+    }
     assert!(seen.contains("BND_ACTUAL_LEAF") && seen.contains("BND_SOURCE"));
     drop(restarted);
     let backup = [
@@ -2462,7 +2545,7 @@ fn root_mapping() {
     let (c, mut host, _, _) = Machine::new(&tmp.0.join("third"));
     let first = tmp.0.join("first");
     let second = tmp.0.join("second");
-    private_dir(&first);
+    private_dir(&first.join("ordinary"));
     private_dir(&second.join("leaf"));
     let cp = create(&mut host, vec![&first, &second]);
     drop(host);
@@ -2484,15 +2567,65 @@ fn root_mapping() {
         two,
     ];
     let project = c.confirm(&request, "restore");
-    assert_eq!(project["results"][0]["prepared"], true);
     let restarted = c.confirm(&request[..3], "restore");
+    let find = |report: &Value, source: &Value| {
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["threadId"] == *source)
+            .unwrap()
+            .clone()
+    };
+    for (source, path) in [
+        (&id, second.join("leaf")),
+        (&others[0], first.clone()),
+        (&others[1], first.join("ordinary")),
+    ] {
+        let row = find(&project, source);
+        assert_eq!(row["prepared"], true);
+        let retry = find(&restarted, source);
+        assert_eq!(retry["targetThreadId"], row["targetThreadId"]);
+        assert_eq!(retry["preview"]["cwd"], json!(path));
+        let resumed = rpc(
+            &mut c.start(),
+            62,
+            "thread/resume",
+            json!({"threadId":row["targetThreadId"]}),
+        );
+        assert_eq!(resumed["thread"]["cwd"], json!(path));
+        assert_eq!(resumed["runtimeWorkspaceRoots"], json!([first, second]));
+    }
+    let (d, mut host, _, _) = Machine::new(&tmp.0.join("fourth"));
+    let dp = create(&mut host, vec![&first, &second]);
+    drop(host);
+    d.confirm(&["project", "bind", text(&dp), one, two], "bind");
+    let pack = [
+        "restore",
+        "--source",
+        name,
+        "--map",
+        text(&sync),
+        x,
+        one,
+        "--map",
+        text(&sync),
+        y,
+        two,
+    ];
+    assert!(d.run(&pack[..3], 1)["confirmations"].is_null());
+    assert!(d.run(&pack[..7], 1)["confirmations"].is_null());
+    let initial = d.confirm(&pack, "restore");
+    let retry = d.confirm(&pack[..3], "restore");
     assert_eq!(
-        restarted["results"][0]["targetThreadId"],
-        project["results"][0]["targetThreadId"]
+        retry["data"]["targetThreadId"],
+        initial["data"]["targetThreadId"]
     );
+    assert_eq!(retry["data"]["reused"], true);
+    assert_eq!(retry["data"]["cwd"], json!(second.join("leaf")));
     assert_eq!(
-        restarted["results"][0]["preview"]["cwd"],
-        json!(second.join("leaf"))
+        retry["data"]["previousMappings"],
+        initial["data"]["mappings"]
     );
     assert!(archive == files(&a.store));
     let old = rpc(
@@ -2621,6 +2754,26 @@ fn root_mapping_clones() {
     assert_eq!(reload(1), saved[1]);
     assert_eq!(reload(2), saved[2]);
     fs::rename(gone, x).unwrap();
+    assert_eq!(reload(0), updated);
+    let offline = Command::new(binary())
+        .env_clear()
+        .env("HOME", &m.home)
+        .env("CODEX_HOME", &m.host)
+        .env("PATH", "")
+        .current_dir(&m.home)
+        .args([
+            "project",
+            "bind",
+            text(id),
+            x.to_str().unwrap(),
+            y.to_str().unwrap(),
+            z.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(offline.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&offline.stdout).contains("无法核验项目"));
     assert_eq!(reload(0), updated);
     let absent = Uuid::new_v4().to_string();
     let err = m.run(&["project", "bind", &absent, y.to_str().unwrap()], 1);
