@@ -84,6 +84,7 @@ fn request(device: &Device, expected: Option<u64>) -> Request<'_> {
 }
 fn history(id: &str, tail: &str) -> History {
     let mut h = History {
+        raw_entries: None,
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!({"id":id,"projectId":"project"}),
@@ -1402,3 +1403,6 @@ fn denied_after_first_seal_preserves_unpublished_catalog() {
     );
     assert_eq!(before, dir.files());
 }
+
+#[path = "backup/effective.rs"]
+mod effective;

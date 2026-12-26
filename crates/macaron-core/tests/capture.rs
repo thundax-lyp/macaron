@@ -616,3 +616,22 @@ fn untrusted_transport_never_handshakes() {
     }
     assert!(Client::connect_capture(Remote).is_err());
 }
+
+// 0.180.0 paginated thread/list omits a fork parent reported by thread/read.
+#[test]
+fn paginated_fork_requires_stable_read_lineage() {
+    let mut rows = twice();
+    for scan in rows.chunks_mut(sample().len()) {
+        scan[17]["data"][0]["forkedFromId"] = Value::Null;
+    }
+    let projects = Client::connect_capture(rpc(rows.clone()))
+        .unwrap()
+        .capture(SELECTED)
+        .unwrap();
+    assert_eq!(
+        projects[1].threads[0].metadata["forkedFromId"],
+        "after-revert"
+    );
+    rows[17]["data"][0]["forkedFromId"] = json!("different");
+    rejected(rows, Gap::Changed);
+}

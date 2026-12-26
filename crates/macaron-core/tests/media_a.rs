@@ -39,6 +39,7 @@ pub fn history(items: Value) -> History {
         .map(|item| json!({"turnId":"t","item":item,"sourceKey":"k"}))
         .collect();
     History {
+        raw_entries: None,
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!({"id":"A"}),

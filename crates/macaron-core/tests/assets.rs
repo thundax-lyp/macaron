@@ -31,6 +31,7 @@ fn history(thread: &str, groups: Vec<Value>) -> History {
         turns.push(json!({"id":id,"items":items}));
     }
     History {
+        raw_entries: None,
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!({"id":thread}),

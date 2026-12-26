@@ -78,6 +78,7 @@ fn sample(items: &[Value]) -> History {
         .map(|i| json!({"turnId":TURN,"item":i}))
         .collect();
     History {
+        raw_entries: None,
         verification: Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!({"id":"-a","projectId":"p"}),

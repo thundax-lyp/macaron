@@ -64,6 +64,7 @@ fn before_write() {
         .map(|i| json!({"turnId":"t","item":i}))
         .collect();
     let history = capture::History {
+        raw_entries: None,
         verification: capture::Verification::BidirectionalPages,
         archived: Some(false),
         metadata: json!(null),

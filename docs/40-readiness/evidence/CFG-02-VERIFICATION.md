@@ -93,3 +93,11 @@ Mac 开发补证，关联 CFG-01-01、CFG-02-01～04 和 TEST-01、TEST-02、TES
 - `cargo test --locked -p macaron-app-server --test local -- --ignored --exact official` 1/1。
 
 [新增用例](../../../crates/macaron-cli/tests/credential_handoff.rs)中 6 项非浏览器用例三端预期相同，Linux、Windows 未执行。Chromium 仅 Mac 适用。三端仍需隔离真实系统库与原生桌面、无浏览器宿主及异常退出实测。CFG-03 补加密、解锁、恢复密钥与改密，Git、S3 分别补真实数据集校验、授权更新和重新打开复用、拒绝及上传边界。未完成 Skill、RPC 主测及三端正式验收，状态仍受阻。
+
+## 5. 2026-12-26 整合主线复验
+
+第 4 轮提交 98a808106a3c9095939e1eca66c363529ded1c5f 整合主线 010e1658ddb275d03e0d641a57e8e1eacb417a56。相对该主线按第 4 轮范围计算的差异摘要为 6b7f05ffd4fe56b8729f8859f0a2ea6283609ade52eb59ae8862b64ded88d077。保留 Core 的 serde_json/raw_value、flate2 测试依赖与分平台凭证适配。cargo check --locked 通过。环境、隔离样本、命令、场景及判断条件沿用第 4 轮。
+
+CFG-01-01、CFG-02-01～04 按上轮命令复验。credential_handoff 7/7，storage_config 25/25，projects 5/5 及独立读回 1/1，App Server official 1/1，均退出 0。临时页面关闭、合成授权读回、无上传与拒绝断言保持通过，Local 切换后两个目标可独立发布。未增加正式验收覆盖。
+
+根目录 pnpm check:repo、pnpm run ci 通过。Rust 结果行共 234 通过、0 失败、10 忽略、5 个零测试目标。TypeScript 32/32，含 Chromium 面板。

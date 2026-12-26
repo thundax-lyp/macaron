@@ -124,16 +124,20 @@ pub fn reopen(
 // A hit spanning independently serialized fields has no single raw interval.
 fn check_fragments(record: &Record) -> Result<(), Skip> {
     let item = record.event.get("item").unwrap_or(&record.event);
-    if item["type"] != "userMessage" {
-        return Ok(());
-    }
-    let parts = item["content"].as_array().ok_or(Skip::Unsupported)?;
+    let (parts, kind) = match item["type"].as_str() {
+        Some("userMessage") => (&item["content"], "text"),
+        Some("functionCallOutput") if !item["output"].is_string() => {
+            (&item["output"], "input_text")
+        }
+        _ => return Ok(()),
+    };
+    let parts = parts.as_array().ok_or(Skip::Unsupported)?;
     if parts.len() < 2 {
         return Ok(());
     }
     let mut text = String::new();
     let mut covered = Vec::new();
-    for part in parts.iter().filter(|p| p["type"] == "text") {
+    for part in parts.iter().filter(|p| p["type"] == kind) {
         let fragment = part["text"].as_str().ok_or(Skip::Unsupported)?;
         let base = text.len();
         covered.extend(

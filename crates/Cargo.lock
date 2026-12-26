@@ -797,6 +797,7 @@ dependencies = [
  "base64",
  "chrono",
  "dbus",
+ "flate2",
  "hostname",
  "image",
  "keyring",
