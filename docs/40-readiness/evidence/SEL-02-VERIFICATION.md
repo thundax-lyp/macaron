@@ -8,7 +8,7 @@
 
 | 场景编号 | 实测范围 | 验收状态 | 待补 |
 |---|---|---|---|
-| SEL-02-01 | 单成员和共享图片、断源核验与重复引入 | 受阻 | 三端，工具混合历史及更大包 |
+| SEL-02-01 | 单成员和共享图片、断源核验与[跨入口去重](#4-2026-12-27-跨入口去重) | 受阻 | 三端，工具混合历史及更大包 |
 | SEL-02-02 | [部分项目恢复后拒绝 Sync](#3-2026-12-27-部分快照补证)，核对所有成员 | 受阻 | 三端正式验收 |
 | BKP-01-02 | 改名、追加、两版导出与两种顺序 | 受阻 | 三端，安全追加未实现 |
 | SEC-02-03 | 同机遮盖版和续写后重试 | 受阻 | 三端，其他入口 |
@@ -75,3 +75,19 @@ cargo test --locked -p macaron-cli --test projects offline::restore::media_round
 结论为 SEL-02-02 Mac 开发断言通过。未验证 Linux、Windows 或完整项目级 Sync，三端正式验收仍受阻。
 
 本轮根目录 pnpm check:repo、pnpm run ci 均退出 0。Rust 257 通过、0 失败、25 忽略，5 组零测试同第 2 节。TypeScript 9、17、6 通过，0 失败。调试 CLI SHA-256 与第 2 节一致。
+
+## 4. 2026-12-27 跨入口去重
+
+首轮独审 P1 成立。73c904e0c9f270a6338be2f2da47cc261804b790 的正式与独立包回执键不同，切换入口时可能重复创建。返修后 crates 树 8453181c9fe1fa5f32d336121bf75a9c150190e4。相对 31d1c612 生产 768 行、测试 777 行，合计 1545。保持第 2 节隔离环境、版本及验收边界。SEL-02-01、TEST-09 新增[双向样本 both](../../../crates/macaron-cli/tests/projects/single.rs)。
+
+- 首次交叉测试在续写 resume 收到 -32600，重复一次仍失败。补齐隔离目标的回环模型配置后通过。先单跑第 3 节的 single_pack_versions，再按第 2 节四条命令和 `cargo test --locked -p macaron-cli --test projects offline::restore::project_plan -- --ignored --exact` 复验。最终五条命令分别 2、3、1、1、1 通过，0 失败，过滤 22、20、22、22、22。
+- 同一发布者、同一早版共享图线程。两组目标分别预置一条无关会话。正式路径为 restore --thread T --snapshot V --replica A，包路径为 restore --source FILE，均映射 S OLD NEW。CLI 各次请求确认退出 1。将 CLI 确认交给相同 Core 执行入口，通过包装官方 stdio Transport 计数，不保存帧内容。确认阶段核对 Core 结果，未用进程退出码替代 RPC 计数。
+
+| 顺序 | 确认前与确认后 | 重连、续写及拒写 |
+|---|---|---|
+| 正式后独立包 | newThread 从 true 到 false。第二次 success、reused 为真，目标 ID 相同，association=verified。累计 start 1、inject_items 1 | 重启续写请求仅一份前缀和预期图片，无父尾及晚版新增。再次导入 success=false，累计仍各 1 |
+| 独立包后正式 | 同一组两次返回同一目标 ID，首次新建，后次复用且唯一关联已核实。累计 start 1、inject_items 1 | 重启后核对同样的上下文，正式恢复重试 success=false，累计仍各 1 |
+
+两组交叉成功前后、续写后拒写前后分别比较项目分页成员、线程轮次、原生关联、配置和两类回执。续写后各有原成员和新增目标各 1，原成员未变，目标关联各 1，设备基线始终缺失。仅证明同版可核实目标的双向去重；缺少联合摘要的既有回执不跨入口猜测复用，仍需保留原目标。三端正式验收未执行。
+
+本轮调试 CLI SHA-256 为 a838327835728081ee667bb50529d6a82bbaafda823623d3a8790bb079e1521a。pnpm check:repo 与 pnpm run ci 退出 0。Rust 257 通过、25 忽略、5 组零测试同第 2 节，TypeScript 9、17、6 通过，均 0 失败。

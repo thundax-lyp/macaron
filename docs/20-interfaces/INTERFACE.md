@@ -315,7 +315,7 @@ macaron restore --source "$FILE" --map "$SYNC" "$OLD" "$NEW" --confirm "$IMPORT_
 
 verify 和 thread read 不需要仓库或宿主。核对 format 为 macaron.single.1、coverage 仅含该 ID、snapshotId、projectId、original、queryOnly、records、resources 和 sha256。通过可信渠道独立比对摘要。包内校验无法认证发布者。thread read 会输出正文和资源，只在可信终端查看。遮盖版本使用 mask 导出及确认，queryOnly=true，恢复退出 1，不提问、不写入。不能用 original 提升遮盖版资格。
 
-目标需已有唯一项目绑定。SYNC 为包内项目同步 ID，OLD 和 NEW 为来源根和目标根。原路径匹配时可省略映射。导出和恢复各自退出 1 请求确认，五分钟内沿用原参数答复。仅支持逐轮用户文本或图片与助手文本配对的完整原文。原图缺失、无法隔离、校验失败或恢复风险未排除时暂停。成功按 targetThreadId、association、prepared 和 reused 读回。listed=false 时可按 ID 读取。已包含旧版时核对目标并记版本回执。不能安全追加、出现分叉或本机新增时退出 1，不推断已补入。不核对远端后续变化，不推进同步基线。
+目标需已有唯一项目绑定。SYNC 为包内项目同步 ID，OLD 和 NEW 为来源根和目标根。原路径匹配时可省略映射。导出和恢复各自退出 1 请求确认，五分钟内沿用原参数答复。仅支持逐轮用户文本或图片与助手文本配对的完整原文。原图缺失、无法隔离、校验失败或恢复风险未排除时暂停。成功按 targetThreadId、association、prepared 和 reused 读回。listed=false 时可按 ID 读取。已包含旧版时核对目标并记版本回执。同版在正式恢复和包导入之间切换时，先核对 newThread。已有另一入口的可验证回执则只读复核关联，成功返回 reused=true。旧回执缺少跨入口凭据、写入未决或目标改变时暂停，保留原回执。不能安全追加、出现分叉或本机新增时退出 1，不推断已补入。不核对远端后续变化，不推进同步基线。
 
 **旧版纯文本上下文包**
 

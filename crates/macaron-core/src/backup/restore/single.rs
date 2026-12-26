@@ -231,6 +231,59 @@ impl Checked {
 }
 
 impl Restore<'_> {
+    // Both callers hold the same configuration, host and project locks.
+    // Null means no trace. Partial, pre-binding or conflicting records freeze.
+    pub(super) fn peer(
+        &self,
+        dir: &Path,
+        v: &VersionRef,
+        cross: &str,
+        formal: bool,
+    ) -> Option<Value> {
+        let key = digest(json!(["single-v1", v.dataset, self.replica.thread]));
+        let path = if formal {
+            dir.join(format!("restore-{}", self.replica.operation_key(v)))
+        } else {
+            dir.join(format!("single-{key}"))
+        };
+        let done = path.with_extension(if formal { "handed" } else { &v.snapshot });
+        let created = path.with_extension("created");
+        let ready = path.with_extension("ready");
+        if absent(&path).ok()? {
+            for p in [done, created, ready] {
+                absent(&p).ok()?.then_some(())?;
+            }
+            return Some(Value::Null);
+        }
+        let intent = read_setup(&path).ok()?;
+        if intent["cross"] != cross {
+            return None;
+        }
+        let id = read_setup(&created).ok()?;
+        Uuid::parse_str(id.as_str()?).ok()?;
+        if id == self.replica.thread {
+            return None;
+        }
+        let pair = json!([intent, id]);
+        let payload = digest(pair.clone());
+        let success = read_setup(&ready).ok()?;
+        let complete = read_setup(&done).ok()?;
+        let owner = if formal {
+            if success != pair || complete != payload || intent["v"] != 2 {
+                return None;
+            }
+            Uuid::parse_str(intent["key"].as_str()?).ok()?.to_string()
+        } else {
+            if success != json!({"target":id,"payload":payload})
+                || complete != json!([success, intent["sha256"]])
+            {
+                return None;
+            }
+            key
+        };
+        Some(json!([id, owner, payload]))
+    }
+
     pub fn import<T: Transport>(
         &self,
         pack: &Checked,
@@ -279,6 +332,17 @@ impl Restore<'_> {
             host,
             fingerprint(cwd).ok()?
         ]);
+        let cross = digest(json!([
+            [v.proof, binding, host, identity[5], v.member.thread],
+            pack.items
+        ]));
+        let lookup = || self.peer(&dir, origin, &cross, true);
+        let Some(peer) = lookup() else {
+            return pause("正式恢复未完成或来源、目标与回执不符。");
+        };
+        if !peer.is_null() && !fresh {
+            return pause("两个入口均有记录，请核对原目标。");
+        }
         let history = v
             .data
             .query()
@@ -292,7 +356,7 @@ impl Restore<'_> {
             {
                 return None;
             }
-            json!({"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
+            json!({"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
         } else {
             let old = read_setup(&path).ok()?;
             if old["identity"] != identity || absent(&ready).ok()? {
@@ -318,6 +382,7 @@ impl Restore<'_> {
                 time,
                 self.map,
                 "single-restore",
+                peer,
                 source,
                 pack.report,
                 selected,
@@ -326,7 +391,7 @@ impl Restore<'_> {
             ]))
         };
         report["targetProject"] = json!(project);
-        report["newThread"] = json!(fresh);
+        report["newThread"] = json!(fresh && peer.is_null());
         if dry {
             return Some(json!({"success":true,"data":report,"dryRun":true}));
         }
@@ -343,7 +408,8 @@ impl Restore<'_> {
         }
         let current = |cli: &Client<T>| {
             ensure_file(source).ok()?;
-            if target()? != selected
+            if lookup()? != peer
+                || target()? != selected
                 || ObjectRef::seal(&std::fs::read(source).ok()?) != v.head
                 || fingerprint(cwd).ok()? != identity[5]
             {
@@ -354,19 +420,15 @@ impl Restore<'_> {
             })
         };
         let mut client = connect()?;
-        if fresh {
-            // A missing local intent cannot overrule a surviving native association.
-            let owners = client
-                .restore_rpc(
-                    "thread/attachmentOwner/list",
-                    json!({"attachmentType":"macaron.restore.v2","identityKey":key,"limit":1}),
-                )
-                .ok()?;
-            if owners["data"] != json!([]) || owners.get("nextCursor") != Some(&Value::Null) {
-                return pause("目标已有原生关联或归属不明，请核对回执。");
-            }
+        if fresh && !unclaimed(&client, &key).unwrap_or(false) {
+            return pause("目标已有原生关联或归属不明，请核对回执。");
         }
         current(&client)?;
+        if !peer.is_null() {
+            let result = reuse(&client, &peer, project, cwd, report);
+            current(&client)?;
+            return result.or_else(|| pause("正式恢复的目标或关联无法核实，暂停导入。"));
+        }
         let check = |cli: &Client<T>, id: &NativeThreadId, owned| {
             current(cli)?;
             let t = cli.read(id).ok()?;
@@ -445,6 +507,43 @@ impl Restore<'_> {
         report["prepared"] = json!(true);
         Some(json!({"success":true,"data":report}))
     }
+}
+
+// Missing files cannot overrule a surviving single-package association.
+pub(super) fn unclaimed<T: Transport>(client: &Client<T>, key: &str) -> Option<bool> {
+    let owners = client
+        .restore_rpc(
+            "thread/attachmentOwner/list",
+            json!({"attachmentType":"macaron.restore.v2","identityKey":key,"limit":1}),
+        )
+        .ok()?;
+    Some(owners["data"] == json!([]) && owners.get("nextCursor") == Some(&Value::Null))
+}
+
+pub(super) fn reuse<T: Transport>(
+    client: &Client<T>,
+    peer: &Value,
+    project: &str,
+    cwd: &Path,
+    mut data: Value,
+) -> Option<Value> {
+    let id = NativeThreadId(peer[0].as_str()?.into());
+    let link = recovery::Link {
+        id: &id,
+        key: peer[1].as_str()?,
+        payload: peer[2].as_str()?.into(),
+    };
+    let t = client.read(&id).ok()?;
+    if !recovery::unchanged(&t["thread"], &id, project, cwd, false) || !link.inspect(client)? {
+        return None;
+    }
+    data["listed"] = json!(recovery::listed(client, &id)?);
+    data["association"] = json!("verified");
+    data["targetThreadId"] = json!(id.0);
+    data["prepared"] = json!(true);
+    data["reused"] = json!(true);
+    data["discovery"] = json!("readById");
+    Some(json!({"success":true,"data":data}))
 }
 
 #[cfg(test)]

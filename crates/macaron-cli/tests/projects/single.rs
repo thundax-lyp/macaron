@@ -204,6 +204,7 @@ fn single_pack_versions() {
         }
         assert_eq!(content.contains("LATER_TWO"), path == &late);
     }
+    both(&a, &sync, &id, text(&first["data"]["snapshotId"]), &early);
     assert!(before == files(&a.store));
     fs::rename(&a.store, tmp.0.join("detached")).unwrap();
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
@@ -297,25 +298,7 @@ fn single_pack_versions() {
                 fs::rename(&paused, ready).unwrap();
             }
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let url = observed_fixture(false, Some(tx));
-        let mut reopened = b.start();
-        rpc(
-            &mut reopened,
-            51,
-            "thread/resume",
-            json!({"threadId":imported,"projectId":dest,"cwd":b.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
-        );
-        turn(&mut reopened, 52, &imported, "FOLLOW_UP");
-        drop(reopened);
-        let request = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .to_string();
-        assert!(request.contains(PNG));
-        assert_eq!(request.matches("PREFIX_SEL").count(), 1);
-        assert_eq!(request.contains("LATER_TWO"), n == 0);
-        assert!(!request.contains("PARENT_PRIVATE"));
+        follow(&b, &imported, &dest, n == 0);
         let after = members(&b, &dest);
         assert_eq!(after[text(&existing)], initial[text(&existing)]);
         assert_eq!(after.len(), initial.len() + 1);
@@ -537,4 +520,130 @@ fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &str) {
     assert!(before == state(&b));
     assert!(operations == files_for_intent(&b.home));
     assert!(storage == files(&a.store));
+}
+
+// macOS/Linux/Windows: CLI confirmation + instrumented official RPC transport.
+use macaron_core::{
+    backup::restore::{single::inspect, Replica, Restore},
+    provider::Client,
+};
+struct Counted<'a>(StdioServer, &'a std::cell::Cell<[u32; 2]>);
+impl Transport for Counted<'_> {
+    fn send(&mut self, v: Value) -> std::io::Result<()> {
+        let mut n = self.1.get();
+        n[0] += u32::from(v["method"] == "thread/start");
+        n[1] += u32::from(v["method"] == "thread/inject_items");
+        self.1.set(n);
+        self.0.send(v)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.0.receive()
+    }
+    fn close(&mut self) {
+        self.0.close()
+    }
+}
+fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path) {
+    let pack = inspect(&fs::read(file).unwrap()).unwrap();
+    for first in [true, false] {
+        let (b, mut s, p, _) = Machine::new(&file.with_extension(first.to_string()));
+        fs::write(b.host.join("config.toml"),format!("model_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        let keep = start(&b, &mut s, &p);
+        turn(&mut s, 70, &keep, "OTHER");
+        drop(s);
+        let before = members(&b, &p);
+        let _ = state(&b);
+        let old = a.root.to_str().unwrap();
+        let new = b.root.to_str().unwrap();
+        let calls = std::cell::Cell::new([0; 2]);
+        let connect = || {
+            Client::connect_restore(Counted(
+                StdioServer::spawn(&b.program, &b.host).ok()?,
+                &calls,
+            ))
+            .ok()
+        };
+        let apply = |formal| {
+            let map = ["--map", sync, old, new];
+            let args = if formal {
+                [
+                    &[
+                        "restore",
+                        "--thread",
+                        text(id),
+                        "--snapshot",
+                        snap,
+                        "--replica",
+                        a.store.to_str().unwrap(),
+                    ][..],
+                    &map,
+                ]
+                .concat()
+            } else {
+                [&["restore", "--source", file.to_str().unwrap()][..], &map].concat()
+            };
+            let q = b.run(&args, 1);
+            assert_eq!(q["data"]["newThread"], calls.get() == [0, 0]);
+            let token = (text(&q["confirmations"][0]["id"]), "restore");
+            let req = Restore {
+                home: &b.home,
+                host: &b.host,
+                from_default: false,
+                map: Some((sync, Some(old), new)),
+                replica: Replica {
+                    thread: text(id),
+                    snapshot: snap,
+                    root: if formal { &a.store } else { file },
+                },
+            };
+            let report = if formal {
+                req.execute(&[token], false, connect)
+            } else {
+                req.import(&pack, Some(token), false, connect)
+            }
+            .unwrap();
+            assert_eq!(calls.get(), [1, 1]);
+            report
+        };
+        let initial = apply(first);
+        assert_eq!(initial["success"], true);
+        let target = &initial["data"]["targetThreadId"];
+        let snapshot = || (state(&b), files_for_intent(&b.home), members(&b, &p));
+        let saved = snapshot();
+        let retry = apply(!first);
+        assert_eq!(retry["success"], true);
+        assert_eq!(retry["data"]["targetThreadId"], *target);
+        assert_eq!(retry["data"]["reused"], true);
+        assert_eq!(retry["data"]["association"], "verified");
+        assert!(saved == snapshot());
+        follow(&b, target, &p, false);
+        let changed = snapshot();
+        assert_eq!(changed.2.len(), before.len() + 1);
+        assert_eq!(changed.2[text(&keep)], before[text(&keep)]);
+        assert_eq!(changed.2[text(target)][1].as_array().unwrap().len(), 1);
+        assert_eq!(apply(!first)["success"], false);
+        assert!(changed == snapshot());
+    }
+}
+
+fn follow(b: &Machine, imported: &Value, dest: &Value, late: bool) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = observed_fixture(false, Some(tx));
+    let mut reopened = b.start();
+    rpc(
+        &mut reopened,
+        51,
+        "thread/resume",
+        json!({"threadId":imported,"projectId":dest,"cwd":b.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+    );
+    turn(&mut reopened, 52, imported, "FOLLOW_UP");
+    drop(reopened);
+    let request = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap()
+        .to_string();
+    assert!(request.contains(PNG));
+    assert_eq!(request.matches("PREFIX_SEL").count(), 1);
+    assert_eq!(request.contains("LATER_TWO"), late);
+    assert!(!request.contains("PARENT_PRIVATE"));
 }

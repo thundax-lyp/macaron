@@ -697,9 +697,20 @@ impl Restore<'_> {
             fingerprint(&p.cwd).ok()?,
             self.replica.thread
         ]);
+        let cross = digest(json!([association, p.items]));
+        let lookup = || self.peer(dir, &p.proof.version, &cross, false);
+        let Some(peer) = lookup() else {
+            return Some(frozen());
+        };
+        if !peer.is_null() {
+            if !fresh {
+                return Some(frozen());
+            }
+            data["newThread"] = json!(false);
+        }
         let pin = &p.identity;
         let intent = if fresh {
-            json!({"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
+            json!({"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
@@ -730,6 +741,7 @@ impl Restore<'_> {
         data["readGranted"] = json!(granted);
         let token = digest(json!([
             "restore-v2",
+            peer,
             operation,
             (!fresh).then_some(&intent),
             p.pin,
@@ -746,7 +758,9 @@ impl Restore<'_> {
         let mut questions = vec![
             json!({"id":token,"subject":"restore","question":"确认来源设备和版本，并在已绑定项目准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
-        if !fresh {
+        if !peer.is_null() {
+            questions[0]["question"] = json!("只读复核独立包已准备的同版目标和关联？");
+        } else if !fresh {
             questions[0]["question"] = json!(if legacy {
                 "确认只读复核旧回执和原目标？"
             } else {
@@ -824,6 +838,31 @@ impl Restore<'_> {
             Some(())
         };
         verify_project(&client)?;
+        current()?;
+        if lookup()? != peer {
+            return Some(frozen());
+        }
+        if !peer.is_null() {
+            let result = single::reuse(&client, &peer, &p.project, &p.cwd, data);
+            current()?;
+            if lookup()? != peer {
+                return Some(frozen());
+            }
+            return result.or_else(|| Some(frozen()));
+        }
+        if fresh
+            && !single::unclaimed(
+                &client,
+                &digest(json!([
+                    "single-v1",
+                    p.proof.version.dataset,
+                    self.replica.thread
+                ])),
+            )
+            .unwrap_or(false)
+        {
+            return Some(frozen());
+        }
         let pause = |reason: &str| json!({"success":false,"error":reason,"data":{"operationId":operation,"frozen":true,"prepared":false}});
         let check = |client: &Client<T>, id: &NativeThreadId, owned: bool| {
             let thread = &client.read(id).ok()?["thread"];
