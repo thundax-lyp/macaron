@@ -97,6 +97,8 @@ pub struct Receipt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
     Intent,
+    /// Unresolved Git operation, bound to its exact pre-push observation.
+    GitIntent(Hash),
     Unknown,
     Failed,
     Rejected,
@@ -151,7 +153,7 @@ impl History {
             let key: Hash = record[1..33].try_into().unwrap();
             let identity: Hash = record[33..65].try_into().unwrap();
             let version: Hash = record[65..97].try_into().unwrap();
-            if record[0] != 4 && version != [0; 32] {
+            if !matches!(record[0], 4 | 5) && version != [0; 32] {
                 return Err(Error::Corrupt);
             }
             let point = match record[0] {
@@ -160,11 +162,13 @@ impl History {
                 2 => Point::Failed,
                 3 => Point::Rejected,
                 4 => Point::Published(version),
+                5 => Point::GitIntent(version),
                 _ => return Err(Error::Corrupt),
             };
             match (h.entries.get(&key), point) {
-                (None, Point::Intent) => (),
-                (Some((id, Point::Intent)), p) if *id == identity && p != Point::Intent => (),
+                (None, Point::Intent | Point::GitIntent(_)) => (),
+                (Some((id, Point::Intent | Point::GitIntent(_))), p)
+                    if *id == identity && !matches!(p, Point::Intent | Point::GitIntent(_)) => {}
                 (Some((id, Point::Unknown)), Point::Published(_)) if *id == identity => (),
                 _ => return Err(Error::Corrupt),
             }
@@ -184,6 +188,10 @@ impl History {
         let mut record = [0; SIZE];
         record[0] = match p {
             Point::Intent => 0,
+            Point::GitIntent(base) => {
+                record[65..97].copy_from_slice(&base);
+                5
+            }
             Point::Unknown => 1,
             Point::Failed => 2,
             Point::Rejected => 3,
@@ -227,6 +235,15 @@ impl Journal {
         lookup: impl FnOnce(&str) -> Option<Receipt>,
         publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
+        Self::run_at(path, i, None, lookup, publish)
+    }
+    pub(crate) fn run_at(
+        path: &Path,
+        i: &Intent,
+        git_base: Option<Hash>,
+        lookup: impl FnOnce(&str) -> Option<Receipt>,
+        publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
+    ) -> Result<Outcome, Error> {
         let mut file = File::options().read(true).append(true).open(path)?;
         file.try_lock().map_err(|_| Error::Busy)?;
         let mut h = History::read(&mut file)?;
@@ -250,7 +267,11 @@ impl Journal {
                 }
                 return Ok(Outcome::Reused(r.version));
             }
-            None => h.append(&mut file, i, Point::Intent)?,
+            None => h.append(
+                &mut file,
+                i,
+                git_base.map_or(Point::Intent, Point::GitIntent),
+            )?,
         }
         let mut version = [0; 32];
         let result = WriteAttempt::default().run(|| {
@@ -259,6 +280,8 @@ impl Journal {
         });
         let (point, outcome) = match result {
             Ok(()) => (Point::Published(version), Ok(Outcome::Published(version))),
+            // Keep the durable Git observation until a fresh, authoritative read.
+            Err(Failure::Unknown(_)) if git_base.is_some() => return Err(Error::Unknown),
             Err(Failure::Unknown(_)) => (Point::Unknown, Err(Error::Unknown)),
             Err(Failure::Failed(_)) => (Point::Failed, Err(Error::Failed)),
             Err(Failure::Rejected(_)) => (Point::Rejected, Err(Error::Rejected)),
@@ -292,6 +315,14 @@ impl Journal {
         versions: &[crate::objects::VersionRef],
         answer: Option<&str>,
     ) -> Result<Recovery, Error> {
+        Self::reconcile_at(path, versions, answer, |_, _| false)
+    }
+    pub(crate) fn reconcile_at(
+        path: &Path,
+        versions: &[crate::objects::VersionRef],
+        answer: Option<&str>,
+        confirmed_absent: impl Fn(Hash, &str) -> bool,
+    ) -> Result<Recovery, Error> {
         let mut recovery = Recovery::default();
         let ticket = answer.map(|s| Hash::from(Sha256::digest(s.as_bytes())));
         let mut file = File::options().read(true).append(true).open(path)?;
@@ -316,10 +347,15 @@ impl Journal {
             if point == Point::Rejected {
                 continue;
             }
-            let v = versions
-                .iter()
-                .find(|v| v.snapshot == snapshot)
-                .ok_or(Error::Unknown)?;
+            let Some(v) = versions.iter().find(|v| v.snapshot == snapshot) else {
+                if let Point::GitIntent(base) = point {
+                    if confirmed_absent(base, &snapshot) {
+                        resolved.push((intent, Point::Rejected));
+                        continue;
+                    }
+                }
+                return Err(Error::Unknown);
+            };
             if ticket == Some(key) {
                 recovery.receipt = Some(snapshot.clone());
                 recovery.repaired = !matches!(point, Point::Published(_));
@@ -332,14 +368,14 @@ impl Journal {
                     return Err(Error::IdentityMismatch)
                 }
                 Point::Published(_) => (),
-                _ => resolved.push((intent, v.manifest.sha256)),
+                _ => resolved.push((intent, Point::Published(v.manifest.sha256))),
             }
         }
         if seen.len() != versions.len() {
             return Err(Error::IdentityMismatch);
         }
-        for (i, hash) in resolved {
-            h.append(&mut file, &i, Point::Published(hash))?;
+        for (i, point) in resolved {
+            h.append(&mut file, &i, point)?;
         }
         recovery.epoch = h.chain;
         Ok(recovery)

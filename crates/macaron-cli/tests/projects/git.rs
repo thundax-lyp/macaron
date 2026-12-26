@@ -77,12 +77,46 @@ fn git_restore() {
     for (i, msg) in ["FIRST_RST", "SECOND_RST"].into_iter().enumerate() {
         turn(&mut s, 3 + i as u64, &id, msg);
         let pending = a.run(&backup, 1);
-        let token = answer(&pending, 0, "mask");
+        let mut token = answer(&pending, 0, "mask");
+        let journal = a.home.join(".macaron").join(format!(
+            "publication.journal-{}",
+            text(&dataset["repository"])
+        ));
+        if i == 0 {
+            token = interrupt_before_push(&a, &repo.0, &tmp.0, &journal, &backup, &token);
+        }
         let confirmed = [&backup[..], &["--confirm", &token]].concat();
         let r = a.run(&confirmed, 0);
+        if i == 1 {
+            // Simulate a process loss after the ref is updated, before the
+            // final journal frame is durable. A new process must find this batch.
+            let bytes = fs::read(&journal).unwrap();
+            assert_eq!(bytes[bytes.len() - 129], 4);
+            fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
+        }
         let again = a.run(&confirmed, 0);
         assert_eq!(again["data"]["snapshotId"], r["data"]["snapshotId"]);
         assert_eq!(again["data"]["changed"], false);
+        for report in [&r, &again] {
+            assert_eq!(report["data"]["storage"], "git");
+            assert!(report["data"]["offlineRead"].is_null());
+        }
+        let terminal = Command::new(binary())
+            .env_clear()
+            .env("PATH", a.program.parent().unwrap())
+            .env("HOME", &a.home)
+            .env("CODEX_HOME", &a.host)
+            .current_dir(&a.home)
+            .args(&confirmed)
+            .output()
+            .unwrap();
+        let message = String::from_utf8(terminal.stdout).unwrap();
+        assert!(
+            terminal.status.success()
+                && message.contains("Git 备份")
+                && !message.contains("--offline-read")
+                && !message.contains("本地备份")
+        );
         let snap = text(&r["data"]["snapshotId"]).to_owned();
         assert_eq!(r["data"]["published"], true);
         assert_eq!(
@@ -217,4 +251,83 @@ fn setup_rechecks_before_writing() {
     assert_eq!(git(&dir.0, &["rev-parse", "main"]), foreign);
     assert_eq!(git(&dir.0, &["rev-list", "--count", "main"]), "1");
     assert!(!m.home.join(".macaron").exists());
+}
+
+fn interrupt_before_push(
+    a: &Machine,
+    repo: &Path,
+    base: &Path,
+    journal: &Path,
+    backup: &[&str],
+    token: &str,
+) -> String {
+    let tip = git(repo, &["rev-parse", "main"]);
+    let initial = git(repo, &["ls-tree", "-r", "main"]);
+    let disconnected = base.join("unavailable.git");
+    let submission = [backup, &["--confirm", token]].concat();
+    std::thread::scope(|scope| {
+        let child = scope.spawn(|| a.run(&submission, 1));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        while !fs::metadata(journal).is_ok_and(|m| m.len() >= 129) {
+            assert!(!child.is_finished() && std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        fs::rename(repo, &disconnected).unwrap();
+        let out = child.join().unwrap();
+        assert!(text(&out["error"]).contains("回执未确认"));
+    });
+    let pending = fs::read(journal).unwrap();
+    assert_eq!(pending[pending.len() - 129], 5);
+    assert!(a.run(&submission, 1)["confirmations"].is_null());
+    assert_eq!(fs::read(journal).unwrap(), pending);
+    // A different tip is inconclusive even if it has exactly the same tree.
+    // Serve a second private bare store temporarily, without rewinding either.
+    private_dir(repo);
+    git(
+        repo,
+        &["init", "--bare", "--template=", "--initial-branch=main"],
+    );
+    git(
+        repo,
+        &[
+            "fetch",
+            "--no-tags",
+            disconnected.to_str().unwrap(),
+            "refs/heads/main",
+        ],
+    );
+    let tree = git(repo, &["rev-parse", "FETCH_HEAD^{tree}"]);
+    let changed = git(
+        repo,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@localhost",
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-m",
+            "advanced",
+        ],
+    );
+    git(repo, &["update-ref", "refs/heads/main", &changed]);
+    let blocked = a.run(&submission, 1);
+    assert!(text(&blocked["error"]).contains("暂停发布") && blocked["confirmations"].is_null());
+    assert_eq!(fs::read(journal).unwrap(), pending);
+    assert_eq!(git(repo, &["rev-parse", "main"]), changed);
+    fs::rename(repo, base.join("advanced.git")).unwrap();
+    fs::rename(&disconnected, repo).unwrap();
+    assert_eq!(git(repo, &["rev-parse", "main"]), tip);
+    assert_eq!(git(repo, &["ls-tree", "-r", "main"]), initial);
+    assert_eq!(initial.lines().count(), 2);
+    assert!(initial.lines().all(|l| l.contains("repository/")));
+    let retry = answer(&a.run(&submission, 1), 0, "mask");
+    assert_ne!(retry, token);
+    let resolved = fs::read(journal).unwrap();
+    assert_eq!(resolved[resolved.len() - 129], 3);
+    assert_eq!(git(repo, &["rev-list", "--count", "main"]), "1");
+    assert_eq!(git(repo, &["ls-tree", "-r", "main"]), initial);
+    retry
 }

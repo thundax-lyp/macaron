@@ -228,6 +228,16 @@ impl Selection<'_> {
         }
         current()?;
         let missing = absent(&journal).ok()?;
+        // The journal already commits to the batch identity (and snapshot).
+        // Retain the exact physical parent as independent negative evidence.
+        let git_base = git.as_ref().map(|g| {
+            tag(
+                &comparison,
+                json!(["git-parent-v1", target, dataset, id, sync, native, g.base])
+                    .to_string()
+                    .as_bytes(),
+            )
+        });
         let recovery = if missing {
             if !versions.is_empty() {
                 return None;
@@ -235,7 +245,19 @@ impl Selection<'_> {
             crate::journal::Recovery::default()
         } else {
             ensure_file(&journal).ok()?;
-            Journal::reconcile(&journal, &versions, ticket).ok()?
+            match Journal::reconcile_at(&journal, &versions, ticket, |parent, snapshot| {
+                git_base == Some(parent)
+                    && matches!(store.get(&restore::marker(snapshot)), Err(Storage::Missing))
+                    && git.as_ref().is_some_and(|g| g.still_current())
+            }) {
+                Ok(r) => r,
+                Err(crate::journal::Error::Unknown) if git.is_some() => {
+                    return Some(
+                        json!({"success":false,"error":"无法确认原 Git 批次，已暂停发布。"}),
+                    )
+                }
+                Err(_) => return None,
+            }
         };
         // A lost post-CAS acknowledgement can leave a confirmed, published
         // version without its replica locator. Repair only an exact journal replay.
@@ -260,6 +282,9 @@ impl Selection<'_> {
                 "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
                 "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
+            if git.is_some() {
+                result["data"]["storage"] = json!("git");
+            }
             if saved.skipped != 0 {
                 result["error"] = json!("已核实原快照，部分会话未保存。请重新预览。")
             }
@@ -462,9 +487,10 @@ impl Selection<'_> {
                 File::open(&journal).ok()?.sync_all().ok()?;
             }
             ensure_file(&journal).ok()?;
-            let publication = Journal::run(
+            let publication = Journal::run_at(
                 &journal,
                 &intent,
+                git_base,
                 |_| None,
                 |_| {
                     current().ok_or_else(|| Failure::Rejected(String::new()))?;
@@ -556,6 +582,9 @@ impl Selection<'_> {
         current()?;
         let ok = version.is_some() && p.skipped.is_empty();
         let mut report = json!({"success":ok,"results":results,"data":{"projectId":sync,"projects":1,"threads":threads.len(),"maskedCount":total,"redacted":total>0,"published":changed,"changed":changed,"snapshotId":version.as_ref().map(|v|&v.snapshot),"manifest":version.as_ref().map(|v|&v.manifest),"skipped":p.skipped.len(),"complete":false,"enumeration":"unknown"}});
+        if git.is_some() {
+            report["data"]["storage"] = json!("git");
+        }
         if !ok {
             report["error"] = json!("部分或全部会话未备份，请检查历史与媒体。")
         }

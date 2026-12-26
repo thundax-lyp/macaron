@@ -267,7 +267,12 @@ fn chromium() {
 }
 // Isolated Git smart HTTP endpoint. Serve the credential probe from a real
 // empty bare repository. Reject wrong values without issuing a challenge.
-fn git_server(h: &Home, sample: String) -> (String, std::thread::JoinHandle<()>) {
+fn git_server(
+    h: &Home,
+    sample: String,
+    anonymous: &'static str,
+    requests: usize,
+) -> (String, std::thread::JoinHandle<()>) {
     use std::io::{BufRead, BufReader};
     let dir = h.0.join("store.git");
     assert!(h
@@ -281,7 +286,7 @@ fn git_server(h: &Home, sample: String) -> (String, std::thread::JoinHandle<()>)
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/store.git", listener.local_addr().unwrap());
     let job = std::thread::spawn(move || {
-        for _ in 0..5 {
+        for _ in 0..requests {
             let (mut conn, _) = listener.accept().unwrap();
             let lines = BufReader::new(&conn)
                 .lines()
@@ -289,12 +294,20 @@ fn git_server(h: &Home, sample: String) -> (String, std::thread::JoinHandle<()>)
                 .take_while(|v| !v.is_empty())
                 .collect::<Vec<_>>();
             assert!(lines[0].starts_with("GET /store.git/info/refs?service=git-upload-pack "));
-            if !lines
-                .iter()
-                .any(|l| l == &format!("Authorization: Bearer {sample}"))
+            let anon = !lines.iter().any(|l| l.starts_with("Authorization:"));
+            if anon && anonymous == "drop" {
+                continue;
+            }
+            if !(anon && anonymous == "200")
+                && !lines
+                    .iter()
+                    .any(|l| l == &format!("Authorization: Bearer {sample}"))
             {
-                conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
-                    .unwrap();
+                let code = if anon { anonymous } else { "403" };
+                conn.write_all(
+                    format!("HTTP/1.1 {code} Denied\r\nContent-Length: 0\r\n\r\n").as_bytes(),
+                )
+                .unwrap();
                 continue;
             }
             let out = Command::new("git")
@@ -320,7 +333,7 @@ fn git_server(h: &Home, sample: String) -> (String, std::thread::JoinHandle<()>)
 }
 fn chromium_case(h: &Home) {
     let sample = uuid::Uuid::new_v4().to_string();
-    let (repository, server) = git_server(h, sample.clone());
+    let (repository, server) = git_server(h, sample.clone(), "403", 5);
     let v = Memory::default();
     let mut parsed = None;
     assert_eq!(
@@ -596,4 +609,36 @@ fn encrypted_page() {
         assert!(store.0.borrow().is_empty());
     });
     assert!(tree(&root) == data && tree(&home.join(".macaron")) == state);
+}
+
+// Same expectations on macOS, Windows and Linux; no real system vault.
+#[test]
+fn git_anonymous_probe() {
+    for status in ["503", "drop", "200", "401", "403"] {
+        let h = Home::new();
+        let sample = uuid::Uuid::new_v4().to_string();
+        let (url, server) = git_server(&h, sample.clone(), status, 2);
+        let endpoint = macaron_core::git::Endpoint::new(&url, "main").unwrap();
+        let t = Target::new("git", &[&url, "main"]).unwrap();
+        let vault = Memory::default();
+        vault.write(&t, b"previous").unwrap();
+        let m = Maintenance {
+            target: &t,
+            vault: &vault,
+            verify: Some(&|t, value| endpoint.verify(&h.0.join("home"), t, value)),
+        };
+        let result = m.apply(format!("update:{sample}").as_bytes());
+        server.join().unwrap();
+        let authorized = matches!(status, "401" | "403");
+        assert_eq!(result == Ok(true), authorized, "anonymous status {status}");
+        let saved = vault.read(&t).unwrap().unwrap();
+        assert!(
+            saved
+                == if authorized {
+                    sample.as_bytes()
+                } else {
+                    b"previous"
+                }
+        );
+    }
 }

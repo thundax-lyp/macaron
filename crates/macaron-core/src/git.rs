@@ -157,7 +157,7 @@ impl Endpoint {
                 return Err(BAD);
             }
             // An anonymous listing cannot authenticate the submitted token.
-            Ok(GitStore::open(self, None).is_err())
+            observed.anonymous_denied()
         };
         check().unwrap_or(false)
     }
@@ -294,6 +294,34 @@ impl GitStore {
     }
     fn run(&self, args: &[&str]) -> Result<String> {
         output(self.cmd().args(args))
+    }
+    // Only the anonymous Git request gets header tracing. No supplied
+    // credentials, no body, no trace file, no propagation of raw diagnostics.
+    fn anonymous_denied(&self) -> Result<bool> {
+        let out = git()
+            .current_dir(&self.temp.0)
+            .env("HOME", &self.temp.0)
+            .env("GIT_TRACE_CURL", "1")
+            .env("GIT_TRACE_CURL_NO_DATA", "1")
+            .args(["ls-remote", "--refs", &self.endpoint.url])
+            .output()
+            .map_err(|_| BAD)?;
+        if out.status.success() {
+            return Ok(false);
+        }
+        let trace = String::from_utf8_lossy(&out.stderr);
+        let mut statuses = trace.lines().filter_map(|line| {
+            let (_, header) = line.split_once("<= Recv header: ")?;
+            header
+                .strip_prefix("HTTP/")?
+                .split_ascii_whitespace()
+                .nth(1)
+        });
+        // Multiple responses do not prove which request failed.
+        Ok(matches!(statuses.next(), Some("401" | "403")) && statuses.next().is_none())
+    }
+    pub(crate) fn still_current(&self) -> bool {
+        self.head().is_ok_and(|tip| tip == self.base)
     }
     fn head(&self) -> Result<String> {
         let s = self.run(&["ls-remote", "--refs", &self.endpoint.url])?;
@@ -529,8 +557,9 @@ impl GitStore {
         // Normal push alone permits recreation after deletion. Compare the
         // receive-pack advertisement too, then rely on its atomic old-id check.
         self.install_guard()?;
-        if self.endpoint.access().map_err(|_| denied())? != self.auth
-            || self.head().map_err(|_| denied())? != self.base
+        let unavailable = |_: &str| Failure::Unknown("无法复核 Git 远端。".into());
+        if self.endpoint.access().map_err(unavailable)? != self.auth
+            || self.head().map_err(unavailable)? != self.base
         {
             return Err(denied());
         }

@@ -10,12 +10,12 @@
 - `setup --json` 显示 encrypted 和本机绑定，不能证明当前可解锁。绑定、正式备份、快照恢复、列表及线程读取可追加 `--unlock`，在本机页仅解锁本次默认仓库。每次确认重跑均需解锁。新机先加入，再绑定本机目标并按原有恢复流程独立确认。加密副本须先设为默认库。禁止用参数、模型或 JSON 回传密码及恢复密钥。
 - `setup --storage local --path <directory> --credentials --vault-action <remember|change|forget>` 仅维护当前加密目标。页面单独确认。remember 校验后将主密钥存入本机系统凭证库并读回，change 用密码或恢复密钥验证后更新密码封装，forget 清除本机自动解锁并核对缺失。成功时 data.action 为操作名。改密保留其他既有授权、恢复密钥和旧副本。无凭证时非交互操作暂停，禁止自动转明文。交互开页与非交互参数互斥。撤销冻结恢复的本机阅读许可无需解密正文。
 
-开发版 Git 明文专用仓库使用 `setup --storage git --repository <url> [--branch <name>] --encrypted false`，默认分支 main。先预览，五分钟内在原命令后追加 `--confirm <id>=save`。空仓只创建数据集，已有仓须与本机记录匹配。确认绑定项目后用 `backup --project <sync-id>`，核对预览并按提示确认。新机加入同一仓库并单独绑定目标项目，执行 `restore --snapshot <id> --thread <id> --map <来源同步ID> <来源根> <目标根>`，分别确认恢复与阅读。默认仓库直接按指定版本读取，无需传副本目录。Git 暂不提供 Local 列表、离线阅读或加密组合。
+开发版 Git 明文专用仓库使用 `setup --storage git --repository <url> [--branch <name>] --encrypted false`，默认分支 main。先预览，五分钟内在原命令后追加 `--confirm <id>=save`。空仓只创建数据集，已有仓须与本机记录匹配。确认绑定项目后用 `backup --project <sync-id>`，核对预览并按提示确认。成功发布和复用回执均返回 `data.storage=git`，终端显示 Git 备份，不提示 Local 离线授权。新机加入同一仓库并单独绑定目标项目，执行 `restore --snapshot <id> --thread <id> --map <来源同步ID> <来源根> <目标根>`，分别确认恢复与阅读。默认仓库直接按指定版本读取，无需传副本目录。Git 暂不提供 Local 列表、离线阅读或加密组合。
 
 - HTTPS 专用私库通过本机凭证页输入 Bearer Token。凭证按完整仓库地址与分支参数隔离，省略分支与显式 main 使用不同授权条目。禁止用户信息、查询串、片段与重定向。仅允许回环 `http://127.0.0.1:<port>/...` 做本机 HTTP 联调，非交互 HTTP 配置拒绝。读取验证不保证服务端允许推送。
-- 本机通道限显式 `file:///绝对路径/名称.git`，使用当前用户独占、可信、可写的 bare 仓库，禁止网络主机、UNC、转义路径和活动工作区。仓库不能有自定义钩子、外部对象库或自定义命令配置。本机文件权限独立于系统凭证库。远端多引用、未知内容、缺 Git 客户端或无法核对大对象时停止。竞争后重新预览，回执不明先核对原批次。
+- 本机通道限显式 `file:///绝对路径/名称.git`，使用当前用户独占、可信、可写的 bare 仓库，禁止网络主机、UNC、转义路径和活动工作区。仓库不能有自定义钩子、外部对象库或自定义命令配置。本机文件权限独立于系统凭证库。远端多引用、未知内容、缺 Git 客户端或无法核对大对象时停止。竞争后重新预览，回执不明时再次运行同一项目的 backup，先查证原批次。已发布则复用原回执。确认未发布后重新预览并另行确认，旧确认不能重发。无法核对或缺少原始依据时仍暂停。
 
-开发版 Git、S3 的 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。Git HTTP 验证器在页面关闭后检查实际目标和已绑定的数据集，拒绝匿名可读的目标，成功后才允许保存或复用。S3 当前只支持撤销。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
+开发版 Git、S3 的 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。Git HTTP 验证器在页面关闭后检查实际目标和已绑定的数据集，仅在带凭证读取成功且匿名探测明确返回 HTTP 401 或 403 时允许保存或复用。匿名可读、服务错误、断连或无法判断状态时保留原凭证。S3 当前只支持撤销。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
 
 Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
 
@@ -278,6 +278,18 @@ macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
 恢复会核对目标宿主的全部项目页，要求目标 ID 唯一且根目录与绑定一致。来源根和工作目录按来源的 Unix 或 Windows 绝对路径拆分，Windows 来源前缀忽略 ASCII 大小写，Unix 前缀严格区分大小写。映射时只把相对后缀逐级追加到本机目标。后续版本有跳过项且缺少该成员时，保留已获准的完整旧版阅读，暂停原生恢复。
 
 SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。也可用单根简写，省略映射时要求原路径已有唯一绑定。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。读取本机正式库中的指定原文时，同样用上述单会话流程，COPY 指向本机正式库，单独答 grant 后用 thread read 加 --replica 查阅。授权仅覆盖该线程和快照的 CLI 详情，不开放项目列表或 RPC。即使恢复结果未知，仍可重跑原命令，单独回答 offlineRead 项的 revoke。撤权只使该许可和旧答复失效，保留原生写入冻结和关联。
+
+**Local 项目恢复**　省略 --thread 和 --source 时，restore 从当前正式 Local 仓库选唯一来源。--replica 可改用同数据集的绝对目录，--from 选一个来源设备，--snapshot 固定历史版本，与 --from 互斥。--project 按来源同步 ID 限定，单根 --map 也能指定项目。只给项目、设备或副本均可预览来源。加密 Local 需先加入并绑定到当前配置。未启用自动解锁时，预览和每次确认均需 --unlock。锁定或凭证错误时整次拒绝，不回退其他来源。其他设备未映射时退出 1，按 data.recommendedRoot 核对来源根后补充已绑定目标。多源歧义、跨库、来源不可用、未完成的最新发布或冲突范围均停止。当前不含归档项目和归档成员。
+
+~~~sh
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --dry-run --json
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --json
+macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=restore" --json
+~~~
+
+核对 data 的 dataset、sourceDevice、snapshotId、projectId、targetProject、targetRoot、localCount、skipped 和 warning。localCount 只计宿主两类列表观察数，skipped 是发布时未收录数。results 每项按 threadId 给出 decision。prepare 准备缺项，verifyExisting 复核同版回执，queryOnly、archived、risk、missingOrUnverifiedSource、unsupportedContentOrMapping 分别表示仅查询、归档、风险、来源缺失或无法核验、内容或映射不支持。relationshipUnknown、localMissing、frozen、unverified、targetOrSourceChanged、paused 均不算完成。确认后按 prepared、targetThreadId、reused 核实实际结果。成功项沿用单项 association 和 listed，已续写、关联不符等失败项按单项回执返回 frozen 和 error。复核未交接目标时可能独占线程补关联，不重复注入。--dry-run 全部合格退出 0，预览不创建目标。待确认、取消、部分跳过或未完成退出 1。取消用 --confirm "$PLAN=cancel"。项目确认不授权阅读。显式选择当前默认目录时，须按本次命令重新确认，项目恢复复用同一目录的已验证目标。当前无法查询正式删除记录，离线时也未核对其他来源的后续变化。
+
+**单线程范围**
 
 仅处理明确单线程的完整纯文本问答。风险命中暂停模型上下文准备，遮盖、依赖不全、未发布或路径越界时拒绝。准备成功返回 targetThreadId 和 prepared，discovery=readById 只证明重连后可按 ID 定位。旧轮次在 Macaron 查看。重复执行先重新取确认，成功时 reused=true，结果未知时 frozen=true，禁止自行删除关联重试。不会自动发送新回合或推进同步基线。
 
