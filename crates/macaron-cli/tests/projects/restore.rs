@@ -25,6 +25,7 @@ mod encrypted {
         assert_eq!(saved["data"]["encrypted"], true);
         assert_eq!(saved["results"].as_array().unwrap().len(), 2);
         let before = files(&repo);
+        scope::lost_receipt(&a, &repo, &saved, || a.vault(&apply, "recovery", 0));
         let retry = a.vault(&apply, "recovery", 0);
         assert_eq!(retry["data"]["changed"], false);
         assert_eq!(

@@ -27,6 +27,8 @@ Git 和 S3 支持加密仓库。创建时保存恢复密钥，加入时验证最
 
 三种存储共用批次日志。补回执时 data.publicationStatus 为 verified，data.batchItems 只列已核实快照内的会话和查询限制，未保存数看 skipped，不推断当前来源完整。拒绝、准备失败和无法查证分别用 rejected、failed、unknown 表示。无法查证时保留原日志与引用，禁止盲目重发。
 
+Local 多项目和 Default 补回执保留 batchId 和 versions。versions 只列该批次新增的版本，batchItems 按原覆盖范围列出已验证的项目、快照、会话及 queryOnly，包含复用的快照。skipped 沿用首次报告的缺口条数，一个缺口可能涉及多个会话。完整批次为 0，旧版部分发布未记录数量时为 null。部分发布查证成功仍返回 success=false、published=true、changed=false。查证不重新扫描宿主，complete=false、enumeration=unknown。
+
 开发版 Git、S3 的 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。Git HTTP 验证器在页面关闭后检查实际目标和已绑定的数据集，仅在带凭证读取成功且匿名探测明确返回 HTTP 401 或 403 时允许保存或复用。匿名可读、服务错误、断连或无法判断状态时保留原凭证。S3 在临时页输入 `访问键ID:密钥`，只读核对完整目标、已有数据集与匿名读取拒绝后才能更新或复用。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
 
 Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
