@@ -70,7 +70,7 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 ### 正式 Local 项目范围
 
 - `backup` 每次解析当前配置绑定的本机项目及确证无归属的会话。新增项目须先完成本机绑定。`backup --project A --project B` 按同步 ID 固定选择，重复 ID 只处理一次。保留 ID `default` 专指 Default，原生同名项目仍用自己的同步 ID。空值、未知 ID 或混入 all 均拒绝。Git、S3、预置配置和数据 RPC 仍限原有单项目路径。
-- 批次预览用 `--dry-run`，不提供写入许可。正式请求核对 data.scope、projectVersions、selected、gaps、遮盖策略和未检查项后，原命令追加 `--confirm <id>=mask` 或显式原文策略对应的 original。取消或暂缓用 cancel、defer。范围变化需新确认。data.batchId 定位已提交批次，versions 只列变化项目，单个 snapshot 用于按版本读取。无变化不新建版本。覆盖未知或漏项不推断删除，独立项目可能已发布，退出 1 时核对 published 和 gaps。首次批次准备中断后，核实未进入提交阶段才可重新确认，旧确认不可复用。重新确认按当前项目范围执行，首项目增减不要求恢复原排序。旧项目失联的成员暂停移动，独立更新可发布。结果不明时暂停。
+- 批次预览用 `--dry-run`，不提供写入许可。正式请求核对 data.scope、projectVersions、selected、gaps、遮盖策略和未检查项后，原命令追加 `--confirm <id>=mask` 或显式原文策略对应的 original。取消或暂缓用 cancel、defer。范围变化需新确认。data.batchId 定位已提交批次，versions 只列变化项目，单个 snapshot 用于按版本读取。无变化不新建版本。覆盖未知或漏项不推断删除，独立项目可能已发布，退出 1 时核对 published 和 gaps。首次批次准备中断后，核实未进入提交阶段才可重新确认，旧确认不可复用。重新确认按当前项目范围执行，可以从动态全部改为只选一个普通项目，首项目增减不要求恢复原排序。旧项目失联的成员暂停移动，独立更新可发布。结果不明时暂停。
 - `project archive default` 和 `project unarchive default` 也接受普通项目同步 ID。先完整备份，状态变更时按提示确认 archive 或 unarchive。源项目、原生会话及目录不变。归档项目在恢复时默认列为跳过，`--include-archived` 只影响本次恢复。归档前已获许可的指定版本可继续用 `thread read --replica` 阅读，仍须通过绑定、成员与版本校验，撤销后不可读。
 - `restore --project A --project default --map A=/work/a --map default=/work/free` 在同数据集内分别映射到已绑定的本机项目，目标不可重用。成功确认准备时保存 Default 本机映射，后续可省略其映射。单条用 `restore --snapshot <项目版本> --thread <id>`。批次 ID 可用于项目恢复，限定到实际覆盖的项目版本。省略项目及映射时动态选择唯一来源设备上的项目。多项目确认冻结全部预览，逐项目执行，跳过或中断按 results 读回，不自动重复创建。
 - 批次发布不授予阅读许可。已有单项目离线许可仍限定原范围。可单独授权 `backup --project default --offline-read grant`，随后用 `snapshot list --project default` 取得可读版本，再用 `thread list --project default --snapshot <版本>`。同配置同时仅一个项目阅读许可，切换前先撤销旧许可并处理待答问题。

@@ -1205,8 +1205,9 @@ fn first_batch_interrupted() {
 #[ignore = "requires official Codex 0.180.0"]
 fn first_batch_uncertain() {
     let tmp = temp();
-    let (m, mut s, a, _) = Machine::new(&tmp.0);
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
     add(&mut s, 2, &m.root, &a);
+    add(&mut s, 4, &m.root, &Value::Null);
     m.confirm(&["backup"], "mask");
     let journal = m.home.join(".macaron/publication.journal");
     assert_eq!(points(&journal), [7, 0, 4]);
@@ -1220,10 +1221,18 @@ fn first_batch_uncertain() {
         }
     }
     let before = files(&m.store);
-    let denied = m.run(&["backup"], 1);
-    assert!(denied.get("confirmations").is_none());
-    assert_eq!(points(&journal), [7, 0]);
-    assert!(before == files(&m.store));
+    let log = fs::read(&journal).unwrap();
+    for args in [
+        &["backup"][..],
+        &["backup", "--project", &x],
+        &["backup", "--project", "default"],
+        &["backup", "--project", &x, "--project", "default"],
+    ] {
+        assert!(m.run(args, 1).get("confirmations").is_none());
+        assert_eq!(points(&journal), [7, 0]);
+        assert!(fs::read(&journal).unwrap() == log);
+        assert!(before == files(&m.store));
+    }
 }
 
 #[test]
@@ -1532,4 +1541,167 @@ fn retry_removed_first() {
 #[ignore = "requires official Codex 0.180.0"]
 fn retry_new_first() {
     changed_first(false)
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn retry_fixed_after_dynamic() {
+    for pending in [false, true] {
+        let tmp = temp();
+        let (m, mut s, p, x) = Machine::new(&tmp.0);
+        let (q, y, path) = bind(&m, &mut s, 2);
+        let t = add(&mut s, 3, &m.root, &p);
+        let u = add(&mut s, 5, &path, &q);
+        let ((a, omitted), (b, chosen)) = if x < y {
+            ((x, t), (y, u))
+        } else {
+            ((y, u), (x, t))
+        };
+        let initial = files(&m.store);
+        let old = m.run(&["backup"], 1);
+        assert_eq!(old["data"]["projectVersions"][0]["projectId"], a);
+        assert_eq!(old["data"]["selected"], 2);
+        fail_final_scan(&m, &[], text(&old["confirmations"][0]["id"]));
+        let journal = m.home.join(".macaron/publication.journal");
+        assert_eq!(points(&journal), [7, 2]);
+        if pending {
+            let frames = fs::read(&journal).unwrap();
+            fs::write(&journal, &frames[..frames.len() - 129]).unwrap();
+            assert_eq!(points(&journal), [7]);
+        }
+        let staged = files(&m.store);
+        let args = ["backup", "--project", &b];
+        // Removing only synthetic staged files must not turn an interrupted
+        // batch into a fresh single-project bootstrap.
+        let held = tmp.0.join("held");
+        private_dir(&held);
+        let mut moved = vec![];
+        for path in staged.keys().filter(|p| !initial.contains_key(*p)) {
+            let dest = held.join(path.file_name().unwrap());
+            fs::rename(path, &dest).unwrap();
+            moved.push((path, dest));
+        }
+        let log = fs::read(&journal).unwrap();
+        assert!(m.run(&args, 1).get("confirmations").is_none());
+        assert!(initial == files(&m.store));
+        assert!(fs::read(&journal).unwrap() == log);
+        for (path, dest) in moved {
+            fs::rename(dest, path).unwrap();
+        }
+        let stale = m.run(
+            &[args.as_slice(), &["--confirm", &answer(&old, 0, "mask")]].concat(),
+            1,
+        );
+        assert_ne!(stale["data"]["published"], true);
+        assert_eq!(points(&journal), [7, 2]);
+        let plan = m.run(&args, 1);
+        assert_ne!(
+            plan["confirmations"][0]["id"],
+            old["confirmations"][0]["id"]
+        );
+        assert_eq!(plan["data"]["scope"], "fixed");
+        assert_eq!(plan["data"]["selected"], 1);
+        let projects = plan["data"]["projectVersions"].as_array().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0]["projectId"], b);
+        assert!(staged == files(&m.store));
+        let saved = m.run(
+            &[args.as_slice(), &["--confirm", &answer(&plan, 0, "mask")]].concat(),
+            0,
+        );
+        let rows = manifests(&m, &saved);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(owners(&rows, &chosen), std::slice::from_ref(&b));
+        assert!(owners(&rows, &omitted).is_empty());
+        let head = current(&m);
+        assert_eq!(head.0, 1);
+        assert_eq!(head.1["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(head.1["projects"][0]["sync_id"], b);
+        assert_eq!(head.1["receipts"].as_array().unwrap().len(), 1);
+        assert_eq!(head.1["batches"].as_array().unwrap().len(), 1);
+        let batch = &head.1["batches"][0];
+        assert_eq!(batch["dynamic"], false);
+        assert_eq!(batch["selection"], json!([b]));
+        assert_eq!(batch["covered"], json!({(b.clone()):rows[0]["snapshot"]}));
+        assert_eq!(batch["id"], saved["data"]["batchId"]);
+        assert_eq!(head.1["receipts"][0]["snapshot"], batch["id"]);
+        assert_eq!(points(&journal), [7, 2, 7, 0, 4]);
+        let mut count = 0;
+        for v in staged
+            .values()
+            .filter_map(|b| serde_json::from_slice::<Value>(b).ok())
+            .filter(|v| v["members"].is_array())
+        {
+            let snap = text(&v["snapshot"]);
+            assert!(!head.1.to_string().contains(snap));
+            assert!(
+                m.run(&["restore", "--snapshot", snap, "--dry-run"], 1)["data"]["snapshotId"]
+                    .is_null()
+            );
+            count += 1;
+        }
+        assert_eq!(count, 2);
+        let before = files(&m.store);
+        assert_eq!(m.run(&args, 0)["data"]["changed"], false);
+        assert_eq!(current(&m), head);
+        assert!(before == files(&m.store));
+        assert_eq!(points(&journal), [7, 2, 7, 0, 4]);
+    }
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn retry_switch_batch_scope() {
+    for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+        let tmp = temp();
+        let (m, mut s, p, x) = Machine::new(&tmp.0);
+        let (q, y, path) = bind(&m, &mut s, 2);
+        let t = add(&mut s, 3, &m.root, &p);
+        let u = add(&mut s, 5, &path, &q);
+        let free = add(&mut s, 7, &m.root, &Value::Null);
+        let modes = [vec![], vec![x.as_str(), y.as_str()], vec!["default"]];
+        let args = |i: usize| {
+            std::iter::once("backup")
+                .chain(modes[i].iter().flat_map(|id| ["--project", *id]))
+                .collect::<Vec<_>>()
+        };
+        let old = m.run(&args(from), 1);
+        fail_final_scan(&m, &modes[from], text(&old["confirmations"][0]["id"]));
+        let log = m.home.join(".macaron/publication.journal");
+        assert_eq!(points(&log), [7, 2]);
+        let staged = files(&m.store);
+        let next = args(to);
+        m.run(
+            &[next.as_slice(), &["--confirm", &answer(&old, 0, "mask")]].concat(),
+            1,
+        );
+        let plan = m.run(&next, 1);
+        assert_ne!(
+            plan["confirmations"][0]["id"],
+            old["confirmations"][0]["id"]
+        );
+        assert_eq!(plan["data"]["selected"], [3, 2, 1][to]);
+        assert!(files(&m.store) == staged);
+        let saved = m.run(
+            &[next.as_slice(), &["--confirm", &answer(&plan, 0, "mask")]].concat(),
+            0,
+        );
+        let rows = manifests(&m, &saved);
+        assert_eq!(rows.len(), [3, 2, 1][to]);
+        for (thread, id) in [(&t, x.as_str()), (&u, y.as_str()), (&free, "default")] {
+            let selected = to == 0 || modes[to].contains(&id);
+            assert_eq!(
+                owners(&rows, thread),
+                if selected { vec![id] } else { vec![] }
+            );
+        }
+        let head = current(&m);
+        assert_eq!(head.0, 1);
+        assert_eq!(head.1["receipts"].as_array().unwrap().len(), 1);
+        assert_eq!(head.1["batches"].as_array().unwrap().len(), 1);
+        assert_eq!(head.1["batches"][0]["dynamic"], to == 0);
+        assert_eq!(points(&log), [7, 2, 7, 0, 4]);
+        assert_eq!(m.run(&next, 0)["data"]["changed"], false);
+        assert_eq!(current(&m), head);
+    }
 }

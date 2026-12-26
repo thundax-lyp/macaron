@@ -122,6 +122,7 @@ struct History {
     entries: HashMap<Hash, (Hash, Point)>,
     chain: Hash,
     incomplete: bool,
+    local_preparation: bool,
 }
 impl History {
     fn checksum(&self, data: &[u8]) -> Hash {
@@ -197,6 +198,7 @@ impl History {
                 (Some((id, Point::Unknown)), Point::Published(_)) if *id == identity => (),
                 _ => return Err(Error::Corrupt),
             }
+            h.local_preparation |= point == Point::LocalPrepared;
             h.entries.insert(key, (identity, point));
             h.chain = checksum;
         }
@@ -345,6 +347,18 @@ pub(crate) struct Recovery {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Journal {
+    // Dispatch only. A Failed terminal record alone cannot distinguish an
+    // ordinary Local write from a first batch. Recovery still verifies the
+    // entire staging set under its own exclusive lock.
+    pub(crate) fn has_local_preparation(path: &Path) -> Result<bool, Error> {
+        let mut file = File::open(path)?;
+        file.try_lock_shared().map_err(|_| Error::Busy)?;
+        let h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        Ok(h.local_preparation)
+    }
     // Never infer non-publication from a missing reference alone. The caller
     // holds the repository lock and authenticates all staged attempts together.
     pub(crate) fn recover_local_first(

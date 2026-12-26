@@ -220,7 +220,26 @@ impl Selection<'_> {
                     .map(|r| directory::read(&store, dataset, id, r))
                     .transpose()
                     .ok()?;
+                // The current selection can be narrower than the interrupted
+                // batch. Route by validated Local history before testing the
+                // legacy single-project intent against the new selection.
+                let resume_batch = if prior.is_none() {
+                    let journal = crate::setup::state_path(&dir, &c, "publication.journal")?;
+                    if absent(&journal).ok()? {
+                        false
+                    } else {
+                        ensure_file(&journal).ok()?;
+                        Journal::has_local_preparation(&journal).ok()?
+                    }
+                } else {
+                    false
+                };
+                if resume_batch && store.is_empty().ok()? {
+                    // No authenticated staging evidence remains.
+                    return None;
+                }
                 if multiple
+                    || resume_batch
                     || prior
                         .as_ref()
                         .is_some_and(|d| !d.batches.is_empty() || d.projects[0].sync_id != sync)
