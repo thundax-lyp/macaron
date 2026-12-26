@@ -304,7 +304,15 @@ fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
     }
     let mut path = target.to_owned();
     fingerprint(&path).ok()?;
-    for part in full.strip_prefix(base.as_slice())? {
+    let prefix = full.get(..base.len())?;
+    if !base
+        .iter()
+        .zip(prefix)
+        .all(|(a, b)| a == b || (!unix && a.eq_ignore_ascii_case(b)))
+    {
+        return None;
+    }
+    for part in &full[base.len()..] {
         if part.contains(['\\', ':']) {
             return None;
         }
@@ -848,6 +856,8 @@ mod tests {
             (r"C:\work", r"C:\work\sub"),
             (r"\\?\C:\work", "C:/work/sub"),
             (r"\\server\share", r"\\server\share\sub"),
+            ("C:/Work", "c:/work/sub"),
+            (r"\\Server\SHARE\Root", r"\\server\share\root\sub"),
             ("/work", "/work/sub"),
         ] {
             assert_eq!(
@@ -856,6 +866,7 @@ mod tests {
             );
         }
         for (root, cwd) in [
+            ("/Work", "/work/sub"),
             (r"C:\work", r"D:\work\sub"),
             (r"C:\work", r"C:\work\..\sub"),
             (r"C:\work", r"C:\work-other\sub"),
