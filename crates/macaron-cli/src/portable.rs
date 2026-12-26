@@ -45,6 +45,32 @@ fn read(path: &Path, uid: u32) -> Option<Vec<u8>> {
         .ok()?;
     (bytes.len() <= LIMIT as usize).then_some(bytes)
 }
+#[cfg(unix)]
+fn sync_reservation(dir: &Path, mut sync: impl FnMut(&Path) -> std::io::Result<()>) -> Option<()> {
+    sync(dir).ok()?;
+    // Another import may see a newly created directory before its creator syncs HOME.
+    sync(dir.parent()?).ok()
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn reservation_requires_both_directory_syncs() {
+    let home = Path::new("/synthetic");
+    let dir = home.join(".macaron-imports");
+    for fail_at in [1, 2, 3] {
+        let mut calls = Vec::new();
+        let result = sync_reservation(&dir, |path| {
+            calls.push(path.to_owned());
+            if calls.len() == fail_at {
+                return Err(std::io::ErrorKind::Other.into());
+            }
+            Ok(())
+        });
+        assert_eq!(calls, [&dir, home][..fail_at.min(2)]);
+        assert_eq!(result.is_some(), fail_at == 3);
+    }
+}
+
 fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     let dir = crate::home_dir()?.join(".macaron-imports");
     if crate::args::external_source(dir.join(key).to_str()?) != Some(true) {
@@ -74,6 +100,8 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
         // An empty reservation after an ambiguous write blocks automatic replay.
         let f = create(&receipt, uid)?;
         f.sync_all().ok()?;
+        #[cfg(unix)]
+        sync_reservation(&dir, |path| File::open(path)?.sync_all())?;
         let id = client.start_restore(&std::env::current_dir().ok()?).ok()?;
         if id.0 == ctx.thread || uuid::Uuid::parse_str(&id.0).is_err() {
             return None;
