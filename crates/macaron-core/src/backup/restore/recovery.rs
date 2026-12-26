@@ -1,0 +1,157 @@
+use super::*;
+
+const KIND: &str = "macaron.restore.v2";
+
+pub(super) struct Link<'a> {
+    pub id: &'a NativeThreadId,
+    pub key: &'a str,
+    pub payload: String,
+}
+
+fn pages(mut fetch: impl FnMut(Option<&str>) -> Option<Value>) -> Option<Vec<Value>> {
+    let mut all = Vec::new();
+    let mut cursor = None::<String>;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..256 {
+        let page = fetch(cursor.as_deref())?;
+        all.extend_from_slice(page["data"].as_array()?);
+        match page.get("nextCursor")? {
+            Value::Null => return Some(all),
+            Value::String(next) if !next.is_empty() && seen.insert(next.clone()) => {
+                cursor = Some(next.clone())
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+impl Link<'_> {
+    fn matches(&self, a: &Value) -> bool {
+        a["attachmentType"] == KIND && a["identityKey"] == self.key && a["payload"] == self.payload
+    }
+    fn evidence(&self, owners: &[Value], attachments: &[Value]) -> Option<bool> {
+        let mut found = false;
+        for a in attachments {
+            if a["attachmentType"].as_str()? == KIND {
+                if found || !self.matches(a) {
+                    return None;
+                }
+                found = true;
+            }
+        }
+        match owners {
+            [] if !found => Some(false),
+            [one] if found && one["threadId"] == self.id.0 && one["archived"] == false => {
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+    pub fn inspect<T: Transport>(&self, c: &Client<T>) -> Option<bool> {
+        let owners = pages(|cursor| {
+            c.restore_rpc(
+                "thread/attachmentOwner/list",
+                json!({"attachmentType":KIND,"identityKey":self.key,"cursor":cursor,"limit":100}),
+            )
+            .ok()
+        })?;
+        let local = pages(|cursor| {
+            c.restore_rpc(
+                "thread/attachment/list",
+                json!({"threadId":self.id.0,"cursor":cursor,"limit":100}),
+            )
+            .ok()
+        })?;
+        self.evidence(&owners, &local)
+    }
+    pub fn add<T: Transport>(&self, c: &Client<T>) -> Option<()> {
+        let r=c.restore_rpc("thread/attachment/add",json!({"threadId":self.id.0,"attachmentType":KIND,"identityKey":self.key,"payload":self.payload})).ok()?;
+        (matches!(r["outcome"].as_str(), Some("created" | "existing"))
+            && self.matches(&r["attachment"]))
+        .then_some(())
+    }
+}
+
+pub(super) fn unchanged(
+    t: &Value,
+    id: &NativeThreadId,
+    project: &str,
+    cwd: &Path,
+    owned: bool,
+) -> bool {
+    t["id"] == id.0
+        && t["projectId"] == project
+        && t["cwd"] == json!(cwd)
+        && t.get("attachedToThreadId") == Some(&Value::Null)
+        && t.get("forkedFromId") == Some(&Value::Null)
+        && t["ephemeral"] == false
+        && t["turns"] == json!([])
+        && (t["status"]["type"] == "idle" || (!owned && t["status"]["type"] == "notLoaded"))
+}
+
+pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
+    let rows = |archived: bool| {
+        pages(|cursor| {
+            client.inspect("thread/list",json!({"includedThreadIds":[id.0],"archived":archived,"cursor":cursor,"limit":100})).ok()
+        })
+    };
+    if !rows(true)?.is_empty() {
+        return None;
+    }
+    match rows(false)?.as_slice() {
+        [] => Some(false),
+        [one] if one["id"] == id.0 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn owner_and_payload_must_be_unique_across_pages() {
+        let id = NativeThreadId("target".into());
+        let link = Link {
+            id: &id,
+            key: "key",
+            payload: "pin".into(),
+        };
+        let a = json!({"attachmentType":KIND,"identityKey":"key","payload":"pin"});
+        let owner = json!({"threadId":"target","archived":false});
+        let extra = pages(|cursor| {
+            Some(if cursor.is_none() {
+                json!({"data":[owner],"nextCursor":"more"})
+            } else {
+                json!({"data":[{"threadId":"other","archived":true}],"nextCursor":null})
+            })
+        })
+        .unwrap();
+        let single = std::slice::from_ref(&a);
+        assert_eq!(link.evidence(&extra, single), None);
+        assert_eq!(link.evidence(&extra[..1], single), Some(true));
+        assert_eq!(link.evidence(&[], single), None);
+        assert_eq!(link.evidence(&extra[..1], &[]), None);
+        assert_eq!(link.evidence(&extra[..1], &[a.clone(), a.clone()]), None);
+        let mut changed = a;
+        changed["payload"] = json!("different");
+        assert_eq!(link.evidence(&[owner], &[changed]), None);
+        assert!(pages(|_| Some(json!({"data":[],"nextCursor":"loop"}))).is_none());
+    }
+    #[test]
+    fn not_loaded_is_never_a_writer_lease() {
+        let id = NativeThreadId("target".into());
+        let mut t = json!({"id":"target","projectId":"p","cwd":"dir","ephemeral":false,"attachedToThreadId":null,"forkedFromId":null,"turns":[],"status":{"type":"notLoaded"}});
+        let check = |t: &Value, owned| unchanged(t, &id, "p", Path::new("dir"), owned);
+        assert!(check(&t, false));
+        assert!(!check(&t, true));
+        for state in ["active", "systemError", "interrupted"] {
+            t["status"]["type"] = json!(state);
+            assert!(!check(&t, false));
+        }
+        t["status"]["type"] = json!("idle");
+        assert!(check(&t, true));
+        t["turns"] = json!([{"status":"interrupted"}]);
+        assert!(!check(&t, true));
+    }
+}

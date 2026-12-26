@@ -1,6 +1,7 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
+mod recovery;
 use super::*;
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
@@ -508,8 +509,17 @@ impl Restore<'_> {
         connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let _config = lock(&dir).ok()?;
+        let busy = || {
+            Some(
+                json!({"success":false,"error":"恢复目录被占用或无法安全锁定，请释放后重试。","data":{"frozen":true}}),
+            )
+        };
+        let Ok(_home) = lock(self.home) else {
+            return busy();
+        };
+        let Ok(_config) = lock(&dir) else {
+            return busy();
+        };
         if self.from_default && configured_root(self.home)? != self.replica.root {
             return None;
         }
@@ -567,19 +577,28 @@ impl Restore<'_> {
         dry: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
-        let _host = lock(self.host).ok()?;
+        let Ok(_host) = lock(self.host) else {
+            return Some(
+                json!({"success":false,"error":"目标宿主被占用或不可用。","data":{"frozen":true}}),
+            );
+        };
         let p = self.plan(dir)?;
-        let _cwd = lock(&p.cwd).ok()?;
+        let Ok(_cwd) = lock(&p.cwd) else {
+            return Some(
+                json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
+            );
+        };
         let current = || (self.plan(dir)?.pin == p.pin).then_some(());
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");
         let receipt = reservation.with_extension("ready");
+        let handed = reservation.with_extension("handed");
         let fresh = absent(&reservation).ok()?;
         let mut data = p.preview.clone();
         data["newThread"] = json!(fresh);
-        let frozen = || json!({"success":false,"error":"结果未知或关联已变化，已冻结写入，请核对原目标。","data":{"frozen":true}});
-        if fresh && (!absent(&created).ok()? || !absent(&receipt).ok()?) {
+        let frozen = || json!({"success":false,"error":"结果未知或关联已变化，已冻结写入，请核对原目标。","data":{"operationId":p.key,"frozen":true}});
+        if fresh && (!absent(&handed).ok()? || !absent(&created).ok()? || !absent(&receipt).ok()?) {
             return Some(frozen());
         }
         let association = json!([
@@ -589,12 +608,30 @@ impl Restore<'_> {
             fingerprint(&p.cwd).ok()?,
             self.replica.thread
         ]);
-        if !fresh
-            && (read_setup(&reservation).ok().as_ref() != Some(&association)
-                || read_setup(&receipt).is_err())
-        {
-            return Some(frozen());
-        }
+        let pin = digest(p.pin.clone());
+        let intent = if fresh {
+            json!({"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
+        } else {
+            let Ok(saved) = read_setup(&reservation) else {
+                return Some(frozen());
+            };
+            if read_setup(&receipt).is_err()
+                || (saved != association
+                    && (saved["v"] != 2
+                        || saved["association"] != association
+                        || saved["pin"] != pin
+                        || saved["key"]
+                            .as_str()
+                            .and_then(|k| Uuid::parse_str(k).ok())
+                            .is_none()))
+            {
+                return Some(frozen());
+            }
+            saved
+        };
+        let legacy = intent == association;
+        let operation = &p.key;
+        data["operationId"] = json!(operation);
         let access = self.replica.read_key(dir)?;
         let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?});
         let granted = !absent(&access).ok()?;
@@ -603,7 +640,9 @@ impl Restore<'_> {
         }
         data["readGranted"] = json!(granted);
         let token = digest(json!([
-            "restore-v1",
+            "restore-v2",
+            operation,
+            (!fresh).then_some(&intent),
             p.pin,
             granted,
             fresh,
@@ -618,6 +657,13 @@ impl Restore<'_> {
         let mut questions = vec![
             json!({"id":token,"subject":"restore","question":"确认来源设备和版本，并在已绑定项目准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
+        if !fresh {
+            questions[0]["question"] = json!(if legacy {
+                "确认只读复核旧回执和原目标？"
+            } else {
+                "确认复核原目标，必要时独占未交接线程并补关联？不会再次注入。"
+            });
+        }
         if !granted {
             questions.push(json!({"id":read,"subject":"offlineRead","question":"另行授权本机阅读此副本的指定会话版本？","options":[{"value":"grant","label":"允许阅读"},{"value":"cancel","label":"暂不授权"}]}))
         }
@@ -686,24 +732,25 @@ impl Restore<'_> {
             Some(())
         };
         verify_project(&client)?;
-        let check = |client: &Client<T>, id: &NativeThreadId| {
+        let pause = |reason: &str| json!({"success":false,"error":reason,"data":{"operationId":operation,"frozen":true,"prepared":false}});
+        let check = |client: &Client<T>, id: &NativeThreadId, owned: bool| {
             let thread = &client.read(id).ok()?["thread"];
-            (thread["projectId"] == p.project
-                && thread["cwd"] == json!(p.cwd)
-                && thread["attachedToThreadId"].is_null())
-            .then_some(())
+            recovery::unchanged(thread, id, &p.project, &p.cwd, owned).then_some(())
         };
         let ready = || {
             let id = NativeThreadId(read_setup(&created).ok()?.as_str()?.to_owned());
             Uuid::parse_str(&id.0).ok()?;
-            if read_setup(&receipt).ok()? != json!([association, id.0]) {
+            if id.0 == self.replica.thread
+                || read_setup(&reservation).ok()? != intent
+                || read_setup(&receipt).ok()? != json!([intent, id.0])
+            {
                 return None;
             }
             Some(id)
         };
         if fresh {
             current()?;
-            persist(&reservation, &association)?;
+            persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
                 let id = client.start_in_project(&p.cwd, Some(&p.project)).ok()?;
@@ -714,22 +761,110 @@ impl Restore<'_> {
                 persist(&created, &json!(id.0))?;
                 verify_project(&client)?;
                 current()?;
-                client.inject(&id, &p.items).ok()?;
-                persist(&receipt, &json!([association, id.0]))?;
+                if read_setup(&reservation).ok()? != intent
+                    || read_setup(&created).ok()? != id.0
+                    || !absent(&receipt).ok()?
+                    || !absent(&handed).ok()?
+                {
+                    return None;
+                }
+                if client
+                    .restore_rpc(
+                        "thread/inject_items",
+                        json!({"threadId":id.0,"items":p.items}),
+                    )
+                    .ok()?
+                    != json!({})
+                {
+                    return None;
+                }
+                persist(&receipt, &json!([intent, id.0]))?;
                 Some(())
             };
             if write().is_none() {
                 return Some(frozen());
             }
-            client.close();
-            client = connect()?;
         }
         let Some(id) = ready() else {
             return Some(frozen());
         };
-        current()?;
-        verify_project(&client)?;
-        check(&client, &id)?;
+        let valid = |c: &Client<T>, owned| {
+            current()?;
+            verify_project(c)?;
+            check(c, &id, owned)?;
+            (ready()?.0 == id.0).then_some(())
+        };
+        if valid(&client, fresh).is_none() {
+            return Some(pause("目标有新增、活动写入或身份无法核实。"));
+        }
+        if recovery::listed(&client, &id).is_none() {
+            return Some(pause("目标归档或列表状态不可核实。"));
+        }
+        if !legacy {
+            let link = recovery::Link {
+                id: &id,
+                key: intent["key"].as_str()?,
+                payload: digest(json!([intent, id.0])),
+            };
+            let committed = !absent(&handed).ok()?;
+            let Some(present) = link.inspect(&client) else {
+                return Some(pause("关联载荷、归属或分页无法核实。"));
+            };
+            if committed {
+                if !present || read_setup(&handed).ok() != Some(json!(link.payload)) {
+                    return Some(frozen());
+                }
+            } else {
+                // Only acquire a writer for an explicitly confirmed unfinished handoff.
+                // notLoaded alone says nothing about writers in other processes.
+                if !fresh {
+                    let Ok(resumed) = client.restore_rpc(
+                        "thread/resume",
+                        json!({"threadId":id.0,"projectId":p.project,"cwd":p.cwd}),
+                    ) else {
+                        return Some(pause("无法独占目标，请先释放会话。"));
+                    };
+                    if !recovery::unchanged(&resumed["thread"], &id, &p.project, &p.cwd, true) {
+                        return Some(pause("目标已有变化，停止交接。"));
+                    }
+                }
+                if recovery::listed(&client, &id).is_none()
+                    || link.inspect(&client) != Some(present)
+                    || valid(&client, true).is_none()
+                    || !absent(&handed).ok()?
+                {
+                    return Some(frozen());
+                }
+                if !present && link.add(&client).is_none() {
+                    return Some(pause("关联结果未知，请重新确认并复核。"));
+                }
+                if link.inspect(&client) != Some(true) || valid(&client, true).is_none() {
+                    return Some(frozen());
+                }
+                persist(&handed, &json!(link.payload))?;
+                client.close();
+                let Some(reopened) = connect() else {
+                    return Some(pause("关联已记录，独立重连失败，请重新核验。"));
+                };
+                client = reopened;
+                if link.inspect(&client) != Some(true)
+                    || valid(&client, false).is_none()
+                    || read_setup(&handed).ok() != Some(json!(link.payload))
+                {
+                    return Some(frozen());
+                }
+            }
+        } else if !absent(&handed).ok()? {
+            return Some(frozen());
+        }
+        let Some(listed) = recovery::listed(&client, &id) else {
+            return Some(pause("目标归档或列表状态不可核实。"));
+        };
+        if valid(&client, false).is_none() {
+            return Some(frozen());
+        }
+        data["listed"] = json!(listed);
+        data["association"] = json!(if legacy { "legacyReadOnly" } else { "verified" });
         data["targetThreadId"] = json!(id.0);
         data["prepared"] = json!(true);
         data["reused"] = json!(!fresh);

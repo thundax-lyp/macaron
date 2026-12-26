@@ -384,6 +384,30 @@ fn restart() {
     assert_eq!(repeated["data"]["targetThreadId"], *joined_id);
     assert_eq!(files_for_intent(&c.home), intent);
     assert!(archive == files(&replica));
+    // Reproduce #62's local layout on an isolated, already prepared target.
+    let base = intent.keys().find(|p| p.extension().is_none()).unwrap();
+    let v2: Value = serde_json::from_slice(&intent[base]).unwrap();
+    let old = &v2["association"];
+    fs::write(base, old.to_string()).unwrap();
+    fs::write(
+        base.with_extension("ready"),
+        json!([old, joined_id]).to_string(),
+    )
+    .unwrap();
+    fs::remove_file(base.with_extension("handed")).unwrap();
+    let old_files = files_for_intent(&c.home);
+    let old_result = c.confirm(&local, "restore");
+    assert_eq!(old_result["data"]["association"], "legacyReadOnly");
+    assert_eq!(old_result["data"]["targetThreadId"], *joined_id);
+    assert_eq!(files_for_intent(&c.home), old_files);
+    fs::write(base.with_extension("ready"), json!([old, id]).to_string()).unwrap();
+    let damaged = files_for_intent(&c.home);
+    let retry = answer(&c.run(&local, 1), 0, "restore");
+    assert_eq!(
+        c.run(&[&local[..], &["--confirm", &retry]].concat(), 1)["data"]["frozen"],
+        true
+    );
+    assert_eq!(files_for_intent(&c.home), damaged);
     let nested = b.root.join("nested");
     let stale = answer(&b.run(&args, 1), 0, "restore");
     fs::remove_dir(&nested).unwrap();
@@ -474,12 +498,49 @@ fn restart() {
     );
     assert_eq!(r["thread"]["turns"].as_array().unwrap().len(), 1);
 
+    let receipts = files_for_intent(&b.home);
+    let paused = b.run(
+        &[
+            &args[..],
+            &["--confirm", &answer(&b.run(&args, 1), 0, "restore")],
+        ]
+        .concat(),
+        1,
+    );
+    assert_eq!(paused["data"]["frozen"], true);
     drop(restarted);
+    let paused = b.run(
+        &[
+            &args[..],
+            &["--confirm", &answer(&b.run(&args, 1), 0, "restore")],
+        ]
+        .concat(),
+        1,
+    );
+    assert_eq!(paused["data"]["frozen"], true);
+    assert_eq!(files_for_intent(&b.home), receipts);
+    let mut after = b.start();
+    let user = rpc(
+        &mut after,
+        1,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(user["thread"]["turns"], r["thread"]["turns"]);
+    drop(after);
     let package = b.confirm(&["restore", "--source", file.to_str().unwrap()], "restore");
     assert_ne!(package["data"]["threadId"], *target);
     // Deliver a real write but drop the reply between Transport and Provider.
-    for method in ["thread/start", "thread/inject_items"] {
-        let (m, host, _, _) = Machine::new(&tmp.0.join(method.replace('/', "-")));
+    for (case, method) in [
+        "thread/start",
+        "thread/inject_items",
+        "thread/attachment/add",
+    ]
+    .into_iter()
+    .flat_map(|m| [(true, m), (false, m)])
+    {
+        let (m, host, _, _) =
+            Machine::new(&tmp.0.join(format!("{}-{case}", method.replace('/', "-"))));
         drop(host);
         let mut input = args;
         input[10] = m.root.to_str().unwrap();
@@ -504,10 +565,17 @@ fn restart() {
         let read_id = text(&prompt["confirmations"][1]["id"]);
         let outcome = restore
             .execute(&[(token, "restore"), (read_id, "grant")], false, || {
+                let concurrent = restore
+                    .execute::<Lost>(&[(token, "restore")], false, || {
+                        panic!("locked operation must not connect")
+                    })
+                    .unwrap();
+                assert_eq!(concurrent["data"]["frozen"], true);
                 let host = StdioServer::spawn(&m.program, &m.host).ok()?;
                 Client::connect_restore(Lost {
                     host,
                     method,
+                    before: case,
                     drop_id: None,
                     observed: lost.clone(),
                 })
@@ -520,6 +588,127 @@ fn restart() {
         let before = || files_for_intent(&m.home);
         let intent = before();
         assert!(!intent.is_empty());
+        if method == "thread/attachment/add" {
+            let created = intent
+                .keys()
+                .find(|p| p.extension().is_some_and(|e| e == "created"))
+                .unwrap();
+            let dest: Value = serde_json::from_slice(&intent[created]).unwrap();
+            let mut other = m.start();
+            let links = |s: &mut StdioServer, n| {
+                rpc(s, n, "thread/attachment/list", json!({"threadId":dest}))["data"]
+                    .as_array()
+                    .unwrap()
+                    .clone()
+            };
+            let original = links(&mut other, 1);
+            assert_eq!(original.len(), usize::from(!case));
+            let params = json!({"threadId":dest,"includeTurns":true});
+            assert_eq!(
+                rpc(&mut other, 2, "thread/read", params.clone())["thread"]["turns"],
+                json!([])
+            );
+            if case {
+                rpc(&mut other, 3, "thread/resume", json!({"threadId":dest}));
+                let mut observer = m.start();
+                assert_eq!(
+                    rpc(&mut observer, 1, "thread/read", params.clone())["thread"]["status"]
+                        ["type"],
+                    "notLoaded"
+                );
+                let answer = answer(&m.run(&input, 1), 0, "restore");
+                let stopped = m.run(&[&input[..], &["--confirm", &answer]].concat(), 1);
+                assert_eq!(stopped["data"]["frozen"], true);
+                assert_eq!(before(), intent);
+                assert!(links(&mut other, 4).is_empty());
+            }
+            drop(other);
+            if case {
+                let q = m.run(&input, 1);
+                let mut connections = 0;
+                let interrupted = restore
+                    .execute(
+                        &[(text(&q["confirmations"][0]["id"]), "restore")],
+                        false,
+                        || {
+                            connections += 1;
+                            if connections == 2 {
+                                return None;
+                            }
+                            Client::connect_restore(StdioServer::spawn(&m.program, &m.host).ok()?)
+                                .ok()
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(connections, 2);
+                assert_eq!(interrupted["data"]["frozen"], true);
+                assert!(before().contains_key(&created.with_extension("handed")));
+            }
+            let done = m.confirm(&input, "restore");
+            assert_eq!(done["data"]["targetThreadId"], dest);
+            assert_eq!(done["data"]["operationId"], prompt["data"]["operationId"]);
+            assert_eq!(done["data"]["listed"], false);
+            assert_eq!(done["data"]["association"], "verified");
+            assert_eq!(done["data"]["reused"], true);
+            let mut probe = m.start();
+            let after = links(&mut probe, 1);
+            assert_eq!(after.len(), 1);
+            if !case {
+                assert_eq!(after, original)
+            }
+            let owners = rpc(
+                &mut probe,
+                2,
+                "thread/attachmentOwner/list",
+                json!({"attachmentType":after[0]["attachmentType"],"identityKey":after[0]["identityKey"]}),
+            );
+            assert_eq!(owners["data"], json!([{"threadId":dest,"archived":false}]));
+            assert_eq!(
+                rpc(&mut probe, 3, "thread/read", params)["thread"]["turns"],
+                json!([])
+            );
+            let final_state = before();
+            assert_eq!(final_state.len(), intent.len() + 1);
+            assert_eq!(m.confirm(&input, "restore")["data"]["targetThreadId"], dest);
+            assert_eq!(before(), final_state);
+            assert_eq!(links(&mut probe, 4), after);
+            if !case {
+                let other = rpc(
+                    &mut probe,
+                    5,
+                    "thread/start",
+                    json!({"cwd":m.root,"ephemeral":false}),
+                )["thread"]["id"]
+                    .clone();
+                rpc(
+                    &mut probe,
+                    6,
+                    "thread/inject_items",
+                    json!({"threadId":other,"items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"duplicate owner"}]}]}),
+                );
+                let a = &after[0];
+                rpc(
+                    &mut probe,
+                    7,
+                    "thread/attachment/add",
+                    json!({"threadId":other,"attachmentType":a["attachmentType"],"identityKey":a["identityKey"],"payload":a["payload"]}),
+                );
+                let owners = rpc(
+                    &mut probe,
+                    8,
+                    "thread/attachmentOwner/list",
+                    json!({"attachmentType":a["attachmentType"],"identityKey":a["identityKey"]}),
+                );
+                assert_eq!(owners["data"].as_array().unwrap().len(), 2);
+                let yes = answer(&m.run(&input, 1), 0, "restore");
+                let retry = m.run(&[&input[..], &["--confirm", &yes]].concat(), 1);
+                assert_eq!(retry["data"]["frozen"], true);
+                assert_eq!(before(), final_state);
+                assert_eq!(links(&mut probe, 9), after);
+            }
+            assert!(archive == files(&replica));
+            continue;
+        }
         let unavailable = tmp.0.join("absent-host");
         if method == "thread/start" {
             fs::rename(&m.host, &unavailable).unwrap()
@@ -564,12 +753,17 @@ fn restart() {
 struct Lost {
     host: StdioServer,
     method: &'static str,
+    before: bool,
     drop_id: Option<Value>,
     observed: std::rc::Rc<std::cell::Cell<bool>>,
 }
 impl Transport for Lost {
     fn send(&mut self, frame: Value) -> std::io::Result<()> {
         if frame["method"] == self.method {
+            if self.before {
+                self.observed.set(true);
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
             self.drop_id = Some(frame["id"].clone())
         }
         self.host.send(frame)

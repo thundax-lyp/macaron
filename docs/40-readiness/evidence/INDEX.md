@@ -6,6 +6,8 @@
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
 
+[RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
+
 [PR 62 返修复验](RST-04-VERIFICATION.md#6-2026-12-26-pr-62-返修复验) · [原始条目和旧版重放复验](RST-04-VERIFICATION.md#5-2026-12-26-原始条目和旧版重放复验) · [加入与切换复验](RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [原文许可和冻结撤权复验](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验) · [RST-04 正式 Local 旧版恢复与重启续聊](RST-04-VERIFICATION.md) · macOS CLI，含 BKP-01、SEC-03、RST-01～03 和 BND-03 的开发断言。
 
 ## 本机采集范围核对
