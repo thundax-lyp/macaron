@@ -661,3 +661,12 @@ joined initial publications: 1
 test offline::restore::joined_first_original ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 15.46s
 ```
+
+### 首发槽位与适用边界
+
+静态复核曾提出“库里只有设备专属意图和封口时新加入被拒”。核对 [Local 初始化与对象寻址](../../../crates/macaron-core/src/local.rs) 和 [设备槽位选择](../../../crates/macaron-core/src/backup/formal/joined.rs) 的全部调用后，保留该拒写条件。
+
+- 设备引用从首发起就有设备名。意图和封口的命名规则不同。新开 Local 的 branch 为空，首发前没有设备引用，`refs.is_empty()` 直接返回，未调用 `select_branch`。因此初始 A 始终使用全局意图和封口，即使使用修复后的 CLI 初始化也一样。
+- 只有 joined.rs 调用 `select_branch`。其中已有本机引用的分支仅重选已存在的专属槽位。新加入的分支必须先证明全局封口与一个有效设备首版匹配，且逐一验证其余已发布设备的专属封口。两条路径均不会把 A 的全局槽位迁移成专属槽位或移除 A 引用。
+- 三端本轮真实写入顺序是 A 全局首发、B 专属首发、D 和 E 在 A 与 B 都存在的状态竞争。B 的专属封口直接读回并与目录比对。D、E 分别发布成功也经过对 B 专属槽位的验证，原 A、B 文件均不变。最终移除 B 引用后拒写。三端日志记录 B 的中断及恢复，D、E 归属由同一用例的后续断言核对。
+- 仅余专属槽位而无全局首发设备不能由上述正常发布流程产生。缺少初始归属证明时拒绝加入，未测试手工改写全库槽位或引入其他格式的迁移，不以此推断此类库可写。
