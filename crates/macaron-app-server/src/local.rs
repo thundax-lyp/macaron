@@ -3,63 +3,22 @@ use crate::{
     parent::Parent,
     session::{Operation, Request, Scope, Session},
 };
-#[cfg(windows)]
-use macaron_core::local::ntfs;
+use macaron_core::local::{try_directory_lock, LockMode};
 use macaron_core::{
-    objects::ObjectRef,
     provider::{Client, StdioServer},
     setup::{self, Outcome},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{
-    fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-#[cfg(windows)]
-pub(crate) fn private(p: &Path, _: u32, dir: bool) -> Option<()> {
-    ntfs::private(p, dir)
-}
-#[cfg(unix)]
-fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
-    let m = path.symlink_metadata().ok()?;
-    (m.uid() == uid
-        && m.mode() & 0o077 == 0
-        && if dir {
-            m.is_dir() && path.canonicalize().ok()?.as_os_str() == path.as_os_str()
-        } else {
-            m.is_file() && m.nlink() == 1
-        })
-    .then_some(())
-}
-// Local comparison file format shared with CLI archive::key.
-fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
-    let path = macaron_core::setup::comparison_path(dir, binding)?;
-    let checksum = |k: &[u8]| ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256;
-    if new {
-        let mut secret = [0; 32];
-        getrandom::fill(&mut secret).ok()?;
-        let mut options = fs::OpenOptions::new();
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.create_new(true).write(true).open(&path).ok()?;
-        file.write_all(&secret).ok()?;
-        file.write_all(&checksum(&secret)).ok()?;
-        file.sync_all().ok()?;
-        #[cfg(unix)]
-        fs::File::open(dir).ok()?.sync_all().ok()?;
-    }
-    private(&path, uid, false)?;
-    let bytes: [u8; 64] = fs::read(path).ok()?.try_into().ok()?;
-    let (secret, check) = bytes.split_at(32);
-    (checksum(secret) == check).then_some(secret.try_into().ok()?)
-}
+pub(crate) use macaron_core::local::private_path as private;
+pub(crate) use macaron_core::setup::comparison_key as key;
 
 pub struct Local {
     pub home: PathBuf,
@@ -217,11 +176,7 @@ impl Server {
 type ResultOf<T> = Result<T, &'static str>;
 impl Local {
     fn client(&self) -> ResultOf<Client<StdioServer>> {
-        // SAFETY: geteuid has no pointer arguments.
-        #[cfg(windows)]
-        private(&self.source, 0, true).ok_or(INVALID)?;
-        #[cfg(unix)]
-        private(&self.source, unsafe { libc::geteuid() }, true).ok_or(INVALID)?;
+        private(&self.source, macaron_core::local::effective_uid(), true).ok_or(INVALID)?;
         if !self.program.is_absolute() {
             return Err(INVALID);
         }

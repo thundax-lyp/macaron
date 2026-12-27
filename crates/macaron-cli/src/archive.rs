@@ -4,6 +4,7 @@ mod listing;
 use crate::{history, Request};
 #[cfg(windows)]
 use macaron_core::local::ntfs;
+use macaron_core::local::{try_directory_lock, LockMode};
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
     backup,
@@ -11,7 +12,6 @@ use macaron_core::{
     capture,
     identity::Device,
     local::Local,
-    objects::ObjectRef,
     provider::{Client, StdioServer, Transport},
     reader,
     review_a::Decision,
@@ -19,10 +19,10 @@ use macaron_core::{
 };
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::{
-    env, fs,
-    io::{self, IsTerminal, Write},
+    fs,
+    io::{self, IsTerminal},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -58,22 +58,7 @@ impl Uploads for NoFiles {
     }
 }
 
-#[cfg(windows)]
-pub(crate) fn private(p: &Path, _: u32, dir: bool) -> Option<()> {
-    ntfs::private(p, dir)
-}
-#[cfg(unix)]
-pub(crate) fn private(path: &Path, uid: u32, dir: bool) -> Option<()> {
-    let m = path.symlink_metadata().ok()?;
-    (m.uid() == uid
-        && m.mode() & 0o077 == 0
-        && if dir {
-            m.is_dir() && path.canonicalize().ok()?.as_os_str() == path.as_os_str()
-        } else {
-            m.is_file() && m.nlink() == 1
-        })
-    .then_some(())
-}
+pub(crate) use macaron_core::local::private_path as private;
 #[cfg(windows)]
 fn empty(path: &Path, _: u32) -> Option<bool> {
     let mut empty = true;
@@ -98,27 +83,7 @@ fn empty(path: &Path, uid: u32) -> Option<bool> {
     }
     Some(empty)
 }
-pub fn key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
-    let path = macaron_core::setup::comparison_path(dir, binding)?;
-    let checksum = |k: &[u8]| ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256;
-    if new {
-        let mut secret = [0; 32];
-        getrandom::fill(&mut secret).ok()?;
-        let mut options = fs::OpenOptions::new();
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.create_new(true).write(true).open(&path).ok()?;
-        file.write_all(&secret).ok()?;
-        file.write_all(&checksum(&secret)).ok()?;
-        file.sync_all().ok()?;
-        #[cfg(unix)]
-        fs::File::open(dir).ok()?.sync_all().ok()?;
-    }
-    private(&path, uid, false)?;
-    let bytes: [u8; 64] = fs::read(path).ok()?.try_into().ok()?;
-    let (secret, check) = bytes.split_at(32);
-    (checksum(secret) == check).then_some(secret.try_into().ok()?)
-}
+pub use macaron_core::setup::comparison_key as key;
 fn ids(list: &Value) -> Option<Vec<&str>> {
     let mut out = vec![];
     for v in list.as_array()? {
@@ -213,9 +178,7 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
     if let Some(action) = req.options.get("offline-read") {
         return backup::offline::manage(home, sync, action[0], &answers);
     }
-    let source = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let source = crate::codex_home(home);
     let selection = backup::formal::Selection {
         home,
         source: &source,
@@ -306,16 +269,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         }
     }
     let home = crate::home_dir()?;
-    #[cfg(unix)]
-    let uid = std::process::Command::new("/usr/bin/id")
-        .arg("-u")
-        .env_clear()
-        .output()
-        .ok()?;
-    #[cfg(windows)]
-    let owner = 0;
-    #[cfg(unix)]
-    let owner = std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?;
+    let owner = macaron_core::local::effective_uid();
     private(&home, owner, true)?;
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
@@ -337,16 +291,13 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
         return None;
     }
     // Provisioners take the exclusive directory lock before changing grants.
-    #[cfg(windows)]
-    let lock = ntfs::lock(&dir)?;
-    #[cfg(unix)]
-    let lock = fs::File::open(&dir).ok()?;
-    if publish {
-        #[cfg(unix)]
-        lock.try_lock().ok()?
+    let mode = if publish {
+        LockMode::Exclusive
     } else {
-        #[cfg(unix)]
-        lock.try_lock_shared().ok()?;
+        LockMode::Shared
+    };
+    let lock = try_directory_lock(&dir, mode)?;
+    if !publish {
         *guard = Some(lock);
     }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -423,9 +374,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     private(root, owner, true)?;
     private(&state, owner, true)?;
-    let source = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let source = crate::codex_home(&home);
     if !source.is_absolute() || !separate(root, &source) || !separate(&dir, &source) {
         return None;
     }
@@ -435,11 +384,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     let current =
         || private(&path, owner, false).is_some() && fs::read(&path).ok().as_ref() == Some(&raw);
     let collect = || {
-        let program = env::split_paths(&env::var_os("PATH")?)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
-            .find(|p| p.is_file())?;
-        let server = StdioServer::spawn(&program, &source).ok()?;
+        let server = crate::projects::launch(&source)?;
         let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
         let capture = match client.capture(&[capture::Scope {
             project,
@@ -851,12 +796,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     let dir = home.join(".macaron");
-    #[cfg(windows)]
-    let lock = ntfs::lock(&dir)?;
-    #[cfg(unix)]
-    let lock = fs::File::open(&dir).ok()?;
-    #[cfg(unix)]
-    lock.try_lock_shared().ok()?;
+    let lock = try_directory_lock(&dir, LockMode::Shared)?;
     #[cfg(windows)]
     let owner = 0;
     #[cfg(windows)]
@@ -928,9 +868,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             return None;
         }
         let home = crate::home_dir()?;
-        let host = env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"));
+        let host = crate::codex_home(&home);
         let root = req.options.get("replica").map(|v| PathBuf::from(v[0]));
         let answers = req
             .options

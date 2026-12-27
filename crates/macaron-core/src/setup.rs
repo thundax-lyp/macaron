@@ -5,8 +5,6 @@ use crate::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File},
     path::Path,
@@ -31,13 +29,10 @@ fn stamp(path: &Path) -> Result<Value> {
         ]))
     }
     #[cfg(unix)]
-    Ok(json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec()]))
+    Ok(change_stamp(&m))
 }
 fn mkdir(path: &Path) -> Result<()> {
-    let builder = &mut fs::DirBuilder::new();
-    #[cfg(unix)]
-    builder.mode(0o700);
-    builder.create(path).map_err(|_| STATE)?;
+    crate::local::create_dir(path).map_err(|_| STATE)?;
     private(path)
 }
 fn sync(file: &File) -> Result<()> {
@@ -326,10 +321,7 @@ fn configure_inner(
     };
     let path = dir.join("setup.json");
     let identity = dir.join("identity");
-    #[cfg(windows)]
-    let owner = 0;
-    #[cfg(unix)]
-    let owner = home_lock.metadata().map_err(|_| ACCESS)?.uid();
+    let owner = owner_field(&home_lock.metadata().map_err(|_| ACCESS)?);
     let open = |p: &Path| Local::open(p).map_err(|_| STATE);
     if config_lock.is_some() && !absent(&dir.join("local.json"))? {
         if requested.is_some() || !absent(&path)? {
@@ -626,14 +618,7 @@ fn configure_inner(
     } else {
         dir.join("pending")
     };
-    let mut options = File::options();
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut file = options
-        .create_new(true)
-        .write(true)
-        .open(&pending)
-        .map_err(|_| STATE)?;
+    let mut file = crate::local::create_file(&pending).map_err(|_| STATE)?;
     file.write_all(c.to_string().as_bytes())
         .map_err(|_| STATE)?;
     sync(&file)?;
@@ -830,14 +815,7 @@ impl Context<'_> {
         };
         let Some(answer) = selection.answer else {
             let id = token(now, &Uuid::new_v4().simple().to_string())?;
-            let mut options = File::options();
-            #[cfg(unix)]
-            options.mode(0o600);
-            let mut file = options
-                .create_new(true)
-                .write(true)
-                .open(&pending)
-                .map_err(|_| STATE)?;
+            let mut file = crate::local::create_file(&pending).map_err(|_| STATE)?;
             file.write_all(id.as_bytes()).map_err(|_| STATE)?;
             file.sync_all().map_err(|_| STATE)?;
             #[cfg(unix)]
@@ -955,18 +933,26 @@ pub fn preview<T: crate::provider::Transport>(
 /// verbatim path. Accept that spelling only for the same canonical directory.
 pub fn matches_root(roots: &[String], requested: &str) -> bool {
     let [root] = roots else { return false };
-    if root == requested {
-        return true;
+    crate::local::same_root(Path::new(root), Path::new(requested))
+}
+
+pub fn comparison_key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
+    let path = comparison_path(dir, binding)?;
+    let checksum = |k: &[u8]| {
+        crate::objects::ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256
+    };
+    if new {
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).ok()?;
+        let mut file = crate::local::create_file(&path).ok()?;
+        file.write_all(&secret).ok()?;
+        file.write_all(&checksum(&secret)).ok()?;
+        file.sync_all().ok()?;
+        #[cfg(unix)]
+        fs::File::open(dir).ok()?.sync_all().ok()?;
     }
-    #[cfg(windows)]
-    {
-        use crate::local::ntfs;
-        let (a, b) = (Path::new(root), Path::new(requested));
-        ntfs::canonical(a)
-            && ntfs::canonical(b)
-            && a.canonicalize()
-                .is_ok_and(|full| b.canonicalize().is_ok_and(|other| full == other))
-    }
-    #[cfg(not(windows))]
-    false
+    private_path(&path, uid, false)?;
+    let bytes: [u8; 64] = fs::read(path).ok()?.try_into().ok()?;
+    let (secret, check) = bytes.split_at(32);
+    (checksum(secret) == check).then_some(secret.try_into().ok()?)
 }

@@ -164,17 +164,12 @@ impl DataServer {
             let mut lock = None;
             let result = (|| {
                 if op == Operation::ReadHistory || method == "Batch" {
-                    #[cfg(windows)]
-                    let file = ntfs::lock(&dir)?;
-                    #[cfg(unix)]
-                    let file = fs::File::open(&dir).ok()?;
-                    #[cfg(unix)]
-                    if method == "Batch" {
-                        file.try_lock().ok()?
+                    let mode = if method == "Batch" {
+                        LockMode::Exclusive
                     } else {
-                        file.try_lock_shared().ok()?
-                    }
-                    lock = Some(file);
+                        LockMode::Shared
+                    };
+                    lock = Some(try_directory_lock(&dir, mode)?);
                 }
                 self.binding.check(&dir, &self.project)?;
                 if method == "Initialize" {

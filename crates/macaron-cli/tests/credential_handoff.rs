@@ -274,7 +274,9 @@ fn git_server(
     requests: usize,
 ) -> (String, std::thread::JoinHandle<()>) {
     use std::io::{BufRead, BufReader};
-    let dir = h.0.join("store.git");
+    let dir = macaron_core::git::command_directory(&h.0)
+        .unwrap()
+        .join("store.git");
     assert!(h
         .command("git")
         .args(["init", "--bare", "--template="])

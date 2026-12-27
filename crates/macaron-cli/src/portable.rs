@@ -8,10 +8,8 @@ use macaron_core::{
     risk,
 };
 use serde_json::{json, Value};
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -23,11 +21,7 @@ fn digest(bytes: &[u8]) -> String {
         .concat()
 }
 fn create(path: &Path, uid: u32) -> Option<File> {
-    let mut opts = File::options();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    opts.mode(0o600);
-    let f = opts.open(path).ok()?;
+    let f = macaron_core::local::create_file(path).ok()?;
     private(path, uid, false)?;
     Some(f)
 }
@@ -76,13 +70,8 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     if crate::args::external_source(dir.join(key).to_str()?) != Some(true) {
         return None;
     }
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    builder.mode(0o700);
-    #[cfg(windows)]
-    let _ = &mut builder;
     if !dir.try_exists().ok()? {
-        builder.create(&dir).ok()?;
+        macaron_core::local::create_dir(&dir).ok()?;
     }
     private(&dir, uid, true)?;
     let receipt = dir.join(key);
@@ -93,7 +82,7 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
         )
     } else {
         let (path, server) = projects::host()?;
-        if path.canonicalize().ok()? != home {
+        if !macaron_core::local::same_root(&path.canonicalize().ok()?, home) {
             return None;
         }
         let mut client = Client::connect_restore(server).ok()?;
@@ -201,9 +190,7 @@ fn single(
         "thread read" => json!({"success":true,"data":pack.query(req.positional.first()?)?}),
         _ => {
             let home = crate::home_dir()?;
-            let host = std::env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".codex"));
+            let host = crate::codex_home(&home);
             Restore {
                 from_default: false,
                 home: &home,
@@ -243,20 +230,7 @@ fn execute(req: Request, prompt: Prompt, unlock: bool) -> Option<(Value, u8)> {
     if !path.is_absolute() {
         return None;
     }
-    #[cfg(unix)]
-    let uid = String::from_utf8(
-        std::process::Command::new("/usr/bin/id")
-            .arg("-u")
-            .output()
-            .ok()?
-            .stdout,
-    )
-    .ok()?
-    .trim()
-    .parse()
-    .ok()?;
-    #[cfg(windows)]
-    let uid = 0;
+    let uid = macaron_core::local::effective_uid();
     private(path.parent()?, uid, true)?;
     let raw = if export { None } else { Some(read(path, uid)?) };
     if unlock

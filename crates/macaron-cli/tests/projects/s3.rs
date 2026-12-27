@@ -44,13 +44,9 @@ impl Session<'_> {
         let m = self.0;
         let svc = self.1;
         let target = Target::new("s3", &[&svc.bucket, "us-east-1", self.2, "dev/a"]).unwrap();
-        let mut child = Command::new(env::current_exe().unwrap())
-            .env_clear()
+        let mut child = m
+            .command(env::current_exe().unwrap())
             .env("FIXTURE_KIND", kind)
-            .env("PATH", m.program.parent().unwrap())
-            .env("HOME", &m.home)
-            .env("CODEX_HOME", &m.host)
-            .current_dir(&m.home)
             .args([
                 "--ignored",
                 "--exact",
@@ -452,13 +448,15 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
         let token = answer(&client.run(&backup, 1), 0, "mask");
         client.run(&[&backup[..], &["--confirm", &token]].concat(), 1)
     };
-    let candidate = |point: u8| {
-        let frames = fs::read(m.home.join(".macaron").join(format!(
-            "publication.journal-{}",
-            text(&dataset["repository"])
-        )))
-        .unwrap();
-        let last = &frames[frames.len() - 129..];
+    let journal = m.home.join(".macaron").join(format!(
+        "publication.journal-{}",
+        text(&dataset["repository"])
+    ));
+    let end = || fs::metadata(&journal).unwrap().len() as usize;
+    let candidate = |point: u8, offset: usize| {
+        let frames = fs::read(&journal).unwrap();
+        assert_eq!((offset - b"MACARON-J1\n".len()) % 129, 0);
+        let last = &frames[offset - 129..offset];
         assert_eq!(last[0], point);
         uuid::Builder::from_random_bytes(last[33..49].try_into().unwrap())
             .into_uuid()
@@ -467,7 +465,7 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
     let head = || svc.request("GET", "/dev/a/.macaron-s3-v1/HEAD");
     let original = head();
     assert!(text(&attempt()["error"]).contains("未发布"));
-    let interrupted = candidate(2);
+    let interrupted = candidate(2, end());
     assert_eq!(head(), original);
     let (target, other, dest, _) = Machine::new(&tmp.join("observer"));
     drop(other);
@@ -502,12 +500,16 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
     let (winner, loser) = thread::scope(|scope| {
         let losing = scope.spawn(attempt);
         let index = wait.recv_timeout(Duration::from_secs(25)).unwrap();
-        let loser = candidate(5);
-        assert_ne!(loser, interrupted);
+        // Windows enforces the publisher's exclusive byte-range lock. Record
+        // the intent boundary at CAS and verify that exact frame after release.
+        let intent = end();
         let staged = markers(svc, &index);
-        assert!(staged.iter().any(|p| p["version"]["snapshot"] == loser
-            && p["version"]["device"] == dataset["device"]
-            && p["generation"] == 1));
+        let mut candidates = staged
+            .iter()
+            .filter(|p| p["version"]["device"] == dataset["device"] && p["generation"] == 1);
+        let loser = text(&candidates.next().unwrap()["version"]["snapshot"]).to_owned();
+        assert!(candidates.next().is_none());
+        assert_ne!(loser, interrupted);
         assert_eq!(head(), original);
         refused(&loser);
         let winner = publish();
@@ -515,7 +517,8 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
         assert_ne!(tip, original);
         release.send(()).unwrap();
         assert!(text(&losing.join().unwrap()["error"]).contains("拒绝发布"));
-        assert_eq!(candidate(3), loser);
+        assert_eq!(candidate(5, intent), loser);
+        assert_eq!(candidate(3, end()), loser);
         assert_eq!(head(), tip);
         (winner, loser)
     });

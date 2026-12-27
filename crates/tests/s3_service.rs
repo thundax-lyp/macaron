@@ -33,8 +33,15 @@ impl Service {
         std::fs::create_dir_all(&dir).unwrap();
         let access = Uuid::new_v4().simple().to_string();
         let secret = Uuid::new_v4().simple().to_string();
-        let child = Command::new(std::env::var_os("MACARON_RUSTFS").unwrap())
-            .env_clear()
+        let mut command = Command::new(std::env::var_os("MACARON_RUSTFS").unwrap());
+        command.env_clear();
+        #[cfg(windows)]
+        command
+            .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+            .env("USERPROFILE", &root)
+            .env("TEMP", &root)
+            .env("TMP", &root);
+        let child = command
             .env("HOME", &root)
             .env("RUSTFS_ADDRESS", addr.to_string())
             .env("RUSTFS_CONSOLE_ENABLE", "false")

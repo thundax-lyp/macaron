@@ -141,6 +141,45 @@ pub fn private(path: &Path, dir: bool) -> Option<()> {
     if !canonical(parent) {
         return None;
     }
+    private_entry(path, dir)
+}
+
+// Keep the fast path private: only names from this enumeration may skip
+// ancestor checks. Setup's DELETE lock can prevent pinning; use full checks then.
+pub(super) fn scan(root: &Path) -> Option<()> {
+    let mut ancestors: Vec<_> = root.ancestors().take_while(|p| p.has_root()).collect();
+    ancestors.reverse();
+    let pins = ancestors
+        .iter()
+        .filter(|p| p.parent().is_some())
+        .map(|p| {
+            let f = File::options()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(p)
+                .ok()?;
+            let attrs = info(&f)?.dwFileAttributes;
+            (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)
+                == FILE_ATTRIBUTE_DIRECTORY)
+                .then_some(f)
+        })
+        .collect::<Option<Vec<_>>>();
+    if !canonical(root) {
+        return None;
+    }
+    for entry in std::fs::read_dir(root).ok()? {
+        let path = entry.ok()?.path();
+        if pins.is_some() {
+            private_entry(&path, false)?;
+        } else {
+            private(&path, false)?;
+        }
+    }
+    canonical(root).then_some(())
+}
+
+fn private_entry(path: &Path, dir: bool) -> Option<()> {
     let file = open(path, false).ok()?;
     let i = info(&file)?;
     if (i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != dir

@@ -14,9 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs::File;
 use std::{
-    fs::File,
     io::Write,
     path::{Component, Path, PathBuf},
 };
@@ -555,6 +554,11 @@ pub struct Restore<'a> {
     pub replica: Replica<'a>,
     pub map: &'a [Pair<'a>],
 }
+enum NativeMode<'a> {
+    Single,
+    ProjectPreview(&'a Plan),
+    ProjectWrite,
+}
 struct Plan {
     mapping: Mapping,
     binding: Value,
@@ -586,44 +590,42 @@ fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> b
 
 // Parse source paths independently of the destination OS.
 fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
-    if value.chars().any(char::is_control) || value.starts_with("//") {
-        return None;
-    }
-    let unix = value.starts_with('/');
-    let extended_unc = value.strip_prefix(r"\\?\UNC\");
-    let value = if let Some(tail) = extended_unc {
-        tail
-    } else if unix {
-        value
-    } else {
-        value.strip_prefix(r"\\?\").unwrap_or(value)
-    };
+    use typed_path::{Utf8UnixPath, Utf8WindowsPath, Utf8WindowsPrefix as Prefix};
+    let unix = Utf8UnixPath::new(value).is_absolute();
     let split = |ch| ch == '/' || (!unix && ch == '\\');
-    let parts: Vec<_> = value.split(split).filter(|s| !s.is_empty()).collect();
-    if !unix {
-        let b = value.as_bytes();
-        let drive =
-            b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && split(b[2] as char);
-        let unc = (value.starts_with(r"\\") || extended_unc.is_some())
-            && parts.len() >= 2
-            && parts[0] != "?"
-            && !parts[0].contains(':');
-        if extended_unc.is_some() && !unc || !drive && !unc {
-            return None;
-        }
-    }
-    if !unix
-        && parts.iter().enumerate().any(|(i, p)| {
-            !(i == 0 && p.len() == 2 && p.ends_with(':') && !value.starts_with(r"\\"))
-                && (p.contains(':') || p.ends_with(['.', ' ']))
-        })
+    // Components may normalize ".". Reject raw dot segments before parsing.
+    if value.chars().any(char::is_control)
+        || value.starts_with("//")
+        || value.split(split).any(|s| matches!(s, "." | ".."))
     {
         return None;
     }
-    if parts.iter().any(|s| matches!(*s, "." | "..")) {
+    if unix {
+        return Some((true, value.split('/').filter(|s| !s.is_empty()).collect()));
+    }
+    let path = Utf8WindowsPath::new(value);
+    if !path.is_absolute() {
         return None;
     }
-    Some((unix, parts))
+    let (drive, raw) = match path.components().prefix_kind()? {
+        Prefix::Disk(_) => (true, value),
+        Prefix::VerbatimDisk(_) => (true, value.strip_prefix(r"\\?\")?),
+        Prefix::UNC(_, _) => (false, value.strip_prefix(r"\\")?),
+        Prefix::VerbatimUNC(_, _) => (false, value.strip_prefix(r"\\?\UNC\")?),
+        _ => return None,
+    };
+    let parts: Vec<_> = raw.split(split).filter(|s| !s.is_empty()).collect();
+    if !drive && (parts.len() < 2 || parts[0] == "?") {
+        return None;
+    }
+    if parts
+        .iter()
+        .skip(usize::from(drive))
+        .any(|p| p.contains(':') || p.ends_with(['.', ' ']))
+    {
+        return None;
+    }
+    Some((false, parts))
 }
 
 pub(crate) fn source_valid(path: &str) -> bool {
@@ -898,11 +900,7 @@ fn default_target(dir: &Path, c: &Value, sync: &str) -> Option<Option<String>> {
 }
 
 fn persist(path: &Path, value: &Value) -> Option<()> {
-    let mut o = File::options();
-    o.create_new(true).write(true);
-    #[cfg(unix)]
-    o.mode(0o600);
-    let mut f = o.open(path).ok()?;
+    let mut f = crate::local::create_file(path).ok()?;
     ensure_file(path).ok()?;
     f.write_all(value.to_string().as_bytes()).ok()?;
     f.sync_all().ok()?;
@@ -977,7 +975,7 @@ impl Restore<'_> {
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,include,connect,false).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(&dir,answers,dry,include,connect,NativeMode::Single).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
@@ -986,7 +984,7 @@ impl Restore<'_> {
                 return Some(report);
             }
         }
-        self.native(&dir, answers, dry, include, connect, false)
+        self.native(&dir, answers, dry, include, connect, NativeMode::Single)
     }
 
     fn native<T: Transport>(
@@ -996,14 +994,24 @@ impl Restore<'_> {
         dry: bool,
         include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
-        batch: bool,
+        mode: NativeMode<'_>,
     ) -> Option<Value> {
         let Ok(_host) = lock(self.host) else {
             return Some(
                 json!({"success":false,"error":"目标宿主被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let p = self.plan(dir, include)?;
+        // Only a read-only preview can reuse the candidate. Recompute under
+        // both locks below. A confirmed write always starts with a fresh plan.
+        let owned;
+        let p = match mode {
+            NativeMode::ProjectPreview(plan) if answers.is_empty() => plan,
+            NativeMode::ProjectPreview(_) => return None,
+            NativeMode::Single | NativeMode::ProjectWrite => {
+                owned = self.plan(dir, include)?;
+                &owned
+            }
+        };
         let Ok(_cwd) = lock(&p.cwd) else {
             return Some(
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
@@ -1311,8 +1319,13 @@ impl Restore<'_> {
                 payload: digest(json!([intent, id.0])),
             };
             let committed = !absent(&handed).ok()?;
-            let Some(present) = link.inspect(&client) else {
-                return Some(pause("关联载荷、归属或分页无法核实。"));
+            let multiple = || pause("同一关联键对应多个目标，已冻结写入，请核对原目标。");
+            let present = match link.inspect(&client) {
+                Ok(value) => value,
+                Err(recovery::LinkError::MultipleTargets) => return Some(multiple()),
+                Err(recovery::LinkError::Unknown) => {
+                    return Some(pause("关联载荷、归属或分页无法核实。"))
+                }
             };
             if committed {
                 if !present || read_setup(&handed).ok() != Some(json!(link.payload)) {
@@ -1334,17 +1347,27 @@ impl Restore<'_> {
                         return Some(pause("目标已有变化，停止交接。"));
                     }
                 }
-                if recovery::listed(&client, &id).is_none()
-                    || link.inspect(&client) != Some(present)
-                    || valid(&client, true).is_none()
-                    || !absent(&handed).ok()?
-                {
+                if recovery::listed(&client, &id).is_none() {
+                    return Some(frozen());
+                }
+                let mismatch = |client: &Client<T>, expected| match link.inspect(client) {
+                    Err(recovery::LinkError::MultipleTargets) => Some(multiple()),
+                    Ok(value) if value == expected => None,
+                    _ => Some(frozen()),
+                };
+                if let Some(error) = mismatch(&client, present) {
+                    return Some(error);
+                }
+                if valid(&client, true).is_none() || !absent(&handed).ok()? {
                     return Some(frozen());
                 }
                 if !present && link.add(&client).is_none() {
                     return Some(pause("关联结果未知，请重新确认并复核。"));
                 }
-                if link.inspect(&client) != Some(true) || valid(&client, true).is_none() {
+                if let Some(error) = mismatch(&client, true) {
+                    return Some(error);
+                }
+                if valid(&client, true).is_none() {
                     return Some(frozen());
                 }
                 persist(&handed, &json!(link.payload))?;
@@ -1353,8 +1376,10 @@ impl Restore<'_> {
                     return Some(pause("关联已记录，独立重连失败，请重新核验。"));
                 };
                 client = reopened;
-                if link.inspect(&client) != Some(true)
-                    || valid(&client, false).is_none()
+                if let Some(error) = mismatch(&client, true) {
+                    return Some(error);
+                }
+                if valid(&client, false).is_none()
                     || read_setup(&handed).ok() != Some(json!(link.payload))
                 {
                     return Some(frozen());
@@ -1369,7 +1394,11 @@ impl Restore<'_> {
         if valid(&client, false).is_none() {
             return Some(frozen());
         }
-        if !batch && !legacy && p.proof.sync != directory::DEFAULT && !self.map.is_empty() {
+        if matches!(mode, NativeMode::Single)
+            && !legacy
+            && p.proof.sync != directory::DEFAULT
+            && !self.map.is_empty()
+        {
             p.mapping.save(dir)?;
         }
         data["listed"] = json!(listed);
@@ -1452,7 +1481,17 @@ mod tests {
         assert_eq!(deepest(&windows, r"\\?\C:\src\ui\sub").unwrap().1, "two");
         windows.insert("C:/SRC/ui".into(), "three".into());
         assert!(deepest(&windows, "C:/src/UI").is_none());
+        assert_eq!(
+            source_parts(r"\\?\UNC\host\share\dir"),
+            source_parts(r"\\host\share\dir")
+        );
+        assert!(source_valid(r"\\host\share"));
+        assert!(source_valid(r"/src/a\b"));
         for invalid in [
+            r"\\?\UNC\?\share",
+            r"\\host\share\.\dir",
+            r"\\?\C:\src\..\escape",
+            r"C:\src\.\skip",
             r"C:src",
             r"C:\src\.. \escape",
             r"\\.\drive\foo",

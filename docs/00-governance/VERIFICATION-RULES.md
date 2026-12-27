@@ -16,6 +16,25 @@
 
 测试、复跑和 CI 属于开发验证与交付检查。自审、独审及复审只做[静态审查与既有证据核对](REVIEW-RULES.md#自审与独审边界)，禁止运行任何测试或触发 CI。缺证时按版本和场景列明缺口，交原 Worker 返回开发验证阶段补测，更新证据与 Readiness 后再静态复审。
 
+## 默认跳过用例的统一验证
+
+开发验证在仓库根目录执行 `pnpm test:extended`，补齐 `pnpm test:rust` 默认跳过的专项。三端分别运行，按用例全名合并，不将该入口当作跨平台恢复矩阵。当前并集 72 项。使用官方 Codex 0.180.0、RustFS 1.0.7，分别用 `LA03_CODEX`、`MACARON_RUSTFS` 指定绝对路径。macOS 另设置 `MACARON_HEADLESS_SHELL` 指向 Chromium 可执行文件。使用隔离的可写临时目录和非提升账号，Windows 的临时目录须继承私有 ACL。Git、支持 AWS SigV4 的 curl 与 Node 在 PATH 可用，Linux 只读挂载要求 bwrap 和用户命名空间。
+
+[专项入口](../../scripts/tests/extended.mjs) 从 Cargo release 构建结果定位 CLI 和测试程序，枚举各目标的 ignored 清单，串行运行独立用例。仅由父用例启动以下子进程，子进程不再作为独立测试调用。
+
+| 子进程 | 取证入口 |
+|---|---|
+| publication::reopen | publication::synthetic_local 的回读 |
+| encrypted::driver、s3::driver | 加密重启、封装批次或 S3 恢复的父用例 |
+| vault::tests::physical_reader | Git 或 S3 远端物理读回证明 |
+| owned_service | 设置 K10_SERVER 后的 lifecycle.test.ts 宿主退出场景 |
+
+Windows 上的 `media_project`、`restore_chain` 和 `root_mapping` 需要宿主执行 PowerShell。只在这些测试的隔离宿主配置中设置 `[windows]` 下的 `sandbox = "unelevated"`，保留原审批、文件系统和网络限制。遇到 `blocked by policy` 时核对宿主实际返回的 `commandExecution` 和退出状态，不能以直接运行 PowerShell 成功代替 RPC 验证。
+
+定向补跑可在 `pnpm test:extended` 后追加一个或多个完整用例名，例如 `pnpm test:extended offline::restore::encrypted::encrypted_restart`。入口只启动选中的用例，关联子进程随父项记录，定向结果不能替代全量清单。
+
+每行 JSON 记录平台、用例、状态、父用例或原因和耗时。父用例没有通过证据时不得推断子进程通过。依赖缺失列为受阻，外部命令失败须核对失败位置，不能仅凭平台差异改判不适用。仅 macOS 执行三项 Chromium 用例，仅 Linux 执行只读挂载用例。失败、受阻、清单不完整均返回非零。保留首次失败和补跑记录，按测试目标与版本去重。
+
 ## 主测层选择
 
 - 数据正确性、持久化、同步算法与异常恢复直接测 Core。复杂规则采用[局部 TDD](../40-readiness/UNIT-TESTS.md#局部-tdd)。

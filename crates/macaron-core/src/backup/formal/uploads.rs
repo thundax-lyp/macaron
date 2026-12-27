@@ -109,18 +109,7 @@ impl<T: Transport> Selected<'_, T> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some((dir, None)),
             _ => return None,
         };
-        #[cfg(unix)]
-        let id = {
-            if m.nlink() != 1 || m.uid() != parent.metadata().ok()?.uid() {
-                return None;
-            }
-            json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec()])
-        };
-        #[cfg(windows)]
-        let id = {
-            ensure_file(path).ok()?;
-            json!(m.created().ok()?)
-        };
+        let id = resource_stamp(path, &m)?;
         Some((dir, Some(json!([m.len(), id, m.modified().ok()?]))))
     }
 }

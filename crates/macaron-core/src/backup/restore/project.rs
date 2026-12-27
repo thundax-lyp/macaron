@@ -562,7 +562,14 @@ impl ProjectRestore<'_> {
                 if plan.sensitive {
                     return Some("risk");
                 }
-                let report = item.native::<T>(&dir, &[], false, include, || None, true)?;
+                let report = item.native::<T>(
+                    &dir,
+                    &[],
+                    false,
+                    include,
+                    || None,
+                    NativeMode::ProjectPreview(&plan),
+                )?;
                 if report["data"]["frozen"] == true {
                     return Some("frozen");
                 }
@@ -651,7 +658,7 @@ impl ProjectRestore<'_> {
                         false,
                         include,
                         &mut connect,
-                        true,
+                        NativeMode::ProjectWrite,
                     )
                 })
                 .flatten();

@@ -129,7 +129,7 @@ pub(in crate::backup) fn extend<T: Transport>(
             || *path != dir.join(format!("restore-{}", replica.operation_key(&proof.version)))
             || read_setup(&path.with_extension("ready")).ok()? != ready
             || read_setup(&path.with_extension("handed")).ok()? != link.payload
-            || !link.inspect(client)?
+            || !link.inspect(client).ok()?
             || !recovery::listed(client, &id)?
             || a[1] != binding
             || a[2] != json!(fingerprint(host).ok()?)
