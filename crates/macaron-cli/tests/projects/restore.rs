@@ -1533,6 +1533,13 @@ fn target_state(
     let ns = device.namespace(dataset).unwrap();
     let store = Local::open(&identity).unwrap();
     assert_eq!(store.read_ref(&ns.baseline()), Err(Error::Missing));
+    macaron_state(dir, true)
+}
+
+fn macaron_state(
+    dir: PathBuf,
+    skip_receipts: bool,
+) -> std::collections::BTreeMap<PathBuf, ObjectRef> {
     let mut state = std::collections::BTreeMap::new();
     let mut todo = vec![dir.clone()];
     while let Some(parent) = todo.pop() {
@@ -1546,7 +1553,9 @@ fn target_state(
                 continue;
             }
             assert!(e.file_type().unwrap().is_file());
-            if parent == dir && (name.starts_with("restore-") || name.starts_with("confirmation-"))
+            if skip_receipts
+                && parent == dir
+                && (name.starts_with("restore-") || name.starts_with("confirmation-"))
             {
                 continue;
             }
@@ -3578,6 +3587,14 @@ fn joined_first_original() {
     let permission = answer(&b.run(&grant, 1), 1, "grant");
     b.run(&[&grant[..], &["--confirm", &permission]].concat(), 1);
     assert!(original == files(&a.store));
+    for args in [
+        &["backup", "--dry-run"][..],
+        &["backup", "--redaction", "original"],
+        &["project", "archive", bsyn],
+    ] {
+        assert!(b.run(args, 1)["confirmations"].is_null());
+        assert!(original == files(&a.store) && !joined_journal(&b).exists());
+    }
     let preview = b.run(&backup, 1);
     assert!(
         preview["confirmations"].is_array(),
@@ -3697,10 +3714,13 @@ fn joined_first_original() {
         .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|r| r["name"] == name))
         .unwrap()
         .0;
-    fs::remove_file(lost).unwrap();
+    let held = b.home.join("missing-ref");
+    fs::rename(lost, &held).unwrap();
     let before = files(&a.store);
     assert!(b.run(&backup, 1)["confirmations"].is_null());
     assert!(before == files(&a.store));
+    fs::rename(held, lost).unwrap();
+    joined_batch(&a.store, &b, bsyn, &name, &cfg);
 }
 
 // Reconstruct the persisted boundary after CAS and before the Published frame.
@@ -3932,4 +3952,66 @@ fn joined_journal(m: &Machine) -> PathBuf {
     let dir = m.home.join(".macaron");
     let cfg: Value = serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
     dir.join(format!("publication.journal-{}", text(&cfg["dataset"])))
+}
+
+fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
+    use macaron_core::{
+        local::Local,
+        storage::{Key, ObjectStore},
+    };
+    let store = Local::open(root).unwrap();
+    let prior = files(root);
+    let state = || macaron_state(b.home.join(".macaron"), false);
+    let local = state();
+    let single = b.run(&["backup", "--project", sync, "--dry-run"], 0);
+    assert_eq!(single["data"]["published"], false);
+    assert!(files(root) == prior && state() == local);
+    let dry = ["backup", "--dry-run"];
+    let plan = b.run(&dry, 0);
+    assert_eq!(plan["data"]["dryRun"], true);
+    assert_eq!(plan["data"]["published"], false);
+    assert!(files(root) == prior && state() == local);
+    let intent = store
+        .get(&Key::Named(format!("{name}:backup:first")))
+        .unwrap();
+    let slot = prior.iter().find(|(_, bytes)| **bytes == intent).unwrap().0;
+    fs::write(slot, [0u8; 32]).unwrap();
+    let damaged = files(root);
+    assert!(b.run(&dry, 1)["confirmations"].is_null());
+    assert!(b.run(&["project", "archive", sync], 1)["confirmations"].is_null());
+    assert!(files(root) == damaged && state() == local);
+    fs::write(slot, intent).unwrap();
+    let reference = prior
+        .iter()
+        .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|v| v["name"] == name))
+        .unwrap()
+        .0;
+    for (op, generation) in [("archive", 2), ("unarchive", 3)] {
+        let result = b.confirm(&["project", op, sync], op);
+        let head = store.read_ref(name).unwrap();
+        assert_eq!(head.version, generation);
+        let raw = store.get(&head.object).unwrap();
+        assert_eq!(ObjectRef::seal(&raw).key(), head.object);
+        let directory: Value = serde_json::from_slice(&raw).unwrap();
+        let versions = directory["projects"][0]["versions"].as_array().unwrap();
+        assert_eq!(versions.len(), generation as usize);
+        let v = versions.last().unwrap();
+        assert_eq!(v["device"], cfg["device"]);
+        assert_eq!(v["snapshot"], result["data"]["versions"][0]["snapshot"]);
+        let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
+        let bytes = store.get(&manifest.key()).unwrap();
+        assert_eq!(ObjectRef::seal(&bytes), manifest);
+        let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(snapshot["project"]["archived"] == true, op == "archive");
+        if env::var_os("MACARON_JOINED_EVIDENCE").is_some() {
+            eprintln!(
+                "BATCH {op} {generation} {}",
+                manifest.sha256.map(|v| format!("{v:02x}")).concat()
+            );
+        }
+        let after = files(root);
+        assert!(prior
+            .iter()
+            .all(|(p, data)| p == reference || after.get(p) == Some(data)));
+    }
 }

@@ -254,6 +254,9 @@ impl Selection<'_> {
                         .as_ref()
                         .is_some_and(|d| !d.batches.is_empty() || d.projects[0].sync_id != sync)
                 {
+                    if prior.is_some() {
+                        joined::published(&mut store, name)?;
+                    }
                     let validate = || {
                         private(source).ok()?;
                         ensure_files(&identity).ok()?;

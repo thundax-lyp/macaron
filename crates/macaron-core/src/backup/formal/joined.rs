@@ -6,6 +6,16 @@ fn slot(name: &str, key: &str) -> Key {
     Key::Named(format!("{name}:{key}"))
 }
 
+// The caller has found this device's published reference.
+// Never initialize a new branch from the batch path.
+pub(super) fn published(store: &mut Local, own: String) -> Option<()> {
+    match store.get(&slot(&own, INTENT)) {
+        Ok(_) => store.select_branch(own, &[], &[]).ok(),
+        Err(Storage::Missing) => Some(()),
+        _ => None,
+    }
+}
+
 pub(super) fn select(
     store: &mut Local,
     dataset: &str,
@@ -13,14 +23,7 @@ pub(super) fn select(
     allow_join: bool,
 ) -> Option<()> {
     match store.read_ref(&own) {
-        Ok(_) => {
-            // Existing repositories keep the original global slots.
-            return match store.get(&slot(&own, INTENT)) {
-                Ok(_) => store.select_branch(own, &[], &[]).ok(),
-                Err(Storage::Missing) => Some(()),
-                _ => None,
-            };
-        }
+        Ok(_) => return published(store, own),
         Err(Storage::Missing) => (),
         _ => return None,
     }
