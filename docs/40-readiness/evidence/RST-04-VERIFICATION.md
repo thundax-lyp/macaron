@@ -530,8 +530,20 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 | Linux | 通过 3704 | 通过 3222 |
 | Windows | 通过 7855 | 通过 18625 |
 
-Mac 原系统 Chrome 面板测试曾因钥匙串提示异常退出。常规 CI 按默认环境通过。另在隔离修复版本 `475c444cc55afb2bfdbe95f719dd20f9164667f4` 用系统 Chrome 对面板和三个凭证入口各冷启动 4 轮，16 项通过，52 个浏览器主进程未检出相关钥匙串请求。此分支未包含浏览器改动，未重跑风险入口。Linux、Windows 不适用 Chromium。Windows 的 RustFS 1.0.7 为 x86_64 仿真，上述两项仅需本机 Local 与原生 Codex。
+外部背景，仅说明浏览器验证边界，不计入本修复的通过依据。Mac 原系统 Chrome 面板测试曾因钥匙串提示异常退出。常规 CI 按默认环境通过。另在隔离修复版本 `475c444cc55afb2bfdbe95f719dd20f9164667f4` 用系统 Chrome 对面板和三个凭证入口各冷启动 4 轮，16 项通过，52 个浏览器主进程未检出相关钥匙串请求。此分支未包含浏览器改动，未重跑风险入口。Linux、Windows 不适用 Chromium。Windows 的 RustFS 1.0.7 为 x86_64 仿真，上述两项仅需本机 Local 与原生 Codex。
 
 仅为开发验证。三台设备角色在每个系统内模拟，未跨端转运新候选，未核销同库回退、媒体、工具、压缩历史或同步回 A。待验收主责重新冻结并执行六组。
 
 **独立分支复核。** 在修复提交上运行 Mac `pnpm run check:rust`、`pnpm run build:rust`、`pnpm run test:rust`，均退出 0。Rust 输出 266 项通过，含嵌套子进程 publication::reopen 1 项，常规 265 项。默认忽略 72 项，失败 0。三个文档测试目标、app-server 库和 CLI main 共 5 个零测试目标。另在 crates 目录指定隔离的 LA03_CODEX，执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::joined_first_original`，1 项通过，65 项被筛除。debug CLI SHA-256 为 `cc5feeb0b7a6cc93d8c5d954699c882a06f044b09c91536a03c2f73aec6e0299`。原修复三端全量 CI 均通过，Mac 与 Linux 专项分别通过 72 和 70 项，另有 1 和 3 项不适用。Windows 专项只引用上表两条已完成记录，不以进行中的整套结果判定本次修复。
+
+### 同库三端读回索引
+
+固定证据提交 `543ca9102ae99e8acbd48f454a80cfd0dd1f770a` 相对独立修复 `ece660673876a36499ec200e190976beed276d6c` 只增加四份文证。CURRENT-READINESS 的 DEV-01 和 RST-04 两行、evidence/INDEX 的同库条目、DEV-01-VERIFICATION 的当前结论均指向本文件第 16 轮。此次补录仅调整索引和文证。原三端构建、独立修复及证据提交的 crates 树均为 `740d0694204498cec1e7f2f58dd2b255bfe27f36`，含回归文件 restore.rs 的 Git 对象 `3f5a43784567c70d6015716ef8345ece779fdcbb`。除 Readiness 外逐树无差异。
+
+回读三端专项输出，完整用例名均为 `offline::restore::joined_first_original`，状态均为 `passed`。每行是一端独立的 A 原发布者、B 新设备、C 再次换机。下表按该用例实际执行的必经断言列出读回，未保存原文或真实标识。
+
+| 平台 | DEV-01-04 A 历史及引用 | DEV-01-04 B 新引用 | 损坏拒写 | 丢失 B 引用 | RST-04-03 C 续聊请求 |
+|---|---|---|---|---|---|
+| darwin | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
+| linux | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
+| win32 | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
