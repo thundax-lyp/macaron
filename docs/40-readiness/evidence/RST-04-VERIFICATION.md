@@ -455,6 +455,6 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 
 独立从 `git archive f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded` 解包，在 crates 运行 `cargo build --locked --release -p macaron-cli`。本次 Mac 重建 CLI SHA-256 为 `9ac606163f389a775090614f4e3c52baa27c3c84dfd84b8599afcef8b306d09a`。使用 Codex 0.180.0、独立项目与隔离主目录，执行 `node owner.mjs pack darwin`、`node owner.mjs read darwin`。首次取证配置了另一发布目录，转运的文件集为空，预览失败，不计通过。修正临时脚本的发布目录并断言文件集非空，重新发布 3、4 条两版，断源包 SHA-256 为 `487c2f210750658f201f62f57f910153f06704a5cfd61e664d2b5a24934cc436`。
 
-最终两条命令均退出 0。RST-04-02 一项定向补测通过。恢复旧版后 CLI 明示 `listed=false`、`discovery=readById`、`association=verified`。独立重启后用目标 ID 分别查询活动及归档 `thread/list`，均 0 条且无下一页。按 ID 读取项目、子目录正确，旧轮 0，唯一 owner 为该目标。经 RPC 另建同键关联，确认 owner 数为 2。再次确认恢复退出 1，`frozen=true`，原文为“关联载荷、归属或分页无法核实。”该提示未单列重复 owner。再查仍有 2 个 owner，原目标关联内容、旧轮数和归档摘要不变。
+最终两条命令均退出 0。RST-04-02 的列表缺失读回和多归属冻结保护通过。明确指出多归属的提示未满足，场景整体仍受阻。恢复旧版后 CLI 明示 `listed=false`、`discovery=readById`、`association=verified`。独立重启后用目标 ID 分别查询活动及归档 `thread/list`，均 0 条且无下一页。按 ID 读取项目、子目录正确，旧轮 0，唯一 owner 为该目标。经 RPC 另建同键关联，确认 owner 数为 2。再次确认恢复退出 1，`frozen=true`，原文为“关联载荷、归属或分页无法核实。”该提示未单列重复 owner。再查仍有 2 个 owner，原目标关联内容、旧轮数和归档摘要不变。
 
 取证过程中先记录冻结，再以新隔离目标辨认提示并逐字断言，重复运行不累计。已清理明文包。见补证目录 `owner.log`、`pack.log` 及 `owner.sha256`，后者 SHA-256 为 `c0b4ae46c96d77a7c9d2bb5a2f06baf91298812f6a0d9f16f760e3c0514de69f`。此项不外推 Linux、Windows 的独立列表查询或逐字提示，也不改变六组统计。
