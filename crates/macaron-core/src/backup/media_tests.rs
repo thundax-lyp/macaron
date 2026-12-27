@@ -123,7 +123,12 @@ fn only_explicit_rpc_absence_qualifies() {
         assets::ReadFailure,
         provider::{Client, Scripted},
     };
+    let absent = std::io::Error::from_raw_os_error(2).to_string();
+    let quoted = format!("Permission denied: {absent}");
     for (code, message, eligible) in [
+        (-32603, absent.as_str(), true),
+        (-32602, absent.as_str(), false),
+        (-32603, quoted.as_str(), false),
         (-32603, "No such file or directory (os error 2)", true),
         (-32603, "Permission denied (os error 13)", false),
         (-32603, "unavailable", false),

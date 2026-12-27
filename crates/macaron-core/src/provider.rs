@@ -1,11 +1,21 @@
 //! Official App Server stdio and trusted host adapters.
+#[cfg(unix)]
+#[path = "provider/unix.rs"]
+mod platform;
 #[cfg(windows)]
-mod windows;
+#[path = "provider/windows.rs"]
+mod platform;
 use crate::contracts::{Failure, NativeThreadId, Provider};
 use semver::Version;
 use serde_json::{json, Value};
-#[cfg(unix)]
-use std::os::{fd::OwnedFd, unix::net::UnixStream};
+trait ChildChannel: Sized {
+    type Input: io::Write + Send + 'static;
+    type Output: io::Read + Send + 'static;
+    fn prepare(command: &mut Command, home: &Path) -> io::Result<Self>;
+    fn attach(&mut self, child: &mut Child) -> io::Result<(Self::Input, Self::Output)>;
+    fn shutdown(&self);
+    fn finish(&self, worker: std::thread::JoinHandle<()>);
+}
 use std::{
     cell::RefCell,
     io,
@@ -36,10 +46,7 @@ pub trait Transport {
 
 /// Only owns the child returned by spawn. No attach-by-PID path.
 pub struct StdioServer {
-    #[cfg(unix)]
-    socket: Option<UnixStream>,
-    #[cfg(windows)]
-    pipes: Vec<std::os::windows::io::OwnedHandle>,
+    channel: Option<platform::Channel>,
     child: Child,
     input: Option<Sender<Value>>,
     output: Option<Receiver<String>>,
@@ -56,57 +63,25 @@ impl StdioServer {
     /// must never cause a caller to try another host.
     #[cfg(any(unix, windows))]
     pub fn spawn_if_permitted(program: &Path, home: &Path) -> Result<Option<Self>, Failure> {
-        #[cfg(unix)]
-        let (socket, peer) = UnixStream::pair().map_err(|_| unavailable())?;
-        #[cfg(unix)]
-        let (mut stdin, stdout) = (
-            socket.try_clone().map_err(|_| unavailable())?,
-            socket.try_clone().map_err(|_| unavailable())?,
-        );
         let mut command = Command::new(program);
         command
             .arg("app-server")
             .env_clear()
             .env("CODEX_HOME", home)
             .env("HOME", home);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command
-                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
-                .env("USERPROFILE", home)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped());
-            if let Some(root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", root);
-            }
-        }
-        #[cfg(unix)]
-        command
-            .stdin(OwnedFd::from(peer.try_clone().map_err(|_| unavailable())?))
-            .stdout(OwnedFd::from(peer));
-        let child = match command.stderr(Stdio::null()).spawn() {
+        let mut channel =
+            platform::Channel::prepare(&mut command, home).map_err(|_| unavailable())?;
+        let mut child = match command.stderr(Stdio::null()).spawn() {
             Ok(child) => child,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
             Err(_) => return Err(unavailable()),
         };
-        #[cfg(windows)]
-        let (child, mut stdin, stdout, pipes) = {
-            use std::os::windows::io::AsHandle;
-            let mut child = child;
-            let input = child.stdin.take().ok_or_else(unavailable)?;
-            let output = child.stdout.take().ok_or_else(unavailable)?;
-            let pipes = [input.as_handle(), output.as_handle()]
-                .map(|h| h.try_clone_to_owned())
-                .into_iter()
-                .collect::<io::Result<Vec<_>>>()
-                .map_err(|_| {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    unavailable()
-                })?;
-            (child, windows::Pipe(input), windows::Pipe(output), pipes)
-        };
+        drop(command);
+        let (mut stdin, stdout) = channel.attach(&mut child).map_err(|_| {
+            let _ = child.kill();
+            let _ = child.wait();
+            unavailable()
+        })?;
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
         let writer = std::thread::spawn(move || {
@@ -127,10 +102,7 @@ impl StdioServer {
             }
         });
         Ok(Some(Self {
-            #[cfg(unix)]
-            socket: Some(socket),
-            #[cfg(windows)]
-            pipes,
+            channel: Some(channel),
             child,
             input: Some(input),
             output: Some(output),
@@ -171,10 +143,10 @@ impl Transport for StdioServer {
         self.frame.take()
     }
     fn close(&mut self) {
-        #[cfg(unix)]
-        if let Some(socket) = self.socket.take() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
-        }
+        let Some(channel) = self.channel.take() else {
+            return;
+        };
+        channel.shutdown();
         self.input.take();
         self.output.take();
         if self.child.kill().is_ok() {
@@ -183,30 +155,8 @@ impl Transport for StdioServer {
             let _ = self.child.try_wait();
         }
         for worker in self.workers.drain(..) {
-            // A descendant may still hold either pipe. Cancel only our own
-            // blocked I/O, never terminate unrelated or inherited processes.
-            #[cfg(windows)]
-            {
-                use std::os::windows::io::AsRawHandle;
-                use windows_sys::Win32::System::IO::CancelSynchronousIo;
-                while !worker.is_finished() {
-                    // SAFETY: the join handle owns this thread until join.
-                    unsafe {
-                        CancelSynchronousIo(worker.as_raw_handle());
-                        for pipe in &self.pipes {
-                            windows_sys::Win32::System::IO::CancelIoEx(
-                                pipe.as_raw_handle(),
-                                std::ptr::null(),
-                            );
-                        }
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-            }
-            let _ = worker.join();
+            channel.finish(worker);
         }
-        #[cfg(windows)]
-        self.pipes.clear();
     }
 }
 impl Drop for StdioServer {
@@ -242,6 +192,11 @@ struct Connection<T> {
 pub struct Client<T>(RefCell<Connection<T>>);
 pub type Reply = Result<Value, Failure>;
 
+// The local App Server formats OS failures in the host language. Never
+// classify by suffix alone: an unrelated error could quote that same text.
+fn local_file_error(message: &Value, code: i32) -> bool {
+    cfg!(windows) && *message == io::Error::from_raw_os_error(code).to_string()
+}
 impl<T: Transport> Connection<T> {
     fn close(&mut self) {
         if !self.closed {
@@ -310,25 +265,25 @@ impl<T: Transport> Connection<T> {
                 (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
                     if method == "fs/readFile"
                         && error["code"] == -32603
-                        && matches!(
+                        && (matches!(
                             error["message"].as_str(),
                             Some(
                                 "No such file or directory (os error 2)"
                                     | "The system cannot find the file specified. (os error 2)"
                             )
-                        )
+                        ) || local_file_error(&error["message"], 2))
                     {
                         replies[index] = Err(Failure::Rejected("confirmed absent".into()));
                     } else if method == "fs/readFile"
                         && error["code"] == -32603
-                        && matches!(
+                        && (matches!(
                             error["message"].as_str(),
                             Some(
                                 "Permission denied (os error 13)"
                                     | "Operation not permitted (os error 1)"
                                     | "Access is denied. (os error 5)"
                             )
-                        )
+                        ) || local_file_error(&error["message"], 5))
                     {
                         replies[index] = Err(Failure::Rejected("upload denied".into()));
                     } else if error["code"] == -32601 {
