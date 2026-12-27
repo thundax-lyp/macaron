@@ -494,10 +494,7 @@ impl Store {
             .canonicalize()
             .map_err(|_| BAD)?
             .join(Uuid::new_v4().to_string());
-        let mut b = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&view).map_err(|_| BAD)?;
+        crate::local::create_dir(&view).map_err(|_| BAD)?;
         let mut s = Self {
             api,
             view,
@@ -519,12 +516,7 @@ impl Store {
                 continue;
             };
             let bytes = self.api.read(id)?;
-            let mut opts = fs::OpenOptions::new();
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-            opts.create_new(true)
-                .write(true)
-                .open(self.view.join(name))
+            crate::local::create_file(&self.view.join(name))
                 .and_then(|mut f| f.write_all(&bytes))
                 .map_err(|_| BAD)?;
         }

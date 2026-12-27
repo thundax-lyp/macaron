@@ -8,7 +8,8 @@ fn bare() -> (Temp, Endpoint) {
         .unwrap()
         .join(format!("{}.git", Uuid::new_v4()));
     mkdir(&path).unwrap();
-    output(git().current_dir(&path).args([
+    let cmd_path = command_directory(&path).unwrap();
+    output(git().current_dir(cmd_path).args([
         "init",
         "--bare",
         "--template=",
@@ -17,7 +18,8 @@ fn bare() -> (Temp, Endpoint) {
     .unwrap();
     let url = format!(
         "file:///{}",
-        path.to_str()
+        cmd_path
+            .to_str()
             .unwrap()
             .replace('\\', "/")
             .trim_start_matches('/')
@@ -25,7 +27,12 @@ fn bare() -> (Temp, Endpoint) {
     (Temp(path), Endpoint::new(&url, "main").unwrap())
 }
 fn server(dir: &Temp, args: &[&str]) -> String {
-    output(git().current_dir(&dir.0).args(args)).unwrap()
+    output(
+        git()
+            .current_dir(command_directory(&dir.0).unwrap())
+            .args(args),
+    )
+    .unwrap()
 }
 fn init(e: &Endpoint) {
     let g = GitStore::connect(e).unwrap();
@@ -159,7 +166,10 @@ fn revoked_http_read() {
             if index == 0 {
                 let response = git()
                     .arg("http-backend")
-                    .env("GIT_PROJECT_ROOT", dir.0.parent().unwrap())
+                    .env(
+                        "GIT_PROJECT_ROOT",
+                        command_directory(&dir.0).unwrap().parent().unwrap(),
+                    )
                     .env("GIT_HTTP_EXPORT_ALL", "1")
                     .env(
                         "PATH_INFO",

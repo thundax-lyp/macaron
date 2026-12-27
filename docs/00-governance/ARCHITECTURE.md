@@ -22,6 +22,8 @@
 
 ## 依赖与职责
 
+本机执行、存储后端和操作系统是三个独立维度。本机启动的 Codex App Server 通过 Provider 和 Transport 访问，Local 是 ObjectStore 的文件系统后端。切换存储不改变进程平台。核心按编译目标选择 Windows、macOS 或 Linux 适配实现，后两者共享 Unix 行为，文件系统与 ACL 差异留在对应平台模块。业务层统一处理授权、恢复计划、写入权和未知结果。见[本机平台接口](../30-designs/DESIGN.md#本机平台接口)。
+
 - Plugin 通过 CLI 接入。CLI 和 Sync App Server 直接依赖 Sync Core。App 与 Web 复用同一套客户端，通过 Sync App Server 访问核心。
 - Core 通过 Codex Provider 访问原生数据，通过 Storage Adapter 访问快照存储。两类适配器互不依赖。包边界不要求独立进程。
 

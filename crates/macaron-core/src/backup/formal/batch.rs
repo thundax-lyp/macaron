@@ -771,11 +771,6 @@ impl Context<'_> {
         }
         if missing {
             Journal::create(&journal).ok()?;
-            #[cfg(unix)]
-            {
-                fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).ok()?;
-                File::open(&journal).ok()?.sync_all().ok()?;
-            }
         }
         ensure_file(&journal).ok()?;
         let mut results = vec![];

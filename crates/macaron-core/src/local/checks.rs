@@ -171,12 +171,19 @@ pub(crate) type Comparison = fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>;
 #[cfg(unix)]
 pub(crate) fn lock(path: &Path) -> Result<File> {
     private(path)?;
-    let file = File::open(path).map_err(|_| ACCESS)?;
-    file.try_lock().map_err(|_| ACCESS)?;
+    let file = super::try_directory_lock(path, super::LockMode::Exclusive).ok_or(ACCESS)?;
     writable_local(&file, path)?;
     Ok(file)
 }
 pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
+    scan(dir)
+}
+#[cfg(windows)]
+fn scan(dir: &Path) -> Result<()> {
+    super::ntfs::scan(dir).ok_or(STATE)
+}
+#[cfg(unix)]
+fn scan(dir: &Path) -> Result<()> {
     for f in fs::read_dir(dir).map_err(|_| STATE)? {
         let path = f.map_err(|_| STATE)?.path();
         ensure_file(&path)?;
@@ -303,7 +310,7 @@ pub(crate) fn ensure_file(p: &Path) -> Result<()> {
 #[cfg(windows)]
 pub(crate) fn lock(p: &Path) -> Result<File> {
     private(p)?;
-    super::ntfs::lock(p).ok_or(ACCESS)
+    super::try_directory_lock(p, super::LockMode::Exclusive).ok_or(ACCESS)
 }
 #[cfg(windows)]
 pub(crate) fn writable_local(f: &File, p: &Path) -> Result<()> {
@@ -345,5 +352,81 @@ pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
         Err(std::io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[test]
+fn directory_scan_rechecks_links_between_calls() {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("macaron-scan-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let entry = root.join("entry");
+    let alias = root.join("alias");
+    let mut options = File::options();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    drop(options.open(&entry).unwrap());
+    let before = ensure_files(&root);
+    fs::hard_link(&entry, &alias).unwrap();
+    let linked = ensure_files(&root);
+    fs::remove_file(alias).unwrap();
+    let after = ensure_files(&root);
+    fs::remove_file(entry).unwrap();
+    fs::remove_dir(root).unwrap();
+    assert_eq!((before, linked, after), (Ok(()), Err(STATE), Ok(())));
+}
+
+pub fn private_path(path: &Path, uid: u32, dir: bool) -> Option<()> {
+    #[cfg(windows)]
+    {
+        let _ = uid;
+        super::ntfs::private(path, dir)
+    }
+    #[cfg(unix)]
+    {
+        let m = path.symlink_metadata().ok()?;
+        (m.uid() == uid
+            && m.mode() & 0o077 == 0
+            && if dir {
+                m.is_dir() && canonical(path)
+            } else {
+                m.is_file() && m.nlink() == 1
+            })
+        .then_some(())
+    }
+}
+
+pub(crate) fn owner_field(meta: &fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        meta.uid()
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        0
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn change_stamp(m: &fs::Metadata) -> Value {
+    json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec()])
+}
+
+pub(crate) fn resource_stamp(path: &Path, m: &fs::Metadata) -> Option<Value> {
+    #[cfg(unix)]
+    {
+        if m.nlink() != 1 || m.uid() != path.parent()?.metadata().ok()?.uid() {
+            return None;
+        }
+        Some(change_stamp(m))
+    }
+    #[cfg(windows)]
+    {
+        ensure_file(path).ok()?;
+        Some(json!(m.created().ok()?))
     }
 }

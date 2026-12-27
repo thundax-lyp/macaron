@@ -11,14 +11,7 @@ use crate::{
     provider::{Client, Transport},
 };
 use serde_json::{json, Value};
-#[cfg(unix)]
-use std::fs;
 use std::path::Path;
-#[cfg(unix)]
-use std::{
-    fs::File,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-};
 
 mod batch;
 mod uploads;
@@ -167,10 +160,7 @@ impl Selection<'_> {
         let _home = lock(home).ok()?;
         let guard = lock(&dir).ok()?;
         let _identity = lock(&identity).ok()?;
-        #[cfg(windows)]
-        let owner = 0;
-        #[cfg(unix)]
-        let owner = guard.metadata().ok()?.uid();
+        let owner = owner_field(&guard.metadata().ok()?);
         let config = dir.join("setup.json");
         let c = read_setup(&config).ok()?;
         let target = c["target"].as_str()?;
@@ -800,10 +790,6 @@ impl Selection<'_> {
             current()?;
             if missing {
                 Journal::create(&journal).ok()?;
-                #[cfg(unix)]
-                fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).ok()?;
-                #[cfg(unix)]
-                File::open(&journal).ok()?.sync_all().ok()?;
             }
             ensure_file(&journal).ok()?;
             let mut residual = false;

@@ -332,3 +332,26 @@ fn preview_excludes_plain_writers_without_creating_a_lock_file() {
     store.put(&key(b"pending"), b"pending").unwrap();
     assert_eq!(store.get(&key(b"pending")).unwrap(), b"pending");
 }
+
+#[test]
+fn directory_lock_excludes_writers_until_last_reader_drops() {
+    use macaron_core::local::{
+        try_directory_lock,
+        LockMode::{Exclusive, Shared},
+    };
+    let temp = Temp::new();
+    let acquire = |mode| try_directory_lock(&temp.0, mode);
+    let reader = acquire(Shared).unwrap();
+    assert!(acquire(Exclusive).is_none());
+    let second = acquire(Shared);
+    assert_eq!(second.is_some(), cfg!(unix));
+    drop(reader);
+    if second.is_some() {
+        assert!(acquire(Exclusive).is_none());
+    }
+    drop(second);
+    let writer = acquire(Exclusive).unwrap();
+    assert!(acquire(Shared).is_none() && acquire(Exclusive).is_none());
+    drop(writer);
+    assert!(acquire(Shared).is_some());
+}

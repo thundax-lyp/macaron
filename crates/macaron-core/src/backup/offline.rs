@@ -6,16 +6,12 @@ use crate::{
     local::{checks::*, Local},
 };
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::fs::{self, File};
 use std::{
-    fs,
     io::Write,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
-};
-#[cfg(unix)]
-use std::{
-    fs::File,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -98,10 +94,7 @@ fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
     {
         return None;
     }
-    #[cfg(windows)]
-    let owner = 0;
-    #[cfg(unix)]
-    let owner = dir.metadata().ok()?.uid();
+    let owner = owner_field(&dir.metadata().ok()?);
     Some(
         json!({"version":1,"uid":owner,"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup,"project":binding}),
     )
@@ -154,10 +147,7 @@ impl State {
         }
         let destination = crate::setup::state_path(dir, setup, "offline.json")?;
         let tmp = dir.join(format!(".offline-{}", Uuid::new_v4()));
-        let mut options = fs::OpenOptions::new();
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut f = options.write(true).create_new(true).open(&tmp).ok()?;
+        let mut f = crate::local::create_file(&tmp).ok()?;
         f.write_all(self.encoded()?.to_string().as_bytes()).ok()?;
         f.sync_all().ok()?;
         ensure_file(&tmp).ok()?;

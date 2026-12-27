@@ -2,8 +2,6 @@ use crate::Request;
 use macaron_core::provider::{Client, StdioServer};
 use serde_json::json;
 use std::{env, path::PathBuf};
-#[cfg(unix)]
-use std::{os::unix::fs::PermissionsExt, process::Command};
 
 pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
     let (home, server) = host()?;
@@ -14,32 +12,16 @@ pub(crate) fn host() -> Option<(PathBuf, StdioServer)> {
         Some(path) => PathBuf::from(path),
         None => crate::home_dir()?.join(".codex"),
     };
-    #[cfg(unix)]
-    let uid = Command::new("/usr/bin/id").arg("-u").output().ok()?;
-    #[cfg(windows)]
-    crate::archive::private(&home, 0, true)?;
-    #[cfg(unix)]
-    crate::archive::private(
-        &home,
-        std::str::from_utf8(&uid.stdout).ok()?.trim().parse().ok()?,
-        true,
-    )?;
-    let path = env::var_os("PATH")?;
-    let server = env::split_paths(&path)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
-        .filter(|p| {
-            #[cfg(windows)]
-            {
-                p.is_file()
-            }
-            #[cfg(unix)]
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
-        .find_map(|p| StdioServer::spawn_if_permitted(&p, &home).transpose())?
-        .ok()?;
+    let server = launch(&home)?;
     Some((home, server))
+}
+pub(crate) fn launch(home: &std::path::Path) -> Option<StdioServer> {
+    crate::archive::private(home, macaron_core::local::effective_uid(), true)?;
+    let path = env::var_os("PATH")?;
+    let mut candidates = crate::candidates(&path).flatten();
+    candidates
+        .find_map(|p| StdioServer::spawn_if_permitted(&p, home).transpose())?
+        .ok()
 }
 fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
     let (home, client) = connect()?;

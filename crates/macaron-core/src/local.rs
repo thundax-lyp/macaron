@@ -328,11 +328,7 @@ impl Local {
         let mut index = 0u64;
         let (stage, mut file) = loop {
             let temp = self.root.join(format!(".pending-{index}"));
-            let mut options = File::options();
-            options.create_new(true).write(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            match options.open(&temp) {
+            match create_file(&temp) {
                 Ok(file) => break (Stage(temp), file),
                 // Windows may report access denied for CREATE_NEW on a junction.
                 // Skip only a confirmed occupied slot, never a missing or inaccessible path.
@@ -500,4 +496,71 @@ pub fn overlap(a: &Path, b: &Path) -> bool {
     {
         a.starts_with(b) || b.starts_with(a)
     }
+}
+
+pub fn same_root(a: &Path, b: &Path) -> bool {
+    if a.as_os_str() == b.as_os_str() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        ntfs::canonical(a)
+            && ntfs::canonical(b)
+            && a.canonicalize()
+                .is_ok_and(|full| b.canonicalize().is_ok_and(|other| full == other))
+    }
+    #[cfg(unix)]
+    false
+}
+
+pub use checks::private_path;
+
+// The caller supplies a checked private parent and owns publication/sync.
+pub fn create_file(path: &Path) -> io::Result<File> {
+    let mut opts = File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.write(true).create_new(true).open(path)
+}
+pub fn create_dir(path: &Path) -> io::Result<()> {
+    let builder = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+    builder.create(path)
+}
+
+#[derive(Clone, Copy)]
+pub enum LockMode {
+    Shared,
+    Exclusive,
+}
+
+/// The file is the guard. Windows deliberately serializes readers as well.
+pub fn try_directory_lock(path: &Path, mode: LockMode) -> Option<File> {
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        ntfs::lock(path)
+    }
+    #[cfg(unix)]
+    {
+        let file = File::open(path).ok()?;
+        match mode {
+            LockMode::Shared => file.try_lock_shared().ok()?,
+            LockMode::Exclusive => file.try_lock().ok()?,
+        }
+        Some(file)
+    }
+}
+
+pub fn effective_uid() -> u32 {
+    #[cfg(unix)]
+    // SAFETY: geteuid has no pointer arguments.
+    unsafe {
+        libc::geteuid()
+    }
+    #[cfg(windows)]
+    {
+        0
+    } // Compatibility field only. NTFS checks the process token.
 }

@@ -3,10 +3,7 @@ pub(crate) mod credentials;
 use macaron_cli::archive;
 use macaron_core::setup::{self, Outcome};
 use serde_json::json;
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use macaron_core::{
     credential::Result as VaultResult,
@@ -49,9 +46,7 @@ pub(crate) fn prompt_with(
 }
 fn paths() -> VaultResult<(PathBuf, PathBuf)> {
     let home = macaron_cli::home_dir().ok_or("请设置 HOME。")?;
-    let source = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let source = macaron_cli::codex_home(&home);
     Ok((home, source))
 }
 pub(crate) fn once<T>(prompt: Prompt, run: impl FnOnce() -> T) -> VaultResult<T> {
@@ -120,9 +115,7 @@ pub fn run(req: macaron_cli::Request, prompt: Prompt) -> Result<u8, &'static str
     }
     let opts = req.options;
     let home = macaron_cli::home_dir().ok_or("请设置 HOME。")?;
-    let source = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let source = macaron_cli::codex_home(&home);
     let encrypted = opts.get("encrypted").is_some_and(|v| v == &["true"]);
     let output = opts.contains_key("json");
     let dry = opts.contains_key("dry-run");

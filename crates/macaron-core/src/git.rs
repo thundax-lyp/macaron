@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
     fs,
@@ -172,6 +172,11 @@ impl Endpoint {
     }
     fn access(&self) -> Result<Option<Vec<u8>>> {
         if let Some(p) = self.path() {
+            // file URLs use '/' even though NTFS canonical paths use '\\'.
+            #[cfg(windows)]
+            let native = PathBuf::from(p.to_str().ok_or(BAD)?.replace('/', "\\"));
+            #[cfg(windows)]
+            let p = native.as_path();
             private(p)?;
             // Only dedicated, trusted local bare stores. Never accept local
             // command settings, object alternates, or executable store hooks.
@@ -255,6 +260,20 @@ impl Endpoint {
         }
     }
 }
+// Only for existing, private Git working directories. Keep the original
+// spelling for storage identities and never rewrite arbitrary endpoint URLs.
+pub fn command_directory(path: &Path) -> Result<&Path> {
+    #[cfg(windows)]
+    {
+        let plain = dunce::simplified(path);
+        if !crate::local::same_root(path, plain) {
+            return Err(BAD);
+        }
+        Ok(plain)
+    }
+    #[cfg(unix)]
+    Ok(path)
+}
 struct Temp(PathBuf);
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -262,14 +281,12 @@ impl Drop for Temp {
     }
 }
 fn mkdir(p: &Path) -> Result<()> {
-    let mut b = fs::DirBuilder::new();
-    #[cfg(unix)]
-    b.mode(0o700);
-    b.create(p).map_err(|_| BAD)?;
+    crate::local::create_dir(p).map_err(|_| BAD)?;
     private(p)
 }
 pub(crate) struct GitStore {
     temp: Temp,
+    command_dir: PathBuf,
     endpoint: Endpoint,
     auth: Option<Vec<u8>>,
     pub(crate) base: String,
@@ -280,7 +297,8 @@ pub(crate) struct GitStore {
 impl GitStore {
     fn cmd(&self) -> Command {
         let mut c = git();
-        c.current_dir(&self.temp.0).env("HOME", &self.temp.0);
+        c.current_dir(&self.command_dir)
+            .env("HOME", &self.command_dir);
         if let Some(v) = &self.auth {
             c.env("GIT_CONFIG_COUNT", "1")
                 .env("GIT_CONFIG_KEY_0", "http.extraHeader")
@@ -298,8 +316,8 @@ impl GitStore {
     // credentials, no body, no trace file, no propagation of raw diagnostics.
     fn anonymous_denied(&self) -> Result<bool> {
         let out = git()
-            .current_dir(&self.temp.0)
-            .env("HOME", &self.temp.0)
+            .current_dir(&self.command_dir)
+            .env("HOME", &self.command_dir)
             .env("GIT_TRACE_CURL", "1")
             .env("GIT_TRACE_CURL_NO_DATA", "1")
             .args(["ls-remote", "--refs", &self.endpoint.url])
@@ -351,6 +369,7 @@ impl GitStore {
         let view = temp.0.join("view");
         mkdir(&view)?;
         let mut g = Self {
+            command_dir: command_directory(&temp.0)?.to_owned(),
             temp,
             endpoint: e.clone(),
             auth: auth.map(Vec::from),
@@ -443,12 +462,7 @@ impl GitStore {
             if blob.starts_with(b"version https://git-lfs.github.com/spec/") {
                 return Err("Git LFS 实体未验证，停止读取。");
             }
-            let mut opts = fs::OpenOptions::new();
-            #[cfg(unix)]
-            opts.mode(0o600);
-            opts.create_new(true)
-                .write(true)
-                .open(dir.join(file))
+            crate::local::create_file(&dir.join(file))
                 .and_then(|mut f| f.write_all(blob))
                 .map_err(|_| BAD)?;
         }

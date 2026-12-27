@@ -14,9 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs::File;
 use std::{
-    fs::File,
     io::Write,
     path::{Component, Path, PathBuf},
 };
@@ -586,44 +585,42 @@ fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> b
 
 // Parse source paths independently of the destination OS.
 fn source_parts(value: &str) -> Option<(bool, Vec<&str>)> {
-    if value.chars().any(char::is_control) || value.starts_with("//") {
-        return None;
-    }
-    let unix = value.starts_with('/');
-    let extended_unc = value.strip_prefix(r"\\?\UNC\");
-    let value = if let Some(tail) = extended_unc {
-        tail
-    } else if unix {
-        value
-    } else {
-        value.strip_prefix(r"\\?\").unwrap_or(value)
-    };
+    use typed_path::{Utf8UnixPath, Utf8WindowsPath, Utf8WindowsPrefix as Prefix};
+    let unix = Utf8UnixPath::new(value).is_absolute();
     let split = |ch| ch == '/' || (!unix && ch == '\\');
-    let parts: Vec<_> = value.split(split).filter(|s| !s.is_empty()).collect();
-    if !unix {
-        let b = value.as_bytes();
-        let drive =
-            b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && split(b[2] as char);
-        let unc = (value.starts_with(r"\\") || extended_unc.is_some())
-            && parts.len() >= 2
-            && parts[0] != "?"
-            && !parts[0].contains(':');
-        if extended_unc.is_some() && !unc || !drive && !unc {
-            return None;
-        }
-    }
-    if !unix
-        && parts.iter().enumerate().any(|(i, p)| {
-            !(i == 0 && p.len() == 2 && p.ends_with(':') && !value.starts_with(r"\\"))
-                && (p.contains(':') || p.ends_with(['.', ' ']))
-        })
+    // Components may normalize ".". Reject raw dot segments before parsing.
+    if value.chars().any(char::is_control)
+        || value.starts_with("//")
+        || value.split(split).any(|s| matches!(s, "." | ".."))
     {
         return None;
     }
-    if parts.iter().any(|s| matches!(*s, "." | "..")) {
+    if unix {
+        return Some((true, value.split('/').filter(|s| !s.is_empty()).collect()));
+    }
+    let path = Utf8WindowsPath::new(value);
+    if !path.is_absolute() {
         return None;
     }
-    Some((unix, parts))
+    let (drive, raw) = match path.components().prefix_kind()? {
+        Prefix::Disk(_) => (true, value),
+        Prefix::VerbatimDisk(_) => (true, value.strip_prefix(r"\\?\")?),
+        Prefix::UNC(_, _) => (false, value.strip_prefix(r"\\")?),
+        Prefix::VerbatimUNC(_, _) => (false, value.strip_prefix(r"\\?\UNC\")?),
+        _ => return None,
+    };
+    let parts: Vec<_> = raw.split(split).filter(|s| !s.is_empty()).collect();
+    if !drive && (parts.len() < 2 || parts[0] == "?") {
+        return None;
+    }
+    if parts
+        .iter()
+        .skip(usize::from(drive))
+        .any(|p| p.contains(':') || p.ends_with(['.', ' ']))
+    {
+        return None;
+    }
+    Some((false, parts))
 }
 
 pub(crate) fn source_valid(path: &str) -> bool {
@@ -898,11 +895,7 @@ fn default_target(dir: &Path, c: &Value, sync: &str) -> Option<Option<String>> {
 }
 
 fn persist(path: &Path, value: &Value) -> Option<()> {
-    let mut o = File::options();
-    o.create_new(true).write(true);
-    #[cfg(unix)]
-    o.mode(0o600);
-    let mut f = o.open(path).ok()?;
+    let mut f = crate::local::create_file(path).ok()?;
     ensure_file(path).ok()?;
     f.write_all(value.to_string().as_bytes()).ok()?;
     f.sync_all().ok()?;
@@ -1452,7 +1445,17 @@ mod tests {
         assert_eq!(deepest(&windows, r"\\?\C:\src\ui\sub").unwrap().1, "two");
         windows.insert("C:/SRC/ui".into(), "three".into());
         assert!(deepest(&windows, "C:/src/UI").is_none());
+        assert_eq!(
+            source_parts(r"\\?\UNC\host\share\dir"),
+            source_parts(r"\\host\share\dir")
+        );
+        assert!(source_valid(r"\\host\share"));
+        assert!(source_valid(r"/src/a\b"));
         for invalid in [
+            r"\\?\UNC\?\share",
+            r"\\host\share\.\dir",
+            r"\\?\C:\src\..\escape",
+            r"C:\src\.\skip",
             r"C:src",
             r"C:\src\.. \escape",
             r"\\.\drive\foo",

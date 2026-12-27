@@ -65,20 +65,12 @@ fn executable() -> State {
         return State::Unknown;
     };
     let mut state = State::Failed;
-    for dir in env::split_paths(&path) {
-        let file = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
-        match fs::metadata(file) {
-            Ok(meta) if meta.is_file() => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if meta.permissions().mode() & 0o111 != 0 {
-                        return State::Confirmed;
-                    }
-                }
-                #[cfg(not(unix))]
-                return State::Unknown;
-            }
+    for candidate in crate::candidates(&path) {
+        match candidate {
+            #[cfg(unix)]
+            Ok(_) => return State::Confirmed,
+            #[cfg(windows)]
+            Ok(_) => return State::Unknown,
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => state = State::Unknown,
             _ => {}
         }

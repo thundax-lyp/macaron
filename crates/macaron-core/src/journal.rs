@@ -263,7 +263,12 @@ impl History {
 pub struct Journal;
 impl Journal {
     pub fn create(path: &Path) -> Result<(), Error> {
-        let mut file = File::create_new(path)?;
+        let mut file = crate::local::create_file(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(HEADER)?;
         file.sync_all()?;
         #[cfg(unix)]
