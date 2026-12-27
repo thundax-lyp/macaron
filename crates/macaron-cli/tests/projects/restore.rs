@@ -3686,6 +3686,11 @@ fn joined_first_original() {
     );
     drop(host);
     assert!(after == files(&a.store));
+    let token = answer(&preview, 0, "original");
+    let confirm = [&backup[..], &["--confirm", &token]].concat();
+    joined_recovery(&a, &b, &name, &confirm, &version["snapshot"]);
+    assert!(after == files(&a.store));
+    joined_competition(&tmp.0, &a.store);
     // Losing a published ref must never reopen its bootstrap.
     let lost = after
         .iter()
@@ -3696,4 +3701,182 @@ fn joined_first_original() {
     let before = files(&a.store);
     assert!(b.run(&backup, 1)["confirmations"].is_null());
     assert!(before == files(&a.store));
+}
+
+// Reconstruct the persisted boundary after CAS and before the Published frame.
+// The negative cases are separate frozen images, never retries of unknown writes.
+fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snapshot: &Value) {
+    use macaron_core::{
+        local::Local,
+        storage::{Key, ObjectStore},
+    };
+    let store = Local::open(&a.store).unwrap();
+    let head = store.read_ref(name).unwrap();
+    let key = Key::Named(format!("{name}:backup:first:closed"));
+    let seal = store.get(&key).unwrap();
+    let root: ObjectRef = serde_json::from_slice(&seal).unwrap();
+    assert_eq!(root.key(), head.object);
+    assert_eq!(ObjectRef::seal(&store.get(&head.object).unwrap()), root);
+    let committed = files(&a.store);
+    let journal = joined_journal(b);
+    let ack = fs::read(&journal).unwrap();
+    let pending = &ack[..ack.len() - 129];
+    let (marker, proof) = committed
+        .iter()
+        .find(|(_, raw)| {
+            serde_json::from_slice::<Value>(raw)
+                .is_ok_and(|r| r["version"]["snapshot"] == *snapshot && r["generation"] == 1)
+        })
+        .unwrap();
+    let reject = |record: &[u8]| {
+        fs::write(&journal, record).unwrap();
+        let before = files(&a.store);
+        let blocked = b.run(confirm, 1);
+        assert!(blocked["confirmations"].is_null());
+        assert!(before == files(&a.store));
+        assert!(fs::read(&journal).unwrap() == record);
+        assert_eq!(store.read_ref(name).unwrap(), head);
+        assert!(store.get(&key).unwrap() == seal);
+    };
+    fs::write(marker, b"damaged").unwrap();
+    reject(pending);
+    fs::remove_file(marker).unwrap();
+    // At the pre-CAS boundary the seal alone is not proof of publication.
+    let reference = committed
+        .iter()
+        .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|v| v["name"] == name))
+        .unwrap()
+        .0;
+    let held = b.home.join("held-ref");
+    fs::rename(reference, &held).unwrap();
+    let sealed = files(&a.store);
+    let unknown = b.run(&confirm[..confirm.len() - 2], 1);
+    assert!(unknown["confirmations"].is_null());
+    assert_eq!(
+        store.read_ref(name),
+        Err(macaron_core::storage::Error::Missing)
+    );
+    assert!(store.get(&key).unwrap() == seal && sealed == files(&a.store));
+    assert!(fs::read(&journal).unwrap() == pending);
+    fs::rename(held, reference).unwrap();
+    let foreign = fs::read(a.home.join(".macaron/publication.journal")).unwrap();
+    reject(&foreign);
+    reject(&pending[..pending.len() - 1]);
+    fs::write(&journal, pending).unwrap();
+    let repaired = b.run(confirm, 0);
+    assert_eq!(repaired["data"]["publicationStatus"], "verified");
+    assert_eq!(repaired["data"]["snapshotId"], *snapshot);
+    assert!(fs::read(marker).unwrap() == *proof);
+    let replay = b.run(confirm, 0);
+    assert_eq!(replay["data"]["snapshotId"], *snapshot);
+    assert_eq!(replay["data"]["changed"], false);
+    assert!(committed == files(&a.store));
+    assert!(fs::read(journal).unwrap() == ack);
+    assert_eq!(store.read_ref(name).unwrap(), head);
+    assert!(store.get(&key).unwrap() == seal);
+}
+
+fn joined_competition(base: &Path, root: &Path) {
+    use macaron_core::{
+        identity::Device,
+        local::Local,
+        storage::{Error, Key, ObjectStore},
+    };
+    let prepare = |dir: &str| {
+        let (m, mut host, p, _) = Machine::new(&base.join(dir));
+        let id = scope::add(&mut host, 10, &m.root, &p);
+        drop(host);
+        m.configure(root);
+        let cfg: Value =
+            serde_json::from_slice(&fs::read(m.home.join(".macaron/setup.json")).unwrap()).unwrap();
+        let row = m.confirm(
+            &["project", "bind", text(&p), m.root.to_str().unwrap()],
+            "bind",
+        );
+        let sync = text(&row["data"]["syncId"]).to_owned();
+        let preview = m.run(
+            &["backup", "--project", &sync, "--redaction", "original"],
+            1,
+        );
+        let token = answer(&preview, 0, "original");
+        let device = Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+        let name = device
+            .namespace(text(&cfg["dataset"]))
+            .unwrap()
+            .device_ref();
+        (m, sync, id, token, name, json!(device.source().id()))
+    };
+    let writers = [prepare("d"), prepare("e")];
+    assert_ne!(writers[0].4, writers[1].4);
+    let prior = files(root);
+    let children = writers.each_ref().map(|(m, sync, _, token, _, _)| {
+        m.command(binary())
+            .args([
+                "backup",
+                "--project",
+                sync,
+                "--redaction",
+                "original",
+                "--confirm",
+                token,
+                "--json",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    });
+    let results = children.map(|child| child.wait_with_output().unwrap());
+    eprintln!(
+        "joined initial publications: {}",
+        results.iter().filter(|r| r.status.success()).count()
+    );
+    assert!(results.iter().any(|o| o.status.success()));
+    let store = Local::open(root).unwrap();
+    for ((m, sync, id, _, name, owner), out) in writers.iter().zip(results) {
+        let args = ["backup", "--project", sync, "--redaction", "original"];
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let saved = if out.status.success() {
+            result
+        } else {
+            // A busy loser may only start fresh with no durable attempt.
+            assert_eq!(out.status.code(), Some(1));
+            assert_ne!(result["data"]["publicationStatus"], "unknown");
+            assert_eq!(store.read_ref(name), Err(Error::Missing));
+            assert_eq!(
+                store.get(&Key::Named(format!("{name}:backup:first"))),
+                Err(Error::Missing)
+            );
+            assert!(!joined_journal(m).exists());
+            m.confirm(&args, "original")
+        };
+        let head = store.read_ref(name).unwrap();
+        assert_eq!(head.version, 1);
+        let raw = store.get(&head.object).unwrap();
+        let seal = store
+            .get(&Key::Named(format!("{name}:backup:first:closed")))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<ObjectRef>(&seal).unwrap(),
+            ObjectRef::seal(&raw)
+        );
+        let catalog: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(catalog["versions"].as_array().unwrap().len(), 1);
+        let v = &catalog["versions"][0];
+        assert_eq!(v["device"], *owner);
+        assert_eq!(v["snapshot"], saved["data"]["snapshotId"]);
+        let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
+        let bytes = store.get(&manifest.key()).unwrap();
+        assert_eq!(ObjectRef::seal(&bytes), manifest);
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data["members"][0]["thread"], *id);
+    }
+    let after = files(root);
+    assert!(prior.iter().all(|(p, bytes)| after.get(p) == Some(bytes)));
+}
+
+fn joined_journal(m: &Machine) -> PathBuf {
+    let dir = m.home.join(".macaron");
+    let cfg: Value = serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
+    dir.join(format!("publication.journal-{}", text(&cfg["dataset"])))
 }
