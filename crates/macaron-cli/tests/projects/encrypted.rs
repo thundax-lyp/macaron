@@ -131,11 +131,7 @@ impl Machine {
     #[track_caller]
     pub(super) fn vault(&self, args: &[&str], kind: &str, code: u8) -> Value {
         let args = [args, &["--json"]].concat();
-        let out = Command::new(env::current_exe().unwrap())
-            .env_clear()
-            .env("HOME", &self.home)
-            .env("CODEX_HOME", &self.host)
-            .env("PATH", self.program.parent().unwrap())
+        let out = self.command(env::current_exe().unwrap())
             .env("VAULT_ARGS", serde_json::to_string(&args).unwrap())
             .env("FIXTURE_KIND", kind)
             .env("EXPECTED_STATUS", code.to_string())
@@ -145,7 +141,6 @@ impl Machine {
                 "offline::restore::encrypted::driver",
                 "--nocapture",
             ])
-            .current_dir(&self.home)
             .output()
             .unwrap();
         let output = String::from_utf8(out.stdout).unwrap();

@@ -1,8 +1,15 @@
 // macOS, Linux and Windows: identical isolated bare repository and host expectations.
 use super::*;
+fn git_path(dir: &Path) -> &str {
+    macaron_core::git::command_directory(dir)
+        .unwrap()
+        .to_str()
+        .unwrap()
+}
+#[track_caller]
 pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
-        .current_dir(dir)
+        .current_dir(git_path(dir))
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
@@ -28,11 +35,7 @@ pub(super) fn bare() -> (Temp, String) {
     );
     let url = format!(
         "file:///{}",
-        dir.0
-            .to_str()
-            .unwrap()
-            .replace('\\', "/")
-            .trim_start_matches('/')
+        git_path(&dir.0).replace('\\', "/").trim_start_matches('/')
     );
     (dir, url)
 }
@@ -109,15 +112,7 @@ fn git_restore() {
             assert_eq!(report["data"]["storage"], "git");
             assert!(report["data"]["offlineRead"].is_null());
         }
-        let terminal = Command::new(binary())
-            .env_clear()
-            .env("PATH", a.program.parent().unwrap())
-            .env("HOME", &a.home)
-            .env("CODEX_HOME", &a.host)
-            .current_dir(&a.home)
-            .args(&confirmed)
-            .output()
-            .unwrap();
+        let terminal = a.command(binary()).args(&confirmed).output().unwrap();
         let message = String::from_utf8(terminal.stdout).unwrap();
         assert!(
             terminal.status.success()
@@ -315,7 +310,7 @@ fn interrupt_before_push(
         &[
             "fetch",
             "--no-tags",
-            disconnected.to_str().unwrap(),
+            git_path(&disconnected),
             "refs/heads/main",
         ],
     );
@@ -361,7 +356,7 @@ fn interrupt_before_push(
 fn delayed_push(a: &Machine, repo: &Path, journal: &Path, args: &[&str]) -> Value {
     let (relay, _) = bare();
     let parent = git(repo, &["rev-parse", "main"]);
-    git(&relay.0, &["fetch", repo.to_str().unwrap(), "main:main"]);
+    git(&relay.0, &["fetch", git_path(repo), "main:main"]);
     let result = a.run(args, 0);
     let candidate = git(repo, &["rev-parse", "main"]);
     let staging = relay.0.with_extension("staging");
@@ -394,19 +389,12 @@ done
     .unwrap();
     #[cfg(unix)]
     mode(&hook, 0o700);
-    let path = hooks
-        .to_str()
-        .unwrap()
+    let path = git_path(&hooks)
         .replace('\\', "/")
         .replace(char::from(39), "'\"'\"'");
     let command = format!("--receive-pack=git -c core.hooksPath='{path}' receive-pack");
     std::thread::scope(|scope| {
-        let child = scope.spawn(|| {
-            git(
-                &relay.0,
-                &["push", &command, repo.to_str().unwrap(), "main:main"],
-            )
-        });
+        let child = scope.spawn(|| git(&relay.0, &["push", &command, git_path(repo), "main:main"]));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !fs::read_to_string(repo.join("received")).is_ok_and(|v| v.trim() == candidate) {
             assert!(!child.is_finished() && std::time::Instant::now() < until);

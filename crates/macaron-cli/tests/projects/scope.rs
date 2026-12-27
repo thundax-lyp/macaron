@@ -83,12 +83,7 @@ impl Drop for ScopeTemp {
     }
 }
 fn temp() -> ScopeTemp {
-    ScopeTemp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    )
+    ScopeTemp(rpc_temp())
 }
 fn manifests(m: &Machine, report: &Value) -> Vec<Value> {
     let stored = files(&m.store);

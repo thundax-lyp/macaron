@@ -160,6 +160,13 @@ struct Machine {
     store: PathBuf,
     program: PathBuf,
 }
+// Select the Windows backend only for synthetic hosts running shell tools.
+// The thread retains its own approval, filesystem and network restrictions.
+#[cfg(windows)]
+const SHELL_BACKEND: &str = "[windows]\nsandbox = \"unelevated\"\n";
+#[cfg(unix)]
+const SHELL_BACKEND: &str = "";
+
 impl Machine {
     // Exercise default behavior on a real host with no local budget contract.
     fn without_budget(&self, run: impl FnOnce() -> Value) -> Value {
@@ -183,17 +190,38 @@ impl Machine {
     fn run(&self, args: &[&str], code: i32) -> Value {
         self.run_with(&binary(), args, code)
     }
-    fn run_with(&self, bin: &str, args: &[&str], code: i32) -> Value {
-        let out = Command::new(bin)
+    fn command(&self, bin: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(bin);
+        let program = self.program.parent().unwrap();
+        command
             .env_clear()
-            .env("PATH", self.program.parent().unwrap())
+            .env("PATH", program)
             .env("HOME", &self.home)
-            .env("CODEX_HOME", &self.host)
-            .current_dir(&self.home)
-            .args(args)
-            .arg("--json")
-            .output()
-            .unwrap();
+            .env("CODEX_HOME", &self.host);
+        #[cfg(unix)]
+        command.current_dir(&self.home);
+        #[cfg(windows)]
+        {
+            // Windows pins cwd. Keep HOME available for the setup lock, and
+            // expose only the designated host and Git directories to the CLI.
+            command.current_dir(self.home.parent().unwrap());
+            let mut paths = vec![program.to_owned()];
+            if let Some(git) = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+                .find(|p| p.is_absolute() && p.join("git.exe").is_file())
+            {
+                paths.push(git);
+            }
+            command.env("PATH", env::join_paths(paths).unwrap());
+            for name in ["SystemRoot", "TEMP", "TMP"] {
+                if let Some(value) = env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+        }
+        command
+    }
+    fn run_with(&self, bin: &str, args: &[&str], code: i32) -> Value {
+        let out = self.command(bin).args(args).arg("--json").output().unwrap();
         let result: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         if args[0] != "thread" {
             assert!(!String::from_utf8_lossy(&out.stdout).contains("RISK_TEST_VALUE"))
@@ -241,7 +269,10 @@ impl Machine {
         s
     }
     fn new(base: &Path) -> (Self, StdioServer, Value, String) {
-        let m = Self {
+        Self::with_config(base, "")
+    }
+    fn with_config(base: &Path, extra: &str) -> (Self, StdioServer, Value, String) {
+        let mut m = Self {
             home: base.join("home"),
             host: base.join("host"),
             root: base.join("project"),
@@ -251,7 +282,7 @@ impl Machine {
         for path in [&m.home, &m.host, &m.root, &m.store, &m.root.join("nested")] {
             private_dir(path)
         }
-        fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+        fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n{extra}",responder())).unwrap();
         let mut s = m.start();
         let id = rpc(
             &mut s,
@@ -276,6 +307,11 @@ impl Machine {
             &["project", "bind", text(&id), m.root.to_str().unwrap()],
             "bind",
         );
+        // Use the exact root returned by the host when constructing --map.
+        // The original source may no longer exist by the time we restore.
+        let bound = PathBuf::from(text(&row["data"]["roots"][0]));
+        assert!(macaron_core::local::same_root(&m.root, &bound));
+        m.root = bound;
         let budget = m.home.join(".macaron/context-budget.json");
         fs::write(&budget,json!({"model":"fixture-model","provider":"fixture","window":1000000,"reserve":65536,"tokensPerByte":1,"tokensPerImage":4096}).to_string()).unwrap();
         mode(&budget, 0o600);
@@ -1901,11 +1937,8 @@ fn media_locked() {
     private_dir(&repo);
     let root = repo.to_str().unwrap();
     let invoke = |m: &Machine, args: &[&str], kind: &str, code: u8| {
-        let output = Command::new(env::current_exe().unwrap())
-            .env_clear()
-            .env("HOME", &m.home)
-            .env("CODEX_HOME", &m.host)
-            .env("PATH", m.program.parent().unwrap())
+        let output = m
+            .command(env::current_exe().unwrap())
             .env(
                 "VAULT_ARGS",
                 json!([args, &["--json"]].concat()).to_string(),
@@ -1918,7 +1951,6 @@ fn media_locked() {
                 "offline::restore::encrypted::driver",
                 "--nocapture",
             ])
-            .current_dir(&m.home)
             .output()
             .unwrap();
         let v: Value = std::str::from_utf8(&output.stdout)
@@ -2152,7 +2184,7 @@ fn media_pair(previous: Option<String>) {
             .unwrap()
             .join(Uuid::new_v4().to_string()),
     );
-    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
+    let (a, mut s, project, sync) = Machine::with_config(&tmp.0.join("a"), SHELL_BACKEND);
     let (b, t, target, _) = Machine::new(&tmp.0.join("b"));
     drop(t);
     fs::write(a.root.join("probe.txt"), "MEDIA_TOOL_OK").unwrap();
@@ -2419,12 +2451,7 @@ mod single;
 #[test]
 #[ignore = "LA03_CODEX 0.180.0 and sandbox required"]
 fn root_mapping() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp(rpc_temp());
     let (a, mut src, _, _) = Machine::new(&tmp.0.join("a"));
     let (b, mut dst, _, _) = Machine::new(&tmp.0.join("b"));
     let outer = a.home.parent().unwrap().join("outer");
@@ -2433,7 +2460,7 @@ fn root_mapping() {
     let left = b.home.parent().unwrap().join("left");
     let right = b.home.parent().unwrap().join("right");
     let expected = right.join("leaf");
-    for p in [&original, &left.join("inner/leaf"), &right] {
+    for p in [&original, &left.join("inner").join("leaf"), &right] {
         private_dir(p)
     }
     let create = |server: &mut StdioServer, roots: Vec<&Path>| {
@@ -2566,7 +2593,7 @@ fn root_mapping() {
             "/bin/cp probe.txt actual.txt && /bin/cat actual.txt"
         },
     );
-    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\nmodel = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    fs::write(b.host.join("config.toml"), format!("approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\nmodel = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n{SHELL_BACKEND}")).unwrap();
     let granted = answer(&q, 1, "grant");
     let restored = b.run(
         &[&args[..], &["--confirm", &permit, "--confirm", &granted]].concat(),
@@ -2604,7 +2631,7 @@ fn root_mapping() {
         fs::read_to_string(expected.join("actual.txt")).unwrap(),
         "BND_ACTUAL_LEAF"
     );
-    for wrong in [&left, &right, &left.join("inner/leaf")] {
+    for wrong in [&left, &right, &left.join("inner").join("leaf")] {
         assert!(!wrong.join("actual.txt").exists())
     }
     assert!(seen.contains("BND_ACTUAL_LEAF") && seen.contains("BND_SOURCE"));
@@ -2746,12 +2773,7 @@ fn root_mapping() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0, git"]
 fn root_mapping_clones() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp(rpc_temp());
     let (m, mut s, _, _) = Machine::new(&tmp.0);
     let git = |args: &[&str]| {
         assert!(Command::new("git")
@@ -2772,7 +2794,7 @@ fn root_mapping_clones() {
     for i in 0..3 {
         let name = format!("p{i}/same");
         git(&["clone", "origin", &name]);
-        let root = tmp.0.join(name);
+        let root = tmp.0.join(format!("p{i}")).join("same");
         let extra = tmp.0.join(format!("extra{i}"));
         let spare = tmp.0.join(format!("spare{i}"));
         private_dir(&spare);
@@ -2890,12 +2912,7 @@ fn root_mapping_clones() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn root_mapping_nonfirst() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp(rpc_temp());
     let (a, mut src, project, sync) = Machine::new(&tmp.0.join("a"));
     let (b, mut dst, _, _) = Machine::new(&tmp.0.join("b"));
     let left = tmp.0.join("left");
@@ -2987,9 +3004,9 @@ fn restore_chain() {
             .unwrap()
             .join(Uuid::new_v4().to_string()),
     );
-    let (a, mut s, ap, asyn) = Machine::new(&tmp.0.join("a"));
-    let (b, bs, bp, bsyn) = Machine::new(&tmp.0.join("b"));
-    let (c, cs, cp, _) = Machine::new(&tmp.0.join("c"));
+    let (a, mut s, ap, asyn) = Machine::with_config(&tmp.0.join("a"), SHELL_BACKEND);
+    let (b, bs, bp, bsyn) = Machine::with_config(&tmp.0.join("b"), SHELL_BACKEND);
+    let (c, cs, cp, _) = Machine::with_config(&tmp.0.join("c"), SHELL_BACKEND);
     drop((bs, cs));
     for (m, name, policy) in [
         (&b, "fixture-model-b", "never"),
@@ -3477,4 +3494,17 @@ fn restore_chain() {
     );
     assert!(denied["confirmations"].is_null());
     assert!(old == files(&b.store));
+}
+
+// Use the native host's drive spelling for additional project roots.
+fn rpc_temp() -> PathBuf {
+    let tmp = env::temp_dir();
+    let dir = tmp.canonicalize().unwrap();
+    #[cfg(windows)]
+    let dir = {
+        let tmp = tmp.parent().unwrap().join(tmp.file_name().unwrap());
+        assert!(macaron_core::local::same_root(&tmp, &dir));
+        tmp
+    };
+    dir.join(Uuid::new_v4().to_string())
 }

@@ -51,7 +51,7 @@ impl Remote<'_> {
                 .lines()
                 .map(|path| {
                     let bytes = Command::new("git")
-                        .current_dir(repo)
+                        .current_dir(macaron_core::git::command_directory(repo).unwrap())
                         .args(["cat-file", "blob", &format!("{tip}:{path}")])
                         .output()
                         .unwrap();
@@ -83,9 +83,14 @@ impl Remote<'_> {
             Self::Git(repo) => {
                 let execute = |args: &[&str], input: &[u8]| {
                     let mut c = Command::new("git");
-                    c.current_dir(repo)
+                    c.current_dir(macaron_core::git::command_directory(repo).unwrap())
                         .args(args)
-                        .env("GIT_INDEX_FILE", dir.join("index"))
+                        .env(
+                            "GIT_INDEX_FILE",
+                            macaron_core::git::command_directory(dir)
+                                .unwrap()
+                                .join("index"),
+                        )
                         .env("GIT_CONFIG_NOSYSTEM", "1")
                         .env(
                             "GIT_CONFIG_GLOBAL",
