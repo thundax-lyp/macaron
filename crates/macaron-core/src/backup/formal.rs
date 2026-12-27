@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 mod batch;
+mod joined;
 mod uploads;
 
 // Constructed only after checking the live project and its published move.
@@ -253,6 +254,9 @@ impl Selection<'_> {
                         .as_ref()
                         .is_some_and(|d| !d.batches.is_empty() || d.projects[0].sync_id != sync)
                 {
+                    if prior.is_some() {
+                        joined::published(&mut store, name)?;
+                    }
                     let validate = || {
                         private(source).ok()?;
                         ensure_files(&identity).ok()?;
@@ -357,6 +361,14 @@ impl Selection<'_> {
             threads: &[],
         };
         let name = device.namespace(dataset).ok()?.device_ref();
+        if git.is_none() {
+            joined::select(
+                &mut store,
+                dataset,
+                name.clone(),
+                redaction == Some("original"),
+            )?;
+        }
         let versions = match store.read_ref(&name) {
             Ok(head) => catalog_at(&store, &local, &head).ok()?.versions,
             Err(Storage::Missing) => vec![],

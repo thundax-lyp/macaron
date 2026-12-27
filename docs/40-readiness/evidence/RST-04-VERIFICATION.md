@@ -4,6 +4,12 @@
 
 ## 1. 当前结论
 
+[已发布设备批次复验](#18-2026-12-28-已发布设备批次复验) · RST-04-03、DEV-01-04，已发布设备可归档、取消归档和预览，仍拒绝批次首次加入。正式验收受阻。
+
+[同库竞争与中断恢复](#17-2026-12-28-同库竞争与中断恢复)以独立分支的可追溯构建为准，未核销跨端验收。
+
+[同库首次原文发布](#16-2026-12-28-同库首次原文发布)三端同机回归通过。跨端正式验收仍受阻。
+
 第 2～6 轮保留 [Mac 开发轮次](#2-2026-12-26-mac-开发轮次)、[加入与切换复验](#4-2026-12-26-加入与切换复验)和[阅读权限复验](#3-2026-12-26-阅读权限复验)及[原始条目和旧版重放复验](#5-2026-12-26-原始条目和旧版重放复验)及[PR 62 返修复验](#6-2026-12-26-pr-62-返修复验)的局部证据。第 2 轮未覆盖项目许可越权和冻结撤权，两项以第 3 轮为准。[M1 多归属修复复验](#15-2026-12-27-m1-多归属修复复验)在本地候选上通过 6/6 组及三端 CI，待主线冻结和正式核销。旧候选见[M1 正式验收](#7-2026-12-26-m1-正式验收)。[主线整合专项](#8-2026-12-27-主线整合专项复验)仅覆盖 Mac。
 
 | 场景编号 | 条件 | 验收状态 | 本轮判定依据 | 剩余缺口 |
@@ -503,3 +509,265 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 ### 复核材料与限制
 
 脱敏材料位于 `m1.eRGW9FT2/evidence`，`SHA256SUMS` 的 SHA-256 为 `bb54e3ef9ee90e7ce722fc15fa74447fc50f11085eb0a9fec1397111069616be`。三端 debug、release 摘要见各端 .bins，身份见 `identity.csv`，首轮失败与复跑见 `ci.txt`。用例与父项对应见 `cases.csv`、`extended.csv`。逐格来源、退出码及断言见 `local.csv`，另见 `readback.txt` 的三端列表、冻结提示、表示选择、拒写、重启和回环读回。取证脚本摘要见 `scripts.sha256`。已清理本轮明文传输包。未覆盖非管理员组 Windows 身份、真实模型、Desktop、同步回传及最终九组。
+
+## 16. 2026-12-28 同库首次原文发布
+
+**范围与版本。** [RST-04-03](../ACCEPTANCE-MATRIX.md#rst-04-03)、[DEV-01-04](DEV-01-VERIFICATION.md#1-当前结论) 的 Local 单项目原文发布。基线 `5eb29c3e098f7bdf9d8393e25139b1f68eb7076d`，修复 `ece660673876a36499ec200e190976beed276d6c`。与原修复 `d38944a149c40bca770cd78ae9eccd76f826d761` 逐树比较，仅相差 17 份 Readiness 文证。四个 Rust 文件逐字节一致，构建输入、测试和依赖完全相同。三端独立构建的原源码包 SHA-256 为 `65b382ee0b8c19a4e461f4d17c35165d4c14aa9230d6f3754c46d9b8a6341341`。
+
+**反例与修复。** A 已在库中发布。新设备 B 加入同库并另获读取许可后仍无原文确认项。旧实现将 A 的首次发布意图与 B 的本机校验值比较。将新增回归单独放入基线隔离源码包，在 Mac 运行下述定向命令，1 项失败，退出 101，停在授权后的预览。修复后，在写锁内核对已有设备引用、数据集、首版目录封口、各版快照与完成标记。保留原发布者的全局槽位，加入者的意图与封口按设备隔离。外来意图仅校验结构，不取得其他设备的本机比较密钥。无可验证首版单项目封口、残留未知命名对象等情况仍拒绝加入。未扩展 Git、S3 或批次入口。
+
+**真实入口与读回。** 每端使用临时 HOME、独立 CODEX_HOME、合成项目、私有 Local 存储、官方 App Server RPC 和回环模型。三端各自运行 [joined_first_original](../../../crates/macaron-cli/tests/projects/restore.rs)，以下断言均通过。
+
+| 操作 | 预期与实测 |
+|---|---|
+| A 发布，B 换根恢复，重启续写 | B 不继承读取许可，无原文确认项。单独授权后 A 库文件未变，B 可预览 |
+| 预览后损坏 A 清单 | 确认拒写，损坏现场逐文件相同。还原清单后重新预览并确认 |
+| B 首次发布 | A 文件逐字节不变。由 B 身份与数据集独立推导引用名，读第 1 版目录，核对设备、快照、清单摘要及 B 目标线程 |
+| C 逐条恢复 B 快照，重启续聊 | 目标 ID 与 B 不同。回环服务收到的请求含 A、B、C 标记各一次且顺序正确，库未改写 |
+| 移除已发布 B 引用 | 未重新开放首次发布确认，库无新增写入 |
+
+**执行。** macOS、Linux、Windows 均为 ARM64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0，构建并发 2。Windows 已核对 Guest Agent、活动控制台和 macaron 普通用户中完整性。三端在原修复上运行冻结安装、`pnpm run ci` 和 `pnpm test:extended`。下表只计两项相关专项，单位为毫秒。异库 `restore_chain` 单列，不能代替同库回归。
+
+| 端 | 同库首次发布 | 异库连续换机 |
+|---|---|---|
+| macOS | 通过 3335 | 通过 5867 |
+| Linux | 通过 3704 | 通过 3222 |
+| Windows | 通过 7855 | 通过 18625 |
+
+外部背景，仅说明浏览器验证边界，不计入本修复的通过依据。Mac 原系统 Chrome 面板测试曾因钥匙串提示异常退出。常规 CI 按默认环境通过。另在隔离修复版本 `475c444cc55afb2bfdbe95f719dd20f9164667f4` 用系统 Chrome 对面板和三个凭证入口各冷启动 4 轮，16 项通过，52 个浏览器主进程未检出相关钥匙串请求。此分支未包含浏览器改动，未重跑风险入口。Linux、Windows 不适用 Chromium。Windows 的 RustFS 1.0.7 为 x86_64 仿真，上述两项仅需本机 Local 与原生 Codex。
+
+仅为开发验证。三台设备角色在每个系统内模拟，未跨端转运新候选，未核销同库回退、媒体、工具、压缩历史或同步回 A。待验收主责重新冻结并执行六组。
+
+**独立分支复核。** 在修复提交上运行 Mac `pnpm run check:rust`、`pnpm run build:rust`、`pnpm run test:rust`，均退出 0。Rust 输出 266 项通过，含嵌套子进程 publication::reopen 1 项，常规 265 项。默认忽略 72 项，失败 0。三个文档测试目标、app-server 库和 CLI main 共 5 个零测试目标。另在 crates 目录指定隔离的 LA03_CODEX，执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::joined_first_original`，1 项通过，65 项被筛除。debug CLI SHA-256 为 `cc5feeb0b7a6cc93d8c5d954699c882a06f044b09c91536a03c2f73aec6e0299`。原修复三端全量 CI 均通过，Mac 与 Linux 专项分别通过 72 和 70 项，另有 1 和 3 项不适用。Windows 专项只引用上表两条已完成记录，不以进行中的整套结果判定本次修复。
+
+### 同库三端读回索引
+
+固定证据提交 `543ca9102ae99e8acbd48f454a80cfd0dd1f770a` 相对独立修复 `ece660673876a36499ec200e190976beed276d6c` 只增加四份文证。CURRENT-READINESS 的 DEV-01 和 RST-04 两行、evidence/INDEX 的同库条目、DEV-01-VERIFICATION 的当前结论均指向本文件第 16 轮。此次补录仅调整索引和文证。原三端构建、独立修复及证据提交的 crates 树均为 `740d0694204498cec1e7f2f58dd2b255bfe27f36`，含回归文件 restore.rs 的 Git 对象 `3f5a43784567c70d6015716ef8345ece779fdcbb`。除 Readiness 外逐树无差异。
+
+回读三端专项输出，完整用例名均为 `offline::restore::joined_first_original`，状态均为 `passed`。每行是一端独立的 A 原发布者、B 新设备、C 再次换机。下表按该用例实际执行的必经断言列出读回，未保存原文或真实标识。
+
+| 平台 | DEV-01-04 A 历史及引用 | DEV-01-04 B 新引用 | 损坏拒写 | 丢失 B 引用 | RST-04-03 C 续聊请求 |
+|---|---|---|---|---|---|
+| darwin | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
+| linux | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
+| win32 | 全部原文件逐字节一致 | B 设备第 1 版，清单摘要与目标线程匹配 | 损坏前的确认被拒，损坏后文件集不变 | 无确认项，文件集不变 | 新目标，A、B、C 各 1 次且有序 |
+
+## 17. 2026-12-28 同库竞争与中断恢复
+
+**版本与范围。** [RST-04-03](../ACCEPTANCE-MATRIX.md#rst-04-03)、[DEV-01-04](../ACCEPTANCE-MATRIX.md#dev-01-04)。第 16 轮的原三端提交未推送，无法通过远端独立核对。本轮以已推送的 `74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 为基线，三端重新构建同一源码并执行加固后的同库测试。无需取得旧分支即可复核。
+
+1. `git archive --format=tar.gz 74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 的本次传输包 SHA-256 为 `25f080436323b9f5ddf4c4b2c159c762b97bc46f477706980bccf96d96838d48`。三端解包后只替换 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs)，该文件实际 SHA-256 均为 `e6a04f18145e03591c0c0e356b1d0c2bf8c06658f3bf6c5a43e96634e8ba39ae`。
+2. 该输入对应提交 `7a2bb8a37b07ece63c3424d9ec6732350685676f`。用 `git diff --name-only 74b4ff4 7a2bb8a` 核对唯一差异，`git show 7a2bb8a:crates/macaron-cli/tests/projects/restore.rs | shasum -a 256` 核对文件。crates 树为 `88577765526142fbb9f84e55d45c2b7bbcbf09a8`，测试文件对象为 `a0817ddb3956aebbe4d1f1abe38f9a36afbb8a95`。产品代码、依赖和入口未改。
+3. 沿用第 16 轮工具版本和身份约束，独立临时样本、官方 App Server RPC、合成线程和回环模型。Windows 活动控制台 macaron，LIMITED、中完整性。三端在 crates 目录指定 LA03_CODEX，执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::joined_first_original --nocapture`。Mac 开发时首次取错切库后的日志路径，测试自身报文件不存在，改为按数据集定位后复验。未触发浏览器或重跑整套 CI。
+
+**三端实测与独立读回。** 每端均为同一项扩展后的自动回归，1 通过、0 失败、0 忽略、65 筛除。每端输出 `joined initial publications: 1`。下表摘要均为 SHA-256。
+
+| ARM64 平台 | 用例耗时 | debug CLI | projects 测试程序 |
+|---|---|---|---|
+| macOS | 5.90 s | `f8d43f2a7ad9e1e235b975ed27783f3bcf619605fcd1af869a36f46b46dbf1e2` | `bb40c06a6934f46d3e3f8b9330990b8f120ea444df73b796339cb405703682fe` |
+| Linux | 4.27 s | `06260fe8bb30c876015ac82eec0a8f5d2b91ff213a5eb9235787d33c90d2b4d0` | `11175ca66ac5f3ff426a8045c3daebfceaa1159a9188c2c44e760f702c989879` |
+| Windows | 19.06 s | `1ba8e738d652ba7e650395466539655450c571d30e625e3634bfd3d1c5bcdf57` | `e5f56e2b80ed0db8e83d4f7cf49b121185b7707a0e507d271c27d255db93c6ea` |
+
+三端均先通过[原 A、B、C 五项读回](#同库三端读回索引)，并分别在同一个物理库验证下列边界。
+
+| 场景 | 三端一致的实测与判据 |
+|---|---|
+| DEV-01-04 同库竞争 | A、B 已有历史，D、E 各自绑定项目后启动两个 CLI 确认进程，再等候两者。一次成功，另一次退出 1。仅在状态非 unknown、设备引用和意图均不存在、本机发布日志不存在后，重新预览并确认。最终 D、E 名称不同，各只有第 1 版。直接读取封口与目录摘要、设备 ID、快照、清单摘要及所属线程，均对应本设备。A、B 原有文件逐字节不变 |
+| DEV-01-04 引用更新前中断 | 由真实首次发布结果复原持久化边界，保留 B 封口与未决日志，移走完成标记和 B 引用。预览无确认项，引用仍缺失，封口、文件集合及日志原样保留。没有重发未知写入 |
+| DEV-01-04 引用更新后中断 | B 引用第 1 版，封口与目录对象摘要一致。移除末尾 129 字节 Published 帧，分别模拟损坏完成标记、缺标记且错用 A 日志、缺标记且截断 B 日志。三种情况拒写，逐次核对引用、封口、日志和全库文件不变 |
+| RST-04-03、DEV-01-04 恢复及旧确认重放 | 恢复 B 的匹配未决记录，结果 verified，快照 ID 不变，缺失完成标记按原字节补回。再次使用旧确认返回原快照、changed=false，完整日志和全库文件与中断前相同，引用及封口不变 |
+
+中断通过重建边界文件模拟，未模拟物理掉电。竞争结果限于本轮两个进程，未作长时间压力测试。结论限于各操作系统内部的同库开发回归，未核销跨端或正式 M2。
+
+### 拒写状态补测
+
+首次静态复审核对到只验证了拒写及文件不变，未区分返回状态。补充提交 `3770a5c262e475e04b6d7301e714620bee7dab90`，crates 树 `da02d2580434347c954c04f6f8faafbe75fb314a`。在上述同源包中仅以本提交的 restore.rs 替换上一版，三端 SHA-256 均为 `e41578191eaec16f4bb7383e9f1aac9a77f1ea028b9ec88db3e361fdd7699b0d`。同命令完整重做本轮专项，三端分别 1 通过、0 失败、0 忽略、65 筛除。每端首次竞争成功数仍为 1，CLI 摘要与上表一致。以下为最终测试程序 SHA-256。
+
+| 平台 | 耗时 | projects |
+|---|---|---|
+| macOS | 6.12 s | `c2bae5cebe125f71443fda345bc271bb28e4d4fc3e51781cd40395208c36e07f` |
+| Linux | 3.34 s | `6597ea05157572e4132b03328e8c0d17d80db9b9eac5e01a52dfe2e985e9407b` |
+| Windows | 15.32 s | `f08d3735309b69e38c74ef5537f01b1067e22c278a34819aa2b87d3143e44ebf` |
+
+每端均断言引用缺失且有未决记录、完成标记损坏、错用 A 日志三种情况的 `data.publicationStatus` 为 `unknown`。截断日志无法解码，返回错误且无该字段，单列为损坏拒写。四种情况均退出 1、无确认项，引用、封口、日志和全库文件相对各自故障现场保持不变。匹配日志补回后状态为 `verified`，再次使用旧确认无新增版本。
+
+### 同库逐阶段摘要
+
+第 17 轮前两次实测保留了逐文件断言结论，但未留存可逐阶段比对的摘要。本次重新生成独立合成样本，以下数据仅来自本次运行。生产代码与已推送的 `74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 一致。用 `git diff 74b4ff4 9411765 -- . ':!docs/40-readiness' ':!crates/macaron-cli/tests/projects/restore.rs'` 核对无其他差异。
+
+- 从 `a17dce313a8ee10c71a921de3986110c1120d9b9` 执行 `git archive --format=tar.gz`，包 SHA-256 为 `f9a0749545920f71934696cf9ca92fa34ddf94bcdc3a2702de2666de2a676ff5`。三端新目录中只更新 restore.rs，实测文件 SHA-256 均为 `caae457dfbca5bee2dde6e96067589cbb070e03b6c92f70d87e29363fd6cd2d7`。
+- 最终被测提交 `94117654da6aa5cf77fc818e1a6abc85224b19c0`，crates 树 `02cb124a9953104f7e5c2eb0b925986ad7507732`，测试文件对象 `07f206f7fea2cb4d106b66fd7b7f331fcc78c1af`。相对 a17dce3 仅新增该测试文件的取证输出。后续文证不参与构建。
+- 各端按本轮定向命令独立构建并执行。设置 `MACARON_JOINED_EVIDENCE=1`，不指定 ENT_BIN。测试内对实际启动路径 `CARGO_BIN_EXE_macaron` 读文件计算 SHA-256，外部再核对同一 debug CLI 及 projects 程序。以下 `cli` 行包含系统、包版本及实际 CLI 摘要。三端均为 ARM64、Rust 1.99.1、官方 Codex 0.180.0。
+- 下列文本块为按运行顺序保留的脱敏日志，用 UTF-8、LF、末行换行计算 SHA-256。每个阶段的列依次为阶段名、B 数据集发布日志摘要、B 首版封口摘要、B 引用文件摘要、目录对象摘要、库文件数及全库清单摘要。缺失引用记为短横线。清单按路径排序，对文件名与内容 SHA-256 组成的二元组数组进行 JSON 序列化后取 SHA-256。仅记录摘要，无路径、标识或内容明文。
+- `damaged`、`pre`、`foreign` 分别为完成标记损坏、引用未写入、错用 A 日志，均断言 unknown。`truncated` 为日志截断，断言错误且状态字段缺失。四组 before 与 after 各自相等。`pending` 为合法 B 未决记录，`repaired` 和 `replayed` 逐列等于 `committed`。本轮仅补充同机开发实测，不覆盖跨端验收或压力测试。
+
+**mac-joined.log** · projects SHA-256 `e5da13ddb127d81c6a9883eec7735925ab0e2914403c642321fc386937415935` · 日志 SHA-256 `ff1f25977ddf4169b9ce21b90c8a13fddca684b951abb222fda6200c59713ace`
+
+```text
+JOIN cli macos 0.1.0-dev 4f4560c2dd86b6d4184380207588202aedf254e2e8bd70759408a5d8efd54933
+JOIN committed 16b8d6d63830d9a124bbc68236f6dbd40c92d888aa595a9bce357b3fcefd9e18 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 30 d75362fc7f4d4ce33c487b5f65822d9ac65611712e2644c72a88b1d57adc7e66
+JOIN damaged-before a4291c1ed05313757b2caa39e1f8856467b3f26679f14e556b2fa59af417a4a0 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 30 90a59aa7b34cd80024161d317d1e7c0a4ba2fb3a4baa0f1071639fc0145a85d6
+JOIN damaged-after a4291c1ed05313757b2caa39e1f8856467b3f26679f14e556b2fa59af417a4a0 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 30 90a59aa7b34cd80024161d317d1e7c0a4ba2fb3a4baa0f1071639fc0145a85d6
+JOIN pre-before a4291c1ed05313757b2caa39e1f8856467b3f26679f14e556b2fa59af417a4a0 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 - 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 28 5dbbe77bda16ddc10617e442234c2294900c7ea316bc61d7a7a7e52495a706d2
+JOIN pre-after a4291c1ed05313757b2caa39e1f8856467b3f26679f14e556b2fa59af417a4a0 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 - 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 28 5dbbe77bda16ddc10617e442234c2294900c7ea316bc61d7a7a7e52495a706d2
+JOIN foreign-before 80894b6df90df17bb12ffcf38239f3d71d227c9046c817d3077e3e81a896e57c b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 29 b0f2cbb7e27a7b124ce1bd975773ec0aae157e4b1b14bdd633cb8375f7257981
+JOIN foreign-after 80894b6df90df17bb12ffcf38239f3d71d227c9046c817d3077e3e81a896e57c b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 29 b0f2cbb7e27a7b124ce1bd975773ec0aae157e4b1b14bdd633cb8375f7257981
+JOIN truncated-before 0b9f2a5b552607f6b4c5e099e6969235a666a29a35a5a1159a701448ba49ac13 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 29 b0f2cbb7e27a7b124ce1bd975773ec0aae157e4b1b14bdd633cb8375f7257981
+JOIN truncated-after 0b9f2a5b552607f6b4c5e099e6969235a666a29a35a5a1159a701448ba49ac13 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 29 b0f2cbb7e27a7b124ce1bd975773ec0aae157e4b1b14bdd633cb8375f7257981
+JOIN pending a4291c1ed05313757b2caa39e1f8856467b3f26679f14e556b2fa59af417a4a0 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 29 b0f2cbb7e27a7b124ce1bd975773ec0aae157e4b1b14bdd633cb8375f7257981
+JOIN repaired 16b8d6d63830d9a124bbc68236f6dbd40c92d888aa595a9bce357b3fcefd9e18 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 30 d75362fc7f4d4ce33c487b5f65822d9ac65611712e2644c72a88b1d57adc7e66
+JOIN replayed 16b8d6d63830d9a124bbc68236f6dbd40c92d888aa595a9bce357b3fcefd9e18 b1bfb1591eb151a37e4061901770479edfed9b5429530a5f47df40abc7fd2a22 15395dd697957914fec6decac0fb72af2860693e9bc4d8ba26cfd83aca9c3830 2ca478b86c08fcf17059f9906587b7b0289d09d5a98a7bc601c474cbbecd17ba 30 d75362fc7f4d4ce33c487b5f65822d9ac65611712e2644c72a88b1d57adc7e66
+joined initial publications: 1
+test offline::restore::joined_first_original ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 7.48s
+```
+
+**linux-joined.log** · projects SHA-256 `233c9175c5432e0364c34d45c05a1da0f71951c031e2e66c42c97506f9c45cd2` · 日志 SHA-256 `202907d2d1b812b1593312a77e787f65a2f706064c00c336047da0997c1e3776`
+
+```text
+JOIN cli linux 0.1.0-dev 06260fe8bb30c876015ac82eec0a8f5d2b91ff213a5eb9235787d33c90d2b4d0
+JOIN committed 21556cfd4c574e9de21b390dc6a71fb3a994c93983e4256f460ee976a99181b5 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 30 b9af071a9dd15adf2e7efff101de451eb6eb1bfc4ad08179e2263122fd88a14b
+JOIN damaged-before f1b6d8522a64ad376c10850fd9c844b85248136d33a6c88fccce49fdbaa81746 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 30 7a76246bdcf266bed440e25bb8a5dc444259bffecec0d0f25f5cfe97ad6baca7
+JOIN damaged-after f1b6d8522a64ad376c10850fd9c844b85248136d33a6c88fccce49fdbaa81746 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 30 7a76246bdcf266bed440e25bb8a5dc444259bffecec0d0f25f5cfe97ad6baca7
+JOIN pre-before f1b6d8522a64ad376c10850fd9c844b85248136d33a6c88fccce49fdbaa81746 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 - 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 28 227ded8f60c88335aa9b2f8f0b5ad9f6459d8cdb6cc2c213a41e6d04feeee509
+JOIN pre-after f1b6d8522a64ad376c10850fd9c844b85248136d33a6c88fccce49fdbaa81746 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 - 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 28 227ded8f60c88335aa9b2f8f0b5ad9f6459d8cdb6cc2c213a41e6d04feeee509
+JOIN foreign-before f5aa943be02cb125a782cc2c157067592df6a9b093bbb6ee1b5f761095186be0 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 29 e060962bbd805b04c64d7c9ad829e026045d0734df25ea6e5ff41cc017edc6a3
+JOIN foreign-after f5aa943be02cb125a782cc2c157067592df6a9b093bbb6ee1b5f761095186be0 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 29 e060962bbd805b04c64d7c9ad829e026045d0734df25ea6e5ff41cc017edc6a3
+JOIN truncated-before b06398354735e2582160bbad934bc010876c463281b4e001f68124edef038af2 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 29 e060962bbd805b04c64d7c9ad829e026045d0734df25ea6e5ff41cc017edc6a3
+JOIN truncated-after b06398354735e2582160bbad934bc010876c463281b4e001f68124edef038af2 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 29 e060962bbd805b04c64d7c9ad829e026045d0734df25ea6e5ff41cc017edc6a3
+JOIN pending f1b6d8522a64ad376c10850fd9c844b85248136d33a6c88fccce49fdbaa81746 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 29 e060962bbd805b04c64d7c9ad829e026045d0734df25ea6e5ff41cc017edc6a3
+JOIN repaired 21556cfd4c574e9de21b390dc6a71fb3a994c93983e4256f460ee976a99181b5 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 30 b9af071a9dd15adf2e7efff101de451eb6eb1bfc4ad08179e2263122fd88a14b
+JOIN replayed 21556cfd4c574e9de21b390dc6a71fb3a994c93983e4256f460ee976a99181b5 0649efc032d905912e5ec97d61c2ae7063a7c34bbad957c00c3a99b48983d923 cedab063e8b67c86e33a177e252c96fc0ffb7481296173667331632d516275d4 42da2c6d48cb3e8bf3f9ac0977321c7c85cad7909684fd413f2792b236a34354 30 b9af071a9dd15adf2e7efff101de451eb6eb1bfc4ad08179e2263122fd88a14b
+joined initial publications: 1
+test offline::restore::joined_first_original ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 11.30s
+```
+
+**windows-joined.log** · projects SHA-256 `81f72c438eb93f6898a16aa82b4c1559a037e216edd622c32c2a0c4b8851e715` · 日志 SHA-256 `c3e3f793e53584dd1ed4fb2473806186b59a62750dd06d09347d0196d208c986`
+
+```text
+JOIN cli windows 0.1.0-dev 36ae9ae3bbfdf1d7175625cbeb008707c178ed97008b4f756b92e0ed9d0014d8
+JOIN committed 405f4b6e11dfea808fc762b3f7811a94d765dac7c1a3b9f75dd0d891a2dfdd31 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 30 3cdbdcdc7d429adf476f8529e1b38a41d7eebd1a52d33ef3f20a26a6886d4abc
+JOIN damaged-before 0878129af61a091f4ce30d914e23008645077b4b56582e142e525b6f67d9ec69 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 30 8153a5bb02e67bcaccf2b741af26f60b9fb70a35ab185cbd1702a4876f50072a
+JOIN damaged-after 0878129af61a091f4ce30d914e23008645077b4b56582e142e525b6f67d9ec69 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 30 8153a5bb02e67bcaccf2b741af26f60b9fb70a35ab185cbd1702a4876f50072a
+JOIN pre-before 0878129af61a091f4ce30d914e23008645077b4b56582e142e525b6f67d9ec69 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a - 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 28 9394b4cde881c6c27516e2175cdff5d0a152e4eb0d559a6101e92b9427e89172
+JOIN pre-after 0878129af61a091f4ce30d914e23008645077b4b56582e142e525b6f67d9ec69 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a - 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 28 9394b4cde881c6c27516e2175cdff5d0a152e4eb0d559a6101e92b9427e89172
+JOIN foreign-before ded26499abce0cefd5cc701dea36c308a426edcb1ddb63b33d47df0b16ea833b 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 29 a69f4232c9bcde3c31eee67f6693c9a59e28d881864a76a912d6fffbb6b3ebbb
+JOIN foreign-after ded26499abce0cefd5cc701dea36c308a426edcb1ddb63b33d47df0b16ea833b 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 29 a69f4232c9bcde3c31eee67f6693c9a59e28d881864a76a912d6fffbb6b3ebbb
+JOIN truncated-before 209f31552d5a7eee910edb7799342451aa384a778d0507afc02403326a8ae818 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 29 a69f4232c9bcde3c31eee67f6693c9a59e28d881864a76a912d6fffbb6b3ebbb
+JOIN truncated-after 209f31552d5a7eee910edb7799342451aa384a778d0507afc02403326a8ae818 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 29 a69f4232c9bcde3c31eee67f6693c9a59e28d881864a76a912d6fffbb6b3ebbb
+JOIN pending 0878129af61a091f4ce30d914e23008645077b4b56582e142e525b6f67d9ec69 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 29 a69f4232c9bcde3c31eee67f6693c9a59e28d881864a76a912d6fffbb6b3ebbb
+JOIN repaired 405f4b6e11dfea808fc762b3f7811a94d765dac7c1a3b9f75dd0d891a2dfdd31 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 30 3cdbdcdc7d429adf476f8529e1b38a41d7eebd1a52d33ef3f20a26a6886d4abc
+JOIN replayed 405f4b6e11dfea808fc762b3f7811a94d765dac7c1a3b9f75dd0d891a2dfdd31 53f91d0618987078dc32929b5e3d1f7f637968ee186fd8f12645129a462b5e7a 1c19a15b13cbce17409ac27449cf790e6c25e080f2d4b4d5d731c731198502ab 0e2a3d866754c1594132148460bb13e7d5df668952b183c95d798e15ec2d615c 30 3cdbdcdc7d429adf476f8529e1b38a41d7eebd1a52d33ef3f20a26a6886d4abc
+joined initial publications: 1
+test offline::restore::joined_first_original ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 15.46s
+```
+
+### 首发槽位与适用边界
+
+静态复核曾提出“库里只有设备专属意图和封口时新加入被拒”。核对 [Local 初始化与对象寻址](../../../crates/macaron-core/src/local.rs) 和 [设备槽位选择](../../../crates/macaron-core/src/backup/formal/joined.rs) 的全部调用后，保留该拒写条件。
+
+- 设备引用从首发起就有设备名。意图和封口的命名规则不同。新开 Local 的 branch 为空，首发前没有设备引用，`refs.is_empty()` 直接返回，未调用 `select_branch`。因此初始 A 始终使用全局意图和封口，即使使用修复后的 CLI 初始化也一样。
+- 只有 joined.rs 调用 `select_branch`。其中已有本机引用的分支仅重选已存在的专属槽位。新加入的分支必须先证明全局封口与一个有效设备首版匹配，且逐一验证其余已发布设备的专属封口。两条路径均不会把 A 的全局槽位迁移成专属槽位或移除 A 引用。
+- 三端本轮真实写入顺序是 A 全局首发、B 专属首发、D 和 E 在 A 与 B 都存在的状态竞争。B 的专属封口直接读回并与目录比对。D、E 分别发布成功也经过对 B 专属槽位的验证，原 A、B 文件均不变。最终移除 B 引用后拒写。三端日志记录 B 的中断及恢复，D、E 归属由同一用例的后续断言核对。
+- 仅余专属槽位而无全局首发设备不能由上述正常发布流程产生。缺少初始归属证明时拒绝加入，未测试手工改写全库槽位或引入其他格式的迁移，不以此推断此类库可写。
+
+## 18. 2026-12-28 已发布设备批次复验
+
+### RST-04-03、DEV-01-04 同库发布后的项目操作
+
+[PR #80 的 P2](https://github.com/thundax-lyp/macaron/pull/80#discussion_r5067402776) 暴露了第 17 轮的遗漏。在 `7e770152d37dd1ed26b87cf8e82658126be1d2f5` 的生产代码上加回归断言，Mac 定向 1 例失败。B 已加入 A 的 Local 库并发布首版，执行动态 `backup --dry-run` 预期退出 0，实得 1（备份未完成）。批次处理读取 A 的全局意图来校验 B。最初用单项目预览验证损坏拒写的断言也失败了，该入口仅做本机预览，已分开验证。修复只在批次分流已有本设备目录时恢复已有槽位，沿用原意图校验，不从批次创建新设备槽位。
+
+三端分别解开 `git archive --format=tar.gz 14c7cd40256554ddaf4791f7d2aa5c43c40e7e92` 的同一产物，SHA-256 为 `0198d9eba1cea71b7471c76e7a1c48213a19425f93aacf7878a820a63c0d4e47`。crates 树 `e540aa4fc758865d365def051d1b188ccf4809b0`，restore.rs 对象 `91e1a05c956a954560c50a3fc58a1148c71cabe8`。均为 ARM64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。Windows Guest Agent 可用，活动控制台 1 的 macaron LIMITED、中等完整性，lane-rust 优先。各端新建隔离 HOME、临时目录及独立 CODEX_HOME，合成样本、官方 RPC 和回环模型。CARGO_BUILD_JOBS=2、MACARON_JOINED_EVIDENCE=1、LA03_CODEX 指向指定二进制，在 crates/ 执行以下命令独立构建和复验。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::joined_first_original --nocapture
+```
+
+- B 首发前，动态预览、动态原文备份和归档均退出 1，无确认、无发布日志，库文件不变。单项目首发后复跑第 17 轮同一用例的恢复、竞争、重放和拒写断言，移开 B 引用仍拒写，放回原引用再验证批次。
+- B 的 `backup --project <sync> --dry-run` 与 `backup --dry-run` 分别退出 0、published 为 false，后者 dryRun 为 true。每次对照完整库文件路径和字节、B 的 .macaron 文件路径及内容封口（含回执），均无变化。将 B 意图改成等长全零后，动态预览和归档均退出 1，无确认，两次操作后库及本机文件保持损坏注入时的状态。
+- 恢复原意图后，分别通过 CLI 预览并确认 `project archive <sync>`、`project unarchive <sync>`。另从库读 B 引用、验目录封口、核对历史长度与代次 2、3，最新版本归属 B 且快照与命令返回一致。重算清单封口，归档标记先为 true 再解除。每步相对批次前，除 B 引用外全部原有文件（含 A 的引用和历史）逐字节不变。
+
+### 第 18 轮独立读回
+
+每端实际运行 1 例，通过 1，失败、忽略、提前返回及零测试均为 0，另过滤 65 例。沿用[第 17 轮摘要列定义](#同库逐阶段摘要)，下列为本轮新样本。cli 摘要对应实际启动的程序，projects 为测试程序 SHA-256，BATCH 行为操作、B 引用代次和独立读回的清单 SHA-256。
+
+```text
+projects 321d803e99439bf51ce506518c592716a48ea315a6783b1e205b23fc02496b84
+JOIN cli macos 0.1.0-dev 854679dde7e99a4517cf86f5a976e3544f28fc83ecfc976117c72a4f3a651702
+JOIN committed 5986a2d2252787e26ed7e02f9ae48d080ae31943efe288b4612e1d3870e924ff 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 30 ee8c4d95c51bdac9a598928fd5addd4005948aaba2304284df26c6d2e6c58ee9
+JOIN damaged-before a05a2085c03207775806ae75a8fee93185c1ad098b22bef92c0f34edf9092035 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 30 21141ed62c931dc2e03e409d2c1a41edb321d13f0042255542e0e17ccf26a02e
+JOIN damaged-after a05a2085c03207775806ae75a8fee93185c1ad098b22bef92c0f34edf9092035 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 30 21141ed62c931dc2e03e409d2c1a41edb321d13f0042255542e0e17ccf26a02e
+JOIN pre-before a05a2085c03207775806ae75a8fee93185c1ad098b22bef92c0f34edf9092035 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b - 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 28 7ee68d88de40d4229ca83648fec107243c4ea0fd36f45cc9b32ecbb7c722a8c1
+JOIN pre-after a05a2085c03207775806ae75a8fee93185c1ad098b22bef92c0f34edf9092035 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b - 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 28 7ee68d88de40d4229ca83648fec107243c4ea0fd36f45cc9b32ecbb7c722a8c1
+JOIN foreign-before 76a568f2cf1a20443dd0c62e4247a549529e48b19c42c8b98c356053d97c7142 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 29 64940ccc51e53772c1f3e839fe7b7fd3b120e53a644250d36bf1cb9b14cf441b
+JOIN foreign-after 76a568f2cf1a20443dd0c62e4247a549529e48b19c42c8b98c356053d97c7142 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 29 64940ccc51e53772c1f3e839fe7b7fd3b120e53a644250d36bf1cb9b14cf441b
+JOIN truncated-before 87b9b127187e265fa77a7ce66c39012d752ddd45c90c1010af4ca1cda8c06f9f 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 29 64940ccc51e53772c1f3e839fe7b7fd3b120e53a644250d36bf1cb9b14cf441b
+JOIN truncated-after 87b9b127187e265fa77a7ce66c39012d752ddd45c90c1010af4ca1cda8c06f9f 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 29 64940ccc51e53772c1f3e839fe7b7fd3b120e53a644250d36bf1cb9b14cf441b
+JOIN pending a05a2085c03207775806ae75a8fee93185c1ad098b22bef92c0f34edf9092035 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 29 64940ccc51e53772c1f3e839fe7b7fd3b120e53a644250d36bf1cb9b14cf441b
+JOIN repaired 5986a2d2252787e26ed7e02f9ae48d080ae31943efe288b4612e1d3870e924ff 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 30 ee8c4d95c51bdac9a598928fd5addd4005948aaba2304284df26c6d2e6c58ee9
+JOIN replayed 5986a2d2252787e26ed7e02f9ae48d080ae31943efe288b4612e1d3870e924ff 5e93c9065bd078c42fe8921537fa98a3416fe22132aed766de5aea7e00713a4b 7e6ba7cd82a976fdb1cfbddabe39bc1ddbdec0260b0ac60f786183e3f9d69d35 8578fb8262ca79dbe3448f2ea66a1d97e615e25cf7d10ef3ae75b7b20af7e4a0 30 ee8c4d95c51bdac9a598928fd5addd4005948aaba2304284df26c6d2e6c58ee9
+joined initial publications: 1
+BATCH archive 2 0a906084fbb40e4d317845f4349ad578a95950a93c00b2a7ce541e129f018dc3
+BATCH unarchive 3 4f0af3939e6282d9291a2ff72f3691472c5f0108b4d4effedb94872c73506bce
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 7.96s
+```
+
+```text
+projects 32e66327ea4351a1dc98ca1c1278c337f406d949cf22557c1bd76173b378264a
+JOIN cli linux 0.1.0-dev 377baa96780120bd9d439182c6b467e43e8f240f3140fc7d48822560589958b9
+JOIN committed 041cfb5294f892585f0783416931e6290c8756cc15a59b35c291ba53fc5bc7f1 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 30 dced732852184a02e2ba2004b6474d7e9a388f63a265fe2b6eda7d5bed5ccebd
+JOIN damaged-before 9640fb251ee14305da05a0b198b1fe21ca00533072d204f5af1a6733a1463b14 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 30 a3aafeb8b47583b6640d7d0938f1e12cf0efcbbb9f457d84feebe43a4f75a476
+JOIN damaged-after 9640fb251ee14305da05a0b198b1fe21ca00533072d204f5af1a6733a1463b14 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 30 a3aafeb8b47583b6640d7d0938f1e12cf0efcbbb9f457d84feebe43a4f75a476
+JOIN pre-before 9640fb251ee14305da05a0b198b1fe21ca00533072d204f5af1a6733a1463b14 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 - 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 28 6ab0613f3b420b0fc02363aac7152b372cc9662bd979d71a58b98851aa672a9a
+JOIN pre-after 9640fb251ee14305da05a0b198b1fe21ca00533072d204f5af1a6733a1463b14 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 - 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 28 6ab0613f3b420b0fc02363aac7152b372cc9662bd979d71a58b98851aa672a9a
+JOIN foreign-before e5594e77c9f9dbe2656ca4031d2b574f3a61a3919cc6504cd324022cad2bb574 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 29 30d5ad8b47a87737b5ac9a998798c7ec9e659032680a8b57ecdb064070bab766
+JOIN foreign-after e5594e77c9f9dbe2656ca4031d2b574f3a61a3919cc6504cd324022cad2bb574 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 29 30d5ad8b47a87737b5ac9a998798c7ec9e659032680a8b57ecdb064070bab766
+JOIN truncated-before 242e438c875535e099c144af4f5fdbca6429cfd4fab6ede833a857bc5c2bc0b1 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 29 30d5ad8b47a87737b5ac9a998798c7ec9e659032680a8b57ecdb064070bab766
+JOIN truncated-after 242e438c875535e099c144af4f5fdbca6429cfd4fab6ede833a857bc5c2bc0b1 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 29 30d5ad8b47a87737b5ac9a998798c7ec9e659032680a8b57ecdb064070bab766
+JOIN pending 9640fb251ee14305da05a0b198b1fe21ca00533072d204f5af1a6733a1463b14 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 29 30d5ad8b47a87737b5ac9a998798c7ec9e659032680a8b57ecdb064070bab766
+JOIN repaired 041cfb5294f892585f0783416931e6290c8756cc15a59b35c291ba53fc5bc7f1 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 30 dced732852184a02e2ba2004b6474d7e9a388f63a265fe2b6eda7d5bed5ccebd
+JOIN replayed 041cfb5294f892585f0783416931e6290c8756cc15a59b35c291ba53fc5bc7f1 a933a06e414768e87d94ec22114f1a0c84ac4154d800f900fab2dbc305cf7f13 8b08b49414e2d4374978caa846f39df4d6c3a9c70324623d8d09ceacce908457 043dc657b7f1df89a3079ca5ac68506bc2969e8a948b66aa63f01acfb924a9ba 30 dced732852184a02e2ba2004b6474d7e9a388f63a265fe2b6eda7d5bed5ccebd
+joined initial publications: 1
+BATCH archive 2 0cd4ab281dc5fe0eef0387f52841617707df6622e8f45d28d7f1deb8e17ed915
+BATCH unarchive 3 538798d6d8f8be4720c9e7d8b563b39819b5fe20a35544da925a6303c5d0cd8f
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 13.52s
+```
+
+```text
+projects 6951ee93999a71e87b0a084db411d39e5c1f8c05c4d7917e78de012e7ffa35a5
+JOIN cli windows 0.1.0-dev 501f10fc84067baebbb49b74efde8676cf7cef46ca9d7f60775b8e8f6e70dcae
+JOIN committed a52280109e27c20b2d122446a9c584013ffc39e1f14e400cfecabb905e81e48b 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 30 fa7a91618071d3e3721dd2d168ee564d52c2d8d55f86d93673dbb0150a8642a7
+JOIN damaged-before a805975b140e3a43b6512736b66f721beeebf114df2937545a37bfe0acab9db5 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 30 fd95dfe248e3dd6f2f764be5b39fdb63fc8bc7d0818ed2199625777155098bc5
+JOIN damaged-after a805975b140e3a43b6512736b66f721beeebf114df2937545a37bfe0acab9db5 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 30 fd95dfe248e3dd6f2f764be5b39fdb63fc8bc7d0818ed2199625777155098bc5
+JOIN pre-before a805975b140e3a43b6512736b66f721beeebf114df2937545a37bfe0acab9db5 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d - 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 28 8803dcdded1f3ceb587348443d90fbd8195206bef8ae9c51db6359a69c7acbed
+JOIN pre-after a805975b140e3a43b6512736b66f721beeebf114df2937545a37bfe0acab9db5 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d - 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 28 8803dcdded1f3ceb587348443d90fbd8195206bef8ae9c51db6359a69c7acbed
+JOIN foreign-before 273efa12db83931c43f3360fca2e893f65ed62d54705d0178fdae8e2be9943c0 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 29 6e3feef60d7bde93468af57ecc7b2847e5fa8874cab606ab3f96f7fdd8018ed5
+JOIN foreign-after 273efa12db83931c43f3360fca2e893f65ed62d54705d0178fdae8e2be9943c0 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 29 6e3feef60d7bde93468af57ecc7b2847e5fa8874cab606ab3f96f7fdd8018ed5
+JOIN truncated-before bd0c5a53ecee5a03ae0e082ee7607d6f214193456e34aacbb33f39bf55518023 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 29 6e3feef60d7bde93468af57ecc7b2847e5fa8874cab606ab3f96f7fdd8018ed5
+JOIN truncated-after bd0c5a53ecee5a03ae0e082ee7607d6f214193456e34aacbb33f39bf55518023 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 29 6e3feef60d7bde93468af57ecc7b2847e5fa8874cab606ab3f96f7fdd8018ed5
+JOIN pending a805975b140e3a43b6512736b66f721beeebf114df2937545a37bfe0acab9db5 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 29 6e3feef60d7bde93468af57ecc7b2847e5fa8874cab606ab3f96f7fdd8018ed5
+JOIN repaired a52280109e27c20b2d122446a9c584013ffc39e1f14e400cfecabb905e81e48b 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 30 fa7a91618071d3e3721dd2d168ee564d52c2d8d55f86d93673dbb0150a8642a7
+JOIN replayed a52280109e27c20b2d122446a9c584013ffc39e1f14e400cfecabb905e81e48b 0ef077ea7922da874d8a6de172f81b6cd4f2e118766c0cf5133dace44a7bd94d 3c47be78b613c3ff47e9ef5e91ec58c39c761c89740b7033b80b3b2ae8788ed4 8701589ac08e087e9fac086b5c32772893939ba9d3ea52afd3f6c53db52021ff 30 fa7a91618071d3e3721dd2d168ee564d52c2d8d55f86d93673dbb0150a8642a7
+joined initial publications: 1
+BATCH archive 2 05943e416b7783a4d50cab749eddbec8f315f95189a13be6c627269a90af652e
+BATCH unarchive 3 7ea1472cbfde99106cfc440ed1ed4fa4c519741149a795e5679abb667ac31ddf
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 18.63s
+```
+
+Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:rust` 首轮至 macaron-app-server/tests/web.rs:48 的 independent_lifetimes_and_rebind 遇到 AddrInUse（18 通过、1 失败、2 忽略、1 零测试目标，余项未执行）。未改代码，在 crates/ 下用 `cargo test --locked -p macaron-app-server --test web -- --exact independent_lifetimes_and_rebind` 复跑 1 例通过，再次完整执行 test:rust 汇总 266 次通过（含子进程）、0 失败、72 忽略。App Server lib、CLI main 和三包文档测试共 5 个零测试目标。端口占用原因未确定。
+
+第 18 轮只覆盖上述 Local 入口。三端专项分别执行，未重跑全量三端 CI、旧浏览器入口或跨端六组。第 17 轮限制仍适用，未核销 M2，需另行冻结候选复验。
+
+### 批次修复候选与请求读回对应表
+
+第 18 轮代码提交 `14c7cd40256554ddaf4791f7d2aa5c43c40e7e92` 与文证提交 `9f2a6d9b90fb90820f8d3b73fcda259341df2cd5` 的 crates 树均为 `e540aa4fc758865d365def051d1b188ccf4809b0`。后者只增加四份 Readiness 文档。本表也仅补文证。以 `git diff --exit-code 14c7cd4 HEAD -- . ':!docs/40-readiness'` 核对所有构建输入，退出 0 时本轮实测适用于该文证 HEAD，不另计运行。下表 SHA-256 前缀对应上面同一运行的完整摘要，首版取 committed 行 B 封口，后两版取 BATCH 清单。各端 Cargo 退出 0。
+
+| ARM64 | CLI / projects | B 首版封口 → 归档 v2 → 取消 v3 | 两种预览退出 / 文件变化 | A 既有文件字节变化 | C 请求顺序及次数 |
+|---|---|---|---|---|---|
+| mac | 854679dde7e9 / 321d803e9943 | 5e93c9065bd0 → 0a906084fbb4 → 4f0af3939e62 | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+| linux | 377baa967801 / 32e66327ea43 | a933a06e4147 → 0cd4ab281dc5 → 538798d6d8f8 | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+| windows | 501f10fc8406 / 6951ee93999a | 0ef077ea7922 → 05943e416b77 → 7ea1472cbfde | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+
+读回来自同一 projects 进程内不可跳过的断言。restore.rs 的 joined_first_original 在 B 引用 v1 核对目录中的设备、快照、清单和成员线程后，以该快照和线程恢复到 C 的映射根。C 新目标 ID 不同于来源，重启官方 App Server 后以此 ID、C 的 cwd 和项目执行 thread/resume 并发送新轮。projects.rs 的 observed_fixture 经 command_fixture 绑定 127.0.0.1 动态端口。模型提供方为 fixture，禁止请求重试。接收端读出 Responses 请求 input，在 5 秒内取得 SCOPE_TEST、JOINED_B_NEW、JOINED_C_NEW 三个合成标记，各出现一次且顺序严格递增。随后检查库文件不变。任一断言失败均无法到达本端 BATCH 两行。测试使用各设备临时主目录和独立 Codex 目录，未使用用户凭证或线上模型，不保存原始请求。该结果仅证明真实客户端向隔离服务发送的输入。
