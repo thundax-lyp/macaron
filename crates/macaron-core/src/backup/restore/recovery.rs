@@ -26,7 +26,28 @@ pub(super) fn pages(mut fetch: impl FnMut(Option<&str>) -> Option<Value>) -> Opt
     None
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) enum LinkError {
+    MultipleTargets,
+    Unknown,
+}
+
 impl Link<'_> {
+    fn multiple_targets(owners: &[Value]) -> bool {
+        let mut first = None;
+        let mut distinct = false;
+        for owner in owners {
+            let Some(id) = owner["threadId"].as_str() else {
+                return false;
+            };
+            if id.is_empty() || id.trim() != id || !owner["archived"].is_boolean() {
+                return false;
+            }
+            distinct |= *first.get_or_insert(id) != id;
+        }
+        distinct
+    }
+
     fn matches(&self, a: &Value) -> bool {
         a["attachmentType"] == KIND && a["identityKey"] == self.key && a["payload"] == self.payload
     }
@@ -48,22 +69,27 @@ impl Link<'_> {
             _ => None,
         }
     }
-    pub fn inspect<T: Transport>(&self, c: &Client<T>) -> Option<bool> {
+    pub fn inspect<T: Transport>(&self, c: &Client<T>) -> std::result::Result<bool, LinkError> {
         let owners = pages(|cursor| {
             c.inspect(
                 "thread/attachmentOwner/list",
                 json!({"attachmentType":KIND,"identityKey":self.key,"cursor":cursor,"limit":100}),
             )
             .ok()
-        })?;
+        })
+        .ok_or(LinkError::Unknown)?;
         let local = pages(|cursor| {
             c.inspect(
                 "thread/attachment/list",
                 json!({"threadId":self.id.0,"cursor":cursor,"limit":100}),
             )
             .ok()
-        })?;
-        self.evidence(&owners, &local)
+        })
+        .ok_or(LinkError::Unknown)?;
+        if Self::multiple_targets(&owners) {
+            return Err(LinkError::MultipleTargets);
+        }
+        self.evidence(&owners, &local).ok_or(LinkError::Unknown)
     }
     pub fn add<T: Transport>(&self, c: &Client<T>) -> Option<()> {
         let r=c.restore_rpc("thread/attachment/add",json!({"threadId":self.id.0,"attachmentType":KIND,"identityKey":self.key,"payload":self.payload})).ok()?;
@@ -128,6 +154,12 @@ mod tests {
         })
         .unwrap();
         let single = std::slice::from_ref(&a);
+        assert!(Link::multiple_targets(&extra));
+        assert!(!Link::multiple_targets(&[owner.clone(), owner.clone()]));
+        assert!(!Link::multiple_targets(&[
+            owner.clone(),
+            json!({"threadId":"other"})
+        ]));
         assert_eq!(link.evidence(&extra, single), None);
         assert_eq!(link.evidence(&extra[..1], single), Some(true));
         assert_eq!(link.evidence(&[], single), None);

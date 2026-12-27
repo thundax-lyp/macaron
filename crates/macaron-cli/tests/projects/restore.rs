@@ -918,8 +918,25 @@ fn restart() {
                 let yes = answer(&m.run(&input, 1), 0, "restore");
                 let retry = m.run(&[&input[..], &["--confirm", &yes]].concat(), 1);
                 assert_eq!(retry["data"]["frozen"], true);
+                assert_eq!(retry["data"]["prepared"], false);
+                let reason = text(&retry["error"]);
+                assert!(reason.contains("同一关联键对应多个目标") && reason.contains("已冻结"));
                 assert_eq!(before(), final_state);
                 assert_eq!(links(&mut probe, 9), after);
+                let again = rpc(
+                    &mut probe,
+                    10,
+                    "thread/attachmentOwner/list",
+                    json!({"attachmentType":a["attachmentType"],"identityKey":a["identityKey"]}),
+                );
+                assert_eq!(again["data"], owners["data"]);
+                let unchanged = rpc(
+                    &mut probe,
+                    11,
+                    "thread/read",
+                    json!({"threadId":dest,"includeTurns":true}),
+                );
+                assert_eq!(unchanged["thread"]["turns"], json!([]));
             }
             assert!(archive == files(&replica));
             continue;

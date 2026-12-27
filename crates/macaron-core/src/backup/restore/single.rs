@@ -585,11 +585,11 @@ impl Restore<'_> {
         let success = json!({"target":id.0,"payload":link.payload});
         if fresh {
             check(&client, &id, true)?;
-            if link.inspect(&client)? {
+            if link.inspect(&client).ok()? {
                 return None;
             }
             link.add(&client)?;
-            if !link.inspect(&client)? {
+            if !link.inspect(&client).ok()? {
                 return None;
             }
             client.close();
@@ -598,7 +598,7 @@ impl Restore<'_> {
         if check(&client, &id, false).is_none() {
             return pause("目标已有新增、身份无法核实或原回执变化，暂停恢复。");
         }
-        if !link.inspect(&client)? {
+        if !link.inspect(&client).ok()? {
             return None;
         }
         report["listed"] = json!(recovery::listed(&client, &id)?);
@@ -652,7 +652,7 @@ pub(super) fn reuse<T: Transport>(
         payload: peer[2].as_str()?.into(),
     };
     let t = client.read(&id).ok()?;
-    if !recovery::unchanged(&t["thread"], &id, project, cwd, false) || !link.inspect(client)? {
+    if !recovery::unchanged(&t["thread"], &id, project, cwd, false) || !link.inspect(client).ok()? {
         return None;
     }
     data["listed"] = json!(recovery::listed(client, &id)?);

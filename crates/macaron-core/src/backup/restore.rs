@@ -1319,8 +1319,13 @@ impl Restore<'_> {
                 payload: digest(json!([intent, id.0])),
             };
             let committed = !absent(&handed).ok()?;
-            let Some(present) = link.inspect(&client) else {
-                return Some(pause("关联载荷、归属或分页无法核实。"));
+            let multiple = || pause("同一关联键对应多个目标，已冻结写入，请核对原目标。");
+            let present = match link.inspect(&client) {
+                Ok(value) => value,
+                Err(recovery::LinkError::MultipleTargets) => return Some(multiple()),
+                Err(recovery::LinkError::Unknown) => {
+                    return Some(pause("关联载荷、归属或分页无法核实。"))
+                }
             };
             if committed {
                 if !present || read_setup(&handed).ok() != Some(json!(link.payload)) {
@@ -1342,17 +1347,27 @@ impl Restore<'_> {
                         return Some(pause("目标已有变化，停止交接。"));
                     }
                 }
-                if recovery::listed(&client, &id).is_none()
-                    || link.inspect(&client) != Some(present)
-                    || valid(&client, true).is_none()
-                    || !absent(&handed).ok()?
-                {
+                if recovery::listed(&client, &id).is_none() {
+                    return Some(frozen());
+                }
+                let mismatch = |client: &Client<T>, expected| match link.inspect(client) {
+                    Err(recovery::LinkError::MultipleTargets) => Some(multiple()),
+                    Ok(value) if value == expected => None,
+                    _ => Some(frozen()),
+                };
+                if let Some(error) = mismatch(&client, present) {
+                    return Some(error);
+                }
+                if valid(&client, true).is_none() || !absent(&handed).ok()? {
                     return Some(frozen());
                 }
                 if !present && link.add(&client).is_none() {
                     return Some(pause("关联结果未知，请重新确认并复核。"));
                 }
-                if link.inspect(&client) != Some(true) || valid(&client, true).is_none() {
+                if let Some(error) = mismatch(&client, true) {
+                    return Some(error);
+                }
+                if valid(&client, true).is_none() {
                     return Some(frozen());
                 }
                 persist(&handed, &json!(link.payload))?;
@@ -1361,8 +1376,10 @@ impl Restore<'_> {
                     return Some(pause("关联已记录，独立重连失败，请重新核验。"));
                 };
                 client = reopened;
-                if link.inspect(&client) != Some(true)
-                    || valid(&client, false).is_none()
+                if let Some(error) = mismatch(&client, true) {
+                    return Some(error);
+                }
+                if valid(&client, false).is_none()
                     || read_setup(&handed).ok() != Some(json!(link.payload))
                 {
                     return Some(frozen());
