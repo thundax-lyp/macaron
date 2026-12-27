@@ -432,7 +432,7 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 
 ### 同版断言与读回补证
 
-补证沿用 `f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded`，未重跑产品。独立脱敏表 `m1.same01/supplement01/readback.csv` 的 SHA-256 为 `02a29e202527566f6e85cb5733f248fd370df174283246d41232233213bc3723`。表内按原文件行号、端、命令、断言位置和判定条件追溯。12 行拆解三个专项结果，24 行对应标题选择，36 行对应六组中的相关检查，均不新增计数。原 `evidence/SHA256SUMS` 保持不变。补证目录的 `SHA256SUMS` 摘要为 `90220f89855c2c6edf5a374a3c25b9b0cff734fb0e8d811aabd9f314c7272f7c`。
+证据映射沿用 `f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded`，未重跑三端矩阵。下文另列 Mac 定向补测。独立脱敏表 `m1.same01/supplement01/readback.csv` 的 SHA-256 为 `02a29e202527566f6e85cb5733f248fd370df174283246d41232233213bc3723`。表内按原文件行号、端、命令、断言位置和判定条件追溯。12 行拆解三个专项结果，24 行对应标题选择，36 行对应六组中的相关检查，均不新增计数。原 `evidence/SHA256SUMS` 保持不变。补证目录的 `SHA256SUMS` 摘要为 `90220f89855c2c6edf5a374a3c25b9b0cff734fb0e8d811aabd9f314c7272f7c`。
 
 原临时环境已清理。`extract.txt` 只保留部分输出，`local.csv` 的 PASS 不含原始 RPC 值。以下按留存脚本中到达 PASS 必经的断言和退出码说明读回结果。脚本摘要由本次 `inputs.sha256` 补记，不能独立证明执行时脚本逐字相同。脚本相对轮次根目录定位，Windows 目标取 `win/` 下对应文件。记录中的 M、L、W 来源参数分别为 darwin、linux、win32。
 
@@ -450,3 +450,11 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 - 六组各两种顺序执行 `node dual.mjs read <来源> <首发> new`。第 82～93 行断言默认预览选最新版，风险项仅查询，确认退出 1，仅独立项准备成功，按 ID 读回项目与目录。此处不以项目中存在独立目标推断风险项写入。
 - SEC-03-04。六组各两种顺序执行 `node authorized.mjs read <来源> <首发> same`。第 96～123 行先拒读，授权后读回 2 轮。正文风险阻止模型写入，确认后无目标 ID。撤权后读取、重放旧授权、再次读取均退出 1，活动列表为空，归档摘要未变。
 - RST-01。六组分别运行 `node selection.mjs read <来源>`。第 66～90 行另载有效异库，指定该副本预览和实际执行均退出 1。无恢复意图，两库摘要及配置未变。以正确来源恢复后显式重试，4 项均复用原目标 ID，并分别经 RPC 核对项目。
+
+#### Mac 单端列表与多归属定向补测
+
+独立从 `git archive f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded` 解包，在 crates 运行 `cargo build --locked --release -p macaron-cli`。本次 Mac 重建 CLI SHA-256 为 `9ac606163f389a775090614f4e3c52baa27c3c84dfd84b8599afcef8b306d09a`。使用 Codex 0.180.0、独立项目与隔离主目录，执行 `node owner.mjs pack darwin`、`node owner.mjs read darwin`。首次取证配置了另一发布目录，转运的文件集为空，预览失败，不计通过。修正临时脚本的发布目录并断言文件集非空，重新发布 3、4 条两版，断源包 SHA-256 为 `487c2f210750658f201f62f57f910153f06704a5cfd61e664d2b5a24934cc436`。
+
+最终两条命令均退出 0。RST-04-02 一项定向补测通过。恢复旧版后 CLI 明示 `listed=false`、`discovery=readById`、`association=verified`。独立重启后用目标 ID 分别查询活动及归档 `thread/list`，均 0 条且无下一页。按 ID 读取项目、子目录正确，旧轮 0，唯一 owner 为该目标。经 RPC 另建同键关联，确认 owner 数为 2。再次确认恢复退出 1，`frozen=true`，原文为“关联载荷、归属或分页无法核实。”该提示未单列重复 owner。再查仍有 2 个 owner，原目标关联内容、旧轮数和归档摘要不变。
+
+取证过程中先记录冻结，再以新隔离目标辨认提示并逐字断言，重复运行不累计。已清理明文包。见补证目录 `owner.log`、`pack.log` 及 `owner.sha256`，后者 SHA-256 为 `c0b4ae46c96d77a7c9d2bb5a2f06baf91298812f6a0d9f16f760e3c0514de69f`。此项不外推 Linux、Windows 的独立列表查询或逐字提示，也不改变六组统计。
