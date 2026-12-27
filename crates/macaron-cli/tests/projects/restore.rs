@@ -3728,10 +3728,15 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
                 .is_ok_and(|r| r["version"]["snapshot"] == *snapshot && r["generation"] == 1)
         })
         .unwrap();
-    let reject = |record: &[u8]| {
+    let reject = |record: &[u8], status: Option<&str>| {
         fs::write(&journal, record).unwrap();
         let before = files(&a.store);
         let blocked = b.run(confirm, 1);
+        assert_eq!(
+            blocked["data"].get("publicationStatus"),
+            status.map(|s| json!(s)).as_ref()
+        );
+        assert!(blocked["error"].is_string());
         assert!(blocked["confirmations"].is_null());
         assert!(before == files(&a.store));
         assert!(fs::read(&journal).unwrap() == record);
@@ -3739,7 +3744,7 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
         assert!(store.get(&key).unwrap() == seal);
     };
     fs::write(marker, b"damaged").unwrap();
-    reject(pending);
+    reject(pending, Some("unknown"));
     fs::remove_file(marker).unwrap();
     // At the pre-CAS boundary the seal alone is not proof of publication.
     let reference = committed
@@ -3750,7 +3755,9 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
     let held = b.home.join("held-ref");
     fs::rename(reference, &held).unwrap();
     let sealed = files(&a.store);
+
     let unknown = b.run(&confirm[..confirm.len() - 2], 1);
+    assert_eq!(unknown["data"]["publicationStatus"], "unknown");
     assert!(unknown["confirmations"].is_null());
     assert_eq!(
         store.read_ref(name),
@@ -3760,8 +3767,9 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
     assert!(fs::read(&journal).unwrap() == pending);
     fs::rename(held, reference).unwrap();
     let foreign = fs::read(a.home.join(".macaron/publication.journal")).unwrap();
-    reject(&foreign);
-    reject(&pending[..pending.len() - 1]);
+    reject(&foreign, Some("unknown"));
+    // A truncated frame fails journal decoding before a status can be recovered.
+    reject(&pending[..pending.len() - 1], None);
     fs::write(&journal, pending).unwrap();
     let repaired = b.run(confirm, 0);
     assert_eq!(repaired["data"]["publicationStatus"], "verified");
