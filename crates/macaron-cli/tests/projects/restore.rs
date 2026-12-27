@@ -3525,3 +3525,175 @@ fn rpc_temp() -> PathBuf {
     };
     dir.join(Uuid::new_v4().to_string())
 }
+
+// DEV-01-04 / RST-04-03: same physical Local dataset, independent identities.
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn joined_first_original() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, ap, asyn) = Machine::new(&tmp.0.join("a"));
+    let source = scope::add(&mut host, 10, &a.root, &ap);
+    drop(host);
+    let first = a.confirm(
+        &["backup", "--project", &asyn, "--redaction", "original"],
+        "original",
+    );
+    let snapshot = text(&first["data"]["snapshotId"]);
+    let original = files(&a.store);
+    let (b, host, bp, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    b.configure(&a.store);
+    let bind = b.confirm(
+        &["project", "bind", text(&bp), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let bsyn = text(&bind["data"]["syncId"]);
+    let backup = ["backup", "--project", bsyn, "--redaction", "original"];
+    let restore = [
+        "restore",
+        "--snapshot",
+        snapshot,
+        "--project",
+        &asyn,
+        "--map",
+        &asyn,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let restored = b.confirm(&restore, "restore");
+    assert_eq!(restored["results"][0]["threadId"], source);
+    let id = &restored["results"][0]["targetThreadId"];
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":id,"cwd":b.root,"projectId":bp,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, id, "JOINED_B_NEW");
+    drop(host);
+    let denied = b.run(&backup, 1);
+    assert!(denied["confirmations"].is_null(), "no inherited read grant");
+    let grant = ["restore", "--snapshot", snapshot, "--thread", text(&source)];
+    let permission = answer(&b.run(&grant, 1), 1, "grant");
+    b.run(&[&grant[..], &["--confirm", &permission]].concat(), 1);
+    assert!(original == files(&a.store));
+    let preview = b.run(&backup, 1);
+    assert!(
+        preview["confirmations"].is_array(),
+        "joined device must receive a preview: {}",
+        preview["error"]
+    );
+    let (path, bytes) = original
+        .iter()
+        .find(|(_, data)| json!(ObjectRef::seal(data)) == first["data"]["manifest"])
+        .unwrap();
+    fs::write(path, b"damaged").unwrap();
+    let damaged = files(&a.store);
+    let rejected = b.run(
+        &[
+            &backup[..],
+            &["--confirm", &answer(&preview, 0, "original")],
+        ]
+        .concat(),
+        1,
+    );
+    assert!(rejected["confirmations"].is_null() && damaged == files(&a.store));
+    fs::write(path, bytes).unwrap();
+    let preview = b.run(&backup, 1);
+    let saved = b.run(
+        &[
+            &backup[..],
+            &["--confirm", &answer(&preview, 0, "original")],
+        ]
+        .concat(),
+        0,
+    );
+    assert!(saved["data"]["snapshotId"].is_string());
+    let after = files(&a.store);
+    assert!(original.iter().all(|(p, data)| after.get(p) == Some(data)));
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let cfg: Value =
+        serde_json::from_slice(&fs::read(b.home.join(".macaron/setup.json")).unwrap()).unwrap();
+    let device = Device::open(Local::open(b.home.join(".macaron/identity")).unwrap()).unwrap();
+    let name = device
+        .namespace(text(&cfg["dataset"]))
+        .unwrap()
+        .device_ref();
+    let store = Local::open(&a.store).unwrap();
+    let head = store.read_ref(&name).unwrap();
+    assert_eq!(head.version, 1);
+    let catalog: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
+    let version = &catalog["versions"][0];
+    assert_eq!(version["device"], cfg["device"]);
+    assert_eq!(version["snapshot"], saved["data"]["snapshotId"]);
+    let manifest: ObjectRef = serde_json::from_value(version["manifest"].clone()).unwrap();
+    let raw = store.get(&manifest.key()).unwrap();
+    assert_eq!(ObjectRef::seal(&raw), manifest);
+    let archived: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(archived["members"][0]["thread"], *id);
+    drop(store);
+    let (c, host, cp, _) = Machine::new(&tmp.0.join("c"));
+    drop(host);
+    c.configure(&a.store);
+    c.confirm(
+        &["project", "bind", text(&cp), c.root.to_str().unwrap()],
+        "bind",
+    );
+    let next = [
+        "restore",
+        "--snapshot",
+        text(&version["snapshot"]),
+        "--thread",
+        text(id),
+        "--map",
+        bsyn,
+        b.root.to_str().unwrap(),
+        c.root.to_str().unwrap(),
+    ];
+    let offer = c.run(&next, 1);
+    let result = c.run(
+        &[
+            &next[..],
+            &[
+                "--confirm",
+                &answer(&offer, 0, "restore"),
+                "--confirm",
+                &answer(&offer, 1, "grant"),
+            ],
+        ]
+        .concat(),
+        0,
+    );
+    let target = &result["data"]["targetThreadId"];
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert_ne!(target, id);
+    let mut host = c.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":target,"cwd":c.root,"projectId":cp,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
+    );
+    turn(&mut host, 3, target, "JOINED_C_NEW");
+    let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
+    for marker in ["SCOPE_TEST", "JOINED_B_NEW", "JOINED_C_NEW"] {
+        assert_eq!(input.matches(marker).count(), 1);
+    }
+    assert!(
+        input.find("SCOPE_TEST") < input.find("JOINED_B_NEW")
+            && input.find("JOINED_B_NEW") < input.find("JOINED_C_NEW")
+    );
+    drop(host);
+    assert!(after == files(&a.store));
+    // Losing a published ref must never reopen its bootstrap.
+    let lost = after
+        .iter()
+        .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|r| r["name"] == name))
+        .unwrap()
+        .0;
+    fs::remove_file(lost).unwrap();
+    let before = files(&a.store);
+    assert!(b.run(&backup, 1)["confirmations"].is_null());
+    assert!(before == files(&a.store));
+}

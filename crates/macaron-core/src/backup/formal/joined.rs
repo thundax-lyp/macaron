@@ -1,0 +1,75 @@
+//! A joined Local device shares immutable snapshots, never another writer's
+//! first-publication intent. Run under the existing repository writer lock.
+use super::*;
+
+fn slot(name: &str, key: &str) -> Key {
+    Key::Named(format!("{name}:{key}"))
+}
+
+pub(super) fn select(
+    store: &mut Local,
+    dataset: &str,
+    own: String,
+    allow_join: bool,
+) -> Option<()> {
+    match store.read_ref(&own) {
+        Ok(_) => {
+            // Existing repositories keep the original global slots.
+            return match store.get(&slot(&own, INTENT)) {
+                Ok(_) => store.select_branch(own, &[], &[]).ok(),
+                Err(Storage::Missing) => Some(()),
+                _ => None,
+            };
+        }
+        Err(Storage::Missing) => (),
+        _ => return None,
+    }
+    if !allow_join {
+        return Some(());
+    }
+    let refs = store.device_refs().ok()?;
+    if refs.is_empty() {
+        return Some(());
+    }
+    let mut markers = vec![];
+    let mut legacy = false;
+    for name in &refs {
+        let id = Uuid::parse_str(name.strip_prefix("device:")?.split_once(':')?.0).ok()?;
+        let head = store.read_ref(name).ok()?;
+        let history = directory::read(store, dataset, id, &head).ok()?;
+        let mut first = history.projects.first()?.clone();
+        first.versions.truncate(1);
+        // Require the original seal to belong to the live device branch.
+        // An unaccounted, interrupted or deleted branch cannot authorize a join.
+        let (intent, closed) = match store.get(&slot(name, INTENT)) {
+            Ok(_) => (slot(name, INTENT), slot(name, CLOSED)),
+            Err(Storage::Missing) if !legacy => {
+                legacy = true;
+                (Key::Named(INTENT.into()), Key::Named(CLOSED.into()))
+            }
+            _ => return None,
+        };
+        if store.get(&intent).ok()?.len() != 32
+            || store.get(&closed).ok()? != bytes(&ObjectRef::seal(&bytes(&first).ok()?)).ok()?
+        {
+            return None;
+        }
+        markers.extend([intent, closed]);
+        for catalog in &history.projects {
+            let scope = catalog.scope(dataset, id);
+            if scope.project_name().ok()? != *name {
+                return None;
+            }
+            let mut prefix = catalog.clone();
+            prefix.versions.clear();
+            for version in &catalog.versions {
+                verify(store, &scope, version)?;
+                prefix.versions.push(version.clone());
+                restore::check_marker(store, &prefix, version)?;
+                markers.push(restore::marker(&version.snapshot));
+            }
+        }
+    }
+    legacy.then_some(())?;
+    store.select_branch(own, &refs, &markers).ok()
+}

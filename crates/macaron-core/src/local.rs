@@ -80,6 +80,10 @@ pub struct Local {
     root: PathBuf,
     pub(crate) codec: Option<crate::vault::Codec>,
     configured: Option<(File, PathBuf)>,
+    // Only a locked Local publisher can establish this view. Content keys and
+    // device references remain shared; only bootstrap slots are device-local.
+    branch: Option<String>,
+    committed: std::collections::HashSet<PathBuf>,
     interrupt: bool,
     lose_ack: bool,
 }
@@ -145,6 +149,8 @@ impl Local {
         Ok(Self {
             root,
             configured: None,
+            branch: None,
+            committed: Default::default(),
             codec: None,
             interrupt: false,
             lose_ack: false,
@@ -216,6 +222,11 @@ impl Local {
         }
     }
     fn object(&self, key: &Key) -> Result<PathBuf> {
+        if let (Some(branch), Key::Named(slot)) = (&self.branch, key) {
+            if slot == "backup:first" || slot.starts_with("backup:first:") {
+                return self.object(&Key::Named(format!("{branch}:{slot}")));
+            }
+        }
         let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
         let name = format!("obj-{:x}", Sha256::digest(encoded));
         if self
@@ -268,6 +279,47 @@ impl Local {
         Ok(())
     }
 
+    pub(crate) fn device_refs(&self) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(failure)? {
+            let path = entry.map_err(failure)?.path();
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("ref-"))
+                || path == self.reference("repository")?
+            {
+                continue;
+            }
+            let record: Record =
+                serde_json::from_slice(&self.load(&path)?).map_err(|_| Error::Denied)?;
+            if self.reference(&record.name)? != path {
+                return Err(Error::Denied);
+            }
+            names.push(record.name);
+        }
+        Ok(names)
+    }
+
+    pub(crate) fn select_branch(
+        &mut self,
+        name: String,
+        refs: &[String],
+        markers: &[Key],
+    ) -> Result<()> {
+        if self.configured.is_none() || !name.starts_with("device:") {
+            return Err(Error::Denied);
+        }
+        for reference in refs {
+            self.committed.insert(self.reference(reference)?);
+        }
+        for marker in markers {
+            self.committed.insert(self.object(marker)?);
+        }
+        self.branch = Some(name);
+        Ok(())
+    }
+
     /// Before a first publication only the setup pair, the bootstrap marker
     /// and intact immutable staged objects may coexist. Reject foreign refs.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -284,7 +336,11 @@ impl Local {
             if windows::is_lock(&path)? {
                 continue;
             }
-            if &path == object || path == reference || allowed.contains(&path) {
+            if &path == object
+                || path == reference
+                || allowed.contains(&path)
+                || self.committed.contains(&path)
+            {
                 continue;
             }
             if self.object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())? != path {
@@ -385,7 +441,14 @@ impl ObjectStore for Local {
                 if windows::is_lock(&path)? {
                     continue;
                 }
-                if &path != object && path != reference {
+                if &path != object && path != reference && !self.committed.contains(&path) {
+                    if !self.committed.is_empty()
+                        && self
+                            .object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())?
+                            == path
+                    {
+                        continue;
+                    }
                     return Ok(false);
                 }
             }
