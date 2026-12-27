@@ -3728,10 +3728,55 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
                 .is_ok_and(|r| r["version"]["snapshot"] == *snapshot && r["generation"] == 1)
         })
         .unwrap();
-    let reject = |record: &[u8], status: Option<&str>| {
+    let reference = committed
+        .iter()
+        .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|v| v["name"] == name))
+        .unwrap()
+        .0;
+    let digest = |raw: &[u8]| {
+        ObjectRef::seal(raw)
+            .sha256
+            .map(|b| format!("{b:02x}"))
+            .concat()
+    };
+    let trace = |stage: &str| {
+        if env::var_os("MACARON_JOINED_EVIDENCE").is_none() {
+            return;
+        }
+        let all = files(&a.store);
+        let inventory = all
+            .iter()
+            .map(|(path, raw)| (path.file_name().unwrap().to_str().unwrap(), digest(raw)))
+            .collect::<Vec<_>>();
+        let reference_hash = all
+            .get(reference)
+            .map(|v| digest(v))
+            .unwrap_or_else(|| "-".into());
+        eprintln!(
+            "JOIN {stage} {} {} {} {} {} {}",
+            digest(&fs::read(&journal).unwrap()),
+            digest(&store.get(&key).unwrap()),
+            reference_hash,
+            digest(&store.get(&head.object).unwrap()),
+            all.len(),
+            digest(&serde_json::to_vec(&inventory).unwrap())
+        );
+    };
+    if env::var_os("MACARON_JOINED_EVIDENCE").is_some() {
+        eprintln!(
+            "JOIN cli {} {} {}",
+            std::env::consts::OS,
+            env!("CARGO_PKG_VERSION"),
+            digest(&fs::read(binary()).unwrap())
+        );
+    }
+    trace("committed");
+    let reject = |stage: &str, record: &[u8], status: Option<&str>| {
         fs::write(&journal, record).unwrap();
         let before = files(&a.store);
+        trace(&format!("{stage}-before"));
         let blocked = b.run(confirm, 1);
+        trace(&format!("{stage}-after"));
         assert_eq!(
             blocked["data"].get("publicationStatus"),
             status.map(|s| json!(s)).as_ref()
@@ -3744,19 +3789,16 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
         assert!(store.get(&key).unwrap() == seal);
     };
     fs::write(marker, b"damaged").unwrap();
-    reject(pending, Some("unknown"));
+    reject("damaged", pending, Some("unknown"));
     fs::remove_file(marker).unwrap();
     // At the pre-CAS boundary the seal alone is not proof of publication.
-    let reference = committed
-        .iter()
-        .find(|(_, raw)| serde_json::from_slice::<Value>(raw).is_ok_and(|v| v["name"] == name))
-        .unwrap()
-        .0;
     let held = b.home.join("held-ref");
     fs::rename(reference, &held).unwrap();
     let sealed = files(&a.store);
 
+    trace("pre-before");
     let unknown = b.run(&confirm[..confirm.len() - 2], 1);
+    trace("pre-after");
     assert_eq!(unknown["data"]["publicationStatus"], "unknown");
     assert!(unknown["confirmations"].is_null());
     assert_eq!(
@@ -3767,19 +3809,22 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
     assert!(fs::read(&journal).unwrap() == pending);
     fs::rename(held, reference).unwrap();
     let foreign = fs::read(a.home.join(".macaron/publication.journal")).unwrap();
-    reject(&foreign, Some("unknown"));
+    reject("foreign", &foreign, Some("unknown"));
     // A truncated frame fails journal decoding before a status can be recovered.
-    reject(&pending[..pending.len() - 1], None);
+    reject("truncated", &pending[..pending.len() - 1], None);
     fs::write(&journal, pending).unwrap();
+    trace("pending");
     let repaired = b.run(confirm, 0);
     assert_eq!(repaired["data"]["publicationStatus"], "verified");
     assert_eq!(repaired["data"]["snapshotId"], *snapshot);
     assert!(fs::read(marker).unwrap() == *proof);
+    trace("repaired");
     let replay = b.run(confirm, 0);
+    trace("replayed");
     assert_eq!(replay["data"]["snapshotId"], *snapshot);
     assert_eq!(replay["data"]["changed"], false);
     assert!(committed == files(&a.store));
-    assert!(fs::read(journal).unwrap() == ack);
+    assert!(fs::read(&journal).unwrap() == ack);
     assert_eq!(store.read_ref(name).unwrap(), head);
     assert!(store.get(&key).unwrap() == seal);
 }
