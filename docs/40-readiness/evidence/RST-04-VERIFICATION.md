@@ -759,3 +759,15 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; fin
 Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:rust` 首轮至 macaron-app-server/tests/web.rs:48 的 independent_lifetimes_and_rebind 遇到 AddrInUse（18 通过、1 失败、2 忽略、1 零测试目标，余项未执行）。未改代码，在 crates/ 下用 `cargo test --locked -p macaron-app-server --test web -- --exact independent_lifetimes_and_rebind` 复跑 1 例通过，再次完整执行 test:rust 汇总 266 次通过（含子进程）、0 失败、72 忽略。App Server lib、CLI main 和三包文档测试共 5 个零测试目标。端口占用原因未确定。
 
 第 18 轮只覆盖上述 Local 入口。三端专项分别执行，未重跑全量三端 CI、旧浏览器入口或跨端六组。第 17 轮限制仍适用，未核销 M2，需另行冻结候选复验。
+
+### 批次修复候选与请求读回对应表
+
+第 18 轮代码提交 `14c7cd40256554ddaf4791f7d2aa5c43c40e7e92` 与文证提交 `9f2a6d9b90fb90820f8d3b73fcda259341df2cd5` 的 crates 树均为 `e540aa4fc758865d365def051d1b188ccf4809b0`。后者只增加四份 Readiness 文档。本表也仅补文证。以 `git diff --exit-code 14c7cd4 HEAD -- . ':!docs/40-readiness'` 核对所有构建输入，退出 0 时本轮实测适用于该文证 HEAD，不另计运行。下表 SHA-256 前缀对应上面同一运行的完整摘要，首版取 committed 行 B 封口，后两版取 BATCH 清单。各端 Cargo 退出 0。
+
+| ARM64 | CLI / projects | B 首版封口 → 归档 v2 → 取消 v3 | 两种预览退出 / 文件变化 | A 既有文件字节变化 | C 请求顺序及次数 |
+|---|---|---|---|---|---|
+| mac | 854679dde7e9 / 321d803e9943 | 5e93c9065bd0 → 0a906084fbb4 → 4f0af3939e62 | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+| linux | 377baa967801 / 32e66327ea43 | a933a06e4147 → 0cd4ab281dc5 → 538798d6d8f8 | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+| windows | 501f10fc8406 / 6951ee93999a | 0ef077ea7922 → 05943e416b77 → 7ea1472cbfde | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
+
+读回来自同一 projects 进程内不可跳过的断言。restore.rs 的 joined_first_original 在 B 引用 v1 核对目录中的设备、快照、清单和成员线程后，以该快照和线程恢复到 C 的映射根。C 新目标 ID 不同于来源，重启官方 App Server 后以此 ID、C 的 cwd 和项目执行 thread/resume 并发送新轮。projects.rs 的 observed_fixture 经 command_fixture 绑定 127.0.0.1 动态端口。模型提供方为 fixture，禁止请求重试。接收端读出 Responses 请求 input，在 5 秒内取得 SCOPE_TEST、JOINED_B_NEW、JOINED_C_NEW 三个合成标记，各出现一次且顺序严格递增。随后检查库文件不变。任一断言失败均无法到达本端 BATCH 两行。测试使用各设备临时主目录和独立 Codex 目录，未使用用户凭证或线上模型，不保存原始请求。该结果仅证明真实客户端向隔离服务发送的输入。
