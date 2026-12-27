@@ -554,6 +554,11 @@ pub struct Restore<'a> {
     pub replica: Replica<'a>,
     pub map: &'a [Pair<'a>],
 }
+enum NativeMode<'a> {
+    Single,
+    ProjectPreview(&'a Plan),
+    ProjectWrite,
+}
 struct Plan {
     mapping: Mapping,
     binding: Value,
@@ -970,7 +975,7 @@ impl Restore<'_> {
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,include,connect,false).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(&dir,answers,dry,include,connect,NativeMode::Single).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
@@ -979,7 +984,7 @@ impl Restore<'_> {
                 return Some(report);
             }
         }
-        self.native(&dir, answers, dry, include, connect, false)
+        self.native(&dir, answers, dry, include, connect, NativeMode::Single)
     }
 
     fn native<T: Transport>(
@@ -989,14 +994,24 @@ impl Restore<'_> {
         dry: bool,
         include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
-        batch: bool,
+        mode: NativeMode<'_>,
     ) -> Option<Value> {
         let Ok(_host) = lock(self.host) else {
             return Some(
                 json!({"success":false,"error":"目标宿主被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let p = self.plan(dir, include)?;
+        // Only a read-only preview can reuse the candidate. Recompute under
+        // both locks below. A confirmed write always starts with a fresh plan.
+        let owned;
+        let p = match mode {
+            NativeMode::ProjectPreview(plan) if answers.is_empty() => plan,
+            NativeMode::ProjectPreview(_) => return None,
+            NativeMode::Single | NativeMode::ProjectWrite => {
+                owned = self.plan(dir, include)?;
+                &owned
+            }
+        };
         let Ok(_cwd) = lock(&p.cwd) else {
             return Some(
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
@@ -1362,7 +1377,11 @@ impl Restore<'_> {
         if valid(&client, false).is_none() {
             return Some(frozen());
         }
-        if !batch && !legacy && p.proof.sync != directory::DEFAULT && !self.map.is_empty() {
+        if matches!(mode, NativeMode::Single)
+            && !legacy
+            && p.proof.sync != directory::DEFAULT
+            && !self.map.is_empty()
+        {
             p.mapping.save(dir)?;
         }
         data["listed"] = json!(listed);
