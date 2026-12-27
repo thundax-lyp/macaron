@@ -2,7 +2,7 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
-[同库竞争与中断恢复](RST-04-VERIFICATION.md#17-2026-12-28-同库竞争与中断恢复) · RST-04-03、DEV-01-04，三端可追溯版本复验。
+[同库竞争与中断恢复](RST-04-VERIFICATION.md#17-2026-12-28-同库竞争与中断恢复) · RST-04-03、DEV-01-04，三端可追溯版本复验，见[逐阶段摘要](RST-04-VERIFICATION.md#同库逐阶段摘要)。
 
 [同库首次原文发布](RST-04-VERIFICATION.md#16-2026-12-28-同库首次原文发布) · RST-04-03、DEV-01-04，[三端逐项读回](RST-04-VERIFICATION.md#同库三端读回索引)。
 
