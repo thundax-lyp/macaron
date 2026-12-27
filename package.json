@@ -13,6 +13,7 @@
         "check:ts": "pnpm -r run check",
         "test": "pnpm run test:rust && pnpm run test:ts",
         "test:rust": "cd crates && cargo test --workspace --locked",
+        "test:extended": "node scripts/tests/extended.mjs",
         "test:ts": "pnpm -r run test",
         "clean": "node scripts/build/clean.mjs && cd crates && cargo clean",
         "check:repo": "node scripts/checks/repository.mjs && pnpm run format:check",
