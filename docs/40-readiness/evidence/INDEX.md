@@ -28,7 +28,7 @@
 
 [加密项目与锁定复验](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [项目与新版回执整合](RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · [来源授权与目标状态复验](RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · [RST-01 项目预览和增量恢复](RST-01-VERIFICATION.md) · macOS CLI，关联 RST-02、RST-05 与 SEC-03。删除仅核对计划层。
 
-[CFG-03 Local 双版本恢复与自动解锁撤销](CFG-03-VERIFICATION.md#11-local-双版本恢复与自动解锁撤销) · 双平台逐格结果、Linux 系统库、独立包和原生信任差异。
+[CFG-03 Local 双版本恢复与自动解锁撤销](CFG-03-VERIFICATION.md#11-local-双版本恢复与自动解锁撤销) · 关联 CFG-02、BKP-01/02、RST-04、SEC-03-05，含[双平台逐格样本、Linux 系统库及独立包](CFG-03-VERIFICATION.md#样本与取证索引)和[原生信任差异](CFG-03-VERIFICATION.md#检查与失败保留)。
 
 [CFG-03 历史验收](CFG-03-VERIFICATION.md#5-2026-12-27-m5-mac-基线) · 第 5～10 轮记录各平台双版本恢复、凭证库、撤权和[同库再发布复验](CFG-03-VERIFICATION.md#10-2026-12-28-合入-80-后同库优先复验)，按当时版本与范围查阅。
 
