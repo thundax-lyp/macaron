@@ -119,11 +119,13 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |
 | Consent | 首次不传额外字段，答复传 confirmation 和 choice | 仅 Both。首次返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
 | Batch | batch | 以预览批次核对 Journal 和设备发布链，不采集或发布。已核实返回 projectId、published=true、snapshotId、manifest、skipped，部分完成 success=false |
-| RestorePreview | 可选 from 或 snapshot，二者互斥。mappings 为可选的 [来源根, 目标根] 字符串对数组 | 仅预览本机已授权单项目。from 必须是绑定设备，snapshot 必须是该设备的遮盖快照 ID。省略二者按项目恢复默认规则选版，选中原文时拒绝。仅允许快照内的来源根和该项目已绑定目标根。不接受副本路径、确认或写入，逐次复核 RPC 阅读许可。需连接本机 Codex 核对目标。results 仅含 threadId、decision 和 prepared |
+| RestorePreview | 可选 from 或 snapshot，二者互斥。mappings 为可选的 [来源根, 目标根] 字符串对数组。可传 limit 和 cursor | 仅预览本机已授权单项目。from 必须是绑定设备，snapshot 必须是该设备的遮盖快照 ID。省略二者按项目恢复默认规则选版，选中原文时拒绝。仅允许快照内的来源根和该项目已绑定目标根。不接受副本路径、确认或写入，逐次复核 RPC 阅读许可。需连接本机 Codex 核对目标。results 仅含 threadId、decision 和 prepared |
 | Snapshots | 无 | items 给出版本 id、覆盖范围和授权内计数 |
 | Threads | snapshot | items 给出 threadId、标题及版本引用 |
 | Turns | snapshot、thread | items 按轮倒序，返回 turnId 和摘要 |
 | Items | snapshot、thread、turn | 按记录顺序返回 content、byteStart、byteEnd、totalBytes、truncated，首段含附件引用。拼接同一记录的 UTF-8 片段后解析 |
+
+RestorePreview 按 results 分页，data 中的计数覆盖整个计划。沿用下述 limit 和 cursor 规则，因帧长限制实际页长可更小。续页保持相同的来源、版本、映射和页大小，每页重新核对权限与完整计划。默认来源推进、许可变化或计划内容变化使游标失效，收到 -32000 后应重新预览。单条结果或公共元数据无法装入一帧时同样拒绝，不截断或跳过成员。
 
 四种查询可传整数 limit（1～100，默认 20）和 cursor，未指定的可选字段可为 null。以 data.nextCursor 续页，null 表示结束。保持原查询、页大小和版本。每页重验离线阅读许可。拒绝未知字段、附件原文和任意路径参数。帧格式、方法权限、令牌或有效期不符时断开。参数、范围、许可或结果无法核实时返回 JSON-RPC error.code=-32000 和固定提示，不带 result。尚未确认的计划随连接断开失效。Confirm 发送后断线或结果不明，先在有效数据连接调用 Batch，无法核实则停止。不得自动确认、重放或推断取消。
 

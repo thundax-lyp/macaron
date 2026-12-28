@@ -1293,6 +1293,12 @@ fn project_plan() {
     let masked = add(&mut s, 10, &a.root, &project);
     let backup = ["backup", "--project", &sync];
     let old = a.confirm(&backup, "mask");
+    let old_files = files(&a.store);
+    let old_copy = tmp.0.join("initial");
+    private_dir(&old_copy);
+    for path in old_files.keys() {
+        fs::copy(path, old_copy.join(path.file_name().unwrap())).unwrap();
+    }
     turn(&mut s, 12, &masked, "password=RISK_TEST_VALUE");
     turn(&mut s, 13, &masked, "CLEAN_SUFFIX");
     let independent = add(&mut s, 14, &a.root, &project);
@@ -1351,6 +1357,42 @@ fn project_plan() {
     ]
     .concat();
     let intents = files_for_intent(&b.home);
+    // First the default alone has v2. Then advance only the explicit
+    // replica relative to the default by replaying v1's published refs.
+    let v2 = text(&latest["data"]["snapshotId"]);
+    let old_replica = [&preview[..], &["--replica", old_copy.to_str().unwrap()]].concat();
+    let v1_plan = b.run(&old_replica, 0);
+    assert_eq!(v1_plan["data"]["snapshotId"], old["data"]["snapshotId"]);
+    let unavailable = b.run(&[&old_replica[..], &["--snapshot", v2]].concat(), 1);
+    assert!(unavailable["data"]["snapshotId"].is_null());
+    assert!(unavailable["results"].is_null());
+    let default_v2 = b.run(&[&preview[..], &["--snapshot", v2]].concat(), 1);
+    assert_eq!(default_v2["data"]["threads"], 3);
+    assert_eq!(default_v2["data"]["snapshotId"], v2);
+    let changed: Vec<_> = old_files
+        .iter()
+        .filter(|(path, bytes)| before.get(*path) != Some(*bytes))
+        .collect();
+    assert!(!changed.is_empty());
+    for (path, bytes) in &changed {
+        fs::write(path, bytes).unwrap();
+    }
+    assert_eq!(b.run(&preview, 0), v1_plan);
+    let absent = b.run(&[&preview[..], &["--snapshot", v2]].concat(), 1);
+    assert!(absent["data"]["snapshotId"].is_null());
+    let explicit_v2 = [
+        &preview[..],
+        &["--replica", copy.to_str().unwrap(), "--snapshot", v2],
+    ]
+    .concat();
+    assert_eq!(b.run(&explicit_v2, 1), default_v2);
+    assert_eq!(b.run(&preview, 0), v1_plan);
+    assert_eq!(fs::read(&setup).unwrap(), config_before);
+    assert_eq!(files_for_intent(&b.home), intents);
+    for (path, _) in changed {
+        fs::write(path, &before[path]).unwrap();
+    }
+    assert_eq!(b.run(&preview, 1), default_v2);
     let from_copy = b.run(&pinned_copy, 0);
     assert_eq!(from_copy["data"]["snapshotId"], old["data"]["snapshotId"]);
     assert_eq!(from_copy["data"]["threads"], 1);

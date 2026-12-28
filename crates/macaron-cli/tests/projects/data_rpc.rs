@@ -55,6 +55,7 @@ impl Wire {
         if self.socket.read_line(&mut line).unwrap() == 0 {
             return Value::Null;
         }
+        assert!(line.len() <= 65536);
         for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
             assert!(!line.contains(bad))
         }
@@ -731,6 +732,63 @@ fn independent() {
         }
     }
     writer.finish();
+    let mut read = start(Access::Both);
+    let mut next = Value::Null;
+    let mut pinned = Value::Null;
+    for i in 0..3 {
+        let model = json!({"cwd":a,"projectId":projects[0],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
+        let id = rpc(&mut host, 30 + i * 2, "thread/start", model)["thread"]["id"].clone();
+        rpc(
+            &mut host,
+            31 + i * 2,
+            "turn/start",
+            json!({"threadId":id,"input":[{"type":"text","text":"page"}]}),
+        );
+        loop {
+            let e = host.receive().unwrap();
+            if e["method"] == "turn/completed" && e["params"]["threadId"] == id {
+                assert_eq!(e["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+        let q = read.call("Backup", json!({}));
+        let published = read.call(
+            "Confirm",
+            json!({"batch":q["data"]["batch"],"choice":"mask"}),
+        );
+        let version = &published["data"]["snapshotId"];
+        assert!(version.is_string());
+        if i == 1 {
+            let full = read.call(preview, json!({"snapshot":version}));
+            let first = read.call(preview, json!({"snapshot":version,"limit":1}));
+            assert_eq!(first["data"]["snapshotId"], *version);
+            let cursor = &first["data"]["nextCursor"];
+            assert!(cursor.is_string());
+            let last = read.call(
+                preview,
+                json!({"snapshot":version,"limit":1,"cursor":cursor}),
+            );
+            assert_eq!(last["data"]["snapshotId"], *version);
+            assert!(last["data"]["nextCursor"].is_null());
+            assert_eq!(
+                full["results"],
+                json!([first["results"][0], last["results"][0]])
+            );
+            assert_eq!(
+                read.call(preview, json!({"limit":1,"cursor":cursor})),
+                false
+            );
+            next = read.call(preview, json!({"limit":1}))["data"]["nextCursor"].clone();
+            assert!(next.is_string());
+            pinned = version.clone();
+        }
+        if i == 2 {
+            assert_ne!(pinned, *version);
+            assert_eq!(read.call(preview, json!({"limit":1,"cursor":next})), false);
+            assert_eq!(read.call(preview, json!({}))["data"]["threads"], 3);
+        }
+    }
+    read.finish();
     eprintln!(
         "data frames={} snapshots={old},{new}",
         COUNT.load(Ordering::SeqCst)

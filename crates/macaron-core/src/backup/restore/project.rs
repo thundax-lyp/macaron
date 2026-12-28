@@ -430,6 +430,8 @@ impl ProjectRestore<'_> {
     pub fn rpc_preview<T: Transport>(
         &self,
         binding: &offline::Binding,
+        limit: u8,
+        cursor: Option<&str>,
         connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
         let sync = self.project?;
@@ -445,7 +447,7 @@ impl ProjectRestore<'_> {
         {
             return None;
         }
-        binding.read(&dir, sync, |_, c, device, _| {
+        binding.read(&dir, sync, |_, c, device, epoch| {
             let device = device.to_string();
             if c["syncId"] != sync || self.device.is_some_and(|id| id != device) {
                 return None;
@@ -504,7 +506,8 @@ impl ProjectRestore<'_> {
                         .retain(|k, _| matches!(k.as_str(), "threadId" | "decision" | "prepared"));
                 }
             }
-            Some(report)
+            let query = json!([epoch, sync, self.device, self.snapshot, self.map]);
+            preview_page(report, query, limit, cursor)
         })
     }
 
@@ -795,10 +798,98 @@ impl ProjectRestore<'_> {
     }
 }
 
+// Leave room for the JSON-RPC envelope, the longest u64 id and LF.
+fn preview_page(mut report: Value, query: Value, limit: u8, cursor: Option<&str>) -> Option<Value> {
+    const MAX_RESULT: usize = 65536 - 80;
+    if !(1..=100).contains(&limit) {
+        return None;
+    }
+    let pin = digest(json!([query, limit, report]));
+    let encode = |offset: usize| format!("{offset}.{}", digest(json!([pin, offset])));
+    let start = match cursor {
+        None => 0,
+        Some(token) => {
+            let offset: usize = token.split_once('.')?.0.parse().ok()?;
+            if offset == 0 || token != encode(offset) {
+                return None;
+            }
+            offset
+        }
+    };
+    let rows = report.as_object_mut()?.remove("results");
+    let items = match &rows {
+        Some(v) => v.as_array()?.as_slice(),
+        None => &[],
+    };
+    if start != 0 && start >= items.len() {
+        return None;
+    }
+    let mut end = items.len().min(start.checked_add(limit.into())?);
+    loop {
+        if rows.is_some() {
+            report["results"] = json!(&items[start..end]);
+        }
+        report["data"]["nextCursor"] = json!((end < items.len()).then(|| encode(end)));
+        if serde_json::to_vec(&report).ok()?.len() <= MAX_RESULT {
+            return Some(report);
+        }
+        if end <= start + 1 {
+            return None;
+        }
+        end = start + (end - start) / 2;
+    }
+}
+
 // macOS/Linux/Windows share the same eligibility and refusal decisions.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_restore_pages() {
+        let rows:Vec<_>=(0..901).map(|n|json!({"threadId":format!("{n:036}"),"decision":"missingOrUnverifiedSource","prepared":false})).collect();
+        let mut report = json!({"success":false,"data":{"snapshotId":"v1"},"results":rows});
+        let query = json!(["grant", "device"]);
+        assert!(report.to_string().len() > 65536);
+        let mut cursor: Option<String> = None;
+        let mut seen = vec![];
+        loop {
+            let page = preview_page(report.clone(), query.clone(), 100, cursor.as_deref()).unwrap();
+            let wire = json!({"jsonrpc":"2.0","id":u64::MAX,"result":page});
+            assert!(wire.to_string().len() < 65536);
+            assert_eq!(page["data"]["snapshotId"], "v1");
+            seen.extend_from_slice(page["results"].as_array().unwrap());
+            cursor = page["data"]["nextCursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, rows);
+        let first = preview_page(report.clone(), query.clone(), 100, None).unwrap();
+        let token = Some(first["data"]["nextCursor"].as_str().unwrap());
+        assert!(preview_page(report.clone(), json!(["newGrant"]), 100, token).is_none());
+        assert!(preview_page(report.clone(), query.clone(), 99, token).is_none());
+        report["data"]["snapshotId"] = json!("v2");
+        assert!(preview_page(report.clone(), query.clone(), 100, token).is_none());
+        report["data"]["snapshotId"] = json!("v1");
+        report["results"][555]["decision"] = json!("prepare");
+        assert!(preview_page(report, query.clone(), 100, token).is_none());
+        let large = "x".repeat(40000);
+        let split = json!({"data":{},"results":[large,large]});
+        let page = preview_page(split.clone(), query.clone(), 2, None).unwrap();
+        assert_eq!(page["results"].as_array().unwrap().len(), 1);
+        let last =
+            preview_page(split, query.clone(), 2, page["data"]["nextCursor"].as_str()).unwrap();
+        assert_eq!(last["results"], json!([large]));
+        assert!(last["data"]["nextCursor"].is_null());
+        let huge = "x".repeat(65536);
+        for report in [
+            json!({"data":{},"results":[huge]}),
+            json!({"data":{"sourceRoots":[huge]}}),
+        ] {
+            assert!(preview_page(report, query.clone(), 1, None).is_none());
+        }
+    }
 
     #[test]
     fn verified_deletion_and_uncertainty_stop_only_the_affected_member() {

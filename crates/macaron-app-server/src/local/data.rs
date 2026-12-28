@@ -79,6 +79,8 @@ struct Page {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RestorePreview {
+    limit: Option<u8>,
+    cursor: Option<String>,
     project: String,
     from: Option<String>,
     snapshot: Option<String>,
@@ -212,7 +214,12 @@ impl DataServer {
                         source_scope: None,
                         map: &map,
                     }
-                    .rpc_preview(&self.binding, || local.client().ok());
+                    .rpc_preview(
+                        &self.binding,
+                        p.limit.unwrap_or(20),
+                        p.cursor.as_deref(),
+                        || local.client().ok(),
+                    );
                 }
                 if op == Operation::ReadHistory {
                     return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
