@@ -1,0 +1,203 @@
+//! Only classify local handoff evidence. Restore owns history and version order.
+use super::{
+    succession::{self, series},
+    *,
+};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+#[derive(Default)]
+struct Evidence {
+    uncertain: bool,
+    registered: HashSet<String>,
+    found: HashSet<String>,
+    slots: BTreeMap<usize, Value>,
+    local: BTreeMap<usize, Value>,
+    received: BTreeMap<usize, Value>,
+}
+
+impl Evidence {
+    fn registration(&mut self, path: &Path, suffix: &str, local: bool) -> Option<()> {
+        let value = read_setup(path).ok()?;
+        if local {
+            let index: usize = suffix.parse().ok()?;
+            (index.to_string() == suffix).then_some(())?;
+            self.slots.insert(index, value);
+        } else {
+            (value == suffix).then_some(())?;
+            self.registered.insert(suffix.to_owned());
+        }
+        Some(())
+    }
+
+    // Only a matching receipt may name a target. A conflicting UUID in
+    // either sidecar cannot assign the fault to another live thread.
+    fn target(&mut self, path: &Path, key: &str, formal: bool, intent: &Value) -> Option<String> {
+        let scope = path.with_extension("scope");
+        let registered = intent["registered"] == true;
+        if registered == absent(&scope).ok()? {
+            return None;
+        }
+        let a = if intent.is_array() {
+            intent
+        } else {
+            &intent["association"]
+        };
+        if !formal && !registered && intent.get("association").is_none() {
+            let snapshot = intent["version"].as_str()?;
+            Uuid::parse_str(snapshot).ok()?;
+            let receipt = succession::receipt(path, intent, false, key, snapshot)?;
+            return Some(receipt[0].as_str()?.into());
+        }
+        let [proof, _, _, _, thread] = a.as_array()?.as_slice() else {
+            return None;
+        };
+        let proof: Completion = serde_json::from_value(proof.clone()).ok()?;
+        let version = &proof.version;
+        let thread = thread.as_str()?;
+        if !succession::matches_scope(formal, key, version, thread) {
+            return None;
+        }
+        if registered {
+            if read_setup(&scope).ok()? != json!([version, thread]) {
+                return None;
+            }
+            let id = digest(intent.clone());
+            self.found.insert(id.clone());
+            let previous = if intent["received"].as_bool()? {
+                self.received.insert(proof.generation, a.clone())
+            } else {
+                self.local.insert(proof.generation, json!(id))
+            };
+            if previous.is_some() {
+                return None;
+            }
+        }
+        Uuid::parse_str(&version.snapshot).ok()?;
+        let target = if formal && intent.is_array() {
+            let id = read_setup(&path.with_extension("created")).ok()?;
+            Uuid::parse_str(id.as_str()?).ok()?;
+            if !absent(&path.with_extension("handed")).ok()?
+                || read_setup(&path.with_extension("ready")).ok()? != json!([intent, id])
+            {
+                return None;
+            }
+            id
+        } else {
+            if !formal && intent["version"] != version.snapshot {
+                return None;
+            }
+            succession::receipt(path, intent, formal, key, &version.snapshot)?[0].take()
+        };
+        (target != thread).then_some(target.as_str()?.to_owned())
+    }
+}
+
+pub(in crate::backup) struct Index {
+    groups: BTreeMap<String, Evidence>,
+    targets: BTreeMap<String, String>,
+    archive: Option<Local>,
+}
+impl Index {
+    pub(in crate::backup) fn load(dir: &Path) -> Option<Self> {
+        let mut groups = BTreeMap::<String, Evidence>::new();
+        let mut targets = BTreeMap::new();
+        let mut records = BTreeSet::new();
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            if let Some(tail) = name
+                .strip_prefix("confirmation-series-")
+                .or_else(|| name.strip_prefix("confirmation-local-"))
+            {
+                let (base, suffix) = tail.split_once('-').unwrap_or((tail, ""));
+                let g = groups.entry(base.into()).or_default();
+                g.uncertain |= g
+                    .registration(&path, suffix, name.starts_with("confirmation-local-"))
+                    .is_none();
+            } else if name.starts_with("restore-") || name.starts_with("single-") {
+                records.insert(path.with_extension(""));
+            }
+        }
+        for path in records {
+            let (kind, key) = path.file_name()?.to_str()?.split_once('-')?;
+            let formal = kind == "restore";
+            let intent = read_setup(&path).unwrap_or(Value::Null);
+            let a = if intent.is_array() {
+                &intent
+            } else {
+                &intent["association"]
+            };
+            let identify = |(v, t): (VersionRef, String)| {
+                succession::matches_scope(formal, key, &v, &t).then(|| series(&v.dataset, &t))
+            };
+            let base = serde_json::from_value(json!([a[0]["version"], a[4]]))
+                .ok()
+                .and_then(identify)
+                .or_else(|| {
+                    serde_json::from_value(read_setup(&path.with_extension("scope")).ok()?)
+                        .ok()
+                        .and_then(identify)
+                })
+                .or_else(|| {
+                    (!formal && intent.get("association").is_none() && key.len() == 64)
+                        .then(|| key.to_owned())
+                })?;
+            let evidence = groups.entry(base.clone()).or_default();
+            if let Some(id) = evidence.target(&path, key, formal, &intent) {
+                if let Some(other) = targets.insert(id, base) {
+                    evidence.uncertain = true;
+                    groups.entry(other).or_default().uncertain = true;
+                }
+            } else {
+                evidence.uncertain = true;
+            }
+        }
+        for g in groups.values_mut() {
+            g.uncertain |= succession::check_registration(
+                std::mem::take(&mut g.registered),
+                std::mem::take(&mut g.found),
+                std::mem::take(&mut g.slots),
+                std::mem::take(&mut g.local),
+            )
+            .is_none();
+        }
+        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let root = crate::setup::state_path(dir, &config, "received")?;
+        let archive = if absent(&root).ok()? {
+            None
+        } else {
+            Some(succession::archive(dir, false)?)
+        };
+        Some(Self {
+            groups,
+            targets,
+            archive,
+        })
+    }
+    // Some(false) means no evidence, Some(true) means linked. None is an
+    // unresolved dependency. Never open source replicas or compare turns.
+    pub(in crate::backup) fn check(&self, dataset: &str, thread: &str) -> Option<bool> {
+        let base = series(dataset, thread);
+        let mut linked = false;
+        for key in std::iter::once(&base).chain(self.targets.get(thread)) {
+            let slot = |i: usize| Key::Named(format!("received-{key}-{i}"));
+            let mut count = 0;
+            if let Some(g) = self.groups.get(key) {
+                if g.uncertain {
+                    return None;
+                }
+                linked = true;
+                for a in g.received.values() {
+                    succession::received_header(self.archive.as_ref()?, &slot(count), a)?;
+                    count += 1;
+                }
+            }
+            if let Some(store) = &self.archive {
+                if !matches!(store.get(&slot(count)), Err(Storage::Missing)) {
+                    return None;
+                }
+            }
+        }
+        Some(linked)
+    }
+}
