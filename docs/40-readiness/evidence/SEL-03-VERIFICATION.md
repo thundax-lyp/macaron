@@ -195,3 +195,11 @@ cargo test --locked -p macaron-cli --test projects -- sel03 offline::restore::re
 restored_default_is_not_new 在合法旧数组和 v2 下分别移除 created、ready 或关联文件，六次 Default 单选预演按预期退出 1，changed=0，仅返回 observationFailed 暂停项。逐次独立读回配置、残余关联文件、Local 仓库及官方会话 ID 与归档状态均未变化，每次样本还原后比对完整关联文件。正常记录下的关联暂停和独立项目拟发布均与上轮一致。
 
 先运行第 13 轮两项专项，2 通过、83 过滤。再执行 Rust 与 TS 检查、构建、测试，全部退出 0。Rust 264 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 23 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1311 行、测试 1162 行，共 2473 行，生产超估算 181 行，总计超 73 行。
+
+## 15. 2026-12-28 未绑定来源关联复验
+
+第十一轮静态自审发现 e9bed82 未在本机未绑定的来源项目核对恢复关联。SEL-03、SYN-01 使用第 13 轮环境与全部命令，crates 树 `241f36697cdfcb3144144b7f31bbed4525a2fcf6`。CLI 与 projects 程序 SHA-256 分别为 `82e536041f5cfaad1a36f72170b148df36d91b06271e2395bc8f1abceddad42f`、`6a476b1308d05cc40f8e5abf3222db13f765ae79eaac57a0c87841e57b8a2aec`。
+
+imported_dependency 在目标恢复续写后、来源撤权前，按原始同步 ID 单选未绑定的普通来源项目。预期并实测退出 0、changed=0、原会话 dependencyReview，未输出目标会话 ID。分别移除关联文件、created、ready 后退出 1、changed=0、仅一项 observationFailed。逐次独立读回配置、关联文件、Local 仓库与原生会话 ID 和归档状态无变化。还原文件后结果与故障前相同，撤权后单选目标仍暂停。
+
+两项专项 2 通过、83 过滤。Rust 与 TS 检查、构建、测试全部退出 0。Rust 264 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 23 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1313 行、测试 1202 行，共 2515 行，生产超估算 183 行，总计超 115 行。

@@ -451,7 +451,7 @@ fn changed_and_default() {
 fn imported_dependency() {
     let tmp = Temp(rpc_temp());
     let (b, mut s, p, sync) = Machine::new(&tmp.0.join("b"));
-    scope::add(&mut s, 10, &b.root, &p);
+    let original = scope::add(&mut s, 10, &b.root, &p);
     drop(s);
     let saved = b.confirm(
         &["backup", "--project", &sync, "--redaction", "original"],
@@ -486,6 +486,46 @@ fn imported_dependency() {
     );
     turn(&mut host, 3, id, "AFTER_HANDOFF");
     drop(host);
+    let threads = a.host_threads();
+    let archive = files(&b.store);
+    let records = files_for_intent(&a.home);
+    let base = records
+        .keys()
+        .find(|p| p.extension().is_none() && p.with_extension("created").exists())
+        .unwrap();
+    let opts = ["--project", &sync];
+    let source = preview(&a, &opts, 0);
+    assert_eq!(source["changed"], 0);
+    assert_eq!(source["actions"][0]["threadId"], original);
+    assert_eq!(source["actions"][0]["reason"], "dependencyReview");
+    assert!(!source.to_string().contains(text(id)));
+    assert!(
+        records == files_for_intent(&a.home)
+            && threads == a.host_threads()
+            && archive == files(&b.store)
+    );
+    for path in [
+        base.clone(),
+        base.with_extension("created"),
+        base.with_extension("ready"),
+    ] {
+        fs::remove_file(&path).unwrap();
+        let damaged = files_for_intent(&a.home);
+        let failure = preview(&a, &opts, 1);
+        assert_eq!(failure["changed"], 0);
+        assert_eq!(
+            failure["actions"],
+            json!([{"projectId":sync,"action":"pause","reason":"observationFailed"}])
+        );
+        assert!(
+            damaged == files_for_intent(&a.home)
+                && threads == a.host_threads()
+                && archive == files(&b.store)
+        );
+        fs::write(&path, &records[&path]).unwrap();
+        mode(&path, 0o600);
+    }
+    assert_eq!(preview(&a, &opts, 0), source);
     a.confirm(&["setup", "--revoke-device", text(&bid)], "save");
     let before = files(&b.store);
     let report = preview(&a, &["--project", &target], 0);

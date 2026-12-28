@@ -419,12 +419,7 @@ fn live<T: Transport>(
 // Never follow an imported thread back to its original replica here: it
 // may be excluded, revoked, outside the frozen project set or in another
 // dataset. A partial attachment list is not proof of independent history.
-fn dependencies<T: Transport>(
-    client: &Client<T>,
-    dir: &Path,
-    p: &Project,
-    dataset: &str,
-) -> Option<BTreeSet<String>> {
+fn dependencies(dir: &Path, dataset: &str) -> Option<BTreeSet<String>> {
     let mut blocked = BTreeSet::new();
     let mut records = BTreeSet::new();
     let mut targets = BTreeSet::new();
@@ -449,6 +444,10 @@ fn dependencies<T: Transport>(
             blocked.insert(thread);
         }
     }
+    Some(blocked)
+}
+fn attachments<T: Transport>(client: &Client<T>, p: &Project) -> Option<BTreeSet<String>> {
+    let mut blocked = BTreeSet::new();
     for h in &p.threads {
         let id = h.metadata["id"].as_str()?;
         let page = client
@@ -522,6 +521,7 @@ struct Plan<'a> {
     store: &'a Local,
     policy: &'a Policy,
     branches: Branches,
+    dependencies: Option<BTreeSet<String>>,
     unknown_owner: bool,
     ownership_failed: bool,
     prior: BTreeMap<String, String>,
@@ -655,6 +655,7 @@ impl Plan<'_> {
                 versions.entry(thread).or_default().push(seen);
             }
         }
+        let dependencies = self.dependencies.as_ref()?;
         if paused {
             return Some(());
         }
@@ -667,7 +668,7 @@ impl Plan<'_> {
                     .and_modify(|owner| *owner = None)
                     .or_insert_with(|| Some(sync.into()));
             }
-            let blocked = dependencies(client, dir, &p, self.policy.dataset())?;
+            let blocked = attachments(client, &p)?;
             if let Some(old) = prior_info {
                 let current = ProjectInfo {
                     name: field(&p.metadata, "name").ok()?,
@@ -712,7 +713,7 @@ impl Plan<'_> {
                 .push(json!({"projectId":sync,"action":action,"reason":reason}));
         }
         for (thread, seen) in versions {
-            let (action, reason) = if blocked.contains(&thread) {
+            let (action, reason) = if dependencies.contains(&thread) || blocked.contains(&thread) {
                 ("pause", "dependencyReview")
             } else if bound
                 && !local.contains_key(&thread)
@@ -769,6 +770,7 @@ pub fn preview<T: Transport>(
         store: &store,
         policy: &policy,
         branches: BTreeMap::new(),
+        dependencies: dependencies(dir, policy.dataset()),
         unknown_owner: false,
         ownership_failed: false,
         prior: BTreeMap::new(),
