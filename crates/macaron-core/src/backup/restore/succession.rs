@@ -33,6 +33,19 @@ pub(super) struct Route {
     pub reverse: bool,
 }
 
+pub(super) fn series(dataset: &str, thread: &str) -> String {
+    digest(json!(["single-v1", dataset, thread]))
+}
+
+// Only the identity that reproduces the operation filename can scope a fault.
+pub(super) fn matches_scope(formal: bool, key: &str, version: &VersionRef, thread: &str) -> bool {
+    if formal {
+        return key == association_key(version, thread);
+    }
+    let first = series(&version.dataset, thread);
+    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+}
+
 pub(super) fn receipt(
     path: &Path,
     intent: &Value,
@@ -84,7 +97,7 @@ impl Restore<'_> {
     ) -> Option<Route> {
         let proof: Completion = serde_json::from_value(association[0].clone()).ok()?;
         let v = &proof.version;
-        let base = digest(json!(["single-v1", v.dataset, self.replica.thread]));
+        let base = series(&v.dataset, self.replica.thread);
         let next = |snapshot: &str| digest(json!(["single-v2", base, snapshot]));
         let mut route = Route {
             key: base.clone(),
@@ -165,16 +178,7 @@ impl Restore<'_> {
             let scope = path.with_extension("scope");
             if !absent(&scope).ok()? {
                 let matches = |(version, thread): &(VersionRef, String)| {
-                    let replica = Replica {
-                        root: dir,
-                        thread,
-                        snapshot: &version.snapshot,
-                    };
-                    if formal {
-                        return key == replica.operation_key(version);
-                    }
-                    let first = digest(json!(["single-v1", version.dataset, thread]));
-                    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+                    matches_scope(formal, key, version, thread)
                 };
                 let hint = read_setup(&scope)
                     .ok()

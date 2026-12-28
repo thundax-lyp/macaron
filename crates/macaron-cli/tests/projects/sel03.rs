@@ -623,6 +623,15 @@ fn restored_default_is_not_new() {
         check_damage();
     }
     fs::write(&created, saved).unwrap();
+    for (file, wrong) in [
+        (&ready, json!([v2, independent])),
+        (&created, independent.clone()),
+    ] {
+        let bytes = fs::read(file).unwrap();
+        fs::write(file, wrong.to_string()).unwrap();
+        check_damage();
+        fs::write(file, bytes).unwrap();
+    }
     for path in [&series, &slot, &base.with_extension("scope")] {
         let saved = fs::read(path).unwrap();
         fs::remove_file(path).unwrap();
@@ -1510,7 +1519,16 @@ fn pack_registry() {
     assert!(paths.len() >= 5);
     for path in &paths {
         let data = fs::read(path).unwrap();
+        if path.extension().is_some_and(|e| e == "ready") {
+            let mut wrong: Value = serde_json::from_slice(&data).unwrap();
+            wrong["target"] = other.clone();
+            fs::write(path, wrong.to_string()).unwrap();
+            run(true);
+            fs::write(path, &data).unwrap();
+        }
         if path.extension().is_some_and(|e| e == "created") {
+            fs::write(path, other.to_string()).unwrap();
+            run(true);
             for invalid in ["null", "{}", "[]", "false", "42", "invalid"] {
                 fs::write(path, invalid).unwrap();
                 run(true);
