@@ -616,6 +616,13 @@ fn restored_default_is_not_new() {
         assert_eq!(preview(&a, &["--project", &other], 0)["changed"], 1);
         assert!(threads == a.host_threads() && files_before == files(&b.store));
     };
+    let created = base.with_extension("created");
+    let saved = fs::read(&created).unwrap();
+    for invalid in ["null", "{}", "[]", "false", "42", "invalid"] {
+        fs::write(&created, invalid).unwrap();
+        check_damage();
+    }
+    fs::write(&created, saved).unwrap();
     for path in [&series, &slot, &base.with_extension("scope")] {
         let saved = fs::read(path).unwrap();
         fs::remove_file(path).unwrap();
@@ -1503,6 +1510,12 @@ fn pack_registry() {
     assert!(paths.len() >= 5);
     for path in &paths {
         let data = fs::read(path).unwrap();
+        if path.extension().is_some_and(|e| e == "created") {
+            for invalid in ["null", "{}", "[]", "false", "42", "invalid"] {
+                fs::write(path, invalid).unwrap();
+                run(true);
+            }
+        }
         fs::remove_file(path).unwrap();
         run(true);
         fs::write(path, data).unwrap();

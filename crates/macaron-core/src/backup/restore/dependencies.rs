@@ -156,8 +156,12 @@ impl Index {
                 .strip_prefix("confirmation-series-")
                 .or_else(|| name.strip_prefix("confirmation-local-"))
             {
-                let (base, suffix) = tail.split_once('-')?;
+                let (base, suffix) = tail.split_once('-').unwrap_or((tail, ""));
                 let group = groups.entry(base.into()).or_default();
+                if suffix.is_empty() {
+                    group.broken = true;
+                    continue;
+                }
                 let Ok(value) = read_setup(&path) else {
                     group.broken = true;
                     continue;
@@ -213,15 +217,28 @@ impl Index {
             } else {
                 actual.as_ref().or(hinted.as_ref())?.0.clone()
             };
-            let group = groups.entry(base.clone()).or_default();
-            if let Ok(target) = read_setup(&path.with_extension("created")) {
-                if targets
-                    .insert(target.as_str()?.into(), base.clone())
-                    .is_some()
-                {
-                    return None;
+            // A damaged created receipt cannot invalidate unrelated groups.
+            // Retain the target as a pause hint only, never as proof of success.
+            let created = read_setup(&path.with_extension("created")).ok();
+            let ready = read_setup(&path.with_extension("ready")).ok();
+            let hint = ready.as_ref().and_then(|value| {
+                let saved = intent.as_ref()?;
+                if formal {
+                    (value[0] == *saved).then(|| value[1].as_str()).flatten()
+                } else {
+                    let id = value["target"].as_str()?;
+                    (value["payload"] == digest(json!([saved, id]))).then_some(id)
                 }
+            });
+            let target = hint
+                .or_else(|| created.as_ref()?.as_str())
+                .filter(|id| Uuid::parse_str(id).is_ok());
+            let conflict = target.and_then(|id| targets.insert(id.to_owned(), base.clone()));
+            if let Some(other) = &conflict {
+                groups.entry(other.clone()).or_default().broken = true;
             }
+            let group = groups.entry(base.clone()).or_default();
+            group.broken |= conflict.is_some() || target.is_none();
             if legacy {
                 group.broken |= intent
                     .as_ref()
