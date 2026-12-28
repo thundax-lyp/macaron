@@ -89,9 +89,25 @@ impl Restore<'_> {
             .collect::<std::result::Result<Vec<_>, _>>()
             .ok()?;
         entries.sort();
+        // A per-session register survives loss of a complete restore-* or
+        // single-* family, including an intermediate version of either kind.
+        let prefix = format!("confirmation-series-{base}-");
+        let mut registered = HashSet::new();
+        let mut found = HashSet::new();
         let mut chain = std::collections::BTreeMap::new();
         let mut exact = false;
         for path in entries {
+            if let Some(id) = path
+                .file_name()?
+                .to_str()
+                .and_then(|n| n.strip_prefix(&prefix))
+            {
+                if read_setup(&path).ok()? != id {
+                    return None;
+                }
+                registered.insert(id.to_owned());
+                continue;
+            }
             let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -184,6 +200,9 @@ impl Restore<'_> {
                 }
                 continue;
             }
+            if saved["registered"] == true {
+                found.insert(digest(saved.clone()));
+            }
             let snap = &old.version.snapshot;
             if formal {
                 if key != self.replica.operation_key(&old.version) {
@@ -229,6 +248,9 @@ impl Restore<'_> {
             {
                 return None;
             }
+        }
+        if registered != found {
+            return None;
         }
         if (!exact || !route.peer.is_null()) && !chain.is_empty() {
             route.key = next(&v.snapshot);
@@ -276,6 +298,13 @@ impl Restore<'_> {
 }
 
 impl Route {
+    pub fn reserve(&self, path: &Path, intent: &Value) -> Option<()> {
+        let id = digest(intent.clone());
+        let register = path.with_file_name(format!("confirmation-series-{}-{id}", self.base));
+        persist(&register, &json!(id))?;
+        persist(path, intent)
+    }
+
     pub fn available<T: Transport>(&self, c: &Client<T>) -> bool {
         let free = |k: &str| single::unclaimed(c, k) == Some(true);
         (self.base_owned || free(&self.base))

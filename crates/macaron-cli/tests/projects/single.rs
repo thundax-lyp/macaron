@@ -127,7 +127,6 @@ fn single_pack_versions() {
     assert!(original_segments == segments());
     turn(&mut s, 31, &id, "LATER_ONE");
     turn(&mut s, 32, &id, "LATER_TWO");
-    drop(s);
     let last = a.confirm(&save, "original");
     let appended = segments();
     assert!(original_segments.is_subset(&appended));
@@ -155,6 +154,14 @@ fn single_pack_versions() {
     a.run(&[&request[..], &["--confirm", &yes]].concat(), 1);
     assert!(!early.exists());
     fs::write(&blob, &raw).unwrap();
+    turn(&mut s, 33, &id, "THIRD_VERSION");
+    drop(s);
+    let third = a.confirm(&save, "original");
+    let newest = tmp.0.join("newest");
+    let mut export = request;
+    export[4] = text(&third["data"]["snapshotId"]);
+    export[6] = newest.to_str().unwrap();
+    a.confirm(&export, "original");
     let before = files(&a.store);
     for (saved, path) in [(&first, &early), (&last, &late)] {
         let args = [
@@ -208,8 +215,8 @@ fn single_pack_versions() {
         &a,
         &sync,
         &id,
-        [&first, &renamed, &last].map(|v| text(&v["data"]["snapshotId"])),
-        [&early, &late],
+        [&first, &renamed, &last, &third].map(|v| text(&v["data"]["snapshotId"])),
+        [&early, &late, &newest],
         &blob,
         &other,
     );
@@ -908,8 +915,8 @@ fn newer(
     a: &Machine,
     sync: &str,
     id: &Value,
-    snaps: [&str; 3],
-    packs: [&Path; 2],
+    snaps: [&str; 4],
+    packs: [&Path; 3],
     blob: &Path,
     other: &Value,
 ) -> Vec<(Machine, Value, Value, Value)> {
@@ -920,6 +927,8 @@ fn newer(
         (true, true),
         (false, true),
         (true, false),
+        (true, false),
+        (false, true),
     ]
     .into_iter()
     .enumerate()
@@ -1054,19 +1063,19 @@ fn newer(
             assert!(changed == observe() && early == files(&dir));
             continue;
         }
+        let mut op = Restore {
+            home: &b.home,
+            host: &b.host,
+            from_default: false,
+            map: &[(sync, Some(map[2]), map[3])],
+            replica: Replica {
+                root: &a.store,
+                thread: text(id),
+                snapshot: snaps[2],
+            },
+        };
         if n == 3 {
             let lost = std::rc::Rc::new(std::cell::Cell::new(false));
-            let op = Restore {
-                home: &b.home,
-                host: &b.host,
-                from_default: false,
-                map: &[(sync, Some(map[2]), map[3])],
-                replica: Replica {
-                    root: &a.store,
-                    thread: text(id),
-                    snapshot: snaps[2],
-                },
-            };
             let result = op
                 .execute(
                     &[(text(&q["confirmations"][0]["id"]), "restore")],
@@ -1113,17 +1122,6 @@ fn newer(
         fs::write(image.0, image.1).unwrap();
         let result = if n == 2 {
             let steps = std::cell::RefCell::new(Vec::new());
-            let op = Restore {
-                home: &b.home,
-                host: &b.host,
-                from_default: false,
-                map: &[(sync, Some(map[2]), map[3])],
-                replica: Replica {
-                    root: &a.store,
-                    thread: text(id),
-                    snapshot: snaps[2],
-                },
-            };
             let result = op
                 .execute(
                     &[(text(&q["confirmations"][0]["id"]), "restore")],
@@ -1185,8 +1183,12 @@ fn newer(
         b.run(&["sync", "--thread", text(id)], 2);
         assert!(done == observe());
 
-        if n <= 1 {
-            let prefix = if n == 0 { "single-" } else { "restore-" };
+        if n <= 1 || n >= 5 {
+            let v3 = [local(3), package(2)];
+            let permits = v3
+                .each_ref()
+                .map(|args| answer(&b.run(args, 1), 0, "restore"));
+            let prefix = if !new_local { "single-" } else { "restore-" };
             let root = b.home.join(".macaron");
             let lost = b.home.join("lost");
             private_dir(&lost);
@@ -1195,17 +1197,76 @@ fn newer(
                     fs::rename(entry.path(), lost.join(entry.file_name())).unwrap();
                 }
             }
-            let trace = observe();
-            let list = b.host_threads();
-            for args in [local(2), package(1)] {
-                let preview = b.run(&args, 1);
-                let permit = answer(&preview, 0, "restore");
-                b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
-                assert!(trace == observe() && list == b.host_threads());
-                assert_eq!(read_target(&b, &new), linked);
+            let writer = if n < 2 {
+                let mut server = b.start();
+                rpc(
+                    &mut server,
+                    74,
+                    "thread/resume",
+                    json!({"threadId":new,"projectId":p,"cwd":b.root}),
+                );
+                Some(server)
+            } else {
+                follow(&b, &new, &p, true);
+                None
+            };
+            let snapshot = || {
+                (
+                    macaron_state(root.clone(), false),
+                    b.host_threads(),
+                    read_target(&b, &old),
+                    read_target(&b, &new),
+                    files(&dir),
+                )
+            };
+            let baseline = observe();
+            let trace = snapshot();
+            assert_eq!(trace.2, initial.2);
+            assert_eq!(trace.3[1], linked[1]);
+            assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(n >= 5));
+            for (args, permit) in v3.iter().zip(&permits) {
+                assert!(b.run(args, 1)["confirmations"].is_null());
+                b.run(&[&args[..], &["--confirm", permit]].concat(), 1);
+                assert!(trace == snapshot() && observe() == baseline);
             }
+            let no_host =
+                || -> Option<Client<StdioServer>> { panic!("missing version contacted host") };
+            let stale_answer = |i: usize| (permits[i].strip_suffix("=restore").unwrap(), "restore");
+            op.replica.snapshot = snaps[3];
+            let local_denied = op.execute(&[stale_answer(0)], false, no_host).unwrap();
+            assert_eq!(local_denied["success"], false);
+            op.replica.root = packs[2];
+            let checked = inspect(&fs::read(packs[2]).unwrap()).unwrap();
+            assert_eq!(
+                op.import(&checked, Some(stale_answer(1)), false, no_host)
+                    .unwrap()["success"],
+                false
+            );
+            for args in [local(2), package(1)] {
+                assert!(b.run(&args, 1)["confirmations"].is_null());
+                assert!(trace == snapshot());
+            }
+            if n >= 5 {
+                let mut separate = local(3);
+                separate[2] = text(other);
+                let ok = b.confirm(&separate, "restore");
+                assert_eq!(
+                    b.confirm(&separate, "restore")["data"]["targetThreadId"],
+                    ok["data"]["targetThreadId"]
+                );
+            }
+            drop(writer);
             for entry in fs::read_dir(&lost).unwrap().flatten() {
                 fs::rename(entry.path(), root.join(entry.file_name())).unwrap();
+            }
+            if n >= 5 {
+                let before = snapshot();
+                for args in &v3 {
+                    let permit = answer(&b.run(args, 1), 0, "restore");
+                    b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
+                    assert!(before == snapshot());
+                }
+                continue;
             }
             assert!(done == observe());
         }
@@ -1269,6 +1330,24 @@ fn newer(
             fs::write(scope, saved).unwrap();
             assert_eq!(read_target(&b, &new), linked);
             assert_eq!(read_target(&b, &old), initial.2);
+        }
+        if n <= 1 {
+            let args = if new_local { package(2) } else { local(3) };
+            let third = b.confirm(&args, "restore")["data"]["targetThreadId"].clone();
+            assert!(third != old && third != new);
+            let before = read_target(&b, &third);
+            assert_eq!(before[0], json!([]));
+            assert_eq!(before[1].as_array().unwrap().len(), 1);
+            let archived = files(&dir);
+            for args in [local(3), package(2)] {
+                let retry = b.confirm(&args, "restore");
+                assert_eq!(retry["data"]["reused"], true);
+                assert_eq!(retry["data"]["targetThreadId"], third);
+                assert_eq!(read_target(&b, &third), before);
+                assert_eq!(read_target(&b, &old), initial.2);
+                assert_eq!(read_target(&b, &new), linked);
+                assert!(archived == files(&dir));
+            }
         }
         targets.push((b, p, old, new));
     }

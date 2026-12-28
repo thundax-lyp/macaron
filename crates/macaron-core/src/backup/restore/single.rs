@@ -413,7 +413,7 @@ impl Restore<'_> {
             {
                 return None;
             }
-            json!({"received":receive,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
+            json!({"registered":true,"received":receive,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
         } else {
             let old = read_setup(&path).ok()?;
             if old["identity"] != identity || absent(&ready).ok()? {
@@ -545,7 +545,7 @@ impl Restore<'_> {
                 &path.with_extension("scope"),
                 &json!([origin, v.member.thread]),
             )?;
-            persist(&path, &intent)?;
+            route.reserve(&path, &intent)?;
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])
                 .ok()?;

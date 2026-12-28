@@ -1059,7 +1059,7 @@ impl Restore<'_> {
             && (matches!(mode, NativeMode::Single) || !route.prior.is_empty());
         let pin = &p.identity;
         let intent = if fresh {
-            json!({"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":route.native})
+            json!({"registered":true,"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":route.native})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
@@ -1308,7 +1308,7 @@ impl Restore<'_> {
                 &reservation.with_extension("scope"),
                 &json!([p.proof.version, self.replica.thread]),
             )?;
-            persist(&reservation, &intent)?;
+            route.reserve(&reservation, &intent)?;
             let mut write = || {
                 current()?;
                 let (id, policy) = client

@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)补齐晚版回执整组缺失、损坏隔离及加密包降级拒绝。[第 6 轮](#6-2026-12-28-可解析的错误归属)补齐归属身份错置的隔离验证。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
+[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)补齐晚版回执整组缺失、损坏隔离及加密包降级拒绝。[第 6 轮](#6-2026-12-28-可解析的错误归属)补齐归属身份错置的隔离验证。[第 7 轮](#7-2026-12-28-中间版本回执缺失)覆盖中间版本交接文件整组缺失，保护以独立登记仍在为前提。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
 
 | 场景 | 已验证子集 | 缺口 |
 |---|---|---|
@@ -118,3 +118,31 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`，debug 1 通过、0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，260 通过、0 失败、84 忽略，零测试目标同第 4 轮。仅变更本机回执身份核验及相关测试，其余平台和产品验收缺口同第 4、5 轮。
 
 根目录 `pnpm test:extended offline::restore::single::single_pack_versions offline::restore::media_project offline::restore::project_plan offline::restore::scope::batch_and_single_package_share_target data_rpc::independent` 退出 0，release 5 通过、0 失败、0 阻塞。macaron SHA-256 为 a30b3fb1ff02421fd2a9257f655dec81de99b5c7c3995caf28e9c3b0ee1e1802，projects 为 34008cdada69ad7ddaba9cf2e584224920e60f101169659242000795dac71a3a。
+
+## 7. 2026-12-28 中间版本回执缺失
+
+### 版本、故障及修复
+
+首轮独审基线 `34406468c0d8b576b6e52933c318bf438200a451`，已审 HEAD `6190c145c69c9421a948c1b131805db4a9415aa5`。第 5、6 轮对丢失回执的同版重试有保护。继续导入第三个版本时，仅凭现存交接文件无法枚举已接收的中间版本，可能漏查其中的占用和用户续写。前两轮同版结果不能外推到第三版。本轮被测 crates 树为 `d8ec2decbdb8e9a560993ca4fcaedcf234fb10d3`，累计非空新增生产 582 行、测试 672 行。环境与第 4 轮相同，限 macOS Local 开发验证。
+
+[Core 版本核对](../../../crates/macaron-core/src/backup/restore/succession.rs)在创建原生目标前为每个新增交接单独持久化意图摘要，以数据集与线程标识分组。登记独立于 restore-* 和 single-* 文件，内容不含会话正文。Local 和包共用的计划逐项核对登记与意图集合，任一侧缺失、摘要不符或内容不可读时暂停该会话。原先的版本前缀、原生关联唯一性、独占和 #87 信任检查保留。只读预览不补写登记。
+
+### 三版本对照
+
+[单会话样本](../../../crates/macaron-cli/tests/projects/single.rs)在第 4 轮共享图 V1、仅改名对照和追加两轮 V2 后再追加一轮，发布 V3 并单独导出原文包。V1 包接 V2 Local 和 V1 Local 接 V2 包各有占用、续写两组独立目标。先取得两入口 V3 确认，再移走 V2 入口的整组交接文件，保留原生关联、接收库及独立登记。
+
+| 场景 | 操作与读回 |
+|---|---|
+| RST-03-01、RST-03-03 | 另一官方实例 resume 并持有 V2，或先在 V2 完成一轮用户续写。两入口重新预览及带此前确认的 V3 请求均退出 1，预览无确认项。同版 V2 重试亦无确认项。比较归档和普通列表、完整 Macaron 状态、接收库文件、同步基线、按 ID 读回的 V1、V2 轮次和附件。V1 零轮，V2 分别为零轮、一轮，各保留原关联 |
+| RST-03-02、SEL-02-01 | 恢复交接文件并释放占用，两个方向分别用另一入口接收 V3。第三个 ID 与前两个不同，重连读回零原生轮、一个附件。分别从包和 Local 重试，reused=true、第三个 ID 不变，三目标轮次、附件和接收库不变 |
+| RST-03-01、SEL-02-02 | V2 已续写的两组在回执缺失时另选同项目其他会话，可恢复并重试复用。还原 V2 交接文件后两个入口仍拒绝 V3，保留用户新增、附件及全部接收状态 |
+
+### 命令与边界
+
+在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`，上述对照 debug 1 通过。再加禁止连接宿主的 Core 断言时，局部闭包遮住测试助手 answer，pnpm check:rust 编译报 E0057、E0308，退出 101。改名后根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，260 通过、0 失败、84 默认忽略，5 个零测试目标同第 4 轮。
+
+保护适用于带独立登记的交接。未迁移此前无此登记的试验回执，未证明独立登记和整组交接证据同时丢失时能找回中间版本。未覆盖真实模型、Desktop、跨平台、远端存储或正式验收。
+
+第 4 轮同一条 pnpm test:extended 命令在 d8ec2de 的 release 构建上 10 通过、1 失败。single_pack_versions 三版本对照通过，Local 和包 Core 均带故障前确认重试，禁止连接宿主的回调未触发，故无 start、inject_items、attachment/add。restart 在 restore.rs:229 期望 0 实得 1，直接运行该 release projects --ignored --exact offline::restore::restart 复现 1 失败，报告 frozen。原夹具将当前意图改为 #62 格式但仍留下新登记。首次 projects SHA-256 为 375130b9eed18eae2faef357e970ff3e99b871939136c1d1a4d8803eeb8736fa。
+
+只改[旧版对照](../../../crates/macaron-cli/tests/projects/restore.rs)，先确认意图与登记不匹配时冻结，再移除 #62 不具备的登记和归属文件，保留原 legacyReadOnly、同 ID、回执不变和损坏后拒绝的断言。最终 crates 树为 `77ad67a3abaee709fb9e25efad7af34b2bb5307f`，累计生产 582 行、测试 687 行。重新执行上述三项 Rust 基础检查，均退出 0，260 通过、84 忽略、0 失败、5 个零测试目标同前。根目录 `pnpm test:extended offline::restore::restart offline::restore::single::single_pack_versions` 退出 0，2 通过、0 失败。两次 release CLI SHA-256 均为 a9a5571d91cd48b9922eff27783acaf09bf78fc1f5b4ff8739ce5c5bf93511b8，最终 projects 为 6eff4c8f1fad87f2bbe1df86ca455c22314cccbbe9729ec8d109c34290d87369。其余 9 项沿用同轮相同生产构建。
