@@ -48,7 +48,7 @@
 ## 测试与部署脚本（强制）
 
 - 禁止为测试脚本、检查脚本和验收脚本单独编写测试用例。直接执行脚本，核对退出状态、输出和实际结果。保留验证产品行为的功能、回归和验收测试。
-- 插件打包配置放在 `deploy/plugin/`，原生产物配置放在 `deploy/native/`。可执行脚本按职责放在 `scripts/build/`、`scripts/checks/`、`scripts/tests/` 或 `scripts/deploy/`。不得将凭证或生成的二进制文件提交到配置目录。
+- 插件打包配置放在 `deploy/plugin/`，原生产物配置放在 `deploy/native/`。通用可执行脚本按职责放在 `scripts/build/`、`scripts/checks/`、`scripts/tests/` 或 `scripts/deploy/`。本机专用部署、准备和检查脚本放在 Git 忽略的 `local-env/scripts/`，入口见 `local-env/ENVIRONMENTS.md`。`local/` 保留给其他本地用途。不得将凭证或生成的二进制文件提交到配置目录。
 - 测试编排、环境准备、部署和回滚脚本仅用 Shell（`.sh`）或 Node.js ES 模块（`.mjs`）。禁止通过改扩展名、内嵌其他语言脚本或增加包装脚本绕过此约束。Rust 和 TypeScript 测试框架直接运行的用例沿用各自语言。
 
 ## 检查与交接
