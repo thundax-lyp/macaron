@@ -560,6 +560,29 @@ fn long_page() {
         }
     }
     assert!(seen == names && rpc.is_null());
+    // Fill the request independently of the matching IDs and response size.
+    let width = ids[0].len() + 3;
+    let wide = |size: usize| json!({"searchTerm":"pagetest","limit":2,"projectIds":vec![&ids[0];size/width]});
+    let rejected = w.call("thread/search", wide(64800));
+    assert_eq!(rejected["success"], false);
+    assert!(text(&rejected["error"]).contains("续页") && rejected.get("data").is_none());
+    let mut args = wide(63700);
+    let mut read = Vec::new();
+    for _ in 0..3 {
+        let r = w.call("thread/search", args.clone());
+        read.extend(
+            r["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| text(&i["threadId"]).to_owned()),
+        );
+        args["cursor"] = r["data"]["nextCursor"].clone();
+        if args["cursor"].is_null() {
+            break;
+        }
+    }
+    assert!(read == names && args["cursor"].is_null());
     let gap = m.run(&["thread", "search", "oversize"], 1);
     let failed = w.call("thread/search", json!({"searchTerm":"oversize"}));
     assert_eq!(gap["data"], failed["data"]);
@@ -657,6 +680,12 @@ fn both_devices() {
                 cmd.extend(["--from", &own, "--from", &peer]);
                 args["sourceDeviceIds"] = json!([own, peer]);
             }
+            let plain = a.command(binary()).args(&cmd).output().unwrap();
+            assert_eq!(plain.status.code(), Some(1));
+            assert!(
+                plain.stdout.is_empty()
+                    && String::from_utf8(plain.stderr).unwrap().contains("不完整")
+            );
             let cli = a.run(&cmd, 1);
             let rpc = w.call("thread/search", args);
             assert!(text(&cli["error"]).contains("不完整"));

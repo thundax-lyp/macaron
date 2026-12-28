@@ -179,23 +179,25 @@ fn selected(
             .all(|(name, h)| store.read_ref(name).as_ref().ok() == Some(h))
     };
     let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
-    let views: Vec<_> = entries
-        .iter()
-        .zip(&threads)
-        .map(|((g, _), ids)| g.view(&store, dataset, ids, &current))
-        .collect();
-    let mut pins = vec![];
-    for ((g, epoch), view) in entries.iter().zip(&views) {
-        for (v, s) in &g.versions {
+    let mut views = Vec::new();
+    for ((g, epoch), ids) in entries.iter().zip(&threads) {
+        for pair @ (v, s) in &g.versions {
             if !s.members.is_empty() || s.skipped != 0 {
-                pins.push(SearchSnapshot {
-                    view,
-                    snapshot: &v.snapshot,
-                    epoch: *epoch,
-                });
+                let view = g
+                    .view(&store, dataset, ids, &current)
+                    .restricted(std::slice::from_ref(pair));
+                views.push((view, v.snapshot.as_str(), *epoch));
             }
         }
     }
+    let mut pins: Vec<_> = views
+        .iter()
+        .map(|(view, snapshot, epoch)| SearchSnapshot {
+            view,
+            snapshot,
+            epoch: *epoch,
+        })
+        .collect();
     pins.sort_by_key(|p| p.snapshot);
     let result = render(&pins)?;
     (current() && authorized()).then_some(result)

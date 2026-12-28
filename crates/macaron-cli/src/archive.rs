@@ -700,7 +700,9 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     } else if report["data"]["scope"].is_string() {
         println!("{}", history::safe(&report["data"].to_string()));
     } else if matches!(req.command, "thread search" | "thread occurrences") {
-        print_matches(&req, &report["data"]);
+        if report["data"].get("coverage").is_some() {
+            print_matches(&req, &report["data"]);
+        }
         if let Some(error) = report["error"].as_str() {
             eprintln!("{error}");
         }

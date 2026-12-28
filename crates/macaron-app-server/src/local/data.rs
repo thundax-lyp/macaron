@@ -389,6 +389,7 @@ impl DataServer {
                         "Search" | "Occurrences" | "thread/search" | "thread/searchOccurrences"
                     ) {
                         return self.search(
+                            line.len() + 20 - msg.id.to_string().len(),
                             &dir,
                             method,
                             serde_json::from_str(msg.params.get()).ok()?,
@@ -520,7 +521,7 @@ impl DataServer {
         Some(report)
     }
 
-    fn search(&self, dir: &Path, method: &str, p: Search) -> Option<Value> {
+    fn search(&self, frame_len: usize, dir: &Path, method: &str, p: Search) -> Option<Value> {
         let occurrences = matches!(method, "Occurrences" | "thread/searchOccurrences");
         if p.project != self.project
             || p.thread.is_some() != occurrences
@@ -577,7 +578,17 @@ impl DataServer {
             },
         };
         if !issued.is_empty() {
-            return macaron_core::backup::offline::search(dir, Some(&issued), &req);
+            let report = macaron_core::backup::offline::search(dir, Some(&issued), &req)?;
+            if let Some(next) = report["data"]["nextCursor"].as_str() {
+                // Replace an old token, reserve the cursor field and up to 20 digits for the next RPC id.
+                let old = p.cursor.as_deref().map_or(0, |c| c.len() + 12);
+                if frame_len - old + next.len() + 12 > 65536 {
+                    return Some(
+                        json!({"success":false,"error":"续页请求超出帧限制，请缩小检索范围。"}),
+                    );
+                }
+            }
+            return Some(report);
         }
         self.binding
             .project()?
