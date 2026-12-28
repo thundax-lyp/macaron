@@ -371,6 +371,73 @@ impl<'a> Published<'a> {
         Ok(entries)
     }
 
+    // One pinned catalog and manifest per search page. The caller buffers its
+    // response until the final head and permission checks have succeeded.
+    pub(super) fn search_members(
+        &self,
+        snapshot: &str,
+        only: Option<&str>,
+        mut visit: impl FnMut(&str, History) -> Option<()>,
+    ) -> Option<(String, bool)> {
+        let thread = only.or_else(|| self.scope.threads.first().copied())?;
+        self.check(thread).ok()?;
+        let name = self.scope.name().ok()?;
+        let head = self.store.read_ref(&name).ok()?;
+        let version = catalog_at(self.store, &self.scope, &head)
+            .ok()?
+            .versions
+            .into_iter()
+            .find(|v| v.snapshot == snapshot && self.permits(v))?;
+        self.check(thread).ok()?;
+        let pinned = load(self.store, &self.scope, &version).ok()?;
+        // A partial publication cannot prove a project-wide miss. Never expose
+        // omitted identities or counts, and keep a single-thread lookup local.
+        let mut unavailable = only.is_none() && pinned.skipped != 0;
+        let mut members = pinned.members;
+        members.retain(|m| {
+            only.is_none_or(|id| id == m.thread) && self.scope.threads.contains(&m.thread.as_str())
+        });
+        members.sort_by_key(|m| {
+            (
+                std::cmp::Reverse(m.updated_at.filter(|&s| displayable(s))),
+                m.thread.clone(),
+            )
+        });
+        let mut digest = Sha256::new().chain_update(version.manifest.sha256);
+        let mut visible = false;
+        for member in members {
+            let id = member.thread.clone();
+            let info = member.info.clone();
+            let updated_at = member.updated_at.filter(|&s| displayable(s));
+            let grant = member_grant(&version, member);
+            self.check(&id).ok()?;
+            let Some(reading) = self
+                .read_version(&id, &version, || Ok(grant.clone()))
+                .ok()?
+            else {
+                unavailable = true;
+                continue;
+            };
+            visible = true;
+            digest.update((id.len() as u64).to_be_bytes());
+            digest.update(id.as_bytes());
+            visit(
+                &id,
+                History {
+                    info,
+                    updated_at,
+                    reading,
+                },
+            )?;
+        }
+        self.check(thread).ok()?;
+        if !visible || self.store.read_ref(&name).ok()? != head {
+            return None;
+        }
+        self.check(thread).ok()?;
+        Some((format!("{:x}", digest.finalize()), unavailable))
+    }
+
     // Only member-local failures may be omitted from navigation. Authorization
     // errors propagate and opening a history always requires a complete read.
     fn read_version(

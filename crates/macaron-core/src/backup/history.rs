@@ -15,6 +15,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod search;
+pub use search::{search, search_time};
 const CHUNK: usize = 4096;
 // Consume only LA09's disposable display copy. Match every native slot in
 // order, independently of the stored pointer. Never dereference a blob.
@@ -368,7 +370,10 @@ fn no_payload(s: &str, starts: &[usize]) -> bool {
 }
 
 pub fn open(view: &Published, thread: &str, snapshot: &str) -> Option<History> {
-    let (_, mut opened) = view.open(thread, snapshot).ok()?;
+    let (_, opened) = view.open(thread, snapshot).ok()?;
+    display(opened, thread)
+}
+fn display(mut opened: History, thread: &str) -> Option<History> {
     let info = &opened.info;
     let title = info.title.as_ref().or(info.name.as_ref());
     if !safe_text(thread) || title.is_some_and(|s| !safe_text(s)) {
@@ -486,6 +491,12 @@ pub fn page(
     }
     let token = req.options.get("cursor");
     let (mut i, mut offset) = match token {
+        Some(v) if turn.is_none() && range == [None, None] && v[0].starts_with("jump-") => {
+            position(
+                &search::jump(project, device, thread, snapshot, epoch),
+                &v[0][5..],
+            )?
+        }
         Some(v) => position(&scope, v[0])?,
         None => (0, 0),
     };

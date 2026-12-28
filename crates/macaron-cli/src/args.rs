@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
 // Leaf name, positional usage and allowed options. Shared by help and validation.
@@ -56,23 +56,7 @@ fn uuid(s: &str) -> bool {
         })
 }
 
-fn instant(value: &str) -> Option<DateTime<Utc>> {
-    if value.len() == 10 {
-        let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-        if date.to_string() != value {
-            return None;
-        }
-        return date
-            .and_hms_opt(0, 0, 0)?
-            .and_local_timezone(Local)
-            .single()
-            .map(|d| d.to_utc());
-    }
-    if !matches!(value.as_bytes().get(10), Some(b'T' | b't')) {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(value).ok().map(|d| d.to_utc())
-}
+use macaron_core::backup::history::search_time as instant;
 
 fn authority_ok(rest: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or_default();
@@ -289,7 +273,15 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     let mut iter = args.iter().copied();
     let bind = command == "project bind";
     while let Some(arg) = iter.next() {
-        if matches!(command, "thread read" | "thread turns" | "thread items") && arg == "--" {
+        if matches!(
+            command,
+            "thread read"
+                | "thread turns"
+                | "thread items"
+                | "thread occurrences"
+                | "thread search"
+        ) && arg == "--"
+        {
             (iter.len() > 0).then_some(())?;
             for value in iter {
                 (!value.trim().is_empty()).then_some(())?;
@@ -314,6 +306,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
                         | "project unarchive"
                         | "snapshot list"
                         | "thread list"
+                        | "thread search"
+                        | "thread occurrences"
                         | "thread read"
                         | "thread turns"
                         | "thread items"
@@ -481,6 +475,8 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]
+            "thread search" | "thread occurrences" => "已授权 Local 固定 --snapshot，忽略大小写搜索问答，连字符开头的关键词放在所有选项后，用 -- 分隔，--since 含起点，--until 不含终点。用 occurrences 的 turnCursor 另查 turns，不带时间条件",
+            #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
             "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
@@ -496,7 +492,14 @@ fn help(prefix: &str) {
 
 /// The handler receives only validated requests. Errors must be static, sanitized diagnostics.
 pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'static str>) -> u8 {
-    let read = matches!(args, ["thread", "read" | "turns" | "items", ..]);
+    let read = matches!(
+        args,
+        [
+            "thread",
+            "read" | "turns" | "items" | "occurrences" | "search",
+            ..
+        ]
+    );
     let json = args
         .iter()
         .take_while(|a| !read || **a != "--")
