@@ -213,3 +213,11 @@ imported_dependency 在目标恢复续写后、来源撤权前，按原始同步
 - A 已授权 B，同库另有 C。损坏 B 的设备引用，CLI 和业务 RPC 各执行一轮。均拒绝新增 C、撤销未知 UUID、撤销 B 同时新增 C，配置读回不变。纯撤权预演 localPolicyOnly=true、available=null。RPC 新问题取代 CLI 旧问题，旧确认失败后独立加载策略仍允许 B。第一轮 RPC 取消后以 CLI 重新确认撤权，第二轮 RPC 原连接确认撤权。均返回空授权集合且独立加载 Policy 确认 B 不再获准，损坏仓库未被改动。
 - 两轮修复引用后均用新 CLI 进程 device list 读回空授权，默认预演无其他参与设备，B 待授权，显式 --from B 退出 1。原生会话列表及仓库内容与故障前一致。未放宽数据集、身份、确认通道、时效、并发和写后读回检查。
 - 第 13 轮整合命令复跑通过，覆盖旧数组与 v2、残缺回执、未绑定项目、混合故障、授权变更及共享入口。Rust 和 TS 检查、构建、测试均退出 0。Rust 264 通过（含子进程 1）、0 失败、100 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 24 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1334 行、测试 1294 行，共 2628 行，分别超估算 204、24、228 行。
+
+## 17. 2026-12-28 混合引用损坏复验
+
+第十三轮静态自审发现 6dfd6cc 在引用损坏时整体发现失败，未逐一核对已选 UUID。SEL-03、SYN-01 沿用第 13 轮隔离与整合命令，crates 树 `42ce92a385047a2f70622a17fb30d33441bf59ab`，CLI 与 projects 程序 SHA-256 分别为 `66e545dbd8227b584e5d21942fd49ce8df837bae9f1b08e403415e5c0ffde32d`、`fe3e6604494792c74dae154d14ff1b1b2cf6f2f08116fccf91c24704489bd4d8`。
+
+在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::archived_and_broken sel03::revoke_with_broken_ref sel03::multiple_peers --ignored --test-threads=1`，3 通过、83 过滤。再加入单选对照，运行第 13 轮整合命令。两个来源轮流缺失或损坏引用，另一方已归档或缺少完成标记。八组默认 CLI、显式 CLI 和业务 RPC 按预期分别退出 1 或 success=false，changed=0，同时返回 sourceUnavailable 与 incompleteOrArchived 或 observationFailed。引用损坏时 sourceReason=discoveryIncomplete，显式单选可读归档来源仍仅列该设备，不泄露损坏设备 ID。配置、仓库内容和原生会话列表独立读回不变。
+
+Rust、TS 检查、构建和测试均退出 0。Rust 264 通过（含子进程 1）、0 失败、100 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 24 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1343 行、测试 1308 行，共 2651 行，分别超估算 213、38、251 行。

@@ -84,6 +84,9 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 println!("同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。");
                 return Ok(status);
             }
+            if data["sourceReason"] == "discoveryIncomplete" {
+                println!("设备发现不完整，待授权列表不可用。已按本次选择核对来源。");
+            }
             println!("只读同步预演，本机 {}，参与来源 {}，排除 {}，待授权 {}，来源说明 {}。正式执行前须重新核对。",data["device"],data["sourceDeviceIds"],data["excluded"],data["pendingAuthorization"],data["sourceReason"]);
             println!("项目 {}", data["projects"]);
             for action in data["actions"].as_array().into_iter().flatten() {

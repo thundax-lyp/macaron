@@ -785,7 +785,8 @@ pub fn preview<T: Transport>(
     }
     let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
     let store = Local::repository(policy.root()?, dir)?;
-    let known = policy.discovered(&store)?;
+    // Discovery only populates pending candidates. Check every selected UUID independently.
+    let known = policy.discovered(&store);
     let selected = resolve(&policy, &store, from)?;
     let mut plan = Plan {
         store: &store,
@@ -916,8 +917,13 @@ pub fn preview<T: Transport>(
     }
     let ok = !plan.ownership_failed && plan.failures.is_empty();
     plan.actions.extend(plan.failures);
-    let pending: Vec<_> = known.difference(&policy.state.authorized).collect();
-    let reason = if !selected.is_empty() {
+    let pending: Vec<_> = known
+        .iter()
+        .flat_map(|ids| ids.difference(&policy.state.authorized))
+        .collect();
+    let reason = if known.is_none() {
+        Some("discoveryIncomplete")
+    } else if !selected.is_empty() {
         None
     } else if !policy.state.authorized.is_empty() {
         Some("allExcluded")

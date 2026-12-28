@@ -880,47 +880,61 @@ fn archived_and_broken_in_both_orders() {
                     && String::from_utf8_lossy(v).contains(text(missing))
             })
             .unwrap();
-        fs::remove_file(head).unwrap();
-        let (other, marker) = &peers[1 - i];
-        for reason in ["incompleteOrArchived", "observationFailed"] {
-            if reason == "observationFailed" {
-                fs::remove_file(marker).unwrap();
+        for corrupt in [false, true] {
+            if corrupt {
+                fs::write(head, b"invalid").unwrap();
+            } else {
+                fs::remove_file(head).unwrap();
             }
-            let before = files(&a.store);
-            let state = macaron_state(config(&a), false);
-            let report = preview(&a, &opts, 1);
-            let explicit = preview(
-                &a,
-                &[
-                    "--project",
-                    "default",
-                    "--from",
-                    text(missing),
-                    "--from",
-                    text(other),
-                ],
-                1,
-            );
-            assert_eq!(explicit, report);
-            let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
-            let response = w.call("SyncPreview", json!({"sourceDeviceIds":[missing,other]}));
-            w.finish();
-            assert_eq!(response["success"], false);
-            assert_eq!(response["data"], report);
-            assert!(state == macaron_state(config(&a), false));
-            assert!(a.host_threads().is_empty());
-            assert_eq!(report["changed"], 0);
-            let rows = report["actions"].as_array().unwrap();
-            for (device, why) in [(missing, "sourceUnavailable"), (other, reason)] {
-                assert!(rows.iter().any(|r| r["device"] == *device
-                    && r["reason"] == why
-                    && r["action"] == "pause"));
+            let (other, marker) = &peers[1 - i];
+            for reason in ["incompleteOrArchived", "observationFailed"] {
+                if reason == "observationFailed" {
+                    fs::remove_file(marker).unwrap();
+                }
+                let before = files(&a.store);
+                let state = macaron_state(config(&a), false);
+                if corrupt && reason == "incompleteOrArchived" {
+                    let only = preview(&a, &["--project", "default", "--from", text(other)], 0);
+                    assert_eq!(only["sourceDeviceIds"], json!([other]));
+                    assert_eq!(only["sourceReason"], "discoveryIncomplete");
+                    assert!(!only.to_string().contains(text(missing)));
+                }
+                let report = preview(&a, &opts, 1);
+                let explicit = preview(
+                    &a,
+                    &[
+                        "--project",
+                        "default",
+                        "--from",
+                        text(missing),
+                        "--from",
+                        text(other),
+                    ],
+                    1,
+                );
+                assert_eq!(explicit, report);
+                assert_eq!(report["sourceReason"] == "discoveryIncomplete", corrupt);
+                assert_eq!(report["sourceDeviceIds"].as_array().unwrap().len(), 2);
+                let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+                let response = w.call("SyncPreview", json!({"sourceDeviceIds":[missing,other]}));
+                w.finish();
+                assert_eq!(response["success"], false);
+                assert_eq!(response["data"], report);
+                assert!(state == macaron_state(config(&a), false));
+                assert!(a.host_threads().is_empty());
+                assert_eq!(report["changed"], 0);
+                let rows = report["actions"].as_array().unwrap();
+                for (device, why) in [(missing, "sourceUnavailable"), (other, reason)] {
+                    assert!(rows.iter().any(|r| r["device"] == *device
+                        && r["reason"] == why
+                        && r["action"] == "pause"));
+                }
+                assert!(before == files(&a.store));
             }
-            assert!(before == files(&a.store));
-        }
-        for (file, data) in [(head, bytes), (marker, &all[marker])] {
-            fs::write(file, data).unwrap();
-            mode(file, 0o600);
+            for (file, data) in [(head, bytes), (marker, &all[marker])] {
+                fs::write(file, data).unwrap();
+                mode(file, 0o600);
+            }
         }
     }
     assert!(all == files(&a.store) && a.host_threads().is_empty());
