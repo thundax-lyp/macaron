@@ -28,7 +28,12 @@ const children = new Map([
     ['publication::reopen', ['publication::synthetic_local']],
     [
         prefix + 'encrypted::driver',
-        [prefix + 'encrypted::encrypted_restart', prefix + 'encrypted::sealed_default_batch'],
+        [
+            prefix + 'encrypted::encrypted_restart',
+            prefix + 'encrypted::sealed_default_batch',
+            prefix + 's3::git_sealed_batches',
+            prefix + 's3::proofs::git_remote_proofs',
+        ],
     ],
     [prefix + 's3::driver', [prefix + 's3::s3_restore', prefix + 's3::s3_sealed_batches']],
     [
