@@ -4,11 +4,11 @@
 
 ## 1. 当前结论
 
-仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)、[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)、[第 4 轮](#4-2026-12-26-项目与新版回执整合复验)与[第 5 轮](#5-2026-12-26-加密-local-整合复验)的 macOS CLI 开发断言。当前构建以第 5 轮为准。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
+仅限[第 2 轮](#2-2026-12-26-mac-开发轮次)、[第 3 轮](#3-2026-12-26-来源授权和目标状态复验)、[第 4 轮](#4-2026-12-26-项目与新版回执整合复验)与[第 5 轮](#5-2026-12-26-加密-local-整合复验)的 macOS CLI 开发断言。本次明文预览以[第 6 轮](#6-2026-12-28-local-恢复预览)为准，加密整合沿用第 5 轮。M1 无法据此验收实际删除保护。M4 尚须接入正式删除发布与证据读取，覆盖有效删除、损坏、保护期结束和再次同步。三端预期相同，Linux、Windows 和正式九组恢复尚未执行。
 
 | 场景 | 层次 | 状态 | 判据与剩余缺口 |
 |---|---|---|---|
-| RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。单来源 Local，未验 RPC、远端、独立包组合及多根 |
+| RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。第 6 轮补单项目 RPC 预览，未验完整 RPC 恢复、远端、独立包组合及多根 |
 | SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B 及第 3 轮受控来源限制。未验正式成员权限配置、同版双表示顺序、目标持续活动写入及完整媒体 |
 | RST-05-01 | Core 受控 | 受阻 | C。仅计划规则，真实入口无删除证据 |
 | RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D 及第 3 轮目标端独立读回。自动收纳分叉、单方增量及后续 Sync 未验 |
@@ -99,3 +99,29 @@ RST-01-01～03、RST-05-04。通过 [encrypted_project_plan](../../../crates/mac
 - `cargo test --locked -p macaron-app-server --test local official -- --ignored` 1 通过。`cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25 通过。`cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignored --test-threads=1` 8 通过，含隔离 Chromium。以上未与 CI 合并计数。
 - `CARGO_TARGET_DIR=target/rst01final cargo test --release --locked -p macaron-cli --test projects offline::restore:: -- --ignored --skip encrypted::driver --test-threads=1` 6 通过，0 失败，412.35 秒。包含加密项目与加密重启、明文项目和百条补缺、重启和来源推进后续办。RST-02-01、RST-02-02、RST-02-04 的百条样本按第 4 轮判定，仍仅补 1 条，重跑复用 99 条，已续写的 1 条冻结并保留，整体退出 1。21 条新增轮次、四次本机状态读回及来源文件比较通过。
 - 根目录 pnpm check:repo 通过。核对 53 项，17 项待实现、36 项部分实现，验收状态均受阻。RST-05-01 删除仍只验证受控规则，其他未验范围同第 3、4 轮。
+
+## 6. 2026-12-28 Local 恢复预览
+
+### 版本与验证条件
+
+基线 27e34afeb6d9432a8720a8c2d122b2c2edb84331，提交前 `git diff -- crates | shasum -a 256` 为 7dc634fe8d45d2aa712facc81416a3a47422c2a58f032d3911adf26bde348c12。debug macaron SHA-256 为 eced2b21cb6091c5e46fc2673702edaf8700694104efb83cc48277abecc6e2da，最终专项前后一致。生产新增 138 行，测试新增 118 行。macOS 26.5.1 arm64，Cargo 1.99.1、pnpm 12.15.0。仅开发层。关联 TEST-10、TEST-12、TEST-37 和 [SEL-03](../../10-requirements/REQUIREMENTS.md#req-sel-03)。
+
+LA03_CODEX 指向 Codex 0.180.0 原生程序。每次使用新临时 CODEX_HOME，测试自行创建独立 HOME、宿主目录、明文 Local 库及合成项目，以官方 App Server stdio RPC 建立项目、线程和轮次，模型使用回环应答。业务 RPC 用独立环回连接。用例结束释放临时样本。对照取自发布返回的两个不同版本 ID、已绑定根、预览前文件字节和恢复意图清单。
+
+### 执行与复跑
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent offline::restore::project_plan --ignored --exact --test-threads=1`。首次 1 通过、1 失败，显式副本用普通写入未保留文件权限，改用 fs::copy 后 2 通过。增加断言后与构建重叠，1 通过、1 失败，启动报 Malformed Mach-o file。构建结束后独立串行复跑退出 0，2 通过、0 失败、65 过滤。前述轮次不累加。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 顶层 257 通过、0 失败、81 忽略，另有嵌套子进程 1 通过。app-server lib、CLI main、三组 doc-tests 均为零测试。仅定向补跑上述两个忽略项。未运行完整 extended、TS 和远端 CI。
+
+### 逐项实测
+
+| 场景与定位 | 预期 | 实测与结论 |
+|---|---|---|
+| [RST-01-01](../ACCEPTANCE-MATRIX.md#rst-01-01) · [project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) | 默认最新，缺映射暂停，旧版固定 | 无参数、仅设备、仅项目均退出 1，返回相同最新版本、3 个成员、推荐根和 mappingRequired=true。显式副本指定旧版退出 0，1 个成员、1 个动作、目标根匹配，无确认。移走副本或请求不存在版本均退出 1。开发断言通过 |
+| [RST-01-02](../ACCEPTANCE-MATRIX.md#rst-01-02)、[RST-01-03](../ACCEPTANCE-MATRIX.md#rst-01-03) · project_plan | 来源选择独立，不串库、不更改默认配置 | 加入前异库拒绝。加入后复制同库，在默认库移除新版成员回执，默认旧版计划与此前副本旧版完全一致。最新仅映射及设备组合结果一致，分别得到 queryOnly、prepare、missingOrUnverifiedSource。预览前后 setup 字节一致，副本预览及失败前后源文件与恢复意图不变。开发断言通过 |
+| RST-01-01～03、[SEL-03-06](../ACCEPTANCE-MATRIX.md#sel-03-06)、[SEL-03-07](../ACCEPTANCE-MATRIX.md#sel-03-07) · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 已授权遮盖版本与 CLI 一致，撤权拒绝，显式来源不改变默认配置 | 两次遮盖发布后，默认与设备计划一致，旧版按 ID 和显式映射一致。CLI 与 RPC 的版本、项目、设备、成员数、动作数、映射、目标根一致。越项目、未知设备、非法根、重复映射、副本路径、确认、混用设备和版本、原文及撤权后指定旧版均返回 -32000。Publish 连接断开。重新授予 RPC 阅读许可后旧版可预览。setup 与库文件对照不变。开发断言通过 |
+
+### 写入与恢复读回
+
+本次不增加原生写入。沿用 project_plan 的确认、重试与宿主读回，预览不等于实际恢复。仅覆盖本机已授权遮盖项目的业务 RPC。未验多设备排除规则、正式同步、跨平台、远端、独立包及完整产品验收，验收仍受阻。

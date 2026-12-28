@@ -1318,6 +1318,56 @@ fn project_plan() {
     let before = files(&a.store);
     let missing = b.run(&["restore", "--project", &sync, "--dry-run"], 1);
     assert_eq!(missing["data"]["recommendedRoot"], json!(a.root));
+    assert_eq!(missing["data"]["mappingRequired"], true);
+    assert_eq!(missing["data"]["threads"], 3);
+    assert_eq!(missing["data"]["snapshotId"], latest["data"]["snapshotId"]);
+    let setup = b.home.join(".macaron/setup.json");
+    let config_before = fs::read(&setup).unwrap();
+    let device = text(&missing["data"]["sourceDevice"]);
+    assert_eq!(
+        b.run(&["restore", "--from", device, "--dry-run"], 1),
+        missing
+    );
+    assert_eq!(b.run(&["restore", "--dry-run"], 1), missing);
+    b.run(
+        &[&preview[..], &["--replica", b.store.to_str().unwrap()]].concat(),
+        1,
+    );
+    let copy = tmp.0.join("replica");
+    private_dir(&copy);
+    for path in before.keys() {
+        fs::copy(path, copy.join(path.file_name().unwrap())).unwrap();
+    }
+    let pinned_copy = [
+        &preview[..],
+        &[
+            "--project",
+            &sync,
+            "--replica",
+            copy.to_str().unwrap(),
+            "--snapshot",
+            text(&old["data"]["snapshotId"]),
+        ],
+    ]
+    .concat();
+    let intents = files_for_intent(&b.home);
+    let from_copy = b.run(&pinned_copy, 0);
+    assert_eq!(from_copy["data"]["snapshotId"], old["data"]["snapshotId"]);
+    assert_eq!(from_copy["data"]["threads"], 1);
+    assert_eq!(from_copy["data"]["mappingRequired"], false);
+    assert_eq!(from_copy["data"]["preview"], true);
+    assert_eq!(from_copy["data"]["actions"], 1);
+    assert_eq!(
+        from_copy["data"]["mappings"][a.root.to_str().unwrap()],
+        json!(b.root)
+    );
+    assert!(from_copy.get("confirmations").is_none());
+    fs::rename(&copy, tmp.0.join("unavailable")).unwrap();
+    b.run(&pinned_copy, 1);
+    b.run(&[&preview[..], &["--snapshot", "missing"]].concat(), 1);
+    assert_eq!(fs::read(&setup).unwrap(), config_before);
+    assert_eq!(files_for_intent(&b.home), intents);
+    assert_eq!(files(&a.store), before);
     let manifest = before
         .values()
         .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
@@ -1362,6 +1412,8 @@ fn project_plan() {
     ]
     .concat();
     let earlier = b.run(&pinned, 0);
+    assert_eq!(earlier, from_copy);
+    assert_eq!(fs::read(&setup).unwrap(), config_before);
     assert_eq!(earlier["results"].as_array().unwrap().len(), 1);
     assert_eq!(earlier["data"]["snapshotId"], old["data"]["snapshotId"]);
     let row = |v: &Value, id: &Value| {

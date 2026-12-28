@@ -76,6 +76,15 @@ struct Page {
     limit: Option<u8>,
     cursor: Option<String>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestorePreview {
+    project: String,
+    from: Option<String>,
+    snapshot: Option<String>,
+    #[serde(default)]
+    mappings: Vec<[String; 2]>,
+}
 struct PendingData {
     batch: String,
     read: Option<String>,
@@ -145,7 +154,9 @@ impl DataServer {
                 "Initialize" if !ready => Operation::Handshake,
                 "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
                 "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
-                "Snapshots" | "Threads" | "Turns" | "Items" if ready => Operation::ReadHistory,
+                "RestorePreview" | "Snapshots" | "Threads" | "Turns" | "Items" if ready => {
+                    Operation::ReadHistory
+                }
                 _ => return Ok(()),
             };
             let request = Request {
@@ -163,7 +174,8 @@ impl DataServer {
             }
             let mut lock = None;
             let result = (|| {
-                if op == Operation::ReadHistory || method == "Batch" {
+                if method != "RestorePreview" && (op == Operation::ReadHistory || method == "Batch")
+                {
                     let mode = if method == "Batch" {
                         LockMode::Exclusive
                     } else {
@@ -178,6 +190,30 @@ impl DataServer {
                     return ready.then(|| json!({"version":1}));
                 }
 
+                if method == "RestorePreview" {
+                    let p: RestorePreview = serde_json::from_str(msg.params.get()).ok()?;
+                    if p.project != self.project {
+                        return None;
+                    }
+                    let map: Vec<_> = p
+                        .mappings
+                        .iter()
+                        .map(|[from, to]| (p.project.as_str(), Some(from.as_str()), to.as_str()))
+                        .collect();
+                    let local = &self.local;
+                    return macaron_core::backup::restore::ProjectRestore {
+                        home: &local.home,
+                        host: &local.source,
+                        root: &local.target,
+                        from_default: true,
+                        device: p.from.as_deref(),
+                        snapshot: p.snapshot.as_deref(),
+                        project: Some(&p.project),
+                        source_scope: None,
+                        map: &map,
+                    }
+                    .rpc_preview(&self.binding, || local.client().ok());
+                }
                 if op == Operation::ReadHistory {
                     return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
                 }

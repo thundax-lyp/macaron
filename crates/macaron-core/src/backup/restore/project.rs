@@ -382,6 +382,9 @@ impl ProjectRestore<'_> {
             &previews
         ]));
         let mut report = json!({"success":dry&&previews.iter().all(|p|p["success"]==true),"data":{"projects":plans.len()},"results":previews});
+        if dry {
+            report["data"]["preview"] = json!(true);
+        }
         if report["success"] != true {
             report["error"] = json!("请核对各项目映射、跳过项与恢复确认。")
         }
@@ -422,6 +425,89 @@ impl ProjectRestore<'_> {
         }
         Some(report)
     }
+    /// Only the device and mask representation covered by the current RPC
+    /// grant may be inspected. Pin the resolved version before host inventory.
+    pub fn rpc_preview<T: Transport>(
+        &self,
+        binding: &offline::Binding,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let sync = self.project?;
+        let dir = self.home.join(".macaron");
+        let _home = lock(self.home).ok()?;
+        let _config = lock(&dir).ok()?;
+        if !self.from_default
+            || self.root != configured_root(self.home)?
+            || overlap(self.host, self.root)
+            || overlap(&dir, self.root)
+            || self.snapshot.is_some() && self.device.is_some()
+            || self.source_scope.is_some()
+        {
+            return None;
+        }
+        binding.read(&dir, sync, |_, c, device, _| {
+            let device = device.to_string();
+            if c["syncId"] != sync || self.device.is_some_and(|id| id != device) {
+                return None;
+            }
+            let scope = offline::scope(&dir, sync)?;
+            let row = &scope["project"];
+            let roots = row["roots"].as_array()?;
+            if self
+                .map
+                .iter()
+                .any(|(id, _, to)| *id != sync || !roots.iter().any(|r| r == to))
+            {
+                return None;
+            }
+            let request = ProjectRestore {
+                device: Some(&device),
+                ..*self
+            };
+            let selected = request.select(&scope["setup"])?;
+            let snapshot = &selected.snapshot;
+            let version = &selected.catalog.versions[selected.index];
+            if snapshot.publication != Some(Publication::Mask)
+                || snapshot.native_project != row["nativeProject"].as_str()?
+                || self.snapshot.is_some_and(|id| id != version.snapshot)
+            {
+                return None;
+            }
+            let sources = snapshot.project.roots.as_ref()?;
+            let mut seen = HashSet::new();
+            for (_, from, _) in self.map {
+                let source = (*from)?;
+                if !sources.iter().any(|root| root == source) || !seen.insert(source) {
+                    return None;
+                }
+            }
+            let pinned = ProjectRestore {
+                snapshot: Some(&version.snapshot),
+                ..request
+            };
+            let mut report = pinned.locked(&[], true, false, connect)?;
+            let data = &report["data"];
+            if data["snapshotId"] != version.snapshot
+                || data["sourceDevice"] != device
+                || data
+                    .get("targetProject")
+                    .is_some_and(|id| *id != row["nativeProject"])
+                || data.get("targetRoots").is_some_and(|r| *r != row["roots"])
+            {
+                return None;
+            }
+            // Never expose history, prior mappings or execution payloads on this method.
+            report["data"].as_object_mut()?.remove("previousMappings");
+            if let Some(items) = report.get_mut("results") {
+                for item in items.as_array_mut()? {
+                    item.as_object_mut()?
+                        .retain(|k, _| matches!(k.as_str(), "threadId" | "decision" | "prepared"));
+                }
+            }
+            Some(report)
+        })
+    }
+
     fn locked<T: Transport>(
         &self,
         answers: &[(&str, &str)],
@@ -447,6 +533,11 @@ impl ProjectRestore<'_> {
         let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
+        if dry {
+            data["preview"] = json!(true);
+            data["threads"] = json!(s.members.len());
+            data["projects"] = json!(1);
+        }
         if self.root == local && (config.get("git").is_some() || config.get("s3").is_some()) {
             data["storage"] = json!(if config.get("git").is_some() {
                 "git"
@@ -466,11 +557,17 @@ impl ProjectRestore<'_> {
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
         let Some(mapping) = mapping(&dir, &config, v, &s.sync_id, sources, self.map) else {
+            if dry {
+                data["mappingRequired"] = json!(true);
+            }
             return Some(
                 json!({"success":false,"data":data,"error":"请用 --map 逐根核对已绑定目标。"}),
             );
         };
         let row = &mapping.row;
+        if dry {
+            data["mappingRequired"] = json!(false);
+        }
         data["mappings"] = json!(mapping.pairs);
         data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
@@ -617,6 +714,9 @@ impl ProjectRestore<'_> {
             actions
         ]));
         let mut report = json!({"success":false,"data":data,"results":results});
+        if dry {
+            report["data"]["actions"] = json!(actions.len());
+        }
         if !complete {
             report["error"] = json!("部分会话无法恢复，请逐项核对决定和未覆盖数量。");
         }
