@@ -4029,3 +4029,6 @@ fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
             .all(|(p, data)| p == reference || after.get(p) == Some(data)));
     }
 }
+
+#[path = "sel03.rs"]
+mod sel03;

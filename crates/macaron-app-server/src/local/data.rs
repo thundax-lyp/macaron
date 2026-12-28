@@ -8,6 +8,8 @@ pub enum Access {
     Publish,
     Read,
     Both,
+    SyncPreview,
+    Sources,
 }
 pub struct DataServer {
     listener: TcpListener,
@@ -76,6 +78,24 @@ struct Page {
     limit: Option<u8>,
     cursor: Option<String>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Preview {
+    project: String,
+    #[serde(default, deserialize_with = "explicit_list")]
+    source_device_ids: Option<Vec<String>>,
+}
+fn explicit_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sources {
+    project: String,
+    changes: macaron_core::backup::sources::Changes,
+    confirmation: Option<String>,
+    choice: Option<String>,
+}
 struct PendingData {
     batch: String,
     read: Option<String>,
@@ -98,7 +118,7 @@ impl DataServer {
         if !matches!(access, Access::Read) {
             grants.push(Operation::RunTask)
         }
-        if !matches!(access, Access::Publish) {
+        if matches!(access, Access::Read | Access::Both) {
             grants.push(Operation::ReadHistory)
         }
         let session = Session::new(addr, token.clone(), Scope::Service, grants)
@@ -124,6 +144,7 @@ impl DataServer {
         socket.set_write_timeout(Some(Duration::from_secs(10)))?;
         let mut reader = BufReader::new(socket);
         let mut ready = false;
+        let channel = random()?;
         let mut pending = None;
         let mut consent: Option<String> = None;
         let dir = self.local.home.join(".macaron");
@@ -143,6 +164,11 @@ impl DataServer {
             let method = msg.method.as_str();
             let op = match method {
                 "Initialize" if !ready => Operation::Handshake,
+                "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
+                    Operation::RunTask
+                }
+                "Sources" if ready && matches!(self.access, Access::Sources) => Operation::RunTask,
+                _ if matches!(self.access, Access::Sources | Access::SyncPreview) => return Ok(()),
                 "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
                 "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
                 "Snapshots" | "Threads" | "Turns" | "Items" if ready => Operation::ReadHistory,
@@ -163,8 +189,10 @@ impl DataServer {
             }
             let mut lock = None;
             let result = (|| {
-                if op == Operation::ReadHistory || method == "Batch" {
-                    let mode = if method == "Batch" {
+                if op == Operation::ReadHistory
+                    || matches!(method, "Batch" | "Sources" | "SyncPreview")
+                {
+                    let mode = if matches!(method, "Batch" | "Sources") {
                         LockMode::Exclusive
                     } else {
                         LockMode::Shared
@@ -178,6 +206,48 @@ impl DataServer {
                     return ready.then(|| json!({"version":1}));
                 }
 
+                if method == "Sources" {
+                    let c: Sources = serde_json::from_str(msg.params.get()).ok()?;
+                    if c.project != self.project {
+                        return None;
+                    }
+                    let answer = match (&c.confirmation, &c.choice) {
+                        (None, None) => None,
+                        (Some(a), Some(b)) => Some((a.as_str(), b.as_str())),
+                        _ => return None,
+                    };
+                    return macaron_core::backup::sources::manage(
+                        &dir,
+                        Some((&self.local.target, &channel)),
+                        &c.changes,
+                        false,
+                        answer,
+                    );
+                }
+                if method == "SyncPreview" {
+                    let p: Preview = serde_json::from_str(msg.params.get()).ok()?;
+                    if p.project != self.project {
+                        return None;
+                    }
+                    let ids = p.source_device_ids;
+                    if ids
+                        .iter()
+                        .flatten()
+                        .any(|v| !macaron_core::backup::sources::valid_device_id(v))
+                    {
+                        return None;
+                    }
+                    let refs = ids
+                        .as_ref()
+                        .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+                    return macaron_core::backup::sources::preview(
+                        &dir,
+                        &self.local.source,
+                        Some(&[&self.project]),
+                        refs.as_deref(),
+                        || self.local.client().ok(),
+                    );
+                }
                 if op == Operation::ReadHistory {
                     return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
                 }

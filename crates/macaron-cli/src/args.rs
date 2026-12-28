@@ -464,6 +464,9 @@ fn help(prefix: &str) {
         println!();
         let capability = match cmd {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。仅预演，不写入。",
+            "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --encrypted false --dry-run",
             "doctor" => "静态检查，未探测项报告未知",
             #[cfg(any(unix, windows))]

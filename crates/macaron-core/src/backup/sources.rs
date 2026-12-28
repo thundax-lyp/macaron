@@ -1,0 +1,721 @@
+//! Local installation policy. Repository references are discovery hints only.
+//! Callers hold the configuration directory lock through result delivery.
+use super::*;
+use crate::{
+    binding::Settings,
+    local::Local,
+    provider::{Client, Transport},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+type Devices = BTreeSet<Uuid>;
+
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Changes {
+    pub authorize: Devices,
+    pub revoke: Devices,
+    pub exclude: Devices,
+    pub include: Devices,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    id: Uuid,
+    issued: u64,
+    changes: Changes,
+    scope: Value,
+    channel: String,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct State {
+    name: String,
+    authorized: Devices,
+    excluded: Devices,
+    pending: Option<Ticket>,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct Policy {
+    scope: Value,
+    version: Option<u64>,
+    state: State,
+    own: Uuid,
+}
+impl Policy {
+    /// dir is the private .macaron directory. Missing policy grants no peers.
+    pub fn load(dir: &Path) -> Option<Self> {
+        let scope = offline::scope(dir, directory::DEFAULT)?;
+        let setup = &scope["setup"];
+        if setup.get("git").is_some() || setup.get("s3").is_some() {
+            return None;
+        }
+        let own = Uuid::parse_str(setup["device"].as_str()?).ok()?;
+        let name = format!("sources:v1:{own}:{}", setup["dataset"].as_str()?);
+        let store = Local::open(dir.join("identity")).ok()?;
+        let (version, state) = match store.read_ref(&name) {
+            Err(Storage::Missing) => (
+                None,
+                State {
+                    name,
+                    authorized: Devices::new(),
+                    excluded: Devices::new(),
+                    pending: None,
+                },
+            ),
+            Ok(r) => {
+                let data = store.get(&r.object).ok()?;
+                let s: State = decode(&data).ok()?;
+                if s.name != name
+                    || ObjectRef::seal(&data).key() != r.object
+                    || bytes(&s).ok()? != data
+                    || s.authorized
+                        .union(&s.excluded)
+                        .any(|i| i.is_nil() || *i == own)
+                {
+                    return None;
+                }
+                (Some(r.version), s)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            scope,
+            version,
+            state,
+            own,
+        })
+    }
+    pub fn allows(&self, id: Uuid) -> bool {
+        id == self.own || self.state.authorized.contains(&id)
+    }
+    pub fn participates(&self, id: Uuid) -> bool {
+        self.allows(id) && !self.state.excluded.contains(&id)
+    }
+    pub fn current(&self, dir: &Path) -> bool {
+        Self::load(dir).as_ref() == Some(self)
+    }
+    pub fn dataset(&self) -> &str {
+        self.scope["setup"]["dataset"]
+            .as_str()
+            .expect("checked dataset")
+    }
+    pub fn device(&self) -> Uuid {
+        self.own
+    }
+    fn root(&self) -> Option<&Path> {
+        Some(Path::new(self.scope["setup"]["target"].as_str()?))
+    }
+    fn save(&self, dir: &Path, next: State) -> Option<Self> {
+        let mut identity = Local::open(dir.join("identity")).ok()?;
+        let raw = bytes(&next).ok()?;
+        let key = ObjectRef::seal(&raw).key();
+        if !self.current(dir) {
+            return None;
+        }
+        identity.put(&key, &raw).ok()?;
+        identity
+            .compare_exchange(&next.name, self.version, &key)
+            .ok()?;
+        let after = Self::load(dir)?;
+        (after.state == next
+            && after.scope == self.scope
+            && after.version == self.version.unwrap_or(0).checked_add(1))
+        .then_some(after)
+    }
+    fn discovered(&self, store: &Local) -> Option<Devices> {
+        let mut ids = Devices::new();
+        for name in store.device_refs().ok()? {
+            let id = Uuid::parse_str(name.strip_prefix("device:")?.split_once(':')?.0).ok()?;
+            if id.is_nil() || name != reference(self.dataset(), id) {
+                return None;
+            }
+            if id != self.own {
+                ids.insert(id);
+            }
+        }
+        Some(ids)
+    }
+    fn summary(&self, known: &Devices) -> Value {
+        let mut ids = known.clone();
+        ids.extend(&self.state.authorized);
+        ids.extend(&self.state.excluded);
+        let items: Vec<_> = ids
+            .into_iter()
+            .map(|id| {
+                json!({
+                    "id":id, "available":known.contains(&id),
+                    "authorized":self.allows(id),"excluded":self.state.excluded.contains(&id)
+                })
+            })
+            .collect();
+        json!({"dataset":self.dataset(),"device":self.own,"items":items,"authorized":self.state.authorized,"excluded":self.state.excluded,"nextCursor":null})
+    }
+}
+/// RPC selectors must use IDs, while CLI can also resolve a display name.
+pub fn valid_device_id(value: &str) -> bool {
+    Uuid::parse_str(value)
+        .is_ok_and(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
+}
+fn reference(dataset: &str, id: Uuid) -> String {
+    format!("device:{id}:{:x}", Sha256::digest(dataset))
+}
+fn now() -> Option<u64> {
+    Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+/// Exclusive lock for changes, shared lock for listing and dry runs.
+/// A native issuer pins the repository and a private confirmation channel.
+pub fn manage(
+    dir: &Path,
+    target: Option<(&Path, &str)>,
+    changes: &Changes,
+    dry: bool,
+    answer: Option<(&str, &str)>,
+) -> Option<Value> {
+    let policy = Policy::load(dir)?;
+    if target.is_some_and(|(root, _)| Some(root) != policy.root()) {
+        return None;
+    }
+    let channel = target.map_or("cli", |(_, c)| c);
+    let store = Local::repository(policy.root()?, dir)?;
+    let mut next = policy.state.clone();
+    if let Some((id, choice)) = answer {
+        let pending = next.pending.take()?;
+        if dry
+            || pending.channel != channel
+            || id != pending.id.to_string()
+            || pending.changes != *changes
+            || pending.scope != policy.scope
+        {
+            return None;
+        }
+        if choice == "cancel" {
+            policy.save(dir, next)?;
+            return Some(json!({"success":false,"data":{"cancelled":true,"saved":false}}));
+        }
+        if choice != "save" || now()?.checked_sub(pending.issued)? >= 300 {
+            return None;
+        }
+    }
+    let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
+    let known = policy.discovered(&store)?;
+    let mut data = policy.summary(&known);
+    if changes == &Changes::default() {
+        return (answer.is_none() && policy.current(dir))
+            .then(|| json!({"success":true,"data":data}));
+    }
+    if !changes.authorize.is_disjoint(&changes.revoke)
+        || !changes.include.is_disjoint(&changes.exclude)
+    {
+        return None;
+    }
+    for id in changes
+        .authorize
+        .union(&changes.include)
+        .chain(changes.revoke.union(&changes.exclude))
+    {
+        if !known.contains(id)
+            && !policy.state.authorized.contains(id)
+            && !policy.state.excluded.contains(id)
+        {
+            return None;
+        }
+    }
+    // A stale grant can be revoked while the branch is unavailable.
+    for &id in &changes.authorize {
+        if !known.contains(&id) {
+            return None;
+        }
+        // Do not open a previously unauthorized catalog for discovery.
+        store.read_ref(&reference(policy.dataset(), id)).ok()?;
+    }
+    next.authorized.extend(&changes.authorize);
+    next.authorized.retain(|id| !changes.revoke.contains(id));
+    next.excluded.extend(&changes.exclude);
+    next.excluded.retain(|id| !changes.include.contains(id));
+    if answer.is_some() {
+        let after = policy.save(dir, next)?;
+        let mut data = after.summary(&known);
+        data["saved"] = json!(true);
+        return Some(json!({"success":true,"data":data}));
+    }
+    data["changes"] = json!(changes);
+    data["saved"] = json!(false);
+    data["preview"] = json!(true);
+    if dry {
+        return policy
+            .current(dir)
+            .then(|| json!({"success":true,"data":data}));
+    }
+    let id = Uuid::new_v4();
+    let question = format!(
+        "保存本机 {} 在数据集 {} 的来源变更 {}？授权允许读取，排除仅停止按设备协调。",
+        policy.own,
+        policy.dataset(),
+        data["changes"]
+    );
+    let mut pending = policy.state.clone();
+    pending.pending = Some(Ticket {
+        id,
+        issued: now()?,
+        changes: changes.clone(),
+        scope: policy.scope.clone(),
+        channel: channel.into(),
+    });
+    policy.save(dir, pending)?;
+    Some(
+        json!({"success":false,"data":data,"confirmations":[{"id":id,"subject":"sources","question":question,"options":[{"value":"save","label":"保存"},{"value":"cancel","label":"取消"}]}]}),
+    )
+}
+
+type Branches = BTreeMap<Uuid, directory::Directory>;
+fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directory> {
+    let head = store.read_ref(&reference(policy.dataset(), id)).ok()?;
+    directory::read(store, policy.dataset(), id, &head).ok()
+}
+fn resolve(
+    policy: &Policy,
+    store: &Local,
+    known: &Devices,
+    from: Option<&[&str]>,
+) -> Option<Devices> {
+    let eligible: Devices = policy
+        .state
+        .authorized
+        .difference(&policy.state.excluded)
+        .copied()
+        .collect();
+    let Some(list) = from else {
+        return Some(eligible);
+    };
+    if list.is_empty() {
+        return None;
+    }
+    let mut chosen = Devices::new();
+    for selector in list {
+        let id = if let Ok(id) = Uuid::parse_str(selector) {
+            id
+        } else {
+            let mut matches = Devices::new();
+            for &id in &eligible {
+                let d = branch(store, policy, id)?;
+                for c in d.projects {
+                    let s = load(store, &c.scope(policy.dataset(), id), c.versions.last()?).ok()?;
+                    if s.origin.name() == *selector {
+                        matches.insert(id);
+                    }
+                }
+            }
+            if matches.len() != 1 {
+                return None;
+            }
+            *matches.first()?
+        };
+        if !eligible.contains(&id) || !known.contains(&id) {
+            return None;
+        }
+        chosen.insert(id);
+    }
+    Some(chosen)
+}
+
+struct Seen {
+    id: Uuid,
+    masked: bool,
+    digest: Option<[u8; 32]>,
+}
+fn signature(info: &ThreadInfo, events: Vec<&Value>) -> Option<[u8; 32]> {
+    Some(Sha256::digest(bytes(&(info, events)).ok()?).into())
+}
+fn archived(store: &Local, policy: &Policy, id: Uuid, c: &Catalog) -> Option<Snapshot> {
+    let v = c.versions.last()?;
+    restore::check_marker(store, c, v)?;
+    let scope = c.scope(policy.dataset(), id);
+    let snapshot = load(store, &scope, v).ok()?;
+    // index reopens each pinned receipt exactly once.
+    Some(snapshot)
+}
+fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> {
+    let mut out = vec![];
+    for m in &s.members {
+        if !clean(&m.thread) {
+            return None;
+        }
+        let copy =
+            crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &s.snapshot)).ok()?;
+        let masked = copy.masked_count() != 0 || m.original.is_none();
+        if let Some(original) = &m.original {
+            original.verified_media(copy.query())?;
+        }
+        let digest = if masked || copy.query().iter().any(|r| !r.assets.is_empty()) {
+            None
+        } else {
+            Some(signature(
+                &m.info,
+                copy.query().iter().map(|r| &r.event).collect(),
+            )?)
+        };
+        out.push((
+            m.thread.clone(),
+            Seen {
+                id: s.origin.id(),
+                masked,
+                digest,
+            },
+        ));
+    }
+    Some(out)
+}
+fn live<T: Transport>(
+    client: &Client<T>,
+    dir: &Path,
+    source: &Path,
+    policy: &Policy,
+    b: &Value,
+) -> Option<Project> {
+    let sync = b["syncId"].as_str()?;
+    let native = b["nativeProject"].as_str()?;
+    let p = if sync == directory::DEFAULT {
+        client.unassigned(|_| Ok(())).ok()?
+    } else {
+        let roots: Vec<String> = serde_json::from_value(b["roots"].clone()).ok()?;
+        if roots.iter().any(|p| {
+            [dir, source, policy.root().unwrap_or(dir)]
+                .iter()
+                .any(|other| crate::local::overlap(other, Path::new(p)))
+        }) {
+            return None;
+        }
+        if crate::setup::project_id(policy.dataset(), policy.own, native, source, &roots).ok()?
+            != sync
+        {
+            return None;
+        }
+        client
+            .preview_project(native, |row| {
+                if crate::setup::live_roots(row).as_ref() != Some(&roots) {
+                    return Err(crate::capture::Gap::WrongIdentity);
+                }
+                Ok(())
+            })
+            .ok()?
+    };
+
+    Some(p)
+}
+// Never follow an imported thread back to its original replica here: it
+// may be excluded, revoked, outside the frozen project set or in another
+// dataset. A partial attachment list is not proof of independent history.
+fn dependencies<T: Transport>(
+    client: &Client<T>,
+    dir: &Path,
+    p: &Project,
+) -> Option<BTreeSet<String>> {
+    let mut blocked = BTreeSet::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.file_name()?.to_str()?.starts_with("restore-")
+            && path.extension().is_some_and(|e| e == "created")
+        {
+            let id = crate::local::checks::read_setup(&path).ok()?;
+            blocked.insert(id.as_str()?.to_owned());
+        }
+    }
+    for h in &p.threads {
+        let id = h.metadata["id"].as_str()?;
+        let page = client
+            .inspect("thread/attachment/list", json!({"threadId":id,"limit":100}))
+            .ok()?;
+        if !page.get("nextCursor")?.is_null()
+            || page["data"]
+                .as_array()?
+                .iter()
+                .any(|a| a["attachmentType"] == "macaron.restore.v2")
+        {
+            blocked.insert(id.to_owned());
+        }
+    }
+    Some(blocked)
+}
+fn observed(p: &Project) -> Option<BTreeMap<String, [u8; 32]>> {
+    let mut local = BTreeMap::new();
+    for h in &p.threads {
+        let id = h.metadata["id"].as_str()?;
+        let info = ThreadInfo {
+            name: field(&h.metadata, "name").ok()?,
+            title: field(&h.metadata, "title").ok()?,
+            archived: h.archived,
+            turns: Some(turns(h).ok()?),
+        };
+        let digest = signature(&info, h.entries.iter().flatten().collect())?;
+        if !clean(id) || local.insert(id.into(), digest).is_some() {
+            return None;
+        }
+    }
+    Some(local)
+}
+fn decision(
+    own: Uuid,
+    local: Option<&[u8; 32]>,
+    seen: &[Seen],
+    bound: bool,
+) -> (&'static str, &'static str) {
+    if !bound {
+        return ("pause", "mappingRequired");
+    }
+    if seen.is_empty() {
+        return ("publish", "localOnly");
+    }
+    if seen.iter().any(|s| s.masked) {
+        return ("pause", "queryOnly");
+    }
+    if seen.iter().any(|s| s.digest.is_none()) {
+        return ("pause", "mediaReview");
+    }
+    if let Some(hash) = local {
+        if seen.iter().all(|s| s.digest.as_ref() == Some(hash)) {
+            return ("unchanged", "sameObservedHistory");
+        }
+        if seen.iter().all(|s| s.id == own) {
+            return ("publish", "localChanged");
+        }
+        return ("pause", "noCommonVersion");
+    }
+    if seen.iter().any(|s| s.id == own) {
+        return ("pause", "localMissingWithoutBaseline");
+    }
+    if seen.iter().all(|s| s.digest == seen[0].digest) {
+        return ("restore", "remoteOnly");
+    }
+    ("pause", "divergentSources")
+}
+
+struct Plan<'a> {
+    store: &'a Local,
+    policy: &'a Policy,
+    branches: Branches,
+    bindings: BTreeMap<String, Value>,
+    actions: Vec<Value>,
+    failures: Vec<Value>,
+}
+impl Plan<'_> {
+    fn by_name<T: Transport>(
+        &self,
+        client: &Client<T>,
+        source: &Path,
+        all: &BTreeSet<String>,
+        list: &[&str],
+    ) -> Option<BTreeSet<String>> {
+        let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut cursor = None;
+        loop {
+            let page = client
+                .projects(source.to_str()?, 100, cursor.as_deref())
+                .ok()?;
+            for candidate in page.items {
+                for (id, b) in &self.bindings {
+                    if b["nativeProject"] == candidate.id {
+                        names
+                            .entry(candidate.name.clone())
+                            .or_default()
+                            .insert(id.clone());
+                    }
+                }
+            }
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        for (&id, branch) in &self.branches {
+            for c in &branch.projects {
+                if self.bindings.contains_key(&c.sync_id) {
+                    continue;
+                }
+                let snap = load(
+                    self.store,
+                    &c.scope(self.policy.dataset(), id),
+                    c.versions.last()?,
+                )
+                .ok()?;
+                if let Some(name) = snap.project.name {
+                    names.entry(name).or_default().insert(c.sync_id.clone());
+                }
+            }
+        }
+        list.iter()
+            .map(|name| {
+                if all.contains(*name) {
+                    return Some(name.to_string());
+                }
+                let matches = names.get(*name)?;
+                if matches.len() != 1 {
+                    return None;
+                }
+                matches.first().cloned()
+            })
+            .collect()
+    }
+
+    fn project<T: Transport>(
+        &mut self,
+        sync: &str,
+        client: &Client<T>,
+        dir: &Path,
+        source: &Path,
+    ) -> Option<()> {
+        let mut versions: BTreeMap<String, Vec<Seen>> = BTreeMap::new();
+        let binding = self.bindings.get(sync);
+        let bound = binding.is_some();
+        let (local, blocked) = if let Some(b) = binding {
+            let p = live(client, dir, source, self.policy, b)?;
+            (observed(&p)?, dependencies(client, dir, &p)?)
+        } else {
+            (BTreeMap::new(), BTreeSet::new())
+        };
+        for (&id, d) in &self.branches {
+            let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
+                continue;
+            };
+            let snapshot = archived(self.store, self.policy, id, c)?;
+            if snapshot.skipped != 0
+                || snapshot.project.archived == Some(true)
+                || !d.pending_moves.is_empty()
+            {
+                self.actions.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"incompleteOrArchived"}));
+                return Some(());
+            }
+            for (thread, seen) in index(self.store, &snapshot)? {
+                versions.entry(thread).or_default().push(seen);
+            }
+        }
+        for id in local.keys() {
+            versions.entry(id.clone()).or_default();
+        }
+        if versions.is_empty() {
+            self.actions
+                .push(json!({"projectId":sync,"action":"none","reason":"empty"}));
+        }
+        for (thread, seen) in versions {
+            let (action, reason) = if blocked.contains(&thread) {
+                ("pause", "dependencyReview")
+            } else {
+                decision(self.policy.own, local.get(&thread), &seen, bound)
+            };
+            let sources: Vec<_> = seen
+                .iter()
+                .map(|v| v.id)
+                .filter(|id| *id != self.policy.own)
+                .collect();
+            self.actions.push(json!({"projectId":sync,"threadId":thread,"sources":sources,"action":action,"reason":reason}));
+        }
+        Some(())
+    }
+}
+/// Pure preview. Both entry points pin the configuration through output.
+/// No receipt or identifier returned here can authorize a future write.
+pub fn preview<T: Transport>(
+    dir: &Path,
+    source: &Path,
+    projects: Option<&[&str]>,
+    from: Option<&[&str]>,
+    connect: impl FnOnce() -> Option<Client<T>>,
+) -> Option<Value> {
+    let policy = Policy::load(dir)?;
+    if crate::local::overlap(policy.root()?, source) || crate::local::overlap(dir, source) {
+        return None;
+    }
+    let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
+    let store = Local::repository(policy.root()?, dir)?;
+    let known = policy.discovered(&store)?;
+    let selected = resolve(&policy, &store, &known, from)?;
+    let mut plan = Plan {
+        store: &store,
+        policy: &policy,
+        branches: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        actions: vec![],
+        failures: vec![],
+    };
+    let settings = Settings::open(&dir.join("identity"), policy.dataset(), &[])
+        .ok()?
+        .bindings();
+    for b in &settings {
+        plan.bindings
+            .insert(b["syncId"].as_str()?.into(), b.clone());
+    }
+    plan.bindings
+        .insert(directory::DEFAULT.into(), policy.scope["project"].clone());
+    let mut all: BTreeSet<_> = plan.bindings.keys().cloned().collect();
+    let own = reference(policy.dataset(), policy.own);
+    for id in selected.iter().copied().chain([policy.own]) {
+        if id == policy.own && matches!(store.read_ref(&own), Err(Storage::Missing)) {
+            continue;
+        }
+        if let Some(d) = branch(&store, &policy, id) {
+            all.extend(d.projects.iter().map(|c| c.sync_id.clone()));
+            plan.branches.insert(id, d);
+        } else {
+            plan.failures
+                .push(json!({"device":id,"reason":"sourceUnavailable","action":"pause"}))
+        }
+    }
+    let client = if plan.failures.is_empty() {
+        Some(connect()?)
+    } else {
+        None
+    };
+    let ids = match projects {
+        None => all,
+        Some(list) if !list.is_empty() && list.iter().all(|s| all.contains(*s)) => {
+            list.iter().map(|s| s.to_string()).collect()
+        }
+        Some(list) if !list.is_empty() && !plan.failures.is_empty() => BTreeSet::new(),
+        Some(list) if !list.is_empty() => plan.by_name(client.as_ref()?, source, &all, list)?,
+        _ => return None,
+    };
+    if let Some(client) = client {
+        for id in &ids {
+            if plan.project(id, &client, dir, source).is_none() {
+                plan.failures
+                    .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
+            }
+        }
+    }
+    if !policy.current(dir)
+        || settings
+            != Settings::open(&dir.join("identity"), policy.dataset(), &[])
+                .ok()?
+                .bindings()
+    {
+        return None;
+    }
+    let ok = plan.failures.is_empty();
+    plan.actions.extend(plan.failures);
+    let pending: Vec<_> = known.difference(&policy.state.authorized).collect();
+    let reason = if !selected.is_empty() {
+        None
+    } else if !policy.state.authorized.is_empty() {
+        Some("allExcluded")
+    } else if !pending.is_empty() {
+        Some("authorizationRequired")
+    } else {
+        Some("noOtherDevices")
+    };
+    let count = |kind: &str| plan.actions.iter().filter(|a| a["action"] == kind).count();
+    Some(json!({"success":ok,"data":{
+        "complete":false,"enumeration":"unknown","preview":true,"published":false,
+        "requiresRecheck":true,"dataset":policy.dataset(),"device":policy.own,
+        "sourceDeviceIds":selected,"excluded":policy.state.excluded,
+        "pendingAuthorization":pending,"sourceReason":reason,"projects":ids,
+        "threads":plan.actions.iter().filter(|a|a.get("threadId").is_some()).count(),
+        "changed":count("publish")+count("restore"),"unchanged":count("unchanged"),
+        "skipped":count("pause"),"actions":plan.actions
+    }}))
+}

@@ -1,0 +1,124 @@
+use crate::Request;
+use macaron_core::{
+    backup::sources::{self, Changes},
+    local::{try_directory_lock, LockMode},
+};
+use serde_json::Value;
+
+pub fn run(req: Request) -> Result<u8, &'static str> {
+    let opts = &req.options;
+    let dry = opts.contains_key("dry-run");
+    let json = opts.contains_key("json");
+    let home = crate::home_dir().ok_or("请设置 HOME。")?;
+    let dir = home.join(".macaron");
+    let mode = if req.command == "setup" && !dry {
+        LockMode::Exclusive
+    } else {
+        LockMode::Shared
+    };
+    let _lock = try_directory_lock(&dir, mode).ok_or("无法锁定本机配置。")?;
+    let mut result = match req.command {
+        "sync" if dry => sources::preview(
+            &dir,
+            &crate::codex_home(&home),
+            opts.get("project").map(Vec::as_slice),
+            opts.get("from").map(Vec::as_slice),
+            || crate::projects::connect().map(|(_, c)| c),
+        ),
+        "sync" => return Err("仅支持 sync --dry-run，正式同步须重新核验。"),
+        "device list" => {
+            let mut result = sources::manage(&dir, None, &Changes::default(), true, None)
+                .ok_or("无法核对来源。")?;
+            let data = &mut result["data"];
+            let rows = data["items"].as_array_mut().ok_or("设备列表不可用。")?;
+            let limit = opts.get("limit").map_or(20, |v| v[0].parse().unwrap_or(20));
+            if let Some(cursor) = opts.get("cursor") {
+                let pos = rows
+                    .iter()
+                    .position(|r| r["id"] == cursor[0])
+                    .ok_or("请从首页重新列举。")?;
+                rows.drain(..=pos);
+            }
+            let next = if rows.len() > limit {
+                rows.truncate(limit);
+                rows[limit - 1]["id"].clone()
+            } else {
+                Value::Null
+            };
+            data["nextCursor"] = next;
+            Some(result)
+        }
+        "setup" => {
+            let mut changes = Changes::default();
+            for (key, values) in opts {
+                let ids = match *key {
+                    "authorize-device" => &mut changes.authorize,
+                    "revoke-device" => &mut changes.revoke,
+                    "include-device" => &mut changes.include,
+                    "exclude-device" => &mut changes.exclude,
+                    "confirm" | "dry-run" | "json" | "non-interactive" => continue,
+                    _ => return Err("请单独管理来源设备。"),
+                };
+                for v in values {
+                    ids.insert(v.parse().map_err(|_| "设备 UUID 无效。")?);
+                }
+            }
+            let answer = match opts.get("confirm").map(Vec::as_slice) {
+                None => None,
+                Some([a]) => Some(a.split_once('=').ok_or("确认无效。")?),
+                _ => return Err("请只提交一项来源确认。"),
+            };
+            sources::manage(&dir, None, &changes, dry, answer)
+        }
+        _ => None,
+    }
+    .ok_or("请核对 Local 配置、授权、项目和设备 UUID。保存结果不明请先用 device list 读回。")?;
+    let status = u8::from(result["success"] != true);
+    if json {
+        result["schemaVersion"] = 1.into();
+        println!("{result}");
+    } else {
+        let data = &result["data"];
+        if req.command == "sync" {
+            println!("只读同步预演，本机 {}，参与来源 {}，排除 {}，待授权 {}，来源说明 {}。正式执行前须重新核对。",data["device"],data["sourceDeviceIds"],data["excluded"],data["pendingAuthorization"],data["sourceReason"]);
+            println!("项目 {}", data["projects"]);
+            for action in data["actions"].as_array().into_iter().flatten() {
+                let label = match action["action"].as_str() {
+                    Some("publish") => "拟发布",
+                    Some("restore") => "拟引入",
+                    Some("unchanged") => "无变化",
+                    Some("none") => "无操作",
+                    _ => "暂停",
+                };
+                let why = match action["reason"].as_str() {
+                    Some("dependencyReview") => "需复核关联来源，不自动扩大范围",
+                    Some("mappingRequired") => "需先确认项目映射",
+                    Some("noCommonVersion") => "缺少共同版本",
+                    Some("sourceUnavailable") => "无法读取来源，不能按空分支处理",
+                    Some("observationFailed") => "无法核实项目或快照",
+                    Some("incompleteOrArchived") => "采集不完整、项目已归档或移动待核对",
+                    Some("queryOnly") => "仅限查阅",
+                    Some("mediaReview") => "附件需复核",
+                    Some("localMissingWithoutBaseline") => "本机缺失，须裁决，不能推断删除",
+                    Some("divergentSources") => "多个来源内容分歧",
+                    Some("remoteOnly") => "仅来源有记录",
+                    Some("localOnly") => "仅本机有记录",
+                    Some("localChanged") => "本机内容变化",
+                    Some("sameObservedHistory") => "已观察历史一致",
+                    _ => "未发现会话",
+                };
+                println!("{label}，{why}。{action}");
+            }
+        } else {
+            println!("来源设备 {data}");
+            if let Some(q) = result["confirmations"].get(0) {
+                println!(
+                    "{} 原命令追加 --confirm {}=save 或 =cancel。",
+                    q["question"].as_str().unwrap_or_default(),
+                    q["id"].as_str().unwrap_or_default()
+                );
+            }
+        }
+    }
+    Ok(status)
+}

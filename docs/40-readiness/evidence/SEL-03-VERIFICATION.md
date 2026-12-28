@@ -1,0 +1,54 @@
+# SEL-03 已授权来源集合与同步预演
+
+[来源选择](../../10-requirements/REQUIREMENTS.md#req-sel-03) · [首次协调](../../10-requirements/REQUIREMENTS.md#req-syn-01) · [接口](../../20-interfaces/INTERFACE.md#local-来源管理与同步预演) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+macOS 明文 Local 开发验证覆盖来源管理和只读预演。正式验收受阻。预演没有执行计划，也没有创建共同版本或删除依据。
+
+| 场景编号 | 已验证范围 | 验收状态与缺口 |
+|---|---|---|
+| [SEL-03-01](../ACCEPTANCE-MATRIX.md#sel-03-01)、[SEL-03-02](../ACCEPTANCE-MATRIX.md#sel-03-02)、[SEL-03-03](../ACCEPTANCE-MATRIX.md#sel-03-03) | [默认、固定与拒绝](#逐项实测) | 受阻，缺正式协调、双平台及完整业务入口 |
+| [SEL-03-04](../ACCEPTANCE-MATRIX.md#sel-03-04)、[SEL-03-05](../ACCEPTANCE-MATRIX.md#sel-03-05) | 新发现、排除、无来源与读取失败 | 受阻，未跑调度器和正式发布 |
+| [SEL-03-06](../ACCEPTANCE-MATRIX.md#sel-03-06)、[SEL-03-07](../ACCEPTANCE-MATRIX.md#sel-03-07) | 策略读回、预演撤权、数据集切换 | 受阻，未把新策略接入历史和固定快照 Restore。原有[切换证据](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)保留 |
+| [SYN-01-01](../ACCEPTANCE-MATRIX.md#syn-01-01) | 单设备空库、首次、已备份和续写预演 | 受阻，无正式双向协调及删除验收 |
+
+## 2. 2026-12-28 macOS Local 开发验证
+
+### 版本与验证条件
+
+- 基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Rust 修改，crates Git 树为 `948f2ed0a8d675fcfcd01ab7ab3c74367f993023`。macOS 26.5.1 arm64，Cargo 1.99.1，pnpm 12.15.0，官方 Codex 0.180.0 原生程序。TEST-03、TEST-15、TEST-17、TEST-37 的局部断言。
+- [专项用例](../../../crates/macaron-cli/tests/projects/sel03.rs) 经真实 CLI 配置、绑定和发布，独立 HOME、CODEX_HOME、项目根与身份。最多四台合成设备共享同一 Local 库，另有独立空库。官方 App Server stdio 开启 experimentalApi，模型使用回环合成响应。项目、线程和轮次仅经 RPC 产生和读取。业务 RPC 走受信签发的 DataServer 环回 TCP。
+- 操作前后对照整个 .macaron 的路径、长度和内容摘要及 Local 仓库字节。来源管理写入另起 CLI 进程用 device list 读回，撤权另用 Policy 重开。线程集合通过 thread/list 读回。对照不读取 Codex 内部文件。
+
+### 执行与复跑
+
+在根目录使用临时 CODEX_HOME。LA03_CODEX 指向官方原生可执行文件。执行 pnpm check:rust、pnpm build:rust、pnpm test:rust，结束后进入 crates 执行下列命令。用例独立建库并在退出时清理临时样本。
+
+```sh
+cargo test --locked -p macaron-cli --test projects sel03 -- --ignored --test-threads=1
+```
+
+串行专项 7 通过，0 失败，0 忽略，67 项被过滤。CLI SHA-256 为 `854017aa59b53d6496fbc04eccf138c15d8445f9d55ff6789ac497e7f2d5c4da`，projects 测试程序为 `8511c4f711030d79a06fa11226bfb72965e23abc6712d6745bf6f02f68dafda9`。
+
+### 逐项实测
+
+| 场景 | 预期及实测 | 证据入口 |
+|---|---|---|
+| SEL-03-01、04 | A 授权 B、C 并排除 C，默认仅 B。随后 D 发布，待授权只列 D，预演没有 C、D 会话。纳入 C 并授权 D 后下一次默认为三台，原固定选择仍为两台 | multiple_peers |
+| SEL-03-02、03 | B、C、B 去重后仅两台，指定 B 的项目不出现 C 的项目和会话。混入本机、未知、排除、未授权或重名来源退出 1。RPC 空数组、null、错误项目和确认字段均拒绝，重复 UUID 与 CLI 结果一致 | multiple_peers、service_boundaries |
+| SEL-03-05 | 首次无其他来源返回 noOtherDevices，全部排除返回 allExcluded。移除 B 引用退出 1，sourceUnavailable 且 changed=0。损坏快照时未授权或排除不参与，选中后退出 1，未泄露线程 ID | single_device、multiple_peers、failed_reads_and_lock_contention |
+| SEL-03-06、07 | 干跑不改配置。取消、旧问题、重放及锁竞争均不新增许可。排除后 allows 为真且 participates 为假，撤权后两者均拒绝。include 不恢复授权。换库为空，切回保留原授权 | policy_and_preview、failed_reads_and_lock_contention |
+| SEL-03-03、06 | 专属 Sources 连接确认，跨连接、重放和越权方法拒绝。另启 CLI 读回授权，取消撤权保留原集合。SyncPreview 绑定单项目，Both 无权调用 | service_boundaries |
+| SYN-01-01 | 双空零变化，本机一条拟发布。原文发布后观察一致一条，续写后拟更新。普通项目和 default 同选共两条，按名称收窄到普通项目。预演不包含正文，正式 sync 拒绝 | single_device、changed_and_default |
+| SEL-03-06 | 在合成库显式恢复并续写，撤销来源后仅预演目标项目，来源为空，关联线程暂停 dependencyReview，changed=0 | imported_dependency |
+
+### 限制与复验
+
+首次两项和扩展后四项专项通过。扩展 RPC 用例时首次编译因测试连接辅助函数不可见报 E0624，修正可见性后通过。六项并行于同目录构建时五项通过，一项在启动 CLI 时报 Malformed Mach-o file，保留失败记录，不计为通过。后续将构建与专项串行，加入关联来源保护，重新核对最终产物。
+
+本轮不验证 Git、S3、加密 Local、双平台、调度器、真实账户和正式同步。Linux 专项应使用相同业务断言。未执行其他默认忽略专项和整套跨端矩阵。授权策略接口可供 Restore 复用，既有固定快照读权限及历史入口的全链路撤权尚未覆盖。枚举不完整、缺映射、需核实关联或无共同版本不能推断删除。
+
+### 工程检查
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0。Rust 汇总 258 通过（含 publication::reopen 子进程 1 项），0 失败，88 忽略，App Server 库与 CLI 主程序单元目标及三个文档目标零测试。上列 7 项专项单独执行两次均通过，计数不累加。下游 pnpm check:ts、pnpm build:ts、pnpm test:ts 退出 0，31 通过，0 失败，跳过 AUT-01 Chromium 一项。pnpm check:repo 核对 3407 条本地链接和格式通过。
