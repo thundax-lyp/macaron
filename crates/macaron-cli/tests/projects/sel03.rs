@@ -495,3 +495,199 @@ fn imported_dependency() {
     assert_eq!(report["actions"][0]["reason"], "dependencyReview");
     assert!(before == files(&b.store));
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn restored_default_is_not_new() {
+    let tmp = Temp(rpc_temp());
+    let (b, mut host, _, _) = Machine::new(&tmp.0.join("b"));
+    let original = scope::add(&mut host, 10, &b.root, &Value::Null);
+    drop(host);
+    b.confirm(
+        &["backup", "--project", "default", "--redaction", "original"],
+        "original",
+    );
+    let (a, host, p, _) = Machine::new(&tmp.0.join("a"));
+    drop(host);
+    join(&a, &b.store, &p);
+    let bid = list(&b)["device"].clone();
+    a.confirm(&["setup", "--authorize-device", text(&bid)], "save");
+    let map = format!("default={}", a.root.display());
+    let args = ["restore", "--project", "default", "--map", &map];
+    let before = preview(&a, &["--project", "default"], 0);
+    assert_eq!(before["actions"][0]["action"], "restore");
+    let done = a.confirm(&args, "restore");
+    assert_ne!(done["results"][0]["targetThreadId"], original);
+    let files_before = files(&b.store);
+    let threads = a.host_threads();
+    for opts in [&[][..], &["--project", "default"][..]] {
+        let plan = preview(&a, opts, 0);
+        assert_eq!(plan["sourceDeviceIds"], json!([bid]));
+        let source = plan["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["threadId"] == original)
+            .unwrap();
+        assert_eq!(source["reason"], "dependencyReview");
+        assert_eq!(source["action"], "pause");
+        assert_eq!(plan["changed"], 0);
+        assert!(a.host_threads() == threads && files_before == files(&b.store));
+    }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn project_moves() {
+    use macaron_core::{local::Local, storage::ObjectStore};
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, p, old) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &m.root, &p);
+    let (q, new, path) = scope::bind(&m, &mut host, 15);
+    scope::add(&mut host, 16, &path, &q);
+    let (r, other, root) = scope::bind(&m, &mut host, 20);
+    let stable = scope::add(&mut host, 21, &root, &r);
+    m.confirm(&["backup", "--redaction", "original"], "original");
+    rpc(
+        &mut host,
+        25,
+        "thread/metadata/update",
+        json!({"threadId":id,"projectId":q}),
+    );
+    drop(host);
+    let before = files(&m.store);
+    let threads = m.host_threads();
+    for (opts, reason) in [
+        (vec!["--project", new.as_str()], "moveNeedsBoth"),
+        (vec!["--project", &new, "--project", &old], "moveReview"),
+        (vec![], "moveReview"),
+    ] {
+        let plan = preview(&m, &opts, 0);
+        let moved: Vec<_> = plan["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["threadId"] == id)
+            .collect();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0]["projectId"], new);
+        assert_eq!(moved[0]["action"], "pause");
+        assert_eq!(moved[0]["reason"], reason);
+        if opts.len() == 2 {
+            assert!(!plan.to_string().contains(&old));
+        }
+        assert!(before == files(&m.store));
+    }
+    // Simulate a surviving pending-move entry in a sealed, private test
+    // directory. It concerns P and Q, not R. Do not change version members.
+    let name = before
+        .values()
+        .filter_map(|v| serde_json::from_slice::<Value>(v).ok())
+        .find(|v| v["name"].as_str().is_some_and(|n| n.starts_with("device:")))
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut store = Local::open(&m.store).unwrap();
+    let head = store.read_ref(&name).unwrap();
+    let mut directory: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
+    directory["pending_moves"] = json!({("a".repeat(64)):[old,new]});
+    let mut encoded = directory.to_string().into_bytes();
+    let key = ObjectRef::seal(&encoded).key();
+    store.put(&key, &encoded).unwrap();
+    let macaron_core::storage::Key::Named(hash) = key else {
+        panic!()
+    };
+    let (path, raw) = before
+        .iter()
+        .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|v| v["name"] == name))
+        .unwrap();
+    let mut record: Value = serde_json::from_slice(raw).unwrap();
+    let target = record["target"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
+    *target = json!(hash);
+    encoded = record.to_string().into_bytes();
+    fs::write(path, encoded).unwrap();
+    let changed = files(&m.store);
+    let plan = preview(&m, &["--project", &other], 0);
+    assert_eq!(plan["actions"][0]["threadId"], stable);
+    assert_eq!(plan["actions"][0]["action"], "unchanged");
+    assert!(changed == files(&m.store) && threads == m.host_threads());
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn archived_and_broken_in_both_orders() {
+    let tmp = Temp(rpc_temp());
+    let (a, s, _, _) = Machine::new(&tmp.0.join("a"));
+    drop(s);
+    let empty = files(&a.store);
+    // Independent replicas of the same empty synthetic dataset. Keep both
+    // immutable histories and their own device heads for this read-only test.
+    let mut peers = Vec::new();
+    for name in ["b", "c"] {
+        let (m, mut s, p, _) = Machine::new(&tmp.0.join(name));
+        let root = m.home.parent().unwrap().join("replica");
+        private_dir(&root);
+        for (path, data) in &empty {
+            let file = root.join(path.file_name().unwrap());
+            fs::write(&file, data).unwrap();
+            mode(&file, 0o600);
+        }
+        join(&m, &root, &p);
+        scope::add(&mut s, 10, &m.root, &Value::Null);
+        drop(s);
+        m.confirm(&["backup", "--project", "default"], "mask");
+        let report = m.confirm(&["project", "archive", "default"], "archive");
+        let snapshot = &report["data"]["versions"][0]["snapshot"];
+        assert!(snapshot.is_string());
+        let mut marker = None;
+        for (path, data) in files(&root) {
+            let target = a.store.join(path.file_name().unwrap());
+            if !target.exists() {
+                fs::write(&target, &data).unwrap();
+                mode(&target, 0o600);
+            }
+            if serde_json::from_slice::<Value>(&data)
+                .is_ok_and(|v| v["version"]["snapshot"] == *snapshot && v["generation"].is_number())
+            {
+                marker = Some(target);
+            }
+        }
+        peers.push((list(&m)["device"].clone(), marker.unwrap()));
+    }
+    a.confirm(
+        &[
+            "setup",
+            "--authorize-device",
+            text(&peers[0].0),
+            "--authorize-device",
+            text(&peers[1].0),
+        ],
+        "save",
+    );
+    let all = files(&a.store);
+    let opts = ["--project", "default"];
+    assert_eq!(preview(&a, &opts, 0)["skipped"], 2);
+    for (i, (broken, path)) in peers.iter().enumerate() {
+        fs::remove_file(path).unwrap();
+        let before = files(&a.store);
+        let report = preview(&a, &opts, 1);
+        assert_eq!(report["changed"], 0);
+        let rows = report["actions"].as_array().unwrap();
+        assert!(rows
+            .iter()
+            .any(|r| r["device"] == *broken && r["reason"] == "observationFailed"));
+        assert!(rows
+            .iter()
+            .any(|r| r["device"] == peers[1 - i].0 && r["reason"] == "incompleteOrArchived"));
+        assert!(before == files(&a.store));
+        fs::write(path, &all[path]).unwrap();
+        mode(path, 0o600);
+    }
+    assert!(all == files(&a.store) && a.host_threads().is_empty());
+}

@@ -64,3 +64,26 @@ cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independen
 ```
 
 9 通过，0 失败，0 忽略，65 过滤。第 2 轮 7 项全部重跑，实测与逐项记录一致。另两项按 [RST-01 整合前断言](RST-01-VERIFICATION.md#7-2026-12-28-分页与来源隔离复验)复验，固定快照分页拼接、默认推进后旧游标拒绝、撤权及指定副本失效不回退均通过。业务连接逐帧检查不超过 65536 字节。未单独构造超长来源管理回执和超长同步计划，不作大规模容量结论。
+
+## 4. 2026-12-28 首轮自审返修
+
+静态自审范围为 `fdd2bed892b875b070f664ef63356fb3dd58cf0a` 至 `931928997e7d335956f7d7258dbe645a89bc240f`。自审不通过，前轮证据未覆盖下表四项。结束审查后在相同基线的任务分支修复，重新执行开发验证。被测 crates 树为 `08f00bdb0c4ee9464325523a0eb3538e9bcd2c17`。平台、依赖、隔离和无写入对照同第 2 轮。
+
+| 场景与发现 | 修复与实测 | 独立对照 |
+|---|---|---|
+| SEL-03-01、SYN-01-01 已引入的 Default 再次拟引入 | restored_default_is_not_new 在引入前看到 restore，显式映射到普通项目后目标 ID 不同。保留授权全量及单选 default 都按已保存关联暂停来源项，dependencyReview、changed=0 | 两次预演前后官方线程集合、Local 文件内容和本机配置一致 |
+| SEL-03-02、SYN-01-01 移动误判为新增 | project_moves 通过 thread/metadata/update 将线程从 P 移到 Q。单选 Q 只有一个 moveNeedsBoth，不披露 P。选两端或全量只有一个 moveReview，未拆成缺失与新增 | 每轮核对项目 ID、移动项数量、暂停原因和仓库字节 |
+| SEL-03-02 无关移动阻断独立项目 | project_moves 另在隔离测试库封存带 P、Q 待处理移动的目录，不改版本成员。单选 R 返回原线程 unchanged | 故障样本只验证读取，不证明产品能产生该故障。独立读回配置、原生线程集合与测试库保持不变 |
+| SEL-03-05 归档暂停掩盖其他来源损坏 | archived_and_broken_in_both_orders 用同一空库的独立副本真实发布和归档两个 Default 分支，组合只读样本。完好时两个暂停，分别移去一个完成标记，两种顺序均退出 1，保留另一设备的 incompleteOrArchived 与损坏设备的 observationFailed，changed=0 | 各轮对照损坏库字节，复原标记后全部文件相同，目标线程仍为空 |
+
+首次构造两个 Default 样本时误用动态全选，同时选中了空普通项目，备份部分发布退出 1。首次组合 8 通过、1 失败，另测归档样本 0 通过、1 失败。改用显式 default 重新建库，两项复跑通过。未改变产品备份判断。
+
+### 返修执行与结果
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0。Rust 汇总 259 通过（含 1 项子进程），0 失败，91 忽略，零测试目标同第 2 轮。pnpm check:ts、pnpm build:ts、pnpm test:ts 退出 0，31 通过，Chromium 跳过 1 项。进入 crates 运行下列专项，13 通过、0 失败、0 忽略、64 过滤。包含第 3 轮的全部 9 项、新增 3 项及原有 move_both。覆盖前表断言，未覆盖范围沿用第 2、3 轮。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independent offline::restore::project_plan offline::restore::scope::move_both --ignored --test-threads=1
+```
+
+CLI SHA-256 为 `a7473464fa636aecb4665999adf5ee9e19f75dc6023f59c5838f4ea23e87b7d2`，projects 为 `aaa87d1151c32fced8bf4127e88c05e390faaa0747bd11ac3e06451d81fca9e7`。

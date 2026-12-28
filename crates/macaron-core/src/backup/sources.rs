@@ -424,6 +424,7 @@ fn dependencies<T: Transport>(
     client: &Client<T>,
     dir: &Path,
     p: &Project,
+    dataset: &str,
 ) -> Option<BTreeSet<String>> {
     let mut blocked = BTreeSet::new();
     for entry in std::fs::read_dir(dir).ok()? {
@@ -433,6 +434,15 @@ fn dependencies<T: Transport>(
         {
             let id = crate::local::checks::read_setup(&path).ok()?;
             blocked.insert(id.as_str()?.to_owned());
+            // A restore receives a new native ID. Pause the logical input as
+            // well, even when the mapped target project was not requested.
+            let intent = crate::local::checks::read_setup(&path.with_extension("")).ok()?;
+            let association = &intent["association"];
+            let version: VersionRef =
+                serde_json::from_value(association[0]["version"].clone()).ok()?;
+            if version.dataset == dataset {
+                blocked.insert(association[4].as_str()?.to_owned());
+            }
         }
     }
     for h in &p.threads {
@@ -508,6 +518,8 @@ struct Plan<'a> {
     store: &'a Local,
     policy: &'a Policy,
     branches: Branches,
+    prior: BTreeMap<String, String>,
+    moves: BTreeMap<String, String>,
     bindings: BTreeMap<String, Value>,
     actions: Vec<Value>,
     failures: Vec<Value>,
@@ -571,6 +583,26 @@ impl Plan<'_> {
             .collect()
     }
 
+    // Read only the prior local ownership index outside a fixed selection.
+    // Never collect live histories in unselected projects.
+    fn owners(&mut self) -> Option<()> {
+        if let Some(d) = self.branches.get(&self.policy.own) {
+            for c in &d.projects {
+                let snapshot = load(
+                    self.store,
+                    &c.scope(self.policy.dataset(), self.policy.own),
+                    c.versions.last()?,
+                )
+                .ok()?;
+                for m in snapshot.members {
+                    if self.prior.insert(m.thread, c.sync_id.clone()).is_some() {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
     fn project<T: Transport>(
         &mut self,
         sync: &str,
@@ -581,26 +613,60 @@ impl Plan<'_> {
         let mut versions: BTreeMap<String, Vec<Seen>> = BTreeMap::new();
         let binding = self.bindings.get(sync);
         let bound = binding.is_some();
-        let (local, blocked) = if let Some(b) = binding {
-            let p = live(client, dir, source, self.policy, b)?;
-            (observed(&p)?, dependencies(client, dir, &p)?)
-        } else {
-            (BTreeMap::new(), BTreeSet::new())
-        };
+        let mut paused = false;
         for (&id, d) in &self.branches {
             let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
                 continue;
             };
-            let snapshot = archived(self.store, self.policy, id, c)?;
-            if snapshot.skipped != 0
-                || snapshot.project.archived == Some(true)
-                || !d.pending_moves.is_empty()
+            let checked = archived(self.store, self.policy, id, c).and_then(|snapshot| {
+                let entries = index(self.store, &snapshot)?;
+                Some((
+                    snapshot.skipped != 0 || snapshot.project.archived == Some(true),
+                    entries,
+                ))
+            });
+            let Some((partial, entries)) = checked else {
+                self.failures.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"observationFailed"}));
+                paused = true;
+                continue;
+            };
+            if partial
+                || id != self.policy.own && d.pending_moves.values().any(|old| old.contains(sync))
             {
                 self.actions.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"incompleteOrArchived"}));
-                return Some(());
+                paused = true;
+                continue;
             }
-            for (thread, seen) in index(self.store, &snapshot)? {
+            for (thread, seen) in entries {
                 versions.entry(thread).or_default().push(seen);
+            }
+        }
+        if paused {
+            return Some(());
+        }
+        let (local, blocked) = if let Some(b) = binding {
+            let p = live(client, dir, source, self.policy, b)?;
+            (
+                observed(&p)?,
+                dependencies(client, dir, &p, self.policy.dataset())?,
+            )
+        } else {
+            (BTreeMap::new(), BTreeSet::new())
+        };
+        if let Some(d) = self.branches.get(&self.policy.own) {
+            let key = crate::setup::comparison_key(
+                dir,
+                crate::local::effective_uid(),
+                false,
+                &self.policy.scope["setup"],
+            )?;
+            for thread in local.keys() {
+                let pending = d.pending_moves.get(&formal::move_key(&key, thread));
+                if self.prior.get(thread).is_some_and(|old| old != sync)
+                    || pending.is_some_and(|old| old.iter().any(|p| p != sync))
+                {
+                    self.moves.insert(thread.clone(), sync.into());
+                }
             }
         }
         for id in local.keys() {
@@ -647,6 +713,8 @@ pub fn preview<T: Transport>(
         store: &store,
         policy: &policy,
         branches: BTreeMap::new(),
+        prior: BTreeMap::new(),
+        moves: BTreeMap::new(),
         bindings: BTreeMap::new(),
         actions: vec![],
         failures: vec![],
@@ -688,6 +756,7 @@ pub fn preview<T: Transport>(
         Some(list) if !list.is_empty() => plan.by_name(client.as_ref()?, source, &all, list)?,
         _ => return None,
     };
+    plan.owners()?;
     if let Some(client) = client {
         for id in &ids {
             if plan.project(id, &client, dir, source).is_none() {
@@ -704,6 +773,23 @@ pub fn preview<T: Transport>(
     {
         return None;
     }
+    // One decision per moved logical thread. Do not expose unselected
+    // project IDs, and never suggest independent remove/add operations.
+    plan.actions.retain_mut(|row| {
+        let Some(thread) = row["threadId"].as_str() else {
+            return true;
+        };
+        let Some(target) = plan.moves.get(thread) else {
+            return true;
+        };
+        if row["projectId"] != *target {
+            return false;
+        }
+        let both = plan.prior.get(thread).is_some_and(|old| ids.contains(old));
+        row["action"] = json!("pause");
+        row["reason"] = json!(if both { "moveReview" } else { "moveNeedsBoth" });
+        true
+    });
     let ok = plan.failures.is_empty();
     plan.actions.extend(plan.failures);
     let pending: Vec<_> = known.difference(&policy.state.authorized).collect();

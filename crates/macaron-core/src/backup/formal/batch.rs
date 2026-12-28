@@ -55,9 +55,7 @@ impl Context<'_> {
         ))
     }
     fn move_key(&self, thread: &str) -> String {
-        tag(self.key, thread.as_bytes())
-            .map(|b| format!("{b:02x}"))
-            .concat()
+        super::move_key(self.key, thread)
     }
     fn retry(
         &self,

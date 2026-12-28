@@ -91,6 +91,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                     _ => "暂停",
                 };
                 let why = match action["reason"].as_str() {
+                    Some("moveNeedsBoth") => "移动涉及未核实的原项目，需同时选择",
+                    Some("moveReview") => "跨项目移动需整体复核",
                     Some("dependencyReview") => "需复核关联来源，不自动扩大范围",
                     Some("mappingRequired") => "需先确认项目映射",
                     Some("noCommonVersion") => "缺少共同版本",
