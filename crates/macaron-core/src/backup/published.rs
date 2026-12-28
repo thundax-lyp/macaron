@@ -371,13 +371,18 @@ impl<'a> Published<'a> {
         Ok(entries)
     }
 
+    pub(super) fn search_source(&self) -> (&str, &str, uuid::Uuid) {
+        (self.scope.dataset, self.scope.sync_id, self.scope.device)
+    }
+
     // One pinned catalog and manifest per search page. The caller buffers its
     // response until the final head and permission checks have succeeded.
     pub(super) fn search_members(
         &self,
         snapshot: &str,
         only: Option<&str>,
-        mut visit: impl FnMut(&str, History) -> Option<()>,
+        compare: bool,
+        mut visit: impl FnMut(&str, Option<[u8; 32]>, History) -> Option<()>,
     ) -> Option<(String, bool)> {
         let thread = only.or_else(|| self.scope.threads.first().copied())?;
         self.check(thread).ok()?;
@@ -409,6 +414,11 @@ impl<'a> Published<'a> {
             let id = member.thread.clone();
             let info = member.info.clone();
             let updated_at = member.updated_at.filter(|&s| displayable(s));
+            let original = if compare {
+                member.original.clone()
+            } else {
+                None
+            };
             let grant = member_grant(&version, member);
             self.check(&id).ok()?;
             let Some(reading) = self
@@ -421,8 +431,22 @@ impl<'a> Published<'a> {
             visible = true;
             digest.update((id.len() as u64).to_be_bytes());
             digest.update(id.as_bytes());
+            // A device-local business tag cannot establish cross-device equality.
+            // Use the existing original seal only for a complete, verified reading.
+            let proof = original
+                .filter(|o| {
+                    !reading.masked
+                        && pinned.skipped == 0
+                        && info.turns.is_some()
+                        && o.verified_media(&reading.records).is_some()
+                })
+                .and_then(|o| {
+                    let bytes = serde_json::to_vec(&(&pinned.project, &info, o)).ok()?;
+                    Some(ObjectRef::seal(&bytes).sha256)
+                });
             visit(
                 &id,
+                proof,
                 History {
                     info,
                     updated_at,

@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[跨项目检索开发验证](#28-2026-12-28-跨项目检索开发验证)仅作分层补证，不变更验收结论。
+
 [LV01 本轮实测](#lv01-macos-2026-12-25)，双平台验收受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
@@ -382,3 +384,36 @@ pnpm run ci 退出 0，Rust 209 通过、8 忽略、5 个零测试目标，TypeS
 QRY-03-01 每页 1 条，续页字节连续，跨版或改页长拒绝，原游标仍指旧版。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
+
+## 28. 2026-12-28 跨项目检索开发验证
+
+### 版本与验证条件
+
+QRY-03 跨授权项目检索并区分同一会话的多个版本，TEST-27、TEST-28 开发层。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0、明文 Local。基线 712a608443dff5f49220431baf7145ec274a385f 加未提交代码。按 Git 差异（仅 crates）后接新增 aggregate.rs、search_groups.rs 文件原文的顺序，SHA256 为 7fb550529619e9741b803891dbcb57d988cc56be1bfe9e5fd3beba5a1489161c。
+
+### 执行与复跑
+
+隔离临时 CODEX_HOME。进入 crates 执行 `cargo test --locked -p macaron-core --test backup search_groups`，初测 2 通过，29 过滤。补充数据集和许可代次反例后执行同命令去掉 search_groups，31 通过、0 失败、0 忽略，含前两项。根目录 `pnpm check:rust` 退出 0。每次运行新建合成设备及存储，不复用上轮数据。
+
+### 逐项实测与读回
+
+[Core 用例](../../../crates/macaron-core/tests/backup/search_groups.rs)直接发布合成历史并重新打开 Local。下列结果只针对调用方提供的固定视图。
+
+| 场景 | 预期与实测 | 边界 |
+|---|---|---|
+| QRY-02-01 | alpha 和 beta 各一条，limit 1，依次返回 alpha、beta。限定 alpha 后不含 beta，无续页 | 未经过双项目 CLI 授权 |
+| QRY-03-01 | 第一页后向 beta 发布新版，旧输入续页仍为 needle old，替换快照拒读。查询前后两库文件逐字节相同 | 调用方仍需跨请求固定来源集合 |
+| QRY-03-02 | 两设备同一会话的已验证原文返回 1 版、2 来源，逐项核对来源与快照。分叉返回 2 版，按快照核对 needle fork 和 needle shared。去掉原文证明后相同片段分列 2 版，均为 unknown | 未选主，未验证跨设备附件 |
+| QRY-04-01 | 缩减范围、更换代次、混入其他数据集或回调拒读均无结果对象，未返回计数 | 仅 Core 反例，未验证 SEL-03 实际撤权 |
+
+### 单来源入口与失败复跑
+
+根目录执行 `pnpm test:extended data_rpc::independent`。首次在新增模块尚未写完时构建失败，0 项执行。模块补齐后第二次构建成功，缺少 LA03_CODEX，0 项执行。第三次指定本机官方 darwin-arm64 原生 codex 0.180.0 绝对路径为 LA03_CODEX，退出 0，1 项通过、0 失败，11341 ms。使用[独立客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs)、隔离 HOME 和 CODEX_HOME、官方 App Server RPC、合成回答与图片、临时 Local 和本机业务 RPC。
+
+QRY-03-01 单项目旧版首条截断，发布新版、重开服务、移走源目录后续读旧页，起点等于上一条终点，换快照拒读。CLI 与 thread/search 的 data 相同，旧版 QRY_ONE 命中 1 条、QRY_TWO 为 0，新版 QRY_TWO 命中 1 条，逐版核对 snapshotId、versionId 和片段。按旧、新、旧顺序拼页，三次均找到预置图片摘要与工具结果，仅新版含追加内容。两版复用同一张图片，未证明不同图片跨来源分离。
+
+### 限制与复验
+
+待 SEL-03 通知后接入 CLI 和业务 RPC 的多来源选择与续页，补两个已归档项目断源、各版独立附件、实际撤权无计数泄露。按 SYN-03 合入顺序补选主对照。未执行全量 CI 或正式验收。
+
+独立部分提交前在根目录以临时 CODEX_HOME 运行 pnpm check:rust、pnpm build:rust、pnpm test:rust，均退出 0。工作区 267 通过、0 失败、84 忽略，含上述 Core 子集。零执行 5 个目标为 app-server 库、CLI 主程序及三个 Doc-tests。忽略项仅定向补跑上述独立客户端，未覆盖全部宿主与后端。

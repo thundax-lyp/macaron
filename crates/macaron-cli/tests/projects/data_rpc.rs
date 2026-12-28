@@ -549,6 +549,26 @@ fn independent() {
             .len(),
         2
     );
+    for (snap, term, expected) in [
+        (old, "QRY_ONE", true),
+        (old, "QRY_TWO", false),
+        (new, "QRY_TWO", true),
+    ] {
+        let page = run(&["thread", "search", term, "--snapshot", snap], 0);
+        assert_eq!(
+            page["data"],
+            w.call("thread/search", json!({"snapshot":snap,"searchTerm":term}))["data"]
+        );
+        let hits = page["data"]["items"].as_array().unwrap();
+        assert_eq!(hits.len(), usize::from(expected));
+        if expected {
+            assert_eq!(hits[0]["threadId"], ids[0]);
+            let version = &hits[0]["versions"][0];
+            assert_eq!(version["snapshotId"], snap);
+            assert_eq!(version["versionId"], snap);
+            assert!(text(&version["snippet"]).contains(term));
+        }
+    }
     let mut old_cursor = Value::Null;
     for snap in [old, new, old] {
         let threads = w.call("Threads", json!({"snapshot":snap}));

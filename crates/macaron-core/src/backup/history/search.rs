@@ -63,20 +63,20 @@ fn snippet(text: &str, start: usize) -> &str {
 }
 
 #[derive(Default)]
-struct Results {
-    items: Vec<Value>,
-    bytes: usize,
-    budget: usize,
-    skip: usize,
-    limit: usize,
-    more: bool,
-    unknown: bool,
-    degraded: bool,
-    unavailable: bool,
-    oversized: bool,
+pub(super) struct Results {
+    pub(super) items: Vec<Value>,
+    pub(super) bytes: usize,
+    pub(super) budget: usize,
+    pub(super) skip: usize,
+    pub(super) limit: usize,
+    pub(super) more: bool,
+    pub(super) unknown: bool,
+    pub(super) degraded: bool,
+    pub(super) unavailable: bool,
+    pub(super) oversized: bool,
 }
 impl Results {
-    fn push(&mut self, row: impl FnOnce() -> Value) {
+    pub(super) fn push(&mut self, row: impl FnOnce() -> Value) {
         if self.skip > 0 {
             self.skip -= 1;
             return;
@@ -149,87 +149,17 @@ pub fn search(
         skip: offset,
         ..Default::default()
     };
-    let needle: String = term.chars().default_case_fold().collect();
-    let (members, unavailable) = view.search_members(snapshot, only, |id, raw| {
-        let records = &raw.reading.records;
-        let times: Vec<_> = records.iter().map(|r| message_time(&r.event)).collect();
-        let projection = crate::segments::project(id, records);
-        let Some(opened) = display(raw, id) else {
-            out.unavailable = true;
-            return Some(());
-        };
-        out.degraded |= !opened.reading.degraded.is_empty();
-        let mut order = HashMap::new();
-        if let Some(turns) = &opened.info.turns {
-            for t in turns {
-                order.insert(t.id.as_str(), order.len());
-            }
-        } else {
-            for r in &opened.reading.records {
-                let n = order.len();
-                order.entry(r.event["turnId"].as_str()?).or_insert(n);
-            }
-        }
-        let jump_scope = jump(sync, &device.to_string(), id, snapshot, epoch);
-        let mut found = false;
-        for line in projection
-            .bytes
-            .split(|b| *b == b'\n')
-            .filter(|l| !l.is_empty())
-        {
-            let msg: Value = serde_json::from_slice(line).ok()?;
-            let time = *times.get(msg["recordIndex"].as_u64()? as usize)?;
-            if req.since.is_some() || req.until.is_some() {
-                let Some(t) = time else {
-                    out.unknown = true;
-                    continue;
-                };
-                if req.since.is_some_and(|s| t < s) || req.until.is_some_and(|u| t >= u) {
-                    continue;
-                }
-            }
-            if found {
-                continue;
-            }
-            let text = msg["text"].as_str()?;
-            let index = order
-                .len()
-                .checked_sub(1 + *order.get(msg["turnId"].as_str()?)?)?;
-            // Reserve room for the escaped snippet and cursor. A partial
-            // locator cannot be used to navigate, so never truncate it or
-            // count it toward the offset, even when resuming a later page.
-            let locator_size=if only.is_some(){
-                msg["turnId"].to_string().len()+msg["itemId"].to_string().len()
-            }else{json!(id).to_string().len()};
-            // An occurrence has at most 192 snippet bytes (6x escaped),
-            // fixed keys, numeric fields, timestamp and a bounded jump token.
-            if locator_size>40000 || (only.is_some() && locator_size + 1600 > budget) {
-                out.oversized |= hits(text,&needle).next().is_some();
-                continue;
-            }
-            if out.more{continue}
-            for (n, start) in hits(text, &needle).enumerate() {
-                let excerpt = snippet(text, start);
-                if only.is_none() {
-                    let full=opened.info.title.as_deref().or(opened.info.name.as_deref());
-                    let title=full.map(|s| &s[..s.floor_char_boundary(512)]);
-                    out.push(||json!({"threadId":id,"projectId":sync,"title":title,"titleTruncated":title!=full,
-                        "updatedAt":updated(opened.updated_at).map(utc),"snippet":excerpt,
-                        "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]}));
-                    found = true;
-                    break;
-                }
-                out.push(||json!({"turnId":msg["turnId"],"itemId":msg["itemId"],"timestamp":time.map(utc),
-                    "recordIndex":msg["recordIndex"],"occurrence":n,"byteStart":start,"snippet":excerpt,
-                    "turnCursor":format!("jump-{}",cursor(&jump_scope,index,0))}));
-                if out.more {
-                    break;
-                }
-            }
-        }
-        Some(())
-    })?;
-    out.unavailable |= unavailable;
+    let members = Scan {
+        req,
+        view,
+        sync,
+        device,
+        epoch,
+        snapshot,
+        only,
+        term,
+    }
+    .run(&mut out, None)?;
     let scope = json!([
         "search-v5",
         config,
@@ -277,4 +207,121 @@ pub fn search(
         report["results"] = json!([{"projectId":sync,"success":false,"error":report["error"]}]);
     }
     Some(report)
+}
+
+pub(super) struct Scan<'a> {
+    pub req: &'a Request<'a>,
+    pub view: &'a Published<'a>,
+    pub sync: &'a str,
+    pub device: Uuid,
+    pub epoch: Option<Uuid>,
+    pub snapshot: &'a str,
+    pub only: Option<&'a str>,
+    pub term: &'a str,
+}
+impl Scan<'_> {
+    pub(super) fn run(
+        self,
+        out: &mut Results,
+        mut groups: Option<&mut super::aggregate::Groups>,
+    ) -> Option<String> {
+        let Self {
+            req,
+            view,
+            sync,
+            device,
+            epoch,
+            snapshot,
+            only,
+            term,
+        } = self;
+        let budget = out.budget;
+        let needle: String = term.chars().default_case_fold().collect();
+        let (members, unavailable) = view.search_members(snapshot, only, groups.is_some(), |id, identity, raw| {
+            let records = &raw.reading.records;
+            let times: Vec<_> = records.iter().map(|r| message_time(&r.event)).collect();
+            let projection = crate::segments::project(id, records);
+            let Some(opened) = display(raw, id) else {
+                out.unavailable = true;
+                return Some(());
+            };
+            out.degraded |= !opened.reading.degraded.is_empty();
+            let mut order = HashMap::new();
+            if let Some(turns) = &opened.info.turns {
+                for t in turns {
+                    order.insert(t.id.as_str(), order.len());
+                }
+            } else {
+                for r in &opened.reading.records {
+                    let n = order.len();
+                    order.entry(r.event["turnId"].as_str()?).or_insert(n);
+                }
+            }
+            let jump_scope = jump(sync, &device.to_string(), id, snapshot, epoch);
+            let mut found = false;
+            for line in projection
+                .bytes
+                .split(|b| *b == b'\n')
+                .filter(|l| !l.is_empty())
+            {
+                let msg: Value = serde_json::from_slice(line).ok()?;
+                let time = *times.get(msg["recordIndex"].as_u64()? as usize)?;
+                if req.since.is_some() || req.until.is_some() {
+                    let Some(t) = time else {
+                        out.unknown = true;
+                        continue;
+                    };
+                    if req.since.is_some_and(|s| t < s) || req.until.is_some_and(|u| t >= u) {
+                        continue;
+                    }
+                }
+                if found {
+                    continue;
+                }
+                let text = msg["text"].as_str()?;
+                let index = order
+                    .len()
+                    .checked_sub(1 + *order.get(msg["turnId"].as_str()?)?)?;
+                // Reserve room for the escaped snippet and cursor. A partial
+                // locator cannot be used to navigate, so never truncate it or
+                // count it toward the offset, even when resuming a later page.
+                let locator_size=if only.is_some(){
+                    msg["turnId"].to_string().len()+msg["itemId"].to_string().len()
+                }else{json!(id).to_string().len()};
+                // An occurrence has at most 192 snippet bytes (6x escaped),
+                // fixed keys, numeric fields, timestamp and a bounded jump token.
+                if locator_size>40000 || (only.is_some() && locator_size + 1600 > budget) {
+                    out.oversized |= hits(text,&needle).next().is_some();
+                    continue;
+                }
+                if out.more{continue}
+                for (n, start) in hits(text, &needle).enumerate() {
+                    let excerpt = snippet(text, start);
+                    if only.is_none() {
+                        let full=opened.info.title.as_deref().or(opened.info.name.as_deref());
+                        let title=full.map(|s| &s[..s.floor_char_boundary(512)]);
+                        let row = ||json!({"threadId":id,"projectId":sync,"title":title,"titleTruncated":title!=full,
+                            "updatedAt":updated(opened.updated_at).map(utc),"snippet":excerpt,
+                            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]});
+                        if let Some(g) = groups.as_deref_mut() {
+                            g.add(id, identity, row(), device);
+                        } else {
+                            out.push(row);
+                        }
+                        found = true;
+                        break;
+                    }
+                    out.push(||json!({"turnId":msg["turnId"],"itemId":msg["itemId"],"timestamp":time.map(utc),
+                        "recordIndex":msg["recordIndex"],"occurrence":n,"byteStart":start,"snippet":excerpt,
+                        "turnCursor":format!("jump-{}",cursor(&jump_scope,index,0))}));
+                    if out.more {
+                        break;
+                    }
+                }
+            }
+            Some(())
+        })?;
+        out.unavailable |= unavailable;
+        Some(members)
+    }
 }
