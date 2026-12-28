@@ -43,6 +43,8 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
                     | "thread items"
                     | "snapshot list"
                     | "thread list"
+                    | "thread search"
+                    | "thread occurrences"
             ) {
                 status = macaron_cli::archive::run(request)?;
                 return Ok(());

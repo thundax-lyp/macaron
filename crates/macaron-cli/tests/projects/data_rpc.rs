@@ -265,7 +265,7 @@ fn independent() {
         .unwrap();
     let digest = json!(ObjectRef::seal(&decoded));
     turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
-    let marker = base.join("QRY_NEVER");
+    let marker = base.join("NEVER_RUN");
     let probe = command_probe(&marker);
     let question = format!(
         "{probe}\n# QRY_ONE {} password=QRY_SECRET",
@@ -630,6 +630,106 @@ fn independent() {
         assert_eq!(joined.contains("QRY_TWO"), snap == new);
     }
     assert_eq!(w.call("Snapshots", json!({"project":projects[1]})), false);
+    let thread = text(&ids[0]);
+    let search = json!({"snapshot":new,"searchTerm":"qry_"});
+    let cli_search = run(&["thread", "search", "qry_", "--snapshot", new], 0);
+    assert_eq!(cli_search["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        w.call("thread/search", search.clone())["data"],
+        cli_search["data"]
+    );
+    for term in ["QRY_TOOL_OK", "QRY_SECRET", "B_PRIVATE", "absent"] {
+        assert_eq!(
+            w.call("Search", json!({"snapshot":new,"searchTerm":term}))["data"]["items"],
+            json!([])
+        );
+        assert_eq!(
+            run(&["thread", "search", term, "--snapshot", new], 0)["data"]["items"],
+            json!([])
+        );
+    }
+    assert_eq!(
+        w.call(
+            "Search",
+            json!({"snapshot":excluded,"searchTerm":"QRY_ONE"})
+        ),
+        false
+    );
+    assert_eq!(
+        w.call(
+            "Occurrences",
+            json!({"snapshot":new,"thread":ids[1],"searchTerm":"PRIVATE"})
+        ),
+        false
+    );
+    assert_eq!(
+        w.call(
+            "Search",
+            json!({"snapshot":new,"searchTerm":"qry","since":"2026-12-25","until":"2026-12-24"})
+        ),
+        false
+    );
+    let filtered = w.call(
+        "thread/search",
+        json!({"snapshotId":new,"searchTerm":"QRY_","since":"2000-01-01T00:00:00Z"}),
+    );
+    let code = if filtered["success"] == true { 0 } else { 1 };
+    assert_eq!(
+        filtered["data"],
+        run(
+            &[
+                "thread",
+                "search",
+                "QRY_",
+                "--snapshot",
+                new,
+                "--since",
+                "2000-01-01T00:00:00Z"
+            ],
+            code
+        )["data"]
+    );
+    let mut params = json!({"thread":thread,"snapshot":new,"searchTerm":"QRY_","limit":1});
+    let first = w.call("thread/searchOccurrences", params.clone());
+    let jump = text(&first["data"]["items"][0]["turnCursor"]);
+    let token = text(&first["data"]["nextCursor"]);
+    assert_eq!(first["data"]["items"][0]["turnId"], *tid);
+    assert_eq!(first["data"]["items"][0]["itemId"], native[0]["id"]);
+    params["cursor"] = json!(token);
+    let second = w.call("Occurrences", params.clone());
+    let resume = [
+        "thread",
+        "occurrences",
+        thread,
+        "QRY_",
+        "--snapshot",
+        new,
+        "--limit",
+        "1",
+        "--cursor",
+        token,
+    ];
+    assert_eq!(second["data"], run(&resume, 0)["data"]);
+    assert!(second["data"]["items"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("QRY_TWO"));
+    assert!(second["data"]["nextCursor"].is_null());
+    let jump_params = json!({"thread":thread,"snapshot":new,"cursor":jump});
+    let turns = [
+        "thread",
+        "turns",
+        thread,
+        "--snapshot",
+        new,
+        "--cursor",
+        jump,
+    ];
+    assert_eq!(
+        w.call("Turns", jump_params.clone())["data"]["items"][0]["turnId"],
+        *tid
+    );
+    assert_eq!(run(&turns, 0)["data"]["items"][0]["turnId"], *tid);
     let revoke = ["backup", "--project", sync, "--offline-read", "revoke"];
     let q = run(&revoke, 1);
     let revocation = answer(&q, 0, "revoke");
@@ -640,6 +740,20 @@ fn independent() {
     fs::rename(base.join("removed"), &source).unwrap();
     assert_eq!(w.call(preview, pin.clone()), false);
     fs::rename(&source, base.join("removed")).unwrap();
+    let denied = || {
+        for args in [
+            &resume[..],
+            &turns[..],
+            &["thread", "search", "qry_", "--snapshot", new],
+        ] {
+            let failure = run(args, 1);
+            assert!(failure.get("data").is_none() && !failure.to_string().contains("QRY_ONE"));
+        }
+    };
+    denied();
+    assert_eq!(w.call("Search", search), false);
+    assert_eq!(w.call("Occurrences", params.clone()), false);
+    assert_eq!(w.call("Turns", jump_params.clone()), false);
     assert_eq!(w.call("Items", old_cursor), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(files(&target), saved);
@@ -649,6 +763,15 @@ fn independent() {
     let mut args = grant.to_vec();
     args.extend(["--confirm", &permission]);
     run(&args, 0);
+    assert_eq!(w.call("Occurrences", params), false);
+    assert_eq!(w.call("Turns", jump_params), false);
+    for args in [&resume[..], &turns[..]] {
+        assert!(run(args, 1).get("data").is_none());
+    }
+    assert_eq!(
+        run(&["thread", "search", "qry_", "--snapshot", new], 0)["success"],
+        true
+    );
     assert_eq!(w.call("Items", continuation), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(run(&["snapshot", "list"], 0)["success"], true);

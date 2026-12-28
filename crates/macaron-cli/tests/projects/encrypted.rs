@@ -309,6 +309,18 @@ fn encrypted_restart() {
     let yes = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
     let media = a.vault(&[&backup[..], &["--confirm", &yes]].concat(), "recovery", 0);
     let media_id = text(&media["data"]["snapshotId"]);
+    let occurrence=["thread","occurrences",text(&id),"_RST","--snapshot",media_id,"--limit","1"];
+    let first=a.vault(&[&occurrence[..],&["--unlock"]].concat(),"recovery",0);
+    let next=text(&first["data"]["nextCursor"]);
+    let jump=text(&first["data"]["items"][0]["turnCursor"]);
+    let resume=[&occurrence[..],&["--cursor",next]].concat();
+    let second=a.vault(&[&resume[..],&["--unlock"]].concat(),"recovery",0);
+    assert_eq!(second["data"]["items"][0]["snippet"],"MEDIA_RST");
+    for args in [&resume[..],&["thread","turns",text(&id),"--snapshot",media_id,"--cursor",jump],
+        &["thread","search","_RST","--snapshot",media_id]]{
+        let denied=a.vault(args,"locked",1);
+        assert!(denied.get("data").is_none()&&!denied.to_string().contains("_RST"));
+    }
     let before = files(&repo);
     a.vault(
         &["auto-cycle", repo.to_str().unwrap(), text(&id), media_id],

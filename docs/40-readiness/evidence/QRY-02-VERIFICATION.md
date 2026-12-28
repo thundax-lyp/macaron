@@ -1,0 +1,63 @@
+# QRY-02 历史命中集合开发验证
+
+[需求](../../10-requirements/REQUIREMENTS.md#req-qry-02) · [验收矩阵](../ACCEPTANCE-MATRIX.md#qry-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+本轮限 macOS 单项目 Local 固定快照。开发判定见[逐项实测](#逐项实测)。正式验收受阻，未覆盖 QRY-02-01 的多来源合并、Skill、模型转交、其他平台及真实用户数据。
+
+| 场景编号 | 适用条件 | 验收状态 | 本轮证据 | 剩余缺口 |
+|---|---|---|---|---|
+| [QRY-02-02](../ACCEPTANCE-MATRIX.md#qry-02-02) | CLI 与本机数据 RPC | 受阻 | [正文与定位](#逐项实测) | Skill 及跨来源覆盖 |
+| [QRY-02-03](../ACCEPTANCE-MATRIX.md#qry-02-03) | 固定时刻合成样本 | 受阻 | [跨日](#逐项实测) | 正式候选 |
+| [QRY-02-04](../ACCEPTANCE-MATRIX.md#qry-02-04) | 区间与续页 | 受阻 | [边界](#逐项实测) | 多平台日期换算 |
+| [QRY-02-05](../ACCEPTANCE-MATRIX.md#qry-02-05) | 回查及缺时间 | 受阻 | [时间缺口](#逐项实测) | 旧版真实归档兼容 |
+| [QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) | 撤权和重新授权 | 受阻 | [权限](#逐项实测) | 异设备与附件 |
+| [QRY-04-02](../ACCEPTANCE-MATRIX.md#qry-04-02) | 加密 Local CLI | 受阻 | [锁库](#逐项实测) | 模型入口及系统钥匙串 |
+| [ENT-02-02](../ACCEPTANCE-MATRIX.md#ent-02-02) | 空结果 | 受阻 | [退出状态](#逐项实测) | 恢复、同步另验 |
+
+## 2. 2026-12-28 固定快照开发验证
+
+### 版本与验证条件
+
+- 基线 `fdd2bed892b875b070f664ef63356fb3dd58cf0a`，含本轮实现和测试的 Git 树 `c88a23cc9dca4a3a0e256c6d557476d5faee4d5a`（未含本轮文档）。构建后 debug macaron SHA-256 为 `741504b162c83163c78e251147bc0a55c2c59c054b42244f389e25470c822d76`。
+- macOS 26.5.1 arm64，Rust/Cargo 1.99.1，Node 24.24.0，pnpm 12.15.0。关联 TEST-27～30 与 TEST-02。主测为本机业务 RPC，CLI 和加密分派补证。每例独立临时 HOME、CODEX_HOME、项目与 Local 仓库，结束后删除样本。
+- A 为[归档 CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，受控 stdio 应答固定两轮、时间乱序，另有两会话无时间样本。B 为[官方宿主与数据连接](../../../crates/macaron-cli/tests/projects/data_rpc.rs)，官方原生 Codex 0.180.0 App Server stdio，回环模型、两个项目、真实工具调用。C 为[加密重开](../../../crates/macaron-cli/tests/projects/encrypted.rs)，官方宿主及隔离内存凭证后端，子进程调用 CLI dispatch。
+- A 以预设原问答、时间、UTF-8 位置为基准。B 先用官方 thread/read 查原始轮次、条目、工具输出，再对照备份。停源后移走来源目录，CLI 由 sandbox-exec 禁止网络、读原来源路径与写目标。数据连接独立检查令牌、项目和阅读许可。
+
+### 执行与复跑
+
+在仓库根目录设置临时空 CODEX_HOME 和指向 0.180.0 原生程序的 LA03_CODEX。按顺序运行以下命令，专项使用同一构建，两个过滤词分别对应 B、C。
+
+```sh
+pnpm check:rust
+pnpm build:rust
+pnpm test:rust
+(cd crates && cargo test --locked -p macaron-cli --test projects -- --ignored data_rpc::independent encrypted::encrypted_restart)
+pnpm check:ts
+pnpm build:ts
+pnpm test:ts
+pnpm check:repo
+```
+
+初轮编译修正 JSON 宏表达式、迭代器生命周期及毫秒整数字面量。A 首轮两例失败，模拟宿主未按第二次扫描倒序返回，且检索词也命中了遮盖字段名。校正应答顺序和样本后分别复跑通过。B 首轮断源子进程返回 71，原因未确认，C 通过。去除路径探针中与正文重合的检索词后，B 单独复跑通过。
+
+最终构建 Rust 检查、构建成功，常规 261 通过、0 失败、81 忽略。App Server 库和 CLI 二进制单元目标、三个文档目标各 0 测试。另选 B、C 两项专项，2 通过、0 失败、65 过滤，不折算其他忽略项。TypeScript 检查与构建成功，31 通过、0 失败、1 跳过。
+
+### 逐项实测
+
+| 场景与断言 | 预期与独立对照 | 实测与开发判定 |
+|---|---|---|
+| QRY-02-02 | A 标题、工具和问答分离。B 原消息各一处命中 | A 标题筛选命中会话 a，正文不命中标题，工具仅在 items 展开。B 的 thread/search 与 CLI 同为 1 个会话，thread/searchOccurrences 首条与官方轮次、条目 ID 一致，续页为第二问，无第三页。工具输出、遮盖值及另一项目正文均为空 |
+| QRY-02-03 | A 第一个轮次于 UTC 12 月 19 日 23:59:58 开始，消息在 20 日零点，更新在 22 日 | 20 日区间 list 为空，search 命中。按时间列轮次仅见后一轮，turnCursor 不带时间跳回 19 日原轮次 |
+| QRY-02-04 | 20 日 08:00 +08:00 至 21 日 00:00Z，起点计入、终点排除 | A 单边截至起点无命中，终点消息仅在相邻区间命中。每页 1 项依次为 before/q、after/a、after/a，字节位置 6、4、12。换词、区间或页长拒绝且无 data。B 逆序区间返回固定错误 |
+| QRY-02-05 | A 先出现 21 日消息，随后仍有 20 日消息。缺索引时间回查原消息 | 后续两次均可定位。仅有 startedAtMs 的消息命中。无时间样本加筛选时两命令退出 1，gaps 为 unknownTime，无筛选可读且 timestamp 为空。破坏派生索引后仍命中，messageIndexDegraded 为真 |
+| QRY-04-01 | B 排除原文版与未授权项目，检索后通过 CLI 撤权并重新授权 | 越界 RPC 固定错误。撤权后 CLI 搜索、逐次续页和跳转无 data，RPC 返回 -32000 且无 result。重授后旧续页和跳转仍被拒绝，新 CLI 搜索成功 |
+| QRY-04-02 | C 首次解锁后取得续页及跳转，重新锁库 | 解锁续页可见第二问。锁定子进程分别搜索、续页和跳转均退出 1，无 data 和样本标记 |
+| ENT-02-02 | B 无命中属于正常结果 | CLI 退出 0、success=true、items 为空，数据 RPC 同样为空 |
+
+### 写入与恢复读回
+
+A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件逐字节相同。B 以 Batch 重新确认发布版本，校验旧版和新版、撤权后目标文件不变、历史命令未执行。C 分别用新进程读取同一加密版本。本轮查询不触发恢复或源端写入。
+
+[Core](../../../crates/macaron-core/src/backup/history/search.rs) 在许可内重建与段验证一致的消息投影。只按问答做忽略大小写的字面子串匹配。结果覆盖本次授权快照，不证明宿主枚举完整。未实现流式直读索引，分页仍复核并扫描历史，大库性能未验证。非空新增或修改行按 Git 差异计，生产 429、测试 298，合计 727。
