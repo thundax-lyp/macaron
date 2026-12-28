@@ -6,6 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
+| SYN-04-01～03 | macOS arm64 Local 合成归档 | 受阻 | [开发验证](#5-2026-12-28-侧边归档开发验证)仅覆盖 Core 归档 | 待授权整合、真实入口及重启续聊 |
 | SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
 
 ## 2. 2026-12-24 B13 领域判定
@@ -112,3 +113,29 @@
 ### 限制与复验
 
 新增身份模块未改变本层输入契约。调用方仍须提供可信基版和转换凭据，正式验收待双端原生应用、协调持久化及重启续聊。
+
+## 5. 2026-12-28 侧边归档开发验证
+
+### 版本与验证条件
+
+基线 `712a608443dff5f49220431baf7145ec274a385f`，未提交工作区 `git diff -- crates | shasum -a 256` 为 `f8dfcccfdb472716b97384bbe2b42af9b537633a30c4fdc123069c2cc79ae5fc`。macOS arm64，Cargo 1.99.1，pnpm 12.15.0。使用临时 CODEX_HOME 和独立临时 Local 明文目录。合成共同祖先、A1、B1、B2 与异常版本。仅调用 [Core 测试](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，直接提供已打开的样本和模拟阅读有效性，未调用原生服务。
+
+### 执行与复跑
+
+在 crates 目录设置隔离的临时 CODEX_HOME，执行 `cargo test -p macaron-core --locked --lib backup::restore::single::tests`。首轮过滤 syn04 的 2 项通过，增加保存失败回归后两轮均 6 通过、0 失败、0 忽略、33 过滤，退出 0。含新增 3 项和原有 3 项，不累计轮次。每次重建样本，删除来源目录后重开接收存储。根目录 `pnpm run check:rust` 首轮报告多余单元表达式，修正后格式和编译通过，Clippy 退出 101，剩余 4 条 dead_code，涉及 comparable、Fork、proof、preserve 和 read_side。等待 SEL-03 后接入生产路径。
+
+### 逐项实测
+
+| 场景与断言 | 预期和独立读回 | 结果与定位 |
+|---|---|---|
+| SYN-02-02、SYN-04-01～03 分叉输入 | B1、B2 正反顺序和重复保存，反向保存 A1。移除来源后按版本重开，A 侧 2 条、B 侧 1 条，逐版核对首尾和轮数，主线程引用各自保留，逻辑引用一致 | 符合，exchange_and_reopen_without_source |
+| SYN-04-05 证据不足 | 同长改写祖先、遮盖相同、缺失继承信息均拒绝，未创建接收登记 | 符合，insufficient_evidence_and_failed_save |
+| SYN-04-02、05 保存失败 | 改写 B1 前缀或在计划后阻断接收目录，恢复目录后登记不变，B1 可读、B2 不可读。移除登记后再次查找失败 | 符合，prior_side_remains_after_changed_prefix_or_store_failure |
+
+### 限制
+
+尚未从真实授权范围定位主线和祖先。未验证 CLI、业务 RPC、官方 RPC 重启续聊、RST-04-03 回退再换机、跨端媒体转换、正式 Sync 协调记录或产品验收。当前遇到侧边登记时冻结原生写入。不得据此判定业务场景通过。
+
+更新 Readiness 和索引后，根目录 `pnpm check:repo` 退出 0，检查 3542 个本地链接，格式检查通过。`git diff --check` 退出 0。
+
+独立部分提交前补跑同一源码，临时 CODEX_HOME 下根目录 `pnpm build:rust`、`pnpm test:rust` 均退出 0。合计 268 通过、0 失败、84 忽略，5 组零测试。未运行扩展专项。上述 Clippy 缺口仍在。

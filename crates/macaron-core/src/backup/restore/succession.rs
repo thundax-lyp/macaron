@@ -27,6 +27,8 @@ pub(super) struct Route {
     derived: String,
     received: usize,
     local_slots: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sides: Vec<Value>,
     pub peer: Value,
     pub prior: Vec<Value>,
     pub base_owned: bool,
@@ -82,6 +84,7 @@ impl Restore<'_> {
             received: 0,
             local_slots: 0,
             derived: next(&v.snapshot),
+            sides: vec![],
             peer: Value::Null,
             prior: vec![],
             base_owned: false,
@@ -105,6 +108,7 @@ impl Restore<'_> {
         let mut found = HashSet::new();
         let mut chain = std::collections::BTreeMap::new();
         let mut received = std::collections::BTreeMap::new();
+        let mut sides = std::collections::BTreeMap::new();
         let mut exact = false;
         for path in entries {
             if let Some(index) = path
@@ -248,6 +252,30 @@ impl Restore<'_> {
             {
                 return None;
             }
+            if let Some(side) = saved.get("side") {
+                let slot = usize::try_from(side["slot"].as_u64()?).ok()?;
+                if !formal
+                    || absent(&scope).ok()?
+                    || saved["v"] != 2
+                    || saved["registered"] != true
+                    || saved["received"] != true
+                    || side["main"].as_str()?.is_empty()
+                    || side["logical"].as_str()?.is_empty()
+                    || side["ancestor"].as_str()?.len() != 64
+                    || ["created", "ready", "handed"]
+                        .iter()
+                        .any(|ext| absent(&path.with_extension(ext)).ok() != Some(true))
+                    || (snap == &v.snapshot
+                        && (package
+                            || a != association
+                            || saved["cross"] != cross
+                            || saved["turnHashes"] != *history))
+                    || sides.insert(slot, saved).is_some()
+                {
+                    return None;
+                }
+                continue;
+            }
             if saved["received"] == true
                 && received
                     .insert(old.generation, (a.clone(), saved["turnHashes"].clone()))
@@ -296,13 +324,30 @@ impl Restore<'_> {
             for (slot, (a, hashes)) in received.into_values().enumerate() {
                 verify_received(&store, &route.slot(slot), &a, &hashes)?;
             }
+            for (slot, saved) in sides {
+                if slot != route.received {
+                    return None;
+                }
+                let key = route.slot(slot);
+                let raw = store.get(&key).ok()?;
+                if json!(ObjectRef::seal(&raw)) != saved["side"]["manifest"] {
+                    return None;
+                }
+                verify_received(&store, &key, &saved["association"], &saved["turnHashes"])?;
+                route.sides.push(saved);
+                route.received += 1;
+            }
             if !matches!(
                 store.get(&route.slot(route.received)),
                 Err(Storage::Missing)
             ) {
                 return None;
             }
-        } else if route.received != 0 {
+        } else if route.received != 0 || !sides.is_empty() {
+            return None;
+        }
+        // Never consume a side receipt as a native handoff.
+        if !route.sides.is_empty() && (package || exact) {
             return None;
         }
         if (!exact || !route.peer.is_null()) && !chain.is_empty() {
@@ -474,7 +519,7 @@ fn archive(dir: &Path, create: bool) -> Option<Local> {
 
     Some(archive)
 }
-fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Option<()> {
+fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Option<Verified> {
     let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
     let thread = a[4].as_str()?;
     let raw = store.get(key).ok()?;
@@ -500,5 +545,230 @@ fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Optio
         head: ObjectRef::seal(&raw),
         selection: Value::Null,
     };
-    (history(&v)? == *hashes).then_some(())
+    (history(&v)? == *hashes).then_some(v)
+}
+
+// Inputs must be independently reopened under the current selection, including
+// the ancestor. OriginTurn is a locator, never a grant or proof by itself.
+fn comparable(v: &Verified) -> Option<Vec<String>> {
+    let records = v.data.native_candidate().ok()?;
+    v.member.original.as_ref()?.verified_media(records)?;
+    if v.member.masked != 0 || !v.data.degraded().is_empty() {
+        return None;
+    }
+    let mut iter = records.iter().peekable();
+    let mut result = vec![];
+    let mut ids = HashSet::new();
+    for turn in v.member.info.turns.as_ref()? {
+        if !ids.insert(&turn.id) {
+            return None;
+        }
+        let mut t = turn.clone();
+        t.inherited = None;
+        let mut group = vec![];
+        while iter.peek().is_some_and(|r| r.event["turnId"] == turn.id) {
+            let mut record = json!(iter.next()?);
+            if let Some(id) = record["event"].get_mut("threadId") {
+                if *id != v.member.thread {
+                    return None;
+                }
+                *id = Value::Null;
+            }
+            group.push(record);
+        }
+        if group.is_empty() {
+            return None;
+        }
+        result.push(digest(json!([t, group])));
+    }
+    (iter.next().is_none() && !result.is_empty()).then_some(result)
+}
+
+pub(super) struct Fork<'a> {
+    pub ancestor: &'a Verified,
+    pub main: &'a Verified,
+    pub incoming: &'a Verified,
+}
+
+impl Fork<'_> {
+    fn proof(&self) -> Option<Value> {
+        let base = self.ancestor;
+        let version = &base.proof.version;
+        let prefix = comparable(base)?;
+        let turns = base.member.info.turns.as_ref()?;
+        let check = |v: &Verified| {
+            let src = &v.proof.version;
+            let same = src.device == version.device
+                && src.dataset == version.dataset
+                && v.member.thread == base.member.thread;
+            if same
+                && (v.proof.generation <= base.proof.generation
+                    || v.proof.sync != base.proof.sync
+                    || v.proof.native != base.proof.native)
+            {
+                return None;
+            }
+            let hashes = comparable(v)?;
+            if !hashes.starts_with(&prefix) || hashes.len() <= prefix.len() {
+                return None;
+            }
+            let all = v.member.info.turns.as_ref()?;
+            for (t, old) in all.iter().zip(turns) {
+                let expected = if same {
+                    old.inherited.clone()
+                } else {
+                    Some(old.inherited.clone().unwrap_or_else(|| OriginTurn {
+                        dataset: version.dataset.clone(),
+                        device: version.device.clone(),
+                        snapshot: version.snapshot.clone(),
+                        thread: base.member.thread.clone(),
+                        turn: old.id.clone(),
+                    }))
+                };
+                if t.inherited != expected {
+                    return None;
+                }
+            }
+            if all[prefix.len()..].iter().any(|t| t.inherited.is_some()) {
+                return None;
+            }
+            Some(hashes)
+        };
+        let left = check(self.main)?;
+        let right = check(self.incoming)?;
+        if self.main.member.thread == self.incoming.member.thread
+            && self.main.proof.version.device == self.incoming.proof.version.device
+            && self.main.proof.version.dataset == self.incoming.proof.version.dataset
+        {
+            return None;
+        }
+        let from = left.iter().zip(&right).take_while(|(a, b)| a == b).count();
+        if crate::lineage::classify(prefix.len(), left.len(), right.len(), from).ok()?
+            != crate::lineage::Decision::KeepLocalAndRemoteSide
+        {
+            return None;
+        }
+        let logical = turns
+            .first()?
+            .inherited
+            .as_ref()
+            .map_or(&base.member.thread, |o| &o.thread);
+        Some(json!({"logical":logical,"main":self.main.member.thread,
+            "ancestor":digest(json!([base.proof,base.member.thread,prefix]))}))
+    }
+}
+
+impl Route {
+    // Caller holds the Restore locks and rechecks both selection and main
+    // before and after this operation. Never create a native attachment here.
+    pub(super) fn preserve(
+        &self,
+        dir: &Path,
+        fork: &Fork<'_>,
+        association: &Value,
+        cross: &str,
+        source: &Local,
+    ) -> Option<Value> {
+        let v = fork.incoming;
+        let ver = &v.proof.version;
+        let thread = &v.member.thread;
+        if association[0] != json!(v.proof)
+            || association[4] != *thread
+            || self.base != digest(json!(["single-v1", ver.dataset, thread]))
+        {
+            return None;
+        }
+        if !self.peer.is_null() || self.reverse {
+            return None;
+        }
+        let mut side = fork.proof()?;
+        let hashes = history(v)?;
+        for prior in &self.sides {
+            let old = &prior["side"];
+            if old["logical"] != side["logical"]
+                || old["main"] != side["main"]
+                || old["ancestor"] != side["ancestor"]
+            {
+                return None;
+            }
+            if prior["association"] != *association {
+                let before = prior["turnHashes"].as_array()?;
+                let after = hashes.as_array()?;
+                let generation = prior["association"][0]["generation"].as_u64()?;
+                match generation.cmp(&(v.proof.generation as u64)) {
+                    std::cmp::Ordering::Less
+                        if after.len() > before.len() && after.starts_with(before) => {}
+                    std::cmp::Ordering::Greater
+                        if before.len() > after.len() && before.starts_with(after) => {}
+                    _ => return None,
+                }
+            } else {
+                return (prior["cross"] == cross && prior["turnHashes"] == hashes)
+                    .then(|| prior.clone());
+            }
+        }
+        let objects = single::closure(source, &v.project, &v.member, &v.data)?;
+        let manifest = receive(dir, v, &objects)?;
+        side["slot"] = json!(self.received);
+        side["manifest"] = json!(ObjectRef::seal(&manifest));
+        let saved = json!({"v":2,"registered":true,"received":true,"side":side,
+            "turnHashes":hashes,"association":association,"cross":cross});
+        let key = Replica {
+            root: dir,
+            thread,
+            snapshot: &ver.snapshot,
+        }
+        .operation_key(ver);
+        let path = dir.join(format!("restore-{key}"));
+        absent(&path).ok()?.then_some(())?;
+        persist(&path.with_extension("scope"), &json!([ver, thread]))?;
+        self.reserve(&path, &saved, Some(manifest))?;
+        verify_received(
+            &archive(dir, false)?,
+            &self.slot(self.received),
+            association,
+            &hashes,
+        )?;
+        Some(saved)
+    }
+
+    pub(super) fn read_side(
+        &self,
+        dir: &Path,
+        association: &Value,
+        live: impl Fn() -> bool,
+    ) -> Option<(published::History, Value)> {
+        live().then_some(())?;
+        let saved = self
+            .sides
+            .iter()
+            .find(|s| s["association"] == *association)?;
+        let store = archive(dir, false)?;
+        let key = self.slot(saved["side"]["slot"].as_u64()?.try_into().ok()?);
+        if json!(ObjectRef::seal(&store.get(&key).ok()?)) != saved["side"]["manifest"] {
+            return None;
+        }
+        let v = verify_received(&store, &key, association, &saved["turnHashes"])?;
+        let (media, unindexed) = resources(&v, &store)?;
+        if unindexed {
+            return None;
+        }
+        let thread = &v.member.thread;
+        let grant = member_grant(&v.proof.version, v.member.clone());
+        let reading = crate::reader::read(&store, &grant.source, |_| {
+            live()
+                .then(|| grant.clone())
+                .ok_or(crate::reader::Access::Denied)
+        })
+        .ok()?;
+        let opened = history::display(
+            published::History {
+                info: v.member.info,
+                updated_at: v.member.updated_at,
+                reading,
+            },
+            thread,
+        )?;
+        live().then_some((opened, media))
+    }
 }

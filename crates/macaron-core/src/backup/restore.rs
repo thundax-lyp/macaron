@@ -1048,6 +1048,9 @@ impl Restore<'_> {
         let Some(route) = lookup() else {
             return Some(frozen());
         };
+        if !route.sides.is_empty() {
+            return Some(frozen());
+        }
         let peer = &route.peer;
         if !peer.is_null() {
             if !fresh {
