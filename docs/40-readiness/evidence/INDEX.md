@@ -46,6 +46,14 @@
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
 
+[配置内 Local 连续登记](RST-03-VERIFICATION.md#9-2026-12-28-配置内-local-连续登记) · RST-03-01～03、SEL-02-01/02，同库三版与双重丢失复验。
+
+[双重丢失与接收清单](RST-03-VERIFICATION.md#8-2026-12-28-双重丢失与接收清单) · RST-03-01～03、SEL-02-01/02、BKP-01-02，整合 #88 后的 macOS 开发复验。
+
+[中间版本回执缺失](RST-03-VERIFICATION.md#7-2026-12-28-中间版本回执缺失) · RST-03-01～03、SEL-02-01～02，macOS Local 三版双入口及独立会话对照。
+
+[归属错置复验](RST-03-VERIFICATION.md#6-2026-12-28-可解析的错误归属) · [回执缺失与会话隔离](RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [较新会话版本与旧目标](RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) · macOS Local 开发验证，覆盖 RST-03-01～03、SEL-02-01～02 和 BKP-01-02。
+
 [来源推进复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
 
 [发布身份与逐轮来源](RST-04-VERIFICATION.md#12-2026-12-27-发布身份与逐轮来源) · [三后端整合](RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) · [目标策略和缺图复验](RST-04-VERIFICATION.md#10-2026-12-27-目标策略和缺图复验) · [连续换机](RST-04-VERIFICATION.md#9-2026-12-27-连续换机) · macOS CLI 三个独立宿主，含 DEV-01、DEV-02、BND-03、MED-02 开发补证。

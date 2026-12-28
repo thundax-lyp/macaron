@@ -124,3 +124,78 @@ fn single_pack_binding_and_eligibility() {
     assert_eq!(checked.report()["queryOnly"], true);
     assert_eq!(checked.items, json!([]));
 }
+
+#[test]
+fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
+    let mut p = specimen();
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(Uuid::new_v4().to_string());
+    crate::local::create_dir(&dir).unwrap();
+    persist(
+        &dir.join("setup.json"),
+        &json!({"version":2,"dataset":Uuid::new_v4()}),
+    )
+    .unwrap();
+    let thread = &p.member.thread;
+    let key = digest(json!(["single-v1", p.proof.version.dataset, thread]));
+    let path = dir.join(format!("single-{key}"));
+    let old = json!([p.proof, {}, 1, 2, thread]);
+    let intent = json!({"association":old,"turnHashes":["A","B"],"sha256":"package"});
+    let id = Uuid::new_v4().to_string();
+    let ready = json!({"target":id,"payload":digest(json!([intent,id]))});
+    persist(&path, &intent).unwrap();
+    persist(&path.with_extension("created"), &json!(id)).unwrap();
+    persist(&path.with_extension("ready"), &ready).unwrap();
+    persist(
+        &path.with_extension(&p.proof.version.snapshot),
+        &json!([ready, "package"]),
+    )
+    .unwrap();
+    p.proof.generation += 1;
+    p.proof.version.snapshot = Uuid::new_v4().to_string();
+    let restore = Restore {
+        home: &dir,
+        host: &dir,
+        from_default: false,
+        map: &[],
+        replica: Replica {
+            root: &dir,
+            snapshot: &p.proof.version.snapshot,
+            thread,
+        },
+    };
+    let a = json!([p.proof, {}, 1, 2, thread]);
+    let check = |a: &Value, h: Value| restore.route(&dir, a, &h, "new", true);
+    let good = json!(["A", "B", "C"]);
+    let route = check(&a, good.clone()).unwrap();
+    assert_eq!(route.prior[0][0], id);
+    assert_ne!(route.key, key);
+    for h in [
+        json!(["A"]),
+        json!(["A", "B"]),
+        json!(["A", "C", "D"]),
+        json!(["B", "A", "C"]),
+    ] {
+        assert!(check(&a, h).is_none());
+    }
+    for field in ["device", "snapshot"] {
+        let mut changed = a.clone();
+        changed[0]["version"][field] = if field == "snapshot" {
+            old[0]["version"]["snapshot"].clone()
+        } else {
+            json!(Uuid::new_v4())
+        };
+        assert!(check(&changed, good.clone()).is_none());
+    }
+    let mut changed = a.clone();
+    changed[0]["generation"] = json!(1);
+    assert!(check(&changed, good.clone()).is_none());
+    changed = a.clone();
+    changed[2] = json!(42);
+    assert!(check(&changed, good.clone()).is_none());
+    std::fs::remove_file(path.with_extension("ready")).unwrap();
+    assert!(check(&a, good).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

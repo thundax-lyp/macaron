@@ -610,6 +610,33 @@ fn restart() {
     )
     .unwrap();
     fs::remove_file(base.with_extension("handed")).unwrap();
+    // A rewritten intent with its current registration still present is not
+    // a legacy handoff. Remove later additions to reproduce #62.
+    assert_eq!(c.run(&local, 1)["data"]["frozen"], true);
+    let records: Vec<_> = fs::read_dir(c.home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("confirmation-series-")
+        })
+        .collect();
+    assert_eq!(records.len(), 1);
+    fs::remove_file(records[0].path()).unwrap();
+    fs::remove_file(base.with_extension("scope")).unwrap();
+    assert_eq!(c.run(&local, 1)["data"]["frozen"], true);
+    let slots: Vec<_> = fs::read_dir(c.home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("confirmation-local-")
+        })
+        .collect();
+    assert_eq!(slots.len(), 1);
+    fs::remove_file(slots[0].path()).unwrap();
     let old_files = files_for_intent(&c.home);
     let old_result = c.confirm(&local, "restore");
     assert_eq!(old_result["data"]["association"], "legacyReadOnly");
@@ -1020,6 +1047,29 @@ fn files_for_intent(home: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>>
         .filter(|e| e.file_name().to_string_lossy().starts_with("restore-"))
         .map(|e| (e.path(), fs::read(e.path()).unwrap()))
         .collect()
+}
+
+fn assert_one_handoff(files: &std::collections::BTreeMap<PathBuf, Vec<u8>>, source: &Value) {
+    let path = files.keys().find(|p| p.extension().is_none()).unwrap();
+    let read =
+        |ext: &str| serde_json::from_slice::<Value>(&files[&path.with_extension(ext)]).unwrap();
+    let intent = read("");
+    let id = read("created");
+    let ready = read("ready");
+    assert_eq!(ready, json!([intent, id]));
+    assert_eq!(
+        read("handed"),
+        ObjectRef::seal(ready.to_string().as_bytes())
+            .sha256
+            .map(|x| format!("{x:02x}"))
+            .concat()
+    );
+    assert_eq!(intent["association"][4], *source);
+    assert_eq!(
+        read("scope"),
+        json!([intent["association"][0]["version"], source])
+    );
+    assert_eq!(files.len(), 5);
 }
 
 // All platforms: a live source may advance without replacing the selected version.
@@ -1620,7 +1670,7 @@ fn project_plan() {
     let allowed = row(&done, &independent);
     assert_eq!(allowed["prepared"], true);
     let intents = files_for_intent(&c.home);
-    assert_eq!(intents.len(), 4);
+    assert_one_handoff(&intents, &independent);
     assert_eq!(allowed["association"], "verified");
     let (_, reservation) = intents
         .iter()
@@ -2489,7 +2539,7 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     assert_eq!(done["prepared"], true);
     assert_eq!(done["association"], "verified");
     let receipts = files_for_intent(&b.home);
-    assert_eq!(receipts.len(), 4);
+    assert_one_handoff(&receipts, &eligible);
     let mut reopened = b.start();
     let actual = rpc(
         &mut reopened,
