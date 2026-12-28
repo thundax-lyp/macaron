@@ -66,13 +66,13 @@ impl Readable {
     }
 }
 
-fn selected<T>(
+fn selected(
     dir: &Path,
     rpc: Option<&[&str]>,
     req: &Request,
     fixed: Option<&str>,
-    render: impl FnOnce(&[SearchSnapshot]) -> Option<T>,
-) -> Option<T> {
+    render: impl FnOnce(&[SearchSnapshot]) -> Option<Value>,
+) -> Option<Value> {
     let state = State::load(dir, None)?;
     let policy = sources::Policy::load(dir)?;
     let own = policy.device();
@@ -129,6 +129,7 @@ fn selected<T>(
         ),
         _ => None,
     };
+    let authorized = || policy.current(dir) && State::load(dir, None).as_ref() == Some(&state);
     let mut heads = BTreeMap::new();
     let mut entries = vec![];
     let mut found = BTreeSet::new();
@@ -140,8 +141,7 @@ fn selected<T>(
         let (name, head, catalogs) = match branch(&store, dataset, device) {
             Ok(value) => value,
             Err(_) if fixed.is_some() => continue,
-            Err(Storage::Missing) if device == own => continue,
-            Err(_) => return None,
+            Err(_) => return authorized().then(|| json!({"success":false,"error":"无法核实所选来源的发布记录，检索范围不完整。请指定可用来源。"})),
         };
         let start = entries.len();
         for catalog in catalogs {
@@ -198,8 +198,7 @@ fn selected<T>(
     }
     pins.sort_by_key(|p| p.snapshot);
     let result = render(&pins)?;
-    (current() && policy.current(dir) && State::load(dir, None).as_ref() == Some(&state))
-        .then_some(result)
+    (current() && authorized()).then_some(result)
 }
 
 pub fn search(dir: &Path, rpc: Option<&[&str]>, req: &Request) -> Option<Value> {

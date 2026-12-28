@@ -1,3 +1,20 @@
+use macaron_core::{
+    assets::{Position, ReadFailure, Uploads},
+    backup,
+    capture::{History, Project, Verification, SOURCES},
+    identity::Device,
+    local::Local,
+    review_a::Decision,
+};
+struct Empty;
+impl Uploads for Empty {
+    fn authorized(&self, _: &Position, _: &str) -> bool {
+        false
+    }
+    fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
+        unreachable!()
+    }
+}
 use super::*;
 use crate::data_rpc::Wire;
 use macaron_app_server::{
@@ -197,7 +214,12 @@ fn archived_sources() {
         ),
         false
     );
-    let partial = restricted.call("thread/search", json!({"searchTerm":"CROSS_"}));
+    let incomplete = restricted.call("thread/search", json!({"searchTerm":"CROSS_"}));
+    assert!(text(&incomplete["error"]).contains("不完整") && incomplete.get("data").is_none());
+    let partial = restricted.call(
+        "thread/search",
+        json!({"searchTerm":"CROSS_","sourceDeviceIds":[uuid]}),
+    );
     assert_eq!(partial["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!partial.to_string().contains(&y));
     restricted.finish();
@@ -224,8 +246,8 @@ fn archived_sources() {
     let refreshed = b.run(&search, 0);
     assert!(refreshed.to_string().contains(text(&new)));
     assert_eq!(refreshed["data"]["items"].as_array().unwrap().len(), 2);
-    let all = b.run(&search[..3], 0);
-    assert_eq!(all["data"]["items"], refreshed["data"]["items"]);
+    let incomplete = b.run(&search[..3], 1);
+    assert!(text(&incomplete["error"]).contains("不完整") && incomplete.get("data").is_none());
     let limited = b.run(&[&search[..], &["--project", &y]].concat(), 0);
     assert_eq!(limited["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!limited.to_string().contains(&x));
@@ -235,7 +257,7 @@ fn archived_sources() {
             &[&search[..], &["--project", &x, "--project", &y]].concat(),
             0
         )["data"]["items"],
-        all["data"]["items"]
+        refreshed["data"]["items"]
     );
     for (snap, has_new) in [(&old, false), (&new, true)] {
         let hits = b.run(
@@ -415,23 +437,6 @@ fn fixed_without_unrelated_source() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn long_page() {
-    use macaron_core::{
-        assets::{Position, ReadFailure, Uploads},
-        backup,
-        capture::{History, Project, Verification, SOURCES},
-        identity::Device,
-        local::Local,
-        review_a::Decision,
-    };
-    struct Empty;
-    impl Uploads for Empty {
-        fn authorized(&self, _: &Position, _: &str) -> bool {
-            false
-        }
-        fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
-            unreachable!()
-        }
-    }
     let tmp = Temp(rpc_temp());
     let (m, s, p, sync) = Machine::new(&tmp.0.join("reader"));
     drop(s);
@@ -562,4 +567,198 @@ fn long_page() {
     assert_eq!(failed["success"], false);
     assert!(failed["error"].is_string() && !failed.to_string().contains(&huge));
     w.finish();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn both_devices() {
+    let tmp = Temp(rpc_temp());
+    let (a, s, p, x) = Machine::new(&tmp.0.join("a"));
+    drop(s);
+    let (b, s, q, _) = Machine::new(&tmp.0.join("b"));
+    drop(s);
+    let device =
+        |m: &Machine| Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+    let da = device(&a);
+    let db = device(&b);
+    let own = da.source().id().to_string();
+    let peer = db.source().id().to_string();
+    let policy = backup::sources::Policy::load(&a.home.join(".macaron")).unwrap();
+    let one="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let two="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP49R8AAvYB+iHKH5cAAAAASUVORK5CYII=";
+    let publish = |d: &Device, native: &Value, root: &Path, prior, word: &str, png: &str| {
+        let branch = tmp.0.join(d.source().id().to_string());
+        if !branch.exists() {
+            private_dir(&branch)
+        }
+        let ids = ["a", "b"];
+        let sample=Project{metadata:json!({"id":native,"roots":[root]}), requested_sources:SOURCES,threads:ids.iter().map(|id|{
+ let item=json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word},{"type":"image","url":format!("data:image/png;base64,{png}")}]});
+ History{raw_entries:None,verification:Verification::BidirectionalPages,archived:Some(false),metadata:json!({"id":id,"projectId":native,"cwd":root}),turns:vec![json!({"id":"t","status":"completed","items":[item]})],entries:vec![vec![json!({"turnId":"t","item":item})]]}
+ }).collect()};
+        let req = backup::Request {
+            scope: backup::Scope {
+                dataset: policy.dataset(),
+                device: d.source().id(),
+                sync_id: &x,
+                native_project: text(native),
+                threads: &ids,
+            },
+            device: d,
+            destination: "synthetic",
+            comparison_key: &[if native == &p { 17 } else { 19 }; 32],
+            snapshot: Uuid::new_v4(),
+            expected: prior,
+        };
+        let snap = backup::publish(
+            &mut Local::open(&branch).unwrap(),
+            req,
+            &sample,
+            &mut Empty,
+            |_| true,
+            |_| Decision::Confirm,
+        )
+        .unwrap()
+        .version
+        .unwrap()
+        .snapshot;
+        for (file, data) in files(&branch) {
+            let path = a.store.join(file.file_name().unwrap());
+            if !path.exists()
+                || path
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("ref-")
+            {
+                fs::write(&path, data).unwrap();
+                mode(&path, 0o600)
+            }
+        }
+        snap
+    };
+    let remote = publish(&db, &q, &b.root, None, "duo same", one);
+    let fork = publish(&db, &q, &b.root, Some(1), "duo fork", two);
+    a.confirm(&["setup", "--authorize-device", &peer], "save");
+    a.confirm(
+        &["backup", "--project", &x, "--offline-read", "grant"],
+        "grant",
+    );
+    consent(&a, &a.store, &x, &peer);
+    let mut w = wire(&a, &a.store, std::slice::from_ref(&x), true);
+    let all = ["thread", "search", "duo", "--limit", "1"];
+    let params = json!({"searchTerm":"duo","limit":1});
+    let incomplete = |w: &mut Wire| {
+        for explicit in [false, true] {
+            let mut cmd = all.to_vec();
+            let mut args = params.clone();
+            if explicit {
+                cmd.extend(["--from", &own, "--from", &peer]);
+                args["sourceDeviceIds"] = json!([own, peer]);
+            }
+            let cli = a.run(&cmd, 1);
+            let rpc = w.call("thread/search", args);
+            assert!(text(&cli["error"]).contains("不完整"));
+            assert_eq!(rpc, json!({"success":false,"error":cli["error"]}));
+            assert!(cli.get("data").is_none());
+        }
+        let only = a.run(&[&all[..], &["--from", &peer]].concat(), 0);
+        let r = w.call(
+            "thread/search",
+            json!({"searchTerm":"duo","limit":1,"sourceDeviceIds":[peer]}),
+        );
+        assert_eq!(only["data"]["items"], r["data"]["items"]);
+        assert_eq!(
+            r["data"]["items"][0]["versions"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(
+            a.run(&["thread", "read", "a", "--snapshot", &remote], 0)["data"]["threadId"],
+            "a"
+        );
+    };
+    incomplete(&mut w);
+    let local = publish(&da, &p, &a.root, None, "duo same", one);
+    let page = a.run(&all, 0);
+    let other = w.call("thread/search", params.clone());
+    assert_eq!(page["data"]["items"], other["data"]["items"]);
+    let versions = page["data"]["items"][0]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    let digest = |png: &str| {
+        json!(ObjectRef::seal(
+            &base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).unwrap()
+        ))
+        .to_string()
+    };
+    for (snap, source, word, png, wrong, count) in [
+        (&local, &own, "duo same", one, two, 2),
+        (&remote, &peer, "duo same", one, two, 2),
+        (&fork, &peer, "duo fork", two, one, 1),
+    ] {
+        let v = versions
+            .iter()
+            .find(|v| text(&v["snippet"]).contains(word))
+            .unwrap();
+        let locations = v["locations"].as_array().unwrap();
+        assert_eq!(locations.len(), count);
+        assert!(locations.contains(&json!({"snapshotId":snap,"source":source,"projectId":x})));
+        let r = a.run(&["thread", "items", "a", "t", "--snapshot", snap], 0);
+        let item = &r["data"]["items"][0];
+        assert!(text(&item["content"]).contains(word));
+        let assets = item["assets"].to_string();
+        assert!(assets.contains(&digest(png)) && !assets.contains(&digest(wrong)));
+    }
+    let reference = files(&a.store)
+        .into_iter()
+        .find(|(path, data)| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("ref-")
+                && String::from_utf8_lossy(data).contains(&own)
+        })
+        .unwrap()
+        .0;
+    let moved = tmp.0.join("unavailable");
+    fs::rename(&reference, &moved).unwrap();
+    incomplete(&mut w);
+    fs::rename(&moved, &reference).unwrap();
+    assert_eq!(a.run(&all, 0), page);
+    a.confirm(&["setup", "--revoke-device", &peer], "save");
+    assert!(a
+        .run(
+            &[&all[..], &["--cursor", text(&page["data"]["nextCursor"])]].concat(),
+            1
+        )
+        .get("data")
+        .is_none());
+    assert_eq!(
+        w.call(
+            "thread/search",
+            json!({"searchTerm":"duo","limit":1,"cursor":other["data"]["nextCursor"]})
+        ),
+        false
+    );
+    let now = a.run(&all, 0);
+    let r = w.call("thread/search", params);
+    assert_eq!(now["data"]["items"], r["data"]["items"]);
+    for result in [now, r] {
+        let rows = result["data"]["items"][0]["versions"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]["locations"],
+            json!([{"snapshotId":local,"source":own,"projectId":x}])
+        );
+        assert_eq!(result["data"]["coverage"].as_array().unwrap().len(), 1);
+        for denied in [&peer, &remote, &fork, "duo fork"] {
+            assert!(!result.to_string().contains(denied))
+        }
+    }
+    assert!(a
+        .run(&["thread", "items", "a", "t", "--snapshot", &fork], 1)
+        .get("data")
+        .is_none());
+    w.finish()
 }
