@@ -724,12 +724,21 @@ fn association_key(version: &VersionRef, thread: &str) -> String {
 }
 
 // Dependency hints only. Do not reopen source data or grant restore authority.
-pub(super) fn dependency(created: &Path) -> Option<(String, String, String)> {
-    let base = created.with_extension("");
-    let target = read_setup(created).ok()?.as_str()?.to_owned();
+pub(super) fn dependency(base: &Path) -> Option<(String, String, String)> {
+    let target = read_setup(&base.with_extension("created"))
+        .ok()?
+        .as_str()?
+        .to_owned();
     Uuid::parse_str(&target).ok()?;
-    let intent = read_setup(&base).ok()?;
+    let intent = read_setup(base).ok()?;
     if read_setup(&base.with_extension("ready")).ok()? != json!([intent, target]) {
+        return None;
+    }
+    let handed = base.with_extension("handed");
+    if !absent(&handed).ok()?
+        && (intent.is_array()
+            || read_setup(&handed).ok()? != json!(digest(json!([intent, target]))))
+    {
         return None;
     }
     let association = if intent.is_array() {

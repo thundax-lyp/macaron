@@ -187,3 +187,11 @@ cargo test --locked -p macaron-cli --test projects -- sel03 offline::restore::re
 ```
 
 相对 a7c8cb5 新增生产 1291 行、测试 1143 行，共 2434 行。生产超估算 161 行、总计超 34 行，保留完整的故障和整合回归。
+
+## 14. 2026-12-28 关联回执缺失复验
+
+第十轮静态自审发现 7c9e7fe 仅以 created 为入口，无法拒绝缺失该回执的恢复记录。SEL-03、SYN-01 使用第 13 轮样本、环境和全部命令，crates 树 `35464bb613e17f8de4864bed75bc9829bdafb979`。CLI 与 projects 程序 SHA-256 分别为 `06611c8d9c31d8fc89618383e9d4e132fa087b1210d3ddaa8a60e73fe33aeaae`、`5eb7ddda8f3b2e421d00e15c8d37ce650b3a7681cf63e7f00d20a5289958ddb2`。
+
+restored_default_is_not_new 在合法旧数组和 v2 下分别移除 created、ready 或关联文件，六次 Default 单选预演按预期退出 1，changed=0，仅返回 observationFailed 暂停项。逐次独立读回配置、残余关联文件、Local 仓库及官方会话 ID 与归档状态均未变化，每次样本还原后比对完整关联文件。正常记录下的关联暂停和独立项目拟发布均与上轮一致。
+
+先运行第 13 轮两项专项，2 通过、83 过滤。再执行 Rust 与 TS 检查、构建、测试，全部退出 0。Rust 264 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 23 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1311 行、测试 1162 行，共 2473 行，生产超估算 181 行，总计超 73 行。

@@ -426,16 +426,27 @@ fn dependencies<T: Transport>(
     dataset: &str,
 ) -> Option<BTreeSet<String>> {
     let mut blocked = BTreeSet::new();
+    let mut records = BTreeSet::new();
+    let mut targets = BTreeSet::new();
     for entry in std::fs::read_dir(dir).ok()? {
         let path = entry.ok()?.path();
         if path.file_name()?.to_str()?.starts_with("restore-")
-            && path.extension().is_some_and(|e| e == "created")
+            && matches!(
+                path.extension().map(|e| e.to_str()).unwrap_or(Some("")),
+                Some("" | "created" | "ready" | "handed")
+            )
         {
-            let (origin, thread, target) = restore::dependency(&path)?;
-            blocked.insert(target);
-            if origin == dataset {
-                blocked.insert(thread);
-            }
+            records.insert(path.with_extension(""));
+        }
+    }
+    for base in records {
+        let (origin, thread, target) = restore::dependency(&base)?;
+        if !targets.insert(target.clone()) {
+            return None;
+        }
+        blocked.insert(target);
+        if origin == dataset {
+            blocked.insert(thread);
         }
     }
     for h in &p.threads {

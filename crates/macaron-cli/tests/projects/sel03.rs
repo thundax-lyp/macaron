@@ -582,6 +582,25 @@ fn restored_default_is_not_new() {
                 && threads == a.host_threads()
                 && files_before == files(&b.store)
         );
+        for missing in [base.with_extension("created"), ready.clone(), base.clone()] {
+            let bytes = fs::read(&missing).unwrap();
+            fs::remove_file(&missing).unwrap();
+            let damaged = files_for_intent(&a.home);
+            let failed = preview(&a, &["--project", "default"], 1);
+            assert_eq!(failed["changed"], 0);
+            assert_eq!(
+                failed["actions"],
+                json!([{"projectId":"default","action":"pause","reason":"observationFailed"}])
+            );
+            assert!(
+                damaged == files_for_intent(&a.home)
+                    && threads == a.host_threads()
+                    && files_before == files(&b.store)
+            );
+            fs::write(&missing, bytes).unwrap();
+            mode(&missing, 0o600);
+        }
+        assert!(before == files_for_intent(&a.home));
     }
     let mut invalid = v2.clone();
     invalid["v"] = json!(3);
