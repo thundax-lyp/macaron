@@ -1215,7 +1215,13 @@ impl Restore<'_> {
         {
             return Some(frozen());
         }
+        let trust_warning = "无法确认原生项目信任保持不变，已暂停该项并保留归档。请在 Codex 核对项目根和信任设置，或改用已授权的安全目录。";
         if p.proof.sync == directory::DEFAULT {
+            // Do not pin the first destination until the user can safely use it.
+            if fresh && !client.restore_trust_safe(&p.cwd) {
+                data["prepared"] = json!(false);
+                return Some(json!({"success":false,"data":data,"error":trust_warning}));
+            }
             let setup = &p.binding["setup"];
             let path = crate::setup::state_path(dir, setup, "default-target")?;
             if absent(&path).ok()? {
@@ -1253,6 +1259,10 @@ impl Restore<'_> {
                     json!({"success":false,"data":data,"error":"上下文容量超限，未创建线程。请核对预算、窗口和压缩阈值，或选择容量足够的模型。归档保留。"}),
                 );
             }
+            if !client.restore_trust_safe(&p.cwd) {
+                data["prepared"] = json!(false);
+                return Some(json!({"success":false,"data":data,"error":trust_warning}));
+            }
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
@@ -1279,7 +1289,8 @@ impl Restore<'_> {
                 {
                     return None;
                 }
-                if chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&checked)
+                if !client.restore_trust_safe(&p.cwd)
+                    || chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&checked)
                     || client
                         .restore_rpc(
                             "thread/inject_items",
@@ -1335,6 +1346,9 @@ impl Restore<'_> {
                 // Only acquire a writer for an explicitly confirmed unfinished handoff.
                 // notLoaded alone says nothing about writers in other processes.
                 if !fresh {
+                    if !client.restore_trust_safe(&p.cwd) {
+                        return Some(pause(trust_warning));
+                    }
                     let Ok(resumed) = client.restore_rpc(
                         "thread/resume",
                         json!({"threadId":id.0,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":p.binding["project"]["roots"]}),

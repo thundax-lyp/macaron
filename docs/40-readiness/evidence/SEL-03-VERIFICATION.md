@@ -107,3 +107,15 @@ cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independen
 ```
 
 CLI SHA-256 为 `9b4761a534b565be4d7bae894008af997dc7d856f7cb8c7036ad319af645b0d9`，projects 为 `b5b19864781b60938346b1d07ad861ff2c8cfa3cd49108e69399bcae49ca7790`。
+
+## 6. 2026-12-28 原生信任整合复验
+
+主线 `34406468c0d8b576b6e52933c318bf438200a451` 整合第 5 轮 `d456d47f2066a8637b01ff8abd36fb40b767ee1f`。共享测试入口同时保留 SEL-03 与原生信任用例。被测 crates 树 `ade8d2242ae6b0cc0c4014887c95396fed06b7bc`。环境、样本、预期、读回及验收限制见第 2～5 轮。CLI SHA-256 为 `099071f6c70114a70858065837b10d2ad33abb98f2da585cee8d6979d40d8949`，projects 为 `e1bdcf03bb1d9dd0158ee65713c4a5c6626c17c7a70795cf064808063d98e858`。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 和对应的 :ts 命令均退出 0。Rust 259 通过（含 1 项子进程），0 失败，96 忽略，零测试目标同第 2 轮。TypeScript 31 通过，Chromium 跳过 1 项。进入 crates 后执行下列专项。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independent offline::restore::project_plan offline::restore::scope::move_both offline::restore::scope::move_last_member_and_restore offline::restore::scope::default_trust_retry offline::restore::native_trust --ignored --test-threads=1
+```
+
+18 通过、0 失败、0 忽略、64 过滤。SEL-03 的 12 项及原有 4 项回归全部重新执行，实测同前表。另核对两条原生信任路径。native_trust 未放宽原生配置。default_trust_retry 拒绝未信任的首次目标后可换安全路径继续，未提前固定目标。仍未验证正式同步，未跑全套忽略专项。
