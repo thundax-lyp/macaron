@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
+[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)补齐晚版回执整组缺失、损坏隔离及加密包降级拒绝。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
 
 | 场景 | 已验证子集 | 缺口 |
 |---|---|---|
@@ -90,3 +90,21 @@ pnpm test:extended data_rpc::independent offline::restore::single::single_pack_v
 release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采集日志同为 11 通过，不重复累计。含独立业务 RPC 只读与 CLI 对照、部分项目、加密项目、媒体、批次同版去重、重启、重试和普通目录及已信任 Git 目录连续换机。新旧版样本在预览后由用户续写原线程，重新执行原确认退出 1，用户轮次、关联、接收归档和回执保留。文证与相对链接由 pnpm check:repo 检查。
 
 仅 macOS Local 开发层。独占结论限本轮官方多实例竞争，没有验证 Desktop、真实模型、跨平台、Git/S3 跨版本接收或全局外部写入者。未提供独立接收归档浏览入口，旧轮仅作为续聊上下文。旧回执缺少完整轮次证据时不跨版本推进。未解决分叉选主、删除传播和回传同步，正式验收仍受阻。
+
+## 5. 2026-12-28 回执缺失与会话隔离
+
+第 4 轮提交 `778762697b8ba225e22d94c77ee6661a078f85bf` 相对 `34406468c0d8b576b6e52933c318bf438200a451` 的全部变更经静态自审，发现晚版包关联漏查、无关会话被损坏记录阻断及加密晚版拒绝过晚。结束审查后修复并补测。沿用第 4 轮平台、隔离、样本、场景和命令。此次 crates 树为 `5662853c5da82df93ad57a7215cc1753a372eec1`，相对基线非空新增生产 549 行、测试 544 行。
+
+| 场景 | 对照与核验 |
+|---|---|
+| RST-03-03、SEL-02-01 | Local 早版接晚版包及反方向各一组。移走晚版入口整组本机文件，保留原生关联。两个入口分别重新请求确认并执行。新建前核对初版包键、当前快照派生包键及可重算的 Local 关联键，关联已存在则冻结。分别读回普通和归档列表、两目标 ID、轮次、附件和本机文件。列表可能不含零轮线程，另核对原 ID、唯一关联及没有新建意图 |
+| RST-03-01、RST-03-02 | 破坏晚版意图、移走意图后保留旁证、单独破坏归属文件。以可重算文件名的归属记录或意图识别会话。受影响项暂停，同项目独立会话可恢复且重试复用同一 ID。原会话新旧目标读回未变 |
+| RST-03-01、BKP-01-02 | 明文配置已接收早版，输入加密晚版。隔离 CLI 分派走合成凭证夹具，另以禁止建立连接的 Core 入口核对无答复和过期答复。预览前拒绝降级，无确认项，不重开宿主，不改变接收库、旧目标及配置 |
+
+开发中在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions offline::restore::restart offline::restore::retry_pinned_version_after_publication`，debug 3 通过。追加归属文件本身损坏的对照后，在根目录运行 pnpm check:rust、pnpm build:rust、pnpm test:rust，均退出 0。260 通过、0 失败、84 默认忽略、5 个零测试目标同第 4 轮。未修改超时阈值。
+
+在第 4 轮 pnpm test:extended 命令末尾追加 offline::restore::encrypted::encrypted_restart 和 offline::restore::encrypted::representation_sealed。13 个直接用例中 11 通过、2 失败，另有父用例启动的 encrypted::driver 通过。release projects SHA-256 为 fcc3398089d7ed602b4b2ff97b594916fac1c8453411262a95a240b223cdea8b。直接以该测试程序 --ignored --exact offline::restore::media_project offline::restore::project_plan 复现 2 失败，退出 101。restore.rs:2492、1623 原预期 4 份文件，实际为 5。新增的 scope 归属记录使原数量断言失效。
+
+仅调整 [项目恢复断言](../../../crates/macaron-cli/tests/projects/restore.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。第 4 轮业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
+
+限制沿用第 4 轮。归属和意图同时不可辨或旧格式无法证明归属时仍保守暂停。新建 Local 目标采用按版本可重算的关联键，历史随机键仍靠原回执复核。未证明历史随机键和本机全部旁证同时丢失时的恢复能力。

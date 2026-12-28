@@ -46,7 +46,7 @@
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
 
-[较新会话版本与旧目标](RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) · macOS Local 开发验证，覆盖 RST-03-01～03、SEL-02-01～02 和 BKP-01-02。
+[回执缺失与会话隔离](RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [较新会话版本与旧目标](RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) · macOS Local 开发验证，覆盖 RST-03-01～03、SEL-02-01～02 和 BKP-01-02。
 
 [来源推进复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
 

@@ -1022,6 +1022,29 @@ fn files_for_intent(home: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>>
         .collect()
 }
 
+fn assert_one_handoff(files: &std::collections::BTreeMap<PathBuf, Vec<u8>>, source: &Value) {
+    let path = files.keys().find(|p| p.extension().is_none()).unwrap();
+    let read =
+        |ext: &str| serde_json::from_slice::<Value>(&files[&path.with_extension(ext)]).unwrap();
+    let intent = read("");
+    let id = read("created");
+    let ready = read("ready");
+    assert_eq!(ready, json!([intent, id]));
+    assert_eq!(
+        read("handed"),
+        ObjectRef::seal(ready.to_string().as_bytes())
+            .sha256
+            .map(|x| format!("{x:02x}"))
+            .concat()
+    );
+    assert_eq!(intent["association"][4], *source);
+    assert_eq!(
+        read("scope"),
+        json!([intent["association"][0]["version"], source])
+    );
+    assert_eq!(files.len(), 5);
+}
+
 // All platforms: a live source may advance without replacing the selected version.
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
@@ -1620,7 +1643,7 @@ fn project_plan() {
     let allowed = row(&done, &independent);
     assert_eq!(allowed["prepared"], true);
     let intents = files_for_intent(&c.home);
-    assert_eq!(intents.len(), 4);
+    assert_one_handoff(&intents, &independent);
     assert_eq!(allowed["association"], "verified");
     let (_, reservation) = intents
         .iter()
@@ -2489,7 +2512,7 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     assert_eq!(done["prepared"], true);
     assert_eq!(done["association"], "verified");
     let receipts = files_for_intent(&b.home);
-    assert_eq!(receipts.len(), 4);
+    assert_one_handoff(&receipts, &eligible);
     let mut reopened = b.start();
     let actual = rpc(
         &mut reopened,

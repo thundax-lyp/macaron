@@ -403,6 +403,9 @@ impl Restore<'_> {
             .map(|r| encode(r).ok().map(|b| hash(&b)))
             .collect::<Option<Vec<_>>>()?;
         let receive = pack.report["plaintext"] == true || config["encrypted"] == true;
+        if !receive && fresh && peer.is_null() && !route.prior.is_empty() {
+            return pause("加密包不能降级存入明文接收归档。");
+        }
         let intent = if fresh {
             if !absent(&path.with_extension("created")).ok()?
                 || !absent(&ready).ok()?
@@ -500,7 +503,7 @@ impl Restore<'_> {
             })
         };
         let mut client = connect()?;
-        if fresh && !unclaimed(&client, key).unwrap_or(false) {
+        if fresh && peer.is_null() && !route.available(&client) {
             return pause("目标已有原生关联或归属不明，请核对回执。");
         }
         current(&client)?;
@@ -537,9 +540,11 @@ impl Restore<'_> {
             if receive {
                 succession::receive(&dir, v, &pack.objects)?;
                 current(&client)?;
-            } else if !route.prior.is_empty() {
-                return pause("加密包不能降级存入明文接收归档。");
             }
+            persist(
+                &path.with_extension("scope"),
+                &json!([origin, v.member.thread]),
+            )?;
             persist(&path, &intent)?;
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])

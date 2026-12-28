@@ -22,6 +22,9 @@ pub(super) fn history(v: &Verified) -> Option<Value> {
 #[derive(PartialEq, Serialize)]
 pub(super) struct Route {
     pub key: String,
+    pub native: Uuid,
+    base: String,
+    derived: String,
     pub peer: Value,
     pub prior: Vec<Value>,
     pub base_owned: bool,
@@ -68,6 +71,13 @@ impl Restore<'_> {
         let next = |snapshot: &str| digest(json!(["single-v2", base, snapshot]));
         let mut route = Route {
             key: base.clone(),
+            native: Uuid::from_bytes(
+                Sha256::digest(self.replica.operation_key(v))[..16]
+                    .try_into()
+                    .ok()?,
+            ),
+            base: base.clone(),
+            derived: next(&v.snapshot),
             peer: Value::Null,
             prior: vec![],
             base_owned: false,
@@ -91,6 +101,48 @@ impl Restore<'_> {
             };
             if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
                 continue;
+            }
+            // A complete intent is visited once, independently of its sidecars.
+            let root = path.with_extension("");
+            if path.extension().is_some() && !absent(&root).ok()? {
+                continue;
+            }
+            // Only a scope whose identity recomputes the filename can isolate
+            // a torn write from another session. Never trust a bare owner hint.
+            let scope = path.with_extension("scope");
+            if !absent(&scope).ok()? {
+                let hint = read_setup(&scope)
+                    .ok()
+                    .and_then(|x| serde_json::from_value::<(VersionRef, String)>(x).ok());
+                let damaged = hint.is_none();
+                let (version, thread) = hint.or_else(|| {
+                    let record = read_setup(&root).ok()?;
+                    let a = &record["association"];
+                    Some((
+                        serde_json::from_value(a[0]["version"].clone()).ok()?,
+                        a[4].as_str()?.to_owned(),
+                    ))
+                })?;
+                let replica = Replica {
+                    root: dir,
+                    thread: &thread,
+                    snapshot: &version.snapshot,
+                };
+                let first = digest(json!(["single-v1", version.dataset, thread]));
+                let matches = if formal {
+                    key == replica.operation_key(&version)
+                } else {
+                    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+                };
+                if !matches {
+                    return None;
+                }
+                if version.dataset != v.dataset || thread != self.replica.thread {
+                    continue;
+                }
+                if damaged || absent(&root).ok()? {
+                    return None;
+                }
             }
             if let Some(ext) = path.extension() {
                 if (matches!(ext.to_str()?, "created" | "ready" | "handed")
@@ -221,6 +273,12 @@ impl Restore<'_> {
 }
 
 impl Route {
+    pub fn available<T: Transport>(&self, c: &Client<T>) -> bool {
+        let free = |k: &str| single::unclaimed(c, k) == Some(true);
+        (self.base_owned || free(&self.base))
+            && free(&self.derived)
+            && free(&self.native.to_string())
+    }
     pub fn hold<T: Transport>(
         &self,
         writing: bool,
