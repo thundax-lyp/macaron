@@ -135,7 +135,7 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
     for group in groups.0.into_values() {
         // Do not split a thread or silently skip some of its versions.
         if group.row.to_string().len() > out.budget {
-            return None;
+            return Some(Results::too_large());
         }
         out.push(|| group.row);
         if out.more {

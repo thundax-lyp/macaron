@@ -448,19 +448,23 @@ fn long_page() {
     let mut local = Local::open(&branch).unwrap();
     let names = ["a", "b", "c"].map(|prefix| format!("{prefix}{}", "z".repeat(30065)));
     let huge = "h".repeat(40100);
+    let grouped = "g".repeat(39998);
     for n in 0..16 {
-        let ids = if n == 0 {
+        let mut ids = if n == 0 {
             vec![names[0].as_str(), &names[1], &names[2], huge.as_str()]
         } else {
             vec!["filler"]
         };
+        ids.push(&grouped);
         let sample = Project {
             metadata: json!({"id":p}),
             requested_sources: SOURCES,
             threads: ids
                 .iter()
                 .map(|id| {
-                    let msg = if **id == huge {
+                    let msg = if **id == grouped {
+                        format!("{}qxy{} {n}", "\u{1}".repeat(48), "\u{1}".repeat(141))
+                    } else if **id == huge {
                         "oversize".into()
                     } else if n == 0 {
                         "pagetest".into()
@@ -583,6 +587,12 @@ fn long_page() {
         }
     }
     assert!(read == names && args["cursor"].is_null());
+    let too_big = m.run(&["thread", "search", "qxy"], 1);
+    assert!(too_big.get("data").is_none() && text(&too_big["error"]).contains("缩小范围"));
+    assert_eq!(
+        w.call("thread/search", json!({"searchTerm":"qxy"})),
+        json!({"success":false,"error":too_big["error"]})
+    );
     let gap = m.run(&["thread", "search", "oversize"], 1);
     let failed = w.call("thread/search", json!({"searchTerm":"oversize"}));
     assert_eq!(gap["data"], failed["data"]);

@@ -90,6 +90,10 @@ pub(super) fn validate(req: &Request, term: &str) -> Option<usize> {
 }
 
 impl Results {
+    pub(super) fn too_large() -> Value {
+        json!({"success":false,"error":"检索结果超出单页限制，请缩小范围或指定快照。"})
+    }
+
     // Account for the complete encoded response including coverage, errors,
     // escaped IDs and the actual continuation suffix. Never split a version group.
     pub(super) fn finish(
@@ -139,6 +143,9 @@ impl Results {
             }
             if serde_json::to_vec(&report).ok()?.len() < 65000 {
                 return Some(report);
+            }
+            if n <= 1 && !suffix.is_empty() {
+                return Some(Self::too_large());
             }
             report["data"]["items"].as_array_mut()?.pop()?;
             more = true;
