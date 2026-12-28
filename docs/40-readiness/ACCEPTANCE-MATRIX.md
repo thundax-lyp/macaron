@@ -262,11 +262,11 @@
 
 ### RST-04
 
-原生打开与续聊 · 主测 Codex · 关联流程 [TEST-16](INTEGRATION-TESTS.md#test-16-跨设备续聊验收样例) · [需求 RST-04](../10-requirements/REQUIREMENTS.md#req-rst-04)
+原生打开与续聊 · 主测 Codex App Server · 关联流程 [TEST-16](INTEGRATION-TESTS.md#test-16-跨设备续聊验收样例) · [需求 RST-04](../10-requirements/REQUIREMENTS.md#req-rst-04)
 
 | 场景 | 操作与条件 | 预期与保护 | 复用流程 |
 |---|---|---|---|
-| <a id="rst-04-01" name="rst-04-01"></a>[RST-04-01](../10-requirements/REQUIREMENTS.md#req-rst-04) | 归档和活动样本换机，含仅注入未产生轮次的目标 | 旧轮次在 Macaron 完整可读。分别核对目标 ID、归属、定位及状态，同账户 Desktop 重启后可直接打开未列出的已知目标，不自动发消息。手动首轮准确返回仅来源历史含有的随机串 | TEST-10、TEST-12、TEST-16 |
+| <a id="rst-04-01" name="rst-04-01"></a>[RST-04-01](../10-requirements/REQUIREMENTS.md#req-rst-04) | 归档和活动样本换机，含仅注入未产生轮次的目标 | 旧轮次在 Macaron 完整可读。分别核对目标 ID、归属、定位及状态，App Server 重启后可按 ID 恢复未列出的已知目标，项目和工作目录正确，不自动发消息。用户发起首轮后，真实模型准确返回仅来源历史含有的随机串，重启后能读回新增轮次 | TEST-10、TEST-12、TEST-16 |
 | <a id="rst-04-02" name="rst-04-02"></a>[RST-04-02](../10-requirements/REQUIREMENTS.md#req-rst-04) | 按 ID 可读但列表无结果，或同键多个 owner | 明确列出限制。绑定不明时不得自动认领、重注或推断删除 | TEST-10、TEST-12 |
 | <a id="rst-04-03" name="rst-04-03"></a>[RST-04-03](../10-requirements/REQUIREMENTS.md#req-rst-04) | A 回退再续写，B 换机后新增，C 再换机 | 重启后 C 上下文含 A 的有效历史和 B 的新增，工具结果与原图配对正确，无已撤销轮。旧历史只在归档核对。授权失效、容量未知或超限暂停准备，模型拒绝另报续聊失败 | TEST-12、TEST-16 |
 | <a id="rst-04-04" name="rst-04-04"></a>[RST-04-04](../10-requirements/REQUIREMENTS.md#req-rst-04) | 分别在创建、注入及关联前后断连 | 不推进未决项。同版本既有回执、映射和目标复核一致时复用并报告已准备，仅关联失败不补发注入，不确定时冻结 | TEST-12 |
