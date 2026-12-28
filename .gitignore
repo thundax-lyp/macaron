@@ -9,8 +9,17 @@ dist/
 /ENVIRONMENTS.md
 /ENVIRMENTS.md
 /local/
+/local-env/
 .idea/
 
 /TODO.md
 /WORKERS.md
 /SCHEDULING.jsonl
+
+# 本机迁移期间保留的旧环境入口
+/scripts/deploy/lane-bwrap.sh
+/scripts/deploy/lane-container.sh
+/scripts/deploy/lane-image.sh
+/scripts/deploy/lane-seccomp.mjs
+/scripts/deploy/lane.sh
+/scripts/checks/lane.sh

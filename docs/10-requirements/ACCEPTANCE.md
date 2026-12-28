@@ -1,6 +1,6 @@
 # Macaron Session Sync 用户验收
 
-待验收。通过正式产品入口执行。每个 FLOW 独立判定，关联[验收矩阵](../40-readiness/ACCEPTANCE-MATRIX.md)的场景和[集成测试](../40-readiness/INTEGRATION-TESTS.md)仅供追踪。备份恢复 FLOW 按[三端用例与验收](../00-governance/VERIFICATION-RULES.md#三端用例与验收)区分中间阶段与最终验收，逐组保留真实入口结果。每个 FLOW 验证用户实际操作，公共规则复用对应主输出物的证据。
+待验收。第一阶段按[存储支持范围](REQUIREMENTS.md#存储支持范围)使用 Local 执行各 FLOW。仅适用于远端后端的授权步骤留待后续，仍须核对本地目录权限、加密凭证与拒写。通过正式产品入口执行。每个 FLOW 独立判定，关联[验收矩阵](../40-readiness/ACCEPTANCE-MATRIX.md)的场景和[集成测试](../40-readiness/INTEGRATION-TESTS.md)仅供追踪。备份恢复 FLOW 按[平台范围与验收](../00-governance/VERIFICATION-RULES.md#平台范围与验收)覆盖同平台恢复和双向跨平台迁移，逐组保留真实入口结果。每个 FLOW 验证用户实际操作，公共规则复用对应主输出物的证据。
 
 ## FLOW-01 首次安装与配置
 

@@ -2197,13 +2197,23 @@ fn media_positions() {
 #[test]
 #[ignore = "isolated Codex 0.180.0, project with mixed media eligibility"]
 fn media_project() {
-    media_pair(None);
+    media_versions(false);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, Git media replay"]
+fn git_media_project() {
+    media_versions(true);
+}
+
+fn media_versions(include_git: bool) {
+    media_pair(None, include_git);
     if let Ok(old) = env::var("MED01_PREVIOUS_CLI") {
-        media_pair(Some(old));
+        media_pair(Some(old), include_git);
     }
 }
 
-fn media_pair(previous: Option<String>) {
+fn media_pair(previous: Option<String>, include_git: bool) {
     let tmp = Temp(
         env::temp_dir()
             .canonicalize()
@@ -2396,6 +2406,10 @@ fn media_pair(previous: Option<String>) {
     check(&retry);
     assert_eq!(member(&retry, &eligible)["decision"], "verifyExisting");
     assert!(files_for_intent(&b.home) == receipts && files(&a.store) == before);
+
+    if !include_git {
+        return;
+    }
 
     // Same media on Git: refuse Local-only paths even on a receipt replay.
     let (repo, url) = git::bare();

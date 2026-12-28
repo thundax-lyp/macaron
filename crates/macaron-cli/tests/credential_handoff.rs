@@ -166,6 +166,7 @@ fn closed(url: &str) {
 }
 
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn unattended() {
     let h = Home::new();
     let sink = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -621,6 +622,7 @@ fn encrypted_page() {
 
 // Same expectations on macOS, Windows and Linux; no real system vault.
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn git_anonymous_probe() {
     for status in ["503", "drop", "200", "401", "403"] {
         let h = Home::new();

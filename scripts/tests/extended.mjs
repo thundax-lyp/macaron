@@ -4,6 +4,20 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
+const args = process.argv.slice(2);
+const listOnly = args.includes('--list');
+const requested = new Set();
+let backend;
+for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--list') continue;
+    if (arg === '--backend' || arg.startsWith('--backend=')) {
+        if (backend) throw Error('只能指定一个后端');
+        backend = arg === '--backend' ? args[++i] : arg.slice('--backend='.length);
+        if (!['local', 'git', 's3', 'all'].includes(backend))
+            throw Error('用法: --backend local|git|s3|all');
+    } else requested.add(arg);
+}
 const scratch = mkdtempSync(join(tmpdir(), 'macaron-extended-'));
 const env = { ...process.env, CODEX_HOME: scratch };
 delete env.ENT_BIN;
@@ -14,14 +28,43 @@ const children = new Map([
     ['publication::reopen', ['publication::synthetic_local']],
     [
         prefix + 'encrypted::driver',
-        [prefix + 'encrypted::encrypted_restart', prefix + 'encrypted::sealed_default_batch'],
+        [
+            prefix + 'encrypted::encrypted_restart',
+            prefix + 'encrypted::sealed_default_batch',
+            prefix + 's3::git_sealed_batches',
+            prefix + 's3::proofs::git_remote_proofs',
+        ],
     ],
-    [prefix + 's3::driver', [prefix + 's3::s3_restore', prefix + 's3::s3_sealed_batches']],
+    [
+        prefix + 's3::driver',
+        [
+            prefix + 's3::s3_restore',
+            prefix + 's3::s3_sealed_batches',
+            prefix + 's3::proofs::s3_remote_proofs',
+        ],
+    ],
     [
         'vault::tests::physical_reader',
         [prefix + 's3::proofs::git_remote_proofs', prefix + 's3::proofs::s3_remote_proofs'],
     ],
 ]);
+// Classify by storage behavior: several Git cases share the s3 Rust module.
+const gitCases = new Set([
+    'chromium',
+    'git_anonymous_probe',
+    'unattended',
+    prefix + 'git_media_project',
+    prefix + 's3::git_sealed_batches',
+    prefix + 's3::proofs::git_remote_proofs',
+]);
+const browserCases = new Set(['chromium', 'encrypted_page', 's3_handoff']);
+function group(name) {
+    if (gitCases.has(name) || name.startsWith('git::') || name.startsWith(prefix + 'git::'))
+        return 'git';
+    if (name === 's3_handoff' || name.startsWith('s3::') || name.startsWith(prefix + 's3::'))
+        return 's3';
+    return 'local';
+}
 function run(bin, args, cwd) {
     return spawnSync(bin, args, { env, cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
@@ -45,18 +88,20 @@ function available(key) {
     return path && isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isFile();
 }
 function execute(name, artifact) {
+    if (listOnly) return report(name, 'listed', group(name));
     const target = artifact.target.name;
-    if (target === 'credential_handoff' && process.platform !== 'darwin')
+    if (browserCases.has(name) && process.platform !== 'darwin')
         return report(name, 'n/a', 'Chromium UI 仅在 macOS 验证');
     const needs = [];
-    if (target === 'credential_handoff') needs.push('MACARON_HEADLESS_SHELL');
+    if (browserCases.has(name)) needs.push('MACARON_HEADLESS_SHELL');
     else if (
-        !['macaron_core', 'parent'].includes(target) &&
+        !['macaron_core', 'parent', 'credential_handoff'].includes(target) &&
+        name !== prefix + 'git::setup_rechecks_before_writing' &&
         name !== linuxOnly &&
         name !== 'publication::reopen'
     )
         needs.push('LA03_CODEX');
-    if (/(^s3::|::s3_|^s3_handoff)/.test(name)) needs.push('MACARON_RUSTFS');
+    if (group(name) === 's3' && name !== 's3::tests::namespace') needs.push('MACARON_RUSTFS');
     const missing = needs.filter((k) => !available(k));
     if (missing.length) return report(name, 'blocked', '缺少可用的绝对路径 ' + missing.join(', '));
     const start = Date.now();
@@ -119,16 +164,23 @@ try {
     }
     env.MACARON_REL02_READER = cases.get('vault::tests::physical_reader').executable;
     env.K10_SERVER = cases.get('owned_service').executable;
-    const requested = new Set(process.argv.slice(2));
-    const selected = (name) => !requested.size || requested.has(name);
+    const scope = backend ?? (requested.size ? 'all' : 'local');
+    const inScope = (name) => scope === 'all' || group(name) === scope;
+    const direct = (name) => inScope(name) && (!requested.size || requested.has(name));
+    const selected = (name) =>
+        children.has(name) && name !== 'publication::reopen'
+            ? children.get(name).some(direct)
+            : direct(name);
     const all = new Set([...cases.keys(), linuxOnly]);
-    if (all.size < 72 || cases.has(linuxOnly) !== (process.platform === 'linux'))
+    if (all.size < 82 || cases.has(linuxOnly) !== (process.platform === 'linux'))
         throw Error('专项用例发现不完整');
     for (const name of requested) {
         if (!all.has(name)) throw Error('未知专项用例 ' + name);
         if (children.has(name) && name !== 'publication::reopen')
             throw Error('请指定父用例 ' + children.get(name).join(' 或 '));
+        if (!inScope(name)) throw Error('用例不属于指定后端 ' + name);
     }
+    if (![...all].some(selected)) throw Error('所选范围没有用例');
     if (process.platform !== 'linux' && selected(linuxOnly))
         report(linuxOnly, 'n/a', 'Linux 专用 bwrap 只读挂载命名空间');
     const names = [...cases.keys()].sort();
@@ -137,7 +189,12 @@ try {
         execute(name, cases.get(name));
     }
     for (const [child, parents] of children) {
-        if (!cases.has(child) || results.has(child) || !parents.some(selected)) continue;
+        if (results.has(child) || !parents.some(direct)) continue;
+        if (!cases.has(child)) throw Error('未找到子进程 ' + child);
+        if (listOnly) {
+            report(child, 'listed', parents.filter(direct).join(', '));
+            continue;
+        }
         const parent = parents.find((p) => results.get(p)?.status === 'passed');
         report(
             child,
