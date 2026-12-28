@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[原生信任与工具落点](#5-2026-12-28-原生信任与工具落点)补充 macOS 合成模型的 Git 子目录无 cwd 重开、真实相对文件读取及未信任目标暂停。跨端验收仍受阻。
+
 [两端 Local 文本补验](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)在重启后按 ID 核对项目与 cwd。续聊显式传入 cwd，未覆盖省略目录与根列表时的真实工具落点。
 
 本轮为 macOS CLI 开发验证，覆盖 BND-01、BND-02 和 BND-03 的部分断言。三个需求均保留受阻。范围依据 [RST-04 第 3～6 轮和正式 Local 宿主样本](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)。保持同版选择、跨入口去重和独立阅读授权。目标续写后的回传仅验证再次正式备份和独立读取，不含跨设备归并。
@@ -95,3 +97,32 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 ### 回归与范围
 
 按第 2 轮三条命令重跑，分别 15、1、3 通过，0 失败。另有 publication::reopen 子进程 1 通过。第一条的 root_mapping 过滤包含新增用例，单项复跑不再计入总数。pnpm run ci 退出 0，Rust 261 通过、0 失败、37 默认忽略，其中新增的宿主用例已单独执行。零测试目标仍为第 2 轮列出的 5 个。TypeScript 32 通过、0 跳过，含 Chromium 面板。pnpm check:repo 通过，本地链接 3114 个。相对派单基线生产约 586 行、测试约 639 行。
+
+## 5. 2026-12-28 原生信任与工具落点
+
+### 版本与验证条件
+
+[BND-03-01](../ACCEPTANCE-MATRIX.md#bnd-03-01) 与 [RST-04-01](../ACCEPTANCE-MATRIX.md#rst-04-01) 开发层补证，关联 TEST-04、TEST-10。基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Provider、restore 和测试差异。macOS 26.5.1 arm64，pnpm 12.15.0，Rust 1.99.1，Local 明文测试存储，release CLI SHA-256 `78eaaec47fe748cf6cf3b57a1c23038b85997547e09839aa1cd4570b01b23d1e`。LA03_CODEX 指向 Codex 0.180.0 原生程序，stdio App Server 实验接口，回环 Responses 合成模型。每台设备独立临时 HOME、CODEX_HOME、项目与存储。只读取合成配置做字节对照，会话经官方 RPC 读写。
+
+### 逐项实测与独立读回
+
+[原失败](CFG-03-VERIFICATION.md#检查与失败保留)发生在恢复后原生配置字节对照。独立合成对照中，workspace-write 下普通目录未新增信任，Git 子目录与自定义 MARK 根在直接 thread/start 时均新增根信任。强制 read-only 创建后，注入、重启省略 cwd 重开及显式 cwd 重开均保持 readOnly，不能满足原目标写策略。产品未覆盖宿主策略，也未修写信任。
+
+[用例 native_trust](../../../crates/macaron-cli/tests/projects/restore.rs) 从一个来源项目的 nested 备份一条会话，向三个独立目标分别确认同一快照。按以下不变量核对。
+
+| 目标 | 预期与实测 | 写入、重启与重试 |
+|---|---|---|
+| 未信任 Git 根 | 创建前暂停。Core 的 RetryGuard 禁止 start、inject_items、resume 和 attachment/add，实际未触发 | CLI 连续两次退出 1，prepared=false，提示核对原生项目信任。无 restore-* 意图，独立 thread/list 返回 0 项且无下一页 |
+| 自定义 MARK 根 | 同上，未使用 Git。目标含未激活的项目配置，模型仍为 fixture-model | 同样两次暂停。两种拒绝场景的 config/read 项目信任映射和模型、宿主配置字节、源归档文件集合及内容均不变 |
+| 已有原生会话的 Git 根 | 独立原生会话先经官方创建并完成一轮，config/read 确认根已受信任后才取基准。恢复退出 0，targetPolicy 为 workspaceWrite | 创建及注入后配置字节不变。新进程按 ID 重开，不传 cwd 和根，项目与 nested 正确，仍为 workspaceWrite。首轮请求含来源标记，相对读取命中子目录标记，未命中根目录对照。再重启 thread/read 读回同一 cwd 和 1 个新增轮次。配置、信任映射及源归档不变 |
+
+### 失败与复验
+
+- 首轮 pnpm test:extended 定向三项，普通临时目录的 restore_chain、root_mapping_nonfirst 通过。native_trust 读回 thread/list 返回 -32600，原二进制复跑复现。补 projectId 后仍失败。移除不适用的 includeAttachedThreads，按项目查询活动列表，debug 定向 1 项通过。增加 RetryGuard 后再跑 1 项通过。列表本身不能排除未列出的空线程。
+- 另在新建的 Git 临时根设置 TMPDIR，原样运行 pnpm test:extended offline::restore::restore_chain，1 项失败。同一 release 用例直接复跑确认 restore.rs:229 期望退出 0，实际为 1，提示无法确认原生项目信任保持不变。此处早于创建，后续成功断言未执行。保留原测试和失败，不能把未信任目录计为成功恢复。
+- 最终 release projects SHA-256 `d0bd0524690d3cb89a54152bda36c7f79eab8ebcd6ac3b9bce52f1393a995e7b`。在普通临时根运行 `pnpm test:extended offline::restore::native_trust offline::restore::restore_chain offline::restore::root_mapping_nonfirst offline::restore::root_mapping offline::restore::retry_pinned_version_after_publication`，5 通过、0 失败。覆盖上表、原连续换机策略和配置断言、非首根与多根映射、未完成交接重试。
+- 两轮 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 均退出 0。每轮 258 通过、0 失败、82 忽略，app-server 库与 CLI main 单元目标及三个 doc-test 目标各 0 项。两轮不累加。
+
+### 限制
+
+仅 macOS Local 开发验证。未测跨平台、真实模型、正式同步、外部进程并发改写宿主配置或项目标记。config/read 与创建并非原子操作。对无法确认的信任根采取保守暂停，包括 .git 指针文件和未获原生信任的只读项目。未改动独立包原有只读创建策略。BND-03、RST-04 整体验收仍受阻。
