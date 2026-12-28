@@ -929,12 +929,23 @@ fn newer(
         (true, false),
         (true, false),
         (false, true),
+        (true, true),
+        (true, true),
     ]
     .into_iter()
     .enumerate()
     {
         let (b, s, p, _) = Machine::new(&packs[0].with_extension(format!("cross{n}")));
         drop(s);
+        let configured = n >= 7;
+        let occupied = n < 2 || n == 7;
+        if configured {
+            b.configure(&a.store);
+            b.confirm(
+                &["project", "bind", text(&p), b.root.to_str().unwrap()],
+                "bind",
+            );
+        }
         let map = [
             "--map",
             sync,
@@ -951,7 +962,7 @@ fn newer(
                     snaps[index],
                     "--replica",
                     a.store.to_str().unwrap(),
-                ][..],
+                ][..if configured { 5 } else { 7 }],
                 &map,
             ]
             .concat()
@@ -974,7 +985,7 @@ fn newer(
         assert!(rename["confirmations"].is_null());
         let q = b.run(&second, 1);
         assert_eq!(q["data"]["newThread"], true);
-        if new_local {
+        if new_local && !configured {
             let bytes = fs::read(blob).unwrap();
             fs::remove_file(blob).unwrap();
             b.run(
@@ -985,7 +996,11 @@ fn newer(
             mode(blob, 0o600);
         }
         assert!(initial == observe());
-        let dir = b.home.join(".macaron/received");
+        let dir = if configured {
+            a.store.clone()
+        } else {
+            b.home.join(".macaron/received")
+        };
         let registrations = || {
             fs::read_dir(b.home.join(".macaron"))
                 .unwrap()
@@ -1124,15 +1139,17 @@ fn newer(
         assert!(initial == observe() && cfg() == config);
         fs::remove_dir(marker).unwrap();
 
-        let image = early
-            .iter()
-            .find(|(_, bytes)| **bytes == fs::read(blob).unwrap())
-            .unwrap();
-        fs::write(image.0, b"corrupt").unwrap();
-        let broken = observe();
-        assert!(b.run(&second, 1)["confirmations"].is_null());
-        assert!(observe() == broken);
-        fs::write(image.0, image.1).unwrap();
+        if !configured {
+            let image = early
+                .iter()
+                .find(|(_, bytes)| **bytes == fs::read(blob).unwrap())
+                .unwrap();
+            fs::write(image.0, b"corrupt").unwrap();
+            let broken = observe();
+            assert!(b.run(&second, 1)["confirmations"].is_null());
+            assert!(observe() == broken);
+            fs::write(image.0, image.1).unwrap();
+        }
         let result = if n == 2 {
             let steps = std::cell::RefCell::new(Vec::new());
             let result = op
@@ -1172,20 +1189,28 @@ fn newer(
         assert_ne!(initial.2[1][0]["identityKey"], linked[1][0]["identityKey"]);
         let after = files(&dir);
         assert!(early.iter().all(|(k, v)| after.get(k) == Some(v)));
-        assert_eq!(
-            after
-                .iter()
-                .filter(|(k, v)| !early.contains_key(*k) && v.starts_with(b"{\"ordinal\":"))
-                .count(),
-            4
-        );
-        assert_eq!(
-            after
-                .values()
-                .filter(|v| **v == fs::read(blob).unwrap())
-                .count(),
-            1
-        );
+        if configured {
+            assert!(early == after);
+            assert!(!fs::read_dir(b.home.join(".macaron"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("received")));
+        } else {
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|(k, v)| !early.contains_key(*k) && v.starts_with(b"{\"ordinal\":"))
+                    .count(),
+                4
+            );
+            assert_eq!(
+                after
+                    .values()
+                    .filter(|v| **v == fs::read(blob).unwrap())
+                    .count(),
+                1
+            );
+        }
         let done = observe();
         for args in [local(2), package(1)] {
             let retry = b.confirm(&args, "restore");
@@ -1206,11 +1231,14 @@ fn newer(
             let lost = b.home.join("lost");
             private_dir(&lost);
             for entry in fs::read_dir(&root).unwrap().flatten() {
+                if initial.1.contains_key(&entry.path()) {
+                    continue;
+                }
                 if entry.file_name().to_string_lossy().starts_with(prefix) {
                     fs::rename(entry.path(), lost.join(entry.file_name())).unwrap();
                 }
             }
-            let writer = if n < 2 {
+            let writer = if occupied {
                 let mut server = b.start();
                 rpc(
                     &mut server,
@@ -1247,7 +1275,7 @@ fn newer(
                 let trace = snapshot();
                 assert_eq!(trace.2, initial.2);
                 assert_eq!(trace.3[1], linked[1]);
-                assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(n >= 5));
+                assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(!occupied));
                 for (args, permit) in v3.iter().zip(&permits) {
                     assert!(b.run(args, 1)["confirmations"].is_null());
                     b.run(&[&args[..], &["--confirm", permit]].concat(), 1);
@@ -1273,7 +1301,7 @@ fn newer(
                 }
                 op.replica.root = replica_root;
             }
-            if n >= 5 {
+            if !occupied {
                 let mut separate = local(3);
                 separate[2] = text(other);
                 let ok = b.confirm(&separate, "restore");
@@ -1286,7 +1314,7 @@ fn newer(
             for entry in fs::read_dir(&lost).unwrap().flatten() {
                 fs::rename(entry.path(), root.join(entry.file_name())).unwrap();
             }
-            if n >= 5 {
+            if !occupied {
                 let before = snapshot();
                 for args in &v3 {
                     let permit = answer(&b.run(args, 1), 0, "restore");
@@ -1358,8 +1386,12 @@ fn newer(
             assert_eq!(read_target(&b, &new), linked);
             assert_eq!(read_target(&b, &old), initial.2);
         }
-        if n <= 1 {
-            let args = if new_local { package(2) } else { local(3) };
+        if occupied {
+            let args = if new_local && !configured {
+                package(2)
+            } else {
+                local(3)
+            };
             let third = b.confirm(&args, "restore")["data"]["targetThreadId"].clone();
             assert!(third != old && third != new);
             let before = read_target(&b, &third);

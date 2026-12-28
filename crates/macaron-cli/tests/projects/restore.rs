@@ -611,7 +611,7 @@ fn restart() {
     .unwrap();
     fs::remove_file(base.with_extension("handed")).unwrap();
     // A rewritten intent with its current registration still present is not
-    // a legacy handoff. Remove both later additions to reproduce #62.
+    // a legacy handoff. Remove later additions to reproduce #62.
     assert_eq!(c.run(&local, 1)["data"]["frozen"], true);
     let records: Vec<_> = fs::read_dir(c.home.join(".macaron"))
         .unwrap()
@@ -625,6 +625,18 @@ fn restart() {
     assert_eq!(records.len(), 1);
     fs::remove_file(records[0].path()).unwrap();
     fs::remove_file(base.with_extension("scope")).unwrap();
+    assert_eq!(c.run(&local, 1)["data"]["frozen"], true);
+    let slots: Vec<_> = fs::read_dir(c.home.join(".macaron"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("confirmation-local-")
+        })
+        .collect();
+    assert_eq!(slots.len(), 1);
+    fs::remove_file(slots[0].path()).unwrap();
     let old_files = files_for_intent(&c.home);
     let old_result = c.confirm(&local, "restore");
     assert_eq!(old_result["data"]["association"], "legacyReadOnly");

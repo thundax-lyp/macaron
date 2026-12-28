@@ -26,6 +26,7 @@ pub(super) struct Route {
     base: String,
     derived: String,
     received: usize,
+    local_slots: usize,
     pub peer: Value,
     pub prior: Vec<Value>,
     pub base_owned: bool,
@@ -79,6 +80,7 @@ impl Restore<'_> {
             ),
             base: base.clone(),
             received: 0,
+            local_slots: 0,
             derived: next(&v.snapshot),
             peer: Value::Null,
             prior: vec![],
@@ -94,12 +96,29 @@ impl Restore<'_> {
         // A per-session register survives loss of a complete restore-* or
         // single-* family, including an intermediate version of either kind.
         let prefix = format!("confirmation-series-{base}-");
+        // In-place restores need no second copy of the archive. Keep a
+        // separate ordered record even when there is no received manifest.
+        let local_prefix = format!("confirmation-local-{base}-");
+        let mut slots = std::collections::BTreeMap::new();
+        let mut in_place = std::collections::BTreeMap::new();
         let mut registered = HashSet::new();
         let mut found = HashSet::new();
         let mut chain = std::collections::BTreeMap::new();
         let mut received = std::collections::BTreeMap::new();
         let mut exact = false;
         for path in entries {
+            if let Some(index) = path
+                .file_name()?
+                .to_str()
+                .and_then(|n| n.strip_prefix(&local_prefix))
+            {
+                let slot: usize = index.parse().ok()?;
+                if slot.to_string() != index {
+                    return None;
+                }
+                slots.insert(slot, read_setup(&path).ok()?);
+                continue;
+            }
             if let Some(id) = path
                 .file_name()?
                 .to_str()
@@ -204,7 +223,13 @@ impl Restore<'_> {
                 continue;
             }
             if saved["registered"] == true {
-                found.insert(digest(saved.clone()));
+                let id = digest(saved.clone());
+                if saved["received"] == false
+                    && in_place.insert(old.generation, json!(id)).is_some()
+                {
+                    return None;
+                }
+                found.insert(id);
             }
             let snap = &old.version.snapshot;
             if formal {
@@ -256,7 +281,8 @@ impl Restore<'_> {
                 return None;
             }
         }
-        if registered != found {
+        route.local_slots = slots.len();
+        if registered != found || slots.into_iter().ne(in_place.into_values().enumerate()) {
             return None;
         }
         // Immutable manifests occupy consecutive slots per source thread.
@@ -333,11 +359,17 @@ impl Route {
         if intent["received"] != manifest.is_some() {
             return None;
         }
+        let id = digest(intent.clone());
         if let Some(bytes) = manifest {
             let mut store = archive(path.parent()?, false)?;
             put_checked(&mut store, self.slot(self.received), &bytes).ok()?;
+        } else {
+            let slot = path.with_file_name(format!(
+                "confirmation-local-{}-{}",
+                self.base, self.local_slots
+            ));
+            persist(&slot, &json!(id))?;
         }
-        let id = digest(intent.clone());
         let register = path.with_file_name(format!("confirmation-series-{}-{id}", self.base));
         persist(&register, &json!(id))?;
         persist(path, intent)
