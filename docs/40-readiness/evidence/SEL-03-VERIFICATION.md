@@ -87,3 +87,23 @@ cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independen
 ```
 
 CLI SHA-256 为 `a7473464fa636aecb4665999adf5ee9e19f75dc6023f59c5838f4ea23e87b7d2`，projects 为 `aaa87d1151c32fced8bf4127e88c05e390faaa0747bd11ac3e06451d81fca9e7`。
+
+## 5. 2026-12-28 项目差异与范围复验
+
+对 `36405c9ef580560fd9c8581a6a918078e6304146` 复审确认第 4 轮四项修复，另发现只改项目资料、未绑定空项目和无关清单损坏三项问题，复审不通过。返回开发阶段后补测下表。相同主线，macOS 和隔离条件同第 2 轮。返修被测 crates 树为 `829033d32982c5c4d381c59c15b1044e0c6641f4`。
+
+| 场景 | 正反向预期与实测 | 读回 |
+|---|---|---|
+| SYN-01-01 项目元数据 | project_rename 在原文备份后首次预演 changed=0。官方 project/update 只改项目名，再预演 changed=1，原因为 projectMetadataChanged | 两次预演后仓库内容、配置和线程集合不变。随后确认正式备份，快照 ID 改变且从新清单读回新名称，第三次预演 changed=0 |
+| SEL-03-02、05 未选清单损坏 | isolated_manifest_and_empty_mapping 只破坏 P 的最新清单。固定 Q 的已知成员仍为 unchanged，选 P 退出 1。原生会话从 P 移到 Q 后再单选 Q，无法确认原归属项为 ownershipUnknown，changed=0 | 每次对照配置、损坏库字节，移动前另核对线程集合。还原 P 后与最初仓库逐文件一致。正式读取沿用严格目录校验 |
+| SEL-03-01、02 未绑定空项目 | 还原后同时确认备份 P、Q，P 最后一个成员已移出。另一台合成设备加入该库并授权来源，固定 P 返回 threads=0、skipped=1，唯一动作 pause，原因为 mappingRequired | 预演前后仓库、配置不变，目标原生线程集合仍为空 |
+
+### 复验命令与结果
+
+第 4 轮根目录 Rust 与 TypeScript 检查、构建、测试命令均退出 0，Rust 259 通过（含 1 项子进程），0 失败，93 忽略，零测试目标同第 2 轮。TypeScript 31 通过，Chromium 跳过 1 项。进入 crates 执行以下命令，16 通过、0 失败、0 忽略、63 过滤。含第 4 轮全部 13 项、新增 2 项与 move_last_member_and_restore。正式验收限制不变。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independent offline::restore::project_plan offline::restore::scope::move_both offline::restore::scope::move_last_member_and_restore --ignored --test-threads=1
+```
+
+CLI SHA-256 为 `9b4761a534b565be4d7bae894008af997dc7d856f7cb8c7036ad319af645b0d9`，projects 为 `b5b19864781b60938346b1d07ad861ff2c8cfa3cd49108e69399bcae49ca7790`。

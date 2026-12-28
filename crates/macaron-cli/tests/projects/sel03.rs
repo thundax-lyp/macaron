@@ -691,3 +691,106 @@ fn archived_and_broken_in_both_orders() {
     }
     assert!(all == files(&a.store) && a.host_threads().is_empty());
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn isolated_manifest_and_empty_mapping() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut s, p, x) = Machine::new(&tmp.0.join("m"));
+    let (q, y, path) = scope::bind(&m, &mut s, 6);
+    let moved = scope::add(&mut s, 10, &path, &p);
+    let stable = scope::add(&mut s, 12, &path, &q);
+    let both = [
+        "backup",
+        "--project",
+        &x,
+        "--project",
+        &y,
+        "--redaction",
+        "original",
+    ];
+    m.confirm(&both, "original");
+    let all = files(&m.store);
+    let (file, _) = all
+        .iter()
+        .find(|(_, data)| {
+            serde_json::from_slice::<Value>(data)
+                .is_ok_and(|v| v["sync_id"] == x && v["members"][0]["thread"] == moved)
+        })
+        .unwrap();
+    fs::write(file, b"damaged").unwrap();
+    let before = files(&m.store);
+    let threads = m.host_threads();
+    let healthy = preview(&m, &["--project", &y], 0);
+    assert_eq!(healthy["actions"][0]["threadId"], stable);
+    assert_eq!(healthy["actions"][0]["action"], "unchanged");
+    assert_eq!(healthy["changed"], 0);
+    assert_eq!(preview(&m, &["--project", &x], 1)["skipped"], 1);
+    assert!(before == files(&m.store) && threads == m.host_threads());
+    rpc(
+        &mut s,
+        15,
+        "thread/metadata/update",
+        json!({"threadId":moved,"projectId":q}),
+    );
+    drop(s);
+    let unclear = preview(&m, &["--project", &y], 0);
+    assert_eq!(unclear["changed"], 0);
+    assert!(unclear["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["threadId"] == moved && r["reason"] == "ownershipUnknown"));
+    assert!(before == files(&m.store));
+    fs::write(file, &all[file]).unwrap();
+    assert!(all == files(&m.store));
+    m.confirm(&both, "original");
+    let (a, host, target, _) = Machine::new(&tmp.0.join("a"));
+    drop(host);
+    join(&a, &m.store, &target);
+    let bid = list(&m)["device"].clone();
+    a.confirm(&["setup", "--authorize-device", text(&bid)], "save");
+    let before = files(&m.store);
+    let empty = preview(&a, &["--project", &x], 0);
+    assert_eq!(empty["projects"], json!([x]));
+    assert_eq!(empty["threads"], 0);
+    assert_eq!(empty["skipped"], 1);
+    assert_eq!(empty["actions"][0]["reason"], "mappingRequired");
+    assert_eq!(empty["actions"][0]["action"], "pause");
+    assert!(before == files(&m.store) && a.host_threads().is_empty());
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn project_rename() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut s, p, x) = Machine::new(&tmp.0.join("m"));
+    scope::add(&mut s, 10, &m.root, &p);
+    let args = ["backup", "--project", &x, "--redaction", "original"];
+    let first = m.confirm(&args, "original");
+    let select = ["--project", x.as_str()];
+    let before = files(&m.store);
+    let threads = m.host_threads();
+    assert_eq!(preview(&m, &select, 0)["changed"], 0);
+    rpc(
+        &mut s,
+        15,
+        "project/update",
+        json!({"projectId":p,"name":"RENAMED_FIXTURE"}),
+    );
+    drop(s);
+    let changed = preview(&m, &select, 0);
+    assert_eq!(changed["changed"], 1);
+    assert_eq!(changed["actions"][0]["reason"], "projectMetadataChanged");
+    assert!(before == files(&m.store) && threads == m.host_threads());
+    let second = m.confirm(&args, "original");
+    assert_ne!(first["data"]["snapshotId"], second["data"]["snapshotId"]);
+    let after = files(&m.store);
+    assert!(after
+        .values()
+        .any(|bytes| serde_json::from_slice::<Value>(bytes)
+            .is_ok_and(|v| v["project"]["name"] == "RENAMED_FIXTURE"
+                && v["snapshot"] == second["data"]["snapshotId"])));
+    assert_eq!(preview(&m, &select, 0)["changed"], 0);
+    assert!(after == files(&m.store) && threads == m.host_threads());
+}

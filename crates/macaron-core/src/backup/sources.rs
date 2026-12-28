@@ -285,7 +285,7 @@ pub fn manage(
 type Branches = BTreeMap<Uuid, directory::Directory>;
 fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directory> {
     let head = store.read_ref(&reference(policy.dataset(), id)).ok()?;
-    directory::read(store, policy.dataset(), id, &head).ok()
+    directory::preview(store, policy.dataset(), id, &head).ok()
 }
 fn resolve(
     policy: &Policy,
@@ -518,6 +518,7 @@ struct Plan<'a> {
     store: &'a Local,
     policy: &'a Policy,
     branches: Branches,
+    unknown_owner: bool,
     prior: BTreeMap<String, String>,
     moves: BTreeMap<String, String>,
     bindings: BTreeMap<String, Value>,
@@ -588,12 +589,14 @@ impl Plan<'_> {
     fn owners(&mut self) -> Option<()> {
         if let Some(d) = self.branches.get(&self.policy.own) {
             for c in &d.projects {
-                let snapshot = load(
+                let Ok(snapshot) = load(
                     self.store,
                     &c.scope(self.policy.dataset(), self.policy.own),
                     c.versions.last()?,
-                )
-                .ok()?;
+                ) else {
+                    self.unknown_owner = true;
+                    continue;
+                };
                 for m in snapshot.members {
                     if self.prior.insert(m.thread, c.sync_id.clone()).is_some() {
                         return None;
@@ -614,16 +617,18 @@ impl Plan<'_> {
         let binding = self.bindings.get(sync);
         let bound = binding.is_some();
         let mut paused = false;
+        let mut prior_info = None;
         for (&id, d) in &self.branches {
             let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
                 continue;
             };
             let checked = archived(self.store, self.policy, id, c).and_then(|snapshot| {
                 let entries = index(self.store, &snapshot)?;
-                Some((
-                    snapshot.skipped != 0 || snapshot.project.archived == Some(true),
-                    entries,
-                ))
+                let partial = snapshot.skipped != 0 || snapshot.project.archived == Some(true);
+                if id == self.policy.own {
+                    prior_info = Some(snapshot.project);
+                }
+                Some((partial, entries))
             });
             let Some((partial, entries)) = checked else {
                 self.failures.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"observationFailed"}));
@@ -646,10 +651,20 @@ impl Plan<'_> {
         }
         let (local, blocked) = if let Some(b) = binding {
             let p = live(client, dir, source, self.policy, b)?;
-            (
-                observed(&p)?,
-                dependencies(client, dir, &p, self.policy.dataset())?,
-            )
+            let rows = observed(&p)?;
+            let blocked = dependencies(client, dir, &p, self.policy.dataset())?;
+            if let Some(old) = prior_info {
+                let current = ProjectInfo {
+                    name: field(&p.metadata, "name").ok()?,
+                    title: field(&p.metadata, "title").ok()?,
+                    archived: old.archived,
+                    roots: None,
+                };
+                if !rows.is_empty() && old.business() != current.business() {
+                    self.actions.push(json!({"projectId":sync,"action":"publish","reason":"projectMetadataChanged"}));
+                }
+            }
+            (rows, blocked)
         } else {
             (BTreeMap::new(), BTreeSet::new())
         };
@@ -673,12 +688,22 @@ impl Plan<'_> {
             versions.entry(id.clone()).or_default();
         }
         if versions.is_empty() {
+            let (action, reason) = if bound {
+                ("none", "empty")
+            } else {
+                ("pause", "mappingRequired")
+            };
             self.actions
-                .push(json!({"projectId":sync,"action":"none","reason":"empty"}));
+                .push(json!({"projectId":sync,"action":action,"reason":reason}));
         }
         for (thread, seen) in versions {
             let (action, reason) = if blocked.contains(&thread) {
                 ("pause", "dependencyReview")
+            } else if self.unknown_owner
+                && local.contains_key(&thread)
+                && !self.prior.contains_key(&thread)
+            {
+                ("pause", "ownershipUnknown")
             } else {
                 decision(self.policy.own, local.get(&thread), &seen, bound)
             };
@@ -713,6 +738,7 @@ pub fn preview<T: Transport>(
         store: &store,
         policy: &policy,
         branches: BTreeMap::new(),
+        unknown_owner: false,
         prior: BTreeMap::new(),
         moves: BTreeMap::new(),
         bindings: BTreeMap::new(),
