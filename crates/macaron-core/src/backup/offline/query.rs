@@ -1,0 +1,228 @@
+//! Shared CLI and trusted search-only RPC path. The caller retains the directory
+//! lock until delivery. A cursor may narrow a freshly validated set, never grant it.
+use super::*;
+use history::{Request, SearchSnapshot};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Entry {
+    snapshot: Snapshot,
+    version: VersionRef,
+    epoch: Uuid,
+}
+
+fn selected<T>(
+    dir: &Path,
+    rpc: Option<&[&str]>,
+    req: &Request,
+    fixed: Option<&str>,
+    render: impl FnOnce(&[SearchSnapshot]) -> Option<T>,
+) -> Option<T> {
+    let state = State::load(dir, None)?;
+    let policy = sources::Policy::load(dir)?;
+    let own = policy.device();
+    let setup = &state.scope["setup"];
+    let store = Local::repository(Path::new(setup["target"].as_str()?), dir)?;
+    let projects = req.options.get("project");
+    let from = req
+        .options
+        .get("from")
+        .map(|ids| {
+            ids.iter()
+                .map(|s| Uuid::parse_str(s).ok())
+                .collect::<Option<Peers>>()
+        })
+        .unwrap_or_else(|| Some(Peers::new()))?;
+    let mut grants = BTreeMap::new();
+    for grant in std::iter::once(&state).chain(&state.others) {
+        let sync = grant.sync()?;
+        if !grant.granted
+            || projects.is_some_and(|ids| !ids.contains(&sync))
+            || rpc.is_some_and(|ids| !grant.rpc || !ids.contains(&sync))
+        {
+            continue;
+        }
+        if grant.scope != scope(dir, sync)? {
+            return None;
+        }
+        let peers = if rpc.is_some() {
+            &grant.rpc_peers
+        } else {
+            &grant.peers
+        };
+        for id in peers.iter().copied().chain([own]) {
+            if !policy.allows(id) || !from.is_empty() && !from.contains(&id) {
+                continue;
+            }
+            grants.insert((id, sync), grant);
+        }
+    }
+    if grants.is_empty()
+        || projects.is_some_and(|ids| ids.iter().any(|p| !grants.keys().any(|(_, s)| s == p)))
+        || from.iter().any(|id| !grants.keys().any(|(d, _)| id == d))
+    {
+        return None;
+    }
+    let wanted = match (fixed, req.options.get("cursor")) {
+        (None, Some(values)) => Some(
+            values
+                .first()?
+                .split_once(':')?
+                .1
+                .split(',')
+                .collect::<BTreeSet<_>>(),
+        ),
+        _ => None,
+    };
+    let mut heads = BTreeMap::new();
+    let mut entries = vec![];
+    let mut found = BTreeSet::new();
+    let dataset = policy.dataset();
+    let scope_key = grants.iter().map(|(k, v)| (k, v.epoch)).collect::<Vec<_>>();
+    let key = serde_json::to_vec(&(&scope_key, policy.reading_sources().1, &from, rpc)).ok()?;
+    let query_epoch = Uuid::from_bytes(Sha256::digest(key)[..16].try_into().ok()?);
+    for device in grants.keys().map(|k| k.0).collect::<Peers>() {
+        let name = sources::reference(dataset, device);
+        let head = match store.read_ref(&name) {
+            Ok(h) => h,
+            Err(Storage::Missing) if device == own => continue,
+            _ => return None,
+        };
+        let branch = directory::read(&store, dataset, device, &head).ok()?;
+        heads.insert(name, head);
+        for catalog in branch.projects {
+            let Some(grant) = grants.get(&(device, catalog.sync_id.as_str())) else {
+                continue;
+            };
+            if device == own && grant.scope["project"]["nativeProject"] != catalog.native_project {
+                return None;
+            }
+            for version in &catalog.versions {
+                if fixed.is_some_and(|s| s != version.snapshot)
+                    || wanted
+                        .as_ref()
+                        .is_some_and(|w| !w.contains(version.snapshot.as_str()))
+                {
+                    continue;
+                }
+                let snapshot = load(&store, &catalog.scope(dataset, device), version).ok()?;
+                if !project_readable(&store, &snapshot, &version.snapshot) {
+                    continue;
+                }
+                if snapshot.members.is_empty() && snapshot.skipped == 0 {
+                    continue;
+                }
+                if !found.insert(version.snapshot.clone()) {
+                    return None;
+                }
+                let epoch = if fixed.is_some() && device == own {
+                    grant.epoch
+                } else {
+                    query_epoch
+                };
+                entries.push(Entry {
+                    snapshot,
+                    version: version.clone(),
+                    epoch,
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.version.snapshot.cmp(&b.version.snapshot));
+    let current = || {
+        heads
+            .iter()
+            .all(|(name, h)| store.read_ref(name).as_ref().ok() == Some(h))
+    };
+    let threads: Vec<Vec<_>> = entries
+        .iter()
+        .map(|e| {
+            e.snapshot
+                .members
+                .iter()
+                .map(|m| m.thread.as_str())
+                .collect()
+        })
+        .collect();
+    let views: Vec<_> = entries
+        .iter()
+        .zip(&threads)
+        .map(|(e, ids)| {
+            let s = &e.snapshot;
+            let scope = Scope {
+                dataset,
+                device: s.origin.id(),
+                sync_id: &s.sync_id,
+                native_project: &s.native_project,
+                threads: ids,
+            };
+            published::Published::new(&store, scope, ids, &current)
+                .restricted(std::slice::from_ref(&e.version))
+        })
+        .collect();
+    let pins: Vec<_> = entries
+        .iter()
+        .zip(&views)
+        .map(|(e, view)| SearchSnapshot {
+            view,
+            snapshot: &e.version.snapshot,
+            epoch: e.epoch,
+        })
+        .collect();
+    let result = render(&pins)?;
+    (current() && policy.current(dir) && State::load(dir, None).as_ref() == Some(&state))
+        .then_some(result)
+}
+
+pub fn search(dir: &Path, rpc: Option<&[&str]>, req: &Request) -> Option<Value> {
+    selected(dir, rpc, req, None, |pins| {
+        let mut options = req.options.clone();
+        options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
+        let list = pins
+            .iter()
+            .map(|p| p.snapshot)
+            .collect::<Vec<_>>()
+            .join(",");
+        if let Some(c) = options.get_mut("cursor") {
+            let (token, pinned) = c.first()?.split_once(':')?;
+            if pinned != list {
+                return None;
+            }
+            *c = vec![token];
+        }
+        let mut result = history::search_snapshots(
+            &Request {
+                options: &options,
+                ..*req
+            },
+            pins,
+        )?;
+        if let Some(next) = result["data"]["nextCursor"].as_str() {
+            result["data"]["nextCursor"] = json!(format!("{next}:{list}"));
+        }
+        (result.to_string().len() < 65000).then_some(result)
+    })
+}
+
+pub fn fixed(
+    dir: &Path,
+    req: &Request,
+    render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+) -> Option<Value> {
+    selected(
+        dir,
+        None,
+        req,
+        Some(req.options.get("snapshot")?[0]),
+        |pins| {
+            let [pin] = pins else { return None };
+            let (_, sync, device) = pin.view.search_source();
+            let setup = read_setup(&dir.join("setup.json")).ok()?;
+            render(
+                pin.view,
+                &json!({"syncId":sync,"target":format!("{}:{}",setup["target"],pin.epoch)}),
+                device,
+                pin.epoch,
+            )
+        },
+    )
+}

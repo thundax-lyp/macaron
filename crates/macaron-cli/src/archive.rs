@@ -265,7 +265,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "unlock" if matches!(req.command, "thread search" | "thread occurrences") => (),
-            "project" if req.command == "thread search" => (),
+            "project" | "from" if req.command == "thread search" => (),
             "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
             "replica" if req.command == "thread read" => (),
@@ -307,6 +307,9 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
     }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
+        if req.command == "thread search" && !req.options.contains_key("snapshot") {
+            return backup::offline::search(&dir, None, &history::query(req));
+        }
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
         }
@@ -330,23 +333,32 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             }
             return Some(value);
         }
-        return backup::offline::read(&dir, |view, c, device, epoch| {
-            if req
-                .options
-                .get("project")
-                .is_some_and(|ids| ids.iter().any(|id| c["syncId"] != *id))
-            {
-                return None;
-            }
-            let report = render(req, view, c, device, Some(epoch))?;
-            if report["data"]["gaps"]
-                .as_array()
-                .is_some_and(|g| g.iter().any(|x| x["reason"] == "unavailable"))
-            {
-                return None;
-            }
-            Some(report)
-        });
+        if !list {
+            return backup::offline::fixed(&dir, &history::query(req), |view, c, device, epoch| {
+                render(req, view, c, device, Some(epoch))
+            });
+        }
+        return backup::offline::read_project(
+            &dir,
+            req.options.get("project").map(|p| p[0]),
+            |view, c, device, epoch| {
+                if req
+                    .options
+                    .get("project")
+                    .is_some_and(|ids| ids.iter().any(|id| c["syncId"] != *id))
+                {
+                    return None;
+                }
+                let report = render(req, view, c, device, Some(epoch))?;
+                if report["data"]["gaps"]
+                    .as_array()
+                    .is_some_and(|g| g.iter().any(|x| x["reason"] == "unavailable"))
+                {
+                    return None;
+                }
+                Some(report)
+            },
+        );
     }
     if req.options.contains_key("replica") {
         return None;
@@ -1014,10 +1026,14 @@ fn print_matches(req: &Request, data: &Value) {
     let coverage = &data["coverage"];
     let snapshot = quote(&coverage["snapshotId"]);
     let emit = |line: String| println!("{}", history::safe(&line));
-    emit(format!(
-        "项目 {}  快照 {}  来源 {}（仅已授权的归档）",
-        coverage["projectId"], snapshot, coverage["sources"]
-    ));
+    if coverage.is_array() {
+        emit(format!("已授权范围 {coverage}"))
+    } else {
+        emit(format!(
+            "项目 {}  快照 {}  来源 {}（仅已授权的归档）",
+            coverage["projectId"], snapshot, coverage["sources"]
+        ));
+    }
     if data["messageIndexDegraded"] == true {
         println!("消息索引降级，已回查归档正文。");
     }
@@ -1042,14 +1058,30 @@ fn print_matches(req: &Request, data: &Value) {
             if hit["titleTruncated"] == true {
                 println!("标题已截断，完整标题请用 thread read 查阅。");
             }
-            let command = format!(
-                "macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {}",
-                quote(&hit["threadId"])
-            );
-            emit(format!(
-                "逐次定位 {}",
-                with_term(&command, req.positional[0])
-            ));
+            for version in hit["versions"].as_array().into_iter().flatten() {
+                let snapshot = quote(&version["snapshotId"]);
+                if coverage.is_array() {
+                    emit(format!(
+                        "版本 {} 来源 {}  {} {}",
+                        version["snapshotId"],
+                        version["locations"],
+                        version["snippet"],
+                        if version["equivalence"] == "unknown" {
+                            "同版关系未知"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+                let command = format!(
+                    "macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {}",
+                    quote(&hit["threadId"])
+                );
+                emit(format!(
+                    "逐次定位 {}",
+                    with_term(&command, req.positional[0])
+                ));
+            }
         }
     }
     if let Some(next) = data["nextCursor"].as_str() {

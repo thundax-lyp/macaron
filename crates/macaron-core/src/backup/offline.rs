@@ -1,6 +1,9 @@
 //! Local personal reading only. Callers hold the configuration lock through
 //! output. Neither the publication journal nor a saved binding conveys consent.
 use super::*;
+mod query;
+pub use query::{fixed, search};
+type Peers = std::collections::BTreeSet<Uuid>;
 use crate::{
     binding::Settings,
     local::{checks::*, Local},
@@ -21,6 +24,8 @@ struct Pending {
     action: String,
     publication: Option<String>,
     issued: u64,
+    #[serde(default, skip_serializing_if = "Peers::is_empty")]
+    peers: Peers,
 }
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +36,12 @@ struct State {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     rpc: bool,
     pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Peers::is_empty")]
+    peers: Peers,
+    #[serde(default, skip_serializing_if = "Peers::is_empty")]
+    rpc_peers: Peers,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<State>,
 }
 
 fn now() -> Option<u64> {
@@ -114,27 +125,51 @@ impl State {
                 granted: false,
                 rpc: false,
                 pending: None,
+                peers: Peers::new(),
+                rpc_peers: Peers::new(),
+                others: vec![],
             });
         }
         let raw = read_setup(&path).ok()?;
-        let state: Self = serde_json::from_value(raw["state"].clone()).ok()?;
-        let project = state.scope["project"]["syncId"].as_str()?;
-        if state.scope != scope(dir, project)? || state.encoded()? != raw {
+        let mut state: Self = serde_json::from_value(raw["state"].clone()).ok()?;
+        if state.encoded()? != raw {
             return None;
         }
-        if let Some(id) = sync.filter(|s| *s != project) {
-            if state.granted || state.pending.is_some() {
+        let mut ids = HashSet::new();
+        for item in std::iter::once(&state).chain(&state.others) {
+            if !ids.insert(item.sync()?) {
                 return None;
             }
-            return Some(Self {
-                scope: scope(dir, id)?,
-                epoch: Uuid::new_v4(),
-                granted: false,
-                rpc: false,
-                pending: None,
-            });
         }
-        Some(state)
+        if state.others.iter().any(|x| !x.others.is_empty()) {
+            return None;
+        }
+        if let Some(id) = sync.filter(|s| Some(*s) != state.sync()) {
+            let mut others = std::mem::take(&mut state.others);
+            let mut selected = if let Some(i) = others.iter().position(|x| x.sync() == Some(id)) {
+                others.remove(i)
+            } else {
+                Self {
+                    scope: scope(dir, id)?,
+                    epoch: Uuid::new_v4(),
+                    granted: false,
+                    rpc: false,
+                    pending: None,
+                    peers: Peers::new(),
+                    rpc_peers: Peers::new(),
+                    others: vec![],
+                }
+            };
+            if state.granted || state.pending.is_some() {
+                others.push(state)
+            }
+            selected.others = others;
+            state = selected;
+        }
+        (state.scope == scope(dir, state.sync()?)?).then_some(state)
+    }
+    fn sync(&self) -> Option<&str> {
+        self.scope["project"]["syncId"].as_str()
     }
     fn encoded(&self) -> Option<Value> {
         let data = serde_json::to_value(self).ok()?;
@@ -159,9 +194,39 @@ impl State {
         File::open(dir).ok()?.sync_all().ok()?;
         (Self::load(dir, None)?.eq(self)).then_some(())
     }
-    fn ask(&mut self, dir: &Path, action: &str, publication: Option<&str>) -> Option<Value> {
+    fn ask(
+        &mut self,
+        dir: &Path,
+        action: &str,
+        publication: Option<&str>,
+        requested: Option<&[String]>,
+    ) -> Option<Value> {
         let id = Uuid::new_v4();
+        let peers = if publication.is_none() && action != "revoke" {
+            let policy = sources::Policy::load(dir)?;
+            if action == "rpc" {
+                let mut selected = Peers::new();
+                for source in requested.unwrap_or_default() {
+                    let id = Uuid::parse_str(source).ok()?;
+                    if id == policy.device() || !policy.allows(id) {
+                        return None;
+                    }
+                    selected.insert(id);
+                }
+                selected
+            } else {
+                policy.reading_sources().0.clone()
+            }
+        } else {
+            Peers::new()
+        };
+        let extra = if peers.is_empty() {
+            String::new()
+        } else {
+            format!(" 另允许检索以下来源的该项目并按快照阅读，逐页复核来源授权 {peers:?}。")
+        };
         self.pending = Some(Pending {
+            peers,
             id,
             action: action.into(),
             publication: publication.map(String::from),
@@ -179,7 +244,7 @@ impl State {
         } else {
             "撤销"
         };
-        let question=format!("{}本机离线阅读（{channel}）？用户 {} 本机设备 {} 仓库 {} 数据集 {} 来源设备 {} 绑定项目 {}。覆盖已发布和后续全部默认遮盖版本的标题、问答、操作、工具结果和附件引用。不含原始附件、未遮盖原文、模型或远程接口。默认不变，五分钟有效。",verb,c["uid"],c["setup"]["device"],c["setup"]["target"],c["setup"]["dataset"],c["setup"]["device"],c["project"]);
+        let question=format!("{}本机离线阅读（{channel}）？用户 {} 本机设备 {} 仓库 {} 数据集 {} 来源设备 {} 绑定项目 {}。覆盖已发布和后续全部默认遮盖版本的标题、问答、操作、工具结果和附件引用。不含原始附件、未遮盖原文、模型或远程接口。默认不变，五分钟有效。{extra}",verb,c["uid"],c["setup"]["device"],c["setup"]["target"],c["setup"]["dataset"],c["setup"]["device"],c["project"]);
         Some(
             json!({"id":id,"subject":"offlineRead","question":question,"options":[{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"},{"value":action,"label":verb}]}),
         )
@@ -190,7 +255,7 @@ impl State {
         action: &str,
         publication: Option<&str>,
         answer: (&str, &str),
-    ) -> Option<bool> {
+    ) -> Option<Option<Peers>> {
         let p = self.pending.take()?;
         if p.id.to_string() != answer.0
             || p.action != action
@@ -204,18 +269,22 @@ impl State {
         }
         let choice = if action == "rpc" { "grant" } else { action };
         match answer.1 {
-            "cancel" | "defer" => Some(false),
-            v if v == choice => Some(true),
+            "cancel" | "defer" => Some(None),
+            v if v == choice => Some(Some(p.peers)),
             _ => None,
         }
     }
-    fn set(&mut self, dir: &Path, grant: bool, rpc: bool) -> Option<()> {
+    fn set(&mut self, dir: &Path, grant: bool, rpc: bool, peers: Peers) -> Option<()> {
         if Self::load(dir, None)? != *self {
             return None;
         }
         self.epoch = Uuid::new_v4();
         self.granted = grant;
-        self.rpc = grant && rpc;
+        self.rpc = grant && (rpc || self.rpc);
+        if rpc || !grant {
+            self.rpc_peers = peers.clone();
+        }
+        self.peers = peers;
         self.save(dir)
     }
 }
@@ -235,18 +304,21 @@ pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -
     let mut report = result("unchanged");
     match answers {
         [] => {
-            report["confirmations"] = json!([s.ask(&dir, action, None)?]);
+            report["confirmations"] = json!([s.ask(&dir, action, None, None)?]);
             report["error"] = json!("请确认本机阅读范围。");
         }
         [answer] => match s.consume(&dir, action, None, *answer) {
-            Some(true) if s.set(&dir, action == "grant", s.rpc).is_some() => {
+            Some(Some(ref peers))
+                if s.set(&dir, action == "grant", false, peers.clone())
+                    .is_some() =>
+            {
                 return Some(result(if action == "grant" {
                     "granted"
                 } else {
                     "revoked"
                 }))
             }
-            Some(false) => report["error"] = json!("已取消或暂缓。"),
+            Some(None) => report["error"] = json!("已取消或暂缓。"),
             _ => {
                 report = result("failed");
                 report["error"] = json!("许可操作失败，请重新核对。");
@@ -266,12 +338,7 @@ pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
     if absent(&offline_path(dir)?).ok()? {
         return Some(());
     }
-    // A different project can own the single pending reading question.
-    // Its request is independent of this publication decision.
-    let mut state = State::load(dir, None)?;
-    if state.scope["project"]["syncId"] != sync {
-        return Some(());
-    }
+    let mut state = State::load(dir, Some(sync))?;
     if state
         .pending
         .as_ref()
@@ -285,10 +352,10 @@ pub(super) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
 }
 pub(super) fn offer(dir: &Path, sync: &str, token: &str, rpc: bool) -> Option<Value> {
     let mut s = State::load(dir, Some(sync))?;
-    if s.granted && (!rpc || s.rpc) {
+    if s.others.iter().any(|other| other.pending.is_some()) || s.granted && (!rpc || s.rpc) {
         return None;
     }
-    s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token))
+    s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token), None)
 }
 pub(super) fn approve(
     dir: &Path,
@@ -298,11 +365,9 @@ pub(super) fn approve(
     answer: (&str, &str),
 ) -> Option<impl FnOnce() -> bool + use<>> {
     let mut s = State::load(dir, Some(sync))?;
-    if !s.consume(dir, if rpc { "rpc" } else { "grant" }, Some(token), answer)? {
-        return None;
-    }
+    let peers = s.consume(dir, if rpc { "rpc" } else { "grant" }, Some(token), answer)??;
     let path = dir.to_owned();
-    Some(move || s.set(&path, true, rpc).is_some())
+    Some(move || s.set(&path, true, rpc, peers).is_some())
 }
 
 /// Resolve an authorized project against the published catalog, never the live source.
@@ -310,7 +375,22 @@ pub fn read(
     dir: &Path,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
-    let s = State::load(dir, None)?;
+    read_project(dir, None, render)
+}
+pub fn read_project(
+    dir: &Path,
+    project: Option<&str>,
+    render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+) -> Option<Value> {
+    let mut s = State::load(dir, project)?;
+    if project.is_none() && !s.others.is_empty() {
+        let mut allowed = std::iter::once(&s).chain(&s.others).filter(|g| g.granted);
+        let only = allowed.next()?.sync()?;
+        if allowed.next().is_some() {
+            return None;
+        }
+        s = State::load(dir, Some(only))?;
+    }
     if !s.granted {
         return None;
     }
@@ -342,7 +422,7 @@ pub fn read(
     let threads: Vec<_> = ids.iter().map(String::as_str).collect();
     scope.threads = &threads;
     let current = || {
-        State::load(dir, None).as_ref() == Some(&s)
+        State::load(dir, Some(sync)).as_ref() == Some(&s)
             && store.read_ref(&name).ok().as_ref() == Some(&head)
     };
     let view = published::Published::new(&store, scope, &threads, &current).restricted(&allowed);
@@ -365,19 +445,28 @@ impl Binding {
         (scope(dir, sync)? == self.0).then_some(())
     }
     pub fn consent(&self, dir: &Path, sync: &str, answer: Option<(&str, &str)>) -> Option<Value> {
+        self.consent_sources(dir, sync, answer, None)
+    }
+    pub fn consent_sources(
+        &self,
+        dir: &Path,
+        sync: &str,
+        answer: Option<(&str, &str)>,
+        requested: Option<&[String]>,
+    ) -> Option<Value> {
         let _home = lock(dir.parent()?).ok()?;
         let _guard = lock(dir).ok()?;
         self.check(dir, sync)?;
         let mut state = State::load(dir, Some(sync))?;
         if let Some(a) = answer {
-            if !state.consume(dir, "rpc", None, a)? {
+            let Some(peers) = state.consume(dir, "rpc", None, a)? else {
                 return Some(result("unchanged"));
-            }
-            state.set(dir, true, true)?;
+            };
+            state.set(dir, true, true, peers)?;
             return Some(result("granted"));
         }
         let mut report = result("unchanged");
-        report["confirmations"] = json!([state.ask(dir, "rpc", None)?]);
+        report["confirmations"] = json!([state.ask(dir, "rpc", None, requested)?]);
         Some(report)
     }
     pub fn read(
@@ -391,7 +480,7 @@ impl Binding {
         if !state.granted || !state.rpc {
             return None;
         }
-        read(dir, |view, c, device, epoch| {
+        read_project(dir, Some(sync), |view, c, device, epoch| {
             if epoch != state.epoch {
                 return None;
             }
