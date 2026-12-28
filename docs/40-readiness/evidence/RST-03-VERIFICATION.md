@@ -4,13 +4,14 @@
 
 ## 1. 当前结论
 
-[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。固定版本的重试以第 3 轮为准。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
+[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
 
 | 场景 | 已验证子集 | 缺口 |
 |---|---|---|
-| RST-03-01、RST-03-03 | 锁竞争、跨实例占用、用户新增、补关联 | 真实 Desktop 并发、资源与增量 |
+| RST-03-01、RST-03-03 | 锁竞争、跨实例占用、用户新增、补关联、资源损坏和丢响应 | 真实 Desktop 并发及其他平台 |
+| RST-03-02 | 共享图片、追加两轮、独立目标、反序复用及回退拒绝 | 复杂分叉和跨平台 |
 | RST-04-02、RST-04-04 | 列表缺失、重复归属、分阶段断连 | 其他宿主、跨平台 |
-| REL-02-02、REL-02-03 | 重启后单项复核、已完成跳过、保留续写 | M1 项目混合中断联验、版本增量 |
+| REL-02-02、REL-02-03 | 重启后单项复核、已完成跳过、保留续写 | M1 项目混合中断联验 |
 
 ## 2. 2026-12-26 Mac 开发验证
 
@@ -52,3 +53,40 @@ RST-03-03、RST-04-04、REL-02-02～03，TEST-13、TEST-34。环境、隔离、�
 - V4 正式加入第二条线程，随后通过官方 RPC 将第一条移出项目。CLI 拒绝据此推断删除，原确认不变。通过隔离 Local 适配器追加只含第二成员的合成目录版本，条件发布后独立读回清单及跳过数。旧确认和重新取确认均无法执行，目标零轮，关联及回执不变。该反例仅验证后续清单资格。项目归档且成员仍在由 Core 可见性测试覆盖，未做真实归档发布。
 
 按第 2 轮命令补跑 projects 8 通过（另两次 reopen 各 1 通过）、local official 1 通过、storage_config 25 通过。根目录 pnpm run ci 通过，Rust 240 通过、0 失败、12 默认忽略、同上 5 个零测试目标，TypeScript 32 通过含 Chromium。文证更新后 pnpm check:repo 通过。相对主线共新增生产 289 行、测试 492 行。第 2 轮的三端、Desktop、混合中断和增量缺口保持。未迁移未发布的首轮候选 v2 试验回执，摘要不匹配时仍停写。#62 旧回执只读复核不变。
+
+## 4. 2026-12-28 较新会话版本与旧目标
+
+### 版本与验证条件
+
+在 main `34406468c0d8b576b6e52933c318bf438200a451` 的隔离开发分支上验证。被测 crates 树为 `78b335fd10accd9b41eb269261de0f9a09899da4`，可用 `git rev-parse HEAD:crates` 核对。macOS 26.5.1 arm64、Rust 1.99.1、Node 24.24.0、pnpm 12.15.0。LA03_CODEX 指向官方 Codex 0.180.0 原生程序。临时 HOME、CODEX_HOME、项目和 Local 库逐机隔离，App Server 走 stdio，模型使用回环 Responses。仅合成样本。按非空新增行计生产 482、测试 419。
+
+[接收和独占核验](../../../crates/macaron-core/src/backup/restore/succession.rs)比较数据集、来源设备、项目、原生线程、目标绑定和目录身份。按发布代次核对整轮有序前缀，摘要包含轮次元数据、记录和资源引用。用户仍需核对独立包来源。导出摘要只能校验内容完整性。外部 Local 单会话与明文包确认后在本机私有 received 归档按内容复用段与资源，读回索引、资源和版本清单。接收不推进设备引用、同步基线或阅读许可。新原生目标单独注入完整上下文，旧线程不注入。已交接同版只读核验。项目和业务 RestorePreview 复用 Core，业务 RPC 无新增写入口。
+
+### 按场景读回
+
+[单会话命令与官方宿主断言](../../../crates/macaron-cli/tests/projects/single.rs)以 single_pack_versions 为主。使用 backup --project、backup --thread --snapshot --output、verify --source、thread read、restore --source 或 restore --thread --snapshot --replica。映射同一源根至各机私有根。预览与确认分次运行，未确认退出 1，正常确认退出 0。指定故障和竞争点由同版 CLI 取得确认，Core 包装官方传输核对写入，不记录帧。
+
+| 场景 | 样本与预期 | 观察和独立对照 |
+|---|---|---|
+| [BKP-01-02](../ACCEPTANCE-MATRIX.md#bkp-01-02) · TEST-08 | 早版含一轮和共享图，仅改名，再追加两轮 | 改名后快照改变，段集合不变。晚版保留旧段并新增 4 个记录段。两包分别有 2、6 条记录和 1 张图片，不含父线程后续及其他线程正文 |
+| [SEL-02-01](../ACCEPTANCE-MATRIX.md#sel-02-01) · TEST-09 | 包先晚后早、先早后晚，另测 Local 到包、包到 Local 和 Local 到 Local | 反序复用晚版，原生目标只增 1 个。正序产生两个不同 ID。三组交叉及 Local 对照中，接收目录原文件字节不变，仅新增 4 个记录段，图像只有 1 份。两入口重试返回相同晚版 ID，回执、接收库和宿主配置字节不变 |
+| [SEL-02-02](../ACCEPTANCE-MATRIX.md#sel-02-02) · TEST-09 | 未授权共享图片导致 2 个成员跳过，剩余项独立恢复 | 部分快照仅处理覆盖项。sync --thread 退出 2，原目标轮次和关联、接收回执、存储与基线对照无变化 |
+| [RST-03-01](../ACCEPTANCE-MATRIX.md#rst-03-01) · TEST-11 | 缺源图、接收图损坏、预览后增加未信任 Git 标记、另一实例占用或新增轮次 | 拒绝应用。移除临时标记或释放占用后重新核验。另在新目标 start、inject_items 和 attachment/add 发出前，各用另一官方实例尝试 resume 旧 ID，三次均返回错误。独占连接跨新目标重连保留 |
+| [RST-03-02](../ACCEPTANCE-MATRIX.md#rst-03-02) · TEST-12 | 改名、严格续写、伪装成后续发布的回退包 | 仅改名无新目标。将早版发布代次调高并重算外层摘要，verify 成功，restore 无确认项，旧目标及接收状态不变。断开源库及源宿主、移除原图后，分别重启服务按 ID 读取。两目标初始 turns 均为空，各 1 条独立关联。分别续聊后各有 1 个原生轮次，关联未变。两次模型输入均含图片及一次前缀，仅新目标含两条追加消息各一次 |
+| [RST-03-03](../ACCEPTANCE-MATRIX.md#rst-03-03) · TEST-13、TEST-34 | 晚版注入已成功但丢弃响应，另测可信注入后未交接 | 前者 frozen，两个入口重试均无确认项，旧 ID 的轮次、关联及本机回执未变。后者沿用第 3 轮的 retry_pinned_version_after_publication，核对 #87 信任保护及补关联重试 |
+
+### 命令、限制与缺口
+
+初次 debug 试跑省略 restore 模块名，精确过滤得到 0 项，未计为通过。改用 `cd crates && cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`。开发中逐轮扩展断言，单项通过。另一次同命令追加 retry_pinned_version_after_publication 和 native_trust，3 项通过。接收归档复核后与 data_rpc::independent、offline::restore::project_plan、offline::restore::restart 合跑，4 项通过。三处竞争探针和回退包加入后 debug 定向 1 项通过。以下最终候选另含预览后用户续写和 [Core 分叉对照](../../../crates/macaron-core/src/backup/restore/single_tests.rs)。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 最终重跑均退出 0，260 通过、0 失败、84 默认忽略。零测试目标为 macaron_app_server 库、macaron 二进制和三个 Doc-tests。Core 分叉对照覆盖前缀缩短、相等、独立改写、乱序、代次冲突、设备与宿主身份变化及缺回执。前次默认测试执行至 provider 时 only_owned_process_is_reaped 在 provider.rs:192 的一秒等待发生 Timeout，累计 231 通过、1 失败、84 忽略，退出 101。未修改该测试，原因未定。早期采集退出码的外层命令使用 zsh 只读变量 status 报错，测试日志与外层状态分开，已改用其他变量重新取证。
+
+release macaron SHA-256 为 55accebea69f656b189e43d7b1928f9a404fdf2a68171bf0069bf91ce08b49fc，projects 为 20dd19e28c866ef3c2e1d43d49e36feffee3afd227d8a1fec30c515bbdcd43c0。根目录执行下列命令。
+
+```sh
+pnpm test:extended data_rpc::independent offline::restore::single::single_pack_versions offline::restore::retry_pinned_version_after_publication offline::restore::native_trust offline::restore::project_plan offline::restore::restart offline::restore::trusted_git_restore_chain offline::restore::restore_chain offline::restore::media_project offline::restore::scope::batch_and_single_package_share_target offline::restore::encrypted::encrypted_project_plan
+```
+
+release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采集日志同为 11 通过，不重复累计。含独立业务 RPC 只读与 CLI 对照、部分项目、加密项目、媒体、批次同版去重、重启、重试和普通目录及已信任 Git 目录连续换机。新旧版样本在预览后由用户续写原线程，重新执行原确认退出 1，用户轮次、关联、接收归档和回执保留。文证与相对链接由 pnpm check:repo 检查。
+
+仅 macOS Local 开发层。独占结论限本轮官方多实例竞争，没有验证 Desktop、真实模型、跨平台、Git/S3 跨版本接收或全局外部写入者。未提供独立接收归档浏览入口，旧轮仅作为续聊上下文。旧回执缺少完整轮次证据时不跨版本推进。未解决分叉选主、删除传播和回传同步，正式验收仍受阻。

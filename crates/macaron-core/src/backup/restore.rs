@@ -3,6 +3,7 @@
 //! exact catalog prefix must independently agree with it.
 mod chain;
 mod recovery;
+mod succession;
 pub(in crate::backup) use chain::extend;
 pub mod single;
 use super::*;
@@ -560,6 +561,7 @@ enum NativeMode<'a> {
     ProjectWrite,
 }
 struct Plan {
+    hashes: Value,
     mapping: Mapping,
     binding: Value,
     cwd: PathBuf,
@@ -870,6 +872,7 @@ impl Restore<'_> {
         preview["mappings"] = json!(mapping.pairs);
         preview["previousMappings"] = mapping.previous["pairs"].clone();
         Some(Plan {
+            hashes: succession::history(&v).unwrap_or(Value::Null),
             mapping,
             binding,
             cwd,
@@ -1041,19 +1044,22 @@ impl Restore<'_> {
             self.replica.thread
         ]);
         let cross = digest(json!([association, p.items]));
-        let lookup = || self.peer(dir, &p.proof.version, &cross, false);
-        let Some(peer) = lookup() else {
+        let lookup = || self.route(dir, &association, &p.hashes, &cross, false);
+        let Some(route) = lookup() else {
             return Some(frozen());
         };
+        let peer = &route.peer;
         if !peer.is_null() {
             if !fresh {
                 return Some(frozen());
             }
             data["newThread"] = json!(false);
         }
+        let receive = self.replica.root != Path::new(p.binding["setup"]["target"].as_str()?)
+            && (matches!(mode, NativeMode::Single) || !route.prior.is_empty());
         let pin = &p.identity;
         let intent = if fresh {
-            json!({"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
+            json!({"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":Uuid::new_v4()})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
@@ -1085,7 +1091,7 @@ impl Restore<'_> {
         let token = digest(json!([
             "restore-v2",
             include,
-            peer,
+            route,
             operation,
             (!fresh).then_some(&intent),
             p.pin,
@@ -1101,10 +1107,12 @@ impl Restore<'_> {
                 .then(|| json!({"success":true,"data":data,"dryRun":true}));
         }
         let mut questions = vec![
-            json!({"id":token,"subject":"restore","question":"确认来源设备和版本，并在已绑定项目准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
+            json!({"id":token,"subject":"restore","question":"确认来源设备和版本，接收外部 Local 单会话归档并准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
         if !peer.is_null() {
-            questions[0]["question"] = json!("只读复核独立包已准备的同版目标和关联？");
+            questions[0]["question"] = json!("只读复核已包含所选历史的目标和关联？");
+        } else if fresh && !route.prior.is_empty() {
+            questions[0]["question"] = json!("确认独占核验旧线程、接收续写归档并另建目标？");
         } else if !fresh {
             questions[0]["question"] = json!(if legacy {
                 "确认只读复核旧回执和原目标？"
@@ -1190,19 +1198,20 @@ impl Restore<'_> {
         };
         verify_project(&client)?;
         current()?;
-        if lookup()? != peer {
+        if lookup()? != route {
             return Some(frozen());
         }
         if !peer.is_null() {
-            let result = single::reuse(&client, &peer, &p.project, &p.cwd, data);
+            let result = single::reuse(&client, peer, &p.project, &p.cwd, data);
             current()?;
-            if lookup()? != peer {
+            if lookup()? != route {
                 return Some(frozen());
             }
             // A package owns this handoff. A cross-entry verification is read-only.
             return result.or_else(|| Some(frozen()));
         }
         if fresh
+            && !route.base_owned
             && !single::unclaimed(
                 &client,
                 &digest(json!([
@@ -1215,6 +1224,26 @@ impl Restore<'_> {
         {
             return Some(frozen());
         }
+        let Some(guard) = route.hold(
+            absent(&handed).ok()?,
+            &mut connect,
+            &p.project,
+            &p.cwd,
+            &p.binding["project"]["roots"],
+        ) else {
+            return Some(
+                json!({"success":false,"data":data,"error":"无法独占或核实旧目标，保留归档待应用。"}),
+            );
+        };
+        let validate = current;
+        let current = || {
+            route.check(&guard, &p.project, &p.cwd)?;
+            if guard.is_some() && lookup()?.prior != route.prior {
+                return None;
+            }
+            validate()
+        };
+        current()?;
         let trust_warning = "无法确认原生项目信任保持不变，已暂停该项并保留归档。请在 Codex 核对项目根和信任设置，或改用已授权的安全目录。";
         if p.proof.sync == directory::DEFAULT {
             // Do not pin the first destination until the user can safely use it.
@@ -1263,6 +1292,29 @@ impl Restore<'_> {
                 data["prepared"] = json!(false);
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
+            if receive {
+                let v = self.replica.verify(
+                    dir,
+                    if include {
+                        Purpose::IncludeArchived
+                    } else {
+                        Purpose::Restore
+                    },
+                )?;
+                if v.selection != p.selection {
+                    return None;
+                }
+                let (store, remote) = self.replica.open(dir)?;
+                if remote.is_some() {
+                    return None;
+                }
+                succession::receive(
+                    dir,
+                    &v,
+                    &single::closure(&store, &v.project, &v.member, &v.data)?,
+                )?;
+                current()?;
+            }
             persist(&reservation, &intent)?;
             let mut write = || {
                 current()?;
@@ -1275,7 +1327,7 @@ impl Restore<'_> {
                     )
                     .ok()?;
                 Uuid::parse_str(&id.0).ok()?;
-                if id.0 == self.replica.thread {
+                if id.0 == self.replica.thread || route.prior.iter().any(|l| l[0] == id.0) {
                     return None;
                 }
                 data["targetPolicy"] = policy;
