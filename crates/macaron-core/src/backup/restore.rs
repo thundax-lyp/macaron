@@ -1215,7 +1215,13 @@ impl Restore<'_> {
         {
             return Some(frozen());
         }
+        let trust_warning = "无法确认原生项目信任保持不变，已暂停该项并保留归档。请在 Codex 核对项目根和信任设置，或改用已授权的安全目录。";
         if p.proof.sync == directory::DEFAULT {
+            // Do not pin the first destination until the user can safely use it.
+            if fresh && !client.restore_trust_safe(&p.cwd) {
+                data["prepared"] = json!(false);
+                return Some(json!({"success":false,"data":data,"error":trust_warning}));
+            }
             let setup = &p.binding["setup"];
             let path = crate::setup::state_path(dir, setup, "default-target")?;
             if absent(&path).ok()? {
@@ -1228,7 +1234,6 @@ impl Restore<'_> {
             let thread = &client.read(id).ok()?["thread"];
             recovery::unchanged(thread, id, &p.project, &p.cwd, owned).then_some(())
         };
-        let trust_warning = "无法确认原生项目信任保持不变，已暂停该项并保留归档。请在 Codex 核对项目根和信任设置，或改用已授权的安全目录。";
         let ready = || {
             let id = NativeThreadId(read_setup(&created).ok()?.as_str()?.to_owned());
             Uuid::parse_str(&id.0).ok()?;

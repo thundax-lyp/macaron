@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[原生信任与工具落点](#5-2026-12-28-原生信任与工具落点)补充 macOS 合成模型的 Git 子目录无 cwd 重开、真实相对文件读取及未信任目标暂停。跨端验收仍受阻。
+[原生信任与工具落点](#5-2026-12-28-原生信任与工具落点)补充 macOS 合成模型的 Git 子目录无 cwd 重开、真实相对文件读取及未信任目标暂停。[默认目标与未完成交接](#6-2026-12-28-默认目标与未完成交接)补证拒绝后改选目录及信任变化后的冻结与复用。跨端验收仍受阻。
 
 [两端 Local 文本补验](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)在重启后按 ID 核对项目与 cwd。续聊显式传入 cwd，未覆盖省略目录与根列表时的真实工具落点。
 
@@ -126,3 +126,18 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 ### 限制
 
 仅 macOS Local 开发验证。未测跨平台、真实模型、正式同步、外部进程并发改写宿主配置或项目标记。config/read 与创建并非原子操作。对无法确认的信任根采取保守暂停，包括 .git 指针文件和未获原生信任的只读项目。未改动独立包原有只读创建策略。BND-03、RST-04 整体验收仍受阻。
+
+## 6. 2026-12-28 默认目标与未完成交接
+
+### 范围与自审返修
+
+第 5 轮同一平台、宿主、隔离条件、场景和限制。首次静态自审覆盖 `ba30a074ff8e6c522f39241ef9063297f651be03..2e6b265179ac4abffa7eb60bdef86017b9714572`，未通过。两个 P2 分别指向默认目标过早固定和未完成交接时信任变化缺少读回。结束审查后在该 HEAD 上补充首次固定前检查和两组实测，未放宽原成功断言。
+
+### 逐项实测与独立读回
+
+- [default_trust_retry](../../../crates/macaron-cli/tests/projects/scope.rs) 使用一个未归属会话和一个具名项目会话，两个已绑定候选根。首次确认 default 指向带 .git 标记的未信任根，CLI 退出 1，单项 prepared=false 并提示核对信任。无 restore-* 记录，宿主配置字节不变。重新预览确认第二根后退出 0，重启 thread/read 返回第二项目及其根。再省略映射，目标 ID 相同，宿主配置和源归档不变。首轮 debug 只有未归属会话，空具名项目令 backup 退出 1，未进入恢复。补齐具名样本后定向 1 项通过。
+- [retry_pinned_version_after_publication](../../../crates/macaron-cli/tests/projects/restore.rs) 在原有 V1 注入、关联写入前中断、V2 发布后重试的流程中，给目标根新增 .git 标记。读取宿主配置字节、config/read 信任映射及本地回执做基准。RetryGuard 拦截任何 start、inject_items、resume 或 attachment/add，实际均未触发。重试返回 frozen=true 和信任提示，原 ID 独立 thread/read 为 0 个新增轮次，关联列表空，回执、配置、信任映射及归档均未变化。移除合成标记后沿用原确认重试，复用同一 ID，独立读回关联数 1。debug 定向 1 项通过。
+
+### 构建与复验
+
+本轮 release CLI SHA-256 `ef809649a3a38ef593a296d1db411438a88669c797c84315ecb9586c50e6647b`，projects SHA-256 `82f7480ac6a881311b34f48acee291e376572a7c738d345fbc9acf910d2b684f`。第 5 轮普通临时根 pnpm test:extended 五项追加 `offline::restore::scope::default_trust_retry` 和 `offline::restore::scope::default_binding_and_restore_set`，7 通过、0 失败。另以 Git 临时根运行 projects --exact offline::restore::restore_chain --ignored，1 失败，仍为 restore.rs:229 创建前暂停退出 1，未执行后续成功断言。pnpm check:rust、pnpm build:rust 和 pnpm test:rust 退出 0，258 通过、0 失败、83 忽略，5 个零测试目标同上。仅开发层，不改变验收状态。

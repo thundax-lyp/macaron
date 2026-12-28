@@ -1131,6 +1131,36 @@ fn retry_pinned_version_after_publication() {
         )
         .unwrap()
     };
+    // A new marker after injection must not admit an unfinished writer.
+    let marker = b.root.join(".git");
+    private_dir(&marker);
+    let cfg = || fs::read(b.host.join("config.toml")).unwrap();
+    let trust = || {
+        rpc(
+            &mut b.start(),
+            2,
+            "config/read",
+            json!({"cwd":b.root,"includeLayers":false}),
+        )["config"]["projects"]
+            .clone()
+    };
+    let before = cfg();
+    let projects = trust();
+    let blocked = retry(&fresh, true);
+    assert_eq!(blocked["data"]["frozen"], true);
+    assert!(text(&blocked["error"]).contains("原生项目信任"));
+    assert_eq!(links(), json!([]));
+    assert!(state() == initial && files(&a.store) == archive);
+    assert!(cfg() == before && trust() == projects);
+    let prior = rpc(
+        &mut b.start(),
+        2,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    assert_eq!(prior["thread"]["id"], id);
+    assert_eq!(prior["thread"]["turns"], json!([]));
+    fs::remove_dir(marker).unwrap();
     let done = retry(&fresh, false);
     assert_eq!(done["data"]["targetThreadId"], id);
     assert_eq!(done["data"]["reused"], true);

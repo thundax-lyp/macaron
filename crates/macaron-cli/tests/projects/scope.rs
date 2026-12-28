@@ -2455,3 +2455,54 @@ fn root_only_receipt() {
         assert!(before == files(&m.store));
     }
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn default_trust_retry() {
+    let tmp = temp();
+    let (a, mut src, named, _) = Machine::new(&tmp.0.join("src"));
+    let free = add(&mut src, 10, &a.root, &Value::Null);
+    add(&mut src, 12, &a.root, &named);
+    drop(src);
+    a.confirm(&["backup"], "mask");
+    let archive = files(&a.store);
+    let (b, mut host, first, _) = Machine::new(&tmp.0.join("dst"));
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&first), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let (second, _, safe) = bind(&b, &mut host, 20);
+    drop(host);
+    private_dir(&b.root.join(".git"));
+    let cfg = || fs::read(b.host.join("config.toml")).unwrap();
+    let before = cfg();
+    let restore = |path: &Path, code| {
+        let map = format!("default={}", path.display());
+        let args = ["restore", "--project", "default", "--map", &map];
+        let q = b.run(&args, 1);
+        b.run(
+            &[&args[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+            code,
+        )
+    };
+    let denied = restore(&b.root, 1);
+    assert_eq!(denied["results"][0]["prepared"], false);
+    assert!(text(&denied["results"][0]["error"]).contains("原生项目信任"));
+    assert!(files_for_intent(&b.home).is_empty() && before == cfg());
+    let ok = restore(&safe, 0);
+    let row = &ok["results"][0];
+    assert_eq!(row["threadId"], free);
+    let id = &row["targetThreadId"];
+    let read = rpc(
+        &mut b.start(),
+        2,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    assert_eq!(read["thread"]["projectId"], second);
+    assert_eq!(read["thread"]["cwd"], json!(safe));
+    let retry = b.confirm(&["restore", "--project", "default"], "restore");
+    assert_eq!(retry["results"][0]["targetThreadId"], *id);
+    assert!(before == cfg() && files(&a.store) == archive);
+}
