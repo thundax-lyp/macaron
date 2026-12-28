@@ -309,6 +309,20 @@ fn encrypted_restart() {
     let yes = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
     let media = a.vault(&[&backup[..], &["--confirm", &yes]].concat(), "recovery", 0);
     let media_id = text(&media["data"]["snapshotId"]);
+    for (args, expected) in [
+        (vec!["thread", "search", "_RST", "--snapshot", media_id, "--unlock"], "thread occurrences"),
+        (vec!["thread", "occurrences", text(&id), "_RST", "--snapshot", media_id, "--unlock"], "thread turns"),
+    ] {
+        let out = a.command(env::current_exe().unwrap())
+            .env("VAULT_ARGS", serde_json::to_string(&args).unwrap())
+            .env("FIXTURE_KIND", "recovery")
+            .env("EXPECTED_STATUS", "0")
+            .args(["--ignored", "--exact", "offline::restore::encrypted::driver", "--nocapture"])
+            .output().unwrap();
+        let output = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success() && output.contains(&format!("{expected} --snapshot '{media_id}' --unlock ")));
+        assert!(!output.contains(&STANDARD.encode([71; 32])));
+    }
     let occurrence=["thread","occurrences",text(&id),"_RST","--snapshot",media_id,"--limit","1"];
     let first=a.vault(&[&occurrence[..],&["--unlock"]].concat(),"recovery",0);
     let next=text(&first["data"]["nextCursor"]);

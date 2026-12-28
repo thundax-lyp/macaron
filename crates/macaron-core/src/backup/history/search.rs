@@ -113,71 +113,25 @@ pub fn search(
     {
         return None;
     }
-    let mut members = Vec::new();
-    let mut next = None;
+    // An offset only skips buffered hits. Verify the complete token against
+    // the observed readable membership before releasing any results.
+    let offset = match arg("cursor") {
+        Some(t) => t.split_once('.')?.0.parse::<usize>().ok()?,
+        None => 0,
+    };
     let mut out = Results {
         limit,
+        skip: offset,
         ..Default::default()
     };
-    if let Some(id) = only {
-        members.push(id.to_owned());
-    } else {
-        loop {
-            let q = Query {
-                snapshot: Some(snapshot),
-                projects: None,
-                title: None,
-                limit: 100,
-                since: None,
-                until: None,
-            };
-            let page = view.page(config["target"].as_str()?, q, next.as_deref())?;
-            out.unavailable |= page.unavailable;
-            for row in page.items {
-                let Item::Thread(_, t) = row else { return None };
-                members.push(t.thread);
-            }
-            next = page.next;
-            if next.is_none() {
-                break;
-            }
-        }
-    }
-    if members.is_empty() {
-        return None;
-    }
-    let scope = json!([
-        "search-v1",
-        config,
-        device,
-        epoch,
-        snapshot,
-        only,
-        term,
-        req.options.get("project"),
-        arg("revision"),
-        limit,
-        ([req.since, req.until].map(|t| t.map(utc))),
-        members
-    ]);
-    let offset = if let Some(token) = arg("cursor") {
-        let (i, 0) = position(&scope, token)? else {
-            return None;
-        };
-        i
-    } else {
-        0
-    };
-    out.skip = offset;
     let needle: String = term.chars().flat_map(char::to_lowercase).collect();
-    for id in members {
-        let (_, raw) = view.open(&id, snapshot).ok()?;
+    let (members,unavailable)=view.search_members(snapshot,only,|id,raw|{
         let records = &raw.reading.records;
         let times: Vec<_> = records.iter().map(|r| message_time(&r.event)).collect();
-        let projection = crate::segments::project(&id, records);
-        let Some(opened) = display(raw, &id) else {
+        let projection = crate::segments::project(id, records);
+        let Some(opened) = display(raw, id) else {
             out.unavailable = true;
-            continue;
+            return Some(());
         };
         out.degraded |= !opened.reading.degraded.is_empty();
         let mut order = HashMap::new();
@@ -191,7 +145,7 @@ pub fn search(
                 order.entry(r.event["turnId"].as_str()?).or_insert(n);
             }
         }
-        let jump_scope = jump(sync, &device.to_string(), &id, snapshot, epoch);
+        let jump_scope = jump(sync, &device.to_string(), id, snapshot, epoch);
         let mut found = false;
         for line in projection
             .bytes
@@ -232,6 +186,27 @@ pub fn search(
                     break;
                 }
             }
+        }
+    Some(())
+    })?;
+    out.unavailable |= unavailable;
+    let scope = json!([
+        "search-v2",
+        config,
+        device,
+        epoch,
+        snapshot,
+        only,
+        term,
+        req.options.get("project"),
+        arg("revision"),
+        limit,
+        ([req.since, req.until].map(|t| t.map(utc))),
+        members
+    ]);
+    if let Some(token) = arg("cursor") {
+        if offset == 0 || position(&scope, token)? != (offset, 0) {
+            return None;
         }
     }
     if (out.more || offset != 0) && out.items.is_empty() {

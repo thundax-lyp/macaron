@@ -391,6 +391,18 @@ fn protection() {
     let id = v["data"]["snapshotId"].as_str().unwrap();
     let read = format!("thread read a --snapshot {id}");
     h.run(&read, 0);
+    for term in ["first", "absent"] {
+        let partial = h.run(&format!("thread search {term} --snapshot {id}"), 1);
+        assert_eq!(
+            partial["data"]["gaps"],
+            json!([{"reason":"unreadableHistory"}])
+        );
+        assert_eq!(
+            partial["data"]["items"].as_array().unwrap().len(),
+            usize::from(term == "first")
+        );
+    }
+    h.run(&format!("thread occurrences a first --snapshot {id}"), 0);
     let key = h.0.join(".macaron/comparison");
     let original = fs::read(&key).unwrap();
     let mut bad = original.clone();
@@ -1239,10 +1251,16 @@ fn snapshot_search_timeline() {
 fn snapshot_search_unknown_and_paging() {
     let h = Home::new();
     h.configure(&["a", "b"], &[]);
-    h.host_sample("title", "needle", &["a", "b"], false);
+    h.host_sample("title", "needle --json", &["a", "b"], false);
     let v = h.run(BACKUP, 0);
     let id = v["data"]["snapshotId"].as_str().unwrap();
     remove_host(&h.0);
+    let flags = format!("thread search --snapshot {id} -- --json");
+    assert_eq!(
+        h.run(&flags, 0)["data"]["items"].as_array().unwrap().len(),
+        2
+    );
+    assert!(human(&h, &flags).contains("thread occurrences"));
     let line = format!("thread search needle --snapshot {id} --limit 1");
     let first = h.run(&line, 0);
     assert_eq!(first["data"]["items"][0]["threadId"], "a");

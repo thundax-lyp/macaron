@@ -13,6 +13,9 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
     let mut status = 0;
     let code = macaron_cli::run(args, |mut request| {
         let unlock = request.options.remove("unlock").is_some();
+        if unlock && matches!(request.command, "thread search" | "thread occurrences") {
+            request.options.insert("unlock", vec![]);
+        }
         let package_unlock = unlock && request.options.contains_key("source");
         let action = || {
             #[cfg(any(unix, windows))]

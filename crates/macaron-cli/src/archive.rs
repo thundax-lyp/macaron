@@ -264,6 +264,7 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             "json" | "non-interactive" => (),
             "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
+            "unlock" if matches!(req.command, "thread search" | "thread occurrences") => (),
             "project" if req.command == "thread search" => (),
             "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
@@ -1004,6 +1005,11 @@ fn print_matches(req: &Request, data: &Value) {
             v.as_str().unwrap_or_default().replace('\'', "'\\''")
         )
     };
+    let unlock = if req.options.contains_key("unlock") {
+        " --unlock"
+    } else {
+        ""
+    };
     let mut range = String::new();
     for key in ["since", "until"] {
         if let Some(values) = req.options.get(key) {
@@ -1030,7 +1036,7 @@ fn print_matches(req: &Request, data: &Value) {
                 hit["turnId"], hit["itemId"], hit["timestamp"], hit["byteStart"], hit["snippet"]
             ));
             emit(format!(
-                "展开轮次 macaron thread turns --snapshot {snapshot} --cursor {cursor} -- {}",
+                "展开轮次 macaron thread turns --snapshot {snapshot}{unlock} --cursor {cursor} -- {}",
                 quote(&coverage["threadId"])
             ));
         } else {
@@ -1039,7 +1045,7 @@ fn print_matches(req: &Request, data: &Value) {
                 hit["threadId"], hit["title"], hit["snippet"]
             ));
             emit(format!(
-                "逐次定位 macaron thread occurrences --snapshot {snapshot}{range} -- {} {}",
+                "逐次定位 macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {} {}",
                 quote(&hit["threadId"]),
                 quote(&json!(req.positional[0]))
             ));
