@@ -228,13 +228,15 @@ fn isolated_binary() {
 #[test]
 fn thread_read_separator() {
     check("thread read --snapshot s -- -a", true);
+    check("thread search -- -a", true);
+    check("thread search -- --json", true);
     for line in [
         "thread read -a",
         "thread read --",
         "thread read a --",
         "thread read -- a --json",
         "thread read --snapshot -- -a",
-        "thread search -- -a",
+        "thread search -- -a b",
     ] {
         check(line, false);
     }

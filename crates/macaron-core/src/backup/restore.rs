@@ -1281,7 +1281,7 @@ impl Restore<'_> {
                 data["prepared"] = json!(false);
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
-            if receive {
+            let manifest = if receive {
                 let v = self.replica.verify(
                     dir,
                     if include {
@@ -1297,18 +1297,21 @@ impl Restore<'_> {
                 if remote.is_some() {
                     return None;
                 }
-                succession::receive(
+                let bytes = succession::receive(
                     dir,
                     &v,
                     &single::closure(&store, &v.project, &v.member, &v.data)?,
                 )?;
                 current()?;
-            }
+                Some(bytes)
+            } else {
+                None
+            };
             persist(
                 &reservation.with_extension("scope"),
                 &json!([p.proof.version, self.replica.thread]),
             )?;
-            route.reserve(&reservation, &intent)?;
+            route.reserve(&reservation, &intent, manifest)?;
             let mut write = || {
                 current()?;
                 let (id, policy) = client

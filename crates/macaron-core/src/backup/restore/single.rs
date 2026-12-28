@@ -537,15 +537,18 @@ impl Restore<'_> {
             .then_some(())
         };
         let id = if fresh {
-            if receive {
-                succession::receive(&dir, v, &pack.objects)?;
+            let manifest = if receive {
+                let bytes = succession::receive(&dir, v, &pack.objects)?;
                 current(&client)?;
-            }
+                Some(bytes)
+            } else {
+                None
+            };
             persist(
                 &path.with_extension("scope"),
                 &json!([origin, v.member.thread]),
             )?;
-            route.reserve(&path, &intent)?;
+            route.reserve(&path, &intent, manifest)?;
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])
                 .ok()?;

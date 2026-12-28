@@ -986,6 +986,19 @@ fn newer(
         }
         assert!(initial == observe());
         let dir = b.home.join(".macaron/received");
+        let registrations = || {
+            fs::read_dir(b.home.join(".macaron"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("confirmation-series-")
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let v1_registers = registrations();
         let early = files(&dir);
         let cfg = || fs::read(b.host.join("config.toml")).unwrap();
         let config = cfg();
@@ -1219,32 +1232,46 @@ fn newer(
                     files(&dir),
                 )
             };
-            let baseline = observe();
-            let trace = snapshot();
-            assert_eq!(trace.2, initial.2);
-            assert_eq!(trace.3[1], linked[1]);
-            assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(n >= 5));
-            for (args, permit) in v3.iter().zip(&permits) {
-                assert!(b.run(args, 1)["confirmations"].is_null());
-                b.run(&[&args[..], &["--confirm", permit]].concat(), 1);
-                assert!(trace == snapshot() && observe() == baseline);
-            }
-            let no_host =
-                || -> Option<Client<StdioServer>> { panic!("missing version contacted host") };
-            let stale_answer = |i: usize| (permits[i].strip_suffix("=restore").unwrap(), "restore");
-            op.replica.snapshot = snaps[3];
-            let local_denied = op.execute(&[stale_answer(0)], false, no_host).unwrap();
-            assert_eq!(local_denied["success"], false);
-            op.replica.root = packs[2];
-            let checked = inspect(&fs::read(packs[2]).unwrap()).unwrap();
-            assert_eq!(
-                op.import(&checked, Some(stale_answer(1)), false, no_host)
-                    .unwrap()["success"],
-                false
-            );
-            for args in [local(2), package(1)] {
-                assert!(b.run(&args, 1)["confirmations"].is_null());
-                assert!(trace == snapshot());
+            let current_registers = registrations();
+            let added: Vec<_> = current_registers.difference(&v1_registers).collect();
+            assert_eq!(added.len(), 1);
+            let replica_root = op.replica.root;
+            for dual_loss in [false, true] {
+                if dual_loss {
+                    let marker = added[0];
+                    fs::rename(marker, lost.join(marker.file_name().unwrap())).unwrap();
+                    assert_eq!(registrations(), v1_registers);
+                    assert!(files(&dir) == after);
+                }
+                let baseline = observe();
+                let trace = snapshot();
+                assert_eq!(trace.2, initial.2);
+                assert_eq!(trace.3[1], linked[1]);
+                assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(n >= 5));
+                for (args, permit) in v3.iter().zip(&permits) {
+                    assert!(b.run(args, 1)["confirmations"].is_null());
+                    b.run(&[&args[..], &["--confirm", permit]].concat(), 1);
+                    assert!(trace == snapshot() && observe() == baseline);
+                }
+                let no_host =
+                    || -> Option<Client<StdioServer>> { panic!("missing version contacted host") };
+                let stale_answer =
+                    |i: usize| (permits[i].strip_suffix("=restore").unwrap(), "restore");
+                op.replica.snapshot = snaps[3];
+                let local_denied = op.execute(&[stale_answer(0)], false, no_host).unwrap();
+                assert_eq!(local_denied["success"], false);
+                op.replica.root = packs[2];
+                let checked = inspect(&fs::read(packs[2]).unwrap()).unwrap();
+                assert_eq!(
+                    op.import(&checked, Some(stale_answer(1)), false, no_host)
+                        .unwrap()["success"],
+                    false
+                );
+                for args in [local(2), package(1)] {
+                    assert!(b.run(&args, 1)["confirmations"].is_null());
+                    assert!(trace == snapshot());
+                }
+                op.replica.root = replica_root;
             }
             if n >= 5 {
                 let mut separate = local(3);

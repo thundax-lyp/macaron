@@ -133,6 +133,11 @@ fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
         .unwrap()
         .join(Uuid::new_v4().to_string());
     crate::local::create_dir(&dir).unwrap();
+    persist(
+        &dir.join("setup.json"),
+        &json!({"version":2,"dataset":Uuid::new_v4()}),
+    )
+    .unwrap();
     let thread = &p.member.thread;
     let key = digest(json!(["single-v1", p.proof.version.dataset, thread]));
     let path = dir.join(format!("single-{key}"));

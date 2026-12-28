@@ -25,6 +25,7 @@ pub(super) struct Route {
     pub native: Uuid,
     base: String,
     derived: String,
+    received: usize,
     pub peer: Value,
     pub prior: Vec<Value>,
     pub base_owned: bool,
@@ -77,6 +78,7 @@ impl Restore<'_> {
                     .ok()?,
             ),
             base: base.clone(),
+            received: 0,
             derived: next(&v.snapshot),
             peer: Value::Null,
             prior: vec![],
@@ -95,6 +97,7 @@ impl Restore<'_> {
         let mut registered = HashSet::new();
         let mut found = HashSet::new();
         let mut chain = std::collections::BTreeMap::new();
+        let mut received = std::collections::BTreeMap::new();
         let mut exact = false;
         for path in entries {
             if let Some(id) = path
@@ -220,8 +223,12 @@ impl Restore<'_> {
             {
                 return None;
             }
-            if saved["received"] == true {
-                verify_received(dir, a, &saved["turnHashes"])?;
+            if saved["received"] == true
+                && received
+                    .insert(old.generation, (a.clone(), saved["turnHashes"].clone()))
+                    .is_some()
+            {
+                return None;
             }
             if snap == &v.snapshot {
                 if exact || a != association || (!saved.is_array() && saved["cross"] != cross) {
@@ -250,6 +257,26 @@ impl Restore<'_> {
             }
         }
         if registered != found {
+            return None;
+        }
+        // Immutable manifests occupy consecutive slots per source thread.
+        // A surviving manifest beyond the handoffs blocks even an unknown
+        // snapshot (a standalone package has no catalog of earlier IDs).
+        route.received = received.len();
+        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let root = crate::setup::state_path(dir, &config, "received")?;
+        if !absent(&root).ok()? {
+            let store = archive(dir, false)?;
+            for (slot, (a, hashes)) in received.into_values().enumerate() {
+                verify_received(&store, &route.slot(slot), &a, &hashes)?;
+            }
+            if !matches!(
+                store.get(&route.slot(route.received)),
+                Err(Storage::Missing)
+            ) {
+                return None;
+            }
+        } else if route.received != 0 {
             return None;
         }
         if (!exact || !route.peer.is_null()) && !chain.is_empty() {
@@ -298,7 +325,18 @@ impl Restore<'_> {
 }
 
 impl Route {
-    pub fn reserve(&self, path: &Path, intent: &Value) -> Option<()> {
+    fn slot(&self, index: usize) -> Key {
+        Key::Named(format!("received-{}-{index}", self.base))
+    }
+
+    pub fn reserve(&self, path: &Path, intent: &Value, manifest: Option<Vec<u8>>) -> Option<()> {
+        if intent["received"] != manifest.is_some() {
+            return None;
+        }
+        if let Some(bytes) = manifest {
+            let mut store = archive(path.parent()?, false)?;
+            put_checked(&mut store, self.slot(self.received), &bytes).ok()?;
+        }
         let id = digest(intent.clone());
         let register = path.with_file_name(format!("confirmation-series-{}-{id}", self.base));
         persist(&register, &json!(id))?;
@@ -365,7 +403,7 @@ pub(super) fn receive(
     dir: &Path,
     v: &Verified,
     objects: &std::collections::BTreeMap<String, String>,
-) -> Option<()> {
+) -> Option<Vec<u8>> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let mut archive = archive(dir, true)?;
     for (digest, encoded) in objects {
@@ -386,21 +424,7 @@ pub(super) fn receive(
     {
         return None;
     }
-    let version = version_key(&v.proof, &v.member.thread);
-    put_checked(
-        &mut archive,
-        version,
-        &encode(&(&v.proof, &v.project, &v.member)).ok()?,
-    )
-    .ok()
-}
-
-fn version_key(proof: &Completion, thread: &str) -> Key {
-    let v = &proof.version;
-    Key::Named(format!(
-        "received-{}",
-        digest(json!([v.dataset, v.device, thread, v.snapshot]))
-    ))
+    encode(&(&v.proof, &v.project, &v.member)).ok()
 }
 fn archive(dir: &Path, create: bool) -> Option<Local> {
     let config = read_setup(&dir.join("setup.json")).ok()?;
@@ -418,17 +442,16 @@ fn archive(dir: &Path, create: bool) -> Option<Local> {
 
     Some(archive)
 }
-fn verify_received(dir: &Path, a: &Value, hashes: &Value) -> Option<()> {
+fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Option<()> {
     let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
     let thread = a[4].as_str()?;
-    let store = archive(dir, false)?;
-    let raw = store.get(&version_key(&proof, thread)).ok()?;
+    let raw = store.get(key).ok()?;
     let (saved, project, member): (Completion, ProjectInfo, Member) = decode(&raw).ok()?;
     if json!(saved) != a[0] || member.thread != thread {
         return None;
     }
     let data = crate::redaction::reopen(
-        &store,
+        store,
         &member.receipt,
         &source(thread, &proof.version.snapshot),
     )
@@ -436,7 +459,7 @@ fn verify_received(dir: &Path, a: &Value, hashes: &Value) -> Option<()> {
     if !data.degraded().is_empty() {
         return None;
     }
-    single::closure(&store, &project, &member, &data)?;
+    single::closure(store, &project, &member, &data)?;
     let v = Verified {
         proof,
         project,
