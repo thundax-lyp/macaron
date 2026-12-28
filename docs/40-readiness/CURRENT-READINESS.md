@@ -130,7 +130,7 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 | [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [macOS 单设备只读计划](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)覆盖双空、首次拟发布、已备份无变化、项目改名和续写预演 | 缺正式首次协调、共同版本记录、二次差异及删除资格验证 |
 | [SYN-02](ACCEPTANCE-MATRIX.md#syn-02) | 双方协调结果 | Core | 待实现 | 受阻 | 无双方差异计算和条件发布 | 交换执行顺序并核对两端最终版本和重试结果 |
 | [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 待实现 | 受阻 | 无多来源汇总、去重和主版本选择 | 改变来源顺序后核对候选、来源和选择次数 |
-| [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | [SYN-04-05 领域复验](evidence/SYN-04-VERIFICATION.md#4-2026-12-24-b13-主线复验)覆盖严格前缀、分叉双保留及证据不足暂停。[开发层](evidence/SYN-04-VERIFICATION.md#5-2026-12-28-侧边归档开发验证)已验证合成版本乱序保存、重复收纳及断源读回 | [来源授权基线已整合](evidence/SYN-04-VERIFICATION.md#6-2026-12-28-来源授权基线整合)，待兼容侧边登记，接通 Restore 和历史读取入口并修复静态检查，重启后核对主会话续聊、侧边版本、协调记录和重复同步 |
+| [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | macOS Local 单线程 [双端交换](evidence/SYN-04-VERIFICATION.md#7-2026-12-28-local-双端分叉)与[授权复验](evidence/SYN-04-VERIFICATION.md#8-2026-12-28-侧边授权与旧版兼容)覆盖主线重启续聊、侧边逐版断源读取、重复恢复、损坏登记与撤权 | 限可核实直接祖先和已发布主线。待正式 Sync 核对协调基线、多来源和跨平台验收 |
 
 ### DEL 删除与回收站
 

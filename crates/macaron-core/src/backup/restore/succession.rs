@@ -2,21 +2,53 @@
 //! A package and a replica share the same source identity and record evidence.
 use super::*;
 
-pub(super) fn history(v: &Verified) -> Option<Value> {
-    let turns = v.member.info.turns.as_ref()?;
-    let mut records = v.data.query().iter().peekable();
-    let mut hashes = Vec::new();
-    for turn in turns {
-        let mut group = vec![];
-        while records.peek().is_some_and(|r| r.event["turnId"] == turn.id) {
-            group.push(records.next()?);
-        }
-        if group.is_empty() {
+use crate::lineage::{classify, Decision};
+use crate::objects::Record;
+
+fn groups(v: &Verified, mut visit: impl FnMut(&TurnInfo, &[Record]) -> Option<()>) -> Option<()> {
+    let mut rest = v.data.query();
+    let mut ids = HashSet::new();
+    for turn in v.member.info.turns.as_ref()? {
+        let n = rest
+            .iter()
+            .take_while(|r| r.event["turnId"] == turn.id)
+            .count();
+        if n == 0 || !ids.insert(&turn.id) {
             return None;
         }
-        hashes.push(digest(json!([turn, group])));
+        let (group, tail) = rest.split_at(n);
+        visit(turn, group)?;
+        rest = tail;
     }
-    records.next().is_none().then(|| json!(hashes))
+    rest.is_empty().then_some(())
+}
+
+// Same-device order is checked on the unmodified turn and record digests.
+pub(super) fn history(v: &Verified) -> Option<Value> {
+    let mut hashes = vec![];
+    groups(v, |turn, group| {
+        hashes.push(digest(json!([turn, group])));
+        Some(())
+    })?;
+    Some(json!(hashes))
+}
+
+fn relation<T: PartialEq>(base: usize, a: &[T], b: &[T]) -> Option<Decision> {
+    let shared = a.iter().zip(b).take_while(|(l, r)| l == r).count();
+    (shared >= base).then_some(())?;
+    classify(base, a.len(), b.len(), shared).ok()
+}
+
+fn strict(a: &[Value], b: &[Value], order: std::cmp::Ordering) -> Option<bool> {
+    match (order, relation(0, a, b)?) {
+        (std::cmp::Ordering::Less, Decision::ExtendLocal { .. }) => Some(true),
+        (std::cmp::Ordering::Greater, Decision::KeepLocal { .. }) => Some(false),
+        _ => None,
+    }
+}
+
+pub(super) fn received_key(base: &str, slot: usize) -> Key {
+    Key::Named(format!("received-{base}-{slot}"))
 }
 
 #[derive(PartialEq, Serialize)]
@@ -86,6 +118,34 @@ pub(super) fn check_registration(
     in_place: std::collections::BTreeMap<usize, Value>,
 ) -> Option<()> {
     (registered == found && slots.into_iter().eq(in_place.into_values().enumerate())).then_some(())
+}
+
+pub(super) fn side_slot(path: &Path, formal: bool, saved: &Value) -> Option<usize> {
+    let side = &saved["side"];
+    if !formal
+        || saved.as_object()?.len() != 9
+        || !Path::new(saved["replica"].as_str()?).is_absolute()
+        || saved["selection"][1] != saved["association"][0]
+        || saved["selection"][2] != saved["association"][4]
+        || saved["v"] != 2
+        || saved["registered"] != true
+        || saved["received"] != true
+        || side.as_object()?.len() != 5
+        || side["main"].as_str()?.is_empty()
+        || side["logical"].as_str()?.is_empty()
+        || side["ancestor"].as_str()?.len() != 64
+        || saved["cross"].as_str()?.is_empty()
+        || ["created", "ready", "handed"]
+            .iter()
+            .any(|ext| absent(&path.with_extension(ext)).ok() != Some(true))
+    {
+        return None;
+    }
+    side["slot"].as_u64()?.try_into().ok()
+}
+pub(super) fn check_side(store: &Local, key: &Key, saved: &Value) -> Option<Verified> {
+    let v = verify_received(store, key, &saved["association"], &saved["turnHashes"])?;
+    (json!(v.head) == saved["side"]["manifest"]).then_some(v)
 }
 
 impl Restore<'_> {
@@ -271,19 +331,9 @@ impl Restore<'_> {
             {
                 return None;
             }
-            if let Some(side) = saved.get("side") {
-                let slot = usize::try_from(side["slot"].as_u64()?).ok()?;
-                if !formal
-                    || absent(&scope).ok()?
-                    || saved["v"] != 2
-                    || saved["registered"] != true
-                    || saved["received"] != true
-                    || side["main"].as_str()?.is_empty()
-                    || side["logical"].as_str()?.is_empty()
-                    || side["ancestor"].as_str()?.len() != 64
-                    || ["created", "ready", "handed"]
-                        .iter()
-                        .any(|ext| absent(&path.with_extension(ext)).ok() != Some(true))
+            if saved.get("side").is_some() {
+                let slot = side_slot(&path, formal, &saved)?;
+                if absent(&scope).ok()?
                     || (snap == &v.snapshot
                         && (package
                             || a != association
@@ -346,11 +396,7 @@ impl Restore<'_> {
                     return None;
                 }
                 let key = route.slot(slot);
-                let raw = store.get(&key).ok()?;
-                if json!(ObjectRef::seal(&raw)) != saved["side"]["manifest"] {
-                    return None;
-                }
-                verify_received(&store, &key, &saved["association"], &saved["turnHashes"])?;
+                check_side(&store, &key, &saved)?;
                 route.sides.push(saved);
                 route.received += 1;
             }
@@ -387,25 +433,13 @@ impl Restore<'_> {
         }
         let mut previous: &[Value] = &[];
         for (generation, (turns, link)) in &chain {
-            if !turns.starts_with(previous) || turns.len() == previous.len() {
-                return None;
-            }
+            strict(previous, turns, std::cmp::Ordering::Less)?;
             previous = turns;
-            match generation.cmp(&proof.generation) {
-                std::cmp::Ordering::Less
-                    if current.starts_with(turns) && current.len() > turns.len() =>
-                {
-                    route.prior.push(link.clone());
-                }
-                std::cmp::Ordering::Greater
-                    if turns.starts_with(current) && turns.len() > current.len() =>
-                {
-                    if !exact {
-                        route.peer = link.clone();
-                        route.reverse = true;
-                    }
-                }
-                _ => return None,
+            if strict(turns, current, generation.cmp(&proof.generation))? {
+                route.prior.push(link.clone());
+            } else if !exact {
+                route.peer = link.clone();
+                route.reverse = true;
             }
         }
         Some(route)
@@ -414,7 +448,7 @@ impl Restore<'_> {
 
 impl Route {
     fn slot(&self, index: usize) -> Key {
-        Key::Named(format!("received-{}-{index}", self.base))
+        received_key(&self.base, index)
     }
 
     pub fn reserve(&self, path: &Path, intent: &Value, manifest: Option<Vec<u8>>) -> Option<()> {
@@ -582,32 +616,25 @@ fn comparable(v: &Verified) -> Option<Vec<String>> {
     if v.member.masked != 0 || !v.data.degraded().is_empty() {
         return None;
     }
-    let mut iter = records.iter().peekable();
+    // The original seal was checked above. Only normalize the native ID and
+    // the inheritance locator, which Fork validates independently.
     let mut result = vec![];
-    let mut ids = HashSet::new();
-    for turn in v.member.info.turns.as_ref()? {
-        if !ids.insert(&turn.id) {
-            return None;
-        }
+    groups(v, |turn, records| {
         let mut t = turn.clone();
         t.inherited = None;
-        let mut group = vec![];
-        while iter.peek().is_some_and(|r| r.event["turnId"] == turn.id) {
-            let mut record = json!(iter.next()?);
+        let mut group = json!(records);
+        for record in group.as_array_mut()? {
             if let Some(id) = record["event"].get_mut("threadId") {
                 if *id != v.member.thread {
                     return None;
                 }
                 *id = Value::Null;
             }
-            group.push(record);
-        }
-        if group.is_empty() {
-            return None;
         }
         result.push(digest(json!([t, group])));
-    }
-    (iter.next().is_none() && !result.is_empty()).then_some(result)
+        Some(())
+    })?;
+    (!result.is_empty()).then_some(result)
 }
 
 pub(super) struct Fork<'a> {
@@ -668,17 +695,14 @@ impl Fork<'_> {
         {
             return None;
         }
-        let from = left.iter().zip(&right).take_while(|(a, b)| a == b).count();
-        if crate::lineage::classify(prefix.len(), left.len(), right.len(), from).ok()?
-            != crate::lineage::Decision::KeepLocalAndRemoteSide
-        {
+        if relation(prefix.len(), &left, &right)? != Decision::KeepLocalAndRemoteSide {
             return None;
         }
-        let logical = turns
-            .first()?
-            .inherited
-            .as_ref()
-            .map_or(&base.member.thread, |o| &o.thread);
+        // A transitive locator alone cannot authenticate an earlier logical owner.
+        if turns.iter().any(|t| t.inherited.is_some()) {
+            return None;
+        }
+        let logical = &base.member.thread;
         Some(json!({"logical":logical,"main":self.main.member.thread,
             "ancestor":digest(json!([base.proof,base.member.thread,prefix]))}))
     }
@@ -694,13 +718,14 @@ impl Route {
         association: &Value,
         cross: &str,
         source: &Local,
+        root: &Path,
     ) -> Option<Value> {
         let v = fork.incoming;
         let ver = &v.proof.version;
         let thread = &v.member.thread;
         if association[0] != json!(v.proof)
             || association[4] != *thread
-            || self.base != digest(json!(["single-v1", ver.dataset, thread]))
+            || self.base != series(&ver.dataset, thread)
         {
             return None;
         }
@@ -721,15 +746,12 @@ impl Route {
                 let before = prior["turnHashes"].as_array()?;
                 let after = hashes.as_array()?;
                 let generation = prior["association"][0]["generation"].as_u64()?;
-                match generation.cmp(&(v.proof.generation as u64)) {
-                    std::cmp::Ordering::Less
-                        if after.len() > before.len() && after.starts_with(before) => {}
-                    std::cmp::Ordering::Greater
-                        if before.len() > after.len() && before.starts_with(after) => {}
-                    _ => return None,
-                }
+                strict(before, after, generation.cmp(&(v.proof.generation as u64)))?;
             } else {
-                return (prior["cross"] == cross && prior["turnHashes"] == hashes)
+                return (prior["cross"] == cross
+                    && prior["turnHashes"] == hashes
+                    && prior["replica"] == json!(root)
+                    && prior["selection"] == v.selection)
                     .then(|| prior.clone());
             }
         }
@@ -737,14 +759,9 @@ impl Route {
         let manifest = receive(dir, v, &objects)?;
         side["slot"] = json!(self.received);
         side["manifest"] = json!(ObjectRef::seal(&manifest));
-        let saved = json!({"v":2,"registered":true,"received":true,"side":side,
+        let saved = json!({"selection":v.selection,"replica":root,"v":2,"registered":true,"received":true,"side":side,
             "turnHashes":hashes,"association":association,"cross":cross});
-        let key = Replica {
-            root: dir,
-            thread,
-            snapshot: &ver.snapshot,
-        }
-        .operation_key(ver);
+        let key = association_key(ver, thread);
         let path = dir.join(format!("restore-{key}"));
         absent(&path).ok()?.then_some(())?;
         persist(&path.with_extension("scope"), &json!([ver, thread]))?;
@@ -757,44 +774,197 @@ impl Route {
         )?;
         Some(saved)
     }
+}
 
-    pub(super) fn read_side(
-        &self,
-        dir: &Path,
-        association: &Value,
-        live: impl Fn() -> bool,
-    ) -> Option<(published::History, Value)> {
-        live().then_some(())?;
-        let saved = self
-            .sides
-            .iter()
-            .find(|s| s["association"] == *association)?;
-        let store = archive(dir, false)?;
-        let key = self.slot(saved["side"]["slot"].as_u64()?.try_into().ok()?);
-        if json!(ObjectRef::seal(&store.get(&key).ok()?)) != saved["side"]["manifest"] {
+// Only the selected slot can authorize a read. A torn later reservation
+// freezes further writes without hiding an earlier complete receipt.
+pub(super) fn read_side(
+    dir: &Path,
+    association: &Value,
+    live: impl Fn() -> bool,
+) -> Option<(published::History, Value)> {
+    live().then_some(())?;
+    let ver: VersionRef = serde_json::from_value(association[0]["version"].clone()).ok()?;
+    let thread = association[4].as_str()?;
+    let path = dir.join(format!("restore-{}", association_key(&ver, thread)));
+    let saved = read_setup(&path).ok()?;
+    let slot = side_slot(&path, true, &saved)?;
+    let base = series(&ver.dataset, thread);
+    let id = digest(saved.clone());
+    if saved["association"] != *association
+        || read_setup(&path.with_extension("scope")).ok()? != json!([ver, thread])
+        || read_setup(&dir.join(format!("confirmation-series-{base}-{id}"))).ok()? != id
+    {
+        return None;
+    }
+    let store = archive(dir, false)?;
+    let key = received_key(&base, slot);
+    let v = check_side(&store, &key, &saved)?;
+    let (media, unindexed) = resources(&v, &store)?;
+    if unindexed {
+        return None;
+    }
+    let thread = &v.member.thread;
+    let grant = member_grant(&v.proof.version, v.member.clone());
+    let reading = crate::reader::read(&store, &grant.source, |_| {
+        live()
+            .then(|| grant.clone())
+            .ok_or(crate::reader::Access::Denied)
+    })
+    .ok()?;
+    let opened = history::display(
+        published::History {
+            info: v.member.info,
+            updated_at: v.member.updated_at,
+            reading,
+        },
+        thread,
+    )?;
+    live().then_some((opened, media))
+}
+
+pub(super) struct Branch {
+    pub policy: sources::Policy,
+    pub main: Verified,
+    pub ancestor: Verified,
+    pub incoming: Verified,
+}
+impl Branch {
+    pub fn live_main(&self, t: &Value) -> Option<()> {
+        let rows = t["turns"].as_array()?;
+        let mut live = rows.iter();
+        groups(&self.main, |turn, records| {
+            if turn.inherited.is_some() {
+                return Some(());
+            }
+            let row = live.next()?;
+            if row["id"] != turn.id || row["status"] != turn.status || turn.status != "completed" {
+                return None;
+            }
+            records
+                .iter()
+                .map(|r| &r.event["item"])
+                .eq(row["items"].as_array()?)
+                .then_some(())
+        })?;
+        live.next().is_none().then_some(())
+    }
+    pub fn fork(&self) -> Fork<'_> {
+        Fork {
+            ancestor: &self.ancestor,
+            main: &self.main,
+            incoming: &self.incoming,
+        }
+    }
+    pub fn pin(&self) -> Option<Value> {
+        Some(json!([
+            self.fork().proof()?,
+            self.main.selection,
+            self.main.head,
+            self.ancestor.selection
+        ]))
+    }
+}
+impl Restore<'_> {
+    pub(super) fn branch(&self, dir: &Path, p: &Plan, route: &Route) -> Option<Option<Branch>> {
+        let cfg = &p.binding["setup"];
+        let ver = &p.proof.version;
+        if cfg.get("git").is_some()
+            || cfg.get("s3").is_some()
+            || ver.dataset != cfg["dataset"]
+            || cfg["device"] == ver.device
+        {
+            return Some(None);
+        }
+        let incoming = self.replica.verify(dir, Purpose::Restore)?;
+        if incoming.selection != p.selection || json!([p.identity, incoming.head]) != p.pin {
             return None;
         }
-        let v = verify_received(&store, &key, association, &saved["turnHashes"])?;
-        let (media, unindexed) = resources(&v, &store)?;
-        if unindexed {
+        let origin = |v: &Verified| v.member.info.turns.as_ref()?.first()?.inherited.clone();
+        let parent = origin(&incoming);
+        let back = parent
+            .as_ref()
+            .filter(|o| o.device == cfg["device"] && o.dataset == ver.dataset);
+        let prior = route.prior.last();
+        if back.is_none() && prior.is_none() {
+            return Some(None);
+        }
+        let policy = sources::Policy::load(dir)?;
+        if policy.dataset() != ver.dataset {
             return None;
         }
-        let thread = &v.member.thread;
-        let grant = member_grant(&v.proof.version, v.member.clone());
-        let reading = crate::reader::read(&store, &grant.source, |_| {
-            live()
-                .then(|| grant.clone())
-                .ok_or(crate::reader::Access::Denied)
-        })
-        .ok()?;
-        let opened = history::display(
-            published::History {
-                info: v.member.info,
-                updated_at: v.member.updated_at,
-                reading,
-            },
+        let thread = match back {
+            Some(o) => o.thread.as_str(),
+            None => prior?[0].as_str()?,
+        };
+        let root = Path::new(cfg["target"].as_str()?);
+        let sync = p.binding["project"]["syncId"].as_str()?;
+        let store = Local::repository(root, dir)?;
+        let scope = Scope {
+            dataset: policy.dataset(),
+            device: policy.device(),
+            sync_id: sync,
+            native_project: &p.project,
+            threads: &[thread],
+        };
+        let latest = match store.read_ref(&scope.name().ok()?) {
+            Err(Storage::Missing) if prior.is_some() && back.is_none() => return Some(None),
+            result => catalog_at(&store, &scope, &result.ok()?)
+                .ok()?
+                .versions
+                .pop()?,
+        };
+        // A previous handoff alone does not establish a returned branch.
+        // Keep the native unchanged-target guard for an unpublished target.
+        if !policy.allows(Uuid::parse_str(&ver.device).ok()?) {
+            return None;
+        }
+        let snapshot = &latest.snapshot;
+        Replica {
+            root,
             thread,
-        )?;
-        live().then_some((opened, media))
+            snapshot,
+        }
+        .read(dir)?;
+        let main = Replica {
+            root,
+            thread,
+            snapshot,
+        }
+        .verify(dir, Purpose::Restore)?;
+        if main.proof.version != latest
+            || main.proof.sync != sync
+            || main.proof.native != p.project
+            || main.member.original.as_ref()?.cwd != p.cwd.to_str()?
+        {
+            return None;
+        }
+        let o = back.cloned().or_else(|| origin(&main))?;
+        let base = Replica {
+            root,
+            thread: &o.thread,
+            snapshot: &o.snapshot,
+        };
+        let ancestor = base.verify(dir, Purpose::Restore)?;
+        if ancestor.proof.version.device != o.device
+            || ancestor.proof.version.dataset != policy.dataset()
+            || ancestor.proof.version.dataset != o.dataset
+            || !policy.allows(Uuid::parse_str(&o.device).ok()?)
+        {
+            return None;
+        }
+        if back.is_none() && (o.thread != self.replica.thread || o.device != ver.device) {
+            return None;
+        }
+        base.read(dir)?;
+        if read_setup(&base.read_key(dir)?).ok()?["binding"] != p.binding {
+            return None;
+        }
+        Some(Some(Branch {
+            policy,
+            main,
+            ancestor,
+            incoming,
+        }))
     }
 }

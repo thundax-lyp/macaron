@@ -4449,3 +4449,284 @@ fn native_trust() {
         assert!(archive == files(&a.store));
     }
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0 and isolated Local replicas"]
+fn syn04_exchange() {
+    let temp = Temp(rpc_temp());
+    let (a, mut host, ap, sa) = Machine::new(&temp.0.join("a"));
+    let ta = scope::add(&mut host, 10, &a.root, &ap);
+    drop(host);
+    let publish = |m: &Machine, sync: &str| {
+        m.confirm(
+            &["backup", "--project", sync, "--redaction", "original"],
+            "original",
+        )["data"]["snapshotId"]
+            .clone()
+    };
+    let base = publish(&a, &sa);
+    let (b, host, bp, _) = Machine::new(&temp.0.join("b"));
+    drop(host);
+    b.configure(&a.store);
+    let sb = b.confirm(
+        &["project", "bind", text(&bp), b.root.to_str().unwrap()],
+        "bind",
+    )["data"]["syncId"]
+        .clone();
+    let authorize = |m: &Machine, other: &Machine| {
+        let device = other.run(&["device", "list"], 0)["data"]["device"].clone();
+        m.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    };
+    authorize(&b, &a);
+    let external = temp.0.join("external");
+    private_dir(&external);
+    let restore = |m: &Machine, from: &Machine, sync: &str, snap: &Value, id: &Value| {
+        let args = [
+            "restore",
+            "--snapshot",
+            text(snap),
+            "--thread",
+            text(id),
+            "--map",
+            sync,
+            from.root.to_str().unwrap(),
+            m.root.to_str().unwrap(),
+        ];
+        let mut args = args.to_vec();
+        if snap != &base {
+            for (path, bytes) in files(&a.store) {
+                let file = external.join(path.file_name().unwrap());
+                fs::write(&file, bytes).unwrap();
+                mode(&file, 0o600);
+            }
+            args.extend(["--replica", external.to_str().unwrap()]);
+        }
+        let q = m.run(&args, 1);
+        assert!(
+            q["confirmations"].is_array(),
+            "preview {:?} {:?}",
+            q["error"],
+            q["data"]["frozen"]
+        );
+        let yes = answer(&q, 0, "restore");
+        let mut cmd = args.to_vec();
+        cmd.extend(["--confirm", &yes]);
+        let grant;
+        if q["data"]["readGranted"] != true {
+            grant = answer(&q, 1, "grant");
+            cmd.extend(["--confirm", &grant]);
+        }
+        m.run(&cmd, 0)["data"].clone()
+    };
+    let tb = restore(&b, &a, &sa, &base, &ta)["targetThreadId"].clone();
+    let append = |m: &Machine, p: &Value, t: &Value, msg: &str| {
+        let mut s = m.start();
+        let r = rpc(
+            &mut s,
+            2,
+            "thread/resume",
+            json!({"threadId":t,"cwd":m.root,"projectId":p,"modelProvider":"fixture"}),
+        );
+        assert_eq!(r["thread"]["id"], *t);
+        turn(&mut s, 3, t, msg);
+    };
+    append(&b, &bp, &tb, "SIDE_B1");
+    let b1 = publish(&b, text(&sb));
+
+    append(&a, &ap, &ta, "MAIN_A1");
+    let a1 = publish(&a, &sa);
+    for (m, id, snap) in [(&a, &ta, &base), (&a, &ta, &a1), (&b, &tb, &b1)] {
+        let args = ["restore", "--snapshot", text(snap), "--thread", text(id)];
+        let q = m.run(&args, 1);
+        let grant = answer(&q, 1, "grant");
+        m.run(&[&args[..], &["--confirm", &grant]].concat(), 1);
+    }
+    let denied = [
+        "restore",
+        "--snapshot",
+        text(&b1),
+        "--thread",
+        text(&tb),
+        "--map",
+        text(&sb),
+        b.root.to_str().unwrap(),
+        a.root.to_str().unwrap(),
+    ];
+    let dir = a.home.join(".macaron");
+    let before = macaron_state(dir.clone(), false);
+    assert!(a.run(&denied, 1)["confirmations"].is_null());
+    assert!(before == macaron_state(dir.clone(), false));
+    authorize(&a, &b);
+    let one = restore(&a, &b, text(&sb), &b1, &tb);
+    assert_eq!(one["targetThreadId"], ta);
+    let back = restore(&b, &a, &sa, &a1, &ta);
+    assert_eq!(back["targetThreadId"], tb);
+    assert_eq!(one["logicalThreadId"], ta);
+    assert_eq!(back["logicalThreadId"], ta);
+    target_state(&a, text(&one["dataset"]));
+    target_state(&b, text(&one["dataset"]));
+    append(&b, &bp, &tb, "SIDE_B2");
+    let b2 = publish(&b, text(&sb));
+    for _ in 0..2 {
+        let two = restore(&a, &b, text(&sb), &b2, &tb);
+        assert_eq!(two["targetThreadId"], ta);
+        assert_eq!(two["sideVersions"].as_array().unwrap().len(), 2);
+    }
+    let preview = |code| {
+        let state = macaron_state(dir.clone(), false);
+        let original = files(&a.store);
+        let r = a.run(&["sync", "--dry-run", "--project", text(&sb)], code);
+        assert!(original == files(&a.store) && state == macaron_state(dir.clone(), false));
+        assert_eq!(r["data"]["changed"], 0);
+        r["data"]["actions"][0]["reason"].clone()
+    };
+    assert_eq!(preview(0), "dependencyReview");
+    let record = dir.join(format!("restore-{}", text(&one["operationId"])));
+    let original = fs::read(&record).unwrap();
+    for kind in [Value::Null, json!("unknown"), json!({})] {
+        let mut broken: Value = serde_json::from_slice(&original).unwrap();
+        broken["side"] = kind;
+        fs::write(&record, broken.to_string()).unwrap();
+        assert_eq!(preview(1), "observationFailed");
+    }
+    fs::write(&record, original).unwrap();
+    assert_eq!(preview(0), "dependencyReview");
+    {
+        use macaron_app_server::{
+            local::{
+                data::{Access, DataServer},
+                Local,
+            },
+            parent::Parent,
+        };
+        let cfg = b.home.join(".macaron");
+        let before = macaron_state(cfg.clone(), false);
+        let original = files(&a.store);
+        let host = Local {
+            home: b.home.clone(),
+            source: b.host.clone(),
+            program: b.program.clone(),
+            target: a.store.clone(),
+        };
+        let (service, addr, token) = DataServer::bind(
+            host,
+            Parent::default(),
+            text(&sb).into(),
+            Access::SyncPreview,
+            std::time::Duration::from_secs(180),
+        )
+        .unwrap();
+        let mut w = crate::data_rpc::Wire::connect(addr, token, text(&sb), move || {
+            let _ = service.serve_one();
+        });
+        w.init();
+        let report = w.call("SyncPreview", json!({}));
+        w.finish();
+        let cli = b.run(&["sync", "--dry-run", "--project", text(&sb)], 0);
+        assert_eq!(report["data"], cli["data"]);
+        assert_eq!(report["data"]["actions"][0]["reason"], "dependencyReview");
+        assert!(original == files(&a.store) && before == macaron_state(cfg, false));
+    }
+    let bid = b.run(&["device", "list"], 0)["data"]["device"].clone();
+    let change = |op| a.confirm(&["setup", op, text(&bid)], "save");
+    let read_old = |code| {
+        let state = macaron_state(dir.clone(), false);
+        let result = a.run(
+            &[
+                "thread",
+                "read",
+                text(&tb),
+                "--snapshot",
+                text(&b1),
+                "--replica",
+                external.to_str().unwrap(),
+            ],
+            code,
+        );
+        assert_eq!(result.to_string().contains("SIDE_B1"), code == 0);
+        assert!(state == macaron_state(dir.clone(), false));
+    };
+    let args = [
+        "restore",
+        "--snapshot",
+        text(&b1),
+        "--thread",
+        text(&tb),
+        "--replica",
+        external.to_str().unwrap(),
+    ];
+    a.confirm(&args, "revoke");
+    read_old(1);
+    let limited = restore(&a, &b, text(&sb), &b2, &tb);
+    assert_eq!(limited["sideVersions"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["sideVersions"][0]["snapshotId"], b2);
+    let again = restore(&a, &b, text(&sb), &b1, &tb);
+    assert_eq!(again["sideVersions"].as_array().unwrap().len(), 2);
+    change("--exclude-device");
+    read_old(0);
+    let replay = restore(&a, &b, text(&sb), &b2, &tb);
+    assert_eq!(replay["sideVersions"].as_array().unwrap().len(), 2);
+    change("--revoke-device");
+    read_old(1);
+    let state = macaron_state(dir.clone(), false);
+    let stale = a.run(
+        &[&denied[..], &["--replica", external.to_str().unwrap()]].concat(),
+        1,
+    );
+    assert!(
+        stale["data"]["sideVersions"].is_null()
+            && stale["confirmations"]
+                .as_array()
+                .is_none_or(|q| q.iter().all(|c| c["subject"] == "offlineRead"))
+    );
+    assert!(state == macaron_state(dir.clone(), false));
+    change("--authorize-device");
+    fs::remove_dir_all(&external).unwrap();
+    read_old(0);
+    change("--revoke-device");
+    read_old(1);
+    change("--authorize-device");
+    read_old(0);
+    for (m, id, snap, expected) in [
+        (&a, &tb, &b1, "SIDE_B1"),
+        (&a, &tb, &b2, "SIDE_B2"),
+        (&b, &ta, &a1, "MAIN_A1"),
+    ] {
+        let read = m.run(
+            &[
+                "thread",
+                "read",
+                text(id),
+                "--snapshot",
+                text(snap),
+                "--replica",
+                external.to_str().unwrap(),
+            ],
+            0,
+        );
+        assert!(read.to_string().contains(expected));
+        if snap == &b1 {
+            assert!(!read.to_string().contains("SIDE_B2"))
+        }
+        assert!(!read
+            .to_string()
+            .contains(if id == &tb { "MAIN_A1" } else { "SIDE_B1" }));
+    }
+    a.confirm(&args, "revoke");
+    read_old(1);
+    append(&a, &ap, &ta, "A_RESTART");
+    append(&b, &bp, &tb, "B_RESTART");
+    for (m, id, expected, other) in [
+        (&a, &ta, "A_RESTART", "SIDE_B1"),
+        (&b, &tb, "B_RESTART", "MAIN_A1"),
+    ] {
+        let read = rpc(
+            &mut m.start(),
+            2,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        let turns = read["thread"]["turns"].to_string();
+        assert!(turns.contains(expected) && !turns.contains(other));
+    }
+}

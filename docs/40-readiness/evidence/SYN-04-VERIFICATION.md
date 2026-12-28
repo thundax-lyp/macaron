@@ -6,8 +6,8 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-01～03 | macOS arm64 Local 合成归档 | 受阻 | [开发验证](#5-2026-12-28-侧边归档开发验证)仅覆盖 Core 归档 | 待授权整合、真实入口及重启续聊 |
-| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | 补真实双端续写、侧边落地及重启读回 |
+| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#8-2026-12-28-侧边授权与旧版兼容)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
+| SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | [开发层复验](#8-2026-12-28-侧边授权与旧版兼容)已覆盖双端及侧边保存失败，待跨平台验收 |
 
 ## 2. 2026-12-24 B13 领域判定
 
@@ -145,3 +145,71 @@
 合并前独立提交 `90a440458bcdacbada9bd8cfd09e58327c6e3ff6`，整合 main `f4141f2ea2501ac15821fb49730060a971bc574e`。相对 main 的 crates 暂存差异 SHA-256 为 `82800c0c0b4cda80b7072e1b1d4c36e73ee3b1ec1b525abd5a0bba8324e433f7`。保留 received_header 校验及完整版本读回。环境、隔离和 SYN-04-01～03、05 合成样本同第 5 轮。
 
 根目录临时 CODEX_HOME 下依次执行 pnpm check:repo、check:rust、build:rust、test:rust，退出码依次为 0、101、0、0。Rust 测试 268 通过、0 失败、102 忽略、5 组零测试，未执行扩展专项。Clippy 仍有第 5 轮所列 4 条 dead_code。此轮仅验证基线整合，未接入生产入口。SEL-03 的依赖检查要求原生回执，侧边登记没有原生目标，需兼容后再验证。正式验收仍受阻。
+
+## 7. 2026-12-28 Local 双端分叉
+
+### 版本与验证条件
+
+| 项目 | 实际条件 |
+|---|---|
+| 范围 | SYN-04-01～03、05，SYN-02-02 分叉输入和 RST-04-03 回退再换机。开发层以官方 RPC 及真实 CLI 为主，业务 RPC 对照只读预演，Core 注入异常 |
+| 被测交付物 | main `f4141f2ea2501ac15821fb49730060a971bc574e`，工作区 `git diff origin/main -- crates \| shasum -a 256` 得 `33a58607178c93faf7ba0b52210e4c6e2da416ee9f92d8ee843242c831db1a41`。生产 609 行，测试 498 行，按差异新增非空行计 |
+| 环境 | macOS arm64，pnpm 12.15.0，Cargo 1.99.1，Local 明文。LA03_CODEX 使用官方 0.180.0 原生可执行文件，stdio initialize 启用 experimentalApi。临时 HOME、CODEX_HOME、绑定项目、外部副本及本机接收归档分离，模型使用回环 Responses |
+| 独立对照 | A 的原生线程及 B 的新目标分别在分叉前取 ID，预先指定两端互斥的消息标记。对照本机配置目录文件摘要、仓库对象字节和基线引用。测试清理各自临时样本 |
+
+### 执行与复跑
+
+1. 仓库根目录使用隔离的临时 CODEX_HOME。用 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 检查并构建当前版本。专项使用下列命令。
+2. [syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 通过 project/create、thread/start、turn/start 生成祖先。A 备份，B 加入同一数据集并绑定，按设备授权后用 restore --snapshot 和 --thread 选中原文，分别确认恢复及阅读。B 用 thread/resume 续写并回备，A 独立续写并备份。用单版 grant 授予本机主线及祖先的读取权限。跨端输入使用独立副本，先核验未授权暂停，再授权并交换。
+3. 逐次重开宿主，以固定版本恢复 B1、A1、B2，再恢复 B2。删除外部副本后，按原 --replica 路径、--snapshot 和线程 ID 调用 thread read，撤销 B1 的阅读许可后再次查询。重启宿主后按原 ID 续写，另起服务通过 thread/read 独立核对。
+4. [Core 对照](../../../crates/macaron-core/src/backup/restore/single_tests.rs) 使用独立临时存储逆序投递，并在计划后阻断 received 目录。每次重新运行都重建初态。
+
+```sh
+pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_chain offline::restore::sel03::service_boundaries offline::restore::sel03::imported_dependency offline::restore::sel03::pack_registry offline::restore::joined_first_original offline::restore::single::single_pack_versions offline::restore::single::representation_inherited_mask offline::restore::retry_pinned_version_after_publication
+```
+
+### 逐项实测
+
+| 场景与断言 | 预期 | 实测及定位 |
+|---|---|---|
+| SYN-02-02、SYN-04-01 | 分叉双方保留本机主线，逻辑 ID 一致，未授权不写 | syn04_exchange 未授权时无确认且目录摘要一致。授权后两端 targetThreadId 各自不变，logicalThreadId 均为 A 原 ID。重启后两端分别新增 1 轮，读回各自标记，均无对方分叉标记 |
+| SYN-04-02 | B2 增长不覆盖 B1，不重复收纳 | 两次恢复 B2 均返回 2 条侧边引用。exchange_and_reopen_without_source 正逆序均在 A 读回 2 版、B 读回 1 版。prior_side_remains_after_changed_prefix_or_store_failure 保存失败后恢复目录，登记与先前相同，仅 B1 可读 |
+| SYN-04-03 | 断源逐版读取，Restore 不推进协调基线 | 删除外部副本后逐版命中 B1、B2、A1，B1 不含 B2，双方均不混入本机分叉，断源撤权后 B1 拒读。双方 baseline 引用均缺失，预演 changed 为 0。正式 Sync 留给 SYN-02 |
+| SYN-04-05 | 无依据不判同版 | insufficient_evidence_and_failed_save 覆盖同长前缀改写、相同遮盖、缺继承来源，均未创建侧边登记。既有领域测试另覆盖不同原值遮盖碰撞 |
+| SEL-03 兼容 | 合法侧边无原生目标仍为依赖，普通回执缺失及未知或损坏侧边暂停 | CLI 与 SyncPreview 对照为 dependencyReview，配置与仓库保持原样。损坏侧边分别填 null、未知字符串、空对象，均 observationFailed，复原后恢复依赖判定。imported_dependency 检查普通登记及原生回执缺失 |
+| RST-04-03 | 撤销轮不进入下一端上下文，保留图片、工具结果及 B 新轮 | restore_chain 在 A 执行 thread/revert 后续写，B 续写再交 C。核对回环模型输入的轮次顺序、原图、缺图占位、工具调用与结果 ID，撤销标记缺失，重启后读回原生新增轮 |
+
+### 失败与限制
+
+首次使用 Node 启动器时隔离环境 initialize 返回 Kind(TimedOut)，改用同版本原生程序。接入分流前真实交换出现新目标 ID。初次使用项目授权时原文预览暂停，按接口改用单版本阅读许可后复测。前两轮静态检查缺口见第 5、6 轮。
+
+本轮限同一数据集的 Local 单线程、可重开直接祖先及已发布且可核对的本机主线。缺少逐版本授权、原生内容已变化或跨多层来源不能核实时暂停。离线测试删除外部副本，保留已绑定的本机仓库和配置。普通项目授权及业务 RPC 不开放显式原文。未验证项目批量收纳、正式 Sync、跨平台或用户验收。
+
+第 7 轮仓库根目录 check:rust、build:rust、test:rust 均退出 0，默认 268 通过、0 失败、103 忽略，5 组零测试。定向扩展 8 通过、1 失败，退出 1。single_pack_versions 在 single.rs:987 的严格追加预览未返回 newThread。将分叉授权检查移至核实存在本机回备后，未回备目标沿用既有独占与未续写校验。修正差异 SHA-256 为 `72a873feacc40309485eb1159efeecb6ff484594281b32af45829a24bb0bf77c`，在 crates 运行 `cargo test --locked -p macaron-cli --test projects single_pack_versions -- --ignored --nocapture`，1 通过、0 失败、88 过滤。后续完整复验见第 8 轮。
+
+## 8. 2026-12-28 侧边授权与旧版兼容
+
+### 版本与验证条件
+
+沿用第 7 轮 main、平台、版本、样本与隔离条件。相对 main 的 crates 差异 SHA-256 为 `8be78f78be874a689b12b06578b3c170f4469aa60fe411dbd9dec561a35d0829`。按新增或修改的非空行计算，生产 653 行，测试 537 行，分别比估算少 27 行和 183 行。合计 1190 行，另计文档。复用了已有的换机、旧版连续恢复、授权与损坏回执回归。
+
+### 执行与复跑
+
+复跑第 7 轮命令及逐项断言。[真实交换用例](../../../crates/macaron-cli/tests/projects/restore.rs)另在 crates 下用 `cargo test --locked -p macaron-cli --test projects syn04_exchange -- --ignored --nocapture` 定向运行，1 通过、0 失败、88 过滤。只记录合成标记的命中与否。以下对照均以独立 CLI 进程重开配置，读取前后比对配置文件摘要。
+
+### 逐项实测与读回
+
+| 场景 | 独立改变的条件 | 预期和实测 |
+|---|---|---|
+| SYN-04-02、03 | 已保存 B1 和 B2，单独撤销 B1 阅读许可，再恢复 B2 | B1 读取退出 1，无 B1 正文。列表仅剩 B2，重新授予 B1 许可后列表恢复两条，未重复登记 |
+| SYN-04-03、SEL-03 | 仅排除 B 的协调资格 | B1 固定版本读取退出 0，恢复固定 B2 仍列两版 |
+| SYN-04-03、SEL-03 | 保留单版阅读许可，撤销设备授权 | 在线 B1 退出 1，旧快照恢复不返回侧边引用或恢复确认。再授权并移除外部副本后，读取、撤权后拒读、再授权读取依次退出 0、1、0。断源单独撤销阅读后退出 1 |
+| SYN-02-02、SYN-04-05 | 同一组历史分别检查同设备追加顺序、跨设备分叉及本机当前轮次 | 复用顺序分组，原始摘要保留所有字段。跨设备仅在原文封印验证后规范化线程 ID 和继承定位字段，逐轮另验 OriginTurn 和祖先。原生读回只对照本机轮次，继承轮次由归档核对 |
+
+### 复核范围
+
+[接收登记](../../../crates/macaron-core/src/backup/restore/succession.rs)和[依赖检查](../../../crates/macaron-core/src/backup/restore/dependencies.rs)共用侧边类型校验、接收键和已重开的 manifest 摘要。严格追加与分叉复用 [lineage](../../../crates/macaron-core/src/lineage.rs) 的判定，同设备仍需世代方向一致及严格前缀。断源阅读逐版核验登记、来源策略和阅读许可，不依赖仍可连接到原副本。第 7 轮限制继续适用。
+
+第 8 轮根目录 pnpm check:rust、build:rust、test:rust 和第 7 轮列出的定向 test:extended 均退出 0。默认 268 通过、0 失败、103 忽略，5 组零测试。定向扩展 9 通过、0 失败，含旧版 single_pack_versions、回退换机 restore_chain 和新增 syn04_exchange。未执行完整扩展清单。
+
+更新 Readiness 后 pnpm check:repo 退出 0，3575 个本地链接与格式检查通过，git diff --cached --check 通过。

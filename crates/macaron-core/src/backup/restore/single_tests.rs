@@ -288,12 +288,12 @@ mod syn04 {
         p.member.original.as_mut().unwrap().records = MediaIndex::Absent.seal(&records).unwrap();
         let data = crate::redaction::reopen(store, &p.member.receipt, &src).unwrap();
         Verified {
+            selection: json!([1, p.proof, p.member.thread]),
             proof: p.proof,
             member: p.member,
             project: p.project,
             data,
             head: ObjectRef::seal(b"head"),
-            selection: Value::Null,
         }
     }
 
@@ -337,6 +337,7 @@ mod syn04 {
             &association(incoming),
             "cross",
             store,
+            dir,
         )
     }
 
@@ -371,8 +372,8 @@ mod syn04 {
                 let r = lookup(dir, v).unwrap();
                 assert_eq!(r.sides.len(), count);
                 let a = association(v);
-                assert!(r.read_side(dir, &a, || false).is_none());
-                let (h, _) = r.read_side(dir, &a, || true).unwrap();
+                assert!(succession::read_side(dir, &a, || false).is_none());
+                let (h, _) = succession::read_side(dir, &a, || true).unwrap();
                 assert_eq!(h.reading.records.len(), v.proof.generation);
                 assert_eq!(
                     h.reading.records.last().unwrap().event["item"]["text"],
@@ -440,19 +441,17 @@ mod syn04 {
                 },
                 &association(&b2),
                 "cross",
-                &store
+                &store,
+                dir
             )
             .is_none());
         std::fs::remove_file(&received).unwrap();
         std::fs::rename(held, received).unwrap();
         assert!(lookup(dir, &b2).unwrap() == before);
         assert_eq!(before.sides.len(), 1);
-        let (h, _) = lookup(dir, &b1)
-            .unwrap()
-            .read_side(dir, &association(&b1), || true)
-            .unwrap();
+        let (h, _) = succession::read_side(dir, &association(&b1), || true).unwrap();
         assert_eq!(h.reading.records[1].event["item"]["text"], "B1");
-        assert!(before.read_side(dir, &association(&b2), || true).is_none());
+        assert!(succession::read_side(dir, &association(&b2), || true).is_none());
         let key = Replica {
             root: dir,
             thread: &b1.member.thread,
