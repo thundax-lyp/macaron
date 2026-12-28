@@ -35,7 +35,26 @@ pub(super) struct Route {
     pub reverse: bool,
 }
 
-fn receipt(path: &Path, intent: &Value, formal: bool, key: &str, snapshot: &str) -> Option<Value> {
+pub(super) fn series(dataset: &str, thread: &str) -> String {
+    digest(json!(["single-v1", dataset, thread]))
+}
+
+// Only the identity that reproduces the operation filename can scope a fault.
+pub(super) fn matches_scope(formal: bool, key: &str, version: &VersionRef, thread: &str) -> bool {
+    if formal {
+        return key == association_key(version, thread);
+    }
+    let first = series(&version.dataset, thread);
+    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+}
+
+pub(super) fn receipt(
+    path: &Path,
+    intent: &Value,
+    formal: bool,
+    key: &str,
+    snapshot: &str,
+) -> Option<Value> {
     let id = read_setup(&path.with_extension("created")).ok()?;
     Uuid::parse_str(id.as_str()?).ok()?;
     let pair = json!([intent, id]);
@@ -60,6 +79,15 @@ fn receipt(path: &Path, intent: &Value, formal: bool, key: &str, snapshot: &str)
     Some(json!([id, owner, payload]))
 }
 
+pub(super) fn check_registration(
+    registered: HashSet<String>,
+    found: HashSet<String>,
+    slots: std::collections::BTreeMap<usize, Value>,
+    in_place: std::collections::BTreeMap<usize, Value>,
+) -> Option<()> {
+    (registered == found && slots.into_iter().eq(in_place.into_values().enumerate())).then_some(())
+}
+
 impl Restore<'_> {
     pub(super) fn route(
         &self,
@@ -71,7 +99,7 @@ impl Restore<'_> {
     ) -> Option<Route> {
         let proof: Completion = serde_json::from_value(association[0].clone()).ok()?;
         let v = &proof.version;
-        let base = digest(json!(["single-v1", v.dataset, self.replica.thread]));
+        let base = series(&v.dataset, self.replica.thread);
         let next = |snapshot: &str| digest(json!(["single-v2", base, snapshot]));
         let mut route = Route {
             key: base.clone(),
@@ -154,16 +182,7 @@ impl Restore<'_> {
             let scope = path.with_extension("scope");
             if !absent(&scope).ok()? {
                 let matches = |(version, thread): &(VersionRef, String)| {
-                    let replica = Replica {
-                        root: dir,
-                        thread,
-                        snapshot: &version.snapshot,
-                    };
-                    if formal {
-                        return key == replica.operation_key(version);
-                    }
-                    let first = digest(json!(["single-v1", version.dataset, thread]));
-                    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+                    matches_scope(formal, key, version, thread)
                 };
                 let hint = read_setup(&scope)
                     .ok()
@@ -310,9 +329,7 @@ impl Restore<'_> {
             }
         }
         route.local_slots = slots.len();
-        if registered != found || slots.into_iter().ne(in_place.into_values().enumerate()) {
-            return None;
-        }
+        check_registration(registered, found, slots, in_place)?;
         // Immutable manifests occupy consecutive slots per source thread.
         // A surviving manifest beyond the handoffs blocks even an unknown
         // snapshot (a standalone package has no catalog of earlier IDs).
@@ -503,7 +520,7 @@ pub(super) fn receive(
     }
     encode(&(&v.proof, &v.project, &v.member)).ok()
 }
-fn archive(dir: &Path, create: bool) -> Option<Local> {
+pub(super) fn archive(dir: &Path, create: bool) -> Option<Local> {
     let config = read_setup(&dir.join("setup.json")).ok()?;
     let root = crate::setup::state_path(dir, &config, "received")?;
     if create && absent(&root).ok()? {
@@ -519,7 +536,11 @@ fn archive(dir: &Path, create: bool) -> Option<Local> {
 
     Some(archive)
 }
-fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Option<Verified> {
+pub(super) fn received_header(
+    store: &Local,
+    key: &Key,
+    a: &Value,
+) -> Option<(Completion, ProjectInfo, Member, ObjectRef)> {
     let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
     let thread = a[4].as_str()?;
     let raw = store.get(key).ok()?;
@@ -527,6 +548,11 @@ fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Optio
     if json!(saved) != a[0] || member.thread != thread {
         return None;
     }
+    Some((proof, project, member, ObjectRef::seal(&raw)))
+}
+fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Option<Verified> {
+    let (proof, project, member, head) = received_header(store, key, a)?;
+    let thread = a[4].as_str()?;
     let data = crate::redaction::reopen(
         store,
         &member.receipt,
@@ -542,7 +568,7 @@ fn verify_received(store: &Local, key: &Key, a: &Value, hashes: &Value) -> Optio
         project,
         member,
         data,
-        head: ObjectRef::seal(&raw),
+        head,
         selection: Value::Null,
     };
     (history(&v)? == *hashes).then_some(v)

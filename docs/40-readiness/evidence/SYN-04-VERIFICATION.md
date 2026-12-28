@@ -139,3 +139,9 @@
 更新 Readiness 和索引后，根目录 `pnpm check:repo` 退出 0，检查 3542 个本地链接，格式检查通过。`git diff --check` 退出 0。
 
 独立部分提交前补跑同一源码，临时 CODEX_HOME 下根目录 `pnpm build:rust`、`pnpm test:rust` 均退出 0。合计 268 通过、0 失败、84 忽略，5 组零测试。未运行扩展专项。上述 Clippy 缺口仍在。
+
+## 6. 2026-12-28 来源授权基线整合
+
+合并前独立提交 `90a440458bcdacbada9bd8cfd09e58327c6e3ff6`，整合 main `f4141f2ea2501ac15821fb49730060a971bc574e`。相对 main 的 crates 暂存差异 SHA-256 为 `82800c0c0b4cda80b7072e1b1d4c36e73ee3b1ec1b525abd5a0bba8324e433f7`。保留 received_header 校验及完整版本读回。环境、隔离和 SYN-04-01～03、05 合成样本同第 5 轮。
+
+根目录临时 CODEX_HOME 下依次执行 pnpm check:repo、check:rust、build:rust、test:rust，退出码依次为 0、101、0、0。Rust 测试 268 通过、0 失败、102 忽略、5 组零测试，未执行扩展专项。Clippy 仍有第 5 轮所列 4 条 dead_code。此轮仅验证基线整合，未接入生产入口。SEL-03 的依赖检查要求原生回执，侧边登记没有原生目标，需兼容后再验证。正式验收仍受阻。

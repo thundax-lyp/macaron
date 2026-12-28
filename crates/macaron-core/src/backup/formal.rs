@@ -17,6 +17,24 @@ mod batch;
 mod joined;
 mod uploads;
 
+pub(super) fn source_tag(
+    key: &[u8; 32],
+    dataset: &str,
+    device: Uuid,
+    stamp: &Value,
+) -> Option<[u8; 32]> {
+    Some(tag(
+        key,
+        &bytes(&("batch-source", dataset, device, stamp)).ok()?,
+    ))
+}
+
+pub(super) fn move_key(key: &[u8; 32], thread: &str) -> String {
+    tag(key, thread.as_bytes())
+        .map(|b| format!("{b:02x}"))
+        .concat()
+}
+
 // Constructed only after checking the live project and its published move.
 #[derive(Serialize)]
 pub(crate) struct EmptyArchive {

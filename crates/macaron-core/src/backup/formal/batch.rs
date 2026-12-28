@@ -55,9 +55,7 @@ impl Context<'_> {
         ))
     }
     fn move_key(&self, thread: &str) -> String {
-        tag(self.key, thread.as_bytes())
-            .map(|b| format!("{b:02x}"))
-            .concat()
+        super::move_key(self.key, thread)
     }
     fn retry(
         &self,
@@ -344,10 +342,7 @@ impl Context<'_> {
             batches: vec![],
         });
         let source_stamp = fingerprint(self.source).ok()?;
-        let source_tag = tag(
-            self.key,
-            &bytes(&("batch-source", dataset, device, &source_stamp)).ok()?,
-        );
+        let source_tag = super::source_tag(self.key, dataset, device, &source_stamp)?;
         if directory.source_tag.is_some_and(|old| old != source_tag) {
             return None;
         }

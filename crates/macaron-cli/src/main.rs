@@ -27,6 +27,14 @@ pub(crate) fn dispatch(args: &[&str], prompt: setup::Prompt) -> ExitCode {
                 return Ok(());
             }
             #[cfg(any(unix, windows))]
+            if matches!(request.command, "sync" | "device list")
+                || request.command == "setup"
+                    && request.options.keys().any(|k| k.ends_with("-device"))
+            {
+                status = macaron_cli::sources::run(request)?;
+                return Ok(());
+            }
+            #[cfg(any(unix, windows))]
             if request.command == "restore" {
                 status = macaron_cli::archive::restore(request)?;
                 return Ok(());
