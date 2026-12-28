@@ -968,6 +968,95 @@ fn independent() {
             assert_eq!(read.call(preview, json!({}))["data"]["threads"], 3);
         }
     }
+    // Inject an over-budget ID only at the synthetic capture boundary.
+    struct Wide(StdioServer, Option<String>);
+    impl Transport for Wide {
+        fn local_capture(&self) -> bool {
+            true
+        }
+        fn send(&mut self, v: Value) -> std::io::Result<()> {
+            self.0.send(v)
+        }
+        fn receive(&mut self) -> std::io::Result<Value> {
+            let mut v = self.0.receive()?;
+            fn widen(v: &mut Value) {
+                match v {
+                    Value::Array(a) => a.iter_mut().for_each(widen),
+                    Value::Object(m) => match m.get("type").and_then(Value::as_str) {
+                        Some("userMessage") if m["content"][0]["text"] == "page" => {
+                            m.insert("id".into(), json!("宽".repeat(17000)));
+                        }
+                        Some("agentMessage") => {
+                            m.insert("text".into(), json!("page page"));
+                        }
+                        _ => m.values_mut().for_each(widen),
+                    },
+                    _ => (),
+                }
+            }
+            widen(&mut v);
+            self.1 = Some(v.to_string());
+            Ok(v)
+        }
+        fn take_frame(&mut self) -> Option<String> {
+            self.1.take()
+        }
+        fn close(&mut self) {
+            self.0.close()
+        }
+    }
+    use macaron_core::{backup::formal::Selection, provider::Client};
+    let backup = |answers: &[(&str, &str)]| {
+        Selection {
+            home: &home,
+            source: &source,
+            key: macaron_cli::archive::key,
+            sync,
+        }
+        .backup(
+            || {
+                Client::connect_capture(Wide(StdioServer::spawn(&program, &source).ok()?, None))
+                    .ok()
+            },
+            answers,
+            None,
+        )
+        .unwrap()
+    };
+    let q = backup(&[]);
+    let saved = backup(&[(text(&q["confirmations"][0]["id"]), "mask")]);
+    let snapshot = text(&saved["data"]["snapshotId"]);
+    let thread = text(&page_ids[0]);
+    let base = ["thread", "occurrences", thread, "page"];
+    let args = [&base[..], &["--limit", "1", "--snapshot", snapshot]].concat();
+    let mut query = json!({"snapshot":snapshot,"thread":thread,"searchTerm":"page","limit":1});
+    let mut token = String::new();
+    for index in 0..2 {
+        if index == 1 {
+            query["cursor"] = json!(token);
+        }
+        let mut argv = args.clone();
+        if index == 1 {
+            argv.extend(["--cursor", token.as_str()]);
+        }
+        let page = read.call("Occurrences", query.clone());
+        assert_eq!(page["success"], false);
+        assert_eq!(page["data"], run(&argv, 1)["data"]);
+        assert_eq!(page["data"]["gaps"], json!([{"reason":"locatorTooLarge"}]));
+        let row = &page["data"]["items"][0];
+        assert_eq!(row["occurrence"], index);
+        assert!(row["turnId"].is_string() && row["turnCursor"].is_string());
+        let jumped = read.call(
+            "Turns",
+            json!({"snapshot":snapshot,"thread":thread,"cursor":row["turnCursor"]}),
+        );
+        assert_eq!(jumped["data"]["items"][0]["turnId"], row["turnId"]);
+        if index == 0 {
+            token = text(&page["data"]["nextCursor"]).into()
+        } else {
+            assert!(page["data"]["nextCursor"].is_null())
+        }
+    }
     read.finish();
     eprintln!(
         "data frames={} snapshots={old},{new}",

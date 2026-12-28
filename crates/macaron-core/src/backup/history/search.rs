@@ -72,6 +72,7 @@ struct Results {
     unknown: bool,
     degraded: bool,
     unavailable: bool,
+    oversized: bool,
 }
 impl Results {
     fn push(&mut self, row: impl FnOnce() -> Value) {
@@ -84,7 +85,12 @@ impl Results {
             return;
         }
         let row = row();
-        self.bytes += row.to_string().len();
+        let size = row.to_string().len();
+        if size > 48000 {
+            self.oversized = true;
+            return;
+        }
+        self.bytes += size;
         if self.bytes > 48000 {
             self.more = true;
             return;
@@ -170,13 +176,24 @@ pub fn search(
                     continue;
                 }
             }
-            if found || out.more {
+            if found {
                 continue;
             }
             let text = msg["text"].as_str()?;
             let index = order
                 .len()
                 .checked_sub(1 + *order.get(msg["turnId"].as_str()?)?)?;
+            // Reserve room for the escaped snippet and cursor. A partial
+            // locator cannot be used to navigate, so never truncate it or
+            // count it toward the offset, even when resuming a later page.
+            let locator_size=if only.is_some(){
+                msg["turnId"].to_string().len()+msg["itemId"].to_string().len()
+            }else{json!(id).to_string().len()};
+            if locator_size>40000 {
+                out.oversized |= hits(text,&needle).next().is_some();
+                continue;
+            }
+            if out.more{continue}
             for (n, start) in hits(text, &needle).enumerate() {
                 let excerpt = snippet(text, start);
                 if only.is_none() {
@@ -200,7 +217,7 @@ pub fn search(
     })?;
     out.unavailable |= unavailable;
     let scope = json!([
-        "search-v3",
+        "search-v4",
         config,
         device,
         epoch,
@@ -228,6 +245,9 @@ pub fn search(
     if out.unknown {
         gaps.push(json!({"reason":"unknownTime"}))
     }
+    if out.oversized {
+        gaps.push(json!({"reason":"locatorTooLarge"}))
+    }
     if out.unavailable {
         gaps.push(json!({"reason":"unreadableHistory"}))
     }
@@ -235,7 +255,11 @@ pub fn search(
         "coverage":{"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only},
         "gaps":gaps,"timeCoverageIncomplete":out.unknown,"messageIndexDegraded":out.degraded}});
     if !gaps.is_empty() {
-        report["error"] = json!("查询不完整，请核对归档及时间缺口，缺时间时可去掉时间条件重查。");
+        report["error"] = if out.oversized {
+            json!("查询不完整，部分定位标识过长，已跳过这些命中。请查阅固定版本原文。")
+        } else {
+            json!("查询不完整，请核对归档及时间缺口，缺时间时可去掉时间条件重查。")
+        };
         report["results"] = json!([{"projectId":sync,"success":false,"error":report["error"]}]);
     }
     Some(report)
