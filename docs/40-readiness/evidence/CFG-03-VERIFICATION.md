@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[同库优先复验](#10-2026-12-28-合入-80-后同库优先复验)已完成，正式验收仍受阻。
+[第 11 轮 Local 专项](#11-local-双版本恢复与自动解锁撤销)在已测范围通过，CFG-03 正式验收仍受阻。下表与第 2～10 轮保留当时的范围和结论，历史 Windows 结果不参与当前双平台判定。
 
 macOS 开发断言及 [Mac → Linux 独立加密包专项](SEC-03-VERIFICATION.md#4-2026-12-27-mac-到-linux-加密包)通过。[M5 Mac 同端恢复](#6-2026-12-27-m5-mac-同端恢复)已执行六格，正式验收受阻。前置范围按 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)与 [CFG-02 第 6 轮](CFG-02-VERIFICATION.md#6-2026-12-26-默认绑定独立读回)核对。加密仓库的项目恢复逐项复用单线程回执、冻结和重试。Git、S3 条件改密和回环撤权见[93e6d2d 三种存储复验](REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验)。
 
@@ -287,3 +287,56 @@ Worker B 在 Mac、macaron-linux-b、macaron-windows-b 各自新目录展开源�
 | late、risk | M 与 L 双向各 12 通过 | 涉及 W 的各 24 次未执行 |
 
 双版本主路径按来源、目标、后端、保护方式去重，同端 18 格加跨端 35 格为 53/54。不能据此推算全场景通过数。两次来源初始化失败仅定位到命令退出码断言，未证明是服务或产品故障。对应日志在 after80 的 mac、linux、grid、corrupt、wgrid 以及 win/local80.txt。未复跑失败项。浏览器交付、三端完整 CI、逐例并集及提前返回核销、本机系统库、完整撤权与场景矩阵仍需在最终候选补齐。独立 macOS 虚拟机恢复镜像在下载阶段暂停，尚未建成或验收，未使用个人钥匙串。
+
+## 11. Local 双版本恢复与自动解锁撤销
+
+2026-12-28，CFG-03-01～03、CFG-02-01～04、BKP-01/02、RST-04、SEC-03-05。Local 双版本与下列专项断言通过。整项验收仍缺 macOS 专用账户和系统钥匙串、真实 Desktop、物理跨机、Sync、服务端丢失设备撤权及独立安全评审。未执行 Windows、Git 或 S3 后端专项。
+
+### 候选与边界
+
+M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。隔离 HOME、CODEX_HOME 与 Local 目录，官方 App Server RPC 和回环合成模型。只传合成仓库、映射或独立包，核对传输摘要，不传 HOME。未使用个人钥匙串。
+
+- 双端快照 SHA-256 为 `0c2d236568da35ae5cb72a62c21649eebd90377f5519b16cc5b3925ef6c3b6f3`。与 f44083b3a64c4a78dbfeb9d3c7bce478fa7d24bd 对比，仅 CURRENT-READINESS.md 和 scripts/tests/extended.mjs 不同。后者增加 Git/S3 驱动关联。双端默认清单各自前后相同，Local 产品及 Rust 用例相同。
+- release CLI 的 SHA-256 为 M `d65ad497c138d9089af32bbb526f6d94416e263e69ee83482aa821a7eed37f94`、L `fadaa6c157ce4d88a9fc5e4132cbfb532ffdae305ef82ae05fe2ba515ae78bb3`。
+- 逐格实测使用 [encrypted.rs](../../../crates/macaron-cli/tests/projects/encrypted.rs) 与 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs) 的隔离测试副本，在 crates 下用 rustc --edition=2021 --test 链接本端 release 依赖。扩展夹具和原始日志未随文档提交。以下为实测摘要，仓库默认套件不能单独复现跨端矩阵。重建时每格单独发布，销毁来源临时环境，每次读回另建目标。命令形如 `CELL=<绝对目录> MODE=sealed ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture`，目标改为 ROLE=read，明文用 MODE=plain。
+
+### 逐格核对
+
+| 来源 → 目标 | 保护 | 双版发布 | 指定旧版 | 默认新版 | 遮盖先发 | 原文先发 | 迟到 | 正文风险 | 错误凭证与损坏 | 同库再发布 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M → M | 明文 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 未执行 | 通过 |
+| M → M | 加密 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过（21 项） | 通过 |
+| M → L | 明文 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 未执行 | 通过 |
+| M → L | 加密 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过（21 项） | 通过 |
+| L → M | 明文 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 未执行 | 通过 |
+| L → M | 加密 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过（21 项） | 通过 |
+| L → L | 明文 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 未执行 | 通过 |
+| L → L | 加密 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过（21 项） | 通过 |
+
+- 两次发布的快照 ID 不同。按指定旧版与默认新版分别核对预览 ID、来源线程、verified、v2 交接和唯一所有者，重试复用目标。重开核对项目，续聊请求只有一次首轮，新版另有一次第二轮。再重开用 thread/read 读回项目及唯一新增轮，仓库文件不变。L 同端两格初次误把导入历史计入原生 turns，预期 2 实得 1。按 restore_chain 同类断言分开检查请求历史与新增轮，用原样本和新目标重跑通过。
+- SCENARIO=mask、original 分别先发遮盖或原文，交替重试两轮不新增发布。指定遮盖版拒写，默认选完整原文，恢复、重试及重开续聊通过。late 验证变更后旧授权失效，最新仅遮盖时不回退。risk 验证正文风险拒写。拒绝均核对预览与实际选择、无确认、目标线程及意图为空、仓库未变。
+- 加密格另设 DAMAGE=1。错误密码和错误恢复密钥均拒绝。每格对 21 个非空非 JSON 项逐个翻转末字节，正确恢复密钥也不能加入，逐次复原。核对旧配置、损坏后文件集合、目标线程及恢复意图不变。
+- rejoin 另用各格原文先发样本。第二客户端续聊后不能继承阅读许可，单独 grant 后确认并发布，旧文件字节保持。第三个隔离客户端按新快照恢复，续聊请求中来源、第二客户端及本次新增标记各一次。第三客户端位于目标机器。
+
+### 凭证与独立包
+
+Linux 在隔离 D-Bus 与 GNOME Keyring 使用真实系统适配器。空库缺少绑定与离线许可，四次列表均失败，不计通过。换用已授权双版本样本，初始无人值守读取及错误密码记住均拒绝。恢复密钥 remember 后新 CLI 进程读回两个快照 ID，改密后仍可读。旧密码拒绝，新密码与恢复密钥分别可用，forget 后新进程非零且无两个 ID。专用服务已停止。仅验证进程重启，未重启系统或服务。
+
+Mac Chrome Headless Shell 161.0.8219.4 的 encrypted_page 核对取消、配置保存、临时页面关闭和记住后删除，使用内存凭证库。双端 CI 的 no_channel_and_expiry、scoped_and_verified、abrupt_exit、blocked_store_never_falls_back 通过。encrypted_restart 核对锁定下非交互备份非零、仓库不变。未验证真实桌面手工接管、并行实例全路径或独立监测无人值守弹窗。
+
+M → L 和 L → M 各用 representation_sealed 拆出的 package_lane 断源复制三类包。仓库密码及仓库恢复密钥均不能解包，包恢复密钥核对 ID，包密码读回正文和遮盖差别。错误密码、损坏、遮盖版及正文风险均未写入目标。干净包恢复后重开核对项目，续聊历史标记一次且无风险标记。M → L 首次父目录 0755 被拒，改为 0700 后同包通过。
+
+### 检查与失败保留
+
+双端根目录 pnpm check:repo、pnpm test:extended --list 通过。快照 pnpm run ci 退出 0，按 Rust 结果行统计含子进程，M 258 通过、81 忽略，L 256 通过、82 忽略，均 0 失败、5 个零测试目标。TypeScript 每端 31 通过、0 失败、1 跳过（AUT-01 Chromium）。L 初遇 noexec、进程资源不足和缺纽约时区，改用独立可执行目录、回收本轮孤立进程、bwrap 只读映射时区数据后通过。
+
+| 默认 pnpm test:extended | 通过 | 失败 | 受阻 | 不适用 |
+| --- | ---: | ---: | ---: | ---: |
+| L 快照首跑 | 14 | 46 | 0 | 1 |
+| L 快照复跑 | 60 | 0 | 0 | 1 |
+| M 快照 | 58 | 1 | 1 | 1 |
+| M f44083b3 | 59 | 1 | 0 | 1 |
+
+各轮含派生 driver，不单独累加。L 首跑期间进程占用曾达 463/512，未逐例归因。M 快照缺浏览器路径，指定 MACARON_HEADLESS_SHELL 后 encrypted_page 通过。f44083b3 双端另指定 encrypted_restart 和 sealed_default_batch 通过。M、L 分别不适用 Linux bwrap 与 Mac Chromium。
+
+两轮 M 的 offline::restore::restore_chain 均在 restore.rs:3512 原生配置字节不变断言失败，后续断言未执行。C 端在第 3240 行写入返回后已新增 projects 下的 trust_level，早于显式 resume。L 用同一 projects 二进制执行 `--ignored --exact offline::restore::restore_chain`，普通目录通过，换到可识别 Git 工作区复现同一失败。直接调用 Codex 0.180.0 的 [thread/start](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L1664-L1734)，显式 cwd、未设信任且可写时两端均新增 Git 根信任，只读对照未新增。恢复可能激活项目配置。保留失败与风险，本轮没有修改产品或放宽断言。
