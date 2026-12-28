@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[已信任 Git 连续换机与版本核对](#8-2026-12-28-已信任-git-连续换机与版本核对)已覆盖 A → B → C 的原成功断言。未信任 Git 根的暂停与原失败分别记录。
+
 [原生信任与工具落点](#5-2026-12-28-原生信任与工具落点)补充 macOS 合成模型的 Git 子目录无 cwd 重开、真实相对文件读取及未信任目标暂停。[默认目标与未完成交接](#6-2026-12-28-默认目标与未完成交接)补证拒绝后改选目录及信任变化后的冻结与复用。跨端验收仍受阻。
 
 [两端 Local 文本补验](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)在重启后按 ID 核对项目与 cwd。续聊显式传入 cwd，未覆盖省略目录与根列表时的真实工具落点。
@@ -149,3 +151,52 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 - pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，259 通过、0 失败、83 忽略，5 个零测试目标同第 5 轮。
 - pnpm test:extended 第 6 轮七项加 offline::restore::project_plan，8 通过、0 失败。未信任根拒绝、已信任根无 cwd 工具落点、默认目录改选、交接冻结及复用的独立读回同上。另以 Git 临时根运行 projects --exact offline::restore::restore_chain --ignored，1 失败，仍在 restore.rs:229 期望 0 实得 1，原生信任检查暂停，不能判该成功路径通过。
 - 业务 RPC 补证在 crates 执行 `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent --ignored --exact --test-threads=1`，首次 data_rpc.rs:154 的 snapshot 子进程退出码为 None，预期 Some(0)，1 失败，原因未定位。单独原命令复跑 1 通过，另运行 `pnpm test:extended data_rpc::independent` 1 通过。未据此推断稳定性或正式验收通过。
+
+## 8. 2026-12-28 已信任 Git 连续换机与版本核对
+
+### 第 7 轮被测树复核
+
+候选提交 `dbc2778fdfe41105716935d74ddca7617c0d7ce2` 的提交树为 `55e5fbb46298b7d957d3f1785dd4a66d89d1ae46`。第 7 轮被测树是提交前两父提交的自动合并结果，未单独提交，不能依赖远端按树 ID 查询。以下命令仅使用候选提交及其可达历史，在本机 Git 2.50.1 重建并对照。
+
+```sh
+candidate=dbc2778fdfe41105716935d74ddca7617c0d7ce2
+tested=$(git merge-tree --write-tree "$candidate^1" "$candidate^2")
+git rev-parse "$candidate^{tree}" "$tested" "$tested:crates" "$candidate:crates"
+git diff --raw --no-abbrev "$tested" "$candidate"
+git ls-tree "$candidate" crates/macaron-core/src/provider.rs crates/macaron-core/src/backup/restore.rs crates/macaron-cli/tests/projects/restore.rs crates/macaron-cli/tests/projects/scope.rs
+```
+
+父提交按顺序为 `8288c44312586f4d1cec98d722f35be8993ac62f` 和 `fdd2bed892b875b070f664ef63356fb3dd58cf0a`。重建结果为 `0dafe6df7e7f0db65a8d8ccbc17bd9ff414cfa25`。两树的整个 crates 子树均为 `9172865fea64340551b06469ffb24c675a09582f`。本任务的四个源文件按上述命令所列路径分别对应以下 Git blob。
+
+| crates 下文件 | 被测与提交相同的 blob |
+|---|---|
+| macaron-core/src/provider.rs | c453867bfc925d1f83678bcbdc44b430153f3277 |
+| macaron-core/src/backup/restore.rs | 7359db035ed09080165134ba809a0fa87407c749 |
+| macaron-cli/tests/projects/restore.rs | c2f9db49496f3c1d057030c9f881acd8f0e31a1b |
+| macaron-cli/tests/projects/scope.rs | b833a538cb44047e5dca22c7fb4c7d4632a9bfe9 |
+
+验证后仅变更以下三份记录，均在 docs/40-readiness 下，文件模式未变。
+
+| 文件 | 被测 blob | 候选 blob |
+|---|---|---|
+| CURRENT-READINESS.md | 5346dabaf3656290821f20e997f5b2e04e1a41ab | 9ec52dabc93be4e62f5943c9bd62abc3dd702ece |
+| evidence/BND-03-VERIFICATION.md | 4ddd025501c1c4a3cbc8fd5c26d1fa52eddb2d5b | ae3d5f943b9f49d5abe690d68a48d69ae8cce331 |
+| evidence/INDEX.md | 9c63a831cf680fb7bd3283e4d78dcb6918dfb148 | 1ee64708d138212d0219cf9ff268942452181169 |
+
+### 已信任 Git 正向对照
+
+[BND-03-01](../ACCEPTANCE-MATRIX.md#bnd-03-01)、[RST-04-01](../ACCEPTANCE-MATRIX.md#rst-04-01) 开发层。沿用第 5 轮平台、Codex 0.180.0 stdio、回环模型和隔离条件。在 dbc2778 上仅变更测试 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs)，被测 blob 为 `99dd3d344059795759e9eb242289207d5deefd37`，生产代码与第 7 轮相同。
+
+原 restore_chain 和新增 trusted_git_restore_chain 共用 run_restore_chain，保留全部原断言。正向对照在包围三台合成设备的临时目录执行 git init，三个独立宿主通过 config/read 分别确认无该根信任。仅在准备样本时，各在映射项目之外的 Git 根启动独立原生会话，显式请求 workspace-write 并完成一轮。重新连接各宿主，三份 projects 均确认该根为 trusted 后记录基准。没有向配置写入信任值。正式恢复沿用各机自己的策略。
+
+| 步骤 | 原断言及独立读回结果 |
+|---|---|
+| A → B | B 在确认后创建目标，重试复用同一 ID。重启后 resume 返回 B 的项目、根、fixture-model-b、never 和 readOnly。新增轮前 turns 为空，首轮请求含 A 的有效历史、工具结果与图片，回退轮未出现 |
+| B → C | 断开 A 存储后从 B 的版本恢复。C 重启后读回 C 的项目、根、fixture-model-c、on-request 和 workspaceWrite，续聊请求按序包含 A 的历史、工具结果和 B 的新增轮。版本读回保留前两轮来源及第三轮 ID |
+| 策略及后续行为 | 各自再重开，thread/read 的工具退出结果和 policy.txt 文件均证明 B 不可写、C 可写。模型拒绝后的交接记录不变，技能未迁移，三份原生配置和 Macaron 设置字节均不变。撤销阅读后 B 备份拒绝且存储不变。最后重新启动三台宿主读取全部 projects，与各自恢复前基准相同，再核实三份原生配置字节一致 |
+
+### 命令与限制
+
+- crates 下 `cargo test --locked -p macaron-cli --test projects -- --exact offline::restore::trusted_git_restore_chain --ignored`，debug 1 通过。根目录 `pnpm test:extended offline::restore::trusted_git_restore_chain offline::restore::restore_chain offline::restore::native_trust`，release 3 通过、0 失败，分别为已信任 Git 连续换机、普通目录连续换机、创建前拒绝与单次成功对照。release CLI SHA-256 与第 7 轮相同，projects SHA-256 为 `bce2f5f69cff16014c94078ab6d5aa22d30688cb00ce653c3b86afeb49ce0db5`。
+- 将 TMPDIR 指向独立、未信任的 Git 临时根，复跑本轮 release projects --exact offline::restore::restore_chain --ignored，1 失败。restore.rs:229 仍预期 0 实得 1，创建前暂停，未计入成功。第 5～7 轮原失败保留。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，259 通过、0 失败、84 忽略，5 个零测试目标同第 5 轮。本次仅补证，不改生产代码。正式同步、跨平台及真实模型验收未覆盖。

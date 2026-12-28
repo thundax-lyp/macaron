@@ -3162,6 +3162,16 @@ fn root_mapping_nonfirst() {
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn restore_chain() {
+    run_restore_chain(false);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0 and git"]
+fn trusted_git_restore_chain() {
+    run_restore_chain(true);
+}
+
+fn run_restore_chain(git: bool) {
     let tmp = Temp(
         env::temp_dir()
             .canonicalize()
@@ -3194,6 +3204,43 @@ fn restore_chain() {
         let raw = fs::read_to_string(&budget).unwrap();
         fs::write(&budget, raw.replace("fixture-model", name)).unwrap();
     }
+    // Reproduce the enclosing Git temporary root with a separate native
+    // session outside the mapped projects for each isolated host.
+    let machines = [&a, &b, &c];
+    let trust = || {
+        machines.map(|m| {
+            rpc(
+                &mut m.start(),
+                2,
+                "config/read",
+                json!({"cwd":m.root,"includeLayers":false}),
+            )["config"]["projects"]
+                .clone()
+        })
+    };
+    let trusted = git.then(|| {
+        assert!(Command::new("git").arg("init").current_dir(&tmp.0)
+            .env_clear().env("PATH",env::var_os("PATH").unwrap())
+            .env("HOME",&a.home).env("GIT_CONFIG_NOSYSTEM","1")
+            .output().unwrap().status.success());
+        let root=tmp.0.to_str().unwrap();
+        for projects in trust() {
+            assert!(projects[root]["trust_level"].is_null());
+        }
+        for m in machines {
+            let mut native=m.start();
+            let prior=rpc(&mut native,2,"thread/start",json!({
+                "cwd":tmp.0,"ephemeral":false,"sandbox":"workspace-write",
+                "modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}
+            }));
+            turn(&mut native,3,&prior["thread"]["id"],"NATIVE_BEFORE_CHAIN");
+        }
+        let baseline=trust();
+        for projects in &baseline {
+            assert_eq!(projects[root]["trust_level"],"trusted");
+        }
+        baseline
+    });
     let skill = a.host.join("skills/only-chain-a");
     private_dir(&skill);
     fs::write(
@@ -3658,6 +3705,10 @@ fn restore_chain() {
     );
     assert!(denied["confirmations"].is_null());
     assert!(old == files(&b.store));
+    if let Some(baseline) = trusted {
+        assert_eq!(trust(), baseline);
+        assert!(settings == [native_config(&a), native_config(&b), native_config(&c)]);
+    }
 }
 
 // Use the native host's drive spelling for additional project roots.
