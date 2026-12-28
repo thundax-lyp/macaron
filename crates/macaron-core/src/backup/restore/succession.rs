@@ -746,7 +746,10 @@ impl Route {
                 let before = prior["turnHashes"].as_array()?;
                 let after = hashes.as_array()?;
                 let generation = prior["association"][0]["generation"].as_u64()?;
-                strict(before, after, generation.cmp(&(v.proof.generation as u64)))?;
+                let order = generation.cmp(&(v.proof.generation as u64));
+                if order.is_eq() || before != after {
+                    strict(before, after, order)?;
+                }
             } else {
                 return (prior["cross"] == cross
                     && prior["turnHashes"] == hashes
@@ -920,32 +923,43 @@ impl Restore<'_> {
             native_project: &p.project,
             threads: &[thread],
         };
-        let latest = match store.read_ref(&scope.name().ok()?) {
+        let head = match store.read_ref(&scope.name().ok()?) {
             Err(Storage::Missing) if prior.is_some() && back.is_none() => return Some(None),
-            result => catalog_at(&store, &scope, &result.ok()?)
-                .ok()?
-                .versions
-                .pop()?,
+            result => result.ok()?,
         };
-        // A previous handoff alone does not establish a returned branch.
-        // Keep the native unchanged-target guard for an unpublished target.
+        let local = directory::read(&store, scope.dataset, scope.device, &head).ok()?;
+        let mut latest = None;
+        for c in &local.projects {
+            let project = c.scope(scope.dataset, scope.device);
+            for v in c.versions.iter().rev() {
+                let snap = load(&store, &project, v).ok()?;
+                if snap.members.iter().any(|m| m.thread == thread) {
+                    if c.sync_id != sync
+                        || c.native_project != p.project
+                        || Some(v) != c.versions.last()
+                    {
+                        return None;
+                    }
+                    latest = Some(v);
+                    break;
+                }
+            }
+        }
+        // Only a never-published target can use the unchanged-target guard.
+        let Some(latest) = latest else {
+            return back.is_none().then_some(None);
+        };
         if !policy.allows(Uuid::parse_str(&ver.device).ok()?) {
             return None;
         }
-        let snapshot = &latest.snapshot;
-        Replica {
+        let replica = Replica {
             root,
             thread,
-            snapshot,
-        }
-        .read(dir)?;
-        let main = Replica {
-            root,
-            thread,
-            snapshot,
-        }
-        .verify(dir, Purpose::Restore)?;
-        if main.proof.version != latest
+            snapshot: &latest.snapshot,
+        };
+        replica.read(dir)?;
+        let main = replica.verify(dir, Purpose::Restore)?;
+        if &main.proof.version != latest
             || main.proof.sync != sync
             || main.proof.native != p.project
             || main.member.original.as_ref()?.cwd != p.cwd.to_str()?

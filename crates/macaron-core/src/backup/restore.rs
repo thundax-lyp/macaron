@@ -1188,7 +1188,7 @@ impl Restore<'_> {
             json!({"id":token,"subject":"restore","question":"确认来源设备和版本，接收外部 Local 单会话归档并准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
         if side.is_some() {
-            questions[0]["question"] = json!("保留本机主会话，将分叉版本收纳为侧边历史？");
+            questions[0]["question"] = json!("确认恢复所选来源设备和版本？本机主会话保持不变。");
         } else if !peer.is_null() {
             questions[0]["question"] = json!("只读复核已包含所选历史的目标和关联？");
         } else if fresh && !route.prior.is_empty() {

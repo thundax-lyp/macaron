@@ -4508,6 +4508,10 @@ fn syn04_exchange() {
             q["error"],
             q["data"]["frozen"]
         );
+        let questions = q["confirmations"].as_array().unwrap();
+        assert_eq!(questions[0]["subject"], "restore");
+        assert!(!questions[0]["question"].as_str().unwrap().contains("分叉"));
+        assert!(questions[1..].iter().all(|q| q["subject"] == "offlineRead"));
         let yes = answer(&q, 0, "restore");
         let mut cmd = args.to_vec();
         cmd.extend(["--confirm", &yes]);
@@ -4535,6 +4539,31 @@ fn syn04_exchange() {
 
     append(&a, &ap, &ta, "MAIN_A1");
     let a1 = publish(&a, &sa);
+    {
+        let (c, mut host, cp, _) = Machine::new(&temp.0.join("c"));
+        let other = scope::add(&mut host, 10, &c.root, &cp);
+        drop(host);
+        c.configure(&a.store);
+        let sc = c.confirm(
+            &["project", "bind", text(&cp), c.root.to_str().unwrap()],
+            "bind",
+        )["data"]["syncId"]
+            .clone();
+        authorize(&c, &a);
+        publish(&c, text(&sc));
+        let prior = restore(&c, &a, &sa, &base, &ta)["targetThreadId"].clone();
+        let next = restore(&c, &a, &sa, &a1, &ta)["targetThreadId"].clone();
+        assert_ne!(prior, next);
+        for t in [&prior, &next, &other] {
+            let read = rpc(
+                &mut c.start(),
+                2,
+                "thread/read",
+                json!({"threadId":t,"includeTurns":true}),
+            );
+            assert_eq!(read["thread"]["id"], *t);
+        }
+    }
     for (m, id, snap) in [(&a, &ta, &base), (&a, &ta, &a1), (&b, &tb, &b1)] {
         let args = ["restore", "--snapshot", text(snap), "--thread", text(id)];
         let q = m.run(&args, 1);
@@ -4590,6 +4619,39 @@ fn syn04_exchange() {
     }
     let one = restore(&a, &b, text(&sb), &b1, &tb);
     assert_eq!(one["targetThreadId"], ta);
+    {
+        let args = [
+            "restore",
+            "--snapshot",
+            text(&a1),
+            "--thread",
+            text(&ta),
+            "--map",
+            &sa,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let q = b.run(&args, 1);
+        let yes = answer(&q, 0, "restore");
+        let grant = answer(&q, 1, "grant");
+        let (path, bytes) = files(&a.store)
+            .into_iter()
+            .find(|(_, bytes)| {
+                serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["version"]["snapshot"] == b1)
+            })
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        let before = files_for_intent(&b.home);
+        let ids = b.host_threads();
+        assert!(b.run(&args, 1)["confirmations"].is_null());
+        b.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            1,
+        );
+        assert!(files_for_intent(&b.home) == before && b.host_threads() == ids);
+        fs::write(&path, bytes).unwrap();
+        mode(&path, 0o600);
+    }
     let back = restore(&b, &a, &sa, &a1, &ta);
     assert_eq!(back["targetThreadId"], tb);
     assert_eq!(one["logicalThreadId"], ta);
@@ -4735,6 +4797,16 @@ fn syn04_exchange() {
     );
     assert!(state == macaron_state(dir.clone(), false));
     change("--authorize-device");
+    scope::add(&mut b.start(), 10, &b.root, &bp);
+    let b3 = publish(&b, text(&sb));
+    assert_ne!(b3, b2);
+    let ids = a.host_threads();
+    for _ in 0..2 {
+        let same = restore(&a, &b, text(&sb), &b3, &tb);
+        assert_eq!(same["targetThreadId"], ta);
+        assert_eq!(same["sideVersions"].as_array().unwrap().len(), 3);
+        assert_eq!(ids, a.host_threads());
+    }
     fs::remove_dir_all(&external).unwrap();
     read_old(0);
     change("--revoke-device");
@@ -4744,6 +4816,7 @@ fn syn04_exchange() {
     for (m, id, snap, expected) in [
         (&a, &tb, &b1, "SIDE_B1"),
         (&a, &tb, &b2, "SIDE_B2"),
+        (&a, &tb, &b3, "SIDE_B2"),
         (&b, &ta, &a1, "MAIN_A1"),
     ] {
         let read = m.run(
