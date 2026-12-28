@@ -1287,3 +1287,82 @@ fn snapshot_search_unknown_and_paging() {
         assert!(h.run(&suffix, 1).get("data").is_none());
     }
 }
+
+#[test]
+fn folded_terms_keep_original_offsets() {
+    let h = Home::new();
+    h.host_sample("title", "🙂ΟΣ ﬀ Straße ΟΣ", &["a"], false);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    remove_host(&h.0);
+    assert_eq!(
+        h.run(&format!("thread occurrences a f --snapshot {id}"), 0)["data"]["items"],
+        json!([])
+    );
+    for (term, positions) in [
+        ("ος", vec![4, 21]),
+        ("οσ", vec![4, 21]),
+        ("FF", vec![9]),
+        ("STRASSE", vec![13]),
+    ] {
+        let found = h.run(&format!("thread search {term} --snapshot {id}"), 0);
+        assert_eq!(found["data"]["items"][0]["snippet"], "🙂ΟΣ ﬀ Straße ΟΣ");
+        let hits = h.run(&format!("thread occurrences a {term} --snapshot {id}"), 0);
+        let rows = hits["data"]["items"].as_array().unwrap();
+        assert_eq!(rows.len(), positions.len());
+        for (row, position) in rows.iter().zip(positions) {
+            assert_eq!(row["byteStart"], position);
+            assert_eq!(row["itemId"], "v");
+            let jump = row["turnCursor"].as_str().unwrap();
+            assert_eq!(
+                h.run(
+                    &format!("thread turns a --snapshot {id} --cursor {jump}"),
+                    0
+                )["data"]["items"][0]["turnId"],
+                "t"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_search_navigation_preserves_control_characters() {
+    let h = Home::new();
+    let term = "tab\tline\n\u{202e}end\n\n";
+    h.host_sample("title", &format!("前{term}后"), &["a"], false);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    remove_host(&h.0);
+    fs::remove_dir(h.0.join("source")).unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_macaron"));
+    let run = |program: &Path, args: &[&str]| {
+        let out = Command::new(program)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .env("PATH", bin.parent().unwrap())
+            .current_dir(&h.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(!text.contains(['\t', '\u{202e}']));
+        text
+    };
+    for needle in [term, "tab\tline", "line\n\u{202e}end"] {
+        let output = run(bin, &["thread", "search", needle, "--snapshot", id]);
+        let cmd = output
+            .lines()
+            .find_map(|l| l.strip_prefix("逐次定位 "))
+            .unwrap();
+        let copied = run(Path::new("/bin/sh"), &["-c", cmd]);
+        let direct = run(
+            bin,
+            &["thread", "occurrences", "a", needle, "--snapshot", id],
+        );
+        assert_eq!(copied, direct);
+        assert!(copied.contains("条目 \"v\"") && copied.contains("展开轮次"));
+    }
+}

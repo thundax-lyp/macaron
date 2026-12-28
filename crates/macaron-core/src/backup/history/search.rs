@@ -1,6 +1,7 @@
 //! Search the same visible message projection that segments::read verifies.
 //! Never trust a stale index or use Thread.updatedAt to prune a message scan.
 use super::*;
+use caseless::Caseless;
 
 pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
     if value.len() == 10 {
@@ -34,20 +35,26 @@ fn message_time(event: &Value) -> Option<DateTime<Utc>> {
         .or_else(|| DateTime::from_timestamp_millis(event["startedAtMs"].as_i64()?))
 }
 
-// Keep snippet boundaries in original UTF-8 even when lowercase expands a character.
+// Keep snippet boundaries in original UTF-8 even when case folding expands a character.
 fn hits<'a>(text: &str, term: &'a str) -> impl Iterator<Item = usize> + 'a {
     let mut folded = String::new();
     let mut offsets = Vec::new();
     for (i, c) in text.char_indices() {
-        folded.extend(c.to_lowercase());
+        folded.extend(std::iter::once(c).default_case_fold());
         offsets.resize(folded.len(), i);
     }
     offsets.push(text.len());
     let mut start = 0;
-    std::iter::from_fn(move || {
+    std::iter::from_fn(move || loop {
         let i = start + folded[start..].find(term)?;
-        start = i + term.len();
-        Some(offsets[i])
+        let end = i + term.len();
+        // A literal source substring must contain the whole expanded scalar.
+        // Otherwise a single ligature could produce two hits at the same byte.
+        if (i == 0 || offsets[i - 1] != offsets[i]) && offsets[end - 1] != offsets[end] {
+            start = end;
+            return Some(offsets[i]);
+        }
+        start = folded.ceil_char_boundary(i + 1);
     })
 }
 fn snippet(text: &str, start: usize) -> &str {
@@ -124,8 +131,8 @@ pub fn search(
         skip: offset,
         ..Default::default()
     };
-    let needle: String = term.chars().flat_map(char::to_lowercase).collect();
-    let (members,unavailable)=view.search_members(snapshot,only,|id,raw|{
+    let needle: String = term.chars().default_case_fold().collect();
+    let (members, unavailable) = view.search_members(snapshot, only, |id, raw| {
         let records = &raw.reading.records;
         let times: Vec<_> = records.iter().map(|r| message_time(&r.event)).collect();
         let projection = crate::segments::project(id, records);
@@ -187,11 +194,11 @@ pub fn search(
                 }
             }
         }
-    Some(())
+        Some(())
     })?;
     out.unavailable |= unavailable;
     let scope = json!([
-        "search-v2",
+        "search-v3",
         config,
         device,
         epoch,

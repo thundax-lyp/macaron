@@ -36,7 +36,7 @@ pub(crate) fn safe(text: &str) -> String {
     out
 }
 
-fn argument(id: &Value) -> String {
+pub(crate) fn argument(id: &Value) -> String {
     let raw = id.as_str().unwrap_or_default();
     // POSIX printf restores exact UTF-8 bytes. Archive IDs exclude newlines.
     if safe(raw) != raw {

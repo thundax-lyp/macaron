@@ -999,12 +999,7 @@ pub fn restore_status(report: &Value) -> u8 {
 }
 
 fn print_matches(req: &Request, data: &Value) {
-    let quote = |v: &Value| {
-        format!(
-            "'{}'",
-            v.as_str().unwrap_or_default().replace('\'', "'\\''")
-        )
-    };
+    use history::argument as quote;
     let unlock = if req.options.contains_key("unlock") {
         " --unlock"
     } else {
@@ -1044,14 +1039,28 @@ fn print_matches(req: &Request, data: &Value) {
                 "会话 {} {}  {}",
                 hit["threadId"], hit["title"], hit["snippet"]
             ));
+            let command = format!(
+                "macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {}",
+                quote(&hit["threadId"])
+            );
             emit(format!(
-                "逐次定位 macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {} {}",
-                quote(&hit["threadId"]),
-                quote(&json!(req.positional[0]))
+                "逐次定位 {}",
+                with_term(&command, req.positional[0])
             ));
         }
     }
     if let Some(next) = data["nextCursor"].as_str() {
         emit(format!("保留原查询条件，续页使用 --cursor {next}"));
+    }
+}
+
+// Command substitution strips final LFs. Protect them with a sentinel
+// removed inside a subshell, without mutating the caller's parameters.
+fn with_term(command: &str, term: &str) -> String {
+    if term.ends_with('\n') {
+        let protected = history::argument(&json!(format!("{term}x")));
+        format!(r#"( set -- {protected} && {command} "${{1%x}}" )"#)
+    } else {
+        format!("{command} {}", history::argument(&json!(term)))
     }
 }
