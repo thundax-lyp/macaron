@@ -172,3 +172,18 @@ Rust 和 TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程
 在 crates 运行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::first_move sel03::final_owner_disconnect sel03::project_moves --ignored --test-threads=1`，3 通过、82 过滤。Unix 合成样本向官方 App Server 透传请求，在附件查询之后的定向 thread/list 复核处断开输入。真实 CLI sync --dry-run --project 指定单项目并输出 JSON，按预期退出 1，success=false、changed=0，唯一动作是该会话的 ownershipUnknown 暂停。恢复连接后再次预演退出 0、changed=1。独立读回配置、仓库文件及官方会话 ID 与归档状态均未变化。第 11 轮两种实际移动仍 success=true 且只暂停一次。
 
 再运行第 6 轮全部命令。Rust 与 TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 21 通过、0 失败、0 忽略、64 过滤。沿用第 11 轮限制，断线样本仅 macOS 实测。相对 3440646 新增生产 1250 行（超估算 120 行）、测试 1077 行，共 2327 行。
+
+## 13. 2026-12-28 恢复关联兼容与搜索整合复验
+
+第九轮静态自审发现 2d93857 未识别旧版数组。SEL-03、SYN-01 整合 #88 基线 `a7c8cb5a0145a7b80991de0b3d8cc891ecb1818c`，沿用第 6 轮隔离。crates 树 `508042c47fc9c9e6ab7ebd3aa3471f734efa8816`，CLI 与 projects 程序 SHA-256 分别为 `f96ed8afc2b4907d2105a42ddaa444798210fcffb68ba3afd3c6ef4e9e961f60`、`0e5a7d4aff1ab54cfb6f57a47f3c45f13afe230c1c98ead4c38db508c1864603`。
+
+进入 crates 执行 `cargo build --locked -p macaron-cli` 与 `cargo test --locked -p macaron-cli --test projects -- sel03::restored_default sel03::imported_dependency --ignored --test-threads=1`。首次 1 通过、1 失败、83 过滤，直接恢复后未观察到预期的双端暂停。保留首次恢复后原来源暂停和零拟变更的独立断言，再经官方 thread/resume 和合成续写建立可观测目标，重跑 2 通过、83 过滤。双端结果只对应续写后状态。
+
+- restored_default_is_not_new 按已有恢复 restart 样本切换 v2 和合法旧数组，同步调整 ready，旧格式移除 handed。两者均如预期对原来源和本机新目标各给一项 dependencyReview 暂停，独立会话拟发布，全部和单选独立项目均 changed=1。未知版本、截断旧数组、ready 目标错配分别退出 1、changed=0 且 observationFailed。逐次独立读回配置、恢复记录、仓库文件及原生会话 ID 和归档状态均未变化。未将关联作为读取许可。
+- 根目录 pnpm check:rust、build:rust、test:rust 及对应 TS 命令均通过。Rust 264 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。在 crates 运行下列整合专项，23 通过、0 失败、0 忽略、62 过滤。覆盖前轮 21 项及 restart、encrypted_restart，保留 #88 的 data_rpc::independent 搜索检查。加密重启回归不代表加密来源管理验收。正式同步、跨平台与产品验收仍未执行。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 offline::restore::restart encrypted::encrypted_restart data_rpc::independent offline::restore::project_plan offline::restore::scope::move_both offline::restore::scope::move_last_member_and_restore offline::restore::scope::default_trust_retry offline::restore::native_trust --ignored --test-threads=1
+```
+
+相对 a7c8cb5 新增生产 1291 行、测试 1143 行，共 2434 行。生产超估算 161 行、总计超 34 行，保留完整的故障和整合回归。

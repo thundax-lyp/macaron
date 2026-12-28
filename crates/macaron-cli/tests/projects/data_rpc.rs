@@ -265,7 +265,7 @@ fn independent() {
         .unwrap();
     let digest = json!(ObjectRef::seal(&decoded));
     turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
-    let marker = base.join("QRY_NEVER");
+    let marker = base.join("NEVER_RUN");
     let probe = command_probe(&marker);
     let question = format!(
         "{probe}\n# QRY_ONE {} password=QRY_SECRET",
@@ -630,6 +630,82 @@ fn independent() {
         assert_eq!(joined.contains("QRY_TWO"), snap == new);
     }
     assert_eq!(w.call("Snapshots", json!({"project":projects[1]})), false);
+    let thread = text(&ids[0]);
+    let search = json!({"snapshot":new,"searchTerm":"qry_"});
+    let cli_search = run(&["thread", "search", "qry_", "--snapshot", new], 0);
+    assert_eq!(cli_search["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        w.call("thread/search", search.clone())["data"],
+        cli_search["data"]
+    );
+    for term in ["QRY_TOOL_OK", "QRY_SECRET", "B_PRIVATE", "absent"] {
+        assert_eq!(
+            w.call("Search", json!({"snapshot":new,"searchTerm":term}))["data"]["items"],
+            json!([])
+        );
+        assert_eq!(
+            run(&["thread", "search", term, "--snapshot", new], 0)["data"]["items"],
+            json!([])
+        );
+    }
+    assert_eq!(
+        w.call(
+            "Search",
+            json!({"snapshot":excluded,"searchTerm":"QRY_ONE"})
+        ),
+        false
+    );
+    assert_eq!(
+        w.call(
+            "Occurrences",
+            json!({"snapshot":new,"thread":ids[1],"searchTerm":"PRIVATE"})
+        ),
+        false
+    );
+    assert_eq!(
+        w.call(
+            "Search",
+            json!({"snapshot":new,"searchTerm":"qry","since":"2026-12-25","until":"2026-12-24"})
+        ),
+        false
+    );
+    let filtered = w.call(
+        "thread/search",
+        json!({"snapshotId":new,"searchTerm":"QRY_","since":"2000-01-01T00:00:00Z"}),
+    );
+    let code = if filtered["success"] == true { 0 } else { 1 };
+    let since = ["--since", "2000-01-01T00:00:00Z"];
+    let filtered_args = [&["thread", "search", "QRY_", "--snapshot", new][..], &since].concat();
+    assert_eq!(filtered["data"], run(&filtered_args, code)["data"]);
+    let mut params = json!({"thread":thread,"snapshot":new,"searchTerm":"QRY_","limit":1});
+    let first = w.call("thread/searchOccurrences", params.clone());
+    let jump = text(&first["data"]["items"][0]["turnCursor"]);
+    let token = text(&first["data"]["nextCursor"]);
+    assert_eq!(first["data"]["items"][0]["turnId"], *tid);
+    assert_eq!(first["data"]["items"][0]["itemId"], native[0]["id"]);
+    params["cursor"] = json!(token);
+    let second = w.call("Occurrences", params.clone());
+    let pin_args = ["--snapshot", new];
+    let occ = ["thread", "occurrences", thread, "QRY_"];
+    let resume = [&occ[..], &pin_args, &["--limit", "1", "--cursor", token]].concat();
+    assert_eq!(second["data"], run(&resume, 0)["data"]);
+    assert!(second["data"]["items"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("QRY_TWO"));
+    assert!(second["data"]["nextCursor"].is_null());
+    let jump_params = json!({"thread":thread,"snapshot":new,"cursor":jump});
+    let turns = [
+        &["thread", "turns", thread][..],
+        &pin_args,
+        &["--cursor", jump],
+    ]
+    .concat();
+    assert_eq!(
+        w.call("Turns", jump_params.clone())["data"]["items"][0]["turnId"],
+        *tid
+    );
+    assert_eq!(run(&turns, 0)["data"]["items"][0]["turnId"], *tid);
     let revoke = ["backup", "--project", sync, "--offline-read", "revoke"];
     let q = run(&revoke, 1);
     let revocation = answer(&q, 0, "revoke");
@@ -640,6 +716,20 @@ fn independent() {
     fs::rename(base.join("removed"), &source).unwrap();
     assert_eq!(w.call(preview, pin.clone()), false);
     fs::rename(&source, base.join("removed")).unwrap();
+    let denied = || {
+        for args in [
+            &resume[..],
+            &turns[..],
+            &["thread", "search", "qry_", "--snapshot", new],
+        ] {
+            let failure = run(args, 1);
+            assert!(failure.get("data").is_none() && !failure.to_string().contains("QRY_ONE"));
+        }
+    };
+    denied();
+    assert_eq!(w.call("Search", search), false);
+    assert_eq!(w.call("Occurrences", params.clone()), false);
+    assert_eq!(w.call("Turns", jump_params.clone()), false);
     assert_eq!(w.call("Items", old_cursor), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(files(&target), saved);
@@ -649,6 +739,15 @@ fn independent() {
     let mut args = grant.to_vec();
     args.extend(["--confirm", &permission]);
     run(&args, 0);
+    assert_eq!(w.call("Occurrences", params), false);
+    assert_eq!(w.call("Turns", jump_params), false);
+    for args in [&resume[..], &turns[..]] {
+        assert!(run(args, 1).get("data").is_none());
+    }
+    assert_eq!(
+        run(&["thread", "search", "qry_", "--snapshot", new], 0)["success"],
+        true
+    );
     assert_eq!(w.call("Items", continuation), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(run(&["snapshot", "list"], 0)["success"], true);
@@ -735,7 +834,11 @@ fn independent() {
     let mut read = start(Access::Both);
     let mut next = Value::Null;
     let mut pinned = Value::Null;
-    for i in 0..3 {
+    let mut page_ids = Vec::new();
+    for i in 0..4 {
+        if i == 1 {
+            std::thread::sleep(Duration::from_millis(1100));
+        }
         let model = json!({"cwd":a,"projectId":projects[0],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
         let id = rpc(&mut host, 30 + i * 2, "thread/start", model)["thread"]["id"].clone();
         rpc(
@@ -750,6 +853,18 @@ fn independent() {
                 assert_eq!(e["params"]["turn"]["status"], "completed");
                 break;
             }
+        }
+        page_ids.push(id.clone());
+        if i == 3 {
+            break;
+        }
+        if i > 0 {
+            rpc(
+                &mut host,
+                70 + i,
+                "thread/name/set",
+                json!({"threadId":id,"name":"长".repeat(17000)}),
+            );
         }
         let q = read.call("Backup", json!({}));
         let published = read.call(
@@ -784,8 +899,164 @@ fn independent() {
         }
         if i == 2 {
             assert_ne!(pinned, *version);
+            let params = json!({"snapshot":version,"searchTerm":"page","limit":2});
+            let page = read.call("Search", params.clone());
+            let args = [
+                "thread",
+                "search",
+                "page",
+                "--snapshot",
+                text(version),
+                "--limit",
+                "2",
+            ];
+            assert_eq!(page["data"], run(&args, 1)["data"]);
+            assert_eq!(page["data"]["items"].as_array().unwrap().len(), 2);
+            for row in page["data"]["items"].as_array().unwrap() {
+                assert_eq!(row["titleTruncated"], true);
+                assert_eq!(row["title"], "长".repeat(170));
+                assert!(page_ids[1..].contains(&row["threadId"]));
+                let full = run(
+                    &[
+                        "thread",
+                        "read",
+                        text(&row["threadId"]),
+                        "--snapshot",
+                        text(version),
+                    ],
+                    0,
+                );
+                assert_eq!(text(&full["data"]["title"]).len(), 51000);
+            }
+            assert_ne!(
+                page["data"]["items"][0]["threadId"],
+                page["data"]["items"][1]["threadId"]
+            );
+            let cursor = text(&page["data"]["nextCursor"]);
+            let mut follow = params;
+            follow["cursor"] = json!(cursor);
+            let last = read.call("Search", follow);
+            assert_eq!(
+                last["data"],
+                run(&[&args[..], &["--cursor", cursor]].concat(), 1)["data"]
+            );
+            assert_eq!(last["data"]["items"][0]["threadId"], page_ids[0]);
+            assert_eq!(last["data"]["items"][0]["titleTruncated"], false);
+            assert!(last["data"]["nextCursor"].is_null());
             assert_eq!(read.call(preview, json!({"limit":1,"cursor":next})), false);
             assert_eq!(read.call(preview, json!({}))["data"]["threads"], 3);
+        }
+    }
+    // Inject an over-budget ID only at the synthetic capture boundary.
+    let wide_id = "长".repeat(10666) + "id";
+    struct Wide<'a>(StdioServer, Option<String>, &'a str, &'a str);
+    impl Transport for Wide<'_> {
+        fn local_capture(&self) -> bool {
+            true
+        }
+        fn send(&mut self, mut v: Value) -> std::io::Result<()> {
+            if v["params"]["threadId"] == self.3 {
+                v["params"]["threadId"] = json!(self.2);
+            }
+            self.0.send(v)
+        }
+        fn receive(&mut self) -> std::io::Result<Value> {
+            let mut v = self.0.receive()?;
+            fn widen(v: &mut Value) {
+                match v {
+                    Value::Array(a) => a.iter_mut().for_each(widen),
+                    Value::Object(m) => match m.get("type").and_then(Value::as_str) {
+                        Some("userMessage") if m["content"][0]["text"] == "page" => {
+                            m.insert("id".into(), json!("宽".repeat(17000)));
+                        }
+                        Some("agentMessage") => {
+                            m.insert("text".into(), json!("page! page!"));
+                            m.insert("id".into(), json!("项".repeat(6000)));
+                        }
+                        _ => m.values_mut().for_each(widen),
+                    },
+                    _ => (),
+                }
+            }
+            widen(&mut v);
+            let wire = v.to_string().replace(self.2, self.3);
+            let result = serde_json::from_str(&wire)?;
+            self.1 = Some(wire);
+            Ok(result)
+        }
+        fn take_frame(&mut self) -> Option<String> {
+            self.1.take()
+        }
+        fn close(&mut self) {
+            self.0.close()
+        }
+    }
+    use macaron_core::{backup::formal::Selection, provider::Client};
+    let backup = |answers: &[(&str, &str)]| {
+        Selection {
+            home: &home,
+            source: &source,
+            key: macaron_cli::archive::key,
+            sync,
+        }
+        .backup(
+            || {
+                let server = StdioServer::spawn(&program, &source).ok()?;
+                Client::connect_capture(Wide(server, None, text(&page_ids[3]), &wide_id)).ok()
+            },
+            answers,
+            None,
+        )
+        .unwrap()
+    };
+    let q = backup(&[]);
+
+    let saved = backup(&[(text(&q["confirmations"][0]["id"]), "mask")]);
+    let snapshot = text(&saved["data"]["snapshotId"]);
+    let thread = wide_id.as_str();
+    for (term, code) in [("page!", 0), ("page", 1)] {
+        let base = ["thread", "occurrences", thread, term];
+        let args = [&base[..], &["--limit", "2", "--snapshot", snapshot]].concat();
+        let mut query = json!({"snapshot":snapshot,"thread":thread,"searchTerm":term,"limit":2});
+        let mut token = String::new();
+        for index in 0..2 {
+            if index == 1 {
+                query["cursor"] = json!(token);
+            }
+            let mut argv = args.clone();
+            if index == 1 {
+                argv.extend(["--cursor", token.as_str()]);
+            }
+            let page = read.call("Occurrences", query.clone());
+            assert_eq!(page["success"], code == 0);
+            assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
+            assert_eq!(text(&page["data"]["coverage"]["threadId"]).len(), 32000);
+            assert_eq!(text(&page["data"]["items"][0]["itemId"]).len(), 18000);
+            assert_eq!(page["data"], run(&argv, code)["data"]);
+            let gaps = if code == 0 {
+                json!([])
+            } else {
+                json!([{"reason":"locatorTooLarge"}])
+            };
+            assert_eq!(page["data"]["gaps"], gaps);
+            let row = &page["data"]["items"][0];
+            assert_eq!(row["occurrence"], index);
+            assert_eq!(row["byteStart"], index * 6);
+            assert!(row["turnId"].is_string() && row["turnCursor"].is_string());
+            let jumped = read.call(
+                "Turns",
+                json!({"snapshot":snapshot,"thread":thread,"cursor":row["turnCursor"]}),
+            );
+            assert_eq!(jumped["data"]["items"][0]["turnId"], row["turnId"]);
+            let turns = ["thread", "turns", thread, "--snapshot", snapshot];
+            let cmd = [&turns[..], &["--cursor", text(&row["turnCursor"])]].concat();
+            let first = |v: &Value| v["data"]["items"][0]["turnId"].clone();
+            assert_eq!(first(&run(&cmd, 0)), first(&jumped));
+            if index == 0 {
+                token = text(&page["data"]["nextCursor"]).into()
+            } else {
+                assert!(page["data"]["nextCursor"].is_null())
+            }
         }
     }
     read.finish();

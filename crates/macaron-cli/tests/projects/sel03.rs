@@ -534,6 +534,72 @@ fn restored_default_is_not_new() {
         assert_eq!(plan["changed"], 0);
         assert!(a.host_threads() == threads && files_before == files(&b.store));
     }
+    let mut host = a.start();
+    let target = &done["results"][0]["targetThreadId"];
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":target,"cwd":a.root,"projectId":p,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, target, "AFTER_HANDOFF");
+    let (q, other, path) = scope::bind(&a, &mut host, 50);
+    let independent = scope::add(&mut host, 51, &path, &q);
+    drop(host);
+    let threads = a.host_threads();
+    let intent = files_for_intent(&a.home);
+    let base = intent
+        .keys()
+        .find(|p| p.extension().is_none() && p.with_extension("created").exists())
+        .unwrap();
+    let v2: Value = serde_json::from_slice(&intent[base]).unwrap();
+    let legacy = &v2["association"];
+    let ready = base.with_extension("ready");
+    let write = |value: &Value| {
+        fs::write(base, value.to_string()).unwrap();
+        fs::write(&ready, json!([value, target]).to_string()).unwrap();
+    };
+    for record in [&v2, legacy] {
+        if record.is_array() {
+            fs::remove_file(base.with_extension("handed")).unwrap();
+        }
+        write(record);
+        let before = files_for_intent(&a.home);
+        let plan = preview(&a, &[], 0);
+        let rows = plan["actions"].as_array().unwrap();
+        for id in [&original, target] {
+            assert!(rows.iter().any(|row| row["threadId"] == *id
+                && row["action"] == "pause"
+                && row["reason"] == "dependencyReview"));
+        }
+        assert_eq!(plan["changed"], 1);
+        assert!(rows
+            .iter()
+            .any(|row| row["threadId"] == independent && row["action"] == "publish"));
+        assert_eq!(preview(&a, &["--project", &other], 0)["changed"], 1);
+        assert!(
+            before == files_for_intent(&a.home)
+                && threads == a.host_threads()
+                && files_before == files(&b.store)
+        );
+    }
+    let mut invalid = v2.clone();
+    invalid["v"] = json!(3);
+    for record in [invalid, json!([legacy[0]]), legacy.clone()] {
+        write(&record);
+        if record == *legacy {
+            fs::write(&ready, json!([legacy, original]).to_string()).unwrap();
+        }
+        let before = files_for_intent(&a.home);
+        let failed = preview(&a, &["--project", &other], 1);
+        assert_eq!(failed["changed"], 0);
+        assert_eq!(failed["actions"][0]["reason"], "observationFailed");
+        assert!(
+            before == files_for_intent(&a.home)
+                && threads == a.host_threads()
+                && files_before == files(&b.store)
+        );
+    }
 }
 
 #[test]

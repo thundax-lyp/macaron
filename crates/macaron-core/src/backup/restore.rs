@@ -210,12 +210,7 @@ impl Replica<'_> {
     }
 
     fn operation_key(&self, version: &VersionRef) -> String {
-        digest(json!([
-            version.dataset,
-            version.device,
-            version.snapshot,
-            self.thread
-        ]))
+        association_key(version, self.thread)
     }
     fn read_key(&self, dir: &Path) -> Option<PathBuf> {
         crate::setup::state_path(
@@ -717,6 +712,51 @@ fn project_matches(
             return found.then_some(());
         }
     }
+}
+
+fn association_key(version: &VersionRef, thread: &str) -> String {
+    digest(json!([
+        version.dataset,
+        version.device,
+        version.snapshot,
+        thread
+    ]))
+}
+
+// Dependency hints only. Do not reopen source data or grant restore authority.
+pub(super) fn dependency(created: &Path) -> Option<(String, String, String)> {
+    let base = created.with_extension("");
+    let target = read_setup(created).ok()?.as_str()?.to_owned();
+    Uuid::parse_str(&target).ok()?;
+    let intent = read_setup(&base).ok()?;
+    if read_setup(&base.with_extension("ready")).ok()? != json!([intent, target]) {
+        return None;
+    }
+    let association = if intent.is_array() {
+        &intent
+    } else {
+        if intent["v"] != 2 || intent["pin"].as_str()?.is_empty() {
+            return None;
+        }
+        Uuid::parse_str(intent["key"].as_str()?).ok()?;
+        &intent["association"]
+    };
+    let [proof, binding, host, cwd, source] = association.as_array()?.as_slice() else {
+        return None;
+    };
+    let proof: Completion = serde_json::from_value(proof.clone()).ok()?;
+    let source = source.as_str()?;
+    Uuid::parse_str(source).ok()?;
+    if source == target
+        || !binding["project"].is_object()
+        || host.as_array()?.len() != 4
+        || cwd.as_array()?.len() != 4
+        || base.file_name()?.to_str()?
+            != format!("restore-{}", association_key(&proof.version, source))
+    {
+        return None;
+    }
+    Some((proof.version.dataset, source.into(), target))
 }
 
 fn digest(value: Value) -> String {

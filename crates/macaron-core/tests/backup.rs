@@ -1406,3 +1406,103 @@ fn denied_after_first_seal_preserves_unpublished_catalog() {
 
 #[path = "backup/effective.rs"]
 mod effective;
+
+#[test]
+fn search_crosses_100_once_per_page_and_rechecks_grant() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let device = home.device();
+    let id = device.source().id();
+    let names: Vec<_> = (0..101).map(|i| format!("t{i:03}")).collect();
+    let ids: Vec<_> = names.iter().map(String::as_str).collect();
+    let selected = || Scope {
+        threads: &ids,
+        ..scope(id)
+    };
+    let mut sample = project("");
+    sample.threads = ids
+        .iter()
+        .map(|id| {
+            let mut h = history(id, "--json");
+            h.turns.remove(0);
+            h.entries.remove(0);
+            h
+        })
+        .collect();
+    let mut r = request(&device, None);
+    r.scope = selected();
+    let v = publish(
+        &mut dir.open(),
+        r,
+        &sample,
+        &mut Library(false),
+        |_| false,
+        |_| Decision::Confirm,
+    )
+    .unwrap()
+    .version
+    .unwrap();
+    let store = Inject {
+        inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
+        puts: 0,
+        swaps: 0,
+        deny_cas: false,
+    };
+    let run = |cursor: Option<&str>, current: &dyn Fn() -> bool| {
+        let mut opts = std::collections::BTreeMap::from([
+            ("snapshot", vec![v.snapshot.as_str()]),
+            ("limit", vec!["100"]),
+        ]);
+        if let Some(t) = cursor {
+            opts.insert("cursor", vec![t]);
+        }
+        let view = published::Published::new(&store, selected(), &[], current);
+        let req = history::Request {
+            positional: &["--json"],
+            options: &opts,
+            since: None,
+            until: None,
+        };
+        history::search(
+            &req,
+            &view,
+            &json!({"syncId":"sync","target":"local-A"}),
+            id,
+            None,
+        )
+    };
+    let first = run(None, &|| true).unwrap();
+    let rows = first["data"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 100);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["threadId"], ids[i])
+    }
+    let next = first["data"]["nextCursor"].as_str().unwrap();
+    let reads = store.gets.borrow().len();
+    assert_eq!(store.heads.borrow().len(), 2);
+    assert_eq!(
+        store
+            .gets
+            .borrow()
+            .iter()
+            .filter(|k| **k == v.manifest.key())
+            .count(),
+        1
+    );
+    store.gets.borrow_mut().clear();
+    store.heads.borrow_mut().clear();
+    assert!(run(Some(next), &|| false).is_none());
+    assert!(store.gets.borrow().is_empty() && store.heads.borrow().is_empty());
+    assert!(run(Some(next), &|| store.gets.borrow().len() < reads / 2).is_none());
+    assert!(store.gets.borrow().len() < reads);
+    store.gets.borrow_mut().clear();
+    store.heads.borrow_mut().clear();
+    let last = run(Some(next), &|| true).unwrap();
+    assert_eq!(last["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["data"]["items"][0]["threadId"], "t100");
+    assert!(last["data"]["nextCursor"].is_null());
+    assert_eq!(store.gets.borrow().len(), reads);
+    assert_eq!(store.heads.borrow().len(), 2);
+    assert!(run(Some(next), &|| store.heads.borrow().len() < 4).is_none());
+}

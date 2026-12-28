@@ -431,16 +431,10 @@ fn dependencies<T: Transport>(
         if path.file_name()?.to_str()?.starts_with("restore-")
             && path.extension().is_some_and(|e| e == "created")
         {
-            let id = crate::local::checks::read_setup(&path).ok()?;
-            blocked.insert(id.as_str()?.to_owned());
-            // A restore receives a new native ID. Pause the logical input as
-            // well, even when the mapped target project was not requested.
-            let intent = crate::local::checks::read_setup(&path.with_extension("")).ok()?;
-            let association = &intent["association"];
-            let version: VersionRef =
-                serde_json::from_value(association[0]["version"].clone()).ok()?;
-            if version.dataset == dataset {
-                blocked.insert(association[4].as_str()?.to_owned());
+            let (origin, thread, target) = restore::dependency(&path)?;
+            blocked.insert(target);
+            if origin == dataset {
+                blocked.insert(thread);
             }
         }
     }

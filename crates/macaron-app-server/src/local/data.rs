@@ -82,6 +82,23 @@ struct Consent {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Search {
+    project: String,
+    #[serde(alias = "snapshotId")]
+    snapshot: Option<String>,
+    #[serde(alias = "threadId")]
+    thread: Option<String>,
+    #[serde(rename = "searchTerm")]
+    term: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    revision: Option<String>,
+
+    limit: Option<u8>,
+    cursor: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Page {
     project: String,
     snapshot: Option<String>,
@@ -201,7 +218,17 @@ impl DataServer {
                 _ if matches!(self.access, Access::Sources | Access::SyncPreview) => return Ok(()),
                 "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
                 "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
-                "RestorePreview" | "Snapshots" | "Threads" | "Turns" | "Items" if ready => {
+                "RestorePreview"
+                | "Snapshots"
+                | "Threads"
+                | "Search"
+                | "Occurrences"
+                | "thread/search"
+                | "thread/searchOccurrences"
+                | "Turns"
+                | "Items"
+                    if ready =>
+                {
                     Operation::ReadHistory
                 }
                 _ => return Ok(()),
@@ -317,6 +344,16 @@ impl DataServer {
                     );
                 }
                 if op == Operation::ReadHistory {
+                    if matches!(
+                        method,
+                        "Search" | "Occurrences" | "thread/search" | "thread/searchOccurrences"
+                    ) {
+                        return self.search(
+                            &dir,
+                            method,
+                            serde_json::from_str(msg.params.get()).ok()?,
+                        );
+                    }
                     return self.page(&dir, method, serde_json::from_str(msg.params.get()).ok()?);
                 }
                 if method == "Consent" {
@@ -431,6 +468,53 @@ impl DataServer {
             report["data"]["batch"] = json!(batch);
         }
         Some(report)
+    }
+
+    fn search(&self, dir: &Path, method: &str, p: Search) -> Option<Value> {
+        let occurrences = matches!(method, "Occurrences" | "thread/searchOccurrences");
+        if p.project != self.project
+            || p.thread.is_some() != occurrences
+            || (!occurrences && p.revision.is_some())
+        {
+            return None;
+        }
+        let size = p.limit.unwrap_or(20).to_string();
+        let mut options = BTreeMap::from([
+            ("limit", vec![size.as_str()]),
+            ("snapshot", vec![p.snapshot.as_deref()?]),
+        ]);
+        if let Some(cursor) = p.cursor.as_deref() {
+            options.insert("cursor", vec![cursor]);
+        }
+        if let Some(revision) = p.revision.as_deref() {
+            options.insert("revision", vec![revision]);
+        }
+        let mut ids = Vec::new();
+        if let Some(thread) = p.thread.as_deref() {
+            ids.push(thread)
+        }
+        ids.push(p.term.as_deref()?);
+        let req = history::Request {
+            positional: &ids,
+            options: &options,
+            since: match &p.since {
+                Some(t) => Some(history::search_time(t)?),
+                None => None,
+            },
+            until: match &p.until {
+                Some(t) => Some(history::search_time(t)?),
+                None => None,
+            },
+        };
+        self.binding
+            .project()?
+            .read(dir, &self.project, |view, c, device, epoch| {
+                if c["syncId"] != self.project {
+                    return None;
+                }
+                let report = history::search(&req, view, c, device, Some(epoch))?;
+                (report.to_string().len() < 65000).then_some(report)
+            })
     }
     fn page(&self, dir: &Path, method: &str, p: Page) -> Option<Value> {
         let limit = p.limit.unwrap_or(20);
