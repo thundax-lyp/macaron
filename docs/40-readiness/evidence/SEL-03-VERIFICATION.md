@@ -52,3 +52,15 @@ cargo test --locked -p macaron-cli --test projects sel03 -- --ignored --test-thr
 ### 工程检查
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0。Rust 汇总 258 通过（含 publication::reopen 子进程 1 项），0 失败，88 忽略，App Server 库与 CLI 主程序单元目标及三个文档目标零测试。上列 7 项专项单独执行两次均通过，计数不累加。下游 pnpm check:ts、pnpm build:ts、pnpm test:ts 退出 0，31 通过，0 失败，跳过 AUT-01 Chromium 一项。pnpm check:repo 核对 3407 条本地链接和格式通过。
+
+## 3. 2026-12-28 整合恢复预览复验
+
+本轮结论沿用上表的条件与限制。以主线 `fdd2bed892b875b070f664ef63356fb3dd58cf0a` 整合 `cdb6738b1a8594bc9b68f22c8ab42d2623ebe0d3`，保留 RestorePreview 独立锁和分页，限制两项新方法的响应帧。被测 crates 树 `d518a8d4beb8ec664bd9448b0cb434c0906d1b3a`。CLI SHA-256 为 `8d860d1aca69494f37e3441cd6344ac7e7bf33f20dc82f6dbdb4a7ea7154db33`，projects 为 `67013a213625f23165c6ed214655554eb08e148dd1a0952086ee04a88655f71c`。
+
+同一 macOS 环境按第 2 轮步骤复建独立样本。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，259 通过（含 1 项子进程），0 失败，88 忽略，零测试目标仍为上述 5 个。pnpm check:ts、pnpm build:ts、pnpm test:ts 均退出 0，31 通过，0 失败，Chromium 跳过 1 项。进入 crates 后串行执行以下专项。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independent offline::restore::project_plan --ignored --test-threads=1
+```
+
+9 通过，0 失败，0 忽略，65 过滤。第 2 轮 7 项全部重跑，实测与逐项记录一致。另两项按 [RST-01 整合前断言](RST-01-VERIFICATION.md#7-2026-12-28-分页与来源隔离复验)复验，固定快照分页拼接、默认推进后旧游标拒绝、撤权及指定副本失效不回退均通过。业务连接逐帧检查不超过 65536 字节。未单独构造超长来源管理回执和超长同步计划，不作大规模容量结论。

@@ -206,6 +206,14 @@ pub fn manage(
     let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
     let known = policy.discovered(&store)?;
     let mut data = policy.summary(&known);
+    // Reserve space before issuing or consuming a ticket. Each changed UUID
+    // already has an item row. It can add at most one entry per dimension;
+    // the question also echoes the normalized change set. Allow for both.
+    if target.is_some()
+        && data.to_string().len() + 2 * serde_json::to_vec(changes).ok()?.len() + 2048 > 65536 - 80
+    {
+        return None;
+    }
     if changes == &Changes::default() {
         return (answer.is_none() && policy.current(dir))
             .then(|| json!({"success":true,"data":data}));

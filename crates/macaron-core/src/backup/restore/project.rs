@@ -382,6 +382,9 @@ impl ProjectRestore<'_> {
             &previews
         ]));
         let mut report = json!({"success":dry&&previews.iter().all(|p|p["success"]==true),"data":{"projects":plans.len()},"results":previews});
+        if dry {
+            report["data"]["preview"] = json!(true);
+        }
         if report["success"] != true {
             report["error"] = json!("请核对各项目映射、跳过项与恢复确认。")
         }
@@ -422,6 +425,92 @@ impl ProjectRestore<'_> {
         }
         Some(report)
     }
+    /// Only the device and mask representation covered by the current RPC
+    /// grant may be inspected. Pin the resolved version before host inventory.
+    pub fn rpc_preview<T: Transport>(
+        &self,
+        binding: &offline::Binding,
+        limit: u8,
+        cursor: Option<&str>,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let sync = self.project?;
+        let dir = self.home.join(".macaron");
+        let _home = lock(self.home).ok()?;
+        let _config = lock(&dir).ok()?;
+        if !self.from_default
+            || self.root != configured_root(self.home)?
+            || overlap(self.host, self.root)
+            || overlap(&dir, self.root)
+            || self.snapshot.is_some() && self.device.is_some()
+            || self.source_scope.is_some()
+        {
+            return None;
+        }
+        binding.read(&dir, sync, |_, c, device, epoch| {
+            let device = device.to_string();
+            if c["syncId"] != sync || self.device.is_some_and(|id| id != device) {
+                return None;
+            }
+            let scope = offline::scope(&dir, sync)?;
+            let row = &scope["project"];
+            let roots = row["roots"].as_array()?;
+            if self
+                .map
+                .iter()
+                .any(|(id, _, to)| *id != sync || !roots.iter().any(|r| r == to))
+            {
+                return None;
+            }
+            let request = ProjectRestore {
+                device: Some(&device),
+                ..*self
+            };
+            let selected = request.select(&scope["setup"])?;
+            let snapshot = &selected.snapshot;
+            let version = &selected.catalog.versions[selected.index];
+            if snapshot.publication != Some(Publication::Mask)
+                || snapshot.native_project != row["nativeProject"].as_str()?
+                || self.snapshot.is_some_and(|id| id != version.snapshot)
+            {
+                return None;
+            }
+            let sources = snapshot.project.roots.as_ref()?;
+            let mut seen = HashSet::new();
+            for (_, from, _) in self.map {
+                let source = (*from)?;
+                if !sources.iter().any(|root| root == source) || !seen.insert(source) {
+                    return None;
+                }
+            }
+            let pinned = ProjectRestore {
+                snapshot: Some(&version.snapshot),
+                ..request
+            };
+            let mut report = pinned.locked(&[], true, false, connect)?;
+            let data = &report["data"];
+            if data["snapshotId"] != version.snapshot
+                || data["sourceDevice"] != device
+                || data
+                    .get("targetProject")
+                    .is_some_and(|id| *id != row["nativeProject"])
+                || data.get("targetRoots").is_some_and(|r| *r != row["roots"])
+            {
+                return None;
+            }
+            // Never expose history, prior mappings or execution payloads on this method.
+            report["data"].as_object_mut()?.remove("previousMappings");
+            if let Some(items) = report.get_mut("results") {
+                for item in items.as_array_mut()? {
+                    item.as_object_mut()?
+                        .retain(|k, _| matches!(k.as_str(), "threadId" | "decision" | "prepared"));
+                }
+            }
+            let query = json!([epoch, sync, self.device, self.snapshot, self.map]);
+            preview_page(report, query, limit, cursor)
+        })
+    }
+
     fn locked<T: Transport>(
         &self,
         answers: &[(&str, &str)],
@@ -447,6 +536,11 @@ impl ProjectRestore<'_> {
         let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
+        if dry {
+            data["preview"] = json!(true);
+            data["threads"] = json!(s.members.len());
+            data["projects"] = json!(1);
+        }
         if self.root == local && (config.get("git").is_some() || config.get("s3").is_some()) {
             data["storage"] = json!(if config.get("git").is_some() {
                 "git"
@@ -466,11 +560,17 @@ impl ProjectRestore<'_> {
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
         let Some(mapping) = mapping(&dir, &config, v, &s.sync_id, sources, self.map) else {
+            if dry {
+                data["mappingRequired"] = json!(true);
+            }
             return Some(
                 json!({"success":false,"data":data,"error":"请用 --map 逐根核对已绑定目标。"}),
             );
         };
         let row = &mapping.row;
+        if dry {
+            data["mappingRequired"] = json!(false);
+        }
         data["mappings"] = json!(mapping.pairs);
         data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
@@ -617,6 +717,9 @@ impl ProjectRestore<'_> {
             actions
         ]));
         let mut report = json!({"success":false,"data":data,"results":results});
+        if dry {
+            report["data"]["actions"] = json!(actions.len());
+        }
         if !complete {
             report["error"] = json!("部分会话无法恢复，请逐项核对决定和未覆盖数量。");
         }
@@ -695,10 +798,98 @@ impl ProjectRestore<'_> {
     }
 }
 
+// Leave room for the JSON-RPC envelope, the longest u64 id and LF.
+fn preview_page(mut report: Value, query: Value, limit: u8, cursor: Option<&str>) -> Option<Value> {
+    const MAX_RESULT: usize = 65536 - 80;
+    if !(1..=100).contains(&limit) {
+        return None;
+    }
+    let pin = digest(json!([query, limit, report]));
+    let encode = |offset: usize| format!("{offset}.{}", digest(json!([pin, offset])));
+    let start = match cursor {
+        None => 0,
+        Some(token) => {
+            let offset: usize = token.split_once('.')?.0.parse().ok()?;
+            if offset == 0 || token != encode(offset) {
+                return None;
+            }
+            offset
+        }
+    };
+    let rows = report.as_object_mut()?.remove("results");
+    let items = match &rows {
+        Some(v) => v.as_array()?.as_slice(),
+        None => &[],
+    };
+    if start != 0 && start >= items.len() {
+        return None;
+    }
+    let mut end = items.len().min(start.checked_add(limit.into())?);
+    loop {
+        if rows.is_some() {
+            report["results"] = json!(&items[start..end]);
+        }
+        report["data"]["nextCursor"] = json!((end < items.len()).then(|| encode(end)));
+        if serde_json::to_vec(&report).ok()?.len() <= MAX_RESULT {
+            return Some(report);
+        }
+        if end <= start + 1 {
+            return None;
+        }
+        end = start + (end - start) / 2;
+    }
+}
+
 // macOS/Linux/Windows share the same eligibility and refusal decisions.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_restore_pages() {
+        let rows:Vec<_>=(0..901).map(|n|json!({"threadId":format!("{n:036}"),"decision":"missingOrUnverifiedSource","prepared":false})).collect();
+        let mut report = json!({"success":false,"data":{"snapshotId":"v1"},"results":rows});
+        let query = json!(["grant", "device"]);
+        assert!(report.to_string().len() > 65536);
+        let mut cursor: Option<String> = None;
+        let mut seen = vec![];
+        loop {
+            let page = preview_page(report.clone(), query.clone(), 100, cursor.as_deref()).unwrap();
+            let wire = json!({"jsonrpc":"2.0","id":u64::MAX,"result":page});
+            assert!(wire.to_string().len() < 65536);
+            assert_eq!(page["data"]["snapshotId"], "v1");
+            seen.extend_from_slice(page["results"].as_array().unwrap());
+            cursor = page["data"]["nextCursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, rows);
+        let first = preview_page(report.clone(), query.clone(), 100, None).unwrap();
+        let token = Some(first["data"]["nextCursor"].as_str().unwrap());
+        assert!(preview_page(report.clone(), json!(["newGrant"]), 100, token).is_none());
+        assert!(preview_page(report.clone(), query.clone(), 99, token).is_none());
+        report["data"]["snapshotId"] = json!("v2");
+        assert!(preview_page(report.clone(), query.clone(), 100, token).is_none());
+        report["data"]["snapshotId"] = json!("v1");
+        report["results"][555]["decision"] = json!("prepare");
+        assert!(preview_page(report, query.clone(), 100, token).is_none());
+        let large = "x".repeat(40000);
+        let split = json!({"data":{},"results":[large,large]});
+        let page = preview_page(split.clone(), query.clone(), 2, None).unwrap();
+        assert_eq!(page["results"].as_array().unwrap().len(), 1);
+        let last =
+            preview_page(split, query.clone(), 2, page["data"]["nextCursor"].as_str()).unwrap();
+        assert_eq!(last["results"], json!([large]));
+        assert!(last["data"]["nextCursor"].is_null());
+        let huge = "x".repeat(65536);
+        for report in [
+            json!({"data":{},"results":[huge]}),
+            json!({"data":{"sourceRoots":[huge]}}),
+        ] {
+            assert!(preview_page(report, query.clone(), 1, None).is_none());
+        }
+    }
 
     #[test]
     fn verified_deletion_and_uncertainty_stop_only_the_affected_member() {

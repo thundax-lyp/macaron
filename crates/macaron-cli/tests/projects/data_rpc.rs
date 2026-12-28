@@ -55,6 +55,7 @@ impl Wire {
         if self.socket.read_line(&mut line).unwrap() == 0 {
             return Value::Null;
         }
+        assert!(line.len() <= 65536);
         for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
             assert!(!line.contains(bad))
         }
@@ -428,6 +429,64 @@ fn independent() {
     let two = w.call("Batch", json!({"batch":batch}));
     let new = text(&two["data"]["snapshotId"]);
     assert_ne!(old, new);
+    let setup = fs::read(dir.join("setup.json")).unwrap();
+    let preview = "RestorePreview";
+    let pin = json!({"snapshot":old});
+    let mut reader = start(Access::Read);
+    let current = reader.call(preview, json!({}));
+    assert_eq!(current["data"]["snapshotId"], new);
+    assert_eq!(current["data"]["preview"], true);
+    assert_eq!(current["data"]["mappingRequired"], false);
+    assert_eq!(current["data"]["targetRoots"], json!([root]));
+    let device = &current["data"]["sourceDevice"];
+    assert!(device.is_string());
+    assert_eq!(reader.call(preview, json!({"from":device})), current);
+    let earlier = reader.call(preview, pin.clone());
+    let cli_old = run(
+        &["restore", "--project", sync, "--snapshot", old, "--dry-run"],
+        if earlier["success"] == true { 0 } else { 1 },
+    );
+    for key in [
+        "snapshotId",
+        "projectId",
+        "sourceDevice",
+        "threads",
+        "actions",
+        "mappings",
+        "targetRoots",
+    ] {
+        assert_eq!(earlier["data"][key], cli_old["data"][key]);
+    }
+    assert_eq!(earlier["data"]["snapshotId"], old);
+    assert_eq!(earlier["data"]["projectId"], sync);
+    assert_eq!(earlier["data"]["mappings"][root], root);
+    assert_eq!(
+        earlier["data"]["threads"],
+        earlier["results"].as_array().unwrap().len()
+    );
+    assert!(earlier.get("confirmations").is_none());
+    assert_eq!(
+        reader.call(preview, json!({"snapshot":old,"mappings":[[root,root]]})),
+        earlier
+    );
+    for bad in [
+        json!({"project":projects[1]}),
+        json!({"replica":target}),
+        json!({"from":Uuid::new_v4()}),
+        json!({"snapshot":"missing"}),
+        json!({"snapshot":old,"from":device}),
+        json!({"mappings":[[root,b]]}),
+        json!({"mappings":[[b,root]]}),
+        json!({"mappings":[[root,root],[root,root]]}),
+        json!({"confirm":"restore"}),
+    ] {
+        assert_eq!(reader.call(preview, bad), false);
+    }
+    reader.finish();
+    let mut publish_only = start(Access::Publish);
+    assert!(publish_only.call(preview, json!({})).is_null());
+    publish_only.finish();
+    assert_eq!(fs::read(dir.join("setup.json")).unwrap(), setup);
     assert_eq!(w.call("Batch", json!({"batch":"absent"})), false);
     assert_eq!(
         w.call("Confirm", json!({"batch":batch,"choice":"mask"})),
@@ -440,6 +499,8 @@ fn independent() {
     let raw = run(&[&original[..], &["--confirm", &permit]].concat(), 0);
     let excluded = text(&raw["data"]["snapshotId"]);
     assert_ne!(excluded, new);
+    assert_eq!(w.call(preview, json!({})), false);
+    assert_eq!(w.call(preview, json!({"snapshot":excluded})), false);
     let saved = files(&target);
     drop(s);
     fs::rename(&source, base.join("removed")).unwrap();
@@ -576,6 +637,9 @@ fn independent() {
     args.extend(["--confirm", &revocation]);
     run(&args, 0);
     assert!(old_cursor.is_object());
+    fs::rename(base.join("removed"), &source).unwrap();
+    assert_eq!(w.call(preview, pin.clone()), false);
+    fs::rename(&source, base.join("removed")).unwrap();
     assert_eq!(w.call("Items", old_cursor), false);
     assert_eq!(w.call("Snapshots", json!({"limit":1,"cursor":next})), false);
     assert_eq!(files(&target), saved);
@@ -610,6 +674,9 @@ fn independent() {
     w.finish();
 
     fs::rename(base.join("removed"), &source).unwrap();
+    let mut granted = start(Access::Read);
+    assert_eq!(granted.call(preview, pin)["data"]["snapshotId"], old);
+    granted.finish();
     let mut host = StdioServer::spawn(&program, &source).unwrap();
     rpc(
         &mut host,
@@ -665,6 +732,63 @@ fn independent() {
         }
     }
     writer.finish();
+    let mut read = start(Access::Both);
+    let mut next = Value::Null;
+    let mut pinned = Value::Null;
+    for i in 0..3 {
+        let model = json!({"cwd":a,"projectId":projects[0],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
+        let id = rpc(&mut host, 30 + i * 2, "thread/start", model)["thread"]["id"].clone();
+        rpc(
+            &mut host,
+            31 + i * 2,
+            "turn/start",
+            json!({"threadId":id,"input":[{"type":"text","text":"page"}]}),
+        );
+        loop {
+            let e = host.receive().unwrap();
+            if e["method"] == "turn/completed" && e["params"]["threadId"] == id {
+                assert_eq!(e["params"]["turn"]["status"], "completed");
+                break;
+            }
+        }
+        let q = read.call("Backup", json!({}));
+        let published = read.call(
+            "Confirm",
+            json!({"batch":q["data"]["batch"],"choice":"mask"}),
+        );
+        let version = &published["data"]["snapshotId"];
+        assert!(version.is_string());
+        if i == 1 {
+            let full = read.call(preview, json!({"snapshot":version}));
+            let first = read.call(preview, json!({"snapshot":version,"limit":1}));
+            assert_eq!(first["data"]["snapshotId"], *version);
+            let cursor = &first["data"]["nextCursor"];
+            assert!(cursor.is_string());
+            let last = read.call(
+                preview,
+                json!({"snapshot":version,"limit":1,"cursor":cursor}),
+            );
+            assert_eq!(last["data"]["snapshotId"], *version);
+            assert!(last["data"]["nextCursor"].is_null());
+            assert_eq!(
+                full["results"],
+                json!([first["results"][0], last["results"][0]])
+            );
+            assert_eq!(
+                read.call(preview, json!({"limit":1,"cursor":cursor})),
+                false
+            );
+            next = read.call(preview, json!({"limit":1}))["data"]["nextCursor"].clone();
+            assert!(next.is_string());
+            pinned = version.clone();
+        }
+        if i == 2 {
+            assert_ne!(pinned, *version);
+            assert_eq!(read.call(preview, json!({"limit":1,"cursor":next})), false);
+            assert_eq!(read.call(preview, json!({}))["data"]["threads"], 3);
+        }
+    }
+    read.finish();
     eprintln!(
         "data frames={} snapshots={old},{new}",
         COUNT.load(Ordering::SeqCst)
