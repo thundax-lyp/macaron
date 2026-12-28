@@ -141,3 +141,11 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 ### 构建与复验
 
 本轮 release CLI SHA-256 `ef809649a3a38ef593a296d1db411438a88669c797c84315ecb9586c50e6647b`，projects SHA-256 `82f7480ac6a881311b34f48acee291e376572a7c738d345fbc9acf910d2b684f`。第 5 轮普通临时根 pnpm test:extended 五项追加 `offline::restore::scope::default_trust_retry` 和 `offline::restore::scope::default_binding_and_restore_set`，7 通过、0 失败。另以 Git 临时根运行 projects --exact offline::restore::restore_chain --ignored，1 失败，仍为 restore.rs:229 创建前暂停退出 1，未执行后续成功断言。pnpm check:rust、pnpm build:rust 和 pnpm test:rust 退出 0，258 通过、0 失败、83 忽略，5 个零测试目标同上。仅开发层，不改变验收状态。
+
+## 7. 2026-12-28 整合恢复预览
+
+第 6 轮返修 HEAD `8288c44312586f4d1cec98d722f35be8993ac62f` 相对 ba30a074 全部 8 个文件静态复审通过，两项 P2 已解决。推送前整合 #86 的 `fdd2bed892b875b070f664ef63356fb3dd58cf0a`，被测合并树 `0dafe6df7e7f0db65a8d8ccbc17bd9ff414cfa25`。第 5～6 轮同一平台、隔离、样本、步骤和限制。共用测试文件新增 project_plan 断言，接口、Readiness 及证据索引逐项保留两侧记录。release CLI SHA-256 `6efc2ddd7db34c728141131bf361c002cfe39c4f894988d6f021e3d107d41200`，projects SHA-256 `baafd45be318327fb1622e956a1b6b00688b7f4dea2805d55b0cabc2f52159d5`。
+
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，259 通过、0 失败、83 忽略，5 个零测试目标同第 5 轮。
+- pnpm test:extended 第 6 轮七项加 offline::restore::project_plan，8 通过、0 失败。未信任根拒绝、已信任根无 cwd 工具落点、默认目录改选、交接冻结及复用的独立读回同上。另以 Git 临时根运行 projects --exact offline::restore::restore_chain --ignored，1 失败，仍在 restore.rs:229 期望 0 实得 1，原生信任检查暂停，不能判该成功路径通过。
+- 业务 RPC 补证在 crates 执行 `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent --ignored --exact --test-threads=1`，首次 data_rpc.rs:154 的 snapshot 子进程退出码为 None，预期 Some(0)，1 失败，原因未定位。单独原命令复跑 1 通过，另运行 `pnpm test:extended data_rpc::independent` 1 通过。未据此推断稳定性或正式验收通过。
