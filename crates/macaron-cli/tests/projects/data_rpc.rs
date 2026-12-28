@@ -1048,6 +1048,10 @@ fn independent() {
                 json!({"snapshot":snapshot,"thread":thread,"cursor":row["turnCursor"]}),
             );
             assert_eq!(jumped["data"]["items"][0]["turnId"], row["turnId"]);
+            let turns = ["thread", "turns", thread, "--snapshot", snapshot];
+            let cmd = [&turns[..], &["--cursor", text(&row["turnCursor"])]].concat();
+            let first = |v: &Value| v["data"]["items"][0]["turnId"].clone();
+            assert_eq!(first(&run(&cmd, 0)), first(&jumped));
             if index == 0 {
                 token = text(&page["data"]["nextCursor"]).into()
             } else {
