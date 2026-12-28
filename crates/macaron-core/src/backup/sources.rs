@@ -616,7 +616,10 @@ impl Plan<'_> {
         let mut versions: BTreeMap<String, Vec<Seen>> = BTreeMap::new();
         let binding = self.bindings.get(sync);
         let bound = binding.is_some();
-        let mut paused = false;
+        let mut paused = self
+            .failures
+            .iter()
+            .any(|r| r["reason"] == "sourceUnavailable");
         let mut prior_info = None;
         for (&id, d) in &self.branches {
             let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
@@ -768,27 +771,28 @@ pub fn preview<T: Transport>(
                 .push(json!({"device":id,"reason":"sourceUnavailable","action":"pause"}))
         }
     }
-    let client = if plan.failures.is_empty() {
-        Some(connect()?)
-    } else {
-        None
-    };
+    let client = connect()?;
     let ids = match projects {
         None => all,
         Some(list) if !list.is_empty() && list.iter().all(|s| all.contains(*s)) => {
             list.iter().map(|s| s.to_string()).collect()
         }
-        Some(list) if !list.is_empty() && !plan.failures.is_empty() => BTreeSet::new(),
-        Some(list) if !list.is_empty() => plan.by_name(client.as_ref()?, source, &all, list)?,
+        Some(list) if !list.is_empty() => match plan.by_name(&client, source, &all, list) {
+            Some(ids) => ids,
+            None if !plan.failures.is_empty() => list
+                .iter()
+                .filter(|s| all.contains(**s))
+                .map(|s| s.to_string())
+                .collect(),
+            None => return None,
+        },
         _ => return None,
     };
     plan.owners()?;
-    if let Some(client) = client {
-        for id in &ids {
-            if plan.project(id, &client, dir, source).is_none() {
-                plan.failures
-                    .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
-            }
+    for id in &ids {
+        if plan.project(id, &client, dir, source).is_none() {
+            plan.failures
+                .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
         }
     }
     if !policy.current(dir)

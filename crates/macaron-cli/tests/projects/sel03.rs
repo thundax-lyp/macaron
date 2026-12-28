@@ -689,6 +689,36 @@ fn archived_and_broken_in_both_orders() {
         fs::write(path, &all[path]).unwrap();
         mode(path, 0o600);
     }
+    for (i, (missing, _)) in peers.iter().enumerate() {
+        let (head, bytes) = all
+            .iter()
+            .find(|(p, v)| {
+                p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                    && String::from_utf8_lossy(v).contains(text(missing))
+            })
+            .unwrap();
+        fs::remove_file(head).unwrap();
+        let (other, marker) = &peers[1 - i];
+        for reason in ["incompleteOrArchived", "observationFailed"] {
+            if reason == "observationFailed" {
+                fs::remove_file(marker).unwrap();
+            }
+            let before = files(&a.store);
+            let report = preview(&a, &opts, 1);
+            assert_eq!(report["changed"], 0);
+            let rows = report["actions"].as_array().unwrap();
+            for (device, why) in [(missing, "sourceUnavailable"), (other, reason)] {
+                assert!(rows.iter().any(|r| r["device"] == *device
+                    && r["reason"] == why
+                    && r["action"] == "pause"));
+            }
+            assert!(before == files(&a.store));
+        }
+        for (file, data) in [(head, bytes), (marker, &all[marker])] {
+            fs::write(file, data).unwrap();
+            mode(file, 0o600);
+        }
+    }
     assert!(all == files(&a.store) && a.host_threads().is_empty());
 }
 

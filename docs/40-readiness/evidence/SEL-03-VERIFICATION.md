@@ -119,3 +119,11 @@ cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independen
 ```
 
 18 通过、0 失败、0 忽略、64 过滤。SEL-03 的 12 项及原有 4 项回归全部重新执行，实测同前表。另核对两条原生信任路径。native_trust 未放宽原生配置。default_trust_retry 拒绝未信任的首次目标后可换安全路径继续，未提前固定目标。仍未验证正式同步，未跑全套忽略专项。
+
+## 7. 2026-12-28 混合来源故障复验
+
+第三轮静态自审发现 f861603 在分支不可读时遗漏其余来源的暂停原因。SEL-03 返修沿用第 6 轮环境、合成样本及全部命令，crates 树 `150b2857c8067afd8075c187088f4def14a64186`。CLI 与 projects 测试程序 SHA-256 分别为 `6c3bc7ce9809746f733ed85e55aeb4d52d03811fc350051a8d89c7b260aa8037`、`0de3f105b2553ffb0412e928c79bbf1bf10ce44d6c4a8f4c8a1fb860fa34e264`。
+
+扩展 archived_and_broken_in_both_orders。两个已授权来源轮流缺失分支引用，另一方分别为已归档、完成标记缺失。预期并实测四次 sync --dry-run --project default 均退出 1，缺失分支的设备返回 sourceUnavailable，另一设备分别返回 incompleteOrArchived 或 observationFailed，两行均为 pause，changed=0。逐次独立比对配置和 Local 仓库文件内容均未变化，恢复故障样本后仓库与原样本一致，本机会话仍为空。
+
+Rust 和 TypeScript 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1 项），0 失败、96 忽略、5 个零测试目标。TypeScript 31 通过、0 失败、Chromium 跳过 1 项。第 6 轮串行专项 18 通过、0 失败、0 忽略、64 过滤。其余断言与限制同第 6 轮，未执行正式同步或产品验收。
