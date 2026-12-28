@@ -43,7 +43,7 @@ pub(super) fn lost_receipt(
         assert!(before == files(store));
     }
 }
-fn bind(m: &Machine, s: &mut StdioServer, n: u64) -> (Value, String, PathBuf) {
+pub(super) fn bind(m: &Machine, s: &mut StdioServer, n: u64) -> (Value, String, PathBuf) {
     let root = m.home.join(n.to_string());
     private_dir(&root);
     let p = rpc(

@@ -1188,3 +1188,6 @@ fn stage_project(
     let root = put(store, &bytes(&c)?)?;
     Ok((outcome, v, c, root))
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod sources;

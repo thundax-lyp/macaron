@@ -55,6 +55,27 @@ pub(super) fn read(
     device: Uuid,
     head: &Reference,
 ) -> Result<Directory> {
+    checked_directory(store, dataset, device, head, false)
+}
+
+/// Preview only: keep validating the sealed directory, batches, IDs and
+/// unique known owners. The plan will report unreadable selected snapshots
+/// separately and withhold any additions that need unknown prior ownership.
+pub(super) fn preview(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+) -> Result<Directory> {
+    checked_directory(store, dataset, device, head, true)
+}
+fn checked_directory(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+    preview: bool,
+) -> Result<Directory> {
     let raw = store.get(&head.object)?;
     if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
         return Err(Error::Invalid);
@@ -109,7 +130,10 @@ pub(super) fn read(
         }
         if !d.batches.is_empty() {
             let latest = c.versions.last().ok_or(Error::Invalid)?;
-            let snapshot = load(store, &c.scope(dataset, device), latest)?;
+            let snapshot = match load(store, &c.scope(dataset, device), latest) {
+                Err(_) if preview => continue,
+                result => result?,
+            };
             if snapshot
                 .members
                 .into_iter()

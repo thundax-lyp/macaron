@@ -211,12 +211,7 @@ impl Replica<'_> {
     }
 
     fn operation_key(&self, version: &VersionRef) -> String {
-        digest(json!([
-            version.dataset,
-            version.device,
-            version.snapshot,
-            self.thread
-        ]))
+        association_key(version, self.thread)
     }
     fn read_key(&self, dir: &Path) -> Option<PathBuf> {
         crate::setup::state_path(
@@ -720,6 +715,17 @@ fn project_matches(
         }
     }
 }
+
+fn association_key(version: &VersionRef, thread: &str) -> String {
+    digest(json!([
+        version.dataset,
+        version.device,
+        version.snapshot,
+        thread
+    ]))
+}
+
+pub(super) mod dependencies;
 
 fn digest(value: Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string()))

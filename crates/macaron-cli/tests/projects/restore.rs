@@ -4255,6 +4255,9 @@ fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
     }
 }
 
+#[path = "sel03.rs"]
+mod sel03;
+
 // BND-03-01 / RST-04-01. No trust entries are written by the fixture.
 // For the positive control an independent native session predates restore.
 #[test]

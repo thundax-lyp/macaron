@@ -51,3 +51,6 @@ fn candidates(
             Some(Ok(file))
         })
 }
+
+#[cfg(any(unix, windows))]
+pub mod sources;

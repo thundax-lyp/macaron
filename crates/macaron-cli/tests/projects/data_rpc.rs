@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 static COUNT: AtomicUsize = AtomicUsize::new(0);
-struct Wire {
+pub(crate) struct Wire {
     socket: BufReader<TcpStream>,
     addr: SocketAddr,
     token: String,
@@ -21,7 +21,7 @@ struct Wire {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl Wire {
-    fn connect(
+    pub(crate) fn connect(
         addr: SocketAddr,
         token: String,
         project: &str,
@@ -49,7 +49,7 @@ impl Wire {
         writeln!(self.socket.get_mut(), "{frame}").unwrap();
         id
     }
-    fn call(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) fn call(&mut self, method: &str, params: Value) -> Value {
         let id = self.send(method, params);
         let mut line = String::new();
         if self.socket.read_line(&mut line).unwrap() == 0 {
@@ -71,13 +71,13 @@ impl Wire {
         }
         reply["result"].clone()
     }
-    fn init(&mut self) {
+    pub(crate) fn init(&mut self) {
         assert_eq!(
             self.call("Initialize", json!({"version":1})),
             json!({"version":1})
         )
     }
-    fn finish(mut self) {
+    pub(crate) fn finish(mut self) {
         drop(self.socket);
         self.worker.take().unwrap().join().unwrap()
     }

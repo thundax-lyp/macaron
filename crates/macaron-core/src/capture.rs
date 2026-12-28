@@ -611,6 +611,37 @@ impl<T: Transport> Client<T> {
         }
         self.observed(project, authorize)
     }
+    // Only query the original member's assignment, never its target history.
+    pub(crate) fn moved_from(&self, thread: &str, prior: &str) -> Checked<Option<bool>> {
+        let mut rows = Vec::new();
+        for archived in [false, true] {
+            rows.extend(self.pages("thread/list",json!({"includedThreadIds":[thread],"archived":archived,"modelProviders":[],"sourceKinds":SOURCES}))?.into_iter().map(|r|(r,archived)));
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let [(row, archived)] = rows.as_slice() else {
+            return Err(Gap::WrongIdentity);
+        };
+        if id(row)? != thread || !row["attachedToThreadId"].is_null() {
+            return Err(Gap::WrongIdentity);
+        }
+        match assignment(row, false) {
+            Assignment::Assigned(project) => Ok(Some(project != prior)),
+            _ if row.get("projectId") == Some(&Value::Null) => {
+                let matches=self.pages("thread/list",json!({"includedThreadIds":[thread],"projectId":null,"archived":archived,"sourceKinds":SOURCES,"modelProviders":[]}))?;
+                let [only] = matches.as_slice() else {
+                    return Err(Gap::WrongIdentity);
+                };
+                member(only, UNASSIGNED)?;
+                if id(only)? != thread {
+                    return Err(Gap::WrongIdentity);
+                }
+                Ok(Some(prior != UNASSIGNED))
+            }
+            _ => Err(Gap::WrongIdentity),
+        }
+    }
     // Same-device restore only checks membership. Never fetch other histories.
     pub(crate) fn verify_unassigned(&self, thread: &str) -> Checked<()> {
         let mut found = false;
