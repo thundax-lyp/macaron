@@ -35,7 +35,14 @@ const children = new Map([
             prefix + 's3::proofs::git_remote_proofs',
         ],
     ],
-    [prefix + 's3::driver', [prefix + 's3::s3_restore', prefix + 's3::s3_sealed_batches']],
+    [
+        prefix + 's3::driver',
+        [
+            prefix + 's3::s3_restore',
+            prefix + 's3::s3_sealed_batches',
+            prefix + 's3::proofs::s3_remote_proofs',
+        ],
+    ],
     [
         'vault::tests::physical_reader',
         [prefix + 's3::proofs::git_remote_proofs', prefix + 's3::proofs::s3_remote_proofs'],
