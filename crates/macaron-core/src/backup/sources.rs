@@ -440,33 +440,6 @@ fn live<T: Transport>(
 // Never follow an imported thread back to its original replica here: it
 // may be excluded, revoked, outside the frozen project set or in another
 // dataset. A partial attachment list is not proof of independent history.
-fn dependencies(dir: &Path, dataset: &str) -> Option<BTreeSet<String>> {
-    let mut blocked = BTreeSet::new();
-    let mut records = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    for entry in std::fs::read_dir(dir).ok()? {
-        let path = entry.ok()?.path();
-        if path.file_name()?.to_str()?.starts_with("restore-")
-            && matches!(
-                path.extension().map(|e| e.to_str()).unwrap_or(Some("")),
-                Some("" | "created" | "ready" | "handed")
-            )
-        {
-            records.insert(path.with_extension(""));
-        }
-    }
-    for base in records {
-        let (origin, thread, target) = restore::dependency(&base)?;
-        if !targets.insert(target.clone()) {
-            return None;
-        }
-        blocked.insert(target);
-        if origin == dataset {
-            blocked.insert(thread);
-        }
-    }
-    Some(blocked)
-}
 fn attachments<T: Transport>(client: &Client<T>, p: &Project) -> Option<BTreeSet<String>> {
     let mut blocked = BTreeSet::new();
     for h in &p.threads {
@@ -542,7 +515,7 @@ struct Plan<'a> {
     store: &'a Local,
     policy: &'a Policy,
     branches: Branches,
-    dependencies: Option<BTreeSet<String>>,
+    dependencies: Option<restore::dependencies::Index>,
     unknown_owner: bool,
     ownership_failed: bool,
     prior: BTreeMap<String, String>,
@@ -734,7 +707,12 @@ impl Plan<'_> {
                 .push(json!({"projectId":sync,"action":action,"reason":reason}));
         }
         for (thread, seen) in versions {
-            let (action, reason) = if dependencies.contains(&thread) || blocked.contains(&thread) {
+            let Some(dependent) = dependencies.check(self.policy.dataset(), &thread) else {
+                self.failures
+                    .push(json!({"projectId":sync,"action":"pause","reason":"observationFailed"}));
+                continue;
+            };
+            let (action, reason) = if dependent || blocked.contains(&thread) {
                 ("pause", "dependencyReview")
             } else if bound
                 && !local.contains_key(&thread)
@@ -792,7 +770,7 @@ pub fn preview<T: Transport>(
         store: &store,
         policy: &policy,
         branches: BTreeMap::new(),
-        dependencies: dependencies(dir, policy.dataset()),
+        dependencies: restore::dependencies::Index::load(dir),
         unknown_owner: false,
         ownership_failed: false,
         prior: BTreeMap::new(),

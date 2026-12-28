@@ -610,20 +610,14 @@ impl ProjectRestore<'_> {
                 {
                     return Some("sourceDenied");
                 }
-                let mut prior = false;
-                for other in versions.iter().filter(|o| o.snapshot != v.snapshot) {
-                    let replica = self.item(&local, &other.snapshot, id).replica;
-                    let path = dir.join(format!("restore-{}", replica.operation_key(other)));
-                    prior |= !absent(&path).ok()?;
-                }
                 // Current Local format has no deletion records. M4 owns ingestion.
                 // A Default source cannot be in the destination project.
-                // Keep target collisions and other-version reservations blocked.
+                // Cross-version evidence is checked by the shared native plan.
                 if let Some(reason) = blocked(
                     Some(false),
                     existing.contains_key(id),
                     own && !own_default,
-                    prior,
+                    false,
                 ) {
                     return Some(reason);
                 }
@@ -728,7 +722,7 @@ impl ProjectRestore<'_> {
             return Some(report);
         }
         if answers.is_empty() {
-            report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
+            report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？续写版须独占核验旧线程、接收归档并另建目标。必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
             return Some(report);
         }
         let [(answer, choice)] = answers else {

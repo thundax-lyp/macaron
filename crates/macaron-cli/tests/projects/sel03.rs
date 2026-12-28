@@ -599,9 +599,47 @@ fn restored_default_is_not_new() {
         fs::write(base, value.to_string()).unwrap();
         fs::write(&ready, json!([value, target]).to_string()).unwrap();
     };
+    let registration = |prefix: &str| {
+        fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_str().unwrap().starts_with(prefix))
+            .unwrap()
+            .path()
+    };
+    let series = registration("confirmation-series-");
+    let slot = registration("confirmation-local-");
+    let check_damage = || {
+        let failed = preview(&a, &["--project", "default"], 1);
+        assert_eq!(failed["changed"], 0);
+        assert_eq!(failed["actions"][0]["reason"], "observationFailed");
+        assert_eq!(preview(&a, &["--project", &other], 0)["changed"], 1);
+        assert!(threads == a.host_threads() && files_before == files(&b.store));
+    };
+    for path in [&series, &slot, &base.with_extension("scope")] {
+        let saved = fs::read(path).unwrap();
+        fs::remove_file(path).unwrap();
+        check_damage();
+        fs::write(path, saved).unwrap();
+        mode(path, 0o600);
+    }
+    for path in intent.keys() {
+        fs::remove_file(path).unwrap();
+    }
+    check_damage();
+    for (path, bytes) in &intent {
+        fs::write(path, bytes).unwrap();
+        mode(path, 0o600);
+    }
     for record in [&v2, legacy] {
         if record.is_array() {
             fs::remove_file(base.with_extension("handed")).unwrap();
+            write(record);
+            check_damage();
+            fs::remove_file(&series).unwrap();
+            fs::remove_file(base.with_extension("scope")).unwrap();
+            check_damage();
+            fs::remove_file(&slot).unwrap();
         }
         write(record);
         let before = files_for_intent(&a.home);
@@ -650,7 +688,7 @@ fn restored_default_is_not_new() {
             fs::write(&ready, json!([legacy, original]).to_string()).unwrap();
         }
         let before = files_for_intent(&a.home);
-        let failed = preview(&a, &["--project", &other], 1);
+        let failed = preview(&a, &["--project", "default"], 1);
         assert_eq!(failed["changed"], 0);
         assert_eq!(failed["actions"][0]["reason"], "observationFailed");
         assert!(
@@ -1296,4 +1334,186 @@ fn revoke_with_broken_ref() {
         preview(&a, &["--from", bi], 1);
         assert!(threads == a.host_threads() && original == files(&b.store));
     }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn pack_registry() {
+    let tmp = Temp(rpc_temp());
+    let (b, mut s, p, sync) = Machine::new(&tmp.0.join("b"));
+    let original = scope::add(&mut s, 10, &b.root, &p);
+    let other = scope::add(&mut s, 20, &b.root, &p);
+    drop(s);
+    let saved = b.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    let pack = tmp.0.join("pack");
+    b.confirm(
+        &[
+            "backup",
+            "--thread",
+            text(&original),
+            "--snapshot",
+            text(&saved["data"]["snapshotId"]),
+            "--output",
+            pack.to_str().unwrap(),
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let (a, host, ap, _) = Machine::new(&tmp.0.join("a"));
+    drop(host);
+    join(&a, &b.store, &ap);
+    a.confirm(
+        &["setup", "--authorize-device", text(&list(&b)["device"])],
+        "save",
+    );
+    a.confirm(
+        &[
+            "restore",
+            "--source",
+            pack.to_str().unwrap(),
+            "--map",
+            &sync,
+            b.root.to_str().unwrap(),
+            a.root.to_str().unwrap(),
+        ],
+        "restore",
+    );
+    // Reproduce pre-registration single-package receipts in the synthetic home.
+    let dir = config(&a);
+    let find = |prefix: &str| {
+        fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                e.file_name().to_str().unwrap().starts_with(prefix)
+                    && e.path().extension().is_none()
+            })
+            .unwrap()
+            .path()
+    };
+    let base = find("single-");
+    let series = find("confirmation-series-");
+    let read = |p: &Path| serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap();
+    let complete = read(&base);
+    let target = read(&base.with_extension("created"));
+    let mut old = complete.clone();
+    for name in ["registered", "received", "turnHashes", "association"] {
+        old.as_object_mut().unwrap().remove(name);
+    }
+    let payload =
+        macaron_core::objects::ObjectRef::seal(json!([old, target]).to_string().as_bytes())
+            .sha256
+            .map(|n| format!("{n:02x}"))
+            .concat();
+    let ready = json!({"target":target,"payload":payload});
+    let legacy_files = [
+        (base.clone(), old.clone()),
+        (base.with_extension("ready"), ready.clone()),
+        (
+            base.with_extension(text(&old["version"])),
+            json!([ready, old["sha256"]]),
+        ),
+    ];
+    let mut backup = Vec::new();
+    for (path, data) in legacy_files {
+        backup.push((path.clone(), fs::read(&path).unwrap()));
+        fs::write(path, data.to_string()).unwrap();
+    }
+    let opts = ["--project", &sync];
+    let prior = files(&b.store);
+    let ids = a.host_threads();
+    assert_eq!(preview(&a, &opts, 1)["changed"], 0);
+    let keep = tmp.0.join("saved");
+    private_dir(&keep);
+    let scope = base.with_extension("scope");
+    let received = find("received");
+    for path in [&scope, &series, &received] {
+        fs::rename(path, keep.join(path.file_name().unwrap())).unwrap();
+    }
+    let legacy = preview(&a, &opts, 0);
+    assert!(legacy["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["threadId"] == original && r["reason"] == "dependencyReview"));
+    assert!(files(&b.store) == prior && ids == a.host_threads());
+    for path in [&scope, &series, &received] {
+        fs::rename(keep.join(path.file_name().unwrap()), path).unwrap();
+    }
+    for (path, data) in backup {
+        fs::write(path, data).unwrap();
+    }
+    // Add a newer in-place handoff to the same source series.
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":original,"cwd":b.root,"projectId":p,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, &original, "LATER");
+    drop(host);
+    let latest = b.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    a.confirm(
+        &[
+            "restore",
+            "--thread",
+            text(&original),
+            "--snapshot",
+            text(&latest["data"]["snapshotId"]),
+            "--map",
+            &sync,
+            b.root.to_str().unwrap(),
+            a.root.to_str().unwrap(),
+        ],
+        "restore",
+    );
+    let before = files(&b.store);
+    let threads = a.host_threads();
+    let opts = ["--project", &sync];
+    let run = |broken: bool| {
+        let report = preview(&a, &opts, i32::from(broken));
+        let rows = report["actions"].as_array().unwrap();
+        assert!(rows
+            .iter()
+            .any(|r| r["threadId"] == other && r["reason"] == "mappingRequired"));
+        assert!(rows.iter().any(|r| r["reason"]
+            == if broken {
+                "observationFailed"
+            } else {
+                "dependencyReview"
+            }));
+        assert_eq!(report["changed"], 0);
+        assert!(before == files(&b.store) && threads == a.host_threads());
+    };
+    run(false);
+    let paths: Vec<_> = fs::read_dir(config(&a))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_str().unwrap().starts_with("single-"))
+        .map(|e| e.path())
+        .collect();
+    assert!(paths.len() >= 5);
+    for path in &paths {
+        let data = fs::read(path).unwrap();
+        fs::remove_file(path).unwrap();
+        run(true);
+        fs::write(path, data).unwrap();
+        mode(path, 0o600);
+    }
+    run(false);
+    for path in paths {
+        fs::remove_file(path).unwrap();
+    }
+    run(true);
+    fs::remove_file(series).unwrap();
+    // The received slot alone still detects the lost earlier package.
+    run(true);
 }

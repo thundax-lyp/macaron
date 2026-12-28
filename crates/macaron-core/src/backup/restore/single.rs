@@ -18,7 +18,7 @@ fn hash(raw: &[u8]) -> String {
     format!("{:x}", Sha256::digest(raw))
 }
 
-fn closure(
+pub(super) fn closure(
     store: &dyn ObjectStore,
     project: &ProjectInfo,
     m: &Member,
@@ -203,6 +203,7 @@ impl Package {
     }
 }
 pub struct Checked {
+    objects: BTreeMap<String, String>,
     v: Verified,
     items: Value,
     report: Value,
@@ -311,6 +312,7 @@ pub fn inspect(raw: &[u8]) -> Option<Checked> {
         "risks":format!("{:?}",risks.counts),
         "riskCount":risks.counts.values().sum::<usize>(),"unchecked":risks.unchecked.values().sum::<usize>()});
     Some(Checked {
+        objects: p.objects,
         v,
         items,
         report,
@@ -337,59 +339,6 @@ impl Checked {
 }
 
 impl Restore<'_> {
-    // Both callers hold the same configuration, host and project locks.
-    // Null means no trace. Partial, pre-binding or conflicting records freeze.
-    pub(super) fn peer(
-        &self,
-        dir: &Path,
-        v: &VersionRef,
-        cross: &str,
-        formal: bool,
-    ) -> Option<Value> {
-        let key = digest(json!(["single-v1", v.dataset, self.replica.thread]));
-        let path = if formal {
-            dir.join(format!("restore-{}", self.replica.operation_key(v)))
-        } else {
-            dir.join(format!("single-{key}"))
-        };
-        let done = path.with_extension(if formal { "handed" } else { &v.snapshot });
-        let created = path.with_extension("created");
-        let ready = path.with_extension("ready");
-        if absent(&path).ok()? {
-            for p in [done, created, ready] {
-                absent(&p).ok()?.then_some(())?;
-            }
-            return Some(Value::Null);
-        }
-        let intent = read_setup(&path).ok()?;
-        if intent["cross"] != cross {
-            return None;
-        }
-        let id = read_setup(&created).ok()?;
-        Uuid::parse_str(id.as_str()?).ok()?;
-        if id == self.replica.thread {
-            return None;
-        }
-        let pair = json!([intent, id]);
-        let payload = digest(pair.clone());
-        let success = read_setup(&ready).ok()?;
-        let complete = read_setup(&done).ok()?;
-        let owner = if formal {
-            if success != pair || complete != payload || intent["v"] != 2 {
-                return None;
-            }
-            Uuid::parse_str(intent["key"].as_str()?).ok()?.to_string()
-        } else {
-            if success != json!({"target":id,"payload":payload})
-                || complete != json!([success, intent["sha256"]])
-            {
-                return None;
-            }
-            key
-        };
-        Some(json!([id, owner, payload]))
-    }
-
     pub fn import<T: Transport>(
         &self,
         pack: &Checked,
@@ -425,11 +374,6 @@ impl Restore<'_> {
         let selected = target()?;
         let (cwd, project, binding, host, mapping) = &selected;
         let _cwd = lock(cwd).ok()?;
-        let key = digest(json!(["single-v1", origin.dataset, v.member.thread]));
-        let path = dir.join(format!("single-{key}"));
-        let ready = path.with_extension("ready");
-        let receipt = path.with_extension(&origin.snapshot);
-        let fresh = absent(&path).ok()?;
         let identity = json!([
             origin.device,
             v.proof.sync,
@@ -438,23 +382,30 @@ impl Restore<'_> {
             host,
             fingerprint(cwd).ok()?
         ]);
-        let cross = digest(json!([
-            [v.proof, binding, host, identity[5], v.member.thread],
-            pack.items
-        ]));
-        let lookup = || self.peer(&dir, origin, &cross, true);
-        let Some(peer) = lookup() else {
-            return pause("正式恢复未完成或来源、目标与回执不符。");
+
+        let association = json!([v.proof, binding, host, identity[5], v.member.thread]);
+        let cross = digest(json!([association, pack.items]));
+        let hashes = succession::history(v)?;
+        let lookup = || self.route(&dir, &association, &hashes, &cross, true);
+        let Some(route) = lookup() else {
+            return pause("先前写入未决或无法证明追加，保留原线程。");
         };
-        if !peer.is_null() && !fresh {
-            return pause("两个入口均有记录，请核对原目标。");
-        }
+        let peer = &route.peer;
+        let key = &route.key;
+        let path = dir.join(format!("single-{key}"));
+        let ready = path.with_extension("ready");
+        let receipt = path.with_extension(&origin.snapshot);
+        let fresh = absent(&path).ok()?;
         let history = v
             .data
             .query()
             .iter()
             .map(|r| encode(r).ok().map(|b| hash(&b)))
             .collect::<Option<Vec<_>>>()?;
+        let receive = pack.report["plaintext"] == true || config["encrypted"] == true;
+        if !receive && fresh && peer.is_null() && !route.prior.is_empty() {
+            return pause("加密包不能降级存入明文接收归档。");
+        }
         let intent = if fresh {
             if !absent(&path.with_extension("created")).ok()?
                 || !absent(&ready).ok()?
@@ -462,7 +413,7 @@ impl Restore<'_> {
             {
                 return None;
             }
-            json!({"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
+            json!({"registered":true,"received":receive,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
         } else {
             let old = read_setup(&path).ok()?;
             if old["identity"] != identity || absent(&ready).ok()? {
@@ -488,7 +439,7 @@ impl Restore<'_> {
                 time,
                 self.map,
                 "single-restore",
-                peer,
+                route,
                 source,
                 pack.report,
                 (cwd, project, binding, host),
@@ -508,8 +459,15 @@ impl Restore<'_> {
             return Some(json!({"success":true,"data":report,"dryRun":true}));
         }
         if answer.is_none() {
+            let question = if !fresh || !peer.is_null() {
+                "确认核验已有目标与关联？"
+            } else if !receive {
+                "确认加密包来源、摘要和目标？未核对远端后续变化。"
+            } else {
+                "确认来源、摘要、目标并将包内容存入本机接收归档？较新版将独占核验旧目标并另建线程。未核对远端后续变化。"
+            };
             return Some(
-                json!({"success":false,"data":report,"confirmations":[{"id":token(stamp),"choice":"restore","question":"确认包的来源、摘要、目标和解码内容？未核对远端后续变化。"}]}),
+                json!({"success":false,"data":report,"confirmations":[{"id":token(stamp),"choice":"restore","question":question}]}),
             );
         }
         if !(0..300).any(|i| answer == Some((token(stamp - i).as_str(), "restore"))) {
@@ -518,9 +476,22 @@ impl Restore<'_> {
         if report["riskCount"] != 0 || report["unchecked"] != 0 {
             return pause("原文有风险或未检查，不向模型提供。");
         }
+        let Some(guard) = route.hold(
+            fresh,
+            &mut connect,
+            project,
+            cwd,
+            &binding["project"]["roots"],
+        ) else {
+            return pause("无法独占或核实旧目标，保留归档待应用。");
+        };
         let current = |cli: &Client<T>| {
+            route.check(&guard, project, cwd)?;
+            if guard.is_some() && lookup()?.prior != route.prior {
+                return None;
+            }
             ensure_file(source).ok()?;
-            if lookup()? != peer
+            if (absent(&path).ok()? && lookup()? != route)
                 || target()? != selected
                 || ObjectRef::seal(&std::fs::read(source).ok()?) != v.head
                 || fingerprint(cwd).ok()? != identity[5]
@@ -532,13 +503,29 @@ impl Restore<'_> {
             })
         };
         let mut client = connect()?;
-        if fresh && !unclaimed(&client, &key).unwrap_or(false) {
+        if fresh && peer.is_null() && !route.available(&client) {
             return pause("目标已有原生关联或归属不明，请核对回执。");
         }
         current(&client)?;
         if !peer.is_null() {
-            let result = reuse(&client, &peer, project, cwd, report);
+            let result = reuse(&client, peer, project, cwd, report);
             current(&client)?;
+            if route.reverse
+                && result.is_some()
+                && route.base_owned
+                && peer[1] == digest(json!(["single-v1", origin.dataset, v.member.thread]))
+            {
+                let p = dir
+                    .join(format!("single-{}", peer[1].as_str()?))
+                    .with_extension(&origin.snapshot);
+                let row = json!([{"target":peer[0],"payload":peer[2]},pack.report["sha256"]]);
+                if absent(&p).ok()? {
+                    persist(&p, &row)?;
+                }
+                if read_setup(&p).ok()? != row {
+                    return None;
+                }
+            }
             return result.or_else(|| pause("正式恢复的目标或关联无法核实，暂停导入。"));
         }
         let check = |cli: &Client<T>, id: &NativeThreadId, owned| {
@@ -550,12 +537,23 @@ impl Restore<'_> {
             .then_some(())
         };
         let id = if fresh {
-            persist(&path, &intent)?;
+            let manifest = if receive {
+                let bytes = succession::receive(&dir, v, &pack.objects)?;
+                current(&client)?;
+                Some(bytes)
+            } else {
+                None
+            };
+            persist(
+                &path.with_extension("scope"),
+                &json!([origin, v.member.thread]),
+            )?;
+            route.reserve(&path, &intent, manifest)?;
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])
                 .ok()?;
             Uuid::parse_str(&id.0).ok()?;
-            if id.0 == v.member.thread {
+            if id.0 == v.member.thread || route.prior.iter().any(|l| l[0] == id.0) {
                 return None;
             }
             persist(&path.with_extension("created"), &json!(id.0))?;
@@ -579,7 +577,7 @@ impl Restore<'_> {
         };
         let link = recovery::Link {
             id: &id,
-            key: &key,
+            key,
             payload: digest(json!([intent, id.0])),
         };
         let success = json!({"target":id.0,"payload":link.payload});

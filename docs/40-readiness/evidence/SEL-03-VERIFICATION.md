@@ -221,3 +221,19 @@ imported_dependency 在目标恢复续写后、来源撤权前，按原始同步
 在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::archived_and_broken sel03::revoke_with_broken_ref sel03::multiple_peers --ignored --test-threads=1`，3 通过、83 过滤。再加入单选对照，运行第 13 轮整合命令。两个来源轮流缺失或损坏引用，另一方已归档或缺少完成标记。八组默认 CLI、显式 CLI 和业务 RPC 按预期分别退出 1 或 success=false，changed=0，同时返回 sourceUnavailable 与 incompleteOrArchived 或 observationFailed。引用损坏时 sourceReason=discoveryIncomplete，显式单选可读归档来源仍仅列该设备，不泄露损坏设备 ID。配置、仓库内容和原生会话列表独立读回不变。
 
 Rust、TS 检查、构建和测试均退出 0。Rust 264 通过（含子进程 1）、0 失败、100 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 24 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1343 行、测试 1308 行，共 2651 行，分别超估算 213、38、251 行。
+
+## 18. 2026-12-28 连续登记与独立包整合复验
+
+SEL-03、SYN-01 整合 #89 基线 `712a608443dff5f49220431baf7145ec274a385f`，保留其 SEL-02、BKP-01、RST-03 和搜索记录。沿用第 13 轮 macOS 环境、合成样本、隔离及基础命令，crates 树 `319a24305cc15b0cb126237a8d263ce1ab3b92a1`。CLI 及 projects 程序 SHA-256 分别为 `0c6a7faf9614a3686b2fed4f9e05736a0009007d70ec5ae79a0ba382eb3e2316` 和 `52bce814c82109241c8a38b1c8a04d7c854d619e1d88f328c8417dc02f4ee3b1`。
+
+在 crates 运行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::restored_default sel03::imported_dependency sel03::pack_registry --ignored --test-threads=1`。首轮和加入新版同库交接后各 3 通过。构造登记机制引入前的独立包时，测试误用固定 received 路径，2 通过、1 失败（NotFound）、84 过滤，改为查找合成数据集的实际接收目录后 3 通过、84 过滤。
+
+- 同库恢复按 #89 分别移除 scope、series、local，或移除整组 restore 文件。混存样本将关联改成旧数组并替换 ready、移除 handed，再移除 series 和 scope 但保留 local。上述情况均如预期使来源 Default 单选退出 1、changed=0、observationFailed，独立项目仍退出 0、changed=1。移除旧版原本没有的全部新增记录后，合法旧数组与正常 v2 均对来源和续写目标提示 dependencyReview。第 13 轮畸形记录改用受影响的 Default 断言，保留拒绝预演检查。能核实故障归属时按会话隔离。
+- 独立包使用旧版意图和相应摘要回执。混有新登记时拒绝，隔离 scope、series 和接收归档后合法旧记录正常暂停。还原样本，再将同一会话后续版本从配置内 Local 恢复，两版共存时源会话正常暂停。逐个移除包交接文件、移除整组、再移除对应 series 仅留接收清单，均按预期退出 1、changed=0，另一会话仍返回 mappingRequired。测试在每次调用前后递归比对本机配置、登记与接收文件内容，并独立读回仓库和官方原生会话列表。预演没有修复或写回记录。
+- 根目录 pnpm check:rust、build:rust、test:rust 及对应 TS 命令退出 0。Rust 265 通过（含子进程 1）、0 失败、101 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。下列 debug 专项 32 通过、0 失败、0 忽略、55 过滤。含 #89 的 12 个直接回归，保留原断言。未复跑 release。未验证整个登记、交接及接收归档同时丢失后的识别，不核验外部源正文，不覆盖正式同步和跨平台产品验收。
+
+```sh
+cargo test --locked -p macaron-cli --test projects -- sel03 offline::restore::single::single_pack_versions offline::restore::retry_pinned_version_after_publication offline::restore::trusted_git_restore_chain offline::restore::restore_chain offline::restore::media_project offline::restore::scope::batch_and_single_package_share_target offline::restore::encrypted::encrypted_project_plan offline::restore::restart encrypted::encrypted_restart data_rpc::independent offline::restore::project_plan offline::restore::scope::move_both offline::restore::scope::move_last_member_and_restore offline::restore::scope::default_trust_retry offline::restore::native_trust --ignored --test-threads=1
+```
+
+相对 712a608 新增生产 1590 行、测试 1528 行，共 3118 行，分别超估算 460、258、718 行。保留旧格式、混合来源及新增登记回归。

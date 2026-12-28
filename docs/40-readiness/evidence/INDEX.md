@@ -2,7 +2,7 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
-[Local 来源管理与同步预演](SEL-03-VERIFICATION.md#17-2026-12-28-混合引用损坏复验) · SEL-03-01～07、SYN-01-01，macOS 开发验证。未覆盖正式同步和既有历史入口撤权。
+[Local 来源管理与同步预演](SEL-03-VERIFICATION.md#18-2026-12-28-连续登记与独立包整合复验) · SEL-03-01～07、SYN-01-01，macOS 开发验证。未覆盖正式同步和既有历史入口撤权。
 
 [Local 双向迁移与真实模型续聊](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊) · RST-04-01～03，按 ID 重开、双向三身份连续换机与返原机，区分真实回答和回环对照。
 
@@ -47,6 +47,14 @@
 [Local 加入与切换](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26) · CFG-01、DEV-01、SEL-03 的 macOS CLI 开发验证及[配置锁竞争复验](CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26)。
 
 [第八批独立包续聊复验](QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26) · 三端九组回环续聊与离线读回通过。
+
+[配置内 Local 连续登记](RST-03-VERIFICATION.md#9-2026-12-28-配置内-local-连续登记) · RST-03-01～03、SEL-02-01/02，同库三版与双重丢失复验。
+
+[双重丢失与接收清单](RST-03-VERIFICATION.md#8-2026-12-28-双重丢失与接收清单) · RST-03-01～03、SEL-02-01/02、BKP-01-02，整合 #88 后的 macOS 开发复验。
+
+[中间版本回执缺失](RST-03-VERIFICATION.md#7-2026-12-28-中间版本回执缺失) · RST-03-01～03、SEL-02-01～02，macOS Local 三版双入口及独立会话对照。
+
+[归属错置复验](RST-03-VERIFICATION.md#6-2026-12-28-可解析的错误归属) · [回执缺失与会话隔离](RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [较新会话版本与旧目标](RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) · macOS Local 开发验证，覆盖 RST-03-01～03、SEL-02-01～02 和 BKP-01-02。
 
 [来源推进复验](RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [RST-03 单项中断续办](RST-03-VERIFICATION.md) · macOS CLI，含 RST-04 和 REL-02 的单线程开发断言。
 

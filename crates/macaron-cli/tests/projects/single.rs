@@ -127,7 +127,6 @@ fn single_pack_versions() {
     assert!(original_segments == segments());
     turn(&mut s, 31, &id, "LATER_ONE");
     turn(&mut s, 32, &id, "LATER_TWO");
-    drop(s);
     let last = a.confirm(&save, "original");
     let appended = segments();
     assert!(original_segments.is_subset(&appended));
@@ -155,6 +154,14 @@ fn single_pack_versions() {
     a.run(&[&request[..], &["--confirm", &yes]].concat(), 1);
     assert!(!early.exists());
     fs::write(&blob, &raw).unwrap();
+    turn(&mut s, 33, &id, "THIRD_VERSION");
+    drop(s);
+    let third = a.confirm(&save, "original");
+    let newest = tmp.0.join("newest");
+    let mut export = request;
+    export[4] = text(&third["data"]["snapshotId"]);
+    export[6] = newest.to_str().unwrap();
+    a.confirm(&export, "original");
     let before = files(&a.store);
     for (saved, path) in [(&first, &early), (&last, &late)] {
         let args = [
@@ -204,11 +211,30 @@ fn single_pack_versions() {
         }
         assert_eq!(content.contains("LATER_TWO"), path == &late);
     }
+    let targets = newer(
+        &a,
+        &sync,
+        &id,
+        [&first, &renamed, &last, &third].map(|v| text(&v["data"]["snapshotId"])),
+        [&early, &late, &newest],
+        &blob,
+        &other,
+    );
     both(&a, &sync, &id, text(&first["data"]["snapshotId"]), &early);
     assert!(before == files(&a.store));
     fs::rename(&a.store, tmp.0.join("detached")).unwrap();
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
     fs::remove_file(image).unwrap();
+    for (b, p, old, new) in targets {
+        for (target, extended) in [(&new, true), (&old, false)] {
+            let before = read_target(&b, target);
+            assert_eq!(before[0], json!([]));
+            follow(&b, target, &p, extended);
+            let after = read_target(&b, target);
+            assert_eq!(after[1], before[1]);
+            assert_eq!(after[0].as_array().unwrap().len(), 1);
+        }
+    }
     for (n, paths) in [[&late, &early], [&early, &late]].iter().enumerate() {
         let (b, mut s, dest, _) = Machine::new(&tmp.0.join(format!("b{n}")));
         fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
@@ -230,6 +256,7 @@ fn single_pack_versions() {
         assert!(state(&b) == original);
         assert!(initial == members(&b, &dest));
         let mut imported = Value::Null;
+        let mut old_target = Value::Null;
         for (i, path) in paths.iter().enumerate() {
             let name = path.to_str().unwrap();
             let verify = b.run(&["verify", "--source", name], 0);
@@ -261,10 +288,29 @@ fn single_pack_versions() {
                 a.root.to_str().unwrap(),
                 b.root.to_str().unwrap(),
             ];
+
+            if n == 0 && i == 1 {
+                rollback(&b, &early, &imported);
+            }
             if n == 1 && i == 1 {
-                let paused = b.run(&args, 1);
-                assert!(text(&paused["error"]).contains("追加"));
-                continue;
+                let q = b.run(&args, 1);
+                assert_eq!(q["data"]["newThread"], true);
+                let mut writer = b.start();
+                rpc(
+                    &mut writer,
+                    77,
+                    "thread/resume",
+                    json!({"threadId":imported,"projectId":dest,"cwd":b.root}),
+                );
+                let baseline = state(&b);
+                let denied = b.run(
+                    &[&args[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+                    1,
+                );
+                assert!(text(&denied["error"]).contains("独占"));
+                assert!(baseline == state(&b));
+                drop(writer);
+                old_target = imported.clone();
             }
             if i == 0 {
                 let wrong = answer(&b.run(&args, 1), 0, "restore");
@@ -275,7 +321,7 @@ fn single_pack_versions() {
                 assert!(initial == members(&b, &dest));
             }
             let restored = b.confirm(&args, "restore");
-            if i == 0 {
+            if i == 0 || n == 1 {
                 imported = restored["data"]["targetThreadId"].clone();
             }
             assert_eq!(restored["data"]["targetThreadId"], imported);
@@ -298,10 +344,14 @@ fn single_pack_versions() {
                 fs::rename(&paused, ready).unwrap();
             }
         }
-        follow(&b, &imported, &dest, n == 0);
+        if n == 1 {
+            assert_ne!(old_target, imported);
+            follow(&b, &old_target, &dest, false);
+        }
+        follow(&b, &imported, &dest, true);
         let after = members(&b, &dest);
         assert_eq!(after[text(&existing)], initial[text(&existing)]);
-        assert_eq!(after.len(), initial.len() + 1);
+        assert_eq!(after.len(), initial.len() + 1 + n);
         assert_eq!(after[text(&imported)][1].as_array().unwrap().len(), 1);
         let args = [
             "restore",
@@ -332,7 +382,7 @@ fn single_pack_versions() {
                         .is_some_and(|v| Uuid::parse_str(v.to_str().unwrap()).is_ok())
             })
             .count();
-        assert_eq!(receipts, 2 - n);
+        assert_eq!(receipts, 2);
         assert!(store == files(&b.store));
     }
 }
@@ -644,7 +694,8 @@ fn follow(b: &Machine, imported: &Value, dest: &Value, late: bool) {
         .to_string();
     assert!(request.contains(PNG));
     assert_eq!(request.matches("PREFIX_SEL").count(), 1);
-    assert_eq!(request.contains("LATER_TWO"), late);
+    assert_eq!(request.matches("LATER_ONE").count(), usize::from(late));
+    assert_eq!(request.matches("LATER_TWO").count(), usize::from(late));
     assert!(!request.contains("PARENT_PRIVATE"));
 }
 
@@ -857,4 +908,588 @@ fn representation_inherited_mask() {
         assert!(initial == b.host_threads() && old == members(&b, &dest));
         assert!(ledger == state(&b) && files_for_intent(&b.home).is_empty());
     }
+}
+
+// Same signed-off CLI actions, in both directions and with a Local-only pair.
+fn newer(
+    a: &Machine,
+    sync: &str,
+    id: &Value,
+    snaps: [&str; 4],
+    packs: [&Path; 3],
+    blob: &Path,
+    other: &Value,
+) -> Vec<(Machine, Value, Value, Value)> {
+    let mut targets = vec![];
+    for (n, (old_local, new_local)) in [
+        (true, false),
+        (false, true),
+        (true, true),
+        (false, true),
+        (true, false),
+        (true, false),
+        (false, true),
+        (true, true),
+        (true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (b, s, p, _) = Machine::new(&packs[0].with_extension(format!("cross{n}")));
+        drop(s);
+        let configured = n >= 7;
+        let occupied = n < 2 || n == 7;
+        if configured {
+            b.configure(&a.store);
+            b.confirm(
+                &["project", "bind", text(&p), b.root.to_str().unwrap()],
+                "bind",
+            );
+        }
+        let map = [
+            "--map",
+            sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let local = |index: usize| {
+            [
+                &[
+                    "restore",
+                    "--thread",
+                    text(id),
+                    "--snapshot",
+                    snaps[index],
+                    "--replica",
+                    a.store.to_str().unwrap(),
+                ][..if configured { 5 } else { 7 }],
+                &map,
+            ]
+            .concat()
+        };
+        let package = |index: usize| {
+            [
+                &["restore", "--source", packs[index].to_str().unwrap()][..],
+                &map,
+            ]
+            .concat()
+        };
+        let first = if old_local { local(0) } else { package(0) };
+        let second = if new_local { local(2) } else { package(1) };
+        let old = b.confirm(&first, "restore")["data"]["targetThreadId"].clone();
+        let observe = || (state(&b), files_for_intent(&b.home), read_target(&b, &old));
+        let initial = observe();
+        assert_eq!(initial.2[0], json!([]));
+        assert_eq!(initial.2[1].as_array().unwrap().len(), 1);
+        let rename = b.run(&local(1), 1);
+        assert!(rename["confirmations"].is_null());
+        let q = b.run(&second, 1);
+        assert_eq!(q["data"]["newThread"], true);
+        if new_local && !configured {
+            let bytes = fs::read(blob).unwrap();
+            fs::remove_file(blob).unwrap();
+            b.run(
+                &[&second[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+                1,
+            );
+            fs::write(blob, bytes).unwrap();
+            mode(blob, 0o600);
+        }
+        assert!(initial == observe());
+        let dir = if configured {
+            a.store.clone()
+        } else {
+            b.home.join(".macaron/received")
+        };
+        let registrations = || {
+            fs::read_dir(b.home.join(".macaron"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("confirmation-series-")
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let v1_registers = registrations();
+        let early = files(&dir);
+        let cfg = || fs::read(b.host.join("config.toml")).unwrap();
+        let config = cfg();
+        if n == 0 {
+            let sealed = packs[1].with_extension("sealed");
+            let export = [
+                "backup",
+                "--snapshot",
+                snaps[2],
+                "--thread",
+                text(id),
+                "--output",
+                sealed.to_str().unwrap(),
+                "--redaction",
+                "original",
+                "--encrypted",
+                "true",
+            ];
+            let permit = answer(&a.vault(&export, "package", 1), 0, "original");
+            a.vault(
+                &[&export[..], &["--confirm", &permit]].concat(),
+                "package",
+                0,
+            );
+            let package_path = sealed.to_str().unwrap();
+            let blocked = b.vault(
+                &[&["restore", "--source", package_path, "--unlock"][..], &map].concat(),
+                "package",
+                1,
+            );
+            assert!(blocked["confirmations"].is_null());
+            assert!(text(&blocked["error"]).contains("加密包"));
+            let input = macaron_core::vault::Input::parse(
+                &serde_json::to_vec(
+                    &json!({"kind":"password","secret":"synthetic package sample"}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let checked = macaron_core::backup::restore::single::unlock_package(
+                &input,
+                &fs::read(&sealed).unwrap(),
+            )
+            .unwrap();
+            let op = Restore {
+                home: &b.home,
+                host: &b.host,
+                from_default: false,
+                map: &[(sync, Some(map[2]), map[3])],
+                replica: Replica {
+                    root: &sealed,
+                    thread: text(id),
+                    snapshot: snaps[2],
+                },
+            };
+            for answer in [None, Some(("stale", "restore"))] {
+                let result = op
+                    .import::<StdioServer>(&checked, answer, false, || {
+                        panic!("sealed downgrade contacted host")
+                    })
+                    .unwrap();
+                assert!(result["confirmations"].is_null() && result["success"] == false);
+            }
+            assert!(initial == observe() && cfg() == config);
+        }
+        if n == 4 {
+            follow(&b, &old, &p, false);
+            let changed = observe();
+            assert_eq!(changed.2[0].as_array().unwrap().len(), 1);
+            let paused = b.run(
+                &[&second[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+                1,
+            );
+            assert!(text(&paused["error"]).contains("独占"));
+            assert!(changed == observe() && early == files(&dir));
+            continue;
+        }
+        let mut op = Restore {
+            home: &b.home,
+            host: &b.host,
+            from_default: false,
+            map: &[(sync, Some(map[2]), map[3])],
+            replica: Replica {
+                root: &a.store,
+                thread: text(id),
+                snapshot: snaps[2],
+            },
+        };
+        if n == 3 {
+            let lost = std::rc::Rc::new(std::cell::Cell::new(false));
+            let result = op
+                .execute(
+                    &[(text(&q["confirmations"][0]["id"]), "restore")],
+                    false,
+                    || {
+                        Client::connect_restore(Lost {
+                            host: StdioServer::spawn(&b.program, &b.host).ok()?,
+                            method: "thread/inject_items",
+                            before: false,
+                            drop_id: None,
+                            observed: lost.clone(),
+                        })
+                        .ok()
+                    },
+                )
+                .unwrap();
+            assert!(lost.get());
+            assert_eq!(result["data"]["frozen"], true);
+            let frozen = observe();
+            for args in [second, package(1)] {
+                assert!(b.run(&args, 1)["confirmations"].is_null());
+                assert!(frozen == observe());
+            }
+            assert_eq!(frozen.2, initial.2);
+            continue;
+        }
+        let marker = b.root.join(".git");
+        private_dir(&marker);
+        b.run(
+            &[&second[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
+            1,
+        );
+        assert!(initial == observe() && cfg() == config);
+        fs::remove_dir(marker).unwrap();
+
+        if !configured {
+            let image = early
+                .iter()
+                .find(|(_, bytes)| **bytes == fs::read(blob).unwrap())
+                .unwrap();
+            fs::write(image.0, b"corrupt").unwrap();
+            let broken = observe();
+            assert!(b.run(&second, 1)["confirmations"].is_null());
+            assert!(observe() == broken);
+            fs::write(image.0, image.1).unwrap();
+        }
+        let result = if n == 2 {
+            let steps = std::cell::RefCell::new(Vec::new());
+            let result = op
+                .execute(
+                    &[(text(&q["confirmations"][0]["id"]), "restore")],
+                    false,
+                    || {
+                        Client::connect_restore(Probe {
+                            inner: StdioServer::spawn(&b.program, &b.host).ok()?,
+                            machine: &b,
+                            old: &old,
+                            steps: &steps,
+                        })
+                        .ok()
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                *steps.borrow(),
+                [
+                    "thread/start",
+                    "thread/inject_items",
+                    "thread/attachment/add"
+                ]
+            );
+            assert_eq!(result["success"], true);
+            result
+        } else {
+            b.confirm(&second, "restore")
+        };
+        let new = result["data"]["targetThreadId"].clone();
+        assert_ne!(old, new);
+        assert_eq!(read_target(&b, &old), initial.2);
+        let linked = read_target(&b, &new);
+        assert_eq!(linked[0], json!([]));
+        assert_eq!(linked[1].as_array().unwrap().len(), 1);
+        assert_ne!(initial.2[1][0]["identityKey"], linked[1][0]["identityKey"]);
+        let after = files(&dir);
+        assert!(early.iter().all(|(k, v)| after.get(k) == Some(v)));
+        if configured {
+            assert!(early == after);
+            assert!(!fs::read_dir(b.home.join(".macaron"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("received")));
+        } else {
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|(k, v)| !early.contains_key(*k) && v.starts_with(b"{\"ordinal\":"))
+                    .count(),
+                4
+            );
+            assert_eq!(
+                after
+                    .values()
+                    .filter(|v| **v == fs::read(blob).unwrap())
+                    .count(),
+                1
+            );
+        }
+        let done = observe();
+        for args in [local(2), package(1)] {
+            let retry = b.confirm(&args, "restore");
+            assert_eq!(retry["data"]["targetThreadId"], new);
+            assert_eq!(retry["data"]["reused"], true);
+            assert!(done == observe() && files(&dir) == after && cfg() == config);
+        }
+        b.run(&["sync", "--thread", text(id)], 2);
+        assert!(done == observe());
+
+        if n <= 1 || n >= 5 {
+            let v3 = [local(3), package(2)];
+            let permits = v3
+                .each_ref()
+                .map(|args| answer(&b.run(args, 1), 0, "restore"));
+            let prefix = if !new_local { "single-" } else { "restore-" };
+            let root = b.home.join(".macaron");
+            let lost = b.home.join("lost");
+            private_dir(&lost);
+            for entry in fs::read_dir(&root).unwrap().flatten() {
+                if initial.1.contains_key(&entry.path()) {
+                    continue;
+                }
+                if entry.file_name().to_string_lossy().starts_with(prefix) {
+                    fs::rename(entry.path(), lost.join(entry.file_name())).unwrap();
+                }
+            }
+            let writer = if occupied {
+                let mut server = b.start();
+                rpc(
+                    &mut server,
+                    74,
+                    "thread/resume",
+                    json!({"threadId":new,"projectId":p,"cwd":b.root}),
+                );
+                Some(server)
+            } else {
+                follow(&b, &new, &p, true);
+                None
+            };
+            let snapshot = || {
+                (
+                    macaron_state(root.clone(), false),
+                    b.host_threads(),
+                    read_target(&b, &old),
+                    read_target(&b, &new),
+                    files(&dir),
+                )
+            };
+            let current_registers = registrations();
+            let added: Vec<_> = current_registers.difference(&v1_registers).collect();
+            assert_eq!(added.len(), 1);
+            let replica_root = op.replica.root;
+            for dual_loss in [false, true] {
+                if dual_loss {
+                    let marker = added[0];
+                    fs::rename(marker, lost.join(marker.file_name().unwrap())).unwrap();
+                    assert_eq!(registrations(), v1_registers);
+                    assert!(files(&dir) == after);
+                }
+                let baseline = observe();
+                let trace = snapshot();
+                assert_eq!(trace.2, initial.2);
+                assert_eq!(trace.3[1], linked[1]);
+                assert_eq!(trace.3[0].as_array().unwrap().len(), usize::from(!occupied));
+                for (args, permit) in v3.iter().zip(&permits) {
+                    assert!(b.run(args, 1)["confirmations"].is_null());
+                    b.run(&[&args[..], &["--confirm", permit]].concat(), 1);
+                    assert!(trace == snapshot() && observe() == baseline);
+                }
+                let no_host =
+                    || -> Option<Client<StdioServer>> { panic!("missing version contacted host") };
+                let stale_answer =
+                    |i: usize| (permits[i].strip_suffix("=restore").unwrap(), "restore");
+                op.replica.snapshot = snaps[3];
+                let local_denied = op.execute(&[stale_answer(0)], false, no_host).unwrap();
+                assert_eq!(local_denied["success"], false);
+                op.replica.root = packs[2];
+                let checked = inspect(&fs::read(packs[2]).unwrap()).unwrap();
+                assert_eq!(
+                    op.import(&checked, Some(stale_answer(1)), false, no_host)
+                        .unwrap()["success"],
+                    false
+                );
+                for args in [local(2), package(1)] {
+                    assert!(b.run(&args, 1)["confirmations"].is_null());
+                    assert!(trace == snapshot());
+                }
+                op.replica.root = replica_root;
+            }
+            if !occupied {
+                let mut separate = local(3);
+                separate[2] = text(other);
+                let ok = b.confirm(&separate, "restore");
+                assert_eq!(
+                    b.confirm(&separate, "restore")["data"]["targetThreadId"],
+                    ok["data"]["targetThreadId"]
+                );
+            }
+            drop(writer);
+            for entry in fs::read_dir(&lost).unwrap().flatten() {
+                fs::rename(entry.path(), root.join(entry.file_name())).unwrap();
+            }
+            if !occupied {
+                let before = snapshot();
+                for args in &v3 {
+                    let permit = answer(&b.run(args, 1), 0, "restore");
+                    b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
+                    assert!(before == snapshot());
+                }
+                continue;
+            }
+            assert!(done == observe());
+        }
+        if n == 1 || n == 2 {
+            let torn = files_for_intent(&b.home)
+                .into_iter()
+                .find(|(p, raw)| {
+                    p.extension().is_none()
+                        && serde_json::from_slice::<Value>(raw).unwrap()["association"][0]
+                            ["version"]["snapshot"]
+                            == snaps[2]
+                })
+                .unwrap();
+            let scope = torn.0.with_extension("scope");
+            let saved = fs::read(&scope).unwrap();
+            let mut independent = local(2);
+            independent[2] = text(other);
+            if n == 1 {
+                let mut swapped: Value = serde_json::from_slice(&saved).unwrap();
+                swapped[1] = other.clone();
+                fs::write(&scope, swapped.to_string()).unwrap();
+            } else {
+                fs::write(&torn.0, b"broken").unwrap();
+            }
+            assert!(b.run(&local(2), 1)["confirmations"].is_null());
+            let separate = b.confirm(&independent, "restore")["data"]["targetThreadId"].clone();
+            assert_ne!(separate, new);
+            assert_eq!(read_target(&b, &separate)[1].as_array().unwrap().len(), 1);
+            if n == 1 {
+                let second = files_for_intent(&b.home)
+                    .into_iter()
+                    .find(|(p, raw)| {
+                        p != &scope
+                            && p.extension().is_some_and(|x| x == "scope")
+                            && serde_json::from_slice::<Value>(raw).unwrap()[1] == *other
+                    })
+                    .unwrap();
+                assert_eq!(fs::read(&scope).unwrap(), second.1);
+                assert!(b.run(&package(1), 1)["confirmations"].is_null());
+                let retry = b.confirm(&independent, "restore");
+                assert_eq!(retry["data"]["reused"], true);
+                assert_eq!(retry["data"]["targetThreadId"], separate);
+                fs::write(&scope, &saved).unwrap();
+                assert_eq!(read_target(&b, &old), initial.2);
+                assert_eq!(read_target(&b, &new), linked);
+            }
+            fs::remove_file(&torn.0).unwrap();
+            assert!(b.run(&local(2), 1)["confirmations"].is_null());
+            assert_eq!(
+                b.confirm(&independent, "restore")["data"]["targetThreadId"],
+                separate
+            );
+            fs::write(&torn.0, torn.1).unwrap();
+            mode(&torn.0, 0o600);
+            fs::write(&scope, b"broken").unwrap();
+            assert!(b.run(&local(2), 1)["confirmations"].is_null());
+            assert_eq!(
+                b.confirm(&independent, "restore")["data"]["targetThreadId"],
+                separate
+            );
+            fs::write(scope, saved).unwrap();
+            assert_eq!(read_target(&b, &new), linked);
+            assert_eq!(read_target(&b, &old), initial.2);
+        }
+        if occupied {
+            let args = if new_local && !configured {
+                package(2)
+            } else {
+                local(3)
+            };
+            let third = b.confirm(&args, "restore")["data"]["targetThreadId"].clone();
+            assert!(third != old && third != new);
+            let before = read_target(&b, &third);
+            assert_eq!(before[0], json!([]));
+            assert_eq!(before[1].as_array().unwrap().len(), 1);
+            let archived = files(&dir);
+            for args in [local(3), package(2)] {
+                let retry = b.confirm(&args, "restore");
+                assert_eq!(retry["data"]["reused"], true);
+                assert_eq!(retry["data"]["targetThreadId"], third);
+                assert_eq!(read_target(&b, &third), before);
+                assert_eq!(read_target(&b, &old), initial.2);
+                assert_eq!(read_target(&b, &new), linked);
+                assert!(archived == files(&dir));
+            }
+        }
+        targets.push((b, p, old, new));
+    }
+    targets
+}
+fn read_target(b: &Machine, id: &Value) -> Value {
+    let mut s = b.start();
+    let t = rpc(
+        &mut s,
+        1,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    assert_eq!(t["thread"]["id"], *id);
+    let links = rpc(
+        &mut s,
+        2,
+        "thread/attachment/list",
+        json!({"threadId":id,"limit":100}),
+    );
+    assert_eq!(links["nextCursor"], Value::Null);
+    json!([t["thread"]["turns"], links["data"]])
+}
+
+// Probe the actual writer lock from a separate official server during each
+// native write, not merely before the worker starts.
+struct Probe<'a> {
+    inner: StdioServer,
+    machine: &'a Machine,
+    old: &'a Value,
+    steps: &'a std::cell::RefCell<Vec<String>>,
+}
+impl Transport for Probe<'_> {
+    fn send(&mut self, frame: Value) -> std::io::Result<()> {
+        if let Some(method @ ("thread/start" | "thread/inject_items" | "thread/attachment/add")) =
+            frame["method"].as_str()
+        {
+            assert_ne!(frame["params"]["threadId"], *self.old);
+            let mut writer = self.machine.start();
+            writer
+                .send(json!({"id":93,"method":"thread/resume","params":{"threadId":self.old}}))?;
+            loop {
+                let response = writer.receive()?;
+                if response["id"] == 93 {
+                    assert!(response["error"].is_object() && response["result"].is_null());
+                    break;
+                }
+            }
+            self.steps.borrow_mut().push(method.into());
+        }
+        self.inner.send(frame)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.inner.receive()
+    }
+    fn close(&mut self) {
+        self.inner.close()
+    }
+}
+
+// Give a complete, valid older prefix a later publication ordinal. Recompute
+// the envelope digest so rejection cannot come from the outer integrity check.
+fn rollback(b: &Machine, early: &Path, old: &Value) {
+    let path = early.with_extension("rollback");
+    let source = fs::read_to_string(early).unwrap();
+    let pack: Value = serde_json::from_str(&source).unwrap();
+    let generation = &pack[1]["proof"]["generation"];
+    let body = source.split_once(",{").unwrap().1;
+    let payload = format!("{{{}", body.strip_suffix(']').unwrap()).replacen(
+        &format!("\"generation\":{generation}"),
+        "\"generation\":9999",
+        1,
+    );
+    let digest = ObjectRef::seal(payload.as_bytes())
+        .sha256
+        .map(|b| format!("{b:02x}"))
+        .concat();
+    fs::write(&path, format!("[\"{digest}\",{payload}]")).unwrap();
+    mode(&path, 0o600);
+    let name = path.to_str().unwrap();
+    b.run(&["verify", "--source", name], 0);
+    let before = (state(b), read_target(b, old));
+    let denied = b.run(&["restore", "--source", name], 1);
+    assert!(denied["confirmations"].is_null());
+    assert!(before == (state(b), read_target(b, old)));
 }
