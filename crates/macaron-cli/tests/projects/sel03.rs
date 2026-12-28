@@ -1191,3 +1191,95 @@ done | "${0%/*}/official" "$@"
             && before == files(&m.store)
     );
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn revoke_with_broken_ref() {
+    let tmp = Temp(rpc_temp());
+    let (b, _, _) = publish(&tmp.0.join("b"), None);
+    let (c, _, _) = publish(&tmp.0.join("c"), Some(&b.store));
+    let (a, s, p, _) = Machine::new(&tmp.0.join("a"));
+    drop(s);
+    let sync = join(&a, &b.store, &p);
+    let bid = list(&b)["device"].clone();
+    let cid = list(&c)["device"].clone();
+    let (bi, ci) = (text(&bid), text(&cid));
+    let original = files(&b.store);
+    let (path, bytes) = original
+        .iter()
+        .find(|(p, v)| {
+            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                && String::from_utf8_lossy(v).contains(bi)
+        })
+        .unwrap();
+    let unknown = Uuid::new_v4().to_string();
+    let grant = ["setup", "--authorize-device", bi];
+    let revoke = ["setup", "--revoke-device", bi];
+    let threads = a.host_threads();
+    for via_rpc in [false, true] {
+        a.confirm(&grant, "save");
+        let stale = answer(&a.run(&revoke, 1), 0, "save");
+        fs::write(path, b"invalid").unwrap();
+        let broken = files(&b.store);
+        let mut w = wire(&a, &b.store, &sync, Access::Sources);
+        let state = macaron_state(config(&a), false);
+        for args in [
+            vec!["setup", "--authorize-device", ci],
+            vec!["setup", "--revoke-device", &unknown],
+            vec!["setup", "--revoke-device", bi, "--authorize-device", ci],
+        ] {
+            assert!(a.run(&args, 1).get("confirmations").is_none());
+        }
+        for changes in [
+            json!({"authorize":[cid]}),
+            json!({"revoke":[unknown]}),
+            json!({"revoke":[bid],"authorize":[cid]}),
+        ] {
+            assert_eq!(w.call("Sources", json!({"changes":changes})), false);
+        }
+        let dry = a.run(&["setup", "--revoke-device", bi, "--dry-run"], 0);
+        assert_eq!(dry["data"]["localPolicyOnly"], true);
+        assert!(dry["data"]["items"][0]["available"].is_null());
+        assert!(state == macaron_state(config(&a), false));
+        let changes = json!({"revoke":[bid]});
+        let question = w.call("Sources", json!({"changes":changes}));
+        let ticket = &question["confirmations"][0]["id"];
+        assert!(ticket.is_string());
+        a.run(&["setup", "--revoke-device", bi, "--confirm", &stale], 1);
+        assert!(Policy::load(&config(&a))
+            .unwrap()
+            .allows(bi.parse().unwrap()));
+        let result = if via_rpc {
+            w.call(
+                "Sources",
+                json!({"changes":changes,"confirmation":ticket,"choice":"save"}),
+            )
+        } else {
+            assert_eq!(
+                w.call(
+                    "Sources",
+                    json!({"changes":changes,"confirmation":ticket,"choice":"cancel"})
+                )["data"]["cancelled"],
+                true
+            );
+            a.confirm(&revoke, "save")
+        };
+        w.finish();
+        assert_eq!(result["data"]["authorized"], json!([]));
+        assert_eq!(result["data"]["localPolicyOnly"], true);
+        assert!(!Policy::load(&config(&a))
+            .unwrap()
+            .allows(bi.parse().unwrap()));
+        assert!(broken == files(&b.store));
+        fs::write(path, bytes).unwrap();
+        assert_eq!(list(&a)["authorized"], json!([]));
+        let plan = preview(&a, &[], 0);
+        assert_eq!(plan["sourceDeviceIds"], json!([]));
+        assert!(plan["pendingAuthorization"]
+            .as_array()
+            .unwrap()
+            .contains(&bid));
+        preview(&a, &["--from", bi], 1);
+        assert!(threads == a.host_threads() && original == files(&b.store));
+    }
+}

@@ -208,8 +208,29 @@ pub fn manage(
         }
     }
     let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
-    let known = policy.discovered(&store)?;
-    let mut data = policy.summary(&known);
+    // A damaged device reference must not prevent withdrawal of an
+    // existing local grant. Mixed changes still require complete discovery.
+    let local_only = !changes.revoke.is_empty()
+        && changes.revoke.is_subset(&policy.state.authorized)
+        && changes.authorize.is_empty()
+        && changes.exclude.is_empty()
+        && changes.include.is_empty();
+    let known = if local_only {
+        Devices::new()
+    } else {
+        policy.discovered(&store)?
+    };
+    let summary = |p: &Policy| {
+        let mut report = p.summary(&known);
+        if local_only {
+            report["localPolicyOnly"] = json!(true);
+            for row in report["items"].as_array_mut()?.iter_mut() {
+                row["available"] = Value::Null;
+            }
+        }
+        Some(report)
+    };
+    let mut data = summary(&policy)?;
     // Reserve space before issuing or consuming a ticket. Each changed UUID
     // already has an item row. It can add at most one entry per dimension;
     // the question also echoes the normalized change set. Allow for both.
@@ -253,7 +274,7 @@ pub fn manage(
     next.excluded.retain(|id| !changes.include.contains(id));
     if answer.is_some() {
         let after = policy.save(dir, next)?;
-        let mut data = after.summary(&known);
+        let mut data = summary(&after)?;
         data["saved"] = json!(true);
         return Some(json!({"success":true,"data":data}));
     }

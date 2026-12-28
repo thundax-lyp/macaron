@@ -203,3 +203,13 @@ restored_default_is_not_new 在合法旧数组和 v2 下分别移除 created、r
 imported_dependency 在目标恢复续写后、来源撤权前，按原始同步 ID 单选未绑定的普通来源项目。预期并实测退出 0、changed=0、原会话 dependencyReview，未输出目标会话 ID。分别移除关联文件、created、ready 后退出 1、changed=0、仅一项 observationFailed。逐次独立读回配置、关联文件、Local 仓库与原生会话 ID 和归档状态无变化。还原文件后结果与故障前相同，撤权后单选目标仍暂停。
 
 两项专项 2 通过、83 过滤。Rust 与 TS 检查、构建、测试全部退出 0。Rust 264 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 23 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1313 行、测试 1202 行，共 2515 行，生产超估算 183 行，总计超 115 行。
+
+## 16. 2026-12-28 损坏引用撤权复验
+
+第十二轮静态自审发现 98b71d6 因设备发现失败不能撤销本机已保存的授权。SEL-03、SYN-01 使用第 13 轮隔离和整合命令，crates 树 `ace0f2deefe304fd942ad42ac8c6d095cea3b5fd`，CLI 和 projects 程序 SHA-256 分别为 `737f4f318eee5bde54f7ed9fd12ccdedc13ce62f727590dd66683e7303ce40dc`、`cf8bdbc0add783540cdb6bf2181829630828138072d84a520bb32d1ded1980ab`。
+
+在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::revoke_with_broken_ref sel03::service_boundaries sel03::policy_and_preview --ignored --test-threads=1`，3 通过、83 过滤。
+
+- A 已授权 B，同库另有 C。损坏 B 的设备引用，CLI 和业务 RPC 各执行一轮。均拒绝新增 C、撤销未知 UUID、撤销 B 同时新增 C，配置读回不变。纯撤权预演 localPolicyOnly=true、available=null。RPC 新问题取代 CLI 旧问题，旧确认失败后独立加载策略仍允许 B。第一轮 RPC 取消后以 CLI 重新确认撤权，第二轮 RPC 原连接确认撤权。均返回空授权集合且独立加载 Policy 确认 B 不再获准，损坏仓库未被改动。
+- 两轮修复引用后均用新 CLI 进程 device list 读回空授权，默认预演无其他参与设备，B 待授权，显式 --from B 退出 1。原生会话列表及仓库内容与故障前一致。未放宽数据集、身份、确认通道、时效、并发和写后读回检查。
+- 第 13 轮整合命令复跑通过，覆盖旧数组与 v2、残缺回执、未绑定项目、混合故障、授权变更及共享入口。Rust 和 TS 检查、构建、测试均退出 0。Rust 264 通过（含子进程 1）、0 失败、100 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。整合专项 24 通过、0 失败、0 忽略、62 过滤。限制同第 13 轮。相对 a7c8cb5 新增生产 1334 行、测试 1294 行，共 2628 行，分别超估算 204、24、228 行。
