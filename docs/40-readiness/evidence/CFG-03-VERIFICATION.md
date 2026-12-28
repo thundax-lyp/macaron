@@ -318,6 +318,53 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 - 加密格另设 DAMAGE=1。错误密码和错误恢复密钥均拒绝。每格对 21 个非空非 JSON 项逐个翻转末字节，正确恢复密钥也不能加入，逐次复原。核对旧配置、损坏后文件集合、目标线程及恢复意图不变。
 - rejoin 另用各格原文先发样本。第二客户端续聊后不能继承阅读许可，单独 grant 后确认并发布，旧文件字节保持。第三个隔离客户端按新快照恢复，续聊请求中来源、第二客户端及本次新增标记各一次。第三客户端位于目标机器。
 
+### 样本与取证索引
+
+本轮外部根目录为 M 克隆内 `local/macaron-lane/b.6zKraM/` 和 L 专用容器工作账户下 `macaron-b.Lm5C6z/`。两端均使用本节所列源码快照与对应平台 CLI。M 的 `evidence-11.ndjson` 按 M.ndjson、L.ndjson 顺序拼接，共 32 + 33 条，SHA-256 为 `42f8770a2cf2458d0b548f64e6986add37f302dc77f6b6ed63472894e385d051`。清单只索引最终通过的执行，首次失败另见上下文。以平台和样本名 N 查找，跨端同名样本的 `N/meta` 摘要一致。清单记录来源及版本 ID 的 UTF-8 SHA-256、元数据和 `N.角色.log` 文件摘要、单测通过数与可用的脱敏断言。下表取摘要前 12 位。清单和夹具留在本线，仓库内不含原始日志或会话。
+
+| N | 来源 / 旧版 / 新版 | publish | read | 拒写 read（mask / original / late / risk） | damage | 第三端 join |
+| --- | --- | --- | --- | --- | --- | --- |
+| MM-plain | e2dc4410fa74 / 6423ce6753d2 / a6b325a968df | 241d9b81e15d | da387aced917 | 6f53cc59ff2a / 66f56d9b7f6b / 81e9721acb11 / b9417a3074b9 | — | 8ccec6348c9b |
+| MM-sealed | 951d9033ce00 / 909ca87de3af / 6fcee250d539 | 898c4aade66a | 1a8a9a75897d | b0a813327711 / 3b139117ceb5 / 0d85032f9bf6 / 2377606a987f | fbd9b1b9b245 | f1d979d85a52 |
+| ML-plain | 2ae34da4eb3c / fe79a9ef1609 / 82e91acde4da | 16d04f4e86a1 | aeaa98bae116 | 677ddc4bcd17 / 7b29353f2458 / 3db40098f986 / bcceaf92b0d6 | — | 803725b665d4 |
+| ML-sealed | e1bfa00e1a21 / 933a5a408e3d / 847c6691f0a7 | 5fa785e2974c | c30fea02c94d | 73a926af75f3 / 02844765f942 / 5689ee53f2b0 / 13a1e7099f2a | fdeda387ef5a | 3400e4f632b6 |
+| LM-plain | 260cc42dd361 / 771d2c22d928 / 70b011a6d344 | cdac9bbdcbee | 39e755efd68b | e827f0cc7e73 / 4368f953b298 / a35b704a7feb / b7bff00027de | — | 25df34761225 |
+| LM-sealed | 25055e5fee70 / 3ae4fe77fabe / 48c3894033ff | a56f049f6e41 | ba2c669b067e | 5445e1bc150e / 24ee96e8f636 / 11ac9100b245 / de479c8afe2e | 4e7f8d1c754e | 1e632b5aaf37 |
+| LL-plain | 1a20377ce11b / 15f83691dc9a / 75887baed679 | ba092f8bec20 | afa3545219fb | 08a44a72a9e9 / 8a517f75f931 / 9a99073ddb92 / 7abba0cd7fc8 | — | 0f3fa660412b |
+| LL-sealed | 540daf3256db / 2fba43594aa2 / aff155368ffc | 156919a83264 | 4d4b58eb8f81 | 484695c9effc / 58baad2e566e / 105c9eefab95 / fc699491f5c9 | 3ff054f6fe5d | dfed9943f5f7 |
+
+每行目标别名为 `N/read/0`（指定旧版）和 `N/read/1`（默认新版），对应夹具临时目录序号。两次 reuse=ok 分别核对各自的重试 ID。临时环境已销毁，未保存目标 UUID。四个拒写样本分别在 N 后加连字符和列内后缀，另有独立来源与版本。损坏使用原格 N。第三端读回使用 `N-original/join/third`，对应同一次 join 的第二端目录 0 和第三端目录 third，逐格核对 denial、grant、source_preserved 和 third_resume。
+
+两端夹具留档为 `prior-grid.rs`（lane）、`prior-pack.rs`（pack）、`aux/cli/tests/projects/encrypted.rs`（rejoin），按此顺序文件摘要前缀为 M c24267c10688、5f42bd9f989f、26b1ab3ec3d0，L 08c4a90ba4ba、de2499dcdd58、89078e75e891。留档含后续补充场景，不能视作首次编译输入。L 早期 lane 摘要前缀 1184e43c8447，修正读回断言后为 78da6b098e57。
+
+以下命令省略隔离环境初始化及日志重定向。N 取实际样本名，MODE 对应 plain 或 sealed，ROLE 依次为来源 publish 和目标 read。四个附加样本发布时设置同名 SCENARIO 后缀。损坏另设 DAMAGE=1 和 ROLE=damage。join 的 N 取带 original 后缀的名称。
+
+~~~sh
+CELL="$PWD/$N" MODE="$MODE" ROLE="$ROLE" ./lane --exact offline::restore::encrypted::lane --nocapture
+CELL="$PWD/$N" MODE="$MODE" ROLE=join ./rejoin --exact offline::restore::encrypted::lane --nocapture
+NATIVE_LINUX=1 CELL="$PWD/Native" MODE=sealed ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture
+CELL="$PWD/$N" ROLE="$ROLE" ./pack --ignored --exact offline::restore::encrypted::package_lane
+~~~
+
+| N | 来源 / 版本或包 ID（按 meta 顺序） | publish | read |
+| --- | --- | --- | --- |
+| Native | 83509658341b / c9323329573f / 5a8d213c844c | f952bbc7cdbf | — |
+| MLpack | 010e554ccaf8 / b4d7f3fe1851 / 64ccdf7c44ed / 06a5cec4df55 | 24dd5798ec69 | 470b51d800b0 |
+| LMpack | b672b813d405 / 281a6bedcded / 388d2d8d72a7 / fa7b2b8d54da | 2850f293f22a | 68bb97a3babc |
+
+L 的 Native.publish.log 对应单测退出 0。夹具以 `backup --project <合成项目> --offline-read grant` 取得确认请求（1），带 --confirm 执行（0）。随后直接调用 `vault::manage`，每次列表均另起 `macaron snapshot list --non-interactive --json` 进程。拒绝时只断言非零，未留具体退出码。
+
+| 操作 | 管理结果 | 新进程退出与两个 ID |
+| --- | --- | --- |
+| 初始未记住 | — | 非零，均无 |
+| remember 错误密码 | Err | 非零，均无 |
+| remember 恢复密钥 | Ok | 0，均有 |
+| change 改密 | Ok | 0，均有 |
+| once 旧密码、新密码、恢复密钥 | Err、Ok、Ok | 此步只验管理接口 |
+| forget | Ok | 非零，均无 |
+
+pack 的 N 分别为 MLpack 和 LMpack，目标别名为 `N/read/destination`。M 端 `imports/MLpack.tar.gz`、`imports/LMpack.tar.gz` 摘要前缀分别为 e7c49f724b18、2c7bd4e06e3f。两向 publish 和最终 read 各退出 0，L 端首次拒绝见 first-MLpack.log。两向均核对错误密码返回 1、无线程和意图，损坏与遮盖包不发确认，风险包确认返回 1，干净包确认返回 0 且 prepared 为真，重开 ID 一致。
+
 ### 凭证与独立包
 
 Linux 在隔离 D-Bus 与 GNOME Keyring 使用真实系统适配器。空库缺少绑定与离线许可，四次列表均失败，不计通过。换用已授权双版本样本，初始无人值守读取及错误密码记住均拒绝。恢复密钥 remember 后新 CLI 进程读回两个快照 ID，改密后仍可读。旧密码拒绝，新密码与恢复密钥分别可用，forget 后新进程非零且无两个 ID。专用服务已停止。仅验证进程重启，未重启系统或服务。
