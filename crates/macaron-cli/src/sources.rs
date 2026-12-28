@@ -80,6 +80,10 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     } else {
         let data = &result["data"];
         if req.command == "sync" {
+            if data["actions"][0]["reason"] == "sourceMismatch" {
+                println!("同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。");
+                return Ok(status);
+            }
             println!("只读同步预演，本机 {}，参与来源 {}，排除 {}，待授权 {}，来源说明 {}。正式执行前须重新核对。",data["device"],data["sourceDeviceIds"],data["excluded"],data["pendingAuthorization"],data["sourceReason"]);
             println!("项目 {}", data["projects"]);
             for action in data["actions"].as_array().into_iter().flatten() {
@@ -93,7 +97,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                 let why = match action["reason"].as_str() {
                     Some("projectMetadataChanged") => "项目资料变化",
                     Some("ownershipUnknown") => "无法核对原项目归属",
-                    Some("moveNeedsBoth") => "移动涉及未核实的原项目，需同时选择",
+                    Some("moveNeedsBoth") => "跨项目移动需同时选择原项目和目标项目",
                     Some("moveReview") => "跨项目移动需整体复核",
                     Some("dependencyReview") => "需复核关联来源，不自动扩大范围",
                     Some("mappingRequired") => "需先确认项目映射",
@@ -109,7 +113,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
                     Some("localOnly") => "仅本机有记录",
                     Some("localChanged") => "本机内容变化",
                     Some("sameObservedHistory") => "已观察历史一致",
-                    _ => "未发现会话",
+                    Some("empty") => "未发现会话",
+                    _ => "请核对操作原因",
                 };
                 println!("{label}，{why}。{action}");
             }

@@ -557,6 +557,17 @@ fn source_switch() {
     let expected = preview(&a, &opts, 0);
     assert_eq!(expected["unchanged"], 1);
     let original = std::mem::replace(&mut a.host, b.host.clone());
+    let plain = a
+        .command(binary())
+        .args(["sync", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(plain.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(plain.stdout).unwrap().trim(),
+        "同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。"
+    );
+    assert!(plain.stderr.is_empty());
     let report = preview(&a, &opts, 1);
     assert_eq!(report["changed"], 0);
     assert_eq!(
