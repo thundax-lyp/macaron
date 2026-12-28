@@ -1039,6 +1039,9 @@ fn print_matches(req: &Request, data: &Value) {
                 "会话 {} {}  {}",
                 hit["threadId"], hit["title"], hit["snippet"]
             ));
+            if hit["titleTruncated"] == true {
+                println!("标题已截断，完整标题请用 thread read 查阅。");
+            }
             let command = format!(
                 "macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {}",
                 quote(&hit["threadId"])

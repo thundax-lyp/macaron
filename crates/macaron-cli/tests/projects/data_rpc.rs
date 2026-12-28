@@ -858,7 +858,11 @@ fn independent() {
     let mut read = start(Access::Both);
     let mut next = Value::Null;
     let mut pinned = Value::Null;
+    let mut page_ids = Vec::new();
     for i in 0..3 {
+        if i == 1 {
+            std::thread::sleep(Duration::from_millis(1100));
+        }
         let model = json!({"cwd":a,"projectId":projects[0],"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
         let id = rpc(&mut host, 30 + i * 2, "thread/start", model)["thread"]["id"].clone();
         rpc(
@@ -873,6 +877,15 @@ fn independent() {
                 assert_eq!(e["params"]["turn"]["status"], "completed");
                 break;
             }
+        }
+        page_ids.push(id.clone());
+        if i > 0 {
+            rpc(
+                &mut host,
+                70 + i,
+                "thread/name/set",
+                json!({"threadId":id,"name":"长".repeat(17000)}),
+            );
         }
         let q = read.call("Backup", json!({}));
         let published = read.call(
@@ -907,6 +920,50 @@ fn independent() {
         }
         if i == 2 {
             assert_ne!(pinned, *version);
+            let params = json!({"snapshot":version,"searchTerm":"page","limit":2});
+            let page = read.call("Search", params.clone());
+            let args = [
+                "thread",
+                "search",
+                "page",
+                "--snapshot",
+                text(version),
+                "--limit",
+                "2",
+            ];
+            assert_eq!(page["data"], run(&args, 1)["data"]);
+            assert_eq!(page["data"]["items"].as_array().unwrap().len(), 2);
+            for row in page["data"]["items"].as_array().unwrap() {
+                assert_eq!(row["titleTruncated"], true);
+                assert_eq!(row["title"], "长".repeat(170));
+                assert!(page_ids[1..].contains(&row["threadId"]));
+                let full = run(
+                    &[
+                        "thread",
+                        "read",
+                        text(&row["threadId"]),
+                        "--snapshot",
+                        text(version),
+                    ],
+                    0,
+                );
+                assert_eq!(text(&full["data"]["title"]).len(), 51000);
+            }
+            assert_ne!(
+                page["data"]["items"][0]["threadId"],
+                page["data"]["items"][1]["threadId"]
+            );
+            let cursor = text(&page["data"]["nextCursor"]);
+            let mut follow = params;
+            follow["cursor"] = json!(cursor);
+            let last = read.call("Search", follow);
+            assert_eq!(
+                last["data"],
+                run(&[&args[..], &["--cursor", cursor]].concat(), 1)["data"]
+            );
+            assert_eq!(last["data"]["items"][0]["threadId"], page_ids[0]);
+            assert_eq!(last["data"]["items"][0]["titleTruncated"], false);
+            assert!(last["data"]["nextCursor"].is_null());
             assert_eq!(read.call(preview, json!({"limit":1,"cursor":next})), false);
             assert_eq!(read.call(preview, json!({}))["data"]["threads"], 3);
         }

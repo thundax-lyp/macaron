@@ -180,7 +180,9 @@ pub fn search(
             for (n, start) in hits(text, &needle).enumerate() {
                 let excerpt = snippet(text, start);
                 if only.is_none() {
-                    out.push(||json!({"threadId":id,"projectId":sync,"title":opened.info.title.as_ref().or(opened.info.name.as_ref()),
+                    let full=opened.info.title.as_deref().or(opened.info.name.as_deref());
+                    let title=full.map(|s| &s[..s.floor_char_boundary(512)]);
+                    out.push(||json!({"threadId":id,"projectId":sync,"title":title,"titleTruncated":title!=full,
                         "updatedAt":updated(opened.updated_at).map(utc),"snippet":excerpt,
                         "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]}));
                     found = true;
