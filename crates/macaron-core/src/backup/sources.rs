@@ -518,6 +518,7 @@ struct Plan<'a> {
     policy: &'a Policy,
     branches: Branches,
     unknown_owner: bool,
+    ownership_failed: bool,
     prior: BTreeMap<String, String>,
     moves: BTreeMap<String, String>,
     observed_owners: BTreeMap<String, Option<String>>,
@@ -716,7 +717,11 @@ impl Plan<'_> {
                 (
                     "pause",
                     match client.moved_from(&thread, native) {
-                        Some(true) => "moveNeedsBoth",
+                        Ok(Some(true)) => "moveNeedsBoth",
+                        Err(_) => {
+                            self.ownership_failed = true;
+                            "ownershipUnknown"
+                        }
                         _ => "ownershipUnknown",
                     },
                 )
@@ -760,6 +765,7 @@ pub fn preview<T: Transport>(
         policy: &policy,
         branches: BTreeMap::new(),
         unknown_owner: false,
+        ownership_failed: false,
         prior: BTreeMap::new(),
         moves: BTreeMap::new(),
         observed_owners: BTreeMap::new(),
@@ -832,12 +838,19 @@ pub fn preview<T: Transport>(
     // first-time member appear twice. Never disclose a newly observed target.
     let mut unstable = BTreeSet::new();
     for (thread, owner) in &plan.observed_owners {
-        let stable = owner
-            .as_ref()
-            .and_then(|id| plan.bindings.get(id))
-            .and_then(|b| client.moved_from(thread, b["nativeProject"].as_str()?))
-            == Some(false);
-        if !stable {
+        let moved = match owner {
+            None => true,
+            Some(id) => {
+                match client.moved_from(thread, plan.bindings.get(id)?["nativeProject"].as_str()?) {
+                    Ok(result) => result != Some(false),
+                    Err(_) => {
+                        plan.ownership_failed = true;
+                        true
+                    }
+                }
+            }
+        };
+        if moved {
             unstable.insert(thread.clone());
         }
     }
@@ -873,7 +886,7 @@ pub fn preview<T: Transport>(
         plan.actions
             .push(json!({"threadId":thread,"action":"pause","reason":"ownershipUnknown"}));
     }
-    let ok = plan.failures.is_empty();
+    let ok = !plan.ownership_failed && plan.failures.is_empty();
     plan.actions.extend(plan.failures);
     let pending: Vec<_> = known.difference(&policy.state.authorized).collect();
     let reason = if !selected.is_empty() {

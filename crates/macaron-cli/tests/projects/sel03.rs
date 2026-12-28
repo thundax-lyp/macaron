@@ -1013,3 +1013,56 @@ fn first_move() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn final_owner_disconnect() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &m.root, &p);
+    drop(host);
+    let before = files(&m.store);
+    let state = macaron_state(config(&m), false);
+    let threads = m.host_threads();
+    let bin = m.home.join("fault");
+    private_dir(&bin);
+    let executable = bin.join("codex");
+    std::os::unix::fs::symlink(&m.program, bin.join("official")).unwrap();
+    // Forward all requests unchanged until the final membership recheck.
+    fs::write(
+        &executable,
+        r#"#!/bin/sh
+while IFS= read -r frame; do
+    case "$frame" in
+        *thread/attachment/list*) observed=1 ;;
+        *thread/list*includedThreadIds*) if [ "$observed" = 1 ]; then exit 0; fi ;;
+    esac
+    printf '%s\n' "$frame"
+done | "${0%/*}/official" "$@"
+"#,
+    )
+    .unwrap();
+    mode(&executable, 0o700);
+    let out = m
+        .command(binary())
+        .env("PATH", &bin)
+        .args(["sync", "--dry-run", "--project", &sync, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["success"], false);
+    let data = &report["data"];
+    assert_eq!(data["changed"], 0);
+    assert_eq!(
+        data["actions"],
+        json!([{"action":"pause","reason":"ownershipUnknown","threadId":id}])
+    );
+    assert_eq!(preview(&m, &["--project", &sync], 0)["changed"], 1);
+    assert!(
+        threads == m.host_threads()
+            && state == macaron_state(config(&m), false)
+            && before == files(&m.store)
+    );
+}

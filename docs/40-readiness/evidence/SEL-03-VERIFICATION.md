@@ -164,3 +164,11 @@ Rust 和 TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程
 - 首次备份前，稳定归属下 CLI 预演两个项目仅拟变更 1 项。Core 预演经官方 RPC 真实采集，在两个项目之间分别移动到所选第二项目或未选第三项目。两例按预期分别观察到 2 和 1 次附件查询，均 success=true、threads=1、skipped=1、changed=0，仅一条会话暂停 ownershipUnknown，不含第三项目的同步 ID 或原生 ID。
 - 使用新连接 thread/read 确认归属只发生样本指定的移动，独立读回原生会话 ID 与归档状态、配置和仓库内容均无变化。归属复核不保证原生跨项目原子快照，正式执行仍须重查。
 - Rust、TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、98 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 20 通过、0 失败、0 忽略、64 过滤。其余限制同第 9 轮。相对 3440646 新增生产 1231 行（超估算 101 行）、测试 1024 行，共 2255 行。
+
+## 12. 2026-12-28 归属复核断线复验
+
+第八轮静态自审发现 f5f4b33 未区分已观察到移动与归属读取错误。SEL-03、SYN-01 沿用第 6 轮隔离和命令，crates 树 `bdb42d4b4327cec5d853e8f706414ae0c288f294`，CLI 与 projects 程序 SHA-256 分别为 `1a5a62c7c17f8fcf6ef702216848f5a08fe4ce5e79df005327992860486ed1e0`、`d4aa9fe41db6abc323187e67995374f8782b616e9553b6134f39524e42e2663d`。
+
+在 crates 运行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::first_move sel03::final_owner_disconnect sel03::project_moves --ignored --test-threads=1`，3 通过、82 过滤。Unix 合成样本向官方 App Server 透传请求，在附件查询之后的定向 thread/list 复核处断开输入。真实 CLI sync --dry-run --project 指定单项目并输出 JSON，按预期退出 1，success=false、changed=0，唯一动作是该会话的 ownershipUnknown 暂停。恢复连接后再次预演退出 0、changed=1。独立读回配置、仓库文件及官方会话 ID 与归档状态均未变化。第 11 轮两种实际移动仍 success=true 且只暂停一次。
+
+再运行第 6 轮全部命令。Rust 与 TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、99 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 21 通过、0 失败、0 忽略、64 过滤。沿用第 11 轮限制，断线样本仅 macOS 实测。相对 3440646 新增生产 1250 行（超估算 120 行）、测试 1077 行，共 2327 行。
