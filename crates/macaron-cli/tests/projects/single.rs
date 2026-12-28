@@ -1209,7 +1209,7 @@ fn newer(
             }
             assert!(done == observe());
         }
-        if n == 2 {
+        if n == 1 || n == 2 {
             let torn = files_for_intent(&b.home)
                 .into_iter()
                 .find(|(p, raw)| {
@@ -1219,13 +1219,39 @@ fn newer(
                             == snaps[2]
                 })
                 .unwrap();
-            fs::write(&torn.0, b"broken").unwrap();
+            let scope = torn.0.with_extension("scope");
+            let saved = fs::read(&scope).unwrap();
             let mut independent = local(2);
             independent[2] = text(other);
+            if n == 1 {
+                let mut swapped: Value = serde_json::from_slice(&saved).unwrap();
+                swapped[1] = other.clone();
+                fs::write(&scope, swapped.to_string()).unwrap();
+            } else {
+                fs::write(&torn.0, b"broken").unwrap();
+            }
             assert!(b.run(&local(2), 1)["confirmations"].is_null());
             let separate = b.confirm(&independent, "restore")["data"]["targetThreadId"].clone();
             assert_ne!(separate, new);
             assert_eq!(read_target(&b, &separate)[1].as_array().unwrap().len(), 1);
+            if n == 1 {
+                let second = files_for_intent(&b.home)
+                    .into_iter()
+                    .find(|(p, raw)| {
+                        p != &scope
+                            && p.extension().is_some_and(|x| x == "scope")
+                            && serde_json::from_slice::<Value>(raw).unwrap()[1] == *other
+                    })
+                    .unwrap();
+                assert_eq!(fs::read(&scope).unwrap(), second.1);
+                assert!(b.run(&package(1), 1)["confirmations"].is_null());
+                let retry = b.confirm(&independent, "restore");
+                assert_eq!(retry["data"]["reused"], true);
+                assert_eq!(retry["data"]["targetThreadId"], separate);
+                fs::write(&scope, &saved).unwrap();
+                assert_eq!(read_target(&b, &old), initial.2);
+                assert_eq!(read_target(&b, &new), linked);
+            }
             fs::remove_file(&torn.0).unwrap();
             assert!(b.run(&local(2), 1)["confirmations"].is_null());
             assert_eq!(
@@ -1234,8 +1260,6 @@ fn newer(
             );
             fs::write(&torn.0, torn.1).unwrap();
             mode(&torn.0, 0o600);
-            let scope = torn.0.with_extension("scope");
-            let saved = fs::read(&scope).unwrap();
             fs::write(&scope, b"broken").unwrap();
             assert!(b.run(&local(2), 1)["confirmations"].is_null());
             assert_eq!(

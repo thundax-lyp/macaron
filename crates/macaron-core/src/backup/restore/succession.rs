@@ -111,9 +111,22 @@ impl Restore<'_> {
             // a torn write from another session. Never trust a bare owner hint.
             let scope = path.with_extension("scope");
             if !absent(&scope).ok()? {
+                let matches = |(version, thread): &(VersionRef, String)| {
+                    let replica = Replica {
+                        root: dir,
+                        thread,
+                        snapshot: &version.snapshot,
+                    };
+                    if formal {
+                        return key == replica.operation_key(version);
+                    }
+                    let first = digest(json!(["single-v1", version.dataset, thread]));
+                    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
+                };
                 let hint = read_setup(&scope)
                     .ok()
-                    .and_then(|x| serde_json::from_value::<(VersionRef, String)>(x).ok());
+                    .and_then(|x| serde_json::from_value(x).ok())
+                    .filter(matches);
                 let damaged = hint.is_none();
                 let (version, thread) = hint.or_else(|| {
                     let record = read_setup(&root).ok()?;
@@ -122,21 +135,8 @@ impl Restore<'_> {
                         serde_json::from_value(a[0]["version"].clone()).ok()?,
                         a[4].as_str()?.to_owned(),
                     ))
+                    .filter(matches)
                 })?;
-                let replica = Replica {
-                    root: dir,
-                    thread: &thread,
-                    snapshot: &version.snapshot,
-                };
-                let first = digest(json!(["single-v1", version.dataset, thread]));
-                let matches = if formal {
-                    key == replica.operation_key(&version)
-                } else {
-                    key == first || key == digest(json!(["single-v2", first, version.snapshot]))
-                };
-                if !matches {
-                    return None;
-                }
                 if version.dataset != v.dataset || thread != self.replica.thread {
                     continue;
                 }
@@ -175,6 +175,9 @@ impl Restore<'_> {
                 continue;
             }
             let old: Completion = serde_json::from_value(a[0].clone()).ok()?;
+            if !absent(&scope).ok()? && read_setup(&scope).ok()? != json!([old.version, a[4]]) {
+                return None;
+            }
             if old.version.dataset != v.dataset || a[4] != self.replica.thread {
                 if key == base {
                     return None;

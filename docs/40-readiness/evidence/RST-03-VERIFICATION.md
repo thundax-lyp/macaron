@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)补齐晚版回执整组缺失、损坏隔离及加密包降级拒绝。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
+[第 2 轮](#2-2026-12-26-mac-开发验证)及[来源推进复验](#3-2026-12-26-来源推进复验)为 macOS CLI 开发证据。[第 4 轮](#4-2026-12-28-较新会话版本与旧目标)补测独立包与 Local 的新旧版本接收、重试和旧线程保留。[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)补齐晚版回执整组缺失、损坏隔离及加密包降级拒绝。[第 6 轮](#6-2026-12-28-可解析的错误归属)补齐归属身份错置的隔离验证。正式验收受阻。三端预期相同，Linux、Windows 和正式九组合本轮未执行。
 
 | 场景 | 已验证子集 | 缺口 |
 |---|---|---|
@@ -108,3 +108,13 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 仅调整 [项目恢复断言](../../../crates/macaron-cli/tests/projects/restore.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。第 4 轮业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
 
 限制沿用第 4 轮。归属和意图同时不可辨或旧格式无法证明归属时仍保守暂停。新建 Local 目标采用按版本可重算的关联键，历史随机键仍靠原回执复核。未证明历史随机键和本机全部旁证同时丢失时的恢复能力。
+
+## 6. 2026-12-28 可解析的错误归属
+
+[第 5 轮](#5-2026-12-28-回执缺失与会话隔离)返修提交 `483873fec1460c45d6f1f5b64aca54c52cce1c6f` 相对 `778762697b8ba225e22d94c77ee6661a078f85bf` 的静态复审确认整组回执缺失和加密降级拒绝已修复。归属文件能解析但无法重算文件名时仍影响其他会话，结束审查后修复。沿用第 4 轮平台、隔离和合成样本。被测 crates 树为 `7d74c53f0d306f5306b6df6d3a3b970b57a6062c`。相对派发基线非空新增生产 552 行、测试 592 行。
+
+RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../../crates/macaron-cli/tests/projects/single.rs)中，先导入早版包和晚版 Local。把晚版归属文件里的线程 ID 换成同快照的另一成员。保留原意图。确认受损项在 Local 和包入口均无确认项，独立成员能首次恢复，按 ID 读回 1 条附件。将独立成员真实生成的归属文件与错放的内容逐字节核对，二者相同。再次确认独立成员时 reused=true 且 ID 未变。还原归属文件后再用官方 RPC 比较原会话新旧 ID、轮次和附件，均与变更前相同。仍覆盖意图损坏、意图缺失和归属文件无法解析三组对照。无法从任一记录证明归属时仍暂停。
+
+在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`，debug 1 通过、0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，260 通过、0 失败、84 忽略，零测试目标同第 4 轮。仅变更本机回执身份核验及相关测试，其余平台和产品验收缺口同第 4、5 轮。
+
+根目录 `pnpm test:extended offline::restore::single::single_pack_versions offline::restore::media_project offline::restore::project_plan offline::restore::scope::batch_and_single_package_share_target data_rpc::independent` 退出 0，release 5 通过、0 失败、0 阻塞。macaron SHA-256 为 a30b3fb1ff02421fd2a9257f655dec81de99b5c7c3995caf28e9c3b0ee1e1802，projects 为 34008cdada69ad7ddaba9cf2e584224920e60f101169659242000795dac71a3a。
