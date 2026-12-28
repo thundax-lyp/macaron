@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[Local 双向迁移与真实模型续聊](#19-2026-12-28-local-双向迁移与真实模型续聊)覆盖 macOS、Linux 两端文本样本，六次按 ID 重开后的首轮均准确复述。Desktop 只作兼容性观察。
+
 [已发布设备批次复验](#18-2026-12-28-已发布设备批次复验) · RST-04-03、DEV-01-04，已发布设备可归档、取消归档和预览，仍拒绝批次首次加入。正式验收受阻。
 
 [同库竞争与中断恢复](#17-2026-12-28-同库竞争与中断恢复)以独立分支的可追溯构建为准，未核销跨端验收。
@@ -20,8 +22,8 @@
 | RST-01-01 | CLI 补证 | 受阻 | 固定旧版预览、未发布拒绝 | RPC 和更大范围 |
 | BND-03-01、BND-03-02 | 单根 | 受阻 | 真实 cwd、缺目录和链接 | 跨端映射、工具落点 |
 | RST-04-02 | 三端单端 CLI | 受阻 | [修复后读回](#15-2026-12-27-m1-多归属修复复验)列表缺失按 ID 读取，同键多目标明示冻结 | 主线冻结及最终验收 |
-| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回，[策略及缺图](#10-2026-12-27-目标策略和缺图复验)和[三后端整合](#11-2026-12-27-三后端整合)通过 Mac 开发断言。独立读回见[发布身份与逐轮来源](#12-2026-12-27-发布身份与逐轮来源) | 三端验收、真实模型和同步回传 |
-| RST-04-01、RST-04-04 | 独立宿主 | 受阻 | 重启后显式续聊，丢应答冻结 | Desktop 与其他故障点 |
+| RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01 | Mac CLI | 受阻 | [连续换机](#9-2026-12-27-连续换机)三宿主正式发布及重启读回，[策略及缺图](#10-2026-12-27-目标策略和缺图复验)和[三后端整合](#11-2026-12-27-三后端整合)通过 Mac 开发断言。独立读回见[发布身份与逐轮来源](#12-2026-12-27-发布身份与逐轮来源) | 三端完整组合、媒体与工具的真实续聊和同步回传 |
+| RST-04-01、RST-04-04 | 独立宿主 | 受阻 | 重启后显式续聊，丢应答冻结 | 归档目标真实模型首轮与其他故障点 |
 | RST-02-02、RST-03-03 | 单线程 | 受阻 | 复用 ID，未重放 | 多线程增量、并发续写及关联补偿 |
 
 ## 2. 2026-12-26 Mac 开发轮次
@@ -771,3 +773,47 @@ Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:ru
 | windows | 501f10fc8406 / 6951ee93999a | 0ef077ea7922 → 05943e416b77 → 7ea1472cbfde | 0、0 / 无 | 无 | A×1 → B×1 → C×1 |
 
 读回来自同一 projects 进程内不可跳过的断言。restore.rs 的 joined_first_original 在 B 引用 v1 核对目录中的设备、快照、清单和成员线程后，以该快照和线程恢复到 C 的映射根。C 新目标 ID 不同于来源，重启官方 App Server 后以此 ID、C 的 cwd 和项目执行 thread/resume 并发送新轮。projects.rs 的 observed_fixture 经 command_fixture 绑定 127.0.0.1 动态端口。模型提供方为 fixture，禁止请求重试。接收端读出 Responses 请求 input，在 5 秒内取得 SCOPE_TEST、JOINED_B_NEW、JOINED_C_NEW 三个合成标记，各出现一次且顺序严格递增。随后检查库文件不变。任一断言失败均无法到达本端 BATCH 两行。测试使用各设备临时主目录和独立 Codex 目录，未使用用户凭证或线上模型，不保存原始请求。该结果仅证明真实客户端向隔离服务发送的输入。
+
+## 19. 2026-12-28 Local 双向迁移与真实模型续聊
+
+**结论。** [TEST-16](../INTEGRATION-TESTS.md#test-16-跨设备续聊验收样例) 的 Local 文本补验通过。RST-04-01 的活动样本和 RST-04-03 的多跳顺序有真实模型证据。归档样本只用回环服务补验。没有用六次复述推断完整归档、原生旧轮重建或 Sync 成功。
+
+### 被测版本与环境
+
+- 源码快照 SHA-256 `0c2d236568da35ae5cb72a62c21649eebd90377f5519b16cc5b3925ef6c3b6f3`。与 `f44083b3a64c4a78dbfeb9d3c7bce478fa7d24bd` 的归档逐文件比较，仅 Readiness 和专项脚本不同，后者新增 Git、S3 父入口关联。沿用相同产品源码构建，未把文档提交当作被测版本。
+- macOS arm64 与 Linux x86_64 容器。Node 24.24.0、pnpm 12.15.0、Cargo 1.99.1。两端 release CLI 的 SHA-256 依次为 `5e9dea841fd512addf88d5d86851b0b2dd4606b5f1c13d21ed0a9d5ba98750dd`、`fadaa6c157ce4d88a9fc5e4132cbfb532ffdae305ef82ae05fe2ba515ae78bb3`。Codex CLI 0.180.0，官方 App Server stdio，初始化启用实验接口。
+- M、L 为两端的专用合成身份，C 是 M 所在 Mac 的另一独立身份。每条链三个逻辑设备、两个物理环境。各身份隔离 CODEX_HOME，各站独立 Macaron HOME、项目根和明文 Local 库，返原机复用起点身份及绑定。只传合成项目的 Local 副本。
+- 每个身份从真实 `thread/start` 和用量通知取得模型、提供方和窗口。三者均为 `gpt-6.3-astra`、`openai`、258400。原配置三键未设置。先在空白环境核对删除键语义，再用带 expectedVersion 的 `config/batchWrite` 临时写入并读回。纯文本预算 reserve 131072、tokensPerByte 1、tokensPerImage 0。每次恢复后、续聊前复原配置。最终分别重启读回三身份的 user 层均无这三个键，有效值均为 null。
+
+### 操作与独立读回
+
+1. 以 `project/create` 建立新项目，执行 `macaron setup --storage local --path <库> --encrypted false` 和 `macaron project bind <项目> <根>`。两起点各生成独立的 8 字节随机码，首轮提问及回复确认原值。执行 `macaron backup --project <同步标识>`，按提示选 mask，逐站核对 published、单项结果和 originalVerified 均符合预期。
+2. 每站使用上一站重新发布的副本。运行 `macaron restore --snapshot <版本> --thread <来源> --replica <副本> --map <同步标识> <来源根> <目标根>`。上述 CLI 操作使用 `--json`，预览退出 1 后按确认 ID 追加 `--confirm`，分别确认保存、绑定、发布、恢复及所需阅读授权，执行退出 0。
+3. 从恢复回执取目标 ID。六次均为 prepared、association=verified、discovery=readById。重启后 `thread/read` 均为零轮，项目和 cwd 正确。以同一 ID 调用 `thread/resume`，显式传入预期 cwd。仅在授权的验收提问时调用 `turn/start`，要求按引入顺序以单空格分隔复述全部随机码，不提供答案、不用工具。等待 `turn/completed`，再次重启按 ID 读回 1 轮，去除回复首尾空白后与预期全文比较。
+4. 先完成两端互迁，再沿两条链继续。中间站各新增一个随机码并只要求回复 ACK，重启读回第 2 轮再发布。首个追加请求被探针误将 ACK 判为泄露，尚未调用该轮 `turn/start`。修正后仅对追加轮放行 ACK，复述轮仍拒绝含答案的提示。另启进程按六个 ID 检查首轮输入均不含任一预期码，首轮均 completed、无工具项、回答正确，项目和 cwd 一致。
+
+下表为实际读回。ID 和答复均取 SHA-256 前 16 个十六进制字符。最后一列为全部迁移结束后的独立读回，含中间站追加轮。每次复跑用新项目和新随机码，比较同轮摘要，不要求复现下表值。
+
+| 场景 | 来源 → 目标 | 来源 ID 摘要 | 目标 ID 摘要 | 码数 | 预期与实答共同摘要 | 最终原生轮数 |
+|---|---|---|---|---:|---|---:|
+| RST-04-01 | L → M | 14c53d649c3477ee | f97387fe7c93467c | 1 | ffd43ab271f920d0 | 2 |
+| RST-04-01 | M → L | 7592e5d4d71c6173 | 034718e24d730a9f | 1 | 03ccb3556df145c0 | 2 |
+| RST-04-03 | L → C | 034718e24d730a9f | bb618e129ba17cf6 | 2 | 25be7222d4b55af2 | 2 |
+| RST-04-03 | C → 原 M | bb618e129ba17cf6 | 767b6e231d8653e3 | 3 | 29e8f27affc66cd1 | 1 |
+| RST-04-03 | M → C | f97387fe7c93467c | 1fad2f993f654a67 | 2 | b64fc0ed09af25c4 | 2 |
+| RST-04-03 | C → 原 L | 1fad2f993f654a67 | a63dd196e7c58288 | 3 | ace84cc3e4b6ad31 | 1 |
+
+返原机两次均在原项目和绑定下取得新 ID。以两起点原 ID 再读，均保留原来的 1 轮，原始答复、项目及 cwd 不变。两端 `macaron sync --json` 均退出 1，返回 `Command unavailable in this build. Check for updates.`。此次返原机仅证明 Backup 和 Restore 传递上下文。
+
+### 独立回环对照及缺口
+
+- RST-04-01、RST-04-02。M → M、M → L、L → M、L → L 各由本端独立发布，活动和归档分别恢复至独立目标。归档未指定 `--include-archived` 时暂停，显式包含后成功。8 个目标的活动和归档列表均无命中且无下一页，按 ID 可读。重复恢复均复用同一 ID。离线读到原 1 轮问答标记，原生旧轮 0，回环响应后重启读到新增 1 轮。各副本 20 个文件逐字节与来源一致。未授权读取退出 1，授权后可读，撤权、重放撤权确认后仍拒读。列表对照与真实模型样本分开统计。
+- RST-04-03、RST-04-04。本轮未将回退、原图、工具配对或分阶段断连与真实模型组合验证。未验证 Windows、Git/S3 专项、真实工具落点、未传 cwd 的重开或 Desktop 界面。正式验收仍受阻。
+
+### 同快照工程检查
+
+两端从快照根目录运行 `pnpm check:repo`、`pnpm test:extended --list`、默认 `pnpm test:extended` 和 `pnpm run ci`。安装使用 `pnpm install --frozen-lockfile`。检查和枚举最终均退出 0。专项按报告行计，含父用例覆盖，非独立执行次数。
+
+- Mac 首次未指定 LA03_CODEX，2 过、58 受阻、1 不适用。指定原生宿主后 59 过、Linux 挂载项不适用、encrypted_page 缺隔离浏览器，退出 1。用上述主线专项脚本和相同 crates 复核默认清单 61 行一致，单独指定隔离 headless shell 执行 `pnpm test:extended encrypted_page`，1 过，退出 0。未改写默认退出码。
+- Linux 初始临时挂载 noexec，换可执行目录后专项 14 过、46 失败、1 Chromium 不适用。CI 遇进程资源不足，观察到公共插件查询残留进程。待自然退出后用 bwrap 仅隔离专项进程外网，保留回环，串行复跑 60 过、1 不适用，退出 0。每秒采样的 PID 峰值 114/512。CI 另遇 isolated_binary 日期边界失败，退出 101。临时只读映射 America/New_York 后该项通过。
+- 最终 CI 均退出 0。Rust 含嵌套输出，Mac 258 过、81 忽略，Linux 256 过、82 忽略，均无失败。两端 app-server 库、CLI main 及三组文档测试各零项。TypeScript 每端 31 过、1 跳过（AUT-01 Chromium）。归档版隔离面板补测不计主线。
