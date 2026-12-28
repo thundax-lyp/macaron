@@ -674,21 +674,9 @@ fn independent() {
         json!({"snapshotId":new,"searchTerm":"QRY_","since":"2000-01-01T00:00:00Z"}),
     );
     let code = if filtered["success"] == true { 0 } else { 1 };
-    assert_eq!(
-        filtered["data"],
-        run(
-            &[
-                "thread",
-                "search",
-                "QRY_",
-                "--snapshot",
-                new,
-                "--since",
-                "2000-01-01T00:00:00Z"
-            ],
-            code
-        )["data"]
-    );
+    let since = ["--since", "2000-01-01T00:00:00Z"];
+    let filtered_args = [&["thread", "search", "QRY_", "--snapshot", new][..], &since].concat();
+    assert_eq!(filtered["data"], run(&filtered_args, code)["data"]);
     let mut params = json!({"thread":thread,"snapshot":new,"searchTerm":"QRY_","limit":1});
     let first = w.call("thread/searchOccurrences", params.clone());
     let jump = text(&first["data"]["items"][0]["turnCursor"]);
@@ -697,18 +685,9 @@ fn independent() {
     assert_eq!(first["data"]["items"][0]["itemId"], native[0]["id"]);
     params["cursor"] = json!(token);
     let second = w.call("Occurrences", params.clone());
-    let resume = [
-        "thread",
-        "occurrences",
-        thread,
-        "QRY_",
-        "--snapshot",
-        new,
-        "--limit",
-        "1",
-        "--cursor",
-        token,
-    ];
+    let pin_args = ["--snapshot", new];
+    let occ = ["thread", "occurrences", thread, "QRY_"];
+    let resume = [&occ[..], &pin_args, &["--limit", "1", "--cursor", token]].concat();
     assert_eq!(second["data"], run(&resume, 0)["data"]);
     assert!(second["data"]["items"][0]["snippet"]
         .as_str()
@@ -717,14 +696,11 @@ fn independent() {
     assert!(second["data"]["nextCursor"].is_null());
     let jump_params = json!({"thread":thread,"snapshot":new,"cursor":jump});
     let turns = [
-        "thread",
-        "turns",
-        thread,
-        "--snapshot",
-        new,
-        "--cursor",
-        jump,
-    ];
+        &["thread", "turns", thread][..],
+        &pin_args,
+        &["--cursor", jump],
+    ]
+    .concat();
     assert_eq!(
         w.call("Turns", jump_params.clone())["data"]["items"][0]["turnId"],
         *tid
@@ -859,7 +835,7 @@ fn independent() {
     let mut next = Value::Null;
     let mut pinned = Value::Null;
     let mut page_ids = Vec::new();
-    for i in 0..3 {
+    for i in 0..4 {
         if i == 1 {
             std::thread::sleep(Duration::from_millis(1100));
         }
@@ -879,6 +855,9 @@ fn independent() {
             }
         }
         page_ids.push(id.clone());
+        if i == 3 {
+            break;
+        }
         if i > 0 {
             rpc(
                 &mut host,
@@ -969,12 +948,16 @@ fn independent() {
         }
     }
     // Inject an over-budget ID only at the synthetic capture boundary.
-    struct Wide(StdioServer, Option<String>);
-    impl Transport for Wide {
+    let wide_id = "长".repeat(10666) + "id";
+    struct Wide<'a>(StdioServer, Option<String>, &'a str, &'a str);
+    impl Transport for Wide<'_> {
         fn local_capture(&self) -> bool {
             true
         }
-        fn send(&mut self, v: Value) -> std::io::Result<()> {
+        fn send(&mut self, mut v: Value) -> std::io::Result<()> {
+            if v["params"]["threadId"] == self.3 {
+                v["params"]["threadId"] = json!(self.2);
+            }
             self.0.send(v)
         }
         fn receive(&mut self) -> std::io::Result<Value> {
@@ -987,7 +970,8 @@ fn independent() {
                             m.insert("id".into(), json!("宽".repeat(17000)));
                         }
                         Some("agentMessage") => {
-                            m.insert("text".into(), json!("page page"));
+                            m.insert("text".into(), json!("page! page!"));
+                            m.insert("id".into(), json!("项".repeat(6000)));
                         }
                         _ => m.values_mut().for_each(widen),
                     },
@@ -995,8 +979,10 @@ fn independent() {
                 }
             }
             widen(&mut v);
-            self.1 = Some(v.to_string());
-            Ok(v)
+            let wire = v.to_string().replace(self.2, self.3);
+            let result = serde_json::from_str(&wire)?;
+            self.1 = Some(wire);
+            Ok(result)
         }
         fn take_frame(&mut self) -> Option<String> {
             self.1.take()
@@ -1015,8 +1001,8 @@ fn independent() {
         }
         .backup(
             || {
-                Client::connect_capture(Wide(StdioServer::spawn(&program, &source).ok()?, None))
-                    .ok()
+                let server = StdioServer::spawn(&program, &source).ok()?;
+                Client::connect_capture(Wide(server, None, text(&page_ids[3]), &wide_id)).ok()
             },
             answers,
             None,
@@ -1024,37 +1010,49 @@ fn independent() {
         .unwrap()
     };
     let q = backup(&[]);
+
     let saved = backup(&[(text(&q["confirmations"][0]["id"]), "mask")]);
     let snapshot = text(&saved["data"]["snapshotId"]);
-    let thread = text(&page_ids[0]);
-    let base = ["thread", "occurrences", thread, "page"];
-    let args = [&base[..], &["--limit", "1", "--snapshot", snapshot]].concat();
-    let mut query = json!({"snapshot":snapshot,"thread":thread,"searchTerm":"page","limit":1});
-    let mut token = String::new();
-    for index in 0..2 {
-        if index == 1 {
-            query["cursor"] = json!(token);
-        }
-        let mut argv = args.clone();
-        if index == 1 {
-            argv.extend(["--cursor", token.as_str()]);
-        }
-        let page = read.call("Occurrences", query.clone());
-        assert_eq!(page["success"], false);
-        assert_eq!(page["data"], run(&argv, 1)["data"]);
-        assert_eq!(page["data"]["gaps"], json!([{"reason":"locatorTooLarge"}]));
-        let row = &page["data"]["items"][0];
-        assert_eq!(row["occurrence"], index);
-        assert!(row["turnId"].is_string() && row["turnCursor"].is_string());
-        let jumped = read.call(
-            "Turns",
-            json!({"snapshot":snapshot,"thread":thread,"cursor":row["turnCursor"]}),
-        );
-        assert_eq!(jumped["data"]["items"][0]["turnId"], row["turnId"]);
-        if index == 0 {
-            token = text(&page["data"]["nextCursor"]).into()
-        } else {
-            assert!(page["data"]["nextCursor"].is_null())
+    let thread = wide_id.as_str();
+    for (term, code) in [("page!", 0), ("page", 1)] {
+        let base = ["thread", "occurrences", thread, term];
+        let args = [&base[..], &["--limit", "2", "--snapshot", snapshot]].concat();
+        let mut query = json!({"snapshot":snapshot,"thread":thread,"searchTerm":term,"limit":2});
+        let mut token = String::new();
+        for index in 0..2 {
+            if index == 1 {
+                query["cursor"] = json!(token);
+            }
+            let mut argv = args.clone();
+            if index == 1 {
+                argv.extend(["--cursor", token.as_str()]);
+            }
+            let page = read.call("Occurrences", query.clone());
+            assert_eq!(page["success"], code == 0);
+            assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
+            assert_eq!(text(&page["data"]["coverage"]["threadId"]).len(), 32000);
+            assert_eq!(text(&page["data"]["items"][0]["itemId"]).len(), 18000);
+            assert_eq!(page["data"], run(&argv, code)["data"]);
+            let gaps = if code == 0 {
+                json!([])
+            } else {
+                json!([{"reason":"locatorTooLarge"}])
+            };
+            assert_eq!(page["data"]["gaps"], gaps);
+            let row = &page["data"]["items"][0];
+            assert_eq!(row["occurrence"], index);
+            assert_eq!(row["byteStart"], index * 6);
+            assert!(row["turnId"].is_string() && row["turnCursor"].is_string());
+            let jumped = read.call(
+                "Turns",
+                json!({"snapshot":snapshot,"thread":thread,"cursor":row["turnCursor"]}),
+            );
+            assert_eq!(jumped["data"]["items"][0]["turnId"], row["turnId"]);
+            if index == 0 {
+                token = text(&page["data"]["nextCursor"]).into()
+            } else {
+                assert!(page["data"]["nextCursor"].is_null())
+            }
         }
     }
     read.finish();

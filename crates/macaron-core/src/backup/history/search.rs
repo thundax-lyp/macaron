@@ -66,6 +66,7 @@ fn snippet(text: &str, start: usize) -> &str {
 struct Results {
     items: Vec<Value>,
     bytes: usize,
+    budget: usize,
     skip: usize,
     limit: usize,
     more: bool,
@@ -86,12 +87,12 @@ impl Results {
         }
         let row = row();
         let size = row.to_string().len();
-        if size > 48000 {
+        if size > self.budget {
             self.oversized = true;
             return;
         }
-        self.bytes += size;
-        if self.bytes > 48000 {
+        self.bytes += size + usize::from(!self.items.is_empty());
+        if self.bytes > self.budget {
             self.more = true;
             return;
         }
@@ -132,7 +133,18 @@ pub fn search(
         Some(t) => t.split_once('.')?.0.parse::<usize>().ok()?,
         None => 0,
     };
+    let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only});
+    // The RPC report must be shorter than 65,000 bytes. Reserve the escaped
+    // coverage and repeated project ID, plus 1 KiB for fixed keys, flags,
+    // all three gaps, both error strings and the longest offset cursor.
+    let budget = 64999usize
+        .saturating_sub(coverage.to_string().len() + json!(sync).to_string().len() + 1024)
+        .min(48000);
+    if budget == 0 {
+        coverage["threadId"] = Value::Null;
+    }
     let mut out = Results {
+        budget,
         limit,
         skip: offset,
         ..Default::default()
@@ -189,7 +201,9 @@ pub fn search(
             let locator_size=if only.is_some(){
                 msg["turnId"].to_string().len()+msg["itemId"].to_string().len()
             }else{json!(id).to_string().len()};
-            if locator_size>40000 {
+            // An occurrence has at most 192 snippet bytes (6x escaped),
+            // fixed keys, numeric fields, timestamp and a bounded jump token.
+            if locator_size>40000 || (only.is_some() && locator_size + 1600 > budget) {
                 out.oversized |= hits(text,&needle).next().is_some();
                 continue;
             }
@@ -217,7 +231,7 @@ pub fn search(
     })?;
     out.unavailable |= unavailable;
     let scope = json!([
-        "search-v4",
+        "search-v5",
         config,
         device,
         epoch,
@@ -252,7 +266,7 @@ pub fn search(
         gaps.push(json!({"reason":"unreadableHistory"}))
     }
     let mut report = json!({"success":gaps.is_empty(),"data":{"items":out.items,"nextCursor":next,
-        "coverage":{"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only},
+        "coverage":coverage,
         "gaps":gaps,"timeCoverageIncomplete":out.unknown,"messageIndexDegraded":out.degraded}});
     if !gaps.is_empty() {
         report["error"] = if out.oversized {
