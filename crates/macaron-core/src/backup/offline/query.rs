@@ -84,11 +84,18 @@ fn selected<T>(
         let name = sources::reference(dataset, device);
         let head = match store.read_ref(&name) {
             Ok(h) => h,
+            Err(_) if fixed.is_some() => continue,
             Err(Storage::Missing) if device == own => continue,
             _ => return None,
         };
-        let branch = directory::read(&store, dataset, device, &head).ok()?;
-        heads.insert(name, head);
+        // For a fixed lookup only a directory containing the requested
+        // version participates in the read. A missing target still fails.
+        let branch = match directory::read(&store, dataset, device, &head) {
+            Ok(branch) => branch,
+            Err(_) if fixed.is_some() => continue,
+            Err(_) => return None,
+        };
+        let start = entries.len();
         for catalog in branch.projects {
             let Some(grant) = grants.get(&(device, catalog.sync_id.as_str())) else {
                 continue;
@@ -125,6 +132,9 @@ fn selected<T>(
                     epoch,
                 });
             }
+        }
+        if fixed.is_none() || start != entries.len() {
+            heads.insert(name, head);
         }
     }
     entries.sort_by(|a, b| a.version.snapshot.cmp(&b.version.snapshot));

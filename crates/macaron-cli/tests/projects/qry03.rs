@@ -132,7 +132,30 @@ fn archived_sources() {
     b.confirm(&allow, "save");
     let search = ["thread", "search", "CROSS_", "--from", uuid];
     assert!(b.run(&search, 1).get("data").is_none());
-    consent(&b, &a.store, &x, uuid);
+    b.confirm(&grant, "grant");
+    let mut local = wire(&b, &a.store, std::slice::from_ref(&x), false);
+    let q = local.call("Consent", json!({}));
+    assert_eq!(
+        local.call(
+            "Consent",
+            json!({"confirmation":q["confirmations"][0]["id"],"choice":"grant"})
+        )["data"]["offlineRead"],
+        "granted"
+    );
+    local.finish();
+    let mut rpc_only = wire(&b, &a.store, std::slice::from_ref(&x), true);
+    assert_eq!(
+        rpc_only.call(
+            "thread/search",
+            json!({"searchTerm":"CROSS_","sourceDeviceIds":[uuid]})
+        ),
+        false
+    );
+    rpc_only.finish();
+    assert_eq!(
+        b.run(&["thread", "read", text(&t), "--snapshot", text(&old)], 0)["data"]["threadId"],
+        t
+    );
     let one = b.run(&search, 0);
     assert_eq!(one["data"]["items"].as_array().unwrap().len(), 1);
     for secret in [text(&other), text(&second), &y, "CROSS_TWO"] {
@@ -140,7 +163,12 @@ fn archived_sources() {
     }
     let denied = ["thread", "read", text(&other), "--snapshot", text(&second)];
     assert!(b.run(&denied, 1).get("data").is_none());
+    consent(&b, &a.store, &x, uuid);
     consent(&b, &a.store, &y, uuid);
+    b.confirm(
+        &["backup", "--project", &y, "--offline-read", "grant"],
+        "grant",
+    );
     let projects = [x.clone(), y.clone()];
     let mut single = wire(&b, &a.store, &projects, false);
     let mut w = wire(&b, &a.store, &projects, true);
@@ -279,6 +307,7 @@ fn archived_sources() {
     assert!(b.run(&more, 1).get("data").is_none());
     assert_eq!(w.call("thread/search", next), false);
     let active = w.call("thread/search", params.clone());
+    assert!(active["data"]["nextCursor"].is_string());
     let _pending = b.run(&grant, 1);
     b.confirm(
         &["backup", "--project", &y, "--offline-read", "revoke"],
@@ -291,4 +320,92 @@ fn archived_sources() {
     assert!(b.run(&denied, 1).get("data").is_none());
     assert!(before == files(&a.store));
     w.finish();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn fixed_without_unrelated_source() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut s, p, x) = Machine::new(&tmp.0.join("a"));
+    let t = scope::add(&mut s, 10, &a.root, &p);
+    drop(s);
+    let version = a.confirm(&["backup", "--project", &x], "mask");
+    let snap = text(&version["data"]["snapshotId"]);
+    let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
+    scope::add(&mut host, 20, &b.root, &p);
+    drop(host);
+    b.configure(&a.store);
+    let bound = b.confirm(
+        &["project", "bind", text(&p), b.root.to_str().unwrap()],
+        "bind",
+    );
+    b.confirm(
+        &[
+            "backup",
+            "--project",
+            text(&bound["data"]["syncId"]),
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let id = b.run(&["device", "list"], 0);
+    let peer = text(&id["data"]["device"]);
+    a.confirm(&["setup", "--authorize-device", peer], "save");
+    let args = ["backup", "--project", &x, "--offline-read", "grant"];
+    let prompt = a.run(&args, 1);
+    assert!(text(&prompt["confirmations"][0]["question"]).contains(peer));
+    a.run(
+        &[&args[..], &["--confirm", &answer(&prompt, 0, "grant")]].concat(),
+        0,
+    );
+    let read = ["thread", "read", text(&t), "--snapshot", snap];
+    let expected = a.run(&read, 0);
+    let turns = ["thread", "turns", text(&t), "--snapshot", snap];
+    let rows = a.run(&turns, 0);
+    let tid = text(&rows["data"]["items"][0]["turnId"]);
+    let items = ["thread", "items", text(&t), tid, "--snapshot", snap];
+    let content = a.run(&items, 0);
+    let occurrence = [
+        "thread",
+        "occurrences",
+        text(&t),
+        "SCOPE_TEST",
+        "--snapshot",
+        snap,
+    ];
+    let hits = a.run(&occurrence, 0);
+    let original = files(&a.store);
+    let reference = |id: &str| {
+        original
+            .iter()
+            .find(|(p, v)| {
+                p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                    && String::from_utf8_lossy(v).contains(id)
+            })
+            .unwrap()
+            .0
+    };
+    let own = a.run(&["device", "list"], 0);
+    fs::rename(reference(peer), tmp.0.join("unavailable")).unwrap();
+    let broken = files(&a.store);
+    for (cmd, before) in [
+        (&read[..], expected),
+        (&turns[..], rows.clone()),
+        (&items[..], content),
+        (&occurrence[..], hits),
+    ] {
+        assert_eq!(a.run(cmd, 0), before);
+    }
+    assert!(a
+        .run(&["thread", "search", "SCOPE_TEST"], 1)
+        .get("data")
+        .is_none());
+    assert!(broken == files(&a.store));
+    fs::rename(
+        reference(text(&own["data"]["device"])),
+        tmp.0.join("target"),
+    )
+    .unwrap();
+    assert!(a.run(&read, 1).get("data").is_none());
 }

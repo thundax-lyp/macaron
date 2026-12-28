@@ -281,10 +281,15 @@ impl State {
         self.epoch = Uuid::new_v4();
         self.granted = grant;
         self.rpc = grant && (rpc || self.rpc);
-        if rpc || !grant {
-            self.rpc_peers = peers.clone();
+        if grant {
+            if rpc {
+                self.rpc_peers.extend(&peers);
+            }
+            self.peers.extend(peers);
+        } else {
+            self.rpc_peers.clear();
+            self.peers.clear();
         }
-        self.peers = peers;
         self.save(dir)
     }
 }
