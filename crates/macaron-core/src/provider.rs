@@ -333,6 +333,13 @@ impl<T: Transport> Client<T> {
         self.start_checked(cwd, project, roots, None)
             .map(|(id, _)| id)
     }
+    // Codex 0.180 can persist project trust during start itself. Do not
+    // infer host trust from a Macaron mapping or from a writable sandbox.
+    pub(crate) fn restore_trust_safe(&self, cwd: &Path) -> bool {
+        self.inspect("config/read", json!({"cwd":cwd,"includeLayers":false}))
+            .is_ok_and(|reply| restore_roots_trusted(cwd, &reply["config"]) == Some(true))
+    }
+
     pub(crate) fn start_checked(
         &mut self,
         cwd: &Path,
@@ -343,6 +350,9 @@ impl<T: Transport> Client<T> {
         let mut params =
             json!({"cwd":cwd,"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only"});
         if let Some((name, provider)) = model {
+            if !self.restore_trust_safe(cwd) {
+                return Err(unavailable());
+            }
             // Use the host policy resolved for the destination cwd. Never copy the source policy.
             params = json!({"cwd":cwd,"ephemeral":false});
             params["modelProvider"] = json!(provider);
@@ -564,4 +574,40 @@ impl Transport for Scripted {
             .pop_front()
             .ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
     }
+}
+
+// Check all plausible roots, including markers above the mapped directory.
+// Only inspect directory entries. Never parse Git pointers or native files.
+fn restore_roots_trusted(cwd: &Path, config: &Value) -> Option<bool> {
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return None;
+    }
+    let mut markers = vec![".git"];
+    for value in config.get("project_root_markers")?.as_array()? {
+        let marker = value.as_str()?;
+        if Path::new(marker).file_name()?.to_str()? != marker {
+            return None;
+        }
+        if marker != ".git" {
+            markers.push(marker);
+        }
+    }
+    for dir in cwd.ancestors() {
+        let local = (dir == cwd).then_some(".codex");
+        for marker in markers.iter().copied().chain(local) {
+            match dir.join(marker).symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
+                // A linked worktree can resolve to a different trust root.
+                Ok(meta) if meta.is_symlink() || (marker == ".git" && !meta.is_dir()) => {
+                    return None
+                }
+                Ok(_) => {}
+            }
+            if config["projects"][dir.to_str()?]["trust_level"] != "trusted" {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
 }
