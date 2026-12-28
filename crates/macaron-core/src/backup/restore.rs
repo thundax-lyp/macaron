@@ -1122,7 +1122,7 @@ impl Restore<'_> {
             if !matches!(mode, NativeMode::Single) {
                 return Some(frozen());
             }
-        } else if !route.sides.is_empty() {
+        } else if !route.sides.is_empty() && fresh && route.peer.is_null() {
             return Some(frozen());
         }
         let peer = &route.peer;

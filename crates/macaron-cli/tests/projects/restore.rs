@@ -4557,6 +4557,37 @@ fn syn04_exchange() {
     assert!(a.run(&denied, 1)["confirmations"].is_null());
     assert!(before == macaron_state(dir.clone(), false));
     authorize(&a, &b);
+    let dataset = serde_json::from_slice::<Value>(&fs::read(dir.join("setup.json")).unwrap())
+        .unwrap()["dataset"]
+        .clone();
+    let missing = |path: &Path| {
+        let bytes = fs::read(path).unwrap();
+        fs::remove_file(path).unwrap();
+        let before = macaron_state(dir.clone(), false);
+        let host = a.host_threads();
+        assert!(a.run(&denied, 1)["confirmations"].is_null());
+        assert!(before == macaron_state(dir.clone(), false) && host == a.host_threads());
+        target_state(&a, text(&dataset));
+        fs::write(path, bytes).unwrap();
+        mode(path, 0o600);
+    };
+    for root in [&dir, &a.store] {
+        let locator = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                let Some(v) = fs::read(p)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                else {
+                    return false;
+                };
+                v["selection"][1]["version"]["snapshot"] == base || v["version"]["snapshot"] == base
+            })
+            .unwrap();
+        missing(&locator);
+    }
     let one = restore(&a, &b, text(&sb), &b1, &tb);
     assert_eq!(one["targetThreadId"], ta);
     let back = restore(&b, &a, &sa, &a1, &ta);
@@ -4565,6 +4596,26 @@ fn syn04_exchange() {
     assert_eq!(back["logicalThreadId"], ta);
     target_state(&a, text(&one["dataset"]));
     target_state(&b, text(&one["dataset"]));
+    let ancestor = [
+        "restore",
+        "--snapshot",
+        text(&base),
+        "--thread",
+        text(&ta),
+        "--map",
+        &sa,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let old = b.run(&ancestor, 1);
+    assert_eq!(old["data"]["newThread"], false);
+    let old_state = files_for_intent(&b.home);
+    let old_threads = b.host_threads();
+    b.run(
+        &[&ancestor[..], &["--confirm", &answer(&old, 0, "restore")]].concat(),
+        1,
+    );
+    assert!(old_state == files_for_intent(&b.home) && old_threads == b.host_threads());
     append(&b, &bp, &tb, "SIDE_B2");
     let b2 = publish(&b, text(&sb));
     for _ in 0..2 {
@@ -4657,6 +4708,9 @@ fn syn04_exchange() {
     ];
     a.confirm(&args, "revoke");
     read_old(1);
+    let state = macaron_state(dir.clone(), false);
+    let wrong = a.run(&denied, 1);
+    assert!(wrong["confirmations"].is_null() && state == macaron_state(dir.clone(), false));
     let limited = restore(&a, &b, text(&sb), &b2, &tb);
     assert_eq!(limited["sideVersions"].as_array().unwrap().len(), 1);
     assert_eq!(limited["sideVersions"][0]["snapshotId"], b2);

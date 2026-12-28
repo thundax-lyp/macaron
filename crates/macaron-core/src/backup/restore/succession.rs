@@ -410,7 +410,7 @@ impl Restore<'_> {
             return None;
         }
         // Never consume a side receipt as a native handoff.
-        if !route.sides.is_empty() && (package || exact) {
+        if !route.sides.is_empty() && package && !exact {
             return None;
         }
         if (!exact || !route.peer.is_null()) && !chain.is_empty() {
@@ -881,12 +881,25 @@ impl Restore<'_> {
             return None;
         }
         let origin = |v: &Verified| v.member.info.turns.as_ref()?.first()?.inherited.clone();
+        if route.sides.iter().any(|s| {
+            s["association"][0] == json!(p.proof)
+                && (s["selection"] != p.selection || s["replica"] != json!(self.replica.root))
+        }) {
+            return None;
+        }
         let parent = origin(&incoming);
         let back = parent
             .as_ref()
             .filter(|o| o.device == cfg["device"] && o.dataset == ver.dataset);
         let prior = route.prior.last();
         if back.is_none() && prior.is_none() {
+            if incoming.member.info.turns.as_ref()?.iter().any(|t| {
+                t.inherited
+                    .as_ref()
+                    .is_some_and(|o| o.device == cfg["device"])
+            }) {
+                return None;
+            }
             return Some(None);
         }
         let policy = sources::Policy::load(dir)?;
