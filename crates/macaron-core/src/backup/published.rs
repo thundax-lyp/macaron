@@ -60,7 +60,7 @@ fn boundary(pin: &ObjectRef) -> String {
 }
 
 pub struct Published<'a> {
-    allowed: Option<&'a [VersionRef]>,
+    allowed: Option<&'a [(VersionRef, super::Snapshot)]>,
     store: &'a dyn ObjectStore,
     scope: Scope<'a>,
     images: &'a [&'a str],
@@ -138,12 +138,13 @@ impl<'a> Published<'a> {
     // A thread can occur in both authorized and restricted versions.
     // Pin the full reference, including the digest, before projecting titles,
     // assembling pagination boundaries or resolving a handle.
-    pub(super) fn restricted(mut self, versions: &'a [VersionRef]) -> Self {
+    pub(super) fn restricted(mut self, versions: &'a [(VersionRef, super::Snapshot)]) -> Self {
         self.allowed = Some(versions);
         self
     }
     fn permits(&self, version: &VersionRef) -> bool {
-        self.allowed.is_none_or(|refs| refs.contains(version))
+        self.allowed
+            .is_none_or(|refs| refs.iter().any(|(v, _)| v == version))
     }
     fn check(&self, thread: &str) -> Result<(), Access> {
         if (self.current)() && self.scope.threads.contains(&thread) {
@@ -388,17 +389,27 @@ impl<'a> Published<'a> {
         self.check(thread).ok()?;
         let name = self.scope.name().ok()?;
         let head = self.store.read_ref(&name).ok()?;
-        let version = catalog_at(self.store, &self.scope, &head)
-            .ok()?
-            .versions
-            .into_iter()
-            .find(|v| v.snapshot == snapshot && self.permits(v))?;
-        self.check(thread).ok()?;
-        let pinned = load(self.store, &self.scope, &version).ok()?;
+        // Restricted offline views borrow the verified manifest only until
+        // delivery. Their current callback also checks the pinned device head.
+        let loaded;
+        let (version, pinned) = if let Some(entries) = self.allowed {
+            let (v, s) = entries.iter().find(|(v, _)| v.snapshot == snapshot)?;
+            (v, s)
+        } else {
+            let v = catalog_at(self.store, &self.scope, &head)
+                .ok()?
+                .versions
+                .into_iter()
+                .find(|v| v.snapshot == snapshot)?;
+            self.check(thread).ok()?;
+            let s = load(self.store, &self.scope, &v).ok()?;
+            loaded = (v, s);
+            (&loaded.0, &loaded.1)
+        };
         // A partial publication cannot prove a project-wide miss. Never expose
         // omitted identities or counts, and keep a single-thread lookup local.
         let mut unavailable = only.is_none() && pinned.skipped != 0;
-        let mut members = pinned.members;
+        let mut members: Vec<_> = pinned.members.iter().collect();
         members.retain(|m| {
             only.is_none_or(|id| id == m.thread) && self.scope.threads.contains(&m.thread.as_str())
         });
@@ -415,16 +426,13 @@ impl<'a> Published<'a> {
             let info = member.info.clone();
             let updated_at = member.updated_at.filter(|&s| displayable(s));
             let original = if compare {
-                member.original.clone()
+                member.original.as_ref()
             } else {
                 None
             };
-            let grant = member_grant(&version, member);
+            let grant = member_grant(version, member.clone());
             self.check(&id).ok()?;
-            let Some(reading) = self
-                .read_version(&id, &version, || Ok(grant.clone()))
-                .ok()?
-            else {
+            let Some(reading) = self.read_version(&id, version, || Ok(grant.clone())).ok()? else {
                 unavailable = true;
                 continue;
             };
@@ -438,10 +446,13 @@ impl<'a> Published<'a> {
                     !reading.masked
                         && pinned.skipped == 0
                         && info.turns.is_some()
-                        && o.verified_media(&reading.records).is_some()
+                        && o.verified_media(&reading.records).is_some_and(|index| {
+                            !index.absent() || reading.records.iter().all(|r| r.assets.is_empty())
+                        })
                 })
                 .and_then(|o| {
-                    let bytes = serde_json::to_vec(&(&pinned.project, &info, o)).ok()?;
+                    let bytes =
+                        serde_json::to_vec(&(pinned.project.business(), &info, &o.records)).ok()?;
                     Some(ObjectRef::seal(&bytes).sha256)
                 });
             visit(

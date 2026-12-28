@@ -23,7 +23,9 @@ fn write(
     h.turns.remove(0);
     h.entries.remove(0);
     if proof {
-        h.metadata["cwd"] = json!("/synthetic");
+        let root = format!("/workspace/{}", d.source().id());
+        h.metadata["cwd"] = json!(root);
+        p.metadata["roots"] = json!([root]);
     }
     p.threads = vec![h];
     let mut r = request(d, expected);
@@ -149,4 +151,85 @@ fn pinned_projects_survive_append_and_reject_changed_scope() {
     assert!(!filtered.to_string().contains("beta"));
     assert!(filtered["data"]["nextCursor"].is_null());
     assert_eq!(before, (a.files(), b.files()));
+}
+
+#[test]
+fn masked_inputs_and_different_media_stay_separate() {
+    let (ha, hb, a, b) = (Dir::new(), Dir::new(), Dir::new(), Dir::new());
+    let (da, db) = (ha.device(), hb.device());
+    let (sa, sb) = (scope(da.source().id()), scope(db.source().id()));
+    let va = write(
+        &a,
+        &da,
+        scope(sa.device),
+        "needle password=FIRST",
+        None,
+        true,
+    );
+    let vb = write(
+        &b,
+        &db,
+        scope(sb.device),
+        "needle password=OTHER",
+        None,
+        true,
+    );
+    let (store_a, store_b) = (a.open(), b.open());
+    let left = published::Published::new(&store_a, sa, &["a"], &|| true);
+    let right = published::Published::new(&store_b, sb, &["a"], &|| true);
+    let masked = query(&[pin(&left, &va), pin(&right, &vb)], None, None).unwrap();
+    let versions = masked["data"]["items"][0]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert!(versions.iter().all(|v| v["redacted"] == true
+        && v["equivalence"] == "unknown"
+        && v["snippet"] == "needle password=*****"));
+    let save_image = |dir: &Dir, d: &Device, data: &str, prior| {
+        let mut p = project("needle image");
+        let root = format!("/root/{}", d.source().id());
+        p.metadata["roots"] = json!([root]);
+        let h = &mut p.threads[0];
+        h.metadata["cwd"] = json!(root);
+        let parts = json!([{"type":"text","text":"picture"},{"type":"image","url":format!("data:image/png;base64,{data}")}]);
+        h.entries[0][0]["item"]["content"] = parts.clone();
+        h.turns[0]["items"][0]["content"] = parts;
+        publish(
+            &mut dir.open(),
+            request(d, Some(prior)),
+            &p,
+            &mut Library(false),
+            |_| true,
+            |_| Decision::Confirm,
+        )
+        .unwrap()
+        .version
+        .unwrap()
+        .snapshot
+    };
+    let one="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let two="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP49R8AAvYB+iHKH5cAAAAASUVORK5CYII=";
+    let a1 = save_image(&a, &da, one, 1);
+    let b1 = save_image(&b, &db, one, 1);
+    let same = query(&[pin(&left, &a1), pin(&right, &b1)], None, None).unwrap();
+    assert_eq!(
+        same["data"]["items"][0]["versions"][0]["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let b2 = save_image(&b, &db, two, 2);
+    let changed = query(&[pin(&left, &a1), pin(&right, &b2)], None, None).unwrap();
+    let rows = changed["data"]["items"][0]["versions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (view, snap, data) in [(&left, &a1, one), (&right, &b2, two)] {
+        let row = rows.iter().find(|v| v["snapshotId"] == *snap).unwrap();
+        assert_eq!(row["sources"].as_array().unwrap().len(), 1);
+        let (_, h) = view.open("a", snap).unwrap();
+        let expected =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
+        assert_eq!(
+            h.reading.records[0].assets[0].blob,
+            ObjectRef::seal(&expected)
+        );
+    }
 }

@@ -75,7 +75,76 @@ pub(super) struct Results {
     pub(super) unavailable: bool,
     pub(super) oversized: bool,
 }
+pub(super) fn validate(req: &Request, term: &str) -> Option<usize> {
+    let limit = req
+        .options
+        .get("limit")
+        .and_then(|v| v.first().copied())
+        .unwrap_or("20")
+        .parse()
+        .ok()?;
+    (!term.trim().is_empty()
+        && (1..=100).contains(&limit)
+        && !matches!((req.since,req.until),(Some(a),Some(b)) if a>=b))
+    .then_some(limit)
+}
+
 impl Results {
+    // Account for the complete encoded response including coverage, errors,
+    // escaped IDs and the actual continuation suffix. Never split a version group.
+    pub(super) fn finish(
+        self,
+        coverage: Value,
+        scope: &Value,
+        offset: usize,
+        sync: Option<&str>,
+        suffix: &str,
+    ) -> Option<Value> {
+        let mut more = self.more;
+        let mut gaps = vec![];
+        if self.unknown {
+            gaps.push(json!({"reason":"unknownTime"}))
+        }
+        if self.oversized {
+            gaps.push(json!({"reason":"locatorTooLarge"}))
+        }
+        if self.unavailable {
+            gaps.push(json!({"reason":"unreadableHistory"}))
+        }
+        let mut report = json!({"success":gaps.is_empty(),"data":{"items":self.items,"nextCursor":null,
+        "coverage":coverage,
+        "gaps":gaps,"timeCoverageIncomplete":self.unknown,"messageIndexDegraded":self.degraded}});
+        if !gaps.is_empty() {
+            report["error"] = if self.oversized {
+                json!("查询不完整，部分定位标识过长，已跳过这些命中。请查阅固定版本原文。")
+            } else {
+                json!("查询不完整，请核对归档及时间缺口，缺时间时可去掉时间条件重查。")
+            };
+            if let Some(sync) = sync {
+                report["results"] =
+                    json!([{"projectId":sync,"success":false,"error":report["error"]}]);
+            }
+        }
+
+        loop {
+            let n = report["data"]["items"].as_array()?.len();
+            if n == 0 && (more || offset != 0) {
+                return None;
+            }
+            if more {
+                report["data"]["nextCursor"] = json!(format!(
+                    "{}{suffix}",
+                    cursor(scope, offset.checked_add(n)?, 0)
+                ));
+            }
+            if serde_json::to_vec(&report).ok()?.len() < 65000 {
+                return Some(report);
+            }
+            report["data"]["items"].as_array_mut()?.pop()?;
+            more = true;
+        }
+    }
+
     pub(super) fn push(&mut self, row: impl FnOnce() -> Value) {
         if self.skip > 0 {
             self.skip -= 1;
@@ -115,11 +184,8 @@ pub fn search(
         [id, term] => (Some(*id), *term),
         _ => return None,
     };
-    let limit: usize = arg("limit").unwrap_or("20").parse().ok()?;
-    if term.trim().is_empty()
-        || !(1..=100).contains(&limit)
-        || arg("revision").is_some_and(|r| r != snapshot)
-        || matches!((req.since,req.until),(Some(a),Some(b)) if a>=b)
+    let limit = validate(req, term)?;
+    if arg("revision").is_some_and(|r| r != snapshot)
         || req
             .options
             .get("project")
@@ -179,34 +245,7 @@ pub fn search(
             return None;
         }
     }
-    if (out.more || offset != 0) && out.items.is_empty() {
-        return None;
-    }
-    let next = out
-        .more
-        .then(|| cursor(&scope, offset + out.items.len(), 0));
-    let mut gaps = vec![];
-    if out.unknown {
-        gaps.push(json!({"reason":"unknownTime"}))
-    }
-    if out.oversized {
-        gaps.push(json!({"reason":"locatorTooLarge"}))
-    }
-    if out.unavailable {
-        gaps.push(json!({"reason":"unreadableHistory"}))
-    }
-    let mut report = json!({"success":gaps.is_empty(),"data":{"items":out.items,"nextCursor":next,
-        "coverage":coverage,
-        "gaps":gaps,"timeCoverageIncomplete":out.unknown,"messageIndexDegraded":out.degraded}});
-    if !gaps.is_empty() {
-        report["error"] = if out.oversized {
-            json!("查询不完整，部分定位标识过长，已跳过这些命中。请查阅固定版本原文。")
-        } else {
-            json!("查询不完整，请核对归档及时间缺口，缺时间时可去掉时间条件重查。")
-        };
-        report["results"] = json!([{"projectId":sync,"success":false,"error":report["error"]}]);
-    }
-    Some(report)
+    out.finish(coverage, &scope, offset, Some(sync), "")
 }
 
 pub(super) struct Scan<'a> {

@@ -409,3 +409,157 @@ fn fixed_without_unrelated_source() {
     .unwrap();
     assert!(a.run(&read, 1).get("data").is_none());
 }
+
+// Native IDs don't normally reach the frame limit. Publish a synthetic
+// boundary fixture through Core, then query the same store through both clients.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn long_page() {
+    use macaron_core::{
+        assets::{Position, ReadFailure, Uploads},
+        backup,
+        capture::{History, Project, Verification, SOURCES},
+        identity::Device,
+        local::Local,
+        review_a::Decision,
+    };
+    struct Empty;
+    impl Uploads for Empty {
+        fn authorized(&self, _: &Position, _: &str) -> bool {
+            false
+        }
+        fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
+            unreachable!()
+        }
+    }
+    let tmp = Temp(rpc_temp());
+    let (m, s, p, sync) = Machine::new(&tmp.0.join("reader"));
+    drop(s);
+    let dir = m.home.join(".macaron");
+    let d = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
+    let policy = backup::sources::Policy::load(&dir).unwrap();
+    let branch = tmp.0.join("branch");
+    private_dir(&branch);
+    let mut local = Local::open(&branch).unwrap();
+    let names = ["a", "b", "c"].map(|prefix| format!("{prefix}{}", "z".repeat(30065)));
+    let huge = "h".repeat(40100);
+    for n in 0..16 {
+        let ids = if n == 0 {
+            vec![names[0].as_str(), &names[1], &names[2], huge.as_str()]
+        } else {
+            vec!["filler"]
+        };
+        let sample = Project {
+            metadata: json!({"id":p}),
+            requested_sources: SOURCES,
+            threads: ids
+                .iter()
+                .map(|id| {
+                    let msg = if **id == huge {
+                        "oversize".into()
+                    } else if n == 0 {
+                        "pagetest".into()
+                    } else {
+                        format!("other {n}")
+                    };
+                    let item = json!({"type":"agentMessage","id":"v","text":msg});
+                    History {
+                        raw_entries: None,
+                        verification: Verification::BidirectionalPages,
+                        archived: Some(false),
+                        metadata: json!({"id":id,"projectId":p}),
+                        turns: vec![json!({"id":"t","status":"completed","items":[item]})],
+                        entries: vec![vec![json!({"turnId":"t","item":item})]],
+                    }
+                })
+                .collect(),
+        };
+        let request = backup::Request {
+            scope: backup::Scope {
+                dataset: policy.dataset(),
+                device: d.source().id(),
+                sync_id: &sync,
+                native_project: text(&p),
+                threads: &ids,
+            },
+            device: &d,
+            destination: "synthetic",
+            comparison_key: &[17; 32],
+            snapshot: Uuid::new_v4(),
+            expected: (n > 0).then_some(n),
+        };
+        assert!(
+            backup::publish(
+                &mut local,
+                request,
+                &sample,
+                &mut Empty,
+                |_| false,
+                |_| Decision::Confirm
+            )
+            .unwrap()
+            .changed
+        );
+    }
+    drop(local);
+    for (file, data) in files(&branch) {
+        let path = m.store.join(file.file_name().unwrap());
+        if !path.exists() {
+            fs::write(&path, data).unwrap();
+            mode(&path, 0o600)
+        }
+    }
+    let ids = [sync];
+    let mut both = wire(&m, &m.store, &ids, false);
+    let q = both.call("Consent", json!({}));
+    assert_eq!(
+        both.call(
+            "Consent",
+            json!({"confirmation":q["confirmations"][0]["id"],"choice":"grant"})
+        )["data"]["offlineRead"],
+        "granted"
+    );
+    both.finish();
+    let mut w = wire(&m, &m.store, &ids, true);
+    let mut cli = Value::Null;
+    let mut rpc = Value::Null;
+    let mut seen = vec![];
+    for i in 0..3 {
+        let mut cmd = vec!["thread", "search", "pagetest", "--limit", "2"];
+        if let Some(token) = cli.as_str() {
+            cmd.extend(["--cursor", token]);
+        }
+        let r = m.run(&cmd, 0);
+        let mut page = w.call(
+            "thread/search",
+            json!({"searchTerm":"pagetest","limit":2,"cursor":rpc}),
+        );
+        assert!(r.to_string().len() < 65000 && page.to_string().len() < 65000);
+        assert_eq!(r["data"]["items"], page["data"]["items"]);
+        assert_eq!(page["data"]["coverage"].as_array().unwrap().len(), 16);
+        cli = r["data"]["nextCursor"].clone();
+        rpc = page["data"]["nextCursor"].clone();
+        let hits = page["data"]["items"].as_array_mut().unwrap();
+        seen.extend(hits.iter().map(|h| text(&h["threadId"]).to_string()));
+        if i == 0 {
+            assert_eq!(hits.len(), 1);
+            hits.push(hits[0].clone());
+            let full = page.to_string().len();
+            page["data"]["nextCursor"] = json!(text(&rpc).split_once(':').unwrap().0);
+            let short = page.to_string().len();
+            assert!(full >= 65000 && short < 65000, "{full} {short}");
+        }
+        assert_eq!(cli.is_null(), rpc.is_null());
+        if cli.is_null() {
+            break;
+        }
+    }
+    assert!(seen == names && rpc.is_null());
+    let gap = m.run(&["thread", "search", "oversize"], 1);
+    let failed = w.call("thread/search", json!({"searchTerm":"oversize"}));
+    assert_eq!(gap["data"], failed["data"]);
+    assert_eq!(failed["data"]["gaps"][0]["reason"], "locatorTooLarge");
+    assert_eq!(failed["success"], false);
+    assert!(failed["error"].is_string() && !failed.to_string().contains(&huge));
+    w.finish();
+}

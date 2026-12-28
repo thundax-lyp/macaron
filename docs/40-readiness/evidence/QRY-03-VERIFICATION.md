@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[请求内复用与完整分页](#32-2026-12-28-请求内复用与完整分页)复验授权、同版证明与长 ID 跨页读回。
+
 [授权共存与来源失联](#31-2026-12-28-授权共存与来源失联)复核 CLI 和 RPC 先后授权，以及无关来源失联时的固定版本读回。
 
 [双项目断源与撤权](#30-2026-12-28-双项目断源与撤权)在[整合基线](#29-2026-12-28-来源策略整合复验)上增加了明确授予的多项目阅读与只读检索。仅开发验证，未完成正式验收。
@@ -479,3 +481,25 @@ QRY-02-01、QRY-03-01/02、QRY-04-01，TEST-27、TEST-28 开发复验。沿用[�
 ### 最终复验
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0。267 通过、0 失败、104 忽略，5 个零执行目标同第 30 轮。第 30 轮的 pnpm test:extended 命令追加 offline::restore::qry03::fixed_without_unrelated_source，9 项通过、0 失败，encrypted::driver 关联记录不另计。双项目 5274 ms，失联 1545 ms。未跑其余专项、全量 CI 和正式验收。按同一基线忽略纯空白后生产 784、测试 579，合计 1363 行，含纯缩进共 1427 行。差额增加主要来自两种授权顺序和独立失联读回。
+
+## 32. 2026-12-28 请求内复用与完整分页
+
+macOS Local 开发验证。1508aa4 加本轮代码，补文档前 Git 树 f9b8504b3900251c2197945d8a02f797ad283853。隔离 CODEX_HOME、临时测试库、合成样本，原生会话仍只经官方 App Server。沿用第 31 轮环境。
+
+### 复用与授权核对
+
+- QRY-02-01、QRY-04-01。[单项目入口](../../../crates/macaron-core/src/backup/offline.rs)和[选版入口](../../../crates/macaron-core/src/backup/offline/query.rs)共用 branch、Readable::open 和 view。先取 SEL-03 Policy、逐项目许可、RPC 签发范围和请求交集，再构造可读快照与线程范围。[search_members](../../../crates/macaron-core/src/backup/published.rs)直接消费这次加载的快照。保留目录自身的完整性验证、发布引用检查和返回前策略与许可复核。未跨请求缓存。单项目列表沿用原有读页逻辑，固定目标允许跳过失联的无关来源，全范围查询不能漏掉应查来源。
+- QRY-03-01/02。[检索](../../../crates/macaron-core/src/backup/history/search.rs)与[聚合](../../../crates/macaron-core/src/backup/history/aggregate.rs)共用校验和 Results::finish。聚合先按会话分组，续页绑定成员与快照，按完整序列化结果回退整组并重算游标。单快照逐次命中保留独立定位预算。
+
+### 样本及断言
+
+- [Core 对照](../../../crates/macaron-core/tests/backup/search_groups.rs)同数据集同会话，跨设备 roots、cwd 不同但项目业务信息、会话元数据和可验证原文与媒体一致时合并位置。缺证明或不同原文遮盖成相同片段时分列 unknown。相同图片合并，换图后按摘要分列。带附件且无媒体索引时不凭记录摘要判同。
+- [long_page](../../../crates/macaron-cli/tests/projects/qry03.rs)通过 Core 发布构造 16 快照边界样本，RPC 确认后另起连接及 CLI 查询。limit=2，首页复制同尺寸命中，带完整游标达到或超过 65000 字节，去掉快照后缀则低于阈值。预期首页缩至一项，逐页 CLI 与 RPC 命中相同，完整结果均低于阈值，RPC 每页 coverage 长度 16，三个长 ID 顺序完整且无重复。单个超长定位返回 locatorTooLarge，CLI 退出 1，RPC 失败，未回显超长 ID。该边界样本不验证原生采集。
+
+### 复验结果
+
+首次 cargo check 报 E0659、E0505，未执行测试。明确 Result 类型并在移动目录前提取许可代次。定向 Core search_ 4 项、CLI long_page 1 项通过。补强旧媒体索引缺失保护后，根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。268 通过、0 失败、105 忽略，5 个零执行目标同第 30 轮。
+
+第 31 轮 pnpm test:extended 追加 offline::restore::qry03::long_page，10 项通过、0 失败，关联 driver 不重复计数。以上断言与预期一致。双项目断源、追加、附件与撤权读回 4751 ms，无关来源失联 1499 ms，长 ID 1765 ms。未跑其余专项、全量 CI 或正式验收。SYN-03 选主前后对照待后合入方复验。
+
+相对 f4141f2，crates 新增非空行忽略纯空白变更后生产 834、测试 814，分别超估算 254、194，共 1648 行。含缩进变更为 929、814，共 1743 行。差额来自多项目许可共存、来源复核、响应预算以及授权顺序、失联、长页和媒体对照。

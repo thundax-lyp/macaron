@@ -4,10 +4,66 @@ use super::*;
 use history::{Request, SearchSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
-struct Entry {
-    snapshot: Snapshot,
-    version: VersionRef,
-    epoch: Uuid,
+// Device selection and project permission are checked by the caller.
+// Keep one directory and its readable versions for this request only.
+pub(super) fn branch(
+    store: &Local,
+    dataset: &str,
+    device: Uuid,
+) -> std::result::Result<(String, crate::storage::Reference, Vec<Catalog>), Storage> {
+    let name = sources::reference(dataset, device);
+    let head = store.read_ref(&name)?;
+    let projects = directory::read(store, dataset, device, &head)
+        .map_err(|_| Storage::Denied)?
+        .projects;
+    Ok((name, head, projects))
+}
+
+pub(super) struct Readable {
+    catalog: Catalog,
+    device: Uuid,
+    versions: Vec<(VersionRef, Snapshot)>,
+}
+impl Readable {
+    pub(super) fn open(
+        store: &Local,
+        dataset: &str,
+        device: Uuid,
+        catalog: Catalog,
+        filter: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let mut versions = vec![];
+        for version in catalog.versions.iter().filter(|v| filter(&v.snapshot)) {
+            let snapshot = load(store, &catalog.scope(dataset, device), version).ok()?;
+            if project_readable(store, &snapshot, &version.snapshot) {
+                versions.push((version.clone(), snapshot));
+            }
+        }
+        Some(Self {
+            catalog,
+            device,
+            versions,
+        })
+    }
+    pub(super) fn threads(&self) -> Vec<&str> {
+        self.versions
+            .iter()
+            .flat_map(|(_, s)| s.members.iter().map(|m| m.thread.as_str()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    pub(super) fn view<'a>(
+        &'a self,
+        store: &'a Local,
+        dataset: &'a str,
+        threads: &'a [&'a str],
+        current: &'a dyn Fn() -> bool,
+    ) -> published::Published<'a> {
+        let mut scope = self.catalog.scope(dataset, self.device);
+        scope.threads = threads;
+        published::Published::new(store, scope, threads, current).restricted(&self.versions)
+    }
 }
 
 fn selected<T>(
@@ -81,103 +137,66 @@ fn selected<T>(
     let key = serde_json::to_vec(&(&scope_key, policy.reading_sources().1, &from, rpc)).ok()?;
     let query_epoch = Uuid::from_bytes(Sha256::digest(key)[..16].try_into().ok()?);
     for device in grants.keys().map(|k| k.0).collect::<Peers>() {
-        let name = sources::reference(dataset, device);
-        let head = match store.read_ref(&name) {
-            Ok(h) => h,
+        let (name, head, catalogs) = match branch(&store, dataset, device) {
+            Ok(value) => value,
             Err(_) if fixed.is_some() => continue,
             Err(Storage::Missing) if device == own => continue,
-            _ => return None,
-        };
-        // For a fixed lookup only a directory containing the requested
-        // version participates in the read. A missing target still fails.
-        let branch = match directory::read(&store, dataset, device, &head) {
-            Ok(branch) => branch,
-            Err(_) if fixed.is_some() => continue,
             Err(_) => return None,
         };
         let start = entries.len();
-        for catalog in branch.projects {
+        for catalog in catalogs {
             let Some(grant) = grants.get(&(device, catalog.sync_id.as_str())) else {
                 continue;
             };
             if device == own && grant.scope["project"]["nativeProject"] != catalog.native_project {
                 return None;
             }
-            for version in &catalog.versions {
-                if fixed.is_some_and(|s| s != version.snapshot)
-                    || wanted
-                        .as_ref()
-                        .is_some_and(|w| !w.contains(version.snapshot.as_str()))
-                {
-                    continue;
-                }
-                let snapshot = load(&store, &catalog.scope(dataset, device), version).ok()?;
-                if !project_readable(&store, &snapshot, &version.snapshot) {
-                    continue;
-                }
-                if snapshot.members.is_empty() && snapshot.skipped == 0 {
-                    continue;
-                }
+            let grant_epoch = grant.epoch;
+            let group = Readable::open(&store, dataset, device, catalog, |id| {
+                fixed.is_none_or(|s| s == id) && wanted.as_ref().is_none_or(|w| w.contains(id))
+            })?;
+            for (version, _) in &group.versions {
                 if !found.insert(version.snapshot.clone()) {
                     return None;
                 }
+            }
+            if !group.versions.is_empty() {
                 let epoch = if fixed.is_some() && device == own {
-                    grant.epoch
+                    grant_epoch
                 } else {
                     query_epoch
                 };
-                entries.push(Entry {
-                    snapshot,
-                    version: version.clone(),
-                    epoch,
-                });
+                entries.push((group, epoch));
             }
         }
         if fixed.is_none() || start != entries.len() {
             heads.insert(name, head);
         }
     }
-    entries.sort_by(|a, b| a.version.snapshot.cmp(&b.version.snapshot));
     let current = || {
         heads
             .iter()
             .all(|(name, h)| store.read_ref(name).as_ref().ok() == Some(h))
     };
-    let threads: Vec<Vec<_>> = entries
-        .iter()
-        .map(|e| {
-            e.snapshot
-                .members
-                .iter()
-                .map(|m| m.thread.as_str())
-                .collect()
-        })
-        .collect();
+    let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
     let views: Vec<_> = entries
         .iter()
         .zip(&threads)
-        .map(|(e, ids)| {
-            let s = &e.snapshot;
-            let scope = Scope {
-                dataset,
-                device: s.origin.id(),
-                sync_id: &s.sync_id,
-                native_project: &s.native_project,
-                threads: ids,
-            };
-            published::Published::new(&store, scope, ids, &current)
-                .restricted(std::slice::from_ref(&e.version))
-        })
+        .map(|((g, _), ids)| g.view(&store, dataset, ids, &current))
         .collect();
-    let pins: Vec<_> = entries
-        .iter()
-        .zip(&views)
-        .map(|(e, view)| SearchSnapshot {
-            view,
-            snapshot: &e.version.snapshot,
-            epoch: e.epoch,
-        })
-        .collect();
+    let mut pins = vec![];
+    for ((g, epoch), view) in entries.iter().zip(&views) {
+        for (v, s) in &g.versions {
+            if !s.members.is_empty() || s.skipped != 0 {
+                pins.push(SearchSnapshot {
+                    view,
+                    snapshot: &v.snapshot,
+                    epoch: *epoch,
+                });
+            }
+        }
+    }
+    pins.sort_by_key(|p| p.snapshot);
     let result = render(&pins)?;
     (current() && policy.current(dir) && State::load(dir, None).as_ref() == Some(&state))
         .then_some(result)
@@ -187,29 +206,13 @@ pub fn search(dir: &Path, rpc: Option<&[&str]>, req: &Request) -> Option<Value> 
     selected(dir, rpc, req, None, |pins| {
         let mut options = req.options.clone();
         options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
-        let list = pins
-            .iter()
-            .map(|p| p.snapshot)
-            .collect::<Vec<_>>()
-            .join(",");
-        if let Some(c) = options.get_mut("cursor") {
-            let (token, pinned) = c.first()?.split_once(':')?;
-            if pinned != list {
-                return None;
-            }
-            *c = vec![token];
-        }
-        let mut result = history::search_snapshots(
+        history::search_snapshots(
             &Request {
                 options: &options,
                 ..*req
             },
             pins,
-        )?;
-        if let Some(next) = result["data"]["nextCursor"].as_str() {
-            result["data"]["nextCursor"] = json!(format!("{next}:{list}"));
-        }
-        (result.to_string().len() < 65000).then_some(result)
+        )
     })
 }
 

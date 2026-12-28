@@ -404,33 +404,18 @@ pub fn read_project(
     let sync = project["syncId"].as_str()?;
     let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
     let store = Local::repository(Path::new(c["target"].as_str()?), dir)?;
-    let mut scope = Scope {
-        dataset: c["dataset"].as_str()?,
-        device,
-        sync_id: sync,
-        native_project: project["nativeProject"].as_str()?,
-        threads: &[],
-    };
-    let mut ids = std::collections::BTreeSet::new();
-    let local = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
-    let name = local.namespace(scope.dataset).ok()?.device_ref();
-    let head = store.read_ref(&name).ok()?;
-    let mut allowed = Vec::new();
-    for version in catalog_at(&store, &scope, &head).ok()?.versions {
-        let snapshot = load(&store, &scope, &version).ok()?;
-        let permitted = project_readable(&store, &snapshot, &version.snapshot);
-        if permitted {
-            ids.extend(snapshot.members.into_iter().map(|m| m.thread));
-            allowed.push(version);
-        }
-    }
-    let threads: Vec<_> = ids.iter().map(String::as_str).collect();
-    scope.threads = &threads;
+    let dataset = c["dataset"].as_str()?;
+    let (name, head, catalogs) = query::branch(&store, dataset, device).ok()?;
+    let catalog = catalogs
+        .into_iter()
+        .find(|c| c.sync_id == sync && project["nativeProject"] == c.native_project)?;
+    let readable = query::Readable::open(&store, dataset, device, catalog, |_| true)?;
+    let threads = readable.threads();
     let current = || {
         State::load(dir, Some(sync)).as_ref() == Some(&s)
             && store.read_ref(&name).ok().as_ref() == Some(&head)
     };
-    let view = published::Published::new(&store, scope, &threads, &current).restricted(&allowed);
+    let view = readable.view(&store, dataset, &threads, &current);
     let config = json!({"target":format!("{}:{}",c["target"],s.epoch),"syncId":sync});
     let report = render(&view, &config, device, s.epoch)?;
     current().then_some(report)

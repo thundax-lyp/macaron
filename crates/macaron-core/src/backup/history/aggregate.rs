@@ -62,14 +62,11 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
             .get(k)
             .and_then(|values| values.first().copied())
     };
-    let limit = arg("limit").unwrap_or("20").parse().ok()?;
-    if term.trim().is_empty()
-        || !(1..=100).contains(&limit)
-        || matches!((req.since,req.until),(Some(a),Some(b)) if a>=b)
-        || req
-            .options
-            .keys()
-            .any(|k| !matches!(*k, "limit" | "cursor" | "project" | "since" | "until"))
+    let limit = search::validate(req, term)?;
+    if req
+        .options
+        .keys()
+        .any(|k| !matches!(*k, "limit" | "cursor" | "project" | "since" | "until"))
     {
         return None;
     }
@@ -91,10 +88,13 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
     if ordered.is_empty() {
         return None;
     }
+    let mut snapshots = ordered.keys().map(|k| k.2).collect::<Vec<_>>();
+    snapshots.sort_unstable();
+    let suffix = format!(":{}", snapshots.join(","));
     let mut groups = Groups::default();
     let mut out = Results {
         limit,
-        budget: 48000,
+        budget: 64999,
         ..Default::default()
     };
     let mut coverage = vec![];
@@ -126,15 +126,12 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
     ]);
     let offset = match arg("cursor") {
         None => 0,
-        Some(token) => match position(&scope, token)? {
+        Some(token) => match position(&scope, token.strip_suffix(&suffix)?)? {
             (i, 0) if i > 0 => i,
             _ => return None,
         },
     };
     out.skip = offset;
-    out.budget = out
-        .budget
-        .min(63000usize.checked_sub(serde_json::to_vec(&coverage).ok()?.len())?);
     for group in groups.0.into_values() {
         // Do not split a thread or silently skip some of its versions.
         if group.row.to_string().len() > out.budget {
@@ -145,26 +142,5 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
             break;
         }
     }
-    if offset > 0 && out.items.is_empty() {
-        return None;
-    }
-    let next = out
-        .more
-        .then(|| cursor(&scope, offset + out.items.len(), 0));
-    let mut gaps = vec![];
-    for (missing, reason) in [
-        (out.unknown, "unknownTime"),
-        (out.unavailable, "unreadableHistory"),
-        (out.oversized, "locatorTooLarge"),
-    ] {
-        if missing {
-            gaps.push(json!({"reason":reason}));
-        }
-    }
-    let mut report = json!({"success":gaps.is_empty(),"data":{"items":out.items,"nextCursor":next,
-        "coverage":coverage,"gaps":gaps,"timeCoverageIncomplete":out.unknown,"messageIndexDegraded":out.degraded}});
-    if !gaps.is_empty() {
-        report["error"] = json!("查询不完整，请核对归档及查询范围。");
-    }
-    Some(report)
+    out.finish(Value::Array(coverage), &scope, offset, None, &suffix)
 }
