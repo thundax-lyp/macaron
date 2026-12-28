@@ -40,6 +40,7 @@ fn stage(e: &Endpoint, id: Uuid, value: &[u8]) -> Store {
     s
 }
 #[test]
+#[ignore = "pnpm test:extended --backend s3"]
 fn namespace() {
     for prefix in [
         "../foo",

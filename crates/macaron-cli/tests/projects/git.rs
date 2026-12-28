@@ -216,6 +216,7 @@ fn git_restore() {
 }
 
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn setup_rechecks_before_writing() {
     let (dir, url) = bare();
     let base = Temp(

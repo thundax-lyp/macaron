@@ -54,6 +54,7 @@ fn stage(e: &Endpoint, id: Uuid, data: &[u8]) -> GitStore {
     g
 }
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn competing_push_and_lost_reply() {
     let (dir, e) = bare();
     init(&e);
@@ -100,6 +101,7 @@ fn competing_push_and_lost_reply() {
     assert_eq!(server(&dir, &["rev-list", "--count", "main"]), "3");
 }
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn deleted_branch_and_pointer_are_not_published() {
     let (dir, e) = bare();
     init(&e);
@@ -119,6 +121,7 @@ fn deleted_branch_and_pointer_are_not_published() {
     assert_eq!(server(&dir, &["for-each-ref"]), "");
 }
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn unknown_nonempty_or_unsafe_target_is_not_empty() {
     let (dir, e) = bare();
     let tree = server(&dir, &["mktree"]);
@@ -138,6 +141,7 @@ fn unknown_nonempty_or_unsafe_target_is_not_empty() {
 // All three hosts: the same synthetic bearer is accepted, then revoked by
 // the loopback service. A cached checkout cannot prove a fresh authorization.
 #[test]
+#[ignore = "pnpm test:extended --backend git"]
 fn revoked_http_read() {
     use std::{
         io::{BufRead, BufReader},
