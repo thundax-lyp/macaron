@@ -520,6 +520,7 @@ struct Plan<'a> {
     unknown_owner: bool,
     prior: BTreeMap<String, String>,
     moves: BTreeMap<String, String>,
+    observed_owners: BTreeMap<String, Option<String>>,
     bindings: BTreeMap<String, Value>,
     actions: Vec<Value>,
     failures: Vec<Value>,
@@ -654,6 +655,12 @@ impl Plan<'_> {
         let (local, blocked) = if let Some(b) = binding {
             let p = live(client, dir, source, self.policy, b)?;
             let rows = observed(&p)?;
+            for thread in rows.keys() {
+                self.observed_owners
+                    .entry(thread.clone())
+                    .and_modify(|owner| *owner = None)
+                    .or_insert_with(|| Some(sync.into()));
+            }
             let blocked = dependencies(client, dir, &p, self.policy.dataset())?;
             if let Some(old) = prior_info {
                 let current = ProjectInfo {
@@ -755,6 +762,7 @@ pub fn preview<T: Transport>(
         unknown_owner: false,
         prior: BTreeMap::new(),
         moves: BTreeMap::new(),
+        observed_owners: BTreeMap::new(),
         bindings: BTreeMap::new(),
         actions: vec![],
         failures: vec![],
@@ -820,6 +828,19 @@ pub fn preview<T: Transport>(
                 .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
         }
     }
+    // A move between two individually consistent captures can make a
+    // first-time member appear twice. Never disclose a newly observed target.
+    let mut unstable = BTreeSet::new();
+    for (thread, owner) in &plan.observed_owners {
+        let stable = owner
+            .as_ref()
+            .and_then(|id| plan.bindings.get(id))
+            .and_then(|b| client.moved_from(thread, b["nativeProject"].as_str()?))
+            == Some(false);
+        if !stable {
+            unstable.insert(thread.clone());
+        }
+    }
     if !policy.current(dir)
         || settings
             != Settings::open(&dir.join("identity"), policy.dataset(), &[])
@@ -834,6 +855,9 @@ pub fn preview<T: Transport>(
         let Some(thread) = row["threadId"].as_str() else {
             return true;
         };
+        if unstable.contains(thread) {
+            return false;
+        }
         let Some(target) = plan.moves.get(thread) else {
             return true;
         };
@@ -845,6 +869,10 @@ pub fn preview<T: Transport>(
         row["reason"] = json!(if both { "moveReview" } else { "moveNeedsBoth" });
         true
     });
+    for thread in unstable {
+        plan.actions
+            .push(json!({"threadId":thread,"action":"pause","reason":"ownershipUnknown"}));
+    }
     let ok = plan.failures.is_empty();
     plan.actions.extend(plan.failures);
     let pending: Vec<_> = known.difference(&policy.state.authorized).collect();

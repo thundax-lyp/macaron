@@ -910,3 +910,106 @@ fn project_rename() {
     assert_eq!(preview(&m, &select, 0)["changed"], 0);
     assert!(after == files(&m.store) && threads == m.host_threads());
 }
+
+// Forward every request to the real isolated App Server. The fixture performs
+// exactly one independent move just before collection of the second project.
+struct Between {
+    captures: std::rc::Rc<std::cell::Cell<usize>>,
+    actor: StdioServer,
+    server: StdioServer,
+    change: Option<Value>,
+}
+impl Transport for Between {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, frame: Value) -> std::io::Result<()> {
+        if frame["method"] == "thread/attachment/list" {
+            self.captures.set(self.captures.get() + 1);
+            if let Some(change) = self.change.take() {
+                rpc(&mut self.actor, 90001, "thread/metadata/update", change);
+            }
+        }
+        self.server.send(frame)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.server.receive()
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.server.take_frame()
+    }
+    fn close(&mut self) {
+        self.server.close()
+    }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn first_move() {
+    use macaron_core::{
+        backup::sources,
+        local::{try_directory_lock, LockMode},
+        provider::Client,
+    };
+    let tmp = Temp(rpc_temp());
+    for outside in [false, true] {
+        let (m, mut host, p, sync) = Machine::new(&tmp.0.join(outside.to_string()));
+        let (q, next, path) = scope::bind(&m, &mut host, 20);
+        let (hidden, unselected, _) = scope::bind(&m, &mut host, 30);
+        let mut pair = [(sync, p, m.root.clone()), (next, q, path)];
+        pair.sort_by(|a, b| a.0.cmp(&b.0));
+        let [(old, first, root), (new, second, _)] = pair;
+        let id = scope::add(&mut host, 40, &root, &first);
+        drop(host);
+        let before = files(&m.store);
+        let state = macaron_state(config(&m), false);
+        let threads = m.host_threads();
+        let args = ["--project", &old, "--project", &new];
+        let stable = preview(&m, &args, 0);
+        assert_eq!(stable["changed"], 1);
+        let target = if outside { &hidden } else { &second };
+        let captures = std::rc::Rc::new(std::cell::Cell::new(0));
+        let adapter = Between {
+            captures: captures.clone(),
+            actor: m.start(),
+            server: StdioServer::spawn(&m.program, &m.host).unwrap(),
+            change: Some(json!({"threadId":id,"projectId":target})),
+        };
+        let dir = config(&m);
+        let report = {
+            let _lock = try_directory_lock(&dir, LockMode::Shared).unwrap();
+            sources::preview(&dir, &m.host, Some(&[&old, &new]), None, || {
+                Client::connect_capture(adapter).ok()
+            })
+            .unwrap()
+        };
+        assert_eq!(captures.get(), if outside { 1 } else { 2 });
+        assert_eq!(report["success"], true, "{:?}", report["data"]["actions"]);
+        let data = &report["data"];
+        assert_eq!(data["changed"], 0);
+        assert_eq!(data["threads"], 1);
+        assert_eq!(data["skipped"], 1);
+        assert!(data["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| *r == json!({"threadId":id,"action":"pause","reason":"ownershipUnknown"})));
+        for value in [&unselected, text(&hidden)] {
+            assert!(!report.to_string().contains(value));
+        }
+        let mut host = m.start();
+        let row = rpc(
+            &mut host,
+            5,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+        );
+        assert_eq!(row["thread"]["projectId"], *target);
+        drop(host);
+        assert!(
+            threads == m.host_threads()
+                && state == macaron_state(config(&m), false)
+                && before == files(&m.store)
+        );
+    }
+}

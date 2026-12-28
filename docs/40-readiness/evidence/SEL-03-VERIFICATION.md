@@ -154,3 +154,13 @@ Rust 和 TypeScript 检查、构建、测试均退出 0。Rust 259 通过（含�
 扩展 source_switch，切换后直接运行 `macaron sync --dry-run`。预期与实测均退出 1，标准错误为空，标准输出仅为“同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。”未出现空范围或会话内容。JSON、RPC、切回后的正常结果、配置与 Local 文件以及两侧原生会话独立读回均同第 9 轮。
 
 Rust 和 TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、97 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 19 通过、0 失败、0 忽略、64 过滤。限制同第 9 轮。相对 3440646 新增生产 1203 行（超估算 73 行）、测试 921 行，共 2124 行。
+
+## 11. 2026-12-28 首次预演并发移动复验
+
+第七轮静态自审发现 3301612 首次采集同一会话可能在两个项目重复拟发布。SEL-03、SYN-01 沿用第 6 轮隔离及命令。crates 树 `2f1ca7163810764002beff329f751b3d17d9c101`，CLI 与 projects 程序 SHA-256 分别为 `3a6a34eb59c16fd22c841bb69b85b4d391a2d81318d89360bacc881982be06cf`、`13740e9e36fd8d5bd0e2974fa022bb0b046235923c93a7ace03de8f5769cc99b`。
+
+在 crates 以 `cargo test --locked -p macaron-cli --test projects -- sel03::first_move sel03::source_switch sel03::project_moves --ignored --test-threads=1` 调试合成样本。初版 2 通过、1 失败、81 过滤。单跑 first_move 换独立连接后仍 1 失败、83 过滤，目标项目开始采集后才移动触发 observationFailed。改为在第一项采集后的附件查询时由独立连接执行唯一一次 thread/metadata/update，单跑 1 通过、83 过滤。最终加入附件查询计数后执行第 6 轮全部命令。
+
+- 首次备份前，稳定归属下 CLI 预演两个项目仅拟变更 1 项。Core 预演经官方 RPC 真实采集，在两个项目之间分别移动到所选第二项目或未选第三项目。两例按预期分别观察到 2 和 1 次附件查询，均 success=true、threads=1、skipped=1、changed=0，仅一条会话暂停 ownershipUnknown，不含第三项目的同步 ID 或原生 ID。
+- 使用新连接 thread/read 确认归属只发生样本指定的移动，独立读回原生会话 ID 与归档状态、配置和仓库内容均无变化。归属复核不保证原生跨项目原子快照，正式执行仍须重查。
+- Rust、TS 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、98 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 20 通过、0 失败、0 忽略、64 过滤。其余限制同第 9 轮。相对 3440646 新增生产 1231 行（超估算 101 行）、测试 1024 行，共 2255 行。
