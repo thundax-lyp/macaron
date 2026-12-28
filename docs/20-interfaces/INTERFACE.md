@@ -121,7 +121,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 [DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用[本机配置与绑定](#本机配置与绑定开发子集)的环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询和 RestorePreview，Both 兼有两者，可答复附带的阅读申请或单独调用 Consent。Publish 不产生、替换、取消或消费阅读问题。旧许可和 CLI 单独授权不开放 RPC。用户明确选择 grant 后，许可覆盖 CLI 和获授权的本机数据 RPC。CLI revoke 同时撤销两者。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
 
-来源管理与预演分开签发。Access::Sources 授予指定数据集的本机来源管理权，影响该数据集的全部项目。Access::SyncPreview 仅允许预演绑定项目。来源管理问题、保存回执或同步预演无法装入一帧时拒绝，改用 CLI。原有权限不包含这两项，两种新权限也不能执行 Backup、Consent 或历史查询。
+来源管理与预演分开签发。Access::Sources 授予指定数据集的本机来源管理权，影响该数据集的全部项目。Access::SyncPreview 仅允许预演绑定项目。签发给保留 ID default 时固定本机来源策略与存储目标，每次调用复核，变化后须重新签发。不扩展其他权限对 Default 的访问。来源管理问题、保存回执或同步预演无法装入一帧时拒绝，改用 CLI。原有权限不包含这两项，两种新权限也不能执行 Backup、Consent 或历史查询。
 
 首帧 Initialize 传数字 version=1，结果回显 version。以下每次请求必传字符串 project，值为绑定的 syncId，除表中另有说明外其他 ID 和选项也用字符串。除握手外，result 沿用 CLI 的 success、data 及适用时的 error、results、confirmations，不含 CLI 外层 schemaVersion。一次连接最多一个待确认计划。
 

@@ -127,3 +127,11 @@ cargo test --locked -p macaron-cli --test projects -- sel03 data_rpc::independen
 扩展 archived_and_broken_in_both_orders。两个已授权来源轮流缺失分支引用，另一方分别为已归档、完成标记缺失。预期并实测四次 sync --dry-run --project default 均退出 1，缺失分支的设备返回 sourceUnavailable，另一设备分别返回 incompleteOrArchived 或 observationFailed，两行均为 pause，changed=0。逐次独立比对配置和 Local 仓库文件内容均未变化，恢复故障样本后仓库与原样本一致，本机会话仍为空。
 
 Rust 和 TypeScript 检查、构建、测试均退出 0。Rust 259 通过（含子进程 1 项），0 失败、96 忽略、5 个零测试目标。TypeScript 31 通过、0 失败、Chromium 跳过 1 项。第 6 轮串行专项 18 通过、0 失败、0 忽略、64 过滤。其余断言与限制同第 6 轮，未执行正式同步或产品验收。
+
+## 8. 2026-12-28 显式来源与业务 RPC 复验
+
+第四轮静态自审发现 a045cb1 在显式选择时提前拒绝分支缺失的已授权 UUID。SEL-03 沿用第 6 轮环境、命令与第 7 轮混合故障样本。初修 crates 树 `2db2a970699a65ef68e675a1fcacb7de2c8afc7b` 的常规 Rust、TS 检查构建测试通过，专项 17 通过、1 失败、64 过滤。显式 CLI 已与默认结果一致，但 archived_and_broken_in_both_orders 为 default 签发 SyncPreview 时被既有 Binding::pin 拒绝（PermissionDenied）。未放宽既有 Binding，改为仅此预演权限单独固定 Default 策略及目标。
+
+最终 crates 树 `04ae654af6b2903405b4bb15c34e719c36711f8b`，CLI 与 projects 程序 SHA-256 分别为 `1a161225a96c709ee61b700927bcb51bffbcbc84c2f7601490eb8382a391bed5`、`4dc3918d827abb0d03950e9bc508b7fb92fbe45662618fa5d0a86e4ca728ee3e`。在 crates 运行 `cargo test --locked -p macaron-cli --test projects archived_and_broken -- --ignored --test-threads=1`，1 通过、81 过滤。重新运行第 6 轮全部命令。Rust 和 TS 检查、构建、测试退出 0，Rust 259 通过（含子进程 1）、0 失败、96 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 18 通过、0 失败、0 忽略、64 过滤。
+
+预期与实测一致。四组故障各追加两次 --from 指定两个 UUID 的 CLI 调用及同一项目 SyncPreview 的 sourceDeviceIds 数组调用。CLI 退出 1，RPC success=false，data 均等于第 7 轮默认选择结果，逐设备保留 sourceUnavailable 和 incompleteOrArchived 或 observationFailed，changed=0。独立读回配置和仓库文件内容未变，官方 RPC 读回本机会话仍为空。Default 预演连接调用 Sources 被关闭，独立连接在排除一台设备后再调用预演被拒绝。限制沿用第 6 轮。相对 3440646 新增生产 1134 行（超估算 4 行）、测试 863 行，共 1997 行。

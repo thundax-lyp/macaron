@@ -1,6 +1,6 @@
 //! Native-only issuance. No wire method upgrades a configuration connection.
 use super::*;
-use macaron_core::backup::{formal::Selection, history, offline::Binding};
+use macaron_core::backup::{formal::Selection, history, offline::Binding, sources::Policy};
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
@@ -11,13 +11,25 @@ pub enum Access {
     SyncPreview,
     Sources,
 }
+enum Issued {
+    Project(Binding),
+    DefaultPreview(Box<Policy>),
+}
+impl Issued {
+    fn project(&self) -> Option<&Binding> {
+        match self {
+            Self::Project(binding) => Some(binding),
+            Self::DefaultPreview(_) => None,
+        }
+    }
+}
 pub struct DataServer {
     listener: TcpListener,
     session: Session,
     parent: Parent,
     local: Local,
     project: String,
-    binding: Binding,
+    binding: Issued,
     expires: Instant,
     access: Access,
 }
@@ -120,8 +132,15 @@ impl DataServer {
         access: Access,
         lifetime: Duration,
     ) -> io::Result<(Self, SocketAddr, String)> {
-        let binding = Binding::pin(&local.home.join(".macaron"), &project, &local.target)
-            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let dir = local.home.join(".macaron");
+        let binding = if matches!(access, Access::SyncPreview) && project == "default" {
+            Policy::pin_default_preview(&dir, &local.target)
+                .map(Box::new)
+                .map(Issued::DefaultPreview)
+        } else {
+            Binding::pin(&dir, &project, &local.target).map(Issued::Project)
+        }
+        .ok_or(io::ErrorKind::PermissionDenied)?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let token = random()?;
@@ -213,7 +232,10 @@ impl DataServer {
                     };
                     lock = Some(try_directory_lock(&dir, mode)?);
                 }
-                self.binding.check(&dir, &self.project)?;
+                match &self.binding {
+                    Issued::Project(b) => b.check(&dir, &self.project)?,
+                    Issued::DefaultPreview(p) => p.current(&dir).then_some(())?,
+                }
                 if method == "Initialize" {
                     let hello: Hello = serde_json::from_str(msg.params.get()).ok()?;
                     ready = hello.version == 1;
@@ -288,7 +310,7 @@ impl DataServer {
                         map: &map,
                     }
                     .rpc_preview(
-                        &self.binding,
+                        self.binding.project()?,
                         p.limit.unwrap_or(20),
                         p.cursor.as_deref(),
                         || local.client().ok(),
@@ -304,14 +326,17 @@ impl DataServer {
                     }
                     return match (c.confirmation, c.choice) {
                         (None, None) if consent.is_none() => {
-                            let q = self.binding.consent(&dir, &self.project, None)?;
+                            let q = self.binding.project()?.consent(&dir, &self.project, None)?;
                             consent = Some(q["confirmations"][0]["id"].as_str()?.into());
                             Some(q)
                         }
                         (Some(id), Some(choice)) if consent.as_ref() == Some(&id) => {
                             consent = None;
-                            self.binding
-                                .consent(&dir, &self.project, Some((&id, &choice)))
+                            self.binding.project()?.consent(
+                                &dir,
+                                &self.project,
+                                Some((&id, &choice)),
+                            )
                         }
                         _ => None,
                     };
@@ -346,7 +371,7 @@ impl DataServer {
                 if b.project != self.project {
                     return None;
                 }
-                return self.binding.batch(dir, &self.project, &b.batch);
+                return self.binding.project()?.batch(dir, &self.project, &b.batch);
             }
             "Backup" => {
                 let project: Project = serde_json::from_str(params).ok()?;
@@ -387,7 +412,7 @@ impl DataServer {
             || local.client().ok(),
             &answers,
             None,
-            Some(&self.binding),
+            Some(self.binding.project()?),
             matches!(self.access, Access::Both),
         )?;
         if let Some(q) = report.get_mut("confirmations") {
@@ -435,6 +460,7 @@ impl DataServer {
             until: None,
         };
         self.binding
+            .project()?
             .read(dir, &self.project, |view, c, device, epoch| {
                 if c["syncId"] != self.project {
                     return None;

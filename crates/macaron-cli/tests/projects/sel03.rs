@@ -704,7 +704,28 @@ fn archived_and_broken_in_both_orders() {
                 fs::remove_file(marker).unwrap();
             }
             let before = files(&a.store);
+            let state = macaron_state(config(&a), false);
             let report = preview(&a, &opts, 1);
+            let explicit = preview(
+                &a,
+                &[
+                    "--project",
+                    "default",
+                    "--from",
+                    text(missing),
+                    "--from",
+                    text(other),
+                ],
+                1,
+            );
+            assert_eq!(explicit, report);
+            let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+            let response = w.call("SyncPreview", json!({"sourceDeviceIds":[missing,other]}));
+            w.finish();
+            assert_eq!(response["success"], false);
+            assert_eq!(response["data"], report);
+            assert!(state == macaron_state(config(&a), false));
+            assert!(a.host_threads().is_empty());
             assert_eq!(report["changed"], 0);
             let rows = report["actions"].as_array().unwrap();
             for (device, why) in [(missing, "sourceUnavailable"), (other, reason)] {
@@ -720,6 +741,13 @@ fn archived_and_broken_in_both_orders() {
         }
     }
     assert!(all == files(&a.store) && a.host_threads().is_empty());
+    let mut denied = wire(&a, &a.store, "default", Access::SyncPreview);
+    assert!(denied.call("Sources", json!({})).is_null());
+    denied.finish();
+    let mut stale = wire(&a, &a.store, "default", Access::SyncPreview);
+    a.confirm(&["setup", "--exclude-device", text(&peers[0].0)], "save");
+    assert_eq!(stale.call("SyncPreview", json!({})), false);
+    stale.finish();
 }
 
 #[test]

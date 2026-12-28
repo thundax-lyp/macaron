@@ -108,6 +108,10 @@ impl Policy {
     pub fn device(&self) -> Uuid {
         self.own
     }
+    pub fn pin_default_preview(dir: &Path, target: &Path) -> Option<Self> {
+        let policy = Self::load(dir)?;
+        (policy.root()? == target).then_some(policy)
+    }
     fn root(&self) -> Option<&Path> {
         Some(Path::new(self.scope["setup"]["target"].as_str()?))
     }
@@ -287,12 +291,7 @@ fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directo
     let head = store.read_ref(&reference(policy.dataset(), id)).ok()?;
     directory::preview(store, policy.dataset(), id, &head).ok()
 }
-fn resolve(
-    policy: &Policy,
-    store: &Local,
-    known: &Devices,
-    from: Option<&[&str]>,
-) -> Option<Devices> {
+fn resolve(policy: &Policy, store: &Local, from: Option<&[&str]>) -> Option<Devices> {
     let eligible: Devices = policy
         .state
         .authorized
@@ -325,7 +324,7 @@ fn resolve(
             }
             *matches.first()?
         };
-        if !eligible.contains(&id) || !known.contains(&id) {
+        if !eligible.contains(&id) {
             return None;
         }
         chosen.insert(id);
@@ -736,7 +735,7 @@ pub fn preview<T: Transport>(
     let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
     let store = Local::repository(policy.root()?, dir)?;
     let known = policy.discovered(&store)?;
-    let selected = resolve(&policy, &store, &known, from)?;
+    let selected = resolve(&policy, &store, from)?;
     let mut plan = Plan {
         store: &store,
         policy: &policy,
