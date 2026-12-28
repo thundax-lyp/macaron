@@ -701,6 +701,18 @@ impl Plan<'_> {
         for (thread, seen) in versions {
             let (action, reason) = if blocked.contains(&thread) {
                 ("pause", "dependencyReview")
+            } else if bound
+                && !local.contains_key(&thread)
+                && self.prior.get(&thread).is_some_and(|p| p == sync)
+            {
+                let native = binding?["nativeProject"].as_str()?;
+                (
+                    "pause",
+                    match client.moved_from(&thread, native) {
+                        Some(true) => "moveNeedsBoth",
+                        _ => "ownershipUnknown",
+                    },
+                )
             } else if self.unknown_owner
                 && local.contains_key(&thread)
                 && !self.prior.contains_key(&thread)
@@ -768,6 +780,20 @@ pub fn preview<T: Transport>(
         } else {
             plan.failures
                 .push(json!({"device":id,"reason":"sourceUnavailable","action":"pause"}))
+        }
+    }
+    if let Some(saved) = plan.branches.get(&policy.own).and_then(|d| d.source_tag) {
+        let key = crate::setup::comparison_key(
+            dir,
+            crate::local::effective_uid(),
+            false,
+            &policy.scope["setup"],
+        )?;
+        let stamp = crate::local::checks::fingerprint(source).ok()?;
+        if saved != formal::source_tag(&key, policy.dataset(), policy.own, &stamp)? {
+            return Some(
+                json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":1,"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":[{"action":"pause","reason":"sourceMismatch"}]}}),
+            );
         }
     }
     let client = connect()?;

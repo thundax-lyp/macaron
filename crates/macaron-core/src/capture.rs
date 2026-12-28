@@ -611,6 +611,31 @@ impl<T: Transport> Client<T> {
         }
         self.observed(project, authorize)
     }
+    // Only query the original member's assignment, never its target history.
+    pub(crate) fn moved_from(&self, thread: &str, prior: &str) -> Option<bool> {
+        let mut rows = Vec::new();
+        for archived in [false, true] {
+            rows.extend(self.pages("thread/list",json!({"includedThreadIds":[thread],"archived":archived,"modelProviders":[],"sourceKinds":SOURCES})).ok()?.into_iter().map(|r|(r,archived)));
+        }
+        let [(row, archived)] = rows.as_slice() else {
+            return None;
+        };
+        if id(row).ok()? != thread || !row["attachedToThreadId"].is_null() {
+            return None;
+        }
+        match assignment(row, false) {
+            Assignment::Assigned(project) => Some(project != prior),
+            _ if row.get("projectId") == Some(&Value::Null) => {
+                let matches=self.pages("thread/list",json!({"includedThreadIds":[thread],"projectId":null,"archived":archived,"sourceKinds":SOURCES,"modelProviders":[]})).ok()?;
+                let [only] = matches.as_slice() else {
+                    return None;
+                };
+                member(only, UNASSIGNED).ok()?;
+                (id(only).ok()? == thread).then_some(prior != UNASSIGNED)
+            }
+            _ => None,
+        }
+    }
     // Same-device restore only checks membership. Never fetch other histories.
     pub(crate) fn verify_unassigned(&self, thread: &str) -> Checked<()> {
         let mut found = false;

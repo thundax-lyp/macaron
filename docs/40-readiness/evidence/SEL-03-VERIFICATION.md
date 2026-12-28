@@ -135,3 +135,14 @@ Rust 和 TypeScript 检查、构建、测试均退出 0。Rust 259 通过（含�
 最终 crates 树 `04ae654af6b2903405b4bb15c34e719c36711f8b`，CLI 与 projects 程序 SHA-256 分别为 `1a161225a96c709ee61b700927bcb51bffbcbc84c2f7601490eb8382a391bed5`、`4dc3918d827abb0d03950e9bc508b7fb92fbe45662618fa5d0a86e4ca728ee3e`。在 crates 运行 `cargo test --locked -p macaron-cli --test projects archived_and_broken -- --ignored --test-threads=1`，1 通过、81 过滤。重新运行第 6 轮全部命令。Rust 和 TS 检查、构建、测试退出 0，Rust 259 通过（含子进程 1）、0 失败、96 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 18 通过、0 失败、0 忽略、64 过滤。
 
 预期与实测一致。四组故障各追加两次 --from 指定两个 UUID 的 CLI 调用及同一项目 SyncPreview 的 sourceDeviceIds 数组调用。CLI 退出 1，RPC success=false，data 均等于第 7 轮默认选择结果，逐设备保留 sourceUnavailable 和 incompleteOrArchived 或 observationFailed，changed=0。独立读回配置和仓库文件内容未变，官方 RPC 读回本机会话仍为空。Default 预演连接调用 Sources 被关闭，独立连接在排除一台设备后再调用预演被拒绝。限制沿用第 6 轮。相对 3440646 新增生产 1134 行（超估算 4 行）、测试 863 行，共 1997 行。
+
+## 9. 2026-12-28 采集来源与移动复验
+
+第五轮静态自审发现 ffd25e2 的 Default 未核对本机已有批次的来源指纹，且移动原项目单选缺少两端提示。SEL-03、SYN-01 沿用第 6 轮环境、隔离和命令。crates 树 `b3e074ca886638f11e99ab4031d5a6b60e0b434c`，CLI 与 projects 程序 SHA-256 分别为 `3370ba5b97293c6bb06027c7cc680ac07b016e19a106006a98e77e24d2825921`、`319040603f1f81bbf3c2d985042d4d5c917490c6803163029a3854044d586d5d`。
+
+在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::source_switch sel03::project_moves --ignored --test-threads=1`，2 通过、81 过滤。再执行第 6 轮全部命令。两种语言检查、构建和测试均退出 0。Rust 259 通过（含子进程 1）、0 失败、97 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。串行专项 19 通过、0 失败、0 忽略、64 过滤。
+
+- source_switch 使用两个各有一条无归属会话的合成来源。A 完成 Default 原文备份并读回 unchanged=1，保留配置和存储切换至 B 的 CODEX_HOME。按预期 CLI 退出 1，业务 RPC success=false，均只给出 sourceMismatch 暂停项，changed=0，未带任一会话 ID。切回 A 后结果恢复一致。独立读回配置、仓库内容及两侧官方会话列表均未变化。
+- project_moves 将已发布会话从原项目移入新项目。原端单选按预期只提示 moveNeedsBoth，changed=0，不显示目标 ID。新端单选同样提示两端且隐藏原项目 ID。双选与全选均仅为移动会话返回一项 moveReview，独立项目仍可比较。读回配置、仓库文件与原生会话列表未变。
+
+相对 3440646 新增生产 1198 行（超估算 68 行）、测试 910 行，共 2108 行。沿用第 6 轮限制，未执行正式同步及产品验收。

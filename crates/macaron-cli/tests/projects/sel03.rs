@@ -538,6 +538,46 @@ fn restored_default_is_not_new() {
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
+fn source_switch() {
+    let tmp = Temp(rpc_temp());
+    let (mut a, mut host, _, _) = Machine::new(&tmp.0.join("a"));
+    let first = scope::add(&mut host, 10, &a.root, &Value::Null);
+    drop(host);
+    a.confirm(
+        &["backup", "--project", "default", "--redaction", "original"],
+        "original",
+    );
+    let (b, mut host, _, _) = Machine::new(&tmp.0.join("b"));
+    let second = scope::add(&mut host, 10, &b.root, &Value::Null);
+    drop(host);
+    let before = files(&a.store);
+    let state = macaron_state(config(&a), false);
+    let threads = (a.host_threads(), b.host_threads());
+    let opts = ["--project", "default"];
+    let expected = preview(&a, &opts, 0);
+    assert_eq!(expected["unchanged"], 1);
+    let original = std::mem::replace(&mut a.host, b.host.clone());
+    let report = preview(&a, &opts, 1);
+    assert_eq!(report["changed"], 0);
+    assert_eq!(
+        report["actions"],
+        json!([{"action":"pause","reason":"sourceMismatch"}])
+    );
+    for id in [&first, &second] {
+        assert!(!report.to_string().contains(text(id)));
+    }
+    let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+    let response = w.call("SyncPreview", json!({}));
+    w.finish();
+    assert_eq!(response["success"], false);
+    assert_eq!(response["data"], report);
+    a.host = original;
+    assert_eq!(preview(&a, &opts, 0), expected);
+    assert!(before == files(&a.store) && state == macaron_state(config(&a), false));
+    assert!(threads == (a.host_threads(), b.host_threads()));
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
 fn project_moves() {
     use macaron_core::{local::Local, storage::ObjectStore};
     let tmp = Temp(rpc_temp());
@@ -557,6 +597,13 @@ fn project_moves() {
     drop(host);
     let before = files(&m.store);
     let threads = m.host_threads();
+    let origin = preview(&m, &["--project", &old], 0);
+    assert_eq!(origin["changed"], 0);
+    assert_eq!(origin["actions"][0]["threadId"], id);
+    assert_eq!(origin["actions"][0]["action"], "pause");
+    assert_eq!(origin["actions"][0]["reason"], "moveNeedsBoth");
+    assert!(!origin.to_string().contains(&new));
+    assert!(before == files(&m.store) && threads == m.host_threads());
     for (opts, reason) in [
         (vec!["--project", new.as_str()], "moveNeedsBoth"),
         (vec!["--project", &new, "--project", &old], "moveReview"),
