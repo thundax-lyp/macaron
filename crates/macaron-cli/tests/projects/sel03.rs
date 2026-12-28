@@ -1548,3 +1548,129 @@ fn pack_registry() {
     // The received slot alone still detects the lost earlier package.
     run(true);
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn source_switch_with_unavailable_peer() {
+    use macaron_core::{
+        backup::sources,
+        local::{try_directory_lock, LockMode},
+    };
+    let tmp = Temp(rpc_temp());
+    let (mut a, mut host, _, hidden) = Machine::new(&tmp.0.join("a"));
+    let first = scope::add(&mut host, 10, &a.root, &Value::Null);
+    drop(host);
+    let replica = tmp.0.join("replica");
+    private_dir(&replica);
+    let copy_missing = |from: &Path, to: &Path| {
+        for (path, data) in files(from) {
+            let dest = to.join(path.file_name().unwrap());
+            if !dest.exists() {
+                fs::write(&dest, data).unwrap();
+                mode(&dest, 0o600);
+            }
+        }
+    };
+    copy_missing(&a.store, &replica);
+    let (b, project, remote) = publish(&tmp.0.join("b"), Some(&replica));
+    a.confirm(
+        &["backup", "--project", "default", "--redaction", "original"],
+        "original",
+    );
+    copy_missing(&replica, &a.store);
+    let bid = list(&b)["device"].clone();
+    let bi = text(&bid);
+    a.confirm(&["setup", "--authorize-device", bi], "save");
+    let (mut alternate, mut host, _, _) = Machine::new(&tmp.0.join("alternate"));
+    let second = scope::add(&mut host, 10, &alternate.root, &Value::Null);
+    drop(host);
+    let before = files(&a.store);
+    let (head, bytes) = before
+        .iter()
+        .find(|(p, v)| {
+            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                && String::from_utf8_lossy(v).contains(bi)
+        })
+        .unwrap();
+    let dir = config(&a);
+    let state = macaron_state(dir.clone(), false);
+    let threads = (a.host_threads(), alternate.host_threads(), b.host_threads());
+    let fixed = ["--project", "default"];
+    let healthy = preview(&a, &fixed, 0);
+    let mismatch = json!({"action":"pause","reason":"sourceMismatch"});
+    let unavailable = json!({"action":"pause","device":bid,"reason":"sourceUnavailable"});
+    for corrupt in [false, true] {
+        if corrupt {
+            fs::write(head, b"invalid").unwrap();
+        } else {
+            fs::remove_file(head).unwrap();
+        }
+        let broken = files(&a.store);
+        std::mem::swap(&mut a.host, &mut alternate.host);
+        for explicit in [false, true] {
+            let mut opts = fixed.to_vec();
+            if explicit {
+                opts.extend(["--from", bi]);
+            }
+            let data = preview(&a, &opts, 1);
+            assert_eq!(data["changed"], 0);
+            assert_eq!(data["skipped"], 2);
+            assert_eq!(data["actions"], json!([mismatch, unavailable]));
+            let plain = a
+                .command(binary())
+                .args(["sync", "--dry-run"])
+                .args(&opts)
+                .output()
+                .unwrap();
+            assert_eq!(plain.status.code(), Some(1));
+            let output = String::from_utf8(plain.stdout).unwrap();
+            assert!(
+                output.contains("采集来源与已有批次不一致")
+                    && output.contains("无法读取来源")
+                    && output.contains(bi)
+            );
+            assert!(plain.stderr.is_empty());
+            let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+            let params = if explicit {
+                json!({"sourceDeviceIds":[bid]})
+            } else {
+                json!({})
+            };
+            let reply = w.call("SyncPreview", params);
+            w.finish();
+            assert_eq!(reply["success"], false);
+            assert_eq!(reply["data"], data);
+            for private in [
+                text(&first),
+                text(&second),
+                text(&remote),
+                &hidden,
+                &project,
+            ] {
+                assert!(!output.contains(private) && !data.to_string().contains(private));
+            }
+            let _lock = try_directory_lock(&dir, LockMode::Shared).unwrap();
+            let denied = sources::preview::<StdioServer>(
+                &dir,
+                &a.host,
+                Some(&fixed),
+                explicit.then_some(&[bi][..]),
+                || panic!("unexpected capture"),
+            )
+            .unwrap();
+            assert_eq!(denied["data"], data);
+        }
+        assert!(broken == files(&a.store) && state == macaron_state(dir.clone(), false));
+        assert!(threads == (alternate.host_threads(), a.host_threads(), b.host_threads()));
+        std::mem::swap(&mut a.host, &mut alternate.host);
+        assert_eq!(preview(&a, &fixed, 1)["actions"], json!([unavailable]));
+        fs::write(head, bytes).unwrap();
+        mode(head, 0o600);
+        std::mem::swap(&mut a.host, &mut alternate.host);
+        assert_eq!(preview(&a, &fixed, 1)["actions"], json!([mismatch]));
+        std::mem::swap(&mut a.host, &mut alternate.host);
+        assert_eq!(preview(&a, &fixed, 0), healthy);
+        assert!(before == files(&a.store) && state == macaron_state(dir.clone(), false));
+        assert!(threads == (a.host_threads(), alternate.host_threads(), b.host_threads()));
+    }
+}

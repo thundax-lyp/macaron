@@ -259,3 +259,15 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 同库与独立包分别让 ready 或 created 指向独立会话。四组预期与实测均为受损来源退出 1、changed=0、observationFailed。同库独立项目仍退出 0、changed=1，独立包同项目另一会话仍是 mappingRequired。逐次独立读回配置、登记、仓库和原生会话列表不变。第 18、19 轮故障、合法旧格式与 #89 原有断言均通过。未验证所有证据同时丢失，未执行正式同步、跨平台或产品验收，本轮未跑 release。
 
 相对 712a608 新增生产 1525 行、测试 1559 行，共 3084 行，分别超估算 395、289、684 行。与第 20 轮临时树相比，来源关联查找从 321 行收至 203 行，含共享身份判断的生产新增行数减少 103，测试未删减。
+
+## 22. 2026-12-28 首轮独审返修与组合故障
+
+首轮独审在 3f45e0a 发现采集来源不符会覆盖已知的设备故障，Readiness 汇总未随 SYN-01 更新。[SEL-03-05](../ACCEPTANCE-MATRIX.md#sel-03-05) 复验沿用第 18 轮 macOS、隔离环境和整合命令。crates 树 `63a45228ec7c03102557d20f24b3d696c9610545`，CLI、projects SHA-256 分别为 `ce5f2921f4e149c7fc3b9e2b72e07a9a872f32f6e32977d0956a32ce0d6eeb72`、`0344193d6ace87abf99c3a6421e2cd1ea621ababafdeea36c41275fd88ca90c5`。
+
+在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::source_switch sel03::archived_and_broken --ignored --test-threads=1`。先后两种直接加入已发布仓库的样本在构造备份确认时未取得题目，各 2 通过、1 失败、85 过滤。单跑 source_switch_with_unavailable_peer 定位，0 通过、1 失败、87 过滤。改用同一空数据集的两个合成副本分别备份后汇集设备引用与不可变对象，3 通过、0 失败、85 过滤。
+
+- A 已有本机 Default 批次并授权 B，切换 A 的 CODEX_HOME 至另一个有合成会话的临时目录，同时删除或损坏 B 的引用。默认和显式 UUID 各测两种故障。普通 CLI 和 JSON 均退出 1，普通输出同时提示采集不符与 B 读取失败，SyncPreview 返回 success=false 且与 CLI 的 data 一致。四组均 changed=0、skipped=2，只有 sourceMismatch 和 B 的 sourceUnavailable。输出未披露会话和未选项目 ID。以禁止连接的回调复核 Core，四次均未触发采集。
+- 单独切回原采集目录，只剩 B 的读取失败。单独还原引用，只剩来源不符。两项恢复后与健康预演结果一致。逐次比对本机配置，独立读回 Local 仓库文件内容、A 原目录、替换目录及 B 的官方会话 ID 和归档状态，均无预演写入。
+- 第 18 轮整合命令复跑，Rust 与 TS 检查、构建、测试均退出 0。Rust 265 通过（含子进程 1）、0 失败、102 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 33 通过、0 失败、0 忽略、55 过滤。按 Readiness 逐项复核 12 项待实现、41 项部分实现，全部 53 项验收受阻。限制同第 18 轮。
+
+本轮相对独审版本生产新增 9 行、删除 1 行，测试新增 126 行。相对 712a608 累计新增生产 1533 行、测试 1685 行，共 3218 行，超总估算 818 行。

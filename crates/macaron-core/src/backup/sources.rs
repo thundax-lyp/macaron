@@ -812,8 +812,10 @@ pub fn preview<T: Transport>(
         )?;
         let stamp = crate::local::checks::fingerprint(source).ok()?;
         if saved != formal::source_tag(&key, policy.dataset(), policy.own, &stamp)? {
+            plan.failures
+                .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
             return Some(
-                json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":1,"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":[{"action":"pause","reason":"sourceMismatch"}]}}),
+                json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}}),
             );
         }
     }

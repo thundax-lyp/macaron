@@ -82,6 +82,12 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         if req.command == "sync" {
             if data["actions"][0]["reason"] == "sourceMismatch" {
                 println!("同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。");
+                for failure in data["actions"].as_array().into_iter().flatten().skip(1) {
+                    println!(
+                        "暂停，无法读取来源 {}，不能按空分支处理。",
+                        failure["device"]
+                    );
+                }
                 return Ok(status);
             }
             if data["sourceReason"] == "discoveryIncomplete" {
