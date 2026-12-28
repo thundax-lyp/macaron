@@ -28,6 +28,8 @@
 
 [加密项目与锁定复验](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [项目与新版回执整合](RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · [来源授权与目标状态复验](RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · [RST-01 项目预览和增量恢复](RST-01-VERIFICATION.md) · macOS CLI，关联 RST-02、RST-05 与 SEC-03。删除仅核对计划层。
 
+[CFG-03 历史验收](CFG-03-VERIFICATION.md#5-2026-12-27-m5-mac-基线) · 第 5～10 轮记录各平台双版本恢复、凭证库、撤权和[同库再发布复验](CFG-03-VERIFICATION.md#10-2026-12-28-合入-80-后同库优先复验)，按当时版本与范围查阅。
+
 [加密 Local](CFG-03-VERIFICATION.md) · CFG-03-01～03、CFG-02-01、QRY-04-02 的 Mac CLI 开发验证，含恢复及锁定撤权。[独审补证](CFG-03-VERIFICATION.md#3-2026-12-26-独审补证)核对单一凭证路径、宿主线程集合与固定版本摘要。[整合新版回执](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)复核加密恢复关联和交接重试。
 
 [S3 探测与正式批次复验](CFG-01-VERIFICATION.md#s3-探测与正式批次复验-2026-12-27) · CFG-01、CFG-02、BKP-01、REL-02 的探测收尾、候选恢复拒绝、并发更新与旧确认重放。
