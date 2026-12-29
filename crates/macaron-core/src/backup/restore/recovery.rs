@@ -116,6 +116,37 @@ pub(super) fn unchanged(
         && (t["status"]["type"] == "idle" || (!owned && t["status"]["type"] == "notLoaded"))
 }
 
+pub(super) fn check_new_target(
+    id: &NativeThreadId,
+    source: &str,
+    route: &succession::Route,
+) -> Option<()> {
+    Uuid::parse_str(&id.0).ok()?;
+    (id.0 != source && !route.prior.iter().any(|l| l[0] == id.0)).then_some(())
+}
+pub(super) fn inject<T: Transport>(
+    client: &Client<T>,
+    id: &NativeThreadId,
+    items: &Value,
+) -> Option<()> {
+    let response = client
+        .restore_rpc(
+            "thread/inject_items",
+            json!({"threadId":id.0,"items":items}),
+        )
+        .ok()?;
+    (response == json!({})).then_some(())
+}
+impl<'a> Link<'a> {
+    pub(super) fn for_intent(id: &'a NativeThreadId, key: &'a str, intent: &Value) -> Self {
+        Self {
+            id,
+            key,
+            payload: digest(json!([intent, id.0])),
+        }
+    }
+}
+
 pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
     let rows = |archived: bool| {
         pages(|cursor| {
