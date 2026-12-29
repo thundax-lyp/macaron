@@ -127,7 +127,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 ### Local 首次同步
 
-开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`，加密库可追加 `--unlock`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
+开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`，加密库可追加 `--unlock`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，在接收、双空及本机发布响应中以 data.pendingAuthorization 列出待授权设备。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
 
 1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。
 2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，明文和加密库都须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。

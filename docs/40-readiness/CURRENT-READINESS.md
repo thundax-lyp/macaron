@@ -127,7 +127,7 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 
 | 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|---|---|
-| [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [整合 #91 后复验](evidence/SYN-01-VERIFICATION.md#qry-integration)含首次并行两项失败及复跑记录。[双方读回](evidence/SYN-01-VERIFICATION.md#both-readbacks)核实两端历史及二次预演。[同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[macOS Local 首次同步](evidence/SYN-01-VERIFICATION.md#first-local)覆盖单设备、单来源引入、本机逐项共同版本、缺失项暂停、CLI 与业务 RPC。[部分接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry)保留已接收目标。[预演](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)保留原有对照 | 正式验收未执行。跨平台、复杂映射和删除资格未验。SYN-01-02 留待 M8 |
+| [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [本机独立发布与改名保护](evidence/SYN-01-VERIFICATION.md#pr92-scope)已复验。[整合 #91 后复验](evidence/SYN-01-VERIFICATION.md#qry-integration)含首次并行两项失败及复跑记录。[双方读回](evidence/SYN-01-VERIFICATION.md#both-readbacks)核实两端历史及二次预演。[同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[macOS Local 首次同步](evidence/SYN-01-VERIFICATION.md#first-local)覆盖单设备、单来源引入、本机逐项共同版本、缺失项暂停、CLI 与业务 RPC。[部分接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry)保留已接收目标。[预演](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)保留原有对照 | 正式验收未执行。跨平台、复杂映射和删除资格未验。SYN-01-02 留待 M8 |
 | [SYN-02](ACCEPTANCE-MATRIX.md#syn-02) | 双方协调结果 | Core | 待实现 | 受阻 | 无双方差异计算和条件发布 | 交换执行顺序并核对两端最终版本和重试结果 |
 | [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 待实现 | 受阻 | 无多来源汇总、去重和主版本选择 | 改变来源顺序后核对候选、来源和选择次数 |
 | [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | [SYN-04-05 领域复验](evidence/SYN-04-VERIFICATION.md#4-2026-12-24-b13-主线复验)覆盖严格前缀、分叉双保留及证据不足暂停 | 接入双端原生写入，重启后核对主会话续聊、侧边版本、协调记录和重复同步 |

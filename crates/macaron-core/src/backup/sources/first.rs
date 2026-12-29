@@ -190,9 +190,7 @@ impl Sync<'_> {
         if selected.len() > 1 {
             return Some(pause("ambiguousSources"));
         }
-        if selected.is_empty() && known.iter().any(|i| !policy.state.authorized.contains(i)) {
-            return Some(pause("authorizationRequired"));
-        }
+        let pending: Vec<_> = known.difference(&policy.state.authorized).collect();
         let prior = own(&store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
@@ -306,6 +304,7 @@ impl Sync<'_> {
             let mut r = request.sync_locked(&check, answers, || connect(true))?;
             r["data"]["baselineAdvanced"] = json!(false);
             r["data"]["paused"] = json!(missing);
+            r["data"]["pendingAuthorization"] = json!(pending);
             r["data"]["next"] = json!("sync");
             if r["success"] == true {
                 r["success"] = json!(false);
@@ -330,7 +329,7 @@ impl Sync<'_> {
         }
         client.close();
         if data.threads.is_empty() {
-            return answers.is_empty().then(||json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}}));
+            return answers.is_empty().then(||json!({"success":true,"data":{"pendingAuthorization":pending,"threads":0,"published":false,"changed":0,"baselineAdvanced":false}}));
         }
         drop((store, repo, config, home));
         let selection = formal::Selection {
@@ -340,6 +339,7 @@ impl Sync<'_> {
             sync,
         };
         let mut report = selection.sync(&check, || connect(false), answers)?;
+        report["data"]["pendingAuthorization"] = json!(pending);
         report["data"]["baselineAdvanced"] = json!(false);
         if report["success"] != true {
             return Some(report);

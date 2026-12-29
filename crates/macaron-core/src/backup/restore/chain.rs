@@ -309,7 +309,12 @@ pub(in crate::backup) fn project_member<T: Transport>(
     single::reuse(client, &link, &p.project, &p.cwd, json!({}))?;
     let target = link[0].as_str()?;
     let mut history = client.history(&p.project, target, false, None, None).ok()?;
-    if !history.turns.is_empty() || target == thread {
+    // A prepared zero-turn target starts unnamed. Never hide a local rename.
+    if !history.turns.is_empty()
+        || target == thread
+        || !history.metadata["name"].is_null()
+        || !history.metadata["title"].is_null()
+    {
         return None;
     }
     let v = item.replica.verify(&dir, Purpose::Restore)?;

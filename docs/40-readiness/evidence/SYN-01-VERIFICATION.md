@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
-| SYN-01-01 | macOS Local 明文 | 受阻 | [整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
+| SYN-01-01 | macOS Local 明文 | 受阻 | [PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
 | SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
 | REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
 
@@ -117,8 +117,21 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测
 <a id="both-readbacks"></a>
 ## 7. 2026-12-29 SYN-01-01 双方独立读回
 
+本节 A 未反向授权时暂停为旧版本观察，已按[第 8 节](#pr92-scope)修正。
+
 结束 5089397 静态复审后仅改测试与文档。环境与命令同第 6 节。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 d0d2c231e6e7fa1452d94f593c940671f9863f55d69a74413330745e0bc34b6a。新增生产 1056 行、测试 711 行，共 1767 行，超估算 417 行，删除 154 行，净增 1613 行。
 
 syn01_roundtrip、syn01_pairs、syn01_partial_retry 首次定向 1 通过、2 失败、100 过滤。误期望 B 发布后 A 已授权 B，实际未反向授权。保留原始授权方向，明确要求 A 暂停。随后第 6 节四线程组合 36 通过、0 失败、67 过滤。pnpm check:rust 通过。生产代码与 5089397 一致，常规构建和测试沿用第 6 节，本轮只复跑受影响专项。
 
 单原文、先原文后遮盖、先遮盖后原文三组在 B 发布后，重复操作前后各经官方 thread/read 核对 A、B 原生 ID 和项目。A 的一轮含合成输入，B 为不同 ID 的零轮交接目标。按目标 ID 核对唯一创建记录并复用 verify_handoff 复核关联。两端分别预演 unchanged=1、changed=0。A 重复 Sync 退出 1，authorizationRequired 且未发布。B 退出 0。双方 baselineAdvanced=false，独立重读设备引用和双方基线记录一致，仓库逐文件未变。第 6 节首次并行失败原因仍未定位。
+
+<a id="pr92-scope"></a>
+## 8. 2026-12-29 PR #92 首轮审阅返修
+
+SYN-01-01，基于 aa9180af8694b4513d8098f36ef1df679b1d2a53。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 ce17863fbe3d16c3393ba77fe9a94e8123269c16bcdd22ed81068448129b34ef。沿用第 6 节环境与隔离命令。新增生产 1061 行、测试 801 行，合计 1862 行，超估算 512 行。删除 154 行，净增 1708 行。新增断言覆盖两项审阅意见及旧确认重放。
+
+- [未授权来源](https://github.com/thundax-lyp/macaron/pull/92#discussion_r5081520980)。第 7 节记录的阻断不符合默认跳过未授权来源的要求。syn01_independent 显式指定未授权设备仍退出 1 且仓库不变，默认只发布本机项。排除该设备后本机新增一轮，确认后快照变化，只有本机一条原生会话。两次均列出待授权设备，原有仓库文件逐一未变。syn01_roundtrip 和 syn01_pairs 在 B 发布后，A 未反向授权，独立重复 Sync 现退出 0，列出 B 待授权，双方未推进基线。其余双方预演、原生历史、关联、引用和基线断言同第 7 节。
+- [准备目标改名](https://github.com/thundax-lyp/macaron/pull/92#discussion_r5081520990)。在零轮投影前检查原生名称和标题。syn01_rename 分别在接收后发布前及建立基线后经 thread/name/set 修改目标名称。两组均以新请求和旧确认执行，退出 1、dependencyReview、未推进基线。原生 thread/read 读回本机名称和零轮，仓库与 identity 全文件不变。已发布组二次预演退出 1，明确 observationFailed，不再报告一致。
+- 初次定向 syn01_independent、syn01_rename、syn01_roundtrip 共 3 通过、102 过滤。追加已发布组后运行第 6 节四线程组合，38 通过、0 失败、67 过滤。第 6 节首次并行失败原因仍未定位。仅 macOS Local 开发层，未执行全量扩展测试和正式验收。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、119 忽略，5 个零测试目标同第 4 节。

@@ -1958,11 +1958,13 @@ fn roundtrip(pair: Option<bool>) {
         assert_eq!(plan["unchanged"], 1, "{:?}", plan["actions"]);
         assert_eq!(plan["changed"], 0);
         let source = project == &sync;
-        let r = m.run(&["sync", "--project", project], i32::from(source));
+        let r = m.run(&["sync", "--project", project], 0);
         assert_eq!(r["data"]["baselineAdvanced"], false);
         if source {
-            assert_eq!(r["data"]["reason"], "authorizationRequired");
-            assert_eq!(r["data"]["published"], false);
+            assert_eq!(
+                r["data"]["pendingAuthorization"],
+                json!([list(&b)["device"]])
+            );
         }
     }
     read();
@@ -1971,6 +1973,94 @@ fn roundtrip(pair: Option<bool>) {
     assert!(before == files(&a.store));
 }
 
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_independent() {
+    let tmp = Temp(rpc_temp());
+    let (a, _, _) = publish(&tmp.0.join("a"), None);
+    let aid = list(&a)["device"].clone();
+    let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
+    let id = scope::add(&mut host, 10, &b.root, &p);
+    let local = join(&b, &a.store, &p);
+    let cmd = ["sync", "--project", &local];
+    let before = files(&a.store);
+    let refused = b.run(&[&cmd[..], &["--from", text(&aid)]].concat(), 1);
+    assert!(refused["confirmations"].is_null());
+    assert!(before == files(&a.store));
+    let first = b.confirm(&cmd, "original");
+    assert_eq!(first["data"]["pendingAuthorization"], json!([aid]));
+    b.confirm(&["setup", "--exclude-device", text(&aid)], "save");
+    turn(&mut host, 33, &id, "LOCAL_ONLY");
+    drop(host);
+    let next = b.confirm(&cmd, "original");
+    assert_ne!(first["data"]["snapshotId"], next["data"]["snapshotId"]);
+    assert_eq!(next["data"]["commonVersions"][0]["threadId"], id);
+    assert_eq!(next["data"]["pendingAuthorization"], json!([aid]));
+    assert!(before
+        .iter()
+        .all(|(path, bytes)| fs::read(path).unwrap() == *bytes));
+    assert_eq!(b.host_threads().len(), 1);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_rename() {
+    for published in [false, true] {
+        renamed_target(published)
+    }
+}
+fn renamed_target(published: bool) {
+    let tmp = Temp(rpc_temp());
+    let (a, _, _) = publish(&tmp.0.join("a"), None);
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let cmd = ["sync", "--project", &local];
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let done = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    let id = &done["results"][0]["targetThreadId"];
+    let pending = answer(&b.run(&cmd, 1), 0, "original");
+    if published {
+        b.run(&[&cmd[..], &["--confirm", &pending]].concat(), 0);
+    }
+    let before = files(&a.store);
+    let base = files(&config(&b).join("identity"));
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        31,
+        "thread/name/set",
+        json!({"threadId":id,"name":"LOCAL_NAME"}),
+    );
+    drop(host);
+    if published {
+        let plan = preview(&b, &["--project", &local], 1);
+        assert!(plan["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["reason"] == "observationFailed"));
+    }
+    for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &pending]].concat()] {
+        let r = b.run(&args, 1);
+        assert_eq!(r["data"]["reason"], "dependencyReview");
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+    }
+    let mut host = b.start();
+    let h = rpc(
+        &mut host,
+        32,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    assert_eq!(h["thread"]["name"], "LOCAL_NAME");
+    assert_eq!(h["thread"]["turns"], json!([]));
+    assert!(before == files(&a.store) && base == files(&config(&b).join("identity")));
+}
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn syn01_rpc() {
