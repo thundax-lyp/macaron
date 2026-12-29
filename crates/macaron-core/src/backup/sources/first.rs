@@ -1,0 +1,487 @@
+// First coordination only. Every write reopens the authorized Local pair.
+use super::*;
+use crate::local::checks::{fingerprint, lock};
+pub struct Sync<'a> {
+    pub home: &'a Path,
+    pub source: &'a Path,
+    pub project: Option<&'a str>,
+    pub from: Option<&'a [&'a str]>,
+    pub channel: &'a str,
+    pub binding: Option<&'a offline::Binding>,
+}
+
+pub(in crate::backup) struct Check<'a> {
+    policy: Policy,
+    pub(in crate::backup) binding: Value,
+    source: &'a Path,
+    peer: Option<(VersionRef, Snapshot)>,
+    pub(in crate::backup) pin: Value,
+}
+fn own(store: &Local, p: &Policy, sync: &str, dir: &Path, host: &Path) -> Option<Option<Catalog>> {
+    let head = match store.read_ref(&reference(p.dataset(), p.own)) {
+        Err(Storage::Missing) => return Some(None),
+        r => r.ok()?,
+    };
+    let d = directory::read(store, p.dataset(), p.own, &head).ok()?;
+    if let Some(tag) = d.source_tag {
+        p.source_matches(dir, host, tag)?.then_some(())?;
+    }
+    if !d.pending_moves.is_empty() {
+        return None;
+    }
+    Some(d.projects.into_iter().find(|c| c.sync_id == sync))
+}
+impl Check<'_> {
+    pub(in crate::backup) fn current(&self, dir: &Path) -> Option<()> {
+        if !self.policy.current(dir)
+            || offline::scope(dir, self.binding["project"]["syncId"].as_str()?)? != self.binding
+        {
+            return None;
+        }
+        let store = Local::repository(self.policy.root()?, dir)?;
+        if let Some((v, s)) = &self.peer {
+            let id = v.device.parse().ok()?;
+            let d = branch(&store, &self.policy, id)?;
+            let c = d.projects.iter().find(|c| c.sync_id == s.sync_id)?;
+            if d.projects.len() != 1
+                || !d.pending_moves.is_empty()
+                || c.versions.last() != Some(v)
+                || !self.policy.participates(id)
+            {
+                return None;
+            }
+            restore::check_marker(&store, c, v)?;
+        }
+        Some(())
+    }
+    pub(in crate::backup) fn project<T: Transport>(
+        &self,
+        dir: &Path,
+        client: &Client<T>,
+        p: &mut Project,
+    ) -> Option<BTreeMap<String, String>> {
+        self.current(dir)?;
+        let deps = restore::dependencies::Index::load(dir)?;
+        let mut linked = BTreeMap::new();
+        if let Some((v, s)) = &self.peer {
+            for m in &s.members {
+                if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
+                    return None;
+                }
+                let item = restore::Restore {
+                    home: dir.parent()?,
+                    host: self.source,
+                    from_default: true,
+                    map: &[],
+                    replica: restore::Replica {
+                        root: self.policy.root()?,
+                        snapshot: &v.snapshot,
+                        thread: &m.thread,
+                    },
+                };
+                let target = restore::chain::project_member(&item, client, v, p)?;
+                if !deps.check(self.policy.dataset(), &m.thread)?
+                    || !deps.check(self.policy.dataset(), &target)?
+                    || linked.values().any(|t| t == &target)
+                {
+                    return None;
+                }
+                linked.insert(m.thread.clone(), target);
+            }
+        }
+        let mut independent = Project {
+            metadata: p.metadata.clone(),
+            requested_sources: p.requested_sources,
+            threads: vec![],
+        };
+        for mut h in std::mem::take(&mut p.threads) {
+            let id = h.metadata["id"].as_str()?;
+            if linked.contains_key(id) {
+                p.threads.push(h);
+                continue;
+            }
+            if deps.check(self.policy.dataset(), id)? {
+                return None;
+            }
+            for t in &mut h.turns {
+                t.as_object_mut()?.remove("macaronInherited");
+            }
+            independent.threads.push(h)
+        }
+        if !attachments(client, &independent)?.is_empty() {
+            return None;
+        }
+        p.threads.extend(independent.threads);
+        Some(linked)
+    }
+}
+fn pause(reason: &str) -> Value {
+    json!({"success":false,"error":"首次同步暂停，请逐项核对来源、映射和历史。","data":{"reason":reason,"baselineAdvanced":false,"published":false}})
+}
+impl Sync<'_> {
+    pub fn execute<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
+        mut connect: impl FnMut(bool) -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
+        let home = lock(self.home).ok()?;
+        let config = lock(&dir).ok()?;
+        let policy = Policy::load(&dir)?;
+        let root = policy.root()?;
+        if crate::local::overlap(root, self.source) || crate::local::overlap(&dir, self.source) {
+            return None;
+        }
+        let repo = lock(root).ok()?;
+        let store = Local::repository(root, &dir)?;
+        let bindings = Settings::open(&dir.join("identity"), policy.dataset(), &[])
+            .ok()?
+            .bindings();
+        let b = match self.project {
+            Some(id) => bindings.iter().find(|b| b["syncId"] == id)?,
+            None => {
+                let [b] = bindings.as_slice() else {
+                    return Some(pause("selectProject"));
+                };
+                b
+            }
+        };
+        let sync = b["syncId"].as_str()?;
+        if let Some(bound) = self.binding {
+            bound.check(&dir, sync)?;
+        }
+        let binding = offline::scope(&dir, sync)?;
+        let selected = resolve(&policy, &store, self.from)?;
+        let known = policy.discovered(&store)?;
+        if selected.len() > 1 {
+            return Some(pause("ambiguousSources"));
+        }
+        if selected.is_empty() && known.iter().any(|i| !policy.state.authorized.contains(i)) {
+            return Some(pause("authorizationRequired"));
+        }
+        let old = own(&store, &policy, sync, &dir, self.source)?;
+
+        let journal =
+            crate::setup::state_path(&dir, &policy.scope["setup"], "publication.journal")?;
+        let lost_head = old.is_none()
+            && matches!(
+                store.read_ref(&reference(policy.dataset(), policy.own)),
+                Err(Storage::Missing)
+            )
+            && !crate::local::checks::absent(&journal).ok()?;
+        let mut client = connect(false)?;
+        let mut data = live(&client, &dir, self.source, &policy, b)?;
+        let mut missing = BTreeSet::new();
+        if let Some(c) = &old {
+            let snap = load(
+                &store,
+                &c.scope(policy.dataset(), policy.own),
+                c.versions.last()?,
+            )
+            .ok()?;
+            if snap.skipped != 0 || snap.project.archived == Some(true) {
+                return Some(pause("incompleteOrArchived"));
+            }
+            for m in snap.members {
+                if !data.threads.iter().any(|h| h.metadata["id"] == m.thread) {
+                    missing.insert(m.thread);
+                }
+            }
+        }
+        let deps = restore::dependencies::Index::load(&dir)?;
+        let mut receive = vec![];
+        let peer = if let Some(&id) = selected.first() {
+            let d = branch(&store, &policy, id)?;
+            let [c] = d.projects.as_slice() else {
+                return Some(pause("mappingRequired"));
+            };
+            let s = archived(&store, &policy, id, c)?;
+            if !d.pending_moves.is_empty() || s.skipped != 0 || s.project.archived == Some(true) {
+                return Some(pause("incompleteOrArchived"));
+            }
+            for (thread, seen) in index(&store, &s)? {
+                if seen.masked {
+                    return Some(pause("queryOnly"));
+                }
+                if seen.digest.is_none() {
+                    return Some(pause("mediaReview"));
+                }
+                if data.threads.iter().any(|h| h.metadata["id"] == thread) {
+                    continue;
+                }
+                if deps.check(policy.dataset(), &thread)? {
+                    missing.remove(&thread);
+                } else if !missing.contains(&thread) {
+                    receive.push(thread);
+                }
+            }
+            Some((c.versions.last()?.clone(), s))
+        } else {
+            None
+        };
+        let pin = json!([
+            "sync-v1",
+            self.channel,
+            policy.version,
+            b,
+            peer.as_ref().map(|p| &p.0),
+            fingerprint(self.source).ok()?
+        ]);
+        let check = Check {
+            policy: policy.clone(),
+            binding,
+            source: self.source,
+            peer,
+            pin,
+        };
+        if lost_head && (!receive.is_empty() || data.threads.is_empty()) {
+            return Some(pause("verifyCurrentBatch"));
+        }
+        if !receive.is_empty() {
+            if !attachments(&client, &data)?.is_empty() {
+                return Some(pause("dependencyReview"));
+            }
+            client.close();
+            let (v, s) = check.peer.as_ref()?;
+            let [target] = b["roots"].as_array()?.as_slice() else {
+                return Some(pause("mappingRequired"));
+            };
+            let [source] = s.project.roots.as_ref()?.as_slice() else {
+                return Some(pause("mappingRequired"));
+            };
+            let scope = Scope {
+                dataset: &v.dataset,
+                device: v.device.parse().ok()?,
+                sync_id: &s.sync_id,
+                native_project: &s.native_project,
+                threads: &receive.iter().map(String::as_str).collect::<Vec<_>>(),
+            };
+            let request = restore::ProjectRestore {
+                home: self.home,
+                host: self.source,
+                root,
+                from_default: true,
+                device: Some(&v.device),
+                project: Some(&s.sync_id),
+                snapshot: None,
+                map: &[(&s.sync_id, Some(source), target.as_str()?)],
+                source_scope: Some(&scope),
+            };
+            let mut r = request.sync_locked(&check, answers, || connect(true))?;
+            r["data"]["baselineAdvanced"] = json!(false);
+            r["data"]["paused"] = json!(missing);
+            r["data"]["next"] = json!("sync");
+            if r["success"] == true {
+                r["success"] = json!(false);
+                r["error"] = json!("已接收，请重新运行同步核对本机原文发布。");
+            }
+            return Some(r);
+        }
+        if !missing.is_empty() {
+            let mut r = pause("localMissingWithoutBaseline");
+            r["data"]["paused"] = json!(missing);
+            return Some(r);
+        }
+        if check.peer.as_ref().is_some_and(|(_, s)| {
+            s.members
+                .iter()
+                .any(|m| data.threads.iter().any(|h| h.metadata["id"] == m.thread))
+        }) {
+            return Some(pause("noCommonVersion"));
+        }
+        if check.project(&dir, &client, &mut data).is_none() {
+            return Some(pause("dependencyReview"));
+        }
+        client.close();
+        if data.threads.is_empty() {
+            return answers.is_empty().then(||json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}}));
+        }
+        drop((store, repo, config, home));
+        let selection = formal::Selection {
+            home: self.home,
+            source: self.source,
+            key: crate::setup::comparison_key,
+            sync,
+        };
+        let mut report = selection.sync(&check, || connect(false), answers)?;
+        report["data"]["baselineAdvanced"] = json!(false);
+        if report["success"] != true {
+            return Some(report);
+        }
+        let incomplete = |mut outcome: Value, reason: &str| {
+            outcome["success"] = json!(false);
+            outcome["data"]["reason"] = json!(reason);
+            outcome["error"] = json!("发布结果已返回，共同版本未全部核实，请重新核对。");
+            Some(outcome)
+        };
+        let _home = lock(self.home).ok()?;
+        let _config = lock(&dir).ok()?;
+        let _repo = lock(root).ok()?;
+        let store = Local::repository(root, &dir)?;
+        let c = own(&store, &policy, sync, &dir, self.source)??;
+        let v = c.versions.last()?;
+        let snapshot = archived(&store, &policy, policy.own, &c)?;
+        if report["data"]["snapshotId"] != v.snapshot
+            && report["data"]["versions"][0]["snapshot"] != v.snapshot
+            && report["data"]["projectVersions"][0]["reusedSnapshot"] != v.snapshot
+        {
+            if report["data"]["publicationStatus"] == "verified"
+                && report["data"]["changed"] == false
+            {
+                return Some(report);
+            }
+            return incomplete(report, "verifyCurrentBatch");
+        }
+        let client = connect(false)?;
+        let mut after = live(&client, &dir, self.source, &policy, b)?;
+        let links = check.project(&dir, &client, &mut after)?;
+        if after != data || snapshot.skipped != 0 || snapshot.members.len() != after.threads.len() {
+            return incomplete(report, "historyChanged");
+        }
+        let mut identity = Local::open(dir.join("identity")).ok()?;
+
+        let mut rows = vec![];
+        for m in &snapshot.members {
+            let id = &m.thread;
+            let history = after.threads.iter().find(|h| h.metadata["id"] == *id)?;
+            let copy =
+                crate::redaction::reopen(&store, &m.receipt, &source(id, &v.snapshot)).ok()?;
+            let records = copy.native_candidate().ok()?;
+            m.original.as_ref()?.verified_media(records)?;
+            if !records
+                .iter()
+                .map(|r| &r.event)
+                .eq(history.entries.iter().flatten())
+                || thread_info(history)? != m.info
+                || history.metadata["cwd"] != m.original.as_ref()?.cwd
+            {
+                return incomplete(report, "verificationFailed");
+            }
+            let name = baseline(&dir, policy.dataset(), sync, id)?;
+            let peer = links
+                .get(id)
+                .zip(check.peer.as_ref())
+                .map(|(target, (version, _))| json!([version, target]));
+            let raw = bytes(&json!([sync, id, v, m.business, peer])).ok()?;
+            let object = ObjectRef::seal(&raw).key();
+            let prior = match identity.read_ref(&name) {
+                Ok(r) => {
+                    let prior = identity.get(&r.object).ok()?;
+                    let row: Value = decode(&prior).ok()?;
+                    if ObjectRef::seal(&prior).key() != r.object
+                        || row[0] != sync
+                        || row[1] != *id
+                        || !c.versions.iter().any(|v| row[2] == json!(v))
+                    {
+                        return None;
+                    }
+                    Some(r)
+                }
+                Err(Storage::Missing) => None,
+                _ => return None,
+            };
+            if prior.as_ref().is_none_or(|r| r.object != object) {
+                check.current(&dir)?;
+                identity.put(&object, &raw).ok()?;
+                identity
+                    .compare_exchange(&name, prior.map(|r| r.version), &object)
+                    .ok()?;
+                report["data"]["baselineAdvanced"] = json!(true);
+            }
+            if identity.read_ref(&name).ok()?.object != object || identity.get(&object).ok()? != raw
+            {
+                return None;
+            }
+            rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
+        }
+        report["data"]["commonVersions"] = json!(rows);
+        Some(report)
+    }
+}
+
+fn baseline(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
+    let key = crate::identity::Device::open(Local::open(dir.join("identity")).ok()?)
+        .ok()?
+        .namespace(dataset)
+        .ok()?
+        .baseline();
+    Some(format!(
+        "{key}:{:x}",
+        Sha256::digest(bytes(&(sync, id)).ok()?)
+    ))
+}
+
+impl Plan<'_> {
+    // A preview may explain a prepared zero-turn target only after checking
+    // both published versions, our own baseline, and the native handoff.
+    pub(super) fn projected<T: Transport>(
+        &self,
+        dir: &Path,
+        host: &Path,
+        sync: &str,
+        client: &Client<T>,
+        p: &mut Project,
+    ) -> Option<BTreeSet<String>> {
+        let mut mapped = BTreeSet::new();
+        let Some(c) = self
+            .branches
+            .get(&self.policy.own)
+            .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync))
+        else {
+            return Some(mapped);
+        };
+        let identity = Local::open(dir.join("identity")).ok()?;
+        let version = c.versions.last()?;
+        for (id, owner) in &self.prior {
+            if owner != sync
+                || !self
+                    .dependencies
+                    .as_ref()?
+                    .check(self.policy.dataset(), id)
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            let name = baseline(dir, self.policy.dataset(), sync, id)?;
+            let head = match identity.read_ref(&name) {
+                Err(Storage::Missing) => continue,
+                r => r.ok()?,
+            };
+            let raw = identity.get(&head.object).ok()?;
+            let row: Value = decode(&raw).ok()?;
+            if ObjectRef::seal(&raw).key() != head.object || row[0] != sync || row[1] != *id {
+                return None;
+            }
+            if row[2] != json!(version) || row[4].is_null() {
+                continue;
+            }
+            let peer: VersionRef = serde_json::from_value(row[4][0].clone()).ok()?;
+            let Some(d) = self.branches.get(&peer.device.parse().ok()?) else {
+                continue;
+            };
+            if !d.projects.iter().any(|c| c.versions.last() == Some(&peer)) {
+                continue;
+            }
+            let item = restore::Restore {
+                home: dir.parent()?,
+                host,
+                from_default: true,
+                map: &[],
+                replica: restore::Replica {
+                    root: self.policy.root()?,
+                    snapshot: &peer.snapshot,
+                    thread: id,
+                },
+            };
+            if p.threads.iter().any(|h| h.metadata["id"] == *id) {
+                return None;
+            }
+            let target = restore::chain::project_member(&item, client, &peer, p)?;
+            if row[4][1] != target {
+                return None;
+            }
+            mapped.insert(id.clone());
+        }
+        Some(mapped)
+    }
+}

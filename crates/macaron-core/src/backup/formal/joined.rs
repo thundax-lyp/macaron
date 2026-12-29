@@ -52,9 +52,38 @@ pub(super) fn select(
             }
             _ => return None,
         };
-        if store.get(&intent).ok()?.len() != 32
-            || store.get(&closed).ok()? != bytes(&ObjectRef::seal(&bytes(&first).ok()?)).ok()?
-        {
+        let saved = store.get(&intent).ok()?;
+        if saved.len() != 32 {
+            return None;
+        }
+        let sealed = store.get(&closed).ok()?;
+        if history.receipts.len() == history.batches.len() {
+            let root: ObjectRef = decode(&sealed).ok()?;
+            let initial = directory::read(
+                store,
+                dataset,
+                id,
+                &crate::storage::Reference {
+                    version: 1,
+                    object: root.key(),
+                },
+            )
+            .ok()?;
+            if ObjectRef::seal(&bytes(&initial).ok()?) != root
+                || initial.receipts.first() != history.receipts.first()
+                || initial.source_tag != history.source_tag
+                || initial.projects.iter().any(|p| {
+                    !history.projects.iter().any(|c| {
+                        c.sync_id == p.sync_id
+                            && c.native_project == p.native_project
+                            && c.versions.starts_with(&p.versions)
+                    })
+                })
+            {
+                return None;
+            }
+            markers.push(batch::first_stage(store, &initial, &saved)?);
+        } else if sealed != bytes(&ObjectRef::seal(&bytes(&first).ok()?)).ok()? {
             return None;
         }
         markers.extend([intent, closed]);

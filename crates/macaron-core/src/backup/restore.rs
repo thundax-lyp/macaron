@@ -1,7 +1,7 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
-mod chain;
+pub(super) mod chain;
 mod recovery;
 mod succession;
 pub(in crate::backup) use chain::extend;

@@ -1,6 +1,6 @@
 //! Explicit project selection or dynamic authorized scope. Locks cover fresh capture, review and CAS.
 //! A binding alone never starts collection or authorizes external file reads.
-use super::*;
+use super::{sources::first::Check, *};
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
     capture::Gap as CaptureGap,
@@ -45,6 +45,7 @@ pub(crate) struct EmptyArchive {
     archive: bool,
 }
 struct ProjectOptions<'a> {
+    check: Option<&'a Check<'a>>,
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,
     archive: Option<bool>,
@@ -52,6 +53,7 @@ struct ProjectOptions<'a> {
 }
 impl ProjectOptions<'_> {
     const SINGLE: Self = Self {
+        check: None,
         paths: &[],
         ids: None,
         archive: None,
@@ -143,8 +145,28 @@ impl Selection<'_> {
             ProjectOptions {
                 paths,
                 ids: Some(ids),
+                check: None,
                 archive,
                 dry,
+            },
+        )
+    }
+    pub(super) fn sync<T: Transport>(
+        &self,
+        check: &Check,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+    ) -> Option<Value> {
+        self.run(
+            connect,
+            answer,
+            Some("original"),
+            None,
+            false,
+            ProjectOptions {
+                check: Some(check),
+                ids: Some(&[self.sync]),
+                ..ProjectOptions::SINGLE
             },
         )
     }
@@ -158,6 +180,7 @@ impl Selection<'_> {
         ProjectOptions {
             paths,
             ids: selection,
+            check,
             archive,
             dry,
         }: ProjectOptions,
@@ -179,6 +202,9 @@ impl Selection<'_> {
         let _home = lock(home).ok()?;
         let guard = lock(&dir).ok()?;
         let _identity = lock(&identity).ok()?;
+        if let Some(check) = check {
+            check.current(&dir)?;
+        }
         let owner = owner_field(&guard.metadata().ok()?);
         let config = dir.join("setup.json");
         let c = read_setup(&config).ok()?;
@@ -266,6 +292,9 @@ impl Selection<'_> {
                     // No authenticated staging evidence remains.
                     return None;
                 }
+                if check.is_some() && prior.is_none() && resume_batch {
+                    return None;
+                }
                 if multiple
                     || resume_batch
                     || prior
@@ -276,6 +305,9 @@ impl Selection<'_> {
                         joined::published(&mut store, name)?;
                     }
                     let validate = || {
+                        if let Some(check) = check {
+                            check.current(&dir)?;
+                        }
                         private(source).ok()?;
                         ensure_files(&identity).ok()?;
                         ensure_files(root).ok()?;
@@ -308,6 +340,7 @@ impl Selection<'_> {
                         key: &comparison,
                         valid: &validate,
                         archive,
+                        check,
                         dry,
                         paths,
                     };
@@ -327,6 +360,9 @@ impl Selection<'_> {
             })
             .collect();
         let current = || -> Option<()> {
+            if let Some(check) = check {
+                check.current(&dir)?;
+            }
             if let Some(b) = bound {
                 b.check(&dir, sync)?;
             }
@@ -541,6 +577,9 @@ impl Selection<'_> {
             return receipt();
         }
         let mut epoch = recovery.epoch;
+        if let Some(c) = check {
+            epoch = tag(&comparison, &bytes(&(epoch, &c.pin)).ok()?);
+        }
         if let Some(g) = &git {
             epoch = tag(&comparison, &bytes(&(epoch, &g.base())).ok()?);
         }
@@ -577,7 +616,11 @@ impl Selection<'_> {
             }
             Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
         };
-        let Some(inherited) = restore::extend(&client, &dir, source, sync, &mut captured) else {
+        let extend = |p: &mut Project| match check {
+            Some(c) => c.project(&dir, &client, p).map(|_| true),
+            None => restore::extend(&client, &dir, source, sync, p),
+        };
+        let Some(inherited) = extend(&mut captured) else {
             return gap(
                 "无法验证续聊来源、唯一关联或阅读权限，请核对原归档及授权。",
                 None,
@@ -623,6 +666,7 @@ impl Selection<'_> {
                         key: &comparison,
                         valid: &current,
                         archive,
+                        check,
                         dry,
                         paths,
                     };
@@ -749,6 +793,11 @@ impl Selection<'_> {
 
             Intent::new(token, target, token, &task).ok()
         };
+        if check.is_some()
+            && (!p.skipped.is_empty() || !p.query_only.is_empty() || !missing_media.is_empty())
+        {
+            return gap("同步需要完整原文。", None);
+        }
         let mut version = p.reused.clone();
         let mut changed = false;
         if let Some(review_id) = p.id.as_deref() {
@@ -834,9 +883,7 @@ impl Selection<'_> {
                         let mut live = client
                             .preview_project(native, |_| current().ok_or(CaptureGap::InvalidScope))
                             .map_err(|_| Failure::Rejected(String::new()))?;
-                        if restore::extend(&client, &dir, source, sync, &mut live) != Some(true)
-                            || live != captured
-                        {
+                        if extend(&mut live) != Some(true) || live != captured {
                             return Err(Failure::Rejected(String::new()));
                         }
                     }

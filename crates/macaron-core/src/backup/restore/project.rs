@@ -511,12 +511,30 @@ impl ProjectRestore<'_> {
         })
     }
 
+    pub(in crate::backup) fn sync_locked<T: Transport>(
+        &self,
+        check: &sources::first::Check,
+        answers: &[(&str, &str)],
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        self.apply(answers, false, false, connect, Some(check))
+    }
     fn locked<T: Transport>(
         &self,
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        self.apply(answers, dry, include, connect, None)
+    }
+    fn apply<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
+        dry: bool,
+        include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
+        check: Option<&sources::first::Check>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let config = read_setup(&dir.join("setup.json")).ok()?;
@@ -575,6 +593,13 @@ impl ProjectRestore<'_> {
         data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
+        if let Some(guard) = check {
+            guard.current(&dir)?;
+            if binding != guard.binding {
+                return None;
+            }
+            data["syncScope"] = json!(digest(guard.pin.clone()));
+        }
         if binding["project"] != *row
             || (own && row["syncId"] != s.sync_id && s.sync_id != directory::DEFAULT)
         {
@@ -588,6 +613,24 @@ impl ProjectRestore<'_> {
         };
         let mut client = connect()?;
         let existing = inventory(&client, self.host, project, &row["roots"])?;
+        // A member already published by this device is not a fresh import,
+        // even if another device now carries it under the same logical ID.
+        let prior = if !own
+            && self.root == local
+            && config.get("git").is_none()
+            && config.get("s3").is_none()
+        {
+            let device = config["device"].as_str()?.parse().ok()?;
+            let local_store = Local::repository(&local, &dir)?;
+            match local_store.read_ref(&reference(&v.dataset, device)) {
+                Err(Storage::Missing) => None,
+                head => {
+                    Some(directory::preview(&local_store, &v.dataset, device, &head.ok()?).ok()?)
+                }
+            }
+        } else {
+            None
+        };
         let own_default = own && s.sync_id == directory::DEFAULT;
         data["targetProject"] = json!(project);
         data["targetRoots"] = row["roots"].clone();
@@ -616,7 +659,10 @@ impl ProjectRestore<'_> {
                 if let Some(reason) = blocked(
                     Some(false),
                     existing.contains_key(id),
-                    own && !own_default,
+                    (own && !own_default)
+                        || prior
+                            .as_ref()
+                            .is_some_and(|d| d.unknown_owner || d.owners.contains_key(id)),
                     false,
                 ) {
                     return Some(reason);
@@ -741,12 +787,14 @@ impl ProjectRestore<'_> {
         for (index, permit) in actions {
             let result = &mut report["results"][index];
             let member = &s.members[index];
-            let current = self.select(&config).is_some_and(|now| {
-                now.catalog.versions == *versions && now.index == selected.index
-            }) && connect().and_then(scan).is_some_and(|mut now| {
-                now.retain(|id, _| !created.contains(id));
-                now == existing
-            });
+            let current = check.is_none_or(|guard| guard.current(&dir).is_some())
+                && self.select(&config).is_some_and(|now| {
+                    now.catalog.versions == *versions && now.index == selected.index
+                })
+                && connect().and_then(scan).is_some_and(|mut now| {
+                    now.retain(|id, _| !created.contains(id));
+                    now == existing
+                });
             let response = current
                 .then(|| {
                     self.item(&local, &v.snapshot, &member.thread).native(

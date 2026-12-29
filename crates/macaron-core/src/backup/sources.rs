@@ -13,6 +13,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) mod first;
+pub use first::Sync;
 type Devices = BTreeSet<Uuid>;
 
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +134,16 @@ impl Policy {
             && after.version == self.version.unwrap_or(0).checked_add(1))
         .then_some(after)
     }
+    fn source_matches(&self, dir: &Path, source: &Path, saved: [u8; 32]) -> Option<bool> {
+        let key = crate::setup::comparison_key(
+            dir,
+            crate::local::effective_uid(),
+            false,
+            &self.scope["setup"],
+        )?;
+        let stamp = crate::local::checks::fingerprint(source).ok()?;
+        Some(saved == formal::source_tag(&key, self.dataset(), self.own, &stamp)?)
+    }
     fn discovered(&self, store: &Local) -> Option<Devices> {
         let mut ids = Devices::new();
         for name in store.device_refs().ok()? {
@@ -165,9 +177,6 @@ impl Policy {
 pub fn valid_device_id(value: &str) -> bool {
     Uuid::parse_str(value)
         .is_ok_and(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
-}
-fn reference(dataset: &str, id: Uuid) -> String {
-    format!("device:{id}:{:x}", Sha256::digest(dataset))
 }
 fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
@@ -458,16 +467,19 @@ fn attachments<T: Transport>(client: &Client<T>, p: &Project) -> Option<BTreeSet
     }
     Some(blocked)
 }
+fn thread_info(h: &History) -> Option<ThreadInfo> {
+    Some(ThreadInfo {
+        name: field(&h.metadata, "name").ok()?,
+        title: field(&h.metadata, "title").ok()?,
+        archived: h.archived,
+        turns: Some(turns(h).ok()?),
+    })
+}
 fn observed(p: &Project) -> Option<BTreeMap<String, [u8; 32]>> {
     let mut local = BTreeMap::new();
     for h in &p.threads {
         let id = h.metadata["id"].as_str()?;
-        let info = ThreadInfo {
-            name: field(&h.metadata, "name").ok()?,
-            title: field(&h.metadata, "title").ok()?,
-            archived: h.archived,
-            turns: Some(turns(h).ok()?),
-        };
+        let info = thread_info(h)?;
         let digest = signature(&info, h.entries.iter().flatten().collect())?;
         if !clean(id) || local.insert(id.into(), digest).is_some() {
             return None;
@@ -586,25 +598,11 @@ impl Plan<'_> {
 
     // Read only the prior local ownership index outside a fixed selection.
     // Never collect live histories in unselected projects.
-    fn owners(&mut self) -> Option<()> {
-        if let Some(d) = self.branches.get(&self.policy.own) {
-            for c in &d.projects {
-                let Ok(snapshot) = load(
-                    self.store,
-                    &c.scope(self.policy.dataset(), self.policy.own),
-                    c.versions.last()?,
-                ) else {
-                    self.unknown_owner = true;
-                    continue;
-                };
-                for m in snapshot.members {
-                    if self.prior.insert(m.thread, c.sync_id.clone()).is_some() {
-                        return None;
-                    }
-                }
-            }
+    fn owners(&mut self) {
+        if let Some(d) = self.branches.get_mut(&self.policy.own) {
+            self.prior = std::mem::take(&mut d.owners);
+            self.unknown_owner = d.unknown_owner;
         }
-        Some(())
     }
     fn project<T: Transport>(
         &mut self,
@@ -653,16 +651,19 @@ impl Plan<'_> {
         if paused {
             return Some(());
         }
+        let mut mapped = BTreeSet::new();
         let (local, blocked) = if let Some(b) = binding {
-            let p = live(client, dir, source, self.policy, b)?;
+            let mut p = live(client, dir, source, self.policy, b)?;
+            let blocked = attachments(client, &p)?;
+            mapped = self.projected(dir, source, sync, client, &mut p)?;
             let rows = observed(&p)?;
-            for thread in rows.keys() {
+            for thread in rows.keys().filter(|id| !mapped.contains(*id)) {
                 self.observed_owners
                     .entry(thread.clone())
                     .and_modify(|owner| *owner = None)
                     .or_insert_with(|| Some(sync.into()));
             }
-            let blocked = attachments(client, &p)?;
+
             if let Some(old) = prior_info {
                 let current = ProjectInfo {
                     name: field(&p.metadata, "name").ok()?,
@@ -712,32 +713,33 @@ impl Plan<'_> {
                     .push(json!({"projectId":sync,"action":"pause","reason":"observationFailed"}));
                 continue;
             };
-            let (action, reason) = if dependent || blocked.contains(&thread) {
-                ("pause", "dependencyReview")
-            } else if bound
-                && !local.contains_key(&thread)
-                && self.prior.get(&thread).is_some_and(|p| p == sync)
-            {
-                let native = binding?["nativeProject"].as_str()?;
-                (
-                    "pause",
-                    match client.moved_from(&thread, native) {
-                        Ok(Some(true)) => "moveNeedsBoth",
-                        Err(_) => {
-                            self.ownership_failed = true;
-                            "ownershipUnknown"
-                        }
-                        _ => "ownershipUnknown",
-                    },
-                )
-            } else if self.unknown_owner
-                && local.contains_key(&thread)
-                && !self.prior.contains_key(&thread)
-            {
-                ("pause", "ownershipUnknown")
-            } else {
-                decision(self.policy.own, local.get(&thread), &seen, bound)
-            };
+            let (action, reason) =
+                if (dependent && !mapped.contains(&thread)) || blocked.contains(&thread) {
+                    ("pause", "dependencyReview")
+                } else if bound
+                    && !local.contains_key(&thread)
+                    && self.prior.get(&thread).is_some_and(|p| p == sync)
+                {
+                    let native = binding?["nativeProject"].as_str()?;
+                    (
+                        "pause",
+                        match client.moved_from(&thread, native) {
+                            Ok(Some(true)) => "moveNeedsBoth",
+                            Err(_) => {
+                                self.ownership_failed = true;
+                                "ownershipUnknown"
+                            }
+                            _ => "ownershipUnknown",
+                        },
+                    )
+                } else if self.unknown_owner
+                    && local.contains_key(&thread)
+                    && !self.prior.contains_key(&thread)
+                {
+                    ("pause", "ownershipUnknown")
+                } else {
+                    decision(self.policy.own, local.get(&thread), &seen, bound)
+                };
             let sources: Vec<_> = seen
                 .iter()
                 .map(|v| v.id)
@@ -790,12 +792,14 @@ pub fn preview<T: Transport>(
     plan.bindings
         .insert(directory::DEFAULT.into(), policy.scope["project"].clone());
     let mut all: BTreeSet<_> = plan.bindings.keys().cloned().collect();
-    let own = reference(policy.dataset(), policy.own);
+
     for id in selected.iter().copied().chain([policy.own]) {
-        if id == policy.own && matches!(store.read_ref(&own), Err(Storage::Missing)) {
-            continue;
-        }
-        if let Some(d) = branch(&store, &policy, id) {
+        let directory = match store.read_ref(&reference(policy.dataset(), id)) {
+            Ok(head) => directory::preview(&store, policy.dataset(), id, &head).ok(),
+            Err(Storage::Missing) if id == policy.own => continue,
+            Err(_) => None,
+        };
+        if let Some(d) = directory {
             all.extend(d.projects.iter().map(|c| c.sync_id.clone()));
             plan.branches.insert(id, d);
         } else {
@@ -804,14 +808,7 @@ pub fn preview<T: Transport>(
         }
     }
     if let Some(saved) = plan.branches.get(&policy.own).and_then(|d| d.source_tag) {
-        let key = crate::setup::comparison_key(
-            dir,
-            crate::local::effective_uid(),
-            false,
-            &policy.scope["setup"],
-        )?;
-        let stamp = crate::local::checks::fingerprint(source).ok()?;
-        if saved != formal::source_tag(&key, policy.dataset(), policy.own, &stamp)? {
+        if !policy.source_matches(dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
             return Some(
@@ -836,7 +833,7 @@ pub fn preview<T: Transport>(
         },
         _ => return None,
     };
-    plan.owners()?;
+    plan.owners();
     for id in &ids {
         if plan.project(id, &client, dir, source).is_none() {
             plan.failures

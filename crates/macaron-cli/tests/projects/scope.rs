@@ -1094,7 +1094,7 @@ impl Transport for LastScan<'_> {
         self.host.close()
     }
 }
-fn points(path: &Path) -> Vec<u8> {
+pub(super) fn points(path: &Path) -> Vec<u8> {
     let raw = fs::read(path).unwrap();
     let records = raw.strip_prefix(b"MACARON-J1\n").unwrap();
     assert_eq!(records.len() % 129, 0);

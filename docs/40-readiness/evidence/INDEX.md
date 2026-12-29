@@ -2,6 +2,8 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
+[Local 首次同步](SYN-01-VERIFICATION.md#first-local) · SYN-01-01、SYN-01-03、REL-02-01、SEC-02-04、SEC-03-01，macOS 开发验证，含批次首发库加入前后对照。
+
 [Local 来源管理与同步预演](SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障) · SEL-03-01～07、SYN-01-01，macOS 开发验证。未覆盖正式同步和既有历史入口撤权。
 
 [Local 双向迁移与真实模型续聊](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊) · RST-04-01～03，按 ID 重开、双向三身份连续换机与返原机，区分真实回答和回环对照。

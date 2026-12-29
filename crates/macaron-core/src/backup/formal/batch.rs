@@ -5,6 +5,7 @@ use directory::{Batch, Directory, DEFAULT};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Context<'a> {
+    pub check: Option<&'a Check<'a>>,
     pub archive: Option<bool>,
     pub dry: bool,
     pub home: &'a Path,
@@ -212,7 +213,11 @@ impl Context<'_> {
             };
             match observed {
                 Ok(mut p) => {
-                    restore::extend(client, self.dir, self.source, sync, &mut p)?;
+                    if let Some(check) = self.check {
+                        check.project(self.dir, client, &mut p)?;
+                    } else {
+                        restore::extend(client, self.dir, self.source, sync, &mut p)?;
+                    }
                     if p.threads
                         .iter()
                         .any(|h| !members.insert(h.metadata["id"].clone()))
@@ -334,6 +339,8 @@ impl Context<'_> {
         let target = self.root.to_str()?;
         let generation = prior.as_ref().map(|d| d.receipts.len() as u64);
         let mut directory = prior.unwrap_or(Directory {
+            owners: Default::default(),
+            unknown_owner: false,
             projects: vec![],
             source_tag: None,
             pending_moves: Default::default(),
@@ -656,6 +663,9 @@ impl Context<'_> {
             }
         }
         let partial = !gaps.is_empty();
+        if self.check.is_some() && (partial || query_only > 0) {
+            return None;
+        }
         let mut report = json!({"success":false,"data":{"encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
         if self.dry {
             report["data"]["dryRun"] = json!(true);
@@ -670,12 +680,16 @@ impl Context<'_> {
             }
             return Some(report);
         }
+        let epoch = match self.check {
+            Some(c) => tag(self.key, &bytes(&(recovery.epoch, &c.pin)).ok()?),
+            None => recovery.epoch,
+        };
         let ticket = tag(
             self.key,
             &bytes(&(
                 "batch-v1",
                 policy,
-                recovery.epoch,
+                epoch,
                 restore::epoch(self.dir, "batch")?,
                 all,
                 &selection,
@@ -927,4 +941,54 @@ fn reindex(store: &mut Local, mut m: Member, snapshot: Uuid) -> Option<Member> {
     receipt["index"] = json!(put(store, &index.bytes().ok()?).ok()?);
     m.receipt = put(store, &bytes(&receipt).ok()?).ok()?;
     Some(m)
+}
+
+// A foreign writer's private MAC cannot grant permission. Account for the
+// staging object only through the committed first directory and its markers.
+pub(super) fn first_stage(store: &Local, initial: &Directory, intent: &[u8]) -> Option<Key> {
+    let [batch] = initial.batches.as_slice() else {
+        return None;
+    };
+    if initial.retry_snapshot.is_some()
+        || batch.partial
+        || batch.changed.len() != initial.projects.len()
+    {
+        return None;
+    }
+    let mut projects = vec![];
+    for (c, v) in initial.projects.iter().zip(&batch.changed) {
+        if c.versions.as_slice() != std::slice::from_ref(v) {
+            return None;
+        }
+        projects.push((
+            c.sync_id.clone(),
+            c.native_project.clone(),
+            Uuid::parse_str(&v.snapshot).ok()?,
+        ));
+    }
+    // Intent::snapshot normalizes six UUID version/variant bits. Named
+    // staging slots retain those bits. Reject ambiguity or any I/O error.
+    let uuid = Uuid::parse_str(&batch.id).ok()?;
+    let mut id = [0; 32];
+    id[..16].copy_from_slice(uuid.as_bytes());
+    let mut found = None;
+    for n in 0..64u8 {
+        id[6] = id[6] & 15 | (n << 4);
+        id[8] = id[8] & 63 | ((n >> 4) << 6);
+        let key = staging_key(id);
+        let raw = match store.get(&key) {
+            Err(Storage::Missing) => continue,
+            result => result.ok()?,
+        };
+        let (stage, _): (Staging, [u8; 32]) = decode(&raw).ok()?;
+        if found.is_some()
+            || stage.intent != intent
+            || stage.retry.is_some()
+            || stage.projects != projects
+        {
+            return None;
+        }
+        found = Some(key);
+    }
+    found
 }

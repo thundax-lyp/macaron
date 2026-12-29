@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[首次同步开发验证](SYN-01-VERIFICATION.md#first-local) 补充 SEC-03-01 明文及加密目标原文确认，仅 macOS Local。
+
 [Mac 开发断言](#2-2026-12-27-mac-开发验证)、[同版及断源补证](#3-2026-12-27-同版及断源补证)及 [Mac → Linux 单向专项](#4-2026-12-27-mac-到-linux-加密包)通过，正式验收受阻。覆盖 Local Backup、单会话导出和用于交叉核验的读取、恢复。SEC-03-01、Sync、Skill、真实凭证库和跨实机不在本轮。沿用 [SEL-02 第 4～5 轮](SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重)的旧包及恢复边界、[CFG-03](CFG-03-VERIFICATION.md)的加密 Local 前提。
 
 | 场景 | 环境 | 验收 | 判定依据 | 剩余缺口 |

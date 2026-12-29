@@ -9,6 +9,7 @@ pub enum Access {
     Read,
     Both,
     SyncPreview,
+    Sync,
     Sources,
 }
 enum Issued {
@@ -106,6 +107,15 @@ struct Page {
     turn: Option<String>,
     limit: Option<u8>,
     cursor: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SyncParams {
+    project: String,
+    #[serde(default, deserialize_with = "explicit_list")]
+    source_device_ids: Option<Vec<String>>,
+    confirmation: Option<String>,
+    choice: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -211,6 +221,8 @@ impl DataServer {
             let method = msg.method.as_str();
             let op = match method {
                 "Initialize" if !ready => Operation::Handshake,
+                "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
+                _ if matches!(self.access, Access::Sync) => return Ok(()),
                 "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
                     Operation::RunTask
                 }
@@ -286,6 +298,47 @@ impl DataServer {
                         false,
                         answer,
                     );
+                }
+                if method == "Sync" {
+                    use macaron_core::backup::sources;
+                    let p: SyncParams = serde_json::from_str(msg.params.get()).ok()?;
+                    if p.project != self.project
+                        || p.source_device_ids
+                            .iter()
+                            .flatten()
+                            .any(|s| !sources::valid_device_id(s))
+                    {
+                        return None;
+                    }
+                    let answers = match (&p.confirmation, &p.choice) {
+                        (None, None) => vec![],
+                        (Some(a), Some(b)) => vec![(a.as_str(), b.as_str())],
+                        _ => return None,
+                    };
+                    let ids = p
+                        .source_device_ids
+                        .as_ref()
+                        .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+                    let l = &self.local;
+                    return sources::Sync {
+                        home: &l.home,
+                        source: &l.source,
+                        project: Some(&self.project),
+                        from: ids.as_deref(),
+                        channel: &channel,
+                        binding: self.binding.project(),
+                    }
+                    .execute(&answers, |write| {
+                        if !write {
+                            return l.client().ok();
+                        }
+                        if !l.program.is_absolute() {
+                            return None;
+                        }
+                        Client::connect_restore(StdioServer::spawn(&l.program, &l.source).ok()?)
+                            .ok()
+                    })
+                    .filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= 65536 - 80));
                 }
                 if method == "SyncPreview" {
                     let p: Preview = serde_json::from_str(msg.params.get()).ok()?;

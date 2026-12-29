@@ -346,7 +346,7 @@ impl<T: Transport> Client<T> {
         Ok(thread.clone())
     }
 
-    fn history(
+    pub(crate) fn history(
         &self,
         project: &str,
         key: &str,
