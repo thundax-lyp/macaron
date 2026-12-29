@@ -18,7 +18,7 @@ macOS 明文 Local 开发验证覆盖来源管理和只读预演。正式验收�
 ### 版本与验证条件
 
 - 基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Rust 修改，crates Git 树为 `948f2ed0a8d675fcfcd01ab7ab3c74367f993023`。macOS 26.5.1 arm64，Cargo 1.99.1，pnpm 12.15.0，官方 Codex 0.180.0 原生程序。TEST-03、TEST-15、TEST-17、TEST-37 的局部断言。
-- [专项用例](../../../crates/macaron-cli/tests/projects/sel03.rs) 经真实 CLI 配置、绑定和发布，独立 HOME、CODEX_HOME、项目根与身份。最多四台合成设备共享同一 Local 库，另有独立空库。官方 App Server stdio 开启 experimentalApi，模型使用回环合成响应。项目、线程和轮次仅经 RPC 产生和读取。业务 RPC 走受信签发的 DataServer 环回 TCP。
+- [专项用例](../../../crates/macaron-cli/tests/sources/authorization.rs) 经真实 CLI 配置、绑定和发布，独立 HOME、CODEX_HOME、项目根与身份。最多四台合成设备共享同一 Local 库，另有独立空库。官方 App Server stdio 开启 experimentalApi，模型使用回环合成响应。项目、线程和轮次仅经 RPC 产生和读取。业务 RPC 走受信签发的 DataServer 环回 TCP。
 - 操作前后对照整个 .macaron 的路径、长度和内容摘要及 Local 仓库字节。来源管理写入另起 CLI 进程用 device list 读回，撤权另用 Policy 重开。线程集合通过 thread/list 读回。对照不读取 Codex 内部文件。
 
 ### 执行与复跑
@@ -287,3 +287,13 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron-cli/tests/projects/restore.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
 
 保留加入前的独立外部副本读取、旧答复失效、切换与重开断言。加入后先确认仅有阅读许可时拒读，再对预演返回的来源设备显式执行 `setup --authorize-device` 并确认保存。新进程读回所选副本，重新加入后仍能读取，重复恢复复用同一目标。工作区摘要 `277feeadc043c29e9c3c724bac00b08081804bf487ead1c5c99f03e7857e2bad`，调试版和 `pnpm test:extended restart::restart` 对应用例均通过。另见[媒体读取对照](MED-01-VERIFICATION.md#evidence-med-01-01)。
+
+### 2026-12-29 来源授权、首轮同步与跨项目查询回归整理
+
+工程验证（REQ=NONE），不改变需求判定。基线 7bbb7d38389886c31f627db223e2424f415e47f7，提交前 `git diff --cached --binary -- crates` 的 SHA-256 为 `a4ce9a0504393eaa05a854fc2578b3022f3bced48253bc98b90554e6360e445f`。macOS arm64，临时 CODEX_HOME，LA03_CODEX 指向官方 0.180.0 原生程序，合成会话与临时 Local 库。
+
+`pnpm test:extended --list` 发现全部 38 项。用 `pnpm test:extended` 传入 `offline::restore::` 下四个模块的完整用例名，覆盖 [authorization](../../../crates/macaron-cli/tests/sources/authorization.rs) 及其[故障](../../../crates/macaron-cli/tests/sources/failures.rs)和[选择](../../../crates/macaron-cli/tests/sources/selection.rs)子模块共 18 项、[initial](../../../crates/macaron-cli/tests/sync/initial.rs) 11 项、[candidates](../../../crates/macaron-cli/tests/sync/candidates.rs) 4 项、[cross_project](../../../crates/macaron-cli/tests/query/cross_project.rs) 5 项。追加同前缀 restart 和 media_project，两项均验证先拒读、授权后可读。历史命令保留当时名称。
+
+首轮 39 通过、1 失败。final_owner_disconnect 在 failures.rs 的 changed 等于 0 断言失败，两次单项重试同样失败。未改代码，直接执行同一 release 测试程序单项通过，随后用 `pnpm test:extended offline::restore::authorization::failures::final_owner_disconnect` 通过（5223 ms），命中 ownershipUnknown 暂停且状态和存储未变。临时空 Shell 脚本两次启动分别耗时 8.921 秒和 0.005 秒，未证实延迟与失败的因果关系。
+
+`pnpm check:rust`、`pnpm build:rust` 通过。`pnpm test:rust` 首轮在 archive 失败 24 项，退出 101，含零测试目标。两线程全量重跑在 cancel、clean_backup 失败后按调度中止（130）。在 crates 下用 `cargo test --locked -p macaron-cli --test archive -- --exact <首轮失败的完整名称列表> --test-threads=4` 定向复验，24 通过、2 过滤，未确认首轮失败原因。未完成本地全量、其他平台及远端后端验证。

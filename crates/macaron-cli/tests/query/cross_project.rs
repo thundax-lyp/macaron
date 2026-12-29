@@ -1,22 +1,14 @@
+use super::uploads::Empty;
+use super::*;
+use crate::wire::Wire;
 use macaron_core::{
-    assets::{Position, ReadFailure, Uploads},
     backup,
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
     local::Local,
     review_a::Decision,
 };
-struct Empty;
-impl Uploads for Empty {
-    fn authorized(&self, _: &Position, _: &str) -> bool {
-        false
-    }
-    fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
-        unreachable!()
-    }
-}
-use super::*;
-use crate::wire::Wire;
+
 use macaron_app_server::{
     local::{
         data::{Access, DataServer},

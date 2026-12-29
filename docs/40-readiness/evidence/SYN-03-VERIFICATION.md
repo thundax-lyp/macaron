@@ -19,7 +19,7 @@
 ### 版本与验证条件
 
 - 基线 `03d22424b25f079721818876dee939b483d28547`，被测 Rust 差异 `git diff 03d22424 HEAD -- crates | git hash-object --stdin` 为 `fc1a2010a6942c3c04322ab219743ccbfc1d41e9`。macOS 26.5.1 arm64，Cargo 1.99.1，pnpm 12.15.0。
-- TEST-17、TEST-20 的候选预览子集。[专项用例](../../../crates/macaron-cli/tests/projects/syn03.rs)用临时 HOME、CODEX_HOME 与 Local 存储。官方 Codex 0.180.0 stdio 初始化后通过 project/create、thread/start、turn/start 和本机回环模型创建合成样本。版本对照另用 Core 合成发布与完成记录，未读取原生持久化数据。
+- TEST-17、TEST-20 的候选预览子集。[专项用例](../../../crates/macaron-cli/tests/sync/candidates.rs)用临时 HOME、CODEX_HOME 与 Local 存储。官方 Codex 0.180.0 stdio 初始化后通过 project/create、thread/start、turn/start 和本机回环模型创建合成样本。版本对照另用 Core 合成发布与完成记录，未读取原生持久化数据。
 - 三个独立的同数据集空库分别发布 A 和 Default、Default 和 C、D，再合并测试库发布对象和设备引用。空白接收端授权三台。此样本不验证已有批次的首次加入。
 
 ### 执行与复跑

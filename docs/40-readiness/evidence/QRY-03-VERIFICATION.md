@@ -443,7 +443,7 @@ QRY-02-01、QRY-03-01/02、QRY-04-01 仍受阻。[来源策略](../../../crates/
 
 QRY-03 跨授权项目检索并区分同一会话的多个版本。QRY-02-01、QRY-03-01/02、QRY-04-01，TEST-27、TEST-28。开发验证沿用[第 29 轮](#29-2026-12-28-来源策略整合复验)的 macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0、官方 Codex 0.180.0。基线 f4141f2ea2501ac15821fb49730060a971bc574e，代码及测试暂存后、更新文档前 Git 树 39d5b78abb3e202ea4f49481d44d9f8c36df88c1。明文 Local，单机两套临时 HOME、CODEX_HOME 和独立设备身份。原生采集用官方 App Server stdio RPC 和回环合成回答，业务调用用独立环回 TCP 客户端。
 
-[双项目用例](../../../crates/macaron-cli/tests/projects/qry03.rs)在 A 创建两个项目和两个会话，分别含 CROSS_ONE、CROSS_TWO。B 加入同一数据集，用 Settings::confirm 准备两个显式绑定，未经 Restore，未操作真实项目。绑定准备不是对 CLI 新机映射流程的验证。CLI、RPC 对同一组已授予的项目和设备过滤后再检索。以 A 发布回执、原生轮次 ID、两种 PNG 输入的 ObjectRef 和预设命令输出为对照。每次复跑新建并清理临时目录。
+[双项目用例](../../../crates/macaron-cli/tests/query/cross_project.rs)在 A 创建两个项目和两个会话，分别含 CROSS_ONE、CROSS_TWO。B 加入同一数据集，用 Settings::confirm 准备两个显式绑定，未经 Restore，未操作真实项目。绑定准备不是对 CLI 新机映射流程的验证。CLI、RPC 对同一组已授予的项目和设备过滤后再检索。以 A 发布回执、原生轮次 ID、两种 PNG 输入的 ObjectRef 和预设命令输出为对照。每次复跑新建并清理临时目录。
 
 ### 逐项实测与独立读回
 
@@ -478,8 +478,8 @@ QRY-02-01、QRY-03-01/02、QRY-04-01，TEST-27、TEST-28 开发复验。沿用[�
 
 ### 逐项实测与写入读回
 
-- [archived_sources](../../../crates/macaron-cli/tests/projects/qry03.rs) 先确认项目一的 CLI 远端阅读，再经单项目 RPC 只确认本机。关闭连接后独立 CLI 读回旧快照线程 ID，检索返回一项，新签发的检索 RPC 请求远端仍拒绝。项目二先明确授予 RPC 来源再确认 CLI，跨项目 RPC 的第一页和续页仍与 CLI 两项命中一致。设备撤权后两端旧游标失效，重授后仍拒读。重新取得有效游标后撤销项目二，旧页拒绝，新页仅一项。保留第 30 轮的断源、附件与输出拼接对照。
-- [fixed_without_unrelated_source](../../../crates/macaron-cli/tests/projects/qry03.rs) 使用两台合成设备在同一测试仓库发布独立项目。A 明确确认 B 的 UUID。记录 A 的固定快照整读、轮次、条目与逐次命中结果，移走 B 的发布引用，四个命令的独立 JSON 读回与故障前完全相同。全范围检索退出 1，无 data。故障期间查询前后仓库文件字节不变。再移走 A 的目标引用，固定整读同样拒绝。故障注入仅操作临时 Macaron 测试仓库，每次重建后复跑。
+- [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 先确认项目一的 CLI 远端阅读，再经单项目 RPC 只确认本机。关闭连接后独立 CLI 读回旧快照线程 ID，检索返回一项，新签发的检索 RPC 请求远端仍拒绝。项目二先明确授予 RPC 来源再确认 CLI，跨项目 RPC 的第一页和续页仍与 CLI 两项命中一致。设备撤权后两端旧游标失效，重授后仍拒读。重新取得有效游标后撤销项目二，旧页拒绝，新页仅一项。保留第 30 轮的断源、附件与输出拼接对照。
+- [fixed_without_unrelated_source](../../../crates/macaron-cli/tests/query/cross_project.rs) 使用两台合成设备在同一测试仓库发布独立项目。A 明确确认 B 的 UUID。记录 A 的固定快照整读、轮次、条目与逐次命中结果，移走 B 的发布引用，四个命令的独立 JSON 读回与故障前完全相同。全范围检索退出 1，无 data。故障期间查询前后仓库文件字节不变。再移走 A 的目标引用，固定整读同样拒绝。故障注入仅操作临时 Macaron 测试仓库，每次重建后复跑。
 - 首次定向运行 1 通过、1 失败。B 加入非空库后默认遮盖发布未取得确认项。改用既有 SEL-03 用例的显式 original 发布准备无关设备引用，单项复跑通过。B 的原文不用于检索，A 的被读版本始终为默认遮盖。
 
 ### 最终复验
@@ -498,7 +498,7 @@ macOS Local 开发验证。1508aa4 加本轮代码，补文档前 Git 树 f9b850
 ### 样本及断言
 
 - [Core 对照](../../../crates/macaron-core/tests/backup/search_groups.rs)同数据集同会话，跨设备 roots、cwd 不同但项目业务信息、会话元数据和可验证原文与媒体一致时合并位置。缺证明或不同原文遮盖成相同片段时分列 unknown。相同图片合并，换图后按摘要分列。带附件且无媒体索引时不凭记录摘要判同。
-- [long_page](../../../crates/macaron-cli/tests/projects/qry03.rs)通过 Core 发布构造 16 快照边界样本，RPC 确认后另起连接及 CLI 查询。limit=2，首页复制同尺寸命中，带完整游标达到或超过 65000 字节，去掉快照后缀则低于阈值。预期首页缩至一项，逐页 CLI 与 RPC 命中相同，完整结果均低于阈值，RPC 每页 coverage 长度 16，三个长 ID 顺序完整且无重复。单个超长定位返回 locatorTooLarge，CLI 退出 1，RPC 失败，未回显超长 ID。该边界样本不验证原生采集。
+- [long_page](../../../crates/macaron-cli/tests/query/cross_project.rs)通过 Core 发布构造 16 快照边界样本，RPC 确认后另起连接及 CLI 查询。limit=2，首页复制同尺寸命中，带完整游标达到或超过 65000 字节，去掉快照后缀则低于阈值。预期首页缩至一项，逐页 CLI 与 RPC 命中相同，完整结果均低于阈值，RPC 每页 coverage 长度 16，三个长 ID 顺序完整且无重复。单个超长定位返回 locatorTooLarge，CLI 退出 1，RPC 失败，未回显超长 ID。该边界样本不验证原生采集。
 
 ### 复验结果
 
@@ -510,7 +510,7 @@ macOS Local 开发验证。1508aa4 加本轮代码，补文档前 Git 树 f9b850
 
 ## 33. 2026-12-28 双来源聚合与缺失引用
 
-macOS Local 开发验证，沿用第 32 轮隔离环境。f2cbb18 加本轮代码，文档前 Git 树 8363721fc1ccdf4fcd9a7ccb195d52839c78e2e7。原生准备只经官方 App Server。为精确控制相同逻辑会话 ID、原文和图片，[both_devices](../../../crates/macaron-cli/tests/projects/qry03.rs) 用 Core publish 分别构造两个合成设备的测试发布，放入同一临时 Local 库，使用不同本机路径、项目原生 ID 和比较密钥。CLI 和业务 RPC 分别确认阅读许可，RPC 另起检索连接。合成样本未模拟真实设备同步、Restore 或选主。
+macOS Local 开发验证，沿用第 32 轮隔离环境。f2cbb18 加本轮代码，文档前 Git 树 8363721fc1ccdf4fcd9a7ccb195d52839c78e2e7。原生准备只经官方 App Server。为精确控制相同逻辑会话 ID、原文和图片，[both_devices](../../../crates/macaron-cli/tests/query/cross_project.rs) 用 Core publish 分别构造两个合成设备的测试发布，放入同一临时 Local 库，使用不同本机路径、项目原生 ID 和比较密钥。CLI 和业务 RPC 分别确认阅读许可，RPC 另起检索连接。合成样本未模拟真实设备同步、Restore 或选主。
 
 - QRY-02-01、QRY-03-01。[选版入口](../../../crates/macaron-core/src/backup/offline/query.rs)无从区分从未发布与已丢失引用，二者均拒绝包含该来源的聚合查询。先仅发布远端，再发布本机、移走本机引用。两种情况下，默认全范围与显式双来源均返回范围不完整错误，CLI 退出 1，无 data，RPC 仅有 success=false 和相同错误。显式仅查远端时两端首页一致且首条有两版，CLI 固定快照仍读回会话 a。还原引用后 CLI 首页与故障前完全相同。原双项目断源及翻页追加仍按第 30 轮复跑。
 - QRY-03-02。两设备各发布相同图文版本，远端再发布另一图文版本。limit=1，CLI 与 RPC 首页 items 一致，同版精确对应两个来源位置，分叉只对应远端新快照。按三个位置分别执行 CLI thread items，对照片段、预期 PNG 摘要与另一图片摘要缺席。多项目检索令牌仅用于检索，未扩展为附件读取令牌。
@@ -536,7 +536,7 @@ macOS 明文 Local，沿用第 33 轮隔离环境和样本。bde1dd1 加本轮�
 
 ### 场景与读回
 
-- QRY-03-01。[long_page](../../../crates/macaron-cli/tests/projects/qry03.rs)沿用第 32 轮 16 快照和三个长 ID。以重复的同一获准项目 ID 填充 projectIds，按单个编码宽度取 64800 和 63700 两档预算。前者首帧可达，追加完整游标将越界，[RPC](../../../crates/macaron-app-server/src/local/data.rs)返回缩小范围提示且无 data。后者在同连接逐页读完三个 ID，顺序一致、不漏不重，末页无游标。响应页仍对照 CLI。帧预算含换行和最长 u64 请求 ID。
+- QRY-03-01。[long_page](../../../crates/macaron-cli/tests/query/cross_project.rs)沿用第 32 轮 16 快照和三个长 ID。以重复的同一获准项目 ID 填充 projectIds，按单个编码宽度取 64800 和 63700 两档预算。前者首帧可达，追加完整游标将越界，[RPC](../../../crates/macaron-app-server/src/local/data.rs)返回缩小范围提示且无 data。后者在同连接逐页读完三个 ID，顺序一致、不漏不重，末页无游标。响应页仍对照 CLI。帧预算含换行和最长 u64 请求 ID。
 - QRY-02-01、QRY-03-02、QRY-04-01。复跑第 30～33 轮的双项目断源、翻页追加、无关来源失联、双来源异目录同版、不同图片逐版摘要和撤权。both_devices 增加普通 CLI，无本机发布及移走引用两种情况下，默认与显式双来源均退出 1，stdout 为空，stderr 含不完整提示，JSON 与 RPC 仍无 data。Core 同遮盖不同原文和媒体对照详见第 32 轮。
 
 ### 规模及限制
@@ -549,7 +549,7 @@ macOS 明文 Local，沿用第 33 轮隔离环境和样本。bde1dd1 加本轮�
 
 macOS Local，沿用第 34 轮隔离环境、合成样本与命令。3006ae8 加本轮代码，文档前树 e5f9678ec7d3d9c74e7b58dd7e7d2fea6e11abb6。
 
-QRY-03-01/02。[long_page](../../../crates/macaron-cli/tests/projects/qry03.rs) 新增同一 39998 字节会话 ID 的 16 版记录，以不同尾部和需 JSON 转义的片段形成不可拆分组。先核实授权与固定范围，再由[聚合](../../../crates/macaron-core/src/backup/history/aggregate.rs)和[完整响应预算](../../../crates/macaron-core/src/backup/history/search.rs)共用超限提示。CLI 退出 1，提示缩小范围且不带 data，RPC 仅返回 success=false 与相同错误。与可缩页的三个长 ID、定位标识本身过长的缺口、续页请求帧过大的失败分开核对。定向 long_page 1 项通过。
+QRY-03-01/02。[long_page](../../../crates/macaron-cli/tests/query/cross_project.rs) 新增同一 39998 字节会话 ID 的 16 版记录，以不同尾部和需 JSON 转义的片段形成不可拆分组。先核实授权与固定范围，再由[聚合](../../../crates/macaron-core/src/backup/history/aggregate.rs)和[完整响应预算](../../../crates/macaron-core/src/backup/history/search.rs)共用超限提示。CLI 退出 1，提示缩小范围且不带 data，RPC 仅返回 success=false 与相同错误。与可缩页的三个长 ID、定位标识本身过长的缺口、续页请求帧过大的失败分开核对。定向 long_page 1 项通过。
 
 相对 f4141f2，crates 新增非空行忽略纯空白后生产 912、测试 1051，合计 1963，分别超估算 332、431。含缩进变更为 1010、1051，共 2061。本轮变更仅为明确错误及对应回归，其余偏差和每页全扫限制见第 34 轮。
 
@@ -559,7 +559,7 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0，268 通过、0 失
 
 QRY-04-01 开发层。基线 f4141f2，098c091 静态自审发现多来源 Consent 可能先写入无法送达的待答。被测代码为 098c091 加本轮修改，补文档前树 bb4c5aa418586b3f5dee1b93793c901a6c66c1d5。macOS Local，临时 CODEX_HOME、合成测试库与官方 App Server，未访问真实会话。
 
-[oversized_consent](../../../crates/macaron-cli/tests/projects/qry03.rs) 用 Local 对象接口准备 1800 条合成设备引用，通过 SEL-03 manage 确认来源许可。首连接取得本机待答，另一连接以 1800 个无连字符 UUID 发起 Consent。请求数组 63001 字节，问题内标准化设备集合本身为 68400 字节。[RPC](../../../crates/macaron-app-server/src/local/data.rs) 按实际 id、完整结果和换行核算帧，[Core](../../../crates/macaron-core/src/backup/offline.rs) 在保存前检查。实测第二连接收到缩小来源范围错误且无确认 ID，第一连接原 ID 答复 grant 后读回 granted，第二连接改为一个来源后取得确认 ID。此次仅验证来源授权与响应边界，未将合成引用当作可阅读历史。
+[oversized_consent](../../../crates/macaron-cli/tests/query/cross_project.rs) 用 Local 对象接口准备 1800 条合成设备引用，通过 SEL-03 manage 确认来源许可。首连接取得本机待答，另一连接以 1800 个无连字符 UUID 发起 Consent。请求数组 63001 字节，问题内标准化设备集合本身为 68400 字节。[RPC](../../../crates/macaron-app-server/src/local/data.rs) 按实际 id、完整结果和换行核算帧，[Core](../../../crates/macaron-core/src/backup/offline.rs) 在保存前检查。实测第二连接收到缩小来源范围错误且无确认 ID，第一连接原 ID 答复 grant 后读回 granted，第二连接改为一个来源后取得确认 ID。此次仅验证来源授权与响应边界，未将合成引用当作可阅读历史。
 
 相对 main 忽略纯空白变动的 crates 新增非空行生产 927、测试 1106，合计 2033，分别超估算 347、486。含缩进变动为 1025、1106，共 2131。较第 35 轮多 15 行生产、55 行测试，保护响应和持久待答一致。其余偏差、独立句柄重读与每页全扫限制见[第 34 轮](#34-2026-12-28-续页帧与受限读取)。本轮未改变检索，聚合逐版本只匹配已配对的单快照，单项目接口仍需按外部 ID 选择授权版本，独立句柄仍复核实时引用。
 
@@ -581,7 +581,7 @@ QRY-02-01、QRY-03-01/02、QRY-04-01。204ba508 静态复审发现逐项目重�
 
 ### 计数读回
 
-在 204ba508 与修改后代码分别临时加入三处只输出固定标签的计数，在 crates/ 执行 cargo test --locked -p macaron-cli --test projects offline::restore::qry03::archived_sources -- --ignored --nocapture。各 1 通过。仅统计 [archived_sources](../../../crates/macaron-cli/tests/projects/qry03.rs) 在两项目都授权、追加前，额外执行一次同条件 CLI thread search CROSS_ --from 合成来源 --json 的 stderr 标签次数。该次退出 0，原测试的独立查询仍命中两个项目。下表列出两次计数。
+在 204ba508 与修改后代码分别临时加入三处只输出固定标签的计数，在 crates/ 执行 cargo test --locked -p macaron-cli --test projects offline::restore::qry03::archived_sources -- --ignored --nocapture。各 1 通过。仅统计 [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 在两项目都授权、追加前，额外执行一次同条件 CLI thread search CROSS_ --from 合成来源 --json 的 stderr 标签次数。该次退出 0，原测试的独立查询仍命中两个项目。下表列出两次计数。
 
 | 调用点 | 修改前 | 修改后 | 保留依据 |
 |---|---:|---:|---|
