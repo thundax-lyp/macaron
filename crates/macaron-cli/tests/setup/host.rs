@@ -6,78 +6,9 @@ fn private_dir(path: &std::path::Path) {
     fs::create_dir(path).unwrap();
     mode(path, 0o700);
 }
-fn rpc(s: &mut StdioServer, id: u64, method: &str, params: Value) -> Value {
-    s.send(json!({"method":method,"id":id,"params":params}))
-        .unwrap();
-    loop {
-        let frame = s.receive().unwrap();
-        if frame["id"] == id {
-            assert!(
-                frame.get("error").is_none(),
-                "{method} {:?}",
-                frame["error"]["code"]
-            );
-            return frame["result"].clone();
-        }
-    }
-}
-
-fn fixture() -> String {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-    };
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = server.local_addr().unwrap();
-
-    std::thread::spawn(move || {
-        for stream in server.incoming().flatten() {
-            std::thread::spawn(move || {
-                let mut stream = stream;
-                let mut bytes = vec![0; 262144];
-                let mut len = 0;
-                loop {
-                    let Ok(n) = stream.read(&mut bytes[len..]) else {
-                        return;
-                    };
-                    if n == 0 {
-                        return;
-                    }
-                    len += n;
-                    let req = String::from_utf8_lossy(&bytes[..len]);
-                    if let Some((headers, body)) = req.split_once("\r\n\r\n") {
-                        let size = headers
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length: ")?
-                                    .parse::<usize>()
-                                    .ok()
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= size {
-                            break;
-                        }
-                    }
-                }
-                let mut data = String::new();
-                for event in [
-                    json!({"type":"response.created","response":{"id":"resp_1"}}),
-                    json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}}),
-                    json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
-                ] {
-                    data.push_str(&format!(
-                        "event: {}\ndata: {event}\n\n",
-                        event["type"].as_str().unwrap()
-                    ));
-                }
-                let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len());
-            });
-        }
-    });
-    format!("http://{address}/v1")
-}
-
+#[path = "../support/official.rs"]
+mod official;
+use official::{responder, rpc, wait_turn};
 #[test]
 #[ignore = "requires LA03_CODEX official app-server"]
 fn independent_publications_after_switch() {
@@ -129,7 +60,7 @@ fn independent_publications_after_switch() {
     )["project"]["id"]
         .clone();
     let path = &a;
-    let endpoint = fixture();
+    let endpoint = responder();
     let t = rpc(
         &mut s,
         10,
@@ -144,13 +75,7 @@ fn independent_publications_after_switch() {
         "turn/start",
         json!({"threadId":id,"input":[{"type":"text","text":"synthetic"}]}),
     );
-    loop {
-        let e = s.receive().unwrap();
-        if e["method"] == "turn/completed" && e["params"]["threadId"] == *id {
-            assert_eq!(e["params"]["turn"]["status"], "completed");
-            break;
-        }
-    }
+    wait_turn(&mut s, id);
     let answer = |v: &Value, i: usize, action: &str| {
         format!("{}={action}", v["confirmations"][i]["id"].as_str().unwrap())
     };

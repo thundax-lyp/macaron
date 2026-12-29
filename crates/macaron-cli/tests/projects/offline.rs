@@ -1,37 +1,6 @@
 use super::*;
 use macaron_core::{objects::ObjectRef, segments::Index};
-use std::path::Path;
-#[cfg(unix)]
-fn mode(p: &Path, bits: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(p, fs::Permissions::from_mode(bits)).unwrap()
-}
-#[cfg(windows)]
-use windows::mode;
 
-fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
-    fs::read_dir(dir)
-        .unwrap()
-        .map(|e| {
-            let p = e.unwrap().path();
-            let bytes = fs::read(&p).unwrap();
-            (p, bytes)
-        })
-        .collect()
-}
-#[track_caller]
-fn text(v: &Value) -> &str {
-    v.as_str().unwrap()
-}
-fn answer(v: &Value, i: usize, action: &str) -> String {
-    format!("{}={action}", text(&v["confirmations"][i]["id"]))
-}
-struct Temp(PathBuf);
-impl Drop for Temp {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap()
-    }
-}
 #[test]
 #[ignore = "requires official app-server and, on Unix, sandbox-exec or bwrap"]
 fn two_versions() {
@@ -43,59 +12,18 @@ fn other_project_cancel() {
     exercise(true)
 }
 fn exercise(other_project: bool) {
-    let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
-    let base = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
-    let base = &base.0;
-    let home = base.join("home");
-    let source = base.join("source");
-    let target = base.join("target");
-    let a = base.join("a");
-    let b = base.join("b");
-    let dir = home.join(".macaron");
-    for path in [base, &home, &source, &target, &a, &b] {
-        private_dir(path)
-    }
-    let cli = |args: &[&str], code: i32, json: bool| {
-        let bin = &crate::binary();
-        let mut command = if source.exists() {
-            let mut c = Command::new(bin);
-            c.env_clear().env("PATH", program.parent().unwrap());
-            c
-        } else {
-            offline_command(&target, Some(&source), bin)
-        };
-        command
-            .env("HOME", &home)
-            .env("CODEX_HOME", &source)
-            .current_dir(base)
-            .args(args);
-        if json {
-            command.arg("--json");
-        }
-        let out = command.output().unwrap();
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        for bad in ["QRY_SECRET", "B_PRIVATE", "data:image", "iVBORw0"] {
-            assert!(!stdout.contains(bad) && !stderr.contains(bad))
-        }
-        assert_eq!(out.status.code(), Some(code), "{}", args[0]);
-        if args[0] == "backup" && !json && stderr.contains("追加 --confirm") {
-            assert!(stdout.is_empty() && stderr.contains("待确认"));
-        }
-        if json {
-            let result: Value = serde_json::from_str(&stdout).unwrap();
-            assert_eq!(result["schemaVersion"], 1);
-            assert_eq!(result["success"], code == 0);
-            result
-        } else {
-            json!(format!("{stdout}{stderr}"))
-        }
-    };
+    let env = Sandbox::new();
+    let Sandbox {
+        temp,
+        home,
+        source,
+        target,
+        a,
+        dir,
+        ..
+    } = &env;
+    let base = &temp.0;
+    let cli = |args: &[&str], code, json| env.cli(args, code, json);
     let run = |args: &[&str], code| cli(args, code, true);
     for args in [
         &["--help"][..],
@@ -114,239 +42,29 @@ fn exercise(other_project: bool) {
             assert!(help.contains("旧版") && help.contains("thread read"));
         }
     }
-    assert!(!dir.exists() && files(&target).is_empty());
-    #[cfg(windows)]
-    fs::write(
-        source.join("config.toml"),
-        "[windows]\nsandbox = \"unelevated\"\n",
-    )
-    .unwrap();
-    let mut s = StdioServer::spawn(&program, &source).unwrap();
-    rpc(
-        &mut s,
-        0,
-        "initialize",
-        json!({"clientInfo":{"name":"offline","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
-    );
-    s.send(json!({"method":"initialized"})).unwrap();
-    let mut projects = vec![];
-    for (n, path) in [&a, &b].iter().enumerate() {
-        projects.push(rpc(&mut s,n as u64+1,"project/create",json!({"name":"same","roots":[{"path":path}],"idempotencyKey":Uuid::new_v4().to_string()}))["project"]["id"].clone());
-    }
-    let mut setup = vec![
-        "setup",
-        "--storage",
-        "local",
-        "--path",
-        target.to_str().unwrap(),
-    ];
-    assert_eq!(run(&["setup"], 0)["data"]["configured"], false);
-    let terminal_answer = |args: &[&str], action: &str| {
-        let prompt = cli(args, 1, false);
-        let value = text(&prompt)
-            .split_once("追加 --confirm ")
-            .unwrap()
-            .1
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .split('，')
-            .next()
-            .unwrap();
-        assert!(value.ends_with(action));
-        value.to_owned()
-    };
-    let save = terminal_answer(&setup, "=save");
-    setup.extend(["--confirm", &save]);
-    run(&setup, 0);
-    let mut bind = vec!["project", "bind", text(&projects[0]), a.to_str().unwrap()];
-    let projects_text = cli(&["project", "list"], 0, false);
-    let listed = run(&["project", "list"], 0);
-    let row = listed["data"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == projects[0])
-        .unwrap();
-    let root = text(&row["roots"][0]);
-    assert_eq!(
-        PathBuf::from(root).canonicalize().unwrap(),
-        a.canonicalize().unwrap()
-    );
-    assert!(text(&projects_text)
-        .lines()
-        .any(|line| line.contains(text(&projects[0])) && line.contains(&format!("{root:?}"))));
-    let ok = terminal_answer(&bind, "=bind");
-    bind.extend(["--confirm", &ok]);
-    let selected = run(&bind, 0);
+    assert!(!dir.exists() && files(target).is_empty());
+    let Sample {
+        server: mut s,
+        projects,
+        ids,
+        selected,
+        marker,
+        digest,
+        native,
+        ..
+    } = prepare(&env, "QRY_NEVER");
     let sync = text(&selected["data"]["syncId"]);
     let backup = ["backup", "--project", sync];
-    let mut ids = vec![];
-    fs::write(a.join("probe.txt"), "QRY_TOOL_OK").unwrap();
-    let tool = fixture(true);
-    let simple = responder();
-    for (i, path) in [&a, &b].iter().enumerate() {
-        let endpoint = if i == 0 { &tool } else { &simple };
-        let t = rpc(
-            &mut s,
-            10 + i as u64,
-            "thread/start",
-            json!({"cwd":path,"projectId":projects[i],"ephemeral":false,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
-        );
-        ids.push(t["thread"]["id"].clone());
-    }
-    let turn = |s: &mut StdioServer, n: u64, i: usize, input: Value| {
-        rpc(s, n, "turn/start", json!({"threadId":ids[i],"input":input}));
-        loop {
-            let e = s.receive().unwrap();
-            if e["method"] == "turn/completed" && e["params"]["threadId"] == ids[i] {
-                assert_eq!(e["params"]["turn"]["status"], "completed");
-                break;
-            }
-        }
-    };
-    let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    use base64::Engine;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(png)
-        .unwrap();
-    let digest = json!(ObjectRef::seal(&decoded));
-    turn(&mut s, 20, 1, json!([{"type":"text","text":"B_PRIVATE"}]));
-    let marker = base.join("QRY_NEVER");
-    let probe = command_probe(&marker);
-    let question = format!(
-        "{probe}\n# QRY_ONE {} password=QRY_SECRET",
-        "z".repeat(4500)
-    );
-    turn(
-        &mut s,
-        21,
-        0,
-        json!([{"type":"text","text":question},{"type":"image","url":format!("data:image/png;base64,{png}")}]),
-    );
-    let check = rpc(
-        &mut s,
-        22,
-        "thread/read",
-        json!({"threadId":ids[0],"includeTurns":true}),
-    );
-    let native = &check["thread"]["turns"][0]["items"];
-    assert_eq!(native[1]["type"], "commandExecution");
-    assert_eq!(
-        native[1]["status"], "completed",
-        "fixture command exit={}",
-        native[1]["exitCode"]
-    );
-    assert!(text(&native[1]["aggregatedOutput"]).contains("QRY_TOOL_OK"));
-    assert_eq!(native[2]["text"], "LA05_CANARY");
     let list = ["snapshot", "list"];
     let denied = |args: &[&str]| {
         let r = run(args, 1);
         assert!(r.get("data").is_none() && r.get("results").is_none())
     };
     if other_project {
-        let mut bind_b = vec!["project", "bind", text(&projects[1]), b.to_str().unwrap()];
-        let choice = answer(&run(&bind_b, 1), 0, "bind");
-        bind_b.extend(["--confirm", &choice]);
-        let selected_b = run(&bind_b, 0);
-        let other = text(&selected_b["data"]["syncId"]);
-        let a_prompt = run(&backup, 1);
-        assert_eq!(a_prompt["confirmations"][1]["subject"], "offlineRead");
-        let state = dir.join("offline.json");
-        let saved = fs::read(&state).unwrap();
-        let empty = files(&target);
-        for action in ["cancel", "defer"] {
-            let prompt = run(&["backup", "--project", other], 1);
-            assert_eq!(prompt["confirmations"].as_array().unwrap().len(), 1);
-            let r = run(
-                &[
-                    "backup",
-                    "--project",
-                    other,
-                    "--confirm",
-                    &answer(&prompt, 0, action),
-                ],
-                1,
-            );
-            assert_eq!(r["data"]["published"], false);
-            assert_eq!(r["data"]["offlineRead"], "unchanged");
-            assert!(text(&r["error"]).contains(if action == "cancel" {
-                "取消"
-            } else {
-                "暂缓"
-            }));
-            assert_eq!(files(&target), empty);
-            assert_eq!(fs::read(&state).unwrap(), saved);
-            denied(&list);
-        }
+        verify_other_project_cancel(&env, sync, &projects, run, denied);
         return;
     }
-    for action in ["cancel", "defer"] {
-        let q = run(&backup, 1);
-        run(
-            &[
-                "backup",
-                "--project",
-                sync,
-                "--confirm",
-                &answer(&q, 0, action),
-            ],
-            1,
-        );
-        denied(&list);
-    }
-    let initial = files(&target);
-    for publish in ["cancel", "defer"] {
-        for read in ["cancel", "defer", "grant"] {
-            for reverse in [false, true] {
-                let q = run(&backup, 1);
-                let mut pair = [answer(&q, 0, publish), answer(&q, 1, read)];
-                if reverse {
-                    pair.reverse();
-                }
-                let cmd = [
-                    "backup",
-                    "--project",
-                    sync,
-                    "--confirm",
-                    &pair[0],
-                    "--confirm",
-                    &pair[1],
-                ];
-                let result = run(&cmd, 1);
-                assert_eq!(result["success"], false);
-                assert_eq!(result["data"]["published"], false);
-                assert_eq!(result["data"]["offlineRead"], "unchanged");
-                assert!(text(&result["error"]).contains(if publish == "cancel" {
-                    "取消"
-                } else {
-                    "暂缓"
-                }));
-                assert!(result.get("confirmations").is_none());
-                let state: Value =
-                    serde_json::from_slice(&fs::read(dir.join("offline.json")).unwrap()).unwrap();
-                assert_eq!(state["state"].get("pending"), Some(&Value::Null));
-                assert_eq!(state["state"]["granted"], false);
-                denied(&cmd); // The consumed pair cannot answer another request.
-                let stale = answer(&q, 1, "grant");
-                let retry = run(
-                    &[
-                        "backup",
-                        "--project",
-                        sync,
-                        "--offline-read",
-                        "grant",
-                        "--confirm",
-                        &stale,
-                    ],
-                    1,
-                );
-                assert_eq!(retry["data"]["offlineRead"], "failed");
-                denied(&list);
-                assert_eq!(initial, files(&target));
-            }
-        }
-    }
+    let initial = verify_rejected_pairs(&env, sync, run, denied);
     let bad = ["backup", "--project", sync, "--thread", "other"];
     run(&bad, 2);
     let invalid = cli(&bad, 2, false);
@@ -355,7 +73,7 @@ fn exercise(other_project: bool) {
     automatic.push("--non-interactive");
     let auto = run(&automatic, 1);
     assert_eq!(auto["data"]["published"], false);
-    assert_eq!(initial, files(&target));
+    assert_eq!(initial, files(target));
     denied(&list);
     let prompt = cli(&backup, 1, false);
     assert!(text(&prompt).contains("待确认") && !text(&prompt).contains("均已跳过"));
@@ -400,7 +118,13 @@ fn exercise(other_project: bool) {
     let mut page = run(&items, 0);
     assert_eq!(page["data"]["items"][0]["truncated"], true);
     let cursor = text(&page["data"]["nextCursor"]).to_owned();
-    turn(&mut s, 23, 0, json!([{"type":"text","text":"QRY_TWO"}]));
+    send_turn(
+        &ids,
+        &mut s,
+        23,
+        0,
+        json!([{"type":"text","text":"QRY_TWO"}]),
+    );
     let q = run(&backup, 1);
     let two = run(
         &[
@@ -414,9 +138,9 @@ fn exercise(other_project: bool) {
     );
     assert_ne!(two["data"]["snapshotId"], old);
     drop(s);
-    fs::rename(&source, base.join("removed")).unwrap();
-    fs::rename(&a, base.join("away")).unwrap();
-    let before = files(&target);
+    fs::rename(source, base.join("removed")).unwrap();
+    fs::rename(a, base.join("away")).unwrap();
+    let before = files(target);
     let mut joined = String::new();
     loop {
         assert_eq!(page["data"]["snapshotId"], old);
@@ -586,16 +310,16 @@ fn exercise(other_project: bool) {
     denied(&read);
     fs::remove_file(conflict).unwrap();
     let swapped = base.join("original");
-    fs::rename(&target, &swapped).unwrap();
-    private_dir(&target);
+    fs::rename(target, &swapped).unwrap();
+    private_dir(target);
     for file in before.keys() {
         let name = file.file_name().unwrap();
         fs::copy(swapped.join(name), file).unwrap();
     }
     denied(&list);
     denied(&read);
-    fs::remove_dir_all(&target).unwrap();
-    fs::rename(&swapped, &target).unwrap();
+    fs::remove_dir_all(target).unwrap();
+    fs::rename(&swapped, target).unwrap();
     run(&read, 0);
     let index = before
         .values()
@@ -623,9 +347,24 @@ fn exercise(other_project: bool) {
     mode(&host, 0o700);
     #[cfg(windows)]
     host::install(&host);
+    // First execution of a new script on macOS can outlast the RPC timeout.
+    // Keep the executable check separate from both measured host counters.
+    #[cfg(target_os = "macos")]
+    {
+        let probe = base.join("probe");
+        private_dir(&probe);
+        let status = Command::new(&host)
+            .env_clear()
+            .env("CODEX_HOME", &probe)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(fs::read(probe.join("starts")).unwrap(), b"x");
+    }
     let watched = |args: &[&str], code| {
-        let out = offline_command(&target, None, &crate::binary())
-            .env("HOME", &home)
+        let out = offline_command(target, None, &crate::binary())
+            .env("HOME", home)
             .env("CODEX_HOME", &watch)
             .env("PATH", &watch)
             .current_dir(base)
@@ -649,8 +388,131 @@ fn exercise(other_project: bool) {
     watched(&items, 0);
     assert_eq!(observed, files(&watch));
     assert!(!marker.exists() && !source.exists());
-    assert_eq!(before, files(&target));
+    assert_eq!(before, files(target));
     eprintln!("offline old/new/old, 2 snapshots, A only, masked, asset digest, tool, pinned continuation, no target changes");
+}
+
+fn verify_other_project_cancel(
+    env: &Sandbox,
+    sync: &str,
+    projects: &[Value],
+    run: impl Fn(&[&str], i32) -> Value,
+    denied: impl Fn(&[&str]),
+) {
+    let Sandbox { b, dir, target, .. } = env;
+    let backup = ["backup", "--project", sync];
+    let list = ["snapshot", "list"];
+    let mut bind_b = vec!["project", "bind", text(&projects[1]), b.to_str().unwrap()];
+    let choice = answer(&run(&bind_b, 1), 0, "bind");
+    bind_b.extend(["--confirm", &choice]);
+    let selected_b = run(&bind_b, 0);
+    let other = text(&selected_b["data"]["syncId"]);
+    let a_prompt = run(&backup, 1);
+    assert_eq!(a_prompt["confirmations"][1]["subject"], "offlineRead");
+    let state = dir.join("offline.json");
+    let saved = fs::read(&state).unwrap();
+    let empty = files(target);
+    for action in ["cancel", "defer"] {
+        let prompt = run(&["backup", "--project", other], 1);
+        assert_eq!(prompt["confirmations"].as_array().unwrap().len(), 1);
+        let r = run(
+            &[
+                "backup",
+                "--project",
+                other,
+                "--confirm",
+                &answer(&prompt, 0, action),
+            ],
+            1,
+        );
+        assert_eq!(r["data"]["published"], false);
+        assert_eq!(r["data"]["offlineRead"], "unchanged");
+        assert!(text(&r["error"]).contains(if action == "cancel" {
+            "取消"
+        } else {
+            "暂缓"
+        }));
+        assert_eq!(files(target), empty);
+        assert_eq!(fs::read(&state).unwrap(), saved);
+        denied(&list);
+    }
+}
+fn verify_rejected_pairs(
+    env: &Sandbox,
+    sync: &str,
+    run: impl Fn(&[&str], i32) -> Value,
+    denied: impl Fn(&[&str]),
+) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let Sandbox { dir, target, .. } = env;
+    let backup = ["backup", "--project", sync];
+    let list = ["snapshot", "list"];
+    for action in ["cancel", "defer"] {
+        let q = run(&backup, 1);
+        run(
+            &[
+                "backup",
+                "--project",
+                sync,
+                "--confirm",
+                &answer(&q, 0, action),
+            ],
+            1,
+        );
+        denied(&list);
+    }
+    let initial = files(target);
+    for publish in ["cancel", "defer"] {
+        for read in ["cancel", "defer", "grant"] {
+            for reverse in [false, true] {
+                let q = run(&backup, 1);
+                let mut pair = [answer(&q, 0, publish), answer(&q, 1, read)];
+                if reverse {
+                    pair.reverse();
+                }
+                let cmd = [
+                    "backup",
+                    "--project",
+                    sync,
+                    "--confirm",
+                    &pair[0],
+                    "--confirm",
+                    &pair[1],
+                ];
+                let result = run(&cmd, 1);
+                assert_eq!(result["success"], false);
+                assert_eq!(result["data"]["published"], false);
+                assert_eq!(result["data"]["offlineRead"], "unchanged");
+                assert!(text(&result["error"]).contains(if publish == "cancel" {
+                    "取消"
+                } else {
+                    "暂缓"
+                }));
+                assert!(result.get("confirmations").is_none());
+                let state: Value =
+                    serde_json::from_slice(&fs::read(dir.join("offline.json")).unwrap()).unwrap();
+                assert_eq!(state["state"].get("pending"), Some(&Value::Null));
+                assert_eq!(state["state"]["granted"], false);
+                denied(&cmd); // The consumed pair cannot answer another request.
+                let stale = answer(&q, 1, "grant");
+                let retry = run(
+                    &[
+                        "backup",
+                        "--project",
+                        sync,
+                        "--offline-read",
+                        "grant",
+                        "--confirm",
+                        &stale,
+                    ],
+                    1,
+                );
+                assert_eq!(retry["data"]["offlineRead"], "failed");
+                denied(&list);
+                assert_eq!(initial, files(target));
+            }
+        }
+    }
+    initial
 }
 
 #[path = "restore.rs"]
