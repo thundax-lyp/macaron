@@ -238,6 +238,8 @@
 
 ## 持续验证与业务缺口
 
+- 2026-12-29 共用宿主与离线双项目测试样本（REQ=NONE）。基线 `7bbb7d3`，CLI 测试目录 Git 树 `7a2dbfcb9a089ed9baf694f7c52ebdab7a837abc`。macOS 26.5.1 arm64，隔离 `CODEX_HOME`，`LA03_CODEX` 指向官方 0.180.0，使用合成会话和临时 Local。在 `crates/` 执行 `cargo test --locked -p macaron-cli --test projects --test storage_config -- --ignored --test-threads=1 two_versions other_project_cancel data_rpc::independent offline::restore::restart independent_publications_after_switch official_projects bind_local`，最终 6+1 通过。核对双版本旧新旧断源读取、取消后目标不变、独立 RPC 权限与写入互斥、重启后先拒读再授权及切换发布。首轮重启返回再次确认，原因未定，单独复跑及最终串行均通过。双版本首次执行探针缺计数，独立实验观察到 15 秒超时，改用独立目录预检脚本，正式探针仍核对一次启动和一次请求。两次工作区默认测试中止，未验证其他平台及完整验收，不变更需求状态。
+
 - [B09 离线读取](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)依赖可信目录提供版本摘要、实时授权及采集缺口。[CLI 同机断源复验](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)已覆盖离线终端展示与样本文件不变。仍缺跨设备撤权传播和运行环境保护验证。
 
 - [K06 凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)依赖可信本机交接和有界回调。[CLI 与临时页开发验证](evidence/CFG-02-VERIFICATION.md#5-2026-12-26-整合主线复验)使用隔离浏览器和内存库，真实桌面提示、自动开页回退与宿主日志仍须实测。
