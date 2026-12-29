@@ -998,7 +998,11 @@ impl Restore<'_> {
         if auth["binding"] != p.binding || auth["root"] != json!(fingerprint(base.root).ok()?) {
             return None;
         }
-        let ancestor = base.verify(dir, Purpose::Restore)?;
+        let same_source = back.is_none()
+            && o.device == ver.device
+            && o.dataset == ver.dataset
+            && o.thread == self.replica.thread;
+        let ancestor = base.verify(dir, restore_purpose(include && same_source))?;
         if ancestor.proof.version.device != o.device
             || ancestor.proof.version.dataset != policy.dataset()
             || ancestor.proof.version.dataset != o.dataset
@@ -1006,7 +1010,7 @@ impl Restore<'_> {
         {
             return None;
         }
-        if back.is_none() && (o.thread != self.replica.thread || o.device != ver.device) {
+        if back.is_none() && !same_source {
             return None;
         }
         base.read(dir)?;

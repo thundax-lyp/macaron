@@ -4886,6 +4886,51 @@ fn syn04_exchange() {
         "bind",
     );
     authorize(&d, &a);
+    let (e, host, ep, _) = Machine::new(&temp.0.join("e"));
+    drop(host);
+    e.configure(&a.store);
+    let se = e.confirm(
+        &["project", "bind", text(&ep), e.root.to_str().unwrap()],
+        "bind",
+    )["data"]["syncId"]
+        .clone();
+    authorize(&e, &a);
+    let first = [
+        "restore",
+        "--snapshot",
+        text(&a1),
+        "--thread",
+        text(&ta),
+        "--map",
+        &sa,
+        a.root.to_str().unwrap(),
+        e.root.to_str().unwrap(),
+    ];
+    let q = e.run(&first, 1);
+    let te = e.run(
+        &[
+            first.as_slice(),
+            &[
+                "--confirm",
+                &answer(&q, 0, "restore"),
+                "--confirm",
+                &answer(&q, 1, "grant"),
+            ],
+        ]
+        .concat(),
+        0,
+    )["data"]["targetThreadId"]
+        .clone();
+    append(&e, &ep, &te, "LOCAL_BEFORE_ARCHIVE");
+    let saved = publish(&e, text(&se));
+    let own = ["restore", "--snapshot", text(&saved), "--thread", text(&te)];
+    let q = e.run(&own, 1);
+    e.run(
+        &[own.as_slice(), &["--confirm", &answer(&q, 1, "grant")]].concat(),
+        1,
+    );
+    append(&a, &ap, &ta, "ARCHIVED_SIDE");
+    let later = publish(&a, &sa);
     a.confirm(&["project", "archive", &sa], "archive");
     let args = [
         "restore",
@@ -4927,4 +4972,57 @@ fn syn04_exchange() {
     assert_eq!(t["thread"]["id"], *target);
     assert_eq!(t["thread"]["projectId"], dp);
     assert_eq!(t["thread"]["turns"], json!([]));
+    private_dir(&external);
+    for (path, bytes) in files(&a.store) {
+        let copy = external.join(path.file_name().unwrap());
+        fs::write(&copy, bytes).unwrap();
+        mode(&copy, 0o600);
+    }
+    let mut args = first.to_vec();
+    args[2] = text(&later);
+    args.extend(["--replica", external.to_str().unwrap()]);
+    let state = || {
+        (
+            macaron_state(e.home.join(".macaron"), false),
+            e.host_threads(),
+            files(&a.store),
+            files(&external),
+        )
+    };
+    let before = state();
+    assert!(e.run(&args, 1)["confirmations"].is_null());
+    let included = [args.as_slice(), &["--include-archived"]].concat();
+    let q = e.run(&included, 1);
+    let yes = answer(&q, 0, "restore");
+    let read = answer(&q, 1, "grant");
+    let answers = ["--confirm", &yes, "--confirm", &read];
+    e.run(&[args.as_slice(), &answers].concat(), 1);
+    assert!(before == state());
+    let done = e.run(&[included.as_slice(), &answers].concat(), 0);
+    assert_eq!(done["data"]["targetThreadId"], te);
+    assert_eq!(done["data"]["logicalThreadId"], ta);
+    fs::remove_dir_all(&external).unwrap();
+    let side = e
+        .run(
+            &[
+                "thread",
+                "read",
+                text(&ta),
+                "--snapshot",
+                text(&later),
+                "--replica",
+                external.to_str().unwrap(),
+            ],
+            0,
+        )
+        .to_string();
+    assert!(side.contains("ARCHIVED_SIDE") && !side.contains("LOCAL_BEFORE_ARCHIVE"));
+    let t = rpc(
+        &mut e.start(),
+        2,
+        "thread/read",
+        json!({"threadId":te,"includeTurns":true}),
+    );
+    let turns = t["thread"]["turns"].to_string();
+    assert!(turns.contains("LOCAL_BEFORE_ARCHIVE") && !turns.contains("ARCHIVED_SIDE"));
 }
