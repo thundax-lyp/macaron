@@ -61,3 +61,55 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 各轮含派生 driver，不单独累加。L 首跑期间进程占用曾达 463/512，未逐例归因。
 
 两轮 M 的 offline::restore::restore_chain 均在 restore.rs:3512 原生配置字节不变断言失败，后续断言未执行。C 端在第 3240 行写入返回后已新增 projects 下的 trust_level，早于显式 resume。L 用同一 projects 二进制执行 `--ignored --exact offline::restore::restore_chain`，普通目录通过，换到可识别 Git 工作区复现同一失败。直接调用 Codex 0.180.0 的 [thread/start](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L1664-L1734)，显式 cwd、未设信任且可写时两端均新增 Git 根信任，只读对照未新增。恢复可能激活项目配置。保留失败与风险，本轮没有修改产品或放宽断言。
+
+## 历史跨端验证
+
+以下保留原始执行范围和失败记录。已取消的加密能力不进入当前验收。
+
+## 10. 2026-12-28 合入 #80 后同库优先复验
+
+旧轮记录提交 `35e81f181f766a8f1a3e450b6c9018e25e52e5e4`，在原分支整合 #80 后为 `f3893feafd95fe281a533d0c0842168dd93572ab`。被测版本为 MASTER 指定的 `fe43f34196e13278bba5ea2d4281f61619eac64f`，两者的 crates、packages、scripts 无差异。三端独立展开 `git archive --format=tar.gz origin/main`，SHA-256 为 `cd9fd5c040573b9f1d12eb039bc31a7fd16bd64b7ab9cbde7a07f9f13770e014`。沿用第 8 轮 B 线工具版本、身份、并发和证据根目录，使用 r80 源码、target80 构建目录、独立临时样本和 CODEX_HOME。三端均未执行本版本 CI 或浏览器入口。
+
+在 crates 执行 `cargo test --locked --release -p macaron-cli --test projects --no-run`，进入 macaron-cli 对该产物执行 `--ignored --exact offline::restore::joined_first_original`。每端 1 通过，0 失败，65 过滤。覆盖未授权拒绝、授权后首次原文发布、来源文件及 B 新引用读回、竞争和已发布设备批次，详见[场景断言](RST-04-VERIFICATION.md#18-2026-12-28-已发布设备批次复验)。
+
+| 记录 | release CLI SHA-256 |
+| --- | --- |
+| mac/joined80.txt | b01d92c75990c8d42da0dbaef55ab27175b8b74a784f99a13d3a1acdde5e1b91 |
+| linux/joined80.txt | b3518cb821781f01ebb691ea667e534a0d6c02327c9f3f4317806a422010051e |
+| win/joined80.txt | 5e2f44273239f52ec63f46737f6f9f9e9e7e1cd1a9e3f7aac02bbffcedb94592 |
+
+**更正第 7、9 轮的归因。** 旧夹具未在恢复后单独授予来源阅读权限，记录的零确认只证明权限未继承，不能单凭该结果判定同库发布缺陷。授权后仍失败的旧版反例见[第 16 轮](RST-04-VERIFICATION.md#16-2026-12-28-同库首次原文发布)。本次保留拒绝断言，在同一目标上用原版本和来源线程执行 restore，选择 grant 后才申请原文发布。按原授权边界未切换到异库。
+
+- DEV-01-04、BKP-01-01、SEC-03、CFG-03。用 `node granted.mjs 来源 local 模式 republish mask` 及 `node wingrant.mjs 来源 local 模式 republish mask 目标`，M、L、W 六个不同端方向各明文、加密一次。after80/grants 下 12/12 通过。断源恢复、重启续聊并独立读回后，首次请求均无确认项，单独授权仅准阅读，再请求均有 1 个确认项。确认后每库文件由 19 增至 35，全部原文件逐字节保持不变，重试返回相同快照且未发布，文件集不变。RPC 再查目标仍唯一且轮次未变。
+- Git 和 S3 各对 M → L 明文、加密执行一次相同授权对照。4 次均能完成原始恢复及续聊，另授阅读许可后仍无继承续存确认，远端引用未变。[来源复核](../../../crates/macaron-core/src/backup/restore/chain.rs)拒绝 Git、S3 继承，[正式发布](../../../crates/macaron-core/src/backup/formal.rs)明确连续换机仅支持 Local。这是当前范围限制，不计为远端再发布通过。未修改产品或放宽权限校验。
+- 首批不含单独授权的对照见 after80/g80。M → L Git 加密一次在来源 offline.rs:32 清理临时目录失败，后续单独授权对照已重新生成样本。Windows 临时夹具首次链接选到缺 UI 特性的 windows-sys，改选同批含对应特性的依赖后编译通过。环境准备不计产品断言。
+
+### 第 10 轮专项与缺口
+
+补测记录见 after80 下 mac、linux、win。各端从 crates 使用 `cargo test --release --locked` 或其产物，未运行可打开浏览器的场景。每端 66 项通过，按最终唯一用例统计，不含 joined_first_original、系统库及矩阵。
+
+| 记录和入口 | 每端通过 | 覆盖范围 |
+| --- | ---: | --- |
+| switch80.txt，storage_config 过滤 switch::，含忽略项，单线程 | 7 | 探测、取消、失败、改名及重装、切换竞争、许可隔离和独立发布 |
+| switch80.txt，macaron-core 的 backup、identity、storage、versions_a | 37 | 28、5、3、1。首次发布、丢失应答、版本及设备身份保护 |
+| auth80.txt，credential_handoff 精确选择 scoped_and_verified 和 blocked_store_never_falls_back | 2 | 合成适配器拒绝错误更新、分支与后端隔离、拒绝明文回退 |
+| auth80.txt，macaron-core --lib 过滤 vault::tests::、git::tests::、s3::tests::，含忽略项，排除单独启动 physical_reader | 11 | 封装、命名与本机身份绑定、Git 竞争及撤权、S3 条件写和传输故障 |
+| impact80.txt 和 reader80.txt，projects 的 offline::restore:: 下逐项 --ignored --exact | 9 | restore_chain、encrypted::sealed_default_batch、scope 下 archive_preserves_replica_grant、first_batch_interrupted、first_batch_uncertain，s3 下两后端 sealed_batches 及 proofs 下两后端 remote_proofs |
+
+首跑未设置 MACARON_REL02_READER，M、L 各 2 项 remote_proofs 在 proofs.rs:295 失败。W 在 Git 第 1 项失败后中止，其后 3 项未执行。三端分别用 `-p macaron-core --lib --no-run` 取得本端同版本读取程序，指定变量后 M、L 各补跑 2 项，W 补跑 4 项，均通过。physical_reader 由证明用例调用，不另计通过。
+
+**系统库边界。** Linux 和 Windows 使用第 10 轮产物重新执行第 8 轮系统库流程，各 3 阶段通过，见 linux/keys80.txt、win/keycheck80.txt。Windows 初次任务缺调用模块导入，写入前中止。Mac 独立 HOME 首次读取即拒绝，1 失败，见 mac/keys80.txt。只读核对 [System](../../../crates/macaron-core/src/credential.rs) 和 keyring 3.6.3 的 macos.rs，Entry::new 未设目标域，默认 User，get_keychain 经 security-framework 调用 SecKeychainCopyDomainDefault，不能传入临时库。单独用原生引用读写自选库无法核验产品路径。B 线未登记独立 Mac 测试登录会话，未变更默认库、搜索列表或权限。需独立非个人 macOS 会话及预置可无交互读写的测试默认钥匙串。缺库拒绝和适配器测试不能替代真实系统库成功路径。
+
+### 暂停时矩阵
+
+按第 6、7、9 轮相同断言执行新样本。当前仅交付阶段记录，未通过正式验收。
+
+| #80 入口 | 已记录的结果 | 缺口 |
+| --- | --- | --- |
+| self.sh 和 local80.mjs | M、L 各 32 通过，W 30 通过。三端各 12 个双版本顺序用例通过 | W 加密 Git 默认选择原文优先中断，风险拒绝未执行 |
+| grid.sh 和 w80.sh 的 two | M 与 L 双向 12 通过，涉及 W 的 23 通过 | L → W 明文 S3 来源初始化失败，restore.rs:229，未到目标 |
+| 加密 damage | M 与 L 双向 6 通过，涉及 W 的 12 通过 | 只计指定损坏断言 |
+| 同版顺序 same | M 与 L 双向 24 通过，涉及 W 的 21 通过 | W → L 明文 S3 遮盖优先在来源 restore.rs:229 失败，L → W 加密 Git 遮盖优先暂停，另 25 次未执行 |
+| late、risk | M 与 L 双向各 12 通过 | 涉及 W 的各 24 次未执行 |
+
+双版本主路径按来源、目标、后端、保护方式去重，同端 18 格加跨端 35 格为 53/54。不能据此推算全场景通过数。两次来源初始化失败仅定位到命令退出码断言，未证明是服务或产品故障。对应日志在 after80 的 mac、linux、grid、corrupt、wgrid 以及 win/local80.txt。未复跑失败项。浏览器交付、三端完整 CI、逐例并集及提前返回核销、本机系统库、完整撤权与场景矩阵仍需在最终候选补齐。独立 macOS 虚拟机恢复镜像在下载阶段暂停，尚未建成或验收，未使用个人钥匙串。

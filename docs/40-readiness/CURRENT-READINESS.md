@@ -2,7 +2,7 @@
 
 **目标与实现差异。** 需求、接口和设计已取消应用层加密。当前主线仍含仓库和独立包加密入口。相关退出验证仅来自未合入候选，不代表主线已经移除这些能力。
 
-第一阶段按[平台范围与验收](../00-governance/VERIFICATION-RULES.md#平台范围与验收)及[存储范围](../10-requirements/REQUIREMENTS.md#存储支持范围)核对 macOS 和 Linux 上的 Local。当前双版本主路径按 Local 四个方向逐格取证，缺口不得由旧矩阵总数推算。原三平台数据保留当时的版本与范围。M2、M5 仍待验收，须逐项核对当前候选的双向迁移、同平台恢复及各自业务缺口。Windows 首跑异常和 S3 跨端失败保留待查。
+第一阶段按[平台范围与验收](../00-governance/VERIFICATION-RULES.md#平台范围与验收)及[存储范围](../10-requirements/REQUIREMENTS.md#存储支持范围)核对 macOS 和 Linux 上的 Local。当前双版本主路径按 Local 四个方向逐格取证，缺口不得由旧矩阵总数推算。原三平台数据保留当时的版本与范围。M2、M5 仍待验收，须逐项核对当前候选的双向迁移、同平台恢复及各自业务缺口。Windows 首跑异常和 [S3 跨端失败](evidence/CFG-03-VERIFICATION.md#历史跨端验证)保留待查。
 
 当前处于开发阶段，产品未发布。[单项目 Local](../30-designs/DESIGN.md#开发版-local-路径) 已有[正式配置发布证据](evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。macOS 和 Linux 正式配置支持[独立数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1)及 CLI 断源查阅，须另获阅读许可。[独立纯文本包续聊](evidence/QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26)通过三端九组实测。未重建旧回合，[正式 Local M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验)在本地候选通过三端 CI 及 6/6 组，待主线冻结核验。[主线整合后的 Mac 专项](evidence/RST-04-VERIFICATION.md#8-2026-12-27-主线整合专项复验)仅补证共用入口。[Local 文本续聊](evidence/RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)在 macOS、Linux 两端经 App Server 重启后完成双向迁移、三身份连续发布和返原机，六次首轮准确复述。同步与最终四组验收尚未完成。
 
