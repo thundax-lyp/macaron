@@ -141,7 +141,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |
-| Consent | 首次可传非空 sourceDeviceIds 数组指定已获准的其他设备 UUID，省略时仅本机。答复只传 confirmation 和 choice | 仅 Both。首次返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
+| Consent | 首次可传非空 sourceDeviceIds 数组指定已获准的其他设备 UUID，省略时仅本机。答复只传 confirmation 和 choice | 仅 Both。完整确认响应含换行超过 65536 字节时提示缩小来源范围，原待答不变。首次成功生成问题时返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
 | Batch | batch | 以预览批次核对 Journal 和设备发布链，不采集或发布。已核实返回 projectId、published=true、snapshotId、manifest、skipped，部分完成 success=false |
 | RestorePreview | 可选 from 或 snapshot，二者互斥。mappings 为可选的 [来源根, 目标根] 字符串对数组。可传 limit 和 cursor | 仅预览本机已授权单项目。from 必须是绑定设备，snapshot 必须是该设备的遮盖快照 ID。省略二者按项目恢复默认规则选版，选中原文时拒绝。仅允许快照内的来源根和该项目已绑定目标根。不接受副本路径、确认或写入，逐次复核 RPC 阅读许可。需连接本机 Codex 核对目标。results 仅含 threadId、decision 和 prepared |
 | thread/search | searchTerm，可选 since、until、limit、cursor | 检索令牌可用非空 projectIds 和 sourceDeviceIds 数组收窄范围，不传 snapshot。单项目旧令牌须传 snapshot。结果见[跨项目检索](#local-跨项目检索) |

@@ -232,7 +232,6 @@ impl State {
             publication: publication.map(String::from),
             issued: now()?,
         });
-        self.save(dir)?;
         let c = &self.scope;
         let (action, channel) = match action {
             "rpc" => ("grant", "CLI 和获授权的本机数据 RPC"),
@@ -310,6 +309,7 @@ pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -
     match answers {
         [] => {
             report["confirmations"] = json!([s.ask(&dir, action, None, None)?]);
+            s.save(&dir)?;
             report["error"] = json!("请确认本机阅读范围。");
         }
         [answer] => match s.consume(&dir, action, None, *answer) {
@@ -360,7 +360,9 @@ pub(super) fn offer(dir: &Path, sync: &str, token: &str, rpc: bool) -> Option<Va
     if s.others.iter().any(|other| other.pending.is_some()) || s.granted && (!rpc || s.rpc) {
         return None;
     }
-    s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token), None)
+    let question = s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token), None)?;
+    s.save(dir)?;
+    Some(question)
 }
 pub(super) fn approve(
     dir: &Path,
@@ -435,7 +437,7 @@ impl Binding {
         (scope(dir, sync)? == self.0).then_some(())
     }
     pub fn consent(&self, dir: &Path, sync: &str, answer: Option<(&str, &str)>) -> Option<Value> {
-        self.consent_sources(dir, sync, answer, None)
+        self.consent_sources(dir, sync, answer, None, |_| true)
     }
     pub fn consent_sources(
         &self,
@@ -443,6 +445,7 @@ impl Binding {
         sync: &str,
         answer: Option<(&str, &str)>,
         requested: Option<&[String]>,
+        fits: impl FnOnce(&Value) -> bool,
     ) -> Option<Value> {
         let _home = lock(dir.parent()?).ok()?;
         let _guard = lock(dir).ok()?;
@@ -457,6 +460,10 @@ impl Binding {
         }
         let mut report = result("unchanged");
         report["confirmations"] = json!([state.ask(dir, "rpc", None, requested)?]);
+        if !fits(&report) {
+            return Some(json!({"success":false,"error":"确认响应超出帧限制，请缩小来源范围。"}));
+        }
+        state.save(dir)?;
         Some(report)
     }
     pub fn read(

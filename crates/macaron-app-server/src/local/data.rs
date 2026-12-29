@@ -414,8 +414,14 @@ impl DataServer {
                                 &self.project,
                                 None,
                                 c.sources.as_deref(),
+                                |v| {
+                                    json!({"jsonrpc":"2.0","id":msg.id,"result":v})
+                                        .to_string()
+                                        .len()
+                                        < 65536
+                                },
                             )?;
-                            consent = Some(q["confirmations"][0]["id"].as_str()?.into());
+                            consent = q["confirmations"][0]["id"].as_str().map(String::from);
                             Some(q)
                         }
                         (Some(id), Some(choice)) if consent.as_ref() == Some(&id) => {

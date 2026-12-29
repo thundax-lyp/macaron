@@ -801,3 +801,59 @@ fn both_devices() {
         .is_none());
     w.finish()
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn oversized_consent() {
+    use macaron_core::storage::ObjectStore;
+    let tmp = Temp(rpc_temp());
+    let (m, s, _, sync) = Machine::new(&tmp.0.join("reader"));
+    drop(s);
+    let dir = m.home.join(".macaron");
+    let policy = backup::sources::Policy::load(&dir).unwrap();
+    let hash = ObjectRef::seal(policy.dataset().as_bytes())
+        .sha256
+        .map(|b| format!("{b:02x}"))
+        .concat();
+    let mut store = Local::open(&m.store).unwrap();
+    let key = ObjectRef::seal(b"fixture").key();
+    store.put(&key, b"fixture").unwrap();
+    let mut changes = backup::sources::Changes::default();
+    for _ in 0..1800 {
+        let id = Uuid::new_v4();
+        store
+            .compare_exchange(&format!("device:{id}:{hash}"), None, &key)
+            .unwrap();
+        changes.authorize.insert(id);
+    }
+    drop(store);
+    let q = backup::sources::manage(&dir, None, &changes, false, None).unwrap();
+    let id = text(&q["confirmations"][0]["id"]);
+    backup::sources::manage(&dir, None, &changes, false, Some((id, "save"))).unwrap();
+    let ids = changes
+        .authorize
+        .iter()
+        .map(|id| id.simple().to_string())
+        .collect::<Vec<_>>();
+    let mut first = wire(&m, &m.store, std::slice::from_ref(&sync), false);
+    let mut second = wire(&m, &m.store, &[sync], false);
+    let old = first.call("Consent", json!({}));
+    let fail = second.call("Consent", json!({"sourceDeviceIds":ids}));
+    assert_eq!(
+        fail,
+        json!({"success":false,"error":"确认响应超出帧限制，请缩小来源范围。"})
+    );
+    assert_eq!(
+        first.call(
+            "Consent",
+            json!({"confirmation":old["confirmations"][0]["id"],"choice":"grant"})
+        )["data"]["offlineRead"],
+        "granted"
+    );
+    assert!(
+        second.call("Consent", json!({"sourceDeviceIds":[ids[0]]}))["confirmations"][0]["id"]
+            .is_string()
+    );
+    first.finish();
+    second.finish();
+}
