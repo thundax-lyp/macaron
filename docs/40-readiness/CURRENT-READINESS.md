@@ -129,7 +129,7 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 |---|---|---|---|---|---|---|
 | [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [macOS 单设备只读计划](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)覆盖双空、首次拟发布、已备份无变化、项目改名和续写预演 | 缺正式首次协调、共同版本记录、二次差异及删除资格验证 |
 | [SYN-02](ACCEPTANCE-MATRIX.md#syn-02) | 双方协调结果 | Core | 待实现 | 受阻 | 无双方差异计算和条件发布 | 交换执行顺序并核对两端最终版本和重试结果 |
-| [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 部分实现 | 受阻 | [SYN-03 恢复前汇总多来源候选并排除越权版本](evidence/SYN-03-VERIFICATION.md#开发验证)覆盖 macOS 明文 Local 的 CLI 与单项目 RPC 预览、固定范围及同版来源，[补验部分批次](evidence/SYN-03-VERIFICATION.md#部分批次)、[混合快照逐项判同](evidence/SYN-03-VERIFICATION.md#混合快照)及[相邻记录缺失](evidence/SYN-03-VERIFICATION.md#相邻记录缺失) | 缺选主、执行、Sync 对照及正式验收 |
+| [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 部分实现 | 受阻 | [SYN-03 恢复前汇总多来源候选并排除越权版本](evidence/SYN-03-VERIFICATION.md#开发验证)覆盖 macOS 明文 Local 的 CLI 与单项目 RPC 预览、固定范围及同版来源，[补验部分批次](evidence/SYN-03-VERIFICATION.md#部分批次)、[混合快照逐项判同](evidence/SYN-03-VERIFICATION.md#混合快照)及[相邻完成记录或回执缺失](evidence/SYN-03-VERIFICATION.md#相邻回执缺失) | 缺选主、执行、Sync 对照及正式验收 |
 | [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | [SYN-04-05 领域复验](evidence/SYN-04-VERIFICATION.md#4-2026-12-24-b13-主线复验)覆盖严格前缀、分叉双保留及证据不足暂停 | 接入双端原生写入，重启后核对主会话续聊、侧边版本、协调记录和重复同步 |
 
 ### DEL 删除与回收站

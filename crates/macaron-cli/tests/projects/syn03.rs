@@ -17,6 +17,15 @@ impl Uploads for Empty {
 }
 use super::*;
 const METHOD: &str = "RestoreCandidates";
+fn copy_objects(src: &Path, dst: &Path) {
+    for (file, data) in files(src) {
+        let path = dst.join(file.file_name().unwrap());
+        if !path.exists() {
+            fs::write(&path, data).unwrap();
+            mode(&path, 0o600)
+        }
+    }
+}
 fn candidates(m: &Machine, args: &[&str], code: i32) -> Value {
     let before = macaron_state(config(m), false);
     let objects = files(&m.store);
@@ -130,20 +139,7 @@ fn versions() {
                 &serde_json::to_vec(&marker).unwrap(),
             )
             .unwrap();
-        for (file, data) in files(&branch) {
-            let path = a.store.join(file.file_name().unwrap());
-            if !path.exists()
-                || path
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .starts_with("ref-")
-            {
-                fs::write(&path, data).unwrap();
-                mode(&path, 0o600)
-            }
-        }
+        copy_objects(&branch, &a.store);
         ids.push(d.source().id().to_string());
         snaps.push(snap);
     }
@@ -160,20 +156,10 @@ fn versions() {
     candidates(&a, &["--snapshot", &snaps[3]], 1);
     grant(3);
     let all = candidates(&a, &[], 0);
-    let args = [
-        "--from",
-        &ids[3],
-        "--from",
-        &ids[2],
-        "--from",
-        &ids[1],
-        "--from",
-        &ids[0],
-        "--from",
-        &ids[1],
-        "--project",
-        &x,
-    ];
+    let mut args = vec!["--project", x.as_str()];
+    for i in [3, 2, 1, 0, 1] {
+        args.extend(["--from", &ids[i]])
+    }
     assert_eq!(all, candidates(&a, &args, 0));
     assert_eq!(all["complete"], true);
     let rows = all["projects"][0]["threads"].as_array().unwrap();
@@ -352,55 +338,35 @@ fn projects() {
     let peers = [tmp.0.join("cstore"), tmp.0.join("dstore")];
     for root in &peers {
         private_dir(root);
-        for (path, bytes) in files(&b.store) {
-            let dest = root.join(path.file_name().unwrap());
-            fs::write(&dest, bytes).unwrap();
-            mode(&dest, 0o600);
-        }
+        copy_objects(&b.store, root);
     }
     let one = scope::add(&mut host, 10, &b.root, &p);
     let two = scope::add(&mut host, 20, &b.root, &Value::Null);
     drop(host);
-    let first = b.confirm(
-        &[
+    let backup = |m: &Machine, left: &str, right: &str| {
+        let args = [
             "backup",
             "--project",
-            &x,
+            left,
             "--project",
-            &y,
+            right,
             "--redaction",
             "original",
-        ],
-        "original",
-    );
+        ];
+        m.confirm(&args, "original")
+    };
+    let first = backup(&b, &x, &y);
     let bid = list(&b)["device"].clone();
     let (c, mut host, r, _) = Machine::new(&tmp.0.join("c"));
     let z = join(&c, &peers[0], &r);
     let three = scope::add(&mut host, 10, &c.root, &Value::Null);
     let four = scope::add(&mut host, 20, &c.root, &r);
     drop(host);
-    c.confirm(
-        &[
-            "backup",
-            "--project",
-            &y,
-            "--project",
-            &z,
-            "--redaction",
-            "original",
-        ],
-        "original",
-    );
+    backup(&c, &y, &z);
     let cid = list(&c)["device"].clone();
     let (d, last, five) = publish(&tmp.0.join("d"), Some(&peers[1]));
     for root in &peers {
-        for (path, bytes) in files(root) {
-            let dest = b.store.join(path.file_name().unwrap());
-            if !dest.exists() {
-                fs::write(&dest, bytes).unwrap();
-                mode(&dest, 0o600);
-            }
-        }
+        copy_objects(root, &b.store);
     }
     let did = list(&d)["device"].clone();
     let (mut a, host, _, _) = Machine::new(&tmp.0.join("a"));
@@ -545,24 +511,53 @@ fn missing_companion() {
     let latest = &mask["data"]["snapshotId"];
     assert_ne!(old, *latest);
     assert_eq!(candidates(&m, &[], 0)["snapshots"][0]["snapshotId"], old);
-    let (path, _) = files(&m.store)
-        .into_iter()
+    let stored = files(&m.store);
+    let manifest = stored
+        .values()
+        .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .find(|v| v["snapshot"] == old && v["members"].is_array())
+        .unwrap();
+    let seal: ObjectRef =
+        serde_json::from_value(manifest["members"][0]["receipt"].clone()).unwrap();
+    let receipt = stored
+        .iter()
+        .find(|(_, v)| ObjectRef::seal(v) == seal)
+        .unwrap()
+        .0;
+    let (path, _) = stored
+        .iter()
         .find(|(_, raw)| {
             serde_json::from_slice::<Value>(raw)
                 .is_ok_and(|v| v["generation"] == 1 && v["version"]["snapshot"] == old)
         })
         .unwrap();
-    fs::remove_file(path).unwrap();
-    let result = candidates(&m, &[], 0);
-    assert_eq!(result["snapshots"][0]["snapshotId"], *latest);
-    assert_eq!(result["projects"][0]["threads"][0]["threadId"], id);
-    assert!(candidates(&m, &["--snapshot", text(&old)], 1).is_null());
-    let before = macaron_state(config(&m), false);
-    let objects = files(&m.store);
-    let mut w = wire(&m, &m.store, &x, Access::RestoreCandidates);
-    assert_eq!(w.call(METHOD, json!({}))["data"], result);
-    assert_eq!(w.call(METHOD, json!({"snapshot":old})), false);
-    w.finish();
-    assert!(before == macaron_state(config(&m), false));
-    assert!(objects == files(&m.store));
+    for missing in [receipt, path] {
+        fs::remove_file(missing).unwrap();
+        let result = candidates(&m, &[], 0);
+        assert_eq!(result["snapshots"][0]["snapshotId"], *latest);
+        assert_eq!(result["projects"][0]["threads"][0]["threadId"], id);
+        assert_eq!(result["complete"], true);
+        let fixed = candidates(&m, &["--snapshot", text(&old)], 1);
+        if missing == receipt {
+            assert_eq!(fixed["skipped"][0]["reason"], "unreadable");
+            assert_eq!(fixed["complete"], false)
+        } else {
+            assert!(fixed.is_null())
+        }
+        let before = macaron_state(config(&m), false);
+        let objects = files(&m.store);
+        let mut w = wire(&m, &m.store, &x, Access::RestoreCandidates);
+        assert_eq!(w.call(METHOD, json!({}))["data"], result);
+        let rpc = w.call(METHOD, json!({"snapshot":old}));
+        if missing == receipt {
+            assert_eq!(rpc["data"], fixed)
+        } else {
+            assert_eq!(rpc, false)
+        }
+        w.finish();
+        assert!(before == macaron_state(config(&m), false));
+        assert!(objects == files(&m.store));
+        fs::write(missing, &stored[missing]).unwrap();
+        mode(missing, 0o600);
+    }
 }

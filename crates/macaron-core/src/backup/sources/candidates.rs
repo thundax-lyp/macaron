@@ -10,6 +10,7 @@ struct Candidates {
     skipped: Vec<Value>,
 }
 
+type Pin = (VersionRef, Snapshot);
 fn selected(
     store: &Local,
     policy: &Policy,
@@ -17,13 +18,13 @@ fn selected(
     mut c: Catalog,
     index: usize,
     fixed: bool,
-) -> Option<(VersionRef, Snapshot)> {
+) -> Option<(Pin, Option<Pin>)> {
     c.versions.truncate(index + 1);
     let latest = archived(store, policy, id, &c)?;
     let v = c.versions.pop()?;
     if !fixed && latest.publication == Some(Publication::Mask) && index > 0 {
         let Some(prior) = archived(store, policy, id, &c) else {
-            return Some((v, latest));
+            return Some(((v, latest), None));
         };
         if pair_matches(&latest, &prior, Publication::Original)
             && prior
@@ -31,17 +32,17 @@ fn selected(
                 .iter()
                 .all(|m| m.original.is_some() && m.masked == 0)
         {
-            return Some((c.versions.pop()?, prior));
+            return Some(((v, latest), Some((c.versions.pop()?, prior))));
         }
     }
-    Some((v, latest))
+    Some(((v, latest), None))
 }
 
 impl Candidates {
     fn add(
         &mut self,
         store: &Local,
-        pin: (VersionRef, Snapshot),
+        (pin, prior): (Pin, Option<Pin>),
         current: &dyn Fn() -> bool,
     ) -> Option<()> {
         let s = &pin.1;
@@ -51,9 +52,10 @@ impl Candidates {
         let project = self.projects.entry(s.sync_id.clone()).or_default();
         let location =
             json!({"projectId":s.sync_id,"source":s.origin.id(),"snapshotId":s.snapshot});
-        self.locations.push(location.clone());
+
         self.incomplete |= s.skipped != 0;
         if s.members.is_empty() {
+            self.locations.push(location);
             return Some(());
         }
         let threads = s
@@ -71,21 +73,41 @@ impl Candidates {
             native_project: &s.native_project,
             threads: &threads,
         };
-        let view = published::Published::new(store, scope, &threads, current)
-            .restricted(std::slice::from_ref(&pin));
-        view.restore_members(|thread, proof| match proof {
-            Ok(key) => project
-                .entry(thread.into())
-                .or_default()
-                .entry(key)
-                .or_default()
-                .push(location.clone()),
-            Err(reason) => {
-                self.incomplete = true;
-                self.skipped
-                    .push(json!({"threadId":thread,"location":location,"reason":reason}));
+        let mut proven = BTreeSet::new();
+        // Prefer a matching original only for members that actually reopen.
+        for candidate in prior.iter().chain([&pin]) {
+            let preferred = candidate.0 != pin.0;
+            let mut place = location.clone();
+            place["snapshotId"] = json!(candidate.0.snapshot);
+            let mut used = false;
+            published::Published::new(store, Scope { ..scope }, &threads, current)
+                .restricted(std::slice::from_ref(candidate))
+                .restore_members(|thread, proof| {
+                    if proven.contains(thread) || preferred && proof.is_err() {
+                        return;
+                    }
+                    used = true;
+                    match proof {
+                        Ok(key) => {
+                            proven.insert(thread.to_owned());
+                            project
+                                .entry(thread.into())
+                                .or_default()
+                                .entry(key)
+                                .or_default()
+                                .push(place.clone())
+                        }
+                        Err(reason) => {
+                            self.incomplete = true;
+                            self.skipped
+                                .push(json!({"threadId":thread,"location":place,"reason":reason}));
+                        }
+                    }
+                })?;
+            if used || !preferred && proven.is_empty() {
+                self.locations.push(place)
             }
-        })?;
+        }
         Some(())
     }
 
