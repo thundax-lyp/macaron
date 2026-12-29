@@ -240,21 +240,16 @@ impl DataServer {
         Ok((server, addr, token))
     }
     pub fn serve_one(&self) -> io::Result<()> {
-        let (socket, peer) = self.listener.accept()?;
-        socket.set_read_timeout(Some(Duration::from_secs(300)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(10)))?;
-        let mut reader = BufReader::new(socket);
+        let (mut reader, peer) = accept_local(&self.listener)?;
         let mut ready = false;
         let channel = random()?;
         let mut pending = None;
         let mut consent: Option<String> = None;
         let dir = self.local.home.join(".macaron");
         loop {
-            let mut line = Vec::new();
-            reader.by_ref().take(65537).read_until(b'\n', &mut line)?;
-            if line.len() > 65536 || line.last() != Some(&b'\n') {
+            let Some(line) = read_frame(&mut reader)? else {
                 return Ok(());
-            }
+            };
             let Some(_permit) = self.parent.admit() else {
                 return Ok(());
             };
@@ -263,49 +258,10 @@ impl DataServer {
             };
             let msg = frame.rpc;
             let method = msg.method.as_str();
-            let op = match method {
-                "Initialize" if !ready => Operation::Handshake,
-                "RestoreCandidates"
-                    if ready && matches!(self.access, Access::RestoreCandidates) =>
-                {
-                    Operation::RunTask
-                }
-                "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
-                _ if matches!(self.access, Access::Sync) => return Ok(()),
-                "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
-                    Operation::RunTask
-                }
-                "Sources" if ready && matches!(self.access, Access::Sources) => Operation::RunTask,
-                _ if matches!(
-                    self.access,
-                    Access::RestoreCandidates | Access::Sources | Access::SyncPreview
-                ) =>
-                {
-                    return Ok(())
-                }
-                "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
-                "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
-                "RestorePreview"
-                | "Snapshots"
-                | "Threads"
-                | "Search"
-                | "Occurrences"
-                | "thread/search"
-                | "thread/searchOccurrences"
-                | "Turns"
-                | "Items"
-                    if ready =>
-                {
-                    Operation::ReadHistory
-                }
-                _ => return Ok(()),
+            let Some(op) = self.operation(method, ready) else {
+                return Ok(());
             };
-            let request = Request {
-                peer: peer.ip(),
-                host: &frame.host,
-                origin: &frame.origin,
-                token: &frame.token,
-            };
+            let request = request_source(peer, &frame.host, &frame.origin, &frame.token);
             if msg.jsonrpc != "2.0"
                 || !msg.params.get().starts_with('{')
                 || self.session.dispatch(&request, op, |_| ()).is_err()
@@ -741,5 +697,45 @@ impl DataServer {
                 };
                 (report["success"] == true).then_some(report)
             })
+    }
+}
+
+impl DataServer {
+    fn operation(&self, method: &str, ready: bool) -> Option<Operation> {
+        Some(match method {
+            "Initialize" if !ready => Operation::Handshake,
+            "RestoreCandidates" if ready && matches!(self.access, Access::RestoreCandidates) => {
+                Operation::RunTask
+            }
+            "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
+            _ if matches!(self.access, Access::Sync) => return None,
+            "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
+                Operation::RunTask
+            }
+            "Sources" if ready && matches!(self.access, Access::Sources) => Operation::RunTask,
+            _ if matches!(
+                self.access,
+                Access::RestoreCandidates | Access::Sources | Access::SyncPreview
+            ) =>
+            {
+                return None
+            }
+            "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
+            "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
+            "RestorePreview"
+            | "Snapshots"
+            | "Threads"
+            | "Search"
+            | "Occurrences"
+            | "thread/search"
+            | "thread/searchOccurrences"
+            | "Turns"
+            | "Items"
+                if ready =>
+            {
+                Operation::ReadHistory
+            }
+            _ => return None,
+        })
     }
 }

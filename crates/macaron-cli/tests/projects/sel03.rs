@@ -143,7 +143,7 @@ fn policy_and_preview() {
     assert!(before == files(&b.store));
 }
 
-use crate::data_rpc::Wire;
+use crate::wire::Wire;
 use macaron_app_server::{
     local::{
         data::{Access, DataServer},

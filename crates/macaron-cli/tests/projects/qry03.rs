@@ -16,7 +16,7 @@ impl Uploads for Empty {
     }
 }
 use super::*;
-use crate::data_rpc::Wire;
+use crate::wire::Wire;
 use macaron_app_server::{
     local::{
         data::{Access, DataServer},

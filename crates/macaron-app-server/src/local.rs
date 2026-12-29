@@ -125,17 +125,12 @@ impl Server {
     }
     /// Caller owns the accept loop and shuts down the listener on parent EOF.
     pub fn serve_one(&self) -> io::Result<()> {
-        let (socket, peer) = self.listener.accept()?;
-        socket.set_read_timeout(Some(Duration::from_secs(300)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(10)))?;
-        let mut reader = BufReader::new(socket);
+        let (mut reader, peer) = accept_local(&self.listener)?;
         let mut context = Context::default();
         loop {
-            let mut line = Vec::new();
-            reader.by_ref().take(65537).read_until(b'\n', &mut line)?;
-            if line.len() > 65536 || line.last() != Some(&b'\n') {
+            let Some(line) = read_frame(&mut reader)? else {
                 return Ok(());
-            }
+            };
             let Some(_permit) = self.parent.admit() else {
                 return Ok(());
             };
@@ -149,12 +144,7 @@ impl Server {
                 Call::Bind { .. } => Operation::SelectProject,
                 Call::Decide { .. } => Operation::Decide,
             };
-            let request = Request {
-                peer: peer.ip(),
-                host: &frame.host,
-                origin: &frame.origin,
-                token: &frame.token,
-            };
+            let request = request_source(peer, &frame.host, &frame.origin, &frame.token);
             if frame.rpc.jsonrpc != "2.0" {
                 return Ok(());
             }
@@ -292,3 +282,30 @@ impl Local {
     }
 }
 pub mod data;
+
+fn accept_local(
+    listener: &TcpListener,
+) -> io::Result<(BufReader<std::net::TcpStream>, SocketAddr)> {
+    let (socket, peer) = listener.accept()?;
+    socket.set_read_timeout(Some(Duration::from_secs(300)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+    Ok((BufReader::new(socket), peer))
+}
+fn read_frame(reader: &mut BufReader<std::net::TcpStream>) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    reader.by_ref().take(65537).read_until(b'\n', &mut line)?;
+    Ok((line.len() <= 65536 && line.last() == Some(&b'\n')).then_some(line))
+}
+fn request_source<'a>(
+    peer: SocketAddr,
+    host: &'a str,
+    origin: &'a str,
+    token: &'a str,
+) -> Request<'a> {
+    Request {
+        peer: peer.ip(),
+        host,
+        origin,
+        token,
+    }
+}
