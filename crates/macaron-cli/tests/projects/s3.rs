@@ -39,7 +39,12 @@ impl Session<'_> {
         let target = Target::new("s3", &[&svc.bucket, "us-east-1", self.2, "dev/a"]).unwrap();
         let mut child = m
             .command(env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "s3::driver", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                "offline::restore::s3::driver",
+                "--nocapture",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
