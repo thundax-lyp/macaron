@@ -231,10 +231,57 @@ impl Replica<'_> {
         let path = self.read_key(dir)?;
         let auth = read_setup(&path).ok()?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
+        let selected = &auth["selection"];
+        let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
+        let setup = &auth["binding"]["setup"];
+        let device = Uuid::parse_str(&proof.version.device).ok()?;
+        // Local source permission and the exact reading grant are independent.
+        // Exclusion controls coordination only. Never fall back after revocation.
+        let policy = if setup["dataset"] == proof.version.dataset
+            && setup.get("git").is_none()
+            && setup.get("s3").is_none()
+        {
+            let current = sources::Policy::load(dir)?;
+            if current.dataset() != proof.version.dataset || !current.allows(device) {
+                return None;
+            }
+            Some(current)
+        } else {
+            None
+        };
         let live = || {
-            offline::scope(dir, sync).as_ref() == Some(&auth["binding"])
+            policy.as_ref().is_none_or(|p| p.current(dir))
+                && offline::scope(dir, sync).as_ref() == Some(&auth["binding"])
                 && read_setup(&path).ok().as_ref() == Some(&auth)
         };
+        if !live() {
+            return None;
+        }
+        let path = dir.join(format!("restore-{}", self.operation_key(&proof.version)));
+        if !absent(&path).ok()? {
+            let intent = read_setup(&path).ok()?;
+            if intent.get("side").is_some() {
+                let a = &intent["association"];
+                if policy.is_none()
+                    || a[0] != selected[1]
+                    || a[1] != auth["binding"]
+                    || intent["selection"] != *selected
+                    || selected[0] != auth["root"]
+                    || selected[2] != self.thread
+                    || proof.version.snapshot != self.snapshot
+                    || intent["replica"] != json!(self.root)
+                {
+                    return None;
+                }
+                if a[4] != self.thread {
+                    return None;
+                }
+                let (history, media) = succession::read_side(dir, a, || {
+                    live() && read_setup(&path).ok().as_ref() == Some(&intent)
+                })?;
+                return Some((history, proof.sync, device, media));
+            }
+        }
         if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
             return None;
         }
@@ -578,6 +625,14 @@ enum Purpose {
     IncludeArchived,
 }
 
+fn restore_purpose(include: bool) -> Purpose {
+    if include {
+        Purpose::IncludeArchived
+    } else {
+        Purpose::Restore
+    }
+}
+
 fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
     if archived {
         return matches!(purpose, Purpose::GrantedRead) && present;
@@ -806,11 +861,7 @@ impl Restore<'_> {
         {
             return None;
         }
-        let purpose = if include {
-            Purpose::IncludeArchived
-        } else {
-            Purpose::Restore
-        };
+        let purpose = restore_purpose(include);
         let v = self.replica.verify(dir, purpose)?;
         if !include && v.member.info.archived == Some(true) {
             return None;
@@ -957,20 +1008,53 @@ impl Restore<'_> {
                 let grant = read_setup(&path).ok()?;
                 let selected = &grant["selection"];
                 let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
-                if selected[2] != self.replica.thread
+                let key = self.replica.operation_key(&proof.version);
+                let intent = dir.join(format!("restore-{key}"));
+                // Revoke the exact local grant even if the replica and receipts are gone.
+                Uuid::parse_str(&proof.version.dataset).ok()?;
+                Uuid::parse_str(&proof.version.device).ok()?;
+                if proof.generation == 0
                     || proof.version.snapshot != self.replica.snapshot
-                    || grant["root"] != fingerprint(self.replica.root).ok()?
-                    || selected[0] != grant["root"]
+                    || grant["root"][0] != json!(self.replica.root)
+                    || *selected != json!([grant["root"], proof, self.replica.thread])
                     || offline::revoke_scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
                         != grant["binding"]
                 {
                     return None;
                 }
-                let key = self.replica.operation_key(&proof.version);
                 let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
-                let intent = dir.join(format!("restore-{key}"));
-                let frozen =
-                    !absent(&intent).ok()? && read_setup(&intent.with_extension("ready")).is_err();
+                let frozen = match read_setup(&intent) {
+                    Ok(saved) if saved.get("side").is_some() => {
+                        saved["selection"] != *selected
+                            || saved["association"][0] != selected[1]
+                            || saved["association"][1] != grant["binding"]
+                            || saved["association"][4] != self.replica.thread
+                            || saved["replica"] != json!(self.replica.root)
+                            || succession::verified_side(&dir, &saved["association"]).is_none()
+                    }
+                    Ok(saved) if saved.is_array() => {
+                        read_setup(&intent.with_extension("ready")).is_err()
+                    }
+                    Ok(saved) => {
+                        saved["association"][0] != selected[1]
+                            || saved["association"][1] != grant["binding"]
+                            || saved["association"][4] != self.replica.thread
+                            || succession::receipt(
+                                &intent,
+                                &saved,
+                                true,
+                                &key,
+                                self.replica.snapshot,
+                            )
+                            .is_none()
+                    }
+                    Err(_) => {
+                        ["", "scope", "created", "ready", "handed"]
+                            .iter()
+                            .any(|ext| !absent(&intent.with_extension(ext)).unwrap_or(false))
+                            || succession::received_version(&dir, &proof, self.replica.thread)
+                    }
+                };
                 if let [(given, "revoke")] = answers {
                     if *given != id {
                         return None;
@@ -1054,6 +1138,20 @@ impl Restore<'_> {
         let Some(route) = lookup() else {
             return Some(frozen());
         };
+        let branch = self.branch(dir, p, &route, include)?;
+        let side = branch.as_ref();
+        let side_pin = side.map_or(Some(Value::Null), succession::Branch::pin)?;
+        if let Some(b) = side {
+            data["newThread"] = json!(false);
+            data["targetThreadId"] = json!(b.main.member.thread);
+            data["logicalThreadId"] = side_pin[0]["logical"].clone();
+            data["sideThreads"] = json!(1);
+            if !matches!(mode, NativeMode::Single) {
+                return Some(frozen());
+            }
+        } else if !route.sides.is_empty() && fresh && route.peer.is_null() {
+            return Some(frozen());
+        }
         let peer = &route.peer;
         if !peer.is_null() {
             if !fresh {
@@ -1064,7 +1162,7 @@ impl Restore<'_> {
         let receive = self.replica.root != Path::new(p.binding["setup"]["target"].as_str()?)
             && (matches!(mode, NativeMode::Single) || !route.prior.is_empty());
         let pin = &p.identity;
-        let intent = if fresh {
+        let intent = if fresh || side.is_some() {
             json!({"registered":true,"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":route.native})
         } else {
             let Ok(saved) = read_setup(&reservation) else {
@@ -1085,6 +1183,16 @@ impl Restore<'_> {
             saved
         };
         let legacy = intent == association;
+        let save_mapping = || {
+            if matches!(mode, NativeMode::Single)
+                && !legacy
+                && p.proof.sync != directory::DEFAULT
+                && !self.map.is_empty()
+            {
+                p.mapping.save(dir)?;
+            }
+            Some(())
+        };
         let operation = &p.key;
         data["operationId"] = json!(operation);
         let access = self.replica.read_key(dir)?;
@@ -1096,6 +1204,7 @@ impl Restore<'_> {
         data["readGranted"] = json!(granted);
         let token = digest(json!([
             "restore-v2",
+            side_pin,
             include,
             route,
             operation,
@@ -1115,7 +1224,9 @@ impl Restore<'_> {
         let mut questions = vec![
             json!({"id":token,"subject":"restore","question":"确认来源设备和版本，接收外部 Local 单会话归档并准备专属续聊线程？旧轮仅在 Macaron 阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}),
         ];
-        if !peer.is_null() {
+        if side.is_some() {
+            questions[0]["question"] = json!("确认恢复所选来源设备和版本？本机主会话保持不变。");
+        } else if !peer.is_null() {
             questions[0]["question"] = json!("只读复核已包含所选历史的目标和关联？");
         } else if fresh && !route.prior.is_empty() {
             questions[0]["question"] = json!("确认独占核验旧线程、接收续写归档并另建目标？");
@@ -1157,6 +1268,9 @@ impl Restore<'_> {
             } else {
                 return None;
             }
+        }
+        if side.is_some() && !granted && !allow {
+            return None;
         }
         if !apply && !allow {
             return None;
@@ -1206,6 +1320,86 @@ impl Restore<'_> {
         current()?;
         if lookup()? != route {
             return Some(frozen());
+        }
+        if let Some(b) = side {
+            let validate = || {
+                current()?;
+                let id = NativeThreadId(b.main.member.thread.clone());
+                let t = client.read(&id).ok()?;
+                let t = &t["thread"];
+                if t["id"] != id.0
+                    || t["projectId"] != p.project
+                    || t["cwd"] != json!(p.cwd)
+                    || !b.policy.current(dir)
+                    || self.branch(dir, p, &route, include)??.pin()? != side_pin
+                {
+                    return None;
+                }
+                if !t["forkedFromId"].is_null() || !t["attachedToThreadId"].is_null() {
+                    return None;
+                }
+                b.live_main(t)?;
+                if let Some(link) = route.prior.last() {
+                    let link = recovery::Link {
+                        id: &id,
+                        key: link[1].as_str()?,
+                        payload: link[2].as_str()?.into(),
+                    };
+                    link.inspect(&client).ok()?.then_some(())?;
+                }
+                Some(())
+            };
+            validate()?;
+            let (store, _) = self.replica.open(dir)?;
+            let saved = route.preserve(
+                dir,
+                &b.fork(),
+                &association,
+                &cross,
+                &store,
+                self.replica.root,
+            )?;
+            let after = lookup()?;
+            if !after.sides.contains(&saved) {
+                return Some(frozen());
+            }
+            validate()?;
+            self.replica.read(dir)?;
+            let readable = |s: &Value| {
+                let snap = s["association"][0]["version"]["snapshot"].as_str()?;
+                let read = Replica {
+                    root: self.replica.root,
+                    snapshot: snap,
+                    thread: self.replica.thread,
+                }
+                .read_key(dir)?;
+                let permission = read_setup(&read).ok()?;
+                if permission["binding"] != p.binding
+                    || permission["selection"] != s["selection"]
+                    || permission["root"] != s["selection"][0]
+                {
+                    return None;
+                }
+                let a = &s["association"];
+                if a[0]["version"]["dataset"] != b.policy.dataset()
+                    || !b
+                        .policy
+                        .allows(Uuid::parse_str(a[0]["version"]["device"].as_str()?).ok()?)
+                {
+                    return None;
+                }
+                Some(
+                    json!({"threadId":a[4],"snapshotId":snap,"deviceId":a[0]["version"]["device"],"replica":s["replica"]}),
+                )
+            };
+            data["sideVersions"] = Value::Array(after.sides.iter().filter_map(readable).collect());
+            b.policy.current(dir).then_some(())?;
+            save_mapping()?;
+            data["reused"] = json!(true);
+            data["association"] = json!("verified");
+            let mut item = data.clone();
+            item["success"] = json!(true);
+            return Some(json!({"success":true,"data":data,"results":[item]}));
         }
         if !peer.is_null() {
             let result = single::reuse(&client, peer, &p.project, &p.cwd, data);
@@ -1288,14 +1482,7 @@ impl Restore<'_> {
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
             let manifest = if receive {
-                let v = self.replica.verify(
-                    dir,
-                    if include {
-                        Purpose::IncludeArchived
-                    } else {
-                        Purpose::Restore
-                    },
-                )?;
+                let v = self.replica.verify(dir, restore_purpose(include))?;
                 if v.selection != p.selection {
                     return None;
                 }
@@ -1462,13 +1649,7 @@ impl Restore<'_> {
         if valid(&client, false).is_none() {
             return Some(frozen());
         }
-        if matches!(mode, NativeMode::Single)
-            && !legacy
-            && p.proof.sync != directory::DEFAULT
-            && !self.map.is_empty()
-        {
-            p.mapping.save(dir)?;
-        }
+        save_mapping()?;
         data["listed"] = json!(listed);
         data["association"] = json!(if legacy { "legacyReadOnly" } else { "verified" });
         data["targetThreadId"] = json!(id.0);

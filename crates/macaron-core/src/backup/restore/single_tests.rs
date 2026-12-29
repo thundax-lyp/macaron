@@ -199,3 +199,267 @@ fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
     assert!(check(&a, good).is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod syn04 {
+    use super::*;
+    use succession::{Fork, Route};
+
+    struct Sandbox(PathBuf);
+    impl Sandbox {
+        fn new() -> Self {
+            let path = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string());
+            crate::local::create_dir(&path).unwrap();
+            persist(
+                &path.join("setup.json"),
+                &json!({"version":2,"dataset":Uuid::new_v4(),"encrypted":false}),
+            )
+            .unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap()
+        }
+    }
+
+    fn sample(
+        store: &mut Local,
+        base: Option<&Verified>,
+        branch: &str,
+        texts: &[&str],
+        masked: usize,
+    ) -> Verified {
+        let mut p = specimen();
+        let thread = if branch == "A" {
+            "thread-a"
+        } else {
+            "thread-b"
+        };
+        let mut turns = vec![];
+        let mut records = vec![];
+        if let Some(b) = base {
+            p.proof.sync = b.proof.sync.clone();
+            p.proof.version.dataset = b.proof.version.dataset.clone();
+        }
+        p.proof.version.device = if branch == "A" {
+            Uuid::from_u128(1)
+        } else {
+            Uuid::from_u128(2)
+        }
+        .to_string();
+        p.proof.native = branch.to_string();
+        p.proof.generation = texts.len();
+        for (i, text) in texts.iter().enumerate() {
+            let mut turn = p.member.info.turns.as_ref().unwrap()[0].clone();
+            turn.id = format!("t{i}");
+            if i == 0 && branch == "B" {
+                let b = base.unwrap();
+                turn.inherited = Some(OriginTurn {
+                    dataset: b.proof.version.dataset.clone(),
+                    device: b.proof.version.device.clone(),
+                    snapshot: b.proof.version.snapshot.clone(),
+                    thread: b.member.thread.clone(),
+                    turn: turn.id.clone(),
+                });
+            }
+            records.push(Record{event:json!({"threadId":thread,"turnId":turn.id,"item":{"type":"agentMessage","text":text,"id":format!("item-{i}")}}),assets:vec![]});
+            turns.push(turn);
+        }
+        p.member.thread = thread.into();
+        p.member.info.turns = Some(turns);
+        let src = source(thread, &p.proof.version.snapshot);
+        let archive = segments::encode(src.clone(), &records, 1).unwrap();
+        for bytes in archive.segments.iter().chain(&archive.messages) {
+            put(store, bytes).unwrap();
+        }
+        let index = put(store, &archive.index.bytes().unwrap()).unwrap();
+        p.member.receipt = put(
+            store,
+            &encode(&json!({"index":index,"masked":masked})).unwrap(),
+        )
+        .unwrap();
+        let mut content = archive.segments.concat();
+        content.extend(encode(&(p.project.business(), &p.member.info)).unwrap());
+        p.member.content = ObjectRef::seal(&content);
+        p.member.original.as_mut().unwrap().records = MediaIndex::Absent.seal(&records).unwrap();
+        let data = crate::redaction::reopen(store, &p.member.receipt, &src).unwrap();
+        Verified {
+            selection: json!([1, p.proof, p.member.thread]),
+            proof: p.proof,
+            member: p.member,
+            project: p.project,
+            data,
+            head: ObjectRef::seal(b"head"),
+        }
+    }
+
+    fn association(v: &Verified) -> Value {
+        json!([v.proof, {}, 1, 2, v.member.thread])
+    }
+    fn lookup(dir: &Path, v: &Verified) -> Option<Route> {
+        let restore = Restore {
+            home: dir,
+            host: dir,
+            from_default: false,
+            map: &[],
+            replica: Replica {
+                root: dir,
+                thread: &v.member.thread,
+                snapshot: &v.proof.version.snapshot,
+            },
+        };
+        restore.route(
+            dir,
+            &association(v),
+            &succession::history(v)?,
+            "cross",
+            false,
+        )
+    }
+    fn save(
+        dir: &Path,
+        store: &Local,
+        ancestor: &Verified,
+        main: &Verified,
+        incoming: &Verified,
+    ) -> Option<Value> {
+        lookup(dir, incoming)?.preserve(
+            dir,
+            &Fork {
+                ancestor,
+                main,
+                incoming,
+            },
+            &association(incoming),
+            "cross",
+            store,
+            dir,
+        )
+    }
+
+    #[test]
+    fn exchange_and_reopen_without_source() {
+        for reverse in [false, true] {
+            let source = Sandbox::new();
+            let mut store = Local::open(&source.0).unwrap();
+            let a = Sandbox::new();
+            let b = Sandbox::new();
+            let base = sample(&mut store, None, "A", &["root"], 0);
+            let a1 = sample(&mut store, Some(&base), "A", &["root", "A1"], 0);
+            let b1 = sample(&mut store, Some(&base), "B", &["root", "B1"], 0);
+            let b2 = sample(&mut store, Some(&base), "B", &["root", "B1", "B2"], 0);
+            let order = if reverse { [&b2, &b1] } else { [&b1, &b2] };
+            let back = save(&b.0, &store, &base, &b1, &a1).unwrap();
+            assert_eq!(back["side"]["main"], "thread-b");
+            assert_eq!(back["side"]["logical"], "thread-a");
+            for v in order {
+                let saved = save(&a.0, &store, &base, &a1, v).unwrap();
+                assert_eq!(saved["side"]["main"], "thread-a");
+                assert_eq!(saved["side"]["logical"], "thread-a");
+                assert_eq!(save(&a.0, &store, &base, &a1, v).unwrap(), saved);
+            }
+            drop(store);
+            drop(source);
+            for (dir, v, expected, count) in [
+                (&a.0, &b1, "B1", 2),
+                (&a.0, &b2, "B2", 2),
+                (&b.0, &a1, "A1", 1),
+            ] {
+                let r = lookup(dir, v).unwrap();
+                assert_eq!(r.sides.len(), count);
+                let a = association(v);
+                assert!(succession::read_side(dir, &a, || false).is_none());
+                let (h, _) = succession::read_side(dir, &a, || true).unwrap();
+                assert_eq!(h.reading.records.len(), v.proof.generation);
+                assert_eq!(
+                    h.reading.records.last().unwrap().event["item"]["text"],
+                    expected
+                );
+                assert_eq!(h.reading.records[0].event["item"]["text"], "root");
+            }
+        }
+    }
+
+    #[test]
+    fn insufficient_evidence_and_failed_save() {
+        let src = Sandbox::new();
+        let mut store = Local::open(&src.0).unwrap();
+        let a = Sandbox::new();
+        let base = sample(&mut store, None, "A", &["root"], 0);
+        let a1 = sample(&mut store, Some(&base), "A", &["root", "A1"], 0);
+        let attempt = |v: &Verified, s: &Local| save(&a.0, s, &base, &a1, v);
+        for (first, last, masked) in [
+            ("edit", "B1", 0),
+            ("root", "A1", 1),
+            ("root", "B1", 1),
+            ("root", "A1", 0),
+        ] {
+            let v = sample(&mut store, Some(&base), "B", &[first, last], masked);
+            assert!(attempt(&v, &store).is_none());
+        }
+        let mut v = sample(&mut store, Some(&base), "B", &["root", "B1"], 0);
+        let turn = &mut v.member.info.turns.as_mut().unwrap()[0];
+        let origin = turn.inherited.take();
+        assert!(attempt(&v, &store).is_none());
+        v.member.info.turns.as_mut().unwrap()[0].inherited = origin;
+        assert_eq!(std::fs::read_dir(&a.0).unwrap().count(), 1);
+        persist(&a.0.join("received"), &json!("blocked")).unwrap();
+        let route = lookup(&a.0, &v);
+        assert!(route.is_none());
+        assert!(attempt(&v, &store).is_none());
+        assert_eq!(std::fs::read_dir(&a.0).unwrap().count(), 2);
+    }
+    #[test]
+    fn prior_side_remains_after_changed_prefix_or_store_failure() {
+        let src = Sandbox::new();
+        let mut store = Local::open(&src.0).unwrap();
+        let target = Sandbox::new();
+        let dir = &target.0;
+        let base = sample(&mut store, None, "A", &["root"], 0);
+        let a1 = sample(&mut store, Some(&base), "A", &["root", "A1"], 0);
+        let b1 = sample(&mut store, Some(&base), "B", &["root", "B1"], 0);
+        let rewrite = sample(&mut store, Some(&base), "B", &["root", "XX", "B2"], 0);
+        let b2 = sample(&mut store, Some(&base), "B", &["root", "B1", "B2"], 0);
+        save(dir, &store, &base, &a1, &b1).unwrap();
+        assert!(save(dir, &store, &base, &a1, &rewrite).is_none());
+        let before = lookup(dir, &b2).unwrap();
+        let received = dir.join("received");
+        let held = dir.join("held");
+        std::fs::rename(&received, &held).unwrap();
+        persist(&received, &json!("fail")).unwrap();
+        assert!(before
+            .preserve(
+                dir,
+                &Fork {
+                    ancestor: &base,
+                    main: &a1,
+                    incoming: &b2
+                },
+                &association(&b2),
+                "cross",
+                &store,
+                dir
+            )
+            .is_none());
+        std::fs::remove_file(&received).unwrap();
+        std::fs::rename(held, received).unwrap();
+        assert!(lookup(dir, &b2).unwrap() == before);
+        assert_eq!(before.sides.len(), 1);
+        let (h, _) = succession::read_side(dir, &association(&b1), || true).unwrap();
+        assert_eq!(h.reading.records[1].event["item"]["text"], "B1");
+        assert!(succession::read_side(dir, &association(&b2), || true).is_none());
+        let key = Replica {
+            root: dir,
+            thread: &b1.member.thread,
+            snapshot: &b1.proof.version.snapshot,
+        }
+        .operation_key(&b1.proof.version);
+        std::fs::remove_file(dir.join(format!("restore-{key}"))).unwrap();
+        assert!(lookup(dir, &b1).is_none());
+        assert!(lookup(dir, &b2).is_none());
+    }
+}

@@ -12,6 +12,7 @@ struct Evidence {
     found: HashSet<String>,
     slots: BTreeMap<usize, Value>,
     local: BTreeMap<usize, Value>,
+    sides: BTreeMap<usize, Value>,
     received: BTreeMap<usize, Value>,
 }
 
@@ -31,7 +32,13 @@ impl Evidence {
 
     // Only a matching receipt may name a target. A conflicting UUID in
     // either sidecar cannot assign the fault to another live thread.
-    fn target(&mut self, path: &Path, key: &str, formal: bool, intent: &Value) -> Option<String> {
+    fn target(
+        &mut self,
+        path: &Path,
+        key: &str,
+        formal: bool,
+        intent: &Value,
+    ) -> Option<Option<String>> {
         let scope = path.with_extension("scope");
         let registered = intent["registered"] == true;
         if registered == absent(&scope).ok()? {
@@ -46,7 +53,7 @@ impl Evidence {
             let snapshot = intent["version"].as_str()?;
             Uuid::parse_str(snapshot).ok()?;
             let receipt = succession::receipt(path, intent, false, key, snapshot)?;
-            return Some(receipt[0].as_str()?.into());
+            return Some(Some(receipt[0].as_str()?.into()));
         }
         let [proof, _, _, _, thread] = a.as_array()?.as_slice() else {
             return None;
@@ -56,6 +63,16 @@ impl Evidence {
         let thread = thread.as_str()?;
         if !succession::matches_scope(formal, key, version, thread) {
             return None;
+        }
+        if intent.get("side").is_some() {
+            let slot = succession::side_slot(path, formal, intent)?;
+            if read_setup(&scope).ok()? != json!([version, thread])
+                || self.sides.insert(slot, intent.clone()).is_some()
+            {
+                return None;
+            }
+            self.found.insert(digest(intent.clone()));
+            return Some(None);
         }
         if registered {
             if read_setup(&scope).ok()? != json!([version, thread]) {
@@ -88,7 +105,7 @@ impl Evidence {
             }
             succession::receipt(path, intent, formal, key, &version.snapshot)?[0].take()
         };
-        (target != thread).then_some(target.as_str()?.to_owned())
+        (target != thread).then_some(Some(target.as_str()?.to_owned()))
     }
 }
 
@@ -143,7 +160,8 @@ impl Index {
                         .then(|| key.to_owned())
                 })?;
             let evidence = groups.entry(base.clone()).or_default();
-            if let Some(id) = evidence.target(&path, key, formal, &intent) {
+            if let Some(target) = evidence.target(&path, key, formal, &intent) {
+                let Some(id) = target else { continue };
                 if let Some(other) = targets.insert(id, base) {
                     evidence.uncertain = true;
                     groups.entry(other).or_default().uncertain = true;
@@ -180,7 +198,7 @@ impl Index {
         let base = series(dataset, thread);
         let mut linked = false;
         for key in std::iter::once(&base).chain(self.targets.get(thread)) {
-            let slot = |i: usize| Key::Named(format!("received-{key}-{i}"));
+            let slot = |i: usize| succession::received_key(key, i);
             let mut count = 0;
             if let Some(g) = self.groups.get(key) {
                 if g.uncertain {
@@ -189,6 +207,11 @@ impl Index {
                 linked = true;
                 for a in g.received.values() {
                     succession::received_header(self.archive.as_ref()?, &slot(count), a)?;
+                    count += 1;
+                }
+                for (&i, saved) in &g.sides {
+                    (i == count).then_some(())?;
+                    succession::check_side(self.archive.as_ref()?, &slot(i), saved)?;
                     count += 1;
                 }
             }

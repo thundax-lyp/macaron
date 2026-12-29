@@ -143,6 +143,10 @@ pub fn decide(store: &dyn ObjectStore, c: &Comparison) -> Result<Decision, Pause
     if c.local.view.source.revision == c.remote.view.source.revision && (from != l || from != r) {
         return Err(Pause::ConflictingRevision);
     }
+    classify(n, l, r, from)
+}
+
+pub(crate) fn classify(n: usize, l: usize, r: usize, from: usize) -> Result<Decision, Pause> {
     if from < l.min(r) {
         return Ok(Decision::KeepLocalAndRemoteSide);
     }

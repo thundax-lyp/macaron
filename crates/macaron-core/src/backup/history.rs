@@ -375,7 +375,7 @@ pub fn open(view: &Published, thread: &str, snapshot: &str) -> Option<History> {
     let (_, opened) = view.open(thread, snapshot).ok()?;
     display(opened, thread)
 }
-fn display(mut opened: History, thread: &str) -> Option<History> {
+pub(super) fn display(mut opened: History, thread: &str) -> Option<History> {
     let info = &opened.info;
     let title = info.title.as_ref().or(info.name.as_ref());
     if !safe_text(thread) || title.is_some_and(|s| !safe_text(s)) {
