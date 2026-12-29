@@ -534,3 +534,35 @@ fn partial_batch() {
     assert!(before == macaron_state(config(&m), false));
     assert!(objects == files(&m.store));
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn missing_companion() {
+    let tmp = Temp(rpc_temp());
+    let (m, x, id) = publish(&tmp.0.join("pair"), None);
+    let old = candidates(&m, &[], 0)["snapshots"][0]["snapshotId"].clone();
+    let mask = m.confirm(&["backup", "--project", &x], "mask");
+    let latest = &mask["data"]["snapshotId"];
+    assert_ne!(old, *latest);
+    assert_eq!(candidates(&m, &[], 0)["snapshots"][0]["snapshotId"], old);
+    let (path, _) = files(&m.store)
+        .into_iter()
+        .find(|(_, raw)| {
+            serde_json::from_slice::<Value>(raw)
+                .is_ok_and(|v| v["generation"] == 1 && v["version"]["snapshot"] == old)
+        })
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    let result = candidates(&m, &[], 0);
+    assert_eq!(result["snapshots"][0]["snapshotId"], *latest);
+    assert_eq!(result["projects"][0]["threads"][0]["threadId"], id);
+    assert!(candidates(&m, &["--snapshot", text(&old)], 1).is_null());
+    let before = macaron_state(config(&m), false);
+    let objects = files(&m.store);
+    let mut w = wire(&m, &m.store, &x, Access::RestoreCandidates);
+    assert_eq!(w.call(METHOD, json!({}))["data"], result);
+    assert_eq!(w.call(METHOD, json!({"snapshot":old})), false);
+    w.finish();
+    assert!(before == macaron_state(config(&m), false));
+    assert!(objects == files(&m.store));
+}

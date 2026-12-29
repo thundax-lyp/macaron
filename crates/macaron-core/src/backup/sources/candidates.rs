@@ -22,7 +22,9 @@ fn selected(
     let latest = archived(store, policy, id, &c)?;
     let v = c.versions.pop()?;
     if !fixed && latest.publication == Some(Publication::Mask) && index > 0 {
-        let prior = archived(store, policy, id, &c)?;
+        let Some(prior) = archived(store, policy, id, &c) else {
+            return Some((v, latest));
+        };
         if pair_matches(&latest, &prior, Publication::Original)
             && prior
                 .members
