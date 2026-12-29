@@ -76,13 +76,15 @@
 <a id="same-version"></a>
 ## 5. 2026-12-29 独审首轮返修及独立接收对照
 
+本轮成功路径缺少发布后双方完整读回，后续见[补证](#both-readbacks)。
+
 独审在 200ac68e559df86bb6f7cf275f81480b52a64500 静态指出同版原文后发布遮盖表示时，Sync 固定按目录末项选取和核实的 P1。未在旧构建动态复现。沿用[第 3 节](#first-local)的 macOS Local、隔离 CODEX_HOME、合成会话、官方 App Server 和专项命令。相对 f4141f2ea2501ac15821fb49730060a971bc574e 的 `git diff origin/main -- crates | shasum -a 256` 为 d468cfa0912d7c6e7eb375fbcfb3edf86b3064f7fd63094639ecc8355dc7d238。
 
 从项目 Restore 提取默认表示选择，保留指定快照语义。先验当前目录前缀和完成标记，仅相邻、完整、项目与成员业务摘要匹配的原文可替代遮盖表示。Sync 确认同时绑定来源目录末版和选定版本，写前再核。发布后读回、共同版本和预演按选定原文核对。未改存储格式。
 
 | 场景及入口 | 预期和实测 |
 |---|---|
-| SYN-01-01、SEC-02-04、SEC-03-01，syn01_pairs | 对无风险历史分别发布原文再遮盖、遮盖再原文。本机 Sync 未改仓库。另一设备从授权来源引入，确认原文后发布。独立打开设备引用和清单并验封，来源引用代次 2、接收端 1。两份清单策略不同、业务摘要一致，原文含完整记录。双方基线代次 1，来源基线指向实际原文，接收端记录自身版本、来源原文和目标 ID。两端重复执行未推进，二次预演 unchanged=1、changed=0，仓库未变 |
+| SYN-01-01、SEC-02-04、SEC-03-01，syn01_pairs | 对无风险历史分别发布原文再遮盖、遮盖再原文。本机 Sync 未改仓库。另一设备从授权来源引入，确认原文后发布。独立打开设备引用和清单并验封，来源引用代次 2、接收端 1。两份清单策略不同、业务摘要一致，原文含完整记录。双方基线代次 1，来源基线指向实际原文，接收端记录自身版本、来源原文和目标 ID。当轮 A 在 B 发布前重复执行，B 在发布后重复执行，均未推进。B 二次预演 unchanged=1、changed=0，仓库未变 |
 | REL-02-01，syn01_pairs、syn01_lost_receipt | 原文后遮盖组截去末次发布日志最后 129 字节。Sync 后日志逐字节恢复，引用仍为第二代，仅建立原文基线。保留首次同步自身丢回执的原确认重放对照，verified 且不重复发布或推进 |
 | SEC-02-04、SEC-03-01，syn01_masked_and_revoked、syn01_risk | 仅风险遮盖版、较旧原文后新增风险轮次再遮盖两组均 queryOnly。同版风险原文后遮盖组选择原文快照，Restore 风险决定 risk 暂停。三组原生列表空，仓库和本机状态未变。明文和加密发布确认及取消保护仍通过 |
 | SYN-01-03，syn01_missing_and_restore | 分别新建两套等价初态。A 发布 a/b/c 后删除 a，B 有 d 并引入 a/b/c 后发布。第一套仅 Restore 实际接收，第二套仅 Sync 实际接收。两套均仅 d prepared，独立核对仅一份创建记录。A 列表无 a，thread/read 读回 b/c 各一轮和 d 的零轮目标。B 四项逐条读回，d 一轮、其余为零轮目标。接收后 Sync 仍暂停 a，仓库全文件及双方 identity 逐文件一致 |
@@ -95,6 +97,8 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测
 
 <a id="qry-integration"></a>
 ## 6. 2026-12-29 整合 #91 后复验
+
+5089397 静态复审指出成功路径读回缺口，后续见[补证](#both-readbacks)。
 
 在 078ea28dc0bec1f45a7f0217deb6140ae6164dbf 整合 03d22424b25f079721818876dee939b483d28547。相对该 main 的 `git diff origin/main -- crates | shasum -a 256` 为 beeeb75d6e7ba20050dbeef358ec991518cfd47ca8f790ecc4018c080de6c814。Rust 新增生产 1056 行、测试 676 行，合计 1732 行，超过估算 382 行。删除 154 行，净增 1578 行。
 
@@ -109,3 +113,12 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测
 仅 macOS Local 开发验证，未执行全量扩展测试、正式验收或 SYN-01-02。
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、117 忽略。5 个零测试目标同第 4 节。
+
+<a id="both-readbacks"></a>
+## 7. 2026-12-29 SYN-01-01 双方独立读回
+
+结束 5089397 静态复审后仅改测试与文档。环境与命令同第 6 节。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 d0d2c231e6e7fa1452d94f593c940671f9863f55d69a74413330745e0bc34b6a。新增生产 1056 行、测试 711 行，共 1767 行，超估算 417 行，删除 154 行，净增 1613 行。
+
+syn01_roundtrip、syn01_pairs、syn01_partial_retry 首次定向 1 通过、2 失败、100 过滤。误期望 B 发布后 A 已授权 B，实际未反向授权。保留原始授权方向，明确要求 A 暂停。随后第 6 节四线程组合 36 通过、0 失败、67 过滤。pnpm check:rust 通过。生产代码与 5089397 一致，常规构建和测试沿用第 6 节，本轮只复跑受影响专项。
+
+单原文、先原文后遮盖、先遮盖后原文三组在 B 发布后，重复操作前后各经官方 thread/read 核对 A、B 原生 ID 和项目。A 的一轮含合成输入，B 为不同 ID 的零轮交接目标。按目标 ID 核对唯一创建记录并复用 verify_handoff 复核关联。两端分别预演 unchanged=1、changed=0。A 重复 Sync 退出 1，authorizationRequired 且未发布。B 退出 0。双方 baselineAdvanced=false，独立重读设备引用和双方基线记录一致，仓库逐文件未变。第 6 节首次并行失败原因仍未定位。

@@ -1773,6 +1773,30 @@ fn syn01_pairs() {
         roundtrip(Some(last_mask))
     }
 }
+fn verify_created(b: &Machine, row: &Value) {
+    let created = fs::read_dir(config(b))
+        .unwrap()
+        .filter_map(|e| {
+            let path = e.unwrap().path();
+            if path.extension()? != "created"
+                || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).ok()?
+                    != row["targetThreadId"]
+            {
+                return None;
+            }
+            Some(
+                path.file_stem()?
+                    .to_str()?
+                    .strip_prefix("restore-")?
+                    .to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(created.len(), 1);
+    b.verify_handoff(
+        &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
+    );
+}
 fn roundtrip(pair: Option<bool>) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
@@ -1817,6 +1841,7 @@ fn roundtrip(pair: Option<bool>) {
     let before = files(&a.store);
     assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
     assert!(before == files(&a.store));
+    let source_project = p;
     let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
     drop(host);
     let local = join(&b, &a.store, &p);
@@ -1906,12 +1931,43 @@ fn roundtrip(pair: Option<bool>) {
         json!([left[2], received["results"][0]["targetThreadId"]])
     );
     let before = files(&a.store);
-    assert_eq!(b.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+    let target = &received["results"][0]["targetThreadId"];
+    assert_ne!(target, &id);
+    let read = || {
+        for (m, t, project, n) in [(&a, &id, &source_project, 1), (&b, target, &p, 0)] {
+            let mut host = m.start();
+            let r = rpc(
+                &mut host,
+                80,
+                "thread/read",
+                json!({"threadId":t,"includeTurns":true}),
+            );
+            let h = &r["thread"];
+            assert_eq!(h["id"], *t);
+            assert_eq!(h["projectId"], *project);
+            assert_eq!(h["turns"].as_array().unwrap().len(), n);
+            if n == 1 {
+                assert!(h["turns"].to_string().contains("SCOPE_TEST"));
+            }
+        }
+        verify_created(&b, &received["results"][0]);
+    };
+    read();
+    for (m, project) in [(&a, &sync), (&b, &local)] {
+        let plan = preview(m, &["--project", project], 0);
+        assert_eq!(plan["unchanged"], 1, "{:?}", plan["actions"]);
+        assert_eq!(plan["changed"], 0);
+        let source = project == &sync;
+        let r = m.run(&["sync", "--project", project], i32::from(source));
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+        if source {
+            assert_eq!(r["data"]["reason"], "authorizationRequired");
+            assert_eq!(r["data"]["published"], false);
+        }
+    }
+    read();
     assert_eq!(inspect(&b, &local), right);
     assert_eq!(inspect(&a, &sync), left);
-    let plan = preview(&b, &["--project", &local], 0);
-    assert_eq!(plan["unchanged"], 1, "{:?}", plan["actions"]);
-    assert_eq!(plan["changed"], 0);
     assert!(before == files(&a.store));
 }
 
@@ -2234,28 +2290,7 @@ fn syn01_partial_retry() {
     assert_eq!(item(&second, &short)["reused"], true);
     assert_eq!(item(&second, &long)["prepared"], true);
     for row in second["results"].as_array().unwrap() {
-        let created = fs::read_dir(config(&b))
-            .unwrap()
-            .filter_map(|e| {
-                let path = e.unwrap().path();
-                if path.extension()? != "created"
-                    || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).ok()?
-                        != row["targetThreadId"]
-                {
-                    return None;
-                }
-                Some(
-                    path.file_stem()?
-                        .to_str()?
-                        .strip_prefix("restore-")?
-                        .to_owned(),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(created.len(), 1);
-        b.verify_handoff(
-            &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
-        );
+        verify_created(&b, row);
     }
     assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
     let saved = b.confirm(&cmd, "original");
