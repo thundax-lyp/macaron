@@ -1797,12 +1797,21 @@ fn verify_created(b: &Machine, row: &Value) {
         &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
     );
 }
+fn scope_fields(data: &Value, selected: Value, excluded: Value, pending: Value) {
+    assert_eq!(data["sourceDeviceIds"], selected);
+    assert_eq!(data["excluded"], excluded);
+    assert_eq!(data["pendingAuthorization"], pending);
+    assert!(data.get("sourceReason").is_some());
+}
 fn roundtrip(pair: Option<bool>) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let cmd = ["sync", "--project", &sync];
     let before = files(&a.store);
-    assert_eq!(a.run(&cmd, 0)["data"]["changed"], 0);
+    let empty = a.run(&cmd, 0);
+    assert_eq!(empty["data"]["changed"], 0);
+    scope_fields(&empty["data"], json!([]), json!([]), json!([]));
+    assert_eq!(empty["data"]["sourceReason"], "noOtherDevices");
     assert!(before == files(&a.store));
     let id = scope::add(&mut host, 10, &a.root, &p);
     drop(host);
@@ -1847,18 +1856,49 @@ fn roundtrip(pair: Option<bool>) {
     let local = join(&b, &a.store, &p);
     let device = list(&a)["device"].clone();
     b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let (excluded, pending) = if pair.is_none() {
+        let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+        let cid = list(&c)["device"].clone();
+        b.confirm(
+            &[
+                "setup",
+                "--authorize-device",
+                text(&cid),
+                "--exclude-device",
+                text(&cid),
+            ],
+            "save",
+        );
+        let (d, _, _) = publish(&tmp.0.join("d"), Some(&a.store));
+        (json!([cid]), json!([list(&d)["device"]]))
+    } else {
+        (json!([]), json!([]))
+    };
+    let before = files(&a.store);
+    let check = |r: &Value| {
+        scope_fields(
+            &r["data"],
+            json!([device]),
+            excluded.clone(),
+            pending.clone(),
+        )
+    };
     let cmd = ["sync", "--project", &local];
     let q = b.run(&cmd, 1);
 
     let permit = answer(&q, 0, "restore");
     let received = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
 
+    check(&q);
+    check(&received);
     assert_eq!(received["results"][0]["prepared"], true);
     assert!(before == files(&a.store));
     let q = b.run(&cmd, 1);
 
     let permit = answer(&q, 0, "original");
     let result = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 0);
+    check(&q);
+    check(&result);
     assert_eq!(result["data"]["commonVersions"][0]["threadId"], id);
     assert_eq!(
         result["data"]["commonVersions"][0]["targetThreadId"],
@@ -1960,11 +2000,22 @@ fn roundtrip(pair: Option<bool>) {
         let source = project == &sync;
         let r = m.run(&["sync", "--project", project], 0);
         assert_eq!(r["data"]["baselineAdvanced"], false);
+        for key in [
+            "sourceDeviceIds",
+            "excluded",
+            "pendingAuthorization",
+            "sourceReason",
+        ] {
+            assert_eq!(r["data"][key], plan[key]);
+        }
         if source {
-            assert_eq!(
-                r["data"]["pendingAuthorization"],
-                json!([list(&b)["device"]])
-            );
+            assert_eq!(r["data"]["sourceDeviceIds"], json!([]));
+            assert!(r["data"]["pendingAuthorization"]
+                .as_array()
+                .unwrap()
+                .contains(&list(&b)["device"]));
+        } else {
+            check(&r);
         }
     }
     read();
@@ -1988,14 +2039,21 @@ fn syn01_independent() {
     assert!(refused["confirmations"].is_null());
     assert!(before == files(&a.store));
     let first = b.confirm(&cmd, "original");
-    assert_eq!(first["data"]["pendingAuthorization"], json!([aid]));
+    scope_fields(&first["data"], json!([]), json!([]), json!([aid]));
     b.confirm(&["setup", "--exclude-device", text(&aid)], "save");
     turn(&mut host, 33, &id, "LOCAL_ONLY");
     drop(host);
     let next = b.confirm(&cmd, "original");
     assert_ne!(first["data"]["snapshotId"], next["data"]["snapshotId"]);
     assert_eq!(next["data"]["commonVersions"][0]["threadId"], id);
-    assert_eq!(next["data"]["pendingAuthorization"], json!([aid]));
+    scope_fields(&next["data"], json!([]), json!([aid]), json!([aid]));
+    b.confirm(&["setup", "--authorize-device", text(&aid)], "save");
+    let stable = files(&a.store);
+    let base = files(&config(&b).join("identity"));
+    let again = b.run(&cmd, 0);
+    scope_fields(&again["data"], json!([]), json!([aid]), json!([]));
+    assert_eq!(again["data"]["sourceReason"], "allExcluded");
+    assert!(stable == files(&a.store) && base == files(&config(&b).join("identity")));
     assert!(before
         .iter()
         .all(|(path, bytes)| fs::read(path).unwrap() == *bytes));
@@ -2048,6 +2106,12 @@ fn renamed_target(published: bool) {
     for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &pending]].concat()] {
         let r = b.run(&args, 1);
         assert_eq!(r["data"]["reason"], "dependencyReview");
+        scope_fields(
+            &r["data"],
+            json!([list(&a)["device"]]),
+            json!([]),
+            json!([]),
+        );
         assert_eq!(r["data"]["baselineAdvanced"], false);
     }
     let mut host = b.start();

@@ -762,6 +762,33 @@ impl Plan<'_> {
         Some(())
     }
 }
+fn describe_sources(
+    data: &mut Value,
+    policy: &Policy,
+    selected: &Devices,
+    known: Option<&Devices>,
+) {
+    let pending: Vec<_> = known
+        .iter()
+        .flat_map(|ids| ids.difference(&policy.state.authorized))
+        .collect();
+    let reason = if known.is_none() {
+        Some("discoveryIncomplete")
+    } else if !selected.is_empty() {
+        None
+    } else if !policy.state.authorized.is_empty() {
+        Some("allExcluded")
+    } else if !pending.is_empty() {
+        Some("authorizationRequired")
+    } else {
+        Some("noOtherDevices")
+    };
+    data["sourceDeviceIds"] = json!(selected);
+    data["excluded"] = json!(policy.state.excluded);
+    data["pendingAuthorization"] = json!(pending);
+    data["sourceReason"] = json!(reason);
+}
+
 /// Pure preview. Both entry points pin the configuration through output.
 /// No receipt or identifier returned here can authorize a future write.
 pub fn preview<T: Transport>(
@@ -906,29 +933,15 @@ pub fn preview<T: Transport>(
     }
     let ok = !plan.ownership_failed && plan.failures.is_empty();
     plan.actions.extend(plan.failures);
-    let pending: Vec<_> = known
-        .iter()
-        .flat_map(|ids| ids.difference(&policy.state.authorized))
-        .collect();
-    let reason = if known.is_none() {
-        Some("discoveryIncomplete")
-    } else if !selected.is_empty() {
-        None
-    } else if !policy.state.authorized.is_empty() {
-        Some("allExcluded")
-    } else if !pending.is_empty() {
-        Some("authorizationRequired")
-    } else {
-        Some("noOtherDevices")
-    };
     let count = |kind: &str| plan.actions.iter().filter(|a| a["action"] == kind).count();
-    Some(json!({"success":ok,"data":{
+    let mut report = json!({"success":ok,"data":{
         "complete":false,"enumeration":"unknown","preview":true,"published":false,
         "requiresRecheck":true,"dataset":policy.dataset(),"device":policy.own,
-        "sourceDeviceIds":selected,"excluded":policy.state.excluded,
-        "pendingAuthorization":pending,"sourceReason":reason,"projects":ids,
+        "projects":ids,
         "threads":plan.actions.iter().filter(|a|a.get("threadId").is_some()).count(),
         "changed":count("publish")+count("restore"),"unchanged":count("unchanged"),
         "skipped":count("pause"),"actions":plan.actions
-    }}))
+    }});
+    describe_sources(&mut report["data"], &policy, &selected, known.as_ref());
+    Some(report)
 }

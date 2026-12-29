@@ -187,10 +187,16 @@ impl Sync<'_> {
         let binding = offline::scope(&dir, sync)?;
         let selected = resolve(&policy, &store, self.from)?;
         let known = policy.discovered(&store)?;
+        let describe =
+            |r: &mut Value| describe_sources(&mut r["data"], &policy, &selected, Some(&known));
+        let pause = |reason: &str| {
+            let mut r = pause(reason);
+            describe(&mut r);
+            r
+        };
         if selected.len() > 1 {
             return Some(pause("ambiguousSources"));
         }
-        let pending: Vec<_> = known.difference(&policy.state.authorized).collect();
         let prior = own(&store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
@@ -304,7 +310,7 @@ impl Sync<'_> {
             let mut r = request.sync_locked(&check, answers, || connect(true))?;
             r["data"]["baselineAdvanced"] = json!(false);
             r["data"]["paused"] = json!(missing);
-            r["data"]["pendingAuthorization"] = json!(pending);
+            describe(&mut r);
             r["data"]["next"] = json!("sync");
             if r["success"] == true {
                 r["success"] = json!(false);
@@ -329,7 +335,9 @@ impl Sync<'_> {
         }
         client.close();
         if data.threads.is_empty() {
-            return answers.is_empty().then(||json!({"success":true,"data":{"pendingAuthorization":pending,"threads":0,"published":false,"changed":0,"baselineAdvanced":false}}));
+            let mut r = json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}});
+            describe(&mut r);
+            return answers.is_empty().then_some(r);
         }
         drop((store, repo, config, home));
         let selection = formal::Selection {
@@ -339,7 +347,7 @@ impl Sync<'_> {
             sync,
         };
         let mut report = selection.sync(&check, || connect(false), answers)?;
-        report["data"]["pendingAuthorization"] = json!(pending);
+        describe(&mut report);
         report["data"]["baselineAdvanced"] = json!(false);
         if report["success"] != true {
             return Some(report);
