@@ -8,10 +8,10 @@ macOS 明文 Local 开发验证覆盖来源管理和只读预演。正式验收�
 
 | 场景编号 | 已验证范围 | 验收状态与缺口 |
 |---|---|---|
-| [SEL-03-01](../ACCEPTANCE-MATRIX.md#sel-03-01)、[SEL-03-02](../ACCEPTANCE-MATRIX.md#sel-03-02)、[SEL-03-03](../ACCEPTANCE-MATRIX.md#sel-03-03) | [默认、固定与拒绝](#逐项实测) | 受阻，缺正式协调、双平台及完整业务入口 |
-| [SEL-03-04](../ACCEPTANCE-MATRIX.md#sel-03-04)、[SEL-03-05](../ACCEPTANCE-MATRIX.md#sel-03-05) | 新发现、排除、无来源与读取失败 | 受阻，未跑调度器和正式发布 |
-| [SEL-03-06](../ACCEPTANCE-MATRIX.md#sel-03-06)、[SEL-03-07](../ACCEPTANCE-MATRIX.md#sel-03-07) | 策略读回、预演撤权、数据集切换 | 受阻，未把新策略接入历史和固定快照 Restore。原有[切换证据](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)保留 |
-| [SYN-01-01](../ACCEPTANCE-MATRIX.md#syn-01-01) | 单设备空库、首次、已备份和续写预演 | 受阻，无正式双向协调及删除验收 |
+| <a id="sample-sel-03-01"></a><a id="sample-sel-03-02"></a><a id="sample-sel-03-03"></a>[SEL-03-01](../READINESS-SELECTION.md#old-sel-03-01)、[SEL-03-02](../READINESS-SELECTION.md#old-sel-03-02)、[SEL-03-03](../READINESS-SELECTION.md#old-sel-03-03) | [默认、固定与拒绝](#逐项实测) | 受阻，缺正式协调、双平台及完整业务入口 |
+| <a id="sample-sel-03-04"></a><a id="sample-sel-03-05"></a>[SEL-03-04](../READINESS-SELECTION.md#old-sel-03-04)、[SEL-03-05](../READINESS-SELECTION.md#old-sel-03-05) | 新发现、排除、无来源与读取失败 | 受阻，未跑调度器和正式发布 |
+| <a id="sample-sel-03-06"></a><a id="sample-sel-03-07"></a>[SEL-03-06](../READINESS-SELECTION.md#old-sel-03-06)、[SEL-03-07](../READINESS-SELECTION.md#old-sel-03-07) | 策略读回、预演撤权、数据集切换 | 受阻，未把新策略接入历史和固定快照 Restore。原有[切换证据](CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)保留 |
+| <a id="sample-syn-01-01"></a>[SYN-01-01](../READINESS-SYNC.md#old-syn-01-01) | 单设备空库、首次、已备份和续写预演 | 受阻，无正式双向协调及删除验收 |
 
 ## 2. 2026-12-28 macOS Local 开发验证
 
@@ -262,7 +262,7 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 
 ## 22. 2026-12-28 首轮独审返修与组合故障
 
-首轮独审在 3f45e0a 发现采集来源不符会覆盖已知的设备故障，Readiness 汇总未随 SYN-01 更新。[SEL-03-05](../ACCEPTANCE-MATRIX.md#sel-03-05) 复验沿用第 18 轮 macOS、隔离环境和整合命令。crates 树 `63a45228ec7c03102557d20f24b3d696c9610545`，CLI、projects SHA-256 分别为 `ce5f2921f4e149c7fc3b9e2b72e07a9a872f32f6e32977d0956a32ce0d6eeb72`、`0344193d6ace87abf99c3a6421e2cd1ea621ababafdeea36c41275fd88ca90c5`。
+首轮独审在 3f45e0a 发现采集来源不符会覆盖已知的设备故障，Readiness 汇总未随 SYN-01 更新。[SEL-03-05](../READINESS-SELECTION.md#old-sel-03-05) 复验沿用第 18 轮 macOS、隔离环境和整合命令。crates 树 `63a45228ec7c03102557d20f24b3d696c9610545`，CLI、projects SHA-256 分别为 `ce5f2921f4e149c7fc3b9e2b72e07a9a872f32f6e32977d0956a32ce0d6eeb72`、`0344193d6ace87abf99c3a6421e2cd1ea621ababafdeea36c41275fd88ca90c5`。
 
 在 crates 执行 `cargo build --locked -p macaron-cli` 和 `cargo test --locked -p macaron-cli --test projects -- sel03::source_switch sel03::archived_and_broken --ignored --test-threads=1`。先后两种直接加入已发布仓库的样本在构造备份确认时未取得题目，各 2 通过、1 失败、85 过滤。单跑 source_switch_with_unavailable_peer 定位，0 通过、1 失败、87 过滤。改用同一空数据集的两个合成副本分别备份后汇集设备引用与不可变对象，3 通过、0 失败、85 过滤。
 
@@ -271,3 +271,19 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 - 第 18 轮整合命令复跑，Rust 与 TS 检查、构建、测试均退出 0。Rust 265 通过（含子进程 1）、0 失败、102 忽略、5 个零测试目标。TS 31 通过、0 失败、Chromium 跳过 1。专项 33 通过、0 失败、0 忽略、55 过滤。按 Readiness 逐项复核 12 项待实现、41 项部分实现，全部 53 项验收受阻。限制同第 18 轮。
 
 本轮相对独审版本生产新增 9 行、删除 1 行，测试新增 126 行。相对 712a608 累计新增生产 1533 行、测试 1685 行，共 3218 行，超总估算 818 行。
+
+<a id="evidence-sel-03-06"></a>
+
+## SEL-03-06 首次授权来源
+
+| 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|
+| [SEL-03-06](../../10-requirements/REQ-SELECTION.md#sel-03-06) | — | macOS arm64，Local，CLI | 受阻 | [加入后来源授权](#join-authorization) 通过 | 本轮未验 Linux 和真实双机 |
+
+<a id="join-authorization"></a>
+
+### 2026-12-29 加入后来源授权
+
+在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron-cli/tests/projects/restore.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
+
+保留加入前的独立外部副本读取、旧答复失效、切换与重开断言。加入后先确认仅有阅读许可时拒读，再对预演返回的来源设备显式执行 `setup --authorize-device` 并确认保存。新进程读回所选副本，重新加入后仍能读取，重复恢复复用同一目标。工作区摘要 `277feeadc043c29e9c3c724bac00b08081804bf487ead1c5c99f03e7857e2bad`，调试版和 `pnpm test:extended restart::restart` 对应用例均通过。另见[媒体读取对照](MED-01-VERIFICATION.md#evidence-med-01-01)。

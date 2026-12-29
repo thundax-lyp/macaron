@@ -1,6 +1,6 @@
 # QRY-02 历史命中集合开发验证
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-qry-02) · [验收矩阵](../ACCEPTANCE-MATRIX.md#qry-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-qry-02) · [验收分册](../READINESS-QUERY.md#qry-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,13 +8,13 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 本轮证据 | 剩余缺口 |
 |---|---|---|---|---|
-| [QRY-02-02](../ACCEPTANCE-MATRIX.md#qry-02-02) | CLI 与本机数据 RPC | 受阻 | [正文与定位](#逐项实测) | Skill 及跨来源覆盖 |
-| [QRY-02-03](../ACCEPTANCE-MATRIX.md#qry-02-03) | 固定时刻合成样本 | 受阻 | [跨日](#逐项实测) | 正式候选 |
-| [QRY-02-04](../ACCEPTANCE-MATRIX.md#qry-02-04) | 区间与续页 | 受阻 | [边界](#逐项实测) | 多平台日期换算 |
-| [QRY-02-05](../ACCEPTANCE-MATRIX.md#qry-02-05) | 回查及缺时间 | 受阻 | [时间缺口](#逐项实测) | 旧版真实归档兼容 |
-| [QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) | 撤权和重新授权 | 受阻 | [权限](#逐项实测) | 异设备与附件 |
-| [QRY-04-02](../ACCEPTANCE-MATRIX.md#qry-04-02) | 加密 Local CLI | 受阻 | [锁库](#逐项实测) | 模型入口及系统钥匙串 |
-| [ENT-02-02](../ACCEPTANCE-MATRIX.md#ent-02-02) | 空结果 | 受阻 | [退出状态](#逐项实测) | 恢复、同步另验 |
+| <a id="sample-qry-02-02"></a>[QRY-02-02](../READINESS-QUERY.md#old-qry-02-02) | CLI 与本机数据 RPC | 受阻 | [正文与定位](#逐项实测) | Skill 及跨来源覆盖 |
+| <a id="sample-qry-02-03"></a>[QRY-02-03](../READINESS-QUERY.md#old-qry-02-03) | 固定时刻合成样本 | 受阻 | [跨日](#逐项实测) | 正式候选 |
+| <a id="sample-qry-02-04"></a>[QRY-02-04](../READINESS-QUERY.md#old-qry-02-04) | 区间与续页 | 受阻 | [边界](#逐项实测) | 多平台日期换算 |
+| <a id="sample-qry-02-05"></a>[QRY-02-05](../READINESS-QUERY.md#old-qry-02-05) | 回查及缺时间 | 受阻 | [时间缺口](#逐项实测) | 旧版真实归档兼容 |
+| <a id="sample-qry-04-01"></a>[QRY-04-01](../READINESS-QUERY.md#old-qry-04-01) | 撤权和重新授权 | 受阻 | [权限](#逐项实测) | 异设备与附件 |
+| [QRY-04-02](../READINESS-QUERY.md#old-qry-04-02) | 加密 Local CLI | 受阻 | [锁库](#逐项实测) | 模型入口及系统钥匙串 |
+| <a id="sample-ent-02-02"></a>[ENT-02-02](../READINESS-ENTRY.md#old-ent-02-02) | 空结果 | 受阻 | [退出状态](#逐项实测) | 恢复、同步另验 |
 
 ## 2. 2026-12-28 固定快照开发验证
 

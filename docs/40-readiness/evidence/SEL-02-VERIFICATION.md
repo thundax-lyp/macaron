@@ -1,6 +1,6 @@
 # SEL-02 单会话可移植副本验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-sel-02) · [验收矩阵](../ACCEPTANCE-MATRIX.md#sel-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-sel-02) · [验收分册](../READINESS-SELECTION.md#sel-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,18 +8,18 @@
 
 | 场景编号 | 实测范围 | 验收状态 | 待补 |
 |---|---|---|---|
-| SEL-02-01 | 单成员和共享图片、断源核验与[跨入口去重](#4-2026-12-27-跨入口去重) | 受阻 | 三端，工具混合历史及更大包 |
-| SEL-02-02 | [部分项目恢复后拒绝 Sync](#3-2026-12-27-部分快照补证)，核对所有成员 | 受阻 | 三端正式验收 |
-| BKP-01-02 | 改名、追加、两版导出与两种顺序 | 受阻 | 三端，安全追加未实现 |
-| SEC-02-03 | 同机遮盖版和续写后重试 | 受阻 | 三端，其他入口 |
-| SEC-02-04 | 空白目标查询，恢复和单会话 Sync 拒绝 | 受阻 | 三端及项目级 Sync |
+| <a id="sample-sel-02-01"></a>SEL-02-01 | 单成员和共享图片、断源核验与[跨入口去重](#4-2026-12-27-跨入口去重) | 受阻 | 三端，工具混合历史及更大包 |
+| <a id="sample-sel-02-02"></a>SEL-02-02 | [部分项目恢复后拒绝 Sync](#3-2026-12-27-部分快照补证)，核对所有成员 | 受阻 | 三端正式验收 |
+| <a id="sample-bkp-01-02"></a>BKP-01-02 | 改名、追加、两版导出与两种顺序 | 受阻 | 三端，安全追加未实现 |
+| <a id="sample-sec-02-03"></a>SEC-02-03 | 同机遮盖版和续写后重试 | 受阻 | 三端，其他入口 |
+| <a id="sample-sec-02-04"></a>SEC-02-04 | 空白目标查询，恢复和单会话 Sync 拒绝 | 受阻 | 三端及项目级 Sync |
 
 ## 2. 2026-12-27 Mac 开发验证
 
 ### 版本与验证条件
 
 - 基线 31d1c61286d0b36642879589d1f104a4099a3f93，暂存 crates 树 c18685282964da9acbf74488d0b42e98e06e11f9。新增生产 628 行、测试 590 行。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。官方 Codex CLI 0.180.0，App Server stdio，合成会话、回环 Responses，不访问真实账户。
-- [TEST-09](../INTEGRATION-TESTS.md#test-09-单会话可移植副本)、TEST-07、TEST-08。主测 [Core UT-11](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/projects/single.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [MED-01 第 15 轮](MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合)核对图片位置与授权。沿用 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)的隔离驱动，未把 Local 撤权证据算作包内许可。
+- [TEST-09](../READINESS-SELECTION.md#test-09)、TEST-07、TEST-08。主测 [Core 单会话依赖隔离](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/projects/single.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [MED-01 第 15 轮](MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合)核对图片位置与授权。沿用 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)的隔离驱动，未把 Local 撤权证据算作包内许可。
 
 ### 执行与复跑
 

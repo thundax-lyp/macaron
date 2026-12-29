@@ -1,6 +1,6 @@
 # MED-01 备份中的关联资源验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收矩阵](../ACCEPTANCE-MATRIX.md#med-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收分册](../READINESS-MEDIA.md#med-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,9 +8,9 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| MED-01-01 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)离线分段重开核对 5 处归属及字节 | 补真实生成和跨端读取 |
-| MED-01-02 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)合成工具与回放引用分列 6 处缺口 | 核对真实协议覆盖 |
-| MED-01-03 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)确认缺失、越权与损坏分流，遮盖独立读回 | 补跨端授权与同步保护 |
+| <a id="sample-med-01-01"></a>MED-01-01 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)离线分段重开核对 5 处归属及字节 | 补真实生成和跨端读取 |
+| <a id="sample-med-01-02"></a>MED-01-02 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)合成工具与回放引用分列 6 处缺口 | 核对真实协议覆盖 |
+| <a id="sample-med-01-03"></a>MED-01-03 | macOS Core 合成历史 | 受阻 | [资源读回](#7-2026-12-24-med01a-查询整合复验)确认缺失、越权与损坏分流，遮盖独立读回 | 补跨端授权与同步保护 |
 | MED-01-01 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)重复图片保留 5 处归属 | 联调真实来源、授权与发布 |
 | MED-01-02 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)工具附件逐处计数，外置与回放缺口分列 | 联调真实来源、授权与发布 |
 | MED-01-03 | Linux Core 合成历史 | 受阻 | [内嵌媒体预览](#8-2026-12-25-la06-内嵌媒体预览)非法指针、错误摘要与占位声明均拒绝 | 联调真实来源、授权与发布 |
@@ -22,8 +22,8 @@
 
 | 项目 | 实际条件 |
 |---|---|
-| 范围 | MED-01-01 Core，关联 TEST-12、UT-10 的部分断言，标准基线 0893a2d |
-| 被测交付物 | 366106de2a80441a5802176a055a3b5669aa3e04 的 [assets](../../../crates/macaron-core/src/assets.rs) 和[集成测试](../../../crates/macaron-core/tests/assets.rs)，提交前同内容工作区 |
+| 范围 | MED-01-01 Core，关联 TEST-12、图片复用与缺图标记 的部分断言，标准基线 0893a2d |
+| 被测交付物 | 366106de2a80441a5802176a055a3b5669aa3e04 的 [assets](../../../crates/macaron-core/src/assets.rs) 和[取证场景](../../../crates/macaron-core/tests/assets.rs)，提交前同内容工作区 |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，image 0.25.10，Memory 和 Local |
 | 原生接入 | 未连接原生服务。Uploads 替身只授权线程 A、来源 src、合成上传 ok.png。真实源宿主、内部路径排除和 fs/readFile 仍需 Provider 实现 |
 | 隔离与样本 | 临时空 CODEX_HOME、独立空存储、内存图片库。mixed 构造 A、B 同形历史，每线程两轮四条目，跨轮复用条目名 u |
@@ -84,7 +84,7 @@
 
 | 项目 | 实际条件 |
 |---|---|
-| 范围 | MED-01-01～03 Core，TEST-12、TEST-35、UT-10 部分断言，标准基线 3b0622a |
+| 范围 | MED-01-01～03 Core，TEST-12、TEST-35、图片复用与缺图标记 部分断言，标准基线 3b0622a |
 | 被测交付物 | 26a8c46549c243facac34d7490e47719208582ec 提交前同内容工作区，[资源接口](../../../crates/macaron-core/src/media_a.rs)、[遮盖](../../../crates/macaron-core/src/redaction.rs)、[回归](../../../crates/macaron-core/tests/media_a.rs) |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，锁定依赖，Local 与 Memory，无原生服务 |
 | 隔离与样本 | 临时空 CODEX_HOME，独占临时目录、合成线程 A，授权替身只允许指定路径，工具和回放引用不外读 |
@@ -203,7 +203,7 @@ MED-01-01 A 条目图片引用匹配独立 PNG 摘要，未输出内嵌原图。
 
 ### 版本与验证条件
 
-基线 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90，Mac 开发验证。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，Codex CLI 0.180.0 实验接口 stdio。按 [TEST-12](../INTEGRATION-TESTS.md#test-12-复杂原生历史恢复) 使用两个临时 HOME、CODEX_HOME、项目和明文 Local 库，正式 setup 与绑定，来源库由目标只读选择。回环 Responses 合成助手答复，不连接真实模型。正文路径指向无效图片，上传一张 PNG、相同内嵌图与一张随后移除的上传图。所有会话操作经官方 RPC。
+基线 ec381ec5370b0df642fb8fcb91847e4c7cbf7f90，Mac 开发验证。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，Codex CLI 0.180.0 实验接口 stdio。按 [TEST-12](../READINESS-RESTORE.md#test-12) 使用两个临时 HOME、CODEX_HOME、项目和明文 Local 库，正式 setup 与绑定，来源库由目标只读选择。回环 Responses 合成助手答复，不连接真实模型。正文路径指向无效图片，上传一张 PNG、相同内嵌图与一张随后移除的上传图。所有会话操作经官方 RPC。
 
 ### 执行与复跑
 
@@ -242,7 +242,7 @@ MED-01-01、MED-01-03、MED-02-01、MED-02-03、BKP-02-01，关联 [CFG-03 第 4
 
 [加密媒体用例](../../../crates/macaron-cli/tests/projects/restore.rs)经隔离子进程调用正式 CLI 分派，复用内存凭证库及合成解锁输入。来源和目标各自绑定，官方宿主与回环响应器同第 10 轮。锁定发布失败且库字节不变。解锁后明确授权外置 PNG，原文发布并删除来源图片，移走来源宿主目录。目标加入同一加密库，物理文件未命中 PNG、对应 Base64、图片文件名和合成正文。错误恢复密钥及锁定确认均未产生恢复意图。解锁并确认恢复、阅读后 prepared 为真，独立读取的图片数据 URL 与输入一致。再次锁定拒读，库字节未变。未用真实系统凭证库，未在该加密样本单独重启续聊。重启与 404 的媒体位置由明文组核对。其他限制同第 10 轮。
 
-根目录 `pnpm check:repo` 与 `pnpm run ci` 均退出 0。Rust 含子进程 248 通过、0 失败、17 默认忽略、5 个零测试目标同第 10 轮。TypeScript 32 通过含 Mac Chromium。按 [CFG-03 第 2 轮](CFG-03-VERIFICATION.md) 四条带 --locked 的串行命令复跑，projects 11 通过（含第 10 轮媒体往返、第 11 轮加密媒体及 #65 原有恢复），另两次 reopen 各 1 通过，encrypted::driver 由父场景逐次驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无失败或零测试，不与 CI 累加。MED-01、MED-02、BKP-02 仍为部分实现，验收受阻。
+根目录 `pnpm check:repo` 与 `pnpm run ci` 均退出 0。Rust 含子进程 248 通过、0 失败、17 默认忽略、5 个零测试目标同第 10 轮。TypeScript 32 通过含 Mac Chromium。按四条带 --locked 的串行命令复跑，projects 11 通过（含第 10 轮媒体往返、第 11 轮加密媒体及 #65 原有恢复），另两次 reopen 各 1 通过，encrypted::driver 由父场景逐次驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无失败或零测试，不与 CI 累加。MED-01、MED-02、BKP-02 仍为部分实现，验收受阻。
 
 ## 12. 2026-12-26 跨轮定位
 
@@ -292,3 +292,22 @@ MED-01-01～03、MED-02-01～03、BKP-02-01～02，关联 TEST-12、REL-03-01。
 - 第 13 轮 release 百线程命令 1 通过、19 过滤，367.73 秒。pnpm check:repo 通过。仅覆盖 macOS 开发验证，Git 使用本机隔离仓库。未验证真实远端、其他平台及九向组合、真实模型与工具附件、同步回传和旧加密库升级。第 14 轮兼容范围不变，三项需求仍部分实现、正式验收受阻。
 
 整合 #69 文档主线 eb8e6eb72569db9276cfa95e3ea7b2b7027ec286 时按行保留 M1 与本轮证据。#68 和 #69 的 crates 树均为 0e92db8b4372c0d263f7ab79da836ddca38d75e4，合入文档后候选 crates 树仍为上述 d8131d2，沿用 11a3c5664587af37c41b487f0fa72aaf49429e83 的开发验证。仅重新检查文档与仓库规范。本轮不计入中间阶段 6 组或最终阶段 9 组验收。
+
+<a id="evidence-med-01-01"></a>
+
+## MED-01-01 保存关联资源
+
+| 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|
+| [MED-01-01](../../10-requirements/REQ-MEDIA.md#med-01-01) | — | macOS arm64，CLI，官方宿主 0.180.0 | 受阻 | [原图读回与两级许可](#media-permissions) 合成样本通过 | 未补 Linux、真实跨机、旧 CLI 的方向对照 |
+
+<a id="media-permissions"></a>
+
+### 2026-12-29 原图读回与两级许可
+
+基线 d969df8，使用临时 CODEX_HOME、隔离的来源和目标、回环响应、合成 PNG。工作区摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。
+
+1. 首轮断源读回返回 1，用例预期 0。目标端只确认了快照阅读，未授权来源。修正样本后，删除外置原图、断开来源宿主，目标先凭副本阅读许可单独读取得到拒绝，再显式授权来源，读回数据 URL 与原图字节编码一致。仓库文件字节未变。[media_after_source_disconnect](../../../crates/macaron-cli/tests/projects/restore.rs) 在摘要 `ea583dd11013d4a331eccd17710bd0d5099da9e9b59ac41b26cb2cade97b54c5` 的扩展回归通过。
+2. 同一轮 `pnpm test:extended --backend all` 中，`media::media_project` 和 `media::git_media_project` 均在共用 Local 步骤出现读取返回 1、预期 0。原样重跑复现。只改媒体样本，增加来源授权前拒绝和授权后读回对照。保持产品授权校验和重试回执断言。新摘要 `759baa973f2b20c87d55065171ecb9eeec58c75c5509b883f8bb7b9807d6fed8`，运行 `pnpm test:extended media::media_project media::git_media_project`，两项通过。Git 专项单独计，不扩大 Local 结论。
+
+未设置 MED01_PREVIOUS_CLI，未执行该可选历史客户端分支。当前结果限指定样本，不覆盖所有图片位置、权限和损坏组合。

@@ -1,6 +1,6 @@
 # CFG-01 已验证的存储配置验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#cfg-配置与凭证) · [验收矩阵](../ACCEPTANCE-MATRIX.md#cfg-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#cfg-配置与凭证) · [验收分册](../READINESS-CONFIGURATION.md#cfg-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,9 +8,9 @@
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
-| CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | macOS S3 CLI 和 Core | 已测子项通过 | 受阻 | [S3 隔离服务](#s3-隔离服务-2026-12-27)与[探测和正式批次复验](#s3-探测与正式批次复验-2026-12-27) | 系统库、加密、其他服务与三端组合待验 |
+| <a id="sample-cfg-01-01"></a><a id="sample-cfg-01-02"></a><a id="sample-cfg-02-03"></a><a id="sample-bkp-01-01"></a><a id="sample-rel-02-01"></a><a id="sample-rel-02-05"></a>CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | macOS S3 CLI 和 Core | 已测子项通过 | 受阻 | [S3 隔离服务](#s3-隔离服务-2026-12-27)与[探测和正式批次复验](#s3-探测与正式批次复验-2026-12-27) | 系统库、加密、其他服务与三端组合待验 |
 | CFG-01-01～02、CFG-02-03、BKP-01-01、REL-02-01、REL-02-05 | Mac Git CLI、Core | 已测子项通过 | 受阻 | [Git 专用仓库](#git-专用仓库-2026-12-26)和[批次与匿名探测复验](#git-批次与匿名探测复验-2026-12-26) | 远端认证、加密组合与跨端验收 |
-| CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
+| <a id="sample-dev-01-01"></a><a id="sample-dev-01-03"></a><a id="sample-dev-01-04"></a><a id="sample-dev-01-05"></a><a id="sample-sel-03-07"></a>CFG-01-01～02、DEV-01-01、DEV-01-03～05、SEL-03-07 | macOS CLI Local | 已测子项通过 | 受阻 | [加入与切换](#local-加入与切换-2026-12-26) | 加密、跨机来源授权与恢复及三端正式验证待补 |
 | CFG-01-02 | macOS 本机 RPC | 通过 | 受阻 | [目标复验](#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12](#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。 | 补加密加入、其他存储与正式入口 |
 | CFG-01-02 | Core 内存存储 | 通过 | 受阻 | [F05 实测](#逐项实测) | 补真实后端、空目标确认、解锁加入、拒绝降级与零上传验证 |
 | CFG-01-02 | macOS CLI，TEST-01 | 通过 | 受阻 | [LA01 ACL 复验](#5-2026-12-25-la01-acl-复验) 空目录返回候选，非空、扩展 ACL、仅追加、锁冲突、权限和路径异常拒绝 | 缺 RPC、实际加密库，明文提交见 LA02 |
@@ -316,7 +316,7 @@ Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 
 
 ### 版本与条件
 
-Mac CLI 开发验证，关联 [TEST-01](../INTEGRATION-TESTS.md#test-01-首次安装与配置)、TEST-07、TEST-34。基线 31d1c61286d0b36642879589d1f104a4099a3f93 含 #62、#63、#65、#68、#69 和 #67。相对基线的 `git diff --binary HEAD -- crates` SHA-256 为 6a8ce67b7210a15d1875a1fa09f1caf13400c298158d9b7a600fec22fc555adc。新增生产 867 行含清单、测试 728 行，另计 Cargo.lock。debug macaron SHA-256 为 a01b396d7b8afc3011ac3177063017489e0f72cac757313dca5cdd18dc431144，projects 测试程序为 9782cdf636117c955b7cfb3dc055fd3c0e06e20938e7082e67b0104197aa885e。
+Mac CLI 开发验证，关联 [TEST-01](../READINESS-ENTRY.md#test-01)、TEST-07、TEST-34。基线 31d1c61286d0b36642879589d1f104a4099a3f93 含 #62、#63、#65、#68、#69 和 #67。相对基线的 `git diff --binary HEAD -- crates` SHA-256 为 6a8ce67b7210a15d1875a1fa09f1caf13400c298158d9b7a600fec22fc555adc。新增生产 867 行含清单、测试 728 行，另计 Cargo.lock。debug macaron SHA-256 为 a01b396d7b8afc3011ac3177063017489e0f72cac757313dca5cdd18dc431144，projects 测试程序为 9782cdf636117c955b7cfb3dc055fd3c0e06e20938e7082e67b0104197aa885e。
 
 macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113、curl 8.7.1。MinIO 镜像不可用，改用本机 RustFS 1.0.7，程序 SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef。启动预检只见 127.0.0.1 监听，未授权请求返回 403。每个样本使用[独立临时服务](../../../crates/tests/s3_service.rs)、动态回环端口、临时桶、合成访问键、私有 HOME 和临时 CODEX_HOME，无真实云账号。官方宿主只经 stdio RPC 使用合成会话。
 

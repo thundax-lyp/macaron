@@ -1,6 +1,6 @@
 # RST-01 正式 Local 项目恢复
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-rst-01) · [验收矩阵](../ACCEPTANCE-MATRIX.md#rst-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-rst-01) · [验收分册](../READINESS-RESTORE.md#rst-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,10 +8,10 @@
 
 | 场景 | 层次 | 状态 | 判据与剩余缺口 |
 |---|---|---|---|
-| RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。第 6 轮补单项目 RPC 预览，未验完整 RPC 恢复、远端、独立包组合及多根 |
-| SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B 及第 3 轮受控来源限制。未验正式成员权限配置、同版双表示顺序、目标持续活动写入及完整媒体 |
-| RST-05-01 | Core 受控 | 受阻 | C。仅计划规则，真实入口无删除证据 |
-| RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D 及第 3 轮目标端独立读回。自动收纳分叉、单方增量及后续 Sync 未验 |
+| <a id="sample-rst-01-01"></a><a id="sample-rst-01-02"></a><a id="sample-rst-01-03"></a>RST-01-01、RST-01-02、RST-01-03 | CLI 宿主 | 受阻 | A。第 6 轮补单项目 RPC 预览，未验完整 RPC 恢复、远端、独立包组合及多根 |
+| <a id="sample-sec-03-05"></a><a id="sample-rst-05-04"></a><a id="sample-rst-05-05"></a>SEC-03-05、RST-05-04、RST-05-05 | CLI 宿主 | 受阻 | B 及第 3 轮受控来源限制。未验正式成员权限配置、同版双表示顺序、目标持续活动写入及完整媒体 |
+| <a id="sample-rst-05-01"></a>RST-05-01 | Core 受控 | 受阻 | C。仅计划规则，真实入口无删除证据 |
+| <a id="sample-rst-02-01"></a><a id="sample-rst-02-02"></a><a id="sample-rst-02-04"></a>RST-02-01、RST-02-02、RST-02-04 | CLI 宿主 | 受阻 | D 及第 3 轮目标端独立读回。自动收纳分叉、单方增量及后续 Sync 未验 |
 
 ## 2. 2026-12-26 Mac 开发轮次
 
@@ -83,7 +83,7 @@
 
 第 4 轮的版本说明已更正，原记录只列父提交，实际整合提交为 d193a2a684f9e63ed8072720042870af7fcf5694。该轮初版运行仅供调试。当前结论以本轮重新执行为准。
 
-本轮在上述提交与 main 28324626d6d974847580561ee0ed21f60745d6cb 的合并工作区执行，测试前通过 git write-tree 固定源码。根目录 CI 和下列宿主用例共用 crates 树 **610b9854ffafb8e8fcf08295d39d2eefd4d6609a**，可用 `git rev-parse HEAD:crates` 核对。除 crates 和文档外，与该 main 无差异。debug macaron SHA-256 为 fbdb50c12ae3d3c3050282051f66d1cea97cc0840ef21e8ebf80270aff51c415，release 为 3ecf747e7058dedacd01b2713bbb4ee9a3c268ebaeef03fb1294cfb9e8a7f5f2。环境及隔离同第 2 节，沿用[加密 Local 夹具](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)，仅替换凭证交互和系统凭证存储。
+本轮在上述提交与 main 28324626d6d974847580561ee0ed21f60745d6cb 的合并工作区执行，测试前通过 git write-tree 固定源码。根目录 CI 和下列宿主用例共用 crates 树 **610b9854ffafb8e8fcf08295d39d2eefd4d6609a**，可用 `git rev-parse HEAD:crates` 核对。除 crates 和文档外，与该 main 无差异。debug macaron SHA-256 为 fbdb50c12ae3d3c3050282051f66d1cea97cc0840ef21e8ebf80270aff51c415，release 为 3ecf747e7058dedacd01b2713bbb4ee9a3c268ebaeef03fb1294cfb9e8a7f5f2。环境及隔离同第 2 节，沿用当轮加密 Local 夹具，仅替换凭证交互和系统凭证存储。
 
 ### 加密项目与锁定
 
@@ -118,9 +118,9 @@ LA03_CODEX 指向 Codex 0.180.0 原生程序。每次使用新临时 CODEX_HOME�
 
 | 场景与定位 | 预期 | 实测与结论 |
 |---|---|---|
-| [RST-01-01](../ACCEPTANCE-MATRIX.md#rst-01-01) · [project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) | 默认最新，缺映射暂停，旧版固定 | 无参数、仅设备、仅项目均退出 1，返回相同最新版本、3 个成员、推荐根和 mappingRequired=true。显式副本指定旧版退出 0，1 个成员、1 个动作、目标根匹配，无确认。移走副本或请求不存在版本均退出 1。开发断言通过 |
-| [RST-01-02](../ACCEPTANCE-MATRIX.md#rst-01-02)、[RST-01-03](../ACCEPTANCE-MATRIX.md#rst-01-03) · project_plan | 来源选择独立，不串库、不更改默认配置 | 加入前异库拒绝。加入后复制同库，在默认库移除新版成员回执，默认旧版计划与此前副本旧版完全一致。最新仅映射及设备组合结果一致，分别得到 queryOnly、prepare、missingOrUnverifiedSource。预览前后 setup 字节一致，副本预览及失败前后源文件与恢复意图不变。开发断言通过 |
-| RST-01-01～03、[SEL-03-06](../ACCEPTANCE-MATRIX.md#sel-03-06)、[SEL-03-07](../ACCEPTANCE-MATRIX.md#sel-03-07) · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 已授权遮盖版本与 CLI 一致，撤权拒绝，显式来源不改变默认配置 | 两次遮盖发布后，默认与设备计划一致，旧版按 ID 和显式映射一致。CLI 与 RPC 的版本、项目、设备、成员数、动作数、映射、目标根一致。越项目、未知设备、非法根、重复映射、副本路径、确认、混用设备和版本、原文及撤权后指定旧版均返回 -32000。Publish 连接断开。重新授予 RPC 阅读许可后旧版可预览。setup 与库文件对照不变。开发断言通过 |
+| [RST-01-01](../READINESS-RESTORE.md#old-rst-01-01) · [project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) | 默认最新，缺映射暂停，旧版固定 | 无参数、仅设备、仅项目均退出 1，返回相同最新版本、3 个成员、推荐根和 mappingRequired=true。显式副本指定旧版退出 0，1 个成员、1 个动作、目标根匹配，无确认。移走副本或请求不存在版本均退出 1。开发断言通过 |
+| [RST-01-02](../READINESS-RESTORE.md#old-rst-01-02)、[RST-01-03](../READINESS-RESTORE.md#old-rst-01-03) · project_plan | 来源选择独立，不串库、不更改默认配置 | 加入前异库拒绝。加入后复制同库，在默认库移除新版成员回执，默认旧版计划与此前副本旧版完全一致。最新仅映射及设备组合结果一致，分别得到 queryOnly、prepare、missingOrUnverifiedSource。预览前后 setup 字节一致，副本预览及失败前后源文件与恢复意图不变。开发断言通过 |
+| RST-01-01～03、[SEL-03-06](../READINESS-SELECTION.md#old-sel-03-06)、[SEL-03-07](../READINESS-SELECTION.md#old-sel-03-07) · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 已授权遮盖版本与 CLI 一致，撤权拒绝，显式来源不改变默认配置 | 两次遮盖发布后，默认与设备计划一致，旧版按 ID 和显式映射一致。CLI 与 RPC 的版本、项目、设备、成员数、动作数、映射、目标根一致。越项目、未知设备、非法根、重复映射、副本路径、确认、混用设备和版本、原文及撤权后指定旧版均返回 -32000。Publish 连接断开。重新授予 RPC 阅读许可后旧版可预览。setup 与库文件对照不变。开发断言通过 |
 
 ### 写入与恢复读回
 

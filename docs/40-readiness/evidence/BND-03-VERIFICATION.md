@@ -1,6 +1,6 @@
 # BND-03 跨设备逐根绑定并在原相对子目录续聊
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-bnd-03) · [场景](../ACCEPTANCE-MATRIX.md#bnd-03) · [测试方案](../INTEGRATION-TESTS.md) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-bnd-03) · [场景](../READINESS-BINDING.md#bnd-03) · [测试方案](../INDEX.md#历史场景) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -104,7 +104,7 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 
 ### 版本与验证条件
 
-[BND-03-01](../ACCEPTANCE-MATRIX.md#bnd-03-01) 与 [RST-04-01](../ACCEPTANCE-MATRIX.md#rst-04-01) 开发层补证，关联 TEST-04、TEST-10。基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Provider、restore 和测试差异。macOS 26.5.1 arm64，pnpm 12.15.0，Rust 1.99.1，Local 明文测试存储，release CLI SHA-256 `78eaaec47fe748cf6cf3b57a1c23038b85997547e09839aa1cd4570b01b23d1e`。LA03_CODEX 指向 Codex 0.180.0 原生程序，stdio App Server 实验接口，回环 Responses 合成模型。每台设备独立临时 HOME、CODEX_HOME、项目与存储。只读取合成配置做字节对照，会话经官方 RPC 读写。
+[BND-03-01](../READINESS-BINDING.md#old-bnd-03-01) 与 [RST-04-01](../READINESS-RESTORE.md#old-rst-04-01) 开发层补证，关联 TEST-04、TEST-10。基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Provider、restore 和测试差异。macOS 26.5.1 arm64，pnpm 12.15.0，Rust 1.99.1，Local 明文测试存储，release CLI SHA-256 `78eaaec47fe748cf6cf3b57a1c23038b85997547e09839aa1cd4570b01b23d1e`。LA03_CODEX 指向 Codex 0.180.0 原生程序，stdio App Server 实验接口，回环 Responses 合成模型。每台设备独立临时 HOME、CODEX_HOME、项目与存储。只读取合成配置做字节对照，会话经官方 RPC 读写。
 
 ### 逐项实测与独立读回
 
@@ -185,7 +185,7 @@ git ls-tree "$candidate" crates/macaron-core/src/provider.rs crates/macaron-core
 
 ### 已信任 Git 正向对照
 
-[BND-03-01](../ACCEPTANCE-MATRIX.md#bnd-03-01)、[RST-04-01](../ACCEPTANCE-MATRIX.md#rst-04-01) 开发层。沿用第 5 轮平台、Codex 0.180.0 stdio、回环模型和隔离条件。在 dbc2778 上仅变更测试 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs)，被测 blob 为 `99dd3d344059795759e9eb242289207d5deefd37`，生产代码与第 7 轮相同。
+[BND-03-01](../READINESS-BINDING.md#old-bnd-03-01)、[RST-04-01](../READINESS-RESTORE.md#old-rst-04-01) 开发层。沿用第 5 轮平台、Codex 0.180.0 stdio、回环模型和隔离条件。在 dbc2778 上仅变更测试 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs)，被测 blob 为 `99dd3d344059795759e9eb242289207d5deefd37`，生产代码与第 7 轮相同。
 
 原 restore_chain 和新增 trusted_git_restore_chain 共用 run_restore_chain，保留全部原断言。正向对照在包围三台合成设备的临时目录执行 git init，三个独立宿主通过 config/read 分别确认无该根信任。仅在准备样本时，各在映射项目之外的 Git 根启动独立原生会话，显式请求 workspace-write 并完成一轮。重新连接各宿主，三份 projects 均确认该根为 trusted 后记录基准。没有向配置写入信任值。正式恢复沿用各机自己的策略。
 

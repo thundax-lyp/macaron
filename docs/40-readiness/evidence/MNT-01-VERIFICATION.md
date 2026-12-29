@@ -1,13 +1,13 @@
 # MNT-01 环境检查报告验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#mnt-状态检查与维护) · [验收矩阵](../ACCEPTANCE-MATRIX.md#mnt-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#mnt-状态检查与维护) · [验收分册](../READINESS-MAINTENANCE.md#mnt-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
 | 场景编号 | 适用条件 | 本层验证 | 正式验收 | 判定依据 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
-| MNT-01-01 | macOS CLI doctor | 通过 | 受阻 | [首次安装与能力对照](#5-2026-12-24-mnt01a-握手复验) | 补真实配置、宿主与绑定权限以及其他维护入口 |
-| MNT-01-02 | 静态报告与本机目录样本 | 通过 | 受阻 | [条件发布与数量对照](#5-2026-12-24-mnt01a-握手复验) | 补真实只读后端和官方 Revert 有效轮次 |
+| <a id="sample-mnt-01-01"></a>MNT-01-01 | macOS CLI doctor | 通过 | 受阻 | [首次安装与能力对照](#5-2026-12-24-mnt01a-握手复验) | 补真实配置、宿主与绑定权限以及其他维护入口 |
+| <a id="sample-mnt-01-02"></a>MNT-01-02 | 静态报告与本机目录样本 | 通过 | 受阻 | [条件发布与数量对照](#5-2026-12-24-mnt01a-握手复验) | 补真实只读后端和官方 Revert 有效轮次 |
 | MNT-01-01 | Unix Provider | 通过 | 受阻 | [F04 实测](#逐项实测) | 补非 Unix 自启、真实能力核验和无远端 doctor、inspect、repair --dry-run 报告及零写入对照 |
 
 ## 2. 2026-12-24 F04
