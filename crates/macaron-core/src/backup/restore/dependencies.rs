@@ -20,8 +20,7 @@ impl Evidence {
     fn registration(&mut self, path: &Path, suffix: &str, local: bool) -> Option<()> {
         let value = read_setup(path).ok()?;
         if local {
-            let index: usize = suffix.parse().ok()?;
-            (index.to_string() == suffix).then_some(())?;
+            let index = registration_slot(suffix)?;
             self.slots.insert(index, value);
         } else {
             (value == suffix).then_some(())?;

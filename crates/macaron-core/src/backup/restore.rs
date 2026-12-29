@@ -1516,10 +1516,7 @@ impl Restore<'_> {
                         Some((&budget.model, &budget.provider)),
                     )
                     .ok()?;
-                Uuid::parse_str(&id.0).ok()?;
-                if id.0 == self.replica.thread || route.prior.iter().any(|l| l[0] == id.0) {
-                    return None;
-                }
+                recovery::check_new_target(&id, self.replica.thread, &route)?;
                 data["targetPolicy"] = policy;
                 persist(&created, &json!(id.0))?;
                 verify_project(&client)?;
@@ -1533,13 +1530,7 @@ impl Restore<'_> {
                 }
                 if !client.restore_trust_safe(&p.cwd)
                     || chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&checked)
-                    || client
-                        .restore_rpc(
-                            "thread/inject_items",
-                            json!({"threadId":id.0,"items":p.items}),
-                        )
-                        .ok()?
-                        != json!({})
+                    || recovery::inject(&client, &id, &p.items).is_none()
                 {
                     return None;
                 }
@@ -1566,11 +1557,7 @@ impl Restore<'_> {
             return Some(pause("目标归档或列表状态不可核实。"));
         }
         if !legacy {
-            let link = recovery::Link {
-                id: &id,
-                key: intent["key"].as_str()?,
-                payload: digest(json!([intent, id.0])),
-            };
+            let link = recovery::Link::for_intent(&id, intent["key"].as_str()?, &intent);
             let committed = !absent(&handed).ok()?;
             let multiple = || pause("同一关联键对应多个目标，已冻结写入，请核对原目标。");
             let present = match link.inspect(&client) {
@@ -1963,4 +1950,9 @@ pub(super) fn representation(
         snapshot
     };
     Some((selected_index, snapshot))
+}
+
+fn registration_slot(suffix: &str) -> Option<usize> {
+    let index: usize = suffix.parse().ok()?;
+    (index.to_string() == suffix).then_some(index)
 }
