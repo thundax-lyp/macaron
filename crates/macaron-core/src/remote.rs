@@ -135,3 +135,49 @@ pub(crate) fn identical(a: &Local, b: &Local) -> bool {
     };
     check() == Some(true)
 }
+
+// Equal bytes require no write. A changed device object must be a reference.
+pub(crate) fn needs_update(
+    scope: &str,
+    name: &str,
+    id: &str,
+    header: Option<&String>,
+    previous: Option<&String>,
+) -> Option<bool> {
+    if let Some(old) = header {
+        if old == id {
+            return Some(false);
+        }
+        if scope != "repository" || !name.starts_with("obj-") {
+            return None;
+        }
+    }
+    if let Some(old) = previous {
+        if old == id {
+            return Some(false);
+        }
+        if scope != "repository" && !name.starts_with("ref-") {
+            return None;
+        }
+    }
+    Some(true)
+}
+#[test]
+fn immutable_objects_and_mutable_references() {
+    let id = Uuid::new_v4().to_string();
+    let old = "old".to_owned();
+    assert_eq!(
+        needs_update(&id, "obj-x", "old", None, Some(&old)),
+        Some(false)
+    );
+    assert_eq!(needs_update(&id, "obj-x", "new", None, Some(&old)), None);
+    assert_eq!(
+        needs_update(&id, "ref-x", "new", None, Some(&old)),
+        Some(true)
+    );
+    assert_eq!(
+        needs_update("repository", "obj-x", "new", Some(&old), None),
+        Some(true)
+    );
+    assert_eq!(needs_update(&id, "obj-x", "new", Some(&old), None), None);
+}
