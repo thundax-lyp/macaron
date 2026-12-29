@@ -46,6 +46,8 @@ fn versions() {
         "QRY_SECRET D",
         "QRY_SECRET B",
         "QRY_SECRET LARGE",
+        "QRY_SECRET B",
+        "password=QRY_SECRET",
     ]
     .into_iter()
     .enumerate()
@@ -62,13 +64,19 @@ fn versions() {
         let large = (0..270).map(|n| format!("member-{n}")).collect::<Vec<_>>();
         let members = if i == 4 {
             large.iter().map(String::as_str).collect::<Vec<_>>()
+        } else if i == 5 {
+            vec!["a", "b", "omitted"]
         } else {
             vec!["a", "b"]
         };
-        let sample=Project{metadata:json!({"id":native,"roots":[root]}), requested_sources:SOURCES,threads:members.iter().map(|id|{
+        let mut sample=Project{metadata:json!({"id":native,"roots":[root]}), requested_sources:SOURCES,threads:members.iter().map(|id|{
+ let word=if i==5 && *id=="b" {"password=QRY_SECRET"} else {word};
  let item=json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word},{"type":"image","url":format!("data:image/png;base64,{png}")}]});
  History{raw_entries:None,verification:Verification::BidirectionalPages,archived:Some(false),metadata:json!({"id":id,"projectId":native,"cwd":root}),turns:vec![json!({"id":"t","status":"completed","items":[item]})],entries:vec![vec![json!({"turnId":"t","item":item})]]}
  }).collect()};
+        if i == 5 {
+            sample.threads[2].metadata["title"] = json!(42);
+        }
         let req = backup::Request {
             scope: backup::Scope {
                 dataset: policy.dataset(),
@@ -235,6 +243,80 @@ fn versions() {
     candidates(&a, &["--snapshot", &snaps[3]], 1);
     assert_eq!(w.call(METHOD, json!({"sourceDeviceIds":[ids[3]]})), false);
     assert_eq!(w.call(METHOD, json!({"snapshot":snaps[3]})), false);
+    grant(5);
+    grant(6);
+    let before = macaron_state(config(&a), false);
+    let masked = candidates(&a, &["--from", &ids[6]], 1);
+    assert_eq!(masked["projects"][0]["threads"], json!([]));
+    let skipped = masked["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 2);
+    assert!(skipped.iter().all(|v| v["reason"] == "maskedOnly"));
+    assert_eq!(
+        w.call(METHOD, json!({"sourceDeviceIds":[ids[6]]}))["data"],
+        masked
+    );
+    let mixed = candidates(
+        &a,
+        &["--from", &ids[5], "--from", &ids[1], "--from", &ids[0]],
+        1,
+    );
+    assert_eq!(mixed["complete"], false);
+    assert!(!mixed.to_string().contains("omitted"));
+    assert_eq!(
+        mixed["skipped"],
+        json!([{"threadId":"b","reason":"maskedOnly","location":{"projectId":x,"source":ids[5],"snapshotId":snaps[5]}}])
+    );
+    let row = &mixed["projects"][0]["threads"][0];
+    assert_eq!(row["threadId"], "a");
+    assert_eq!(row["choiceRequired"], true);
+    let versions = row["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    let same = versions
+        .iter()
+        .find(|v| v["locations"].as_array().unwrap().len() == 2)
+        .unwrap();
+    for i in [1, 5] {
+        assert!(same["locations"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"projectId":x,"source":ids[i],"snapshotId":snaps[i]})))
+    }
+    assert_eq!(
+        w.call(METHOD, json!({"sourceDeviceIds":[ids[0],ids[1],ids[5]]}))["data"],
+        mixed
+    );
+    assert!(before == macaron_state(config(&a), false));
+    assert!(objects == files(&a.store));
+    // Same partial snapshot must not establish equivalence for #91.
+    use backup::history::{search_snapshots, SearchSnapshot};
+    let store = Local::open(&a.store).unwrap();
+    let scope = backup::Scope {
+        dataset: policy.dataset(),
+        device: ids[5].parse().unwrap(),
+        sync_id: &x,
+        native_project: text(&p),
+        threads: &["a", "b"],
+    };
+    let view = backup::published::Published::new(&store, scope, &["a", "b"], &|| true);
+    let history = search_snapshots(
+        &backup::history::Request {
+            positional: &["QRY_SECRET"],
+            options: &Default::default(),
+            since: None,
+            until: None,
+        },
+        &[SearchSnapshot {
+            view: &view,
+            snapshot: &snaps[5],
+            epoch: Uuid::nil(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(history["success"], false);
+    assert_eq!(
+        history["data"]["items"][0]["versions"][0]["equivalence"],
+        "unknown"
+    );
     grant(4);
     let large = candidates(&a, &["--from", &ids[4]], 0);
     assert!(large.to_string().len() > 65536);
@@ -247,6 +329,7 @@ fn versions() {
     fs::remove_file(broken).unwrap();
     let partial = candidates(&a, &["--from", &ids[0]], 1);
     assert_eq!(partial["complete"], false);
+    assert_eq!(partial["skipped"][0]["reason"], "unreadable");
     assert_eq!(
         partial["projects"][0]["threads"].as_array().unwrap().len(),
         1

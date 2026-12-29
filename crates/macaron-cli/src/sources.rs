@@ -88,8 +88,8 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         let data = &result["data"];
         if req.command == "restore" {
             println!(
-                "只读恢复候选，完整性 {}，未选择或写入。项目 {}",
-                data["complete"], data["projects"]
+                "只读恢复候选，完整性 {}，未选择或写入。项目 {}，跳过 {}",
+                data["complete"], data["projects"], data["skipped"]
             );
         } else if req.command == "sync" {
             if data["actions"][0]["reason"] == "sourceMismatch" {

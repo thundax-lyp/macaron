@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-仅验证 macOS 明文 Local 开发预览。[本轮记录](#开发验证)不改变正式验收状态。
+仅验证 macOS 明文 Local 开发预览。[首轮记录](#开发验证)及[最新复验](#混合快照)不改变正式验收状态。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -53,3 +53,16 @@ SYN-03-02 新增 partial_batch。在临时目录通过官方 RPC 创建并绑定
 
 专项 3 通过、0 失败、93 过滤。验收缺口同第 2 轮。
 根目录 pnpm check:rust、pnpm build:rust 和 pnpm test:rust 均退出 0。工作区 269 通过、0 失败、110 忽略，5 个零测试目标同第 2 轮。
+
+<a id="混合快照"></a>
+## 4. 2026-12-29 部分采集与遮盖版复验
+
+静态复审 03d22424 至 a1a28b1 确认批次修复，另发现两项 P2，部分采集时整版跳过、遮盖版缺少跳过原因。改为共用逐成员原文证明，历史检索继续要求项目采集完整。按第 2 轮同基线和命令核对 Rust 差异摘要 `175459a82af47528fc6bb83b45b0eafe0e052101`。新增生产 360 行，测试 539 行，较原分项分别少 100 行、多 49 行，合计 899/950。
+
+沿用第 2 轮环境及专项命令重建样本，3 通过、0 失败、93 过滤。SYN-03-02/03 的 versions 用例增加两个独立设备。混合快照含 a 的 B 版原文、b 的遮盖版，第三个成员元数据无效。另一设备两项均遮盖。CLI 与同一连接的 RestoreCandidates 逐项对照如下。
+
+- 混合来源与完整来源的 A、B 版共同预览。CLI 退出 1，complete=false，不显示未发布成员。a 有两版，choiceRequired=true，其中 B 版保留两处设备和快照引用。跳过清单仅有混合快照的 b，原因为 maskedOnly。
+- 只选两项均遮盖的设备，CLI 退出 1，候选线程为空，跳过两项均为 maskedOnly。另移除成员回执时原因为 unreadable。两类 RPC 数据与 CLI 一致。本机配置树摘要及测试库存储字节不变。
+- 将同一混合快照交给 #91 的 search_snapshots，success=false，命中版本 equivalence=unknown。未因 Restore 支持逐项判同而扩大历史检索判同范围。
+
+同环境在 crates 执行 `cargo test -p macaron-cli --test projects qry03 -- --ignored --test-threads=1`，5 通过、0 失败、91 过滤。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，269 通过、0 失败、110 忽略，5 个零测试目标同第 2 轮。未执行选主、恢复写入及正式验收。

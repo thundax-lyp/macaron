@@ -402,6 +402,33 @@ impl<'a> Published<'a> {
         (self.scope.dataset, self.scope.sync_id, self.scope.device)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(super) fn restore_members(
+        &self,
+        mut visit: impl FnMut(&str, Result<[u8; 32], &'static str>),
+    ) -> Option<()> {
+        let [(version, pinned)] = self.allowed? else {
+            return None;
+        };
+        for member in &pinned.members {
+            if member.info.archived == Some(true) {
+                continue;
+            }
+            let id = &member.thread;
+            self.check(id).ok()?;
+            let reading = self
+                .read_version(id, version, || Ok(member_grant(version, member.clone())))
+                .ok()?;
+            let proof = match reading {
+                None => Err("unreadable"),
+                Some(r) if r.masked => Err("maskedOnly"),
+                Some(r) => member_proof(pinned, member, &r).ok_or("unverifiedOriginal"),
+            };
+            visit(id, proof)
+        }
+        Some(())
+    }
+
     // One pinned catalog and manifest per search page. The caller buffers its
     // response until the final head and permission checks have succeeded.
     pub(super) fn search_members(
@@ -453,11 +480,6 @@ impl<'a> Published<'a> {
             let id = member.thread.clone();
             let info = member.info.clone();
             let updated_at = member.updated_at.filter(|&s| displayable(s));
-            let original = if compare {
-                member.original.as_ref()
-            } else {
-                None
-            };
             let grant = member_grant(version, member.clone());
             self.check(&id).ok()?;
             let Some(reading) = self.read_version(&id, version, || Ok(grant.clone())).ok()? else {
@@ -467,22 +489,11 @@ impl<'a> Published<'a> {
             visible = true;
             digest.update((id.len() as u64).to_be_bytes());
             digest.update(id.as_bytes());
-            // A device-local business tag cannot establish cross-device equality.
-            // Use the existing original seal only for a complete, verified reading.
-            let proof = original
-                .filter(|o| {
-                    !reading.masked
-                        && pinned.skipped == 0
-                        && info.turns.is_some()
-                        && o.verified_media(&reading.records).is_some_and(|index| {
-                            !index.absent() || reading.records.iter().all(|r| r.assets.is_empty())
-                        })
-                })
-                .and_then(|o| {
-                    let bytes =
-                        serde_json::to_vec(&(pinned.project.business(), &info, &o.records)).ok()?;
-                    Some(ObjectRef::seal(&bytes).sha256)
-                });
+            let proof = if compare && pinned.skipped == 0 {
+                member_proof(pinned, member, &reading)
+            } else {
+                None
+            };
             visit(
                 &id,
                 proof,
@@ -627,4 +638,24 @@ impl<'a> Cursor<'a> {
             next,
         })
     }
+}
+
+// The caller decides whether project-wide completeness is also required.
+// A device-local business tag cannot establish cross-device equality.
+fn member_proof(
+    pinned: &super::Snapshot,
+    member: &super::Member,
+    reading: &Reading,
+) -> Option<[u8; 32]> {
+    let original = member.original.as_ref()?;
+    if reading.masked || member.info.turns.is_none() {
+        return None;
+    }
+    let index = original.verified_media(&reading.records)?;
+    if index.absent() && reading.records.iter().any(|r| !r.assets.is_empty()) {
+        return None;
+    }
+    let bytes =
+        serde_json::to_vec(&(pinned.project.business(), &member.info, &original.records)).ok()?;
+    Some(ObjectRef::seal(&bytes).sha256)
 }

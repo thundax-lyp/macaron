@@ -7,6 +7,7 @@ struct Candidates {
     projects: BTreeMap<String, BTreeMap<String, Versions>>,
     incomplete: bool,
     locations: Vec<Value>,
+    skipped: Vec<Value>,
 }
 
 fn selected(
@@ -49,10 +50,7 @@ impl Candidates {
         let location =
             json!({"projectId":s.sync_id,"source":s.origin.id(),"snapshotId":s.snapshot});
         self.locations.push(location.clone());
-        if s.skipped != 0 {
-            self.incomplete = true;
-            return Some(());
-        }
+        self.incomplete |= s.skipped != 0;
         if s.members.is_empty() {
             return Some(());
         }
@@ -73,22 +71,19 @@ impl Candidates {
         };
         let view = published::Published::new(store, scope, &threads, current)
             .restricted(std::slice::from_ref(&pin));
-        let result = view.search_members(&s.snapshot, None, true, |thread, proof, history| {
-            if history.info.archived != Some(true) {
-                if let Some(key) = proof {
-                    project
-                        .entry(thread.into())
-                        .or_default()
-                        .entry(key)
-                        .or_default()
-                        .push(location.clone());
-                } else {
-                    self.incomplete = true
-                }
+        view.restore_members(|thread, proof| match proof {
+            Ok(key) => project
+                .entry(thread.into())
+                .or_default()
+                .entry(key)
+                .or_default()
+                .push(location.clone()),
+            Err(reason) => {
+                self.incomplete = true;
+                self.skipped
+                    .push(json!({"threadId":thread,"location":location,"reason":reason}));
             }
-            Some(())
-        });
-        self.incomplete |= !matches!(result, Some((_, false)));
+        })?;
         Some(())
     }
 
@@ -107,7 +102,7 @@ impl Candidates {
             }
             projects.push(json!({"projectId":id,"threads":rows}));
         }
-        json!({"success":!self.incomplete,"data":{"preview":true,"complete":!self.incomplete,"projects":projects,"snapshots":self.locations}})
+        json!({"success":!self.incomplete,"data":{"preview":true,"complete":!self.incomplete,"projects":projects,"skipped":self.skipped,"snapshots":self.locations}})
     }
 }
 
