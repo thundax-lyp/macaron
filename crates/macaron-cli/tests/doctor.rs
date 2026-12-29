@@ -1,4 +1,4 @@
-use macaron_cli::doctor_a::{report, Service, Storage};
+use macaron_cli::doctor::{report, Service, Storage};
 use macaron_core::provider::{Capabilities, Client, Transport};
 use serde_json::{json, Value};
 use std::{fs, io, path::PathBuf, process::Command};

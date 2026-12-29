@@ -37,19 +37,7 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             return macaron_cli::projects::run(request);
         }
         #[cfg(any(unix, windows))]
-        if matches!(
-            request.command,
-            "backup"
-                | "project archive"
-                | "project unarchive"
-                | "thread read"
-                | "thread turns"
-                | "thread items"
-                | "snapshot list"
-                | "thread list"
-                | "thread search"
-                | "thread occurrences"
-        ) {
+        if macaron_cli::archive::handles(request.command) {
             status = macaron_cli::archive::run(request)?;
             return Ok(());
         }
@@ -64,7 +52,7 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             return Ok(());
         }
         if request.command == "doctor" {
-            status = macaron_cli::doctor_a::print_report(request.options.contains_key("json"));
+            status = macaron_cli::doctor::print_report(request.options.contains_key("json"));
             return Ok(());
         }
         Err("Command unavailable in this build. Check for updates.")

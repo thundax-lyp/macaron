@@ -49,7 +49,7 @@
 
 按 1e9d78c 的 TEST-14 验证 MNT-01-01、MNT-01-02 的 doctor 子集。被测工作区与代码提交 [61cdd42](https://github.com/thundax-lyp/macaron/commit/61cdd42ba0c2a757c9e510d798cfc59effaf864a) 一致。使用 macOS arm64、Rust 1.99.1、pnpm 12.15.0、debug CLI。第 2 轮仅保留为 Provider 历史补证。
 
-[四组回归样本](../../../crates/macaron-cli/tests/doctor_a.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
+[四组回归样本](../../../crates/macaron-cli/tests/doctor.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
 
 ### 执行与复跑
 
