@@ -1506,3 +1506,6 @@ fn search_crosses_100_once_per_page_and_rechecks_grant() {
     assert_eq!(store.heads.borrow().len(), 2);
     assert!(run(Some(next), &|| store.heads.borrow().len() < 4).is_none());
 }
+
+#[path = "backup/search_groups.rs"]
+mod search_groups;

@@ -60,7 +60,7 @@ fn boundary(pin: &ObjectRef) -> String {
 }
 
 pub struct Published<'a> {
-    allowed: Option<&'a [VersionRef]>,
+    allowed: Option<&'a [(VersionRef, super::Snapshot)]>,
     store: &'a dyn ObjectStore,
     scope: Scope<'a>,
     images: &'a [&'a str],
@@ -72,6 +72,7 @@ pub struct Handle<'a> {
     view: &'a Published<'a>,
     thread: String,
     version: VersionRef,
+    pinned: Option<&'a super::Snapshot>,
 }
 
 #[derive(Serialize)]
@@ -138,12 +139,9 @@ impl<'a> Published<'a> {
     // A thread can occur in both authorized and restricted versions.
     // Pin the full reference, including the digest, before projecting titles,
     // assembling pagination boundaries or resolving a handle.
-    pub(super) fn restricted(mut self, versions: &'a [VersionRef]) -> Self {
+    pub(super) fn restricted(mut self, versions: &'a [(VersionRef, super::Snapshot)]) -> Self {
         self.allowed = Some(versions);
         self
-    }
-    fn permits(&self, version: &VersionRef) -> bool {
-        self.allowed.is_none_or(|refs| refs.contains(version))
     }
     fn check(&self, thread: &str) -> Result<(), Access> {
         if (self.current)() && self.scope.threads.contains(&thread) {
@@ -153,11 +151,22 @@ impl<'a> Published<'a> {
         }
     }
 
-    fn catalog(&self, thread: &str) -> Result<Vec<VersionRef>, Access> {
+    // Restricted views already compare the pinned device head in check().
+    // A standalone view must also compare its own before/after observations.
+    fn finish_check(
+        &self,
+        thread: &str,
+        observed: Option<(String, crate::storage::Reference)>,
+    ) -> Result<(), Access> {
         self.check(thread)?;
-        versions(self.store, &self.scope).map_err(|_| Access::Denied)
+        if let Some((name, head)) = observed {
+            if self.store.read_ref(&name).map_err(|_| Access::Denied)? != head {
+                return Err(Access::Denied);
+            }
+            self.check(thread)?;
+        }
+        Ok(())
     }
-
     /// Oldest first. Never expose project-wide counts or skipped members.
     /// Validate content before revealing even the existence of a version.
     pub fn list(&self, thread: &str) -> Result<Vec<String>, Access> {
@@ -279,33 +288,54 @@ impl<'a> Published<'a> {
         let fixed = query.and_then(|q| q.snapshot);
         let thread = *threads.first().ok_or(Access::Denied)?;
         self.check(thread)?;
-        let name = self.scope.name().map_err(|_| Access::Denied)?;
-        let first_page = query.is_some() && fixed.is_none() && through.is_none();
-        let head = match self.store.read_ref(&name) {
-            Ok(head) => head,
-            // A missing reference alone cannot distinguish an unpublished store
-            // from a damaged one. Only an initial snapshot query may be empty here.
-            Err(StorageError::Missing) if first_page && self.store.is_empty() == Ok(true) => {
-                self.check(thread)?;
-                return Ok(Vec::new());
-            }
-            Err(_) => return Err(Access::Denied),
+        let mut observed = None;
+        let catalog = if self.allowed.is_none() {
+            let name = self.scope.name().map_err(|_| Access::Denied)?;
+            let first_page = query.is_some() && fixed.is_none() && through.is_none();
+            let head = match self.store.read_ref(&name) {
+                Ok(head) => head,
+                // A missing reference alone cannot distinguish an unpublished store
+                // from a damaged one. Only an initial snapshot query may be empty here.
+                Err(StorageError::Missing) if first_page && self.store.is_empty() == Ok(true) => {
+                    self.check(thread)?;
+                    return Ok(Vec::new());
+                }
+                Err(_) => return Err(Access::Denied),
+            };
+            let versions = catalog_at(self.store, &self.scope, &head)
+                .map_err(|_| Access::Denied)?
+                .versions;
+            observed = Some((name, head));
+            versions
+        } else {
+            Vec::new()
         };
-        let catalog = catalog_at(self.store, &self.scope, &head).map_err(|_| Access::Denied)?;
         // Validate the catalog binding, but skip unrelated history. Fixed
         // snapshots still require a readable member even with a project filter.
         let unrelated =
             fixed.is_none() && query.is_some_and(|q| !q.matches_project(self.scope.sync_id));
         let mut entries = Vec::new();
-        for version in catalog.versions {
+        for (version, pinned) in self
+            .allowed
+            .unwrap_or_default()
+            .iter()
+            .map(|(v, s)| (v, Some(s)))
+            .chain(catalog.iter().map(|v| (v, None)))
+        {
             if unrelated {
                 break;
             }
-            if !self.permits(&version) || fixed.is_some_and(|id| id != version.snapshot) {
+            if fixed.is_some_and(|id| id != version.snapshot) {
                 continue;
             }
             self.check(thread)?;
-            let snapshot = load(self.store, &self.scope, &version).map_err(|_| Access::Denied)?;
+            let loaded;
+            let snapshot = if let Some(s) = pinned {
+                s
+            } else {
+                loaded = load(self.store, &self.scope, version).map_err(|_| Access::Denied)?;
+                &loaded
+            };
             let stop = through.is_some_and(|id| id == boundary(&version.manifest));
             let created_at_ms = snapshot
                 .created_at_ms
@@ -320,15 +350,16 @@ impl<'a> Published<'a> {
             let mut unavailable = false;
             for mut member in snapshot
                 .members
-                .into_iter()
+                .iter()
                 .filter(|m| threads.contains(&m.thread.as_str()))
+                .cloned()
             {
                 let id = member.thread.clone();
                 let title = member.info.title.take();
                 let name = member.info.name.take();
                 let updated_at = member.updated_at.filter(|&s| displayable(s));
-                let grant = member_grant(&version, member);
-                let Some(reading) = self.read_version(&id, &version, || Ok(grant.clone()))? else {
+                let grant = member_grant(version, member);
+                let Some(reading) = self.read_version(&id, version, || Ok(grant.clone()))? else {
                     // Only a known manifest time can rule out an unreadable thread.
                     // Never test its title.
                     unavailable |= !query.is_some_and(|q| {
@@ -346,10 +377,10 @@ impl<'a> Published<'a> {
             }
             if unavailable || !visible.is_empty() {
                 entries.push(Entry {
-                    snapshot: version.snapshot,
+                    snapshot: version.snapshot.clone(),
                     created_at_ms,
                     threads: visible,
-                    manifest: version.manifest,
+                    manifest: version.manifest.clone(),
                     unavailable,
                 });
             }
@@ -363,12 +394,12 @@ impl<'a> Published<'a> {
             return Err(Access::Denied);
         }
         // Immutable member pins are valid only for this observed publication.
-        self.check(thread)?;
-        if self.store.read_ref(&name).map_err(|_| Access::Denied)? != head {
-            return Err(Access::Denied);
-        }
-        self.check(thread)?;
+        self.finish_check(thread, observed)?;
         Ok(entries)
+    }
+
+    pub(super) fn search_source(&self) -> (&str, &str, uuid::Uuid) {
+        (self.scope.dataset, self.scope.sync_id, self.scope.device)
     }
 
     // One pinned catalog and manifest per search page. The caller buffers its
@@ -377,23 +408,36 @@ impl<'a> Published<'a> {
         &self,
         snapshot: &str,
         only: Option<&str>,
-        mut visit: impl FnMut(&str, History) -> Option<()>,
+        compare: bool,
+        mut visit: impl FnMut(&str, Option<[u8; 32]>, History) -> Option<()>,
     ) -> Option<(String, bool)> {
         let thread = only.or_else(|| self.scope.threads.first().copied())?;
         self.check(thread).ok()?;
-        let name = self.scope.name().ok()?;
-        let head = self.store.read_ref(&name).ok()?;
-        let version = catalog_at(self.store, &self.scope, &head)
-            .ok()?
-            .versions
-            .into_iter()
-            .find(|v| v.snapshot == snapshot && self.permits(v))?;
-        self.check(thread).ok()?;
-        let pinned = load(self.store, &self.scope, &version).ok()?;
+        let mut observed = None;
+        // Restricted offline views borrow the verified manifest only until
+        // delivery. Their current callback also checks the pinned device head.
+        let loaded;
+        let (version, pinned) = if let Some(entries) = self.allowed {
+            let (v, s) = entries.iter().find(|(v, _)| v.snapshot == snapshot)?;
+            (v, s)
+        } else {
+            let name = self.scope.name().ok()?;
+            let head = self.store.read_ref(&name).ok()?;
+            let v = catalog_at(self.store, &self.scope, &head)
+                .ok()?
+                .versions
+                .into_iter()
+                .find(|v| v.snapshot == snapshot)?;
+            self.check(thread).ok()?;
+            let s = load(self.store, &self.scope, &v).ok()?;
+            observed = Some((name, head));
+            loaded = (v, s);
+            (&loaded.0, &loaded.1)
+        };
         // A partial publication cannot prove a project-wide miss. Never expose
         // omitted identities or counts, and keep a single-thread lookup local.
         let mut unavailable = only.is_none() && pinned.skipped != 0;
-        let mut members = pinned.members;
+        let mut members: Vec<_> = pinned.members.iter().collect();
         members.retain(|m| {
             only.is_none_or(|id| id == m.thread) && self.scope.threads.contains(&m.thread.as_str())
         });
@@ -409,20 +453,39 @@ impl<'a> Published<'a> {
             let id = member.thread.clone();
             let info = member.info.clone();
             let updated_at = member.updated_at.filter(|&s| displayable(s));
-            let grant = member_grant(&version, member);
+            let original = if compare {
+                member.original.as_ref()
+            } else {
+                None
+            };
+            let grant = member_grant(version, member.clone());
             self.check(&id).ok()?;
-            let Some(reading) = self
-                .read_version(&id, &version, || Ok(grant.clone()))
-                .ok()?
-            else {
+            let Some(reading) = self.read_version(&id, version, || Ok(grant.clone())).ok()? else {
                 unavailable = true;
                 continue;
             };
             visible = true;
             digest.update((id.len() as u64).to_be_bytes());
             digest.update(id.as_bytes());
+            // A device-local business tag cannot establish cross-device equality.
+            // Use the existing original seal only for a complete, verified reading.
+            let proof = original
+                .filter(|o| {
+                    !reading.masked
+                        && pinned.skipped == 0
+                        && info.turns.is_some()
+                        && o.verified_media(&reading.records).is_some_and(|index| {
+                            !index.absent() || reading.records.iter().all(|r| r.assets.is_empty())
+                        })
+                })
+                .and_then(|o| {
+                    let bytes =
+                        serde_json::to_vec(&(pinned.project.business(), &info, &o.records)).ok()?;
+                    Some(ObjectRef::seal(&bytes).sha256)
+                });
             visit(
                 &id,
+                proof,
                 History {
                     info,
                     updated_at,
@@ -430,11 +493,8 @@ impl<'a> Published<'a> {
                 },
             )?;
         }
-        self.check(thread).ok()?;
-        if !visible || self.store.read_ref(&name).ok()? != head {
-            return None;
-        }
-        self.check(thread).ok()?;
+        self.finish_check(thread, observed).ok()?;
+        visible.then_some(())?;
         Some((format!("{:x}", digest.finalize()), unavailable))
     }
 
@@ -468,15 +528,25 @@ impl<'a> Published<'a> {
     /// Resolve and read in one operation for the CLI. The returned handle
     /// is only a locator for subsequent independent reads.
     pub fn open(&self, thread: &str, snapshot: &str) -> Result<(Handle<'_>, History), Access> {
-        let version = self
-            .catalog(thread)?
-            .into_iter()
-            .find(|v| v.snapshot == snapshot && self.permits(v))
-            .ok_or(Access::Denied)?;
+        self.check(thread)?;
+        let (version, pinned) = if let Some(entries) = self.allowed {
+            entries
+                .iter()
+                .find(|(v, _)| v.snapshot == snapshot)
+                .map(|(v, s)| (v.clone(), Some(s)))
+        } else {
+            versions(self.store, &self.scope)
+                .map_err(|_| Access::Denied)?
+                .into_iter()
+                .find(|v| v.snapshot == snapshot)
+                .map(|v| (v, None))
+        }
+        .ok_or(Access::Denied)?;
         let handle = Handle {
             view: self,
             thread: thread.into(),
             version,
+            pinned,
         };
         let history = handle.read()?;
         Ok((handle, history))
@@ -488,10 +558,25 @@ impl Handle<'_> {
         let view = self.view;
         let thread = self.thread.as_str();
         view.check(thread)?;
-        let (_, member) =
-            resolve(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)?;
+        // Restricted views recheck their pinned publication on every access.
+        // Independent handles without that guarantee must resolve against live storage.
+        let member = if let Some(snapshot) = self.pinned {
+            snapshot
+                .members
+                .iter()
+                .find(|m| m.thread == thread)
+                .cloned()
+                .ok_or(Access::Denied)?
+        } else {
+            resolve(view.store, &view.scope, &self.version, thread)
+                .map_err(|_| Access::Denied)?
+                .1
+        };
         let reading = view
             .read_version(thread, &self.version, || {
+                if self.pinned.is_some() {
+                    return Ok(member_grant(&self.version, member.clone()));
+                }
                 locate(view.store, &view.scope, &self.version, thread).map_err(|_| Access::Denied)
             })?
             .ok_or(Access::Denied)?;
