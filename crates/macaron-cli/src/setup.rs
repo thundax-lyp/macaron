@@ -107,7 +107,7 @@ pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
         Some(Path::new(opts["path"][0]))
     };
     let answer = opts.get("confirm").map(|v| v[0]);
-    let warning = "明文存储不加密，请自行保护目录和副本。默认遮盖仍可能遗漏敏感内容。";
+    let warning = macaron_core::setup::STORAGE_WARNING;
     let mut preview = setup::Preview {
         remote: endpoint,
         ..Default::default()

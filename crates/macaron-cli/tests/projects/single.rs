@@ -416,6 +416,8 @@ fn single_pack_mask() {
     ];
     a.run(&[&args[..], &["--redaction", "original"]].concat(), 1);
     assert!(!path.exists());
+    let preview = a.run(&args, 1);
+    assert!(text(&preview["confirmations"][0]["question"]).contains("接收者可直接读取"));
     a.confirm(&args, "mask");
     for i in 0..2 {
         if i == 1 {

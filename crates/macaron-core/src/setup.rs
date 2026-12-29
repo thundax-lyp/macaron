@@ -1,3 +1,5 @@
+pub const STORAGE_WARNING: &str = "明文存储不加密，有文件访问权的人可直接读取已保存的会话及附件。遮盖仅处理检测命中的内容，请自行保护目录和副本。";
+
 use crate::identity::Device;
 use crate::{
     local::{checks::*, Local},

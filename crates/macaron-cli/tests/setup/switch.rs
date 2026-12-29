@@ -40,7 +40,10 @@ fn ask(site: &Site, target: &Path) -> String {
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let prompt = &v["confirmations"][0];
-    assert!(prompt["question"].as_str().unwrap().contains("明文"));
+    assert!(prompt["question"]
+        .as_str()
+        .unwrap()
+        .contains("可直接读取已保存的会话及附件"));
     assert_eq!(before, protected(site, target));
     format!("{}=save", prompt["id"].as_str().unwrap())
 }

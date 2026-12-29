@@ -158,7 +158,8 @@ impl Export<'_> {
         }
         let stamp = chrono::Utc::now().timestamp();
         let Some((id, action)) = answer else {
-            let question = "确认导出所选版本及图片到明文包？请自行保护副本。";
+            let question =
+                "接收者可直接读取明文包内的会话及附件。请自行保护副本。确认导出所选版本及图片？";
             return Some((
                 json!({"success":false,"data":data,"confirmations":[{"id":token(stamp),"choice":choice,"question":question}]}),
                 None,
