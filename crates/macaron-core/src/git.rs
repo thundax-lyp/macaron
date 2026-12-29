@@ -538,23 +538,17 @@ impl GitStore {
             if !oid(&id) {
                 return Err(BAD);
             }
-            if let Some(old) = self.files.get(&format!("repository/{name}")) {
-                if old == &id {
-                    continue;
-                }
-                // Only a header rotation may replace the repository envelope.
-                if scope != "repository" || !name.starts_with("obj-") {
-                    return Err(BAD);
-                }
-            }
             let key = format!("{scope}/{name}");
-            if let Some(old) = self.files.get(&key) {
-                if *old == id {
-                    continue;
-                }
-                if scope != "repository" && !name.starts_with("ref-") {
-                    return Err(BAD);
-                }
+            if !crate::remote::needs_update(
+                scope,
+                &name,
+                &id,
+                self.files.get(&format!("repository/{name}")),
+                self.files.get(&key),
+            )
+            .ok_or(BAD)?
+            {
+                continue;
             }
             self.run(&["update-index", "--add", "--cacheinfo", "100644", &id, &key])?;
         }

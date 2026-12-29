@@ -578,22 +578,16 @@ impl Store {
             let data = fs::read(self.view.join(&name)).map_err(|_| BAD)?;
             let id = hash(&data);
             let path = format!("{scope}/{name}");
-            if let Some(old) = files.get(&format!("repository/{name}")) {
-                if old == &id {
-                    continue;
-                }
-                // Only a header rotation may replace the repository envelope.
-                if scope != "repository" || !name.starts_with("obj-") {
-                    return Err(BAD);
-                }
-            }
-            if let Some(old) = files.get(&path) {
-                if old == &id {
-                    continue;
-                }
-                if scope != "repository" && !name.starts_with("ref-") {
-                    return Err(BAD);
-                }
+            if !crate::remote::needs_update(
+                scope,
+                &name,
+                &id,
+                files.get(&format!("repository/{name}")),
+                files.get(&path),
+            )
+            .ok_or(BAD)?
+            {
+                continue;
             }
             files.insert(path, self.api.put(&data)?);
         }
