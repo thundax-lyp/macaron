@@ -66,6 +66,131 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 
 以下保留原始执行范围和失败记录。已取消的加密能力不进入当前验收。
 
+## 5. 2026-12-27 M5 Mac 基线
+
+候选 `5eb29c3e098f7bdf9d8393e25139b1f68eb7076d`，逐项确认 #60～#76 中派单列出的 16 个提交为祖先。[M1 第 15 轮](RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验)与[三种存储专项](REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验)仅作前置依据。M5 受阻。
+
+macOS ARM64 普通用户，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0、RustFS 1.0.7 macOS ARM64（官方压缩包 SHA-256 `4b8c7cf06c9b1c640bf48efdb92f0ab6857cac2836f591f3642c81d2d2f0813f`）。独立 TMPDIR、CODEX_HOME 和 CARGO_TARGET_DIR，构建与 Rust 测试并发各 2。LA03_CODEX、MACARON_RUSTFS、MACARON_HEADLESS_SHELL 分别指向指定宿主、隔离服务和 Chrome。CLI SHA-256 如下。
+
+- debug `50938e7b15088f7affa8b2926eb9522c64d53df334e46e3639b910973e2616d6`
+- release `65957140160444420242fba0038168017c643f96ac28691ebbf61b4eca39ce1f`
+
+预期默认检查通过、忽略项逐名补齐。以下命令均退出 0。脱敏逐例材料暂存本轮目录 `cfg03.XZ1bcpOW`。
+
+| 命令 | Mac 实测 | 材料 |
+| --- | --- | --- |
+| pnpm run ci | Rust 主项 265 通过、71 忽略，另有 1 次过滤 64 项的子进程通过，未重复计入。TS 9 + 17 + 6 通过，无跳过 | ci.txt |
+| crates 下 cargo test --workspace --locked、根目录 pnpm run test:ts | 复跑同计数。零测试为首个 lib 单测目标、main 单测目标和 app_server、cli、core 三个文档测试目标 | rust.txt、ts.txt |
+| crates 下 cargo test --workspace --release --locked --no-run，根目录 pnpm test:extended | 前者仅编译。专项 71 通过，与默认忽略名单双向差集为空，含父项代验。Linux 专用 readonly_mount_rejects_preview_and_confirmation_before_writes 在 Mac 不适用 | ext.txt，SHA-256 `ee1d0fdaaf634be7472cc7e1413a5b26468a1fa68d0da397c5fa9798391761fa` |
+
+尚未完成源码提前返回核销和三端逐例并集。Linux、Windows 未移交。CFG-01、CFG-02、DEV-01、SEL-03 切换与真实系统库隔离，REL-01～03 并发、兼容和服务撤权独立读回均待正式核验。Local、Git、S3 各自明文和加密九格均未核销（0/54）。BKP-01、SEC-01～03 双版本、拒写、断源恢复、重启续聊及重试副作用，加密格 CFG-03-01～03、QRY-04-02 双路径、锁定及损坏保护均待逐格取证。专项退出状态不计作矩阵通过。
+
+## 6. 2026-12-27 M5 Mac 同端恢复
+
+与[第 5 轮](#5-2026-12-27-m5-mac-基线)同一候选、工具和隔离目录。Mac → Mac 六格已执行下述断言，其余 48 格未执行。系统库及场景缺口未关闭，整轮受阻。
+
+### 源码与运行清单
+
+- Mac 默认忽略 71 个全名与 ext.txt 中通过项双向差集为空。publication::reopen 由 synthetic_local 读回，encrypted::driver、s3::driver、physical_reader 由对应恢复或远端证明父项启动。owned_service 经生命周期用例核对。每项只计一次。Linux bwrap 不适用，Chromium 的 AUT-01 在 ts.txt 实际通过。
+- Rust 集成测试 17 处显式 `return;`。setup.rs:597 与 setup/switch.rs:167 在隔离子进程通过 1 项后返回。web.rs:222、credential_handoff.rs:129/455、core 的 local.rs:163 是服务、隔离身份、异常退出及并发读回子路径。archive.rs:905 已断言分页尾项，projects.rs:560 是取消归档回调。projects.rs:647/650 和 setup/host.rs:41/44 是请求流结束。offline.rs:284、encrypted.rs:803 分别完成取消与目标续聊断言。archive.rs:1054 和 support/windows.rs:10 是 Windows 控制台与 ACL 分支，待 Windows 核对。TypeScript launcher.test.ts:73 是 Windows 探针准备，另两处 launcher.test.ts:183、lifecycle.test.ts:244 均先断言 ESRCH。
+- restore.rs:2292 是可选旧版媒体对照。按[媒体证据](MED-01-VERIFICATION.md)在 crates 用 `git archive 4a3c87110976e3384fca648884cd69d4704d6907 -- .` 导出，独立目标执行 `cargo build -j 1 --manifest-path <compat>/Cargo.toml --locked -p macaron-cli`。仅 MED01_PREVIOUS_CLI 指向该对照产物（SHA-256 `d3891160a455bc046e5e852f4d6c75ce4f6df007ba2164ef43091c23e6f5a2c8`），本轮 release projects 执行 `--ignored --exact offline::restore::media_project`，1 通过、64 过滤，含当前与旧版两条路径。未启用可选合成导出 MACARON_SYNTHETIC_EXPORT。未将旧版作为矩阵候选。
+
+### 隔离与命令
+
+取证目录 `cfg03.XZ1bcpOW`。仓库外使用 Rust 测试框架，复用候选 projects 的 Machine、官方 RPC、合成模型和 CLI dispatch，链接第 5 轮 release 依赖。未更改产品。临时编译入口 `sh build.sh`、`sh build-risk.sh`、`sh build-copy.sh` 以取证目录中的脚本绝对路径从仓库根执行，分别构建主用例、正文拒写和完整副本用例。D 指向取证目录，沿用第 5 轮环境。每次只选 `--exact offline::restore::s3::m5`，1 通过、65 过滤。
+
+- `ORDER=<mask|original> sh run.sh <local|git|s3> <0|1>` 共 12 次，0 明文、1 加密。每次生成全新来源、存储及独立目标。Local 对照有序文件内容，Git 在回环随机端口用 Bearer 和 git http-backend 读写独立空裸库，直接读 main 与树中 blob。S3 使用独立 RustFS 1.0.7、随机桶与 dev/a 前缀，经 curl SigV4 直读 HEAD、索引及各对象并比对内容摘要。未使用项目 origin。
+- Git 首次对合成目标 setup 无确认，系统库报“系统凭证库不可用，未使用明文回退。”[Git 访问路径](../../../crates/macaron-core/src/git.rs)直接调用 System.read。后续仅在测试子进程注入匹配目标的 keyring 内存适配器。S3 用既有 Sample 适配器，密码与恢复密钥由合成输入提供。此处验证实际存储服务，不能证明系统库跨重启。试跑还修正了把宿主摘要重复计入轮次、把可执行预览预期为退出 1、远端默认选择缺少 --from 的取证错误。正式运行按 turns 计数，正常预览退出 0，远端默认选择指定来源设备，固定版本只传快照 ID。
+
+### 逐格读回
+
+两列分别按首版的发布顺序记录。每项依次为来源 turns 摘要、第二版引用、旧版目标 ID 摘要、最新版目标 ID 摘要，均取前 12 位。Git 引用为提交 ID，其他值为 SHA-256。完整值见同名顺序、后端和模式组成的 txt 文件。
+
+| Mac → Mac | 遮盖后原文 | 原文后遮盖 |
+| --- | --- | --- |
+| Local 明文 | 696b148b0a66 / 07b3ea7b6ccb / 5e423e9c8cbf / 207db1d2521b | 6cc44b21e683 / ea90c8095d57 / 7ad544d05d88 / 833768bf2c53 |
+| Local 加密 | e750653b918b / 844791b21473 / 3fd2f57eeeb3 / e478cdbc3473 | 3176c26bd636 / d66d528e6baf / d592fcf52029 / 2912696fbe3b |
+| Git HTTP 明文 | 02d8bf373c76 / fba8188c3d1d / 0ff1fe9f2751 / 6f659ebca341 | 80720de49d04 / 59f0ec5be183 / 03af7b6b6b4d / 6d86e686ad7a |
+| Git HTTP 加密 | 45dab0995efb / e5540e2d2bed / d72aacd08706 / 963d46dfee36 | b13763377137 / 7812e355d1ed / aaebbed75990 / 0624b0aa7844 |
+| RustFS 明文 | 9c67c98f284a / 2ec67869fa4c / c305015813de / da4679c98687 | 56046744219d / 09a7357dcaf8 / 4bd803681f68 / 4732fb15ab44 |
+| RustFS 加密 | f1fadbffbeb6 / 5c114abf2eef / 143998416d75 / f1899dfe795b | d1b27f6a343b / 88177814a009 / 8a5aaf48275f / c5ba59ed4652 |
+
+- BKP-01-01、SEC-03-02～05 的备份与恢复部分。每次首版 1 轮，标题含合成风险。取消不改变引用，同版两种表示 ID 不同，交替两轮复用均未再发布。追加第二轮后发布原文，断开整个来源目录。空目标指定遮盖版得到 queryOnly，无确认、线程或意图。默认预览选第二版，固定首版恢复成功，重试复用同一目标且意图集合不变。另一空目标执行默认恢复。两目标分别重启并续聊，回环请求中首轮各出现 1 次，第二轮仅在新目标出现 1 次。重新启动 thread/read 核对项目和新增轮。每组恢复前后存储内容相同。重新接回来源变更正文，旧确认拒写，发布仅遮盖新版后再次断源，第三个空目标默认选择新版并拒写，未回退。
+- SEC-01-01～02、SEC-02-03～04、SEC-03-04～05 的拒写部分。另用 `sh run-risk.sh <后端> <模式>` 独立执行 6 次。合成正文风险在取消提示和遮盖回执均未泄露样本值，取消引用不变。断源后指定原文、遮盖版分别得到 risk、queryOnly，预览与执行均退出 1，无确认、线程或意图，引用未变。Local 使用复制的独立目录。
+- CFG-03-01～02。6 次加密主验使用恢复密钥加入、密码绑定，恢复密钥执行旧版，密码执行最新版本。锁定、错误密码及错误恢复密钥未返回结果集。物理文件未命中标题、两条正文及口令样本。翻转一个二进制对象末字节后执行旧确认，拒写且目标、受损引用不变。恢复原字节后独立比对全部文件再执行。另用 `ORDER=mask sh run-copy.sh local <模式>` 完成 2 次，断开来源并移走原库，将全部文件重建为独立副本，逐文件比对后分别恢复两版，重启续聊通过。
+- CFG-03-03 远端撤权部分。4 次 Git HTTP 主验由服务端停止接受原授权，旧客户端再次请求无结果集，main 和已恢复线程数未变。4 次 RustFS 主验重启原数据服务并更换合成授权，旧授权独立 GET 为 403，旧客户端无结果集，新授权读 HEAD 摘要未变。没有据此推断离线副本失效。
+- 以上 20 次均通过。脱敏清单 M5SUMS 的 SHA-256 为 `1da244fef3f64b7f6a5b7707500427a814e041dd6ab777fcf9c3c0f4f8f70d34`，41 项已校验。每组销毁合成会话、明文库及服务数据，临时目录仅余编译缓存。
+
+- SEC-03-05 另用 sh build-default.sh 编译，按 ORDER=<mask|original> sh run-default.sh <后端> <模式> 补 12 次，全部通过。每次只发布同版的两种表示，断源后不传快照 ID。两种顺序均预览并实际恢复原文 ID，重试复用原目标，重启续聊只含一次来源标记，独立读回新增轮。合计 32 次。补验清单 DEFAULTSUMS 共 16 项，SHA-256 为 `cb3e98178cbf52449085820e3f58d9ad67e79a63c0be79ab36474538dcd40f39`。
+- 同版分层证据。rust.txt 的 vault::tests::representation_wire_offsets、redaction::tests::complete_escapes、mask_dependencies 和 ext.txt 的 representation_inherited_mask 均通过，覆盖明文与加密记录、转义、依赖及继承遮盖。encrypted_restart 的 auto-cycle 在内存库记住、改密、取消，已打开的附件、历史、游标、列表均拒读，旧密码及锁定非交互备份失败。此为 Local 专项，不能代替每个远端的锁定证据。
+
+### 未关闭项
+
+Mac 同端六格只记录上述实测。仍缺真实系统库自动解锁跨重启与取消、QRY-04-02 全部缓存和附件锁定、按格核对 SEC-01～02 工具输出及字节级遮盖、授权撤销后全路径读回。CFG-01～02、DEV-01、SEL-03、REL-01～03 仍需三端逐例对齐、并发与兼容证据。Linux 与 Windows 尚未移交，未执行其余组合。Sync 排除。不得以合成凭证适配器核销系统库，也不得以同端恢复代替跨端结果。
+
+## 7. 2026-12-27 Linux 与 Mac 双向复验
+
+候选仍为 `5eb29c3e098f7bdf9d8393e25139b1f68eb7076d`。由 Worker B 从本克隆 `git archive HEAD` 导出，传输两端 SHA-256 同为 `d65593d33554f6b603e0a7556959a321609b9aa877f633523043eea20f37730c`。M 表示 Mac，L 表示 Ubuntu ARM64。以下材料相对第 5 轮取证目录。M 与 L 共 24 格执行了恢复主路径，跨端同库再发布失败，不能放行。
+
+### Linux 用例核对
+
+- L 使用 UID 1000、独立源码、TMPDIR、CODEX_HOME、CARGO_TARGET_DIR，两个 CPU，Cargo 每次 1 个构建作业，Node 老生代上限 768 MiB，MALLOC_ARENA_MAX=2。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。Codex 版本探针告警临时目录下无法创建 PATH 别名，测试使用绝对路径。RustFS Linux ARM64 GNU 1.0.7 官方包 SHA-256 `147ef56079be712a242c4db43866ab269a6441a14214d66bac7ed22ef5db419e`。
+- 根目录 `pnpm install --frozen-lockfile` 与 `pnpm run ci` 退出 0。Rust 主项 263 通过、72 忽略，子进程 1 通过另列。5 个零测试目标同第 5 轮。TS 31 通过，Chromium 跳过 1。crates 下 `cargo build --release --locked -p macaron-cli --bin macaron` 与 `cargo test --release --workspace --locked --no-run` 成功。debug、release CLI 的 SHA-256 分别为 `ffb52eb2e7619a7b6ab0cee2ec807922e4cb3484407fb61b5b5eba3f0cf50c05`、`4d36844fef0e2bead8080da0178aaf8b04b2f7f0a317ef3025e46554776b8651`。
+- 首次 `RUST_TEST_THREADS=1 pnpm test:extended` 退出 1，67 通过、3 个 Chromium 不适用，bind_local、publication::reopen 的子进程退出 0 但未匹配目标通过行。改用 RUST_TEST_THREADS=2 分别以用例全名执行同一入口，两项均通过。最终 69 通过、3 不适用，保留首次受阻记录。按第 6 轮相同前置另构建 Linux 对照，摘要 `e8393868b368fde493db5bc845527567558253580afe7fcb2c72af6df9e01078`，media_project 含旧版路径 1 通过、64 过滤。Mac 两个目录 ACL 专项仅在 Mac 编译，Linux 以只读挂载用例验证拒写，未把未编译项计入通过。
+- 同端按第 6 轮命令和预期执行。RustFS 尚未下载完成时 S3 的 10 次启动在 s3_service.rs:55 失败，保留 linux/pilot。分段补齐、校验包并核对版本后重建样本，S3 10、Git 10、Local 12 共 32 次通过。Git 走独立 HTTP 裸库，S3 旧授权直读 403，重启服务后新授权读回引用一致。服务用例仍用合成凭证适配器。
+- 独立系统库补测。在临时目录解包 D-Bus 1.14.10 和 GNOME Keyring 46.1，使用本轮私有总线及随机解锁输入。`bash key.sh` 运行链接候选 macaron_core 的 keys.rs，按 write、read、absent 启动三个进程。每阶段 1 通过。Local、Git、S3 三种随机目标初始均不存在，写入后另一进程读值一致并删除，第三进程均读不到。已停止私有服务并移除临时库。未证明宿主重启或 CLI 自动解锁全链路。
+- 运行清单 linux/ci.txt、ext.txt、bind.txt、reopen.txt、compat.txt 及逐例记录见 linux/LSUMS，清单 SHA-256 `cf19fd43021e9af6a14902e9f9c43f9d5ed95b8b88ca0d4f0d9718b3074c78ce`。ML.tsv 按目标与全名区分同名用例，包含专项入口行，SHA-256 `bc9738165b9072a8214b275bb1ce60e05c1de383be2b9014e74474840d0dba26`。
+
+### 断源与拒写
+
+每次用来源端独立候选构建启动合成项目。来源进程退出并销毁宿主后才启动目标。Local 完整库按字节传输，两侧比较排序内容摘要并移走来源库。Git 与 RustFS 分别使用 Mac 独立回环服务，Linux 通过 docker exec 标准流转发到相同服务，不经过项目 origin。每次直读 Git main 或 S3 HEAD 摘要。以下 12 格分别执行 M → L、L → M 的三个后端与两种保护模式。0 表示明文，1 表示加密。
+
+| 执行入口 | 预期及实测 |
+| --- | --- |
+| node matrix.mjs 来源 后端 模式 two mask | 12/12。BKP-01-01 双版本预览和恢复，指定旧版写入后重试复用，默认新版使用另一目标。两次重启续聊均只含一次首轮，新版多出第二轮，分别读回新增轮与项目。 |
+| 同入口 same mask、same original | 24/24。SEC-03-02～05 两种顺序分别交替两轮，无新发布。指定遮盖版拒写，默认恢复选原文并重试、续聊和重启读回。 |
+| 同入口 late mask、risk mask | 24/24。SEC-01～03 旧授权在变更后失效，最新仅遮盖不回退，正文有风险的原文拒写。预览与实际选择均拒绝，无确认、原生线程或意图，库引用不变。 |
+| node damaged.mjs 来源 后端 1 damage mask，Local 用 damaged-local.mjs | 6/6。CFG-03-01～02 主路径用恢复密钥与密码，锁定和两类错误输入均未给出结果集。另对新样本的 17 个非 JSON 二进制项各翻转末字节。Local 在确认加入时拒绝，原配置未改。Git、S3 在实际请求恢复时拒绝，三者均无目标线程或意图，受损引用未变。首次 Local 取证误期望加入成功，已保留失败并改为核对加入拒绝。 |
+
+### 同库再发布反例
+
+`node republish.mjs 来源 后端 模式 republish mask`。空目标从同库恢复，完成一次新增轮，重启 thread/read 确认后首次执行 `backup --project <目标绑定> --redaction original`，加密时追加 --unlock。预期取得原文风险确认并能继续验证继承历史。**12/12 未取得确认，无法验证后续发布。** 退出 1，确认数与结果行数均为 0。独立对照引用无变化，thread/list 仍为 1 个目标，thread/read 新增轮内容不变。没有替换仓库。取证程序的 verified 表示反例及读回可重复，不计业务通过。
+
+- Local 四格返回“备份未完成，请核对本机项目范围、授权、归属与历史完整性。结果不明时先核对仓库。”见 [CLI 错误分支](../../../crates/macaron-cli/src/archive.rs)。未定位更具体的拒绝条件。
+- Git、S3 八格返回“无法验证续聊来源、唯一关联或阅读权限，请核对原归档及授权。”[来源核对](../../../crates/macaron-core/src/backup/restore/chain.rs)在已恢复线程且配置含 git 或 s3 时返回 None，[正式发布](../../../crates/macaron-core/src/backup/formal.rs)据此暂停。未修改产品。
+- grid、corrupt、republication 分别保留来源轮次、快照 ID、引用和目标摘要及结果。跨端启动曾有两次转发器提前退出，均在来源调用前停止，改用新端口重新执行。与 Local 加入预期错误一并保留在 failures。MLSUMS 91 项，SHA-256 `4efaa275ae31498fe76845569aeaf06ca4b84ee983e0ccd35cadc7c5da05e51e`。上述结论不包含 Windows、真实模型、原生旧轮重建、Sync 及第 6 轮未关闭项。
+
+## 8. 2026-12-27 B 线重建与凭证库
+
+Worker B 在 Mac、macaron-linux-b、macaron-windows-b 各自新目录展开源包，沿用第 7 轮候选 `5eb29c3e098f7bdf9d8393e25139b1f68eb7076d`，包含本轮之前的文证工作区快照。源包 SHA-256 为 `1e26d29b141057d93f12aabc3c7389738e01943c15b1841b7e72f0e6f190b95d`。本轮脱敏记录根目录为 `b-ci.1NgF0qrs`，旧环境文件不计本轮。三端 ARM64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0，CARGO_BUILD_JOBS=2。Windows Guest Agent 正常，活动会话 1 的 macaron 以 LIMITED、中完整性、非提升令牌运行，优先使用 lane-rust，CODEX_HOME 在 TEMP 外。Windows RustFS 1.0.7 为 x86_64 仿真。
+
+三端根目录依次执行 `pnpm install --frozen-lockfile`、`pnpm run ci`，在 crates 执行 `cargo build --release --locked -p macaron-cli --bin macaron` 和 `cargo test --release --workspace --locked --no-run`。下表为最终退出 0 的结果，Rust 另各有子进程 1 通过。每端 5 个零测试目标同第 5 轮。未执行的忽略项不计通过。
+
+| 记录 | Rust 通过 / 忽略 | TS 通过 / 不适用 | release CLI SHA-256 |
+| --- | --- | --- | --- |
+| mac/ci.txt | 265 / 71 | 32 / 0 | bec0b0098f917dc97faa28d438b2b89b461198f0f6bf98aca7b4a3f432fd93b5 |
+| linux/ci.txt | 263 / 72 | 31 / 1 | f7978ea8b895e0fd9fb0b0eb22c4f4f4f766ac3933c3febde8cfba7b9a22e4c7 |
+| win/stage.txt | 264 / 71 | 31 / 1 | f8dd14e043fe7ee13201b5c79609fc3f6d3b7377108ee5d535d388adb7edc25b |
+
+- Mac 初次 CI 和单跑 Web 的 AUT-01 均失败，隔离 HOME 中 Chrome 退出 2。保留浏览器独立 profile 和临时 CODEX_HOME，恢复宿主 HOME 后 Web 17 通过，完整 CI 复跑通过。另两端 Chromium 不适用。
+- 三端从 #66 源码独立构建旧版 CLI，用 MED01_PREVIOUS_CLI 指向该产物，执行 projects 的 `--ignored --exact offline::restore::media_project`，每端 1 通过，覆盖指定旧版后比对并提前返回的分支，不替代未指定旧版的完整流程。
+- CFG-02、CFG-03 的系统库补测使用随机标识，各建 Local、Git、S3 合成目标。以 `keys --exact system_cycle` 分进程依次查空写入、比对读回并删除、再次查空。Linux 私有 D-Bus 和 GNOME Keyring、Windows 系统凭证库各 3 次通过。Windows 临时夹具初次链接缺 windows.0.53.0.lib，补库目录后通过，另一次混用不同构建的 rlib 导致 E0308，改用同批测试依赖后编译通过。
+- Mac 隔离 HOME 的 System 首次查空失败，底层 keyring 对三种独立合成目标均返回 `A default keychain could not be found.`，未写入。未切换个人钥匙串，未改用户配置。此项为环境受阻。系统库独立读回不覆盖产品切换、撤权及快照恢复，不能据此放行。
+
+## 9. 2026-12-28 B 线恢复与撤权
+
+本轮候选、产物、隔离目录和限制沿用第 8 轮。维护前的格子不累计。M、L、W 分别代表 Mac、Linux、Windows。按第 6、7 轮的合成样本和断源断言，以新产物和独立库重新执行。系统凭证库单列，远端会话夹具注入合成凭证，未验证真实用户配置。收到安全协调后暂停可能启动浏览器的入口，此前的浏览器结果只记录当时实测。
+
+- `pnpm test:extended` 在 M、L 分别 71、69 通过，M 的 Linux 只读挂载 1 项不适用，L 的 Chromium 3 项不适用。两端 `bash self.sh` 各 32 通过，分别为 12 个双版本、12 个默认选择、6 个风险拒绝和 2 个 Local 全库复制。S3 轮换后各 4 次旧凭证 GET 返回 403，换回新凭证核对原 HEAD。Git 服务撤权后拒绝，直接核对 main 和目标线程。记录见 mac、linux。
+- M 与 L 双向按第 7 轮命令复跑，grid 下 60 次通过，corrupt 下加密损坏拒绝 6 次通过。首次编排因隔离 HOME 未定位 Docker 套接字，在建立临时目录时停止。指定 B 容器所在 Docker 上下文的套接字后用新样本重跑。
+- republication 下 12 次均复现同库首次原文再发布无确认项，确认数 0，未发布，引用和目标独立读回未变。失败仍在第 7 轮候选，不以异库替代。A 负责修复，合并后须重新冻结候选并重建。
+- W 以非提升任务运行 local.mjs。加密 Local 默认选择先遮盖的一次失败位于 restore.rs:229，setup 返回“需要确认。”，新样本重跑 1 次通过，保留间歇失败。S3 临时夹具轮换时缺 Windows 环境变量，在 s3_service.rs:113 报 unavailable。仅为夹具重启补与首次启动相同的 SystemRoot 和隔离用户、临时目录，重编后两种顺序与两种模式共 4 次通过。见 win/retry.txt。
+- 三端逐例并集见 `cases.tsv`，普通 Rust、TS 与扩展入口分行记录，按平台编译或注册的差异单列不适用。共 445 行，M、L、W 分别 368、363、363 通过，71、72、71 忽略，6、10、11 不适用。W 扩展入口 68 通过，Linux 只读挂载和三项 Chromium 不适用。扩展子进程按父测试断言计入扩展入口，未把默认忽略直接当作通过。
+- 源码核销：setup.rs 的 replaced_root_or_source_invalidates_saved_selection 与 setup/switch.rs 的 round_trip_isolates_grants_and_invalidates_reader 在子进程有 1 项通过才允许父进程提前返回。credential_handoff.rs 的隔离分支在执行回调后返回，setup/host.rs 的两个返回结束单次连接。projects/offline.rs 的 other_project_cancel 和 two_versions 分别覆盖提前返回及后续流程。media_project 旧版分支另见第 8 轮。
+- 三端均通过 switch::temporary_probe_cancel_and_failed_switch_keep_default、switch::two_switches_can_only_commit_once、switch::join_reinstall_and_rename_never_take_a_source_ref 及扩展 switch::host::independent_publications_after_switch。三端扩展 git_remote_proofs、s3_remote_proofs 和 retry_pinned_version_after_publication 均通过。仅支持对应切换、隔离、引用和重试断言，不能代替 DEV-01-04 同库再发布或系统库端到端验收。
+- W 与 M、L 双向，`node wingrid.mjs 来源 后端 模式 two mask 目标` 共 24 次双版本通过，`windamage.mjs` 加密损坏 12 次通过。Windows 首次接收信号遇 EBUSY，改为等待文件写完并有限重试删除后继续。Local 和 S3 的 16 次同库再发布均无确认，Git 的一次在协调停止时中断，不作判定，其余 7 次未执行。旧候选已知问题不再重复。记录见 wgrid。
+- W 同端首跑 32 项中 27 通过，另 5 项如上，独立重跑 5 通过。Git 两种模式和两种顺序共 4 次撤权后拒读，核对引用与线程未变。至收到 #80 优先复验调度时，涉及 W 的跨端 same 已记录 43 通过。M → W 先遮盖有 3 次失败，Local 明文和 Git 加密在目标 restore.rs:229，Git 明文在来源 offline.rs:32 清理临时目录时失败。余下 2 次及 late、risk 各 24 次未计入，转入新候选。旧轮 54 格均已执行双版本主路径，未逐格核销全断言。未将部分结果判为正式通过。
+
 ## 10. 2026-12-28 合入 #80 后同库优先复验
 
 旧轮记录提交 `35e81f181f766a8f1a3e450b6c9018e25e52e5e4`，在原分支整合 #80 后为 `f3893feafd95fe281a533d0c0842168dd93572ab`。被测版本为 MASTER 指定的 `fe43f34196e13278bba5ea2d4281f61619eac64f`，两者的 crates、packages、scripts 无差异。三端独立展开 `git archive --format=tar.gz origin/main`，SHA-256 为 `cd9fd5c040573b9f1d12eb039bc31a7fd16bd64b7ab9cbde7a07f9f13770e014`。沿用第 8 轮 B 线工具版本、身份、并发和证据根目录，使用 r80 源码、target80 构建目录、独立临时样本和 CODEX_HOME。三端均未执行本版本 CI 或浏览器入口。
