@@ -1,6 +1,7 @@
 //! Shared CLI and trusted search-only RPC path. The caller retains the directory
 //! lock until delivery. A cursor may narrow a freshly validated set, never grant it.
 use super::*;
+use crate::storage::Reference;
 use history::{Request, SearchSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,6 +65,17 @@ impl Readable {
         scope.threads = threads;
         published::Published::new(store, scope, threads, current).restricted(&self.versions)
     }
+}
+
+// Recheck one source during member reads, then all selected publications before delivery.
+fn head_checks<'a>(
+    heads: &'a BTreeMap<Uuid, (String, Reference)>,
+    read: impl Fn(&str) -> Option<Reference> + std::marker::Copy + 'a,
+) -> BTreeMap<Uuid, impl Fn() -> bool + 'a> {
+    heads
+        .iter()
+        .map(|(&device, (name, head))| (device, move || read(name).as_ref() == Some(head)))
+        .collect()
 }
 
 fn selected(
@@ -170,21 +182,17 @@ fn selected(
             }
         }
         if fixed.is_none() || start != entries.len() {
-            heads.insert(name, head);
+            heads.insert(device, (name, head));
         }
     }
-    let current = || {
-        heads
-            .iter()
-            .all(|(name, h)| store.read_ref(name).as_ref().ok() == Some(h))
-    };
+    let checks = head_checks(&heads, |name| store.read_ref(name).ok());
     let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
     let mut views = Vec::new();
     for ((g, epoch), ids) in entries.iter().zip(&threads) {
         for pair @ (v, s) in &g.versions {
             if !s.members.is_empty() || s.skipped != 0 {
                 let view = g
-                    .view(&store, dataset, ids, &current)
+                    .view(&store, dataset, ids, checks.get(&g.device)?)
                     .restricted(std::slice::from_ref(pair));
                 views.push((view, v.snapshot.as_str(), *epoch));
             }
@@ -200,7 +208,7 @@ fn selected(
         .collect();
     pins.sort_by_key(|p| p.snapshot);
     let result = render(&pins)?;
-    (current() && authorized()).then_some(result)
+    (checks.values().all(|check| check()) && authorized()).then_some(result)
 }
 
 pub fn search(dir: &Path, rpc: Option<&[&str]>, req: &Request) -> Option<Value> {
@@ -239,4 +247,36 @@ pub fn fixed(
             )
         },
     )
+}
+
+#[test]
+fn member_checks_are_local_but_delivery_checks_every_source() {
+    use std::cell::Cell;
+    let head = Reference {
+        version: 1,
+        object: crate::objects::ObjectRef::seal(b"sample").key(),
+    };
+    for count in [2, 8] {
+        let heads = (1..=count)
+            .map(|i| (Uuid::from_u128(i), (i.to_string(), head.clone())))
+            .collect();
+        let reads = Cell::new(0);
+        let changed = Cell::new(false);
+        let checks = head_checks(&heads, |name| {
+            reads.set(reads.get() + 1);
+            let mut current = head.clone();
+            if changed.get() && name == "1" {
+                current.version += 1;
+            }
+            Some(current)
+        });
+        for device in heads.keys() {
+            assert!(checks[device]());
+        }
+        assert!(checks.values().all(|check| check()));
+        assert_eq!(reads.get(), 2 * count);
+        changed.set(true);
+        assert!(checks[&Uuid::from_u128(2)]());
+        assert!(!checks.values().all(|check| check()));
+    }
 }
