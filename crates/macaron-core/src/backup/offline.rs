@@ -48,12 +48,12 @@ fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scope(dir, sync, false)
+    checked_scopes(dir, false)?(sync)
 }
 pub(super) fn revoke_scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scope(dir, sync, true)
+    checked_scopes(dir, true)?(sync)
 }
-fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
+fn checked_scopes(dir: &Path, revoke: bool) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
         #[cfg(unix)]
@@ -94,21 +94,24 @@ fn checked_scope(dir: &Path, sync: &str, revoke: bool) -> Option<Value> {
     }
     let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
     let default = json!({"syncId":directory::DEFAULT,"nativeProject":crate::capture::UNASSIGNED,"roots":["default"]});
-    let binding = if sync == directory::DEFAULT {
-        &default
-    } else {
-        bindings.iter().find(|b| b["syncId"] == sync)?
-    };
-    if json!(crate::setup::sorted(
-        serde_json::from_value(binding["roots"].clone()).ok()?
-    )?) != binding["roots"]
-    {
-        return None;
-    }
     let owner = owner_field(&dir.metadata().ok()?);
-    Some(
-        json!({"version":1,"uid":owner,"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup,"project":binding}),
-    )
+    let base = json!({"version":1,"uid":owner,"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup});
+    Some(move |sync: &str| {
+        let binding = if sync == directory::DEFAULT {
+            &default
+        } else {
+            bindings.iter().find(|b| b["syncId"] == sync)?
+        };
+        if json!(crate::setup::sorted(
+            serde_json::from_value(binding["roots"].clone()).ok()?
+        )?) != binding["roots"]
+        {
+            return None;
+        }
+        let mut value = base.clone();
+        value["project"] = binding.clone();
+        Some(value)
+    })
 }
 
 fn offline_path(dir: &Path) -> Option<std::path::PathBuf> {
@@ -117,10 +120,17 @@ fn offline_path(dir: &Path) -> Option<std::path::PathBuf> {
 }
 impl State {
     fn load(dir: &Path, sync: Option<&str>) -> Option<Self> {
+        Self::load_with(dir, sync, |id| scope(dir, id))
+    }
+    fn load_with(
+        dir: &Path,
+        sync: Option<&str>,
+        project: impl Fn(&str) -> Option<Value>,
+    ) -> Option<Self> {
         let path = offline_path(dir)?;
         if absent(&path).ok()? {
             return Some(Self {
-                scope: scope(dir, sync?)?,
+                scope: project(sync?)?,
                 epoch: Uuid::new_v4(),
                 granted: false,
                 rpc: false,
@@ -150,7 +160,7 @@ impl State {
                 others.remove(i)
             } else {
                 Self {
-                    scope: scope(dir, id)?,
+                    scope: project(id)?,
                     epoch: Uuid::new_v4(),
                     granted: false,
                     rpc: false,
@@ -166,7 +176,7 @@ impl State {
             selected.others = others;
             state = selected;
         }
-        (state.scope == scope(dir, state.sync()?)?).then_some(state)
+        (state.scope == project(state.sync()?)?).then_some(state)
     }
     fn sync(&self) -> Option<&str> {
         self.scope["project"]["syncId"].as_str()
@@ -410,7 +420,7 @@ pub fn read_project(
     let (name, head, catalogs) = query::branch(&store, dataset, device).ok()?;
     let catalog = catalogs
         .into_iter()
-        .find(|c| c.sync_id == sync && project["nativeProject"] == c.native_project)?;
+        .find(|(c, _)| c.sync_id == sync && project["nativeProject"] == c.native_project)?;
     let readable = query::Readable::open(&store, dataset, device, catalog, |_| true)?;
     let threads = readable.threads();
     let current = || {

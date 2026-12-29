@@ -11,12 +11,18 @@ pub(super) fn branch(
     store: &Local,
     dataset: &str,
     device: Uuid,
-) -> std::result::Result<(String, crate::storage::Reference, Vec<Catalog>), Storage> {
+) -> std::result::Result<
+    (
+        String,
+        crate::storage::Reference,
+        Vec<directory::CheckedProject>,
+    ),
+    Storage,
+> {
     let name = sources::reference(dataset, device);
     let head = store.read_ref(&name)?;
-    let projects = directory::read(store, dataset, device, &head)
-        .map_err(|_| Storage::Denied)?
-        .projects;
+    let projects =
+        directory::read_projects(store, dataset, device, &head).map_err(|_| Storage::Denied)?;
     Ok((name, head, projects))
 }
 
@@ -30,12 +36,16 @@ impl Readable {
         store: &Local,
         dataset: &str,
         device: Uuid,
-        catalog: Catalog,
+        (catalog, mut tip): directory::CheckedProject,
         filter: impl Fn(&str) -> bool,
     ) -> Option<Self> {
         let mut versions = vec![];
         for version in catalog.versions.iter().filter(|v| filter(&v.snapshot)) {
-            let snapshot = load(store, &catalog.scope(dataset, device), version).ok()?;
+            let snapshot = if tip.as_ref().is_some_and(|s| s.snapshot == version.snapshot) {
+                tip.take()?
+            } else {
+                load(store, &catalog.scope(dataset, device), version).ok()?
+            };
             if project_readable(store, &snapshot, &version.snapshot) {
                 versions.push((version.clone(), snapshot));
             }
@@ -80,17 +90,44 @@ fn head_checks<'a>(
 
 fn selected(
     dir: &Path,
-    rpc: Option<&[&str]>,
+    issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
     fixed: Option<&str>,
     render: impl FnOnce(&[SearchSnapshot]) -> Option<Value>,
 ) -> Option<Value> {
-    let state = State::load(dir, None)?;
-    let policy = sources::Policy::load(dir)?;
+    let rpc = issued.map(|set| set.keys().map(String::as_str).collect::<Vec<_>>());
+    let rpc = rpc.as_deref();
+    let projects = req.options.get("project");
+    let permitted = |g: &State, sync: &str| {
+        g.granted
+            && projects.is_none_or(|ids| ids.contains(&sync))
+            && rpc.is_none_or(|ids| g.rpc && ids.contains(&sync))
+    };
+    // One checked environment per phase. Rebuild it before releasing the response.
+    let access = || {
+        let scope = checked_scopes(dir, false)?;
+        let state = State::load_with(dir, None, &scope)?;
+        let policy = sources::Policy::load_checked(dir, scope(directory::DEFAULT)?)?;
+        if let Some(set) = issued {
+            for (id, b) in set {
+                if scope(id)? != b.0 {
+                    return None;
+                }
+            }
+        }
+        for g in &state.others {
+            let id = g.sync()?;
+            if permitted(g, id) && scope(id)? != g.scope {
+                return None;
+            }
+        }
+        Some((state, policy))
+    };
+    let initial = access()?;
+    let (state, policy) = &initial;
     let own = policy.device();
     let setup = &state.scope["setup"];
     let store = Local::repository(Path::new(setup["target"].as_str()?), dir)?;
-    let projects = req.options.get("project");
     let from = req
         .options
         .get("from")
@@ -101,16 +138,10 @@ fn selected(
         })
         .unwrap_or_else(|| Some(Peers::new()))?;
     let mut grants = BTreeMap::new();
-    for grant in std::iter::once(&state).chain(&state.others) {
+    for grant in std::iter::once(state).chain(&state.others) {
         let sync = grant.sync()?;
-        if !grant.granted
-            || projects.is_some_and(|ids| !ids.contains(&sync))
-            || rpc.is_some_and(|ids| !grant.rpc || !ids.contains(&sync))
-        {
+        if !permitted(grant, sync) {
             continue;
-        }
-        if grant.scope != scope(dir, sync)? {
-            return None;
         }
         let peers = if rpc.is_some() {
             &grant.rpc_peers
@@ -141,7 +172,7 @@ fn selected(
         ),
         _ => None,
     };
-    let authorized = || policy.current(dir) && State::load(dir, None).as_ref() == Some(&state);
+    let authorized = || access().as_ref() == Some(&initial);
     let mut heads = BTreeMap::new();
     let mut entries = vec![];
     let mut found = BTreeSet::new();
@@ -156,7 +187,7 @@ fn selected(
             Err(_) => return authorized().then(|| json!({"success":false,"error":"无法核实所选来源的发布记录，检索范围不完整。请指定可用来源。"})),
         };
         let start = entries.len();
-        for catalog in catalogs {
+        for (catalog, tip) in catalogs {
             let Some(grant) = grants.get(&(device, catalog.sync_id.as_str())) else {
                 continue;
             };
@@ -164,7 +195,7 @@ fn selected(
                 return None;
             }
             let grant_epoch = grant.epoch;
-            let group = Readable::open(&store, dataset, device, catalog, |id| {
+            let group = Readable::open(&store, dataset, device, (catalog, tip), |id| {
                 fixed.is_none_or(|s| s == id) && wanted.as_ref().is_none_or(|w| w.contains(id))
             })?;
             for (version, _) in &group.versions {
@@ -211,8 +242,12 @@ fn selected(
     (checks.values().all(|check| check()) && authorized()).then_some(result)
 }
 
-pub fn search(dir: &Path, rpc: Option<&[&str]>, req: &Request) -> Option<Value> {
-    selected(dir, rpc, req, None, |pins| {
+pub fn search(
+    dir: &Path,
+    issued: Option<&BTreeMap<String, Binding>>,
+    req: &Request,
+) -> Option<Value> {
+    selected(dir, issued, req, None, |pins| {
         let mut options = req.options.clone();
         options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
         history::search_snapshots(

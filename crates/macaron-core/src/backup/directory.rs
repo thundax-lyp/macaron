@@ -55,7 +55,7 @@ pub(super) fn read(
     device: Uuid,
     head: &Reference,
 ) -> Result<Directory> {
-    checked_directory(store, dataset, device, head, false)
+    checked_directory(store, dataset, device, head, false, |_| {})
 }
 
 /// Preview only: keep validating the sealed directory, batches, IDs and
@@ -67,7 +67,19 @@ pub(super) fn preview(
     device: Uuid,
     head: &Reference,
 ) -> Result<Directory> {
-    checked_directory(store, dataset, device, head, true)
+    checked_directory(store, dataset, device, head, true, |_| {})
+}
+pub(super) type CheckedProject = (Catalog, Option<Snapshot>);
+pub(super) fn read_projects(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+) -> Result<Vec<CheckedProject>> {
+    let mut tips = Vec::new();
+    let d = checked_directory(store, dataset, device, head, false, |s| tips.push(s))?;
+    let mut tips = tips.into_iter();
+    Ok(d.projects.into_iter().map(|c| (c, tips.next())).collect())
 }
 fn checked_directory(
     store: &dyn ObjectStore,
@@ -75,6 +87,7 @@ fn checked_directory(
     device: Uuid,
     head: &Reference,
     preview: bool,
+    mut verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
     let raw = store.get(&head.object)?;
     if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
@@ -136,11 +149,12 @@ fn checked_directory(
             };
             if snapshot
                 .members
-                .into_iter()
-                .any(|m| !owners.insert(m.thread))
+                .iter()
+                .any(|m| !owners.insert(m.thread.clone()))
             {
                 return Err(Error::Invalid);
             }
+            verified(snapshot);
         }
     }
     if d.receipts.len() as u64 != head.version || d.batches.len() > d.receipts.len() {

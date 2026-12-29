@@ -537,7 +537,7 @@ impl DataServer {
         }
         let size = p.limit.unwrap_or(20).to_string();
         let mut options = BTreeMap::from([("limit", vec![size.as_str()])]);
-        let mut issued = Vec::new();
+
         if self.search_scope.is_empty() {
             if p.projects.is_some() || p.sources.is_some() {
                 return None;
@@ -546,10 +546,6 @@ impl DataServer {
         } else {
             if p.snapshot.is_some() || occurrences {
                 return None;
-            }
-            for (sync, binding) in &self.search_scope {
-                binding.check(dir, sync)?;
-                issued.push(sync.as_str());
             }
             for (name, values) in [("project", &p.projects), ("from", &p.sources)] {
                 if let Some(ids) = values {
@@ -583,8 +579,9 @@ impl DataServer {
                 None => None,
             },
         };
-        if !issued.is_empty() {
-            let report = macaron_core::backup::offline::search(dir, Some(&issued), &req)?;
+        if !self.search_scope.is_empty() {
+            let report =
+                macaron_core::backup::offline::search(dir, Some(&self.search_scope), &req)?;
             if let Some(next) = report["data"]["nextCursor"].as_str() {
                 // Replace an old token, reserve the cursor field and up to 20 digits for the next RPC id.
                 let old = p.cursor.as_deref().map_or(0, |c| c.len() + 12);
