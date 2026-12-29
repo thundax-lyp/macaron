@@ -461,8 +461,8 @@ impl Selection<'_> {
         let mut missing_markers = Vec::new();
         for v in &versions {
             verify(&store, &local, v)?;
-            if let Some(expected) = restore::completion(&store, &local, &name, v)? {
-                match store.get(&restore::marker(&v.snapshot)) {
+            if let Some(expected) = publication::completion(&store, &local, &name, v)? {
+                match store.get(&publication::marker(&v.snapshot)) {
                     Ok(actual) if actual == expected => (),
                     Err(Storage::Missing) if git.is_none() => missing_markers.push(v),
                     _ => {
@@ -497,7 +497,10 @@ impl Selection<'_> {
             ensure_file(&journal).ok()?;
             match Journal::reconcile_at(&journal, &versions, ticket, |parent, snapshot| {
                 git_base == Some(parent)
-                    && matches!(store.get(&restore::marker(snapshot)), Err(Storage::Missing))
+                    && matches!(
+                        store.get(&publication::marker(snapshot)),
+                        Err(Storage::Missing)
+                    )
                     && git.as_ref().is_some_and(|g| g.still_current())
             }) {
                 Ok(r) => r,
@@ -513,21 +516,17 @@ impl Selection<'_> {
         // permits filling a missing locator; never overwrite a foreign one.
         for published in missing_markers {
             current()?;
-            restore::complete(&mut store, &local, &name, published)?;
+            publication::complete(&mut store, &local, &name, published)?;
         }
         let receipt = || {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
             let mut items = Vec::with_capacity(saved.members.len());
-            let (total, restricted) = verify_members(
-                &store,
-                v,
-                &saved.members,
-                |m, query_only| {
-                    items.push(json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":query_only}));
-                },
-            )?;
+            let (total, restricted) = verify_members(&store, v, &saved.members, |m, masked| {
+                let query_only = masked > 0;
+                items.push(json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":query_only}));
+            })?;
             current()?;
             // No live selection: return only the original batch summary.
             let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
@@ -880,7 +879,7 @@ impl Selection<'_> {
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;
-                        restore::complete(
+                        publication::complete(
                             &mut staged,
                             &local,
                             &name,
@@ -937,7 +936,7 @@ impl Selection<'_> {
             }
         }
         if changed && git.is_none() {
-            restore::complete(&mut store, &local, &name, version.as_ref()?)?;
+            publication::complete(&mut store, &local, &name, version.as_ref()?)?;
         }
         let mut results = vec![];
         let mut total = 0usize;
@@ -1005,7 +1004,7 @@ fn verify_members(
     store: &Local,
     v: &VersionRef,
     members: &[Member],
-    mut visit: impl FnMut(&Member, bool),
+    mut visit: impl FnMut(&Member, usize),
 ) -> Option<(usize, usize)> {
     let mut restricted = 0;
     let mut total = 0usize;
@@ -1015,7 +1014,7 @@ fn verify_members(
             crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot))
                 .ok()?;
         let query_only = copy.masked_count() > 0;
-        visit(member, query_only);
+        visit(member, copy.masked_count());
         restricted += usize::from(query_only);
         total = total.checked_add(copy.masked_count())?;
     }

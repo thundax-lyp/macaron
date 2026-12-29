@@ -183,7 +183,7 @@ pub(crate) fn snapshot_location<'a>(
     keys: impl Iterator<Item = &'a String>,
     id: &str,
 ) -> Option<(&'a str, String)> {
-    let key = crate::local::object_name(&crate::backup::restore::marker(id)).ok()?;
+    let key = crate::local::object_name(&crate::backup::publication::marker(id)).ok()?;
     let suffix = format!("/{key}");
     let mut matches = keys.filter_map(|k| k.strip_suffix(&suffix));
     let scope = matches.next()?;
@@ -200,7 +200,7 @@ fn verify_proof(raw: &[u8], scope: &str) -> Option<()> {
 #[test]
 fn unique_publication_and_device_identity() {
     let id = Uuid::new_v4().to_string();
-    let key = crate::local::object_name(&crate::backup::restore::marker("snap")).unwrap();
+    let key = crate::local::object_name(&crate::backup::publication::marker("snap")).unwrap();
     let keys = [format!("{id}/{key}"), format!("{}/{key}", Uuid::new_v4())];
     assert!(snapshot_location(keys.iter(), "other").is_none());
     assert!(snapshot_location(keys.iter(), "snap").is_none());

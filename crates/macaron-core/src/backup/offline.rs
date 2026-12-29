@@ -525,7 +525,7 @@ pub(super) fn project_readable(store: &dyn ObjectStore, snapshot: &Snapshot, id:
         Some(Publication::Original) => false,
         None => {
             snapshot.members.iter().all(|m| m.original.is_none())
-                && matches!(store.get(&restore::marker(id)), Err(Storage::Missing))
+                && matches!(store.get(&publication::marker(id)), Err(Storage::Missing))
         }
     }
 }

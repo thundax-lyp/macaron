@@ -97,8 +97,8 @@ pub(super) fn select(
             for version in &catalog.versions {
                 verify(store, &scope, version)?;
                 prefix.versions.push(version.clone());
-                restore::check_marker(store, &prefix, version)?;
-                markers.push(restore::marker(&version.snapshot));
+                publication::check_marker(store, &prefix, version)?;
+                markers.push(publication::marker(&version.snapshot));
             }
         }
     }
