@@ -1,6 +1,6 @@
 use super::*;
 
-const KIND: &str = "macaron.restore.v2";
+pub(in crate::backup) const KIND: &str = "macaron.restore.v2";
 
 pub(super) struct Link<'a> {
     pub id: &'a NativeThreadId,
@@ -78,14 +78,7 @@ impl Link<'_> {
             .ok()
         })
         .ok_or(LinkError::Unknown)?;
-        let local = pages(|cursor| {
-            c.inspect(
-                "thread/attachment/list",
-                json!({"threadId":self.id.0,"cursor":cursor,"limit":100}),
-            )
-            .ok()
-        })
-        .ok_or(LinkError::Unknown)?;
+        let local = attachments(c, &self.id.0).ok_or(LinkError::Unknown)?;
         if Self::multiple_targets(&owners) {
             return Err(LinkError::MultipleTargets);
         }
@@ -130,6 +123,17 @@ pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> O
         [one] if one["id"] == id.0 => Some(true),
         _ => None,
     }
+}
+
+pub(super) fn attachments<T: Transport>(client: &Client<T>, id: &str) -> Option<Vec<Value>> {
+    pages(|cursor| {
+        client
+            .inspect(
+                "thread/attachment/list",
+                json!({"threadId":id,"cursor":cursor,"limit":100}),
+            )
+            .ok()
+    })
 }
 
 #[cfg(test)]
