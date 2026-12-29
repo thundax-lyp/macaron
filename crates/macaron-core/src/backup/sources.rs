@@ -370,13 +370,20 @@ struct Seen {
 fn signature(info: &ThreadInfo, events: Vec<&Value>) -> Option<[u8; 32]> {
     Some(Sha256::digest(bytes(&(info, events)).ok()?).into())
 }
-fn archived(store: &Local, policy: &Policy, id: Uuid, c: &Catalog) -> Option<Snapshot> {
-    let v = c.versions.last()?;
-    restore::check_marker(store, c, v)?;
-    let scope = c.scope(policy.dataset(), id);
-    let snapshot = load(store, &scope, v).ok()?;
-    // index reopens each pinned receipt exactly once.
-    Some(snapshot)
+fn archived(
+    store: &Local,
+    policy: &Policy,
+    id: Uuid,
+    c: &Catalog,
+) -> Option<(VersionRef, Snapshot)> {
+    let (i, s) = restore::representation(
+        store,
+        &c.scope(policy.dataset(), id),
+        &mut c.clone(),
+        c.versions.len().checked_sub(1)?,
+        true,
+    )?;
+    Some((c.versions[i].clone(), s))
 }
 fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> {
     let mut out = vec![];
@@ -623,7 +630,7 @@ impl Plan<'_> {
             let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
                 continue;
             };
-            let checked = archived(self.store, self.policy, id, c).and_then(|snapshot| {
+            let checked = archived(self.store, self.policy, id, c).and_then(|(_, snapshot)| {
                 let entries = index(self.store, &snapshot)?;
                 let partial = snapshot.skipped != 0 || snapshot.project.archived == Some(true);
                 if id == self.policy.own {

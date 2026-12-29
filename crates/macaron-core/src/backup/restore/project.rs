@@ -129,44 +129,8 @@ impl ProjectRestore<'_> {
                     None => catalog.versions.len().checked_sub(1)?,
                 };
 
-                let mut verified = |i: usize| -> Option<Snapshot> {
-                    let v = catalog.versions[i].clone();
-                    let proof: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;
-                    let tail = catalog.versions.split_off(i + 1);
-                    let prefix = bytes(&catalog).ok()?;
-                    catalog.versions.extend(tail);
-                    if proof.version != v
-                        || proof.sync != catalog.sync_id
-                        || proof.native != catalog.native_project
-                        || proof.generation != i + 1
-                        || ObjectRef::seal(&prefix) != proof.catalog
-                        || store.get(&proof.catalog.key()).ok()? != prefix
-                    {
-                        return None;
-                    }
-                    load(&store, &scope, &v).ok()
-                };
-                let snapshot = verified(index)?;
-                let mut selected_index = index;
-                let snapshot = if self.snapshot.is_none()
-                    && index > 0
-                    && snapshot.publication == Some(Publication::Mask)
-                {
-                    if let Some(other) = verified(index - 1).filter(|other| {
-                        pair_matches(&snapshot, other, Publication::Original)
-                            && other
-                                .members
-                                .iter()
-                                .all(|m| m.original.is_some() && m.masked == 0)
-                    }) {
-                        selected_index = index - 1;
-                        other
-                    } else {
-                        snapshot
-                    }
-                } else {
-                    snapshot
-                };
+                let (selected_index, snapshot) =
+                    representation(&store, &scope, &mut catalog, index, self.snapshot.is_none())?;
                 if snapshot
                     .members
                     .iter()

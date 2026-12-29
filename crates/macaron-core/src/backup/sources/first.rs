@@ -15,6 +15,7 @@ pub(in crate::backup) struct Check<'a> {
     pub(in crate::backup) binding: Value,
     source: &'a Path,
     peer: Option<(VersionRef, Snapshot)>,
+    tip: Option<VersionRef>,
     pub(in crate::backup) pin: Value,
 }
 fn own(store: &Local, p: &Policy, dir: &Path, host: &Path) -> Option<Option<directory::Directory>> {
@@ -66,12 +67,12 @@ impl Check<'_> {
             let c = d.projects.iter().find(|c| c.sync_id == s.sync_id)?;
             if d.projects.len() != 1
                 || !d.pending_moves.is_empty()
-                || c.versions.last() != Some(v)
+                || c.versions.last() != self.tip.as_ref()
+                || archived(&store, &self.policy, id, c)?.0 != *v
                 || !self.policy.participates(id)
             {
                 return None;
             }
-            restore::check_marker(&store, c, v)?;
         }
         Some(())
     }
@@ -217,12 +218,14 @@ impl Sync<'_> {
         }
         let deps = restore::dependencies::Index::load(&dir)?;
         let mut receive = vec![];
+        let mut tip = None;
         let peer = if let Some(&id) = selected.first() {
             let d = branch(&store, &policy, id)?;
             let [c] = d.projects.as_slice() else {
                 return Some(pause("mappingRequired"));
             };
-            let s = archived(&store, &policy, id, c)?;
+            tip = c.versions.last().cloned();
+            let (v, s) = archived(&store, &policy, id, c)?;
             if !d.pending_moves.is_empty() || s.skipped != 0 || s.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
@@ -242,7 +245,7 @@ impl Sync<'_> {
                     receive.push(thread);
                 }
             }
-            Some((c.versions.last()?.clone(), s))
+            Some((v, s))
         } else {
             None
         };
@@ -252,12 +255,14 @@ impl Sync<'_> {
             policy.version,
             b,
             peer.as_ref().map(|p| &p.0),
+            tip,
             fingerprint(self.source).ok()?
         ]);
         let check = Check {
             policy: policy.clone(),
             binding,
             source: self.source,
+            tip,
             peer,
             pin,
         };
@@ -353,8 +358,7 @@ impl Sync<'_> {
             .projects
             .into_iter()
             .find(|c| c.sync_id == sync)?;
-        let v = c.versions.last()?;
-        let snapshot = archived(&store, &policy, policy.own, &c)?;
+        let (ref v, snapshot) = archived(&store, &policy, policy.own, &c)?;
         if report["data"]["snapshotId"] != v.snapshot
             && report["data"]["versions"][0]["snapshot"] != v.snapshot
             && report["data"]["projectVersions"][0]["reusedSnapshot"] != v.snapshot
@@ -465,7 +469,7 @@ impl Plan<'_> {
             return Some(mapped);
         };
         let identity = Local::open(dir.join("identity")).ok()?;
-        let version = c.versions.last()?;
+        let version = archived(self.store, self.policy, self.policy.own, c)?.0;
         for (id, owner) in &self.prior {
             if owner != sync
                 || !self
@@ -493,7 +497,10 @@ impl Plan<'_> {
             let Some(d) = self.branches.get(&peer.device.parse().ok()?) else {
                 continue;
             };
-            if !d.projects.iter().any(|c| c.versions.last() == Some(&peer)) {
+            let [source] = d.projects.as_slice() else {
+                continue;
+            };
+            if archived(self.store, self.policy, peer.device.parse().ok()?, source)?.0 != peer {
                 continue;
             }
             let item = restore::Restore {
