@@ -350,14 +350,7 @@ impl Selection<'_> {
         let binding = settings.iter().find(|b| b["syncId"] == sync)?;
         let native = binding["nativeProject"].as_str()?;
         let roots = crate::setup::sorted(serde_json::from_value(binding["roots"].clone()).ok()?)?;
-        let grants: Vec<_> = roots
-            .iter()
-            .map(|path| Candidate {
-                native_id: native.into(),
-                name: String::new(),
-                target: path.into(),
-            })
-            .collect();
+        let grants = root_grants(native, &roots);
         let current = || -> Option<()> {
             if let Some(check) = check {
                 check.current(&dir)?;
@@ -389,19 +382,7 @@ impl Selection<'_> {
             {
                 return None;
             }
-            let live = Settings::open(&identity, dataset, &grants).ok()?;
-            for path in &roots {
-                let key = Root {
-                    sync_id: sync,
-                    source: id,
-                    path,
-                };
-                if !matches!(live.resolve(key,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==Path::new(path))
-                {
-                    return None;
-                }
-            }
-            live.bindings().contains(binding).then_some(())
+            verify_binding(&identity, dataset, &grants, &roots, sync, id, binding)
         };
         current()?;
         // Only inspect the bound catalog here. No thread authority is inferred
@@ -1078,4 +1059,38 @@ fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Opti
     }
     store.check_staging(&markers).ok()?;
     Some(slot)
+}
+
+fn root_grants(native: &str, roots: &[String]) -> Vec<Candidate> {
+    roots
+        .iter()
+        .map(|path| Candidate {
+            native_id: native.into(),
+            name: String::new(),
+            target: path.into(),
+        })
+        .collect()
+}
+fn verify_binding(
+    identity: &Path,
+    dataset: &str,
+    grants: &[Candidate],
+    roots: &[String],
+    sync: &str,
+    id: Uuid,
+    binding: &Value,
+) -> Option<()> {
+    let live = Settings::open(identity, dataset, grants).ok()?;
+    for path in roots {
+        let key = Root {
+            sync_id: sync,
+            source: id,
+            path,
+        };
+        if !matches!(live.resolve(key,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==Path::new(path))
+        {
+            return None;
+        }
+    }
+    live.bindings().contains(binding).then_some(())
 }
