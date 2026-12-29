@@ -166,6 +166,15 @@ pub(crate) fn needs_update(
 fn immutable_objects_and_mutable_references() {
     let id = Uuid::new_v4().to_string();
     let old = "old".to_owned();
+    assert_eq!(needs_update(&id, "obj-x", "new", None, None), Some(true));
+    assert_eq!(
+        needs_update("repository", "obj-x", "old", Some(&old), None),
+        Some(false)
+    );
+    assert_eq!(
+        needs_update("repository", "ref-x", "new", Some(&old), None),
+        None
+    );
     assert_eq!(
         needs_update(&id, "obj-x", "old", None, Some(&old)),
         Some(false)
