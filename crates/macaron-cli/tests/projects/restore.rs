@@ -4493,7 +4493,7 @@ fn syn04_exchange() {
             m.root.to_str().unwrap(),
         ];
         let mut args = args.to_vec();
-        if snap != &base {
+        if snap != &base || m.home == b.home {
             for (path, bytes) in files(&a.store) {
                 let file = external.join(path.file_name().unwrap());
                 fs::write(&file, bytes).unwrap();
@@ -4651,6 +4651,22 @@ fn syn04_exchange() {
         assert!(files_for_intent(&b.home) == before && b.host_threads() == ids);
         fs::write(&path, bytes).unwrap();
         mode(&path, 0o600);
+        let original = temp.0.join("original");
+        fs::rename(&external, &original).unwrap();
+        private_dir(&external);
+        for (path, bytes) in files(&original) {
+            let copy = external.join(path.file_name().unwrap());
+            fs::write(&copy, bytes).unwrap();
+            mode(&copy, 0o600);
+        }
+        assert!(b.run(&args, 1)["confirmations"].is_null());
+        b.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            1,
+        );
+        assert!(files_for_intent(&b.home) == before && b.host_threads() == ids);
+        fs::remove_dir_all(&external).unwrap();
+        fs::rename(&original, &external).unwrap();
     }
     let back = restore(&b, &a, &sa, &a1, &ta);
     assert_eq!(back["targetThreadId"], tb);
@@ -4668,6 +4684,8 @@ fn syn04_exchange() {
         &sa,
         a.root.to_str().unwrap(),
         b.root.to_str().unwrap(),
+        "--replica",
+        external.to_str().unwrap(),
     ];
     let old = b.run(&ancestor, 1);
     assert_eq!(old["data"]["newThread"], false);

@@ -967,11 +967,31 @@ impl Restore<'_> {
             return None;
         }
         let o = back.cloned().or_else(|| origin(&main))?;
-        let base = Replica {
+        let mut base = Replica {
             root,
             thread: &o.thread,
             snapshot: &o.snapshot,
         };
+        let auth = read_setup(&base.read_key(dir)?).ok()?;
+        let intent;
+        if back.is_none() {
+            // Reopen only the native handoff that produced this published target.
+            let proof: Completion = serde_json::from_value(auth["selection"][1].clone()).ok()?;
+            let key = base.operation_key(&proof.version);
+            let path = dir.join(format!("restore-{key}"));
+            intent = read_setup(&path).ok()?;
+            if receipt(&path, &intent, true, &key, &o.snapshot)? != *prior?
+                || intent["association"][0] != json!(proof)
+                || intent["association"][1] != p.binding
+                || intent["association"][4] != o.thread
+            {
+                return None;
+            }
+            base.root = Path::new(intent["replica"].as_str()?);
+        }
+        if auth["binding"] != p.binding || auth["root"] != json!(fingerprint(base.root).ok()?) {
+            return None;
+        }
         let ancestor = base.verify(dir, Purpose::Restore)?;
         if ancestor.proof.version.device != o.device
             || ancestor.proof.version.dataset != policy.dataset()
@@ -984,7 +1004,8 @@ impl Restore<'_> {
             return None;
         }
         base.read(dir)?;
-        if read_setup(&base.read_key(dir)?).ok()?["binding"] != p.binding {
+        if read_setup(&base.read_key(dir)?).ok()? != auth || ancestor.selection != auth["selection"]
+        {
             return None;
         }
         Some(Some(Branch {
