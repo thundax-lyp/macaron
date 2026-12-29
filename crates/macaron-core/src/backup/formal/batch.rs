@@ -3,6 +3,7 @@ use super::*;
 use crate::capture::UNASSIGNED;
 use directory::{Batch, Directory, DEFAULT};
 use std::collections::{BTreeMap, BTreeSet};
+mod staging;
 
 pub(super) struct Context<'a> {
     pub check: Option<&'a Check<'a>>,
@@ -98,7 +99,7 @@ impl Context<'_> {
             allowed.push(slot);
             allowed.push(key);
             for (sync, native, snapshot) in stage.projects {
-                let marker = restore::marker(&snapshot.to_string());
+                let marker = publication::marker(&snapshot.to_string());
                 match store.get(&marker) {
                     Err(Storage::Missing) => continue,
                     Ok(raw) if saved => {
@@ -117,7 +118,7 @@ impl Context<'_> {
                             native_project: native,
                             versions: vec![version],
                         };
-                        restore::check_marker(store, &c, &c.versions[0])?;
+                        publication::check_marker(store, &c, &c.versions[0])?;
                         let scope = c.scope(self.dataset, self.device.source().id());
                         verify(store, &scope, &c.versions[0])?;
                         for m in load(store, &scope, &c.versions[0]).ok()?.members {
@@ -286,7 +287,7 @@ impl Context<'_> {
     pub(super) fn execute<T: Transport>(
         &self,
         store: &mut Local,
-        prior: Option<Directory>,
+        prior: Option<directory::Prior>,
         requested: &[&str],
         answers: &[(&str, &str)],
         redaction: Option<&str>,
@@ -318,6 +319,9 @@ impl Context<'_> {
         let dataset = self.dataset;
         let name = self.device.namespace(dataset).ok()?.device_ref();
         let target = self.root.to_str()?;
+        let (prior, mut tips) = prior
+            .map(|p| (Some(p.directory), p.tips))
+            .unwrap_or_default();
         let generation = prior.as_ref().map(|d| d.receipts.len() as u64);
         let mut directory = prior.unwrap_or(Directory {
             owners: Default::default(),
@@ -380,19 +384,29 @@ impl Context<'_> {
             )
             .ok()?
         };
-        let mut prior_owner = BTreeMap::new();
+        let mut prior_owner = std::mem::take(&mut directory.owners);
         for c in &directory.projects {
             let scope = c.scope(dataset, device);
-            for v in &c.versions {
+            let (latest, older) = c.versions.split_last()?;
+            for v in older {
                 verify(store, &scope, v)?;
             }
-            let latest = c.versions.last()?;
-            restore::check_marker(store, c, latest)?;
-            for m in load(store, &scope, latest).ok()?.members {
-                if prior_owner.insert(m.thread, c.sync_id.clone()).is_some() {
-                    return None;
+            // Older single-project directories have no validated tip yet.
+            if directory.batches.is_empty() {
+                let tip = load(store, &scope, latest).ok()?;
+                for member in &tip.members {
+                    if prior_owner
+                        .insert(member.thread.clone(), c.sync_id.clone())
+                        .is_some()
+                    {
+                        return None;
+                    }
                 }
+                tips.insert(latest.snapshot.clone(), tip);
             }
+            let tip = tips.get(&latest.snapshot)?;
+            verify_members(store, latest, &tip.members, |_, _| {})?;
+            publication::check_marker(store, c, latest)?;
         }
         if let Some(receipt) = recovery.receipt {
             let b = directory.batches.iter().find(|b| b.id == receipt)?;
@@ -480,12 +494,10 @@ impl Context<'_> {
             if c.native_project != native {
                 return None;
             }
-            let old = c
-                .versions
-                .last()
-                .map(|v| load(store, &c.scope(dataset, device), v))
-                .transpose()
-                .ok()?;
+            let old = match c.versions.last() {
+                Some(v) => Some(tips.remove(&v.snapshot)?),
+                None => None,
+            };
             let carry: Vec<Member> = old
                 .iter()
                 .flat_map(|s| &s.members)
@@ -787,30 +799,7 @@ impl Context<'_> {
                 put_checked(store, slot, first).ok()?;
             }
             for change in changes {
-                let c = change.prepared.catalog.clone();
-                let scope = c.scope(dataset, device);
-                let req = self.request(scope, change.snapshot, generation)?;
-                let carry = change
-                    .carry
-                    .into_iter()
-                    .map(|m| reindex(store, m, change.snapshot))
-                    .collect::<Option<Vec<_>>>()?;
-                let (_, v, c, root) =
-                    stage_project(store, &req, change.prepared, false, carry).ok()?;
-                restore::stage_marker(store, &c, &v, root)?;
-                let scope = c.scope(dataset, device);
-                verify(store, &scope, &v)?;
-                let written = load(store, &scope, &v).ok()?;
-                for m in written.members {
-                    let masked = crate::redaction::reopen(
-                        store,
-                        &m.receipt,
-                        &source(&m.thread, &v.snapshot),
-                    )
-                    .ok()?
-                    .masked_count();
-                    results.push(json!({"threadId":m.thread,"publication":written.publication,"maskedCount":masked,"queryOnly":m.original.is_none(),"originalVerified":m.original.is_some(),"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
-                }
+                let (c, v) = self.stage_change(store, change, generation, &owner, &mut results)?;
                 batch.changed.push(v);
                 if let Some(old) = directory
                     .projects

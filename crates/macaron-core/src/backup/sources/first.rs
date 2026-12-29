@@ -48,7 +48,7 @@ fn settled(
         for v in &c.versions {
             formal::verify(store, &scope, v)?;
         }
-        restore::check_marker(store, c, c.versions.last()?)?;
+        publication::check_marker(store, c, c.versions.last()?)?;
     }
     crate::journal::Journal::reconcile(&journal, &d.receipts, None).ok()?;
     Some(())

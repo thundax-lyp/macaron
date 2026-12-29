@@ -154,7 +154,7 @@ pub fn preview(
     let ids = if let Some(s) = snapshot {
         Uuid::parse_str(s).ok()?;
         // A marker only locates a device. Verify its catalog prefix below.
-        match store.get(&restore::marker(s)) {
+        match store.get(&publication::marker(s)) {
             Ok(raw) => {
                 let hint: Value = decode(&raw).ok()?;
                 let id = hint["version"]["device"].as_str()?.parse().ok()?;

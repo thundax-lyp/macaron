@@ -1073,33 +1073,8 @@ impl Prepared {
     }
 }
 
-fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> Result<Outcome> {
-    let scope = &request.scope;
-    let name = scope.name()?;
-    check_device(&request, &name)?;
-    if let Some(reuse) = prepared.reuse(store, scope)? {
-        return Ok(Outcome {
-            version: Some(reuse.version),
-            ..prepared.outcome
-        });
-    }
-    let closed = prepared.closed.clone();
-    let (mut outcome, v, _, root) = stage_project(store, &request, prepared, true, vec![])?;
-    check_device(&request, &name)?;
-    if request.expected.is_none() {
-        put_checked(store, Key::Named(closed), &bytes(&root)?)?;
-    }
-    match store.compare_exchange(&name, request.expected, &root.key()) {
-        Err(Storage::Unknown) => return Err(Error::Unknown(v)),
-        result => result?,
-    }
-    if !versions(store, scope).is_ok_and(|list| list.contains(&v)) {
-        return Err(Error::Unknown(v));
-    }
-    outcome.version = Some(v);
-    outcome.changed = true;
-    Ok(outcome)
-}
+pub(crate) mod publication;
+use publication::commit;
 
 #[test]
 fn comparison_tag_matches_rfc4231_case_one() {
