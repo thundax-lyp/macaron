@@ -10,6 +10,8 @@
 
 [SEL-03-06 加入后来源授权](SEL-03-VERIFICATION.md#evidence-sel-03-06) · [RST-05-01 遮盖资格对照](RST-05-VERIFICATION.md#evidence-rst-05-01) · macOS Local 复验，含原失败。
 
+[来源授权、首轮同步与跨项目查询回归整理](SEL-03-VERIFICATION.md#source-query-regression) · REQ=NONE，macOS Local 工程验证。来源授权与选择及故障 18 项、首轮同步 11 项、恢复候选 4 项、跨项目查询 5 项，另含 restart、media_project 和 archive 失败项复验。
+
 [Local 来源管理与同步预演](SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障) · SEL-03-01～07、SYN-01-01，macOS 开发验证。未覆盖正式同步和既有历史入口撤权。
 
 [Local 双向迁移与真实模型续聊](RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊) · RST-04-01～03，按 ID 重开、双向三身份连续换机与返原机，区分真实回答和回环对照。

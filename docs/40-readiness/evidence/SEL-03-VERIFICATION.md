@@ -288,6 +288,8 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 
 保留加入前的独立外部副本读取、旧答复失效、切换与重开断言。加入后先确认仅有阅读许可时拒读，再对预演返回的来源设备显式执行 `setup --authorize-device` 并确认保存。新进程读回所选副本，重新加入后仍能读取，重复恢复复用同一目标。工作区摘要 `277feeadc043c29e9c3c724bac00b08081804bf487ead1c5c99f03e7857e2bad`，调试版和 `pnpm test:extended restart::restart` 对应用例均通过。另见[媒体读取对照](MED-01-VERIFICATION.md#evidence-med-01-01)。
 
+<a id="source-query-regression"></a>
+
 ### 2026-12-29 来源授权、首轮同步与跨项目查询回归整理
 
 工程验证（REQ=NONE），不改变需求判定。基线 7bbb7d38389886c31f627db223e2424f415e47f7，提交前 `git diff --cached --binary -- crates` 的 SHA-256 为 `a4ce9a0504393eaa05a854fc2578b3022f3bced48253bc98b90554e6360e445f`。macOS arm64，临时 CODEX_HOME，LA03_CODEX 指向官方 0.180.0 原生程序，合成会话与临时 Local 库。
@@ -296,4 +298,36 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 
 首轮 39 通过、1 失败。final_owner_disconnect 在 failures.rs 的 changed 等于 0 断言失败，两次单项重试同样失败。未改代码，直接执行同一 release 测试程序单项通过，随后用 `pnpm test:extended offline::restore::authorization::failures::final_owner_disconnect` 通过（5223 ms），命中 ownershipUnknown 暂停且状态和存储未变。临时空 Shell 脚本两次启动分别耗时 8.921 秒和 0.005 秒，未证实延迟与失败的因果关系。
 
-`pnpm check:rust`、`pnpm build:rust` 通过。`pnpm test:rust` 首轮在 archive 失败 24 项，退出 101，含零测试目标。两线程全量重跑在 cancel、clean_backup 失败后按调度中止（130）。在 crates 下用 `cargo test --locked -p macaron-cli --test archive -- --exact <首轮失败的完整名称列表> --test-threads=4` 定向复验，24 通过、2 过滤，未确认首轮失败原因。未完成本地全量、其他平台及远端后端验证。
+`pnpm check:rust`、`pnpm build:rust` 通过。`pnpm test:rust` 首轮在 archive 失败 24 项，退出 101，含零测试目标。两线程全量重跑在 `cancel`、`clean_backup` 失败后按调度中止（130）。退出提示后日志另有 `copy_search_navigation_preserves_control_characters`、`corrupt_index_and_segment` 两项失败。以上四项均在下列复验集合中。
+
+逐项核对 archive 首轮 FAILED 与定向复验 ok 记录，两份名单完全一致。以下命令中的 24 项均由失败转为通过，另有 2 项被过滤，耗时 19.47 秒。未确认首轮失败原因。未完成本地全量、其他平台及远端后端验证。
+
+```sh
+cd crates
+cargo test --locked -p macaron-cli --test archive -- --exact \
+  cancel \
+  clean_backup \
+  copy_search_navigation_preserves_control_characters \
+  corrupt_index_and_segment \
+  degraded_index \
+  denied_only_keeps_previous_snapshot \
+  empty_lists_preserve_count_and_prior_version \
+  folded_terms_keep_original_offsets \
+  legacy_list_and_unchanged_retry \
+  list_time_boundaries_and_empty_results \
+  listing::list_pages_keep_original_versions \
+  listing::open_dash_prefixed_ids \
+  listing::snapshot_list_after_skipped_first_backup \
+  listing::snapshot_list_skips_unrelated_manifests_but_requires_catalog \
+  listing::threads_sort_by_update_before_id_across_pages \
+  missing_or_truncated_segment_with_intact_index \
+  navigate_offline_by_lists_only \
+  offline_denials_are_indistinguishable \
+  offline_media_boundaries \
+  offline_pages \
+  offline_versions \
+  snapshot_search_timeline \
+  snapshot_search_unknown_and_paging \
+  source_time_alone_does_not_publish \
+  --test-threads=4
+```
