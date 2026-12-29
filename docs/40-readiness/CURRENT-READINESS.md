@@ -1,10 +1,32 @@
 # Macaron Session Sync 当前状态
 
-第一阶段按[平台范围与验收](../00-governance/VERIFICATION-RULES.md#平台范围与验收)及[存储范围](../10-requirements/REQUIREMENTS.md#存储支持范围)核对 macOS 和 Linux 上的 Local。M5 双版本主路径按四个方向和两种模式逐格取证，缺口不得由旧矩阵总数推算。原三平台数据保留当时的版本与范围。M2、M5 仍待验收，须逐项核对当前候选的双向迁移、同平台恢复及各自业务缺口。Windows 首跑异常和 S3 跨端失败保留待查。
+**目标与实现差异。** 需求、接口和设计已取消应用层加密。当前主线仍含仓库和独立包加密入口。相关退出验证仅来自未合入候选，不代表主线已经移除这些能力。
+
+第一阶段按[平台范围与验收](../00-governance/VERIFICATION-RULES.md#平台范围与验收)及[存储范围](../10-requirements/REQUIREMENTS.md#存储支持范围)核对 macOS 和 Linux 上的 Local。当前双版本主路径按 Local 四个方向逐格取证，缺口不得由旧矩阵总数推算。原三平台数据保留当时的版本与范围。M2、M5 仍待验收，须逐项核对当前候选的双向迁移、同平台恢复及各自业务缺口。Windows 首跑异常和 [S3 跨端失败](evidence/CFG-03-VERIFICATION.md#历史跨端验证)保留待查。
 
 当前处于开发阶段，产品未发布。[单项目 Local](../30-designs/DESIGN.md#开发版-local-路径) 已有[正式配置发布证据](evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。macOS 和 Linux 正式配置支持[独立数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1)及 CLI 断源查阅，须另获阅读许可。[独立纯文本包续聊](evidence/QRY-01-VERIFICATION.md#第八批独立包续聊复验-2026-12-26)通过三端九组实测。未重建旧回合，[正式 Local M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验)在本地候选通过三端 CI 及 6/6 组，待主线冻结核验。[主线整合后的 Mac 专项](evidence/RST-04-VERIFICATION.md#8-2026-12-27-主线整合专项复验)仅补证共用入口。[Local 文本续聊](evidence/RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)在 macOS、Linux 两端经 App Server 重启后完成双向迁移、三身份连续发布和返原机，六次首轮准确复述。同步与最终四组验收尚未完成。
 
 [本机采集范围](evidence/INDEX.md#本机采集范围核对)限执行宿主受信连接下获准的本机项目。正式 Local CLI 已验证动态全部、固定多选和 Default，见[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次)。Desktop SSH 挂载与直接跨主机采集暂不支持，附属持久线程另列遗留。CLI 在候选列表和备份前说明范围。归属冲突、漏项不作删除，单侧移动保留旧归属。图形入口待接通。独立调研不计验收，四项需求仍受阻。
+
+## 兼容性与发布范围
+
+[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)限本机 Local 初始化、绑定及断源读回。[四向合成样本](evidence/CFG-03-VERIFICATION.md#逐格核对)和[文本双向续聊](evidence/RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)保留各自范围。下表仅判定发布候选。
+
+| Local 恢复来源 | 目标 macOS | 目标 Linux |
+| --- | --- | --- |
+| macOS | 缺发布候选证据 | 缺发布候选证据 |
+| Linux | 缺发布候选证据 | 缺发布候选证据 |
+
+以上四组分别记录真实恢复和续聊。另按 [TEST-16](READINESS-SYNC.md#test-16) 与 [TEST-34](READINESS-RELIABILITY.md#test-34) 验证两台 PC 共享挂载上的同步往返与故障恢复。
+
+| 入口 | Local | Git | S3 API | 必看证据 |
+|---|---|---|---|---|
+| CLI | 未执行 | 暂缓 | 暂缓 | 实际安装包、JSON 与退出状态 |
+| App | 未执行 | 暂缓 | 暂缓 | 可视操作、确认及最后窗口关闭 |
+| 本机 Web | 未执行 | 暂缓 | 暂缓 | 浏览器操作、访问授权与环回限制 |
+| Plugin | 未执行 | 暂缓 | 暂缓 | 按 TEST-01 验证宿主复用 CLI、npm 安装、无 npm 时的原生安装及脱敏反馈 |
+
+**版本与方向均待发布验收。** 下限 codex-cli 0.179.0 与低于下限的版本单独对照。同系统同版本分新环境与已有索引，核对列表、零轮目标、首次手动续聊与增量。跨系统交换源和目标核对路径、权限和工具工作区。跨版本双向分别核对媒体、投影、组织字段及不支持项。原机升级与重装另验身份。各入口单列协议兼容性，优先 CLI、Plugin。Windows 延期。
 
 ## 第一阶段测试入口核验
 
@@ -50,193 +72,173 @@
 
 交付清单为内部配置草案，尚无自动打包或发布流程。
 
+## 判定口径
+
+[需求总纲](../10-requirements/REQUIREMENTS.md)按 52 个父项、268 个三级需求判定。MVP 核对 138 项正常结果及 71 项安全底线，共 209 项，并单独走通两条用户路径。完整产品再核对其余 59 项异常。平台组合、重复执行、旧样本和流程不另计需求。未完成全部适用验证前不能宣称通过。
+
+验收栏的横线表示尚无独立判定，不作为验收状态。取证栏列出核对重点，不自动继承父项的验收状态。分项判定后在对应行登记状态与证据链接。开发状态保留已有交付物的父项基线。旧表中 41 项部分实现、11 项待实现，均未完成正式验收。未核实的分支和原型不计交付。确认前置条件已齐时，将该子项改为待验证。旧证据中的三段编号按原样本解释，历史失败和受限记录保留原判定。
+
+**双机往返受阻。** 按 [TEST-15](READINESS-SYNC.md#test-15)、[TEST-16](READINESS-SYNC.md#test-16)、[TEST-17](READINESS-SYNC.md#test-17)、[TEST-25](READINESS-PROJECT.md#test-25)、[TEST-34](READINESS-RELIABILITY.md#test-34) 联验共享存储、独立授权、已有工作汇合、双向真实续聊、元数据及中断恢复。双向复制和单机预演不能替代两台 PC 同步。
+
+**归档供 AI 使用受阻。** 按 [TEST-06](READINESS-BACKUP.md#test-06)、[TEST-26](READINESS-QUERY.md#test-26)、[TEST-27](READINESS-QUERY.md#test-27)、[TEST-28](READINESS-QUERY.md#test-28) 核对独立清单、断源读取、跨项目分页、模型首个请求及中途撤权。本人阅读和工具模拟不能证明模型交付。
+
 ## 逐项需求状态
 
-[LA04](evidence/BND-01-VERIFICATION.md#11-2026-12-25-la04) 在 988ea7a 上补核单项目绑定与范围，[整合 481e836 后复验](evidence/BND-01-VERIFICATION.md#13-2026-12-25-la04-主线整合)。[LA09 离线读取](evidence/QRY-01-VERIFICATION.md#la09-qry-01-02)基于 e647eaf 更新 QRY-01、QRY-04 和 BKP-02，依次合入 875bec1、3534608、988ea7a 后复验，三项状态不变。此前核对基线为 `fa0f3b2`，CLI 工作树差异和验证结果见[入口复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)。此前[本地命令构建](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)的验证范围仍按原记录判定。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
-
-53 项中，11 项待实现，42 项部分实现。ENT-01 的客户端、启动器、本机服务与 CLI 合计一项。BKP-01 的本地对象与单项目封存合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。MED-01 采集与资源读回合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
+| 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
+| --- | --- | --- | --- | --- | --- |
+| [ENT 产品入口与交互](READINESS-ENTRY.md) | 3 | 5 | 1 | 4 | 10 |
+| [CFG 配置与凭证](READINESS-CONFIGURATION.md) | 2 | 6 | 4 | 3 | 13 |
+| [DEV 设备与运行环境](READINESS-DEVICE.md) | 2 | 4 | 2 | 2 | 8 |
+| [PRJ 项目与会话归属](READINESS-PROJECT.md) | 4 | 7 | 0 | 6 | 13 |
+| [BND 项目绑定与路径映射](READINESS-BINDING.md) | 3 | 5 | 2 | 1 | 8 |
+| [SEL 同步范围与来源选择](READINESS-SELECTION.md) | 3 | 13 | 3 | 4 | 20 |
+| [BKP 备份与快照](READINESS-BACKUP.md) | 2 | 14 | 2 | 6 | 22 |
+| [RST 恢复与增量引入](READINESS-RESTORE.md) | 5 | 13 | 11 | 3 | 27 |
+| [SYN 双向同步与冲突处理](READINESS-SYNC.md) | 4 | 19 | 7 | 7 | 33 |
+| [DEL 删除与回收站](READINESS-DELETION.md) | 5 | 9 | 5 | 5 | 19 |
+| [QRY 归档与历史查询](READINESS-QUERY.md) | 4 | 22 | 11 | 5 | 38 |
+| [MED 媒体与附件](READINESS-MEDIA.md) | 2 | 2 | 2 | 1 | 5 |
+| [SEC 敏感信息与数据保护](READINESS-SECURITY.md) | 3 | 4 | 7 | 1 | 12 |
+| [REL 可靠性与兼容性](READINESS-RELIABILITY.md) | 3 | 3 | 9 | 2 | 14 |
+| [MNT 状态检查与维护](READINESS-MAINTENANCE.md) | 4 | 8 | 2 | 5 | 15 |
+| [AUT 部署与自动化](READINESS-AUTOMATION.md) | 3 | 4 | 3 | 4 | 11 |
+| 合计 | 52 | 138 | 71 | 59 | 268 |
 
 ### ENT 产品入口与交互
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [ENT-01](ACCEPTANCE-MATRIX.md#ent-01) | 可用的产品入口 | 入口 | 部分实现 | 受阻 | [LV01 macOS](evidence/ENT-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)、[原候选 Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[macOS 原生候选包](evidence/ENT-01-VERIFICATION.md#11-2026-12-25-许可提示复验) 独立解包、正式配置及断源选版通过。[B16 返修复验](evidence/ENT-01-VERIFICATION.md#9-2026-12-24-b16-返修复验)伪终端取消明确未发布，退出 1。[ENT-01-01 B16](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)原生 CLI 独立备份与查阅，核对成功、部分完成和用法错误。[ENT-01-03 客户端](evidence/ENT-01-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过路由、授权与断连保护，CLI 可解析命令。[ENT-01-02 安装与 ENT-01-03 启动器](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)通过模拟渠道与本机实包对照。[ENT-01-03 本机服务](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)通过双环回和宿主退出验证 | 接通正式 Skill、恢复同步和正式页面，补双渠道插件实装、四入口独立业务和跨版本升级复检 |
-| [ENT-02](ACCEPTANCE-MATRIX.md#ent-02) | 任务结果与退出状态 | CLI | 部分实现 | 受阻 | [固定快照搜索](evidence/QRY-02-VERIFICATION.md#逐项实测)无命中退出 0 · [第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [LV01 macOS](evidence/ENT-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[macOS 原生候选包](evidence/ENT-02-VERIFICATION.md#39-2026-12-25-许可提示复验) 标准流、确认与退出通过。[跨项目单答复复验](evidence/ENT-02-VERIFICATION.md#37-2026-12-25-跨项目单答复复验) B 取消或暂缓不影响 A。[双答复复验](evidence/ENT-02-VERIFICATION.md#36-2026-12-25-双答复复验) 取消和暂缓返回明确结果与退出码 1。[联合确认与断源复验](evidence/ENT-02-VERIFICATION.md#35-2026-12-25-联合确认与断源复验) 终端确认、JSON 结果和非法参数退出复验通过。[正式配置断源读回](evidence/ENT-02-VERIFICATION.md#34-2026-12-25-正式配置断源读回) ENT-02-03 正常终端和 JSON 整读退出 0，待确认与拒读退出 1，非法 limit=0 和无效 --offline-read 值退出 2。 [ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)（`e255004`）通过入口层验证。非法参数退出 2，合法请求一次分派，错误 JSON 单文档且脱敏。[ENT-02-01 生命周期](evidence/ENT-02-VERIFICATION.md#8-2026-12-24-k10-集成复验)通过受控末窗与宿主中断验证。[CLI 复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)覆盖能力提示、全跳过和逐项失败。[LA01](evidence/ENT-02-VERIFICATION.md#12-2026-12-25-la01-acl-复验) 首次配置摘要和明文预览退出 0，六类非法调用退出 2。[LA10](evidence/ENT-02-VERIFICATION.md#20-2026-12-25-la10-终端状态与年份边界) 年份越界且带时间条件时报告缺口并退出 1。空仓库或无命中退出 0，非空仓库缺引用、失效游标或范围内匿名缺口退出 1，范围外不可读成员不影响空页。查询含时间缺口时各页均退出 1，即使本页只有命中。[LA11](evidence/ENT-02-VERIFICATION.md#33-2026-12-25-la11-引号转义复验) 十五组非法参数退出 2，三个读取命令遇残留载荷或版本不符退出 1，合法操作读回退出 0 | 复核正式业务的无命中、部分完成、逐项结果与写入，补齐正式 App 退出及 Skill 交互验证 |
-| [ENT-03](ACCEPTANCE-MATRIX.md#ent-03) | 已确认的操作决定 | RPC | 部分实现 | 受阻 | [LV01 macOS](evidence/ENT-03-VERIFICATION.md#lv01-macos-2026-12-25)、[补证](evidence/QRY-01-VERIFICATION.md#lv01-macos-许可与发布锁)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[跨项目单答复复验](evidence/ENT-03-VERIFICATION.md#21-2026-12-25-跨项目单答复复验) B 取消或暂缓不影响 A。[双答复复验](evidence/ENT-03-VERIFICATION.md#20-2026-12-25-双答复复验) 发布取消或暂缓优先，两种顺序共 12 组通过。[联合确认与断源复验](evidence/ENT-03-VERIFICATION.md#19-2026-12-25-联合确认与断源复验) 按终端提示顺序双确认成功。[正式配置断源读回](evidence/ENT-03-VERIFICATION.md#18-2026-12-25-正式配置断源读回) ENT-03-01 仅 mask 完成发布且仍拒读。双确认取得许可，取消、暂缓、无人值守缺确认、过期和撤权后重放均未新增许可。独立许可变更的 published 为 false。 [LA12 目标复验](evidence/ENT-03-VERIFICATION.md#17-2026-12-25-la12-目标复验) 越目标请求未消费原确认。[LA12 ENT-03-01](evidence/ENT-03-VERIFICATION.md#16-2026-12-25-la12) 配置与绑定跨连接答复均拒绝。零时限配置拒绝且目标仍空，绑定暂缓和重放均未额外提交。[ENT-03-01 LA04](evidence/ENT-03-VERIFICATION.md#11-2026-12-25-la04)、[改选失败](evidence/ENT-03-VERIFICATION.md#15-2026-12-25-la04-改选失败)、[候选恢复](evidence/ENT-03-VERIFICATION.md#14-2026-12-25-la04-候选恢复)及[确认失效复验](evidence/ENT-03-VERIFICATION.md#12-2026-12-25-la04-复验)及[离线暂缓](evidence/ENT-03-VERIFICATION.md#13-2026-12-25-la04-离线暂缓) 确认后保存一次，暂缓、目录替换、锁冲突与重复答复均未成功提交。[ENT-03-01 服务授权](evidence/ENT-03-VERIFICATION.md#4-2026-12-24-k10-集成复验)通过派发前检查及拒绝路径保护。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖候选变化、取消、暂缓及版本复用免确认。[LA02 ENT-03-01](evidence/ENT-03-VERIFICATION.md#8-2026-12-25-la02) 取消、换目录与并发答复不会重复提交。[复验](evidence/ENT-03-VERIFICATION.md#9-2026-12-25-la02-复验) 空目录替换后重新提问，旧答复不写入。[主线整合](evidence/ENT-03-VERIFICATION.md#10-2026-12-25-la02-主线整合) 候选变化重问与遮盖复核分别通过 | 补四入口决定、暂缓、失效选择、Skill 确认与历史分页读回 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [ENT-01](READINESS-ENTRY.md#ent-01) | 可用的产品入口 | 部分实现 | 受阻 | 正式插件两种安装渠道分别检查版本定位、取消与不兼容程序隔离，模拟入口不能代替宿主安装。 |
+| [ENT-02](READINESS-ENTRY.md#ent-02) | 任务结果与退出状态 | 部分实现 | 受阻 | 对照逐项真实结果、标准流和退出状态，关闭最后窗口时核对其他独立进程仍存在。 |
+| [ENT-03](READINESS-ENTRY.md#ent-03) | 已确认的操作决定 | 部分实现 | 受阻 | 在原候选、换版和暂缓三次答复前后分别读回决定。CLI 执行选主，预览 RPC 不取得执行权。 |
 
 ### CFG 配置与凭证
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [CFG-01](ACCEPTANCE-MATRIX.md#cfg-01) | 已验证的存储配置 | RPC | 部分实现 | 受阻 | [Mac S3](evidence/CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 专用桶及前缀初始化、加入与拒写。[S3 复验](evidence/CFG-01-VERIFICATION.md#s3-探测与正式批次复验-2026-12-27) 首次探测丢响应后查证清理、重新初始化与归属不明拒删。[Mac Git 复验](evidence/CFG-01-VERIFICATION.md#git-批次与匿名探测复验-2026-12-26) 专用空库初始化、加入和拒写。[Local 加入与切换](evidence/CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)已覆盖 Mac CLI 空目标、已有库和拒绝路径。[CLI 与临时页开发验证](evidence/CFG-02-VERIFICATION.md#5-2026-12-26-整合主线复验)补充 CFG-01-01 合成授权交接。[配置锁竞争复验](evidence/CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26)记录两次 Linux CI 失败与隔离对照。[第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [Linux 只读挂载与目录权限复验](evidence/CFG-01-VERIFICATION.md#linux-挂载与权限复验-2026-12-26)。[LV01 macOS](evidence/CFG-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)、[原候选 Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[LA12 目标复验](evidence/CFG-01-VERIFICATION.md#10-2026-12-25-la12-目标复验) 启动目标与已保存目标不一致时拒绝，原配置不变。[LA12 CFG-01-02](evidence/CFG-01-VERIFICATION.md#9-2026-12-25-la12) 空目标经确认初始化，CLI 读回同一数据集。未知目录拒绝，原文件不变。[CFG-01-02](evidence/CFG-01-VERIFICATION.md#2-2026-12-24-f05) 已验证内存空探测、权限与条件发布。[LA01](evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验) 空目录返回候选，非空、扩展 ACL、仅追加、锁冲突、权限和路径异常拒绝。[LA02 CFG-01-02](evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02) 确认空目标后建立明文仓库，拒绝覆盖并可重开。[复验](evidence/CFG-01-VERIFICATION.md#7-2026-12-25-la02-复验) 拒绝缺失来源与配置目录的大小写别名。[主线整合](evidence/CFG-01-VERIFICATION.md#8-2026-12-25-la02-主线整合) 初始化与重开通过 | 补 Local RPC、目录权限、加密及双平台验收。Git、S3 专项暂缓 |
-| [CFG-02](ACCEPTANCE-MATRIX.md#cfg-02) | 本机凭证交付结果 | RPC | 部分实现 | 受阻 | [Chromium 临时授权与无人值守拒绝](evidence/CFG-03-VERIFICATION.md#凭证与独立包)、[Mac S3](evidence/CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 隔离凭证更新、复用、撤销及缺凭证拒绝。[S3 复验](evidence/CFG-01-VERIFICATION.md#s3-探测与正式批次复验-2026-12-27) 隔离凭证交接及缺授权复验。[Mac Git 复验](evidence/CFG-01-VERIFICATION.md#git-批次与匿名探测复验-2026-12-26) 回环 HTTP 验证、匿名探测异常拒绝、撤销及无人值守拒绝。[CFG-02-01～04 服务层](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)已验证授权隔离、并发重放拒绝和取消回收。[CLI 与临时页开发验证](evidence/CFG-02-VERIFICATION.md#5-2026-12-26-整合主线复验)覆盖 Mac 合成维护、异常退出及非交互拒绝。[默认绑定独立读回](evidence/CFG-02-VERIFICATION.md#6-2026-12-26-默认绑定独立读回)核对取消、超时与终止后的数据集及设备身份。[加密 Local](evidence/CFG-03-VERIFICATION.md)补验临时页与实际封装校验 | 补 Local 系统库、桌面交接及双平台验收。Git、S3 绑定暂缓 |
-| [CFG-03](ACCEPTANCE-MATRIX.md#cfg-03) | 可解锁的加密仓库 | Core | 部分实现 | 受阻 | [Local 专项](evidence/CFG-03-VERIFICATION.md#11-local-双版本恢复与自动解锁撤销) 四向明文与加密双版本恢复、同库再发布、双向独立包、Linux 系统库跨进程撤销通过。Git 工作区的 restore_chain 配置不变断言失败。[Mac CLI](evidence/REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验) 两远端条件改密、新客户端解锁与受控服务撤权。[Mac → Docker Linux 加密包断源及续聊](evidence/SEC-03-VERIFICATION.md#4-2026-12-27-mac-到-linux-加密包) · [Mac 加密包复制、凭证隔离和断源续聊](evidence/SEC-03-VERIFICATION.md#3-2026-12-27-同版及断源补证) · [加密 Local 开发验证](evidence/CFG-03-VERIFICATION.md)覆盖 Mac 断源恢复、改密、自动解锁撤销和损坏拒写。[独审补证](evidence/CFG-03-VERIFICATION.md#3-2026-12-26-独审补证)核对两条路径各自独立绑定、恢复和拒写前后目标线程集合。[整合 #64](evidence/CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)复核 v2 回执、唯一关联和交接重试 | 补 macOS 专用账户与系统钥匙串、物理跨机、服务端撤权及独立安全评审，核对原生信任变化 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [CFG-01](READINESS-CONFIGURATION.md#cfg-01) | 已验证的存储配置 | 部分实现 | 受阻 | 两台独立 PC 通过真实产品入口访问同一 Local 目录，保留挂载条件、数据集标识和拒写前后的引用。 |
+| [CFG-02](READINESS-CONFIGURATION.md#cfg-02) | 本机凭证交付结果 | 部分实现 | 受阻 | 用隔离服务凭证验证复用、取消、超时、重放及进程回收。Local 无凭证路径不证明服务交接。 |
 
 ### DEV 设备与运行环境
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [DEV-01](ACCEPTANCE-MATRIX.md#dev-01) | 设备身份与来源记录 | Core | 部分实现 | 受阻 | [候选与请求读回](evidence/RST-04-VERIFICATION.md#批次修复候选与请求读回对应表) [已发布设备批次复验](evidence/RST-04-VERIFICATION.md#18-2026-12-28-已发布设备批次复验) [同库首次原文发布](evidence/RST-04-VERIFICATION.md#16-2026-12-28-同库首次原文发布) [竞争、重放及拒写状态复验](evidence/RST-04-VERIFICATION.md#17-2026-12-28-同库竞争与中断恢复) · [三端摘要](evidence/RST-04-VERIFICATION.md#同库逐阶段摘要)，跨端待验 · [发布身份与逐轮来源](evidence/RST-04-VERIFICATION.md#12-2026-12-27-发布身份与逐轮来源) B 首次发布的清单与唯一新增引用均指向 B，A 的仓库不变 · [Mac 连续换机与三后端整合](evidence/RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) 三个不同设备 ID，B 发布未改 A，C 恢复未改 B · [Local 加入与切换](evidence/CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)核对同名、改名及重装 UUID 与原引用。[LV01 macOS](evidence/DEV-01-VERIFICATION.md#lv01-macos-2026-12-25)、[补证](evidence/QRY-01-VERIFICATION.md#lv01-macos-许可与发布锁)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[DEV-01-01 身份层复验](evidence/DEV-01-VERIFICATION.md#3-2026-12-24-f07-主线复验)覆盖并发初始化、改名、来源冻结和引用隔离。[LA02 DEV-01-03](evidence/DEV-01-VERIFICATION.md#4-2026-12-25-la02) 新进程重开 UUID 与独立读取的身份一致。[复验](evidence/DEV-01-VERIFICATION.md#5-2026-12-25-la02-复验) 合入组合复验设备 UUID 稳定。[主线整合](evidence/DEV-01-VERIFICATION.md#6-2026-12-25-la02-主线整合) 独立读取 UUID 一致 | 接入发布与恢复，核验升级、授权、转发与目标基线 |
-| [DEV-02](ACCEPTANCE-MATRIX.md#dev-02) | 本机环境与任务时间 | Core | 部分实现 | 受阻 | [Mac 连续换机与三后端整合](evidence/RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) 三台 Mac 隔离客户端保留各自配置，核实模型、审批、沙箱、工具写入边界和技能隔离 | 补设备任务成功时间、跨平台与双向同步 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [DEV-01](READINESS-DEVICE.md#dev-01) | 设备身份与来源记录 | 部分实现 | 受阻 | 改名、重装和转存分别读回设备身份及来源。不复用原机写入权限。 |
+| [DEV-02](READINESS-DEVICE.md#dev-02) | 本机环境与任务时间 | 部分实现 | 受阻 | 同一数据集对照成功、无变化、预览及失败的本机时间，跨机检查运行环境保持本机配置。 |
 
 ### PRJ 项目与会话归属
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [PRJ-01](ACCEPTANCE-MATRIX.md#prj-01) | 项目当前版本 | Core | 部分实现 | 受阻 | [LV01 macOS](evidence/PRJ-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[零命中复验](evidence/PRJ-01-VERIFICATION.md#4-2026-12-25-la16-零命中复验) PRJ-01-03 已知会话失联时旧版仍可读，未推进基线。[LA16](evidence/PRJ-01-VERIFICATION.md#3-2026-12-25-la16) PRJ-01-03 合成枚举缺少已保存成员时停止发布，目标文件、设备引用和发布日志不变，不产生删除记录。[LA15 PRJ-01-03](evidence/PRJ-01-VERIFICATION.md#2-2026-12-25-la15-文档核对) 仅核对文档。[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) PRJ-01-01～03 核对按项目增量、旧批次覆盖和项目失联保留。[第 6 轮](evidence/PRJ-02-VERIFICATION.md#6-2026-12-27-macos-补证)核对 A、B 分轮版本时间与未选目录不变。[第 7 轮](evidence/PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)验证首批可证未提交时重新确认、结果不明时拒绝重发。[第 8 轮](evidence/PRJ-02-VERIFICATION.md#8-2026-12-27-macos-同版批次整合)核对相邻同版复用与批次覆盖。[第 9 轮](evidence/PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)核对首项目变化后仅一次有效发布。[第 10 轮](evidence/PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)复验仅 B 发布与旧单项目恢复。[第 12 轮](evidence/PRJ-02-VERIFICATION.md#12-2026-12-27-macos-归档图片重授)读回归档仅推进当前项目。[第 14 轮](evidence/PRJ-02-VERIFICATION.md#14-2026-12-27-macos-移空后的归档状态)核对移空后仅状态版本推进 | 单条局部版本、跨机同步及双平台验收待补 |
-| [PRJ-02](ACCEPTANCE-MATRIX.md#prj-02) | Default 会话集合 | Core | 部分实现 | 受阻 | [LV01 macOS](evidence/PRJ-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[零命中复验](evidence/PRJ-02-VERIFICATION.md#4-2026-12-25-la16-零命中复验) PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。[LA16](evidence/PRJ-02-VERIFICATION.md#3-2026-12-25-la16) PRJ-02-01 同路径下原生项目为空或不符，正文请求为零，未按路径绑定或划入 Default。[LA15 PRJ-02-01](evidence/PRJ-02-VERIFICATION.md#2-2026-12-25-la15-文档核对) 仅核对文档。[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) PRJ-02-01～03 已验证明确无归属、同名隔离、按版查询、绑定复用和归档筛选。[第 6 轮](evidence/PRJ-02-VERIFICATION.md#6-2026-12-27-macos-补证)核对混合故障注入、历史路径、重启续写及独立包拒绝。[第 7 轮](evidence/PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)验证已授权副本归档后仍可读并可撤销。[第 8 轮](evidence/PRJ-02-VERIFICATION.md#8-2026-12-27-macos-同版批次整合)核对 Default 同版原文优先、指定遮盖拒写与新版不回退。[第 9 轮](evidence/PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)核对 A 失联时仅保存独立无归属项。[第 10 轮](evidence/PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)核对多根与 Default 同批备份及离线许可隔离。[第 11 轮](evidence/PRJ-02-VERIFICATION.md#11-2026-12-27-macos-同设备-default-恢复)核对同设备恢复、唯一目标及源移动后暂停。[第 12 轮](evidence/PRJ-02-VERIFICATION.md#12-2026-12-27-macos-归档图片重授)核对归档与取消归档图片重授和拒写。[第 13 轮](evidence/PRJ-02-VERIFICATION.md#13-2026-12-27-macos-同设备项目入口)复验同设备项目与单条恢复互用。[第 14 轮](evidence/PRJ-02-VERIFICATION.md#14-2026-12-27-macos-移空后的归档状态)补验移空后归档和取消归档 | 稳定漏扫、跨端映射、归档同步及双平台验收待补 |
-| [PRJ-03](ACCEPTANCE-MATRIX.md#prj-03) | 唯一的会话归属 | Core | 部分实现 | 受阻 | [LV01 macOS](evidence/PRJ-03-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[分页复验](evidence/PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除。[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) PRJ-03-01～03 已读回单侧暂停、独立更新、双侧一次条件发布和新设备绑定。[第 7 轮](evidence/PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)补核旧单项目目录中单侧移出保留与独立更新。[第 9 轮](evidence/PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)复验未发布成员重核与持续暂停。[第 10 轮](evidence/PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)读回多根与 Default 的独立目标归属。[第 13 轮](evidence/PRJ-02-VERIFICATION.md#13-2026-12-27-macos-同设备项目入口)核对同设备源移动保护与目标唯一性。[第 14 轮](evidence/PRJ-02-VERIFICATION.md#14-2026-12-27-macos-移空后的归档状态)验证双侧移空与结果不明拒写 | 旧目标改绑、跨端冲突和双向同步待验 |
-| [PRJ-04](ACCEPTANCE-MATRIX.md#prj-04) | 本机组织偏好 | RPC | 部分实现 | 受阻 | [PRJ-04-01 Core](evidence/PRJ-04-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)四组合持久化，关闭字段停止比较，重开重新判断分歧 | 补 RPC 省参调用、服务重启和两端宿主展示及写回 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [PRJ-01](READINESS-PROJECT.md#prj-01) | 项目当前版本 | 部分实现 | 受阻 | 比较部分保存的实际成员与继承视图，验证项目移除后的重新选择和漏列保护。 |
+| [PRJ-02](READINESS-PROJECT.md#prj-02) | Default 会话集合 | 部分实现 | 受阻 | 从活动、归档和无归属独立清单核实 Default，冲突与无读取权限不得归入。 |
+| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | 两项目成员表和会话历史分开核验，移动期间中断后不能只更新一侧。 |
+| [PRJ-04](READINESS-PROJECT.md#prj-04) | 本机组织偏好 | 部分实现 | 受阻 | 四种开关组合重启后按字段分别判定，单端持久化不能代替对端写回。 |
 
 ### BND 项目绑定与路径映射
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [BND-01](ACCEPTANCE-MATRIX.md#bnd-01) | 已确认的项目关联 | RPC | 部分实现 | 受阻 | [Mac 逐根绑定与续聊](evidence/BND-03-VERIFICATION.md) · [第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [LV01 macOS](evidence/BND-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)、[原候选 Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[LA12 目标复验](evidence/BND-01-VERIFICATION.md#16-2026-12-25-la12-目标复验) 错误目标直接绑定或预览失败后绑定均拒绝，原目标的确认仍可提交。[LA12 BND-01-02](evidence/BND-01-VERIFICATION.md#15-2026-12-25-la12) 两个同名候选按原生 ID 和根区分，CLI 重开仅见第二个项目，设备及数据集不变，仓库文件路径和字节不变。[BND-01-02 LA04](evidence/BND-01-VERIFICATION.md#11-2026-12-25-la04)、[候选恢复](evidence/BND-01-VERIFICATION.md#14-2026-12-25-la04-候选恢复)及[确认失效复验](evidence/BND-01-VERIFICATION.md#12-2026-12-25-la04-复验) 缺目录不创建，重开仅列选中映射，替换来源或根后拒绝复用。[BND-01-03 LA03](evidence/BND-01-VERIFICATION.md#10-2026-12-25-la03-主线整合) 同 Remote 三个同名项目按原生 ID 和根区分，分页与官方列表一致，见[开发版接口](../20-interfaces/INTERFACE.md#macaron-session-sync-调用边界)。[BND-01-01 Core](evidence/BND-01-VERIFICATION.md#8-2026-12-24-b07-风险复核整合)同名候选仅按策略推荐，确认后按项目与来源隔离根映射 | 补 RPC 首次恢复、目录授权、失联挂载和三克隆改名复跑 |
-| [BND-02](ACCEPTANCE-MATRIX.md#bnd-02) | 逐根目录映射 | RPC | 部分实现 | 受阻 | [Mac 逐根绑定与续聊](evidence/BND-03-VERIFICATION.md) 覆盖 CLI 重排、逐对改绑、失联拒写、宿主不可核验与独立重开，另验[非首目标根预览](evidence/BND-03-VERIFICATION.md#4-2026-12-27-单来源根与非首目标根) | 补 RPC、双平台实挂载及同步基线核对 |
-| [BND-03](ACCEPTANCE-MATRIX.md#bnd-03) | 续聊工作目录 | Codex | 部分实现 | 受阻 | [整合复验](evidence/BND-03-VERIFICATION.md#7-2026-12-28-整合恢复预览) · [原生项目信任](evidence/BND-03-VERIFICATION.md#5-2026-12-28-原生信任与工具落点) macOS 已信任 Git 子目录无 cwd 重开并核实工具落点，未信任 Git 和自定义根创建前暂停。[默认目标可改选，交接中信任变化时冻结](evidence/BND-03-VERIFICATION.md#6-2026-12-28-默认目标与未完成交接)。[已信任 Git 连续换机与版本核对](evidence/BND-03-VERIFICATION.md#8-2026-12-28-已信任-git-连续换机与版本核对)通过，未信任 Git 临时根原成功断言仍失败 · [Mac 连续换机与三后端整合](evidence/RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) 两次重启按目标项目及 cwd 读回，另测多根子目录与相对工具落点 · [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 按 ID 核对子目录和缺目录拒写 · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 单根映射至已有私有子目录 · [Mac 逐根绑定与续聊](evidence/BND-03-VERIFICATION.md) 核对根、普通子目录和嵌套根、[非首根重开](evidence/BND-03-VERIFICATION.md#4-2026-12-27-单来源根与非首目标根)、工具相对写入、两端归档原路径及[独立包重试](evidence/BND-03-VERIFICATION.md#3-2026-12-27-独立包与本机补证) | [两端文本补验](evidence/RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊)显式传 cwd。仍需补跨平台多根、不覆盖 cwd 的工具落点及跨设备业务版本归并 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [BND-01](READINESS-BINDING.md#bnd-01) | 已确认的项目关联 | 部分实现 | 受阻 | 使用同名独立克隆，分别确认关联和创建，拒绝后比较实际目录树。 |
+| [BND-02](READINESS-BINDING.md#bnd-02) | 逐根目录映射 | 部分实现 | 受阻 | 两个项目共享同一来源根，按项目逐对读回；实挂载失联后核实未创建替代目录。 |
+| [BND-03](READINESS-BINDING.md#bnd-03) | 续聊工作目录 | 部分实现 | 受阻 | 从两个根的子目录分别续聊，核对相对文件实际位置，另验越界、无权限和回退父目录保护。 |
 
 ### SEL 同步范围与来源选择
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [SEL-01](ACCEPTANCE-MATRIX.md#sel-01) | 任务项目集合 | RPC | 部分实现 | 受阻 | [LV01 macOS](evidence/SEL-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[零命中复验](evidence/SEL-01-VERIFICATION.md#11-2026-12-25-la16-零命中复验) SEL-01-02、SEL-01-04 零命中仅补查已授权 ID 元数据，附属及错误归属未读正文。[LA16](evidence/SEL-01-VERIFICATION.md#10-2026-12-25-la16) SEL-01-02 未受信传输在握手前拒绝，撤权后无会话请求。SEL-01-04 未知和 SSH 形式的未绑定选择均拒绝，附属线程在列表和已知 ID 补查时均被拦截，普通 Fork 仍独立采集。[LA15 SEL-01-02、SEL-01-04](evidence/SEL-01-VERIFICATION.md#9-2026-12-25-la15-文档核对) 仅核对文档。[分页复验](evidence/SEL-01-VERIFICATION.md#8-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/SEL-01-VERIFICATION.md#7-2026-12-25-la05) 只选 A，B 新增会话未计入预览。[SEL-01-04 LA04](evidence/SEL-01-VERIFICATION.md#4-2026-12-25-la04)、[候选恢复](evidence/SEL-01-VERIFICATION.md#6-2026-12-25-la04-候选恢复)及[确认失效复验](evidence/SEL-01-VERIFICATION.md#5-2026-12-25-la04-复验) 错根、多根、未知 ID 和项目混选均拒绝，未选项目不变。[SEL-01-02 LA03](evidence/SEL-01-VERIFICATION.md#3-2026-12-25-la03-主线整合) 新增 C 后 A、B 列表旧游标失效，刷新显示三个候选，交互与无人值守枚举均不写选择。[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) SEL-01-01～04 已核对范围提示、固定多选去重、动态新增和旧确认拒绝。[第 6 轮](evidence/PRJ-02-VERIFICATION.md#6-2026-12-27-macos-补证)核对恢复新增 C 后旧确认失效及指定批次范围。[第 7 轮](evidence/PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)验证首批准备失败后旧确认失效。[第 8 轮](evidence/PRJ-02-VERIFICATION.md#8-2026-12-27-macos-同版批次整合)验证动态全部及固定双选使用同版策略。[第 9 轮](evidence/PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)核对动态首项目增减后重新确认。[第 10 轮](evidence/PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)验证失败后固定单选及旧确认失效 | RPC 主测、自动化、真实 SSH 对照与双平台验收待补 |
-| [SEL-02](ACCEPTANCE-MATRIX.md#sel-02) | 单会话可移植副本 | Core | 部分实现 | 受阻 | [配置内 Local 复验](evidence/RST-03-VERIFICATION.md#9-2026-12-28-配置内-local-连续登记) 同库不复制归档，另以连续摘要核对中间版。[双重丢失复验](evidence/RST-03-VERIFICATION.md#8-2026-12-28-双重丢失与接收清单) 交接和独立登记均丢失时，仍在的连续接收清单阻止漏过中间版。全部旁证丢失未验证。[三版本复验](evidence/RST-03-VERIFICATION.md#7-2026-12-28-中间版本回执缺失) 独立登记仍在时，中间版交接文件整组缺失阻止两入口推进，独立会话可继续。[回执缺失与隔离复验](evidence/RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [Mac 较新版本开发验证](evidence/RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) 独立包与 Local 双向交叉导入，先晚后早复用，先早后晚新建目标。 [Mac 单会话包](evidence/SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) 共享图片裁剪、断源查验、两种导入顺序与关联读回。[部分快照补证](evidence/SEL-02-VERIFICATION.md#3-2026-12-27-部分快照补证) 恢复后单会话 Sync 拒绝，成员、回执和基线不变。[跨入口去重](evidence/SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重) 同版双向复用，续写后暂停。[整合复验](evidence/SEL-02-VERIFICATION.md#5-2026-12-27-s3-主线整合) 覆盖 S3 回归 | 待双平台正式验收及复杂历史 |
-| [SEL-03](ACCEPTANCE-MATRIX.md#sel-03) | 已授权来源集合 | RPC | 部分实现 | 受阻 | [macOS Local 来源管理与同步预演](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)覆盖四项来源变更、引用损坏时独立撤权、固定与默认范围、排除和拒绝、旧版与 v2 恢复关联、同库与独立包连续登记及回执缺失、采集来源切换、移动两端单选和双选、首次采集并发移动与归属复核断线、空项目映射、清单损坏、混合来源失败及采集来源不符并发故障、业务 RPC 及预演无写入。[策略接口](../20-interfaces/INTERFACE.md#local-来源管理与同步预演)供 Restore 复用。[分页与来源隔离](evidence/RST-01-VERIFICATION.md#7-2026-12-28-分页与来源隔离复验) · [Local 恢复预览](evidence/RST-01-VERIFICATION.md#6-2026-12-28-local-恢复预览) 复核撤权和默认配置 · [Local 加入与切换](evidence/CFG-01-VERIFICATION.md#local-加入与切换-2026-12-26)覆盖 SEL-03-07 的临时元数据读取、失败保留及成功切换，另见[配置锁竞争复验](evidence/CFG-01-VERIFICATION.md#配置锁竞争复验-2026-12-26) | 补正式协调、历史与固定快照撤权、临时历史读取、凭证及双平台验收 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [SEL-01](READINESS-SELECTION.md#sel-01) | 任务项目集合 | 部分实现 | 受阻 | 正式入口核对执行宿主、动态新增项目、固定选择与非法混选的零写入。 |
+| [SEL-02](READINESS-SELECTION.md#sel-02) | 单会话可移植副本 | 部分实现 | 受阻 | 在独立副本核对继承前缀、资源及未选尾部，分别核验导出与单会话 Sync 拒绝。 |
+| [SEL-03](READINESS-SELECTION.md#sel-03) | 已授权来源集合 | 部分实现 | 受阻 | 从未预置许可开始，记录授权、重启、排除、取消排除、撤销和重新授权后的可见集合，另测旧快照与附件。 |
 
 ### BKP 备份与快照
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [BKP-01](ACCEPTANCE-MATRIX.md#bkp-01) | 独立可读的备份版本 | Core | 部分实现 | 受阻 | [回执缺失与隔离复验](evidence/RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [Mac 较新版本开发验证](evidence/RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) 改名复用段，追加两轮新增四个记录段，接收端共享图片一份。 [Local 双版本选择](evidence/CFG-03-VERIFICATION.md#逐格核对)、[Mac 单会话包](evidence/SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) · [Mac S3](evidence/CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 断源按版恢复、重启后上下文核对。[S3 复验](evidence/CFG-01-VERIFICATION.md#s3-探测与正式批次复验-2026-12-27) 候选恢复拒绝及胜者两版断源恢复。[M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 三端独立发布和断源选读两版 · [Mac Git 复验](evidence/CFG-01-VERIFICATION.md#git-批次与匿名探测复验-2026-12-26) 两版独立恢复及重启续聊。[原始条目和旧版重放复验](evidence/RST-04-VERIFICATION.md#5-2026-12-26-原始条目和旧版重放复验) · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [macOS 开发复验](evidence/BKP-02-VERIFICATION.md#30-2026-12-26-有效历史) 改名和追加复用旧段。[第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [LV01 macOS](evidence/BKP-01-VERIFICATION.md#lv01-macos-2026-12-25)、[补证](evidence/QRY-01-VERIFICATION.md#lv01-macos-许可与发布锁)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[续页范围复验](evidence/BKP-01-VERIFICATION.md#33-2026-12-25-续页范围复验)、[许可隔离复验](evidence/BKP-01-VERIFICATION.md#32-2026-12-25-rpc-许可隔离)、[数据 RPC v1](evidence/BKP-01-VERIFICATION.md#31-2026-12-25-local-rpc-v1) 正式绑定单项目，两版断源独立读回，无变化重试不改目标。[联合确认与断源复验](evidence/BKP-01-VERIFICATION.md#30-2026-12-25-联合确认与断源复验) 新进程两版读回与目标不变复验通过。[正式配置断源读回](evidence/BKP-01-VERIFICATION.md#29-2026-12-25-正式配置断源读回) BKP-01-01 同名 A、B 两个非空项目仅绑定 A。两次发布的快照 ID 不同，关闭来源后新进程每版仅列出 A 的一条会话。 [零命中复验](evidence/BKP-01-VERIFICATION.md#28-2026-12-25-la16-零命中复验) BKP-01-01 预置项目双列表为零，终端和 JSON 均拒绝发布。[LA16](evidence/BKP-01-VERIFICATION.md#27-2026-12-25-la16) BKP-01-01 官方空项目未发布，非空两版独立 Core 读回。[LA15 BKP-01-01](evidence/BKP-01-VERIFICATION.md#26-2026-12-25-la15-文档核对) 仅核对文档。[LA08 双平台 CLI 复验](evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/BKP-01-VERIFICATION.md#21-2026-12-25-la08-linux-列表整合) 首发、两版及无变化复用。 [B16 返修复验](evidence/BKP-01-VERIFICATION.md#13-2026-12-24-b16-返修复验)取消后仓库文件及设备引用不变。[全跳过保护](evidence/BKP-01-VERIFICATION.md#14-2026-12-24-cli-全跳过保护)确认旧版不变、不返回新快照 ID。[BKP-01-01 B16](evidence/BKP-01-VERIFICATION.md#12-2026-12-24-b16-本地命令)单项目两版独立发布、重复不写、部分完成与离线读回。[BKP-01-01 元数据遮盖复验](evidence/BKP-01-VERIFICATION.md#11-2026-12-24-b08-元数据遮盖复验)通过 Linux 合成双线程局部失败隔离、全跳过、缺口重试、项目拒绝、根路径变化复用、历史路径原样读回、空轮次追加、仅状态或时间变化、转义元数据按 JSON 字节数遮盖、两版离线副本读回、四版轮次独立读回、图片与摘要核对、部分成功、首发重试及条件发布保护 | Git、S3 专项暂缓。Local 路径补独立断网设备选读，补 BKP-01-02 双平台增量导出与恢复 |
-| [BKP-02](ACCEPTANCE-MATRIX.md#bkp-02) | 备份完整性结论 | Core | 部分实现 | 受阻 | [Local 双版本读回与损坏拒写](evidence/CFG-03-VERIFICATION.md#样本与取证索引)、[Git 发布整合](evidence/MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合) · [Mac 正式 Local 媒体](evidence/MED-01-VERIFICATION.md#10-2026-12-26-local-媒体往返)及[加密与锁定复验](evidence/MED-01-VERIFICATION.md#11-2026-12-26-加密整合)，断源复核两条有效历史和共享图片，损坏拒写。 [存储配置整合复验](evidence/BKP-02-VERIFICATION.md#32-2026-12-26-存储配置整合)通过。[macOS 开发复验](evidence/BKP-02-VERIFICATION.md#30-2026-12-26-有效历史) Fork、回退与压缩标记断源读回，损坏拒读。[压缩归档样本](evidence/BKP-02-VERIFICATION.md#31-2026-12-26-压缩归档样本)经测试端解压后，Core 重建字节和重复图片位置相符。未验证产品直接导入压缩包。[LV01 macOS](evidence/BKP-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[联合确认与断源复验](evidence/BKP-02-VERIFICATION.md#29-2026-12-25-联合确认与断源复验) 配置冲突和必需段损坏拒绝复验通过。[正式配置断源读回](evidence/BKP-02-VERIFICATION.md#28-2026-12-25-正式配置断源读回) BKP-02-01 相同内容替换目标目录，列表和正文均被拒绝。保存必需段并替换为截短副本，两入口均拒绝，无部分数据。还原后可读，目标文件和引用逐字节一致。 [LA08 双平台 CLI 复验](evidence/BKP-02-VERIFICATION.md#27-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/BKP-02-VERIFICATION.md#23-2026-12-25-la08-linux-列表整合) 必需段损坏拒绝。 [分页复验](evidence/BKP-02-VERIFICATION.md#16-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/BKP-02-VERIFICATION.md#15-2026-12-25-la05) 官方活动和归档各核对一轮，缺页拒绝。[LA09](evidence/QRY-01-VERIFICATION.md#la09-bkp-02-01) 验证断网索引降级、必需段与附件损坏拒读。[目录复验](evidence/QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)仍逐版校验内容。[BKP-02-01 空附件复验](evidence/BKP-02-VERIFICATION.md#5-2026-12-24-f03-空附件复验)（`7e66f0d`）仅 Core 引用层通过。合法空附件通过，测试调用方按报告阻止八组损坏样本推进，仅缺 Message Index 时保留原文可读性。[BKP-02-02 采集复验](evidence/BKP-02-VERIFICATION.md#7-2026-12-24-b01-主线复验)覆盖合成活动、归档、已知零轮与分页缺口。[BKP-02-01 分段复验](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)验证有序重建、必需依赖阻断与问答索引降级。[Linux Core 预览](evidence/BKP-02-VERIFICATION.md#11-2026-12-25-la06-内嵌媒体预览)8 处引用去重为 3 份内容，独立摘要一致。[索引完好时独立缺段与截断均拒读](evidence/BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)。[整合后索引降级与必需段拒读通过](evidence/BKP-02-VERIFICATION.md#13-2026-12-25-la09-读取整合复验)。[四组索引与必需段故障复验通过](evidence/BKP-02-VERIFICATION.md#14-2026-12-25-la09-配置整合) | 补双平台官方宿主、真实工具及压缩还原和跨端继承位置 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [BKP-01](READINESS-BACKUP.md#bkp-01) | 独立可读的备份版本 | 部分实现 | 受阻 | 以独立版本读回核对发布和复用。复制目录只证明可移植性，未完成候选不可见。 |
+| [BKP-02](READINESS-BACKUP.md#bkp-02) | 备份完整性结论 | 部分实现 | 受阻 | 对照采集前的活动与归档清单、工具配对及原始关系。损坏注入后分别核验定位、拒写与 Verify 只读。 |
 
 ### RST 恢复与增量引入
 
-RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](evidence/CFG-03-VERIFICATION.md#逐格核对)，[原生 Git 根信任不变断言失败](evidence/CFG-03-VERIFICATION.md#检查与失败保留)，专项结果不改变整项受阻结论。
-
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [RST-01](ACCEPTANCE-MATRIX.md#rst-01) | 恢复计划 | RPC | 部分实现 | 受阻 | [分页与来源隔离](evidence/RST-01-VERIFICATION.md#7-2026-12-28-分页与来源隔离复验) · [Local 恢复预览](evidence/RST-01-VERIFICATION.md#6-2026-12-28-local-恢复预览) Mac CLI 及单项目 RPC 固定旧版、映射与拒绝断言 · [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 最新及指定版、默认与显式副本、异库拒写 · [混合项目复验](evidence/MED-01-VERIFICATION.md#13-2026-12-26-项目恢复整合) · [加密整合复验](evidence/RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [新版回执](evidence/RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · 重新确认后同目录复用。 [Mac 项目恢复](evidence/RST-01-VERIFICATION.md#2-2026-12-26-mac-开发轮次) · 同源、固定版本及确认失效。 [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 固定版本预览和确认，未覆盖 RPC | 比较目标计划、来源版本和实际引入范围 |
-| [RST-02](ACCEPTANCE-MATRIX.md#rst-02) | 目标项目与会话集合 | Core | 部分实现 | 受阻 | [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 缺目录后补缺、保留 21 条新增和分歧项 · [加密整合复验](evidence/RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [新版回执](evidence/RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · 续写项冻结，其余 99 条关联通过。 [目标端四次读回](evidence/RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · 基线引用均不存在，未验已有基线和 Sync。 [Mac 项目恢复](evidence/RST-01-VERIFICATION.md#2-2026-12-26-mac-开发轮次) · 百条补一，保留新增和分歧，缺分叉收纳。 [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · 同版本专属线程复用，缺通用增量引入 | 核对换机前后成员、时间、重复执行和后续同步 |
-| [RST-03](ACCEPTANCE-MATRIX.md#rst-03) | 归档增量与重试 | Core | 部分实现 | 受阻 | [配置内 Local 复验](evidence/RST-03-VERIFICATION.md#9-2026-12-28-配置内-local-连续登记) 同库不复制归档，另以连续摘要核对中间版。[双重丢失复验](evidence/RST-03-VERIFICATION.md#8-2026-12-28-双重丢失与接收清单) 交接和独立登记均丢失时，仍在的连续接收清单阻止漏过中间版。全部旁证丢失未验证。[三版本复验](evidence/RST-03-VERIFICATION.md#7-2026-12-28-中间版本回执缺失) 独立登记仍在时，中间版交接文件整组缺失阻止两入口推进，独立会话可继续。[归属错置时仅暂停受影响项](evidence/RST-03-VERIFICATION.md#6-2026-12-28-可解析的错误归属) · [回执缺失与隔离复验](evidence/RST-03-VERIFICATION.md#5-2026-12-28-回执缺失与会话隔离) · [Mac 较新版本开发验证](evidence/RST-03-VERIFICATION.md#4-2026-12-28-较新会话版本与旧目标) 引入较新会话版本并保留旧目标，断源核实新旧 ID、关联和续聊，竞争、损坏或丢响应暂停。 [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 关联前断开，重启只补关联 · [来源推进后单项续办](evidence/RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [冻结后仍可撤销阅读](evidence/RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)，缺复杂分叉处置 | 复查旧线程、目标映射和新增版本 |
-| [RST-04](ACCEPTANCE-MATRIX.md#rst-04) | 跨端上下文续聊 | Codex | 部分实现 | 受阻 | [整合复验](evidence/BND-03-VERIFICATION.md#7-2026-12-28-整合恢复预览) · [原生项目信任](evidence/BND-03-VERIFICATION.md#5-2026-12-28-原生信任与工具落点) macOS 已信任 Git 子目录无 cwd 重开并核实工具落点，未信任 Git 和自定义根创建前暂停。[默认目标可改选，交接中信任变化时冻结](evidence/BND-03-VERIFICATION.md#6-2026-12-28-默认目标与未完成交接)。[已信任 Git 连续换机与版本核对](evidence/BND-03-VERIFICATION.md#8-2026-12-28-已信任-git-连续换机与版本核对)通过，未信任 Git 临时根原成功断言仍失败 · [Local 双向与返原机](evidence/RST-04-VERIFICATION.md#19-2026-12-28-local-双向迁移与真实模型续聊) 两端真实模型六次按序复述，另测四向活动及归档目标共 8 个 · [候选与请求读回](evidence/RST-04-VERIFICATION.md#批次修复候选与请求读回对应表) [已发布设备批次复验](evidence/RST-04-VERIFICATION.md#18-2026-12-28-已发布设备批次复验) [同库首次原文发布](evidence/RST-04-VERIFICATION.md#16-2026-12-28-同库首次原文发布) [竞争、重放及拒写状态复验](evidence/RST-04-VERIFICATION.md#17-2026-12-28-同库竞争与中断恢复) · [三端摘要](evidence/RST-04-VERIFICATION.md#同库逐阶段摘要)，同库跨端待验 · [发布身份与逐轮来源](evidence/RST-04-VERIFICATION.md#12-2026-12-27-发布身份与逐轮来源) C 两条继承轮来源五元组与 A 逐条一致，新增轮匹配 B 重启读回 · [Mac 连续换机与三后端整合](evidence/RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) A 回退后续写，B 重启新增再发布，C 断开 A 后按序续聊，核验预算、工具与失败回执 · [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 列表缺失按 ID 读回，同键多目标明示冻结，重启后新增轮读回 · [来源推进后单项续办](evidence/RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [PR 62 返修复验](evidence/RST-04-VERIFICATION.md#6-2026-12-26-pr-62-返修复验) · [加入与切换复验](evidence/RST-04-VERIFICATION.md#4-2026-12-26-加入与切换复验) · [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · Mac 独立宿主重启后续聊 | RST-04-02 同键多目标提示及冻结已在三端单端补验。补归档目标真实首轮、回退与媒体工具组合、断连故障点、Sync 回传及最终四组。Desktop 仅作兼容性观察 |
-| [RST-05](ACCEPTANCE-MATRIX.md#rst-05) | 逐项恢复资格 | RPC | 部分实现 | 受阻 | [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 缺对象独立补齐，删除限受控计划 · [加密整合复验](evidence/RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [新版回执](evidence/RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · 交接标记损坏暂停。 [受控来源限制](evidence/RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · 越权项停写，独立项成功，缺正式成员权限配置。 [Mac 项目恢复](evidence/RST-01-VERIFICATION.md#2-2026-12-26-mac-开发轮次) · 混合项非零，删除仅受控判断，缺正式删除和 RPC | 核对跳过原因、已有数据、有效后继及重连结果 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [RST-01](READINESS-RESTORE.md#rst-01) | 恢复计划 | 部分实现 | 受阻 | 独立比对预览、指定版本与实际成员。跨数据集同号时核对旧目标及来源均未被改写。 |
+| [RST-02](READINESS-RESTORE.md#rst-02) | 目标项目与会话集合 | 部分实现 | 受阻 | 换机前后核对成员、目标 ID、来源引用及同步记录，独立核实未搬运项目文件。 |
+| [RST-03](READINESS-RESTORE.md#rst-03) | 归档增量与重试 | 部分实现 | 受阻 | 按有效轮次比对回退与新增历史，已有目标变化后重新取证。 |
+| [RST-04](READINESS-RESTORE.md#rst-04) | 跨端上下文续聊 | 部分实现 | 受阻 | 逐方向验证官方目标、重启、模型实际回复及第三端完整继承。显式传入工作目录的结果不能代替默认入口。 |
+| [RST-05](READINESS-RESTORE.md#rst-05) | 逐项恢复资格 | 部分实现 | 受阻 | 分别记录混合版本可引入集合与有效删除覆盖，受控计划不能替代正式恢复读回。 |
 
 ### SYN 双向同步与冲突处理
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [正式结果与预演的来源范围](evidence/SYN-01-VERIFICATION.md#result-sources)已核对。[本机独立发布与改名保护](evidence/SYN-01-VERIFICATION.md#pr92-scope)已复验。[整合 #91 后复验](evidence/SYN-01-VERIFICATION.md#qry-integration)含首次并行两项失败及复跑记录。[双方读回](evidence/SYN-01-VERIFICATION.md#both-readbacks)核实两端历史及二次预演。[同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[macOS Local 首次同步](evidence/SYN-01-VERIFICATION.md#first-local)覆盖单设备、单来源引入、本机逐项共同版本、缺失项暂停、CLI 与业务 RPC。[部分接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry)保留已接收目标。[预演](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)保留原有对照 | 正式验收未执行。跨平台、复杂映射和删除资格未验。SYN-01-02 留待 M8 |
-| [SYN-02](ACCEPTANCE-MATRIX.md#syn-02) | 双方协调结果 | Core | 待实现 | 受阻 | 无双方差异计算和条件发布 | 交换执行顺序并核对两端最终版本和重试结果 |
-| [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 部分实现 | 受阻 | [SYN-03 恢复前汇总多来源候选并排除越权版本](evidence/SYN-03-VERIFICATION.md#开发验证)覆盖 macOS 明文 Local 的 CLI 与单项目 RPC 预览、固定范围及同版来源，[补验部分批次](evidence/SYN-03-VERIFICATION.md#部分批次)、[混合快照逐项判同](evidence/SYN-03-VERIFICATION.md#混合快照)及[双成员相邻版本回退](evidence/SYN-03-VERIFICATION.md#双成员回退)，见[首次同步整合复验](evidence/SYN-03-VERIFICATION.md#首次同步整合)和[拒绝响应校验](evidence/SYN-03-VERIFICATION.md#拒绝响应校验) | 缺选主、执行、Sync 对照及正式验收 |
-| [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | macOS Local 单线程 [双端交换](evidence/SYN-04-VERIFICATION.md#7-2026-12-28-local-双端分叉)与[映射复用与撤权复验](evidence/SYN-04-VERIFICATION.md#22-2026-12-29-整合多来源候选)覆盖主线重启续聊、侧边逐版断源读取、重复恢复、损坏登记与撤权 | 限可核实直接祖先和已发布主线。待正式 Sync 核对协调基线、多来源和跨平台验收 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [SYN-01](READINESS-SYNC.md#syn-01) | 首次协调基线 | 部分实现 | 受阻 | 区分首发、空机接收和已有工作汇合。验证本机分支与共同版本，单方发布不能证明另一端接收。 |
+| [SYN-02](READINESS-SYNC.md#syn-02) | 双方协调结果 | 待实现 | 受阻 | 同一项目往返核对最新上下文、独立新增和重试。标题、归档状态、共同版本及条件发布分开核对。 |
+| [SYN-03](READINESS-SYNC.md#syn-03) | 多来源候选集合 | 部分实现 | 受阻 | 以不同来源顺序对照候选及来源集合。正式 CLI 选主后独立读回，RPC 只验预览和拒绝提交。 |
+| [SYN-04](READINESS-SYNC.md#syn-04) | 主会话与侧边历史 | 部分实现 | 受阻 | 断开原来源后分别读取侧支与主线，核对本设备实际发布版本，恢复结果不能证明 Sync 已发布。 |
 
 ### DEL 删除与回收站
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [DEL-01](ACCEPTANCE-MATRIX.md#del-01) | 生效的删除记录 | Core | 待实现 | 受阻 | 无删除修订发布和版本保护 | 核对授权、基线、保护、重试和保留的线程 |
-| [DEL-02](ACCEPTANCE-MATRIX.md#del-02) | 重连后的有效版本 | Core | 待实现 | 受阻 | 无重连时删除与严格续写的判定 | 重连并重复同步，核对有效版本和各设备保护时间 |
-| [DEL-03](ACCEPTANCE-MATRIX.md#del-03) | 删除冲突决定 | RPC | 待实现 | 受阻 | 无修改与删除冲突的确认路径 | 双向核对选择结果、待处理状态与未变基线 |
-| [DEL-04](ACCEPTANCE-MATRIX.md#del-04) | 设备独立的保护副本 | Core | 待实现 | 受阻 | 无设备独立保护副本及起算记录 | 对照首次成功时间、保护引用和重试结果 |
-| [DEL-05](ACCEPTANCE-MATRIX.md#del-05) | 保护清理结果 | Core | 待实现 | 受阻 | 无保护到期和成功保存后的清理 | 核对保护状态及旧版仍无法复活已删除会话 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [DEL-01](READINESS-DELETION.md#del-01) | 生效的删除记录 | 待实现 | 受阻 | 严格区分未核实缺失、已确认删除和首次补回。保留原生线程与基线读回。 |
+| [DEL-02](READINESS-DELETION.md#del-02) | 重连后的有效版本 | 待实现 | 受阻 | 按每条删除修订核对前缀、有效后继和离线未改副本，不依据设备时钟选择。 |
+| [DEL-03](READINESS-DELETION.md#del-03) | 删除冲突决定 | 待实现 | 受阻 | 同一分歧分别验证保留、删除和暂缓，读回被覆盖版本及双方原状态。 |
+| [DEL-04](READINESS-DELETION.md#del-04) | 设备独立的保护副本 | 待实现 | 受阻 | 分别核对各设备首次成功发布时间、保护依赖、失败保留和重试不续期。 |
+| [DEL-05](READINESS-DELETION.md#del-05) | 保护清理结果 | 待实现 | 受阻 | 区分保护引用、历史引用与删除修订，比较到期前后及失败保存后的状态。 |
 
 ### QRY 归档与历史查询
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [QRY-01](ACCEPTANCE-MATRIX.md#qry-01) | 离线归档项目 | RPC | 部分实现 | 受阻 | [第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [LV01 macOS](evidence/QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)、[补证](evidence/QRY-01-VERIFICATION.md#lv01-macos-反例与未测范围)，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)、[原候选 Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[续页范围复验](evidence/QRY-01-VERIFICATION.md#38-2026-12-25-续页范围复验)、[许可隔离复验](evidence/QRY-01-VERIFICATION.md#37-2026-12-25-rpc-许可隔离)、[数据 RPC v1](evidence/QRY-01-VERIFICATION.md#36-2026-12-25-local-rpc-v1) 断源列出两版，每版仅含授权会话，正文和图片摘要与样本一致。[联合确认与断源复验](evidence/QRY-01-VERIFICATION.md#35-2026-12-25-联合确认与断源复验) 独立观测宿主启动和请求增量均为 0。[正式配置断源读回](evidence/QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回) QRY-01-02 终端与 JSON 按列表返回值断源读回旧版、新版、旧版。两版分别 1、2 轮，核对回答次数、问句标记、工具配对与结果、附件摘要和遮盖。 [LA09](evidence/QRY-01-VERIFICATION.md#la09-qry-01-02) Linux 断网断源读回两版标题、轮次、工具配对与附件引用。[终端复验](evidence/QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)逐版独立核对回答正文。[终端字段复验](evidence/QRY-01-VERIFICATION.md#9-2026-12-25-la09-终端字段复验)核对轮次、配对、操作结果及附件位置和摘要。[目录复验](evidence/QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)列举 1 至 5 版均只读一次完整目录。[B16 返修复验](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[QRY-01-02 B16](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)断源重开独立终端和 JSON 选读两版对话、操作与附件引用。[QRY-01-02 Core 补证](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)通过 Local 两版重开、配对及身份冲突、降级和拒绝测试。[主线两版复验](evidence/QRY-01-VERIFICATION.md#10-2026-12-25-la09-主线复验)。[入口整合后两版读回通过](evidence/QRY-01-VERIFICATION.md#11-2026-12-25-la09-入口整合复验)。[旧配置断源读回两版通过](evidence/QRY-01-VERIFICATION.md#12-2026-12-25-la09-配置整合)。[LA10](evidence/QRY-01-VERIFICATION.md#20-2026-12-25-la10-终端状态与年份边界) 终端显示设备、遮盖状态和完整性未知。断源后仅用列表逐项打开两版，旧清单可读，未改内容复用原版。快照列表校验目录与清单后跳过时间范围外的快照正文。[LA11](evidence/QRY-01-VERIFICATION.md#33-2026-12-25-la11-引号转义复验) 断源读回四类命令操作、问答和图片引用，路径元数据不展示，说明文字可读，不透明媒体和参数含空白的载荷拒读，覆盖引号内转义空白 | 补加密解锁、默认跳过和显式恢复 |
-| [QRY-02](ACCEPTANCE-MATRIX.md#qry-02) | 历史命中集合 | RPC | 部分实现 | 受阻 | [跨项目检索开发验证](evidence/QRY-03-VERIFICATION.md#30-2026-12-28-双项目断源与撤权)覆盖 macOS 明文 Local 双项目断源、固定翻页、独立附件和逐项撤权。[授权共存与来源失联](evidence/QRY-03-VERIFICATION.md#31-2026-12-28-授权共存与来源失联)补验授权顺序与无关来源缺失。[完整分页与判同](evidence/QRY-03-VERIFICATION.md#32-2026-12-28-请求内复用与完整分页)覆盖长 ID 与异目录来源。[双来源聚合与缺失引用](evidence/QRY-03-VERIFICATION.md#33-2026-12-28-双来源聚合与缺失引用)核对双端同版位置、逐版附件与撤权。[续页帧与受限读取](evidence/QRY-03-VERIFICATION.md#34-2026-12-28-续页帧与受限读取)复验长请求和失败输出。[单组超限](evidence/QRY-03-VERIFICATION.md#35-2026-12-28-不可拆分结果超限)双端拒绝部分返回。[多来源确认帧](evidence/QRY-03-VERIFICATION.md#36-2026-12-29-多来源确认帧)复核超限不替换待答。[发布头复核](evidence/QRY-03-VERIFICATION.md#37-2026-12-29-按来源复核发布头)覆盖逐来源检查与交付前总检。[同请求复用](evidence/QRY-03-VERIFICATION.md#38-2026-12-29-同请求权限与最新快照复用)核对权限与清单读取次数。[受限视图](evidence/QRY-03-VERIFICATION.md#39-2026-12-29-受限视图发布头复核)补验发布头计数。 [固定快照搜索](evidence/QRY-02-VERIFICATION.md#逐项实测) · macOS 单项目 Local 断源问答、逐次命中、区间缺口与跨日跳转。[返修复验](evidence/QRY-02-VERIFICATION.md#返修复验)覆盖 101 个会话、撤权和部分发布。[字符与定位复验](evidence/QRY-02-VERIFICATION.md#字符与定位复验)核对原文位置与终端导航。[标题分页复验](evidence/QRY-02-VERIFICATION.md#标题分页复验)覆盖超长标题。[整合复验](evidence/QRY-02-VERIFICATION.md#整合复验)保留相同范围。[超长定位标识](evidence/QRY-02-VERIFICATION.md#定位缺口复验)按缺口报告。[组合页预算复验](evidence/QRY-02-VERIFICATION.md#组合页预算复验)覆盖长会话与条目标识并存时的分页和跳转，[CLI 跳转补证](evidence/QRY-02-VERIFICATION.md#长标识跳转补证)核对四次读回 | 补 Skill、其他平台及正式候选 |
-| [QRY-03](ACCEPTANCE-MATRIX.md#qry-03) | 固定版本的历史页 | RPC | 部分实现 | 受阻 | [跨项目检索开发验证](evidence/QRY-03-VERIFICATION.md#30-2026-12-28-双项目断源与撤权)覆盖 macOS 明文 Local 双项目断源、固定翻页、独立附件和逐项撤权。[授权共存与来源失联](evidence/QRY-03-VERIFICATION.md#31-2026-12-28-授权共存与来源失联)补验授权顺序与无关来源缺失。[完整分页与判同](evidence/QRY-03-VERIFICATION.md#32-2026-12-28-请求内复用与完整分页)覆盖长 ID 与异目录来源。[双来源聚合与缺失引用](evidence/QRY-03-VERIFICATION.md#33-2026-12-28-双来源聚合与缺失引用)核对双端同版位置、逐版附件与撤权。[续页帧与受限读取](evidence/QRY-03-VERIFICATION.md#34-2026-12-28-续页帧与受限读取)复验长请求和失败输出。[单组超限](evidence/QRY-03-VERIFICATION.md#35-2026-12-28-不可拆分结果超限)双端拒绝部分返回。[多来源确认帧](evidence/QRY-03-VERIFICATION.md#36-2026-12-29-多来源确认帧)复核超限不替换待答。[发布头复核](evidence/QRY-03-VERIFICATION.md#37-2026-12-29-按来源复核发布头)覆盖逐来源检查与交付前总检。[同请求复用](evidence/QRY-03-VERIFICATION.md#38-2026-12-29-同请求权限与最新快照复用)核对权限与清单读取次数。[受限视图](evidence/QRY-03-VERIFICATION.md#39-2026-12-29-受限视图发布头复核)补验发布头计数。 [LV01 macOS](evidence/QRY-03-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)、[原候选 Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[续页范围复验](evidence/QRY-03-VERIFICATION.md#27-2026-12-25-续页范围复验)、[许可隔离复验](evidence/QRY-03-VERIFICATION.md#26-2026-12-25-rpc-许可隔离)、[数据 RPC v1](evidence/QRY-03-VERIFICATION.md#25-2026-12-25-local-rpc-v1) 发布新版后原游标仍定位旧版，断源逐页对照 CLI，未执行历史命令。[联合确认与断源复验](evidence/QRY-03-VERIFICATION.md#24-2026-12-25-联合确认与断源复验) 绝对路径命令探针已做阳性对照，拼页与整读均未执行。[正式配置断源读回](evidence/QRY-03-VERIFICATION.md#23-2026-12-25-正式配置断源读回) QRY-03-01 旧版首条超过 4096 字节，首段标记截断。页间发布第二版，再用原游标续读，拼接结果等于旧版整读的逐项 JSON，无新版标记。历史命令标记未生成文件。 [LA10](evidence/QRY-03-VERIFICATION.md#9-2026-12-25-la10-终端状态与年份边界) 越界时间排在有效时间之后，筛选时列为缺口。命中和时间缺口共用每页限额，缺口排在命中后。会话按更新时间倒序，同时间按 ID 升序，发布新版后原页顺序不变，逐项读回固定版本，换版或收窄许可后拒绝续页。[LA11](evidence/QRY-03-VERIFICATION.md#22-2026-12-25-la11-引号转义复验) 发布新版后按原版拼页，顺序和字节范围一致，指令未执行，跨块转义空白未绕过检查 | 每页仍全扫，待评估大库性能。补 SYN-03 选主前后对照及正式候选验收 |
-| [QRY-04](ACCEPTANCE-MATRIX.md#qry-04) | 获准返回的历史内容 | RPC | 部分实现 | 受阻 | [跨项目检索开发验证](evidence/QRY-03-VERIFICATION.md#30-2026-12-28-双项目断源与撤权)覆盖 macOS 明文 Local 双项目断源、固定翻页、独立附件和逐项撤权。[授权共存与来源失联](evidence/QRY-03-VERIFICATION.md#31-2026-12-28-授权共存与来源失联)补验授权顺序与无关来源缺失。[完整分页与判同](evidence/QRY-03-VERIFICATION.md#32-2026-12-28-请求内复用与完整分页)覆盖长 ID 与异目录来源。[双来源聚合与缺失引用](evidence/QRY-03-VERIFICATION.md#33-2026-12-28-双来源聚合与缺失引用)核对双端同版位置、逐版附件与撤权。[续页帧与受限读取](evidence/QRY-03-VERIFICATION.md#34-2026-12-28-续页帧与受限读取)复验长请求和失败输出。[单组超限](evidence/QRY-03-VERIFICATION.md#35-2026-12-28-不可拆分结果超限)双端拒绝部分返回。[多来源确认帧](evidence/QRY-03-VERIFICATION.md#36-2026-12-29-多来源确认帧)复核超限不替换待答。[发布头复核](evidence/QRY-03-VERIFICATION.md#37-2026-12-29-按来源复核发布头)覆盖逐来源检查与交付前总检。[同请求复用](evidence/QRY-03-VERIFICATION.md#38-2026-12-29-同请求权限与最新快照复用)核对权限与清单读取次数。[受限视图](evidence/QRY-03-VERIFICATION.md#39-2026-12-29-受限视图发布头复核)补验发布头计数。 [固定快照搜索](evidence/QRY-02-VERIFICATION.md#逐项实测)撤权、重授与锁库后旧游标拒读 · [QRY-04-02 加密 Local](evidence/CFG-03-VERIFICATION.md)锁定后旧句柄、附件、续页拒读，冻结可撤销本机许可。[LV01 macOS](evidence/QRY-04-VERIFICATION.md#lv01-macos-2026-12-25)、[补证](evidence/QRY-01-VERIFICATION.md#lv01-macos-许可与发布锁)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[续页范围复验](evidence/QRY-04-VERIFICATION.md#14-2026-12-25-续页范围复验)、[许可隔离复验](evidence/QRY-04-VERIFICATION.md#13-2026-12-25-rpc-许可隔离)、[数据 RPC v1](evidence/QRY-04-VERIFICATION.md#12-2026-12-25-local-rpc-v1) 配置令牌、跨项目、撤权及重新授权后的旧游标均拒绝。[跨项目单答复复验](evidence/QRY-04-VERIFICATION.md#11-2026-12-25-跨项目单答复复验) B 取消或暂缓不影响 A。[双答复复验](evidence/QRY-04-VERIFICATION.md#10-2026-12-25-双答复复验) 旧答复重放未取得许可，列表拒读。[联合确认与断源复验](evidence/QRY-04-VERIFICATION.md#9-2026-12-25-联合确认与断源复验) 撤权和旧游标拒绝复验通过。[正式配置断源读回](evidence/QRY-04-VERIFICATION.md#8-2026-12-25-正式配置断源读回) QRY-04-01 跨项目 Thread、项目过滤、原始附件、设备字段不符、配置冲突及许可权限过宽均拒读。跨进程撤权后列表、正文和续页拒绝，重新授权后正文恢复，旧列表及内容游标仍拒绝。拒绝响应无 data、results。 [LA12 目标复验](evidence/QRY-04-VERIFICATION.md#7-2026-12-25-la12-目标复验) 逐帧授权与方法拒绝复验通过。[LA12 QRY-04-01](evidence/QRY-04-VERIFICATION.md#6-2026-12-25-la12) 错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。[LA09](evidence/QRY-04-VERIFICATION.md#2-2026-12-25-la09) 单项目 Local 拒绝跨项目 ID，撤权后目录、旧句柄、附件和续页均拒绝。[列举中撤权或发布引用变化](evidence/QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)均拒绝返回。[主线撤权复验](evidence/QRY-04-VERIFICATION.md#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](evidence/QRY-04-VERIFICATION.md#4-2026-12-25-la09-独立撤销线程授权)。[新旧配置并存时拒读旧快照](evidence/QRY-04-VERIFICATION.md#5-2026-12-25-la09-配置隔离) | 补独立模型授权和模型实际输入检查 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [QRY-01](READINESS-QUERY.md#qry-01) | 离线归档项目 | 部分实现 | 受阻 | 断源读取后交叉核对项目归档、解除归档和原生线程标记，不能用恢复线程代替查阅。 |
+| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | 对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
+| [QRY-03](READINESS-QUERY.md#qry-03) | 固定版本的历史页 | 部分实现 | 受阻 | 按记录位置核对页间完整性和重复，跨版本、长内容及旧游标失效分别判定。 |
+| [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | 比较授权清单、工具实际交付和模型首个请求。共同历史、漏交付、撤权无泄露分别取证，本人阅读不能代替模型授权。 |
 
 ### MED 媒体与附件
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [MED-01](ACCEPTANCE-MATRIX.md#med-01) | 备份中的关联资源 | Core | 部分实现 | 受阻 | [Git 发布整合](evidence/MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合) · [旧快照兼容复验](evidence/MED-01-VERIFICATION.md#14-2026-12-26-旧快照兼容) · [Mac 正式 Local 媒体](evidence/MED-01-VERIFICATION.md#10-2026-12-26-local-媒体往返)及[加密与锁定复验](evidence/MED-01-VERIFICATION.md#11-2026-12-26-加密整合)，外置、内嵌、缺失、拒权及损坏对照，预览和发布均支持[跨轮定位](evidence/MED-01-VERIFICATION.md#12-2026-12-26-跨轮定位)，生成图和工具附件为 Core 合成。 [LV01 macOS](evidence/MED-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[MED-01-01～03 资源读回](evidence/MED-01-VERIFICATION.md#7-2026-12-24-med01a-查询整合复验)覆盖离线按位置读图、逐引用缺口、确认缺失的 404 标记与遮盖副本重开。[Linux Core 预览](evidence/MED-01-VERIFICATION.md#8-2026-12-25-la06-内嵌媒体预览)5 处图片与 3 处工具附件归属、8 处缺口及非法引用拒绝。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖内嵌及外置图片越权排除与换图失效 | 补真实工具与生成图、压缩协议及跨端发布读取 |
-| [MED-02](ACCEPTANCE-MATRIX.md#med-02) | 会话中的可用附件 | Codex | 部分实现 | 受阻 | [发布身份与逐轮来源](evidence/RST-04-VERIFICATION.md#12-2026-12-27-发布身份与逐轮来源) 原图及 404 所在轮次的来源与 A 有效首轮一致，撤销轮 ID 不存在 · [Mac 连续换机与三后端整合](evidence/RST-04-VERIFICATION.md#11-2026-12-27-三后端整合) 原图与已标记 404 随两次正式恢复进入回环输入，工具调用与结果配对，撤销轮未出现 · [Git 发布整合](evidence/MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合) · [旧快照兼容复验](evidence/MED-01-VERIFICATION.md#14-2026-12-26-旧快照兼容) · [混合项目复验](evidence/MED-01-VERIFICATION.md#13-2026-12-26-项目恢复整合) · [Mac 正式 Local 媒体](evidence/MED-01-VERIFICATION.md#10-2026-12-26-local-媒体往返)及[加密与锁定复验](evidence/MED-01-VERIFICATION.md#11-2026-12-26-加密整合)，Fork、Revert 后断源恢复，重启回环核对图片及 404 顺序与内容。 [MED-02-01 K07](evidence/MED-02-VERIFICATION.md#5-2026-12-24-k07-历史判定整合复验) 通过合成有效轮次映射、已标记 404 原位恢复及模拟目标重开核验 | 补真实模型、其他工具、压缩转换与同步回传 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [MED-01](READINESS-MEDIA.md#med-01) | 备份中的关联资源 | 部分实现 | 受阻 | 核对真实附件位置与内容、备份时已丢失的原图和正文路径隔离。 |
+| [MED-02](READINESS-MEDIA.md#med-02) | 会话中的可用附件 | 部分实现 | 受阻 | 在接收宿主逐轮核对附件，归档后损坏不能降级成原图缺失占位。 |
 
 ### SEC 敏感信息与数据保护
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [SEC-01](ACCEPTANCE-MATRIX.md#sec-01) | 敏感风险摘要 | RPC | 部分实现 | 受阻 | [Mac 内容和输出路径变更拒写](evidence/SEC-03-VERIFICATION.md#2-2026-12-27-mac-开发验证) · [macOS 开发复验](evidence/BKP-02-VERIFICATION.md#30-2026-12-26-有效历史) 合成风险计数、取消、授权失效与跳过隔离。[LV01 macOS](evidence/SEC-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[SEC-01-01 扫描层复验](evidence/SEC-01-VERIFICATION.md#3-2026-12-24-b05-主线复验)覆盖分类计数、展示权限与未检查范围。[SEC-01-01、02 公开接口复验](evidence/SEC-01-VERIFICATION.md#10-2026-12-24-sec01a-遮盖规则整合复验)覆盖两类目标的模拟取消、重复标识拒绝、授权失效、依赖跳过与独立项继续。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖风险摘要、独立项继续及旧答复失效 | 待补双平台 Backup、独立导出及 Sync 的明文与加密写入、确认失效、取消和失败保护，核对提示、日志与 Skill 输出 |
-| [SEC-02](ACCEPTANCE-MATRIX.md#sec-02) | 仅供查询的遮盖副本 | Core | 部分实现 | 受阻 | [同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[SEC-02-04 遮盖版拒绝同步引入](evidence/SYN-01-VERIFICATION.md#first-local) 限 macOS Local。[Mac 压缩分支及真实继承遮盖包](evidence/SEC-03-VERIFICATION.md#3-2026-12-27-同版及断源补证) · [Mac 双格式原始字节及遮盖包拒写](evidence/SEC-03-VERIFICATION.md#2-2026-12-27-mac-开发验证) · [Mac 单会话包](evidence/SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) · [macOS 开发复验](evidence/BKP-02-VERIFICATION.md#30-2026-12-26-有效历史) 原始条目的 3、6、6 字节遮盖。[LV01 macOS](evidence/SEC-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[LA08 双平台 CLI 复验](evidence/SEC-02-VERIFICATION.md#23-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/SEC-02-VERIFICATION.md#19-2026-12-25-la08-linux-列表整合) 遮盖副本仅供查询。 [SEC-02-01、03 发布日志整合复验](evidence/SEC-02-VERIFICATION.md#9-2026-12-24-b06-发布日志整合复验)覆盖默认等字节遮盖、跨片及越界重叠跳过、独立读回、查询降级及模拟恢复拒绝。[LA07 组合复验](evidence/SEC-01-VERIFICATION.md#13-2026-12-25-la07-组合复验)覆盖复用版本用途、正文、消息索引、命令输出与 JSON 转义字节对照 | Linux 官方宿主未验。[Local CLI](evidence/ENT-01-VERIFICATION.md#8-2026-12-24-b16-本地命令)已验证遮盖计数和仅查询提示。待补双平台独立包、加密存储、历史分支及继承和跨平台项目级 Sync |
-| [SEC-03](ACCEPTANCE-MATRIX.md#sec-03) | 已授权的原文版本 | Core | 部分实现 | 受阻 | [同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[SEC-03-01 明文及加密目标原文确认](evidence/SYN-01-VERIFICATION.md#first-local) 限 macOS Local。[SEC-03-05 两顺序与同库再发布](evidence/CFG-03-VERIFICATION.md#逐格核对)、[冻结版双端专项 14/16，原文后遮盖默认失败](evidence/SEC-03-VERIFICATION.md#冻结版失败与修正范围) · [8ecf488 Mac 开发双顺序恢复与实际续聊](evidence/SEC-03-VERIFICATION.md#3-2026-12-27-同版及断源补证) · [Mac 同版两序复用及模型风险拒写](evidence/SEC-03-VERIFICATION.md#2-2026-12-27-mac-开发验证) · [M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 标题风险三端 24/24，正文风险原文可读但拒写模型 · [加密整合复验](evidence/RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) · [新版回执](evidence/RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · 遮盖与独立项分开处理。 [Mac 项目恢复](evidence/RST-01-VERIFICATION.md#2-2026-12-26-mac-开发轮次) · 新版遮盖不取旧原文。 [正式 Local 单线程补测](evidence/RST-04-VERIFICATION.md) · [原文与默认项目许可隔离](evidence/RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)，CLI 和数据 RPC 补证 | 补最终四组、跨平台 Sync 和 Skill |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [SEC-01](READINESS-SECURITY.md#sec-01) | 敏感风险摘要 | 部分实现 | 受阻 | 区分历史中的合成敏感值与运行凭证，核对风险摘要、取消后目标和所有输出。 |
+| [SEC-02](READINESS-SECURITY.md#sec-02) | 仅供查询的遮盖副本 | 部分实现 | 受阻 | 对照原始字节、封存结果和协调基线，分别验证零命中、实际遮盖和转换失败。 |
+| [SEC-03](READINESS-SECURITY.md#sec-03) | 已授权的原文版本 | 部分实现 | 受阻 | 逐次核对明确授权的内容与目标，拒绝无权原文和旧版替代。 |
 
 ### REL 可靠性与兼容性
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [REL-01](ACCEPTANCE-MATRIX.md#rel-01) | 操作完成结论 | RPC | 部分实现 | 受阻 | [Mac CLI](evidence/REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验) 无变化复用，拒读不认删除。[LV01 macOS](evidence/REL-01-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[续页范围复验](evidence/REL-01-VERIFICATION.md#17-2026-12-25-续页范围复验)、[许可隔离复验](evidence/REL-01-VERIFICATION.md#16-2026-12-25-rpc-许可隔离)、[数据 RPC v1](evidence/REL-01-VERIFICATION.md#15-2026-12-25-local-rpc-v1) 取消与全部跳过不发布，部分完成可查回执，丢失响应后只查批次。[macOS 原生候选包](evidence/REL-01-VERIFICATION.md#14-2026-12-25-许可提示复验) 部分成功、全跳过和无变化重试通过。[LA08 双平台 CLI 复验](evidence/REL-01-VERIFICATION.md#12-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/REL-01-VERIFICATION.md#8-2026-12-25-la08-linux-列表整合) 部分完成非零、全部跳过不发布。 | Linux 官方宿主未验。核对实际变更、返回状态及无额外续聊 |
-| [REL-02](ACCEPTANCE-MATRIX.md#rel-02) | 中断后的最终结果 | Core | 部分实现 | 受阻 | [同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[REL-02-01 首次同步丢回执与接收前停写](evidence/SYN-01-VERIFICATION.md#receive-retry) 限 macOS Local。[单项目查询限制](evidence/REL-02-VERIFICATION.md#23-2026-12-27-单项目查询限制) 根路径单独遮盖时补回执与首次发布一致。[多项目补回执](evidence/REL-02-VERIFICATION.md#22-2026-12-27-local-多项目补回执) 原覆盖快照、查询限制、部分缺口数和单次补帧通过，文证链接已复核。[整合复验](evidence/REL-02-VERIFICATION.md#21-2026-12-27-多项目与远端恢复整合) 加密 Local 批次复用与 Default 恢复、远端范围拒绝及撤权回归通过。[加密远端补证](evidence/REL-02-VERIFICATION.md#20-2026-12-27-加密远端完成记录补证) 记录缺失或错代均停写，第三客户端拒绝恢复，修复后仅补一帧，独立核对两代引用及目录前缀。[Mac CLI](evidence/REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验) 三种存储明密文批次核对、项目重试与续写冻结。[Mac S3](evidence/CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 上传中断、引用竞争、丢响应及原批次查证。[S3 复验](evidence/CFG-01-VERIFICATION.md#s3-探测与正式批次复验-2026-12-27) 正式发布竞争、丢响应及新版后重放旧确认。[M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 已完成、中断和缺目录混合重试，续写项冻结 · [Mac Git 复验](evidence/CFG-01-VERIFICATION.md#git-批次与匿名探测复验-2026-12-26) 竞争拒绝、分支删除、丢回执与引用保留。[迟到发布复验](evidence/CFG-01-VERIFICATION.md#git-迟到发布复验-2026-12-27)区分准备与可能在途，迟到成功复用原回执。仅确认未发布后重算，证据不足继续停写。[来源推进后单项续办](evidence/RST-03-VERIFICATION.md#3-2026-12-26-来源推进复验) · [LV01 macOS](evidence/REL-02-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[LA08 双平台 CLI 复验](evidence/REL-02-VERIFICATION.md#18-2026-12-25-la08-双平台复验)、[Linux eced720 历史轮次](evidence/REL-02-VERIFICATION.md#14-2026-12-25-la08-linux-列表整合) 丢回执先核批次。 [REL-02-01 发布日志](evidence/REL-02-VERIFICATION.md#7-2026-12-24-f08-媒体恢复整合复验)通过合成批次复用、暂停、截断和损坏验证。[REL-02-02](evidence/REL-02-VERIFICATION.md#2-2026-12-24-f02) 早期仅有隔离设施，当轮仅补单线程重试，项目混合重试见 M1 正式验收 | Git、S3 专项暂缓。Local 路径补发布中断，断网重启核对批次、发布次数、已写边界、两端基线及候选可见性 |
-| [REL-03](ACCEPTANCE-MATRIX.md#rel-03) | 版本支持范围 | Core | 部分实现 | 受阻 | [Mac CLI](evidence/REL-02-VERIFICATION.md#19-2026-12-27-三种存储批次复验) 旧记录可读，未知格式拒写。[旧快照兼容复验](evidence/MED-01-VERIFICATION.md#14-2026-12-26-旧快照兼容) · [LV01 macOS](evidence/REL-03-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[REL-03-01 LA03](evidence/REL-03-VERIFICATION.md#6-2026-12-25-la03-主线整合) 跳过无执行位或启动被拒的候选，握手失败不切换宿主，旧宿主拒绝，实验能力缺失、未知结构、重复 ID、跨来源游标和两次读取漂移均不返回部分结果。[REL-03-01 版本复验](evidence/REL-03-VERIFICATION.md#4-2026-12-24-b03-主线复验)覆盖旧段原样读取、未知格式拒绝与缺少方法证据时只读 | 补跨版本实机支持矩阵、恢复与持久基线对照 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [REL-01](READINESS-RELIABILITY.md#rel-01) | 操作完成结论 | 部分实现 | 受阻 | 按实际写入判定局部结果、任务结论及未完成说明，区分产品调用与取证请求。 |
+| [REL-02](READINESS-RELIABILITY.md#rel-02) | 中断后的最终结果 | 部分实现 | 受阻 | 分别在目标注入、关联登记及条件发布前后中断。核对旧版本、回执、重复次数和基线。 |
+| [REL-03](READINESS-RELIABILITY.md#rel-03) | 版本支持范围 | 部分实现 | 受阻 | 对照可读、可恢复、可续聊能力。未知格式须停止写入并保留原件。 |
 
 ### MNT 状态检查与维护
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [MNT-01](ACCEPTANCE-MATRIX.md#mnt-01) | 环境检查报告 | RPC | 部分实现 | 受阻 | [MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读。[MNT-01-01、MNT-01-02](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 通过 doctor 静态报告和只读样本对照，握手仅确认版本下限和连接，客户端开关不证明宿主方法可用 | 补真实配置、非 Unix 自启、宿主授权、inspect 和 repair 预览，核对远端零写入和 Revert 有效轮次 |
-| [MNT-02](ACCEPTANCE-MATRIX.md#mnt-02) | 同步状态与差异 | RPC | 待实现 | 受阻 | 无同步差异及状态汇总 | 核对观察时间、各项计数、重启与切换数据集后的结果 |
-| [MNT-03](ACCEPTANCE-MATRIX.md#mnt-03) | 修复后的会话映射 | Codex | 待实现 | 受阻 | 无唯一目标复核和确认重绑 | 核对预览、目标和重复执行 |
-| [MNT-04](ACCEPTANCE-MATRIX.md#mnt-04) | 容量与限制说明 | RPC | 待实现 | 受阻 | 无容量统计和后端限制报告 | 核对统计范围、配额提示与旧版可读性 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 部分实现 | 受阻 | 未配置存储时检查宿主，比较探测前后原生及仓库状态，无依据时报告未知。 |
+| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 待实现 | 受阻 | 以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
+| [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 待实现 | 受阻 | 真实宿主只重绑已确认的唯一目标，多候选及活动写入时检查未修改。 |
+| [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 待实现 | 受阻 | 区分本机与仓库容量、估算与实测，超限后旧版仍可读。整仓迁移不参与判定。 |
 
 ### AUT 部署与自动化
 
-| 需求编号 | 主输出物 | 主测 | 开发状态 | 验收状态 | 判定依据 | 剩余缺口 |
-|---|---|---|---|---|---|---|
-| [AUT-01](ACCEPTANCE-MATRIX.md#aut-01) | 宿主部署结果 | 宿主 | 部分实现 | 受阻 | [第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [AUT-01-01～03 客户端适配层](evidence/AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验)通过双端模拟、禁用降级和无服务导航 | 接入正式客户端，核对目标设备、可信发布、跨主机拒绝和关闭界面与服务后的宿主独立执行 |
-| [AUT-02](ACCEPTANCE-MATRIX.md#aut-02) | 无人值守任务结果 | CLI | 待实现 | 受阻 | 开发 Skill 未调用业务 CLI，调度原型仅使用合成命令 | 核对任务退出、稳定采集边界和受保护目标 |
-| [AUT-03](ACCEPTANCE-MATRIX.md#aut-03) | 自动保存的有效版本 | Core | 待实现 | 受阻 | 无稳定采集和自动发布路径 | 对照连续运行的发布次数、查询限制、告警与时间 |
+| 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [AUT-01](READINESS-AUTOMATION.md#aut-01) | 宿主部署结果 | 部分实现 | 受阻 | 分别核对真实唤起、复制提示和实际计划建立，不能以适配层模拟代替部署。 |
+| [AUT-02](READINESS-AUTOMATION.md#aut-02) | 无人值守任务结果 | 待实现 | 受阻 | 关闭图形入口后由真实宿主触发，核对暂缓、互斥、执行账户权限及通知丢失。 |
+| [AUT-03](READINESS-AUTOMATION.md#aut-03) | 自动保存的有效版本 | 待实现 | 受阻 | 对照稳定历史截止位置、仅查询副本和重复告警，核实成功时间与协调基线。 |
 
-## 验证记录
+## 持续验证与业务缺口
 
-- 2026-12-26，[Linux ARM64 开发复验](evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)通过，仍待同版双平台复验。
-
-- 2026-12-25，Linux 预置 Local [LA11 第 18 轮](evidence/QRY-03-VERIFICATION.md#18-2026-12-25-la11-列表与阅读复验)整合列表和逐轮导航，两项漏检修复后 Rust 工作区 180 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 30 项通过，不重复计数。正式验收仍受阻。
-- 2026-12-25，Linux 预置 Local [LA11 第 19 轮](evidence/QRY-03-VERIFICATION.md#19-2026-12-25-la11-命令与媒体复验)核对四类原生操作及媒体空白组合。Rust 182 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 32 项通过，正式验收仍受阻。
-- 2026-12-25，Linux 预置 Local [LA11 第 20 轮](evidence/QRY-03-VERIFICATION.md#20-2026-12-25-la11-媒体边界复验)复核三入口说明和载荷边界。Rust 182 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 32 项通过，正式验收仍受阻。
-- 2026-12-25，Linux 预置 Local [LA11 第 21 轮](evidence/QRY-03-VERIFICATION.md#21-2026-12-25-la11-参数空白复验)复核三入口未加引号的参数内空白，载荷拒读，空尾可读。Rust 182 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 32 项通过，正式验收仍受阻。
-- 2026-12-25，Linux 预置 Local [LA11 第 22 轮](evidence/QRY-03-VERIFICATION.md#22-2026-12-25-la11-引号转义复验)复核引号内转义与空白。三个入口拒绝残留载荷，空尾可读。Rust 183 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 33 项通过，正式验收仍受阻。
-
-- 2026-12-25，Linux 预置 Local [LA10 第 20 轮](evidence/QRY-01-VERIFICATION.md#20-2026-12-25-la10-终端状态与年份边界)被测 crates 树 `37671bc3bceb170b743830e9b78bd57c823a2b52`。终端状态与四位年份边界复验通过。Rust 工作区 168 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 52 项通过，不重复计数。正式验收仍受阻。
-
-- 2026-12-25，Linux 预置 Local [LA10 第 19 轮](evidence/QRY-01-VERIFICATION.md#19-2026-12-25-la10-时间过滤与分页)对应 `2d6f00d` 的 crates 树。Rust 工作区 168 项通过、0 失败、2 项忽略，9 个目标零执行。断网复跑 52 项通过，不重复计数。仅覆盖列表及相关读取子集，正式验收仍受阻。
-
-- [B16 本地命令](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验) 使用合成 stdio 与预置授权。返修后专项 5 项，工作区 135 项。只验证同机独立进程，未作产品验收。
-
-- 2026-12-24，[ENT-02-03 复验](evidence/ENT-02-VERIFICATION.md#4-2026-12-24-f06-集成复验)。CLI 6 项通过，正式验收受阻。
-### 2026-12-24 需求与实施核对
-
-以 `fa0f3b2` 和[本轮 CLI 工作树](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)为准。按两段编号比对需求表、矩阵标题、逐项状态和主测层，53 项一一对应。181 个场景编号互异，均能回到所属需求。20 项部分实现均有证据文件和索引条目。编号覆盖不代表业务断言通过，未提升任何正式验收状态。
-
-### 2026-12-25 工程验证
-
-统一任务独审并将跨平台验证移至正式验收（第 1 轮，`REQ=NONE`）。被测提交 `bf7d6eb54af9b7a726ef925e71315abf49d11072`，基线 `d223f8174dc8f6dcafe020a13d55fb64975c0968`。环境为 macOS 26.5.1 arm64、Node.js 22.23.2、pnpm 12.15.0。
-
-- 在独立 Git 索引从基线用 `git apply --cached` 应用 TODO-RULES.md、PR-RULES.md 和 macaron-task-master 三份 V2 补丁，执行 `git diff --exit-code` 与工作区逐文件比对。预期仅修改八个文件，实测八个文件内容一致。`git diff --check` 和 `pnpm check:repo` 通过，检查本地链接 2463 个。推送后用 `git ls-remote origin refs/heads/main refs/heads/codex/governance-v2` 读回，两端提交与上述基线及被测版本一致。
-- `codex review -` 首次因临时 CODEX_HOME 未登录而中止，改用本机标准 CLI 重跑通过。规则与模板均要求所有派工任务独审，未发现按等级免审的路径。开发默认单平台，因平台特有行为需提前验证的例外须说明理由，正式验收集中核对多平台证据。本轮仅静态核对治理规则，未实际派工或执行跨平台验收。产品测试 0 项，无对应业务场景。
-
-### 2026-12-24 工程验证
-
-以下三项据已合并 PR 正文和对应提交的测试补录，无独立业务场景。本轮未重演历史故障，未列出的环境参数未核验。
-
-- [#2](https://github.com/thundax-lyp/macaron/pull/2) 962d9ff，macOS 工作区和干净导出。在 crates/ 运行 cargo check --locked --workspace --all-targets 和 cargo test --locked --workspace，集成测试 5 项通过，三包单测和两库文档测试均为 0。cargo tree --locked --workspace 确认 CLI 与服务分别直依赖 Core，Core 当时无依赖。[CLI](../../crates/macaron-cli/tests/version.rs) 和[服务](../../crates/macaron-app-server/tests/version.rs) 分别输出 macaron 和 macaron-app-server 的 0.1.0-dev 版本行。非法命令退出 2、标准输出为空，隔离 CODEX_HOME 样本未变，临时目录已清理。未验证业务 RPC。
-- [#3](https://github.com/thundax-lyp/macaron/pull/3) 160d095，Node 22.23.2、pnpm 12.15.0，临时 CODEX_HOME。根目录 pnpm install --frozen-lockfile 后 pnpm run test:ts 由[测试脚本](../../scripts/tests/typescript.mjs)发现三包各 1 项。逐包加入 assert.fail 探针，指定 smoke 单项退出 0，指定探针单项退出 1。三次根测试均发现 4 项、退出 1。删除探针后核对目录、TAP 和退出码，根重跑 3/3。仅覆盖入口加载和失败传播，当时 tsc 仅检查 src。
-- [#4](https://github.com/thundax-lyp/macaron/pull/4) b41420c，Darwin arm64、rustc 1.99.1、pnpm 12.15.0，临时 CODEX_HOME 与合成内存数据。在 crates/ 执行 cargo test --locked -p macaron-core --test contracts，[契约测试](../../crates/macaron-core/tests/contracts.rs) 4/4。a 重复两轮仅一次注入并读回 new，未选 b 保留 keep 和 old，c 缺目标返回原因。缺版本零注入，丢回执两次未知、一次注入，独立读回 payload。未知动作拒绝，续聊失败保留归档核验。pnpm check:rust 首次发现冗余 clone，修正后通过，pnpm test:rust 9 项通过、4 组零测试。未验证真实传输或跨进程恢复。
-
-[隔离设施](evidence/REL-02-VERIFICATION.md)、[Provider 与 doctor](evidence/MNT-01-VERIFICATION.md)、[内存存储](evidence/CFG-01-VERIFICATION.md)和[本地存储](evidence/BKP-01-VERIFICATION.md#6-2026-12-24-b02-目录链接复验)分别记录适用场景与产品缺口。
-
-### 历史骨架基线 915e548
-
-- Darwin arm64，macaron-cli 0.1.0-dev，Cargo 1.99.1。在 crates/ 执行 `cargo test --locked --offline -p macaron-cli`，长选项帮助与版本返回成功，未知命令退出 2，符合预期。集成测试 2 项通过，单元测试 0 项。
-- 同一环境，Node.js 22.23.2、pnpm 12.15.0。根目录执行 `pnpm run ci`，工程检查及构建通过。检查脚本测试 12 项通过，三个 TypeScript 包均为零测试。结果仅覆盖本地开发骨架。
-
-### 持续验证与业务缺口
-
-- [B09 离线读取](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)依赖可信目录提供版本摘要、实时授权、锁状态及采集缺口。[CLI 同机断源复验](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)已覆盖离线终端展示与样本文件不变。仍缺真实解锁、跨设备撤权传播和运行环境保护验证。
+- [B09 离线读取](evidence/QRY-01-VERIFICATION.md#3-2026-12-24-b09-身份复验)依赖可信目录提供版本摘要、实时授权及采集缺口。[CLI 同机断源复验](evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)已覆盖离线终端展示与样本文件不变。仍缺跨设备撤权传播和运行环境保护验证。
 
 - [K06 凭证页](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)依赖可信本机交接和有界回调。[CLI 与临时页开发验证](evidence/CFG-02-VERIFICATION.md#5-2026-12-26-整合主线复验)使用隔离浏览器和内存库，真实桌面提示、自动开页回退与宿主日志仍须实测。
 
@@ -246,12 +248,12 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 - [B03 分段](evidence/BKP-02-VERIFICATION.md#10-2026-12-24-b03-主线复验)只接受完整历史，未识别的查询事件报告不完整。方法证据为模拟输入，未验证原生恢复。
 - [B01 采集](evidence/BKP-02-VERIFICATION.md#6-2026-12-24-b01-采集复核)实机仅探测隔离空项目列表。分页双向一致仍无法排除共同漏项，不能推断删除。非 Unix 自启未支持。
 
-- [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](COMPATIBILITY-TESTS.md#执行分层与发布判定)，尚未接入。远端结果按各 PR 的 Checks 单独核对。
-- [用户验收](../10-requirements/ACCEPTANCE.md)与[验收矩阵](ACCEPTANCE-MATRIX.md)中的完整业务验证尚未执行，已有 Core、CLI 和本机服务的分层证据，尚未通过 Sync App Server 业务 RPC 的正式验收。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
+- [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](#兼容性与发布范围)，尚未接入。远端结果按各 PR 的 Checks 单独核对。
+- [用户验收](../10-requirements/REQUIREMENTS.md#两条基础路径)与[验收分册](INDEX.md)中的完整业务验证尚未执行，已有 Core、CLI 和本机服务的分层证据，尚未通过 Sync App Server 业务 RPC 的正式验收。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
 
 ## 原型证据与产品验收缺口
 
-以下为独立原型或宿主样本的观察。对应的[集成测试](INTEGRATION-TESTS.md)均待使用产品执行。
+以下为独立原型或宿主样本的观察。对应的[取证场景](INDEX.md#历史场景)均待使用产品执行。
 
 | 已观察到的行为 | 产品仍须验证 |
 |---|---|

@@ -1,6 +1,6 @@
 # SYN-03 恢复前汇总多来源候选并排除越权版本
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-syn-03) · [验收矩阵](../ACCEPTANCE-MATRIX.md#syn-03) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-syn-03) · [验收分册](../READINESS-SYNC.md#syn-03) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,10 +8,10 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
-| [SYN-03-01](../ACCEPTANCE-MATRIX.md#syn-03-01) | 空白目标 | 受阻 | 三来源四项目、共享项目两个会话 | Restore 执行与 Sync 发布 |
-| [SYN-03-02](../ACCEPTANCE-MATRIX.md#syn-03-02) | 固定或默认范围 | 受阻 | 项目、设备、快照和批次限定，见[部分批次](#部分批次) | 执行读回 |
-| [SYN-03-03](../ACCEPTANCE-MATRIX.md#syn-03-03) | 同一会话分叉 | 受阻 | 每会话三版，一处待选择标记 | 选主次数、跨设备独立决定 |
-| [SEL-03-02](../ACCEPTANCE-MATRIX.md#sel-03-02)、[SEL-03-03](../ACCEPTANCE-MATRIX.md#sel-03-03) | 来源策略复用 | 受阻 | 临时来源去重与越权拒绝 | 正式 Sync，含本机与重名对照 |
+| <a id="sample-syn-03-01"></a>[SYN-03-01](../READINESS-SYNC.md#old-syn-03-01) | 空白目标 | 受阻 | 三来源四项目、共享项目两个会话 | Restore 执行与 Sync 发布 |
+| <a id="sample-syn-03-02"></a>[SYN-03-02](../READINESS-SYNC.md#old-syn-03-02) | 固定或默认范围 | 受阻 | 项目、设备、快照和批次限定，见[部分批次](#部分批次) | 执行读回 |
+| <a id="sample-syn-03-03"></a>[SYN-03-03](../READINESS-SYNC.md#old-syn-03-03) | 同一会话分叉 | 受阻 | 每会话三版，一处待选择标记 | 选主次数、跨设备独立决定 |
+| <a id="sample-sel-03-02"></a><a id="sample-sel-03-03"></a>[SEL-03-02](../READINESS-SELECTION.md#old-sel-03-02)、[SEL-03-03](../READINESS-SELECTION.md#old-sel-03-03) | 来源策略复用 | 受阻 | 临时来源去重与越权拒绝 | 正式 Sync，含本机与重名对照 |
 
 <a id="开发验证"></a>
 ## 2. 2026-12-29 开发验证

@@ -1,6 +1,6 @@
 # BKP-02 备份完整性结论验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收矩阵](../ACCEPTANCE-MATRIX.md#bkp-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收分册](../READINESS-BACKUP.md#bkp-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,7 +8,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| BKP-02-01、BKP-02-02 | macOS arm64 Local | 受阻 | [有效历史](#30-2026-12-26-有效历史) 开发断言通过 | [合成压缩来源与重复图片](#31-2026-12-26-压缩归档样本)已补，产品压缩包导入、真实媒体联验及跨平台验收未覆盖 |
+| <a id="sample-bkp-02-01"></a><a id="sample-bkp-02-02"></a>BKP-02-01、BKP-02-02 | macOS arm64 Local | 受阻 | [有效历史](#30-2026-12-26-有效历史) 开发断言通过 | [合成压缩来源与重复图片](#31-2026-12-26-压缩归档样本)已补，产品压缩包导入、真实媒体联验及跨平台验收未覆盖 |
 | BKP-02-01 | macOS 正式 Local CLI 同机子集 | 通过 | [联合确认与断源复验](#29-2026-12-25-联合确认与断源复验) 配置冲突和必需段损坏拒绝复验通过。[正式配置断源读回](#28-2026-12-25-正式配置断源读回) | 补其他存储后端、资源复用与恢复 |
 | BKP-02-01 | macOS arm64 正式配置 Local CLI | 受阻 | [6b22799 双平台复验](#27-2026-12-25-la08-双平台复验)、[回执用途](#26-2026-12-25-la08-回执用途)、[连续取回](#25-2026-12-25-la08-连续取回)、[离线核实](#24-2026-12-25-la08-离线核实)、[首发暂存](#22-2026-12-25-la08-首发暂存)、[列表整合](#21-2026-12-25-la08-列表整合)、[失败重试](#19-2026-12-25-la08-失败重试)、[原确认复验](#18-2026-12-25-la08-原确认复验)、[LA08](#17-2026-12-25-la08-macos) 必需段损坏拒绝，本层通过 | 完整故障矩阵与恢复未验 |
 | BKP-02-01 | Linux x86_64 合成 stdio、真实 Local CLI | 受阻 | [6b22799 双平台复验](#27-2026-12-25-la08-双平台复验)、[c1d4bc2 历史补验](#linux-c1d4bc2-历史补验)、[eced720](#23-2026-12-25-la08-linux-列表整合)、[4f5bed2](#20-2026-12-25-la08-linux) 必需段损坏拒绝，本层通过 | 官方宿主未验。完整故障矩阵与恢复未验 |
@@ -170,7 +170,7 @@ BKP-02-02 在 Linux x86_64、合成 M1 History 与 Memory 上补验。构建摘�
 
 ### 版本与验证条件
 
-[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01) / TEST-35，Linux x86_64，Rust 1.99.1，pnpm 12.15.0。原 [LA09 组合故障](QRY-01-VERIFICATION.md#la09-bkp-02-01)先损坏消息索引。本轮在 31e7893 合入 875bec1 后的 f94f075 上仅修改 [CLI 测试](../../../crates/macaron-cli/tests/archive.rs)，最终 crates Git 树为 `54602a6aa8565221461ab29a708574150c40595a`。沿用[合成样本与预置许可](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖。
+[BKP-02-01](../READINESS-BACKUP.md#old-bkp-02-01) / TEST-35，Linux x86_64，Rust 1.99.1，pnpm 12.15.0。原 [LA09 组合故障](QRY-01-VERIFICATION.md#la09-bkp-02-01)先损坏消息索引。本轮在 31e7893 合入 875bec1 后的 f94f075 上仅修改 [CLI 测试](../../../crates/macaron-cli/tests/archive.rs)，最终 crates Git 树为 `54602a6aa8565221461ab29a708574150c40595a`。沿用[合成样本与预置许可](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖。
 
 ### 执行与复跑
 
@@ -217,7 +217,7 @@ BKP-02-02，沿用上轮 macOS 与隔离样本。f11efa1 加入 invalid_first_pa
 
 ## 17. 2026-12-25 LA08 macOS
 
-[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01)，本机单项目明文 Local，默认遮盖。按归档索引首段摘要独立定位对象，去掉第一个字节。再次备份退出 1，不返回确认，损坏现场和全部引用逐字节不变。还原原段后才继续部分发布。 预期与实测一致，本层通过。完整故障矩阵与恢复未验，Linux 待同提交复验，正式验收受阻。
+[BKP-02-01](../READINESS-BACKUP.md#old-bkp-02-01)，本机单项目明文 Local，默认遮盖。按归档索引首段摘要独立定位对象，去掉第一个字节。再次备份退出 1，不返回确认，损坏现场和全部引用逐字节不变。还原原段后才继续部分发布。 预期与实测一致，本层通过。完整故障矩阵与恢复未验，Linux 待同提交复验，正式验收受阻。
 
 [同轮构建、输入、命令、实机与合成样本、测试数和独立读回摘要](BKP-01-VERIFICATION.md#15-2026-12-25-la08-macos)，各场景共用同一组进程，不重复计数。
 
@@ -231,7 +231,7 @@ BKP-02-01 沿用[前轮](#18-2026-12-25-la08-原确认复验)样本和断言，m
 
 ## 20. 2026-12-25 LA08 Linux
 
-[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01)，据 E 回传的 4f5bed2 脱敏实测记录。按索引中的对象摘要定位必需 Segment，截去首字节，预期拒绝且不推进。实测退出 1，无确认项，损坏后的目标文件集合与全部字节不变。恢复原段后再测后续发布。 与[macOS 同版用例](#19-2026-12-25-la08-失败重试)核对，指定断言在各自来源条件下通过。Linux 官方宿主未验证，正式验收受阻。
+[BKP-02-01](../READINESS-BACKUP.md#old-bkp-02-01)，据 E 回传的 4f5bed2 脱敏实测记录。按索引中的对象摘要定位必需 Segment，截去首字节，预期拒绝且不推进。实测退出 1，无确认项，损坏后的目标文件集合与全部字节不变。恢复原段后再测后续发布。 与[macOS 同版用例](#19-2026-12-25-la08-失败重试)核对，指定断言在各自来源条件下通过。Linux 官方宿主未验证，正式验收受阻。
 
 [Linux 同轮环境、样本、命令、测试数、权限与锁、独立读回摘要](BKP-01-VERIFICATION.md#18-2026-12-25-la08-linux)。各场景共用同组测试，计数不累加。
 
@@ -324,11 +324,11 @@ BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒�
 
 ### 检查与缺口
 
-根目录 `pnpm run ci` 含 check:repo、check:rust、build:rust、test:rust，退出 0。按 Rust 结果行含子进程合计 221 通过、0 失败、8 忽略，5 个零测试目标。初跑未指定浏览器跳过 1 项，设置 MACARON_HEADLESS_SHELL 后复跑 Web 17、App 9、启动器 6 全通过。LA03_CODEX 指定上述二进制，首次直接运行 projects 全部 ignored，5 通过，独立执行子进程 publication::reopen 因缺 LA08_SAMPLE 失败。由 bind_local 传参启动该子进程成功。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`，5 通过，另有读回子进程 1 通过。LA12_CLI 指向本轮 debug 构建，`cargo test --locked -p macaron-app-server --test local -- --ignored` 1 通过。未单独启动生命周期子进程。Linux、Windows 预期同 [UT-08、09、12、13](../UNIT-TESTS.md#历史资源与保存表示)，本轮未运行。四项需求仍为部分实现、正式验收受阻。
+根目录 `pnpm run ci` 含 check:repo、check:rust、build:rust、test:rust，退出 0。按 Rust 结果行含子进程合计 221 通过、0 失败、8 忽略，5 个零测试目标。初跑未指定浏览器跳过 1 项，设置 MACARON_HEADLESS_SHELL 后复跑 Web 17、App 9、启动器 6 全通过。LA03_CODEX 指定上述二进制，首次直接运行 projects 全部 ignored，5 通过，独立执行子进程 publication::reopen 因缺 LA08_SAMPLE 失败。由 bind_local 传参启动该子进程成功。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`，5 通过，另有读回子进程 1 通过。LA12_CLI 指向本轮 debug 构建，`cargo test --locked -p macaron-app-server --test local -- --ignored` 1 通过。未单独启动生命周期子进程。Linux、Windows 预期同 [Local 组合用例](../../../crates/macaron-core/tests/backup/effective.rs)的历史复用、消息定位、完整性与遮盖对照，本轮未运行。四项需求仍为部分实现、正式验收受阻。
 
 ## 31. 2026-12-26 压缩归档样本
 
-[TEST-12 第 1 步](../INTEGRATION-TESTS.md#test-12-复杂原生历史恢复)的独立归档样本，限 BKP-02-02 和 BKP-02-01 的 Core 开发断言。第 30 轮未做压缩归档对照。本轮以 `575a6b2fb68af65cb329ead33afa0fe66423eb05` 加 [effective.rs](../../../crates/macaron-core/tests/backup/effective.rs) 新用例及测试依赖复验，测试文件 SHA-256 `62a19dafade86f662ec0f3bac1511ea875c769a95f30071e5462fb1068f78dab`。环境、隔离和 CLI 构建摘要同第 30 轮。仅增加 flate2 开发依赖，沿用锁定的 1.1.11，无生产代码变化。
+[TEST-12 第 1 步](../READINESS-RESTORE.md#test-12)的独立归档样本，限 BKP-02-02 和 BKP-02-01 的 Core 开发断言。第 30 轮未做压缩归档对照。本轮以 `575a6b2fb68af65cb329ead33afa0fe66423eb05` 加 [effective.rs](../../../crates/macaron-core/tests/backup/effective.rs) 新用例及测试依赖复验，测试文件 SHA-256 `62a19dafade86f662ec0f3bac1511ea875c769a95f30071e5462fb1068f78dab`。环境、隔离和 CLI 构建摘要同第 30 轮。仅增加 flate2 开发依赖，沿用锁定的 1.1.11，无生产代码变化。
 
 ### 样本与边界
 

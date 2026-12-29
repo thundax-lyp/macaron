@@ -1,6 +1,6 @@
 # QRY-01 离线归档项目验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#qry-归档与历史查询) · [验收矩阵](../ACCEPTANCE-MATRIX.md#qry-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#qry-归档与历史查询) · [验收分册](../READINESS-QUERY.md#qry-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,9 +8,9 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| QRY-01-02 | macOS 正式 Local 数据 RPC v1 子集 | 通过 | [续页范围复验](#38-2026-12-25-续页范围复验)、[许可隔离复验](#37-2026-12-25-rpc-许可隔离)、[独立客户端](#36-2026-12-25-local-rpc-v1) 断源列出两版，每版仅含授权会话，正文和图片摘要与样本一致。 | 加密解锁、默认跳过和显式恢复 |
+| <a id="sample-qry-01-02"></a>QRY-01-02 | macOS 正式 Local 数据 RPC v1 子集 | 通过 | [续页范围复验](#38-2026-12-25-续页范围复验)、[许可隔离复验](#37-2026-12-25-rpc-许可隔离)、[独立客户端](#36-2026-12-25-local-rpc-v1) 断源列出两版，每版仅含授权会话，正文和图片摘要与样本一致。 | 加密解锁、默认跳过和显式恢复 |
 | QRY-01-02 | macOS 正式 Local CLI 同机子集 | 通过 | [联合确认与断源复验](#35-2026-12-25-联合确认与断源复验) 独立观测宿主启动和请求增量均为 0。[正式配置断源读回](#34-2026-12-25-正式配置断源读回) | 补加密解锁、默认跳过和显式恢复 |
-| QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
+| <a id="sample-qry-01-01"></a>QRY-01-01 | 项目归档 | 受阻 | 未执行 | 对照默认跳过与显式恢复 |
 | QRY-01-02 | macOS Local | 受阻 | [B09 身份复验](#3-2026-12-24-b09-身份复验)通过 | 补 RPC 与终端断网、真实授权解锁和运行环境对照 |
 | QRY-01-02 | Darwin arm64，Local，CLI | 受阻 | [B16 返修复验](#5-2026-12-24-b16-返修复验)派生索引缺失时提示降级，必需段缺失和越权均拒绝。[B16 本地命令](#4-2026-12-24-b16-本地命令)本层通过，断源重开独立终端和 JSON 选读两版对话、操作与附件引用 | 缺真实授权解锁、无 Codex 环境断网 RPC 验证 |
 | QRY-01-02 | Linux 单项目 Local | 受阻 | [终端状态与年份边界](#20-2026-12-25-la10-终端状态与年份边界)终端显示设备、遮盖状态和完整性未知。[时间过滤与分页](#19-2026-12-25-la10-时间过滤与分页)越界快照仅查目录和清单。[整合与排序](#18-2026-12-25-la10-整合与排序)断源后仅用列表逐项打开两版，旧清单可读，未改内容复用原版。 [LA09](#6-2026-12-25-la09-linux-离线读取) 断网断源两版读取及[终端回答复验](#7-2026-12-25-la09-终端回答复验)本层通过，[目录复验](#8-2026-12-25-la09-目录读取复验)每次列举只读一次完整目录。[终端字段复验](#9-2026-12-25-la09-终端字段复验)独立核对轮次、配对、操作结果与附件。[主线复验通过](#10-2026-12-25-la09-主线复验)。[入口整合后两版读回通过](#11-2026-12-25-la09-入口整合复验)。[旧配置断源读回两版通过](#12-2026-12-25-la09-配置整合)。[LA11](#33-2026-12-25-la11-引号转义复验)断源读回四类命令操作、问答和图片引用，路径元数据不展示，说明文字可读，不透明媒体和参数含空白的载荷拒读，覆盖引号内转义空白 | 补正式配置、RPC 与解锁 |
@@ -155,7 +155,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 | 项目 | 实际条件 |
 |---|---|
-| 范围 | [QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) TEST-26、[QRY-04-01](../ACCEPTANCE-MATRIX.md#qry-04-01) TEST-27、TEST-28 的 Core 与 CLI 补证，[BKP-02-01](../ACCEPTANCE-MATRIX.md#bkp-02-01) TEST-35 的 Core 与 CLI 读取子集 |
+| 范围 | [QRY-01-02](../READINESS-QUERY.md#old-qry-01-02) TEST-26、[QRY-04-01](../READINESS-QUERY.md#old-qry-04-01) TEST-27、TEST-28 的 Core 与 CLI 补证，[BKP-02-01](../READINESS-BACKUP.md#old-bkp-02-01) TEST-35 的 Core 与 CLI 读取子集 |
 | 构建 | 基线 e647eaf，含本轮变更的 crates Git 树 b30c95ef89a6599b8ce76f589e560de86ea1ac1d，Linux x86_64，Rust 1.99.1，pnpm 12.15.0，锁定依赖 |
 | 样本 | [CLI 用例](../../../crates/macaron-cli/tests/archive.rs)独立临时 HOME、来源、设备与单项目明文 Local。合成 stdio RPC 两遍采集，预置线程 a 和内嵌图许可，默认遮盖。无真实宿主。[Core 用例](../../../crates/macaron-core/tests/backup.rs)独立设备与 Local，合成两轮和同一 PNG |
 | 对照 | 预置答案 first、second，操作位置 1，CLI 图片 68 字节，Core 以输入 PNG 独立计算引用。比较访问前后文件名和字节，包含发布引用与身份 |
@@ -198,7 +198,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 ## 7. 2026-12-25 LA09 终端回答复验
 
-[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron-cli/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。第 6 轮标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
+[QRY-01-02](../READINESS-QUERY.md#old-qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron-cli/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。第 6 轮标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
 
 | 方向 | 预期 | 实测 | 判定 |
 |---|---|---|---|
@@ -223,7 +223,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 ## 9. 2026-12-25 LA09 终端字段复验
 
-[QRY-01-02](../ACCEPTANCE-MATRIX.md#qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron-cli/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)隔离与工具链、[第 7 轮](#7-2026-12-25-la09-终端回答复验)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
+[QRY-01-02](../READINESS-QUERY.md#old-qry-01-02) / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron-cli/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[第 6 轮](#6-2026-12-25-la09-linux-离线读取)隔离与工具链、[第 7 轮](#7-2026-12-25-la09-终端回答复验)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
 
 | 方向 | 预期 | 实测与判定 |
 |---|---|---|
@@ -488,7 +488,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，rustc 1.99.1。用 shasum -a 256 核对 maca
 
 ### LV01 macOS 反例与未测范围
 
-2026-12-25 补证。上文的正向结果限原生 CLI 和同提交的本机服务。主路径只绑定 A。独立的 other_project_cancel 用例另绑定 B 后取消或暂缓，不与主路径共用目标。下表按[验收矩阵](../ACCEPTANCE-MATRIX.md)列出各场景的反例与边界。除下文追加的发布锁测试外，均复核上轮已执行的断言，不重复计数。
+2026-12-25 补证。上文的正向结果限原生 CLI 和同提交的本机服务。主路径只绑定 A。独立的 other_project_cancel 用例另绑定 B 后取消或暂缓，不与主路径共用目标。下表按[验收分册](../INDEX.md)列出各场景的反例与边界。除下文追加的发布锁测试外，均复核上轮已执行的断言，不重复计数。
 
 | 场景 | 反例与实际观察 | 本轮未测及原因 |
 |---|---|---|
@@ -632,7 +632,7 @@ Windows 11 ARM64，Codex 0.180.0。Mac 通过 utmctl exec 直接调度 Guest Age
 
 ## 第八批独立包续聊复验 2026-12-26
 
-关联 [RST-01-03](../ACCEPTANCE-MATRIX.md#rst-01-03) 的独立包分支。基于工作区源码包 SHA-256 `56f544f0a256cec9bda1d6aab55cbcd6c7510e44e6ef22d028aaaeb37a8fd2cf`，三端 pnpm run ci 退出 0。以下数字合并宿主、真实服务与只读挂载补测，子进程 reopen 按样本独立核验。
+关联 [RST-01-03](../READINESS-RESTORE.md#old-rst-01-03) 的独立包分支。基于工作区源码包 SHA-256 `56f544f0a256cec9bda1d6aab55cbcd6c7510e44e6ef22d028aaaeb37a8fd2cf`，三端 pnpm run ci 退出 0。以下数字合并宿主、真实服务与只读挂载补测，子进程 reopen 按样本独立核验。
 
 | 环境 | 用例并集 | 适用通过 | 不适用 | 失败或缺证 |
 | --- | ---: | ---: | ---: | ---: |

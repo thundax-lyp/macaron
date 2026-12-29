@@ -1,6 +1,6 @@
 # SEC-01 敏感风险摘要验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收矩阵](../ACCEPTANCE-MATRIX.md#sec-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收分册](../READINESS-SECURITY.md#sec-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -10,8 +10,8 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
-| SEC-01-02 | macOS arm64，Core 合成输入 | 受阻 | [SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 验证依赖跳过、授权失效与重复标识拒绝 | 待接入转换、复核与真实发布 |
+| <a id="sample-sec-01-01"></a>SEC-01-01 | macOS arm64，Core 合成输入 | 受阻 | [B05 主线复验](#3-2026-12-24-b05-主线复验) 6 项通过，[SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 覆盖两类目标提示与取消 | 待接通 RPC 与实际写入，核对日志及 Skill 输出 |
+| <a id="sample-sec-01-02"></a>SEC-01-02 | macOS arm64，Core 合成输入 | 受阻 | [SEC01a](#10-2026-12-24-sec01a-遮盖规则整合复验) 验证依赖跳过、授权失效与重复标识拒绝 | 待接入转换、复核与真实发布 |
 | SEC-01-01、SEC-01-02 | Linux 单项目明文 Local | 受阻 | [LA07 组合复验](#13-2026-12-25-la07-组合复验) 本层通过，保留当次风险提示，未知依赖跳过，旧答复失效 | 补正式入口、RPC 与 Skill 输出 |
 
 ## 2. 2026-12-24 B05 扫描层
@@ -198,13 +198,13 @@ review_a 定向两轮各 4 项通过、0 失败、0 忽略。工作区 Clippy、
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| [SEC-01-01](../ACCEPTANCE-MATRIX.md#sec-01-01) | 正向 | 提示类别、数量、未检查范围及遮盖后果 | 密码 6、令牌 1、未知 1。提示不可逆、仅供查询，预览与结果无标记 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| [SEC-01-01](../READINESS-SECURITY.md#old-sec-01-01) | 正向 | 提示类别、数量、未检查范围及遮盖后果 | 密码 6、令牌 1、未知 1。提示不可逆、仅供查询，预览与结果无标记 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
 | SEC-01-01 | 反向 | 取消、暂缓、无效答复及原文请求不写入 | 取消和暂缓分别返回 Cancelled、Paused，空答复、重复、冲突、未知值和原文策略均拒绝，目标为空 | 本层通过 | requires_exactly_one_supported_choice |
-| [SEC-01-02](../ACCEPTANCE-MATRIX.md#sec-01-02) | 反向 | 未知依赖不回退原文，独立项继续 | 位置 1 跳过，仅位置 0 为候选且仅查询，部分完成码 1 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
-| [SEC-02-01](../ACCEPTANCE-MATRIX.md#sec-02-01) | 正向 | 问答正文、派生索引、工具记录一致遮盖 | 两条问答的预期遮盖字符串各出现两次，命令参数 7 星，工具输出 15 星，读回无索引降级 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
-| [SEC-02-02](../ACCEPTANCE-MATRIX.md#sec-02-02) | 正向 | 按 JSON 序列化区间替换 | ASCII 3 星、双汉字 6 星、反斜杠样本 4 星，独立原始 JSON 单个 Unicode 转义 6 星 | 本层通过 | 同上与 [complete_escapes](../../../crates/macaron-core/src/redaction.rs) |
-| [MED-01-03](../ACCEPTANCE-MATRIX.md#med-01-03) | 反向 | 越权附件不得进入候选，同路径换图失效 | 拒绝源读取时读次数 0。拒绝外置或内嵌许可时无候选、无 ID。2×3 改 3×2 后须新确认 | 本层通过 | rechecks_each_image_grant_and_digest、inline_and_catalog_change |
-| [ENT-03-01](../ACCEPTANCE-MATRIX.md#ent-03-01)、SEC-01-02 | 反向 | 旧答复不得批准变化的内容或范围 | 等长敏感值、项目根、目标、数据集、同步 ID、显式策略、已有版本变化均返回新问题，目标无额外写入 | 本层通过 | recomputes_masked_input_and_target、inline_and_catalog_change |
+| [SEC-01-02](../READINESS-SECURITY.md#old-sec-01-02) | 反向 | 未知依赖不回退原文，独立项继续 | 位置 1 跳过，仅位置 0 为候选且仅查询，部分完成码 1 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| [SEC-02-01](../READINESS-SECURITY.md#old-sec-02-01) | 正向 | 问答正文、派生索引、工具记录一致遮盖 | 两条问答的预期遮盖字符串各出现两次，命令参数 7 星，工具输出 15 星，读回无索引降级 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
+| [SEC-02-02](../READINESS-SECURITY.md#old-sec-02-02) | 正向 | 按 JSON 序列化区间替换 | ASCII 3 星、双汉字 6 星、反斜杠样本 4 星，独立原始 JSON 单个 Unicode 转义 6 星 | 本层通过 | 同上与 [complete_escapes](../../../crates/macaron-core/src/redaction.rs) |
+| [MED-01-03](../READINESS-MEDIA.md#old-med-01-03) | 反向 | 越权附件不得进入候选，同路径换图失效 | 拒绝源读取时读次数 0。拒绝外置或内嵌许可时无候选、无 ID。2×3 改 3×2 后须新确认 | 本层通过 | rechecks_each_image_grant_and_digest、inline_and_catalog_change |
+| [ENT-03-01](../READINESS-ENTRY.md#old-ent-03-01)、SEC-01-02 | 反向 | 旧答复不得批准变化的内容或范围 | 等长敏感值、项目根、目标、数据集、同步 ID、显式策略、已有版本变化均返回新问题，目标无额外写入 | 本层通过 | recomputes_masked_input_and_target、inline_and_catalog_change |
 
 ### 写入与限制
 

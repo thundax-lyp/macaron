@@ -1,6 +1,6 @@
 # PRJ-02 Default 会话集合验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-prj-02) · [验收矩阵](../ACCEPTANCE-MATRIX.md#prj-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-prj-02) · [验收分册](../READINESS-PROJECT.md#prj-02) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
@@ -8,9 +8,9 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| PRJ-02-01 | 本机单项目范围 | 受阻 | [零命中复验](#4-2026-12-25-la16-零命中复验) PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。[LA16](#3-2026-12-25-la16) PRJ-02-01 同路径下原生项目为空或不符，正文请求为零，未按路径绑定或划入 Default。 | [第 5 轮](#5-2026-12-27-macos-项目批次) 已补正向归类，稳定漏扫与权限撤销待验 |
-| PRJ-02-02 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 新设备绑定、重用及按版查询 | 跨端映射、其他入口待验 |
-| PRJ-02-03 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 归档、跳过及显式纳入 | 跨设备状态和同步待验 |
+| <a id="sample-prj-02-01"></a>PRJ-02-01 | 本机单项目范围 | 受阻 | [零命中复验](#4-2026-12-25-la16-零命中复验) PRJ-02-01 空归属与错误归属保留冲突原因，不转入 Default。[LA16](#3-2026-12-25-la16) PRJ-02-01 同路径下原生项目为空或不符，正文请求为零，未按路径绑定或划入 Default。 | [第 5 轮](#5-2026-12-27-macos-项目批次) 已补正向归类，稳定漏扫与权限撤销待验 |
+| <a id="sample-prj-02-02"></a>PRJ-02-02 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 新设备绑定、重用及按版查询 | 跨端映射、其他入口待验 |
+| <a id="sample-prj-02-03"></a>PRJ-02-03 | 正式 Local CLI | 受阻 | [第 5 轮](#5-2026-12-27-macos-项目批次) 归档、跳过及显式纳入 | 跨设备状态和同步待验 |
 
 ## 2. 2026-12-25 LA15 文档核对
 
@@ -18,7 +18,7 @@
 
 | 场景 | 正反向预期 | 文档核对结果 | 未验证项 |
 |---|---|---|---|
-| [PRJ-02-01](../ACCEPTANCE-MATRIX.md#prj-02-01) · TEST-05 | 只接纳确认无归属者，冲突、权限不足或过滤不改归 Default | 矩阵区分确认无归属与孤立空值、零命中，计划对照源和 Default 成员 | Default 归类与绑定待实现 |
+| [PRJ-02-01](../READINESS-PROJECT.md#old-prj-02-01) · TEST-05 | 只接纳确认无归属者，冲突、权限不足或过滤不改归 Default | 矩阵区分确认无归属与孤立空值、零命中，计划对照源和 Default 成员 | Default 归类与绑定待实现 |
 
 ## 3. 2026-12-25 LA16
 
@@ -42,7 +42,7 @@ PRJ-02-01 Core local_scope_before_body 对同路径空归属及错误归属拒�
 
 ### 版本与验证条件
 
-- PRJ-02 按动态全部或固定项目备份并恢复 Default。范围为 SEL-01-01～04、PRJ-01-01～03、PRJ-02-01～03、PRJ-03-01～03 的本机 CLI 开发断言，对照 [TEST-05、06、17、24](../INTEGRATION-TESTS.md) 和[矩阵](../ACCEPTANCE-MATRIX.md#prj-02)。其他入口、双向同步和真实用户历史未测。
+- PRJ-02 按动态全部或固定项目备份并恢复 Default。范围为 SEL-01-01～04、PRJ-01-01～03、PRJ-02-01～03、PRJ-03-01～03 的本机 CLI 开发断言，对照 [TEST-05、06、17、24](../INDEX.md#历史场景) 和[矩阵](../READINESS-PROJECT.md#prj-02)。其他入口、双向同步和真实用户历史未测。
 - 基线 264f35e924b8c99921f61a95d032384b60c09ec9 含 #66、#67、#68、#70。首提交 c42f29554c42e7195c00cbc2e86e400f7e55cd10，随后整合 #71 的 6dffcd75707b8abfbc1a3e4cd20c71b40631d4ea。整合提交 9ed2246de746021914d44511cc20cd79fb7f5aa0，crates 树 24c5900d586d65dc69eee55c3cec1f71b76df83a，调试 macaron SHA-256 为 c06c933a8eb1dddd8b20c11c62ef13d1b0b7952e7a71921089def40b8a321747。沿用 [RST-01 第 5 轮](RST-01-VERIFICATION.md#5-2026-12-26-加密-local-整合复验) 项目计划、混合中断与冻结规则。
 - macOS 26.5.1 arm64、Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。指定 LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex 0.180.0，专项 PATH 首项为该目录，LA12_CLI 指向当前克隆 crates/target/debug/macaron。MACARON_HEADLESS_SHELL 使用本机 Google Chrome，MACARON_RUSTFS 使用与 [CFG-01](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27) 同摘要的临时程序。每组独立临时 CODEX_HOME，测试创建私有 HOME、项目根和仓库，使用合成会话、回环模型及临时端口，复跑重新生成，测试结束释放样本。
 - 在隔离环境用指定 codex 执行 `app-server generate-json-schema --experimental --out <临时目录>`。ThreadListParams 明确区分省略项目与显式 null 筛选无归属，ThreadReadResponse 将 projectId 列为必需的规范归属字段。通过官方 stdio 初始化 experimentalApi，使用 project/list、thread/list、thread/read 和历史分页。仅显式筛选命中及多次同 ID 读回一致才归入 Default。枚举完整性未知。

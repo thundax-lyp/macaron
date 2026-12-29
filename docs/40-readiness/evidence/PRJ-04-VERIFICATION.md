@@ -1,12 +1,12 @@
 # PRJ-04 本机组织偏好验收证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收矩阵](../ACCEPTANCE-MATRIX.md#prj-04) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#7-业务需求与验收) · [验收分册](../READINESS-PROJECT.md#prj-04) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| PRJ-04-01 | macOS Local | 受阻 | [Core 补证](#8-2026-12-24-b07-风险复核整合)四组合持久化，关闭字段停止比较，重开重新判断分歧 | 补 RPC 省参调用、服务重启和两端宿主展示及写回 |
+| <a id="sample-prj-04-01"></a>PRJ-04-01 | macOS Local | 受阻 | [Core 补证](#8-2026-12-24-b07-风险复核整合)四组合持久化，关闭字段停止比较，重开重新判断分歧 | 补 RPC 省参调用、服务重启和两端宿主展示及写回 |
 
 ## 2. 2026-12-24 B07 Core
 

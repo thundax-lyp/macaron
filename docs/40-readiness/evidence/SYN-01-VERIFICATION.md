@@ -1,14 +1,14 @@
 # SYN-01 首次同步开发证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-syn-01) · [验收矩阵](../ACCEPTANCE-MATRIX.md#syn-01-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQUIREMENTS.md#req-syn-01) · [验收分册](../READINESS-SYNC.md#old-syn-01-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
 
 ## 1. 当前结论
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
-| SYN-01-01 | macOS Local 明文 | 受阻 | [正式同步来源范围](#result-sources)。[PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
-| SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
-| REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
+| <a id="sample-syn-01-01"></a>SYN-01-01 | macOS Local 明文 | 受阻 | [正式同步来源范围](#result-sources)。[PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
+| <a id="sample-syn-01-03"></a>SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
+| <a id="sample-rel-02-01"></a><a id="sample-sec-02-04"></a><a id="sample-sec-03-01"></a>REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
 
 <a id="join-probe"></a>
 ## 2. 2026-12-29 首次发布路径对照
@@ -32,12 +32,12 @@
 
 | 场景 | 样本和预期 | 实测及限制 |
 |---|---|---|
-| [SYN-01-01](../ACCEPTANCE-MATRIX.md#syn-01-01) / TEST-15 | syn01_roundtrip 双空、仅本机、仅来源、已有自身分支 | 未先 Backup。双空退出 0，逐文件核对无发布。首次确认原文后读到本机版本。空 B 确认接收后仍退出 1，原库不变，再确认原文才发布自身分支。按逻辑 ID 核对不同原生目标。重复同步不推进，固定本机项目二次预演 unchanged=1、changed=0 |
+| [SYN-01-01](../READINESS-SYNC.md#old-syn-01-01) / TEST-15 | syn01_roundtrip 双空、仅本机、仅来源、已有自身分支 | 未先 Backup。双空退出 0，逐文件核对无发布。首次确认原文后读到本机版本。空 B 确认接收后仍退出 1，原库不变，再确认原文才发布自身分支。按逻辑 ID 核对不同原生目标。重复同步不推进，固定本机项目二次预演 unchanged=1、changed=0 |
 | SYN-01-01 | syn01_missing_and_restore 双方有数据，syn01_lost_receipt 仅自身续写，syn01_rpc 独立权限 | B 本机 d 与 A 的 a、b、c 合计四项。A 单设备续写后新快照与旧版不同，二次预演 changed=0。Sync 专用连接确认后返回共同版本，SyncPreview 连接不能调用 Sync |
-| [SYN-01-03](../ACCEPTANCE-MATRIX.md#syn-01-03) / TEST-21 | A 原文备份三项后经 thread/delete 删除 a。B 通过首次 Sync 引入三项并随 d 发布。A 对照项目 Restore 与首次 Sync | A 的 Restore 计划将 a 标为 localMissing。Sync 只准备 d，复跑仍暂停 a，不推进基线。再执行 Restore 保留 a 缺项。重开 A 读 b、c 各一轮及 d 的零轮准备目标，普通和归档列表均无原 a。B 按 ID 重读三个准备目标和 d 的原生轮次。仓库逐文件不变。零轮只证明准备目标，不代表原生历史重建 |
-| [REL-02-01](../ACCEPTANCE-MATRIX.md#rel-02-01) / TEST-34 | syn01_lost_receipt 移除测试发布日志末条完成回执，重放原确认 | 复用原批次核实，快照 ID 不变，changed=false、baselineAdvanced=false，日志逐字节恢复、仓库不变 |
-| [SEC-02-04](../ACCEPTANCE-MATRIX.md#sec-02-04) / TEST-07 | syn01_masked_and_revoked 遮盖版、两来源及撤权 | 备份读回 queryOnly，B 首次同步拒绝，双列表为空，仓库和本机记录不变。多个来源暂停，指定来源后撤权，旧确认不写。其他查询和独立包证据见 [SEC-02](SEC-02-VERIFICATION.md) |
-| [SEC-03-01](../ACCEPTANCE-MATRIX.md#sec-03-01) / TEST-02、TEST-07 | syn01_risk 明文和加密命中合成风险 | 两组均取消，重放旧确认仍未发布。新确认选择 original 才返回原文核验与共同版本。CLI 问题不含合成敏感值 |
+| [SYN-01-03](../READINESS-SYNC.md#old-syn-01-03) / TEST-21 | A 原文备份三项后经 thread/delete 删除 a。B 通过首次 Sync 引入三项并随 d 发布。A 对照项目 Restore 与首次 Sync | A 的 Restore 计划将 a 标为 localMissing。Sync 只准备 d，复跑仍暂停 a，不推进基线。再执行 Restore 保留 a 缺项。重开 A 读 b、c 各一轮及 d 的零轮准备目标，普通和归档列表均无原 a。B 按 ID 重读三个准备目标和 d 的原生轮次。仓库逐文件不变。零轮只证明准备目标，不代表原生历史重建 |
+| [REL-02-01](../READINESS-RELIABILITY.md#old-rel-02-01) / TEST-34 | syn01_lost_receipt 移除测试发布日志末条完成回执，重放原确认 | 复用原批次核实，快照 ID 不变，changed=false、baselineAdvanced=false，日志逐字节恢复、仓库不变 |
+| [SEC-02-04](../READINESS-SECURITY.md#old-sec-02-04) / TEST-07 | syn01_masked_and_revoked 遮盖版、两来源及撤权 | 备份读回 queryOnly，B 首次同步拒绝，双列表为空，仓库和本机记录不变。多个来源暂停，指定来源后撤权，旧确认不写。其他查询和独立包证据见 [SEC-02](SEC-02-VERIFICATION.md) |
+| [SEC-03-01](../READINESS-SECURITY.md#old-sec-03-01) / TEST-02、TEST-07 | syn01_risk 明文和加密命中合成风险 | 两组均取消，重放旧确认仍未发布。新确认选择 original 才返回原文核验与共同版本。CLI 问题不含合成敏感值 |
 | SYN-01-01、REL-02-01 | syn01_join_publication_probe 新旧首版封口对照 | 单项目和完整批次均可经已有单项目原文路径取得确认。暂存记录损坏、丢失、完成标记损坏、目录损坏、未知对象均拒绝，仓库和 B 状态不变。修复样本后确认发布，重放同一确认不再写库，A 的文件原样保留 |
 
 ### 复用边界
