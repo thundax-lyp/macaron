@@ -1008,15 +1008,19 @@ impl Restore<'_> {
                 let grant = read_setup(&path).ok()?;
                 let selected = &grant["selection"];
                 let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
+                let key = self.replica.operation_key(&proof.version);
+                let intent = dir.join(format!("restore-{key}"));
+                // Only revocation may use a stranded scope after loss of the replica.
+                let orphan = grant["root"][0] == json!(self.replica.root)
+                    && absent(&intent).unwrap_or(false)
+                    && absent(self.replica.root).unwrap_or(false)
+                    && read_setup(&intent.with_extension("scope")).ok()
+                        == Some(json!([proof.version, self.replica.thread]));
                 if selected[2] != self.replica.thread
                     || proof.version.snapshot != self.replica.snapshot
                     || (fingerprint(self.replica.root).ok().as_ref() != Some(&grant["root"])
-                        && !read_setup(&dir.join(format!(
-                            "restore-{}",
-                            self.replica.operation_key(&proof.version)
-                        )))
-                        .ok()
-                        .is_some_and(|s| {
+                        && !orphan
+                        && !read_setup(&intent).ok().is_some_and(|s| {
                             s.get("side").is_some()
                                 && s["selection"] == *selected
                                 && s["replica"] == json!(self.replica.root)
@@ -1027,9 +1031,7 @@ impl Restore<'_> {
                 {
                     return None;
                 }
-                let key = self.replica.operation_key(&proof.version);
                 let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
-                let intent = dir.join(format!("restore-{key}"));
                 let frozen = match read_setup(&intent) {
                     Ok(saved) if saved.get("side").is_some() => {
                         saved["selection"] != *selected

@@ -4857,7 +4857,7 @@ fn syn04_exchange() {
     assert_eq!(revoked["data"]["frozen"], false);
     assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
-    for missing in [false, true] {
+    for (missing, offline) in [(false, false), (true, false), (true, true)] {
         restore(&a, &b, text(&sb), &b1, &tb);
         let original = fs::read(&record).unwrap();
         let mut broken: Value = serde_json::from_slice(&original).unwrap();
@@ -4868,7 +4868,14 @@ fn syn04_exchange() {
         } else {
             fs::write(&record, broken.to_string()).unwrap();
         }
+        let detached = temp.0.join("detached");
+        if offline {
+            fs::rename(&external, &detached).unwrap();
+        }
         let revoked = revoke();
+        if offline {
+            fs::rename(&detached, &external).unwrap();
+        }
         assert_eq!(revoked["data"]["frozen"], true);
         assert_eq!(revoked["data"]["readGranted"], false);
         read_old(1);
