@@ -573,7 +573,7 @@ pub(super) fn unclaimed<T: Transport>(client: &Client<T>, key: &str) -> Option<b
     let owners = client
         .restore_rpc(
             "thread/attachmentOwner/list",
-            json!({"attachmentType":"macaron.restore.v2","identityKey":key,"limit":1}),
+            json!({"attachmentType":recovery::KIND,"identityKey":key,"limit":1}),
         )
         .ok()?;
     Some(owners["data"] == json!([]) && owners.get("nextCursor") == Some(&Value::Null))

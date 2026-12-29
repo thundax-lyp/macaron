@@ -563,6 +563,16 @@ fn restart() {
     );
     let joined_id = &restored["data"]["targetThreadId"];
     assert!(joined_id.is_string());
+    // Joining the dataset brings its source policy into force.
+    c.run(&read, 1);
+    c.confirm(
+        &[
+            "setup",
+            "--authorize-device",
+            text(&first["data"]["sourceDevice"]),
+        ],
+        "save",
+    );
     c.run(&read, 0);
     c.run(&read[..5], 1);
     c.run(&[&local[..], &["--confirm", &stale_revoke]].concat(), 1);
@@ -2484,6 +2494,10 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     b.run(&read, 1);
     let grant = answer(&b.run(&single, 1), 0, "grant");
     b.run(&[&single[..], &["--confirm", &grant]].concat(), 1);
+    // A per-copy grant alone cannot authorize the publishing device.
+    b.run(&read, 1);
+    let source = sel03::list(&a)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&source)], "save");
     assert!(b.run(&read, 0).to_string().contains(png));
     let retry = b.run(&args, 1);
     check(&retry);
