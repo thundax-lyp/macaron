@@ -28,7 +28,6 @@ pub struct Grant {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Access {
     Denied,
-    Locked,
 }
 
 #[derive(Debug, PartialEq, Eq)]

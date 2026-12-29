@@ -168,8 +168,7 @@ impl Local {
 
     pub(crate) fn repository(root: &Path, dir: &Path) -> Option<Self> {
         checks::read_setup(&dir.join("setup.json")).ok()?;
-        let store = Local::open(root).ok()?;
-        Some(store)
+        Local::open(root).ok()
     }
     fn address(&self, name: String) -> PathBuf {
         self.root.join(name)
