@@ -695,6 +695,8 @@ fn binary() -> String {
 
 #[path = "projects/data_rpc.rs"]
 mod data_rpc;
+#[path = "support/wire.rs"]
+mod wire;
 
 fn offline_command(
     target: &std::path::Path,

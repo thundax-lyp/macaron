@@ -4721,7 +4721,7 @@ fn syn04_exchange() {
             std::time::Duration::from_secs(180),
         )
         .unwrap();
-        let mut w = crate::data_rpc::Wire::connect(addr, token, text(&sb), move || {
+        let mut w = crate::wire::Wire::connect(addr, token, text(&sb), move || {
             let _ = service.serve_one();
         });
         w.init();
