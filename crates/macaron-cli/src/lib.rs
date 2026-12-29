@@ -1,6 +1,6 @@
 mod args;
 pub use args::{run, Request};
-pub mod doctor_a;
+pub mod doctor;
 
 #[cfg(any(unix, windows))]
 pub mod archive;
