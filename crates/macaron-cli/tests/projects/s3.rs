@@ -34,22 +34,12 @@ struct Session<'a>(&'a Machine, &'a service::Service, &'a str);
 impl Session<'_> {
     #[track_caller]
     fn request(&self, args: &[&str], secret: &str, status: u8) -> Value {
-        self.with_input(args, secret, status, "locked")
-    }
-    #[track_caller]
-    fn with_input(&self, args: &[&str], secret: &str, status: u8, kind: &str) -> Value {
         let m = self.0;
         let svc = self.1;
         let target = Target::new("s3", &[&svc.bucket, "us-east-1", self.2, "dev/a"]).unwrap();
         let mut child = m
             .command(env::current_exe().unwrap())
-            .env("FIXTURE_KIND", kind)
-            .args([
-                "--ignored",
-                "--exact",
-                "offline::restore::s3::driver",
-                "--nocapture",
-            ])
+            .args(["--ignored", "--exact", "s3::driver", "--nocapture"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -304,65 +294,14 @@ fn s3_restore() {
         let joined = session.run(&["setup"], 0)["data"].clone();
         assert_eq!(joined["repository"], dataset["repository"]);
         assert_ne!(joined["device"], dataset["device"]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let service = observed_fixture(false, Some(tx));
-        fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {service:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
-        let args = [
-            "restore",
-            "--snapshot",
+        remote::verify_restore(
+            (&a, &sync, &id),
+            (&b, &dest),
             snap,
-            "--thread",
-            text(&id),
-            "--map",
-            &sync,
-            a.root.to_str().unwrap(),
-            b.root.to_str().unwrap(),
-        ];
-        session.run(&args[..5], 1);
-        let q = session.run(&args, 1);
-        assert_eq!(q["data"]["messages"], (i + 1) * 2);
-        let ticket = answer(&q, 0, "restore");
-        b.budget_gate(|| session.run(&[&args[..], &["--confirm", &ticket]].concat(), 1));
-        let done = session.confirm(&args, "restore");
-        let retry = b.without_budget(|| session.confirm(&args, "restore"));
-        assert_eq!(
-            retry["data"]["targetThreadId"],
-            done["data"]["targetThreadId"]
+            i,
+            |args, code| session.run(args, code.try_into().unwrap()),
+            |args, action| session.confirm(args, action),
         );
-        assert_eq!(retry["data"]["reused"], true);
-        let target = &done["data"]["targetThreadId"];
-        assert!(target.is_string() && target != &id);
-        let mut host = b.start();
-        let nested = b.root.join("nested");
-        let r = rpc(
-            &mut host,
-            10,
-            "thread/read",
-            json!({"threadId":target,"includeTurns":true}),
-        );
-        assert_eq!(r["thread"]["projectId"], dest);
-        assert_eq!(r["thread"]["turns"], json!([]));
-        rpc(
-            &mut host,
-            11,
-            "thread/resume",
-            json!({"threadId":target,"projectId":dest,"cwd":nested,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":service,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
-        );
-        turn(&mut host, 12, target, "NEW_RST");
-        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let texts: Vec<_> = request["input"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|r| r["content"][0]["text"].as_str())
-            .filter(|t| matches!(*t, "FIRST_RST" | "SECOND_RST" | "NEW_RST" | "LA05_CANARY"))
-            .collect();
-        let mut expected = vec!["FIRST_RST", "LA05_CANARY"];
-        if i == 1 {
-            expected.extend(["SECOND_RST", "LA05_CANARY"])
-        }
-        expected.push("NEW_RST");
-        assert_eq!(texts, expected);
 
         assert_eq!(head(), tip);
         assert_eq!(svc.request("GET", neighbor), before);
@@ -538,7 +477,7 @@ fn git_batch_replay() {
     let setup = ["setup", "--storage", "git", "--repository", &url];
     batches(
         &setup,
-        |m, args, _kind, status| m.run(args, status.into()),
+        |m, args, status| m.run(args, status.into()),
         || git::git(&repo.0, &["rev-parse", "main"]).into_bytes(),
     );
 }
@@ -561,9 +500,7 @@ fn s3_batch_replay() {
     ];
     batches(
         &setup,
-        |m, args, kind, status| {
-            Session(m, &svc, &svc.url).with_input(args, &svc.secret, status, kind)
-        },
+        |m, args, status| Session(m, &svc, &svc.url).request(args, &svc.secret, status),
         || {
             let (code, bytes) = svc.request("GET", "/dev/a/.macaron-s3-v1/HEAD");
             assert_eq!(code, 200);
@@ -573,7 +510,7 @@ fn s3_batch_replay() {
 }
 fn batches(
     setup: &[&str],
-    run: impl Fn(&Machine, &[&str], &str, u8) -> Value + Sync,
+    run: impl Fn(&Machine, &[&str], u8) -> Value + Sync,
     head: impl Fn() -> Vec<u8>,
 ) {
     let tmp = Temp(
@@ -583,30 +520,30 @@ fn batches(
             .join(Uuid::new_v4().to_string()),
     );
     let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
-    let confirm = |m: &Machine, args: &[&str], kind: &str, choice: &str| {
-        let q = run(m, args, kind, 1);
+    let confirm = |m: &Machine, args: &[&str], choice: &str| {
+        let q = run(m, args, 1);
         let ticket = answer(&q, 0, choice);
-        run(m, &[args, &["--confirm", &ticket]].concat(), kind, 0)
+        run(m, &[args, &["--confirm", &ticket]].concat(), 0)
     };
     let init = setup;
-    let bind = |m: &Machine, p: &Value, kind: &str| {
+    let bind = |m: &Machine, p: &Value| {
         let result = confirm(
             m,
             &["project", "bind", text(p), m.root.to_str().unwrap()],
-            kind,
             "bind",
         );
         text(&result["data"]["syncId"]).to_string()
     };
-    let data = confirm(&a, init, "create", "save")["data"].clone();
-    let sync = bind(&a, &project, "password");
+    let data = confirm(&a, init, "save")["data"].clone();
+    assert!(data.get("encrypted").is_none());
+    let sync = bind(&a, &project);
     let initial = head();
     for extra in [
         vec!["--project", "default"],
         vec!["--project", &sync, "--project", "default"],
     ] {
         let args = [&["backup"][..], &extra].concat();
-        let rejected = run(&a, &args, "password", 1);
+        let rejected = run(&a, &args, 1);
         assert!(rejected.get("results").is_none());
         assert!(head() == initial);
     }
@@ -615,10 +552,11 @@ fn batches(
     turn(&mut host, 3, &id, "REMOTE_SEALED_BATCH");
     drop(host);
     let backup = ["backup", "--project", &sync];
-    let token = answer(&run(&a, &backup, "password", 1), 0, "mask");
+    let token = answer(&run(&a, &backup, 1), 0, "mask");
     let apply = [&backup[..], &["--confirm", &token]].concat();
-    let saved = run(&a, &apply, "password", 0);
+    let saved = run(&a, &apply, 0);
     let tip = head();
+    assert!(saved["results"][0].get("encrypted").is_none());
     let journal = a
         .home
         .join(".macaron")
@@ -626,18 +564,18 @@ fn batches(
     let bytes = fs::read(&journal).unwrap();
     assert_eq!(bytes[bytes.len() - 129], 4);
     fs::write(&journal, &bytes[..bytes.len() - 129]).unwrap();
-    let replay = run(&a, &apply, "recovery", 0);
+    let replay = run(&a, &apply, 0);
     assert_eq!(replay["data"]["snapshotId"], saved["data"]["snapshotId"]);
     assert_eq!(replay["data"]["changed"], false);
     assert_eq!(replay["data"]["batchItems"][0]["threadId"], id);
     assert_eq!(replay["data"]["batchItems"][0]["queryOnly"], false);
     assert_eq!(fs::read(&journal).unwrap(), bytes);
-    assert_eq!(run(&a, &backup, "password", 0)["data"]["published"], false);
+    assert_eq!(run(&a, &backup, 0)["data"]["published"], false);
     assert_eq!(tip, head());
     let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
     drop(server);
-    confirm(&b, init, "recovery", "save");
-    bind(&b, &target, "password");
+    confirm(&b, init, "save");
+    bind(&b, &target);
     let rotated = tip;
     let url = responder();
     fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
@@ -653,17 +591,10 @@ fn batches(
     assert!(b.host_threads().is_empty());
     let disconnected = tmp.0.join("source-offline");
     fs::rename(&a.host, &disconnected).unwrap();
-    let ticket = answer(&run(&b, &restore, "changed", 1), 0, "restore");
-    b.budget_gate(|| {
-        run(
-            &b,
-            &[&restore[..], &["--confirm", &ticket]].concat(),
-            "changed",
-            1,
-        )
-    });
+    let ticket = answer(&run(&b, &restore, 1), 0, "restore");
+    b.budget_gate(|| run(&b, &[&restore[..], &["--confirm", &ticket]].concat(), 1));
     assert!(b.host_threads().is_empty());
-    let done = confirm(&b, &restore, "changed", "restore");
+    let done = confirm(&b, &restore, "restore");
     assert_eq!(done["results"][0]["association"], "verified");
     let row = &done["results"][0];
     let dest = &row["targetThreadId"];
@@ -679,7 +610,7 @@ fn batches(
         .join(".macaron")
         .join(format!("restore-{}", text(&row["preview"]["operationId"])));
     fs::remove_file(path.with_extension("handed")).unwrap();
-    let repaired = b.without_budget(|| confirm(&b, &restore, "changed", "restore"));
+    let repaired = b.without_budget(|| confirm(&b, &restore, "restore"));
     assert_eq!(repaired["results"][0]["targetThreadId"], *dest);
     check();
     let mut server = b.start();
@@ -702,13 +633,8 @@ fn batches(
     };
     let before = history();
     assert_eq!(before.as_array().unwrap().len(), 1);
-    let ticket = answer(&run(&b, &restore, "changed", 1), 0, "restore");
-    let again = run(
-        &b,
-        &[&restore[..], &["--confirm", &ticket]].concat(),
-        "changed",
-        1,
-    );
+    let ticket = answer(&run(&b, &restore, 1), 0, "restore");
+    let again = run(&b, &[&restore[..], &["--confirm", &ticket]].concat(), 1);
     assert_eq!(again["results"][0]["frozen"], true);
     assert_eq!(again["results"][0]["prepared"], false);
     assert_eq!(history(), before);
@@ -716,10 +642,10 @@ fn batches(
     assert_eq!(b.host_threads().len(), 1);
     let (c, server, third, _) = Machine::new(&tmp.0.join("reader"));
     drop(server);
-    let join = answer(&run(&c, init, "changed", 1), 0, "save");
+    let join = answer(&run(&c, init, 1), 0, "save");
     let accept = [init, &["--confirm", &join]].concat();
-    run(&c, &accept, "changed", 0);
-    bind(&c, &third, "changed");
+    run(&c, &accept, 0);
+    bind(&c, &third);
     let report = run(
         &c,
         &[
@@ -732,7 +658,6 @@ fn batches(
             c.root.to_str().unwrap(),
             "--dry-run",
         ],
-        "changed",
         0,
     );
     assert_eq!(report["data"]["snapshotId"], saved["data"]["snapshotId"]);
@@ -742,7 +667,7 @@ fn batches(
     fs::rename(disconnected, &a.host).unwrap();
     // Reuse the two published representations without moving the ref again.
     let original = [&backup[..], &["--redaction", "original"]].concat();
-    let other = confirm(&a, &original, "changed", "original");
+    let other = confirm(&a, &original, "original");
     assert_ne!(other["data"]["snapshotId"], saved["data"]["snapshotId"]);
     let latest = head();
     assert_ne!(latest, rotated);
@@ -751,7 +676,7 @@ fn batches(
         (&original[..], &other),
         (&apply[..], &saved),
     ] {
-        let reused = run(&a, args, "changed", 0);
+        let reused = run(&a, args, 0);
         assert_eq!(reused["data"]["snapshotId"], expected["data"]["snapshotId"]);
         assert_eq!(reused["data"]["changed"], false);
         assert_eq!(head(), latest);

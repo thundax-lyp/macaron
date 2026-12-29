@@ -1334,6 +1334,8 @@ fn append_without_member(root: &Path, preview: &Value, project: &str, removed: &
 
 #[path = "git.rs"]
 mod git;
+#[path = "../restore/remote.rs"]
+mod remote;
 // macOS, Linux and Windows: independent homes, same dataset, exact source
 // selection, no fallback to an older clear member and no baseline updates.
 #[test]

@@ -183,7 +183,7 @@ fn git_remote_proofs() {
     verify(
         Remote::Git(&repo.0),
         &["setup", "--storage", "git", "--repository", &url],
-        |m, args, _kind, code| m.run(args, code.into()),
+        |m, args, code| m.run(args, code.into()),
         || {
             git::git(&repo.0, &["rev-list", "--count", "main"])
                 .parse()
@@ -233,7 +233,7 @@ fn s3_remote_proofs() {
             "--prefix",
             "dev/a",
         ],
-        |m, args, kind, code| Session(m, &svc, &origin).with_input(args, &svc.secret, code, kind),
+        |m, args, code| Session(m, &svc, &origin).request(args, &svc.secret, code),
         || writes.load(Ordering::SeqCst),
     );
     drop(std::net::TcpStream::connect(addr).unwrap());
@@ -243,7 +243,7 @@ fn s3_remote_proofs() {
 fn verify(
     remote: Remote<'_>,
     setup: &[&str],
-    run: impl Fn(&Machine, &[&str], &str, u8) -> Value,
+    run: impl Fn(&Machine, &[&str], u8) -> Value,
     count: impl Fn() -> usize,
 ) {
     let tmp = Temp(
@@ -254,34 +254,33 @@ fn verify(
     );
     let (a, mut server, project, _) = Machine::new(&tmp.0.join("publisher"));
     let init = setup;
-    let confirm = |m: &Machine, args: &[&str], kind: &str, choice: &str| {
-        let token = answer(&run(m, args, kind, 1), 0, choice);
-        run(m, &[args, &["--confirm", &token]].concat(), kind, 0)
+    let confirm = |m: &Machine, args: &[&str], choice: &str| {
+        let token = answer(&run(m, args, 1), 0, choice);
+        run(m, &[args, &["--confirm", &token]].concat(), 0)
     };
     let bind = |m: &Machine, p: &Value| {
         confirm(
             m,
             &["project", "bind", text(p), m.root.to_str().unwrap()],
-            "recovery",
             "bind",
         )["data"]["syncId"]
             .clone()
     };
-    let data = confirm(&a, init, "create", "save")["data"].clone();
+    let data = confirm(&a, init, "save")["data"].clone();
     let sync = bind(&a, &project);
     assert_eq!(count(), 1);
     let endpoint = responder();
     let thread=rpc(&mut server,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut server, 3, &thread, "PROOF_ONE");
     let backup = ["backup", "--project", text(&sync)];
-    let first = confirm(&a, &backup, "recovery", "mask");
+    let first = confirm(&a, &backup, "mask");
     assert_eq!(count(), 2);
     let first_files = remote.files();
     turn(&mut server, 4, &thread, "PROOF_TWO");
     drop(server);
-    let ticket = answer(&run(&a, &backup, "recovery", 1), 0, "mask");
+    let ticket = answer(&run(&a, &backup, 1), 0, "mask");
     let apply = [&backup[..], &["--confirm", &ticket]].concat();
-    let second = run(&a, &apply, "recovery", 0);
+    let second = run(&a, &apply, 0);
     assert_ne!(first["data"]["snapshotId"], second["data"]["snapshotId"]);
     assert_eq!(count(), 3);
     let good = remote.files();
@@ -315,7 +314,7 @@ fn verify(
     fs::write(&journal, pending).unwrap();
     let (c, host, third, _) = Machine::new(&tmp.0.join("reader"));
     drop(host);
-    confirm(&c, init, "recovery", "save");
+    confirm(&c, init, "save");
     bind(&c, &third);
     let restore = [
         "restore",
@@ -326,7 +325,7 @@ fn verify(
         a.root.to_str().unwrap(),
         c.root.to_str().unwrap(),
     ];
-    let preview = run(&c, &restore, "recovery", 1);
+    let preview = run(&c, &restore, 1);
     let permit = answer(&preview, 0, "restore");
     let execute = [&restore[..], &["--confirm", &permit]].concat();
     for (fault, body) in [("missing", None), ("mismatch", Some(wrong.as_slice()))] {
@@ -343,13 +342,13 @@ fn verify(
         inspect(&damaged, fault, &versions);
         let attempts = count();
         for args in [&apply[..], &backup[..]] {
-            let report = run(&a, args, "recovery", 1);
+            let report = run(&a, args, 1);
             assert_eq!(report["data"]["publicationStatus"], "unknown");
             assert!(report["success"] == false && report["confirmations"].is_null());
             assert!(fs::read(&journal).unwrap() == pending);
         }
         for args in [&restore[..], &execute[..]] {
-            let denied = run(&c, args, "recovery", 1);
+            let denied = run(&c, args, 1);
             assert!(denied["confirmations"].is_null() && denied["success"] == false);
             assert!(files_for_intent(&c.home).is_empty() && c.host_threads().is_empty());
         }
@@ -369,7 +368,7 @@ fn verify(
         }
     );
     for _ in 0..2 {
-        let receipt = run(&a, &apply, "recovery", 0);
+        let receipt = run(&a, &apply, 0);
         assert_eq!(receipt["data"]["snapshotId"], second["data"]["snapshotId"]);
         assert_eq!(receipt["data"]["changed"], false);
         assert_eq!(receipt["data"]["publicationStatus"], "verified");
@@ -380,7 +379,7 @@ fn verify(
     let recovered = remote.files();
     assert!(recovered == good);
     inspect(&recovered, "valid", &versions).unwrap();
-    let plan = run(&c, &restore, "recovery", 1);
+    let plan = run(&c, &restore, 1);
     assert_eq!(plan["results"][0]["decision"], "prepare");
     assert_eq!(plan["data"]["snapshotId"], second["data"]["snapshotId"]);
     assert!(c.host_threads().is_empty());
