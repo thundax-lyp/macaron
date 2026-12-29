@@ -267,3 +267,66 @@ fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
     h.entries = entries;
     Some(())
 }
+
+// Only a verified, uncontinued native handoff can represent a remote member.
+// The projection is in memory. No native ID or native history is written.
+pub(in crate::backup) fn project_member<T: Transport>(
+    item: &Restore,
+    client: &Client<T>,
+    version: &VersionRef,
+    project: &mut Project,
+) -> Option<String> {
+    let dir = item.home.join(".macaron");
+    let p = item.plan(&dir, false)?;
+    let thread = item.replica.thread;
+    if p.proof.version != *version
+        || project.metadata["id"] != p.project
+        || p.items == json!([])
+        || p.preview["resources"] != 0
+    {
+        return None;
+    }
+    let path = dir.join(format!("restore-{}", p.key));
+    let saved = read_setup(&path).ok()?;
+    let a = json!([
+        p.proof,
+        p.binding,
+        fingerprint(item.host).ok()?,
+        fingerprint(&p.cwd).ok()?,
+        thread
+    ]);
+    if saved["registered"] != true
+        || saved["fromDefault"] != true
+        || saved["replica"] != json!(item.replica.root)
+        || saved["association"] != a
+        || saved["pin"] != p.identity
+        || saved["turnHashes"] != p.hashes
+        || saved["cross"] != digest(json!([a, p.items]))
+    {
+        return None;
+    }
+    let link = succession::receipt(&path, &saved, true, &p.key, item.replica.snapshot)?;
+    single::reuse(client, &link, &p.project, &p.cwd, json!({}))?;
+    let target = link[0].as_str()?;
+    let mut history = client.history(&p.project, target, false, None, None).ok()?;
+    // A prepared zero-turn target starts unnamed. Never hide a local rename.
+    if !history.turns.is_empty()
+        || target == thread
+        || !history.metadata["name"].is_null()
+        || !history.metadata["title"].is_null()
+    {
+        return None;
+    }
+    let v = item.replica.verify(&dir, Purpose::Restore)?;
+    if v.selection != p.selection {
+        return None;
+    }
+    project.threads.retain(|h| h.metadata["id"] != target);
+    history.metadata["id"] = json!(thread);
+    history.metadata["name"] = json!(v.member.info.name);
+    history.metadata["title"] = json!(v.member.info.title);
+    history.archived = v.member.info.archived;
+    prepend(&mut history, &v, &json!([]))?;
+    project.threads.push(history);
+    Some(target.to_owned())
+}

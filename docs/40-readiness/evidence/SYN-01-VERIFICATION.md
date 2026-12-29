@@ -1,0 +1,152 @@
+# SYN-01 首次同步开发证据
+
+[需求](../../10-requirements/REQUIREMENTS.md#req-syn-01) · [验收矩阵](../ACCEPTANCE-MATRIX.md#syn-01-01) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+## 1. 当前结论
+
+| 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
+|---|---|---|---|---|
+| SYN-01-01 | macOS Local 明文 | 受阻 | [正式同步来源范围](#result-sources)。[PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
+| SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
+| REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
+
+<a id="join-probe"></a>
+## 2. 2026-12-29 首次发布路径对照
+
+在 f4141f2ea2501ac15821fb49730060a971bc574e 上加入设备引用及目录归属复用和[诊断用例](../../../crates/macaron-cli/tests/projects/sel03.rs)。对照构建的 crates 差异 SHA-256 为 c28ea3598fd5b67a4e382138c46165fd2296abdc69ff91dacf8ac9d7a872c92d，debug/macaron 为 b33f50803a1222cb2e0dd3fafb97eadb32b21048817bc351ed022105ef19e931。macOS 26.5.1 arm64，官方 Codex 0.180.0 stdio RPC。每次在 crates 使用临时 CODEX_HOME，LA03_CODEX 指向官方原生程序。夹具单独建临时宿主、项目、Local 库和合成会话，用后清理。
+
+- 先运行 `cargo test --locked -p macaron-cli --test projects sel03::single_device -- --ignored`，1 通过，0 失败，87 过滤。单设备空库、首次发布计划、Backup 后无变化和续写预演符合原断言。
+- 加入对照后运行 `cargo test --locked -p macaron-cli --test projects sel03::syn01_join_publication_probe -- --ignored --nocapture`，1 通过，0 失败，88 过滤。两组 A、B 各有一条独立历史。A 用原文策略分别按单项目和全范围批次首次发布。B 加入、绑定并授权 A，独立预演两组均读到 A 的一条会话。B 对自身项目请求原文 Backup 确认，两组退出 1，前者有确认项，后者无确认项。逐文件比较请求前后仓库均未变。只核对确认资格，未执行 B 发布。
+- 对照符合[原有加入边界](RST-04-VERIFICATION.md#18-2026-12-28-已发布设备批次复验)。批次首次封存目录根，现有 joined::select 要求首版单项目目录封口。该结果不能推导正式同步通过。未测加密、接收、删除争议、回执恢复或业务 RPC。
+
+<a id="first-local"></a>
+## 3. 2026-12-29 Local 首次同步开发验证
+
+### 版本和条件
+
+基线 f4141f2ea2501ac15821fb49730060a971bc574e，候选 Rust 差异摘要见本轮检查记录。macOS 26.5.1 arm64，pnpm 12.15.0，Cargo 1.99.1，官方 Codex 0.180.0 stdio。仅开发层。每个测试用临时 HOME、CODEX_HOME、合成项目、回环模型、独立 Macaron 配置和测试库。明文走真实 CLI，加密用现有 CLI dispatch 驱动，凭证输入与系统存储由测试夹具代替。业务 RPC 用独立环回连接。官方命令 `codex app-server generate-ts` 在隔离临时目录确认 thread/delete 参数。用例结束清理临时样本。未访问原生内部文件。
+
+在 crates 设置隔离 CODEX_HOME 和指向原生可执行文件的 LA03_CODEX。运行 `cargo test --locked -p macaron-cli --test projects -- --ignored sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。入口见[合成样本](../../../crates/macaron-cli/tests/projects/sel03.rs)、[加密驱动](../../../crates/macaron-cli/tests/projects/encrypted.rs)、[既有加入和项目恢复](../../../crates/macaron-cli/tests/projects/restore.rs)。两平台使用相同断言，本轮只执行 macOS。
+
+### 对照、写入和独立读回
+
+| 场景 | 样本和预期 | 实测及限制 |
+|---|---|---|
+| [SYN-01-01](../ACCEPTANCE-MATRIX.md#syn-01-01) / TEST-15 | syn01_roundtrip 双空、仅本机、仅来源、已有自身分支 | 未先 Backup。双空退出 0，逐文件核对无发布。首次确认原文后读到本机版本。空 B 确认接收后仍退出 1，原库不变，再确认原文才发布自身分支。按逻辑 ID 核对不同原生目标。重复同步不推进，固定本机项目二次预演 unchanged=1、changed=0 |
+| SYN-01-01 | syn01_missing_and_restore 双方有数据，syn01_lost_receipt 仅自身续写，syn01_rpc 独立权限 | B 本机 d 与 A 的 a、b、c 合计四项。A 单设备续写后新快照与旧版不同，二次预演 changed=0。Sync 专用连接确认后返回共同版本，SyncPreview 连接不能调用 Sync |
+| [SYN-01-03](../ACCEPTANCE-MATRIX.md#syn-01-03) / TEST-21 | A 原文备份三项后经 thread/delete 删除 a。B 通过首次 Sync 引入三项并随 d 发布。A 对照项目 Restore 与首次 Sync | A 的 Restore 计划将 a 标为 localMissing。Sync 只准备 d，复跑仍暂停 a，不推进基线。再执行 Restore 保留 a 缺项。重开 A 读 b、c 各一轮及 d 的零轮准备目标，普通和归档列表均无原 a。B 按 ID 重读三个准备目标和 d 的原生轮次。仓库逐文件不变。零轮只证明准备目标，不代表原生历史重建 |
+| [REL-02-01](../ACCEPTANCE-MATRIX.md#rel-02-01) / TEST-34 | syn01_lost_receipt 移除测试发布日志末条完成回执，重放原确认 | 复用原批次核实，快照 ID 不变，changed=false、baselineAdvanced=false，日志逐字节恢复、仓库不变 |
+| [SEC-02-04](../ACCEPTANCE-MATRIX.md#sec-02-04) / TEST-07 | syn01_masked_and_revoked 遮盖版、两来源及撤权 | 备份读回 queryOnly，B 首次同步拒绝，双列表为空，仓库和本机记录不变。多个来源暂停，指定来源后撤权，旧确认不写。其他查询和独立包证据见 [SEC-02](SEC-02-VERIFICATION.md) |
+| [SEC-03-01](../ACCEPTANCE-MATRIX.md#sec-03-01) / TEST-02、TEST-07 | syn01_risk 明文和加密命中合成风险 | 两组均取消，重放旧确认仍未发布。新确认选择 original 才返回原文核验与共同版本。CLI 问题不含合成敏感值 |
+| SYN-01-01、REL-02-01 | syn01_join_publication_probe 新旧首版封口对照 | 单项目和完整批次均可经已有单项目原文路径取得确认。暂存记录损坏、丢失、完成标记损坏、目录损坏、未知对象均拒绝，仓库和 B 状态不变。修复样本后确认发布，重放同一确认不再写库，A 的文件原样保留 |
+
+### 复用边界
+
+- 同次预演由目录验证返回归属和不完整标志，旧版无 batches 仍取归属。读取错误不能当作 Missing。正式发布保留全版本及 marker 核验。只读观察摘要只用于比较。确认绑定策略、来源版本、宿主、项目及调用渠道。接收、发布、逐项共同版本写入各有独立核验。
+- 首次同步从已授权默认库按版本核对原文、登记、交接和唯一附件，复用回执检查、原生读回和 OriginTurn。投影只在本轮内存中使用。原 Backup 的 extend 需要单独阅读许可并会访问登记的副本，首次同步不调用这一路径。未续写目标才能映射。外部副本、续写分叉和删除裁决不自动处理。
+- 首版封口按目录历史区分。已提交批次的目录、项目版本前缀、暂存项目清单、意图槽及完成标记均核验。批次 UUID 规范化了版本和变体位，按原有命名核对唯一暂存对象。新设备没有旧设备的私有比较密钥，不能独立重算外来暂存 MAC，不能凭它授权或继承意图。重试残留、未知对象或无法核实的首版均停写。没有开放批次入口首次加入。
+- 范围限一个普通项目和一个有效来源，跨设备自动提议只覆盖唯一来源项目与单根映射。未覆盖复杂映射、跨平台、远端后端、真实系统凭证及正式验收。SYN-01-02 交 M8。
+
+### 失败与修正
+
+初版风险测试从 data 读取 encrypted 得到 null，改查 results 逐项字段。日志辅助函数最初因私有作用域编译失败，改为同父模块共享。初版四项专项 3 通过、1 失败，随后六项、七项分别全通过。早期以移出项目模拟缺失，后改为实际删除并独立复跑 1 项通过。扩大到 28 项时与另一次 debug 构建重叠，24 通过、4 失败、67 过滤。service_boundaries、pack_registry、revoke_with_broken_ref、single_device 均在启动 CLI 时返回 Malformed Mach-o file，未达到产品断言。后续与构建错开重跑。
+
+### 候选检查记录
+
+- 基线至暂存候选的 `git diff --cached -- crates | shasum -a 256` 为 70a0c318c9b4f4a5df14eaa4f20c4103122f3d28b4bfb387b32912c1fce011dd。28 项专项重跑全部通过、0 失败、67 过滤，专项 debug/macaron SHA-256 为 780d7f6df84a4553c655b7f59fd3a514539c365273a10c915b89ffb3deeb41e1。syn01_roundtrip 通过 Local 适配器重开双方设备引用和本机基线，核对目录对象摘要、首版 generation、逻辑 ID、各自不同的快照引用、B 的来源和目标配对、A 无对端。复跑后两端引用与基线不变。
+- 根目录隔离 CODEX_HOME 下运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 均退出 0。修正核验字段及加强独立读回前后各一轮，默认 Rust 均为 265 通过、0 失败、109 忽略。零测试目标为 app-server 库、CLI main 和三个 crate 的 Doc-tests。定向补跑按上表，未运行全量 extended、跨平台及正式验收。文档与链接用 `pnpm check:repo` 检查。
+- Rust 新增生产 948、测试 434，共 1382 行，删除生产 102、测试 1，净增 1279。相对 710 + 640 估算，新增生产多 238、测试少 206，合计多 32。偏差主要来自已核准的批次首版封口兼容、逻辑身份与零轮目标核实、复用前的来源限制。未改仓库格式。主分支保护读回要求 check，审批人数 0。本轮仅本地检查，未建 PR。
+
+<a id="receive-retry"></a>
+## 4. 2026-12-29 接收前核实与部分重试
+
+首次静态自审覆盖 f4141f2ea2501ac15821fb49730060a971bc574e 到 7f525fa8b97105d94837398677187798a0afc148 的全部 24 个文件。发现两个 P1，结束审查后回到开发验证。沿用[第 3 节的环境和命令](#first-local)，测试入口为 [sel03.rs](../../../crates/macaron-cli/tests/projects/sel03.rs)。本轮 `git diff origin/main -- crates | shasum -a 256` 为 a4da5f60314f265e809c8dffb7c6f0c733eb9d5adbe89e0aaf984be3e5911ec8。
+
+| 场景、问题 | 修正与预期 | 实测和独立对照 |
+|---|---|---|
+| REL-02-01 / TEST-34，已有分支时接收可能绕过未决批次 | 保留本机目录，接收前在锁内验证已有版本、完成标记并复用 Journal::reconcile。无引用但日志残留或结果未知时停写 | syn01_unknown_before_receive 先建立自身版本，再授权另一有数据设备并取得恢复问题。用产品 Journal::run 注入未决发布。重新请求和带旧确认均退出 1，verifyCurrentBatch、无问题。分别重读普通与归档列表、含登记和基线的整个 Macaron 目录及仓库全文件，均不变 |
+| SYN-01-01 / TEST-15，部分接收后重试 | 用本次映射核实同库同版已交接项，交由项目恢复原有 verifyExisting 流程复核。独立项仍检查附件和登记 | syn01_partial_retry 对两条合成会话临时提高容量预留，短项成功、长项失败。身份库和仓库逐文件未变。还原预算重试，短项目标 ID 相同且 reused=true，长项成功。逐项核对唯一创建记录、交接摘要、原生附件及 owner。原文发布前两库仍不变，发布后两条均有共同版本 |
+
+首次定向补测 1 项失败、95 过滤。断言误用单项回执的 operationId，项目结果没有该字段。改为从 Macaron 自有创建记录按目标 ID 唯一匹配，沿用交接验证。修正后完整定向组 30 通过、0 失败、67 过滤，包含 9 项 SYN-01 新用例。两项 P1 的回归均通过。未扩大验收结论。
+
+相对派发基线，Rust 新增生产 982 行、测试 571 行，共 1553 行。删除生产 102 行、测试 1 行，净增 1450 行。相对 1350 行估算，新增多 203 行，含首版封口、最小身份映射及两项自审返修和故障取证。
+
+返修后 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测试 265 通过、0 失败、111 忽略。5 个零测试目标为 macaron_app_server 库、CLI main 和三个 crate 的文档测试。专项结果单列，未执行完整扩展套件。
+
+<a id="same-version"></a>
+## 5. 2026-12-29 独审首轮返修及独立接收对照
+
+本轮成功路径缺少发布后双方完整读回，后续见[补证](#both-readbacks)。
+
+独审在 200ac68e559df86bb6f7cf275f81480b52a64500 静态指出同版原文后发布遮盖表示时，Sync 固定按目录末项选取和核实的 P1。未在旧构建动态复现。沿用[第 3 节](#first-local)的 macOS Local、隔离 CODEX_HOME、合成会话、官方 App Server 和专项命令。相对 f4141f2ea2501ac15821fb49730060a971bc574e 的 `git diff origin/main -- crates | shasum -a 256` 为 d468cfa0912d7c6e7eb375fbcfb3edf86b3064f7fd63094639ecc8355dc7d238。
+
+从项目 Restore 提取默认表示选择，保留指定快照语义。先验当前目录前缀和完成标记，仅相邻、完整、项目与成员业务摘要匹配的原文可替代遮盖表示。Sync 确认同时绑定来源目录末版和选定版本，写前再核。发布后读回、共同版本和预演按选定原文核对。未改存储格式。
+
+| 场景及入口 | 预期和实测 |
+|---|---|
+| SYN-01-01、SEC-02-04、SEC-03-01，syn01_pairs | 对无风险历史分别发布原文再遮盖、遮盖再原文。本机 Sync 未改仓库。另一设备从授权来源引入，确认原文后发布。独立打开设备引用和清单并验封，来源引用代次 2、接收端 1。两份清单策略不同、业务摘要一致，原文含完整记录。双方基线代次 1，来源基线指向实际原文，接收端记录自身版本、来源原文和目标 ID。当轮 A 在 B 发布前重复执行，B 在发布后重复执行，均未推进。B 二次预演 unchanged=1、changed=0，仓库未变 |
+| REL-02-01，syn01_pairs、syn01_lost_receipt | 原文后遮盖组截去末次发布日志最后 129 字节。Sync 后日志逐字节恢复，引用仍为第二代，仅建立原文基线。保留首次同步自身丢回执的原确认重放对照，verified 且不重复发布或推进 |
+| SEC-02-04、SEC-03-01，syn01_masked_and_revoked、syn01_risk | 仅风险遮盖版、较旧原文后新增风险轮次再遮盖两组均 queryOnly。同版风险原文后遮盖组选择原文快照，Restore 风险决定 risk 暂停。三组原生列表空，仓库和本机状态未变。明文和加密发布确认及取消保护仍通过 |
+| SYN-01-03，syn01_missing_and_restore | 分别新建两套等价初态。A 发布 a/b/c 后删除 a，B 有 d 并引入 a/b/c 后发布。第一套仅 Restore 实际接收，第二套仅 Sync 实际接收。两套均仅 d prepared，独立核对仅一份创建记录。A 列表无 a，thread/read 读回 b/c 各一轮和 d 的零轮目标。B 四项逐条读回，d 一轮、其余为零轮目标。接收后 Sync 仍暂停 a，仓库全文件及双方 identity 逐文件一致 |
+
+首次定向 1 通过、2 失败、95 过滤。风险原文触发 risk，不能用作无风险接收样本，单项诊断两次各 1 失败、97 过滤。保留风险暂停断言并另用无风险样本核实双表示。零轮交接目标不能按普通列表总数断言，改用创建记录和原生 ID 逐条读回。两项复跑通过、96 过滤。补齐清单和日志读回后完整专项 31 通过、0 失败、67 过滤。
+
+相对派发基线 Rust 新增生产 1051 行、测试 676 行，共 1727 行，超过估算 377 行。删除 149 行，净增 1578 行。本轮含原有 Restore 核验迁移、两种顺序、风险及独立初态补证。仅开发层，未运行完整扩展套件，SYN-01-02 仍交 M8。
+
+pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测试 265 通过、0 失败、112 忽略，5 个零测试目标同第 4 节。
+
+<a id="qry-integration"></a>
+## 6. 2026-12-29 整合 #91 后复验
+
+5089397 静态复审指出成功路径读回缺口，后续见[补证](#both-readbacks)。
+
+在 078ea28dc0bec1f45a7f0217deb6140ae6164dbf 整合 03d22424b25f079721818876dee939b483d28547。相对该 main 的 `git diff origin/main -- crates | shasum -a 256` 为 beeeb75d6e7ba20050dbeef358ec991518cfd47ca8f790ecc4018c080de6c814。Rust 新增生产 1056 行、测试 676 行，合计 1732 行，超过估算 382 行。删除 154 行，净增 1578 行。
+
+目录核验按成员登记归属并拒绝重复，保留预演未完整标记和无 batches 旧目录处理。成员按引用遍历，继续把已核实快照交给 #91 的读取回调。离线查询、同步与发布统一调用 backup 中的设备引用名函数。保留[查询侧既有证据](QRY-03-VERIFICATION.md)及第 5 节全部断言。
+
+沿用第 3 节隔离环境和合成样本。在 crates/ 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored qry03:: sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。在原 31 项上增加 qry03 的两设备、断源隔离、归档授权、长页及超长授权请求 5 项。
+
+- 首次 34 通过、2 失败、67 过滤。service_boundaries 取消撤权未读到 cancelled，syn01_rpc 原文确认后未读到共同版本 threadId，两者断言实际均为 Null。未据此判断是否写入。
+- 同入口改用 `--ignored service_boundaries syn01_rpc data_rpc::independent --test-threads=1`，3 通过、0 失败、100 过滤，含固定版本检索 CLI 与 RPC 对照。
+- 同一构建完整组合改为单线程 36 通过、0 失败、67 过滤。随后原 4 线程命令 36 通过、0 失败、67 过滤。两次均维持第 5 节的引用、基线、双方历史和重复执行断言。未修改测试或放宽断言。首次失败原因未定位，保留为间歇性风险。重复运行不累计计数。
+
+仅 macOS Local 开发验证，未执行全量扩展测试、正式验收或 SYN-01-02。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、117 忽略。5 个零测试目标同第 4 节。
+
+<a id="both-readbacks"></a>
+## 7. 2026-12-29 SYN-01-01 双方独立读回
+
+本节 A 未反向授权时暂停为旧版本观察，已按[第 8 节](#pr92-scope)修正。
+
+结束 5089397 静态复审后仅改测试与文档。环境与命令同第 6 节。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 d0d2c231e6e7fa1452d94f593c940671f9863f55d69a74413330745e0bc34b6a。新增生产 1056 行、测试 711 行，共 1767 行，超估算 417 行，删除 154 行，净增 1613 行。
+
+syn01_roundtrip、syn01_pairs、syn01_partial_retry 首次定向 1 通过、2 失败、100 过滤。误期望 B 发布后 A 已授权 B，实际未反向授权。保留原始授权方向，明确要求 A 暂停。随后第 6 节四线程组合 36 通过、0 失败、67 过滤。pnpm check:rust 通过。生产代码与 5089397 一致，常规构建和测试沿用第 6 节，本轮只复跑受影响专项。
+
+单原文、先原文后遮盖、先遮盖后原文三组在 B 发布后，重复操作前后各经官方 thread/read 核对 A、B 原生 ID 和项目。A 的一轮含合成输入，B 为不同 ID 的零轮交接目标。按目标 ID 核对唯一创建记录并复用 verify_handoff 复核关联。两端分别预演 unchanged=1、changed=0。A 重复 Sync 退出 1，authorizationRequired 且未发布。B 退出 0。双方 baselineAdvanced=false，独立重读设备引用和双方基线记录一致，仓库逐文件未变。第 6 节首次并行失败原因仍未定位。
+
+<a id="pr92-scope"></a>
+## 8. 2026-12-29 PR #92 首轮审阅返修
+
+SYN-01-01，基于 aa9180af8694b4513d8098f36ef1df679b1d2a53。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 ce17863fbe3d16c3393ba77fe9a94e8123269c16bcdd22ed81068448129b34ef。沿用第 6 节环境与隔离命令。新增生产 1061 行、测试 801 行，合计 1862 行，超估算 512 行。删除 154 行，净增 1708 行。新增断言覆盖两项审阅意见及旧确认重放。
+
+- [未授权来源](https://github.com/thundax-lyp/macaron/pull/92#discussion_r5081520980)。第 7 节记录的阻断不符合默认跳过未授权来源的要求。syn01_independent 显式指定未授权设备仍退出 1 且仓库不变，默认只发布本机项。排除该设备后本机新增一轮，确认后快照变化，只有本机一条原生会话。两次均列出待授权设备，原有仓库文件逐一未变。syn01_roundtrip 和 syn01_pairs 在 B 发布后，A 未反向授权，独立重复 Sync 现退出 0，列出 B 待授权，双方未推进基线。其余双方预演、原生历史、关联、引用和基线断言同第 7 节。
+- [准备目标改名](https://github.com/thundax-lyp/macaron/pull/92#discussion_r5081520990)。在零轮投影前检查原生名称和标题。syn01_rename 分别在接收后发布前及建立基线后经 thread/name/set 修改目标名称。两组均以新请求和旧确认执行，退出 1、dependencyReview、未推进基线。原生 thread/read 读回本机名称和零轮，仓库与 identity 全文件不变。已发布组二次预演退出 1，明确 observationFailed，不再报告一致。
+- 初次定向 syn01_independent、syn01_rename、syn01_roundtrip 共 3 通过、102 过滤。追加已发布组后运行第 6 节四线程组合，38 通过、0 失败、67 过滤。第 6 节首次并行失败原因仍未定位。仅 macOS Local 开发层，未执行全量扩展测试和正式验收。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、119 忽略，5 个零测试目标同第 4 节。
+
+<a id="result-sources"></a>
+## 9. 2026-12-29 第三轮独审返修，正式同步来源范围
+
+SYN-01-01，基于 a038d8bf7ae88f0030c510a78a7b5e7362395141。相对 03d22424b25f079721818876dee939b483d28547 的 `git diff origin/main -- crates | shasum -a 256` 为 647ce3c9d2f8590b93c20f84e902cec9524460ed9812394c6394cfb8c7fef095。复用预演的选择、排除、待授权和原因字段。授权计算、显式来源拒绝、确认绑定及存储格式不变。范围核实前的选项目提示及无效请求不声明来源集合。
+
+沿用第 6 节 macOS Local 隔离环境和四线程专项命令。先用 syn01_independent、syn01_rename、syn01_roundtrip 过滤，3 通过、0 失败、102 过滤。完整组合 38 通过、0 失败、67 过滤。以下断言均通过。
+
+- syn01_independent 核对未授权、未授权且排除、已授权且排除三种状态。实际选择均为空。授权后仍排除，待授权清空，sourceReason 为 allExcluded。重复请求前后仓库和本机 identity 逐文件一致，只有本机原生会话。
+- syn01_roundtrip 双空时三列表为空，原因为 noOtherDevices，仓库未变。B 同时有 A 参与、C 已授权且排除、D 待授权。恢复问题、接收、原文确认问题和发布分别返回 A、C、D 对应集合。双端重复执行与各自预演逐字段对照，包含 sourceReason。保留双方原生历史、唯一目标、交接证明、设备引用、基线记录和仓库全文件读回。syn01_pairs 两种表示顺序同样核实范围。
+- syn01_rename 接收后及已发布后改名，两组新请求与旧确认均按预期暂停，返回选定来源及空排除、空待授权集合。目标保留新名称和零轮，仓库及 identity 不变。
+
+Rust 新增生产 1101 行、测试 865 行，共 1966 行，超过估算 616 行。删除 173 行，净增 1793 行。含抽取预演范围字段及组合断言。第 6 节间歇性失败原因仍未定位，未运行全量扩展测试、跨平台及正式验收。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、119 忽略，5 个零测试目标同第 4 节。

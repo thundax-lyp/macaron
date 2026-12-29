@@ -1674,3 +1674,832 @@ fn source_switch_with_unavailable_peer() {
         assert!(threads == (a.host_threads(), alternate.host_threads(), b.host_threads()));
     }
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_join_publication_probe() {
+    for batch in [false, true] {
+        let tmp = Temp(rpc_temp());
+        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+        scope::add(&mut host, 10, &a.root, &p);
+        drop(host);
+        if batch {
+            a.confirm(&["backup", "--redaction", "original"], "original");
+        } else {
+            a.confirm(
+                &["backup", "--project", &sync, "--redaction", "original"],
+                "original",
+            );
+        }
+        let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
+        scope::add(&mut host, 10, &b.root, &p);
+        drop(host);
+        let local = join(&b, &a.store, &p);
+        let device = list(&a)["device"].clone();
+        b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+        assert_eq!(preview(&b, &["--project", &sync], 0)["threads"], 1);
+        let before = files(&a.store);
+        let prompt = b.run(
+            &["backup", "--project", &local, "--redaction", "original"],
+            1,
+        );
+        assert!(before == files(&a.store));
+
+        let answer = answer(&prompt, 0, "original");
+        let args = [
+            "backup",
+            "--project",
+            &local,
+            "--redaction",
+            "original",
+            "--confirm",
+            &answer,
+        ];
+        if batch {
+            let before_local = macaron_state(config(&b), false);
+            let rejected = || {
+                let broken = files(&a.store);
+                assert!(b.run(&args, 1)["confirmations"].is_null());
+                assert!(
+                    files(&a.store) == broken && before_local == macaron_state(config(&b), false)
+                );
+            };
+            for field in ["intent", "catalog", "source_tag"] {
+                let (path, raw) = before
+                    .iter()
+                    .find(|(_, r)| {
+                        serde_json::from_slice::<Value>(r).is_ok_and(|v| {
+                            if field == "intent" {
+                                v[0].get(field).is_some()
+                            } else {
+                                v.get(field).is_some()
+                            }
+                        })
+                    })
+                    .unwrap();
+                fs::write(path, b"broken").unwrap();
+                rejected();
+                fs::write(path, raw).unwrap();
+                if field == "intent" {
+                    fs::remove_file(path).unwrap();
+                    rejected();
+                    fs::write(path, raw).unwrap();
+                    mode(path, 0o600);
+                }
+            }
+            let foreign = a.store.join("obj-unknown");
+            fs::write(&foreign, b"unknown").unwrap();
+            mode(&foreign, 0o600);
+            rejected();
+            fs::remove_file(foreign).unwrap();
+        }
+        let saved = b.run(&args, 0);
+        let after = files(&a.store);
+        let again = b.run(&args, 0);
+        assert_eq!(again["data"]["snapshotId"], saved["data"]["snapshotId"]);
+        assert!(after == files(&a.store));
+        assert!(before.iter().all(|(p, v)| after.get(p) == Some(v)));
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_roundtrip() {
+    roundtrip(None)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_pairs() {
+    for last_mask in [true, false] {
+        roundtrip(Some(last_mask))
+    }
+}
+fn verify_created(b: &Machine, row: &Value) {
+    let created = fs::read_dir(config(b))
+        .unwrap()
+        .filter_map(|e| {
+            let path = e.unwrap().path();
+            if path.extension()? != "created"
+                || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).ok()?
+                    != row["targetThreadId"]
+            {
+                return None;
+            }
+            Some(
+                path.file_stem()?
+                    .to_str()?
+                    .strip_prefix("restore-")?
+                    .to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(created.len(), 1);
+    b.verify_handoff(
+        &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
+    );
+}
+fn scope_fields(data: &Value, selected: Value, excluded: Value, pending: Value) {
+    assert_eq!(data["sourceDeviceIds"], selected);
+    assert_eq!(data["excluded"], excluded);
+    assert_eq!(data["pendingAuthorization"], pending);
+    assert!(data.get("sourceReason").is_some());
+}
+fn roundtrip(pair: Option<bool>) {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let cmd = ["sync", "--project", &sync];
+    let before = files(&a.store);
+    let empty = a.run(&cmd, 0);
+    assert_eq!(empty["data"]["changed"], 0);
+    scope_fields(&empty["data"], json!([]), json!([]), json!([]));
+    assert_eq!(empty["data"]["sourceReason"], "noOtherDevices");
+    assert!(before == files(&a.store));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let mut original = Value::Null;
+    let mut lost = None;
+    let report = if let Some(last_mask) = pair {
+        let mask = ["backup", "--project", &sync];
+        if !last_mask {
+            a.confirm(&mask, "mask");
+        }
+        original = a.confirm(
+            &["backup", "--project", &sync, "--redaction", "original"],
+            "original",
+        )["results"][0]["snapshotId"]
+            .clone();
+        assert!(original.is_string());
+        if last_mask {
+            a.confirm(&mask, "mask");
+            let journal = config(&a).join("publication.journal");
+            let full = fs::read(&journal).unwrap();
+            fs::write(&journal, &full[..full.len() - 129]).unwrap();
+            lost = Some((journal, full));
+        }
+        let before = files(&a.store);
+        let r = a.run(&cmd, 0);
+        if let Some((path, full)) = lost {
+            assert!(fs::read(path).unwrap() == full);
+        }
+        assert_eq!(r["data"]["commonVersions"][0]["snapshotId"], original);
+        assert!(before == files(&a.store));
+        r
+    } else {
+        a.confirm(&cmd, "original")
+    };
+    assert_eq!(report["data"]["commonVersions"][0]["threadId"], id);
+    let before = files(&a.store);
+    assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+    assert!(before == files(&a.store));
+    let source_project = p;
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    let device = list(&a)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let (excluded, pending) = if pair.is_none() {
+        let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+        let cid = list(&c)["device"].clone();
+        b.confirm(
+            &[
+                "setup",
+                "--authorize-device",
+                text(&cid),
+                "--exclude-device",
+                text(&cid),
+            ],
+            "save",
+        );
+        let (d, _, _) = publish(&tmp.0.join("d"), Some(&a.store));
+        (json!([cid]), json!([list(&d)["device"]]))
+    } else {
+        (json!([]), json!([]))
+    };
+    let before = files(&a.store);
+    let check = |r: &Value| {
+        scope_fields(
+            &r["data"],
+            json!([device]),
+            excluded.clone(),
+            pending.clone(),
+        )
+    };
+    let cmd = ["sync", "--project", &local];
+    let q = b.run(&cmd, 1);
+
+    let permit = answer(&q, 0, "restore");
+    let received = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+
+    check(&q);
+    check(&received);
+    assert_eq!(received["results"][0]["prepared"], true);
+    assert!(before == files(&a.store));
+    let q = b.run(&cmd, 1);
+
+    let permit = answer(&q, 0, "original");
+    let result = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 0);
+    check(&q);
+    check(&result);
+    assert_eq!(result["data"]["commonVersions"][0]["threadId"], id);
+    assert_eq!(
+        result["data"]["commonVersions"][0]["targetThreadId"],
+        received["results"][0]["targetThreadId"]
+    );
+    // Reopen both publications and local baselines independently of the CLI.
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let store = Local::open(&a.store).unwrap();
+    let inspect = |m: &Machine, project: &str| {
+        let path = config(m).join("identity");
+        let identity = Local::open(&path).unwrap();
+        let ns = Device::open(Local::open(&path).unwrap())
+            .unwrap()
+            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .unwrap();
+        let head = store.read_ref(&ns.device_ref()).unwrap();
+        let paired = pair.is_some() && project == sync;
+        assert_eq!(head.version, if paired { 2 } else { 1 });
+        let raw = store.get(&head.object).unwrap();
+        assert_eq!(ObjectRef::seal(&raw).key(), head.object);
+        let catalog: Value = serde_json::from_slice(&raw).unwrap();
+        let name = files(&path)
+            .values()
+            .filter_map(|r| serde_json::from_slice::<Value>(r).ok())
+            .find_map(|v| {
+                v["name"]
+                    .as_str()
+                    .filter(|s| s.starts_with(&ns.baseline()))
+                    .map(String::from)
+            })
+            .unwrap();
+        assert_eq!(catalog["sync_id"], project);
+        let record = identity.read_ref(&name).unwrap();
+        assert_eq!(record.version, 1);
+        let baseline: Value =
+            serde_json::from_slice(&identity.get(&record.object).unwrap()).unwrap();
+        assert_eq!(baseline[1], id);
+        let i = usize::from(paired && pair == Some(false));
+        assert_eq!(baseline[2], catalog["versions"][i]);
+        if paired {
+            assert_eq!(baseline[2]["snapshot"], original);
+            let read = |n: usize| {
+                let obj: ObjectRef =
+                    serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
+                let bytes = store.get(&obj.key()).unwrap();
+                assert!(ObjectRef::seal(&bytes) == obj);
+                serde_json::from_slice::<Value>(&bytes).unwrap()
+            };
+            let raw = read(i);
+            let mask = read(1 - i);
+            assert_eq!(raw["publication"], "original");
+            assert_eq!(raw["snapshot"], original);
+            assert_eq!(mask["publication"], "mask");
+            assert_eq!(
+                raw["members"][0]["business"],
+                mask["members"][0]["business"]
+            );
+            assert!(!raw["members"][0]["original"].is_null());
+            assert_eq!(catalog["versions"].as_array().unwrap().len(), 2);
+            assert_ne!(catalog["versions"][1 - i]["snapshot"], original);
+        }
+        baseline
+    };
+    let left = inspect(&a, &sync);
+    let right = inspect(&b, &local);
+    assert_ne!(left[2], right[2]);
+    assert!(left[4].is_null());
+    assert_eq!(
+        right[4],
+        json!([left[2], received["results"][0]["targetThreadId"]])
+    );
+    let before = files(&a.store);
+    let target = &received["results"][0]["targetThreadId"];
+    assert_ne!(target, &id);
+    let read = || {
+        for (m, t, project, n) in [(&a, &id, &source_project, 1), (&b, target, &p, 0)] {
+            let mut host = m.start();
+            let r = rpc(
+                &mut host,
+                80,
+                "thread/read",
+                json!({"threadId":t,"includeTurns":true}),
+            );
+            let h = &r["thread"];
+            assert_eq!(h["id"], *t);
+            assert_eq!(h["projectId"], *project);
+            assert_eq!(h["turns"].as_array().unwrap().len(), n);
+            if n == 1 {
+                assert!(h["turns"].to_string().contains("SCOPE_TEST"));
+            }
+        }
+        verify_created(&b, &received["results"][0]);
+    };
+    read();
+    for (m, project) in [(&a, &sync), (&b, &local)] {
+        let plan = preview(m, &["--project", project], 0);
+        assert_eq!(plan["unchanged"], 1, "{:?}", plan["actions"]);
+        assert_eq!(plan["changed"], 0);
+        let source = project == &sync;
+        let r = m.run(&["sync", "--project", project], 0);
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+        for key in [
+            "sourceDeviceIds",
+            "excluded",
+            "pendingAuthorization",
+            "sourceReason",
+        ] {
+            assert_eq!(r["data"][key], plan[key]);
+        }
+        if source {
+            assert_eq!(r["data"]["sourceDeviceIds"], json!([]));
+            assert!(r["data"]["pendingAuthorization"]
+                .as_array()
+                .unwrap()
+                .contains(&list(&b)["device"]));
+        } else {
+            check(&r);
+        }
+    }
+    read();
+    assert_eq!(inspect(&b, &local), right);
+    assert_eq!(inspect(&a, &sync), left);
+    assert!(before == files(&a.store));
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_independent() {
+    let tmp = Temp(rpc_temp());
+    let (a, _, _) = publish(&tmp.0.join("a"), None);
+    let aid = list(&a)["device"].clone();
+    let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
+    let id = scope::add(&mut host, 10, &b.root, &p);
+    let local = join(&b, &a.store, &p);
+    let cmd = ["sync", "--project", &local];
+    let before = files(&a.store);
+    let refused = b.run(&[&cmd[..], &["--from", text(&aid)]].concat(), 1);
+    assert!(refused["confirmations"].is_null());
+    assert!(before == files(&a.store));
+    let first = b.confirm(&cmd, "original");
+    scope_fields(&first["data"], json!([]), json!([]), json!([aid]));
+    b.confirm(&["setup", "--exclude-device", text(&aid)], "save");
+    turn(&mut host, 33, &id, "LOCAL_ONLY");
+    drop(host);
+    let next = b.confirm(&cmd, "original");
+    assert_ne!(first["data"]["snapshotId"], next["data"]["snapshotId"]);
+    assert_eq!(next["data"]["commonVersions"][0]["threadId"], id);
+    scope_fields(&next["data"], json!([]), json!([aid]), json!([aid]));
+    b.confirm(&["setup", "--authorize-device", text(&aid)], "save");
+    let stable = files(&a.store);
+    let base = files(&config(&b).join("identity"));
+    let again = b.run(&cmd, 0);
+    scope_fields(&again["data"], json!([]), json!([aid]), json!([]));
+    assert_eq!(again["data"]["sourceReason"], "allExcluded");
+    assert!(stable == files(&a.store) && base == files(&config(&b).join("identity")));
+    assert!(before
+        .iter()
+        .all(|(path, bytes)| fs::read(path).unwrap() == *bytes));
+    assert_eq!(b.host_threads().len(), 1);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_rename() {
+    for published in [false, true] {
+        renamed_target(published)
+    }
+}
+fn renamed_target(published: bool) {
+    let tmp = Temp(rpc_temp());
+    let (a, _, _) = publish(&tmp.0.join("a"), None);
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let cmd = ["sync", "--project", &local];
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let done = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    let id = &done["results"][0]["targetThreadId"];
+    let pending = answer(&b.run(&cmd, 1), 0, "original");
+    if published {
+        b.run(&[&cmd[..], &["--confirm", &pending]].concat(), 0);
+    }
+    let before = files(&a.store);
+    let base = files(&config(&b).join("identity"));
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        31,
+        "thread/name/set",
+        json!({"threadId":id,"name":"LOCAL_NAME"}),
+    );
+    drop(host);
+    if published {
+        let plan = preview(&b, &["--project", &local], 1);
+        assert!(plan["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["reason"] == "observationFailed"));
+    }
+    for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &pending]].concat()] {
+        let r = b.run(&args, 1);
+        assert_eq!(r["data"]["reason"], "dependencyReview");
+        scope_fields(
+            &r["data"],
+            json!([list(&a)["device"]]),
+            json!([]),
+            json!([]),
+        );
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+    }
+    let mut host = b.start();
+    let h = rpc(
+        &mut host,
+        32,
+        "thread/read",
+        json!({"threadId":id,"includeTurns":true}),
+    );
+    assert_eq!(h["thread"]["name"], "LOCAL_NAME");
+    assert_eq!(h["thread"]["turns"], json!([]));
+    assert!(before == files(&a.store) && base == files(&config(&b).join("identity")));
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_rpc() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let mut w = wire(&a, &a.store, &sync, Access::Sync);
+    let q = w.call("Sync", json!({}));
+    assert_eq!(q["success"], false);
+    let token = &q["confirmations"][0]["id"];
+    let r = w.call("Sync", json!({"confirmation":token,"choice":"original"}));
+    assert_eq!(r["data"]["commonVersions"][0]["threadId"], id);
+    w.finish();
+    let mut w = wire(&a, &a.store, &sync, Access::SyncPreview);
+    assert!(w.call("Sync", json!({})).is_null());
+    w.finish();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_missing_and_restore() {
+    for restore_only in [true, false] {
+        missing(restore_only)
+    }
+}
+fn missing(restore_only: bool) {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let ids = [10, 20, 30].map(|n| scope::add(&mut host, n, &a.root, &p));
+
+    a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    rpc(&mut host, 42, "thread/delete", json!({"threadId":ids[0]}));
+    drop(host);
+    assert!(!a.host_threads().iter().any(|(_, t)| ids[0] == *t));
+    let (b, mut host, q, _) = Machine::new(&tmp.0.join("b"));
+    let d = scope::add(&mut host, 12, &b.root, &q);
+    drop(host);
+    let local = join(&b, &a.store, &q);
+    let q_project = q;
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let cmd = ["sync", "--project", &local];
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let start = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    assert!(start["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["prepared"] == true));
+    let saved = b.confirm(&cmd, "original");
+    assert_eq!(saved["data"]["commonVersions"].as_array().unwrap().len(), 4);
+    let bid = list(&b)["device"].clone();
+    a.confirm(&["setup", "--authorize-device", text(&bid)], "save");
+    let before = files(&a.store);
+    let restore = [
+        "restore",
+        "--from",
+        text(&bid),
+        "--map",
+        &local,
+        b.root.to_str().unwrap(),
+        a.root.to_str().unwrap(),
+    ];
+    let bases = [&a, &b].map(|m| files(&config(m).join("identity")));
+    let plan = a.run(&restore, 1);
+    let held = |v: &Value| {
+        v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["threadId"] == ids[0])
+            .unwrap()["decision"]
+            .clone()
+    };
+    assert_eq!(held(&plan), "localMissing");
+    let cmd = ["sync", "--project", &sync];
+    let action = if restore_only { &restore[..] } else { &cmd[..] };
+    let q = a.run(action, 1);
+    let permit = answer(&q, 0, "restore");
+    let received = a.run(&[action, &["--confirm", &permit]].concat(), 1);
+    if restore_only {
+        assert_eq!(held(&received), "localMissing");
+    }
+    assert_eq!(
+        received["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["prepared"] == true)
+            .count(),
+        1
+    );
+    let target = received["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["threadId"] == d)
+        .unwrap()["targetThreadId"]
+        .clone();
+    assert_ne!(target, d);
+    let paused = a.run(&cmd, 1);
+    assert_eq!(paused["data"]["paused"], json!([ids[0]]));
+    assert_eq!(paused["data"]["baselineAdvanced"], false);
+    assert!(before == files(&a.store));
+    assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
+    assert_eq!(
+        fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+            .count(),
+        1
+    );
+    assert!(!a.host_threads().iter().any(|(_, t)| ids[0] == *t));
+    let mut host = a.start();
+    for (i, id) in ids.iter().chain([&target]).enumerate().skip(1) {
+        let t = rpc(
+            &mut host,
+            i as u64 + 50,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        )["thread"]
+            .clone();
+        assert_eq!(t["projectId"], p);
+        assert_eq!(t["turns"].as_array().unwrap().len(), usize::from(i != 3));
+    }
+    drop(host);
+    let mut peer = b.start();
+    for (n, item) in saved["data"]["commonVersions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let tid = if item["threadId"] == d {
+            &d
+        } else {
+            &item["targetThreadId"]
+        };
+        let t = rpc(
+            &mut peer,
+            80 + n as u64,
+            "thread/read",
+            json!({"threadId":tid,"includeTurns":true}),
+        )["thread"]
+            .clone();
+        assert_eq!(t["projectId"], q_project);
+        assert_eq!(t["turns"].as_array().unwrap().len(), usize::from(*tid == d));
+    }
+    drop(peer);
+    assert!(before == files(&a.store));
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_lost_receipt() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let cmd = ["sync", "--project", &sync];
+    let token = answer(&a.run(&cmd, 1), 0, "original");
+    let apply = [&cmd[..], &["--confirm", &token]].concat();
+    let saved = a.run(&apply, 0);
+    let before = files(&a.store);
+    let journal = config(&a).join("publication.journal");
+    let full = fs::read(&journal).unwrap();
+    assert_eq!(scope::points(&journal).last(), Some(&4));
+    fs::write(&journal, &full[..full.len() - 129]).unwrap();
+    let repaired = a.run(&apply, 0);
+    assert_eq!(repaired["data"]["publicationStatus"], "verified");
+    assert_eq!(repaired["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    assert_eq!(repaired["data"]["changed"], false);
+    assert_eq!(repaired["data"]["baselineAdvanced"], false);
+    assert!(before == files(&a.store) && fs::read(&journal).unwrap() == full);
+    let mut host = a.start();
+    rpc(
+        &mut host,
+        12,
+        "thread/resume",
+        json!({"threadId":id,"cwd":a.root,"projectId":p,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 13, &id, "SYNTHETIC_UPDATE");
+    drop(host);
+    let updated = a.confirm(&cmd, "original");
+    assert_ne!(updated["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    assert_eq!(updated["data"]["baselineAdvanced"], true);
+    assert_eq!(preview(&a, &["--project", &sync], 0)["changed"], 0);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_masked_and_revoked() {
+    for old in [None, Some(true), Some(false)] {
+        masked(old)
+    }
+}
+fn masked(old: Option<bool>) {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    if old == Some(true) {
+        a.confirm(
+            &["backup", "--project", &sync, "--redaction", "original"],
+            "original",
+        );
+    }
+    turn(&mut host, 13, &id, "password=RISK_TEST_VALUE");
+    drop(host);
+    let risk = if old == Some(false) {
+        Some(
+            a.confirm(
+                &["backup", "--project", &sync, "--redaction", "original"],
+                "original",
+            )["results"][0]["snapshotId"]
+                .clone(),
+        )
+    } else {
+        None
+    };
+    let saved = a.confirm(&["backup", "--project", &sync], "mask");
+    assert_eq!(saved["results"][0]["queryOnly"], true);
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    let device = list(&a)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let before = files(&a.store);
+    let state = macaron_state(config(&b), false);
+    let cmd = ["sync", "--project", &local];
+    let q = b.run(&cmd, 1);
+    if let Some(original) = risk {
+        assert!(original.is_string());
+        assert_eq!(q["data"]["snapshotId"], original);
+        assert_eq!(q["results"][0]["decision"], "risk");
+    } else {
+        assert_eq!(q["data"]["reason"], "queryOnly");
+    }
+    assert!(b.host_threads().is_empty());
+    assert!(before == files(&a.store) && state == macaron_state(config(&b), false));
+    if old.is_some() {
+        return;
+    }
+    let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+    let cid = list(&c)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&cid)], "save");
+    assert_eq!(b.run(&cmd, 1)["data"]["reason"], "ambiguousSources");
+    let selected = [&cmd[..], &["--from", text(&cid)]].concat();
+    let permit = answer(&b.run(&selected, 1), 0, "restore");
+    b.confirm(&["setup", "--revoke-device", text(&cid)], "save");
+    let before = files(&a.store);
+    let state = macaron_state(config(&b), false);
+    b.run(&[&selected[..], &["--confirm", &permit]].concat(), 1);
+    assert!(b.host_threads().is_empty());
+    assert!(before == files(&a.store) && state == macaron_state(config(&b), false));
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_partial_retry() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let short = scope::add(&mut host, 10, &a.root, &p);
+    let long = scope::add(&mut host, 20, &a.root, &p);
+    turn(&mut host, 24, &long, &"SYNTHETIC ".repeat(250));
+    drop(host);
+    a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &q);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let before = files(&a.store);
+    let baseline = files(&config(&b).join("identity"));
+    let budget = config(&b).join("context-budget.json");
+    let full = fs::read(&budget).unwrap();
+    let mut limits: Value = serde_json::from_slice(&full).unwrap();
+    limits["reserve"] = json!(999000);
+    fs::write(&budget, limits.to_string()).unwrap();
+    let cmd = ["sync", "--project", &local];
+    let receive = || {
+        let permit = answer(&b.run(&cmd, 1), 0, "restore");
+        b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1)
+    };
+    let first = receive();
+    let item = |r: &Value, id: &Value| {
+        r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["threadId"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let held = item(&first, &short);
+    assert_eq!(held["prepared"], true);
+    assert_eq!(item(&first, &long)["prepared"], false);
+    assert_eq!(first["data"]["baselineAdvanced"], false);
+    assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
+    fs::write(&budget, full).unwrap();
+    let second = receive();
+    assert_eq!(
+        item(&second, &short)["targetThreadId"],
+        held["targetThreadId"]
+    );
+    assert_eq!(item(&second, &short)["reused"], true);
+    assert_eq!(item(&second, &long)["prepared"], true);
+    for row in second["results"].as_array().unwrap() {
+        verify_created(&b, row);
+    }
+    assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
+    let saved = b.confirm(&cmd, "original");
+    assert_eq!(saved["data"]["commonVersions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_unknown_before_receive() {
+    use macaron_core::{
+        contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task},
+        journal::{Error, Intent, Journal},
+    };
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let cmd = ["sync", "--project", &sync];
+    a.confirm(&cmd, "original");
+    let (b, _, _) = publish(&tmp.0.join("b"), Some(&a.store));
+    a.confirm(
+        &["setup", "--authorize-device", text(&list(&b)["device"])],
+        "save",
+    );
+    let permit = answer(&a.run(&cmd, 1), 0, "restore");
+    let task = Task {
+        action: Action::Sync,
+        selected: vec![Item {
+            operation_id: sync.clone(),
+            target_thread_id: None,
+            revision: Revision {
+                logical_thread_id: LogicalThreadId(text(&id).into()),
+                source_revision: "pending".into(),
+            },
+        }],
+    };
+    let i = Intent::new("pending", a.store.to_str().unwrap(), "test", &task).unwrap();
+    let journal = config(&a).join("publication.journal");
+    assert_eq!(
+        Journal::run(
+            &journal,
+            &i,
+            |_| None,
+            |_| Err(Failure::Unknown("lost".into()))
+        ),
+        Err(Error::Unknown)
+    );
+    let state = macaron_state(config(&a), false);
+    let before = files(&a.store);
+    let threads = a.host_threads();
+    for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &permit]].concat()] {
+        let denied = a.run(&args, 1);
+        assert_eq!(denied["data"]["reason"], "verifyCurrentBatch");
+        assert!(denied["confirmations"].is_null());
+        assert!(state == macaron_state(config(&a), false) && before == files(&a.store));
+        assert_eq!(threads, a.host_threads());
+    }
+}

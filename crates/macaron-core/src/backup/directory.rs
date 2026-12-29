@@ -10,6 +10,10 @@ pub(super) const DEFAULT: &str = "default";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Directory {
+    #[serde(skip)]
+    pub owners: std::collections::BTreeMap<String, String>,
+    #[serde(skip)]
+    pub unknown_owner: bool,
     pub projects: Vec<Catalog>,
     pub source_tag: Option<[u8; 32]>,
     // Failed first attempts are never published versions. Retain only keyed
@@ -93,8 +97,10 @@ fn checked_directory(
     if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
         return Err(Error::Invalid);
     }
-    let d = if let Ok(c) = decode::<Catalog>(&raw) {
+    let mut d = if let Ok(c) = decode::<Catalog>(&raw) {
         Directory {
+            owners: Default::default(),
+            unknown_owner: false,
             receipts: c.versions.clone(),
             source_tag: None,
             pending_moves: Default::default(),
@@ -121,7 +127,7 @@ fn checked_directory(
     let mut projects = HashSet::new();
     let mut natives = HashSet::new();
     let mut ids = std::collections::HashMap::new();
-    let mut owners = HashSet::new();
+
     for c in &d.projects {
         if c.format != FORMAT
             || !clean(&c.sync_id)
@@ -141,17 +147,20 @@ fn checked_directory(
                 return Err(Error::Invalid);
             }
         }
-        if !d.batches.is_empty() {
+        if preview || !d.batches.is_empty() {
             let latest = c.versions.last().ok_or(Error::Invalid)?;
             let snapshot = match load(store, &c.scope(dataset, device), latest) {
-                Err(_) if preview => continue,
+                Err(_) if preview => {
+                    d.unknown_owner = true;
+                    continue;
+                }
                 result => result?,
             };
-            if snapshot
-                .members
-                .iter()
-                .any(|m| !owners.insert(m.thread.clone()))
-            {
+            if snapshot.members.iter().any(|m| {
+                d.owners
+                    .insert(m.thread.clone(), c.sync_id.clone())
+                    .is_some()
+            }) {
                 return Err(Error::Invalid);
             }
             verified(snapshot);
