@@ -4255,6 +4255,8 @@ fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
     }
 }
 
+#[path = "qry03.rs"]
+mod qry03;
 #[path = "sel03.rs"]
 mod sel03;
 

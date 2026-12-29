@@ -1,0 +1,317 @@
+//! Shared CLI and trusted search-only RPC path. The caller retains the directory
+//! lock until delivery. A cursor may narrow a freshly validated set, never grant it.
+use super::*;
+use crate::storage::Reference;
+use history::{Request, SearchSnapshot};
+use std::collections::{BTreeMap, BTreeSet};
+
+// Device selection and project permission are checked by the caller.
+// Keep one directory and its readable versions for this request only.
+pub(super) fn branch(
+    store: &Local,
+    dataset: &str,
+    device: Uuid,
+) -> std::result::Result<
+    (
+        String,
+        crate::storage::Reference,
+        Vec<directory::CheckedProject>,
+    ),
+    Storage,
+> {
+    let name = sources::reference(dataset, device);
+    let head = store.read_ref(&name)?;
+    let projects =
+        directory::read_projects(store, dataset, device, &head).map_err(|_| Storage::Denied)?;
+    Ok((name, head, projects))
+}
+
+pub(super) struct Readable {
+    catalog: Catalog,
+    device: Uuid,
+    versions: Vec<(VersionRef, Snapshot)>,
+}
+impl Readable {
+    pub(super) fn open(
+        store: &Local,
+        dataset: &str,
+        device: Uuid,
+        (catalog, mut tip): directory::CheckedProject,
+        filter: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let mut versions = vec![];
+        for version in catalog.versions.iter().filter(|v| filter(&v.snapshot)) {
+            let snapshot = if tip.as_ref().is_some_and(|s| s.snapshot == version.snapshot) {
+                tip.take()?
+            } else {
+                load(store, &catalog.scope(dataset, device), version).ok()?
+            };
+            if project_readable(store, &snapshot, &version.snapshot) {
+                versions.push((version.clone(), snapshot));
+            }
+        }
+        Some(Self {
+            catalog,
+            device,
+            versions,
+        })
+    }
+    pub(super) fn threads(&self) -> Vec<&str> {
+        self.versions
+            .iter()
+            .flat_map(|(_, s)| s.members.iter().map(|m| m.thread.as_str()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    pub(super) fn view<'a>(
+        &'a self,
+        store: &'a Local,
+        dataset: &'a str,
+        threads: &'a [&'a str],
+        current: &'a dyn Fn() -> bool,
+    ) -> published::Published<'a> {
+        let mut scope = self.catalog.scope(dataset, self.device);
+        scope.threads = threads;
+        published::Published::new(store, scope, threads, current).restricted(&self.versions)
+    }
+}
+
+// Recheck one source during member reads, then all selected publications before delivery.
+fn head_checks<'a>(
+    heads: &'a BTreeMap<Uuid, (String, Reference)>,
+    read: impl Fn(&str) -> Option<Reference> + std::marker::Copy + 'a,
+) -> BTreeMap<Uuid, impl Fn() -> bool + 'a> {
+    heads
+        .iter()
+        .map(|(&device, (name, head))| (device, move || read(name).as_ref() == Some(head)))
+        .collect()
+}
+
+fn selected(
+    dir: &Path,
+    issued: Option<&BTreeMap<String, Binding>>,
+    req: &Request,
+    fixed: Option<&str>,
+    render: impl FnOnce(&[SearchSnapshot]) -> Option<Value>,
+) -> Option<Value> {
+    let rpc = issued.map(|set| set.keys().map(String::as_str).collect::<Vec<_>>());
+    let rpc = rpc.as_deref();
+    let projects = req.options.get("project");
+    let permitted = |g: &State, sync: &str| {
+        g.granted
+            && projects.is_none_or(|ids| ids.contains(&sync))
+            && rpc.is_none_or(|ids| g.rpc && ids.contains(&sync))
+    };
+    // One checked environment per phase. Rebuild it before releasing the response.
+    let access = || {
+        let scope = checked_scopes(dir, false)?;
+        let state = State::load_with(dir, None, &scope)?;
+        let policy = sources::Policy::load_checked(dir, scope(directory::DEFAULT)?)?;
+        if let Some(set) = issued {
+            for (id, b) in set {
+                if scope(id)? != b.0 {
+                    return None;
+                }
+            }
+        }
+        for g in &state.others {
+            let id = g.sync()?;
+            if permitted(g, id) && scope(id)? != g.scope {
+                return None;
+            }
+        }
+        Some((state, policy))
+    };
+    let initial = access()?;
+    let (state, policy) = &initial;
+    let own = policy.device();
+    let setup = &state.scope["setup"];
+    let store = Local::repository(Path::new(setup["target"].as_str()?), dir)?;
+    let from = req
+        .options
+        .get("from")
+        .map(|ids| {
+            ids.iter()
+                .map(|s| Uuid::parse_str(s).ok())
+                .collect::<Option<Peers>>()
+        })
+        .unwrap_or_else(|| Some(Peers::new()))?;
+    let mut grants = BTreeMap::new();
+    for grant in std::iter::once(state).chain(&state.others) {
+        let sync = grant.sync()?;
+        if !permitted(grant, sync) {
+            continue;
+        }
+        let peers = if rpc.is_some() {
+            &grant.rpc_peers
+        } else {
+            &grant.peers
+        };
+        for id in peers.iter().copied().chain([own]) {
+            if !policy.allows(id) || !from.is_empty() && !from.contains(&id) {
+                continue;
+            }
+            grants.insert((id, sync), grant);
+        }
+    }
+    if grants.is_empty()
+        || projects.is_some_and(|ids| ids.iter().any(|p| !grants.keys().any(|(_, s)| s == p)))
+        || from.iter().any(|id| !grants.keys().any(|(d, _)| id == d))
+    {
+        return None;
+    }
+    let wanted = match (fixed, req.options.get("cursor")) {
+        (None, Some(values)) => Some(
+            values
+                .first()?
+                .split_once(':')?
+                .1
+                .split(',')
+                .collect::<BTreeSet<_>>(),
+        ),
+        _ => None,
+    };
+    let authorized = || access().as_ref() == Some(&initial);
+    let mut heads = BTreeMap::new();
+    let mut entries = vec![];
+    let mut found = BTreeSet::new();
+    let dataset = policy.dataset();
+    let scope_key = grants.iter().map(|(k, v)| (k, v.epoch)).collect::<Vec<_>>();
+    let key = serde_json::to_vec(&(&scope_key, policy.reading_sources().1, &from, rpc)).ok()?;
+    let query_epoch = Uuid::from_bytes(Sha256::digest(key)[..16].try_into().ok()?);
+    for device in grants.keys().map(|k| k.0).collect::<Peers>() {
+        let (name, head, catalogs) = match branch(&store, dataset, device) {
+            Ok(value) => value,
+            Err(_) if fixed.is_some() => continue,
+            Err(_) => return authorized().then(|| json!({"success":false,"error":"无法核实所选来源的发布记录，检索范围不完整。请指定可用来源。"})),
+        };
+        let start = entries.len();
+        for (catalog, tip) in catalogs {
+            let Some(grant) = grants.get(&(device, catalog.sync_id.as_str())) else {
+                continue;
+            };
+            if device == own && grant.scope["project"]["nativeProject"] != catalog.native_project {
+                return None;
+            }
+            let grant_epoch = grant.epoch;
+            let group = Readable::open(&store, dataset, device, (catalog, tip), |id| {
+                fixed.is_none_or(|s| s == id) && wanted.as_ref().is_none_or(|w| w.contains(id))
+            })?;
+            for (version, _) in &group.versions {
+                if !found.insert(version.snapshot.clone()) {
+                    return None;
+                }
+            }
+            if !group.versions.is_empty() {
+                let epoch = if fixed.is_some() && device == own {
+                    grant_epoch
+                } else {
+                    query_epoch
+                };
+                entries.push((group, epoch));
+            }
+        }
+        if fixed.is_none() || start != entries.len() {
+            heads.insert(device, (name, head));
+        }
+    }
+    let checks = head_checks(&heads, |name| store.read_ref(name).ok());
+    let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
+    let mut views = Vec::new();
+    for ((g, epoch), ids) in entries.iter().zip(&threads) {
+        for pair @ (v, s) in &g.versions {
+            if !s.members.is_empty() || s.skipped != 0 {
+                let view = g
+                    .view(&store, dataset, ids, checks.get(&g.device)?)
+                    .restricted(std::slice::from_ref(pair));
+                views.push((view, v.snapshot.as_str(), *epoch));
+            }
+        }
+    }
+    let mut pins: Vec<_> = views
+        .iter()
+        .map(|(view, snapshot, epoch)| SearchSnapshot {
+            view,
+            snapshot,
+            epoch: *epoch,
+        })
+        .collect();
+    pins.sort_by_key(|p| p.snapshot);
+    let result = render(&pins)?;
+    (checks.values().all(|check| check()) && authorized()).then_some(result)
+}
+
+pub fn search(
+    dir: &Path,
+    issued: Option<&BTreeMap<String, Binding>>,
+    req: &Request,
+) -> Option<Value> {
+    selected(dir, issued, req, None, |pins| {
+        let mut options = req.options.clone();
+        options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
+        history::search_snapshots(
+            &Request {
+                options: &options,
+                ..*req
+            },
+            pins,
+        )
+    })
+}
+
+pub fn fixed(
+    dir: &Path,
+    req: &Request,
+    render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+) -> Option<Value> {
+    selected(
+        dir,
+        None,
+        req,
+        Some(req.options.get("snapshot")?[0]),
+        |pins| {
+            let [pin] = pins else { return None };
+            let (_, sync, device) = pin.view.search_source();
+            let setup = read_setup(&dir.join("setup.json")).ok()?;
+            render(
+                pin.view,
+                &json!({"syncId":sync,"target":format!("{}:{}",setup["target"],pin.epoch)}),
+                device,
+                pin.epoch,
+            )
+        },
+    )
+}
+
+#[test]
+fn member_checks_are_local_but_delivery_checks_every_source() {
+    use std::cell::Cell;
+    let head = Reference {
+        version: 1,
+        object: crate::objects::ObjectRef::seal(b"sample").key(),
+    };
+    for count in [2, 8] {
+        let heads = (1..=count)
+            .map(|i| (Uuid::from_u128(i), (i.to_string(), head.clone())))
+            .collect();
+        let reads = Cell::new(0);
+        let changed = Cell::new(false);
+        let checks = head_checks(&heads, |name| {
+            reads.set(reads.get() + 1);
+            let mut current = head.clone();
+            if changed.get() && name == "1" {
+                current.version += 1;
+            }
+            Some(current)
+        });
+        for device in heads.keys() {
+            assert!(checks[device]());
+        }
+        assert!(checks.values().all(|check| check()));
+        assert_eq!(reads.get(), 2 * count);
+        changed.set(true);
+        assert!(checks[&Uuid::from_u128(2)]());
+        assert!(!checks.values().all(|check| check()));
+    }
+}

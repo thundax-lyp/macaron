@@ -50,7 +50,9 @@ pub struct Policy {
 impl Policy {
     /// dir is the private .macaron directory. Missing policy grants no peers.
     pub fn load(dir: &Path) -> Option<Self> {
-        let scope = offline::scope(dir, directory::DEFAULT)?;
+        Self::load_checked(dir, offline::scope(dir, directory::DEFAULT)?)
+    }
+    pub(super) fn load_checked(dir: &Path, scope: Value) -> Option<Self> {
         let setup = &scope["setup"];
         if setup.get("git").is_some() || setup.get("s3").is_some() {
             return None;
@@ -90,6 +92,9 @@ impl Policy {
             state,
             own,
         })
+    }
+    pub(super) fn reading_sources(&self) -> (&Devices, Option<u64>) {
+        (&self.state.authorized, self.version)
     }
     pub fn allows(&self, id: Uuid) -> bool {
         id == self.own || self.state.authorized.contains(&id)
@@ -166,7 +171,7 @@ pub fn valid_device_id(value: &str) -> bool {
     Uuid::parse_str(value)
         .is_ok_and(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
 }
-fn reference(dataset: &str, id: Uuid) -> String {
+pub(super) fn reference(dataset: &str, id: Uuid) -> String {
     format!("device:{id}:{:x}", Sha256::digest(dataset))
 }
 fn now() -> Option<u64> {

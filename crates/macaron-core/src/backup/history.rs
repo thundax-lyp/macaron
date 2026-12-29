@@ -15,6 +15,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod aggregate;
+pub use aggregate::{search_snapshots, SearchSnapshot};
 mod search;
 pub use search::{search, search_time};
 const CHUNK: usize = 4096;

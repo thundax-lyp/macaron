@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#15-2026-12-29-残留登记撤权)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
+| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#16-2026-12-29-整合共享读取路径)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
 | SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | [开发层复验](#8-2026-12-28-侧边授权与旧版兼容)已覆盖双端及侧边保存失败，待跨平台验收 |
 
 ## 2. 2026-12-24 B13 领域判定
@@ -269,3 +269,10 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 - SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 分别破坏 side 内容、移除登记主体并保留 scope。两次在线撤权均返回 readGranted=false 和 frozen=true，断言读取退出 1、再恢复预览冻结且配置文件摘要不变，恢复登记原件后仍拒读。第 14 轮正常在线、断源撤权和映射复用同步复验。
 - 首次定向 1 失败，重建登记原件后未恢复私有权限，后续仅出现撤权选项。恢复 0600 后定向 1 通过、88 过滤。环境、隔离和命令同第 12 轮，pnpm check:rust、build:rust、test:rust、test:extended 均退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试，10 项专项全部通过。限制同第 13 轮。
+
+## 16. 2026-12-29 整合共享读取路径
+
+首轮独审返修静态复审覆盖 `7470f70..866500f`，第 14～15 轮两项修复通过。随后在原分支整合 #91，基线更新为 `03d22424b25f079721818876dee939b483d28547`。相对此 main 的 crates 差异 SHA-256 为 `7f00ebff83fb6899175542da5c28b8f292fd365887e712d48ed436d1e571c8b8`，生产 751、测试 925 行，偏差同第 15 轮。核对 [QRY-03 证据](QRY-03-VERIFICATION.md) 与新 main 一致，Readiness 与证据索引仅 SYN-04 行有差异。
+
+- SYN-02-02、SYN-04-01～03/05、RST-04-03。沿用第 12 轮环境、隔离和命令，pnpm test:extended 在原 10 项后追加 offline::restore::qry03::archived_sources、offline::restore::qry03::fixed_without_unrelated_source、offline::restore::qry03::both_devices。pnpm check:rust、build:rust、test:rust 及上述专项均退出 0。默认 272 通过、0 失败、108 忽略、5 组零测试，专项 13 通过、0 失败。
+- 整合后复跑第 14～15 轮映射文件读回、无映射参数重复恢复、拒写与撤权状态对照，保留第 7～13 轮双向交换、断源逐版读回和重启续聊断言。共享读取路径补验归档来源、固定版本与双设备读取。未跑其余专项、全量 CI、正式 Sync、跨平台验收或归档后回备。
