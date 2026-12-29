@@ -625,6 +625,14 @@ enum Purpose {
     IncludeArchived,
 }
 
+fn restore_purpose(include: bool) -> Purpose {
+    if include {
+        Purpose::IncludeArchived
+    } else {
+        Purpose::Restore
+    }
+}
+
 fn visible(archived: bool, present: bool, skipped: usize, purpose: Purpose) -> bool {
     if archived {
         return matches!(purpose, Purpose::GrantedRead) && present;
@@ -853,11 +861,7 @@ impl Restore<'_> {
         {
             return None;
         }
-        let purpose = if include {
-            Purpose::IncludeArchived
-        } else {
-            Purpose::Restore
-        };
+        let purpose = restore_purpose(include);
         let v = self.replica.verify(dir, purpose)?;
         if !include && v.member.info.archived == Some(true) {
             return None;
@@ -1111,7 +1115,7 @@ impl Restore<'_> {
         let Some(route) = lookup() else {
             return Some(frozen());
         };
-        let branch = self.branch(dir, p, &route)?;
+        let branch = self.branch(dir, p, &route, include)?;
         let side = branch.as_ref();
         let side_pin = side.map_or(Some(Value::Null), succession::Branch::pin)?;
         if let Some(b) = side {
@@ -1294,7 +1298,7 @@ impl Restore<'_> {
                     || t["projectId"] != p.project
                     || t["cwd"] != json!(p.cwd)
                     || !b.policy.current(dir)
-                    || self.branch(dir, p, &route)??.pin()? != side_pin
+                    || self.branch(dir, p, &route, include)??.pin()? != side_pin
                 {
                     return None;
                 }
@@ -1444,14 +1448,7 @@ impl Restore<'_> {
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
             let manifest = if receive {
-                let v = self.replica.verify(
-                    dir,
-                    if include {
-                        Purpose::IncludeArchived
-                    } else {
-                        Purpose::Restore
-                    },
-                )?;
+                let v = self.replica.verify(dir, restore_purpose(include))?;
                 if v.selection != p.selection {
                     return None;
                 }

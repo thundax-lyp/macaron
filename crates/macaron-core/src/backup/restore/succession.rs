@@ -869,7 +869,13 @@ impl Branch {
     }
 }
 impl Restore<'_> {
-    pub(super) fn branch(&self, dir: &Path, p: &Plan, route: &Route) -> Option<Option<Branch>> {
+    pub(super) fn branch(
+        &self,
+        dir: &Path,
+        p: &Plan,
+        route: &Route,
+        include: bool,
+    ) -> Option<Option<Branch>> {
         let cfg = &p.binding["setup"];
         let ver = &p.proof.version;
         if cfg.get("git").is_some()
@@ -879,7 +885,7 @@ impl Restore<'_> {
         {
             return Some(None);
         }
-        let incoming = self.replica.verify(dir, Purpose::Restore)?;
+        let incoming = self.replica.verify(dir, restore_purpose(include))?;
         if incoming.selection != p.selection || json!([p.identity, incoming.head]) != p.pin {
             return None;
         }

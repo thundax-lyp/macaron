@@ -4874,4 +4874,57 @@ fn syn04_exchange() {
         let turns = read["thread"]["turns"].to_string();
         assert!(turns.contains(expected) && !turns.contains(other));
     }
+    let (a, mut host, ap, sa) = Machine::new(&temp.0.join("archived"));
+    let ta = scope::add(&mut host, 10, &a.root, &ap);
+    drop(host);
+    let a1 = publish(&a, &sa);
+    let (d, host, dp, _) = Machine::new(&temp.0.join("d"));
+    drop(host);
+    d.configure(&a.store);
+    d.confirm(
+        &["project", "bind", text(&dp), d.root.to_str().unwrap()],
+        "bind",
+    );
+    authorize(&d, &a);
+    a.confirm(&["project", "archive", &sa], "archive");
+    let args = [
+        "restore",
+        "--snapshot",
+        text(&a1),
+        "--thread",
+        text(&ta),
+        "--map",
+        &sa,
+        a.root.to_str().unwrap(),
+        d.root.to_str().unwrap(),
+    ];
+    let state = || {
+        (
+            macaron_state(d.home.join(".macaron"), false),
+            d.host_threads(),
+            files(&a.store),
+        )
+    };
+    let before = state();
+    assert!(d.run(&args, 1)["confirmations"].is_null());
+    assert!(before == state());
+    let included = [args.as_slice(), &["--include-archived"]].concat();
+    let q = d.run(&included, 1);
+    let yes = answer(&q, 0, "restore");
+    let read = answer(&q, 1, "grant");
+    let answers = ["--confirm", &yes, "--confirm", &read];
+    d.run(&[args.as_slice(), &answers].concat(), 1);
+    assert!(before == state());
+    let done = d.run(&[included.as_slice(), &answers].concat(), 0);
+    assert_eq!(done["data"]["association"], "verified");
+    let target = &done["data"]["targetThreadId"];
+    let t = rpc(
+        &mut d.start(),
+        2,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(t["thread"]["id"], *target);
+    assert_eq!(t["thread"]["projectId"], dp);
+    assert_eq!(t["thread"]["turns"], json!([]));
 }
