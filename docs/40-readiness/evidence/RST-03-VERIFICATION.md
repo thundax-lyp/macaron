@@ -64,7 +64,7 @@ RST-03-03、RST-04-04、REL-02-02～03，TEST-13、TEST-34。环境、隔离、�
 
 ### 按场景读回
 
-[单会话命令与官方宿主断言](../../../crates/macaron-cli/tests/projects/single.rs)以 single_pack_versions 为主。使用 backup --project、backup --thread --snapshot --output、verify --source、thread read、restore --source 或 restore --thread --snapshot --replica。映射同一源根至各机私有根。预览与确认分次运行，未确认退出 1，正常确认退出 0。指定故障和竞争点由同版 CLI 取得确认，Core 包装官方传输核对写入，不记录帧。
+[单会话命令与官方宿主断言](../../../crates/macaron-cli/tests/backup/package.rs)以 single_pack_versions 为主。使用 backup --project、backup --thread --snapshot --output、verify --source、thread read、restore --source 或 restore --thread --snapshot --replica。映射同一源根至各机私有根。预览与确认分次运行，未确认退出 1，正常确认退出 0。指定故障和竞争点由同版 CLI 取得确认，Core 包装官方传输核对写入，不记录帧。
 
 | 场景 | 样本与预期 | 观察和独立对照 |
 |---|---|---|
@@ -113,7 +113,7 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 [第 5 轮](#5-2026-12-28-回执缺失与会话隔离)返修提交 `483873fec1460c45d6f1f5b64aca54c52cce1c6f` 相对 `778762697b8ba225e22d94c77ee6661a078f85bf` 的静态复审确认整组回执缺失和加密降级拒绝已修复。归属文件能解析但无法重算文件名时仍影响其他会话，结束审查后修复。沿用第 4 轮平台、隔离和合成样本。被测 crates 树为 `7d74c53f0d306f5306b6df6d3a3b970b57a6062c`。相对派发基线非空新增生产 552 行、测试 592 行。
 
-RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../../crates/macaron-cli/tests/projects/single.rs)中，先导入早版包和晚版 Local。把晚版归属文件里的线程 ID 换成同快照的另一成员。保留原意图。确认受损项在 Local 和包入口均无确认项，独立成员能首次恢复，按 ID 读回 1 条附件。将独立成员真实生成的归属文件与错放的内容逐字节核对，二者相同。再次确认独立成员时 reused=true 且 ID 未变。还原归属文件后再用官方 RPC 比较原会话新旧 ID、轮次和附件，均与变更前相同。仍覆盖意图损坏、意图缺失和归属文件无法解析三组对照。无法从任一记录证明归属时仍暂停。
+RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../../crates/macaron-cli/tests/restore/import.rs)中，先导入早版包和晚版 Local。把晚版归属文件里的线程 ID 换成同快照的另一成员。保留原意图。确认受损项在 Local 和包入口均无确认项，独立成员能首次恢复，按 ID 读回 1 条附件。将独立成员真实生成的归属文件与错放的内容逐字节核对，二者相同。再次确认独立成员时 reused=true 且 ID 未变。还原归属文件后再用官方 RPC 比较原会话新旧 ID、轮次和附件，均与变更前相同。仍覆盖意图损坏、意图缺失和归属文件无法解析三组对照。无法从任一记录证明归属时仍暂停。
 
 在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`，debug 1 通过、0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，260 通过、0 失败、84 忽略，零测试目标同第 4 轮。仅变更本机回执身份核验及相关测试，其余平台和产品验收缺口同第 4、5 轮。
 
@@ -129,7 +129,7 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 
 ### 三版本对照
 
-[单会话样本](../../../crates/macaron-cli/tests/projects/single.rs)在第 4 轮共享图 V1、仅改名对照和追加两轮 V2 后再追加一轮，发布 V3 并单独导出原文包。V1 包接 V2 Local 和 V1 Local 接 V2 包各有占用、续写两组独立目标。先取得两入口 V3 确认，再移走 V2 入口的整组交接文件，保留原生关联、接收库及独立登记。
+[单会话样本](../../../crates/macaron-cli/tests/restore/import.rs)在第 4 轮共享图 V1、仅改名对照和追加两轮 V2 后再追加一轮，发布 V3 并单独导出原文包。V1 包接 V2 Local 和 V1 Local 接 V2 包各有占用、续写两组独立目标。先取得两入口 V3 确认，再移走 V2 入口的整组交接文件，保留原生关联、接收库及独立登记。
 
 | 场景 | 操作与读回 |
 |---|---|
@@ -157,7 +157,7 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 
 ### 样本与独立读回
 
-沿用第 4 轮 macOS、隔离 CODEX_HOME、临时 Local、官方 Codex 0.180.0 RPC 和回环模型。[三版样本](../../../crates/macaron-cli/tests/projects/single.rs)分别用 Local 和独立包接收 V2，另一入口接收 V1。故障前取得两入口的 V3 确认。先移走 V2 整组交接，再按 V1 前后登记集合差异仅移走 V2 的独立登记，断言登记集合回到 V1、received 文件与接收 V2 后逐字节相同。
+沿用第 4 轮 macOS、隔离 CODEX_HOME、临时 Local、官方 Codex 0.180.0 RPC 和回环模型。[三版样本](../../../crates/macaron-cli/tests/restore/import.rs)分别用 Local 和独立包接收 V2，另一入口接收 V1。故障前取得两入口的 V3 确认。先移走 V2 整组交接，再按 V1 前后登记集合差异仅移走 V2 的独立登记，断言登记集合回到 V1、received 文件与接收 V2 后逐字节相同。
 
 | 场景 | 预期和 debug 实测 |
 |---|---|
@@ -181,7 +181,7 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 
 | 场景 | 预期与独立读回 |
 |---|---|
-| RST-03-01/03、SEL-02-01 | [三版样本](../../../crates/macaron-cli/tests/projects/single.rs)增加两组 B 配置 A 的 Local 仓库、绑定目标项目、不传 --replica 接收 V1、V2。确认主库逐文件相同且没有 received 副本。分别保持 V2 官方实例占用或完成一轮续写。仅移走 V2 整组 restore 文件，再移走 V2 的 confirmation-series 登记。两阶段同库与包的 V3 预览均无确认、旧确认退出 1，Core 的禁止连接回调均未触发。V2 重试同样拒绝。官方列表及按 ID 读回的 V1、V2 轮次、附件不变，核对本机文件、基线和主库，无新建、注入和关联 |
+| RST-03-01/03、SEL-02-01 | [三版样本](../../../crates/macaron-cli/tests/restore/import.rs)增加两组 B 配置 A 的 Local 仓库、绑定目标项目、不传 --replica 接收 V1、V2。确认主库逐文件相同且没有 received 副本。分别保持 V2 官方实例占用或完成一轮续写。仅移走 V2 整组 restore 文件，再移走 V2 的 confirmation-series 登记。两阶段同库与包的 V3 预览均无确认、旧确认退出 1，Core 的禁止连接回调均未触发。V2 重试同样拒绝。官方列表及按 ID 读回的 V1、V2 轮次、附件不变，核对本机文件、基线和主库，无新建、注入和关联 |
 | RST-03-02、SEL-02-02 | 用户续写组仍可恢复独立成员，补回证据后继续拒绝 V3。占用组释放并补回证据后同库接收 V3，第三个 ID 独立，包和同库重试复用。断源后重开新旧目标读回图片与原消息。外部副本和独立包对照仍通过 |
 | RST-03-03 | [旧版布局对照](../../../crates/macaron-cli/tests/projects/restore.rs)移走新登记及 scope 后仍有连续摘要，拒绝误认旧版。再移走 #62 不具备的摘要，原只读重开、同 ID、损坏拒绝断言通过 |
 

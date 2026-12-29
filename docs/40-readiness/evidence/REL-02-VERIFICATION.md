@@ -489,7 +489,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 
 初跑夹具把 Published 标记误写为 2，3 项失败。按日志定义改为 4 后，修复前 3 项均复现 publicationStatus 为 null。修复后 3 项通过，扩展固定范围后 4 项通过，最终范围集 27 通过、0 失败、36 过滤。
 
-[共用断言](../../../crates/macaron-cli/tests/projects/scope.rs)在确认发布后截去最后 129 字节，连续两次提交原确认。每次读回 verified、published=true、changed=false，batchId、versions、success、skipped 与首次一致，complete=false、enumeration=unknown。按项目、快照、会话和 queryOnly 逐项比对，核对成员数与发布标记。首次日志逐字节恢复到完整对照，第二次仍相同。两次独立读回仓库全部文件包括设备引用，差异均为 0。
+[共用断言](../../../crates/macaron-cli/tests/project/scope.rs)在确认发布后截去最后 129 字节，连续两次提交原确认。每次读回 verified、published=true、changed=false，batchId、versions、success、skipped 与首次一致，complete=false、enumeration=unknown。按项目、快照、会话和 queryOnly 逐项比对，核对成员数与发布标记。首次日志逐字节恢复到完整对照，第二次仍相同。两次独立读回仓库全部文件包括设备引用，差异均为 0。
 
 - 固定两项目仅新增一个版本，另一个复用先前单项目快照，回执覆盖两项。固定项目与 Default 的遮盖样本逐项区分可恢复成员和仅查询成员。
 - 动态部分发布注入读取不可用、格式错误、身份不符和成员缺失。仅返回已保存的独立更新及 Default，保留 success=false 和首次 gaps 条数。skipped 按缺口计，不推算受影响会话总数。
@@ -505,7 +505,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 
 REL-02-01、REL-02-05，[PR #75 意见 5062705226](https://github.com/thundax-lyp/macaron/pull/75#discussion_r5062705226)。从 ba55db340bce33c343d543179684983ceea6e151 返修，被测代码 e6473b874f49c9acbc7e40f3043652ee314acef9。相对 #74 累计生产新增 318 行、测试 1114 行，分别比估算少 832 行、多 164 行。三端预期相同，沿用[第 19 轮](#19-2026-12-27-三种存储批次复验)的 macOS arm64、隔离 Codex 0.180.0 官方 RPC、Git 和回环 RustFS 1.0.7。
 
-[单项目反例](../../../crates/macaron-cli/tests/projects/scope.rs)仅在项目根路径放合成敏感样本，使用普通消息。首次遮盖发布后删除末尾 129 字节 Published 帧。修复前单跑 root_only_receipt 失败 1 次，首次仅查询、查证汇总 1 条仅查询，逐项却为 false。改为同一次打开脱敏回执计算汇总及逐项限制。首次修复后补帧断言通过，但再次在线执行返回 results，夹具仍读取补帧汇总，实际 null 导致 1 次失败。分开核对两种返回结构后通过。
+[单项目反例](../../../crates/macaron-cli/tests/project/selection.rs)仅在项目根路径放合成敏感样本，使用普通消息。首次遮盖发布后删除末尾 129 字节 Published 帧。修复前单跑 root_only_receipt 失败 1 次，首次仅查询、查证汇总 1 条仅查询，逐项却为 false。改为同一次打开脱敏回执计算汇总及逐项限制。首次修复后补帧断言通过，但再次在线执行返回 results，夹具仍读取补帧汇总，实际 null 导致 1 次失败。分开核对两种返回结构后通过。
 
 在 crates 执行以下命令，最终 5 通过、0 失败、59 过滤。Local 补帧返回 verified、原快照及原线程，汇总 1、逐项 queryOnly=true，再次在线读取仍仅查询。两次日志与原完整对照逐字节一致，设备引用及仓库文件无变化。加密 Git 和 S3 普通成员补回执均为 queryOnly=false，另覆盖加密 Default 和双表示顺序。按[第 20 轮](#20-2026-12-27-加密远端完成记录补证)重新构建读回程序并执行 remote_proofs，2 通过、0 失败、62 过滤。
 
