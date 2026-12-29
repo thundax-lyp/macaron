@@ -492,26 +492,9 @@ impl GitStore {
         Ok((Local::open(&self.view).map_err(|_| BAD)?, lock(&self.view)?))
     }
     pub(crate) fn snapshot(&self, id: &str) -> Option<Local> {
-        let key = format!(
-            "obj-{:x}",
-            Sha256::digest(json!({"Named":format!("published-v1:{id}")}).to_string())
-        );
-        let mut matches = self
-            .files
-            .keys()
-            .filter_map(|p| p.strip_suffix(&format!("/{key}")));
-        let scope = matches.next()?;
-        Uuid::parse_str(scope).ok()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let (scope, key) = crate::remote::snapshot_location(self.files.keys(), id)?;
         self.extract(scope, &self.view).ok()?;
-        let raw = fs::read(self.view.join(&key)).ok()?;
-        let bytes = raw;
-        let proof: Value = serde_json::from_slice(&bytes).ok()?;
-        if proof["version"]["device"] != scope {
-            return None;
-        }
+        crate::remote::verify_device(&self.view.join(key), scope)?;
         Local::open(&self.view).ok()
     }
 }

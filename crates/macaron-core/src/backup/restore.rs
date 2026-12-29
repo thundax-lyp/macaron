@@ -31,7 +31,7 @@ struct Completion {
     native: String,
 }
 
-pub(super) fn marker(id: &str) -> Key {
+pub(crate) fn marker(id: &str) -> Key {
     Key::Named(format!("published-v1:{id}"))
 }
 

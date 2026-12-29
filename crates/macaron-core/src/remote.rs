@@ -178,3 +178,35 @@ fn immutable_objects_and_mutable_references() {
     );
     assert_eq!(needs_update(&id, "obj-x", "new", Some(&old), None), None);
 }
+
+pub(crate) fn snapshot_location<'a>(
+    keys: impl Iterator<Item = &'a String>,
+    id: &str,
+) -> Option<(&'a str, String)> {
+    let key = crate::local::object_name(&crate::backup::restore::marker(id)).ok()?;
+    let suffix = format!("/{key}");
+    let mut matches = keys.filter_map(|k| k.strip_suffix(&suffix));
+    let scope = matches.next()?;
+    Uuid::parse_str(scope).ok()?;
+    matches.next().is_none().then_some((scope, key))
+}
+pub(crate) fn verify_device(path: &Path, scope: &str) -> Option<()> {
+    verify_proof(&std::fs::read(path).ok()?, scope)
+}
+fn verify_proof(raw: &[u8], scope: &str) -> Option<()> {
+    let proof: Value = serde_json::from_slice(raw).ok()?;
+    (proof["version"]["device"] == scope).then_some(())
+}
+#[test]
+fn unique_publication_and_device_identity() {
+    let id = Uuid::new_v4().to_string();
+    let key = crate::local::object_name(&crate::backup::restore::marker("snap")).unwrap();
+    let keys = [format!("{id}/{key}"), format!("{}/{key}", Uuid::new_v4())];
+    assert!(snapshot_location(keys.iter(), "other").is_none());
+    assert!(snapshot_location(keys.iter(), "snap").is_none());
+    assert_eq!(snapshot_location(keys[..1].iter(), "snap").unwrap().0, id);
+    let raw = serde_json::to_vec(&serde_json::json!({"version":{"device":id}})).unwrap();
+    assert_eq!(verify_proof(&raw, &id), Some(()));
+    assert!(verify_proof(&raw, &Uuid::new_v4().to_string()).is_none());
+    assert!(verify_proof(b"{}", &id).is_none());
+}

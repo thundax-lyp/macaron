@@ -183,9 +183,7 @@ impl Local {
                 return self.object(&Key::Named(format!("{branch}:{slot}")));
             }
         }
-        let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
-        let name = format!("obj-{:x}", Sha256::digest(encoded));
-        Ok(self.address(name))
+        Ok(self.address(object_name(key)?))
     }
 
     fn reference(&self, name: &str) -> Result<PathBuf> {
@@ -554,4 +552,9 @@ pub fn effective_uid() -> u32 {
     {
         0
     } // Compatibility field only. NTFS checks the process token.
+}
+
+pub(crate) fn object_name(key: &Key) -> Result<String> {
+    let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
+    Ok(format!("obj-{:x}", Sha256::digest(encoded)))
 }
