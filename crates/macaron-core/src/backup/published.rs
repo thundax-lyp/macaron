@@ -151,6 +151,22 @@ impl<'a> Published<'a> {
         }
     }
 
+    // Restricted views already compare the pinned device head in check().
+    // A standalone view must also compare its own before/after observations.
+    fn finish_check(
+        &self,
+        thread: &str,
+        observed: Option<(String, crate::storage::Reference)>,
+    ) -> Result<(), Access> {
+        self.check(thread)?;
+        if let Some((name, head)) = observed {
+            if self.store.read_ref(&name).map_err(|_| Access::Denied)? != head {
+                return Err(Access::Denied);
+            }
+            self.check(thread)?;
+        }
+        Ok(())
+    }
     /// Oldest first. Never expose project-wide counts or skipped members.
     /// Validate content before revealing even the existence of a version.
     pub fn list(&self, thread: &str) -> Result<Vec<String>, Access> {
@@ -272,22 +288,25 @@ impl<'a> Published<'a> {
         let fixed = query.and_then(|q| q.snapshot);
         let thread = *threads.first().ok_or(Access::Denied)?;
         self.check(thread)?;
-        let name = self.scope.name().map_err(|_| Access::Denied)?;
-        let first_page = query.is_some() && fixed.is_none() && through.is_none();
-        let head = match self.store.read_ref(&name) {
-            Ok(head) => head,
-            // A missing reference alone cannot distinguish an unpublished store
-            // from a damaged one. Only an initial snapshot query may be empty here.
-            Err(StorageError::Missing) if first_page && self.store.is_empty() == Ok(true) => {
-                self.check(thread)?;
-                return Ok(Vec::new());
-            }
-            Err(_) => return Err(Access::Denied),
-        };
+        let mut observed = None;
         let catalog = if self.allowed.is_none() {
-            catalog_at(self.store, &self.scope, &head)
+            let name = self.scope.name().map_err(|_| Access::Denied)?;
+            let first_page = query.is_some() && fixed.is_none() && through.is_none();
+            let head = match self.store.read_ref(&name) {
+                Ok(head) => head,
+                // A missing reference alone cannot distinguish an unpublished store
+                // from a damaged one. Only an initial snapshot query may be empty here.
+                Err(StorageError::Missing) if first_page && self.store.is_empty() == Ok(true) => {
+                    self.check(thread)?;
+                    return Ok(Vec::new());
+                }
+                Err(_) => return Err(Access::Denied),
+            };
+            let versions = catalog_at(self.store, &self.scope, &head)
                 .map_err(|_| Access::Denied)?
-                .versions
+                .versions;
+            observed = Some((name, head));
+            versions
         } else {
             Vec::new()
         };
@@ -375,11 +394,7 @@ impl<'a> Published<'a> {
             return Err(Access::Denied);
         }
         // Immutable member pins are valid only for this observed publication.
-        self.check(thread)?;
-        if self.store.read_ref(&name).map_err(|_| Access::Denied)? != head {
-            return Err(Access::Denied);
-        }
-        self.check(thread)?;
+        self.finish_check(thread, observed)?;
         Ok(entries)
     }
 
@@ -398,8 +413,7 @@ impl<'a> Published<'a> {
     ) -> Option<(String, bool)> {
         let thread = only.or_else(|| self.scope.threads.first().copied())?;
         self.check(thread).ok()?;
-        let name = self.scope.name().ok()?;
-        let head = self.store.read_ref(&name).ok()?;
+        let mut observed = None;
         // Restricted offline views borrow the verified manifest only until
         // delivery. Their current callback also checks the pinned device head.
         let loaded;
@@ -407,6 +421,8 @@ impl<'a> Published<'a> {
             let (v, s) = entries.iter().find(|(v, _)| v.snapshot == snapshot)?;
             (v, s)
         } else {
+            let name = self.scope.name().ok()?;
+            let head = self.store.read_ref(&name).ok()?;
             let v = catalog_at(self.store, &self.scope, &head)
                 .ok()?
                 .versions
@@ -414,6 +430,7 @@ impl<'a> Published<'a> {
                 .find(|v| v.snapshot == snapshot)?;
             self.check(thread).ok()?;
             let s = load(self.store, &self.scope, &v).ok()?;
+            observed = Some((name, head));
             loaded = (v, s);
             (&loaded.0, &loaded.1)
         };
@@ -476,11 +493,8 @@ impl<'a> Published<'a> {
                 },
             )?;
         }
-        self.check(thread).ok()?;
-        if !visible || self.store.read_ref(&name).ok()? != head {
-            return None;
-        }
-        self.check(thread).ok()?;
+        self.finish_check(thread, observed).ok()?;
+        visible.then_some(())?;
         Some((format!("{:x}", digest.finalize()), unavailable))
     }
 
