@@ -19,23 +19,21 @@ fn selected(
     index: usize,
     fixed: bool,
 ) -> Option<(Pin, Option<Pin>)> {
-    c.versions.truncate(index + 1);
-    let latest = archived(store, policy, id, &c)?;
-    let v = c.versions.pop()?;
-    if !fixed && latest.publication == Some(Publication::Mask) && index > 0 {
-        let Some(prior) = archived(store, policy, id, &c) else {
-            return Some(((v, latest), None));
-        };
-        if pair_matches(&latest, &prior, Publication::Original)
-            && prior
-                .members
-                .iter()
-                .all(|m| m.original.is_some() && m.masked == 0)
-        {
-            return Some(((v, latest), Some((c.versions.pop()?, prior))));
-        }
+    let scope = Scope {
+        dataset: policy.dataset(),
+        device: id,
+        sync_id: &c.sync_id.clone(),
+        native_project: &c.native_project.clone(),
+        threads: &[],
+    };
+    let (chosen, s) = restore::representation(store, &scope, &mut c, index, !fixed)?;
+    let pin = (c.versions[chosen].clone(), s);
+    if chosen == index {
+        return Some((pin, None));
     }
-    Some(((v, latest), None))
+    // Keep the tip for members whose adjacent original cannot be reopened.
+    let (_, tip) = restore::representation(store, &scope, &mut c, index, false)?;
+    Some(((c.versions[index].clone(), tip), Some(pin)))
 }
 
 impl Candidates {
@@ -173,7 +171,7 @@ pub fn preview(
             _ => return None,
         }
     } else {
-        resolve(&policy, &store, from, true)?
+        resolve_devices(&policy, &store, from, true)?
     };
     let mut plan = Candidates::default();
     let mut heads = vec![];

@@ -319,14 +319,13 @@ impl Scope<'_> {
         {
             return Err(Error::Denied);
         }
-        Ok(format!(
-            "device:{}:{:x}",
-            self.device,
-            Sha256::digest(self.dataset)
-        ))
+        Ok(reference(self.dataset, self.device))
     }
 }
 
+fn reference(dataset: &str, id: Uuid) -> String {
+    format!("device:{id}:{:x}", Sha256::digest(dataset))
+}
 fn catalog(store: &dyn ObjectStore, scope: &Scope) -> Result<Catalog> {
     let head = store.read_ref(&scope.name()?)?;
     catalog_at(store, scope, &head)

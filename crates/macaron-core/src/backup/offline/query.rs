@@ -19,7 +19,7 @@ pub(super) fn branch(
     ),
     Storage,
 > {
-    let name = sources::reference(dataset, device);
+    let name = crate::backup::reference(dataset, device);
     let head = store.read_ref(&name)?;
     let projects =
         directory::read_projects(store, dataset, device, &head).map_err(|_| Storage::Denied)?;

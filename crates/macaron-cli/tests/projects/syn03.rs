@@ -191,6 +191,7 @@ fn versions() {
         Access::Publish,
         Access::Sources,
         Access::SyncPreview,
+        Access::Sync,
     ] {
         let mut old = wire(&a, &a.store, &x, access);
         assert!(old.call(METHOD, json!({})).is_null());

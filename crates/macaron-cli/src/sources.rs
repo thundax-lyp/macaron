@@ -11,6 +11,61 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     let json = opts.contains_key("json");
     let home = crate::home_dir().ok_or("请设置 HOME。")?;
     let dir = home.join(".macaron");
+    if req.command == "sync" && !dry {
+        let project = match opts.get("project").map(Vec::as_slice) {
+            None => None,
+            Some([p]) => Some(*p),
+            _ => return Err("首次同步请指定单个绑定项目。"),
+        };
+        let answers = opts
+            .get("confirm")
+            .into_iter()
+            .flatten()
+            .map(|a| a.split_once('='))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("确认无效。")?;
+        let source = crate::codex_home(&home);
+        let mut r = sources::Sync {
+            home: &home,
+            source: &source,
+            project,
+            from: opts.get("from").map(Vec::as_slice),
+            channel: "cli",
+            binding: None,
+        }
+        .execute(&answers, |write| {
+            let (path, server) = crate::projects::host()?;
+            if path != source {
+                return None;
+            }
+            use macaron_core::provider::Client;
+            if write {
+                Client::connect_restore(server).ok()
+            } else {
+                Client::connect_capture(server).ok()
+            }
+        })
+        .ok_or("未核实首次同步，请检查授权、来源和本机状态，结果未知时先查批次。")?;
+        r["schemaVersion"] = 1.into();
+        if json {
+            println!("{r}");
+        } else {
+            println!(
+                "{} {}",
+                r["error"].as_str().unwrap_or("同步完成"),
+                r["data"]
+            );
+            if let Some(q) = r["confirmations"].get(0) {
+                println!(
+                    "{} 原命令追加 --confirm {}={} 或 =cancel。",
+                    q["question"],
+                    q["id"].as_str().unwrap_or_default(),
+                    q["options"][0]["value"].as_str().unwrap_or_default()
+                );
+            }
+        }
+        return Ok(u8::from(r["success"] != true));
+    }
     let mode = if req.command == "setup" && !dry {
         LockMode::Exclusive
     } else {
@@ -32,7 +87,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             opts.get("from").map(Vec::as_slice),
             || crate::projects::connect().map(|(_, c)| c),
         ),
-        "sync" => return Err("仅支持 sync --dry-run，正式同步须重新核验。"),
+
         "device list" => {
             let mut result = sources::manage(&dir, None, &Changes::default(), true, None)
                 .ok_or("无法核对来源。")?;

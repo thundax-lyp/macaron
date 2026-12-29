@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-仅验证 macOS 明文 Local 开发预览。[首轮记录](#开发验证)及[最新复验](#双成员回退)不改变正式验收状态。
+仅验证 macOS 明文 Local 开发预览。[首轮记录](#开发验证)及[最新复验](#首次同步整合)不改变正式验收状态。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -99,3 +99,14 @@ SYN-03-02 沿用第 2 轮环境和命令，专项 4 通过、0 失败、93 过�
 
 默认 CLI 均退出 0，complete=true，skipped 为空。两个成员各一个版本且仅一处 location，均无选择标记。RPC 的 data 与 CLI 完全相同。各次 CLI 以及每组 RPC 前后配置树摘要和测试库存储字节相同。沿用第 4 轮 #91 证据，未执行正式验收。
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，269 通过、0 失败、111 忽略，5 个零测试目标同第 2 轮。
+
+<a id="首次同步整合"></a>
+## 8. 2026-12-29 首次同步整合复验
+
+第 7 轮静态复审及独审通过的 54d5c4f 在 PR #93 合并前遇到 #92 合入。整合基线 `cc914d2541eb0e2bc6dfb6b9d5edaadbec6cda54`。按 `git diff cc914d25 HEAD -- crates | git hash-object --stdin` 核对被测差异 `2bf046172356cb7eb1e3a76bab4142cd4ae21ad7`。生产新增 388 行、测试 561 行，比原分项少 72 行、多 71 行，合计 949/950。
+
+保留 Sync 正式操作、预演和来源策略，候选复用 #92 的 representation，固定版本禁用相邻选择。默认选中相邻原文时另保留当前版本做逐成员回退。Sync 令牌加入候选越权拒绝对照。保留双方 CLI 参数、独立业务 RPC、测试注册、接口、Readiness 和历史证据。
+
+沿用第 2 轮 macOS 隔离条件，在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored qry03:: sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。首轮 41 通过、1 失败、67 过滤。project_plan 在 restore.rs 第 1657 行受限来源预览返回 None。未改代码，改用 `cargo test -p macaron-cli --test projects -- --ignored --exact offline::restore::project_plan --test-threads=1`，1 通过、108 过滤。重新执行原组合，42 通过、0 失败、67 过滤。首次失败原因未确认，保留为复现风险。
+
+四项候选预览均通过，含新 Sync 令牌拒绝、双成员逐项来源与固定旧版读回、混合快照、部分批次及配置和存储不变对照。组合同时覆盖 #91 检索、#92 首次同步及原有项目恢复。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，269 通过、0 失败、123 忽略，5 个零测试目标同第 2 轮。未验证候选选主和执行，正式验收状态不变。
