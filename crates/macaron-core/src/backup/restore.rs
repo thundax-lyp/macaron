@@ -1030,8 +1030,18 @@ impl Restore<'_> {
                 let key = self.replica.operation_key(&proof.version);
                 let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
                 let intent = dir.join(format!("restore-{key}"));
-                let frozen =
-                    !absent(&intent).ok()? && read_setup(&intent.with_extension("ready")).is_err();
+                let frozen = match read_setup(&intent) {
+                    Ok(saved) if saved.get("side").is_some() => {
+                        saved["selection"] != *selected
+                            || saved["association"][0] != selected[1]
+                            || saved["association"][1] != grant["binding"]
+                            || saved["association"][4] != self.replica.thread
+                            || saved["replica"] != json!(self.replica.root)
+                            || succession::verified_side(&dir, &saved["association"]).is_none()
+                    }
+                    Ok(_) => read_setup(&intent.with_extension("ready")).is_err(),
+                    Err(_) => !absent(&intent).ok()?,
+                };
                 if let [(given, "revoke")] = answers {
                     if *given != id {
                         return None;
@@ -1160,6 +1170,16 @@ impl Restore<'_> {
             saved
         };
         let legacy = intent == association;
+        let save_mapping = || {
+            if matches!(mode, NativeMode::Single)
+                && !legacy
+                && p.proof.sync != directory::DEFAULT
+                && !self.map.is_empty()
+            {
+                p.mapping.save(dir)?;
+            }
+            Some(())
+        };
         let operation = &p.key;
         data["operationId"] = json!(operation);
         let access = self.replica.read_key(dir)?;
@@ -1361,6 +1381,7 @@ impl Restore<'_> {
             };
             data["sideVersions"] = Value::Array(after.sides.iter().filter_map(readable).collect());
             b.policy.current(dir).then_some(())?;
+            save_mapping()?;
             data["reused"] = json!(true);
             data["association"] = json!("verified");
             let mut item = data.clone();
@@ -1615,13 +1636,7 @@ impl Restore<'_> {
         if valid(&client, false).is_none() {
             return Some(frozen());
         }
-        if matches!(mode, NativeMode::Single)
-            && !legacy
-            && p.proof.sync != directory::DEFAULT
-            && !self.map.is_empty()
-        {
-            p.mapping.save(dir)?;
-        }
+        save_mapping()?;
         data["listed"] = json!(listed);
         data["association"] = json!(if legacy { "legacyReadOnly" } else { "verified" });
         data["targetThreadId"] = json!(id.0);

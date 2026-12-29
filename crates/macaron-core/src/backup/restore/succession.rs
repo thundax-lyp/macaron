@@ -781,12 +781,7 @@ impl Route {
 
 // Only the selected slot can authorize a read. A torn later reservation
 // freezes further writes without hiding an earlier complete receipt.
-pub(super) fn read_side(
-    dir: &Path,
-    association: &Value,
-    live: impl Fn() -> bool,
-) -> Option<(published::History, Value)> {
-    live().then_some(())?;
+pub(super) fn verified_side(dir: &Path, association: &Value) -> Option<(Local, Verified)> {
     let ver: VersionRef = serde_json::from_value(association[0]["version"].clone()).ok()?;
     let thread = association[4].as_str()?;
     let path = dir.join(format!("restore-{}", association_key(&ver, thread)));
@@ -803,6 +798,15 @@ pub(super) fn read_side(
     let store = archive(dir, false)?;
     let key = received_key(&base, slot);
     let v = check_side(&store, &key, &saved)?;
+    Some((store, v))
+}
+pub(super) fn read_side(
+    dir: &Path,
+    association: &Value,
+    live: impl Fn() -> bool,
+) -> Option<(published::History, Value)> {
+    live().then_some(())?;
+    let (store, v) = verified_side(dir, association)?;
     let (media, unindexed) = resources(&v, &store)?;
     if unindexed {
         return None;

@@ -4480,6 +4480,8 @@ fn syn04_exchange() {
     authorize(&b, &a);
     let external = temp.0.join("external");
     private_dir(&external);
+    let fail_save = std::cell::Cell::new(false);
+    let mapped = std::cell::Cell::new(false);
     let restore = |m: &Machine, from: &Machine, sync: &str, snap: &Value, id: &Value| {
         let args = [
             "restore",
@@ -4493,6 +4495,9 @@ fn syn04_exchange() {
             m.root.to_str().unwrap(),
         ];
         let mut args = args.to_vec();
+        if m.home == a.home && mapped.get() {
+            args.truncate(5);
+        }
         if snap != &base || m.home == b.home {
             for (path, bytes) in files(&a.store) {
                 let file = external.join(path.file_name().unwrap());
@@ -4519,6 +4524,14 @@ fn syn04_exchange() {
         if q["data"]["readGranted"] != true {
             grant = answer(&q, 1, "grant");
             cmd.extend(["--confirm", &grant]);
+        }
+        if fail_save.get() {
+            let block = m.home.join(".macaron/received");
+            assert!(!block.exists());
+            fs::write(&block, b"blocked").unwrap();
+            let result = m.run(&cmd, 1);
+            fs::remove_file(&block).unwrap();
+            return result;
         }
         m.run(&cmd, 0)["data"].clone()
     };
@@ -4617,7 +4630,36 @@ fn syn04_exchange() {
             .unwrap();
         missing(&locator);
     }
+    let roots = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("roots-")
+            })
+            .map(|p| {
+                let bytes = fs::read(&p).unwrap();
+                (p, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(roots().is_empty());
+    fail_save.set(true);
+    restore(&a, &b, text(&sb), &b1, &tb);
+    assert!(roots().is_empty());
+    fail_save.set(false);
     let one = restore(&a, &b, text(&sb), &b1, &tb);
+    let saved_roots = roots();
+    assert_eq!(saved_roots.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved_roots[0].1).unwrap()["pairs"],
+        one["mappings"]
+    );
+    mapped.set(true);
     assert_eq!(one["targetThreadId"], ta);
     {
         let args = [
@@ -4701,6 +4743,16 @@ fn syn04_exchange() {
     for _ in 0..2 {
         let two = restore(&a, &b, text(&sb), &b2, &tb);
         assert_eq!(two["targetThreadId"], ta);
+        assert_eq!(two["logicalThreadId"], ta);
+        assert_eq!(two["previousMappings"], one["mappings"]);
+        assert!(saved_roots == roots());
+        for snap in [&b1, &b2] {
+            assert!(two["sideVersions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["snapshotId"] == *snap));
+        }
         assert_eq!(two["sideVersions"].as_array().unwrap().len(), 2);
     }
     let preview = |code| {
@@ -4786,7 +4838,32 @@ fn syn04_exchange() {
         "--replica",
         external.to_str().unwrap(),
     ];
-    a.confirm(&args, "revoke");
+    let revoke = || {
+        let q = a.run(&args, 1);
+        let i = q["confirmations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|c| c["subject"] == "offlineRead")
+            .unwrap();
+        a.run(
+            &[args.as_slice(), &["--confirm", &answer(&q, i, "revoke")]].concat(),
+            0,
+        )
+    };
+    let revoked = revoke();
+    assert_eq!(revoked["data"]["frozen"], false);
+    assert_eq!(revoked["data"]["readGranted"], false);
+    read_old(1);
+    restore(&a, &b, text(&sb), &b1, &tb);
+    let original = fs::read(&record).unwrap();
+    let mut broken: Value = serde_json::from_slice(&original).unwrap();
+    broken["side"] = json!({});
+    fs::write(&record, broken.to_string()).unwrap();
+    let revoked = revoke();
+    assert_eq!(revoked["data"]["frozen"], true);
+    assert_eq!(revoked["data"]["readGranted"], false);
+    fs::write(&record, original).unwrap();
     read_old(1);
     let state = macaron_state(dir.clone(), false);
     let wrong = a.run(&denied, 1);
@@ -4857,7 +4934,9 @@ fn syn04_exchange() {
             .to_string()
             .contains(if id == &tb { "MAIN_A1" } else { "SIDE_B1" }));
     }
-    a.confirm(&args, "revoke");
+    let revoked = revoke();
+    assert_eq!(revoked["data"]["frozen"], false);
+    assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
     append(&a, &ap, &ta, "A_RESTART");
     append(&b, &bp, &tb, "B_RESTART");
