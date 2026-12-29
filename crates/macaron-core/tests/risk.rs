@@ -141,21 +141,21 @@ fn simulated_cancel() {
     let baseline = root.join("baseline");
     std::fs::write(&target, b"old").unwrap();
     std::fs::write(&baseline, b"base").unwrap();
-    let preview = |encrypted: bool, cancel: bool| {
+    let preview = |cancel: bool| {
         let result = text("password=synthetic");
         if !cancel {
-            std::fs::write(&target, [encrypted as u8]).unwrap();
+            std::fs::write(&target, b"new").unwrap();
             std::fs::write(&baseline, b"advanced").unwrap();
         }
         result
     };
-    for encrypted in [false, true] {
-        assert_eq!(preview(encrypted, true).counts[&Password], 1);
+    {
+        assert_eq!(preview(true).counts[&Password], 1);
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
         assert_eq!(std::fs::read(&baseline).unwrap(), b"base");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
     }
-    preview(false, false);
+    preview(false);
     assert_eq!(std::fs::read(&baseline).unwrap(), b"advanced");
     std::fs::remove_dir_all(root).unwrap();
 }

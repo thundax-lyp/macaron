@@ -110,13 +110,11 @@ impl Site {
             "local",
             "--path",
             target.to_str().unwrap(),
-            "--encrypted",
-            "false",
             "--dry-run",
         ];
         if code == 0 {
             let text = String::from_utf8(self.run(&args, 0).stdout).unwrap();
-            assert!(text.contains("推荐加密") && text.contains("明文"))
+            assert!(text.contains("自行保护") && text.contains("明文"))
         }
         self.json(&args, code)
     }
@@ -130,7 +128,7 @@ fn empty_preview_preserves_summary() {
     let d = &v["data"];
     assert_eq!(d["configured"], false);
     assert_eq!(d["repository"], "empty");
-    assert_eq!(d["encrypted"], false);
+    assert!(d.get("encrypted").is_none());
     assert_eq!(d["redaction"], "mask");
     assert!(d["warnings"][0].as_str().unwrap().contains("明文"));
     assert_eq!(before, s.json(&[], 0));
@@ -225,7 +223,7 @@ fn rejects_occupied_locked_and_inaccessible() {
     mode(&target, 0o700);
     for name in ["unknown", "repository.json"] {
         let p = target.join(name);
-        fs::write(&p, br#"{"encrypted":true,"locked":true,"data":"SECRET"}"#).unwrap();
+        fs::write(&p, br#"{"version":999,"data":"SECRET"}"#).unwrap();
         assert!(s.preview("target", 1)["error"]
             .as_str()
             .unwrap()
@@ -311,15 +309,7 @@ impl Site {
             .current_dir(&self.0)
             .env("HOME", self.0.join("home"))
             .env("CODEX_HOME", self.0.join("source"))
-            .args([
-                "setup",
-                "--json",
-                "--storage",
-                "local",
-                "--encrypted",
-                "false",
-                "--path",
-            ])
+            .args(["setup", "--json", "--storage", "local", "--path"])
             .arg(self.0.join("target"));
         c
     }
@@ -373,7 +363,7 @@ fn reopens_private_unbound_repository_without_sessions() {
     let obj: Value = serde_json::from_slice(&local.get(&r.object).unwrap()).unwrap();
     assert_eq!(
         obj,
-        serde_json::json!({"dataset":data["repository"],"version":1,"encrypted":false})
+        serde_json::json!({"dataset":data["repository"],"version":1})
     );
     assert_eq!(fs::read_dir(&target).unwrap().count(), 2);
     assert_eq!(fs::read_dir(s.0.join("source")).unwrap().count(), 0);

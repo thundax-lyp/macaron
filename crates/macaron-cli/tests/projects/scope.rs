@@ -1326,7 +1326,6 @@ fn batch_representation_orders() {
                 .unwrap()
         };
         for (r, policy, count) in [(&o, "original", 0), (&k, "mask", 1)] {
-            assert_eq!(r["data"]["encrypted"], false);
             let item = r["results"]
                 .as_array()
                 .unwrap()
@@ -1440,9 +1439,12 @@ fn batch_representation_orders() {
         assert_ne!(latest["members"][0]["business"], a["business"]);
         let stop = d.run(&restore, 1);
         assert_eq!(stop["data"]["snapshotId"], latest["snapshot"]);
-        // The existing receipt for another snapshot blocks native writes first.
+        // RST-05-01: a masked new body has no recoverable original. The prior
+        // native receipt cannot make this snapshot eligible or change the target.
         assert!(latest["members"][0]["original"].is_null());
-        assert_eq!(stop["results"][0]["decision"], "relationshipUnknown");
+        assert_eq!(stop["results"][0]["threadId"], free);
+        assert_eq!(stop["results"][0]["decision"], "queryOnly");
+        assert_eq!(stop["results"][0]["prepared"], false);
         assert!(stop["confirmations"].is_null());
         assert_eq!(threads, d.host_threads());
         assert!(receipts == files_for_intent(&d.home));

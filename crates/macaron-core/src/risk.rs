@@ -1,4 +1,4 @@
-//! Read-only preflight shared by plaintext and encrypted destinations.
+//! Read-only preflight for backup and export.
 //! A zero count is never proof of safety. No OCR or semantic analysis.
 use crate::{capture::History, objects::ObjectRef};
 use serde_json::Value;

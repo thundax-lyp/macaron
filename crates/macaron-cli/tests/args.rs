@@ -21,7 +21,7 @@ fn check(line: &str, ok: bool) {
 
 #[test]
 fn leaves() {
-    let samples = "setup --storage local --path /a --encrypted false --dry-run
+    let samples = "setup --storage local --path /a --dry-run
 server --port 65535
 backup --thread t --output out --redaction original --confirm a=b --confirm c=d
 restore --project p --from d --map p a b --map p a b --map q=c --include-archived
@@ -54,9 +54,6 @@ thread items t u --asset ref --revision v";
     }
     for line in "setup
 setup --credentials
-setup --storage local --path /a --encrypted true --dry-run
-setup --storage local --path /a --credentials --vault-action change
-snapshot list --unlock
 setup --storage git --repository https://example.org/r --branch main --credentials
 setup --storage git --repository file:///private/test.git
 setup --storage s3 --bucket b --region r --endpoint https://example.org --prefix p
@@ -124,6 +121,8 @@ setup --storage git --repository https://user:secret@example.org
 setup --storage local --path p --bucket b
 setup --storage s3 --bucket b
 setup --include-pins yes
+setup --storage local --path /a --encrypted true --dry-run
+snapshot list --unlock
 setup --credentials --vault-action remember
 setup --storage local --path /a --credentials --vault-action forget --non-interactive
 setup --storage local --path /a --vault-action remember

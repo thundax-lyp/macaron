@@ -50,15 +50,7 @@ fn command(site: &Site, target: &Path) -> Command {
         .current_dir(&site.0)
         .env("HOME", site.0.join("home"))
         .env("CODEX_HOME", site.0.join("source"))
-        .args([
-            "setup",
-            "--storage",
-            "local",
-            "--encrypted",
-            "false",
-            "--json",
-            "--path",
-        ])
+        .args(["setup", "--storage", "local", "--json", "--path"])
         .arg(target);
     c
 }
@@ -272,7 +264,7 @@ fn two_switches_can_only_commit_once() {
     assert_eq!(a.json(&[], 0)["data"]["configured"], true);
 }
 #[test]
-fn incomplete_capabilities_and_locked_header_are_not_empty() {
+fn incomplete_capabilities_and_unknown_header_are_not_empty() {
     for i in 0..3 {
         let mut store = Memory::default();
         store.access.read = i != 0;
@@ -289,17 +281,19 @@ fn incomplete_capabilities_and_locked_header_are_not_empty() {
     store
         .put(
             &key,
-            serde_json::json!({"version":1,"dataset":id,"encrypted":true})
+            serde_json::json!({"version":999,"dataset":id})
                 .to_string()
                 .as_bytes(),
         )
         .unwrap();
     store.compare_exchange("repository", None, &key).unwrap();
-    assert_eq!(probe(&store), Ok(Repository::Locked));
+    assert_eq!(probe(&store), Ok(Repository::Unknown));
+    let before = protected(&s, &s.0.join("target"));
     assert!(s.preview("target", 1)["error"]
         .as_str()
         .unwrap()
-        .contains("锁定"));
+        .contains("目录非空"));
+    assert_eq!(before, protected(&s, &s.0.join("target")));
 }
 
 #[path = "host.rs"]

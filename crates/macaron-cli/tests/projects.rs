@@ -292,8 +292,6 @@ fn bind_local() {
         "local",
         "--path",
         target.to_str().unwrap(),
-        "--encrypted",
-        "false",
     ];
     let save = format!("{}=save", token(cli(&setup, 1)));
     setup.extend(["--confirm", &save]);

@@ -63,7 +63,6 @@ const QUESTION: &str = "是否将通过检查的会话保存至本机明文目�
 fn question(protection: Protection) -> &'static str {
     match protection {
         Protection::Plain => QUESTION,
-        Protection::Encrypted => "是否保存至加密目标？解锁不代表同意发布原文。",
     }
 }
 // The fresh output UUID is not a source revision. Bind the full previous
@@ -154,7 +153,7 @@ pub fn review_local<'a>(
         project,
         uploads,
         allow_image,
-        (redaction, CLOSED, false, false),
+        (redaction, CLOSED, false),
         action,
     )
 }
@@ -165,7 +164,7 @@ pub(super) fn review_at<'a>(
     project: &Project,
     uploads: &mut dyn Uploads,
     allow_image: impl Fn(&Expected) -> bool,
-    (redaction, closed, encrypted, local_pair): (Option<&str>, &str, bool, bool),
+    (redaction, closed, local_pair): (Option<&str>, &str, bool),
     action: Action<'_>,
 ) -> Result<Review<'a>> {
     let preserve = redaction == Some("original");
@@ -186,27 +185,16 @@ pub(super) fn review_at<'a>(
         project,
         uploads,
         allow_image,
-        (
-            closed,
-            preserve,
-            if encrypted {
-                Protection::Encrypted
-            } else {
-                Protection::Plain
-            },
-        ),
+        (closed, preserve, Protection::Plain),
         None,
     )?;
     prepared.local_pair = local_pair;
-    let warning = if preserve && encrypted {
-        "风险命中内容将以原文保存，解锁后可读。未检查图片和语义。"
-    } else if preserve {
+    let warning = if preserve {
         "风险命中内容将以原文保存，明文仓库可读。未检查图片和语义。"
     } else {
         Defaults {
             operation: Operation::Backup,
             interactive: true,
-            encrypted,
         }
         .notice()
     };

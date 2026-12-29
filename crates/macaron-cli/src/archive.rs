@@ -264,7 +264,6 @@ fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
             "json" | "non-interactive" => (),
             "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
-            "unlock" if matches!(req.command, "thread search" | "thread occurrences") => (),
             "project" | "from" if req.command == "thread search" => (),
             "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
@@ -872,7 +871,7 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
         Some(id)
     };
     Some(
-        json!({"configured":true,"storage":"local","repository":"legacy","device":device,"encrypted":false,"bound":true,"redaction":"mask"}),
+        json!({"configured":true,"storage":"local","repository":"legacy","device":device,"bound":true,"redaction":"mask"}),
     )
 }
 
@@ -1017,11 +1016,6 @@ pub fn restore_status(report: &Value) -> u8 {
 
 fn print_matches(req: &Request, data: &Value) {
     use history::argument as quote;
-    let unlock = if req.options.contains_key("unlock") {
-        " --unlock"
-    } else {
-        ""
-    };
     let mut range = String::new();
     for key in ["since", "until"] {
         if let Some(values) = req.options.get(key) {
@@ -1052,7 +1046,7 @@ fn print_matches(req: &Request, data: &Value) {
                 hit["turnId"], hit["itemId"], hit["timestamp"], hit["byteStart"], hit["snippet"]
             ));
             emit(format!(
-                "展开轮次 macaron thread turns --snapshot {snapshot}{unlock} --cursor {cursor} -- {}",
+                "展开轮次 macaron thread turns --snapshot {snapshot} --cursor {cursor} -- {}",
                 quote(&coverage["threadId"])
             ));
         } else {
@@ -1079,7 +1073,7 @@ fn print_matches(req: &Request, data: &Value) {
                     ));
                 }
                 let command = format!(
-                    "macaron thread occurrences --snapshot {snapshot}{unlock}{range} -- {}",
+                    "macaron thread occurrences --snapshot {snapshot}{range} -- {}",
                     quote(&hit["threadId"])
                 );
                 emit(format!(

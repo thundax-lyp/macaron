@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 type Leaf = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
 const TREE: &[Leaf] = &[
-    ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials vault-action dry-run confirm"),
+    ("setup", "", "storage path repository branch bucket region endpoint prefix include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
-    ("backup", "", "project thread snapshot output encrypted redaction dry-run confirm offline-read allow-image"),
+    ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
-    ("sync", "", "project from dry-run confirm unlock"),
+    ("sync", "", "project from dry-run confirm"),
     ("status", "", "offline"),
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
@@ -123,7 +123,7 @@ fn value_ok(key: &str, value: &str) -> bool {
     match key {
         "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
         "port" => matches!(value.parse::<u16>(), Ok(1..)),
-        "encrypted" | "include-pins" | "include-groups" => matches!(value, "true" | "false"),
+        "include-pins" | "include-groups" => matches!(value, "true" | "false"),
         "redaction" => matches!(value, "mask" | "original"),
         "repository" if value.starts_with("file:") => {
             value.strip_prefix("file:///").is_some_and(|p| {
@@ -157,7 +157,6 @@ fn value_ok(key: &str, value: &str) -> bool {
                 .and_then(external_source)
                 == Some(true)
         }
-        "vault-action" => matches!(value, "remember" | "change" | "forget"),
         "offline-read" => matches!(value, "grant" | "revoke"),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
@@ -171,19 +170,6 @@ impl Request<'_> {
         let has = |k: &str| opts.contains_key(k);
         let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
         if self.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
-            return false;
-        }
-        if self.command == "backup"
-            && has("encrypted")
-            && (!has("snapshot") || has("non-interactive"))
-        {
-            return false;
-        }
-        if has("unlock")
-            && (has("non-interactive")
-                || has("output") && !has("snapshot")
-                || self.command == "verify" && !has("source"))
-        {
             return false;
         }
         if has("candidates")
@@ -249,13 +235,6 @@ impl Request<'_> {
         {
             return false;
         }
-        if has("vault-action") {
-            return has("credentials")
-                && has("storage")
-                && opts.keys().all(|k| {
-                    matches!(*k, "credentials" | "vault-action" | "json") || connection(k)
-                });
-        }
         if has("credentials") {
             return opts
                 .keys()
@@ -313,23 +292,6 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             continue;
         };
         if !(allowed.split_whitespace().any(|k| k == key)
-            || key == "unlock"
-                && matches!(
-                    command,
-                    "backup"
-                        | "verify"
-                        | "restore"
-                        | "project bind"
-                        | "project archive"
-                        | "project unarchive"
-                        | "snapshot list"
-                        | "thread list"
-                        | "thread search"
-                        | "thread occurrences"
-                        | "thread read"
-                        | "thread turns"
-                        | "thread items"
-                )
             || key == "non-interactive"
             || (key == "json" && command != "server"))
         {
@@ -364,7 +326,6 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         if matches!(
             key,
             "candidates"
-                | "unlock"
                 | "dry-run"
                 | "json"
                 | "non-interactive"
@@ -422,17 +383,13 @@ fn guide(prefix: &str) {
             "mkdir -m 700 <目录>"
         };
         println!("首次使用（同机单项目，需 PATH 中的 codex 支持实验接口，已有项目、唯一根目录和非空会话）
-  1 Local 明文或加密二选一，遮盖仍可能遗漏敏感信息。另建私有空目录 {mkdir}
-    setup --storage local --path <绝对路径> --encrypted false
-    setup --storage local --path <绝对路径> --encrypted true
+  1 Local 明文存储，请自行保护，遮盖仍可能遗漏敏感信息。另建私有空目录 {mkdir}
+    setup --storage local --path <绝对路径>
     核对后在原命令追加 --confirm <ID>=save。setup --json 查看状态。
-    加密仓库可在绑定、备份、恢复或读取命令追加 --unlock，仅本次解锁。
-    setup --storage local --path <绝对路径> --credentials --vault-action <remember|change|forget>
-    Git 和 S3 改密时用下列同目标参数，将 --encrypted 及其值替换为 --credentials --vault-action change。
     或用专用 Git 仓库，HTTPS 先用同目标 --credentials 验证授权，禁止在 URL 中写凭证。
-    setup --storage git --repository <https://地址或file:///私有目录.git> [--branch main] --encrypted true|false
+    setup --storage git --repository <https://地址或file:///私有目录.git> [--branch main]
     或用 S3 专用桶或前缀。先用 --credentials 在本机页面输入访问键 ID 和密钥（以冒号分隔），再用同一目标配置仓库。
-    setup --storage s3 --bucket <桶> --region <区域> [--endpoint <地址>] [--prefix <专用前缀>] [--credentials | --encrypted true|false]
+    setup --storage s3 --bucket <桶> --region <区域> [--endpoint <地址>] [--prefix <专用前缀>] [--credentials]
   2 project list 按根目录核对原生 ID，再执行 project bind <原生ID> <已有根目录>
     核对后追加 --confirm <ID>=bind，取输出的同步 ID 用于 backup --project <同步ID>。");
     }
@@ -480,7 +437,7 @@ fn help(prefix: &str) {
             "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。",
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --encrypted false --dry-run",
+            "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",
             "doctor" => "静态检查，未探测项报告未知",
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
@@ -489,7 +446,7 @@ fn help(prefix: &str) {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project bind" => "project bind <原生 ID> <已有根目录>... 或重复 --map <来源根> <目标根>，首次指定全部根，按提示确认，setup --json 查看绑定",
             #[cfg(any(unix, windows))]
-            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask [--encrypted true]，离线 verify --source <包>，加密包追加 --unlock。Local 动态全部，backup --project <sync-id> 可重复指定以固定范围，Default 使用 default。Git 和 S3 限单项目，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
+            "backup" => "独立包 backup --thread <id> --snapshot <id> --output <绝对路径> --redaction original|mask，离线 verify --source <包>。Local 动态全部，backup --project <sync-id> 可重复指定以固定范围，Default 使用 default。Git 和 S3 限单项目，仅 Local 可用 --offline-read grant|revoke，默认 mask，正式配置可选 --redaction original",
             #[cfg(any(unix,windows))]
             "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
             #[cfg(any(unix, windows))]

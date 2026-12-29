@@ -183,7 +183,7 @@ fn git_remote_proofs() {
     verify(
         Remote::Git(&repo.0),
         &["setup", "--storage", "git", "--repository", &url],
-        |m, args, kind, code| m.vault(args, kind, code),
+        |m, args, _kind, code| m.run(args, code.into()),
         || {
             git::git(&repo.0, &["rev-list", "--count", "main"])
                 .parse()
@@ -253,7 +253,7 @@ fn verify(
             .join(Uuid::new_v4().to_string()),
     );
     let (a, mut server, project, _) = Machine::new(&tmp.0.join("publisher"));
-    let init = [setup, &["--encrypted", "true"]].concat();
+    let init = setup;
     let confirm = |m: &Machine, args: &[&str], kind: &str, choice: &str| {
         let token = answer(&run(m, args, kind, 1), 0, choice);
         run(m, &[args, &["--confirm", &token]].concat(), kind, 0)
@@ -261,25 +261,19 @@ fn verify(
     let bind = |m: &Machine, p: &Value| {
         confirm(
             m,
-            &[
-                "project",
-                "bind",
-                text(p),
-                m.root.to_str().unwrap(),
-                "--unlock",
-            ],
+            &["project", "bind", text(p), m.root.to_str().unwrap()],
             "recovery",
             "bind",
         )["data"]["syncId"]
             .clone()
     };
-    let data = confirm(&a, &init, "create", "save")["data"].clone();
+    let data = confirm(&a, init, "create", "save")["data"].clone();
     let sync = bind(&a, &project);
     assert_eq!(count(), 1);
     let endpoint = responder();
     let thread=rpc(&mut server,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut server, 3, &thread, "PROOF_ONE");
-    let backup = ["backup", "--project", text(&sync), "--unlock"];
+    let backup = ["backup", "--project", text(&sync)];
     let first = confirm(&a, &backup, "recovery", "mask");
     assert_eq!(count(), 2);
     let first_files = remote.files();
@@ -296,7 +290,7 @@ fn verify(
         reader.env_clear().current_dir(&tmp.0).args([
             "--ignored",
             "--exact",
-            "vault::tests::physical_reader",
+            "wire_tests::physical_reader",
             "--nocapture",
         ]);
         let input = json!([files, data["repository"], data["device"], versions, fault]);
@@ -321,7 +315,7 @@ fn verify(
     fs::write(&journal, pending).unwrap();
     let (c, host, third, _) = Machine::new(&tmp.0.join("reader"));
     drop(host);
-    confirm(&c, &init, "recovery", "save");
+    confirm(&c, init, "recovery", "save");
     bind(&c, &third);
     let restore = [
         "restore",
@@ -331,7 +325,6 @@ fn verify(
         text(&sync),
         a.root.to_str().unwrap(),
         c.root.to_str().unwrap(),
-        "--unlock",
     ];
     let preview = run(&c, &restore, "recovery", 1);
     let permit = answer(&preview, 0, "restore");

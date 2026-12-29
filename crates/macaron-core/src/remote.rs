@@ -79,12 +79,8 @@ impl Store {
     pub fn device(&self, id: Uuid) -> Result<(Local, File)> {
         delegate!(self, s, s.device(id))
     }
-    pub fn snapshot(&self, id: &str, dir: &Path, c: &Value) -> Option<Local> {
-        let mut header = Local::open(self.view()).ok()?;
-        header.attach(dir, c).ok()?;
-        let mut local = delegate!(self, s, s.snapshot(id, header.codec.as_ref()))?;
-        local.attach(dir, c).ok()?;
-        Some(local)
+    pub fn snapshot(&self, id: &str) -> Option<Local> {
+        delegate!(self, s, s.snapshot(id))
     }
     pub fn still_current(&self) -> bool {
         delegate!(self, s, s.still_current())
@@ -116,14 +112,6 @@ impl Store {
 pub(crate) fn dataset(local: &Local) -> Option<Uuid> {
     match storage::probe(local).ok()? {
         Repository::Plain(id) => Some(id),
-        Repository::Locked => {
-            let Key::Named(name) = local.read_ref("repository").ok()?.object else {
-                return None;
-            };
-            let id = Uuid::parse_str(&name).ok()?;
-            crate::vault::Header::read(local, id).ok()?;
-            Some(id)
-        }
         _ => None,
     }
 }

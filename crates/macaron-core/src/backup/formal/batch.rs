@@ -434,7 +434,7 @@ impl Context<'_> {
             }
             let skipped = if b.partial { b.skipped } else { Some(0) };
             let mut result = json!({"success":!b.partial,"data":{
-                "encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},
+                "scope":if all{"all"}else{"fixed"},
                 "published":true,"changed":false,"batchId":b.id,"versions":b.changed,
                 "publicationStatus":"verified","batchItems":items,"skipped":skipped,
                 "complete":false,"enumeration":"unknown"
@@ -474,11 +474,7 @@ impl Context<'_> {
                 true
             });
         }
-        let protection = if store.codec.is_some() {
-            Protection::Encrypted
-        } else {
-            Protection::Plain
-        };
+        let protection = Protection::Plain;
         let mut empty_archive = None;
         let mut archived_images = None;
         let mut changes = vec![];
@@ -666,7 +662,7 @@ impl Context<'_> {
         if self.check.is_some() && (partial || query_only > 0) {
             return None;
         }
-        let mut report = json!({"success":false,"data":{"encrypted":store.codec.is_some(),"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
+        let mut report = json!({"success":false,"data":{"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
         if self.dry {
             report["data"]["dryRun"] = json!(true);
             report["success"] = json!(!partial && count > 0);
@@ -832,7 +828,7 @@ impl Context<'_> {
                     )
                     .ok()?
                     .masked_count();
-                    results.push(json!({"threadId":m.thread,"publication":written.publication,"encrypted":store.codec.is_some(),"maskedCount":masked,"queryOnly":m.original.is_none(),"originalVerified":m.original.is_some(),"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
+                    results.push(json!({"threadId":m.thread,"publication":written.publication,"maskedCount":masked,"queryOnly":m.original.is_none(),"originalVerified":m.original.is_some(),"projectId":c.sync_id,"snapshotId":v.snapshot,"success":true,"carried":!owner.contains_key(&m.thread)}));
                 }
                 batch.changed.push(v);
                 if let Some(old) = directory

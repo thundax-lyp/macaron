@@ -107,21 +107,13 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     }
     Some(id.0)
 }
-type Prompt = fn(&str, &Path) -> macaron_core::credential::Result<macaron_core::vault::Input>;
-fn single(
-    prompt: Prompt,
-    unlock: bool,
-    req: &Request,
-    path: &Path,
-    uid: u32,
-    raw: Option<Vec<u8>>,
-) -> Option<(Value, u8)> {
+fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<(Value, u8)> {
     use macaron_core::backup::restore::{single, Replica, Restore};
     let opts = &req.options;
     let get = |k: &str| opts.get(k)?.first().copied();
     let export = req.command == "backup";
     let allowed = match req.command {
-        "backup" => "thread snapshot output redaction encrypted dry-run confirm",
+        "backup" => "thread snapshot output redaction dry-run confirm",
         "restore" => "source dry-run confirm",
         "verify" | "thread read" => "source",
         _ => return None,
@@ -140,7 +132,6 @@ fn single(
         _ => return None,
     };
     let dry = opts.contains_key("dry-run");
-    let encrypted = get("encrypted") == Some("true");
     if export {
         if path.try_exists().ok()? {
             return None;
@@ -150,12 +141,9 @@ fn single(
             snapshot: get("snapshot")?,
             thread: get("thread")?,
             output: path,
-            encrypted,
             representation: get("redaction").unwrap_or("mask"),
         }
-        .review(crate::archive::key, answer, dry, || {
-            prompt("pack", path).ok()
-        })?;
+        .review(crate::archive::key, answer, dry)?;
         if let Some(bytes) = bytes {
             if bytes.len() > LIMIT as usize {
                 return None;
@@ -170,7 +158,7 @@ fn single(
         return Some((report, code));
     }
     let bytes = raw?;
-    if req.command == "verify" && !unlock {
+    if req.command == "verify" {
         if let Some(ctx) = Context::decode(&bytes) {
             uuid::Uuid::parse_str(&ctx.thread).ok()?;
             return Some((
@@ -179,11 +167,7 @@ fn single(
             ));
         }
     }
-    let pack = if unlock {
-        single::unlock_package(&prompt("once", path).ok()?, &bytes)?
-    } else {
-        single::inspect(&bytes)?
-    };
+    let pack = single::inspect(&bytes)?;
     let data = pack.report();
     let result = match req.command {
         "verify" => json!({"success":true,"data":data}),
@@ -218,7 +202,7 @@ fn single(
     let code = u8::from(result["success"] != true);
     Some((result, code))
 }
-fn execute(req: Request, prompt: Prompt, unlock: bool) -> Option<(Value, u8)> {
+fn execute(req: Request) -> Option<(Value, u8)> {
     let opts = &req.options;
     let export = req.command == "backup";
     let get = |k: &str| opts.get(k)?.first().copied();
@@ -233,11 +217,10 @@ fn execute(req: Request, prompt: Prompt, unlock: bool) -> Option<(Value, u8)> {
     let uid = macaron_core::local::effective_uid();
     private(path.parent()?, uid, true)?;
     let raw = if export { None } else { Some(read(path, uid)?) };
-    if unlock
-        || export && opts.contains_key("snapshot")
+    if export && opts.contains_key("snapshot")
         || !export && (req.command != "restore" || Context::decode(raw.as_deref()?).is_none())
     {
-        return single(prompt, unlock, &req, path, uid, raw);
+        return single(&req, path, uid, raw);
     }
     let allowed = if export {
         ["thread", "redaction", "output"]
@@ -308,10 +291,10 @@ fn execute(req: Request, prompt: Prompt, unlock: bool) -> Option<(Value, u8)> {
     }
     Some((json!({"data":data}), 0))
 }
-pub fn run(req: Request, prompt: Prompt, unlock: bool) -> Result<u8, &'static str> {
+pub fn run(req: Request) -> Result<u8, &'static str> {
     let machine = req.options.contains_key("json");
     let preview = req.options.contains_key("dry-run");
-    let (mut result, status) = execute(req,prompt,unlock).ok_or(
+    let (mut result, status) = execute(req).ok_or(
         "独立包不可用，请检查范围、权限、完整性、目标绑定和未决写入。Portable context unavailable. Check private paths, completed text turns and prior import reservations.",
     )?;
     if machine {

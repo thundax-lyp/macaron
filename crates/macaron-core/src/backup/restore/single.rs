@@ -56,7 +56,6 @@ pub struct Export<'a> {
     pub snapshot: &'a str,
     pub thread: &'a str,
     pub output: &'a Path,
-    pub encrypted: bool,
     pub representation: &'a str,
 }
 impl Export<'_> {
@@ -65,14 +64,12 @@ impl Export<'_> {
         key: impl Fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>,
         answer: Option<(&str, &str)>,
         dry: bool,
-        prompt: impl FnOnce() -> Option<crate::vault::Input>,
     ) -> Option<(Value, Option<Vec<u8>>)> {
         let Self {
             home,
             snapshot,
             thread,
             output,
-            encrypted,
             representation,
         } = *self;
         let dir = home.join(".macaron");
@@ -92,7 +89,6 @@ impl Export<'_> {
         if c["setup"]["device"] != version.device
             || c["setup"]["dataset"] != version.dataset
             || c["project"]["nativeProject"] != v.proof.native
-            || (c["setup"]["encrypted"].as_bool()? && !encrypted)
         {
             return None;
         }
@@ -147,18 +143,12 @@ impl Export<'_> {
                 output,
                 &identity,
                 &data,
-                encrypted,
+                false,
                 choice,
             ))
             .ok()?,
         );
         let token = |time| digest(json!([binding, time]));
-        if encrypted {
-            data["encrypted"] = json!(true);
-            data["plaintext"] = json!(false);
-            data["format"] = json!("macaron.sealed.1");
-            data.as_object_mut()?.remove("sha256");
-        }
         if publication == Publication::Mask {
             data["warning"] = json!("遮盖不可逆，遮盖包仅供查询。");
         }
@@ -168,11 +158,7 @@ impl Export<'_> {
         }
         let stamp = chrono::Utc::now().timestamp();
         let Some((id, action)) = answer else {
-            let question = if encrypted {
-                "确认导出所选版本及引用图片到独立加密包？"
-            } else {
-                "确认导出所选版本及引用图片到明文包？"
-            };
+            let question = "确认导出所选版本及图片到明文包？请自行保护副本。";
             return Some((
                 json!({"success":false,"data":data,"confirmations":[{"id":token(stamp),"choice":choice,"question":question}]}),
                 None,
@@ -181,20 +167,13 @@ impl Export<'_> {
         if action != choice || !(0..300).any(|i| token(stamp - i) == id) {
             return None;
         }
-        let result = if encrypted {
-            let sealed = crate::vault::wrap_package(&prompt()?, &bytes)?;
-            data["sha256"] = json!(hash(&sealed));
-            sealed
-        } else {
-            bytes
-        };
         if fingerprint(parent).ok()? != identity
             || offline::scope(&dir, &package.proof.sync)? != c
             || r.verify(&dir, Purpose::Read)?.selection != v.selection
         {
             return None;
         }
-        Some((success(data), Some(result)))
+        Some((success(data), Some(bytes)))
     }
 }
 impl Package {
@@ -208,16 +187,6 @@ pub struct Checked {
     items: Value,
     report: Value,
     media: Value,
-}
-pub fn unlock_package(input: &crate::vault::Input, raw: &[u8]) -> Option<Checked> {
-    let bytes = crate::vault::unwrap_package(input, raw)?;
-    let mut pack = inspect(&bytes)?;
-    pack.v.head = ObjectRef::seal(raw);
-    pack.report["sha256"] = json!(hash(raw));
-    pack.report["plaintext"] = json!(false);
-    pack.report["encrypted"] = json!(true);
-    pack.report["format"] = json!("macaron.sealed.1");
-    Some(pack)
 }
 pub fn inspect(raw: &[u8]) -> Option<Checked> {
     let (_, p): (String, Package) = decode(raw).ok()?;
@@ -308,7 +277,7 @@ pub fn inspect(raw: &[u8]) -> Option<Checked> {
     let report = json!({"format":"macaron.single.1","sha256":hash(raw),"threadId":v.member.thread,
         "snapshotId":v.proof.version.snapshot,"projectId":v.proof.sync,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,
         "coverage":[v.member.thread],"records":projected.len(),"resources":media.as_array()?.len(),"original":original,
-        "queryOnly":!original,"maskedCount":v.data.masked_count(),"publication":p.publication,"nativeHistory":false,"plaintext":true,"encrypted":false,"remoteChecked":false,
+        "queryOnly":!original,"maskedCount":v.data.masked_count(),"publication":p.publication,"nativeHistory":false,"plaintext":true,"remoteChecked":false,
         "risks":format!("{:?}",risks.counts),
         "riskCount":risks.counts.values().sum::<usize>(),"unchecked":risks.unchecked.values().sum::<usize>()});
     Some(Checked {
@@ -402,10 +371,6 @@ impl Restore<'_> {
             .iter()
             .map(|r| encode(r).ok().map(|b| hash(&b)))
             .collect::<Option<Vec<_>>>()?;
-        let receive = pack.report["plaintext"] == true || config["encrypted"] == true;
-        if !receive && fresh && peer.is_null() && !route.prior.is_empty() {
-            return pause("加密包不能降级存入明文接收归档。");
-        }
         let intent = if fresh {
             if !absent(&path.with_extension("created")).ok()?
                 || !absent(&ready).ok()?
@@ -413,7 +378,7 @@ impl Restore<'_> {
             {
                 return None;
             }
-            json!({"registered":true,"received":receive,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
+            json!({"registered":true,"received":true,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
         } else {
             let old = read_setup(&path).ok()?;
             if old["identity"] != identity || absent(&ready).ok()? {
@@ -461,8 +426,6 @@ impl Restore<'_> {
         if answer.is_none() {
             let question = if !fresh || !peer.is_null() {
                 "确认核验已有目标与关联？"
-            } else if !receive {
-                "确认加密包来源、摘要和目标？未核对远端后续变化。"
             } else {
                 "确认来源、摘要、目标并将包内容存入本机接收归档？较新版将独占核验旧目标并另建线程。未核对远端后续变化。"
             };
@@ -537,13 +500,8 @@ impl Restore<'_> {
             .then_some(())
         };
         let id = if fresh {
-            let manifest = if receive {
-                let bytes = succession::receive(&dir, v, &pack.objects)?;
-                current(&client)?;
-                Some(bytes)
-            } else {
-                None
-            };
+            let manifest = Some(succession::receive(&dir, v, &pack.objects)?);
+            current(&client)?;
             persist(
                 &path.with_extension("scope"),
                 &json!([origin, v.member.thread]),

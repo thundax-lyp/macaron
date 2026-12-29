@@ -206,7 +206,7 @@ pub(crate) fn ensure_file(path: &Path) -> Result<()> {
 pub(crate) fn metadata(dataset: Uuid) -> (Key, Vec<u8>) {
     (
         Key::Named(dataset.to_string()),
-        json!({"dataset":dataset,"version":1,"encrypted":false})
+        json!({"dataset":dataset,"version":1})
             .to_string()
             .into_bytes(),
     )

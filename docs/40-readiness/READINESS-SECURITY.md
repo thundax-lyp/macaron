@@ -46,8 +46,8 @@
 
 | 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- |
-| <a id="sec-03-01"></a>[SEC-03-01](../10-requirements/REQ-SECURITY.md#sec-03-01) 授权原文 | 正常 | Core | [TEST-07](#test-07) | [旧 SEC-03-01](evidence/SYN-01-VERIFICATION.md#sample-sec-03-01)、[旧 SEC-03-03](evidence/SEC-03-VERIFICATION.md#sample-sec-03-03) | — |
-| <a id="sec-03-02"></a>[SEC-03-02](../10-requirements/REQ-SECURITY.md#sec-03-02) 缺少原文授权 | 底线 | Core | [TEST-07](#test-07) | [旧 SEC-03-01](evidence/SYN-01-VERIFICATION.md#sample-sec-03-01)、[旧 SEC-03-02](evidence/SEC-03-VERIFICATION.md#sample-sec-03-02)、[旧 SEC-03-04](evidence/SEC-03-VERIFICATION.md#sample-sec-03-04) | — |
+| <a id="sec-03-01"></a>[SEC-03-01](../10-requirements/REQ-SECURITY.md#sec-03-01) 授权原文 | 正常 | Core | [TEST-07](#test-07) | [明文存储复验](evidence/SEC-03-VERIFICATION.md#plain-storage) · [旧 SEC-03-01](evidence/SYN-01-VERIFICATION.md#sample-sec-03-01)、[旧 SEC-03-03](evidence/SEC-03-VERIFICATION.md#sample-sec-03-03) | — |
+| <a id="sec-03-02"></a>[SEC-03-02](../10-requirements/REQ-SECURITY.md#sec-03-02) 缺少原文授权 | 底线 | Core | [TEST-07](#test-07) | [明文存储复验](evidence/SEC-03-VERIFICATION.md#plain-storage) · [旧 SEC-03-01](evidence/SYN-01-VERIFICATION.md#sample-sec-03-01)、[旧 SEC-03-02](evidence/SEC-03-VERIFICATION.md#sample-sec-03-02)、[旧 SEC-03-04](evidence/SEC-03-VERIFICATION.md#sample-sec-03-04) | — |
 | <a id="sec-03-03"></a>[SEC-03-03](../10-requirements/REQ-SECURITY.md#sec-03-03) 禁止旧版替代 | 底线 | Core | [TEST-07](#test-07) | [旧 SEC-03-05](evidence/SEC-03-VERIFICATION.md#sample-sec-03-05) | — |
 | <a id="sec-03-04"></a>[SEC-03-04](../10-requirements/REQ-SECURITY.md#sec-03-04) 指定遮盖版本 | 底线 | Core | [TEST-07](#test-07) | [旧 SEC-03-05](evidence/SEC-03-VERIFICATION.md#sample-sec-03-05) | — |
 

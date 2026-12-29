@@ -54,7 +54,7 @@ fn primary(c: &Value) -> Option<Uuid> {
     }
 }
 fn config(first: Uuid, target: &Path, directory: [u64; 2], dataset: Uuid, device: Uuid) -> Value {
-    let mut c = json!({"version":2,"target":target,"directory":directory,"dataset":dataset,"encrypted":false,"device":device,"bound":false,"redaction":"mask"});
+    let mut c = json!({"version":2,"target":target,"directory":directory,"dataset":dataset,"device":device,"bound":false,"redaction":"mask"});
     if first != dataset {
         c["version"] = json!(3);
         c["primary"] = json!(first);
@@ -69,7 +69,6 @@ pub(crate) fn expected(
     device: Uuid,
 ) -> Option<Value> {
     let mut result = config(primary(c)?, target, directory, dataset, device);
-    result["encrypted"] = json!(c["encrypted"].as_bool()?);
     if let Some(v) = c.get("git") {
         let endpoint = crate::git::Endpoint::parse(v).ok()?;
         if endpoint.anchor(target.parent()?) != target {
@@ -102,12 +101,9 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
     }
 }
 
-pub const INPUT_REQUIRED: &str = "请通过本机凭证页面解锁或创建加密仓库。";
 #[derive(Default)]
 pub struct Preview {
     pub remote: Option<crate::remote::Endpoint>,
-    pub encrypted: bool,
-    pub input: Option<crate::vault::Input>,
     pub existing: Option<Uuid>,
     pub previous: Option<Uuid>,
 }
@@ -402,7 +398,6 @@ fn configure_inner(
 
     target.to_str().ok_or(UNSAFE)?;
     let target_id = handle_id(&guard)?;
-    let encrypted = preview.as_ref().is_some_and(|p| p.encrypted);
     let verify = |store: &Local, dataset: Uuid, id: Uuid, c: &Value| -> Result<Outcome> {
         ensure_files(target)?;
         let _identity_lock = lock(&identity)?;
@@ -413,11 +408,7 @@ fn configure_inner(
         let reference = store.read_ref("repository").map_err(|_| STATE)?;
         if reference.version != 1
             || reference.object != object
-            || if c["encrypted"] == true {
-                crate::vault::Header::read(store, dataset).is_err()
-            } else {
-                store.get(&object).map_err(|_| STATE)? != bytes
-            }
+            || store.get(&object).map_err(|_| STATE)? != bytes
             || device.source().id() != id
         {
             return Err(STATE);
@@ -426,10 +417,6 @@ fn configure_inner(
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
         if let Some((choice, _, pairs, review)) = &selection {
-            if c["encrypted"] == true {
-                let mut check = open(target)?;
-                check.attach(&dir, c)?;
-            }
             let context = Context {
                 home,
                 source,
@@ -443,7 +430,7 @@ fn configure_inner(
             .map_err(|_| STATE)?
             .bindings();
         Ok(Outcome::Saved(
-            json!({"configured":true,"storage":if c.get("s3").is_some(){"s3"}else if c.get("git").is_some(){"git"}else{"local"},"repository":dataset,"encrypted":c["encrypted"],"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
+            json!({"configured":true,"storage":if c.get("s3").is_some(){"s3"}else if c.get("git").is_some(){"git"}else{"local"},"repository":dataset,"device":id,"bound":!bindings.is_empty(),"bindings":bindings,"redaction":"mask"}),
         ))
     };
     if let (Some(c), Some((_, dataset, id))) = (&saved, previous) {
@@ -457,10 +444,7 @@ fn configure_inner(
             if c.get("git").is_some() || c.get("s3").is_some() {
                 crate::remote::Store::configured(c)?;
             }
-            if requested.is_some() && c["encrypted"] != encrypted
-                || answer.is_some()
-                || c["directory"] != json!(target_id)
-            {
+            if answer.is_some() || c["directory"] != json!(target_id) {
                 return Err(STALE);
             }
             return verify(&local, dataset, id, c);
@@ -481,32 +465,16 @@ fn configure_inner(
     use crate::storage::{probe, Repository};
     let existing = match probe(&local).map_err(|_| ACCESS)? {
         Repository::Empty => None,
-        Repository::Plain(id) if preview.is_some() && !encrypted => {
+        Repository::Plain(id) if preview.is_some() => {
             ensure_files(probe_root)?;
             if previous.is_some_and(|v| v.1 == id) {
                 return Err(STALE);
             }
             Some(id)
         }
-        Repository::Locked if encrypted => {
-            ensure_files(probe_root)?;
-            let r = local.read_ref("repository").map_err(|_| STATE)?;
-            let crate::storage::Key::Named(name) = r.object else {
-                return Err(STATE);
-            };
-            let id = Uuid::parse_str(&name).map_err(|_| STATE)?;
-            crate::vault::Header::read(&local, id)?;
-            if previous.is_some_and(|v| v.1 == id) {
-                return Err(STALE);
-            }
-            Some(id)
-        }
-        Repository::Locked => return Err("已有加密仓库处于锁定状态，无法以明文加入。"),
         _ => return Err("目录非空，无法确认已有仓库，禁止初始化。"),
     };
-    let mut input = None;
     if let Some(p) = preview {
-        input = p.input.take();
         p.existing = existing;
         p.previous = previous.map(|v| v.1);
     }
@@ -517,7 +485,7 @@ fn configure_inner(
     let token = |time: u64| -> Result<String> {
         let mut plan = json!([
             "local-mask-v3",
-            encrypted,
+            false,
             saved,
             existing,
             time,
@@ -551,16 +519,7 @@ fn configure_inner(
         return Ok(Outcome::Candidate(token(now)?));
     }
     let dataset = existing.unwrap_or_else(Uuid::new_v4);
-    let (object, mut bytes) = metadata(dataset);
-    if encrypted {
-        let input = input.ok_or(INPUT_REQUIRED)?;
-        if existing.is_some() {
-            input.check(&local, dataset)?;
-            bytes = local.get(&object).map_err(|_| STATE)?;
-        } else {
-            bytes = input.enroll(dataset)?
-        }
-    }
+    let (object, bytes) = metadata(dataset);
     let (mut local, guard, target_id, existing) = if let Some(g) = git.as_ref() {
         if existing.is_none() {
             local
@@ -597,7 +556,6 @@ fn configure_inner(
         (dataset, device.source().id())
     };
     let mut c = config(first, target, target_id, dataset, id);
-    c["encrypted"] = json!(encrypted);
     if let Some(e) = endpoint {
         c[e.name()] = json!(e);
     }

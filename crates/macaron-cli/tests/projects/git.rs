@@ -39,16 +39,8 @@ pub(super) fn bare() -> (Temp, String) {
     );
     (dir, url)
 }
-fn setup(url: &str) -> [&str; 7] {
-    [
-        "setup",
-        "--storage",
-        "git",
-        "--repository",
-        url,
-        "--encrypted",
-        "false",
-    ]
+fn setup(url: &str) -> [&str; 5] {
+    ["setup", "--storage", "git", "--repository", url]
 }
 pub(super) fn attach(m: &Machine, project: &Value, url: &str) -> String {
     let saved = m.confirm(&setup(url), "save");

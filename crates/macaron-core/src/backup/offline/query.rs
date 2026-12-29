@@ -105,7 +105,7 @@ fn selected(
     };
     // One checked environment per phase. Rebuild it before releasing the response.
     let access = || {
-        let scope = checked_scopes(dir, false)?;
+        let scope = checked_scopes(dir)?;
         let state = State::load_with(dir, None, &scope)?;
         let policy = sources::Policy::load_checked(dir, scope(directory::DEFAULT)?)?;
         if let Some(set) = issued {

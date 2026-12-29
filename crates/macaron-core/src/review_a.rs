@@ -17,7 +17,6 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protection {
     Plain,
-    Encrypted,
 }
 
 #[derive(Clone, Copy, PartialEq)]

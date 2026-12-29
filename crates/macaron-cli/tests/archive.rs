@@ -1366,3 +1366,16 @@ fn copy_search_navigation_preserves_control_characters() {
         assert!(copied.contains("条目 \"v\"") && copied.contains("展开轮次"));
     }
 }
+
+#[test]
+fn unknown_package_is_never_imported_or_rewritten() {
+    let home = Home::new();
+    let path = home.0.join("unknown.pack");
+    fs::write(&path, b"unknown-format\nSYNTHETIC").unwrap();
+    mode(&path, 0o600);
+    let before = files(&home.0);
+    for command in ["verify", "restore", "thread read a"] {
+        home.run(&format!("{command} --source {}", path.display()), 1);
+        assert_eq!(before, files(&home.0));
+    }
+}

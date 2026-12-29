@@ -1,4 +1,4 @@
-// UT-11: same on macOS, Linux and Windows. Recompute the outer checksum
+// SEL-02-03 applies the same isolation rules on macOS, Linux and Windows. Recompute the outer checksum
 // deliberately so every inner violation must fail on its own.
 use super::*;
 use crate::objects::Record;
@@ -214,7 +214,7 @@ mod syn04 {
             crate::local::create_dir(&path).unwrap();
             persist(
                 &path.join("setup.json"),
-                &json!({"version":2,"dataset":Uuid::new_v4(),"encrypted":false}),
+                &json!({"version":2,"dataset":Uuid::new_v4()}),
             )
             .unwrap();
             Self(path)

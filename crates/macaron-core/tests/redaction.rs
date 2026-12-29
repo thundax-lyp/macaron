@@ -46,7 +46,6 @@ fn defaults() -> Defaults {
     Defaults {
         operation: Operation::Backup,
         interactive: false,
-        encrypted: false,
     }
 }
 #[test]
@@ -56,12 +55,11 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
     let selected = persist(&mut original, &archive);
     let expected = fixture("前 ABC password=*** password=****** password='****' 后");
     for interactive in [true, false] {
-        for encrypted in [true, false] {
+        {
             for operation in [Operation::Backup, Operation::Export] {
                 let config = Defaults {
                     operation,
                     interactive,
-                    encrypted,
                 };
                 assert!(config.notice().contains("不可逆"));
                 assert!(config.notice().contains("仅供查询"));

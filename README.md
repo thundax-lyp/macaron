@@ -41,7 +41,7 @@ tar -xzf *.tar.gz
 
 ```sh
 mkdir -m 700 "$HOME/session-sync-demo"
-./macaron setup --storage local --path "$HOME/session-sync-demo" --encrypted false
+./macaron setup --storage local --path "$HOME/session-sync-demo"
 ```
 
 请选择新的私有空目录。如果示例目录已存在，请换一个名称。核对路径和明文存储提示后，在原 `setup` 命令末尾追加 `--confirm <确认ID>=save` 重新执行。用 `./macaron setup --json` 检查保存结果。

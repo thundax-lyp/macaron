@@ -190,8 +190,6 @@ fn independent() {
         "local",
         "--path",
         target.to_str().unwrap(),
-        "--encrypted",
-        "false",
     ];
     assert_eq!(run(&["setup"], 0)["data"]["configured"], false);
     let terminal_answer = |args: &[&str], action: &str| {
