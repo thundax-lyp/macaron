@@ -511,34 +511,18 @@ impl Restore<'_> {
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])
                 .ok()?;
-            Uuid::parse_str(&id.0).ok()?;
-            if id.0 == v.member.thread || route.prior.iter().any(|l| l[0] == id.0) {
-                return None;
-            }
+            recovery::check_new_target(&id, &v.member.thread, &route)?;
             persist(&path.with_extension("created"), &json!(id.0))?;
             current(&client)?;
             if read_setup(&path).ok()? != intent || !absent(&ready).ok()? {
                 return None;
             }
-            if client
-                .restore_rpc(
-                    "thread/inject_items",
-                    json!({"threadId":id.0,"items":pack.items}),
-                )
-                .ok()?
-                != json!({})
-            {
-                return None;
-            }
+            recovery::inject(&client, &id, &pack.items)?;
             id
         } else {
             NativeThreadId(previous["target"].as_str()?.into())
         };
-        let link = recovery::Link {
-            id: &id,
-            key,
-            payload: digest(json!([intent, id.0])),
-        };
+        let link = recovery::Link::for_intent(&id, key, &intent);
         let success = json!({"target":id.0,"payload":link.payload});
         if fresh {
             check(&client, &id, true)?;

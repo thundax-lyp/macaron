@@ -204,10 +204,7 @@ impl Restore<'_> {
                 .to_str()
                 .and_then(|n| n.strip_prefix(&local_prefix))
             {
-                let slot: usize = index.parse().ok()?;
-                if slot.to_string() != index {
-                    return None;
-                }
+                let slot = registration_slot(index)?;
                 slots.insert(slot, read_setup(&path).ok()?);
                 continue;
             }

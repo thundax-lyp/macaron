@@ -88,19 +88,9 @@ pub(in crate::backup) fn extend<T: Transport>(
             t.as_object_mut()?.remove("macaronInherited");
         }
         let id = NativeThreadId(h.metadata["id"].as_str()?.into());
-        let links = recovery::pages(|cursor| {
-            client
-                .inspect(
-                    "thread/attachment/list",
-                    json!({"threadId":id.0,"cursor":cursor,"limit":100}),
-                )
-                .ok()
-        })?;
+        let links = recovery::attachments(client, &id.0)?;
         let Some(path) = created.get(&id.0) else {
-            if links
-                .iter()
-                .any(|a| a["attachmentType"] == "macaron.restore.v2")
-            {
+            if links.iter().any(|a| a["attachmentType"] == recovery::KIND) {
                 return None;
             }
             continue;

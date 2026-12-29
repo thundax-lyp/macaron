@@ -1,6 +1,6 @@
 use super::*;
 
-const KIND: &str = "macaron.restore.v2";
+pub(in crate::backup) const KIND: &str = "macaron.restore.v2";
 
 pub(super) struct Link<'a> {
     pub id: &'a NativeThreadId,
@@ -78,14 +78,7 @@ impl Link<'_> {
             .ok()
         })
         .ok_or(LinkError::Unknown)?;
-        let local = pages(|cursor| {
-            c.inspect(
-                "thread/attachment/list",
-                json!({"threadId":self.id.0,"cursor":cursor,"limit":100}),
-            )
-            .ok()
-        })
-        .ok_or(LinkError::Unknown)?;
+        let local = attachments(c, &self.id.0).ok_or(LinkError::Unknown)?;
         if Self::multiple_targets(&owners) {
             return Err(LinkError::MultipleTargets);
         }
@@ -116,6 +109,37 @@ pub(super) fn unchanged(
         && (t["status"]["type"] == "idle" || (!owned && t["status"]["type"] == "notLoaded"))
 }
 
+pub(super) fn check_new_target(
+    id: &NativeThreadId,
+    source: &str,
+    route: &succession::Route,
+) -> Option<()> {
+    Uuid::parse_str(&id.0).ok()?;
+    (id.0 != source && !route.prior.iter().any(|l| l[0] == id.0)).then_some(())
+}
+pub(super) fn inject<T: Transport>(
+    client: &Client<T>,
+    id: &NativeThreadId,
+    items: &Value,
+) -> Option<()> {
+    let response = client
+        .restore_rpc(
+            "thread/inject_items",
+            json!({"threadId":id.0,"items":items}),
+        )
+        .ok()?;
+    (response == json!({})).then_some(())
+}
+impl<'a> Link<'a> {
+    pub(super) fn for_intent(id: &'a NativeThreadId, key: &'a str, intent: &Value) -> Self {
+        Self {
+            id,
+            key,
+            payload: digest(json!([intent, id.0])),
+        }
+    }
+}
+
 pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
     let rows = |archived: bool| {
         pages(|cursor| {
@@ -130,6 +154,17 @@ pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> O
         [one] if one["id"] == id.0 => Some(true),
         _ => None,
     }
+}
+
+pub(super) fn attachments<T: Transport>(client: &Client<T>, id: &str) -> Option<Vec<Value>> {
+    pages(|cursor| {
+        client
+            .inspect(
+                "thread/attachment/list",
+                json!({"threadId":id,"cursor":cursor,"limit":100}),
+            )
+            .ok()
+    })
 }
 
 #[cfg(test)]

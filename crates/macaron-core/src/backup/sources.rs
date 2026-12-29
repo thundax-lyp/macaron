@@ -492,7 +492,7 @@ fn attachments<T: Transport>(client: &Client<T>, p: &Project) -> Option<BTreeSet
             || page["data"]
                 .as_array()?
                 .iter()
-                .any(|a| a["attachmentType"] == "macaron.restore.v2")
+                .any(|a| a["attachmentType"] == restore::ATTACHMENT_KIND)
         {
             blocked.insert(id.to_owned());
         }
