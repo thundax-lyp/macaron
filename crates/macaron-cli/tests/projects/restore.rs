@@ -4584,6 +4584,18 @@ fn syn04_exchange() {
         let q = m.run(&args, 1);
         let grant = answer(&q, 1, "grant");
         m.run(&[&args[..], &["--confirm", &grant]].concat(), 1);
+        if snap == &a1 {
+            let q = m.run(&args, 1);
+            let revoke = answer(&q, 1, "revoke");
+            let result = m.run(&[args.as_slice(), &["--confirm", &revoke]].concat(), 0);
+            assert_eq!(result["data"]["frozen"], false);
+            assert_eq!(result["data"]["readGranted"], false);
+            let q = m.run(&args, 1);
+            m.run(
+                &[args.as_slice(), &["--confirm", &answer(&q, 1, "grant")]].concat(),
+                1,
+            );
+        }
     }
     let denied = [
         "restore",
@@ -4857,7 +4869,13 @@ fn syn04_exchange() {
     assert_eq!(revoked["data"]["frozen"], false);
     assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
-    for (missing, offline) in [(false, false), (true, false), (true, true), (false, true)] {
+    for (missing, offline, whole) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
         restore(&a, &b, text(&sb), &b1, &tb);
         let original = fs::read(&record).unwrap();
         let mut broken: Value = serde_json::from_slice(&original).unwrap();
@@ -4869,6 +4887,11 @@ fn syn04_exchange() {
             fs::write(&record, b"{").unwrap();
         } else {
             fs::write(&record, broken.to_string()).unwrap();
+        }
+        let scope = record.with_extension("scope");
+        let scope_bytes = fs::read(&scope).unwrap();
+        if whole {
+            fs::remove_file(&scope).unwrap();
         }
         let detached = temp.0.join("detached");
         if offline {
@@ -4887,6 +4910,10 @@ fn syn04_exchange() {
         assert!(before == macaron_state(dir.clone(), false));
         fs::write(&record, original).unwrap();
         mode(&record, 0o600);
+        if whole {
+            fs::write(&scope, scope_bytes).unwrap();
+            mode(&scope, 0o600);
+        }
         read_old(1);
     }
     let state = macaron_state(dir.clone(), false);

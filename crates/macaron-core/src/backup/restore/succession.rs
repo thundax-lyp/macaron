@@ -570,6 +570,24 @@ pub(super) fn archive(dir: &Path, create: bool) -> Option<Local> {
 
     Some(archive)
 }
+// Positive evidence only. Other versions in the series do not imply a handoff.
+pub(super) fn received_version(dir: &Path, proof: &Completion, thread: &str) -> bool {
+    let Some(store) = archive(dir, false) else {
+        return false;
+    };
+    let base = series(&proof.version.dataset, thread);
+    for slot in 0.. {
+        let Ok(raw) = store.get(&received_key(&base, slot)) else {
+            break;
+        };
+        if decode::<(Completion, ProjectInfo, Member)>(&raw)
+            .is_ok_and(|(saved, _, member)| member.thread == thread && json!(saved) == json!(proof))
+        {
+            return true;
+        }
+    }
+    false
+}
 pub(super) fn received_header(
     store: &Local,
     key: &Key,

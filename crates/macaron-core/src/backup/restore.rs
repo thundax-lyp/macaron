@@ -1010,21 +1010,13 @@ impl Restore<'_> {
                 let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
                 let key = self.replica.operation_key(&proof.version);
                 let intent = dir.join(format!("restore-{key}"));
-                // Only revocation may use a stranded scope after loss of the replica.
-                let orphan = grant["root"][0] == json!(self.replica.root)
-                    && absent(self.replica.root).unwrap_or(false)
-                    && read_setup(&intent.with_extension("scope")).ok()
-                        == Some(json!([proof.version, self.replica.thread]));
-                if selected[2] != self.replica.thread
+                // Revoke the exact local grant even if the replica and receipts are gone.
+                Uuid::parse_str(&proof.version.dataset).ok()?;
+                Uuid::parse_str(&proof.version.device).ok()?;
+                if proof.generation == 0
                     || proof.version.snapshot != self.replica.snapshot
-                    || (fingerprint(self.replica.root).ok().as_ref() != Some(&grant["root"])
-                        && !orphan
-                        && !read_setup(&intent).ok().is_some_and(|s| {
-                            s.get("side").is_some()
-                                && s["selection"] == *selected
-                                && s["replica"] == json!(self.replica.root)
-                        }))
-                    || selected[0] != grant["root"]
+                    || grant["root"][0] != json!(self.replica.root)
+                    || *selected != json!([grant["root"], proof, self.replica.thread])
                     || offline::revoke_scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
                         != grant["binding"]
                 {
@@ -1042,8 +1034,10 @@ impl Restore<'_> {
                     }
                     Ok(_) => read_setup(&intent.with_extension("ready")).is_err(),
                     Err(_) => {
-                        !absent(&intent).ok()?
-                            || !absent(&intent.with_extension("scope")).unwrap_or(false)
+                        ["", "scope", "created", "ready", "handed"]
+                            .iter()
+                            .any(|ext| !absent(&intent.with_extension(ext)).unwrap_or(false))
+                            || succession::received_version(&dir, &proof, self.replica.thread)
                     }
                 };
                 if let [(given, "revoke")] = answers {
