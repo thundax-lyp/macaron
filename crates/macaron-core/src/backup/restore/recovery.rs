@@ -109,6 +109,22 @@ pub(super) fn unchanged(
         && (t["status"]["type"] == "idle" || (!owned && t["status"]["type"] == "notLoaded"))
 }
 
+pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
+    let rows = |archived: bool| {
+        pages(|cursor| {
+            client.inspect("thread/list",json!({"includedThreadIds":[id.0],"archived":archived,"cursor":cursor,"limit":100})).ok()
+        })
+    };
+    if !rows(true)?.is_empty() {
+        return None;
+    }
+    match rows(false)?.as_slice() {
+        [] => Some(false),
+        [one] if one["id"] == id.0 => Some(true),
+        _ => None,
+    }
+}
+
 pub(super) fn check_new_target(
     id: &NativeThreadId,
     source: &str,
@@ -137,22 +153,6 @@ impl<'a> Link<'a> {
             key,
             payload: digest(json!([intent, id.0])),
         }
-    }
-}
-
-pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
-    let rows = |archived: bool| {
-        pages(|cursor| {
-            client.inspect("thread/list",json!({"includedThreadIds":[id.0],"archived":archived,"cursor":cursor,"limit":100})).ok()
-        })
-    };
-    if !rows(true)?.is_empty() {
-        return None;
-    }
-    match rows(false)?.as_slice() {
-        [] => Some(false),
-        [one] if one["id"] == id.0 => Some(true),
-        _ => None,
     }
 }
 

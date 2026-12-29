@@ -2,7 +2,7 @@
 //! Identical assertions on macOS and Linux.
 use super::*;
 use macaron_core::backup::sources::Policy;
-fn list(m: &Machine) -> Value {
+pub(super) fn list(m: &Machine) -> Value {
     m.run(&["device", "list"], 0)["data"].clone()
 }
 fn config(m: &Machine) -> PathBuf {
