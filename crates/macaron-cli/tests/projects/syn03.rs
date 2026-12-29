@@ -29,10 +29,11 @@ fn copy_objects(src: &Path, dst: &Path) {
 fn candidates(m: &Machine, args: &[&str], code: i32) -> Value {
     let before = macaron_state(config(m), false);
     let objects = files(&m.store);
-    let r = m.run(
-        &[&["restore", "--dry-run", "--candidates"][..], args].concat(),
-        code,
-    );
+    let command = ["restore", "--dry-run", "--candidates"];
+    let r = m.run(&[&command[..], args].concat(), code);
+    assert!(r.is_object() && r["schemaVersion"] == 1);
+    assert!(r["data"].is_object() || r["error"].is_string());
+    assert_eq!(r["success"], code == 0);
     assert!(before == macaron_state(config(m), false));
     assert!(objects == files(&m.store));
     assert!(!r.to_string().contains("QRY_SECRET"));
@@ -68,7 +69,6 @@ fn versions() {
         let d = Device::initialize(Local::open(identity).unwrap()).unwrap();
         let native = &p;
         let root = &a.root;
-        let prior = None;
         let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         let large = (0..270).map(|n| format!("member-{n}")).collect::<Vec<_>>();
         let members = if i == 4 {
@@ -98,7 +98,7 @@ fn versions() {
             destination: "synthetic",
             comparison_key: &[17 + i as u8; 32],
             snapshot: Uuid::new_v4(),
-            expected: prior,
+            expected: None,
         };
         let version = backup::publish(
             &mut Local::open(&branch).unwrap(),
