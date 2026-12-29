@@ -4855,16 +4855,29 @@ fn syn04_exchange() {
     assert_eq!(revoked["data"]["frozen"], false);
     assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
-    restore(&a, &b, text(&sb), &b1, &tb);
-    let original = fs::read(&record).unwrap();
-    let mut broken: Value = serde_json::from_slice(&original).unwrap();
-    broken["side"] = json!({});
-    fs::write(&record, broken.to_string()).unwrap();
-    let revoked = revoke();
-    assert_eq!(revoked["data"]["frozen"], true);
-    assert_eq!(revoked["data"]["readGranted"], false);
-    fs::write(&record, original).unwrap();
-    read_old(1);
+    for missing in [false, true] {
+        restore(&a, &b, text(&sb), &b1, &tb);
+        let original = fs::read(&record).unwrap();
+        let mut broken: Value = serde_json::from_slice(&original).unwrap();
+        broken["side"] = json!({});
+        if missing {
+            fs::remove_file(&record).unwrap();
+            assert!(record.with_extension("scope").exists());
+        } else {
+            fs::write(&record, broken.to_string()).unwrap();
+        }
+        let revoked = revoke();
+        assert_eq!(revoked["data"]["frozen"], true);
+        assert_eq!(revoked["data"]["readGranted"], false);
+        read_old(1);
+        let before = macaron_state(dir.clone(), false);
+        let paused = a.run(&args, 1);
+        assert_eq!(paused["data"]["frozen"], true);
+        assert!(before == macaron_state(dir.clone(), false));
+        fs::write(&record, original).unwrap();
+        mode(&record, 0o600);
+        read_old(1);
+    }
     let state = macaron_state(dir.clone(), false);
     let wrong = a.run(&denied, 1);
     assert!(wrong["confirmations"].is_null() && state == macaron_state(dir.clone(), false));

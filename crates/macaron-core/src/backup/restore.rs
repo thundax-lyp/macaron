@@ -1040,7 +1040,10 @@ impl Restore<'_> {
                             || succession::verified_side(&dir, &saved["association"]).is_none()
                     }
                     Ok(_) => read_setup(&intent.with_extension("ready")).is_err(),
-                    Err(_) => !absent(&intent).ok()?,
+                    Err(_) => {
+                        !absent(&intent).ok()?
+                            || !absent(&intent.with_extension("scope")).unwrap_or(false)
+                    }
                 };
                 if let [(given, "revoke")] = answers {
                     if *given != id {
