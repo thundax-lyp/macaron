@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#20-2026-12-29-接收槽缺口与原生回执)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
+| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#21-2026-12-29-整合首次同步)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
 | SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | [开发层复验](#8-2026-12-28-侧边授权与旧版兼容)已覆盖双端及侧边保存失败，待跨平台验收 |
 
 ## 2. 2026-12-24 B13 领域判定
@@ -305,3 +305,10 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 - SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 断源后分别删除 B1 接收清单及 B2 主体和 scope、删除 B 端 A0 的 handed。撤销 B2 和 A0 均返回 frozen=true、readGranted=false。放回副本后 B2 预览冻结，A0 预览 newThread=false 且未补 handed，配置摘要均不变。还原全部原件后两项独立读取仍退出 1。
 - 初版定向 1 通过。加强读回后两次各失败 1 项，先未在第二组前重新断源，再误将原生未完成交接预览等同侧边冻结。保留原生确认机制，改查撤权冻结、预览不建目标和无写入。最终定向 1 通过、93 过滤。环境、隔离、命令和限制同第 16 轮，pnpm check:rust、build:rust、test:rust、test:extended 退出 0，默认 272 通过、0 失败、108 忽略、5 组零测试，13 项专项全部通过。
+
+## 21. 2026-12-29 整合首次同步
+
+原分支整合 #92，基线 `cc914d2541eb0e2bc6dfb6b9d5edaadbec6cda54`。相对新 main 的 crates 差异 SHA-256 为 `da9ecfd9ee13fd56ac9067a5b088441b048f1e9a9a015ef6ebafdf4a263671fa`，生产 802、测试 1032 行，较 680/720 多 122/312 行。保留 [SYN-01 证据](SYN-01-VERIFICATION.md) 与索引。指定快照仍按原版核验，不替换为其他快照。
+
+- SYN-02-02、SYN-04-01～03/05、RST-04-03。环境、隔离及命令同第 16 轮，pnpm test:extended 在 13 项后追加 offline::restore::sel03::syn01_pairs、offline::restore::sel03::syn01_rpc、offline::restore::sel03::syn01_missing_and_restore、offline::restore::sel03::syn01_masked_and_revoked。pnpm check:rust、build:rust、test:rust 与上述专项均退出 0，默认 272 通过、0 失败、120 忽略、5 组零测试，17 项专项通过、0 失败。
+- 复验同版原文、业务 RPC、来源缺失与撤权，重跑双端主线重启续聊、断源逐版读回、回退换机和第 14～20 轮映射、回执及撤权断言。系列登记缺失限制同第 20 轮。未覆盖分叉主线最新仅有遮盖时另选原文、归档后回备、正式 Sync、多来源及跨平台验收。

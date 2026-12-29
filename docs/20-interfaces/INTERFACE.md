@@ -122,8 +122,16 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 - `macaron setup --authorize-device <UUID> --exclude-device <UUID>` 可同时允许读取并排除协调。四项操作见[配置与服务](#配置与服务)，独立于仓库配置命令。include 只取消排除，revoke 只撤销读取，均保留另一维度。仅撤销本机已授权的 UUID 时不依赖设备发现，localPolicyOnly=true，items 仅含本机策略记录，available=null 表示未探测。混合变更仍须完整发现。新授权必须存在对应数据集的设备引用，未知设备、本机和矛盾变更拒绝。
 - 追加 `--dry-run` 只预览变更。普通请求退出 1，核对当前设备、数据集与 changes 后，五分钟内在原命令追加 `--confirm <id>=save`。保存退出 0，用 device list 独立读回。cancel 取消并废止本次问题，退出 1。新问题替换旧问题，过期、重放、条件变化或争用时拒绝保存。写入结果不明先读回。来源策略按本机 UUID 与数据集分开保存，不随快照迁移。
 - `macaron sync --dry-run --project <同步ID> --from <设备UUID> --json` 可重复指定项目或来源。省略项目时选择已绑定项目、default 和所选分支的项目。省略来源时仅选择已授权且未排除的其他设备。指定名称时须在可选范围唯一，建议用 ID。显式选择只收窄本次范围。发现设备、项目绑定、快照 ID 和本机离线阅读许可均不授予跨设备同步读取权。
-- data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason 和 projects 说明本次范围。设备发现失败时 sourceReason 为 discoveryIncomplete，待授权列表不可用，仍逐一核对本次已选 UUID，所选分支损坏时返回 sourceUnavailable 并退出 1。actions 逐项列出拟发布 publish、拟引入 restore、观察一致 unchanged、无内容 none 或暂停 pause。未绑定的来源项目即使成员为空也提示 mappingRequired，同名不自动合并。普通项目只改名称或标题时，另列 projectMetadataChanged，changed 统计拟发布和拟引入动作数，threads 只统计会话项。固定选择时，未选项目清单损坏不阻断已确证归属的独立会话。本轮实时归属重复、复核变化或无法排除移动时，对同一会话仅提示一次 ownershipUnknown，不输出未经确认的目标，选中损坏项目仍报读取失败。已绑定和未绑定项目均核对本机恢复关联，兼容旧版数组与 v2 对象，按会话核对同库与独立包的归属文件、连续登记、接收清单身份和回执。记录损坏或准备回执不一致时读取失败。可核实归属的故障不阻断独立会话。预演仅判断无关联、有关联或无法确认，后两者暂停。不重建版本链、判定恢复资格、修复登记或打开外部副本。已恢复的来源逻辑会话与新原生目标均提示 dependencyReview，不沿关联自动读取副本。附件列表不完整时也暂停。跨项目移动只生成一个暂停项，仅选任意一端且确认移动时提示 moveNeedsBoth，两端都选时提示 moveReview。独立项目继续比较。同项目某一来源已归档或采集不完整时仍核实其他所选来源，保留各自的暂停和读取失败原因。缺共同版本、仅供查询、附件待复核、分支分歧或仅有备份而本机缺失时暂停，不推断删除。已有本机批次的采集来源指纹不匹配时返回 sourceMismatch，拒绝采集并退出 1。读取失败退出 1，不按空分支处理。退出 0 仅表示预演完成，需核对 skipped 和暂停原因。complete=false、enumeration=unknown，不保证枚举完整。预演不保存授权、发布或推进基线，正式执行尚未接通，须重新核实范围和差异。
-- [Policy](../../crates/macaron-core/src/backup/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。本轮未改动既有 Restore 和历史入口。
+- data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason 和 projects 说明本次范围。设备发现失败时 sourceReason 为 discoveryIncomplete，待授权列表不可用，仍逐一核对本次已选 UUID，所选分支损坏时返回 sourceUnavailable 并退出 1。actions 逐项列出拟发布 publish、拟引入 restore、观察一致 unchanged、无内容 none 或暂停 pause。未绑定的来源项目即使成员为空也提示 mappingRequired，同名不自动合并。普通项目只改名称或标题时，另列 projectMetadataChanged，changed 统计拟发布和拟引入动作数，threads 只统计会话项。固定选择时，未选项目清单损坏不阻断已确证归属的独立会话。本轮实时归属重复、复核变化或无法排除移动时，对同一会话仅提示一次 ownershipUnknown，不输出未经确认的目标，选中损坏项目仍报读取失败。已绑定和未绑定项目均核对本机恢复关联，兼容旧版数组与 v2 对象，按会话核对同库与独立包的归属文件、连续登记、接收清单身份和回执。记录损坏或准备回执不一致时读取失败。可核实归属的故障不阻断独立会话。无本机共同版本时，关联或无法确认均暂停。不重建版本链、判定恢复资格、修复登记或打开外部副本。仅有恢复记录的来源逻辑会话与新原生目标均提示 dependencyReview，不沿关联自动读取副本。附件列表不完整时也暂停。跨项目移动只生成一个暂停项，仅选任意一端且确认移动时提示 moveNeedsBoth，两端都选时提示 moveReview。独立项目继续比较。同项目某一来源已归档或采集不完整时仍核实其他所选来源，保留各自的暂停和读取失败原因。缺共同版本、仅供查询、附件待复核、分支分歧或仅有备份而本机缺失时暂停，不推断删除。已有本机批次的采集来源指纹不匹配时返回 sourceMismatch，拒绝采集并退出 1。读取失败退出 1，不按空分支处理。退出 0 仅表示预演完成，需核对 skipped 和暂停原因。complete=false、enumeration=unknown，不保证枚举完整。预演不保存授权、发布或推进基线，正式执行重新核实范围和差异。
+- [Policy](../../crates/macaron-core/src/backup/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
+
+### Local 首次同步
+
+开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`，加密库可追加 `--unlock`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，来源范围核实后，接收、双空、本机发布和暂停响应与预演共用 data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason，依次列明本次选择、排除、待授权设备和无可用来源的原因。有选定来源时 sourceReason 为 null。选择只说明范围，不表示已完成跨设备协调。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
+
+1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。
+2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，明文和加密库都须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。
+3. 核对 data.commonVersions 的逻辑会话、快照和目标 ID。baselineAdvanced 表示本次是否推进本设备记录。复用同版无需再发布。只读预演在本机共同版本、仍获准的来源和未续写目标均可核实时识别已引入项。用相同本机项目与来源复查。此入口不裁决删除、不合并续写分叉。
 
 ### Local 数据会话 v1
 
@@ -138,6 +146,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | method | 额外参数 | 结果与约束 |
 |---|---|---|
 | Sources | changes 对象，答复追加 confirmation、choice | 仅 Sources。空对象列举，authorize、revoke、exclude、include 各接 UUID 数组。同连接重传变更并用 confirmations[0].id 答复 save 或 cancel。CLI 和其他连接不能代答 |
+| Sync | 可省略 sourceDeviceIds，答复传 confirmation、choice | 单独签发 Access::Sync，仅绑定普通项目。同连接按 CLI 顺序确认。原有权限不能写入同步结果。超出单帧时改用 CLI 先核实已有结果 |
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |

@@ -4,6 +4,8 @@
 
 ## 1. 当前结论
 
+[首次同步开发验证](SYN-01-VERIFICATION.md#first-local) 补充 SEC-02-04 遮盖版拒绝同步引入，仅 macOS Local。 见[同版原文与独立接收对照](SYN-01-VERIFICATION.md#same-version)。
+
 [单会话独立包](SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) 补充明文 Local 到 macOS CLI 的 SEC-02-03～04 遮盖查询及原生拒写。三端正式验收受阻。
 
 [macOS Local 开发复验](BKP-02-VERIFICATION.md#30-2026-12-26-有效历史)覆盖 SEC-02-01、SEC-02-02 条目字节遮盖，仅限明文默认遮盖路径，三端验收受阻。

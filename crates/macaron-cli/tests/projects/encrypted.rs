@@ -834,3 +834,38 @@ fn representation_sealed() {
     }
     panic!("expected clean import");
 }
+
+#[test]
+#[ignore="LA03_CODEX 0.180.0"]
+fn syn01_risk(){
+ for encrypted in [false,true]{
+    let tmp=Temp(rpc_temp());
+    let (a,mut host,p,mut sync)=Machine::new(&tmp.0.join("a"));
+    let mut root=a.store.clone();
+    if encrypted{
+        root=tmp.0.join("vault");private_dir(&root);
+        a.encrypted(&root,"create");sync=a.rebind(&p,"recovery");
+    }
+    let id=scope::add(&mut host,10,&a.root,&p);
+    turn(&mut host,14,&id,"password=RISK_TEST_VALUE");
+    drop(host);
+    let args=["sync","--project",&sync];
+    let run=|extra:&[&str],code:u8|{
+        let full=[&args[..],extra].concat();
+        if encrypted{a.vault(&[&full[..],&["--unlock"]].concat(),"recovery",code)}else{a.run(&full,code.into())}
+    };
+    let before=files(&root);
+    let q=run(&[],1);
+    assert!(!q.to_string().contains("RISK_TEST_VALUE"));
+    let cancel=answer(&q,0,"cancel");
+    let token=answer(&q,0,"original");
+    run(&["--confirm",&cancel],1);
+    run(&["--confirm",&token],1);
+    assert!(before==files(&root));
+    let q=run(&[],1);
+    let r=run(&["--confirm",&answer(&q,0,"original")],0);
+    assert_eq!(r["results"][0]["encrypted"],encrypted);
+    assert_eq!(r["results"][0]["originalVerified"],true);
+    assert_eq!(r["data"]["commonVersions"][0]["verified"],true);
+ }
+}

@@ -1,7 +1,7 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
-mod chain;
+pub(super) mod chain;
 mod recovery;
 mod succession;
 pub(in crate::backup) use chain::extend;
@@ -1918,3 +1918,48 @@ fn legacy_replay_keeps_project_access() {
 
 mod project;
 pub use project::ProjectRestore;
+
+pub(super) fn representation(
+    store: &Local,
+    scope: &Scope,
+    catalog: &mut Catalog,
+    index: usize,
+    default: bool,
+) -> Option<(usize, Snapshot)> {
+    let mut verified = |i: usize| -> Option<Snapshot> {
+        let v = catalog.versions[i].clone();
+        let proof: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;
+        let tail = catalog.versions.split_off(i + 1);
+        let prefix = bytes(&catalog).ok()?;
+        catalog.versions.extend(tail);
+        if proof.version != v
+            || proof.sync != catalog.sync_id
+            || proof.native != catalog.native_project
+            || proof.generation != i + 1
+            || ObjectRef::seal(&prefix) != proof.catalog
+            || store.get(&proof.catalog.key()).ok()? != prefix
+        {
+            return None;
+        }
+        load(store, scope, &v).ok()
+    };
+    let snapshot = verified(index)?;
+    let mut selected_index = index;
+    let snapshot = if default && index > 0 && snapshot.publication == Some(Publication::Mask) {
+        if let Some(other) = verified(index - 1).filter(|other| {
+            pair_matches(&snapshot, other, Publication::Original)
+                && other
+                    .members
+                    .iter()
+                    .all(|m| m.original.is_some() && m.masked == 0)
+        }) {
+            selected_index = index - 1;
+            other
+        } else {
+            snapshot
+        }
+    } else {
+        snapshot
+    };
+    Some((selected_index, snapshot))
+}
