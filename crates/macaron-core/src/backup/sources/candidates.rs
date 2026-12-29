@@ -169,6 +169,7 @@ pub fn preview(
             _ => return None,
         };
         let d = directory::preview(&store, policy.dataset(), id, &head).ok()?;
+        let batch = snapshot.and_then(|s| d.batches.iter().find(|b| b.id == s));
         let current = || store.read_ref(&name).ok().as_ref() == Some(&head);
         for c in d.projects {
             if !clean(&c.sync_id) {
@@ -179,13 +180,13 @@ pub fn preview(
             }
             let index = if let Some(s) = snapshot {
                 let Some(i) = c.versions.iter().position(|v| {
-                    v.snapshot == s
-                        || d.batches
-                            .iter()
-                            .any(|b| b.id == s && b.covered.get(&c.sync_id) == Some(&v.snapshot))
+                    batch.map_or(v.snapshot == s, |b| {
+                        b.covered.get(&c.sync_id) == Some(&v.snapshot)
+                    })
                 }) else {
                     continue;
                 };
+                plan.incomplete |= batch.is_some_and(|b| b.partial);
                 if matched.replace(id).is_some_and(|old| old != id) {
                     return None;
                 }

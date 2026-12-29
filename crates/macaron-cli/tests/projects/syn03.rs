@@ -401,3 +401,53 @@ fn projects() {
         limited
     );
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn partial_batch() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, p, x) = Machine::new(&tmp.0.join("partial"));
+    let good = scope::add(&mut host, 10, &m.root, &p);
+    let (missing, y, _) = scope::bind(&m, &mut host, 20);
+    rpc(
+        &mut host,
+        21,
+        "project/delete",
+        json!({"projectId":missing}),
+    );
+    drop(host);
+    let q = m.run(&["backup", "--redaction", "original"], 1);
+    let saved = m.run(
+        &[
+            "backup",
+            "--redaction",
+            "original",
+            "--confirm",
+            &answer(&q, 0, "original"),
+        ],
+        1,
+    );
+    assert_eq!(saved["data"]["published"], true);
+    assert!(saved["data"]["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["projectId"] == y));
+    let batch = text(&saved["data"]["batchId"]);
+    let preview = candidates(&m, &["--snapshot", batch], 1);
+    assert_eq!(preview["complete"], false);
+    assert_eq!(preview["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["projects"][0]["projectId"], x);
+    assert_eq!(preview["projects"][0]["threads"][0]["threadId"], good);
+    let pin = text(&preview["snapshots"][0]["snapshotId"]);
+    assert_eq!(candidates(&m, &["--snapshot", pin], 0)["complete"], true);
+    let before = macaron_state(config(&m), false);
+    let objects = files(&m.store);
+    let mut w = wire(&m, &m.store, &x, Access::RestoreCandidates);
+    let result = w.call(METHOD, json!({"snapshot":batch}));
+    assert_eq!(result["success"], false);
+    assert_eq!(result["data"], preview);
+    w.finish();
+    assert!(before == macaron_state(config(&m), false));
+    assert!(objects == files(&m.store));
+}

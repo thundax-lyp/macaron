@@ -9,7 +9,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
 | [SYN-03-01](../ACCEPTANCE-MATRIX.md#syn-03-01) | 空白目标 | 受阻 | 三来源四项目、共享项目两个会话 | Restore 执行与 Sync 发布 |
-| [SYN-03-02](../ACCEPTANCE-MATRIX.md#syn-03-02) | 固定或默认范围 | 受阻 | 项目、设备、快照和批次限定 | 执行读回 |
+| [SYN-03-02](../ACCEPTANCE-MATRIX.md#syn-03-02) | 固定或默认范围 | 受阻 | 项目、设备、快照和批次限定，见[部分批次](#部分批次) | 执行读回 |
 | [SYN-03-03](../ACCEPTANCE-MATRIX.md#syn-03-03) | 同一会话分叉 | 受阻 | 每会话三版，一处待选择标记 | 选主次数、跨设备独立决定 |
 | [SEL-03-02](../ACCEPTANCE-MATRIX.md#sel-03-02)、[SEL-03-03](../ACCEPTANCE-MATRIX.md#sel-03-03) | 来源策略复用 | 受阻 | 临时来源去重与越权拒绝 | 正式 Sync，含本机与重名对照 |
 
@@ -43,3 +43,13 @@
 初轮低层发布缺少完成记录，Restore 拒绝。补齐合成完成记录后 versions 单测通过。多项目初轮及诊断重跑在已有批次库加入发布时失败，改用同数据集独立空库后 projects 单测通过。最终专项 2 通过、0 失败、93 过滤。另跑 sel03::single_device 基线对照 1 通过。未进行正式验收、跨平台验证、真实数据或远端存储测试。
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm check:repo 通过。pnpm test:rust 首轮汇总外壳使用 zsh 只读变量 status 退出 1，测试日志完整。修正汇总变量后以独立临时 CODEX_HOME 复跑，退出 0，两轮均 269 通过、0 失败、109 忽略。零测试目标为 App Server 库单元、CLI 主程序单元和三个 crate 的文档测试。按新增行统计，生产 312/460，测试 406/490，总计 718/950，不含文档。未运行 TypeScript、全量 CI 或 GitHub 审阅。
+
+<a id="部分批次"></a>
+## 3. 2026-12-29 固定部分批次复验
+
+首轮静态自审覆盖基线 03d22424 至 19542ca5 全部 12 个文件。P2 指出固定批次只看已覆盖项目，遗漏批次自身的 partial。修复后同基线 Rust 差异摘要为 `7d70d73b5bf5c63ece862ed65c82058426d7626c`。沿用第 2 轮环境、隔离和复跑命令，重建全部样本。生产新增 313 行，测试新增 456 行，合计 769 行。
+
+SYN-03-02 新增 partial_batch。在临时目录通过官方 RPC 创建并绑定第二项目，调用 project/delete 移除它。CLI 确认原文备份退出 1，published=true，gaps 包含被移除项目。另起 CLI 进程固定返回的批次 ID，退出 1，complete=false，仅含第一项目，首条会话与预置 ID 一致。独立签发的 RestoreCandidates 返回 success=false，data 与 CLI 相同。改用第一项目快照 ID 后退出 0，complete=true。CLI 和 RPC 预览前后本机配置树摘要及测试库字节一致。未执行恢复写入。
+
+专项 3 通过、0 失败、93 过滤。验收缺口同第 2 轮。
+根目录 pnpm check:rust、pnpm build:rust 和 pnpm test:rust 均退出 0。工作区 269 通过、0 失败、110 忽略，5 个零测试目标同第 2 轮。
