@@ -85,6 +85,22 @@ pub(super) fn read_projects(
     let mut tips = tips.into_iter();
     Ok(d.projects.into_iter().map(|c| (c, tips.next())).collect())
 }
+pub(super) struct Prior {
+    pub directory: Directory,
+    pub tips: std::collections::BTreeMap<String, Snapshot>,
+}
+pub(super) fn read_prior(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+) -> Result<Prior> {
+    let mut tips = std::collections::BTreeMap::new();
+    let directory = checked_directory(store, dataset, device, head, false, |s| {
+        tips.insert(s.snapshot.clone(), s);
+    })?;
+    Ok(Prior { directory, tips })
+}
 fn checked_directory(
     store: &dyn ObjectStore,
     dataset: &str,

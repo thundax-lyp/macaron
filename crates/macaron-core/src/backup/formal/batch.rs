@@ -286,7 +286,7 @@ impl Context<'_> {
     pub(super) fn execute<T: Transport>(
         &self,
         store: &mut Local,
-        prior: Option<Directory>,
+        prior: Option<directory::Prior>,
         requested: &[&str],
         answers: &[(&str, &str)],
         redaction: Option<&str>,
@@ -318,6 +318,9 @@ impl Context<'_> {
         let dataset = self.dataset;
         let name = self.device.namespace(dataset).ok()?.device_ref();
         let target = self.root.to_str()?;
+        let (prior, mut tips) = prior
+            .map(|p| (Some(p.directory), p.tips))
+            .unwrap_or_default();
         let generation = prior.as_ref().map(|d| d.receipts.len() as u64);
         let mut directory = prior.unwrap_or(Directory {
             owners: Default::default(),
@@ -380,19 +383,29 @@ impl Context<'_> {
             )
             .ok()?
         };
-        let mut prior_owner = BTreeMap::new();
+        let mut prior_owner = std::mem::take(&mut directory.owners);
         for c in &directory.projects {
             let scope = c.scope(dataset, device);
-            for v in &c.versions {
+            let (latest, older) = c.versions.split_last()?;
+            for v in older {
                 verify(store, &scope, v)?;
             }
-            let latest = c.versions.last()?;
-            restore::check_marker(store, c, latest)?;
-            for m in load(store, &scope, latest).ok()?.members {
-                if prior_owner.insert(m.thread, c.sync_id.clone()).is_some() {
-                    return None;
+            // Older single-project directories have no validated tip yet.
+            if directory.batches.is_empty() {
+                let tip = load(store, &scope, latest).ok()?;
+                for member in &tip.members {
+                    if prior_owner
+                        .insert(member.thread.clone(), c.sync_id.clone())
+                        .is_some()
+                    {
+                        return None;
+                    }
                 }
+                tips.insert(latest.snapshot.clone(), tip);
             }
+            let tip = tips.get(&latest.snapshot)?;
+            verify_members(store, latest, &tip.members, |_, _| {})?;
+            restore::check_marker(store, c, latest)?;
         }
         if let Some(receipt) = recovery.receipt {
             let b = directory.batches.iter().find(|b| b.id == receipt)?;
@@ -480,12 +493,10 @@ impl Context<'_> {
             if c.native_project != native {
                 return None;
             }
-            let old = c
-                .versions
-                .last()
-                .map(|v| load(store, &c.scope(dataset, device), v))
-                .transpose()
-                .ok()?;
+            let old = match c.versions.last() {
+                Some(v) => Some(tips.remove(&v.snapshot)?),
+                None => None,
+            };
             let carry: Vec<Member> = old
                 .iter()
                 .flat_map(|s| &s.members)

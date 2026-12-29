@@ -270,7 +270,7 @@ impl Selection<'_> {
                 };
                 let prior = head
                     .as_ref()
-                    .map(|r| directory::read(&store, dataset, id, r))
+                    .map(|r| directory::read_prior(&store, dataset, id, r))
                     .transpose()
                     .ok()?;
                 // The current selection can be narrower than the interrupted
@@ -296,9 +296,9 @@ impl Selection<'_> {
                 }
                 if multiple
                     || resume_batch
-                    || prior
-                        .as_ref()
-                        .is_some_and(|d| !d.batches.is_empty() || d.projects[0].sync_id != sync)
+                    || prior.as_ref().is_some_and(|d| {
+                        !d.directory.batches.is_empty() || d.directory.projects[0].sync_id != sync
+                    })
                 {
                     if prior.is_some() {
                         joined::published(&mut store, name)?;
@@ -633,7 +633,7 @@ impl Selection<'_> {
                 if let Some(ids) = selection.filter(|_| git.is_none() && reading.is_none()) {
                     current()?;
                     let head = store.read_ref(&name).ok()?;
-                    let prior = directory::read(&store, dataset, id, &head).ok()?;
+                    let prior = directory::read_prior(&store, dataset, id, &head).ok()?;
                     let ctx = batch::Context {
                         home,
                         source,
