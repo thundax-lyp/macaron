@@ -526,24 +526,10 @@ impl Store {
         Ok((self.extract(&id.to_string())?, lock(&self.view)?))
     }
     pub fn snapshot(&self, id: &str) -> Option<Local> {
-        let key = format!(
-            "obj-{}",
-            hash(json!({"Named":format!("published-v1:{id}")}).to_string())
-        );
-        let mut found = self
-            .files
-            .keys()
-            .filter_map(|p| p.strip_suffix(&format!("/{key}")));
-        let scope = found.next()?;
-        Uuid::parse_str(scope).ok()?;
-        if found.next().is_some() {
-            return None;
-        }
+        let (scope, key) = crate::remote::snapshot_location(self.files.keys(), id)?;
         let local = self.extract(scope).ok()?;
-        let raw = fs::read(self.view.join(&key)).ok()?;
-        let bytes = raw;
-        let proof: Value = serde_json::from_slice(&bytes).ok()?;
-        (proof["version"]["device"] == scope).then_some(local)
+        crate::remote::verify_device(&self.view.join(key), scope)?;
+        Some(local)
     }
     pub fn still_current(&self) -> bool {
         match self.api.get("HEAD") {
