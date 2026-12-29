@@ -85,9 +85,17 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 - 批次预览用 `--dry-run`，不提供写入许可。正式请求核对 data.scope、projectVersions、selected、gaps、遮盖策略和未检查项后，原命令追加 `--confirm <id>=mask` 或显式原文策略对应的 original。取消或暂缓用 cancel、defer。范围变化需新确认。data.batchId 定位已提交批次，versions 只列变化项目，单个 snapshot 用于按版本读取。无变化不新建版本。覆盖未知或漏项不推断删除，独立项目可能已发布，退出 1 时核对 published 和 gaps。首次批次准备中断后，核实未进入提交阶段才可重新确认，旧确认不可复用。重新确认按当前项目范围执行，可以从动态全部改为只选一个普通项目，首项目增减不要求恢复原排序。旧项目失联的成员暂停移动，独立更新可发布。结果不明时暂停。
 - `project archive default` 和 `project unarchive default` 也接受普通项目同步 ID。先完整备份，状态变更时按提示确认 archive 或 unarchive。若当前完整原文含本地图片，预览和确认均须逐路径重复传入 `--allow-image <绝对路径>`，不继承备份或上次归档授权。仅核对该项目当前原文索引内的同一资源。缺少、额外、变更或无法核实均暂停，不自动升级遮盖版。已由双侧移动确认移空的项目也能变更归档状态。预览 selected 和 members 均为 0，仅发布该项目状态版本。重复设置同一状态不发布。仅枚举为空、未备份或缺少移空证明时拒绝。源项目、原生会话及目录不变。归档项目在恢复时默认列为跳过，`--include-archived` 只影响本次恢复。归档前已获许可的指定版本可继续用 `thread read --replica` 阅读，仍须通过绑定、成员与版本校验，撤销后不可读。
 - `restore --project A --project default --map A=/work/a --map default=/work/free` 在同数据集内分别映射到已绑定的本机项目，目标不可重用。普通项目有多个根时按同步 ID 分组，组内逐根指定映射。Default 只绑定到已授权的单根项目，不从多个根中自动选取。成功确认准备时保存 Default 本机映射，后续可省略其映射。单条用 `restore --snapshot <项目版本> --thread <id>`。同设备也可用 `restore --project default --map default=/work/free`，源会话须仍确证无归属，项目与单条入口复用同版目标。批次 ID 可用于项目恢复，限定到实际覆盖的项目版本。省略项目及映射时动态选择唯一来源设备上的项目。多项目确认冻结全部预览，逐项目执行，跳过或中断按 results 读回，不自动重复创建。
-- 批次发布不授予阅读许可。已有单项目离线许可仍限定原范围。可单独授权 `backup --project default --offline-read grant`，随后用 `snapshot list --project default` 取得可读版本，再用 `thread list --project default --snapshot <版本>`。同配置同时仅一个项目阅读许可，切换前先撤销旧许可并处理待答问题。
+- 批次发布不授予阅读许可。已有单项目离线许可仍限定原范围。可单独授权 `backup --project default --offline-read grant`，随后用 `snapshot list --project default` 取得可读版本，再用 `thread list --project default --snapshot <版本>`。多个项目须分别确认，详见[跨项目检索](#local-跨项目检索)。
 
-**正式 Local 离线阅读**　[macOS 实测](../40-readiness/evidence/QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回)。未授权时，`macaron backup --project <sync-id>` 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。两项可按任一顺序提交。发布回答 cancel 或 defer 时，即使阅读回答 grant 也不发布、不新增许可，废止关联阅读请求。退出 1，分别提示取消或暂缓，返回 `data.published=false` 和 `data.offlineRead=unchanged`。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用上文的 snapshot list、thread list、thread read、thread turns 和 thread items。除快照列表外均须指定 --snapshot。缺少权限、配置冲突、目标替换或必需段损坏时拒读，不返回部分内容，旧预置配置仍独立处理。
+**正式 Local 离线阅读**　[macOS 实测](../40-readiness/evidence/QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回)。未授权时，`macaron backup --project <sync-id>` 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。两项可按任一顺序提交。发布回答 cancel 或 defer 时，即使阅读回答 grant 也不发布、不新增许可，废止关联阅读请求。退出 1，分别提示取消或暂缓，返回 `data.published=false` 和 `data.offlineRead=unchanged`。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用上文的 snapshot list、thread list、thread read、thread turns 和 thread items。除快照列表及跨项目正文检索外均须指定 --snapshot。缺少权限、配置冲突、目标替换或必需段损坏时拒读，不返回部分内容，旧预置配置仍独立处理。
+
+### Local 跨项目检索
+
+同一数据集可为多个已绑定的同步 ID 分别确认离线阅读。原有单项目许可和备份附带的阅读问题仅覆盖本机来源。先用 setup 授权其他来源，再对每个已绑定项目执行 `macaron backup --project <同步ID> --offline-read grant` 并核对确认问题中的设备 UUID。独立 CLI 确认只增加 CLI 范围。RPC 和 CLI 的授权按已确认的来源累加，后续只确认本机不会清空既有来源。收窄项目许可时先 revoke，再按需重授。新增来源须重新确认项目，撤销设备读取权即时停止该来源的读取。排除协调不撤销读取。项目 revoke 同时撤销该项目的 CLI 和 RPC 阅读，不影响其他项目。列表仍按单项目读取，有多项许可时显式指定 --project。
+
+`macaron thread search <正文> --json` 搜索许可内的默认遮盖快照，不连接 Codex。可重复 --project 指定同步 ID，可重复 --from 指定设备 UUID。--snapshot 单独选版，与 --from 互斥。多版结果的 coverage 按项目、设备、快照列出，items 按逻辑会话 ID 排序。versions 各有命中片段、代表快照和 locations，后者列出 projectId、source、snapshotId。只有可复核的相同原文记录、媒体索引和元数据才合并来源，缺乏证明时分列并标记 equivalence=unknown。同数据集、同逻辑会话下，项目 roots 和会话 cwd 仅描述本机位置，记录正文内的路径仍参与原文校验。按任一位置的 snapshotId 调用原有 occurrences、turns、items 复查，附件只返回引用。
+
+分页时将 coverage、完整快照游标和缺口信息计入响应大小，按整组会话缩短当前页。检索专用 RPC 还为原请求携带完整游标及后续请求 ID 预留帧空间。无法装入 65536 字节时返回缩小范围提示，不发出不可用游标。续页原样带回 nextCursor 和查询条件。首查后新增的快照留给新查询。来源策略代次、许可、已固定的可读成员或查询条件变化可使续页失效。授权或目标快照无法核实时退出 1，不返回命中数。固定快照查询只依赖目标来源的有效发布引用，其他获准设备的引用失联时仍可核验目标。聚合检索无法核验所选来源的发布引用时，返回范围不完整错误，不返回 data 或命中数。本机从未发布和已发布后引用失联均适用。可用 --from 或 sourceDeviceIds 只查有权读取的健康来源。已知消息缺口沿用 gaps。单个会话的版本集合、范围或游标过大无法装入结果时，返回超限错误且无 data。请缩小范围或指定快照。
 
 ### 本机配置与绑定开发子集
 
@@ -129,6 +137,8 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 [DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用[本机配置与绑定](#本机配置与绑定开发子集)的环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询和 RestorePreview，Both 兼有两者，可答复附带的阅读申请或单独调用 Consent。Publish 不产生、替换、取消或消费阅读问题。旧许可和 CLI 单独授权不开放 RPC。用户明确选择 grant 后，许可覆盖 CLI 和获授权的本机数据 RPC。CLI revoke 同时撤销两者。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。
 
+[DataServer::bind_search](../../crates/macaron-app-server/src/local/data.rs) 仅供受信启动方签发检索令牌。传入非空绑定项目集合，首项作为帧内 project。仅支持握手与 thread/search（别名 Search）。每页核验启动方限定的绑定、逐项目 RPC 许可、来源读取许可与本次请求的交集。旧令牌仍按单项目固定快照访问，不接受跨项目参数。检索令牌不能执行阅读详情、授权或写入操作。
+
 来源管理与预演分开签发。Access::Sources 授予指定数据集的本机来源管理权，影响该数据集的全部项目。Access::SyncPreview 仅允许预演绑定项目。签发给保留 ID default 时固定本机来源策略与存储目标，每次调用复核，变化后须重新签发。不扩展其他权限对 Default 的访问。来源管理问题、保存回执或同步预演无法装入一帧时拒绝，改用 CLI。原有权限不包含这两项，两种新权限也不能执行 Backup、Consent 或历史查询。
 
 首帧 Initialize 传数字 version=1，结果回显 version。以下每次请求必传字符串 project，值为绑定的 syncId，除表中另有说明外其他 ID 和选项也用字符串。除握手外，result 沿用 CLI 的 success、data 及适用时的 error、results、confirmations，不含 CLI 外层 schemaVersion。一次连接最多一个待确认计划。
@@ -140,9 +150,10 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |
-| Consent | 首次不传额外字段，答复传 confirmation 和 choice | 仅 Both。首次返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
+| Consent | 首次可传非空 sourceDeviceIds 数组指定已获准的其他设备 UUID，省略时仅本机。答复只传 confirmation 和 choice | 仅 Both。完整确认响应含换行超过 65536 字节时提示缩小来源范围，原待答不变。首次成功生成问题时返回 confirmations[0]，问题明确包含 CLI 和本机数据 RPC。同连接用该 id 答复 grant、cancel 或 defer，结果 data.offlineRead 为 granted 或 unchanged。无需来源，不发布 |
 | Batch | batch | 以预览批次核对 Journal 和设备发布链，不采集或发布。已核实返回 projectId、published=true、snapshotId、manifest、skipped，部分完成 success=false |
 | RestorePreview | 可选 from 或 snapshot，二者互斥。mappings 为可选的 [来源根, 目标根] 字符串对数组。可传 limit 和 cursor | 仅预览本机已授权单项目。from 必须是绑定设备，snapshot 必须是该设备的遮盖快照 ID。省略二者按项目恢复默认规则选版，选中原文时拒绝。仅允许快照内的来源根和该项目已绑定目标根。不接受副本路径、确认或写入，逐次复核 RPC 阅读许可。需连接本机 Codex 核对目标。results 仅含 threadId、decision 和 prepared |
+| thread/search | searchTerm，可选 since、until、limit、cursor | 检索令牌可用非空 projectIds 和 sourceDeviceIds 数组收窄范围，不传 snapshot。单项目旧令牌须传 snapshot。结果见[跨项目检索](#local-跨项目检索) |
 | Snapshots | 无 | items 给出版本 id、覆盖范围和授权内计数 |
 | Threads | snapshot | items 给出 threadId、标题及版本引用 |
 | Turns | snapshot、thread | items 按轮倒序，返回 turnId 和摘要 |

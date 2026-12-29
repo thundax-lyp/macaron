@@ -31,6 +31,7 @@ pub struct DataServer {
     local: Local,
     project: String,
     binding: Issued,
+    search_scope: BTreeMap<String, Binding>,
     expires: Instant,
     access: Access,
 }
@@ -77,6 +78,12 @@ struct Answer {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Consent {
+    #[serde(
+        default,
+        rename = "sourceDeviceIds",
+        deserialize_with = "explicit_list"
+    )]
+    sources: Option<Vec<String>>,
     project: String,
     confirmation: Option<String>,
     choice: Option<String>,
@@ -84,6 +91,14 @@ struct Consent {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
+    #[serde(default, rename = "projectIds", deserialize_with = "explicit_list")]
+    projects: Option<Vec<String>>,
+    #[serde(
+        default,
+        rename = "sourceDeviceIds",
+        deserialize_with = "explicit_list"
+    )]
+    sources: Option<Vec<String>>,
     project: String,
     #[serde(alias = "snapshotId")]
     snapshot: Option<String>,
@@ -188,12 +203,34 @@ impl DataServer {
                 local,
                 project,
                 binding,
+                search_scope: BTreeMap::new(),
                 access,
                 expires: Instant::now() + lifetime.min(Duration::from_secs(300)),
             },
             addr,
             token,
         ))
+    }
+    /// Search-only credentials. The wire request can narrow but never extend this set.
+    pub fn bind_search(
+        local: Local,
+        parent: Parent,
+        projects: &[String],
+        lifetime: Duration,
+    ) -> io::Result<(Self, SocketAddr, String)> {
+        let primary = projects.first().ok_or(io::ErrorKind::InvalidInput)?;
+        let (mut server, addr, token) =
+            Self::bind(local, parent, primary.clone(), Access::Read, lifetime)?;
+        for id in projects {
+            let b = Binding::pin(
+                &server.local.home.join(".macaron"),
+                id,
+                &server.local.target,
+            )
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+            server.search_scope.insert(id.clone(), b);
+        }
+        Ok((server, addr, token))
     }
     pub fn serve_one(&self) -> io::Result<()> {
         let (socket, peer) = self.listener.accept()?;
@@ -281,6 +318,9 @@ impl DataServer {
                     return ready.then(|| json!({"version":1}));
                 }
 
+                if !self.search_scope.is_empty() && !matches!(method, "Search" | "thread/search") {
+                    return None;
+                }
                 if method == "Sources" {
                     let c: Sources = serde_json::from_str(msg.params.get()).ok()?;
                     if c.project != self.project {
@@ -402,6 +442,7 @@ impl DataServer {
                         "Search" | "Occurrences" | "thread/search" | "thread/searchOccurrences"
                     ) {
                         return self.search(
+                            line.len() + 20 - msg.id.to_string().len(),
                             &dir,
                             method,
                             serde_json::from_str(msg.params.get()).ok()?,
@@ -411,13 +452,29 @@ impl DataServer {
                 }
                 if method == "Consent" {
                     let c: Consent = serde_json::from_str(msg.params.get()).ok()?;
-                    if c.project != self.project || pending.is_some() {
+                    if c.project != self.project
+                        || pending.is_some()
+                        || c.sources
+                            .as_ref()
+                            .is_some_and(|ids| ids.is_empty() || c.confirmation.is_some())
+                    {
                         return None;
                     }
                     return match (c.confirmation, c.choice) {
                         (None, None) if consent.is_none() => {
-                            let q = self.binding.project()?.consent(&dir, &self.project, None)?;
-                            consent = Some(q["confirmations"][0]["id"].as_str()?.into());
+                            let q = self.binding.project()?.consent_sources(
+                                &dir,
+                                &self.project,
+                                None,
+                                c.sources.as_deref(),
+                                |v| {
+                                    json!({"jsonrpc":"2.0","id":msg.id,"result":v})
+                                        .to_string()
+                                        .len()
+                                        < 65536
+                                },
+                            )?;
+                            consent = q["confirmations"][0]["id"].as_str().map(String::from);
                             Some(q)
                         }
                         (Some(id), Some(choice)) if consent.as_ref() == Some(&id) => {
@@ -523,7 +580,7 @@ impl DataServer {
         Some(report)
     }
 
-    fn search(&self, dir: &Path, method: &str, p: Search) -> Option<Value> {
+    fn search(&self, frame_len: usize, dir: &Path, method: &str, p: Search) -> Option<Value> {
         let occurrences = matches!(method, "Occurrences" | "thread/searchOccurrences");
         if p.project != self.project
             || p.thread.is_some() != occurrences
@@ -532,10 +589,26 @@ impl DataServer {
             return None;
         }
         let size = p.limit.unwrap_or(20).to_string();
-        let mut options = BTreeMap::from([
-            ("limit", vec![size.as_str()]),
-            ("snapshot", vec![p.snapshot.as_deref()?]),
-        ]);
+        let mut options = BTreeMap::from([("limit", vec![size.as_str()])]);
+
+        if self.search_scope.is_empty() {
+            if p.projects.is_some() || p.sources.is_some() {
+                return None;
+            }
+            options.insert("snapshot", vec![p.snapshot.as_deref()?]);
+        } else {
+            if p.snapshot.is_some() || occurrences {
+                return None;
+            }
+            for (name, values) in [("project", &p.projects), ("from", &p.sources)] {
+                if let Some(ids) = values {
+                    if ids.is_empty() {
+                        return None;
+                    }
+                    options.insert(name, ids.iter().map(String::as_str).collect());
+                }
+            }
+        }
         if let Some(cursor) = p.cursor.as_deref() {
             options.insert("cursor", vec![cursor]);
         }
@@ -559,6 +632,20 @@ impl DataServer {
                 None => None,
             },
         };
+        if !self.search_scope.is_empty() {
+            let report =
+                macaron_core::backup::offline::search(dir, Some(&self.search_scope), &req)?;
+            if let Some(next) = report["data"]["nextCursor"].as_str() {
+                // Replace an old token, reserve the cursor field and up to 20 digits for the next RPC id.
+                let old = p.cursor.as_deref().map_or(0, |c| c.len() + 12);
+                if frame_len - old + next.len() + 12 > 65536 {
+                    return Some(
+                        json!({"success":false,"error":"续页请求超出帧限制，请缩小检索范围。"}),
+                    );
+                }
+            }
+            return Some(report);
+        }
         self.binding
             .project()?
             .read(dir, &self.project, |view, c, device, epoch| {

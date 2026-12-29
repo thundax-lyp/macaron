@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
-| SYN-01-01 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
+| SYN-01-01 | macOS Local 明文 | 受阻 | [整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
 | SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
 | REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
 
@@ -92,3 +92,20 @@
 相对派发基线 Rust 新增生产 1051 行、测试 676 行，共 1727 行，超过估算 377 行。删除 149 行，净增 1578 行。本轮含原有 Restore 核验迁移、两种顺序、风险及独立初态补证。仅开发层，未运行完整扩展套件，SYN-01-02 仍交 M8。
 
 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测试 265 通过、0 失败、112 忽略，5 个零测试目标同第 4 节。
+
+<a id="qry-integration"></a>
+## 6. 2026-12-29 整合 #91 后复验
+
+在 078ea28dc0bec1f45a7f0217deb6140ae6164dbf 整合 03d22424b25f079721818876dee939b483d28547。相对该 main 的 `git diff origin/main -- crates | shasum -a 256` 为 beeeb75d6e7ba20050dbeef358ec991518cfd47ca8f790ecc4018c080de6c814。Rust 新增生产 1056 行、测试 676 行，合计 1732 行，超过估算 382 行。删除 154 行，净增 1578 行。
+
+目录核验按成员登记归属并拒绝重复，保留预演未完整标记和无 batches 旧目录处理。成员按引用遍历，继续把已核实快照交给 #91 的读取回调。离线查询、同步与发布统一调用 backup 中的设备引用名函数。保留[查询侧既有证据](QRY-03-VERIFICATION.md)及第 5 节全部断言。
+
+沿用第 3 节隔离环境和合成样本。在 crates/ 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored qry03:: sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。在原 31 项上增加 qry03 的两设备、断源隔离、归档授权、长页及超长授权请求 5 项。
+
+- 首次 34 通过、2 失败、67 过滤。service_boundaries 取消撤权未读到 cancelled，syn01_rpc 原文确认后未读到共同版本 threadId，两者断言实际均为 Null。未据此判断是否写入。
+- 同入口改用 `--ignored service_boundaries syn01_rpc data_rpc::independent --test-threads=1`，3 通过、0 失败、100 过滤，含固定版本检索 CLI 与 RPC 对照。
+- 同一构建完整组合改为单线程 36 通过、0 失败、67 过滤。随后原 4 线程命令 36 通过、0 失败、67 过滤。两次均维持第 5 节的引用、基线、双方历史和重复执行断言。未修改测试或放宽断言。首次失败原因未定位，保留为间歇性风险。重复运行不累计计数。
+
+仅 macOS Local 开发验证，未执行全量扩展测试、正式验收或 SYN-01-02。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、117 忽略。5 个零测试目标同第 4 节。

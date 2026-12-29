@@ -478,7 +478,7 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]
-            "thread search" | "thread occurrences" => "已授权 Local 固定 --snapshot，忽略大小写搜索问答，连字符开头的关键词放在所有选项后，用 -- 分隔，--since 含起点，--until 不含终点。用 occurrences 的 turnCursor 另查 turns，不带时间条件",
+            "thread search" | "thread occurrences" => "Local search 默认查已授权项目，可重复 --project 和 --from 设备UUID，或用 --snapshot 固定快照。occurrences 要求 --snapshot。忽略大小写搜索问答，连字符开头的关键词放在所有选项后，用 -- 分隔，--since 含起点，--until 不含终点。用 occurrences 的 turnCursor 另查 turns，不带时间条件",
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
