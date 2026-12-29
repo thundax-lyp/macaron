@@ -6,9 +6,9 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
-| SYN-01-01 | macOS Local 明文 | 受阻 | [首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合 | 仅开发层，待正式验收 |
+| SYN-01-01 | macOS Local 明文 | 受阻 | [首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
 | SYN-01-03 | macOS Local 明文 | 受阻 | [删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
-| REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [回执与敏感信息](#first-local) | 仅本次同步路径，关联需求整体未验收 |
+| REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
 
 <a id="join-probe"></a>
 ## 2. 2026-12-29 首次发布路径对照
@@ -56,3 +56,19 @@
 - 基线至暂存候选的 `git diff --cached -- crates | shasum -a 256` 为 70a0c318c9b4f4a5df14eaa4f20c4103122f3d28b4bfb387b32912c1fce011dd。28 项专项重跑全部通过、0 失败、67 过滤，专项 debug/macaron SHA-256 为 780d7f6df84a4553c655b7f59fd3a514539c365273a10c915b89ffb3deeb41e1。syn01_roundtrip 通过 Local 适配器重开双方设备引用和本机基线，核对目录对象摘要、首版 generation、逻辑 ID、各自不同的快照引用、B 的来源和目标配对、A 无对端。复跑后两端引用与基线不变。
 - 根目录隔离 CODEX_HOME 下运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 均退出 0。修正核验字段及加强独立读回前后各一轮，默认 Rust 均为 265 通过、0 失败、109 忽略。零测试目标为 app-server 库、CLI main 和三个 crate 的 Doc-tests。定向补跑按上表，未运行全量 extended、跨平台及正式验收。文档与链接用 `pnpm check:repo` 检查。
 - Rust 新增生产 948、测试 434，共 1382 行，删除生产 102、测试 1，净增 1279。相对 710 + 640 估算，新增生产多 238、测试少 206，合计多 32。偏差主要来自已核准的批次首版封口兼容、逻辑身份与零轮目标核实、复用前的来源限制。未改仓库格式。主分支保护读回要求 check，审批人数 0。本轮仅本地检查，未建 PR。
+
+<a id="receive-retry"></a>
+## 4. 2026-12-29 接收前核实与部分重试
+
+首次静态自审覆盖 f4141f2ea2501ac15821fb49730060a971bc574e 到 7f525fa8b97105d94837398677187798a0afc148 的全部 24 个文件。发现两个 P1，结束审查后回到开发验证。沿用[第 3 节的环境和命令](#first-local)，测试入口为 [sel03.rs](../../../crates/macaron-cli/tests/projects/sel03.rs)。本轮 `git diff origin/main -- crates | shasum -a 256` 为 a4da5f60314f265e809c8dffb7c6f0c733eb9d5adbe89e0aaf984be3e5911ec8。
+
+| 场景、问题 | 修正与预期 | 实测和独立对照 |
+|---|---|---|
+| REL-02-01 / TEST-34，已有分支时接收可能绕过未决批次 | 保留本机目录，接收前在锁内验证已有版本、完成标记并复用 Journal::reconcile。无引用但日志残留或结果未知时停写 | syn01_unknown_before_receive 先建立自身版本，再授权另一有数据设备并取得恢复问题。用产品 Journal::run 注入未决发布。重新请求和带旧确认均退出 1，verifyCurrentBatch、无问题。分别重读普通与归档列表、含登记和基线的整个 Macaron 目录及仓库全文件，均不变 |
+| SYN-01-01 / TEST-15，部分接收后重试 | 用本次映射核实同库同版已交接项，交由项目恢复原有 verifyExisting 流程复核。独立项仍检查附件和登记 | syn01_partial_retry 对两条合成会话临时提高容量预留，短项成功、长项失败。身份库和仓库逐文件未变。还原预算重试，短项目标 ID 相同且 reused=true，长项成功。逐项核对唯一创建记录、交接摘要、原生附件及 owner。原文发布前两库仍不变，发布后两条均有共同版本 |
+
+首次定向补测 1 项失败、95 过滤。断言误用单项回执的 operationId，项目结果没有该字段。改为从 Macaron 自有创建记录按目标 ID 唯一匹配，沿用交接验证。修正后完整定向组 30 通过、0 失败、67 过滤，包含 9 项 SYN-01 新用例。两项 P1 的回归均通过。未扩大验收结论。
+
+相对派发基线，Rust 新增生产 982 行、测试 571 行，共 1553 行。删除生产 102 行、测试 1 行，净增 1450 行。相对 1350 行估算，新增多 203 行，含首版封口、最小身份映射及两项自审返修和故障取证。
+
+返修后 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测试 265 通过、0 失败、111 忽略。5 个零测试目标为 macaron_app_server 库、CLI main 和三个 crate 的文档测试。专项结果单列，未执行完整扩展套件。

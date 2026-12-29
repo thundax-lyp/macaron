@@ -17,7 +17,7 @@ pub(in crate::backup) struct Check<'a> {
     peer: Option<(VersionRef, Snapshot)>,
     pub(in crate::backup) pin: Value,
 }
-fn own(store: &Local, p: &Policy, sync: &str, dir: &Path, host: &Path) -> Option<Option<Catalog>> {
+fn own(store: &Local, p: &Policy, dir: &Path, host: &Path) -> Option<Option<directory::Directory>> {
     let head = match store.read_ref(&reference(p.dataset(), p.own)) {
         Err(Storage::Missing) => return Some(None),
         r => r.ok()?,
@@ -29,7 +29,28 @@ fn own(store: &Local, p: &Policy, sync: &str, dir: &Path, host: &Path) -> Option
     if !d.pending_moves.is_empty() {
         return None;
     }
-    Some(d.projects.into_iter().find(|c| c.sync_id == sync))
+    Some(Some(d))
+}
+fn settled(
+    dir: &Path,
+    policy: &Policy,
+    store: &Local,
+    prior: Option<&directory::Directory>,
+) -> Option<()> {
+    let journal = crate::setup::state_path(dir, &policy.scope["setup"], "publication.journal")?;
+    let Some(d) = prior else {
+        return crate::local::checks::absent(&journal).ok()?.then_some(());
+    };
+    crate::local::checks::ensure_file(&journal).ok()?;
+    for c in &d.projects {
+        let scope = c.scope(policy.dataset(), policy.own);
+        for v in &c.versions {
+            formal::verify(store, &scope, v)?;
+        }
+        restore::check_marker(store, c, c.versions.last()?)?;
+    }
+    crate::journal::Journal::reconcile(&journal, &d.receipts, None).ok()?;
+    Some(())
 }
 impl Check<'_> {
     pub(in crate::backup) fn current(&self, dir: &Path) -> Option<()> {
@@ -60,11 +81,23 @@ impl Check<'_> {
         client: &Client<T>,
         p: &mut Project,
     ) -> Option<BTreeMap<String, String>> {
+        self.project_with_map(dir, client, p, &[])
+    }
+    fn project_with_map<T: Transport>(
+        &self,
+        dir: &Path,
+        client: &Client<T>,
+        p: &mut Project,
+        map: &[(&str, Option<&str>, &str)],
+    ) -> Option<BTreeMap<String, String>> {
         self.current(dir)?;
         let deps = restore::dependencies::Index::load(dir)?;
         let mut linked = BTreeMap::new();
         if let Some((v, s)) = &self.peer {
             for m in &s.members {
+                if !map.is_empty() && !deps.check(self.policy.dataset(), &m.thread)? {
+                    continue;
+                }
                 if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     return None;
                 }
@@ -72,7 +105,7 @@ impl Check<'_> {
                     home: dir.parent()?,
                     host: self.source,
                     from_default: true,
-                    map: &[],
+                    map,
                     replica: restore::Replica {
                         root: self.policy.root()?,
                         snapshot: &v.snapshot,
@@ -159,20 +192,14 @@ impl Sync<'_> {
         if selected.is_empty() && known.iter().any(|i| !policy.state.authorized.contains(i)) {
             return Some(pause("authorizationRequired"));
         }
-        let old = own(&store, &policy, sync, &dir, self.source)?;
-
-        let journal =
-            crate::setup::state_path(&dir, &policy.scope["setup"], "publication.journal")?;
-        let lost_head = old.is_none()
-            && matches!(
-                store.read_ref(&reference(policy.dataset(), policy.own)),
-                Err(Storage::Missing)
-            )
-            && !crate::local::checks::absent(&journal).ok()?;
+        let prior = own(&store, &policy, &dir, self.source)?;
+        let old = prior
+            .as_ref()
+            .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync));
         let mut client = connect(false)?;
         let mut data = live(&client, &dir, self.source, &policy, b)?;
         let mut missing = BTreeSet::new();
-        if let Some(c) = &old {
+        if let Some(c) = old {
             let snap = load(
                 &store,
                 &c.scope(policy.dataset(), policy.own),
@@ -234,14 +261,12 @@ impl Sync<'_> {
             peer,
             pin,
         };
-        if lost_head && (!receive.is_empty() || data.threads.is_empty()) {
+        if (!receive.is_empty() || data.threads.is_empty())
+            && settled(&dir, &policy, &store, prior.as_ref()).is_none()
+        {
             return Some(pause("verifyCurrentBatch"));
         }
         if !receive.is_empty() {
-            if !attachments(&client, &data)?.is_empty() {
-                return Some(pause("dependencyReview"));
-            }
-            client.close();
             let (v, s) = check.peer.as_ref()?;
             let [target] = b["roots"].as_array()?.as_slice() else {
                 return Some(pause("mappingRequired"));
@@ -249,6 +274,12 @@ impl Sync<'_> {
             let [source] = s.project.roots.as_ref()?.as_slice() else {
                 return Some(pause("mappingRequired"));
             };
+            let map = [(s.sync_id.as_str(), Some(source.as_str()), target.as_str()?)];
+            let Some(linked) = check.project_with_map(&dir, &client, &mut data, &map) else {
+                return Some(pause("dependencyReview"));
+            };
+            receive.extend(linked.into_keys());
+            client.close();
             let scope = Scope {
                 dataset: &v.dataset,
                 device: v.device.parse().ok()?,
@@ -264,7 +295,7 @@ impl Sync<'_> {
                 device: Some(&v.device),
                 project: Some(&s.sync_id),
                 snapshot: None,
-                map: &[(&s.sync_id, Some(source), target.as_str()?)],
+                map: &map,
                 source_scope: Some(&scope),
             };
             let mut r = request.sync_locked(&check, answers, || connect(true))?;
@@ -318,7 +349,10 @@ impl Sync<'_> {
         let _config = lock(&dir).ok()?;
         let _repo = lock(root).ok()?;
         let store = Local::repository(root, &dir)?;
-        let c = own(&store, &policy, sync, &dir, self.source)??;
+        let c = own(&store, &policy, &dir, self.source)??
+            .projects
+            .into_iter()
+            .find(|c| c.sync_id == sync)?;
         let v = c.versions.last()?;
         let snapshot = archived(&store, &policy, policy.own, &c)?;
         if report["data"]["snapshotId"] != v.snapshot

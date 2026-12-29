@@ -2072,3 +2072,140 @@ fn syn01_masked_and_revoked() {
     assert!(b.host_threads().is_empty());
     assert!(before == files(&a.store) && state == macaron_state(config(&b), false));
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_partial_retry() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let short = scope::add(&mut host, 10, &a.root, &p);
+    let long = scope::add(&mut host, 20, &a.root, &p);
+    turn(&mut host, 24, &long, &"SYNTHETIC ".repeat(250));
+    drop(host);
+    a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &q);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let before = files(&a.store);
+    let baseline = files(&config(&b).join("identity"));
+    let budget = config(&b).join("context-budget.json");
+    let full = fs::read(&budget).unwrap();
+    let mut limits: Value = serde_json::from_slice(&full).unwrap();
+    limits["reserve"] = json!(999000);
+    fs::write(&budget, limits.to_string()).unwrap();
+    let cmd = ["sync", "--project", &local];
+    let receive = || {
+        let permit = answer(&b.run(&cmd, 1), 0, "restore");
+        b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1)
+    };
+    let first = receive();
+    let item = |r: &Value, id: &Value| {
+        r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["threadId"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let held = item(&first, &short);
+    assert_eq!(held["prepared"], true);
+    assert_eq!(item(&first, &long)["prepared"], false);
+    assert_eq!(first["data"]["baselineAdvanced"], false);
+    assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
+    fs::write(&budget, full).unwrap();
+    let second = receive();
+    assert_eq!(
+        item(&second, &short)["targetThreadId"],
+        held["targetThreadId"]
+    );
+    assert_eq!(item(&second, &short)["reused"], true);
+    assert_eq!(item(&second, &long)["prepared"], true);
+    for row in second["results"].as_array().unwrap() {
+        let created = fs::read_dir(config(&b))
+            .unwrap()
+            .filter_map(|e| {
+                let path = e.unwrap().path();
+                if path.extension()? != "created"
+                    || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).ok()?
+                        != row["targetThreadId"]
+                {
+                    return None;
+                }
+                Some(
+                    path.file_stem()?
+                        .to_str()?
+                        .strip_prefix("restore-")?
+                        .to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+        b.verify_handoff(
+            &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
+        );
+    }
+    assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
+    let saved = b.confirm(&cmd, "original");
+    assert_eq!(saved["data"]["commonVersions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn syn01_unknown_before_receive() {
+    use macaron_core::{
+        contracts::{Action, Failure, Item, LogicalThreadId, Revision, Task},
+        journal::{Error, Intent, Journal},
+    };
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let cmd = ["sync", "--project", &sync];
+    a.confirm(&cmd, "original");
+    let (b, _, _) = publish(&tmp.0.join("b"), Some(&a.store));
+    a.confirm(
+        &["setup", "--authorize-device", text(&list(&b)["device"])],
+        "save",
+    );
+    let permit = answer(&a.run(&cmd, 1), 0, "restore");
+    let task = Task {
+        action: Action::Sync,
+        selected: vec![Item {
+            operation_id: sync.clone(),
+            target_thread_id: None,
+            revision: Revision {
+                logical_thread_id: LogicalThreadId(text(&id).into()),
+                source_revision: "pending".into(),
+            },
+        }],
+    };
+    let i = Intent::new("pending", a.store.to_str().unwrap(), "test", &task).unwrap();
+    let journal = config(&a).join("publication.journal");
+    assert_eq!(
+        Journal::run(
+            &journal,
+            &i,
+            |_| None,
+            |_| Err(Failure::Unknown("lost".into()))
+        ),
+        Err(Error::Unknown)
+    );
+    let state = macaron_state(config(&a), false);
+    let before = files(&a.store);
+    let threads = a.host_threads();
+    for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &permit]].concat()] {
+        let denied = a.run(&args, 1);
+        assert_eq!(denied["data"]["reason"], "verifyCurrentBatch");
+        assert!(denied["confirmations"].is_null());
+        assert!(state == macaron_state(config(&a), false) && before == files(&a.store));
+        assert_eq!(threads, a.host_threads());
+    }
+}
