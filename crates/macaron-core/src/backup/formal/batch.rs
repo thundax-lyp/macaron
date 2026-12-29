@@ -157,27 +157,8 @@ impl Context<'_> {
         {
             return None;
         }
-        let grants: Vec<_> = roots
-            .iter()
-            .map(|path| Candidate {
-                native_id: native.into(),
-                name: String::new(),
-                target: path.into(),
-            })
-            .collect();
-        let live = Settings::open(&identity, dataset, &grants).ok()?;
-        for path in roots {
-            let key = Root {
-                sync_id: sync,
-                source: id,
-                path,
-            };
-            if !matches!(live.resolve(key,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==Path::new(path))
-            {
-                return None;
-            }
-        }
-        live.bindings().contains(binding).then_some(())
+        let grants = root_grants(native, roots);
+        verify_binding(&identity, dataset, &grants, roots, sync, id, binding)
     }
 
     fn capture<T: Transport>(
