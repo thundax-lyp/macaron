@@ -521,6 +521,15 @@ fn stage(
         .map_err(|_| Skip::Mask)
 }
 
+fn thread_info(h: &History) -> std::result::Result<ThreadInfo, Skip> {
+    Ok(ThreadInfo {
+        name: field(&h.metadata, "name").map_err(|_| Skip::InvalidMetadata)?,
+        title: field(&h.metadata, "title").map_err(|_| Skip::InvalidMetadata)?,
+        archived: h.archived,
+        turns: Some(turns(h).map_err(|_| Skip::InvalidTurns)?),
+    })
+}
+
 fn field<T: serde::de::DeserializeOwned>(m: &serde_json::Value, key: &str) -> Result<Option<T>> {
     serde_json::from_value(m[key].clone()).map_err(|_| Error::Invalid)
 }
@@ -761,22 +770,12 @@ fn prepare(
     let mut staged = vec![];
     for history in &project.threads {
         let id = history.metadata["id"].as_str().ok_or(Error::Denied)?;
-        let (Ok(name), Ok(title)) = (
-            field(&history.metadata, "name"),
-            field(&history.metadata, "title"),
-        ) else {
-            outcome.skipped.push((id.into(), Skip::InvalidMetadata));
-            continue;
-        };
-        let Ok(turns) = turns(history) else {
-            outcome.skipped.push((id.into(), Skip::InvalidTurns));
-            continue;
-        };
-        let mut thread = ThreadInfo {
-            name,
-            title,
-            archived: history.archived,
-            turns: Some(turns),
+        let mut thread = match thread_info(history) {
+            Ok(t) => t,
+            Err(reason) => {
+                outcome.skipped.push((id.into(), reason));
+                continue;
+            }
         };
         let (scratch, report) = match collect(history, uploads, &allow_image, preserve) {
             Ok(collected) => collected,
