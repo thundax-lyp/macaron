@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
-| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#21-2026-12-29-整合首次同步)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
+| SYN-04-01～03 | macOS arm64 Local 单线程 | 受阻 | [双端交换](#7-2026-12-28-local-双端分叉)与[最终复验](#22-2026-12-29-整合多来源候选)覆盖重启续聊、离线读回和授权 | 待正式 Sync 及跨平台验收 |
 | SYN-04-05 | macOS arm64 合成分段历史 | 受阻 | [B13 主线复验](#4-2026-12-24-b13-主线复验)覆盖保留和暂停决定 | [开发层复验](#8-2026-12-28-侧边授权与旧版兼容)已覆盖双端及侧边保存失败，待跨平台验收 |
 
 ## 2. 2026-12-24 B13 领域判定
@@ -312,3 +312,10 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 - SYN-02-02、SYN-04-01～03/05、RST-04-03。环境、隔离及命令同第 16 轮，pnpm test:extended 在 13 项后追加 offline::restore::sel03::syn01_pairs、offline::restore::sel03::syn01_rpc、offline::restore::sel03::syn01_missing_and_restore、offline::restore::sel03::syn01_masked_and_revoked。pnpm check:rust、build:rust、test:rust 与上述专项均退出 0，默认 272 通过、0 失败、120 忽略、5 组零测试，17 项专项通过、0 失败。
 - 复验同版原文、业务 RPC、来源缺失与撤权，重跑双端主线重启续聊、断源逐版读回、回退换机和第 14～20 轮映射、回执及撤权断言。系列登记缺失限制同第 20 轮。未覆盖分叉主线最新仅有遮盖时另选原文、归档后回备、正式 Sync、多来源及跨平台验收。
+
+## 22. 2026-12-29 整合多来源候选
+
+第 21 轮独审通过的 `ef8a4fabda9467597da95d18c1951784a32b0131` 整合 #93，基线更新至 `d4fa7ecc7839022f207f75ab19a60706284f7a8c`。Readiness 相邻行冲突分别保留双方最新记录，[SYN-03 证据](SYN-03-VERIFICATION.md) 与 main 一致。相对新 main 的 crates 差异 SHA-256 仍为 `da9ecfd9ee13fd56ac9067a5b088441b048f1e9a9a015ef6ebafdf4a263671fa`。生产 802、测试 1032 行，偏差同第 21 轮。
+
+- SYN-02-02、SYN-04-01～03/05、RST-04-03。隔离环境和命令同第 21 轮，在 pnpm test:extended 的 17 项后追加 offline::restore::sel03::syn03::versions、offline::restore::sel03::syn03::projects、offline::restore::sel03::syn03::partial_batch 和 offline::restore::sel03::syn03::missing_companion。pnpm check:rust、build:rust、test:rust 与上述专项均退出 0，默认 272 通过、0 失败、124 忽略、5 组零测试，21 项专项全部通过。
+- 来源解析与发布成员核验变化后，复验候选版本、项目、部分批次和配对缺失，重跑来源撤权、同版原文、RPC、双端分叉、重启续聊、断源逐版读取、映射和损坏登记对照。仅验证候选预览及已有 Restore 路径，未覆盖多来源选主执行、正式 Sync、归档后回备或跨平台验收。系列登记缺失限制同第 20 轮。

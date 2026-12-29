@@ -877,6 +877,9 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
 }
 
 pub fn restore(req: Request) -> Result<u8, &'static str> {
+    if req.options.contains_key("candidates") {
+        return crate::sources::run(req);
+    }
     let execute = || {
         if req.options.keys().any(|k| {
             !matches!(

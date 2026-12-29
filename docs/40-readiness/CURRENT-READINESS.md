@@ -54,7 +54,7 @@
 
 [LA04](evidence/BND-01-VERIFICATION.md#11-2026-12-25-la04) 在 988ea7a 上补核单项目绑定与范围，[整合 481e836 后复验](evidence/BND-01-VERIFICATION.md#13-2026-12-25-la04-主线整合)。[LA09 离线读取](evidence/QRY-01-VERIFICATION.md#la09-qry-01-02)基于 e647eaf 更新 QRY-01、QRY-04 和 BKP-02，依次合入 875bec1、3534608、988ea7a 后复验，三项状态不变。此前核对基线为 `fa0f3b2`，CLI 工作树差异和验证结果见[入口复验](evidence/ENT-02-VERIFICATION.md#9-2026-12-24-cli-能力与未发布结果)。此前[本地命令构建](evidence/QRY-01-VERIFICATION.md#5-2026-12-24-b16-返修复验)的验证范围仍按原记录判定。按[业务需求](../10-requirements/REQUIREMENTS.md#7-业务需求与验收)的主输出物逐项汇总。表中列出主测层，点击编号可查验收矩阵中的子场景。每行判定依据结合上方[当前能力](#当前能力)中的源码与测试。剩余缺口列出需补证的结果，正反向条件均以矩阵为准。
 
-53 项中，12 项待实现，41 项部分实现。ENT-01 的客户端、启动器、本机服务与 CLI 合计一项。BKP-01 的本地对象与单项目封存合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。MED-01 采集与资源读回合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
+53 项中，11 项待实现，42 项部分实现。ENT-01 的客户端、启动器、本机服务与 CLI 合计一项。BKP-01 的本地对象与单项目封存合计一项。BKP-02 的引用校验、采集和分段层合计一项。MNT-01 的 Provider 和 doctor 合计一项。SEC-01 扫描与复核合计一项。MED-01 采集与资源读回合计一项。全部 53 项因缺少完整业务路径而受阻。181 个子场景中，180 个纳入首版，MNT-04-03 为迁移储备，不计入首版判定。
 
 ### ENT 产品入口与交互
 
@@ -129,8 +129,8 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 |---|---|---|---|---|---|---|
 | [SYN-01](ACCEPTANCE-MATRIX.md#syn-01) | 首次协调基线 | Core | 部分实现 | 受阻 | [正式结果与预演的来源范围](evidence/SYN-01-VERIFICATION.md#result-sources)已核对。[本机独立发布与改名保护](evidence/SYN-01-VERIFICATION.md#pr92-scope)已复验。[整合 #91 后复验](evidence/SYN-01-VERIFICATION.md#qry-integration)含首次并行两项失败及复跑记录。[双方读回](evidence/SYN-01-VERIFICATION.md#both-readbacks)核实两端历史及二次预演。[同版原文与独立接收对照](evidence/SYN-01-VERIFICATION.md#same-version)。[macOS Local 首次同步](evidence/SYN-01-VERIFICATION.md#first-local)覆盖单设备、单来源引入、本机逐项共同版本、缺失项暂停、CLI 与业务 RPC。[部分接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry)保留已接收目标。[预演](evidence/SEL-03-VERIFICATION.md#22-2026-12-28-首轮独审返修与组合故障)保留原有对照 | 正式验收未执行。跨平台、复杂映射和删除资格未验。SYN-01-02 留待 M8 |
 | [SYN-02](ACCEPTANCE-MATRIX.md#syn-02) | 双方协调结果 | Core | 待实现 | 受阻 | 无双方差异计算和条件发布 | 交换执行顺序并核对两端最终版本和重试结果 |
-| [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 待实现 | 受阻 | 无多来源汇总、去重和主版本选择 | 改变来源顺序后核对候选、来源和选择次数 |
-| [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | macOS Local 单线程 [双端交换](evidence/SYN-04-VERIFICATION.md#7-2026-12-28-local-双端分叉)与[映射复用与撤权复验](evidence/SYN-04-VERIFICATION.md#21-2026-12-29-整合首次同步)覆盖主线重启续聊、侧边逐版断源读取、重复恢复、损坏登记与撤权 | 限可核实直接祖先和已发布主线。待正式 Sync 核对协调基线、多来源和跨平台验收 |
+| [SYN-03](ACCEPTANCE-MATRIX.md#syn-03) | 多来源候选集合 | RPC | 部分实现 | 受阻 | [SYN-03 恢复前汇总多来源候选并排除越权版本](evidence/SYN-03-VERIFICATION.md#开发验证)覆盖 macOS 明文 Local 的 CLI 与单项目 RPC 预览、固定范围及同版来源，[补验部分批次](evidence/SYN-03-VERIFICATION.md#部分批次)、[混合快照逐项判同](evidence/SYN-03-VERIFICATION.md#混合快照)及[双成员相邻版本回退](evidence/SYN-03-VERIFICATION.md#双成员回退)，见[首次同步整合复验](evidence/SYN-03-VERIFICATION.md#首次同步整合)和[拒绝响应校验](evidence/SYN-03-VERIFICATION.md#拒绝响应校验) | 缺选主、执行、Sync 对照及正式验收 |
+| [SYN-04](ACCEPTANCE-MATRIX.md#syn-04) | 主会话与侧边历史 | Codex | 部分实现 | 受阻 | macOS Local 单线程 [双端交换](evidence/SYN-04-VERIFICATION.md#7-2026-12-28-local-双端分叉)与[映射复用与撤权复验](evidence/SYN-04-VERIFICATION.md#22-2026-12-29-整合多来源候选)覆盖主线重启续聊、侧边逐版断源读取、重复恢复、损坏登记与撤权 | 限可核实直接祖先和已发布主线。待正式 Sync 核对协调基线、多来源和跨平台验收 |
 
 ### DEL 删除与回收站
 

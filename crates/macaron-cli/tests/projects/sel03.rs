@@ -1675,6 +1675,9 @@ fn source_switch_with_unavailable_peer() {
     }
 }
 
+#[path = "syn03.rs"]
+mod syn03;
+
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn syn01_join_publication_probe() {

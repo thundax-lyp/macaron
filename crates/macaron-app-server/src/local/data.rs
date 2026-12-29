@@ -9,6 +9,7 @@ pub enum Access {
     Read,
     Both,
     SyncPreview,
+    RestoreCandidates,
     Sync,
     Sources,
 }
@@ -122,6 +123,12 @@ struct Page {
     turn: Option<String>,
     limit: Option<u8>,
     cursor: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FixedCandidates {
+    project: String,
+    snapshot: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -258,13 +265,24 @@ impl DataServer {
             let method = msg.method.as_str();
             let op = match method {
                 "Initialize" if !ready => Operation::Handshake,
+                "RestoreCandidates"
+                    if ready && matches!(self.access, Access::RestoreCandidates) =>
+                {
+                    Operation::RunTask
+                }
                 "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
                 _ if matches!(self.access, Access::Sync) => return Ok(()),
                 "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
                     Operation::RunTask
                 }
                 "Sources" if ready && matches!(self.access, Access::Sources) => Operation::RunTask,
-                _ if matches!(self.access, Access::Sources | Access::SyncPreview) => return Ok(()),
+                _ if matches!(
+                    self.access,
+                    Access::RestoreCandidates | Access::Sources | Access::SyncPreview
+                ) =>
+                {
+                    return Ok(())
+                }
                 "Consent" if ready && matches!(self.access, Access::Both) => Operation::RunTask,
                 "Backup" | "Confirm" | "Batch" if ready => Operation::RunTask,
                 "RestorePreview"
@@ -299,7 +317,10 @@ impl DataServer {
             let result = (|| {
                 if method != "RestorePreview"
                     && (op == Operation::ReadHistory
-                        || matches!(method, "Batch" | "Sources" | "SyncPreview"))
+                        || matches!(
+                            method,
+                            "Batch" | "Sources" | "SyncPreview" | "RestoreCandidates"
+                        ))
                 {
                     let mode = if matches!(method, "Batch" | "Sources") {
                         LockMode::Exclusive
@@ -380,8 +401,21 @@ impl DataServer {
                     })
                     .filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= 65536 - 80));
                 }
-                if method == "SyncPreview" {
-                    let p: Preview = serde_json::from_str(msg.params.get()).ok()?;
+                if matches!(method, "SyncPreview" | "RestoreCandidates") {
+                    let (p, fixed) = match serde_json::from_str::<Preview>(msg.params.get()) {
+                        Ok(p) => (p, None),
+                        Err(_) if method == "RestoreCandidates" => {
+                            let f: FixedCandidates = serde_json::from_str(msg.params.get()).ok()?;
+                            (
+                                Preview {
+                                    project: f.project,
+                                    source_device_ids: None,
+                                },
+                                Some(f.snapshot),
+                            )
+                        }
+                        _ => return None,
+                    };
                     if p.project != self.project {
                         return None;
                     }
@@ -396,6 +430,17 @@ impl DataServer {
                     let refs = ids
                         .as_ref()
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+                    if method == "RestoreCandidates" {
+                        let v = macaron_core::backup::sources::candidates::preview(
+                            &dir,
+                            &self.local.source,
+                            Some(&[&self.project]),
+                            refs.as_deref(),
+                            fixed.as_deref(),
+                        )?;
+                        let frame = json!({"jsonrpc":"2.0","id":msg.id,"result":v});
+                        return (serde_json::to_vec(&frame).ok()?.len() < 65536).then_some(v);
+                    }
                     return macaron_core::backup::sources::preview(
                         &dir,
                         &self.local.source,

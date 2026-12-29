@@ -8,7 +8,7 @@ const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix encrypted include-pins include-groups authorize-device revoke-device exclude-device include-device credentials vault-action dry-run confirm"),
     ("server", "", "port"),
     ("backup", "", "project thread snapshot output encrypted redaction dry-run confirm offline-read allow-image"),
-    ("restore", "", "project thread source snapshot replica from map include-archived dry-run confirm"),
+    ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm unlock"),
     ("status", "", "offline"),
     ("diff", "", "project from limit cursor"),
@@ -186,6 +186,24 @@ impl Request<'_> {
         {
             return false;
         }
+        if has("candidates")
+            && (!has("dry-run")
+                || !self.mappings.is_empty()
+                || self.options.keys().any(|k| {
+                    !matches!(
+                        *k,
+                        "candidates"
+                            | "dry-run"
+                            | "json"
+                            | "project"
+                            | "from"
+                            | "snapshot"
+                            | "non-interactive"
+                    )
+                }))
+        {
+            return false;
+        }
         if !exclusive("project thread")
             || has("replica")
                 && !has("snapshot")
@@ -345,7 +363,8 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         let values = req.options.entry(key).or_default();
         if matches!(
             key,
-            "unlock"
+            "candidates"
+                | "unlock"
                 | "dry-run"
                 | "json"
                 | "non-interactive"
@@ -474,7 +493,7 @@ fn help(prefix: &str) {
             #[cfg(any(unix,windows))]
             "verify" => "verify --source <绝对路径>，离线核对单会话包或旧纯文本包的格式、覆盖和 SHA-256。请用可信来源比对摘要。",
             #[cfg(any(unix, windows))]
-            "restore" => "restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>]... [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。正式快照新建前，按目标 cwd 的 config/read 核对 model、model_provider 和显式 model_context_window。在私有 ~/.macaron/context-budget.json 填写 model、provider、window，以及经核实的 token 上界 reserve、tokensPerByte、tokensPerImage（Unix 权限 0600）。按预留量、注入 JSON 字节和图片数计算，capacity.upperBound 不得超过 capacity.limit。无可靠预算时保留归档并暂停创建，复核已有回执无需预算。项目使用 restore [--project <同步ID>]... [--include-archived] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 restore --source <文件>，已发布单会话包可加 --map <同步ID> <来源根> <目标根>。",
+            "restore" => "restore --candidates --dry-run [--project <同步ID>]... [--from <设备UUID>]... 只读汇总 Local 候选。restore --snapshot <id> --thread <id> [--replica <只读仓库目录>] [--map <同步ID> <来源根> <目标根>]... [--dry-run]。先预览，移除 --dry-run 后按提示分别确认恢复与阅读。正式快照新建前，按目标 cwd 的 config/read 核对 model、model_provider 和显式 model_context_window。在私有 ~/.macaron/context-budget.json 填写 model、provider、window，以及经核实的 token 上界 reserve、tokensPerByte、tokensPerImage（Unix 权限 0600）。按预留量、注入 JSON 字节和图片数计算，capacity.upperBound 不得超过 capacity.limit。无可靠预算时保留归档并暂停创建，复核已有回执无需预算。项目使用 restore [--project <同步ID>]... [--include-archived] [--from <设备ID>] [--replica <目录>] [--snapshot <版本>]，默认最新，部分跳过退出 1。独立包使用 restore --source <文件>，已发布单会话包可加 --map <同步ID> <来源根> <目标根>。",
             #[cfg(any(unix, windows))]
             "snapshot list" => "已授权单项目 Local：按创建时间列出可读快照，仅本机，项目用 sync-id",
             #[cfg(any(unix, windows))]
