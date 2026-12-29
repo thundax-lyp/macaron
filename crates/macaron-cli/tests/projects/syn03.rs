@@ -344,15 +344,10 @@ fn projects() {
     let two = scope::add(&mut host, 20, &b.root, &Value::Null);
     drop(host);
     let backup = |m: &Machine, left: &str, right: &str| {
-        let args = [
-            "backup",
-            "--project",
-            left,
-            "--project",
-            right,
-            "--redaction",
-            "original",
-        ];
+        let mut args = vec!["backup", "--redaction", "original"];
+        for project in [left, right] {
+            args.extend(["--project", project])
+        }
         m.confirm(&args, "original")
     };
     let first = backup(&b, &x, &y);
@@ -373,18 +368,11 @@ fn projects() {
     drop(host);
     a.configure(&b.store);
     a.store = b.store.clone();
-    a.confirm(
-        &[
-            "setup",
-            "--authorize-device",
-            text(&bid),
-            "--authorize-device",
-            text(&cid),
-            "--authorize-device",
-            text(&did),
-        ],
-        "save",
-    );
+    let mut grant = vec!["setup"];
+    for id in [&bid, &cid, &did] {
+        grant.extend(["--authorize-device", text(id)])
+    }
+    a.confirm(&grant, "save");
     let all = candidates(&a, &[], 0);
     let projects = all["projects"].as_array().unwrap();
     assert_eq!(projects.len(), 4);
@@ -405,20 +393,11 @@ fn projects() {
             assert!(rows.iter().any(|row| row["threadId"] == id))
         }
     }
-    let limited = candidates(
-        &a,
-        &[
-            "--project",
-            &y,
-            "--from",
-            text(&cid),
-            "--from",
-            text(&bid),
-            "--from",
-            text(&cid),
-        ],
-        0,
-    );
+    let mut args = vec!["--project", y.as_str()];
+    for id in [&cid, &bid, &cid] {
+        args.extend(["--from", text(id)])
+    }
+    let limited = candidates(&a, &args, 0);
     assert_eq!(limited["projects"].as_array().unwrap().len(), 1);
     assert_eq!(
         limited["projects"][0]["threads"].as_array().unwrap().len(),
@@ -465,17 +444,10 @@ fn partial_batch() {
         json!({"projectId":missing}),
     );
     drop(host);
-    let q = m.run(&["backup", "--redaction", "original"], 1);
-    let saved = m.run(
-        &[
-            "backup",
-            "--redaction",
-            "original",
-            "--confirm",
-            &answer(&q, 0, "original"),
-        ],
-        1,
-    );
+    let mut args = vec!["backup", "--redaction", "original"];
+    let confirm = answer(&m.run(&args, 1), 0, "original");
+    args.extend(["--confirm", &confirm]);
+    let saved = m.run(&args, 1);
     assert_eq!(saved["data"]["published"], true);
     assert!(saved["data"]["gaps"]
         .as_array()
@@ -505,7 +477,14 @@ fn partial_batch() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn missing_companion() {
     let tmp = Temp(rpc_temp());
-    let (m, x, id) = publish(&tmp.0.join("pair"), None);
+    let (m, mut host, p, x) = Machine::new(&tmp.0.join("pair"));
+    let mut ids = [10, 20].map(|n| scope::add(&mut host, n, &m.root, &p));
+    ids.sort_by_key(Value::to_string);
+    drop(host);
+    m.confirm(
+        &["backup", "--project", &x, "--redaction", "original"],
+        "original",
+    );
     let old = candidates(&m, &[], 0)["snapshots"][0]["snapshotId"].clone();
     let mask = m.confirm(&["backup", "--project", &x], "mask");
     let latest = &mask["data"]["snapshotId"];
@@ -534,8 +513,23 @@ fn missing_companion() {
     for missing in [receipt, path] {
         fs::remove_file(missing).unwrap();
         let result = candidates(&m, &[], 0);
-        assert_eq!(result["snapshots"][0]["snapshotId"], *latest);
-        assert_eq!(result["projects"][0]["threads"][0]["threadId"], id);
+        let pins = result["snapshots"].as_array().unwrap();
+        let rows = result["projects"][0]["threads"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(result["skipped"], json!([]));
+        assert_eq!(pins.len(), if missing == receipt { 2 } else { 1 });
+        for (i, row) in rows.iter().enumerate() {
+            let expected = if missing == receipt && i == 1 {
+                &old
+            } else {
+                latest
+            };
+            let pin = pins.iter().find(|v| v["snapshotId"] == *expected).unwrap();
+            assert_eq!(
+                *row,
+                json!({"threadId":ids[i],"choiceRequired":false,"versions":[{"locations":[pin]}]})
+            );
+        }
         assert_eq!(result["complete"], true);
         let fixed = candidates(&m, &["--snapshot", text(&old)], 1);
         if missing == receipt {
