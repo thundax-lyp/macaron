@@ -133,10 +133,6 @@ fn integrity_and_access() {
     assert_eq!(r.records[0].event["text"], "private");
     let before = fs::read_dir(&dir.0).unwrap().count();
     let denied = Some(Error::Access(Access::Denied));
-    assert_eq!(
-        read(&s, &g.source, |_| Err(Access::Locked)).err(),
-        Some(Error::Access(Access::Locked))
-    );
     assert_eq!(read(&s, &g.source, |_| Err(Access::Denied)).err(), denied);
     let mut once = Some(g.clone());
     assert_eq!(
@@ -161,7 +157,6 @@ fn query_copy() {
     let defaults = Defaults {
         operation: Operation::Backup,
         interactive: false,
-        encrypted: true,
     };
     let batch = defaults.prepare(&s, &[(root, g.source.clone())]);
     let copy = batch.items[0].as_ref().unwrap();

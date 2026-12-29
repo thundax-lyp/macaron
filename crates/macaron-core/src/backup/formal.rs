@@ -253,7 +253,6 @@ impl Selection<'_> {
             (anchor, guard_root.try_clone().ok()?)
         };
         let marker_lock = writer.try_clone().ok()?;
-        store.attach(&dir, &c).ok()?;
         store.configured(writer, &object, &data).ok()?;
         let comparison = key(&dir, owner, false, &c)?;
         let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
@@ -556,7 +555,6 @@ impl Selection<'_> {
                 "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
             result["data"]["publicationStatus"] = json!("verified");
-            result["data"]["encrypted"] = c["encrypted"].clone();
             result["data"]["batchItems"] = Value::Array(items);
             if git.is_some() {
                 result["data"]["storage"] = json!(backend);
@@ -763,7 +761,7 @@ impl Selection<'_> {
             &captured,
             &mut uploads,
             allow,
-            (redaction, &closed, c["encrypted"] == true, true),
+            (redaction, &closed, true),
             Action::Preview,
         )
         .ok()?
@@ -859,7 +857,7 @@ impl Selection<'_> {
                 &captured,
                 &mut uploads,
                 allow,
-                (redaction, &closed, c["encrypted"] == true, true),
+                (redaction, &closed, true),
                 Action::Answer(&[(review_id, policy)]),
             )
             .ok()?
@@ -898,7 +896,6 @@ impl Selection<'_> {
                     if let Some(g) = &git {
                         let failed = || Failure::Failed(String::new());
                         let mut staged = Local::open(g.view()).map_err(|_| failed())?;
-                        staged.attach(&dir, &c).map_err(|_| failed())?;
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;
@@ -988,7 +985,7 @@ impl Selection<'_> {
                     .masked_count();
                 total = total.checked_add(count)?;
                 results.push(json!({"threadId":thread,"projectId":sync,"success":true,
-                    "published":true,"publication":snapshot.publication,"encrypted":c["encrypted"],"direction":"publish","maskedCount":count,
+                    "published":true,"publication":snapshot.publication,"direction":"publish","maskedCount":count,
                     "queryOnly":history.reading.masked,"originalVerified":original,"snapshotId":v.snapshot,
                     "restorable":if history.reading.masked{Some(false)}else{None}}));
             }

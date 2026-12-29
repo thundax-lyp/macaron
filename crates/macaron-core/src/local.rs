@@ -78,7 +78,6 @@ struct Record {
 
 pub struct Local {
     root: PathBuf,
-    pub(crate) codec: Option<crate::vault::Codec>,
     configured: Option<(File, PathBuf)>,
     // Only a locked Local publisher can establish this view. Content keys and
     // device references remain shared; only bootstrap slots are device-local.
@@ -151,7 +150,6 @@ impl Local {
             configured: None,
             branch: None,
             committed: Default::default(),
-            codec: None,
             interrupt: false,
             lose_ack: false,
         })
@@ -168,58 +166,16 @@ impl Local {
         self.lose_ack = true;
     }
 
-    pub(crate) fn replace_header(
-        &mut self,
-        guard: &File,
-        key: &Key,
-        data: &[u8],
-    ) -> checks::Result<()> {
-        self.publish_file(guard, &self.object(key).map_err(|_| checks::STATE)?, data)
-            .map_err(|_| checks::STATE)
-    }
-    pub(crate) fn audit(&self, codec: &crate::vault::Codec) -> checks::Result<()> {
-        use crate::vault::LOCKED;
-        let key = Key::Named(codec.id.to_string());
-        let r = self.read_ref("repository").map_err(|_| LOCKED)?;
-        if r.version != 1 || r.object != key {
-            return Err(LOCKED);
-        }
-        let header = self.object(&key).map_err(|_| LOCKED)?;
-        let reference = self.reference("repository").map_err(|_| LOCKED)?;
-        for e in fs::read_dir(&self.root).map_err(|_| LOCKED)? {
-            let path = e.map_err(|_| LOCKED)?.path();
-            #[cfg(windows)]
-            if windows::is_lock(&path).map_err(|_| LOCKED)? {
-                continue;
-            }
-            if path == header || path == reference {
-                continue;
-            }
-            let name = path.file_name().and_then(|s| s.to_str()).ok_or(LOCKED)?;
-            codec
-                .decode(name, &read(&path).map_err(|_| LOCKED)?)
-                .map_err(|_| LOCKED)?;
-        }
-        Ok(())
+    pub(crate) fn repository(root: &Path, dir: &Path) -> Option<Self> {
+        checks::read_setup(&dir.join("setup.json")).ok()?;
+        let store = Local::open(root).ok()?;
+        Some(store)
     }
     fn address(&self, name: String) -> PathBuf {
-        self.root.join(
-            self.codec
-                .as_ref()
-                .map_or_else(|| name.clone(), |c| c.address(&name)),
-        )
+        self.root.join(name)
     }
     fn load(&self, path: &Path) -> Result<Vec<u8>> {
-        let data = read(path)?;
-        match &self.codec {
-            Some(c) => c.decode(
-                path.file_name()
-                    .and_then(|s| s.to_str())
-                    .ok_or(Error::Denied)?,
-                &data,
-            ),
-            None => Ok(data),
-        }
+        read(path)
     }
     fn object(&self, key: &Key) -> Result<PathBuf> {
         if let (Some(branch), Key::Named(slot)) = (&self.branch, key) {
@@ -229,13 +185,6 @@ impl Local {
         }
         let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
         let name = format!("obj-{:x}", Sha256::digest(encoded));
-        if self
-            .codec
-            .as_ref()
-            .is_some_and(|c| key == &Key::Named(c.id.to_string()))
-        {
-            return Ok(self.root.join(name));
-        }
         Ok(self.address(name))
     }
 
@@ -368,18 +317,6 @@ impl Local {
     }
 
     fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
-        let encrypted;
-        let bytes = if let Some(codec) = &self.codec {
-            encrypted = codec.encode(
-                path.file_name()
-                    .and_then(|s| s.to_str())
-                    .ok_or(Error::Denied)?,
-                bytes,
-            )?;
-            &encrypted[..]
-        } else {
-            bytes
-        };
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
         let (stage, mut file) = loop {
@@ -465,12 +402,6 @@ impl ObjectStore for Local {
 
     fn get(&self, key: &Key) -> Result<Vec<u8>> {
         check_directory(&self.root)?;
-        if let Some(c) = &self.codec {
-            let (k, b) = checks::metadata(c.id);
-            if &k == key {
-                return Ok(b);
-            }
-        }
         self.load(&self.object(key)?)
     }
 
@@ -507,9 +438,6 @@ impl ObjectStore for Local {
 
     fn compare_exchange(&mut self, name: &str, expected: Option<u64>, object: &Key) -> Result<()> {
         let (dir, _pin) = self.writer()?;
-        if name == "repository" && self.codec.is_some() {
-            return Err(Error::Denied);
-        }
         let current = match self.read_ref(name) {
             Ok(r) => Some(r.version),
             Err(Error::Missing) => None,

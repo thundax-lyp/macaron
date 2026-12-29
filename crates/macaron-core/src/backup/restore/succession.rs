@@ -561,12 +561,7 @@ pub(super) fn archive(dir: &Path, create: bool) -> Option<Local> {
         crate::local::create_dir(&root).ok()?;
     }
     private(&root).ok()?;
-    let mut archive = Local::open(&root).ok()?;
-    if config["encrypted"] == true {
-        archive.codec = Some(Local::repository(Path::new(config["target"].as_str()?), dir)?.codec?);
-    } else if config["encrypted"] != false {
-        return None;
-    }
+    let archive = Local::open(&root).ok()?;
 
     Some(archive)
 }

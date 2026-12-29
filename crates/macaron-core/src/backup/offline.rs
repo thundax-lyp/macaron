@@ -48,12 +48,12 @@ fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 pub(super) fn scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(dir, false)?(sync)
+    checked_scopes(dir)?(sync)
 }
 pub(super) fn revoke_scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(dir, true)?(sync)
+    checked_scopes(dir)?(sync)
 }
-fn checked_scopes(dir: &Path, revoke: bool) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
+fn checked_scopes(dir: &Path) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
         #[cfg(unix)]
@@ -81,15 +81,9 @@ fn checked_scopes(dir: &Path, revoke: bool) -> Option<impl Fn(&str) -> Option<Va
         return None;
     }
     let (key, data) = crate::local::checks::metadata(uuid);
-    let mut store = Local::open(root).ok()?;
-    let public_only = revoke && setup["encrypted"] == true;
-    if public_only {
-        crate::vault::Header::read(&store, uuid).ok()?;
-    } else {
-        store.attach(dir, &setup).ok()?;
-    }
+    let store = Local::open(root).ok()?;
     let r = store.read_ref("repository").ok()?;
-    if r.version != 1 || r.object != key || !public_only && store.get(&key).ok()? != data {
+    if r.version != 1 || r.object != key || store.get(&key).ok()? != data {
         return None;
     }
     let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();

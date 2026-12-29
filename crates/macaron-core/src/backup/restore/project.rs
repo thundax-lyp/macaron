@@ -45,10 +45,9 @@ impl ProjectRestore<'_> {
                 return None;
             }
             let store = if let Some(id) = self.snapshot {
-                g.snapshot(id, &dir, config)?
+                g.snapshot(id)?
             } else {
-                let (mut local, _guard) = g.device(Uuid::parse_str(self.device?).ok()?).ok()?;
-                local.attach(&dir, config).ok()?;
+                let (local, _guard) = g.device(Uuid::parse_str(self.device?).ok()?).ok()?;
                 local
             };
             (store, g.view())
@@ -80,17 +79,11 @@ impl ProjectRestore<'_> {
                 continue;
             }
             let raw = std::fs::read(entry.path()).ok()?;
-            let data = match &store.codec {
-                Some(codec) => codec.decode(name, &raw).ok()?,
-                None => raw,
-            };
+            let data = raw;
             let hint: Value = serde_json::from_slice(&data).ok()?;
             let reference = hint["name"].as_str()?;
             let file = format!("ref-{:x}", Sha256::digest(reference));
-            let expected = store
-                .codec
-                .as_ref()
-                .map_or_else(|| file.clone(), |c| c.address(&file));
+            let expected = file;
             if name != expected {
                 return None;
             }

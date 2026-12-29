@@ -287,7 +287,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 ### 验证与独立读回
 
 - RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01。复跑第 9、10 轮的连续换机、访问控制、目录、独立归档、官方 RPC 和回环输入断言。连续换机只计 Local。三后端明密文仅复验正式快照原有恢复、重试及断源路径。
-- [Local](../../../crates/macaron-cli/tests/projects/restore.rs) 的 restore_chain 在两次换机前分别移走预算，确认后报告缺少 context-budget.json，未写恢复回执。有效契约下读回 capacity.limit 为 1000000，upperBound 高于预留量及两图额外上界之和。移走预算复核原 ID，reused=true。restart 在原宿主离线时核验既有快照。[加密 Local](../../../crates/macaron-cli/tests/projects/encrypted.rs) 的 encrypted_restart 在移走来源后分别使用改密凭证和恢复材料，错误解锁、对象损坏和缺预算均拒绝创建，有效条件恢复成功。移走交接标记和预算后仍能恢复同一交接记录并只读复核。
+- [Local](../../../crates/macaron-cli/tests/projects/restore.rs) 的 restore_chain 在两次换机前分别移走预算，确认后报告缺少 context-budget.json，未写恢复回执。有效契约下读回 capacity.limit 为 1000000，upperBound 高于预留量及两图额外上界之和。移走预算复核原 ID，reused=true。restart 在原宿主离线时核验既有快照。[加密 Local](../../../crates/macaron-cli/tests/projects/representations.rs) 的 encrypted_restart 在移走来源后分别使用改密凭证和恢复材料，错误解锁、对象损坏和缺预算均拒绝创建，有效条件恢复成功。移走交接标记和预算后仍能恢复同一交接记录并只读复核。
 - [Git](../../../crates/macaron-cli/tests/projects/git.rs) 和 [S3](../../../crates/macaron-cli/tests/projects/s3.rs) 明文各用两版，移走来源目录后新客户端重开。无预算确认暂停，配置后创建，再移走预算仍复用同一目标。git_sealed_batches 与 s3_sealed_batches 在轮换凭证、拒绝旧密码后移走来源宿主，缺预算确认后未见目标或新增回执，恢复预算后关联 verified。移除交接标记和预算仍复用原 ID，续写一轮后重试冻结且读回未变。跨客户端检查远端 HEAD 未改变。额外复核两项 remote_proofs，缺失或错代的完成记录不能授权重写。
 - [使用说明](../../20-interfaces/INTERFACE.md#业务与资源参数)与实际 macaron restore --help 均列出本机预算契约。正式代码没有测试型号、默认窗口或特定后端放行。用户须提供经核实的上界，不能确定时只保留归档及允许的只读操作。模型拒绝仍以实际回合失败为准。
 

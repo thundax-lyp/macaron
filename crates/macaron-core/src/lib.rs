@@ -44,3 +44,6 @@ pub mod remote;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod s3;
 pub mod vault;
+
+#[cfg(test)]
+mod wire_tests;

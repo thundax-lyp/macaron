@@ -209,7 +209,6 @@ fn mask() {
     let d = Defaults {
         operation: Operation::Backup,
         interactive: false,
-        encrypted: true,
     };
     assert_eq!(d.prepare(&s, &[(root.clone(), source())]).exit_code(), 1);
     let c = d
@@ -247,7 +246,6 @@ fn marked_copy() {
     let d = Defaults {
         operation: Operation::Export,
         interactive: true,
-        encrypted: false,
     };
     let c = d
         .prepare_media(&s, &root, &source(), a.permit.as_ref().unwrap())

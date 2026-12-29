@@ -416,6 +416,8 @@ fn single_pack_mask() {
     ];
     a.run(&[&args[..], &["--redaction", "original"]].concat(), 1);
     assert!(!path.exists());
+    let preview = a.run(&args, 1);
+    assert!(text(&preview["confirmations"][0]["question"]).contains("接收者可直接读取"));
     a.confirm(&args, "mask");
     for i in 0..2 {
         if i == 1 {
@@ -1017,68 +1019,6 @@ fn newer(
         let early = files(&dir);
         let cfg = || fs::read(b.host.join("config.toml")).unwrap();
         let config = cfg();
-        if n == 0 {
-            let sealed = packs[1].with_extension("sealed");
-            let export = [
-                "backup",
-                "--snapshot",
-                snaps[2],
-                "--thread",
-                text(id),
-                "--output",
-                sealed.to_str().unwrap(),
-                "--redaction",
-                "original",
-                "--encrypted",
-                "true",
-            ];
-            let permit = answer(&a.vault(&export, "package", 1), 0, "original");
-            a.vault(
-                &[&export[..], &["--confirm", &permit]].concat(),
-                "package",
-                0,
-            );
-            let package_path = sealed.to_str().unwrap();
-            let blocked = b.vault(
-                &[&["restore", "--source", package_path, "--unlock"][..], &map].concat(),
-                "package",
-                1,
-            );
-            assert!(blocked["confirmations"].is_null());
-            assert!(text(&blocked["error"]).contains("加密包"));
-            let input = macaron_core::vault::Input::parse(
-                &serde_json::to_vec(
-                    &json!({"kind":"password","secret":"synthetic package sample"}),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            let checked = macaron_core::backup::restore::single::unlock_package(
-                &input,
-                &fs::read(&sealed).unwrap(),
-            )
-            .unwrap();
-            let op = Restore {
-                home: &b.home,
-                host: &b.host,
-                from_default: false,
-                map: &[(sync, Some(map[2]), map[3])],
-                replica: Replica {
-                    root: &sealed,
-                    thread: text(id),
-                    snapshot: snaps[2],
-                },
-            };
-            for answer in [None, Some(("stale", "restore"))] {
-                let result = op
-                    .import::<StdioServer>(&checked, answer, false, || {
-                        panic!("sealed downgrade contacted host")
-                    })
-                    .unwrap();
-                assert!(result["confirmations"].is_null() && result["success"] == false);
-            }
-            assert!(initial == observe() && cfg() == config);
-        }
         if n == 4 {
             follow(&b, &old, &p, false);
             let changed = observe();

@@ -76,7 +76,8 @@ fn before_write() {
         display: false,
         ..item("hidden")
     }];
-    for protection in [Protection::Plain, Protection::Encrypted] {
+    {
+        let protection = Protection::Plain;
         for mode in [Mode::Automatic, Mode::Interactive] {
             let current = || Plan {
                 protection,
@@ -185,10 +186,6 @@ fn stale_confirmation() {
         plan(&masked),
         Plan {
             destination: "other",
-            ..plan(&old)
-        },
-        Plan {
-            protection: Protection::Encrypted,
             ..plan(&old)
         },
         Plan {

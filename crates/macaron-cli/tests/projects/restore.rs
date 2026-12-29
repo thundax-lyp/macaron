@@ -1,32 +1,30 @@
-mod encrypted {
-    include!("encrypted.rs");
+#[path = "representations.rs"]
+mod representations;
+mod batch_recovery {
+    use super::*;
     // Identical expectations on macOS, Linux and Windows.
     #[test]
     #[ignore = "requires official Codex 0.180.0"]
-    fn sealed_default_batch() {
+    fn default_batch_replay() {
         let tmp = Temp(
             env::temp_dir()
                 .canonicalize()
                 .unwrap()
                 .join(Uuid::new_v4().to_string()),
         );
-        let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
-        let repo = tmp.0.join("vault");
-        private_dir(&repo);
-        a.encrypted(&repo, "create");
-        let sync = a.rebind(&project, "recovery");
+        let (a, mut host, project, sync) = Machine::new(&tmp.0.join("publisher"));
+        let repo = a.store.clone();
         let free = scope::add(&mut host, 10, &a.root, &Value::Null);
         scope::add(&mut host, 12, &a.root, &project);
         drop(host);
-        let backup = ["backup", "--unlock"];
-        let token = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
+        let backup = ["backup"];
+        let token = answer(&a.run(&backup, 1), 0, "mask");
         let apply = [&backup[..], &["--confirm", &token]].concat();
-        let saved = a.vault(&apply, "recovery", 0);
-        assert_eq!(saved["data"]["encrypted"], true);
+        let saved = a.run(&apply, 0);
         assert_eq!(saved["results"].as_array().unwrap().len(), 2);
         let before = files(&repo);
-        scope::lost_receipt(&a, &repo, &saved, || a.vault(&apply, "recovery", 0));
-        let retry = a.vault(&apply, "recovery", 0);
+        scope::lost_receipt(&a, &repo, &saved, || a.run(&apply, 0));
+        let retry = a.run(&apply, 0);
         assert_eq!(retry["data"]["changed"], false);
         assert_eq!(
             text(&retry["data"]["batchId"]),
@@ -34,16 +32,18 @@ mod encrypted {
         );
         let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
         drop(server);
-        b.encrypted(&repo, "recovery");
-        b.rebind(&target, "recovery");
+        b.configure(&repo);
+        b.confirm(
+            &["project", "bind", text(&target), b.root.to_str().unwrap()],
+            "bind",
+        );
         let map = format!("default={}", b.root.display());
-        let args = ["restore", "--project", "default", "--map", &map, "--unlock"];
-        let q = b.vault(&args, "recovery", 1);
+        let args = ["restore", "--project", "default", "--map", &map];
+        let q = b.run(&args, 1);
         let permit = answer(&q, 0, "restore");
         let apply = [&args[..], &["--confirm", &permit]].concat();
-        b.vault(&apply, "wrong-recovery", 1);
         assert!(b.host_threads().is_empty());
-        let restored = b.vault(&apply, "recovery", 0);
+        let restored = b.run(&apply, 0);
         assert_eq!(restored["results"][0]["threadId"], free);
         assert_eq!(restored["results"][0]["association"], "verified");
         let id = &restored["results"][0]["targetThreadId"];
@@ -55,8 +55,8 @@ mod encrypted {
         );
         assert_eq!(read["thread"]["projectId"], target);
         let prior = files_for_intent(&b.home);
-        let again = answer(&b.vault(&args, "recovery", 1), 0, "restore");
-        let retry = b.vault(&[&args[..], &["--confirm", &again]].concat(), "recovery", 0);
+        let again = answer(&b.run(&args, 1), 0, "restore");
+        let retry = b.run(&[&args[..], &["--confirm", &again]].concat(), 0);
         assert_eq!(retry["results"][0]["targetThreadId"], *id);
         assert_eq!(retry["results"][0]["reused"], true);
         assert!(prior == files_for_intent(&b.home));
@@ -68,32 +68,31 @@ mod encrypted {
             .any(|r| r["projectId"] == sync));
     }
 
-    // All three platforms use the same isolated CLI driver and memory vault.
     #[test]
     #[ignore = "set LA03_CODEX to Codex 0.180.0"]
-    fn encrypted_project_plan() {
+    fn project_plan_replay() {
         let tmp = Temp(
             env::temp_dir()
                 .canonicalize()
                 .unwrap()
                 .join(Uuid::new_v4().to_string()),
         );
-        let (a, mut host, project, _) = Machine::new(&tmp.0.join("publisher"));
-        let repo = tmp.0.join("vault");
-        private_dir(&repo);
-        a.encrypted(&repo, "create");
-        let sync = a.rebind(&project, "recovery");
+        let (a, mut host, project, sync) = Machine::new(&tmp.0.join("publisher"));
+        let repo = a.store.clone();
         let endpoint = responder();
         let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
-        turn(&mut host, 3, &id, "ENCRYPTED_PROJECT_RST");
+        turn(&mut host, 3, &id, "PROJECT_RST");
         drop(host);
-        let backup = ["backup", "--project", &sync, "--unlock"];
-        let yes = answer(&a.vault(&backup, "recovery", 1), 0, "mask");
-        let saved = a.vault(&[&backup[..], &["--confirm", &yes]].concat(), "recovery", 0);
+        let backup = ["backup", "--project", &sync];
+        let yes = answer(&a.run(&backup, 1), 0, "mask");
+        let saved = a.run(&[&backup[..], &["--confirm", &yes]].concat(), 0);
         let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
         drop(server);
-        b.encrypted(&repo, "recovery");
-        b.rebind(&target, "recovery");
+        b.configure(&repo);
+        b.confirm(
+            &["project", "bind", text(&target), b.root.to_str().unwrap()],
+            "bind",
+        );
         let before = files(&repo);
         let args = [
             "restore",
@@ -102,22 +101,16 @@ mod encrypted {
             a.root.to_str().unwrap(),
             b.root.to_str().unwrap(),
         ];
-        let unlocked = [&args[..], &["--unlock"]].concat();
-        let locked_preview = b.vault(&[&args[..], &["--dry-run"]].concat(), "locked", 1);
-        assert!(locked_preview.get("results").is_none());
-        let q = b.vault(&unlocked, "recovery", 1);
+        let q = b.run(&args, 1);
         assert_eq!(q["data"]["snapshotId"], saved["data"]["snapshotId"]);
         assert_eq!(q["results"][0]["decision"], "prepare");
         let permit = answer(&q, 0, "restore");
         let confirm = ["--confirm", &permit];
-        let apply = [&unlocked[..], &confirm].concat();
-        let locked = b.vault(&[&args[..], &confirm].concat(), "locked", 1);
-        assert!(locked.get("results").is_none());
-        b.vault(&apply, "wrong-recovery", 1);
+        let apply = [&args[..], &confirm].concat();
         assert!(files_for_intent(&b.home).is_empty());
         assert!(b.host_threads().is_empty());
         assert!(before == files(&repo));
-        let done = b.vault(&apply, "recovery", 0);
+        let done = b.run(&apply, 0);
         let item = &done["results"][0];
         assert_eq!(item["threadId"], id);
         assert_eq!(item["association"], "verified");
@@ -127,14 +120,9 @@ mod encrypted {
         };
         verify();
         let after = files_for_intent(&b.home);
-        let again = answer(&b.vault(&unlocked, "recovery", 1), 0, "restore");
-        b.vault(&[&args[..], &["--confirm", &again]].concat(), "locked", 1);
+        let again = answer(&b.run(&args, 1), 0, "restore");
         assert!(files_for_intent(&b.home) == after);
-        let retry = b.vault(
-            &[&unlocked[..], &["--confirm", &again]].concat(),
-            "recovery",
-            0,
-        );
+        let retry = b.run(&[&args[..], &["--confirm", &again]].concat(), 0);
         assert_eq!(retry["results"][0]["reused"], true);
         assert_eq!(
             retry["results"][0]["targetThreadId"],
@@ -250,8 +238,6 @@ impl Machine {
                 "local",
                 "--path",
                 store.to_str().unwrap(),
-                "--encrypted",
-                "false",
             ],
             "save",
         )["data"]
@@ -298,8 +284,6 @@ impl Machine {
                 "local",
                 "--path",
                 m.store.to_str().unwrap(),
-                "--encrypted",
-                "false",
             ],
             "save",
         );
@@ -2118,11 +2102,9 @@ fn media_roundtrip() {
     }
 }
 
-// Same expectations on all three hosts. Reuse the encrypted Local driver's
-// isolated prompt and in-memory system store, including for locked requests.
 #[test]
-#[ignore = "isolated Codex 0.180.0, encrypted Local CLI dispatch"]
-fn media_locked() {
+#[ignore = "isolated Codex 0.180.0"]
+fn media_after_source_disconnect() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let tmp = Temp(
         env::temp_dir()
@@ -2130,66 +2112,10 @@ fn media_locked() {
             .unwrap()
             .join(Uuid::new_v4().to_string()),
     );
-    let (a, mut s, project, _) = Machine::new(&tmp.0.join("source"));
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
     let (b, other, dest, _) = Machine::new(&tmp.0.join("target"));
     drop(other);
-    let repo = tmp.0.join("encrypted");
-    private_dir(&repo);
-    let root = repo.to_str().unwrap();
-    let invoke = |m: &Machine, args: &[&str], kind: &str, code: u8| {
-        let output = m
-            .command(env::current_exe().unwrap())
-            .env(
-                "VAULT_ARGS",
-                json!([args, &["--json"]].concat()).to_string(),
-            )
-            .env("FIXTURE_KIND", kind)
-            .env("EXPECTED_STATUS", code.to_string())
-            .args([
-                "--ignored",
-                "--exact",
-                "offline::restore::encrypted::driver",
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
-        let v: Value = std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .find_map(|l| serde_json::from_str(l).ok())
-            .unwrap();
-        assert!(output.status.success(), "{} {:?}", args[0], v["error"]);
-        v
-    };
-    let configure = |m: &Machine, project: &Value, kind: &str| {
-        let setup = [
-            "setup",
-            "--storage",
-            "local",
-            "--path",
-            root,
-            "--encrypted",
-            "true",
-        ];
-        let yes = answer(&invoke(m, &setup, kind, 1), 0, "save");
-        invoke(m, &[&setup[..], &["--confirm", &yes]].concat(), kind, 0);
-        let bind = [
-            "project",
-            "bind",
-            text(project),
-            m.root.to_str().unwrap(),
-            "--unlock",
-        ];
-        let yes = answer(&invoke(m, &bind, "recovery", 1), 0, "bind");
-        let result = invoke(
-            m,
-            &[&bind[..], &["--confirm", &yes]].concat(),
-            "recovery",
-            0,
-        );
-        text(&result["data"]["syncId"]).to_owned()
-    };
-    let sync = configure(&a, &project, "create");
+    let repo = a.store.clone();
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let image = a.root.join("media-private.png");
     let raw = STANDARD.decode(png).unwrap();
@@ -2219,33 +2145,20 @@ fn media_locked() {
         "original",
         "--allow-image",
         image.to_str().unwrap(),
-        "--unlock",
     ];
     let before = files(&repo);
-    invoke(&a, &backup[..7], "locked", 1);
     assert!(files(&repo) == before);
-    let yes = answer(&invoke(&a, &backup, "recovery", 1), 0, "original");
-    let saved = invoke(
-        &a,
-        &[&backup[..], &["--confirm", &yes]].concat(),
-        "recovery",
-        0,
-    );
+    let yes = answer(&a.run(&backup, 1), 0, "original");
+    let saved = a.run(&[&backup[..], &["--confirm", &yes]].concat(), 0);
     let snap = text(&saved["data"]["snapshotId"]);
     fs::remove_file(&image).unwrap();
     fs::rename(&a.host, tmp.0.join("offline")).unwrap();
-    configure(&b, &dest, "recovery");
+    b.configure(&repo);
+    b.confirm(
+        &["project", "bind", text(&dest), b.root.to_str().unwrap()],
+        "bind",
+    );
     let sealed = files(&repo);
-    for bytes in sealed.values() {
-        for sample in [
-            raw.as_slice(),
-            png.as_bytes(),
-            b"MEDIA_PRIVATE",
-            b"media-private.png",
-        ] {
-            assert!(!bytes.windows(sample.len()).any(|s| s == sample))
-        }
-    }
     let args = [
         "restore",
         "--snapshot",
@@ -2256,17 +2169,14 @@ fn media_locked() {
         &sync,
         a.root.to_str().unwrap(),
         b.root.to_str().unwrap(),
-        "--unlock",
     ];
-    let q = invoke(&b, &args, "recovery", 1);
+    let q = b.run(&args, 1);
     assert_eq!(q["data"]["resources"], 1, "{:?}", q["error"]);
     let yes = answer(&q, 0, "restore");
     let grant = answer(&q, 1, "grant");
     let apply = [&args[..], &["--confirm", &yes, "--confirm", &grant]].concat();
-    invoke(&b, &apply, "wrong-recovery", 1);
-    invoke(&b, &[&args[..9], &apply[10..]].concat(), "locked", 1);
     assert!(files_for_intent(&b.home).is_empty());
-    let done = invoke(&b, &apply, "recovery", 0);
+    let done = b.run(&apply, 0);
     assert_eq!(done["data"]["prepared"], true);
     let read = [
         "thread",
@@ -2275,16 +2185,13 @@ fn media_locked() {
         "--snapshot",
         snap,
         "--replica",
-        root,
-        "--unlock",
+        repo.to_str().unwrap(),
     ];
-    let opened = invoke(&b, &read, "recovery", 0);
+    let opened = b.run(&read, 0);
     assert!(
         opened["data"]["versions"][0]["resources"][0]["url"]
             == format!("data:image/png;base64,{png}")
     );
-    let locked = invoke(&b, &read[..7], "locked", 1);
-    assert!(!locked.to_string().contains(png));
     assert!(files(&repo) == sealed);
 }
 

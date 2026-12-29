@@ -125,7 +125,7 @@ impl Replica<'_> {
                 ) {
                     return None;
                 }
-                return Some((g.snapshot(self.snapshot, dir, &c)?, Some(g)));
+                return Some((g.snapshot(self.snapshot)?, Some(g)));
             }
         }
         Some((Local::repository(self.root, dir)?, None))

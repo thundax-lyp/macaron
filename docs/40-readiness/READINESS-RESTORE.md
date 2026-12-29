@@ -85,7 +85,7 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 
 | 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- |
-| <a id="rst-05-01"></a>[RST-05-01](../10-requirements/REQ-RESTORE.md#rst-05-01) 恢复资格 | 正常 | RPC | [TEST-07](READINESS-SECURITY.md#test-07) | [遮盖资格对照](evidence/RST-05-VERIFICATION.md#evidence-rst-05-01) · [旧 RST-05-01](evidence/RST-01-VERIFICATION.md#sample-rst-05-01)、[旧 RST-05-05](evidence/RST-01-VERIFICATION.md#sample-rst-05-05) | — |
+| <a id="rst-05-01"></a>[RST-05-01](../10-requirements/REQ-RESTORE.md#rst-05-01) 恢复资格 | 正常 | RPC | [TEST-07](READINESS-SECURITY.md#test-07) | [明文存储复验](evidence/SEC-03-VERIFICATION.md#plain-storage) · [遮盖资格对照](evidence/RST-05-VERIFICATION.md#evidence-rst-05-01) · [旧 RST-05-01](evidence/RST-01-VERIFICATION.md#sample-rst-05-01)、[旧 RST-05-05](evidence/RST-01-VERIFICATION.md#sample-rst-05-05) | — |
 | <a id="rst-05-02"></a>[RST-05-02](../10-requirements/REQ-RESTORE.md#rst-05-02) 防止已删版本复活 | 底线 | RPC | [TEST-22](READINESS-DELETION.md#test-22) | [旧 RST-05-01](evidence/RST-01-VERIFICATION.md#sample-rst-05-01) | — |
 
 **原判定依据**　[M1 多归属修复复验](evidence/RST-04-VERIFICATION.md#15-2026-12-27-m1-多归属修复复验) 缺对象独立补齐，删除限受控计划 · [新版回执](evidence/RST-01-VERIFICATION.md#4-2026-12-26-项目与新版回执整合复验) · 交接标记损坏暂停。 [受控来源限制](evidence/RST-01-VERIFICATION.md#3-2026-12-26-来源授权和目标状态复验) · 越权项停写，独立项成功，缺正式成员权限配置。 [Mac 项目恢复](evidence/RST-01-VERIFICATION.md#2-2026-12-26-mac-开发轮次) · 混合项非零，删除仅受控判断，缺正式删除和 RPC

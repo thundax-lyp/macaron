@@ -639,14 +639,14 @@ fn synthetic_local() {
     local
         .put(
             &key,
-            json!({"dataset":dataset,"version":1,"encrypted":false})
+            json!({"dataset":dataset,"version":1})
                 .to_string()
                 .as_bytes(),
         )
         .unwrap();
     local.compare_exchange("repository", None, &key).unwrap();
 
-    let config = json!({"version":2,"target":target,"directory":directory(&target),"dataset":dataset,"device":device,"encrypted":false,"bound":false,"redaction":"mask"});
+    let config = json!({"version":2,"target":target,"directory":directory(&target),"dataset":dataset,"device":device,"bound":false,"redaction":"mask"});
     let setup = dir.join("setup.json");
     fs::write(&setup, config.to_string()).unwrap();
     mode(&setup, 0o600);

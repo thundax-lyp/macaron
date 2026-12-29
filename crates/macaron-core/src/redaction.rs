@@ -24,7 +24,6 @@ pub enum Operation {
 pub struct Defaults {
     pub operation: Operation,
     pub interactive: bool,
-    pub encrypted: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

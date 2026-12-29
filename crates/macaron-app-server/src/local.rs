@@ -272,7 +272,7 @@ impl Local {
             Outcome::Candidate(core) => {
                 let value = match &plan {
                     Plan::Save => {
-                        json!({"confirmation":ticket,"target":self.target,"encrypted":false,"redaction":"mask","question":"推荐加密。明文可能暴露敏感内容，确认初始化空目录并保存身份？","options":["save","cancel"]})
+                        json!({"confirmation":ticket,"target":self.target,"redaction":"mask","question":format!("{}确认初始化空目录并保存身份？", macaron_core::setup::STORAGE_WARNING),"options":["save","cancel"]})
                     }
                     Plan::Bind(project, root) => {
                         json!({"confirmation":ticket,"target":self.target,"project":project,"root":root,"question":"确认绑定为默认遮盖备份范围？不授权采集。","options":["bind","cancel"]})

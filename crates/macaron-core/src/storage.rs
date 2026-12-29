@@ -195,7 +195,6 @@ impl Storage for Memory {
 pub enum Repository {
     Empty,
     Plain(uuid::Uuid),
-    Locked,
     Unknown,
 }
 
@@ -222,12 +221,8 @@ pub fn probe(store: &impl ObjectStore) -> Result<Repository, Error> {
         return Ok(Repository::Unknown);
     }
     let bytes = store.get(&root.object)?;
-    let header = serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| Error::Unknown)?;
-    if header["dataset"] == *name && header["encrypted"] == true {
-        return Ok(Repository::Locked);
-    }
     if bytes
-        == serde_json::json!({"dataset":id,"version":1,"encrypted":false})
+        == serde_json::json!({"dataset":id,"version":1})
             .to_string()
             .as_bytes()
     {

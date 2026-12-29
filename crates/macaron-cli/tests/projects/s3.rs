@@ -26,11 +26,8 @@ fn driver() {
     let (args, id, value, status): (Vec<String>, String, String, u8) =
         serde_json::from_reader(std::io::stdin()).unwrap();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let status_seen = macaron_core::vault::with_store(Rc::new(Sample(id, value)), || {
-        crate::cli::dispatch(&args, |_, _| {
-            encrypted::sample(&env::var("FIXTURE_KIND").unwrap())
-        })
-    });
+    let status_seen =
+        macaron_core::vault::with_store(Rc::new(Sample(id, value)), || crate::cli::dispatch(&args));
     assert_eq!(status_seen, std::process::ExitCode::from(status));
 }
 struct Session<'a>(&'a Machine, &'a service::Service, &'a str);
@@ -105,8 +102,6 @@ impl Session<'_> {
             self.2,
             "--prefix",
             "dev/a",
-            "--encrypted",
-            "false",
             "--non-interactive",
         ];
         assert_eq!(
@@ -538,18 +533,18 @@ fn competition(svc: &service::Service, tmp: &Path, publish: impl FnOnce() -> Val
 // Keep the host and credential stores private to each CLI invocation.
 #[test]
 #[ignore = "LA03_CODEX 0.180.0, git"]
-fn git_sealed_batches() {
+fn git_batch_replay() {
     let (repo, url) = git::bare();
     let setup = ["setup", "--storage", "git", "--repository", &url];
     batches(
         &setup,
-        |m, args, kind, status| m.vault(args, kind, status),
+        |m, args, _kind, status| m.run(args, status.into()),
         || git::git(&repo.0, &["rev-parse", "main"]).into_bytes(),
     );
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0, MACARON_RUSTFS 1.0.7"]
-fn s3_sealed_batches() {
+fn s3_batch_replay() {
     let svc = service::Service::start();
     let setup = [
         "setup",
@@ -593,31 +588,24 @@ fn batches(
         let ticket = answer(&q, 0, choice);
         run(m, &[args, &["--confirm", &ticket]].concat(), kind, 0)
     };
-    let init = [setup, &["--encrypted", "true"]].concat();
+    let init = setup;
     let bind = |m: &Machine, p: &Value, kind: &str| {
         let result = confirm(
             m,
-            &[
-                "project",
-                "bind",
-                text(p),
-                m.root.to_str().unwrap(),
-                "--unlock",
-            ],
+            &["project", "bind", text(p), m.root.to_str().unwrap()],
             kind,
             "bind",
         );
         text(&result["data"]["syncId"]).to_string()
     };
-    let data = confirm(&a, &init, "create", "save")["data"].clone();
-    assert_eq!(data["encrypted"], true);
+    let data = confirm(&a, init, "create", "save")["data"].clone();
     let sync = bind(&a, &project, "password");
     let initial = head();
     for extra in [
         vec!["--project", "default"],
         vec!["--project", &sync, "--project", "default"],
     ] {
-        let args = [&["backup", "--unlock"][..], &extra].concat();
+        let args = [&["backup"][..], &extra].concat();
         let rejected = run(&a, &args, "password", 1);
         assert!(rejected.get("results").is_none());
         assert!(head() == initial);
@@ -626,12 +614,11 @@ fn batches(
     let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut host, 3, &id, "REMOTE_SEALED_BATCH");
     drop(host);
-    let backup = ["backup", "--project", &sync, "--unlock"];
+    let backup = ["backup", "--project", &sync];
     let token = answer(&run(&a, &backup, "password", 1), 0, "mask");
     let apply = [&backup[..], &["--confirm", &token]].concat();
     let saved = run(&a, &apply, "password", 0);
     let tip = head();
-    assert_eq!(saved["results"][0]["encrypted"], true);
     let journal = a
         .home
         .join(".macaron")
@@ -649,35 +636,9 @@ fn batches(
     assert_eq!(tip, head());
     let (b, server, target, _) = Machine::new(&tmp.0.join("destination"));
     drop(server);
-    run(
-        &b,
-        &[setup, &["--encrypted", "false"]].concat(),
-        "locked",
-        1,
-    );
-    assert_eq!(tip, head());
-    confirm(&b, &init, "recovery", "save");
+    confirm(&b, init, "recovery", "save");
     bind(&b, &target, "password");
-    let change = [setup, &["--credentials", "--vault-action", "change"]].concat();
-    run(&a, &change, "wrong", 1);
-    assert_eq!(tip, head());
-    std::thread::scope(|scope| {
-        let loser = scope.spawn(|| run(&b, &change, "race", 1));
-        let barrier = b.home.join("rotate");
-        for _ in 0..400 {
-            if barrier.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(barrier.exists());
-        run(&a, &change, "change", 0);
-        fs::remove_file(barrier).unwrap();
-        let error = loser.join().unwrap();
-        assert!(text(&error["error"]).contains("远端"));
-    });
-    let rotated = head();
-    assert_ne!(rotated, tip);
+    let rotated = tip;
     let url = responder();
     fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let restore = [
@@ -688,9 +649,7 @@ fn batches(
         &sync,
         a.root.to_str().unwrap(),
         b.root.to_str().unwrap(),
-        "--unlock",
     ];
-    run(&b, &restore, "password", 1);
     assert!(b.host_threads().is_empty());
     let disconnected = tmp.0.join("source-offline");
     fs::rename(&a.host, &disconnected).unwrap();
@@ -757,9 +716,8 @@ fn batches(
     assert_eq!(b.host_threads().len(), 1);
     let (c, server, third, _) = Machine::new(&tmp.0.join("reader"));
     drop(server);
-    let join = answer(&run(&c, &init, "changed", 1), 0, "save");
-    let accept = [&init[..], &["--confirm", &join]].concat();
-    run(&c, &accept, "password", 1);
+    let join = answer(&run(&c, init, "changed", 1), 0, "save");
+    let accept = [init, &["--confirm", &join]].concat();
     run(&c, &accept, "changed", 0);
     bind(&c, &third, "changed");
     let report = run(
@@ -772,7 +730,6 @@ fn batches(
             &sync,
             a.root.to_str().unwrap(),
             c.root.to_str().unwrap(),
-            "--unlock",
             "--dry-run",
         ],
         "changed",

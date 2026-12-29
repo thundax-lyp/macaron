@@ -27,24 +27,15 @@ const linuxOnly = 'readonly_mount_rejects_preview_and_confirmation_before_writes
 const children = new Map([
     ['publication::reopen', ['publication::synthetic_local']],
     [
-        prefix + 'encrypted::driver',
-        [
-            prefix + 'encrypted::encrypted_restart',
-            prefix + 'encrypted::sealed_default_batch',
-            prefix + 's3::git_sealed_batches',
-            prefix + 's3::proofs::git_remote_proofs',
-        ],
-    ],
-    [
         prefix + 's3::driver',
         [
             prefix + 's3::s3_restore',
-            prefix + 's3::s3_sealed_batches',
+            prefix + 's3::s3_batch_replay',
             prefix + 's3::proofs::s3_remote_proofs',
         ],
     ],
     [
-        'vault::tests::physical_reader',
+        'wire_tests::physical_reader',
         [prefix + 's3::proofs::git_remote_proofs', prefix + 's3::proofs::s3_remote_proofs'],
     ],
 ]);
@@ -54,10 +45,10 @@ const gitCases = new Set([
     'git_anonymous_probe',
     'unattended',
     prefix + 'git_media_project',
-    prefix + 's3::git_sealed_batches',
+    prefix + 's3::git_batch_replay',
     prefix + 's3::proofs::git_remote_proofs',
 ]);
-const browserCases = new Set(['chromium', 'encrypted_page', 's3_handoff']);
+const browserCases = new Set(['chromium', 's3_handoff']);
 function group(name) {
     if (gitCases.has(name) || name.startsWith('git::') || name.startsWith(prefix + 'git::'))
         return 'git';
@@ -162,7 +153,7 @@ try {
             cases.set(name, artifact);
         }
     }
-    env.MACARON_REL02_READER = cases.get('vault::tests::physical_reader').executable;
+    env.MACARON_REL02_READER = cases.get('wire_tests::physical_reader').executable;
     env.K10_SERVER = cases.get('owned_service').executable;
     const scope = backend ?? (requested.size ? 'all' : 'local');
     const inScope = (name) => scope === 'all' || group(name) === scope;

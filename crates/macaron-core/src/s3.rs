@@ -525,12 +525,11 @@ impl Store {
     pub fn device(&self, id: Uuid) -> Result<(Local, fs::File)> {
         Ok((self.extract(&id.to_string())?, lock(&self.view)?))
     }
-    pub fn snapshot(&self, id: &str, codec: Option<&crate::vault::Codec>) -> Option<Local> {
+    pub fn snapshot(&self, id: &str) -> Option<Local> {
         let key = format!(
             "obj-{}",
             hash(json!({"Named":format!("published-v1:{id}")}).to_string())
         );
-        let key = codec.map_or_else(|| key.clone(), |c| c.address(&key));
         let mut found = self
             .files
             .keys()
@@ -542,10 +541,7 @@ impl Store {
         }
         let local = self.extract(scope).ok()?;
         let raw = fs::read(self.view.join(&key)).ok()?;
-        let bytes = match codec {
-            Some(c) => c.decode(&key, &raw).ok()?,
-            None => raw,
-        };
+        let bytes = raw;
         let proof: Value = serde_json::from_slice(&bytes).ok()?;
         (proof["version"]["device"] == scope).then_some(local)
     }

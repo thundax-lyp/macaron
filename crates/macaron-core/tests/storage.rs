@@ -14,9 +14,9 @@ fn cfg_01_02_probe() {
     assert_eq!(empty.is_empty(), Ok(true));
     assert_eq!(empty.object_count(), Ok(0));
     assert_eq!(empty.read_ref("head"), Err(Missing));
-    let marker = Key::Named("encrypted".into());
+    let marker = Key::Named("marker".into());
     assert_eq!(empty.get(&marker), Err(Missing));
-    for name in ["encrypted", "unknown"] {
+    for name in ["marker", "unknown"] {
         let (mut store, key) = sample(name);
         assert_eq!(store.is_empty(), Ok(false));
         if name == "unknown" {
@@ -48,7 +48,7 @@ fn cfg_01_02_probe() {
 
 #[test]
 fn competing_snapshots_and_lost_receipt() {
-    let (mut store, key) = sample("encrypted");
+    let (mut store, key) = sample("marker");
     let next = Key::Named("next".into());
     assert_eq!(store.compare_exchange("head", None, &next), Err(Missing));
     store.compare_exchange("head", None, &key).unwrap();
