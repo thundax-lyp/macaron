@@ -1032,7 +1032,22 @@ impl Restore<'_> {
                             || saved["replica"] != json!(self.replica.root)
                             || succession::verified_side(&dir, &saved["association"]).is_none()
                     }
-                    Ok(_) => read_setup(&intent.with_extension("ready")).is_err(),
+                    Ok(saved) if saved.is_array() => {
+                        read_setup(&intent.with_extension("ready")).is_err()
+                    }
+                    Ok(saved) => {
+                        saved["association"][0] != selected[1]
+                            || saved["association"][1] != grant["binding"]
+                            || saved["association"][4] != self.replica.thread
+                            || succession::receipt(
+                                &intent,
+                                &saved,
+                                true,
+                                &key,
+                                self.replica.snapshot,
+                            )
+                            .is_none()
+                    }
                     Err(_) => {
                         ["", "scope", "created", "ready", "handed"]
                             .iter()

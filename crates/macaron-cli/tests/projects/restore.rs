@@ -4537,7 +4537,8 @@ fn syn04_exchange() {
         }
         m.run(&cmd, 0)["data"].clone()
     };
-    let tb = restore(&b, &a, &sa, &base, &ta)["targetThreadId"].clone();
+    let initial = restore(&b, &a, &sa, &base, &ta);
+    let tb = initial["targetThreadId"].clone();
     let append = |m: &Machine, p: &Value, t: &Value, msg: &str| {
         let mut s = m.start();
         let r = rpc(
@@ -4953,7 +4954,8 @@ fn syn04_exchange() {
         assert_eq!(same["sideVersions"].as_array().unwrap().len(), 3);
         assert_eq!(ids, a.host_threads());
     }
-    fs::remove_dir_all(&external).unwrap();
+    let disconnected = temp.0.join("disconnected");
+    fs::rename(&external, &disconnected).unwrap();
     read_old(0);
     change("--revoke-device");
     read_old(1);
@@ -4989,6 +4991,77 @@ fn syn04_exchange() {
     assert_eq!(revoked["data"]["frozen"], false);
     assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
+    // A missing earlier manifest must not hide the later received version.
+    let (first_manifest, _) = files(&dir.join("received"))
+        .into_iter()
+        .find(|(_, raw)| {
+            serde_json::from_slice::<Value>(raw).is_ok_and(|v| v[0]["version"]["snapshot"] == b1)
+        })
+        .unwrap();
+    let later = dir.join(format!("restore-{}", text(&replay["operationId"])));
+    let handed = b
+        .home
+        .join(".macaron")
+        .join(format!("restore-{}.handed", text(&initial["operationId"])));
+    for (m, id, snap, missing) in [
+        (
+            &a,
+            &tb,
+            &b2,
+            vec![first_manifest, later.clone(), later.with_extension("scope")],
+        ),
+        (&b, &ta, &base, vec![handed]),
+    ] {
+        let args = [
+            "restore",
+            "--snapshot",
+            text(snap),
+            "--thread",
+            text(id),
+            "--replica",
+            external.to_str().unwrap(),
+        ];
+        let originals = missing
+            .iter()
+            .map(|p| fs::read(p).unwrap())
+            .collect::<Vec<_>>();
+        for path in &missing {
+            fs::remove_file(path).unwrap();
+        }
+        let result = m.confirm(&args, "revoke");
+        assert_eq!(result["data"]["frozen"], true);
+        assert_eq!(result["data"]["readGranted"], false);
+        fs::rename(&disconnected, &external).unwrap();
+        let state = macaron_state(m.home.join(".macaron"), false);
+        let paused = m.run(&args, 1);
+        if snap == &base {
+            assert_eq!(paused["data"]["newThread"], false);
+            assert!(!missing[0].exists());
+        } else {
+            assert_eq!(paused["data"]["frozen"], true);
+        }
+        assert!(state == macaron_state(m.home.join(".macaron"), false));
+        for (path, bytes) in missing.iter().zip(originals) {
+            fs::write(path, bytes).unwrap();
+            mode(path, 0o600);
+        }
+
+        m.run(
+            &[
+                "thread",
+                "read",
+                text(id),
+                "--snapshot",
+                text(snap),
+                "--replica",
+                external.to_str().unwrap(),
+            ],
+            1,
+        );
+        fs::rename(&external, &disconnected).unwrap();
+    }
+
+    fs::remove_dir_all(&disconnected).unwrap();
     append(&a, &ap, &ta, "A_RESTART");
     append(&b, &bp, &tb, "B_RESTART");
     for (m, id, expected, other) in [

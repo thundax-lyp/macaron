@@ -576,9 +576,28 @@ pub(super) fn received_version(dir: &Path, proof: &Completion, thread: &str) -> 
         return false;
     };
     let base = series(&proof.version.dataset, thread);
-    for slot in 0.. {
+    // Count verified registrations, never a slot number supplied by a record.
+    let prefix = format!("confirmation-series-{base}-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let count = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
+                return false;
+            };
+            id.len() == 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && read_setup(&entry.path()).is_ok_and(|v| v == id)
+        })
+        .count();
+    for slot in 0..count {
         let Ok(raw) = store.get(&received_key(&base, slot)) else {
-            break;
+            continue;
         };
         if decode::<(Completion, ProjectInfo, Member)>(&raw)
             .is_ok_and(|(saved, _, member)| member.thread == thread && json!(saved) == json!(proof))
