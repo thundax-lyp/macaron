@@ -398,7 +398,7 @@ impl Sync<'_> {
                 .iter()
                 .map(|r| &r.event)
                 .eq(history.entries.iter().flatten())
-                || thread_info(history)? != m.info
+                || thread_info(history).ok()? != m.info
                 || history.metadata["cwd"] != m.original.as_ref()?.cwd
             {
                 return incomplete(report, "verificationFailed");

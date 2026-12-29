@@ -499,19 +499,11 @@ fn attachments<T: Transport>(client: &Client<T>, p: &Project) -> Option<BTreeSet
     }
     Some(blocked)
 }
-fn thread_info(h: &History) -> Option<ThreadInfo> {
-    Some(ThreadInfo {
-        name: field(&h.metadata, "name").ok()?,
-        title: field(&h.metadata, "title").ok()?,
-        archived: h.archived,
-        turns: Some(turns(h).ok()?),
-    })
-}
 fn observed(p: &Project) -> Option<BTreeMap<String, [u8; 32]>> {
     let mut local = BTreeMap::new();
     for h in &p.threads {
         let id = h.metadata["id"].as_str()?;
-        let info = thread_info(h)?;
+        let info = thread_info(h).ok()?;
         let digest = signature(&info, h.entries.iter().flatten().collect())?;
         if !clean(id) || local.insert(id.into(), digest).is_some() {
             return None;
