@@ -1012,7 +1012,6 @@ impl Restore<'_> {
                 let intent = dir.join(format!("restore-{key}"));
                 // Only revocation may use a stranded scope after loss of the replica.
                 let orphan = grant["root"][0] == json!(self.replica.root)
-                    && absent(&intent).unwrap_or(false)
                     && absent(self.replica.root).unwrap_or(false)
                     && read_setup(&intent.with_extension("scope")).ok()
                         == Some(json!([proof.version, self.replica.thread]));

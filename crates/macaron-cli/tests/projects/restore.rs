@@ -4857,7 +4857,7 @@ fn syn04_exchange() {
     assert_eq!(revoked["data"]["frozen"], false);
     assert_eq!(revoked["data"]["readGranted"], false);
     read_old(1);
-    for (missing, offline) in [(false, false), (true, false), (true, true)] {
+    for (missing, offline) in [(false, false), (true, false), (true, true), (false, true)] {
         restore(&a, &b, text(&sb), &b1, &tb);
         let original = fs::read(&record).unwrap();
         let mut broken: Value = serde_json::from_slice(&original).unwrap();
@@ -4865,6 +4865,8 @@ fn syn04_exchange() {
         if missing {
             fs::remove_file(&record).unwrap();
             assert!(record.with_extension("scope").exists());
+        } else if offline {
+            fs::write(&record, b"{").unwrap();
         } else {
             fs::write(&record, broken.to_string()).unwrap();
         }
