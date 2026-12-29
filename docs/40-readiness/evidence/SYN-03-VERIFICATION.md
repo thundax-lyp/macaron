@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-仅验证 macOS 明文 Local 开发预览。[首轮记录](#开发验证)及[最新复验](#首次同步整合)不改变正式验收状态。
+仅验证 macOS 明文 Local 开发预览。[首轮记录](#开发验证)及[最新复验](#拒绝读回)不改变正式验收状态。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -110,3 +110,12 @@ SYN-03-02 沿用第 2 轮环境和命令，专项 4 通过、0 失败、93 过�
 沿用第 2 轮 macOS 隔离条件，在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored qry03:: sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。首轮 41 通过、1 失败、67 过滤。project_plan 在 restore.rs 第 1657 行受限来源预览返回 None。未改代码，改用 `cargo test -p macaron-cli --test projects -- --ignored --exact offline::restore::project_plan --test-threads=1`，1 通过、108 过滤。重新执行原组合，42 通过、0 失败、67 过滤。首次失败原因未确认，保留为复现风险。
 
 四项候选预览均通过，含新 Sync 令牌拒绝、双成员逐项来源与固定旧版读回、混合快照、部分批次及配置和存储不变对照。组合同时覆盖 #91 检索、#92 首次同步及原有项目恢复。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，269 通过、0 失败、123 忽略，5 个零测试目标同第 2 轮。未验证候选选主和执行，正式验收状态不变。
+
+<a id="拒绝读回"></a>
+## 9. 2026-12-29 非法来源拒绝读回
+
+静态复审 cc914d2 至 cfd91e7 的 13 个文件，未发现新增实现缺陷，指出 CLI 仅断言退出 1 无法区分拒绝与部分预览。本轮仅加强断言并更新证据。沿用第 8 轮基线和摘要命令，Rust 差异摘要 `2d9f00f544b4951919916564dee8ccd19791a7ed`，生产 388 行、测试 562 行，较原分项少 72 行、多 72 行，总计 950/950。
+
+SYN-03-02、SEL-03-03 同第 2 轮环境及专项命令，4 通过、0 失败、105 过滤。versions 中混入未授权设备、固定未授权快照、显式指定已排除设备、撤权后固定旧快照，四项均退出 1 且 data 为空，无候选、来源引用或默认范围回退。原有逐文件只读对照均通过。生产代码未变，沿用第 8 轮跨模块组合证据。
+
+根目录 pnpm check:rust 和 pnpm build:rust 通过。pnpm test:rust 首次执行到 web.rs 第 48 行出现 AddrInUse，累计 18 通过、1 失败、2 忽略、1 个零测试目标，退出 101。隔离环境下在 crates 执行 `cargo test --locked -p macaron-app-server --test web independent_lifetimes_and_rebind`，1 通过、4 过滤。未改代码重跑 pnpm test:rust，退出 0，269 通过、0 失败、123 忽略、5 个零测试目标同第 2 轮。正式验收缺口不变。

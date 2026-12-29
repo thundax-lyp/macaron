@@ -2,7 +2,7 @@
 
 按需求编号查阅产品实测记录。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
-[SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)，选主与执行待验证。
+[SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)及[拒绝读回](SYN-03-VERIFICATION.md#拒绝读回)，选主与执行待验证。
 
 [Local 首次同步](SYN-01-VERIFICATION.md#first-local) · SYN-01-01、SYN-01-03、REL-02-01、SEC-02-04、SEC-03-01，macOS 开发验证，含批次首发库加入对照及[接收前未决批次和部分重试](SYN-01-VERIFICATION.md#receive-retry)。 见[同版原文与独立接收对照](SYN-01-VERIFICATION.md#same-version)。 [整合 #91 后复验](SYN-01-VERIFICATION.md#qry-integration)。 [双方读回](SYN-01-VERIFICATION.md#both-readbacks)。 [PR #92 来源与名称保护](SYN-01-VERIFICATION.md#pr92-scope)。 [正式同步来源范围](SYN-01-VERIFICATION.md#result-sources)。
 

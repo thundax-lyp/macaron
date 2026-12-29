@@ -152,8 +152,9 @@ fn versions() {
     let initial = candidates(&a, &[], 0);
     assert!(!initial.to_string().contains(&ids[3]));
     assert!(!initial.to_string().contains(&snaps[3]));
-    candidates(&a, &["--from", &ids[0], "--from", &ids[3]], 1);
-    candidates(&a, &["--snapshot", &snaps[3]], 1);
+    let denied = |args: &[&str]| assert!(candidates(&a, args, 1).is_null());
+    denied(&["--from", &ids[0], "--from", &ids[3]]);
+    denied(&["--snapshot", &snaps[3]]);
     grant(3);
     let all = candidates(&a, &[], 0);
     let mut args = vec!["--project", x.as_str()];
@@ -214,7 +215,7 @@ fn versions() {
     assert!(objects == files(&a.store));
     a.confirm(&["setup", "--exclude-device", &ids[3]], "save");
     assert_eq!(w.call(METHOD, json!({}))["data"], initial);
-    candidates(&a, &["--from", &ids[3]], 1);
+    denied(&["--from", &ids[3]]);
     let fixed = candidates(&a, &["--snapshot", &snaps[3]], 0);
     assert_eq!(fixed["snapshots"].as_array().unwrap().len(), 1);
     assert_eq!(fixed["snapshots"][0]["snapshotId"], snaps[3]);
@@ -227,7 +228,7 @@ fn versions() {
         false
     );
     a.confirm(&["setup", "--revoke-device", &ids[3]], "save");
-    candidates(&a, &["--snapshot", &snaps[3]], 1);
+    denied(&["--snapshot", &snaps[3]]);
     assert_eq!(w.call(METHOD, json!({"sourceDeviceIds":[ids[3]]})), false);
     assert_eq!(w.call(METHOD, json!({"snapshot":snaps[3]})), false);
     grant(5);
