@@ -18,6 +18,13 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
     };
     let _lock = try_directory_lock(&dir, mode).ok_or("无法锁定本机配置。")?;
     let mut result = match req.command {
+        "restore" if dry => sources::candidates::preview(
+            &dir,
+            &crate::codex_home(&home),
+            opts.get("project").map(Vec::as_slice),
+            opts.get("from").map(Vec::as_slice),
+            opts.get("snapshot").map(|v| v[0]),
+        ),
         "sync" if dry => sources::preview(
             &dir,
             &crate::codex_home(&home),
@@ -79,7 +86,12 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
         println!("{result}");
     } else {
         let data = &result["data"];
-        if req.command == "sync" {
+        if req.command == "restore" {
+            println!(
+                "只读恢复候选，完整性 {}，未选择或写入。项目 {}",
+                data["complete"], data["projects"]
+            );
+        } else if req.command == "sync" {
             if data["actions"][0]["reason"] == "sourceMismatch" {
                 println!("同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。");
                 for failure in data["actions"].as_array().into_iter().flatten().skip(1) {

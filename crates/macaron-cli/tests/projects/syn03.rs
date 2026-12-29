@@ -1,0 +1,403 @@
+use macaron_core::{
+    assets::{Position, ReadFailure, Uploads},
+    backup,
+    capture::{History, Project, Verification, SOURCES},
+    identity::Device,
+    local::Local,
+    review_a::Decision,
+};
+struct Empty;
+impl Uploads for Empty {
+    fn authorized(&self, _: &Position, _: &str) -> bool {
+        false
+    }
+    fn read(&mut self, _: &Position, _: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
+        unreachable!()
+    }
+}
+use super::*;
+const METHOD: &str = "RestoreCandidates";
+fn candidates(m: &Machine, args: &[&str], code: i32) -> Value {
+    let before = macaron_state(config(m), false);
+    let objects = files(&m.store);
+    let r = m.run(
+        &[&["restore", "--dry-run", "--candidates"][..], args].concat(),
+        code,
+    );
+    assert!(before == macaron_state(config(m), false));
+    assert!(objects == files(&m.store));
+    assert!(!r.to_string().contains("QRY_SECRET"));
+    assert!(r.get("confirmations").is_none());
+    r["data"].clone()
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn versions() {
+    let tmp = Temp(rpc_temp());
+    let (a, s, p, x) = Machine::new(&tmp.0.join("a"));
+    drop(s);
+    let policy = Policy::load(&config(&a)).unwrap();
+    let mut ids = vec![];
+    let mut snaps = vec![];
+    let mut receipt = vec![];
+    for (i, word) in [
+        "QRY_SECRET A",
+        "QRY_SECRET B",
+        "QRY_SECRET D",
+        "QRY_SECRET B",
+        "QRY_SECRET LARGE",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let branch = tmp.0.join(format!("branch{i}"));
+        private_dir(&branch);
+        let identity = tmp.0.join(format!("identity{i}"));
+        private_dir(&identity);
+        let d = Device::initialize(Local::open(identity).unwrap()).unwrap();
+        let native = &p;
+        let root = &a.root;
+        let prior = None;
+        let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let large = (0..270).map(|n| format!("member-{n}")).collect::<Vec<_>>();
+        let members = if i == 4 {
+            large.iter().map(String::as_str).collect::<Vec<_>>()
+        } else {
+            vec!["a", "b"]
+        };
+        let sample=Project{metadata:json!({"id":native,"roots":[root]}), requested_sources:SOURCES,threads:members.iter().map(|id|{
+ let item=json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word},{"type":"image","url":format!("data:image/png;base64,{png}")}]});
+ History{raw_entries:None,verification:Verification::BidirectionalPages,archived:Some(false),metadata:json!({"id":id,"projectId":native,"cwd":root}),turns:vec![json!({"id":"t","status":"completed","items":[item]})],entries:vec![vec![json!({"turnId":"t","item":item})]]}
+ }).collect()};
+        let req = backup::Request {
+            scope: backup::Scope {
+                dataset: policy.dataset(),
+                device: d.source().id(),
+                sync_id: &x,
+                native_project: text(native),
+                threads: &members,
+            },
+            device: &d,
+            destination: "synthetic",
+            comparison_key: &[17 + i as u8; 32],
+            snapshot: Uuid::new_v4(),
+            expected: prior,
+        };
+        let version = backup::publish(
+            &mut Local::open(&branch).unwrap(),
+            req,
+            &sample,
+            &mut Empty,
+            |_| true,
+            |_| Decision::Confirm,
+        )
+        .unwrap()
+        .version
+        .unwrap();
+        // Low-level synthetic publications need the formal completion record.
+        use macaron_core::{
+            objects::ObjectRef,
+            storage::{Key, ObjectStore},
+        };
+        let mut store = Local::open(&branch).unwrap();
+        let hash = ObjectRef::seal(policy.dataset().as_bytes())
+            .sha256
+            .map(|b| format!("{b:02x}"))
+            .concat();
+        let name = format!("device:{}:{hash}", d.source().id());
+        let head = store.read_ref(&name).unwrap();
+        let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
+        if i == 0 {
+            let m: Value =
+                serde_json::from_slice(&store.get(&version.manifest.key()).unwrap()).unwrap();
+            let r: ObjectRef = serde_json::from_value(m["members"][0]["receipt"].clone()).unwrap();
+            receipt = store.get(&r.key()).unwrap();
+        }
+        let snap = version.snapshot.clone();
+        let marker =
+            json!({"version":version,"generation":1,"catalog":catalog,"sync":x,"native":native});
+        store
+            .put(
+                &Key::Named(format!("published-v1:{snap}")),
+                &serde_json::to_vec(&marker).unwrap(),
+            )
+            .unwrap();
+        for (file, data) in files(&branch) {
+            let path = a.store.join(file.file_name().unwrap());
+            if !path.exists()
+                || path
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("ref-")
+            {
+                fs::write(&path, data).unwrap();
+                mode(&path, 0o600)
+            }
+        }
+        ids.push(d.source().id().to_string());
+        snaps.push(snap);
+    }
+    let grant = |i: usize| {
+        a.confirm(&["setup", "--authorize-device", &ids[i]], "save");
+    };
+    for i in 0..3 {
+        grant(i)
+    }
+    let initial = candidates(&a, &[], 0);
+    assert!(!initial.to_string().contains(&ids[3]));
+    assert!(!initial.to_string().contains(&snaps[3]));
+    candidates(&a, &["--from", &ids[0], "--from", &ids[3]], 1);
+    candidates(&a, &["--snapshot", &snaps[3]], 1);
+    grant(3);
+    let all = candidates(&a, &[], 0);
+    let args = [
+        "--from",
+        &ids[3],
+        "--from",
+        &ids[2],
+        "--from",
+        &ids[1],
+        "--from",
+        &ids[0],
+        "--from",
+        &ids[1],
+        "--project",
+        &x,
+    ];
+    assert_eq!(all, candidates(&a, &args, 0));
+    assert_eq!(all["complete"], true);
+    let rows = all["projects"][0]["threads"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["choiceRequired"], true);
+        let versions = row["versions"].as_array().unwrap();
+        assert_eq!(versions.len(), 3);
+        for i in 0..4 {
+            let matches = versions
+                .iter()
+                .filter(|v| {
+                    v["locations"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!({"projectId":x,"source":ids[i],"snapshotId":snaps[i]}))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(
+                matches[0]["locations"].as_array().unwrap().len(),
+                if i % 2 == 1 { 2 } else { 1 }
+            );
+        }
+    }
+    for access in [
+        Access::Read,
+        Access::Both,
+        Access::Publish,
+        Access::Sources,
+        Access::SyncPreview,
+    ] {
+        let mut old = wire(&a, &a.store, &x, access);
+        assert!(old.call(METHOD, json!({})).is_null());
+        old.finish();
+    }
+    let mut w = wire(&a, &a.store, &x, Access::RestoreCandidates);
+    let before = macaron_state(config(&a), false);
+    let objects = files(&a.store);
+    assert_eq!(w.call(METHOD, json!({}))["data"], all);
+    for bad in [
+        json!({"project":"default"}),
+        json!({"sourceDeviceIds":[]}),
+        json!({"sourceDeviceIds":null}),
+        json!({"sourceDeviceIds":[ids[0],Uuid::new_v4()]}),
+        json!({"confirm":"yes"}),
+    ] {
+        assert_eq!(w.call(METHOD, bad), false);
+    }
+    assert!(before == macaron_state(config(&a), false));
+    assert!(objects == files(&a.store));
+    a.confirm(&["setup", "--exclude-device", &ids[3]], "save");
+    assert_eq!(w.call(METHOD, json!({}))["data"], initial);
+    candidates(&a, &["--from", &ids[3]], 1);
+    let fixed = candidates(&a, &["--snapshot", &snaps[3]], 0);
+    assert_eq!(fixed["snapshots"].as_array().unwrap().len(), 1);
+    assert_eq!(fixed["snapshots"][0]["snapshotId"], snaps[3]);
+    assert_eq!(w.call(METHOD, json!({"snapshot":snaps[3]}))["data"], fixed);
+    assert_eq!(
+        w.call(
+            METHOD,
+            json!({"snapshot":snaps[3],"sourceDeviceIds":[ids[0]]})
+        ),
+        false
+    );
+    a.confirm(&["setup", "--revoke-device", &ids[3]], "save");
+    candidates(&a, &["--snapshot", &snaps[3]], 1);
+    assert_eq!(w.call(METHOD, json!({"sourceDeviceIds":[ids[3]]})), false);
+    assert_eq!(w.call(METHOD, json!({"snapshot":snaps[3]})), false);
+    grant(4);
+    let large = candidates(&a, &["--from", &ids[4]], 0);
+    assert!(large.to_string().len() > 65536);
+    assert_eq!(w.call(METHOD, json!({"sourceDeviceIds":[ids[4]]})), false);
+    let broken = objects
+        .iter()
+        .find(|(_, bytes)| **bytes == receipt)
+        .unwrap()
+        .0;
+    fs::remove_file(broken).unwrap();
+    let partial = candidates(&a, &["--from", &ids[0]], 1);
+    assert_eq!(partial["complete"], false);
+    assert_eq!(
+        partial["projects"][0]["threads"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        w.call(METHOD, json!({"sourceDeviceIds":[ids[0]]}))["data"],
+        partial
+    );
+    assert!(w.call("RestorePreview", json!({})).is_null());
+    w.finish();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn projects() {
+    let tmp = Temp(rpc_temp());
+    let (b, mut host, p, x) = Machine::new(&tmp.0.join("b"));
+    let y = String::from("default");
+    // Independent blank copies of the same Local dataset for batch writers.
+    let peers = [tmp.0.join("cstore"), tmp.0.join("dstore")];
+    for root in &peers {
+        private_dir(root);
+        for (path, bytes) in files(&b.store) {
+            let dest = root.join(path.file_name().unwrap());
+            fs::write(&dest, bytes).unwrap();
+            mode(&dest, 0o600);
+        }
+    }
+    let one = scope::add(&mut host, 10, &b.root, &p);
+    let two = scope::add(&mut host, 20, &b.root, &Value::Null);
+    drop(host);
+    let first = b.confirm(
+        &[
+            "backup",
+            "--project",
+            &x,
+            "--project",
+            &y,
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let bid = list(&b)["device"].clone();
+    let (c, mut host, r, _) = Machine::new(&tmp.0.join("c"));
+    let z = join(&c, &peers[0], &r);
+    let three = scope::add(&mut host, 10, &c.root, &Value::Null);
+    let four = scope::add(&mut host, 20, &c.root, &r);
+    drop(host);
+    c.confirm(
+        &[
+            "backup",
+            "--project",
+            &y,
+            "--project",
+            &z,
+            "--redaction",
+            "original",
+        ],
+        "original",
+    );
+    let cid = list(&c)["device"].clone();
+    let (d, last, five) = publish(&tmp.0.join("d"), Some(&peers[1]));
+    for root in &peers {
+        for (path, bytes) in files(root) {
+            let dest = b.store.join(path.file_name().unwrap());
+            if !dest.exists() {
+                fs::write(&dest, bytes).unwrap();
+                mode(&dest, 0o600);
+            }
+        }
+    }
+    let did = list(&d)["device"].clone();
+    let (mut a, host, _, _) = Machine::new(&tmp.0.join("a"));
+    drop(host);
+    a.configure(&b.store);
+    a.store = b.store.clone();
+    a.confirm(
+        &[
+            "setup",
+            "--authorize-device",
+            text(&bid),
+            "--authorize-device",
+            text(&cid),
+            "--authorize-device",
+            text(&did),
+        ],
+        "save",
+    );
+    let all = candidates(&a, &[], 0);
+    let projects = all["projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 4);
+    for (project, expected) in [
+        (&x, vec![one]),
+        (&y, vec![two, three]),
+        (&z, vec![four]),
+        (&last, vec![five]),
+    ] {
+        let rows = projects
+            .iter()
+            .find(|v| v["projectId"] == *project)
+            .unwrap()["threads"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for id in expected {
+            assert!(rows.iter().any(|row| row["threadId"] == id))
+        }
+    }
+    let limited = candidates(
+        &a,
+        &[
+            "--project",
+            &y,
+            "--from",
+            text(&cid),
+            "--from",
+            text(&bid),
+            "--from",
+            text(&cid),
+        ],
+        0,
+    );
+    assert_eq!(limited["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        limited["projects"][0]["threads"].as_array().unwrap().len(),
+        2
+    );
+    let batch = candidates(&a, &["--snapshot", text(&first["data"]["batchId"])], 0);
+    assert_eq!(batch["projects"].as_array().unwrap().len(), 2);
+    assert!(batch["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["source"] == bid));
+    let before = files(&b.store);
+    let (path, _) = before
+        .iter()
+        .find(|(p, v)| {
+            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                && String::from_utf8_lossy(v).contains(text(&did))
+        })
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(candidates(&a, &[], 1).is_null());
+    assert_eq!(
+        candidates(
+            &a,
+            &["--project", &y, "--from", text(&bid), "--from", text(&cid)],
+            0
+        ),
+        limited
+    );
+}

@@ -1,5 +1,6 @@
 //! Local installation policy. Repository references are discovery hints only.
 //! Callers hold the configuration directory lock through result delivery.
+pub mod candidates;
 use super::*;
 use crate::{
     binding::Settings,
@@ -317,13 +318,16 @@ fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directo
     let head = store.read_ref(&reference(policy.dataset(), id)).ok()?;
     directory::preview(store, policy.dataset(), id, &head).ok()
 }
-fn resolve(policy: &Policy, store: &Local, from: Option<&[&str]>) -> Option<Devices> {
-    let eligible: Devices = policy
+fn resolve(policy: &Policy, store: &Local, from: Option<&[&str]>, own: bool) -> Option<Devices> {
+    let mut eligible: Devices = policy
         .state
         .authorized
         .difference(&policy.state.excluded)
         .copied()
         .collect();
+    if own {
+        eligible.insert(policy.own);
+    }
     let Some(list) = from else {
         return Some(eligible);
     };
@@ -337,6 +341,14 @@ fn resolve(policy: &Policy, store: &Local, from: Option<&[&str]>) -> Option<Devi
         } else {
             let mut matches = Devices::new();
             for &id in &eligible {
+                if id == policy.own
+                    && matches!(
+                        store.read_ref(&reference(policy.dataset(), id)),
+                        Err(Storage::Missing)
+                    )
+                {
+                    continue;
+                }
                 let d = branch(store, policy, id)?;
                 for c in d.projects {
                     let s = load(store, &c.scope(policy.dataset(), id), c.versions.last()?).ok()?;
@@ -770,7 +782,7 @@ pub fn preview<T: Transport>(
     let store = Local::repository(policy.root()?, dir)?;
     // Discovery only populates pending candidates. Check every selected UUID independently.
     let known = policy.discovered(&store);
-    let selected = resolve(&policy, &store, from)?;
+    let selected = resolve(&policy, &store, from, false)?;
     let mut plan = Plan {
         store: &store,
         policy: &policy,

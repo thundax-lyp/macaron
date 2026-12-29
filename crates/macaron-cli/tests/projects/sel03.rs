@@ -1674,3 +1674,6 @@ fn source_switch_with_unavailable_peer() {
         assert!(threads == (a.host_threads(), alternate.host_threads(), b.host_threads()));
     }
 }
+
+#[path = "syn03.rs"]
+mod syn03;
