@@ -935,25 +935,6 @@ fn initial_images() {
             .map(|r| r["id"].clone())
             .collect::<Vec<_>>()
     };
-    let before = files(&a.store);
-    let blob = before.iter().find(|(_, v)| **v == raw).unwrap().0;
-    let permit = answer(&b.run(&cmd, 1), 0, "restore");
-    let apply = [&cmd[..], &["--confirm", &permit]].concat();
-    fs::write(blob, b"broken").unwrap();
-    b.run(&apply, 1);
-    assert!(targets().is_empty());
-    fs::write(blob, &raw).unwrap();
-    b.confirm(&["setup", "--revoke-device", text(&device)], "save");
-    b.run(&apply, 1);
-    assert!(targets().is_empty());
-    assert!(before == files(&a.store));
-    authorize();
-    let permit = answer(&b.run(&cmd, 1), 0, "restore");
-    let received = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
-    let row = &received["results"][0];
-    assert_eq!(row["prepared"], true);
-    verify_created(&b, row);
-    let target = &row["targetThreadId"];
     let path = config(&b).join("identity");
     let identity = Local::open(&path).unwrap();
     let namespace = |m: &Machine| {
@@ -975,6 +956,42 @@ fn initial_images() {
             })
             .collect::<Vec<_>>()
     };
+    let rejected = || {
+        assert!(targets().is_empty());
+        assert!(baselines().is_empty());
+        // The intent owns the attachment key. No intent, creation or handoff
+        // receipt may exist after a failed authorization or media check.
+        for entry in fs::read_dir(config(&b)).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name = name.to_str().unwrap();
+            assert!(
+                !name.starts_with("restore-")
+                    && !name.ends_with(".created")
+                    && !name.ends_with(".handed")
+                    && !name.ends_with(".ready")
+            );
+        }
+    };
+    let before = files(&a.store);
+    let blob = before.iter().find(|(_, v)| **v == raw).unwrap().0;
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let apply = [&cmd[..], &["--confirm", &permit]].concat();
+    fs::write(blob, b"broken").unwrap();
+    b.run(&apply, 1);
+    rejected();
+    fs::write(blob, &raw).unwrap();
+    b.confirm(&["setup", "--revoke-device", text(&device)], "save");
+    b.run(&apply, 1);
+    rejected();
+    assert!(before == files(&a.store));
+    authorize();
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let received = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    let row = &received["results"][0];
+    assert_eq!(row["prepared"], true);
+    verify_created(&b, row);
+    let target = &row["targetThreadId"];
     assert!(baselines().is_empty());
     let read = |m: &Machine, t: &Value| {
         rpc(
@@ -1082,6 +1099,14 @@ fn initial_images() {
     // Probe only the outgoing request, never infer model behavior from fixture replies.
     // Disconnect the shared store and restart the official host before resuming.
     fs::rename(&a.store, tmp.0.join("offline")).unwrap();
+    let listed = targets();
+    assert!(listed.iter().all(|t| t == target));
+    let offline = read(&b, target);
+    assert_eq!(offline["id"], *target);
+    assert_eq!(offline["projectId"], p);
+    assert_eq!(offline["cwd"], json!(b.root));
+    assert_eq!(offline["turns"], json!([]));
+    verify_created(&b, row);
     let (tx, rx) = std::sync::mpsc::channel();
     let endpoint = observed_fixture(false, Some(tx));
     let mut host = b.start();
@@ -1094,6 +1119,15 @@ fn initial_images() {
     assert_eq!(resumed["thread"]["id"], *target);
     assert_eq!(resumed["thread"]["cwd"], json!(b.root));
     assert_eq!(resumed["thread"]["turns"], json!([]));
+    assert_eq!(resumed["thread"]["projectId"], offline["projectId"]);
+    let after = targets();
+    assert!(after.iter().all(|t| t == target));
+    eprintln!(
+        "offline listed before={} after={}",
+        listed.len(),
+        after.len()
+    );
+    assert_eq!(read(&b, target)["turns"], offline["turns"]);
     turn(&mut host, 82, target, "B_PROBE");
     let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
     let input = request["input"].as_array().unwrap();

@@ -203,3 +203,15 @@ pnpm check:repo 初次报告旧目录 packages/macaron-app 未登记，核对仅
 13:44:30.175–13:44:50.316 CST 补跑同摘要单线程 4 项，测试程序 20.02 s，4 通过、0 失败、104 过滤。外部时间戳包围进程，含计时命令开销。启动前负载 2.55，CPU 空闲 70.50%→71.42%，已用 15 GiB，压缩 5668→5851 MiB。约 0.5 秒采到 B 的 projects 与 macaron，未采到 C 原构建目录下的 archive，不能仅以计划同时启动认定重叠。
 
 对照后 13:46 CST 在根目录恢复默认并发运行 pnpm test:rust，退出 0，工作区 274 通过、0 失败、122 忽略，CLI main、Web Server lib 及四个 Doc-tests 零测试。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过。未复现前述失败，未确定根因。未运行全量扩展或 GitHub CI。
+
+<a id="receive-pre-resume"></a>
+## 11. 2026-12-30 SYN-01-02 自审补证
+
+基线及环境同[第 10 轮](#receive-images)，对 `1a7f3bf9beecb83190176d0c5098acc2f9921be7` 静态自审提出两个 P2 读回缺口。仅修改[定向测试](../../../crates/macaron-cli/tests/sync/initial.rs)与记录，生产未变。相对派发基线累计生产新增 92 行、测试新增 284 行。`git diff d2e0a107539c023d99d674d8a7a0d9f15e5ab22f -- crates` SHA-256 为 `4eafd2473284ebb0c3e8fd9b534a053fe972ce9d14cb1a44c9d4b990f835632b`，projects 测试程序为 `dd264342303899f56869f79cbfa0e97b8d5d370d9c1eec38664cbf5569c6d317`。
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored --nocapture`，1 通过、0 失败、107 过滤，包含第 10 轮正反例及断源首轮请求。另核对以下两项。
+
+- [TEST-15](../READINESS-SYNC.md#test-15) 破坏图片、撤销来源后分别重查。每次预期并实测列表无新增，Macaron 配置内无 restore 意图、创建记录、ready 或 handed 回执，identity 下无共同引用。失败时无交接键可供反查。成功后确认唯一创建记录、附件及其反向归属，避免只凭列表判断。
+- [TEST-16](../READINESS-SYNC.md#test-16) 移走共享仓库后，先重启官方服务检查列表与 thread/read(includeTurns=true)，核对项目、目标 ID、cwd、零轮和交接归属，再执行 thread/resume。实测 `offline listed before=0 after=0`，前后按 ID 均可读，归属、目录和原生零轮一致。随后才发合成输入并捕获继承请求。断开的是 Local 存储，RPC 与回环请求继续可用。未证明旧轮次在原生列表可见或模型实际回复。
+
+本轮 pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 通过，工作区 274 通过、0 失败、122 忽略，零测试目标同第 10 轮，提交前专项另 1 通过。沿用第 10 轮旧目录隔离方式执行 pnpm check:repo。
