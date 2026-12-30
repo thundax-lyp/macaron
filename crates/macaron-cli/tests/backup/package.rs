@@ -459,7 +459,7 @@ fn single_pack_mask() {
 // publication reader, including when an attacker supplies a project map.
 #[test]
 fn single_pack_legacy() {
-    use macaron_core::{backup::restore::single::inspect, portable::Context};
+    use macaron_core::{portable::Context, restore::single::inspect};
     let tmp = Temp(
         env::temp_dir()
             .canonicalize()

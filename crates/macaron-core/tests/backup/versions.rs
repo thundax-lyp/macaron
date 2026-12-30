@@ -73,7 +73,7 @@ fn refusal_and_gaps() {
     let mut p = project("");
     p.threads.push(history("b", "excluded"));
     let mut lib = Library(true);
-    let confirm = |_: &macaron_core::review_a::Notice| Decision::Confirm;
+    let confirm = |_: &macaron_core::review::Notice| Decision::Confirm;
     p.threads[1].metadata["title"] = json!(false);
     p.threads[1].metadata["projectId"] = json!("other");
     let reject = |p: &Project| {

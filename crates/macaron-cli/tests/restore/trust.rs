@@ -102,8 +102,8 @@ fn native_trust() {
             // Empty, unlisted threads are possible. Verify the actual RPC
             // boundary too, independently of the CLI and thread/list.
             use macaron_core::{
-                backup::restore::{Replica, Restore},
                 provider::Client,
+                restore::{Replica, Restore},
             };
             let op = Restore {
                 from_default: false,

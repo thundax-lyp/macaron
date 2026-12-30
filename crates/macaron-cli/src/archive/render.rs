@@ -21,7 +21,7 @@ pub(super) fn render(
         return None;
     }
     if matches!(req.command, "thread search" | "thread occurrences") {
-        return backup::history::search(&history::query(req), view, c, device, epoch);
+        return macaron_core::query::search(&history::query(req), view, c, device, epoch);
     }
     if req.command != "thread read" {
         return history::page(req, view, sync, &device.to_string(), epoch);
@@ -30,7 +30,7 @@ pub(super) fn render(
     detail(opened, thread, snapshot, sync, device)
 }
 pub(super) fn detail(
-    opened: backup::published::History,
+    opened: macaron_core::repository::published::History,
     thread: &str,
     snapshot: &str,
     sync: &str,

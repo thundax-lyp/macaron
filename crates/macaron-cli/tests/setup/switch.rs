@@ -1,10 +1,10 @@
 // macOS/Linux/Windows share assertions. Site supplies platform-specific privacy.
 use super::*;
 use macaron_core::{
-    backup::offline,
     capture::Candidate,
     identity::Device,
     local::Local,
+    query::offline,
     setup::{select, Outcome, Selection},
     storage::{probe, Error, Key, Memory, ObjectStore, Repository},
 };

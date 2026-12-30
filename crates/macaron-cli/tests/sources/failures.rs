@@ -409,8 +409,8 @@ fn revoke_with_broken_ref() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn source_switch_with_unavailable_peer() {
     use macaron_core::{
-        backup::sources,
         local::{try_directory_lock, LockMode},
+        sync::sources,
     };
     let tmp = Temp(rpc_temp());
     let (mut a, mut host, _, hidden) = Machine::new(&tmp.0.join("a"));

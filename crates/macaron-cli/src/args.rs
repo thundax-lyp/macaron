@@ -56,7 +56,7 @@ fn uuid(s: &str) -> bool {
         })
 }
 
-use macaron_core::backup::history::search_time as instant;
+use macaron_core::query::search_time as instant;
 
 fn authority_ok(rest: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or_default();

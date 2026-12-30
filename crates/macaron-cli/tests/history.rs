@@ -7,11 +7,12 @@ mod host;
 use macaron_cli::{run, Request};
 use macaron_core::{
     assets::{Position, ReadFailure, Uploads},
-    backup::{self, published::Published, Scope},
+    backup::{self, Scope},
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
     local::Local,
-    review_a::Decision,
+    repository::published::Published,
+    review::Decision,
 };
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
@@ -316,13 +317,13 @@ fn invalid_arguments() {
 
 #[test]
 fn tool_attachments() {
-    use macaron_core::{media_a, storage::Memory};
+    use macaron_core::{media, storage::Memory};
     let blob = "QUJD".repeat(2000);
     let fixture = sample(&[json!({"id":"m","type":"mcpToolCall","result":{"content":[
         {"type":"text","text":"答".repeat(2000)},{"type":"image","data":PNG},
         {"type":"resource","resource":{"blob":blob}}]}})]);
     let collect = || {
-        media_a::collect(&fixture, &mut NoFiles, &mut Memory::default())
+        media::collect(&fixture, &mut NoFiles, &mut Memory::default())
             .unwrap()
             .records
             .remove(0)

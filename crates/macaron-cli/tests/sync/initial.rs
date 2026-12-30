@@ -1,7 +1,7 @@
 use super::*;
 use crate::authorization::*;
 use macaron_app_server::local::data::Access;
-use macaron_core::backup::sources::Policy;
+use macaron_core::sync::sources::Policy;
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]

@@ -7,14 +7,13 @@ use macaron_core::local::ntfs;
 use macaron_core::local::{try_directory_lock, LockMode};
 use macaron_core::{
     assets::{Kind, Position, ReadFailure, Uploads},
-    backup,
-    backup::published::Published,
-    capture,
+    backup, capture,
     identity::Device,
     local::Local,
     provider::{Client, StdioServer, Transport},
     reader,
-    review_a::Decision,
+    repository::published::Published,
+    review::Decision,
     storage,
 };
 use serde_json::{json, Value};
@@ -101,7 +100,7 @@ fn valid(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
-fn decide(req: &Request, notice: &macaron_core::review_a::Notice) -> Decision {
+fn decide(req: &Request, notice: &macaron_core::review::Notice) -> Decision {
     let risks = &notice.risks;
     eprintln!("默认等字节遮盖，长度可见，遮盖版仅供查询。风险类别及数量 {:?}，未检查 {:?}。未做图片 OCR 或语义识别，未命中不保证安全。",risks.counts,risks.unchecked);
     if !risks.counts.is_empty()
@@ -176,7 +175,7 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         .map(|v| v.split_once('='))
         .collect::<Option<Vec<_>>>()?;
     if let Some(action) = req.options.get("offline-read") {
-        return backup::offline::manage(home, sync, action[0], &answers);
+        return macaron_core::query::offline::manage(home, sync, action[0], &answers);
     }
     let source = crate::codex_home(home);
     let selection = backup::formal::Selection {
@@ -493,7 +492,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
             .map(|(&(sync, from), &to)| (sync, from, to))
             .collect();
         let map = pairs.as_slice();
-        let local = backup::restore::configured_root(&home)?;
+        let local = macaron_core::restore::configured_root(&home)?;
         if !req.options.contains_key("thread") {
             if ["from"]
                 .iter()
@@ -507,7 +506,7 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let group = ids.len() > 1 || map.iter().any(|m| m.0 != map[0].0);
-            return backup::restore::ProjectRestore {
+            return macaron_core::restore::ProjectRestore {
                 source_scope: None,
                 home: &home,
                 host: &host,
@@ -535,12 +534,12 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
         }
         let snapshot = req.options.get("snapshot")?[0];
         let thread = req.options.get("thread")?[0];
-        backup::restore::Restore {
+        macaron_core::restore::Restore {
             from_default: root.is_none(),
             home: &home,
             host: &host,
             map,
-            replica: backup::restore::Replica {
+            replica: macaron_core::restore::Replica {
                 root: root.as_deref().unwrap_or(&local),
                 snapshot,
                 thread,

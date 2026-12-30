@@ -108,7 +108,7 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     Some(id.0)
 }
 fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<(Value, u8)> {
-    use macaron_core::backup::restore::{single, Replica, Restore};
+    use macaron_core::restore::{single, Replica, Restore};
     let opts = &req.options;
     let get = |k: &str| opts.get(k)?.first().copied();
     let export = req.command == "backup";

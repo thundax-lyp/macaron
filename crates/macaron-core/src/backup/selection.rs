@@ -31,7 +31,7 @@ pub(super) fn select(
         mode: Mode::Interactive,
         items: &items,
     };
-    let pending = review_a::review(plan()).map_err(|_| Error::Invalid)?;
+    let pending = review::review(plan()).map_err(|_| Error::Invalid)?;
 
     let approved = pending
         .decide(Decision::Confirm, plan())
@@ -82,20 +82,6 @@ pub(super) fn companion(
     let other = load(store, scope, &c.versions[c.versions.len() - 2])?;
     Ok(pair_matches(tip, &other, want).then_some(other))
 }
-pub(super) fn pair_matches(tip: &Snapshot, other: &Snapshot, want: Publication) -> bool {
-    tip.skipped == 0
-        && other.publication == Some(want)
-        && other.skipped == 0
-        && other.project.archived == tip.project.archived
-        && other.project.roots == tip.project.roots
-        && other.members.len() == tip.members.len()
-        && other
-            .members
-            .iter()
-            .zip(&tip.members)
-            .all(|(a, b)| a.thread == b.thread && a.business == b.business)
-}
-
 impl Prepared {
     // Roots affect the receipt, but do not create a new business version.
     pub(super) fn reuse(&self, store: &dyn ObjectStore, scope: &Scope) -> Result<Option<Reuse>> {

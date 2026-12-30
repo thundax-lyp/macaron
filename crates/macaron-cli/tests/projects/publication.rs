@@ -2,10 +2,7 @@ use super::*;
 #[cfg(windows)]
 use crate::windows::mode;
 use macaron_core::{
-    backup::{self, published::Published},
-    local::Local,
-    objects::ObjectRef,
-    segments::Index,
+    backup, local::Local, objects::ObjectRef, repository::published::Published, segments::Index,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -52,11 +49,11 @@ fn reopen() {
         sync_id: get("sync"),
         threads: std::slice::from_ref(&t),
     };
-    let versions = backup::versions(&store, &scope()).unwrap();
+    let versions = macaron_core::repository::versions(&store, &scope()).unwrap();
     let images = [t];
     let view = Published::new(&store, scope(), &images, &|| true);
     assert_eq!(versions.len(), 2);
-    use backup::published::{Item, Query};
+    use macaron_core::repository::published::{Item, Query};
     let page = |snapshot: Option<String>| {
         let q = Query {
             snapshot: snapshot.as_deref(),

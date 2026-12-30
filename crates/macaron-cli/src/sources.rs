@@ -1,7 +1,7 @@
 use crate::Request;
 use macaron_core::{
-    backup::sources::{self, Changes},
     local::{try_directory_lock, LockMode},
+    sync::sources::{self, Changes},
 };
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
             .collect::<Option<Vec<_>>>()
             .ok_or("确认无效。")?;
         let source = crate::codex_home(&home);
-        let mut r = sources::Sync {
+        let mut r = macaron_core::sync::Sync {
             home: &home,
             source: &source,
             project,

@@ -653,7 +653,7 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     assert_eq!(check["data"]["newThread"], false);
     assert_eq!(check["confirmations"].as_array().unwrap().len(), 1);
     assert_eq!(check["confirmations"][0]["subject"], "offlineRead");
-    let root = macaron_core::backup::restore::configured_root(&a.home).unwrap();
+    let root = macaron_core::restore::configured_root(&a.home).unwrap();
     let read = [
         "thread",
         "read",

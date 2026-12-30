@@ -53,13 +53,13 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
         if req.command == "thread search" && !req.options.contains_key("snapshot") {
-            return backup::offline::search(&dir, None, &history::query(req));
+            return macaron_core::query::offline::search(&dir, None, &history::query(req));
         }
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
         }
         if let Some(root) = req.options.get("replica") {
-            let source = backup::restore::Replica {
+            let source = macaron_core::restore::Replica {
                 root: Path::new(root[0]),
                 snapshot: req.options.get("snapshot")?[0],
                 thread: req.positional[0],
@@ -79,11 +79,13 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
             return Some(value);
         }
         if !list {
-            return backup::offline::fixed(&dir, &history::query(req), |view, c, device, epoch| {
-                render(req, view, c, device, Some(epoch))
-            });
+            return macaron_core::query::offline::fixed(
+                &dir,
+                &history::query(req),
+                |view, c, device, epoch| render(req, view, c, device, Some(epoch)),
+            );
         }
-        return backup::offline::read_project(
+        return macaron_core::query::offline::read_project(
             &dir,
             req.options.get("project").map(|p| p[0]),
             |view, c, device, epoch| {
@@ -226,7 +228,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
         new,
         &json!([scope.device, dataset, target, sync, project]),
     )?;
-    let expected = match backup::versions(&store, &scope) {
+    let expected = match macaron_core::repository::versions(&store, &scope) {
         Ok(v) => Some(v.len() as u64),
         Err(backup::Error::Storage(storage::Error::Missing)) => None,
         _ => return None,
@@ -285,7 +287,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
             if !current() {
                 return None;
             }
-            let grant = backup::locate(&store, &scope, v, t).ok()?;
+            let grant = macaron_core::repository::locate(&store, &scope, v, t).ok()?;
             let reader::Pin::Receipt(pin) = grant.pin else {
                 return None;
             };

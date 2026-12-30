@@ -1,10 +1,10 @@
 use crate::Request;
-pub(crate) use macaron_core::backup::history::open;
+pub(crate) use macaron_core::query::open;
 #[allow(unused_imports)]
-pub(crate) use macaron_core::backup::history::{fragment, project_record};
+pub(crate) use macaron_core::query::{fragment, project_record};
 use serde_json::{json, Value};
-pub(crate) fn query<'a>(req: &'a Request<'_>) -> macaron_core::backup::history::Request<'a> {
-    macaron_core::backup::history::Request {
+pub(crate) fn query<'a>(req: &'a Request<'_>) -> macaron_core::query::Request<'a> {
+    macaron_core::query::Request {
         options: &req.options,
         positional: &req.positional,
         since: req.since,
@@ -13,12 +13,12 @@ pub(crate) fn query<'a>(req: &'a Request<'_>) -> macaron_core::backup::history::
 }
 pub(crate) fn page(
     req: &Request,
-    view: &macaron_core::backup::published::Published,
+    view: &macaron_core::repository::published::Published,
     project: &str,
     device: &str,
     epoch: Option<uuid::Uuid>,
 ) -> Option<Value> {
-    macaron_core::backup::history::page(&query(req), view, project, device, epoch)
+    macaron_core::query::page(&query(req), view, project, device, epoch)
 }
 // Escape terminal controls and direction overrides even inside historical IDs.
 pub(crate) fn safe(text: &str) -> String {
