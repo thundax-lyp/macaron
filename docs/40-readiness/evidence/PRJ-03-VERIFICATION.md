@@ -34,7 +34,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径 | 仅开发样本。Linux、真实双机及正式验收未执行 |
+| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径，见[第三轮](#move-recheck) | 仅开发样本。Linux、真实双机及正式验收未执行 |
 
 <a id="move-native"></a>
 
@@ -86,7 +86,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执 | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
+| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执，见[第三轮](#move-recheck) | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
 
 <a id="move-interrupt"></a>
 
@@ -119,3 +119,19 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 Local 清单另含 storage::s3::tests::isolated_cas 与 storage::s3::tests::wire_faults，未设 MACARON_RUSTFS 时在 tests/s3_service.rs 第 36 行各失败一次。按[隔离服务证据](CFG-01-VERIFICATION.md#s3-隔离服务-2026-12-27)核对官方 RustFS 1.0.7 macOS aarch64 可执行文件 SHA-256 为 05646b53bc37cc8d0c418158859cfd42a12cfbc2f2bf0588edc1612c506094ef。设置该变量并运行 `pnpm test:extended storage::s3::tests::isolated_cas storage::s3::tests::wire_faults`，动态回环端口与合成访问键，2 项通过。此结果不作为移动跨后端证据。
 
 按全名合并补跑后 120 项通过、2 项首次同步既有失败、1 项不适用。无全量通过结论，未执行 Git 或 S3 完整专项、其他平台及正式验收。
+
+<a id="move-recheck"></a>
+
+### 2026-12-31 第三轮　同批会话与 Default 映射
+
+TEST-24，PRJ-03-01、PRJ-03-05。沿用[第二轮](#move-local)隔离环境和合成样本。被测提交 be3e5b7a44493ca4c5e11342bb89b32efb1925d5，Release CLI SHA-256 为 09bf5732f95047375a4ad801af0eba9de4588156b1349dc97344df121926f878。相对 a8e68fe，生产 +560/−41、测试 +287，合计新增 847 行，超原估算 27 行。增量用于双项目授权、目标及映射复核和提交保护，已获准。
+
+3b6d3ca 自审后在开发阶段增加[两条用例的断言](../../../crates/macaron-cli/tests/project/movement.rs)，修复前 2 项失败，修复后 2 项通过。
+
+- P1，verify_linked_native_move。在 A 中另留已恢复的 U。预期 T 移动后 U 不需要再次恢复。原计划会冻结或列出额外动作。修复后按原回执、历史、目标与映射复核 U，连续两次 Sync 都只接纳已核实的 T 和未变的 U。独立读回原生目标，未新增线程或推进同步基线。
+- P2，verify_linked_default_move。原先首次接纳可跳过 Default 映射确认。现在取消后仍需确认，成功后重开省略映射仍能核实，未沿用旧项目目录授权。原生端未移动、映射错误及撤权仍拒绝。未使用原生写入改变工作目录。
+- 重跑[提交边界](#move-interrupt)，中断重开仍归 A，重试后读回两份成员表，仅 B 有同一 ID。两项需求保持已实现、已有实测，正式验收未执行。
+
+`pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。Rust 285 通过、137 忽略、0 失败，6 个零测试目标同第二轮，另有提交前专项 1 项通过。
+
+`pnpm test:extended` 按全名选择 scope::movement 全部 11 项、scope::default_project 6 项、scope::selection 5 项、project_plan::project_plan、batch_recovery::project_plan_replay 及 initial 下 initial_missing_and_restore、initial_pairs、initial_union，27 项全部通过，含上述两项。另跑 `pnpm test:extended initial::initial_masked_and_revoked initial::initial_unknown_before_receive`，退出 1，2 项仍在 1229、1364 行失败。沿用[第二轮诊断](#move-regression)以本轮 CLI 独立读回，两次均为存储未变、仅一个 observation 缓存变化。未修改既有断言。本轮未重跑完整 Local 清单，平台、后端及验收缺口同第二轮。

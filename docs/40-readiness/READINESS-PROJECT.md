@@ -41,11 +41,11 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="prj-03-01"></a>[PRJ-03-01](../10-requirements/REQ-PROJECT.md#prj-03-01) 移动唯一归属 | 正常 | 已实现 | 已有实测 | Core | [TEST-24](#test-24) | [macOS 双侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) | — |
+| <a id="prj-03-01"></a>[PRJ-03-01](../10-requirements/REQ-PROJECT.md#prj-03-01) 移动唯一归属 | 正常 | 已实现 | 已有实测 | Core | [TEST-24](#test-24) | [macOS 双侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) · [第三轮](evidence/PRJ-03-VERIFICATION.md#move-recheck) | — |
 | <a id="prj-03-02"></a>[PRJ-03-02](../10-requirements/REQ-PROJECT.md#prj-03-02) 移动伴随续写 | 正常 | 待核实 | 待补证 | Core | [TEST-24](#test-24) | 待补 | — |
 | <a id="prj-03-03"></a>[PRJ-03-03](../10-requirements/REQ-PROJECT.md#prj-03-03) 拦截单侧移动 | 异常 | 待核实 | 旧证待核 | Core | [TEST-24](#test-24) | [旧 PRJ-03-02](evidence/PRJ-03-VERIFICATION.md#sample-prj-03-02) | — |
 | <a id="prj-03-04"></a>[PRJ-03-04](../10-requirements/REQ-PROJECT.md#prj-03-04) 归属分歧 | 异常 | 待核实 | 待补证 | Core | [TEST-24](#test-24) | 待补 | — |
-| <a id="prj-03-05"></a>[PRJ-03-05](../10-requirements/REQ-PROJECT.md#prj-03-05) 移动中断 | 异常 | 已实现 | 已有实测 | Core | [TEST-24](#test-24) | [macOS 双侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) | — |
+| <a id="prj-03-05"></a>[PRJ-03-05](../10-requirements/REQ-PROJECT.md#prj-03-05) 移动中断 | 异常 | 已实现 | 已有实测 | Core | [TEST-24](#test-24) | [macOS 双侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) · [第三轮](evidence/PRJ-03-VERIFICATION.md#move-recheck) | — |
 
 **原判定依据**　[LV01 macOS](evidence/PRJ-03-VERIFICATION.md#lv01-macos-2026-12-25)，[Linux 入口受阻](evidence/QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。[分页复验](evidence/PRJ-03-VERIFICATION.md#3-2026-12-25-la05-分页复验) 异常页后无后续请求。[LA05](evidence/PRJ-03-VERIFICATION.md#2-2026-12-25-la05) 线程移出时停止后续正文请求，未推断删除。[Mac CLI 第 5 轮](evidence/PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) PRJ-03-01～03 已读回单侧暂停、独立更新、双侧一次条件发布和新设备绑定。[第 7 轮](evidence/PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)补核旧单项目目录中单侧移出保留与独立更新。[第 9 轮](evidence/PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)复验未发布成员重核与持续暂停。[第 10 轮](evidence/PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)读回多根与 Default 的独立目标归属。[第 13 轮](evidence/PRJ-02-VERIFICATION.md#13-2026-12-27-macos-同设备项目入口)核对同设备源移动保护与目标唯一性。[第 14 轮](evidence/PRJ-02-VERIFICATION.md#14-2026-12-27-macos-移空后的归档状态)验证双侧移空与结果不明拒写
 
