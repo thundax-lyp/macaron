@@ -16,12 +16,26 @@ impl Replica<'_> {
         Some((Local::repository(self.root, dir)?, None))
     }
     pub(super) fn verify(&self, dir: &Path, purpose: Purpose) -> Option<Verified> {
+        self.verify_with_scan(dir, purpose, None, None)
+    }
+    pub(super) fn verify_with_scan(
+        &self,
+        dir: &Path,
+        purpose: Purpose,
+        scan: Option<&RepositoryScan>,
+        batch: Option<&Batch>,
+    ) -> Option<Verified> {
         let root = self.root;
         private(root).ok()?;
-        ensure_files(root).ok()?;
+        if let Some(checked) = scan {
+            checked.check(root).ok()?;
+        } else {
+            ensure_files(root).ok()?;
+        }
         let stamp = fingerprint(root).ok()?;
         Uuid::parse_str(self.snapshot).ok()?;
         let (store, _git) = self.open(dir)?;
+        let store = store.check_restore_reads(scan)?;
         let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
         let v = &p.version;
         if v.snapshot != self.snapshot || p.generation == 0 {
@@ -65,11 +79,25 @@ impl Replica<'_> {
         let head = ObjectRef::seal(&bytes(&c).ok()?);
         // A later disappearance cannot be interpreted as permission to resurrect.
         for entry in &c.versions[p.generation - 1..] {
-            let s = load(&store, &scope, entry).ok()?;
+            let (archived, present, skipped) = if let Some(batch) = batch {
+                let m = batch.manifest(&store, &scope, entry)?;
+                (
+                    m.snapshot.project.archived,
+                    m.member(self.thread).is_some(),
+                    m.snapshot.skipped,
+                )
+            } else {
+                let s = load(&store, &scope, entry).ok()?;
+                (
+                    s.project.archived,
+                    s.members.iter().any(|m| m.thread == self.thread),
+                    s.skipped,
+                )
+            };
             if !visible(
-                s.project.archived == Some(true) && !matches!(purpose, Purpose::IncludeArchived),
-                s.members.iter().any(|m| m.thread == self.thread),
-                s.skipped,
+                archived == Some(true) && !matches!(purpose, Purpose::IncludeArchived),
+                present,
+                skipped,
                 purpose,
             ) {
                 return None;
@@ -80,7 +108,16 @@ impl Replica<'_> {
         if ObjectRef::seal(&prefix) != p.catalog || store.get(&p.catalog.key()).ok()? != prefix {
             return None;
         }
-        let (project, member) = resolve(&store, &scope, v, self.thread).ok()?;
+        let (project, member) = if let Some(batch) = batch {
+            if !scope.threads.contains(&self.thread) || !versions(&store, &scope).ok()?.contains(v)
+            {
+                return None;
+            }
+            let m = batch.manifest(&store, &scope, v)?;
+            (m.snapshot.project.clone(), m.member(self.thread)?.clone())
+        } else {
+            resolve(&store, &scope, v, self.thread).ok()?
+        };
         let data =
             crate::redaction::reopen(&store, &member.receipt, &source(self.thread, self.snapshot))
                 .ok()?;

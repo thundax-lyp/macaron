@@ -1,7 +1,7 @@
 //! Project metadata and local binding policy.
 pub mod binding;
 use serde::{Deserialize, Serialize};
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectInfo {
     pub name: Option<String>,

@@ -78,6 +78,7 @@ struct Record {
 
 pub struct Local {
     root: PathBuf,
+    check_reads: bool,
     configured: Option<(File, PathBuf)>,
     // Only a locked Local publisher can establish this view. Content keys and
     // device references remain shared; only bootstrap slots are device-local.
@@ -147,6 +148,7 @@ impl Local {
         check_directory(&root)?;
         Ok(Self {
             root,
+            check_reads: false,
             configured: None,
             branch: None,
             committed: Default::default(),
@@ -174,7 +176,21 @@ impl Local {
         self.root.join(name)
     }
     fn load(&self, path: &Path) -> Result<Vec<u8>> {
+        if self.check_reads {
+            checks::ensure_file(path).map_err(|_| Error::Denied)?;
+        }
         read(path)
+    }
+    /// A shared directory scan does not grant access to individual files.
+    pub(crate) fn check_restore_reads(
+        mut self,
+        scan: Option<&checks::RepositoryScan>,
+    ) -> Option<Self> {
+        if let Some(checked) = scan {
+            checked.check(&self.root).ok()?;
+            self.check_reads = true;
+        }
+        Some(self)
     }
     fn object(&self, key: &Key) -> Result<PathBuf> {
         if let (Some(branch), Key::Named(slot)) = (&self.branch, key) {
@@ -416,11 +432,7 @@ impl ObjectStore for Local {
     fn read_ref(&self, name: &str) -> Result<Reference> {
         check_directory(&self.root)?;
         let path = self.reference(name)?;
-        let data = if name == "repository" {
-            read(&path)?
-        } else {
-            self.load(&path)?
-        };
+        let data = self.load(&path)?;
         let record: Record = serde_json::from_slice(&data).map_err(|_| Error::Unknown)?;
         if record.name != name || record.version == 0 {
             return Err(Error::Unknown);
@@ -468,6 +480,8 @@ impl Storage for Local {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) mod checks;
+#[cfg(target_os = "macos")]
+pub(crate) mod scan_guard;
 
 /// Compare directory boundaries, including mixed drive and verbatim paths.
 pub fn overlap(a: &Path, b: &Path) -> bool {

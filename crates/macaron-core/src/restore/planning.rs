@@ -1,10 +1,55 @@
 use super::*;
+
+struct Inputs {
+    scan: Option<RepositoryScan>,
+    v: Verified,
+    cwd: PathBuf,
+    project: String,
+    binding: Value,
+    mapping: Mapping,
+    host: Value,
+}
+
+impl Inputs {
+    fn pin(&self, from_default: bool) -> Option<(String, Value)> {
+        let Self {
+            v,
+            cwd,
+            binding,
+            host,
+            mapping,
+            ..
+        } = self;
+        // A later eligible publication invalidates a confirmation, not the
+        // immutable version and target identity in an existing receipt.
+        let identity = digest(json!([
+            from_default,
+            v.selection,
+            binding,
+            host,
+            fingerprint(cwd).ok()?,
+            mapping.pin
+        ]));
+        let pin = json!([identity, v.head]);
+        Some((identity, pin))
+    }
+}
+
 impl Restore<'_> {
     pub(super) fn target(
         &self,
         dir: &Path,
         c: &Value,
         v: &Verified,
+    ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
+        self.target_with_scan(dir, c, v, None)
+    }
+    fn target_with_scan(
+        &self,
+        dir: &Path,
+        c: &Value,
+        v: &Verified,
+        scan: Option<&RepositoryScan>,
     ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
@@ -27,7 +72,7 @@ impl Restore<'_> {
         let row = &mapping.row;
         let project = row["nativeProject"].as_str()?.to_owned();
         let sync = row["syncId"].as_str()?;
-        let binding = offline::scope(dir, sync)?;
+        let binding = offline::restore_scope(dir, sync, scan)?;
         let roots: Vec<String> = serde_json::from_value(row["roots"].clone()).ok()?;
         let grants: Vec<_> = roots
             .iter()
@@ -62,7 +107,7 @@ impl Restore<'_> {
         }
         Some((cwd, project, binding, host, mapping))
     }
-    pub(super) fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
+    fn inputs(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Inputs> {
         private(self.host).ok()?;
         let c = read_setup(&dir.join("setup.json")).ok()?;
         let local = Path::new(c["target"].as_str()?);
@@ -75,11 +120,26 @@ impl Restore<'_> {
             return None;
         }
         let purpose = restore_purpose(include);
-        let v = self.replica.verify(dir, purpose)?;
+        // A batch is bound to one configured Local store. Never carry it
+        // into a different store or remote view after a setup change.
+        let scan = if replica == local && c.get("git").is_none() && c.get("s3").is_none() {
+            Some(match batch {
+                Some(b) => b.scan(replica)?,
+                None => RepositoryScan::new(replica).ok()?,
+            })
+        } else if batch.is_some() {
+            return None;
+        } else {
+            None
+        };
+        let v = self
+            .replica
+            .verify_with_scan(dir, purpose, scan.as_ref(), batch)?;
         if !include && v.member.info.archived == Some(true) {
             return None;
         }
-        let (cwd, project, binding, host, mapping) = self.target(dir, &c, &v)?;
+        let (cwd, project, binding, host, mapping) =
+            self.target_with_scan(dir, &c, &v, scan.as_ref())?;
         let dataset = c["dataset"].as_str()?;
         let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
@@ -90,8 +150,59 @@ impl Restore<'_> {
                 return None;
             }
         }
+        Some(Inputs {
+            scan,
+            v,
+            cwd,
+            project,
+            binding,
+            mapping,
+            host,
+        })
+    }
+
+    pub(super) fn current(
+        &self,
+        dir: &Path,
+        include: bool,
+        plan: &Plan,
+        batch: Option<&Batch>,
+    ) -> Option<()> {
+        // Only reuse derived text for the configured Local repository. Media and
+        // remote objects have separate dependencies outside the pinned receipt.
+        if !plan.local_text {
+            let live = self.plan_in(dir, include, batch)?;
+            return (live.pin == plan.pin && live.mapping == plan.mapping).then_some(());
+        }
+        let live = self.inputs(dir, include, batch)?;
+        if !live.v.data.degraded().is_empty() || live.mapping != plan.mapping {
+            return None;
+        }
+        // Reopen the receipt after checking the target. Never carry a grant
+        // across RPCs, even if the host and working directory are locked.
+        let end = self.replica.verify_with_scan(
+            dir,
+            restore_purpose(include),
+            live.scan.as_ref(),
+            batch,
+        )?;
+        (end.data.degraded().is_empty()
+            && end.selection == live.v.selection
+            && end.head == live.v.head
+            && live.pin(self.from_default)?.1 == plan.pin)
+            .then_some(())
+    }
+
+    pub(super) fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
+        self.plan_in(dir, include, None)
+    }
+    pub(super) fn plan_in(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Plan> {
+        let inputs = self.inputs(dir, include, batch)?;
+        let v = &inputs.v;
+        let purpose = restore_purpose(include);
         let (store, git) = self.replica.open(dir)?;
-        let (media, unindexed) = resources(&v, &store)?;
+        let store = store.check_restore_reads(inputs.scan.as_ref())?;
+        let (media, unindexed) = resources(v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
         // Unsupported mixtures (including compaction markers) can still be
@@ -99,7 +210,7 @@ impl Restore<'_> {
         let items = if unindexed || (git.is_some() && !resources.is_empty()) {
             json!([])
         } else {
-            messages(&v, &media, git.is_none())
+            messages(v, &media, git.is_none())
                 .or_else(|| (!resources.is_empty()).then(|| json!([])))?
         };
         // Native writes require a version that also opens in the archive reader.
@@ -113,7 +224,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify(dir, purpose)
+                .verify_with_scan(dir, purpose, inputs.scan.as_ref(), batch)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
@@ -123,17 +234,21 @@ impl Restore<'_> {
             display: false,
             source: risk::Source::Text(&ObjectRef::seal(payload.as_bytes()), payload.as_bytes()),
         }]);
-        // A later eligible publication invalidates a confirmation, not the
-        // immutable version and target identity in an existing receipt.
-        let identity = digest(json!([
-            self.from_default,
-            v.selection,
+        let (identity, pin) = inputs.pin(self.from_default)?;
+        let Inputs {
+            v,
+            cwd,
+            project,
             binding,
-            host,
-            fingerprint(&cwd).ok()?,
-            mapping.pin
-        ]));
-        let pin = json!([identity, v.head]);
+            mapping,
+            ..
+        } = inputs;
+        let local_text = self.from_default
+            && git.is_none()
+            && resources.is_empty()
+            && !unindexed
+            && binding["setup"].get("git").is_none()
+            && binding["setup"].get("s3").is_none();
         let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
         let mut preview = preview;
@@ -142,6 +257,7 @@ impl Restore<'_> {
         preview["mappings"] = json!(mapping.pairs);
         preview["previousMappings"] = mapping.previous["pairs"].clone();
         Some(Plan {
+            local_text,
             hashes: succession::history(&v).unwrap_or(Value::Null),
             mapping,
             binding,

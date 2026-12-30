@@ -57,7 +57,9 @@ struct Verified {
     member: Member,
     data: crate::redaction::Opened,
 }
+mod batch;
 mod content;
+use batch::Batch;
 mod replica;
 use content::*;
 mod mapping;
@@ -74,10 +76,11 @@ pub struct Restore<'a> {
 }
 enum NativeMode<'a> {
     Single,
-    ProjectPreview(&'a Plan),
-    ProjectWrite,
+    ProjectPreview(&'a Plan, Option<&'a Batch>),
+    ProjectWrite(Option<&'a Batch>),
 }
 struct Plan {
+    local_text: bool,
     hashes: Value,
     mapping: Mapping,
     binding: Value,

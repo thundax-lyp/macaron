@@ -63,10 +63,23 @@ fn now() -> Option<u64> {
 pub(crate) fn scope(dir: &Path, sync: &str) -> Option<Value> {
     checked_scopes(dir)?(sync)
 }
+pub(crate) fn restore_scope(
+    dir: &Path,
+    sync: &str,
+    scan: Option<&RepositoryScan>,
+) -> Option<Value> {
+    scopes_with_scan(dir, scan)?(sync)
+}
 pub(crate) fn revoke_scope(dir: &Path, sync: &str) -> Option<Value> {
     checked_scopes(dir)?(sync)
 }
 fn checked_scopes(dir: &Path) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
+    scopes_with_scan(dir, None)
+}
+fn scopes_with_scan(
+    dir: &Path,
+    scan: Option<&RepositoryScan>,
+) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
     for path in [dir.parent()?, dir] {
         private(path).ok()?;
         #[cfg(unix)]
@@ -83,7 +96,11 @@ fn checked_scopes(dir: &Path) -> Option<impl Fn(&str) -> Option<Value> + use<>> 
         private(path).ok()?;
         #[cfg(unix)]
         no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
-        ensure_files(path).ok()?;
+        if let Some(checked) = scan.filter(|_| path == root) {
+            checked.check(path).ok()?;
+        } else {
+            ensure_files(path).ok()?;
+        }
     }
     let dataset = setup["dataset"].as_str()?;
     let uuid = Uuid::parse_str(dataset).ok()?;
@@ -94,7 +111,7 @@ fn checked_scopes(dir: &Path) -> Option<impl Fn(&str) -> Option<Value> + use<>> 
         return None;
     }
     let (key, data) = crate::local::checks::metadata(uuid);
-    let store = Local::open(root).ok()?;
+    let store = Local::open(root).ok()?.check_restore_reads(scan)?;
     let r = store.read_ref("repository").ok()?;
     if r.version != 1 || r.object != key || store.get(&key).ok()? != data {
         return None;

@@ -17,12 +17,16 @@ impl Restore<'_> {
         // Only a read-only preview can reuse the candidate. Recompute under
         // both locks below. A confirmed write always starts with a fresh plan.
         let owned;
-        let p = match mode {
-            NativeMode::ProjectPreview(plan) if answers.is_empty() => plan,
-            NativeMode::ProjectPreview(_) => return None,
-            NativeMode::Single | NativeMode::ProjectWrite => {
+        let (p, batch) = match mode {
+            NativeMode::ProjectPreview(plan, batch) if answers.is_empty() => (plan, batch),
+            NativeMode::ProjectPreview(..) => return None,
+            NativeMode::Single => {
                 owned = self.plan(dir, include)?;
-                &owned
+                (&owned, None)
+            }
+            NativeMode::ProjectWrite(batch) => {
+                owned = self.plan_in(dir, include, batch)?;
+                (&owned, batch)
             }
         };
         let Ok(_cwd) = lock(&p.cwd) else {
@@ -30,10 +34,7 @@ impl Restore<'_> {
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let current = || {
-            let live = self.plan(dir, include)?;
-            (live.pin == p.pin && live.mapping == p.mapping).then_some(())
-        };
+        let current = || self.current(dir, include, p, batch);
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");

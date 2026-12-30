@@ -154,7 +154,79 @@ fn project_plan() {
         .iter()
         .find(|(_, bytes)| json!(macaron_core::objects::ObjectRef::seal(bytes)) == *seal)
         .unwrap();
-    fs::remove_file(object).unwrap();
+    // Change the store while connecting, after the confirmed plan was built.
+    // Linking an unrelated receipt outside the store leaves its directory
+    // entries unchanged. A scan carried across the RPC would miss this.
+    {
+        use macaron_core::{
+            provider::Client,
+            restore::{Replica, Restore},
+        };
+        let restore = Restore {
+            from_default: true,
+            home: &b.home,
+            host: &b.host,
+            replica: Replica {
+                root: &a.store,
+                snapshot: v2,
+                thread: text(&damaged),
+            },
+            map: &[(&sync, Some(map[2]), map[3])],
+        };
+        let other = &manifest["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["thread"] == independent)
+            .unwrap()["receipt"];
+        let unrelated = before
+            .iter()
+            .find(|(_, bytes)| json!(macaron_core::objects::ObjectRef::seal(bytes)) == *other)
+            .unwrap()
+            .0;
+        let alias = tmp.0.join("external-link");
+        // Losing only the message projection degrades history without
+        // changing the selected receipt, raw segments or snapshot.
+        let index = before
+            .values()
+            .filter_map(|bytes| serde_json::from_slice::<macaron_core::segments::Index>(bytes).ok())
+            .find(|index| index.source.thread == damaged)
+            .unwrap();
+        let projection = before
+            .iter()
+            .find(|(_, bytes)| {
+                json!(macaron_core::objects::ObjectRef::seal(bytes))
+                    == index.parts[0].messages["object"]
+            })
+            .unwrap()
+            .0;
+        for path in [unrelated, projection, object] {
+            let question = restore
+                .execute::<StdioServer>(&[], false, || panic!("unexpected preview RPC"))
+                .unwrap();
+            let token = text(&question["confirmations"][0]["id"]);
+            let mut connected = false;
+            let result = restore.execute(&[(token, "restore")], false, || {
+                let host = StdioServer::spawn(&b.program, &b.host).unwrap();
+                let client = Client::connect_restore(host).unwrap();
+                if path == unrelated {
+                    fs::hard_link(unrelated, &alias).unwrap();
+                } else if !connected {
+                    fs::remove_file(path).unwrap();
+                }
+                connected = true;
+                Some(client)
+            });
+            assert!(connected && result.is_none());
+            assert_eq!(files_for_intent(&b.home), intents);
+            if path == unrelated {
+                fs::remove_file(&alias).unwrap();
+            } else if path == projection {
+                fs::write(path, &before[path]).unwrap();
+                mode(path, 0o600);
+            }
+        }
+    }
     b.run(&[&preview[..], &["--project", "unrelated"]].concat(), 1);
     b.run(
         &[&preview[..], &["--from", &Uuid::new_v4().to_string()]].concat(),
@@ -300,6 +372,29 @@ fn project_plan() {
     assert!(request
         .execute(&[(prior, "restore")], false, connect)
         .is_none());
+    // After selection and preview, change the manifest during the last
+    // inventory RPC. Neither cached members nor a prior scan may permit a write.
+    let (manifest_path, original) = before
+        .iter()
+        .find(|(_, bytes)| serde_json::from_slice::<Value>(bytes).ok().as_ref() == Some(&manifest))
+        .unwrap();
+    let mut altered = original.clone();
+    altered[0] = b'!';
+    let question = request.execute(&[], false, connect).unwrap();
+    let permit = text(&question["confirmations"][0]["id"]);
+    let mut calls = 0;
+    let paused = request.execute(&[(permit, "restore")], false, || {
+        let client = connect()?;
+        calls += 1;
+        if calls == 3 {
+            fs::write(manifest_path, &altered).unwrap();
+        }
+        Some(client)
+    });
+    fs::write(manifest_path, original).unwrap();
+    assert_eq!(calls, 3);
+    assert_eq!(row(&paused.unwrap(), &independent)["prepared"], false);
+    assert!(files_for_intent(&c.home).is_empty());
     let prompt = request.execute(&[], false, connect).unwrap();
     let restricted = row(&prompt, &damaged);
     assert_eq!(restricted["decision"], "sourceDenied");
