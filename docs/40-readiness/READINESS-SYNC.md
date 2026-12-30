@@ -15,7 +15,7 @@
 | 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- |
 | <a id="syn-01-01"></a>[SYN-01-01](../10-requirements/REQ-SYNC.md#syn-01-01) 首次发布 | 正常 | Core | [TEST-15](#test-15) | [首次发布](evidence/SYN-01-VERIFICATION.md#first-local) | — |
-| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | Core | [TEST-15](#test-15) | [接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry) | — |
+| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | Core | [TEST-15](#test-15) | [接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry) · [授权图片与断源重开](evidence/SYN-01-VERIFICATION.md#receive-images) · [拒绝与恢复前读回](evidence/SYN-01-VERIFICATION.md#receive-pre-resume)（[TEST-16](#test-16) 宿主请求） | — |
 | <a id="syn-01-03"></a>[SYN-01-03](../10-requirements/REQ-SYNC.md#syn-01-03) 单设备更新 | 正常 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01) | — |
 | <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01) | — |
 | <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | Core | [TEST-17](#test-17) | 待补 | — |

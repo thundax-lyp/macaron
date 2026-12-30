@@ -7,6 +7,7 @@
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
 | <a id="sample-syn-01-01"></a>SYN-01-01 | macOS Local 明文 | 受阻 | [正式同步来源范围](#result-sources)。[PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
+| [SYN-01-02](../../10-requirements/REQ-SYNC.md#syn-01-02) | macOS Local | 受阻 | [授权图片与断源重开](#receive-images) | 双机与真实模型待验 |
 | <a id="sample-syn-01-03"></a>SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
 | <a id="sample-rel-02-01"></a><a id="sample-sec-02-04"></a><a id="sample-sec-03-01"></a>REL-02-01、SEC-02-04、SEC-03-01 | macOS Local | 受阻 | [同版原文与独立接收对照](#same-version)。[回执与敏感信息](#first-local)、[未决停写](#receive-retry) | 仅本次同步路径，关联需求整体未验收 |
 
@@ -150,3 +151,67 @@ SYN-01-01，基于 a038d8bf7ae88f0030c510a78a7b5e7362395141。相对 03d22424b25
 Rust 新增生产 1101 行、测试 865 行，共 1966 行，超过估算 616 行。删除 173 行，净增 1793 行。含抽取预演范围字段及组合断言。第 6 节间歇性失败原因仍未定位，未运行全量扩展测试、跨平台及正式验收。
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 269 通过、0 失败、119 忽略，5 个零测试目标同第 4 节。
+
+<a id="receive-images"></a>
+## 10. 2026-12-30 SYN-01-02 空白设备首次接收授权图片
+
+### 版本与验证条件
+
+基线 `d2e0a107539c023d99d674d8a7a0d9f15e5ab22f`，`git diff -- crates` SHA-256 为 `d6a5aa3b943440f219e03e16cfa9540ee9535fdbe19861a51ec39b68bd30b5b4`，Debug macaron 为 `c9955f5deb11adccbd790538a6713288f9bc93e511f7648dbfe7f3d0186594cb`。生产新增 92 行、删除 4 行，测试新增 250 行。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序，stdio App Server。临时 CODEX_HOME，A、B 各有隔离身份、项目、宿主及配置，共享测试 Local。回环 Responses 只提供合成对话和观测请求，未调用真实模型。
+
+### 执行与复跑
+
+在 crates 设置 LA03_CODEX 为上述原生程序绝对路径。运行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored`，1 通过、0 失败、107 过滤。每次运行[用例](../../../crates/macaron-cli/tests/sync/initial.rs)重建临时样本，结束由 Temp 清理。A 首轮纯文本，第二轮带 1 张已授权本地 PNG，原文发布后移除原文件。空白 B 加入并授权 A，分别确认恢复与本机原文发布。
+
+### 逐项实测与独立读回
+
+| 场景 | 预期 | 实测 |
+|---|---|---|
+| [TEST-15](../READINESS-SYNC.md#test-15) 损坏和撤权 | 拒绝旧确认，不引入目标 | 破坏图片对象、修复后撤销设备授权，两次 sync 均退出 1，列表无新增，恢复对象后仓库与原始快照一致 |
+| [TEST-15](../READINESS-SYNC.md#test-15) 准备与恢复 | 先核实目标及资源，再推进共同记录 | 重新授权并确认后，重启 thread/read 核对项目和原生零轮，attachment/list 及反向归属核对同一交接。此时无基线。确认发布前再次损坏图片，退出 1，仍无基线，修复后成功 |
+| [TEST-15](../READINESS-SYNC.md#test-15) 发布版本 | 双端原文与 A 实际轮次一致 | 独立打开两端设备引用，版本均为 1，重算目录对象摘要。CLI backup --thread --snapshot --output 分别授权导出 A、B 指定版本，独立 inspect/query 对照 A 重启后 thread/read 的轮次、消息 ID 和文本。各 4 条记录，唯一资源在零起算记录 2、槽 0，非缺失，摘要与完整 data URL 匹配预置 PNG |
+| [TEST-15](../READINESS-SYNC.md#test-15) 共同记录与重试 | 关联双方版本及真实目标，不重复建目标 | 独立读取 B identity 中唯一基线，核对逻辑线程、B 版本及 A 版本与目标 ID。无变化重试后 B 引用版本仍为 1，基线对象不变、版本 1，创建记录仅 1 份，按 ID 读回同一零轮目标 |
+| [TEST-16](../READINESS-SYNC.md#test-16) 接收端宿主 | 脱离归档仍能从目标读取两轮继承内容 | 移走共享仓库，重启 B 官方服务，thread/resume 核对 ID、工作目录与原生零轮。用不含原文的合成输入触发 turn/start，独立捕获宿主发出的请求。两轮用户和助手文本逐项匹配 A，第二轮原图字节相同且仅出现一次，末尾为新输入 |
+
+普通离线查询不开放原文版本，精确导出仅证明发布内容。断源请求独立证明目标继承上下文。未证明原生界面显示旧轮次、真实模型理解、两台 PC 共享挂载往返、其他平台或正式验收。
+
+### 失败与复验
+
+初次及重试使用 Node 启动器各 1 失败，隔离 PATH 下 RPC 返回 TimedOut，切至官方原生程序。首次原文 thread turns 读取 1 失败，查明 project_readable 排除原文，改为授权导出后 1 通过。三线程并行 4 项中 1 通过、3 项 setup 返回“需要确认。”，未判定根因。另一次 1 失败因零轮目标未列出，改核创建记录、附件正反向归属、按 ID 重开及列表无其他目标。
+
+最终串行复验使用临时目录中同摘要的 macaron（ENT_BIN）与 projects 测试程序（SHA-256 `8884dcafa0c59ae1e01af696931ab85b0f5126bbe8cae4aa675f6eda551c0234`），运行 `projects --ignored --test-threads=1 initial::initial_images initial::initial_masked_and_revoked initial::initial_partial_retry initial::initial_roundtrip`，4 通过、0 失败、104 过滤。含遮盖与撤权、部分恢复重试、纯文本往返对照。
+
+### 固定构建并发对照（2026-12-30 CST）
+
+沿用上列最终源码、projects 及 CLI 摘要，LA03_CODEX 固定为原生 0.180.0（SHA-256 `80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c`）。两窗口各按上列四项命令先 --test-threads=3 再 1，每组新建临时 CODEX_HOME，进程重新启动，单例另有隔离目录。未改变超时。每组启动前与返回后记录 top，uptime 取启动前一分钟负载。下列时间包括抽样等待，耗时列为测试程序报告。
+
+| 时段 | 线程 | 通过/执行 | 耗时 | 负载 | CPU 空闲 % 起→止 | 压缩内存 MiB 起→止 | 其他负载 |
+|---|---|---|---|---|---|---|---|
+| 13:34:27–13:34:40 | 3 | 4/4 | 11.64 s | 4.55 | 71.84→62.22 | 4683→4732 | 单线窗口 |
+| 13:34:40–13:35:01 | 1 | 4/4 | 19.96 s | 4.20 | 68.54→69.89 | 4732→4714 | 单线窗口 |
+| 13:42:02–13:42:19 | 3 | 4/4 | 15.03 s | 6.96 | 56.65→61.19 | 5364→5298 | 13:42:03、05、07、09 采到 C 的 archive 进程 |
+| 13:42:20–13:42:41 | 1 | 4/4 | 19.86 s | 6.31 | 61.13→72.58 | 5297→5211 | 未观测到 C 同跑 |
+
+各组退出 0、失败 0、过滤 104，物理内存已用约 15 GiB。约 2 秒按进程名及父子关系抽样，首组采样表达式有误，13:34:34 起纠正，早段无数据。第二窗口采到的 B 子 CLI 与 Codex 进程已运行 0–1 秒，非完整寿命。首启和重启 RPC 均在对应组总时长内成功，未分解单次 RPC，不能据此推断其延迟分布。首组前同一产物已运行，未清缓存，三线程固定先跑，无法隔离冷暖影响。C 仅观测到部分重叠。此前三线程 setup 失败在较早测试构建，固定最终构建未复现，不能排除共享资源、调度延迟或确认状态变化。
+
+### 仓库检查记录
+
+pnpm check:rust、pnpm build:rust 通过。pnpm test:rust 首轮至 archive 累计 22 通过、16 失败（含 notice.contains("仅供查询")），二线程至 synthetic_local 累计 71 通过、1 失败（publication.rs:171 缺少确认 ID），单线程至 integration 累计 263 通过、1 失败（provider.rs:60 TimedOut），再次单线程至 archive 累计 37 通过、1 失败（damage::corrupt_index_and_segment）。各轮 CLI main 零测试，均未进入提交前专项。未更改测试超时或失败断言。
+
+pnpm check:repo 初次报告旧目录 packages/macaron-app 未登记，核对仅含已忽略 dist 与 node_modules，临时移至 local-env 后检查并原样移回。曾报告 TEST-15 重复，改为引用既有场景锚点后通过。保留旧目录时仍可能触发登记检查。
+
+13:44:30.175–13:44:50.316 CST 补跑同摘要单线程 4 项，测试程序 20.02 s，4 通过、0 失败、104 过滤。外部时间戳包围进程，含计时命令开销。启动前负载 2.55，CPU 空闲 70.50%→71.42%，已用 15 GiB，压缩 5668→5851 MiB。约 0.5 秒采到 B 的 projects 与 macaron，未采到 C 原构建目录下的 archive，不能仅以计划同时启动认定重叠。
+
+对照后 13:46 CST 在根目录恢复默认并发运行 pnpm test:rust，退出 0，工作区 274 通过、0 失败、122 忽略，CLI main、Web Server lib 及四个 Doc-tests 零测试。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过。未复现前述失败，未确定根因。未运行全量扩展或 GitHub CI。
+
+<a id="receive-pre-resume"></a>
+## 11. 2026-12-30 SYN-01-02 自审补证
+
+基线及环境同[第 10 轮](#receive-images)，对 `1a7f3bf9beecb83190176d0c5098acc2f9921be7` 静态自审提出两个 P2 读回缺口。仅修改[定向测试](../../../crates/macaron-cli/tests/sync/initial.rs)与记录，生产未变。相对派发基线累计生产新增 92 行、测试新增 284 行。`git diff d2e0a107539c023d99d674d8a7a0d9f15e5ab22f -- crates` SHA-256 为 `4eafd2473284ebb0c3e8fd9b534a053fe972ce9d14cb1a44c9d4b990f835632b`，projects 测试程序为 `dd264342303899f56869f79cbfa0e97b8d5d370d9c1eec38664cbf5569c6d317`。
+
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored --nocapture`，1 通过、0 失败、107 过滤，包含第 10 轮正反例及断源首轮请求。另核对以下两项。
+
+- [TEST-15](../READINESS-SYNC.md#test-15) 破坏图片、撤销来源后分别重查。每次预期并实测列表无新增，Macaron 配置内无 restore 意图、创建记录、ready 或 handed 回执，identity 下无共同引用。失败时无交接键可供反查。成功后确认唯一创建记录、附件及其反向归属，避免只凭列表判断。
+- [TEST-16](../READINESS-SYNC.md#test-16) 移走共享仓库后，先重启官方服务检查列表与 thread/read(includeTurns=true)，核对项目、目标 ID、cwd、零轮和交接归属，再执行 thread/resume。实测 `offline listed before=0 after=0`，前后按 ID 均可读，归属、目录和原生零轮一致。随后才发合成输入并捕获继承请求。断开的是 Local 存储，RPC 与回环请求继续可用。未证明旧轮次在原生列表可见或模型实际回复。
+
+本轮 pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 通过，工作区 274 通过、0 失败、122 忽略，零测试目标同第 10 轮，提交前专项另 1 通过。沿用第 10 轮旧目录隔离方式执行 pnpm check:repo。

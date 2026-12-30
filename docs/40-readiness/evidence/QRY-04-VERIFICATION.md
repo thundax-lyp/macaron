@@ -174,3 +174,41 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 修复后 record_locator 和 archived_sources 按第 15 轮原命令各 1 通过。预置两项目四版的 read、turns、items 将设备参数转为大写后完整 JSON 与原值相同，换成其他大写 UUID 三命令均退出 1 且无 data。正式配置用大写来源跨轮、跨页按索引重组并与整版比对，撤权后仍拒读。
 
 整合 #120 前 pnpm check:rust、pnpm build:rust 通过。三次默认 pnpm test:rust 在 archive 提前结束，各 2 忽略、1 个零执行目标，专项未执行。分别为 38 通过 1 失败（offline_media_boundaries）、23 通过 16 失败、30 通过 9 失败。除第二次 listing.rs:145 和 offline.rs:430 外均在 archive.rs:107 的备份提示断言失败。保留失败记录，按整合后代码重新验证。
+
+### 整合 #120 后复验
+
+原分支返修 2e2088a 合入 main 9bdbe691a907fdce2e0868de07d7e32bf638cf2f，补记本段前树 351f67611b3028c697047e3734cc4a1dac72ad28。保留 SYN-01-02 与 QRY-04-04 两方状态和证据索引。沿用本轮隔离条件及断言，pnpm check:rust、pnpm build:rust 通过，record_locator 和 archived_sources 原命令各 1 通过、0 失败。未修改超时、线程数或断言。
+
+整合后默认 pnpm test:rust 前三次均提前退出，按测试进程汇总（含子进程，各轮不累加），各有 1 个零执行目标。第一次 34 通过、5 失败、2 忽略，均在 archive.rs:107（含 record_locator）。第二次 archive 全部恢复，累计 265 通过、1 失败、122 忽略，integration 的 provider::only_owned_process_is_reaped 在 provider.rs:60 返回 Kind(TimedOut)。第三次 15 通过、24 失败、2 忽略，22 项在 archive.rs:107，另两项在 listing.rs:145、offline.rs:430。延迟原因仍未确定。
+
+第四次默认回归前，两份新建空脚本的启动按整秒计分别为 17 秒和不足 1 秒。该轮与第二次相同（265 通过、1 失败、122 忽略），单跑 `cargo test -p macaron-core --test integration provider::only_owned_process_is_reaped -- --exact` 也在同一位置超时，0 通过、1 失败。第五次默认回归 19 通过、20 失败、2 忽略，18 项在 archive.rs:107，另两项在 listing.rs:145、offline.rs:430。两次默认回归各 1 个零执行目标，均未到专项。
+
+### 合成宿主启动对照
+
+仅限此次排障。macOS 26.5.1 arm64，12 月 30 日 CST 14:27:32–14:28:43。使用同一 Debug macaron（SHA-256 6aab642e5be94e5108e1af27b840c1d2ead8d7e9f5f1e3df15cbca63d4c10374），单并发顺序运行两轮，每轮 3 对，先新建后固定，第二轮反序。两组每例分别新建 HOME、CODEX_HOME、存储、输入帧、CLI 和合成宿主进程。每个宿主均从自己的 CODEX_HOME 读取独立数据。新建组每例新建相同内容的可执行文件，固定组只复用同一路径同一文件。脚本 SHA-256 6ebe8c36878563cd1836baacfbcc393582af6af8804240127bdd39c55e2dd130，本机启动器 8ded1f8dcfbd87d120d0aa776fb7541e651389770fb6eaa8317cb447e4d911eb。未改变产品、系统设置或 15 秒接收等待。前一次准备时配置键未按规范排序，12 次在宿主执行前拒绝，未取得首帧，修正配置后才开始有效对照。
+
+最小样本复用 archive 的 backup --project sync --json 与独立进程 thread read，合成 RPC 校验两遍采集方法顺序。每例两条，问答标记各自独立。两组均检查退出码、遮盖计数与提示、无原始敏感标记、数据集、项目、会话、快照、记录数和本例答复。10 次成功均满足同一断言，替换本例答复标记后 records 的 SHA-256 前 16 位均为 04c41c997221d6bb。失败 2 次未产生可比记录。此对照未覆盖完整 archive 套件，不替代产品回归。
+
+表内时间为毫秒。入口与首帧取 CLI 启动至宿主入口及写出 initialize 响应后立即落标的时间差，含 CLI 前置工作，不是客户端收帧时间。只读按本次临时路径定位 syspolicyd 的 XPScan 结果，再按对应路径摘要匹配排队、工作开始和扫描完成时间。排队与工作段按系统日志时间相减。固定脚本仅首启可关联单次扫描，后续无单独匹配记录。
+
+| 顺序 | 新建入口 / 首帧 | 新建排队 / 工作 | 固定入口 / 首帧 | 固定排队 / 工作 |
+|---|---|---|---|---|
+| 1-1 | 14410 / 14411 | 13846 / 539 | 未落标，15014 退出 1 | 22345 / 188 |
+| 1-2 | 7830 / 7831 | 7508 / 284 | 76 / 79 | — |
+| 1-3 | 14301 / 14302 | 14104 / 182 | 12 / 12 | — |
+| 2-1 | 未落标，15014 退出 1 | 16724 / 142 | 13 / 13 | — |
+| 2-2 | 1936 / 1939 | 1681 / 237 | 16 / 16 | — |
+| 2-3 | 290 / 294 | <1 / 271 | 14 / 17 | — |
+
+两组各 5 成功、1 失败。两次失败均未观测到宿主入口，关联扫描工作在 CLI 退出后才开始。首次固定宿主也有长等待，随后五次首帧为 12–79 毫秒。无法排除缓存、排队期间其他负载和调度影响，不能将这两次时间关联推定为所有历史超时的原因，也不能从本样本推定固定宿主降低了失败率。
+
+### 第六轮与最小失败样本
+
+相同构建第六次默认 pnpm test:rust 为 18 通过、21 失败、2 忽略、1 个零执行目标，20 项在 archive.rs:107（含 record_locator），1 项在 listing.rs:145。至此六轮默认回归均失败，未判通过。未进入的 `pnpm test:extended --precommit` 单独执行一次，access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过、0 失败。专项不覆盖上述失败。
+
+同一构建新建两个隔离 HOME、CODEX_HOME 和 TMPDIR，直接启动 Debug 测试程序，按以下全名用 `--exact --test-threads=1` 各执行一次，未改产品或等待时间。按本次目录单独核对 syspolicyd。
+
+- archive-04d5edfc1a31b839（SHA-256 1c8de7b5950a75fb9edf7ffd53fb24532fabb11269534d7d1ead76c443a036f7）的 offline::record_locator 第六轮失败在备份提示断言，早于读取。14:30:47–14:30:49 CST 单跑 1 通过、0 失败，2.38 秒。两个合成宿主路径分别匹配到约 547 和 401 毫秒的扫描工作，未观察到长排队。历史失败时没有同路径日志可供关联，不能断定均由扫描引起。
+- integration-54d46ad471aca976（SHA-256 c0d5e7b926a109454f2813eb1b69c9dee4ffadc378f0a8fb5fac69d2fa5146a0）的 provider::only_owned_process_is_reaped 在 14:30:49–14:31:04 CST 单跑 0 通过、1 失败，15.01 秒。provider.rs:60 等待 wrapper.sh 输出子进程编号时返回 Kind(TimedOut)，未到退出回收断言。14:31:31 对应路径有文件不存在记录，发生于测试退出清理后，未取得可归属该路径的扫描起止，不能证明超时原因。该进程回收用例仍未验证通过。
+
+整合后本项设备大小写、错设备、跨版逐条定位及撤权断言均在独立定向读回中通过。默认回归失败及其环境因素保留为未决项，不替代独审、CI 或验收。pnpm check:repo 按第 15 轮临时隔离本机遗留目录并恢复。

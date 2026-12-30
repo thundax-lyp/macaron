@@ -258,6 +258,54 @@ fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
     Some(())
 }
 
+pub(crate) fn sync_images(replica: &Replica<'_>, dir: &Path, version: &VersionRef) -> Option<()> {
+    let v = replica.verify(dir, Purpose::Restore)?;
+    if v.proof.version != *version {
+        return None;
+    }
+    let media = complete_media(replica, dir, &v)?;
+    (!media.as_array()?.is_empty() && !messages(&v, &media, true)?.as_array()?.is_empty())
+        .then_some(())
+}
+
+fn complete_media(replica: &Replica<'_>, dir: &Path, v: &Verified) -> Option<Value> {
+    let (store, remote) = replica.open(dir)?;
+    let (media, unindexed) = resources(v, &store)?;
+    if remote.is_some() || unindexed || media.as_array()?.iter().any(|r| r["missing"] != false) {
+        return None;
+    }
+    // Restore consumes slots in content order. Refuse a reordered or duplicated grant.
+    let records = v.data.native_candidate().ok()?;
+    if let MediaIndex::V1(index) = v.member.original.as_ref()?.verified_media(records)? {
+        let mut grants = index.iter();
+        for record in records {
+            if record.assets.is_empty() {
+                continue;
+            }
+            let mut slots = 0;
+            for (i, part) in record.event["item"]["content"]
+                .as_array()?
+                .iter()
+                .enumerate()
+            {
+                let field = match part["type"].as_str()? {
+                    "image" => "url",
+                    "localImage" => "path",
+                    _ => continue,
+                };
+                if grants.next()?.0.expected().position.pointer != format!("/content/{i}/{field}") {
+                    return None;
+                }
+                slots += 1;
+            }
+            if slots != record.assets.len() {
+                return None;
+            }
+        }
+    }
+    Some(media)
+}
+
 // Only a verified, uncontinued native handoff can represent a remote member.
 // The projection is in memory. No native ID or native history is written.
 pub(crate) fn project_member<T: Transport>(
@@ -272,7 +320,7 @@ pub(crate) fn project_member<T: Transport>(
     if p.proof.version != *version
         || project.metadata["id"] != p.project
         || p.items == json!([])
-        || p.preview["resources"] != 0
+        || p.preview["missing"] != 0
     {
         return None;
     }
@@ -316,7 +364,11 @@ pub(crate) fn project_member<T: Transport>(
     history.metadata["name"] = json!(v.member.info.name);
     history.metadata["title"] = json!(v.member.info.title);
     history.archived = v.member.info.archived;
-    prepend(&mut history, &v, &json!([]))?;
+    let media = complete_media(&item.replica, &dir, &v)?;
+    if messages(&v, &media, true)? != p.items {
+        return None;
+    }
+    prepend(&mut history, &v, &media)?;
     project.threads.push(history);
     Some(target.to_owned())
 }
