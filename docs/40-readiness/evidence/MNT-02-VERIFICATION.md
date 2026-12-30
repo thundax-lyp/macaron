@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|
-| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local | 受阻 | [TEST-30 四项清单和断连](#diff-local) | 完成开发验证，正式验收另行执行 |
+| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local | 受阻 | [TEST-30 四项清单和断连](#diff-local) · [多项目及进程复验](#diff-multi) | 完成开发验证，正式验收另行执行 |
 
 <a id="diff-local"></a>
 
@@ -115,3 +115,20 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 沿用[整合复验](#diff-echo)的环境、隔离及六例串行命令。CST 18:16:40–18:18:50 含构建 130 秒，6 过 0 败，官方宿主启动总数和首帧不可观测。[check_diff](../../../crates/macaron-cli/tests/sync/initial.rs) 在 B 仅有接收项目时检查一次，再新增一条未分配会话并备份 default 后重查。两次 items 相同，CLI 与 RPC 一致，A 的目标仍为 blocked / unknown / noCommonVersion。两端设备和快照逐项对应，A 两轮、B 目标零原生轮，各次查询前后均核实双方轮次、基线和库文件不变。双向汇合、缺项补回、四类差异、来源切换和服务权限回归通过。
 
 下班交接。pnpm check:rust、pnpm build:rust 通过。CST 18:19:49–18:28:14 独立临时目录 MACARON_ARCHIVE_TIMING=1 RUST_TEST_THREADS=1 pnpm test:rust 退出 101，266 过 1 败 126 忽略 1 组零测试。provider.rs:60 等待测试宿主 PID 超时，未验证本次回收，未进入后续目标和提交前专项。与此前相同行号，原因未确定，旧轮通过不能替代本轮。archive 超时 0/87，首次 cli 至 start 2438.076 ms、start 至 frame 0.116 ms，后 86 次 cli 至 frame 中位数 10.974 ms、最长 22.784 ms。定向首测至停止 694 秒。未再复跑，待续办时补齐未通过及未执行项。
+
+#### 2026-12-30 续办，TEST-30 与进程回收复验
+
+被测 HEAD `1078d6d199583606c3c352ca7f3ea9ec5e5ae9a2`，基线和 Rust 差异摘要同本节。macOS 26.5.1 arm64、pnpm 12.15.0、独立 TMPDIR 和 CODEX_HOME，沿用合成设备、Local 库和官方 0.180.0 stdio。未修改产品、测试或超时。
+
+- CST 22:16:28–22:17:31 重跑[整合复验](#diff-echo)六例串行命令，6 过 0 败。新增、未变、单改和缺失四项按预置清单逐项核对，外项目未混入。CLI diff 与 RPC SyncDiff 一致，缺失未判删除。单端续写在接收设备新增其他项目后仍为 blocked / unknown / noCommonVersion，未误报冲突。沿用本节快照、引用、身份目录和原生轮次前后读回，断言均通过。
+- 在 crates/ 执行 `cargo test --locked -p macaron-core --test integration -- --exact provider::only_owned_process_is_reaped`，1 过，测试耗时 0.59 秒。另按前轮方法复制原 Unix 用例及进程锁，仅增加计时，执行 `cargo test --locked -p macaron-core --test mnt0204timing -- --exact provider::only_owned_process_is_reaped --nocapture`，1 过，程序 SHA-256 为 `26a1a8e67a1a495131172c23d507ad42bad9422feef4370c970ccbf2133abfb5`，临时源码已移出。显式 close 后 Drop 与仅 Drop 两次从启动到 PID 分别为 992.481、3.774 ms，超时 0/2。从收到 PID 至宿主退出、4 MiB 发送、等待 100 ms 和清理完成合计分别为 106.036、102.870 ms。两次 kill -0 和 try_wait 均核实非所属进程存活。首帧等待发生在清理之前，旧轮超时原因未证实。
+- CST 22:15:19–22:16:59 根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、MACARON_ARCHIVE_TIMING=1 RUST_TEST_THREADS=1 pnpm test:rust 全部退出 0。默认 277 过 0 败 126 忽略，含原回收用例及后续目标。CLI main、web-server lib 与四组 doc-tests 共六组零测试。提交前搜索专项另 1 过。
+- Local 扩展尚未通过。首轮 pnpm test:extended 缺 LA03_CODEX 和 MACARON_RUSTFS，7 过、103 受阻、2 败、1 Linux 专用不适用。指定与 REL-02 记录摘要一致的 RustFS 1.0.7 定向补跑 storage::s3::tests::{isolated_cas,wire_faults} 2 过。指定 LA03_CODEX 0.180.0 的第二轮 107 过、2 受阻、3 败、1 不适用，未设置 MACARON_RUSTFS，故上述两例再次失败。bind_local 和 publication::reopen 退出 0 但未识别目标，去掉 RUST_TEST_THREADS 后 pnpm test:extended bind_local publication::reopen data_rpc::independent 为 2 过 1 败。data_rpc::independent 两轮均在 data_rpc.rs:319 失败，crates/ 下 cargo test --locked --release -p macaron-cli --test projects -- --ignored --exact data_rpc::independent 另两次复现。历史分页 CLI data 含 datasetId，RPC data 缺少该字段。未修改历史接口，尚未核实基线复现。正式验收未执行。
+
+#### 2026-12-30 主线对照和历史分页补证
+
+- 在独立临时目录解出 git archive 442285ab5fe6d8381b52f9cd8447f1e24b37d45f（#126 只增加派单模板一行），在其 crates/ 单独执行 cargo build --locked --release -p macaron-cli --bin macaron，LA12_CLI 指向该构建，沿用上轮官方宿主和独立临时目录。重跑上述 release 单例，0 过 1 败，同在 data_rpc.rs:319 缺 datasetId。确认基线已存在，阻断 Local 专项，不影响 SyncDiff 六例。
+- 第一次尝试在 RPC 输出读取配置，pnpm test:extended data_rpc::independent 和同名 release 直跑各 0 过 1 败，data_rpc.rs:94 首段为空。原因是项目阅读配置本身缺 dataset。改由共用 query::page 读取已授权视图，去掉 CLI 对分页的重复赋值，保留详情逻辑。在 crates/ 运行 cargo test --locked -p macaron-cli --test projects -- --ignored --exact data_rpc::independent 两次均通过 Turns 和 Items 整页比对，随后 offline.rs:119 失败。第二次用 RUST_BACKTRACE=1 定位到 data_rpc.rs:413，CLI 拒绝 RPC 搜索续页。首次尝试的 check:rust、build:rust 和串行 test:rust 已通过（277 过、126 忽略、6 组零测试，另提交前专项 1 过），不能证明扩展用例通过。
+- 固定快照与项目阅读对同一目标、项目和授权轮次构造搜索游标时，前者还绑定 dataset。项目阅读补入已用于打开该视图的 dataset，保留所有绑定、授权及游标检查。未开放新入口或跨项目读取。上述 Debug 单例 1 过，旧、新、旧快照分别按 limit=1 核对 Turns 的 datasetId 和完整 data，保留 Items 整页、跨入口续页、跳转、撤权及旧游标拒绝断言。
+- 相对 1078d6d，最终 git diff -- crates 的 SHA-256 为 `e0800d750024503971cec7da2d6af58b65dd49aaa624053f0faa6eee2a3a1257`。生产 +4/-3、测试 +14。CST 22:29:19–22:30:53 pnpm check:repo、build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过，277 过 0 败 126 忽略，六组零测试同上，提交前 1 过。pnpm check:rust 首次仅 rustfmt 换行失败，格式化后复查通过。
+- 格式化后提交 `ef7d64a5c341ffd0c193515116234827b2deac6a` 对应源码重跑 pnpm build:rust 和 RUST_TEST_THREADS=1 pnpm test:rust，均退出 0，277 过、0 败、126 忽略、六组零测试，提交前专项 1 过。CST 22:29:20–22:39:14 使用同一逻辑（启动后仅上述换行变动），指定 LA03_CODEX 0.180.0、MACARON_RUSTFS 1.0.7，取消 RUST_TEST_THREADS，pnpm test:extended 默认 Local 清单退出 0，112 过、0 败、0 受阻、Linux 只读挂载 1 项不适用。含上述六例、data_rpc::independent、bind_local、publication::reopen 与两项 RustFS 回归。未执行 Git/S3 全专项、跨平台矩阵或正式验收。
