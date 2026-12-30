@@ -2331,7 +2331,7 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     b.run(&[&single[..], &["--confirm", &grant]].concat(), 1);
     // A per-copy grant alone cannot authorize the publishing device.
     b.run(&read, 1);
-    let source = sel03::list(&a)["device"].clone();
+    let source = authorization::list(&a)["device"].clone();
     b.confirm(&["setup", "--authorize-device", text(&source)], "save");
     assert!(b.run(&read, 0).to_string().contains(png));
     let retry = b.run(&args, 1);
@@ -4000,10 +4000,16 @@ fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
     }
 }
 
-#[path = "qry03.rs"]
-mod qry03;
-#[path = "sel03.rs"]
-mod sel03;
+#[path = "../sources/authorization.rs"]
+mod authorization;
+#[path = "../sync/candidates.rs"]
+mod candidates;
+#[path = "../query/cross_project.rs"]
+mod cross_project;
+#[path = "../sync/initial.rs"]
+mod initial;
+#[path = "../fixtures/uploads.rs"]
+mod uploads;
 
 // BND-03-01 / RST-04-01. No trust entries are written by the fixture.
 // For the positive control an independent native session predates restore.
