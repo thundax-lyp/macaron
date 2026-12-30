@@ -4,7 +4,7 @@
 
 [AUT-01 宿主部署结果](#aut-01) · [AUT-02 无人值守任务结果](#aut-02) · [AUT-03 自动保存的有效版本](#aut-03)
 
-正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
+正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。开发状态与验证状态按[分项口径](CURRENT-READINESS.md#判定口径)分别更新。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
 
 ## AUT-01
 
@@ -12,11 +12,11 @@
 
 **补证重点**　分别核对真实唤起、复制提示和实际计划建立，不能以适配层模拟代替部署。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="aut-01-01"></a>[AUT-01-01](../10-requirements/REQ-AUTOMATION.md#aut-01-01) 进入宿主配置 | 正常 | 宿主 | [TEST-32](#test-32) | [旧 AUT-01-01](evidence/AUT-01-VERIFICATION.md#sample-aut-01-01)、[旧 AUT-01-03](evidence/AUT-01-VERIFICATION.md#sample-aut-01-03) | — |
-| <a id="aut-01-02"></a>[AUT-01-02](../10-requirements/REQ-AUTOMATION.md#aut-01-02) 无法唤起宿主 | 异常 | 宿主 | [TEST-32](#test-32) | [旧 AUT-01-02](evidence/AUT-01-VERIFICATION.md#sample-aut-01-02) | — |
-| <a id="aut-01-03"></a>[AUT-01-03](../10-requirements/REQ-AUTOMATION.md#aut-01-03) 不误报部署 | 异常 | 宿主 | [TEST-32](#test-32) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="aut-01-01"></a>[AUT-01-01](../10-requirements/REQ-AUTOMATION.md#aut-01-01) 进入宿主配置 | 正常 | 待核实 | 旧证待核 | 宿主 | [TEST-32](#test-32) | [旧 AUT-01-01](evidence/AUT-01-VERIFICATION.md#sample-aut-01-01)、[旧 AUT-01-03](evidence/AUT-01-VERIFICATION.md#sample-aut-01-03) | — |
+| <a id="aut-01-02"></a>[AUT-01-02](../10-requirements/REQ-AUTOMATION.md#aut-01-02) 无法唤起宿主 | 异常 | 待核实 | 旧证待核 | 宿主 | [TEST-32](#test-32) | [旧 AUT-01-02](evidence/AUT-01-VERIFICATION.md#sample-aut-01-02) | — |
+| <a id="aut-01-03"></a>[AUT-01-03](../10-requirements/REQ-AUTOMATION.md#aut-01-03) 不误报部署 | 异常 | 待核实 | 待补证 | 宿主 | [TEST-32](#test-32) | 待补 | — |
 
 **原判定依据**　[第七批普通用户复验](evidence/QRY-01-VERIFICATION.md#第七批普通用户复验-2026-12-26) · [三端集成复验](evidence/QRY-01-VERIFICATION.md#三端集成复验-2026-12-26) · [AUT-01-01～03 客户端适配层](evidence/AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验)通过双端模拟、禁用降级和无服务导航
 
@@ -26,13 +26,13 @@
 
 **补证重点**　关闭图形入口后由真实宿主触发，核对暂缓、互斥、执行账户权限及通知丢失。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="aut-02-01"></a>[AUT-02-01](../10-requirements/REQ-AUTOMATION.md#aut-02-01) 独立执行 | 正常 | 宿主 | [TEST-32](#test-32) | 待补 | — |
-| <a id="aut-02-02"></a>[AUT-02-02](../10-requirements/REQ-AUTOMATION.md#aut-02-02) 无人值守待确认 | 底线 | CLI | [TEST-33](#test-33) | 待补 | — |
-| <a id="aut-02-03"></a>[AUT-02-03](../10-requirements/REQ-AUTOMATION.md#aut-02-03) 互斥写入 | 底线 | CLI | [TEST-31](READINESS-ENTRY.md#test-31) | 待补 | — |
-| <a id="aut-02-04"></a>[AUT-02-04](../10-requirements/REQ-AUTOMATION.md#aut-02-04) 无人值守访问受阻 | 底线 | CLI | [TEST-33](#test-33) | [旧 CFG-02-03](evidence/CFG-02-VERIFICATION.md#sample-cfg-02-03) | — |
-| <a id="aut-02-05"></a>[AUT-02-05](../10-requirements/REQ-AUTOMATION.md#aut-02-05) 通知缺失 | 异常 | 宿主 | [TEST-33](#test-33) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="aut-02-01"></a>[AUT-02-01](../10-requirements/REQ-AUTOMATION.md#aut-02-01) 独立执行 | 正常 | 待核实 | 待补证 | 宿主 | [TEST-32](#test-32) | 待补 | — |
+| <a id="aut-02-02"></a>[AUT-02-02](../10-requirements/REQ-AUTOMATION.md#aut-02-02) 无人值守待确认 | 底线 | 待核实 | 待补证 | CLI | [TEST-33](#test-33) | 待补 | — |
+| <a id="aut-02-03"></a>[AUT-02-03](../10-requirements/REQ-AUTOMATION.md#aut-02-03) 互斥写入 | 底线 | 待核实 | 待补证 | CLI | [TEST-31](READINESS-ENTRY.md#test-31) | 待补 | — |
+| <a id="aut-02-04"></a>[AUT-02-04](../10-requirements/REQ-AUTOMATION.md#aut-02-04) 无人值守访问受阻 | 底线 | 待核实 | 旧证待核 | CLI | [TEST-33](#test-33) | [旧 CFG-02-03](evidence/CFG-02-VERIFICATION.md#sample-cfg-02-03) | — |
+| <a id="aut-02-05"></a>[AUT-02-05](../10-requirements/REQ-AUTOMATION.md#aut-02-05) 通知缺失 | 异常 | 待核实 | 待补证 | 宿主 | [TEST-33](#test-33) | 待补 | — |
 
 **原判定依据**　开发 Skill 未调用业务 CLI，调度原型仅使用合成命令
 
@@ -42,11 +42,11 @@
 
 **补证重点**　对照稳定历史截止位置、仅查询副本和重复告警，核实成功时间与协调基线。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="aut-03-01"></a>[AUT-03-01](../10-requirements/REQ-AUTOMATION.md#aut-03-01) 保存稳定历史 | 正常 | Core | [TEST-32](#test-32) | 待补 | — |
-| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | Core | [TEST-32](#test-32) | 待补 | — |
-| <a id="aut-03-03"></a>[AUT-03-03](../10-requirements/REQ-AUTOMATION.md#aut-03-03) 防止重复告警 | 异常 | Core | [TEST-33](#test-33) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="aut-03-01"></a>[AUT-03-01](../10-requirements/REQ-AUTOMATION.md#aut-03-01) 保存稳定历史 | 正常 | 待核实 | 待补证 | Core | [TEST-32](#test-32) | 待补 | — |
+| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | 待核实 | 待补证 | Core | [TEST-32](#test-32) | 待补 | — |
+| <a id="aut-03-03"></a>[AUT-03-03](../10-requirements/REQ-AUTOMATION.md#aut-03-03) 防止重复告警 | 异常 | 待核实 | 待补证 | Core | [TEST-33](#test-33) | 待补 | — |
 
 **原判定依据**　无稳定采集和自动发布路径
 
