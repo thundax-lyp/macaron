@@ -284,7 +284,7 @@ SEL-03、SYN-01 按范围裁决移除预演对版本链、代次之间的轮次�
 
 ### 2026-12-29 加入后来源授权
 
-在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron-cli/tests/projects/restore.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
+在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron-cli/tests/restore/restart.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
 
 保留加入前的独立外部副本读取、旧答复失效、切换与重开断言。加入后先确认仅有阅读许可时拒读，再对预演返回的来源设备显式执行 `setup --authorize-device` 并确认保存。新进程读回所选副本，重新加入后仍能读取，重复恢复复用同一目标。工作区摘要 `277feeadc043c29e9c3c724bac00b08081804bf487ead1c5c99f03e7857e2bad`，调试版和 `pnpm test:extended restart::restart` 对应用例均通过。另见[媒体读取对照](MED-01-VERIFICATION.md#evidence-med-01-01)。
 

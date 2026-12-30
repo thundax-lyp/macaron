@@ -22,7 +22,7 @@
 
 - 基线 `fdd2bed892b875b070f664ef63356fb3dd58cf0a`，含本轮实现和测试的 Git 树 `c88a23cc9dca4a3a0e256c6d557476d5faee4d5a`（未含本轮文档）。构建后 debug macaron SHA-256 为 `741504b162c83163c78e251147bc0a55c2c59c054b42244f389e25470c822d76`。
 - macOS 26.5.1 arm64，Rust/Cargo 1.99.1，Node 24.24.0，pnpm 12.15.0。关联 TEST-27～30 与 TEST-02。主测为本机业务 RPC，CLI 和加密分派补证。每例独立临时 HOME、CODEX_HOME、项目与 Local 仓库，结束后删除样本。
-- A 为[归档 CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，受控 stdio 应答固定两轮、时间乱序，另有两会话无时间样本。B 为[官方宿主与数据连接](../../../crates/macaron-cli/tests/projects/data_rpc.rs)，官方原生 Codex 0.180.0 App Server stdio，回环模型、两个项目、真实工具调用。C 为[加密重开](../../../crates/macaron-cli/tests/projects/representations.rs)，官方宿主及隔离内存凭证后端，子进程调用 CLI dispatch。
+- A 为[归档 CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，受控 stdio 应答固定两轮、时间乱序，另有两会话无时间样本。B 为[官方宿主与数据连接](../../../crates/macaron-cli/tests/projects/data_rpc.rs)，官方原生 Codex 0.180.0 App Server stdio，回环模型、两个项目、真实工具调用。C 为[加密重开](../../../crates/macaron-cli/tests/backup/representations.rs)，官方宿主及隔离内存凭证后端，子进程调用 CLI dispatch。
 - A 以预设原问答、时间、UTF-8 位置为基准。B 先用官方 thread/read 查原始轮次、条目、工具输出，再对照备份。停源后移走来源目录，CLI 由 sandbox-exec 禁止网络、读原来源路径与写目标。数据连接独立检查令牌、项目和阅读许可。
 
 ### 执行与复跑

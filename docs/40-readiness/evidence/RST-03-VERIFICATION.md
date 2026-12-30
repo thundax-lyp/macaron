@@ -31,7 +31,7 @@ cargo test -p macaron-app-server --test local official -- --ignored
 cargo test -p macaron-cli --test storage_config -- --include-ignored --test-threads=1
 ```
 
-projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 通过，storage_config 25 通过，均无失败。[真实入口测试](../../../crates/macaron-cli/tests/projects/restore.rs)的 restart 为一个用例，以下为内部断言，按 TEST-10～13、TEST-34 复核。
+projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 通过，storage_config 25 通过，均无失败。[真实入口测试](../../../crates/macaron-cli/tests/restore/restart.rs)的 restart 为一个用例，以下为内部断言，按 TEST-10～13、TEST-34 复核。
 
 - 创建、注入、关联分别在发送前阻断及实际成功后丢响应，共六个隔离目标。创建和注入四组均冻结，重试工厂禁止重连，撤权后阅读失败，意图文件集合和字节不变。嵌套同项请求均未取得锁。断点是传输故障模拟，未模拟磁盘掉电。
 - 两组关联中断独立查询分别为零条和一条，目标均无可见轮。另一实例 resume 持有写权时观察端显示 notLoaded，补关联被拒，文件与空关联不变。释放后补齐并阻断交接后重连，下一次 CLI 复用原 ID。丢成功响应组保留原关联 ID，两个样本均只增交接记录，反查唯一非归档 owner，列表未列出但按 ID 可读。再次执行文件及关联不变。另一线程添加同键后读回两个 owner，重试冻结。
@@ -46,7 +46,7 @@ projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 �
 
 RST-03-03、RST-04-04、REL-02-02～03，TEST-13、TEST-34。环境、隔离、命令与第 2 轮一致。首轮只读自审未发现问题，独审指出持久化意图误含当前目录头。基于 8bf8f62308bc458b781f8e8906e16a201bceb41c 返修，debug macaron SHA-256 为 2cb8869a10f9b37db712ffb0e43712801831928152677db5d2e31ec904ef3dc1。跨次身份保留选定版本及完成证明、来源目录身份、目标绑定、宿主、工作目录和映射。本次确认与执行另核对实时目录头。
 
-在 crates 目录沿用 LA03_CODEX，执行 `cargo test -p macaron-cli --test projects retry_pinned_version -- --ignored`。[新用例](../../../crates/macaron-cli/tests/projects/restore.rs)初次复现 1 失败，V2 发布后 V1 无确认项。修复后负例准备阶段两次和一次诊断均遇正式备份拒绝发布缺失成员，改用下述独立夹具，最终 1 通过。
+在 crates 目录沿用 LA03_CODEX，执行 `cargo test -p macaron-cli --test projects retry_pinned_version -- --ignored`。[新用例](../../../crates/macaron-cli/tests/restore/restart.rs)初次复现 1 失败，V2 发布后 V1 无确认项。修复后负例准备阶段两次和一次诊断均遇正式备份拒绝发布缺失成员，改用下述独立夹具，最终 1 通过。
 
 - 两个独立宿主及 Local 库，来源正式发布 V1，目标注入成功并在发送关联前断开。来源增加一轮并发布 V2，旧确认退出 1，回执不变，按 ID 查关联为空。重新确认 V1 后仍为原 ID，只增交接记录。独立读取关联一条、唯一非归档 owner、来源库字节不变。重试传输层禁止创建和注入。
 - 再追加用户轮发布 V3。已交接的 V1 在禁止接管和写关联的连接上复用，CLI 重试返回同一 ID，回执与关联未变。
@@ -105,7 +105,7 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 在第 4 轮 pnpm test:extended 命令末尾追加 offline::restore::encrypted::encrypted_restart 和 offline::restore::encrypted::representation_sealed。13 个直接用例中 11 通过、2 失败，另有父用例启动的 encrypted::driver 通过。release projects SHA-256 为 fcc3398089d7ed602b4b2ff97b594916fac1c8453411262a95a240b223cdea8b。直接以该测试程序 --ignored --exact offline::restore::media_project offline::restore::project_plan 复现 2 失败，退出 101。restore.rs:2492、1623 原预期 4 份文件，实际为 5。新增的 scope 归属记录使原数量断言失效。
 
-仅调整 [项目恢复断言](../../../crates/macaron-cli/tests/projects/restore.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。第 4 轮业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
+仅调整 [项目恢复断言](../../../crates/macaron-cli/tests/restore/restart.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。第 4 轮业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
 
 限制沿用第 4 轮。归属和意图同时不可辨或旧格式无法证明归属时仍保守暂停。新建 Local 目标采用按版本可重算的关联键，历史随机键仍靠原回执复核。未证明历史随机键和本机全部旁证同时丢失时的恢复能力。
 
@@ -145,7 +145,7 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 
 第 4 轮同一条 pnpm test:extended 命令在 d8ec2de 的 release 构建上 10 通过、1 失败。single_pack_versions 三版本对照通过，Local 和包 Core 均带故障前确认重试，禁止连接宿主的回调未触发，故无 start、inject_items、attachment/add。restart 在 restore.rs:229 期望 0 实得 1，直接运行该 release projects --ignored --exact offline::restore::restart 复现 1 失败，报告 frozen。原夹具将当前意图改为 #62 格式但仍留下新登记。首次 projects SHA-256 为 375130b9eed18eae2faef357e970ff3e99b871939136c1d1a4d8803eeb8736fa。
 
-只改[旧版对照](../../../crates/macaron-cli/tests/projects/restore.rs)，先确认意图与登记不匹配时冻结，再移除 #62 不具备的登记和归属文件，保留原 legacyReadOnly、同 ID、回执不变和损坏后拒绝的断言。最终 crates 树为 `77ad67a3abaee709fb9e25efad7af34b2bb5307f`，累计生产 582 行、测试 687 行。重新执行上述三项 Rust 基础检查，均退出 0，260 通过、84 忽略、0 失败、5 个零测试目标同前。根目录 `pnpm test:extended offline::restore::restart offline::restore::single::single_pack_versions` 退出 0，2 通过、0 失败。两次 release CLI SHA-256 均为 a9a5571d91cd48b9922eff27783acaf09bf78fc1f5b4ff8739ce5c5bf93511b8，最终 projects 为 6eff4c8f1fad87f2bbe1df86ca455c22314cccbbe9729ec8d109c34290d87369。其余 9 项沿用同轮相同生产构建。
+只改[旧版对照](../../../crates/macaron-cli/tests/restore/restart.rs)，先确认意图与登记不匹配时冻结，再移除 #62 不具备的登记和归属文件，保留原 legacyReadOnly、同 ID、回执不变和损坏后拒绝的断言。最终 crates 树为 `77ad67a3abaee709fb9e25efad7af34b2bb5307f`，累计生产 582 行、测试 687 行。重新执行上述三项 Rust 基础检查，均退出 0，260 通过、84 忽略、0 失败、5 个零测试目标同前。根目录 `pnpm test:extended offline::restore::restart offline::restore::single::single_pack_versions` 退出 0，2 通过、0 失败。两次 release CLI SHA-256 均为 a9a5571d91cd48b9922eff27783acaf09bf78fc1f5b4ff8739ce5c5bf93511b8，最终 projects 为 6eff4c8f1fad87f2bbe1df86ca455c22314cccbbe9729ec8d109c34290d87369。其余 9 项沿用同轮相同生产构建。
 
 ## 8. 2026-12-28 双重丢失与接收清单
 
@@ -183,6 +183,6 @@ RST-03-01、RST-03-02，TEST-11、TEST-12。在[两版交叉恢复样本](../../
 |---|---|
 | RST-03-01/03、SEL-02-01 | [三版样本](../../../crates/macaron-cli/tests/restore/import.rs)增加两组 B 配置 A 的 Local 仓库、绑定目标项目、不传 --replica 接收 V1、V2。确认主库逐文件相同且没有 received 副本。分别保持 V2 官方实例占用或完成一轮续写。仅移走 V2 整组 restore 文件，再移走 V2 的 confirmation-series 登记。两阶段同库与包的 V3 预览均无确认、旧确认退出 1，Core 的禁止连接回调均未触发。V2 重试同样拒绝。官方列表及按 ID 读回的 V1、V2 轮次、附件不变，核对本机文件、基线和主库，无新建、注入和关联 |
 | RST-03-02、SEL-02-02 | 用户续写组仍可恢复独立成员，补回证据后继续拒绝 V3。占用组释放并补回证据后同库接收 V3，第三个 ID 独立，包和同库重试复用。断源后重开新旧目标读回图片与原消息。外部副本和独立包对照仍通过 |
-| RST-03-03 | [旧版布局对照](../../../crates/macaron-cli/tests/projects/restore.rs)移走新登记及 scope 后仍有连续摘要，拒绝误认旧版。再移走 #62 不具备的摘要，原只读重开、同 ID、损坏拒绝断言通过 |
+| RST-03-03 | [旧版布局对照](../../../crates/macaron-cli/tests/restore/restart.rs)移走新登记及 scope 后仍有连续摘要，拒绝误认旧版。再移走 #62 不具备的摘要，原只读重开、同 ID、损坏拒绝断言通过 |
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，265 通过、0 失败、84 默认忽略，5 个零测试目标同第 8 轮。第 8 轮同一 debug 命令首次与 debug 构建重叠，启动 CLI 报 Malformed Mach-o file，1 失败，退出 101。构建结束后同一代码重跑 1 通过、69 过滤。第 8 轮修正后的 pnpm test:extended 命令退出 0，12 个直接用例通过、0 失败，另有 1 个加密 driver 通过。未验证同时删除连续摘要、独立登记和交接后找回目标。其余开发及正式验收限制同第 8 轮。

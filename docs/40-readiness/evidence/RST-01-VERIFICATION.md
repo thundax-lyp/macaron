@@ -18,7 +18,7 @@
 ### 版本与验证条件
 
 - 基线 b36b5ef2d42afa3c660af4570a442672781f5a4c 加本轮工作区差异。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。正式 Local 明文，临时 HOME、CODEX_HOME、双设备身份、独立项目，合成消息与回环模型。仅官方 Codex 0.180.0 App Server stdio RPC，不接触真实用户会话。前置见 [RST-04](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)第 3～6 节。
-- [宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs) 对应 TEST-07、TEST-10～12、TEST-37，删除规则对应 TEST-22。crates 目录设置 LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex，LA12_CLI 指向本次 target/debug/macaron。MACARON_HEADLESS_SHELL 指向本机 Google Chrome。release macaron SHA-256 为 596514e36b97e04339815b4042ed23b3cc0e593f386b8acbc56787736e63602c。
+- [宿主用例](../../../crates/macaron-cli/tests/restore/restart.rs) 对应 TEST-07、TEST-10～12、TEST-37，删除规则对应 TEST-22。crates 目录设置 LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex，LA12_CLI 指向本次 target/debug/macaron。MACARON_HEADLESS_SHELL 指向本机 Google Chrome。release macaron SHA-256 为 596514e36b97e04339815b4042ed23b3cc0e593f386b8acbc56787736e63602c。
 
 ### 场景与独立读回
 
@@ -48,7 +48,7 @@
 
 ### 条件与边界
 
-以 f8dcbcc1f6ca6fb44c5e52ace1f80506b87020ac 加本轮返修为准，沿用第 2 节隔离环境。debug macaron SHA-256 为 c68710e4d3f13dc98e42e8dc2aabb72787f201417b437b39c8ed1d9e9e019b92，release 为 979f92bc32fa60ce3faf61bfebbfc1c3feb319bc4a8ba3704ac9e400da430495。复跑 [project_plan 和 project_hundred](../../../crates/macaron-cli/tests/projects/restore.rs)，三端预期相同，本轮只在 Mac 执行。
+以 f8dcbcc1f6ca6fb44c5e52ace1f80506b87020ac 加本轮返修为准，沿用第 2 节隔离环境。debug macaron SHA-256 为 c68710e4d3f13dc98e42e8dc2aabb72787f201417b437b39c8ed1d9e9e019b92，release 为 979f92bc32fa60ce3faf61bfebbfc1c3feb319bc4a8ba3704ac9e400da430495。复跑 [project_plan 和 project_hundred](../../../crates/macaron-cli/tests/restore/project_plan.rs)，三端预期相同，本轮只在 Mac 执行。
 
 **RST-05-04，TEST-12。** 第 2 节错误来源只能证明选择层拒绝。复验在同一完整快照、同一绑定目标上先确认一条完整原文可准备，再用受信调用方的 [Scope](../../../crates/macaron-core/src/backup.rs) 限制可读成员。旧确认拒绝，无恢复意图。新计划该成员单独返回 sourceDenied，无预览详情，执行后仍未准备。遮盖项为 queryOnly，独立原文成功。目标端仅有一组 3 个恢复文件，独立读取意图核对来源 ID 只属于获准原文，重连 thread/read 核对目标项目。结果经 [CLI 退出码函数](../../../crates/macaron-cli/src/archive.rs) 返回 1。受控限制由 Core 入参提供，未模拟 CLI 存在逐成员授权开关，CLI 实际进程非零仍由混合缺项样本验证。正式持久化成员权限及运行中动态撤权未验。
 
@@ -87,7 +87,7 @@
 
 ### 加密项目与锁定
 
-RST-01-01～03、RST-05-04。通过 [encrypted_project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) 在两套隔离配置中发布、加入同一加密库并绑定项目。预期仅解锁后可发现并准备合格原文，凭证不能代替恢复确认。
+RST-01-01～03、RST-05-04。通过 [encrypted_project_plan](../../../crates/macaron-cli/tests/restore/batch_recovery.rs) 在两套隔离配置中发布、加入同一加密库并绑定项目。预期仅解锁后可发现并准备合格原文，凭证不能代替恢复确认。
 
 - 锁定预览与锁定确认均退出 1，不返回成员结果。错误恢复凭证确认退出 1。目标无意图，独立枚举活动和归档线程均为空，仓库文件名和字节未变。
 - 单次解锁后默认最新版本等于发布版本，确认退出 0。按操作 ID 核对四份交接文件，原生关联和唯一未归档归属匹配。再次锁定确认退出 1，回执不变。重新解锁后复用同一目标，按 ID 读回项目及关联，仓库字节不变。真实系统凭证库及跨端正式验收仍未覆盖。
@@ -118,7 +118,7 @@ LA03_CODEX 指向 Codex 0.180.0 原生程序。每次使用新临时 CODEX_HOME�
 
 | 场景与定位 | 预期 | 实测与结论 |
 |---|---|---|
-| [RST-01-01](../READINESS-RESTORE.md#old-rst-01-01) · [project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) | 默认最新，缺映射暂停，旧版固定 | 无参数、仅设备、仅项目均退出 1，返回相同最新版本、3 个成员、推荐根和 mappingRequired=true。显式副本指定旧版退出 0，1 个成员、1 个动作、目标根匹配，无确认。移走副本或请求不存在版本均退出 1。开发断言通过 |
+| [RST-01-01](../READINESS-RESTORE.md#old-rst-01-01) · [project_plan](../../../crates/macaron-cli/tests/restore/project_plan.rs) | 默认最新，缺映射暂停，旧版固定 | 无参数、仅设备、仅项目均退出 1，返回相同最新版本、3 个成员、推荐根和 mappingRequired=true。显式副本指定旧版退出 0，1 个成员、1 个动作、目标根匹配，无确认。移走副本或请求不存在版本均退出 1。开发断言通过 |
 | [RST-01-02](../READINESS-RESTORE.md#old-rst-01-02)、[RST-01-03](../READINESS-RESTORE.md#old-rst-01-03) · project_plan | 来源选择独立，不串库、不更改默认配置 | 加入前异库拒绝。加入后复制同库，在默认库移除新版成员回执，默认旧版计划与此前副本旧版完全一致。最新仅映射及设备组合结果一致，分别得到 queryOnly、prepare、missingOrUnverifiedSource。预览前后 setup 字节一致，副本预览及失败前后源文件与恢复意图不变。开发断言通过 |
 | RST-01-01～03、[SEL-03-06](../READINESS-SELECTION.md#old-sel-03-06)、[SEL-03-07](../READINESS-SELECTION.md#old-sel-03-07) · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 已授权遮盖版本与 CLI 一致，撤权拒绝，显式来源不改变默认配置 | 两次遮盖发布后，默认与设备计划一致，旧版按 ID 和显式映射一致。CLI 与 RPC 的版本、项目、设备、成员数、动作数、映射、目标根一致。越项目、未知设备、非法根、重复映射、副本路径、确认、混用设备和版本、原文及撤权后指定旧版均返回 -32000。Publish 连接断开。重新授予 RPC 阅读许可后旧版可预览。setup 与库文件对照不变。开发断言通过 |
 
@@ -138,7 +138,7 @@ LA03_CODEX 指向 Codex 0.180.0 原生程序。每次使用新临时 CODEX_HOME�
 |---|---|---|
 | RST-01-01、RST-01-03 · [bounded_restore_pages](../../../crates/macaron-core/src/backup/restore/project.rs) | 限制整帧，不能混版、截断或漏项 | 合成 901 条决定，未分页大于 65536 字节。limit=100 拼接后逐项与原序列相同，每页按最大 u64 请求 ID 加换行不超过 65536 字节。变更授权、页长、版本或第 556 条决定均拒绝续页。两条各 40000 字节自动拆页，65536 字节单项或元数据拒绝。Core 断言通过，不代表宿主实跑 901 条 |
 | RST-01-01、SEL-03-06 · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 真实 RPC 同版续页，默认版本推进后旧游标拒绝 | 追加三个合成会话，逐次发布。两成员时固定版本按 1 条分页，两页版本相同且拼接等于完整计划，末页游标为空。改为默认查询复用固定版游标返回 -32000。第三次发布后默认查询旧游标返回 -32000，重新预览为 3 条。每次读取均核对实际行长。第 6 轮权限断言同跑 |
-| RST-01-02、RST-01-03、SEL-03-07 · [project_plan](../../../crates/macaron-cli/tests/projects/restore.rs) | 同库的两个有效来源可区分，失败不读默认库 | 首次发布留存 V1 副本，第二次留存 V2。默认库有 V2 时，旧副本默认 1 条，指定 V2 拒绝且无版本和结果。仅在测试库将变化的引用暂时还原到 V1，默认库指定 V2 无版本，显式 V2 副本返回原 V2 完整计划，3 个成员且含受限项，退出 1。前后默认计划仍为 V1，setup 字节及恢复意图不变。恢复引用后读回原 V2 计划及库文件。未改动宿主内部数据 |
+| RST-01-02、RST-01-03、SEL-03-07 · [project_plan](../../../crates/macaron-cli/tests/restore/project_plan.rs) | 同库的两个有效来源可区分，失败不读默认库 | 首次发布留存 V1 副本，第二次留存 V2。默认库有 V2 时，旧副本默认 1 条，指定 V2 拒绝且无版本和结果。仅在测试库将变化的引用暂时还原到 V1，默认库指定 V2 无版本，显式 V2 副本返回原 V2 完整计划，3 个成员且含受限项，退出 1。前后默认计划仍为 V1，setup 字节及恢复意图不变。恢复引用后读回原 V2 计划及库文件。未改动宿主内部数据 |
 
 ### 执行与复跑
 

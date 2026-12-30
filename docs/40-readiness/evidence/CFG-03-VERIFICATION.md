@@ -18,7 +18,7 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 
 - 双端快照 SHA-256 为 `0c2d236568da35ae5cb72a62c21649eebd90377f5519b16cc5b3925ef6c3b6f3`。与 f44083b3a64c4a78dbfeb9d3c7bce478fa7d24bd 对比，仅 CURRENT-READINESS.md 和 scripts/tests/extended.mjs 不同。后者增加 Git/S3 驱动关联。双端默认清单各自前后相同，Local 产品及 Rust 用例相同。
 - release CLI 的 SHA-256 为 M `d65ad497c138d9089af32bbb526f6d94416e263e69ee83482aa821a7eed37f94`、L `fadaa6c157ce4d88a9fc5e4132cbfb532ffdae305ef82ae05fe2ba515ae78bb3`。
-- 逐格实测使用 [encrypted.rs](../../../crates/macaron-cli/tests/projects/representations.rs) 与 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs) 的隔离测试副本，在 crates 下用 rustc --edition=2021 --test 链接本端 release 依赖。扩展夹具和原始日志未随文档提交。以下为实测摘要，仓库默认套件不能单独复现跨端矩阵。重建时每格单独发布，销毁来源临时环境，每次读回另建目标。命令形如 `CELL=<绝对目录> MODE=plain ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture`，目标改为 ROLE=read。
+- 逐格实测使用 [encrypted.rs](../../../crates/macaron-cli/tests/backup/representations.rs) 与 [restore.rs](../../../crates/macaron-cli/tests/restore/restart.rs) 的隔离测试副本，在 crates 下用 rustc --edition=2021 --test 链接本端 release 依赖。扩展夹具和原始日志未随文档提交。以下为实测摘要，仓库默认套件不能单独复现跨端矩阵。重建时每格单独发布，销毁来源临时环境，每次读回另建目标。命令形如 `CELL=<绝对目录> MODE=plain ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture`，目标改为 ROLE=read。
 
 ### 逐格核对
 

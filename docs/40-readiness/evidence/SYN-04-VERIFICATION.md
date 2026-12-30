@@ -160,7 +160,7 @@
 ### 执行与复跑
 
 1. 仓库根目录使用隔离的临时 CODEX_HOME。用 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 检查并构建当前版本。专项使用下列命令。
-2. [syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 通过 project/create、thread/start、turn/start 生成祖先。A 备份，B 加入同一数据集并绑定，按设备授权后用 restore --snapshot 和 --thread 选中原文，分别确认恢复及阅读。B 用 thread/resume 续写并回备，A 独立续写并备份。用单版 grant 授予本机主线及祖先的读取权限。跨端输入使用独立副本，先核验未授权暂停，再授权并交换。
+2. [syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 通过 project/create、thread/start、turn/start 生成祖先。A 备份，B 加入同一数据集并绑定，按设备授权后用 restore --snapshot 和 --thread 选中原文，分别确认恢复及阅读。B 用 thread/resume 续写并回备，A 独立续写并备份。用单版 grant 授予本机主线及祖先的读取权限。跨端输入使用独立副本，先核验未授权暂停，再授权并交换。
 3. 逐次重开宿主，以固定版本恢复 B1、A1、B2，再恢复 B2。删除外部副本后，按原 --replica 路径、--snapshot 和线程 ID 调用 thread read，撤销 B1 的阅读许可后再次查询。重启宿主后按原 ID 续写，另起服务通过 thread/read 独立核对。
 4. [Core 对照](../../../crates/macaron-core/src/backup/restore/single_tests.rs) 使用独立临时存储逆序投递，并在计划后阻断 received 目录。每次重新运行都重建初态。
 
@@ -195,7 +195,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 执行与复跑
 
-复跑第 7 轮命令及逐项断言。[真实交换用例](../../../crates/macaron-cli/tests/projects/restore.rs)另在 crates 下用 `cargo test --locked -p macaron-cli --test projects syn04_exchange -- --ignored --nocapture` 定向运行，1 通过、0 失败、88 过滤。只记录合成标记的命中与否。以下对照均以独立 CLI 进程重开配置，读取前后比对配置文件摘要。
+复跑第 7 轮命令及逐项断言。[真实交换用例](../../../crates/macaron-cli/tests/sync/divergence.rs)另在 crates 下用 `cargo test --locked -p macaron-cli --test projects syn04_exchange -- --ignored --nocapture` 定向运行，1 通过、0 失败、88 过滤。只记录合成标记的命中与否。以下对照均以独立 CLI 进程重开配置，读取前后比对配置文件摘要。
 
 ### 逐项实测与读回
 
@@ -222,7 +222,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 逐项实测
 
-- SYN-04-05。第 5 轮直接构造 Fork 的缺失继承字段对照不能证明入口行为。本轮 [syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 在授权后、B1 首次收纳前分别拿走 A0 的单版本许可和发布完成定位记录，执行真实 restore。两次均退出 1，无确认，Macaron 文件摘要与官方 RPC 线程集合不变，baseline 仍缺失。逐次恢复原文件后双向收纳成功。已知存在本机继承记录但首轮无法定位时暂停。完全无继承标记且无任何交接记录时不能从内容反推身份。
+- SYN-04-05。第 5 轮直接构造 Fork 的缺失继承字段对照不能证明入口行为。本轮 [syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 在授权后、B1 首次收纳前分别拿走 A0 的单版本许可和发布完成定位记录，执行真实 restore。两次均退出 1，无确认，Macaron 文件摘要与官方 RPC 线程集合不变，baseline 仍缺失。逐次恢复原文件后双向收纳成功。已知存在本机继承记录但首轮无法定位时暂停。完全无继承标记且无任何交接记录时不能从内容反推身份。
 - SYN-04-02～03。撤销外部副本的 B1 阅读许可后，改用默认仓库相同快照。预览退出 1，无确认或配置变化。回到原副本重新授权仍可读。A1 已收纳后重放 A0，预览 newThread=false，确认时因 B 目标已有续写退出 1。通过交接文件和官方 RPC 核实无新增或改写，保留原有主线保护。
 - 同一版本定向 syn04_exchange 1 通过、88 过滤。根目录 pnpm check:rust、build:rust、test:rust、定向 test:extended 均退出 0。默认 268 通过、0 失败、103 忽略，5 组零测试。第 7 轮所列 9 项专项全部通过，覆盖回退换机、严格追加、业务 RPC 和双向分叉。其余限制同第 7 轮。
 
@@ -230,7 +230,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 对 `8923f93f1c336fec5270f6b028f804ed87daf5c4` 的静态复审结束后返回开发验证。相对第 9 轮同一 main 的 crates 差异 SHA-256 为 `ff8751e5410081f113d2ed2cedbd2c5c6fdb6de96407409e3b86d27aee9822c4`。生产 680 行，测试 664 行，较估算分别相差 0 和少 56 行。环境、隔离、准备、命令及验收限制同第 7～9 轮。
 
-- SYN-02-02、SYN-04-05。在 [syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 中，C 已回备同项目其他线程，恢复 A0 后未续写目标。预期并实测 A1 仍可严格追加，确认后新旧目标不同，官方 thread/read 分别核实两个目标和无关线程。B 已发布目标，拿走 B1 完成记录后，新预览无确认，旧确认退出 1，交接文件与 RPC 列表不变，恢复记录后成功。为排除目标曾发布后移出，按设备目录核对历史清单，未测大型仓库耗时。
+- SYN-02-02、SYN-04-05。在 [syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 中，C 已回备同项目其他线程，恢复 A0 后未续写目标。预期并实测 A1 仍可严格追加，确认后新旧目标不同，官方 thread/read 分别核实两个目标和无关线程。B 已发布目标，拿走 B1 完成记录后，新预览无确认，旧确认退出 1，交接文件与 RPC 列表不变，恢复记录后成功。为排除目标曾发布后移出，按设备目录核对历史清单，未测大型仓库耗时。
 - SYN-04-01～03。B 仅新增另一会话得到 B3，目标历史与 B2 一致。两次恢复 B3 均保留 A 主线 ID 和原生线程集合，列表保持三个快照，断源后 B2、B3 分别读到 SIDE_B2，B1 不含该轮。内容复用沿用按内容寻址的接收存储，未计量磁盘空间。CLI 只保留 restore 操作确认及 offlineRead 授予或撤销，确认文案无分叉选择。恢复操作仍须明确确认，避免在预览撤权时写入。
 - 定向测试前两次各 1 失败，先误用 thread/list 断言空目标可见，再误判已有许可时没有撤销选项。改为按 ID 读回和核对确认主题后 1 通过、88 过滤。pnpm check:rust、build:rust、test:rust 和第 7 轮定向 test:extended 均退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试，9 项专项全部通过。
 
@@ -238,28 +238,28 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 基线 `f4141f2ea2501ac15821fb49730060a971bc574e` 至 `a1ec447dbbaf132ccedba36f81dcd7a8d685d372` 的全量静态复审发现首次外部恢复后祖先误用默认仓库。退出审查后返修，12 月 28 日按第 7 轮环境、隔离和命令实测，29 日续办核对相对基线的 crates 差异 SHA-256 仍为 `d00b212d2533664882f7ebe32dd513619ccaef32cc5402cb4fad4b863f50e2ff`。原估算生产 680、测试 720 行，实际 701、682 行。生产多 21 行用于原交接回执、目录指纹和读前读后许可核验，不搜索其他副本。
 
-- SYN-04-01～03/05、SYN-02-02。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 改由 B 经 --replica 恢复外部 A0。双端续写发布后，保留默认仓库相同快照，将外部目录换成同路径同内容的新目录。预期拒绝错误祖先。实测 A1 预览退出 1 无确认，旧确认退出 1，交接文件和官方 RPC 线程集合不变。恢复原目录后交换成功，逻辑 ID 仍为 A 原线程。移除外部副本后分别读回 B1、B2、B3 和 A1，重启后两端按各自主线 ID 续聊并以 thread/read 排除混入对方内容。
+- SYN-04-01～03/05、SYN-02-02。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 改由 B 经 --replica 恢复外部 A0。双端续写发布后，保留默认仓库相同快照，将外部目录换成同路径同内容的新目录。预期拒绝错误祖先。实测 A1 预览退出 1 无确认，旧确认退出 1，交接文件和官方 RPC 线程集合不变。恢复原目录后交换成功，逻辑 ID 仍为 A 原线程。移除外部副本后分别读回 B1、B2、B3 和 A1，重启后两端按各自主线 ID 续聊并以 thread/read 排除混入对方内容。
 - 定向初跑及定位复跑各 1 失败，A1 无确认，原因是误查原生回执中不存在的 selection。改为从单版许可取得选版并核对实际祖先，定向 1 通过、88 过滤。pnpm check:rust、build:rust、test:rust 及第 7 轮 test:extended 均退出 0。默认 268 通过、0 失败、103 忽略、5 组零测试，专项 9 项全通过，含 RST-04-03 回退换机。第 10 轮默认 A0 交换证据对应上轮构建。正式 Sync、多来源和跨平台验收仍未覆盖。
 
 ## 12. 2026-12-29 显式纳入归档项目
 
 基线同第 11 轮。静态复审至 `7f9bcc546d7832de923d105be3adaa2294df9500` 全部差异发现分叉入口固定使用普通恢复目的。结束审查后让计划、分叉检查、确认复核与接收共用归档选择，不改变来源与阅读许可。返修 crates 差异 SHA-256 为 `1bbc1752d727c0c9949a68142abda3a927eaba0b1d0519f623ee96900b9e3086`。生产 716 行、测试 735 行，较原估算 680/720 多 36/15 行，含第 11 轮祖先校验及本轮选择透传和归档正反例。
 
-- SYN-04-01 入口兼容。沿用第 7 轮隔离环境及命令。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 初跑与定位复跑各 1 失败，已有交换项目无法取得归档确认，未到恢复断言。改用独立合成来源发布并归档，同数据集另一设备获来源授权后首次恢复。默认退出 1 且无确认，显式纳入后取得恢复和阅读两份确认，去掉 --include-archived 提交原答复退出 1。两次均独立比较接收端配置目录摘要、RPC 线程集合及仓库文件，未发生写入。保留该选项提交相同答复成功，关联 verified，官方 thread/read 核对 ID、目标项目及空原生轮次。
+- SYN-04-01 入口兼容。沿用第 7 轮隔离环境及命令。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 初跑与定位复跑各 1 失败，已有交换项目无法取得归档确认，未到恢复断言。改用独立合成来源发布并归档，同数据集另一设备获来源授权后首次恢复。默认退出 1 且无确认，显式纳入后取得恢复和阅读两份确认，去掉 --include-archived 提交原答复退出 1。两次均独立比较接收端配置目录摘要、RPC 线程集合及仓库文件，未发生写入。保留该选项提交相同答复成功，关联 verified，官方 thread/read 核对 ID、目标项目及空原生轮次。
 - 定向 1 通过、88 过滤。pnpm check:rust、build:rust、test:rust 退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试。pnpm test:extended 在第 7 轮 9 项后追加 offline::restore::scope::archive_preserves_replica_grant，10 项全部通过，含外部 A0 和断源复验。未验证已交换项目的归档操作，正式验收限制同第 11 轮。
 
 ## 13. 2026-12-29 归档前回备的分叉
 
 基线同第 11 轮。静态复审至 `ad112158268796eaf57b532c28556001523ebd27` 发现第 12 轮只覆盖首次恢复。退出复审后补齐同一数据集、来源设备和线程的直接祖先核验。返修 crates 差异 SHA-256 为 `b4243885a75d039073486525bb26e0cc909eb46526da785830580ac5e93f5450`。生产 720、测试 833 行，比原估算 680/720 多 40/113 行。本轮增加 4 行生产和 98 行测试用于限制同来源及验证完整交换。
 
-- SYN-04-01～03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 中 E 先恢复 A 的初版，独立续写并回备、取得本机单版许可。A 再续写发布并归档。E 从外部副本默认恢复退出 1，无确认。显式纳入后去掉选项提交答复仍退出 1，两次操作前后接收端文件摘要、RPC 线程集合、默认仓库和外部副本文件一致。保留选项提交后，目标仍为 E 原线程、逻辑 ID 仍为 A 原线程。删除外部副本后 CLI 读回 A 的续写，RPC 重开 E 读回本机续写，两边均无对方新增轮次。
+- SYN-04-01～03/05。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 中 E 先恢复 A 的初版，独立续写并回备、取得本机单版许可。A 再续写发布并归档。E 从外部副本默认恢复退出 1，无确认。显式纳入后去掉选项提交答复仍退出 1，两次操作前后接收端文件摘要、RPC 线程集合、默认仓库和外部副本文件一致。保留选项提交后，目标仍为 E 原线程、逻辑 ID 仍为 A 原线程。删除外部副本后 CLI 读回 A 的续写，RPC 重开 E 读回本机续写，两边均无对方新增轮次。
 - 环境、隔离与命令同第 12 轮。定向 1 通过、88 过滤。pnpm check:rust、build:rust、test:rust、test:extended 均退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试，10 项专项全部通过。git diff --exit-code origin/main 核对 backup.rs 和 restore/chain.rs 无变化。Backup 仍用普通恢复目的核验继承，未向其传递 Restore 选择。源项目归档后再回备的能力未扩展、未验证，正式验收限制同第 11 轮。
 
 ## 14. 2026-12-29 首轮独审返修
 
 基线 `f4141f2ea2501ac15821fb49730060a971bc574e`，首轮独审 HEAD `7470f707e0463b7b1259d26848ac5fb485b50879`。独审结束后返回开发验证，修复侧边完成时遗漏映射和正常撤权误报冻结。返修 crates 差异 SHA-256 为 `f4eff39aca2fcd74104c2346cfcf2b07ca3b16374428805c2b4bda9c00d54214`。生产 748 行、测试 912 行，较原估算 680/720 多 68/192 行。本轮增加 28/79 行，用于共用映射保存条件、核验侧边登记和补充两项回归。
 
-- SYN-04-01～03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 在 A 首次显式映射接收 B1 前核实拒绝后无 roots 文件。预览后用普通文件阻断 received 目录，确认退出 1，仍无映射。解除阻断后恢复 B1，独立读取唯一 roots 文件的 pairs 与返回 mappings 一致。新 CLI 省略 --map 恢复 B2 并重复，均核实 previousMappings、映射文件字节、目标和逻辑 ID 不变，列表包含 B1 和 B2。
+- SYN-04-01～03/05。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 在 A 首次显式映射接收 B1 前核实拒绝后无 roots 文件。预览后用普通文件阻断 received 目录，确认退出 1，仍无映射。解除阻断后恢复 B1，独立读取唯一 roots 文件的 pairs 与返回 mappings 一致。新 CLI 省略 --map 恢复 B2 并重复，均核实 previousMappings、映射文件字节、目标和逻辑 ID 不变，列表包含 B1 和 B2。
 - 正常在线、断源撤销 B1 阅读均返回 readGranted=false、frozen=false，独立读取被拒。重新授权后破坏 side 登记仍可撤权，返回 readGranted=false、frozen=true，恢复登记原件后仍不可读。撤权核对接收槽、清单和登记，不以原生 ready 文件判定侧边成功。
 - 环境、隔离与命令同第 12 轮。定向首跑误读目录失败 1 次，改为筛选映射文件。随后运行及定位复跑各失败 1 次，映射生效使在线确认首项变为 restore，改按 offlineRead 主题选取撤权确认。最终定向 1 通过、88 过滤。pnpm check:rust、build:rust、test:rust、test:extended 均退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试，10 项专项全部通过。范围限制同第 13 轮。
 
@@ -267,7 +267,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 第 14 轮基线不变。静态复审 `7470f70..3713790` 发现仅剩 scope 的登记撤权误报正常。结束复审后补核残留文件，返修 crates 差异 SHA-256 为 `25085b22319ab4843f27175457a3732d7d24f7518507b0150a32436558ce25cb`。生产 751、测试 925 行，较原估算 680/720 多 71/205 行，本轮增加 3/13 行。
 
-- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 分别破坏 side 内容、移除登记主体并保留 scope。两次在线撤权均返回 readGranted=false 和 frozen=true，断言读取退出 1、再恢复预览冻结且配置文件摘要不变，恢复登记原件后仍拒读。第 14 轮正常在线、断源撤权和映射复用同步复验。
+- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 分别破坏 side 内容、移除登记主体并保留 scope。两次在线撤权均返回 readGranted=false 和 frozen=true，断言读取退出 1、再恢复预览冻结且配置文件摘要不变，恢复登记原件后仍拒读。第 14 轮正常在线、断源撤权和映射复用同步复验。
 - 首次定向 1 失败，重建登记原件后未恢复私有权限，后续仅出现撤权选项。恢复 0600 后定向 1 通过、88 过滤。环境、隔离和命令同第 12 轮，pnpm check:rust、build:rust、test:rust、test:extended 均退出 0，默认 268 通过、0 失败、103 忽略、5 组零测试，10 项专项全部通过。限制同第 13 轮。
 
 ## 16. 2026-12-29 整合共享读取路径
@@ -281,14 +281,14 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 第 16 轮基线不变，静态复审至 `055b106d715c344c8e59d163949729dbb365f5a3` 后补验两种异常叠加。返修 crates 差异 SHA-256 为 `151f043112202911e4dc8330e3af0eedddfa5e0122f102326d46aeae0dafa3c4`。生产 755、测试 932 行，较原估算 680/720 多 75/212 行，本轮增加 4/7 行。
 
-- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 删除 B1 登记主体、保留 scope，并移走外部副本。仅在撤权入口核对原许可路径和 scope 的版本、线程。实测撤权成功，readGranted=false、frozen=true。放回副本后读取退出 1，恢复预览冻结且文件摘要不变。再还原私有登记原件仍拒读。正常在线与断源撤权、映射保存及省略映射重放同步复验。
+- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 删除 B1 登记主体、保留 scope，并移走外部副本。仅在撤权入口核对原许可路径和 scope 的版本、线程。实测撤权成功，readGranted=false、frozen=true。放回副本后读取退出 1，恢复预览冻结且文件摘要不变。再还原私有登记原件仍拒读。正常在线与断源撤权、映射保存及省略映射重放同步复验。
 - 环境、隔离、命令及限制同第 16 轮。初版定向 1 通过、93 过滤。进一步限定仅登记主体缺失时启用该判断后，pnpm check:rust、build:rust、test:rust、test:extended 退出 0，默认 272 通过、0 失败、108 忽略、5 组零测试，13 项专项全部通过。
 
 ## 18. 2026-12-29 断源且登记截断
 
 第 16 轮基线不变，静态复审至 `6eeeb739408d2b078754f181345c144c4698383d` 后补验登记主体存在但不可解析的情况。返修 crates 差异 SHA-256 为 `82fa7a7c1c312b76b0a1f01bf8f4114754db60861fd68b8a33d11e06af77048e`。生产 754、测试 934 行，较原估算 680/720 多 74/214 行。
 
-- SYN-04-03/05。仅撤权时，原副本缺失且原许可路径和 scope 绑定版本、线程均吻合，不再要求登记主体也缺失。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 将登记截断至一个左花括号并移走副本，撤权返回 readGranted=false、frozen=true。还原副本后读被拒，预览冻结且配置摘要不变，再还原登记原件仍拒读。同步复验第 14～17 轮映射和撤权对照。
+- SYN-04-03/05。仅撤权时，原副本缺失且原许可路径和 scope 绑定版本、线程均吻合，不再要求登记主体也缺失。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 将登记截断至一个左花括号并移走副本，撤权返回 readGranted=false、frozen=true。还原副本后读被拒，预览冻结且配置摘要不变，再还原登记原件仍拒读。同步复验第 14～17 轮映射和撤权对照。
 - 环境、隔离、命令及限制同第 16 轮。pnpm check:rust、build:rust、test:rust、test:extended 退出 0，默认 272 通过、0 失败、108 忽略、5 组零测试，13 项专项全部通过。
 
 ## 19. 2026-12-29 独立撤销原许可
@@ -296,14 +296,14 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 第 16 轮基线不变，静态复审至 `3d8876a4347fb6648314a1db0612b526d3d5ae99` 后将撤权身份与交接状态分开核验。返修 crates 差异 SHA-256 为 `069e15cf73798b6b4aaba89e69d33ed5eca698478a700ba51aeaf19ea098a103`。生产 768、测试 961 行，较原估算 680/720 多 88/241 行。本轮增加 14/27 行，覆盖接收清单旁证和仅授权对照。
 
 - SYN-04-03/05。仅撤权按本机原许可路径、完整选版证明（含数据集、设备和版本）、线程及当前撤权绑定核对。确认摘要绑定整份许可与操作世代。未更改读取或恢复授权。主体缺失时，残留交接文件或连续接收槽中同一证明和线程的清单可证明结果待核。没有证据不能推断曾交接，所有旁证同时丢失无法识别。
-- [syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 移走外部副本并删除 B1 主体与 scope，保留接收内容。撤权返回 readGranted=false、frozen=true。放回副本后读取退出 1，恢复预览冻结且文件摘要不变，再还原登记与 scope 仍拒读。仅授权未交接的 A1 撤权返回 readGranted=false、frozen=false。正常侧边在线及断源、主体损坏、截断和残留 scope 均同步复验。
+- [syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 移走外部副本并删除 B1 主体与 scope，保留接收内容。撤权返回 readGranted=false、frozen=true。放回副本后读取退出 1，恢复预览冻结且文件摘要不变，再还原登记与 scope 仍拒读。仅授权未交接的 A1 撤权返回 readGranted=false、frozen=false。正常侧边在线及断源、主体损坏、截断和残留 scope 均同步复验。
 - 环境、隔离、命令及限制同第 16 轮。补仅授权对照前定向 1 通过、93 过滤。最终 pnpm check:rust、build:rust、test:rust、test:extended 退出 0，默认 272 通过、0 失败、108 忽略、5 组零测试，13 项专项全部通过。正式 Sync、多来源、跨平台验收和归档后回备未验证。
 
 ## 20. 2026-12-29 接收槽缺口与原生回执
 
 第 16 轮基线不变，静态复审至 `8e92f4312b98b4362e02e18e22d7c35945a88dc1` 后复用原生 receipt 校验，按文件名摘要格式和内容一致的同系列登记数限定槽核对次数。跳过缺口，只有完整证明与线程匹配才算交接旁证。系列登记本身缺失可能使范围不足，不能据此认定后续版本不存在。crates 差异 SHA-256 为 `5482df962c2c1144d583194f513f9ab544bd8c04466b5ecdd760503bb1386b31`。生产 802、测试 1032 行，较原估算多 122/312 行，本轮增加 34/71 行。
 
-- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/projects/restore.rs) 断源后分别删除 B1 接收清单及 B2 主体和 scope、删除 B 端 A0 的 handed。撤销 B2 和 A0 均返回 frozen=true、readGranted=false。放回副本后 B2 预览冻结，A0 预览 newThread=false 且未补 handed，配置摘要均不变。还原全部原件后两项独立读取仍退出 1。
+- SYN-04-03/05。[syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 断源后分别删除 B1 接收清单及 B2 主体和 scope、删除 B 端 A0 的 handed。撤销 B2 和 A0 均返回 frozen=true、readGranted=false。放回副本后 B2 预览冻结，A0 预览 newThread=false 且未补 handed，配置摘要均不变。还原全部原件后两项独立读取仍退出 1。
 - 初版定向 1 通过。加强读回后两次各失败 1 项，先未在第二组前重新断源，再误将原生未完成交接预览等同侧边冻结。保留原生确认机制，改查撤权冻结、预览不建目标和无写入。最终定向 1 通过、93 过滤。环境、隔离、命令和限制同第 16 轮，pnpm check:rust、build:rust、test:rust、test:extended 退出 0，默认 272 通过、0 失败、108 忽略、5 组零测试，13 项专项全部通过。
 
 ## 21. 2026-12-29 整合首次同步

@@ -22,21 +22,14 @@ const scratch = mkdtempSync(join(tmpdir(), 'macaron-extended-'));
 const env = { ...process.env, CODEX_HOME: scratch };
 delete env.ENT_BIN;
 const results = new Map();
-const prefix = 'offline::restore::';
+
 const linuxOnly = 'readonly_mount_rejects_preview_and_confirmation_before_writes';
 const children = new Map([
     ['publication::reopen', ['publication::synthetic_local']],
-    [
-        prefix + 's3::driver',
-        [
-            prefix + 's3::s3_restore',
-            prefix + 's3::s3_batch_replay',
-            prefix + 's3::proofs::s3_remote_proofs',
-        ],
-    ],
+    ['s3::driver', ['s3::s3_restore', 's3::s3_batch_replay', 's3::proofs::s3_remote_proofs']],
     [
         'wire_tests::physical_reader',
-        [prefix + 's3::proofs::git_remote_proofs', prefix + 's3::proofs::s3_remote_proofs'],
+        ['s3::proofs::git_remote_proofs', 's3::proofs::s3_remote_proofs'],
     ],
 ]);
 // Classify by storage behavior: several Git cases share the s3 Rust module.
@@ -44,16 +37,14 @@ const gitCases = new Set([
     'chromium',
     'git_anonymous_probe',
     'unattended',
-    prefix + 'git_media_project',
-    prefix + 's3::git_batch_replay',
-    prefix + 's3::proofs::git_remote_proofs',
+    'media::git_media_project',
+    's3::git_batch_replay',
+    's3::proofs::git_remote_proofs',
 ]);
 const browserCases = new Set(['chromium', 's3_handoff']);
 function group(name) {
-    if (gitCases.has(name) || name.startsWith('git::') || name.startsWith(prefix + 'git::'))
-        return 'git';
-    if (name === 's3_handoff' || name.startsWith('s3::') || name.startsWith(prefix + 's3::'))
-        return 's3';
+    if (gitCases.has(name) || name.startsWith('git::')) return 'git';
+    if (name === 's3_handoff' || name.startsWith('s3::')) return 's3';
     return 'local';
 }
 function run(bin, args, cwd) {
@@ -87,7 +78,7 @@ function execute(name, artifact) {
     if (browserCases.has(name)) needs.push('MACARON_HEADLESS_SHELL');
     else if (
         !['macaron_core', 'parent', 'credential_handoff'].includes(target) &&
-        name !== prefix + 'git::setup_rechecks_before_writing' &&
+        name !== 'git::setup_rechecks_before_writing' &&
         name !== linuxOnly &&
         name !== 'publication::reopen'
     )

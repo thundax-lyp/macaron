@@ -1,6 +1,4 @@
-use super::uploads::Empty;
 use super::*;
-use crate::wire::Wire;
 use macaron_core::{
     backup,
     capture::{History, Project, Verification, SOURCES},

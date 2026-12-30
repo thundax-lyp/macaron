@@ -224,7 +224,7 @@ cargo test -p macaron-cli --test credential_handoff chromium -- --ignored
 
 | 场景 | 独立预期、操作与实测 | 判定 |
 |---|---|---|
-| MED-01-01、BKP-02-01 | [宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)经 thread/start、两轮 turn/start、thread/fork 和 thread/revert 构造两个分支。仅显式 original 且重复提供两条 allow-image 路径时可发布。预览去重后原图 1、缺失引用 2。按合成 PNG 原始字节清点库内独立对象仅 1 份 | Mac 子集通过 |
+| MED-01-01、BKP-02-01 | [宿主用例](../../../crates/macaron-cli/tests/restore/media.rs)经 thread/start、两轮 turn/start、thread/fork 和 thread/revert 构造两个分支。仅显式 original 且重复提供两条 allow-image 路径时可发布。预览去重后原图 1、缺失引用 2。按合成 PNG 原始字节清点库内独立对象仅 1 份 | Mac 子集通过 |
 | MED-01-02、BKP-02-02 | [Core 合成](../../../crates/macaron-core/src/backup/media_tests.rs)经原文暂存及回执重开。生成、动态工具、MCP 图片及二进制共 4 引用、2 对象，逐项核对内容、摘要与投影，错位授权和错误指针拒绝。Compacted 和 ReplaySource 各两处依赖分别列出，不能封存 | Core 子集通过 |
 | MED-01-03、MED-02-03 | 无许可、硬链接、符号链接均无 404。Unix 无读权限时两条分支各拒绝 1 处，另 2 处明确缺图仍单列。损坏来源后旧确认失败。脚本化 RPC 同码不同消息、异码同消息均不能证明缺失。正文、未知 fileId、占位和冲突来源未请求读取。参数互斥见 [CLI](../../../crates/macaron-cli/tests/args.rs) | Mac 子集通过 |
 | MED-02-01、MED-02-03 | 移除原图并移走来源宿主目录。目标按版本、线程与映射确认，破坏共享对象后分别拒绝，两次恢复记录均未变化、阅读失败，未收到模型请求。修复合成样本后重新执行原确认并独立 thread read，原线程 1 轮，Fork 2 轮。各 3 引用，前两图与独立输入相等，第 3 图标记 missing 且异于原图 | Mac 子集通过 |
@@ -240,7 +240,7 @@ cargo test -p macaron-cli --test credential_handoff chromium -- --ignored
 
 MED-01-01、MED-01-03、MED-02-01、MED-02-03、BKP-02-01，关联 [CFG-03 第 4 轮](CFG-03-VERIFICATION.md#4-2026-12-26-整合新版回执)。在 crates 运行 `cargo test --locked -p macaron-cli --test projects media_locked -- --ignored`。初次 1 失败，加密备份成功，目标已解锁但媒体单独按明文打开，恢复预览失败。改用当前配置下已附加解锁能力的同一 Local 实例后 1 通过。
 
-[加密媒体用例](../../../crates/macaron-cli/tests/projects/restore.rs)经隔离子进程调用正式 CLI 分派，复用内存凭证库及合成解锁输入。来源和目标各自绑定，官方宿主与回环响应器同第 10 轮。锁定发布失败且库字节不变。解锁后明确授权外置 PNG，原文发布并删除来源图片，移走来源宿主目录。目标加入同一加密库，物理文件未命中 PNG、对应 Base64、图片文件名和合成正文。错误恢复密钥及锁定确认均未产生恢复意图。解锁并确认恢复、阅读后 prepared 为真，独立读取的图片数据 URL 与输入一致。再次锁定拒读，库字节未变。未用真实系统凭证库，未在该加密样本单独重启续聊。重启与 404 的媒体位置由明文组核对。其他限制同第 10 轮。
+[加密媒体用例](../../../crates/macaron-cli/tests/restore/media.rs)经隔离子进程调用正式 CLI 分派，复用内存凭证库及合成解锁输入。来源和目标各自绑定，官方宿主与回环响应器同第 10 轮。锁定发布失败且库字节不变。解锁后明确授权外置 PNG，原文发布并删除来源图片，移走来源宿主目录。目标加入同一加密库，物理文件未命中 PNG、对应 Base64、图片文件名和合成正文。错误恢复密钥及锁定确认均未产生恢复意图。解锁并确认恢复、阅读后 prepared 为真，独立读取的图片数据 URL 与输入一致。再次锁定拒读，库字节未变。未用真实系统凭证库，未在该加密样本单独重启续聊。重启与 404 的媒体位置由明文组核对。其他限制同第 10 轮。
 
 根目录 `pnpm check:repo` 与 `pnpm run ci` 均退出 0。Rust 含子进程 248 通过、0 失败、17 默认忽略、5 个零测试目标同第 10 轮。TypeScript 32 通过含 Mac Chromium。按四条带 --locked 的串行命令复跑，projects 11 通过（含第 10 轮媒体往返、第 11 轮加密媒体及 #65 原有恢复），另两次 reopen 各 1 通过，encrypted::driver 由父场景逐次驱动。credential_handoff 8、storage_config 25、local official 1 通过。补测无失败或零测试，不与 CI 累加。MED-01、MED-02、BKP-02 仍为部分实现，验收受阻。
 
@@ -248,7 +248,7 @@ MED-01-01、MED-01-03、MED-02-01、MED-02-03、BKP-02-01，关联 [CFG-03 第 4
 
 MED-01-01～03、BKP-02-01～02，关联 TEST-12。独审第 1 轮 P2。上次自审与候选为 f67e05e8987e8f17cfe444ab06228e56c9c8774c，主线仍为 28324626d6d974847580561ee0ed21f60745d6cb。第 11 轮环境不变。提交前同内容 crates 树 bb82166dabc71a2789d18c1f9f6e5d45d6294889，debug macaron SHA-256 为 0477e5214728d13b8e66556b8c8af3c7d203005bd17b9a9c8e16ed2124bdee9e。相对上次候选新增生产 50 行、测试 87 行，相对主线合计生产 409、测试 650 行。
 
-在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_positions -- --ignored`。新增[隔离宿主样本](../../../crates/macaron-cli/tests/projects/restore.rs)先复现 1 失败，第一处 record 为 null，预期 0。修复后 1 通过。一个项目的第一条线程连续三轮，用户图片均位于 /content/1/path。第二条线程仅有可发布的文本问答。完成合成对话后第一张不授予读取权，第二张截断为 PNG 文件头，第三张删除，原文备份仅允许后两张。
+在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_positions -- --ignored`。新增[隔离宿主样本](../../../crates/macaron-cli/tests/restore/media.rs)先复现 1 失败，第一处 record 为 null，预期 0。修复后 1 通过。一个项目的第一条线程连续三轮，用户图片均位于 /content/1/path。第二条线程仅有可发布的文本问答。完成合成对话后第一张不授予读取权，第二张截断为 PNG 文件头，第三张删除，原文备份仅允许后两张。
 
 - 预览和答复 original 后的现场结果都按同一线程及相同指针定位。按输入顺序计入助手回复，mediaIssues 的 Denied、Corrupt 分别在记录 0、2，missingMedia 仅含记录 4。两次结果均未命中图片文件名或 sourceKey。预览去重资源 0，受阻 2，明确缺失 1，404 不计入原图。第二线程发布成功，问题线程跳过，部分结果退出 1。位置描述本次来源采集，不承诺被跳过线程已归档。
 - 独立读回沿用第 10 轮 media_roundtrip。预览和成功发布均返回两个分支各自的记录 0、指针 /content/3/path。断源后重新授权读取及重启回环的原图、占位与分支顺序断言仍通过。
@@ -286,7 +286,7 @@ MED-01-01～03、MED-02-01～03、BKP-02-01～02，关联 TEST-12、REL-03-01。
 
 沿用第 14 轮 Mac 环境和隔离宿主，Codex 0.180.0。提交前 crates 树 d8131d2726cba65415999ff7036f9a73fd9d6d18，macaron SHA-256 分别为 debug ff803e5e135683ebb5188a902ba88db2766fd25bf9d2e1f8a2f47111151ce9f7、release dc122b37f4c4b7ea459740b418524d540e5bb793ef4c938390cfdedafab028ff。相对 #68 新增生产 479 行、测试 948 行，共 1427 行。测试比估算多 48 行，用于 Git 组合验证。仅放宽 [Git 样本](../../../crates/macaron-cli/tests/projects/git.rs) 三个辅助函数至父测试模块可见。
 
-- 在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_project -- --ignored`。独立样本、复用 Git 辅助函数、补齐授权读回后三次各 1 通过，19 过滤。最终[混合项目测试](../../../crates/macaron-cli/tests/projects/restore.rs)将同一合成项目绑定到私有 file 裸仓库。两条线程内嵌同图，其中一条含回环工具轮。预览、原文确认、原确认重放附加 --allow-image 均退出 1，published 为 false、storage 为 git，分别用 git rev-parse HEAD 读回引用未动。
+- 在 crates 执行 `cargo test --locked -p macaron-cli --test projects media_project -- --ignored`。独立样本、复用 Git 辅助函数、补齐授权读回后三次各 1 通过，19 过滤。最终[混合项目测试](../../../crates/macaron-cli/tests/restore/media.rs)将同一合成项目绑定到私有 file 裸仓库。两条线程内嵌同图，其中一条含回环工具轮。预览、原文确认、原确认重放附加 --allow-image 均退出 1，published 为 false、storage 为 git，分别用 git rev-parse HEAD 读回引用未动。
 - 不带路径授权时首次确认成功且引用推进，重放复用同一快照并返回 changed=false，引用不再推进。两次均标识 Git，无 Local 离线授权结果。含图项只给出 offlineRead，archiveOnly 为真，newThread 为假。副本读取先拒绝，另行授权后读回正文，无原图字节或 resources 字段，无恢复写入意图，Git 引用未变。
 - 根目录 `CHROME_HEADLESS=1 pnpm run ci` 退出 0。Rust 254 通过、0 失败、23 默认忽略、5 个零测试目标。TypeScript 32 通过含 Mac Chromium。第 14 轮串行补测沿用 MED01_PREVIOUS_CLI 并设置 CHROME_HEADLESS=1，projects 17 通过、3 过滤，reopen 两次各 1 通过，credential_handoff 9、storage_config 25、local official 1 通过，无失败或零测试。包括 Git 原批次中断、迟到推送和文本两版恢复，Local 混合计划、旧格式升级、缺图定位、断源回环、加密及锁定。Git 中断样本使用文本，含图样本验证正常重放，未模拟含图批次中途断连。
 - 第 13 轮 release 百线程命令 1 通过、19 过滤，367.73 秒。pnpm check:repo 通过。仅覆盖 macOS 开发验证，Git 使用本机隔离仓库。未验证真实远端、其他平台及九向组合、真实模型与工具附件、同步回传和旧加密库升级。第 14 轮兼容范围不变，三项需求仍部分实现、正式验收受阻。
@@ -307,7 +307,7 @@ MED-01-01～03、MED-02-01～03、BKP-02-01～02，关联 TEST-12、REL-03-01。
 
 基线 d969df8，使用临时 CODEX_HOME、隔离的来源和目标、回环响应、合成 PNG。工作区摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。
 
-1. 首轮断源读回返回 1，用例预期 0。目标端只确认了快照阅读，未授权来源。修正样本后，删除外置原图、断开来源宿主，目标先凭副本阅读许可单独读取得到拒绝，再显式授权来源，读回数据 URL 与原图字节编码一致。仓库文件字节未变。[media_after_source_disconnect](../../../crates/macaron-cli/tests/projects/restore.rs) 在摘要 `ea583dd11013d4a331eccd17710bd0d5099da9e9b59ac41b26cb2cade97b54c5` 的扩展回归通过。
+1. 首轮断源读回返回 1，用例预期 0。目标端只确认了快照阅读，未授权来源。修正样本后，删除外置原图、断开来源宿主，目标先凭副本阅读许可单独读取得到拒绝，再显式授权来源，读回数据 URL 与原图字节编码一致。仓库文件字节未变。[media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 在摘要 `ea583dd11013d4a331eccd17710bd0d5099da9e9b59ac41b26cb2cade97b54c5` 的扩展回归通过。
 2. 同一轮 `pnpm test:extended --backend all` 中，`media::media_project` 和 `media::git_media_project` 均在共用 Local 步骤出现读取返回 1、预期 0。原样重跑复现。只改媒体样本，增加来源授权前拒绝和授权后读回对照。保持产品授权校验和重试回执断言。新摘要 `759baa973f2b20c87d55065171ecb9eeec58c75c5509b883f8bb7b9807d6fed8`，运行 `pnpm test:extended media::media_project media::git_media_project`，两项通过。Git 专项单独计，不扩大 Local 结论。
 
 未设置 MED01_PREVIOUS_CLI，未执行该可选历史客户端分支。当前结果限指定样本，不覆盖所有图片位置、权限和损坏组合。
