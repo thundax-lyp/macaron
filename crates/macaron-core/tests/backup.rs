@@ -162,6 +162,7 @@ struct Inject {
     puts: usize,
     swaps: usize,
     deny_cas: bool,
+    full_marker: bool,
 }
 impl ObjectStore for Inject {
     fn capabilities(&self) -> Capabilities {
@@ -181,6 +182,9 @@ impl ObjectStore for Inject {
     }
     fn put(&mut self, key: &Key, b: &[u8]) -> Result<(), Fault> {
         self.puts += 1;
+        if self.full_marker && matches!(key, Key::Named(k) if k.starts_with("published-v1:")) {
+            return Err(Fault::Capacity);
+        }
         if self.puts == 4 {
             return Err(Fault::Denied);
         }

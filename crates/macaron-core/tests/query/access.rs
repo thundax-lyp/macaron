@@ -90,6 +90,7 @@ fn published_list_reads_catalog_once_and_rechecks_head() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     let mut ids = Vec::new();
@@ -136,6 +137,7 @@ fn excluded_snapshots_read_only_catalog_and_manifests() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     let publish = |n, text| {
@@ -215,6 +217,7 @@ fn search_across_pages(limit: usize) {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     let run = |cursor: Option<&str>, current: &dyn Fn() -> bool| {

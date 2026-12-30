@@ -69,7 +69,7 @@ pub fn publish(
     match decide(&prepared.notice) {
         Decision::Cancel => Err(Error::Cancelled),
         Decision::Defer => Err(Error::Paused),
-        Decision::Confirm => commit(store, request, prepared),
+        Decision::Confirm => commit(store, request, prepared, false),
     }
 }
 
@@ -224,7 +224,12 @@ fn check_device(request: &Request, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> Result<Outcome> {
+fn commit(
+    store: &mut dyn ObjectStore,
+    request: Request,
+    prepared: Prepared,
+    with_marker: bool,
+) -> Result<Outcome> {
     let scope = &request.scope;
     let name = scope.name()?;
     check_device(&request, &name)?;
@@ -235,10 +240,13 @@ fn commit(store: &mut dyn ObjectStore, request: Request, prepared: Prepared) -> 
         });
     }
     let closed = prepared.closed.clone();
-    let (mut outcome, v, _, root) = stage_project(store, &request, prepared, true, vec![])?;
+    let (mut outcome, v, catalog, root) = stage_project(store, &request, prepared, true, vec![])?;
     check_device(&request, &name)?;
     if request.expected.is_none() {
         put_checked(store, Key::Named(closed), &bytes(&root)?)?;
+    }
+    if with_marker {
+        publication::stage_marker(store, &catalog, &v, root.clone())?;
     }
     publication::publish_root(store, request.expected, &root, &v, scope)?;
     outcome.version = Some(v);

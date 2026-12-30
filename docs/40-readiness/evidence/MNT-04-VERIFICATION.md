@@ -81,7 +81,7 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231) | Linux 和正式验收待安排 |
+| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231)、[提交边界复验](#quota-recheck) | Linux 和正式验收待安排 |
 
 <a id="quota-20261231"></a>
 
@@ -118,3 +118,23 @@ pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::fi
 #### 限制
 
 两类导出共用暂存与独占发布。空间错误采用真实部分写入后注入 I/O 错误，未耗尽物理卷。竞写在暂存期间创建同名目标，独占改名拒绝覆盖。未验证断电、文件系统损坏、Linux、Windows 或正式验收。首阶段仅覆盖 Local，Git 和 S3 暂缓。引用切换后若目录同步失败仍按回执未知处理。
+
+<a id="quota-recheck"></a>
+
+### 2026-12-31 单项目完成标记和首次批次提交边界复验
+
+首轮候选 `901e1a2dcd36cdfea819843f92a54492a3701b73` 静态自审发现两处缺口。固定单项目可能在 CAS 后才遇到完成标记写满，首次批次可能在暂存证据缺失或 Intent 后给出不适用的重试建议。首轮记录仅覆盖当时的样本。结束审查后复用上述 macOS 环境返修。第二轮相对同一基线的 crates 差异 SHA-256 为 `15a47a298e7a0a4dc8680ce23acf477ca7e957e5de71dad07d0660c44a086193`。累计新增 Rust 692 行，含生产约 297 行和测试约 395 行。按本次预算调整授权，增量主要用于这两个窗口的故障注入与读回。
+
+| 提交边界补证 | 预期与实测 |
+|---|---|
+| [单项目完成标记](../../../crates/macaron-core/tests/backup/publication.rs) | publication::quota_before_single_project_marker 通过。使用与固定单项目共用的 Reviewed::commit，已有一版时在 published-v1 写入处返回 Capacity，CAS 调用 0 次。重开仓库只列旧版，读回清单摘要、事件和图片内容一致。解除故障后重新确认，版本数从 1 到 2，新版内容读回一致。 |
+| [首次批次](../../../crates/macaron-core/src/backup/formal/batch.rs) | quota_first_write_requires_reconciliation 通过。在真实 Local 暂存文件写到一半后注入 StorageFull，分别命中首个暂存对象、封存对象和设备引用。独立打开仓库，三次均未出现引用或残留临时文件，前置对象分别保留 0、1、2 件。读回日志末态依次为 Failed、Intent、Intent，均要求按批次核对，禁止直接重发。这里没有上次有效版本，也没有自动恢复的证据。 |
+| 已有版本、独立包与缺项 | 复跑首轮边界、部分写入、同名竞写、旧版独立导出、项目缺项及重试。沿用首轮独立读回断言。 |
+
+开发时测试夹具新增字段漏初始化及测试模块缺少 fs 导入导致编译失败，修正后定向运行 `cargo test --locked -p macaron-core --test backup quota_before` 1/1 和 `cargo test --locked -p macaron-core --lib quota_` 2/2 通过。正式复验命令同首轮，Release 专项增加固定范围和首批失败后更新范围。
+
+```sh
+pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::first_batch_interrupted scope::batch_retry::first_batch_uncertain scope::selection::batch_and_single_package_share_target scope::movement::removed_project_is_a_gap scope::selection::dynamic_and_fixed scope::batch_retry::retry_new_first
+```
+
+第二轮 Debug 和 Release macaron 的 SHA-256 依次为 `c7b9e94d11b2f058d422378e0d5bbc579d9e25b81edd2cddf8b8e9c1d8201fe6`、`f8cba2ac7a483ef19589d2441d9d33236996852ad81435ac262dcf3022b50d06`。两轮表头重复使用场景号导致仓库检查失败，调整表头后通过。Rust 检查和构建退出 0，串行回归摘要合计 289 通过（含 publication::reopen 子进程 1 项），0 失败，134 忽略。CLI main、Web Server lib 和四项 Doc-tests 为零测试。预提交专项另计 1/1，Release 专项 7/7，均退出 0。首轮的平台和物理卷限制仍适用，首批无可靠恢复证明时仅验证安全暂停，未执行人工核销或正式验收。

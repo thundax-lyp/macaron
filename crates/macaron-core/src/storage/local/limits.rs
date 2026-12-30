@@ -83,6 +83,10 @@ impl Local {
         Error::Capacity
     }
 
+    pub(crate) fn capacity_failed(&self) -> bool {
+        self.limits.notice.reason.get().is_some()
+    }
+
     pub(crate) fn check_stage(&self, key: &Key, size: u64) -> Result<()> {
         self.check_size(&self.object(key)?, size, 0)
     }

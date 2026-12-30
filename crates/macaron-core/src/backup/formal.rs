@@ -203,9 +203,12 @@ impl Selection<'_> {
         if let Some(reason) = notice.reason.get() {
             let r = report.get_or_insert_with(|| json!({"success":false}));
             let prior = r["error"].as_str().unwrap_or("");
-            r["error"] = json!(format!(
-                "{reason}{prior} 请先核对发布记录，确认未发布后释放空间或缩小范围再重试。"
-            ));
+            let next = if r["data"]["publicationStatus"] == "unknown" {
+                "请先释放空间并核对原批次，禁止直接重试。"
+            } else {
+                "请先核对发布记录，确认未发布后释放空间或缩小范围再重试。"
+            };
+            r["error"] = json!(format!("{reason}{prior}{next}"));
         }
         if formal {
             if let (Some(r), Some(limits)) = (&mut report, notice.limits.get()) {
@@ -574,7 +577,7 @@ impl Selection<'_> {
                 Err(_) => return None,
             }
         };
-        // Local CAS precedes marker creation. Only an exact journal match
+        // Only an exact journal match
         // permits filling a missing locator; never overwrite a foreign one.
         for published in missing_markers {
             current()?;
@@ -1000,9 +1003,6 @@ impl Selection<'_> {
                 return None;
             }
         }
-        if changed && git.is_none() {
-            publication::complete(&mut store, &local, &name, version.as_ref()?)?;
-        }
         let mut results = vec![];
         let mut total = 0usize;
         for (i, reason) in &p.skipped {
@@ -1093,6 +1093,11 @@ fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Opti
             return None;
         }
         verify(store, scope, version)?;
+        let marker = publication::marker(&version.snapshot);
+        if !matches!(store.get(&marker), Err(Storage::Missing)) {
+            publication::check_marker(store, &catalog, version)?;
+            markers.push(marker);
+        }
         markers.push(key);
         slot = format!("{CLOSED}:{}", version.snapshot);
     }

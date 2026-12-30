@@ -92,7 +92,7 @@ pub struct Local {
     branch: Option<String>,
     committed: std::collections::HashSet<PathBuf>,
     limits: limits::Limits,
-    interrupt: bool,
+    interrupt: Option<io::ErrorKind>,
     lose_ack: bool,
 }
 
@@ -161,7 +161,7 @@ impl Local {
             branch: None,
             committed: Default::default(),
             limits: Default::default(),
-            interrupt: false,
+            interrupt: None,
             lose_ack: false,
         })
     }
@@ -169,7 +169,12 @@ impl Local {
     /// Test fault: abandon the next staged write before publication.
     #[doc(hidden)]
     pub fn interrupt_next_write(&mut self) {
-        self.interrupt = true;
+        self.interrupt = Some(io::ErrorKind::Other);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fill_next_write(&mut self) {
+        self.interrupt = Some(io::ErrorKind::StorageFull);
     }
 
     #[doc(hidden)]
@@ -373,9 +378,9 @@ impl Local {
                 Err(e) => return Err(failure(e)),
             }
         };
-        if std::mem::take(&mut self.interrupt) {
+        if let Some(kind) = self.interrupt.take() {
             file.write_all(&bytes[..bytes.len() / 2]).map_err(failure)?;
-            return Err(Error::Unknown);
+            return Err(failure(kind.into()));
         }
         file.write_all(bytes).map_err(failure)?;
         file.sync_all().map_err(failure)?;
