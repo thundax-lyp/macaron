@@ -586,6 +586,8 @@ fn representation_title() {
         let q = b.run(&args, 1);
         assert_eq!(q["data"]["snapshotId"], o["data"]["snapshotId"]);
         assert_eq!(q["results"][0]["decision"], "prepare");
+        assert!(before == state(&b));
+        let start = chrono::Utc::now().timestamp_millis();
         let done = b.run(
             &[&args[..], &["--confirm", &answer(&q, 0, "restore")]].concat(),
             0,
@@ -593,6 +595,7 @@ fn representation_title() {
         // A complete formal project handoff now saves exactly its confirmed
         // source-to-target mapping. Pin this file as well for the later refusal.
         let mut expected = before;
+        project_plan::expect_restore(&b, &mut expected, Some(start), Value::Null);
         let current = state(&b);
         let added = current
             .keys()

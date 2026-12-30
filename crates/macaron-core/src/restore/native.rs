@@ -22,7 +22,7 @@ impl Restore<'_> {
             NativeMode::ProjectPreview(..) => return None,
             NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None),
             NativeMode::Recover(Some(_), _) => return None,
-            NativeMode::Single | NativeMode::Recover(None, _) => {
+            NativeMode::Single(_) | NativeMode::Recover(None, _) => {
                 owned = self.plan(dir, include)?;
                 (&owned, None)
             }
@@ -83,7 +83,7 @@ impl Restore<'_> {
             data["targetThreadId"] = json!(b.main.member.thread);
             data["logicalThreadId"] = side_pin[0]["logical"].clone();
             data["sideThreads"] = json!(1);
-            if !matches!(mode, NativeMode::Single) {
+            if !matches!(mode, NativeMode::Single(_)) {
                 return Some(frozen());
             }
         } else if !route.sides.is_empty() && fresh && route.peer.is_null() {
@@ -97,7 +97,7 @@ impl Restore<'_> {
             data["newThread"] = json!(false);
         }
         let receive = self.replica.root != Path::new(p.binding["setup"]["target"].as_str()?)
-            && (matches!(mode, NativeMode::Single) || !route.prior.is_empty());
+            && (matches!(mode, NativeMode::Single(_)) || !route.prior.is_empty());
         let pin = &p.identity;
         let intent = if fresh || side.is_some() {
             json!({"registered":true,"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":route.native})
@@ -121,7 +121,7 @@ impl Restore<'_> {
         };
         let legacy = intent == association;
         let save_mapping = || {
-            if matches!(mode, NativeMode::Single)
+            if matches!(mode, NativeMode::Single(_))
                 && !legacy
                 && p.proof.sync != directory::DEFAULT
                 && !self.map.is_empty()
@@ -225,7 +225,16 @@ impl Restore<'_> {
                 json!({"success":false,"data":data,"error":"原文含风险，暂停向模型提供上下文。"}),
             );
         }
-        let mut client = connect()?;
+        // Preflight refusals and read-only receipt checks are not executions.
+        let start = || {
+            if let NativeMode::Single(flag) = mode {
+                flag.set(true);
+            }
+        };
+        let Some(mut client) = connect() else {
+            start();
+            return None;
+        };
         let verify_project = |client: &Client<T>| {
             project_matches(&p.project, &p.binding["project"]["roots"], |cursor| {
                 client.projects(self.host.to_str()?, 100, cursor).ok()
@@ -288,6 +297,7 @@ impl Restore<'_> {
             };
             validate()?;
             let (store, _) = self.replica.open(dir)?;
+            start();
             let saved = route.preserve(
                 dir,
                 &b.fork(),
@@ -418,6 +428,7 @@ impl Restore<'_> {
                 data["prepared"] = json!(false);
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
+            start();
             let manifest = if receive {
                 let v = self.replica.verify(dir, restore_purpose(include))?;
                 if v.selection != p.selection {
@@ -514,6 +525,7 @@ impl Restore<'_> {
                     if !client.restore_trust_safe(&p.cwd) {
                         return Some(pause(trust_warning));
                     }
+                    start();
                     let Ok(resumed) = client.restore_rpc(
                         "thread/resume",
                         json!({"threadId":id.0,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":p.binding["project"]["roots"]}),

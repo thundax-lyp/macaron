@@ -211,7 +211,15 @@ impl Sync<'_> {
         let dir = self.home.join(".macaron");
         let setup = dir.join("setup.json");
         let initial = crate::local::checks::read_setup(&setup).ok()?;
-        let report = self.run_sync(answers, connect);
+        let mut record = false;
+        let report = self.run_sync(answers, connect, &mut record);
+        if !record
+            || answers
+                .iter()
+                .any(|(_, v)| matches!(*v, "cancel" | "defer"))
+        {
+            return report;
+        }
         let Ok(_guard) = lock(&dir) else {
             return crate::config::recent::warn(report);
         };
@@ -226,6 +234,7 @@ impl Sync<'_> {
         &self,
         answers: &[(&str, &str)],
         mut connect: impl FnMut(bool) -> Option<Client<T>>,
+        record: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let home = lock(self.home).ok()?;
@@ -241,7 +250,10 @@ impl Sync<'_> {
             .ok()?
             .bindings();
         let b = match self.project {
-            Some(id) => bindings.iter().find(|b| b["syncId"] == id)?,
+            Some(id) => bindings.iter().find(|b| b["syncId"] == id).or_else(|| {
+                *record = answers.is_empty();
+                None
+            })?,
             None => {
                 let [b] = bindings.as_slice() else {
                     return Some(pause("selectProject"));
@@ -329,6 +341,7 @@ impl Sync<'_> {
                             r["error"] =
                                 json!("来源会话记录或图片对象缺失或校验失败，已暂停同步。");
                             r["data"]["paused"] = json!([m.thread]);
+                            *record = answers.is_empty();
                             // Only expose ordinal positions from the selected sealed manifest.
                             let failed = grants
                                 .iter()
@@ -506,7 +519,7 @@ impl Sync<'_> {
                 map: &map,
                 source_scope: Some(&scope),
             };
-            let mut r = request.sync_locked(&check, answers, || connect(true))?;
+            let mut r = request.sync_locked(&check, answers, || connect(true), record)?;
             if check.recover.is_some() {
                 r["data"]["reason"] = json!("localMissingWithoutBaseline");
             }
@@ -521,6 +534,7 @@ impl Sync<'_> {
             return Some(r);
         }
         if !missing.is_empty() {
+            *record = answers.is_empty();
             let mut r = pause("localMissingWithoutBaseline");
             r["data"]["paused"] = json!(missing);
             return Some(r);
@@ -538,6 +552,7 @@ impl Sync<'_> {
         }
         client.close();
         if data.threads.is_empty() {
+            *record = answers.is_empty();
             let mut r = json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}});
             describe(&mut r);
             return answers.is_empty().then_some(r);
@@ -549,7 +564,9 @@ impl Sync<'_> {
             key: crate::setup::comparison_key,
             sync,
         };
+        *record = answers.is_empty();
         let mut report = selection.sync(&check, || connect(false), answers)?;
+        *record = true;
         describe(&mut report);
         report["data"]["baselineAdvanced"] = json!(false);
         if report["success"] != true {

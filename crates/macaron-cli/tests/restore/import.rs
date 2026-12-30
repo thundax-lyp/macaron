@@ -12,7 +12,7 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
     );
     let initial = members(&b, &dest);
     assert_eq!(initial.len(), 1);
-    let before = state(&b);
+    let mut before = state(&b);
     let storage = files(&a.store);
     let args = [
         "restore",
@@ -24,7 +24,9 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
         b.root.to_str().unwrap(),
     ];
     let yes = answer(&b.run(&args, 1), 0, "restore");
+    assert!(before == state(&b));
     let result = b.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
+    project_plan::expect_restore(&b, &mut before, None, Value::Null);
     assert_eq!(result["data"]["skipped"], 2);
     assert_eq!(result["data"]["baselineAdvanced"], false);
     let [only] = result["results"].as_array().unwrap().as_slice() else {

@@ -139,8 +139,9 @@ impl ProjectRestore<'_> {
         let _home = lock(self.home).ok()?;
         let _config = lock(&dir).ok()?;
 
-        let report = self.run_projects(ids, maps, answers, dry, include, connect);
-        if dry {
+        let mut started = false;
+        let report = self.run_projects(ids, maps, answers, (dry, include), connect, &mut started);
+        if !started || configured_root(self.home).as_deref() != Some(self.root) {
             return report;
         }
         crate::config::recent::finish(
@@ -155,9 +156,9 @@ impl ProjectRestore<'_> {
         ids: &[&str],
         maps: &[(&str, Option<&str>, &str)],
         answers: &[(&str, &str)],
-        dry: bool,
-        include: bool,
+        (dry, include): (bool, bool),
         mut connect: impl FnMut() -> Option<Client<T>>,
+        started: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let config = read_setup(&dir.join("setup.json")).ok()?;
@@ -173,7 +174,7 @@ impl ProjectRestore<'_> {
             && maps.is_empty()
             && (self.project.is_some() || !self.map.is_empty() || self.source_scope.is_some())
         {
-            return self.locked(answers, dry, include, &mut connect);
+            return self.apply(answers, dry, include, &mut connect, None, started);
         }
         let list = self.discover(&config)?;
         let mut selected = BTreeMap::new();
@@ -213,7 +214,7 @@ impl ProjectRestore<'_> {
                 ..*self
             };
             if selected.len() == 1 && !ids.is_empty() {
-                return plan.locked(answers, dry, include, &mut connect);
+                return plan.apply(answers, dry, include, &mut connect, None, started);
             }
             let preview = plan.locked(&[], dry, include, &mut connect)?;
             if let Some(target) = preview["data"]["targetProject"].as_str() {
@@ -227,7 +228,7 @@ impl ProjectRestore<'_> {
         if plans.len() == 1 {
             // Single implicit selection still binds the complete current scope.
             if !answers.is_empty() {
-                return plans[0].locked(answers, dry, include, &mut connect);
+                return plans[0].apply(answers, dry, include, &mut connect, None, started);
             }
             return previews.pop();
         }
@@ -265,6 +266,7 @@ impl ProjectRestore<'_> {
             return None;
         }
         advance(&dir, &scope_key)?;
+        *started = true;
         for (i, (plan, p)) in plans.iter().zip(&previews).enumerate() {
             if let Some(permit) = p["confirmations"][0]["id"].as_str() {
                 report["results"][i] = plan
@@ -374,8 +376,9 @@ impl ProjectRestore<'_> {
         check: &sources::Check,
         answers: &[(&str, &str)],
         connect: impl FnMut() -> Option<Client<T>>,
+        started: &mut bool,
     ) -> Option<Value> {
-        self.apply(answers, false, false, connect, Some(check))
+        self.apply(answers, false, false, connect, Some(check), started)
     }
     fn locked<T: Transport>(
         &self,
@@ -384,7 +387,7 @@ impl ProjectRestore<'_> {
         include: bool,
         connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
-        self.apply(answers, dry, include, connect, None)
+        self.apply(answers, dry, include, connect, None, &mut false)
     }
     fn apply<T: Transport>(
         &self,
@@ -393,6 +396,7 @@ impl ProjectRestore<'_> {
         include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
         check: Option<&sources::Check>,
+        started: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let config = read_setup(&dir.join("setup.json")).ok()?;
@@ -669,6 +673,7 @@ impl ProjectRestore<'_> {
             report["error"] = json!("已取消项目恢复。");
             return Some(report);
         }
+        *started = true;
         let mut ok = complete;
         let mut created = HashSet::<String>::new();
         for (index, permit) in actions {

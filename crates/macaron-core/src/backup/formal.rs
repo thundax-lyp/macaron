@@ -192,7 +192,10 @@ impl Selection<'_> {
             options,
             &guard,
         );
-        if !formal {
+        if !formal
+            || matches!(answer, [(_, "cancel" | "defer")])
+            || (!answer.is_empty() && report.is_none())
+        {
             return report;
         }
         crate::config::recent::finish(
