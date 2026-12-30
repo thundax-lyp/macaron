@@ -673,6 +673,7 @@ impl Selection<'_> {
             threads: &threads,
         };
         let mut uploads = uploads::Selected {
+            sync: check.map(|guard| (guard, dir.as_path())),
             histories: &captured.threads,
             archived: None,
             paths,

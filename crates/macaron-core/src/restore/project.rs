@@ -430,7 +430,7 @@ impl ProjectRestore<'_> {
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
         if let Some(guard) = check {
-            guard.current(&dir)?;
+            guard.verify_images(&dir)?;
             if binding != guard.binding {
                 return None;
             }
@@ -481,8 +481,14 @@ impl ProjectRestore<'_> {
             (self.root == local && config.get("git").is_none() && config.get("s3").is_none())
                 .then(|| Batch::new(self.root));
         let batch = batch.as_ref();
+        let mut unchanged = 0;
         for m in &s.members {
             let id = &m.thread;
+            if check.is_some_and(|guard| guard.returned.contains_key(id)) {
+                unchanged += 1;
+                results.push(json!({"threadId":id,"prepared":false,"decision":"unchanged"}));
+                continue;
+            }
             let mut result = json!({"threadId":id,"prepared":false});
             let item = self.item(&local, &v.snapshot, id);
             let mut decide = || -> Option<&'static str> {
@@ -578,7 +584,7 @@ impl ProjectRestore<'_> {
         {
             return None;
         }
-        let complete = actions.len() == results.len() && s.skipped == 0;
+        let complete = actions.len() + unchanged == results.len() && s.skipped == 0;
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,
@@ -627,7 +633,7 @@ impl ProjectRestore<'_> {
         for (index, permit) in actions {
             let result = &mut report["results"][index];
             let member = &s.members[index];
-            let current = check.is_none_or(|guard| guard.current(&dir).is_some())
+            let current = check.is_none_or(|guard| guard.verify_images(&dir).is_some())
                 && self.select(&config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index
                 })

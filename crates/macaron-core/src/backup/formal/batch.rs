@@ -551,6 +551,7 @@ impl Context<'_> {
                 archived_images = Some(uploads::archive_index(store, old.as_ref()?, self.paths)?);
             }
             let mut uploads = uploads::Selected {
+                sync: self.check.map(|check| (check, self.dir)),
                 histories: &p.threads,
                 archived: archived_images.as_ref(),
                 paths: self.paths,
@@ -716,6 +717,7 @@ impl Context<'_> {
             }
             if let Some(index) = &archived_images {
                 let mut uploads = uploads::Selected {
+                    sync: None,
                     histories: &[],
                     archived: Some(index),
                     paths: self.paths,

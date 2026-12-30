@@ -8,6 +8,8 @@
 
 [SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)及[拒绝响应校验](SYN-03-VERIFICATION.md#拒绝响应校验)，选主与执行待验证。
 
+[SYN-01-05 首次汇合](SYN-01-VERIFICATION.md#union-local) · TEST-17 双端独立会话并集、未授权来源、重试后目标映射、断源逐目标请求、本机续写保护和[原图回流与多图故障定位](SYN-01-VERIFICATION.md#union-images)及[配对原文复验](SYN-01-VERIFICATION.md#union-pair)。
+
 [SYN-01-02 空机接收授权原图](SYN-01-VERIFICATION.md#receive-images) · macOS Local 开发验证，含断源宿主请求、共同记录及[恢复前读回](SYN-01-VERIFICATION.md#receive-pre-resume)。
 
 [Local 首次同步](SYN-01-VERIFICATION.md#first-local) · SYN-01-01、SYN-01-03、REL-02-01、SEC-02-04、SEC-03-01，macOS 开发验证，含批次首发库加入对照及[接收前未决批次和部分重试](SYN-01-VERIFICATION.md#receive-retry)。 见[同版原文与独立接收对照](SYN-01-VERIFICATION.md#same-version)。 [整合 #91 后复验](SYN-01-VERIFICATION.md#qry-integration)。 [双方读回](SYN-01-VERIFICATION.md#both-readbacks)。 [PR #92 来源与名称保护](SYN-01-VERIFICATION.md#pr92-scope)。 [正式同步来源范围](SYN-01-VERIFICATION.md#result-sources)。

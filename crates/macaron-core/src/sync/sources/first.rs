@@ -15,6 +15,9 @@ pub(crate) struct Check<'a> {
     pub(crate) binding: Value,
     source: &'a Path,
     peer: Option<(VersionRef, Snapshot)>,
+    pub(crate) returned: BTreeMap<String, [u8; 32]>,
+    images: ReusedImages,
+    prepared: BTreeMap<String, VersionRef>,
     tip: Option<VersionRef>,
     pub(crate) pin: Value,
 }
@@ -54,6 +57,24 @@ fn settled(
     Some(())
 }
 impl Check<'_> {
+    pub(crate) fn existing_image(
+        &self,
+        p: &crate::assets::Position,
+        path: &str,
+    ) -> Option<&ObjectRef> {
+        let (name, blob) = self.images.get(p)?;
+        (name == path).then_some(blob)
+    }
+    pub(crate) fn read_image(&self, dir: &Path, blob: &ObjectRef, limit: usize) -> Option<Vec<u8>> {
+        if blob.length > limit as u64 {
+            return None;
+        }
+        // Selected::read has just checked the live binding and source tip.
+        let bytes = Local::repository(self.policy.root()?, dir)?
+            .get(&blob.key())
+            .ok()?;
+        (ObjectRef::seal(&bytes) == *blob).then_some(bytes)
+    }
     pub(crate) fn current(&self, dir: &Path) -> Option<()> {
         if !self.policy.current(dir)
             || offline::scope(dir, self.binding["project"]["syncId"].as_str()?)? != self.binding
@@ -76,6 +97,22 @@ impl Check<'_> {
         }
         Some(())
     }
+    pub(crate) fn verify_images(&self, dir: &Path) -> Option<()> {
+        self.current(dir)?;
+        if self.images.is_empty() {
+            return Some(());
+        }
+        let store = Local::repository(self.policy.root()?, dir)?;
+        let mut verified = BTreeSet::new();
+        for (_, blob) in self.images.values() {
+            if verified.insert((blob.sha256, blob.length))
+                && ObjectRef::seal(&store.get(&blob.key()).ok()?) != *blob
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
     pub(crate) fn project<T: Transport>(
         &self,
         dir: &Path,
@@ -91,17 +128,29 @@ impl Check<'_> {
         p: &mut Project,
         map: &[(&str, Option<&str>, &str)],
     ) -> Option<BTreeMap<String, String>> {
-        self.current(dir)?;
+        self.verify_images(dir)?;
         let deps = restore::dependencies::Index::load(dir)?;
         let mut linked = BTreeMap::new();
+        if !self.returned.is_empty() {
+            let current = observed(p)?;
+            for (id, digest) in &self.returned {
+                if current.get(id) != Some(digest) {
+                    return None;
+                }
+            }
+        }
         if let Some((v, s)) = &self.peer {
             for m in &s.members {
+                if self.returned.contains_key(&m.thread) {
+                    continue;
+                }
                 if !map.is_empty() && !deps.check(self.policy.dataset(), &m.thread)? {
                     continue;
                 }
                 if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     return None;
                 }
+                let v = self.prepared.get(&m.thread).unwrap_or(v);
                 let item = restore::Restore {
                     home: dir.parent()?,
                     host: self.source,
@@ -204,6 +253,7 @@ impl Sync<'_> {
         let mut client = connect(false)?;
         let mut data = live(&client, &dir, self.source, &policy, b)?;
         let mut missing = BTreeSet::new();
+        let mut published = None;
         if let Some(c) = old {
             let snap = load(
                 &store,
@@ -214,13 +264,21 @@ impl Sync<'_> {
             if snap.skipped != 0 || snap.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
-            for m in snap.members {
+            for m in &snap.members {
                 if !data.threads.iter().any(|h| h.metadata["id"] == m.thread) {
-                    missing.insert(m.thread);
+                    missing.insert(m.thread.clone());
                 }
             }
+            // Preserve the tip for missing-member checks. For a return trip,
+            // resolve a same-business original only through the verified pair.
+            if !selected.is_empty() {
+                published = Some(archived(&store, &policy, policy.own, c)?);
+            }
         }
+        let mut images = ReusedImages::new();
         let deps = restore::dependencies::Index::load(&dir)?;
+        let mut returned = BTreeMap::new();
+        let mut prepared = BTreeMap::new();
         let mut receive = vec![];
         let mut tip = None;
         let peer = if let Some(&id) = selected.first() {
@@ -233,7 +291,47 @@ impl Sync<'_> {
             if !d.pending_moves.is_empty() || s.skipped != 0 || s.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
-            for (thread, seen) in index(&store, &s)? {
+            let current = observed(&data)?;
+            let Some(entries) = index(&store, &s) else {
+                // Segment verification can fail on a missing blob before sync_images.
+                for m in &s.members {
+                    if let Some(MediaIndex::V1(grants)) = m.original.as_ref().map(|o| &o.media) {
+                        if !grants.is_empty()
+                            && crate::redaction::reopen(
+                                &store,
+                                &m.receipt,
+                                &source(&m.thread, &s.snapshot),
+                            )
+                            .is_err()
+                        {
+                            let mut r = pause("mediaReview");
+                            r["error"] =
+                                json!("来源会话记录或图片对象缺失或校验失败，已暂停同步。");
+                            r["data"]["paused"] = json!([m.thread]);
+                            // Only expose ordinal positions from the selected sealed manifest.
+                            let failed = grants
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(slot, g)| {
+                                    let blob = &g.0.expected().blob;
+                                    (!store
+                                        .get(&blob.key())
+                                        .is_ok_and(|b| ObjectRef::seal(&b) == *blob))
+                                    .then_some(slot)
+                                })
+                                .collect::<Vec<_>>();
+                            if !failed.is_empty() {
+                                r["error"]=json!(format!("来源会话 {} 的图片缺失或损坏，按出现顺序从 0 计数，位置 {:?}。",m.thread,failed));
+                                r["data"]["mediaIssues"] =
+                                    json!([{"thread":m.thread,"slots":failed}]);
+                            }
+                            return Some(r);
+                        }
+                    }
+                }
+                return Some(pause("sourceUnavailable"));
+            };
+            for (thread, seen) in entries {
                 if seen.masked {
                     return Some(pause("queryOnly"));
                 }
@@ -252,13 +350,61 @@ impl Sync<'_> {
                     return Some(pause("mediaReview"));
                 }
                 if data.threads.iter().any(|h| h.metadata["id"] == thread) {
+                    let echo = published.as_ref().and_then(|(_, prior)| {
+                        let peer = s.members.iter().find(|m| m.thread == thread)?;
+                        returned_digest(&store, old?, peer, &s, prior, current.get(&thread)?)
+                    });
+                    if let Some(proof) = echo {
+                        images.extend(proof.images);
+                        returned.insert(thread, proof.native);
+                    } else if seen.digest.is_none() {
+                        return Some(pause("mediaReview"));
+                    }
                     continue;
                 }
                 if deps.check(policy.dataset(), &thread)? {
+                    // A newer project publication can still carry the exact member
+                    // we prepared. Keep the native handoff bound to its original version.
+                    if published
+                        .as_ref()
+                        .is_some_and(|(_, p)| p.members.iter().any(|m| m.thread == thread))
+                    {
+                        let identity = Local::open(dir.join("identity")).ok()?;
+                        let name = baseline(&dir, policy.dataset(), sync, &thread)?;
+                        if let Ok(head) = identity.read_ref(&name) {
+                            let raw = identity.get(&head.object).ok()?;
+                            let row: Value = decode(&raw).ok()?;
+                            if ObjectRef::seal(&raw).key() != head.object
+                                || row[0] != sync
+                                || row[1] != thread
+                            {
+                                return None;
+                            }
+                            if !row[4].is_null() && row[2] == json!(published.as_ref()?.0) {
+                                let prev: VersionRef =
+                                    serde_json::from_value(row[4][0].clone()).ok()?;
+                                if prev != v && c.versions.contains(&prev) {
+                                    let snap =
+                                        load(&store, &c.scope(policy.dataset(), id), &prev).ok()?;
+                                    let previous = verified_history(&store, &snap, &thread, None)?;
+                                    let latest = verified_history(&store, &s, &thread, None)?;
+                                    if previous.native == latest.native
+                                        && previous.inline == latest.inline
+                                        && snap.project.roots == s.project.roots
+                                    {
+                                        prepared.insert(thread.clone(), prev);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     missing.remove(&thread);
                 } else if !missing.contains(&thread) {
                     receive.push(thread);
                 }
+            }
+            if returned.is_empty() || !receive.is_empty() || !missing.is_empty() {
+                prepared.clear();
             }
             Some((v, s))
         } else {
@@ -278,6 +424,9 @@ impl Sync<'_> {
             binding,
             source: self.source,
             tip,
+            images,
+            prepared,
+            returned,
             peer,
             pin,
         };
@@ -335,9 +484,10 @@ impl Sync<'_> {
             return Some(r);
         }
         if check.peer.as_ref().is_some_and(|(_, s)| {
-            s.members
-                .iter()
-                .any(|m| data.threads.iter().any(|h| h.metadata["id"] == m.thread))
+            s.members.iter().any(|m| {
+                !check.returned.contains_key(&m.thread)
+                    && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
+            })
         }) {
             return Some(pause("noCommonVersion"));
         }
@@ -443,7 +593,9 @@ impl Sync<'_> {
             let peer = links
                 .get(id)
                 .zip(check.peer.as_ref())
-                .map(|(target, (version, _))| json!([version, target]));
+                .map(|(target, (version, _))| {
+                    json!([check.prepared.get(id).unwrap_or(version), target])
+                });
             let raw = bytes(&json!([sync, id, v, m.business, peer])).ok()?;
             let object = ObjectRef::seal(&raw).key();
             let prior = match identity.read_ref(&name) {
@@ -479,6 +631,118 @@ impl Sync<'_> {
         report["data"]["commonVersions"] = json!(rows);
         Some(report)
     }
+}
+
+// A peer may have republished our exact original alongside its own sessions.
+fn returned_digest(
+    store: &Local,
+    catalog: &Catalog,
+    peer: &Member,
+    remote: &Snapshot,
+    prior: &Snapshot,
+    current: &[u8; 32],
+) -> Option<VerifiedHistory> {
+    let thread = &peer.thread;
+    let mut info = peer.info.clone();
+    let turns = info.turns.as_mut()?;
+    if turns.is_empty() {
+        return None;
+    }
+    let snapshot = &turns.first()?.inherited.as_ref()?.snapshot;
+
+    let version = catalog.versions.iter().find(|v| &v.snapshot == snapshot)?;
+    for t in turns {
+        let origin = t.inherited.take()?;
+        if origin.dataset != version.dataset
+            || origin.device != version.device
+            || origin.snapshot != version.snapshot
+            || origin.thread != *thread
+            || origin.turn != t.id
+        {
+            return None;
+        }
+    }
+
+    let echoed = verified_history(store, remote, thread, Some(&info))?;
+    let local = verified_history(store, prior, thread, None)?;
+    if !echoed.images.is_empty() || local.native != *current || local.inline != echoed.inline {
+        return None;
+    }
+    let original = load(
+        store,
+        &catalog.scope(&version.dataset, version.device.parse().ok()?),
+        version,
+    )
+    .ok()?;
+    let source = verified_history(store, &original, thread, None)?;
+    (source.native == local.native && source.inline == local.inline).then_some(local)
+}
+
+type ReusedImages = std::collections::HashMap<crate::assets::Position, (String, ObjectRef)>;
+struct VerifiedHistory {
+    native: [u8; 32],
+    inline: [u8; 32],
+    images: ReusedImages,
+}
+
+// Compare the same rendition that restore prepends. A local locator is only
+// an occurrence identifier. It must never be opened as a new upload.
+fn verified_history(
+    store: &Local,
+    snap: &Snapshot,
+    thread: &str,
+    info: Option<&ThreadInfo>,
+) -> Option<VerifiedHistory> {
+    let member = snap.members.iter().find(|m| m.thread == thread)?;
+    let info = info.unwrap_or(&member.info);
+    let copy =
+        crate::redaction::reopen(store, &member.receipt, &source(thread, &snap.snapshot)).ok()?;
+    let records = copy.native_candidate().ok()?;
+    let native = signature(info, records.iter().map(|r| &r.event).collect())?;
+    let mut grants = match member.original.as_ref()?.verified_media(records)? {
+        MediaIndex::Absent => [].iter(),
+        MediaIndex::V1(index) => index.iter(),
+    };
+    let mut images = ReusedImages::new();
+    let mut events = Vec::new();
+    for record in records {
+        let mut event = record.event.clone();
+        for slot in 0..record.assets.len() {
+            let grant = &grants.next()?.0;
+            let expected = grant.expected();
+            let pos = &expected.position;
+            if expected.missing || pos.thread != thread {
+                return None;
+            }
+            let bytes = crate::media::read(store, record, slot, grant).ok()?;
+            let url = crate::media_restore::convert(&bytes, false).ok()?;
+            match pos.kind {
+                crate::assets::Kind::LocalImage => {
+                    let name = record.event["item"].pointer(&pos.pointer)?.as_str()?;
+                    if images
+                        .insert(pos.clone(), (name.into(), expected.blob.clone()))
+                        .is_some()
+                    {
+                        return None;
+                    }
+                    *event["item"].pointer_mut(pos.pointer.strip_suffix("/path")?)? =
+                        json!({"type":"image","url":url});
+                }
+                crate::assets::Kind::Inline
+                    if event["item"].pointer(&pos.pointer)?.as_str()? == url => {}
+                _ => return None,
+            }
+        }
+        events.push(event);
+    }
+    if grants.next().is_some() {
+        return None;
+    }
+    Some(VerifiedHistory {
+        native,
+        inline: signature(info, events.iter().collect())?,
+        images,
+    })
 }
 
 fn baseline(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
