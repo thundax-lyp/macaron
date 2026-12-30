@@ -110,6 +110,14 @@ pub(super) fn unchanged(
 }
 
 pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> Option<bool> {
+    listed_if(client, id, |_| true)
+}
+
+pub(super) fn listed_if<T: Transport>(
+    client: &Client<T>,
+    id: &NativeThreadId,
+    accept: impl Fn(&Value) -> bool,
+) -> Option<bool> {
     let rows = |archived: bool| {
         pages(|cursor| {
             client.inspect("thread/list",json!({"includedThreadIds":[id.0],"archived":archived,"cursor":cursor,"limit":100})).ok()
@@ -120,7 +128,7 @@ pub(super) fn listed<T: Transport>(client: &Client<T>, id: &NativeThreadId) -> O
     }
     match rows(false)?.as_slice() {
         [] => Some(false),
-        [one] if one["id"] == id.0 => Some(true),
+        [one] if one["id"] == id.0 && accept(one) => Some(true),
         _ => None,
     }
 }

@@ -14,8 +14,8 @@ const TREE: &[Leaf] = &[
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
     ("doctor", "", "trusted-codex"),
-    ("inspect", "", "project limit cursor"),
-    ("repair", "", "project dry-run confirm"),
+    ("inspect", "", "project thread limit cursor"),
+    ("repair", "", "project thread register dry-run confirm"),
     ("device list", "", "limit cursor"),
     ("project list", "", "source snapshot from limit cursor"),
     ("project bind", "<project> [<path>...]", "map confirm"),
@@ -152,7 +152,7 @@ fn consistent(req: &Request<'_>) -> bool {
     {
         return false;
     }
-    if !exclusive("project thread")
+    if (!matches!(req.command, "repair" | "inspect") && !exclusive("project thread"))
         || has("replica")
             && !has("snapshot")
             && (req.command != "restore" || has("thread") || has("source"))
@@ -295,6 +295,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         if matches!(
             key,
             "candidates"
+                | "register"
                 | "dry-run"
                 | "json"
                 | "non-interactive"
@@ -407,6 +408,8 @@ fn help(prefix: &str) {
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",
+            "repair" => "指定 --project <原生项目ID>，首次 --register --thread <原生ID>。重绑时 --thread 传本机逻辑ID。先 --dry-run，移除后追加 --confirm <ID>=register、rebind 或 cancel。",
+            "inspect" => "指定 --project <原生项目ID> [--thread <本机逻辑ID>] 复验已登记映射。",
             "doctor" => "默认静态检查，--trusted-codex 仅接受受信程序绝对路径，未探测项报告未知",
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",

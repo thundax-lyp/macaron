@@ -185,7 +185,7 @@ fn items(row: &Value) -> Checked<&Vec<Value>> {
 }
 
 impl<T: Transport> Client<T> {
-    fn pages(&self, method: &'static str, args: Value) -> Checked<Vec<Value>> {
+    pub(crate) fn pages(&self, method: &'static str, args: Value) -> Checked<Vec<Value>> {
         self.guarded_pages(method, args, &|| Ok(()), |_, _, _, _| Ok(()))
     }
     fn guarded_pages(

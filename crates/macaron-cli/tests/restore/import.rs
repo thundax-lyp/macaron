@@ -56,13 +56,27 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
     let after = members(&b, &dest);
     assert_eq!(after[text(&keep)], initial[text(&keep)]);
     assert!(after.keys().all(|k| k == text(&keep) || k == text(id)));
-    assert!(before == state(&b));
+    // The partial restore records its failure, without advancing the baseline.
+    let status = b.run(&["status"], 0)["data"].clone();
+    assert_eq!(status["lastResult"]["operation"], "restore");
+    assert_eq!(status["lastResult"]["success"], false);
+    assert!(status["lastRestoreAt"].is_null());
+    let recent = b.home.join(format!(
+        ".macaron/recent-{}-{}.json",
+        text(&status["device"]),
+        text(&status["dataset"])
+    ));
+    let mut expected = before;
+    assert!(expected
+        .insert(recent.clone(), ObjectRef::seal(&fs::read(&recent).unwrap()))
+        .is_none());
+    assert!(expected == state(&b));
     let operations = files_for_intent(&b.home);
     assert!(!operations.is_empty());
     b.run(&["sync", "--thread", text(covered)], 2);
     assert!(after == members(&b, &dest));
     assert!(got == observe());
-    assert!(before == state(&b));
+    assert!(expected == state(&b));
     assert!(operations == files_for_intent(&b.home));
     assert!(storage == files(&a.store));
 }
@@ -88,6 +102,26 @@ impl Transport for Counted<'_> {
         self.0.close()
     }
 }
+// A completed restore attempt updates its own recent-task receipt.
+// Compare all other state and check that receipt through the status consumer.
+fn checked_state(
+    b: &Machine,
+    mut snapshot: std::collections::BTreeMap<PathBuf, ObjectRef>,
+) -> std::collections::BTreeMap<PathBuf, ObjectRef> {
+    let status = b.run(&["status"], 0)["data"].clone();
+    let path = b.home.join(format!(
+        ".macaron/recent-{}-{}.json",
+        text(&status["device"]),
+        text(&status["dataset"])
+    ));
+    if snapshot.remove(&path).is_some() {
+        assert_eq!(status["lastResult"]["operation"], "restore");
+        assert!(status["lastResult"]["success"].is_boolean());
+        assert!(status["lastSyncAt"].is_null() && status["lastBackupAt"].is_null());
+    }
+    snapshot
+}
+
 pub(super) fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path) {
     let pack = inspect(&fs::read(file).unwrap()).unwrap();
     for first in [true, false] {
@@ -153,8 +187,32 @@ pub(super) fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path)
         let initial = apply(first);
         assert_eq!(initial["success"], true);
         let target = &initial["data"]["targetThreadId"];
-        let snapshot = || (state(&b), files_for_intent(&b.home), members(&b, &p));
+        let snapshot = || {
+            (
+                checked_state(&b, state(&b)),
+                files_for_intent(&b.home),
+                members(&b, &p),
+            )
+        };
         let saved = snapshot();
+        if !first {
+            let locator = fs::read_dir(b.home.join(".macaron"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.extension().is_some_and(|v| v == "created"))
+                .unwrap();
+            let bytes = fs::read(&locator).unwrap();
+            fs::remove_file(&locator).unwrap();
+            let repair = ["repair", "--project", text(&p), "--thread", text(id)];
+            let before_repair = b.run(&["status"], 0);
+            let recovered = b.confirm(&repair, "rebind");
+            assert_eq!(
+                before_repair["data"]["lastResult"],
+                b.run(&["status"], 0)["data"]["lastResult"]
+            );
+            assert_eq!(recovered["data"]["results"][0]["targetThreadId"], *target);
+            assert_eq!(fs::read(&locator).unwrap(), bytes);
+        }
         let retry = apply(!first);
         assert_eq!(retry["success"], true);
         assert_eq!(retry["data"]["targetThreadId"], *target);
@@ -261,7 +319,10 @@ pub(super) fn newer(
         let first = if old_local { local(0) } else { package(0) };
         let second = if new_local { local(2) } else { package(1) };
         let old = b.confirm(&first, "restore")["data"]["targetThreadId"].clone();
-        let observe = || (state(&b), files_for_intent(&b.home), read_target(&b, &old));
+        let observe = || {
+            let snapshot = checked_state(&b, state(&b));
+            (snapshot, files_for_intent(&b.home), read_target(&b, &old))
+        };
         let initial = observe();
         assert_eq!(initial.2[0], json!([]));
         assert_eq!(initial.2[1].as_array().unwrap().len(), 1);
@@ -475,7 +536,7 @@ pub(super) fn newer(
             };
             let snapshot = || {
                 (
-                    macaron_state(root.clone(), false),
+                    checked_state(&b, macaron_state(root.clone(), false)),
                     b.host_threads(),
                     read_target(&b, &old),
                     read_target(&b, &new),

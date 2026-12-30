@@ -47,10 +47,10 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | 待实现 | 待补证 | Codex | [TEST-14](#test-14) | 待补 | — |
-| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | 待实现 | 待补证 | Codex | [TEST-14](#test-14) | 待补 | — |
+| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | 已实现 | 已有实测 | Codex | [TEST-14](#test-14) | [本机修复](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-01) · [复验](evidence/MNT-03-VERIFICATION.md#local-repair-2) · [第三轮](evidence/MNT-03-VERIFICATION.md#local-repair-3) · [第四轮](evidence/MNT-03-VERIFICATION.md#local-repair-4) | — |
+| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | 已实现 | 已有实测 | Codex | [TEST-14](#test-14) | [本机修复](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-02) · [复验](evidence/MNT-03-VERIFICATION.md#local-repair-2) · [第三轮](evidence/MNT-03-VERIFICATION.md#local-repair-3) · [第四轮](evidence/MNT-03-VERIFICATION.md#local-repair-4) | — |
 
-**原判定依据**　无唯一目标复核和确认重绑
+**当前范围**　本机显式登记、归档和内嵌资源，以及既有 Local 和独立包交接。缺少可信凭据、目标变化和关联冲突均暂停。
 
 ## MNT-04
 
