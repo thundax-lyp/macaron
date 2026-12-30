@@ -117,7 +117,7 @@ fn reopen(store: &Local, scope: &Scope<'_>, v: &VersionRef) -> Option<Snapshot> 
     (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
 }
 
-fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
+pub(super) fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
     let identity = Local::open(dir.join("identity")).ok()?;
     let head = identity.read_ref(&baseline(dir, dataset, sync, id)?).ok()?;
     let raw = identity.get(&head.object).ok()?;

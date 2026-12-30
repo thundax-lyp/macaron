@@ -2161,11 +2161,35 @@ fn initial_archive_new_local_backup() {
 fn initial_archive_verified_backup() {
     archive_case(None, true);
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_archive_named() {
+    named_archive(None, false, Some(true));
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_archive_renamed() {
+    named_archive(None, false, Some(false));
+}
 fn archive_case(append: Option<bool>, extra: bool) {
+    named_archive(append, extra, None);
+}
+fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
     drop(host);
+    let rename = || {
+        rpc(
+            &mut a.start(),
+            31,
+            "thread/name/set",
+            json!({"threadId":id,"name":"ARCHIVE_TITLE"}),
+        );
+    };
+    if named == Some(true) {
+        rename();
+    }
     let left = ["sync", "--project", &sync];
     a.confirm(&left, "original");
     let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
@@ -2185,6 +2209,19 @@ fn archive_case(append: Option<bool>, extra: bool) {
         "save",
     );
     a.run(&left, 0);
+    if let Some(first) = named {
+        if !first {
+            rename();
+            a.confirm(&left, "original");
+        }
+        assert_eq!(b.run(&right, 1)["data"]["reason"], "titleVerified");
+        if first {
+            b.run(&right, 0);
+        } else {
+            b.confirm(&right, "original");
+        }
+        // Archive before the sender has synchronized the acknowledgement.
+    }
     let baseline = |m: &Machine| {
         use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
         let path = config(m).join("identity");
@@ -2226,6 +2263,9 @@ fn archive_case(append: Option<bool>, extra: bool) {
                 json!({"threadId":native,"includeTurns":true}),
             );
             let thread = &t["thread"];
+            if named.is_some() {
+                assert_eq!(thread["name"], "ARCHIVE_TITLE");
+            }
             assert_eq!(thread["id"], *native);
             assert_eq!(thread["projectId"], *project);
             assert_eq!(thread["turns"].as_array().unwrap().len(), n);
@@ -2426,6 +2466,7 @@ fn archive_case(append: Option<bool>, extra: bool) {
             &after.as_array().unwrap()[..5]
         );
         assert_eq!(after[5][1], archive);
+        assert_eq!(after[8], base[8]);
         assert_eq!(done["data"]["archiveBaselineAdvanced"], true);
         let pending = status();
         assert_eq!(pending["lastSyncAt"], previous["lastSyncAt"]);
@@ -2624,6 +2665,13 @@ fn archive_case(append: Option<bool>, extra: bool) {
     let refused = b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
     assert_eq!(refused["data"]["reason"], "dependencyReview");
     assert_eq!(before, baseline(&b));
+    let live = rpc(
+        &mut b.start(),
+        62,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(live["thread"]["name"], "changed");
     assert!(!b.host_threads().contains(&(true, text(target).into())));
 }
 

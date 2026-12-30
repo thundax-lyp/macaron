@@ -316,7 +316,7 @@ pub(crate) fn project_member<T: Transport>(
     project: &mut Project,
     field_target: Option<&str>,
 ) -> Option<String> {
-    project_sync(item, client, version, project, field_target, false)
+    project_sync(item, client, version, project, field_target, false, None)
 }
 
 pub(crate) fn prepared(dir: &Path, version: &VersionRef, id: &str) -> Option<bool> {
@@ -333,6 +333,7 @@ pub(crate) fn project_sync<T: Transport>(
     project: &mut Project,
     field_target: Option<&str>,
     continued: bool,
+    confirmed_name: Option<(&str, &str)>,
 ) -> Option<String> {
     let dir = item.home.join(".macaron");
 
@@ -400,7 +401,10 @@ pub(crate) fn project_sync<T: Transport>(
             && ((!continued && !history.turns.is_empty())
                 || (history.turns.is_empty() && read["thread"]["turns"] != json!([]))))
         || target == thread
-        || (!continued && !history.metadata["name"].is_null())
+        || match confirmed_name {
+            Some((expected, name)) => expected != target || history.metadata["name"] != name,
+            None => !continued && !history.metadata["name"].is_null(),
+        }
         || !history.metadata["title"].is_null()
     {
         return None;
@@ -435,7 +439,7 @@ pub(crate) fn project_sync<T: Transport>(
         }
     }
     history.metadata["id"] = json!(thread);
-    if !continued {
+    if !continued && confirmed_name.is_none() {
         history.metadata["name"] = json!(v.member.info.name);
     }
     history.metadata["title"] = json!(v.member.info.title);

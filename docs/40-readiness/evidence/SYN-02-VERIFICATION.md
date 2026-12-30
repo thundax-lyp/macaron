@@ -793,7 +793,7 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local) | 双机、Linux 和正式验收待验证 |
+| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive) | 双机、Linux 和正式验收待验证 |
 
 <a id="title-local"></a>
 
@@ -822,3 +822,16 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 - 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。工作区顶层 291 通过、0 失败、166 忽略，6 组零测试不算业务证据。publication::reopen 子进程和提交前分页专项各 1 通过。
 - crates 下 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title initial::initial_rename initial::initial_archive initial::sync_increment initial::initial_lost_receipt` 共 29 通过、0 失败、122 过滤，213.46 秒。含上述 7 例和续写、归档、交接回执回归。相对基线新增生产 235 行，测试 185 行。
 - 只覆盖本机两套隔离身份、活动纯文本会话和官方宿主可写的 name。标题写入 RPC 不提供条件更新，最后一次读取与写入之间的外部竞争无法原子排除。未执行整套 Local 扩展、媒体、Git、S3、跨平台、双机、真实模型或正式验收。零轮交接的历史按逻辑原文读回，未将其计为重建的原生轮次。
+
+<a id="title-archive"></a>
+
+### 2026-12-31 TEST-25 标题同步后连续归档、解档
+
+同[上一轮](#title-local)基线、环境和隔离方式。为核对静态自审发现的交接投影问题，在 `698a1028a4a544f0edddd8a7a8a62c26e8a52841` 的生产代码上新增两个样本。运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_archive`，0 通过、2 失败、151 过滤。首次发布已有标题的 named 在归档确认前返回 dependencyReview。交接后改名的 renamed 在归档发布前返回 noCommonVersion。修复后先按发送方已同步回执的顺序复跑，2 通过、151 过滤。
+
+最终 crates 树 `9016fe122ab04805e3194ba8fb0fe08b4ea05de6` 进一步覆盖接收端已发布同名回执、发送方尚未再次同步便归档的顺序。仅在共同记录和双方发布值可核对时按已确认名称比较旧交接，原文与内联表示仍分别验证，原生目标和名称必须匹配。
+
+- 两组均在 A、B 互换来源后依次归档、解档，再由 A 归档、B 解档。逐次核对 archiveConfirmation、单独确认、archiveVerified、独立读回和旧许可拒绝。按原生 ID 重开，双方标题保持，A 的一轮原消息与 B 的零原生轮次不变，A 列表和 B 唯一附件所有者的归档值同步切换，项目状态不变。共同记录仅推进归档字段，标题依据与原交接保持。发布及无变化重试后复核存储与引用。
+- 另测取消后复用旧许可、确认前目标再次改名。后者返回 dependencyReview，原生目标保留再次修改的名称、仍未归档，共同记录不变。
+- 上轮四项基础检查均退出 0。工作区顶层 291 通过、0 失败、168 忽略，6 组零测试。publication::reopen 子进程、提交前分页专项各 1 通过。重跑上轮完整专项命令，31 通过、0 失败、122 过滤，257.42 秒。相对 main 新增生产 304 行、测试 233 行，超出原估算用于交接名称核实和连续归档解档回归。
+- SYN-02-05 已实现、已有实测，正式验收未判定。环境和未覆盖项沿用上一轮，未扩展归档决策范围。
