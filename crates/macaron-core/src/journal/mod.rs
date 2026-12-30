@@ -116,6 +116,8 @@ pub struct Receipt {
 pub enum Point {
     /// Local first batch only. Intent must be synced before entering CAS.
     LocalPrepared,
+    /// Local move pinned to the verified device reference preceding its CAS.
+    MoveIntent(Hash),
     Intent,
     /// Unresolved Git operation, bound to its exact pre-push observation.
     GitIntent(Hash),
@@ -176,12 +178,13 @@ impl History {
             let key: Hash = record[1..33].try_into().unwrap();
             let identity: Hash = record[33..65].try_into().unwrap();
             let version: Hash = record[65..97].try_into().unwrap();
-            if !matches!(record[0], 4..=6) && version != [0; 32] {
+            if !matches!(record[0], 4..=6 | 8) && version != [0; 32] {
                 return Err(Error::Corrupt);
             }
             let point = match record[0] {
                 0 => Point::Intent,
                 7 => Point::LocalPrepared,
+                8 => Point::MoveIntent(version),
                 1 => Point::Unknown,
                 2 => Point::Failed,
                 3 => Point::Rejected,
@@ -193,11 +196,14 @@ impl History {
             match (h.entries.get(&key), point) {
                 (
                     None,
-                    Point::Intent
+                    Point::MoveIntent(_)
+                    | Point::Intent
                     | Point::GitIntent(_)
                     | Point::GitPrepared(_)
                     | Point::LocalPrepared,
                 ) => (),
+                (Some((id, Point::MoveIntent(_))), Point::Published(_) | Point::Rejected)
+                    if *id == identity => {}
                 (Some((id, Point::LocalPrepared)), Point::Intent | Point::Failed)
                     if *id == identity => {}
                 (Some((id, Point::GitPrepared(base))), Point::GitIntent(sent))
@@ -208,7 +214,8 @@ impl History {
                     if *id == identity
                         && !matches!(
                             p,
-                            Point::LocalPrepared
+                            Point::MoveIntent(_)
+                                | Point::LocalPrepared
                                 | Point::Intent
                                 | Point::GitIntent(_)
                                 | Point::GitPrepared(_)
@@ -234,6 +241,10 @@ impl History {
         record[0] = match p {
             Point::Intent => 0,
             Point::LocalPrepared => 7,
+            Point::MoveIntent(base) => {
+                record[65..97].copy_from_slice(&base);
+                8
+            }
             Point::GitPrepared(base) => {
                 record[65..97].copy_from_slice(&base);
                 6
@@ -454,6 +465,28 @@ impl Journal {
         }
     }
 
+    pub(crate) fn run_move(
+        path: &Path,
+        i: &Intent,
+        base: Hash,
+        publish: impl FnOnce() -> Result<Hash, Failure>,
+    ) -> Result<(), Error> {
+        let mut file = File::options().read(true).append(true).open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut h = History::read(&mut file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        if h.point(i)?.is_some() {
+            return Err(Error::Unknown);
+        }
+        h.append(&mut file, i, Point::MoveIntent(base))?;
+        // Even a failed call can have reached CAS. Only reconciliation may
+        // resolve the intent against the locked device reference.
+        let hash = publish().map_err(|_| Error::Unknown)?;
+        h.append(&mut file, i, Point::Published(hash))
+    }
+
     pub(crate) fn reconcile(
         path: &Path,
         versions: &[crate::objects::VersionRef],
@@ -465,6 +498,15 @@ impl Journal {
         path: &Path,
         versions: &[crate::objects::VersionRef],
         answer: Option<&str>,
+        confirmed_absent: impl Fn(Hash, &str) -> bool,
+    ) -> Result<Recovery, Error> {
+        Self::reconcile_locked(path, versions, answer, None, confirmed_absent)
+    }
+    pub(crate) fn reconcile_locked(
+        path: &Path,
+        versions: &[crate::objects::VersionRef],
+        answer: Option<&str>,
+        move_base: Option<Hash>,
         confirmed_absent: impl Fn(Hash, &str) -> bool,
     ) -> Result<Recovery, Error> {
         let mut recovery = Recovery::default();
@@ -492,6 +534,12 @@ impl Journal {
                 continue;
             }
             let Some(v) = versions.iter().find(|v| v.snapshot == snapshot) else {
+                if let Point::MoveIntent(base) = point {
+                    if move_base == Some(base) {
+                        resolved.push((intent, Point::Rejected));
+                        continue;
+                    }
+                }
                 if let Point::GitPrepared(base) = point {
                     if confirmed_absent(base, &snapshot) {
                         resolved.push((intent, Point::Rejected));

@@ -334,3 +334,235 @@ fn same_device_project_moved_elsewhere() {
     assert!(files_for_intent(&m.home).is_empty());
     assert!(before == files(&m.store));
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn interrupt_move_before_device_cas() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let (b, y, path) = bind(&m, &mut s, 6);
+    let u = add(&mut s, 7, &path, &b);
+    let both = ["backup", "--project", &x, "--project", &y];
+    let old = m.confirm(&both, "mask");
+    let prior = current(&m);
+    rpc(
+        &mut s,
+        10,
+        "thread/metadata/update",
+        json!({"threadId":t,"projectId":b}),
+    );
+    drop(s);
+    let q = m.run(&both, 1);
+    fail_final_scan(&m, &[&x, &y], text(&q["confirmations"][0]["id"]));
+    let journal = m.home.join(".macaron/publication.journal");
+    assert_eq!(points(&journal).last(), Some(&8));
+    assert_eq!(current(&m), prior);
+    let rows = manifests(&m, &old);
+    assert_eq!(owners(&rows, &t), std::slice::from_ref(&x));
+    assert_eq!(owners(&rows, &u), std::slice::from_ref(&y));
+    let stale = answer(&q, 0, "mask");
+    let fresh = m.run(&[both.as_slice(), &["--confirm", &stale]].concat(), 1);
+    assert!(points(&journal).ends_with(&[8, 3]));
+    assert_ne!(fresh["confirmations"][0]["id"], q["confirmations"][0]["id"]);
+    assert_eq!(current(&m), prior);
+    let permit = answer(&fresh, 0, "mask");
+    let apply = [both.as_slice(), &["--confirm", &permit]].concat();
+    let saved = m.run(&apply, 0);
+    assert!(points(&journal).ends_with(&[8, 4]));
+    lost_receipt(&m, &m.store, &saved, || m.run(&apply, 0));
+    let head = current(&m);
+    assert_eq!(head.0, prior.0 + 1);
+    let rows = manifests(&m, &saved);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(owners(&rows, &t), std::slice::from_ref(&y));
+    assert_eq!(owners(&rows, &u), std::slice::from_ref(&y));
+    assert_eq!(m.run(&both, 0)["data"]["changed"], false);
+    assert_eq!(current(&m), head);
+    let mut s = m.start();
+    let read = rpc(
+        &mut s,
+        11,
+        "thread/read",
+        json!({"threadId":t,"includeTurns":true}),
+    );
+    assert_eq!(read["thread"]["cwd"], json!(m.root));
+    assert_eq!(read["thread"]["turns"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn sync_pair_default_move() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let u = add(&mut s, 4, &m.root, &Value::Null);
+    let old = m.confirm(&["backup", "--redaction", "original"], "original");
+    let prior = current(&m);
+    rpc(
+        &mut s,
+        9,
+        "thread/metadata/update",
+        json!({"threadId":t,"projectId":""}),
+    );
+    drop(s);
+    let pair = ["sync", "--project", &x, "--project", "default"];
+    let prompt = m.run(&pair, 1);
+    assert_eq!(prompt["data"]["moves"][0]["threadId"], t);
+    assert_eq!(current(&m), prior);
+    let permit = answer(&prompt, 0, "original");
+    let args = [pair.as_slice(), &["--confirm", &permit]].concat();
+    let saved = m.run(&args, 0);
+    assert_eq!(saved["data"]["baselineAdvanced"], false);
+    assert_eq!(owners(&manifests(&m, &old), &t), std::slice::from_ref(&x));
+    let rows = manifests(&m, &saved);
+    assert_eq!(rows.len(), 2);
+    for id in [&t, &u] {
+        assert_eq!(owners(&rows, id), ["default"]);
+    }
+    let head = current(&m);
+    assert_eq!(head.0, prior.0 + 1);
+    assert_eq!(m.run(&args, 0)["data"]["batchId"], saved["data"]["batchId"]);
+    assert_eq!(m.run(&pair, 0)["data"]["changed"], false);
+    assert_eq!(head, current(&m));
+}
+
+fn nested_project(m: &Machine, s: &mut StdioServer) -> (Value, String) {
+    let root = m.root.join("nested");
+    let p = rpc(
+        s,
+        23,
+        "project/create",
+        json!({"name":"nested","roots":[{"path":root}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    let b = m.confirm(
+        &["project", "bind", text(&p), root.to_str().unwrap()],
+        "bind",
+    );
+    (p, text(&b["data"]["syncId"]).into())
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_linked_native_move() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0.join("src"));
+    let (b, y) = nested_project(&m, &mut s);
+    let t = add(&mut s, 31, &m.root.join("nested"), &a);
+    m.confirm(
+        &["backup", "--project", &x, "--redaction", "original"],
+        "original",
+    );
+    let initial = current(&m);
+    let device = text(&initial.1["versions"][0]["device"]);
+    let (dest, mut h, target, _) = Machine::new(&tmp.0.join("dest"));
+    dest.configure(&m.store);
+    dest.confirm(
+        &[
+            "project",
+            "bind",
+            text(&target),
+            dest.root.to_str().unwrap(),
+        ],
+        "bind",
+    );
+    let (next, _) = nested_project(&dest, &mut h);
+    let mx = format!("{x}={}", dest.root.display());
+    let my = format!("{y}={}", dest.root.join("nested").display());
+    let first = dest.confirm(&["restore", "--project", &x, "--map", &mx], "restore");
+    let native = &first["results"][0]["targetThreadId"];
+    assert!(native.is_string());
+    rpc(
+        &mut s,
+        40,
+        "thread/metadata/update",
+        json!({"threadId":t,"projectId":b}),
+    );
+    drop(s);
+    let pair = ["sync", "--project", &x, "--project", &y];
+    let saved = m.confirm(&pair, "original");
+    assert_eq!(owners(&manifests(&m, &saved), &t), std::slice::from_ref(&y));
+    let restore = ["restore", "--project", &x, "--project", &y, "--map", &my];
+    let decision = |r: &Value| {
+        r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["data"]["projectId"] == y)
+            .unwrap()["results"][0]
+            .clone()
+    };
+    let before = current(&m);
+    let paused = dest.run(&restore, 1);
+    assert_eq!(decision(&paused)["decision"], "nativeMoveRequired");
+    assert!(paused.get("confirmations").is_none());
+    rpc(
+        &mut h,
+        52,
+        "thread/metadata/update",
+        json!({"threadId":native,"projectId":next}),
+    );
+    drop(h);
+    let single = dest.run(&["restore", "--project", &y, "--map", &my], 1);
+    assert!(single.get("confirmations").is_none());
+    let wrong = format!("{y}={}", dest.root.display());
+    let refused = dest.run(
+        &["restore", "--project", &x, "--project", &y, "--map", &wrong],
+        1,
+    );
+    assert!(refused.get("confirmations").is_none());
+    let q = dest.run(&restore, 1);
+    let permit = answer(&q, 0, "restore");
+    let mut h = dest.start();
+    rpc(
+        &mut h,
+        60,
+        "thread/metadata/update",
+        json!({"threadId":native,"projectId":target}),
+    );
+    let stale = dest.run(&[restore.as_slice(), &["--confirm", &permit]].concat(), 1);
+    assert_ne!(stale["success"], true);
+    let unchanged = rpc(
+        &mut h,
+        61,
+        "thread/read",
+        json!({"threadId":native,"includeTurns":false}),
+    );
+    assert_eq!(unchanged["thread"]["projectId"], target);
+    rpc(
+        &mut h,
+        62,
+        "thread/metadata/update",
+        json!({"threadId":native,"projectId":next}),
+    );
+    drop(h);
+    let ok = dest.confirm(&restore, "restore");
+    let row = decision(&ok);
+    assert_eq!(row["decision"], "moveVerified");
+    assert_eq!(row["targetThreadId"], *native);
+    assert_eq!(row["threadId"], t);
+    assert_eq!(current(&m), before);
+    let mut h = dest.start();
+    let read = rpc(
+        &mut h,
+        55,
+        "thread/read",
+        json!({"threadId":native,"includeTurns":true}),
+    );
+    assert_eq!(read["thread"]["projectId"], next);
+    assert_eq!(read["thread"]["cwd"], json!(dest.root.join("nested")));
+    assert_eq!(read["thread"]["turns"], json!([]));
+    drop(h);
+    let peer = [pair.as_slice(), &["--from", device]].concat();
+    assert!(dest.run(&peer, 1)["confirmations"].is_null());
+    dest.confirm(&["setup", "--authorize-device", device], "save");
+    let synced = dest.run(&peer, 0);
+    assert_eq!(decision(&synced), row);
+    assert_eq!(decision(&dest.run(&peer, 0)), row);
+    dest.confirm(&["setup", "--revoke-device", device], "save");
+    assert!(dest.run(&peer, 1).get("confirmations").is_none());
+    assert_eq!(synced["data"]["baselineAdvanced"], false);
+    assert_eq!(current(&m), before);
+    assert_eq!(device, text(&saved["data"]["versions"][0]["device"]));
+}

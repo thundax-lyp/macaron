@@ -86,6 +86,7 @@ pub(crate) fn read_projects(
     Ok(d.projects.into_iter().map(|c| (c, tips.next())).collect())
 }
 pub(crate) struct Prior {
+    pub head: Reference,
     pub directory: Directory,
     pub tips: std::collections::BTreeMap<String, Snapshot>,
 }
@@ -99,7 +100,11 @@ pub(crate) fn read_prior(
     let directory = checked_directory(store, dataset, device, head, false, |s| {
         tips.insert(s.snapshot.clone(), s);
     })?;
-    Ok(Prior { directory, tips })
+    Ok(Prior {
+        head: head.clone(),
+        directory,
+        tips,
+    })
 }
 fn checked_directory(
     store: &dyn ObjectStore,

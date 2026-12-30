@@ -191,6 +191,14 @@ impl Index {
             archive,
         })
     }
+    pub(super) fn unique_target(&self, dataset: &str, thread: &str, target: &str) -> Option<()> {
+        let key = series(dataset, thread);
+        (self.check(dataset, thread)?
+            && self.targets.get(target) == Some(&key)
+            && self.targets.values().filter(|v| **v == key).count() == 1
+            && self.groups.get(&key)?.sides.is_empty())
+        .then_some(())
+    }
     // Some(false) means no evidence, Some(true) means linked. None is an
     // unresolved dependency. Never open source replicas or compare turns.
     pub(crate) fn check(&self, dataset: &str, thread: &str) -> Option<bool> {

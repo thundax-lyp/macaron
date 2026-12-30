@@ -24,6 +24,7 @@ struct Selection {
 }
 
 mod discovery;
+mod movement;
 mod pagination;
 use pagination::preview_page;
 fn metadata_key(dataset: &str) -> Option<(Key, Vec<u8>)> {
@@ -174,7 +175,7 @@ impl ProjectRestore<'_> {
             && maps.is_empty()
             && (self.project.is_some() || !self.map.is_empty() || self.source_scope.is_some())
         {
-            return self.apply(answers, dry, include, &mut connect, None, started);
+            return self.apply(answers, dry, include, &mut connect, (None, None), started);
         }
         let list = self.discover(&config)?;
         let mut selected = BTreeMap::new();
@@ -207,6 +208,18 @@ impl ProjectRestore<'_> {
                     .collect::<Vec<_>>()
             })
             .collect();
+        let counterpart = |id: &str| {
+            if ids.len() != 2
+                || selected.len() != 2
+                || self.snapshot.is_some()
+                || self.root != local
+                || config.get("git").is_some()
+                || config.get("s3").is_some()
+            {
+                return None;
+            }
+            selected.values().find(|s| s.catalog.sync_id != id)
+        };
         for (id, map) in selected.keys().zip(&groups) {
             let plan = ProjectRestore {
                 project: Some(id),
@@ -214,9 +227,10 @@ impl ProjectRestore<'_> {
                 ..*self
             };
             if selected.len() == 1 && !ids.is_empty() {
-                return plan.apply(answers, dry, include, &mut connect, None, started);
+                return plan.apply(answers, dry, include, &mut connect, (None, None), started);
             }
-            let preview = plan.locked(&[], dry, include, &mut connect)?;
+            let other = counterpart(id);
+            let preview = plan.apply(&[], dry, include, &mut connect, (None, other), &mut false)?;
             if let Some(target) = preview["data"]["targetProject"].as_str() {
                 if !roots.insert(target.to_owned()) {
                     return None;
@@ -228,7 +242,7 @@ impl ProjectRestore<'_> {
         if plans.len() == 1 {
             // Single implicit selection still binds the complete current scope.
             if !answers.is_empty() {
-                return plans[0].apply(answers, dry, include, &mut connect, None, started);
+                return plans[0].apply(answers, dry, include, &mut connect, (None, None), started);
             }
             return previews.pop();
         }
@@ -240,7 +254,10 @@ impl ProjectRestore<'_> {
             include,
             &previews
         ]));
-        let mut report = json!({"success":dry&&previews.iter().all(|p|p["success"]==true),"data":{"projects":plans.len()},"results":previews});
+        let moved = previews
+            .iter()
+            .any(|p| p["data"]["verifiedMoves"].as_u64().unwrap_or(0) > 0);
+        let mut report = json!({"success":(dry||moved)&&previews.iter().all(|p|p["success"]==true),"data":{"projects":plans.len()},"results":previews});
         if dry {
             report["data"]["preview"] = json!(true);
         }
@@ -254,7 +271,7 @@ impl ProjectRestore<'_> {
             return answers.is_empty().then_some(report);
         }
         if answers.is_empty() {
-            report["confirmations"] = json!([{"id":token,"subject":"restoreProjects","question":"确认逐项目恢复已核实的成员？未绑定和受限项跳过。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
+            report["confirmations"] = json!([{"id":token,"subject":"restoreProjects","question":"确认逐项目恢复已核实的成员并保存已核实的目录映射？未绑定和受限项跳过。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
             return Some(report);
         }
         if answers == [(token.as_str(), "cancel")] {
@@ -270,7 +287,14 @@ impl ProjectRestore<'_> {
         for (i, (plan, p)) in plans.iter().zip(&previews).enumerate() {
             if let Some(permit) = p["confirmations"][0]["id"].as_str() {
                 report["results"][i] = plan
-                    .locked(&[(permit, "restore")], false, include, &mut connect)
+                    .apply(
+                        &[(permit, "restore")],
+                        false,
+                        include,
+                        &mut connect,
+                        (None, counterpart(plan.project?)),
+                        &mut false,
+                    )
                     .unwrap_or_else(
                         || json!({"success":false,"error":"计划变化或执行中断，请重新预览。"}),
                     )
@@ -378,7 +402,7 @@ impl ProjectRestore<'_> {
         connect: impl FnMut() -> Option<Client<T>>,
         started: &mut bool,
     ) -> Option<Value> {
-        self.apply(answers, false, false, connect, Some(check), started)
+        self.apply(answers, false, false, connect, (Some(check), None), started)
     }
     fn locked<T: Transport>(
         &self,
@@ -387,7 +411,7 @@ impl ProjectRestore<'_> {
         include: bool,
         connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
-        self.apply(answers, dry, include, connect, None, &mut false)
+        self.apply(answers, dry, include, connect, (None, None), &mut false)
     }
     fn apply<T: Transport>(
         &self,
@@ -395,7 +419,7 @@ impl ProjectRestore<'_> {
         dry: bool,
         include: bool,
         mut connect: impl FnMut() -> Option<Client<T>>,
-        check: Option<&sources::Check>,
+        (check, other): (Option<&sources::Check>, Option<&Selection>),
         started: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
@@ -512,6 +536,7 @@ impl ProjectRestore<'_> {
                 .then(|| Batch::new(self.root));
         let batch = batch.as_ref();
         let mut unchanged = 0;
+        let mut verified_moves = 0;
         for m in &s.members {
             let id = &m.thread;
             if check.is_some_and(|guard| {
@@ -526,6 +551,24 @@ impl ProjectRestore<'_> {
             }
             let mut result = json!({"threadId":id,"prepared":false});
             let item = self.item(&local, &v.snapshot, id);
+            if let Some(old) = other.filter(|_| {
+                !own && !existing.contains_key(id)
+                    && self.source_scope.is_none()
+                    && prior
+                        .as_ref()
+                        .is_none_or(|d| !d.unknown_owner && !d.owners.contains_key(id))
+            }) {
+                if let Some(row) =
+                    item.moved_target(&dir, &client, old, &selected, &binding, &existing)?
+                {
+                    if row["decision"] == "moveVerified" {
+                        unchanged += 1;
+                        verified_moves += 1;
+                    }
+                    results.push(row);
+                    continue;
+                }
+            }
             let mut decide = || -> Option<&'static str> {
                 Uuid::parse_str(id).ok()?;
                 if self
@@ -626,6 +669,9 @@ impl ProjectRestore<'_> {
         {
             return None;
         }
+        if verified_moves > 0 {
+            data["verifiedMoves"] = json!(verified_moves);
+        }
         let complete = actions.len() + unchanged == results.len() && s.skipped == 0;
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
@@ -651,8 +697,14 @@ impl ProjectRestore<'_> {
         if !complete {
             report["error"] = json!("部分会话无法恢复，请逐项核对决定和未覆盖数量。");
         }
-        if dry || actions.is_empty() {
-            report["success"] = json!(dry && complete && answers.is_empty());
+        let save_move = verified_moves > 0
+            && complete
+            && !self.map.is_empty()
+            && s.sync_id != directory::DEFAULT
+            && mapping.previous["pairs"] != json!(mapping.pairs);
+        if dry || (actions.is_empty() && !save_move) {
+            report["success"] =
+                json!((dry || verified_moves > 0) && complete && answers.is_empty());
             return Some(report);
         }
         if answers.is_empty() {

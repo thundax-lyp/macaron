@@ -47,6 +47,7 @@ pub(crate) struct EmptyArchive {
 }
 struct ProjectOptions<'a> {
     publication: Option<&'a std::cell::Cell<bool>>,
+    movement: Option<&'a sources::Policy>,
     check: Option<&'a Check<'a>>,
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,
@@ -56,6 +57,7 @@ struct ProjectOptions<'a> {
 impl ProjectOptions<'_> {
     const SINGLE: Self = Self {
         publication: None,
+        movement: None,
         check: None,
         paths: &[],
         ids: None,
@@ -149,9 +151,32 @@ impl Selection<'_> {
                 publication: None,
                 paths,
                 ids: Some(ids),
+                movement: None,
                 check: None,
                 archive,
                 dry,
+            },
+        )
+    }
+    pub(crate) fn sync_move<T: Transport>(
+        &self,
+        policy: &sources::Policy,
+        other: &str,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        publication: &std::cell::Cell<bool>,
+    ) -> Option<Value> {
+        self.run(
+            connect,
+            answer,
+            Some("original"),
+            None,
+            false,
+            ProjectOptions {
+                publication: Some(publication),
+                movement: Some(policy),
+                ids: Some(&[self.sync, other]),
+                ..ProjectOptions::SINGLE
             },
         )
     }
@@ -188,7 +213,10 @@ impl Selection<'_> {
         let dir = self.home.join(".macaron");
         let _home = lock(self.home).ok()?;
         let guard = lock(&dir).ok()?;
-        let formal = !options.dry && options.archive.is_none() && options.check.is_none();
+        let formal = !options.dry
+            && options.archive.is_none()
+            && options.check.is_none()
+            && options.movement.is_none();
         let local = std::cell::Cell::new(false);
         let publication = options.publication.unwrap_or(&local);
         let report = self.run_locked(
@@ -223,6 +251,7 @@ impl Selection<'_> {
         ProjectOptions {
             paths,
             ids: selection,
+            movement,
             check,
             archive,
             dry,
@@ -347,6 +376,9 @@ impl Selection<'_> {
                         joined::published(&mut store, name)?;
                     }
                     let validate = || {
+                        if movement.is_some_and(|p| !p.current(&dir)) {
+                            return None;
+                        }
                         if let Some(check) = check {
                             check.current(&dir)?;
                         }
@@ -373,6 +405,7 @@ impl Selection<'_> {
                     validate()?;
                     let ctx = batch::Context {
                         started,
+                        movement,
                         home,
                         source,
                         dir: &dir,
@@ -679,6 +712,7 @@ impl Selection<'_> {
                     let prior = directory::read_prior(&store, dataset, id, &head).ok()?;
                     let ctx = batch::Context {
                         started,
+                        movement,
                         home,
                         source,
                         dir: &dir,

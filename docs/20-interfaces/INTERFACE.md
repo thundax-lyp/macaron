@@ -148,6 +148,14 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 - `restore --candidates --dry-run [--project <同步ID>]... [--from <设备UUID>]... [--json]` 只读汇总明文 Local 的恢复候选。未限定时含本机已有发布和已授权未排除的设备。可用唯一名称，重复设备按 UUID 合并。用 `--snapshot <项目快照或批次ID>` 替代来源列表时只查指定范围，允许已授权但已排除的来源。撤权后拒绝。无映射、确认或写入。
 - data.snapshots 标明项目、来源和快照。data.projects 按 projectId 列出 threads，各 threadId 的 versions 逐版列出 locations，多个版本标记 choiceRequired。不返回标题、正文或内容摘要哈希。略过归档项目和已归档会话。部分采集时继续列出已独立核实的完整原文，不披露缺失成员身份。data.skipped 仅列获准清单内的跳过项，含 threadId、location 和 reason。maskedOnly 表示该处只有遮盖版，unreadable 表示成员无法读回，unverifiedOriginal 表示原文证明不足。跳过项不参与判同或选主。有采集缺口或上述跳过项时 complete=false，CLI 退出 1。来源不可核实则拒绝整次请求。默认预览仅在业务版本相同且相邻原文成员已读回核实时采用该成员，其他成员逐项检查当前快照。固定批次保留批次级采集缺口，即使已覆盖项目均可读也返回 complete=false。单独固定项目快照时只核对该版本。complete 仅指所选已发布清单，不保证原生枚举完整。预览不选主或推进基线。
 
+### Local 双项目移动
+
+CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选择两个不同项目，不能同时指定 --recover-thread。只支持明文 Local。单项目数据会话的权限不扩展到此入口。预演仍按[来源管理与同步预演](#local-来源管理与同步预演)报告待核事项。
+
+- 没有参与协调的来源设备时，A、B 为本机绑定 ID 或 default。先保存原归属。原生端完成移动后核对 data.moves、projectVersions 和原文风险，追加本轮 --confirm ID=original。移动与两个项目内已确认的独立变化一并提交。缺侧、归属不明或仅可查询时暂停。没有移动的新增或修改须走常规发布。重试遇到已发布回执只返回原批次，未提交且前代可核实时重新确认。
+- 有一个已授权且参与协调的来源时，A、B 为该设备的来源同步 ID。只读复核已完成的移动和已确认的目录映射。多个来源须用 --from 消除歧义。首次确认新映射用 `restore --project A --project B --from DEVICE --map B OLD NEW --json`，按提示核对两侧和本机目标，追加 --confirm ID=restore。多根逐根给出。不得用旧项目的授权代替新映射。
+- 对已有交接目标，逐项目查看 results。moveVerified 表示已从两份成员清单、同一逻辑 ID 的历史及原生目标核实移动，targetThreadId 沿用原值，nativeChanged=false。不能确认时提示 nativeMoveRequired 或映射缺口，退出 1。不会代改原生项目或工作目录，不创建替代线程，不推进同步基线。其他独立项仍按普通项目恢复规则处理。
+
 ### Local 首次同步
 
 开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，来源范围核实后，接收、双空、本机发布和暂停响应与预演共用 data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason，依次列明本次选择、排除、待授权设备和无可用来源的原因。有选定来源时 sourceReason 为 null。选择只说明范围，不表示已完成跨设备协调。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
