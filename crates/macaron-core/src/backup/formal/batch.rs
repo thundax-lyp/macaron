@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod staging;
 
 pub(super) struct Context<'a> {
+    pub started: &'a std::cell::Cell<bool>,
     pub check: Option<&'a Check<'a>>,
     pub archive: Option<bool>,
     pub dry: bool,
@@ -769,6 +770,7 @@ impl Context<'_> {
         if generation.is_none() && !retry {
             bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;
         }
+        self.started.set(true);
         if missing {
             Journal::create(&journal).ok()?;
         }

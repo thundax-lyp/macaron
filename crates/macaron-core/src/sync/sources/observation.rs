@@ -1,6 +1,7 @@
 use super::*;
 pub(super) struct Seen {
     pub(super) id: Uuid,
+    pub(super) snapshot: String,
     pub(super) masked: bool,
     pub(super) digest: Option<[u8; 32]>,
 }
@@ -46,6 +47,7 @@ pub(super) fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> 
             m.thread.clone(),
             Seen {
                 id: s.origin.id(),
+                snapshot: s.snapshot.clone(),
                 masked,
                 digest,
             },

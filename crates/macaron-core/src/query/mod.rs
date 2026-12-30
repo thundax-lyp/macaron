@@ -589,7 +589,7 @@ pub fn page(
     }
     let next = (i < len).then(|| cursor(&scope, i, offset));
     Some(json!({"success":true,"data":{
-        "projectId":project,"threadId":thread,"turnId":turn,"sources":[device],
+        "datasetId":view.search_source().0,"projectId":project,"threadId":thread,"turnId":turn,"sources":[device],
         "snapshotId":snapshot,"versionId":snapshot,"redacted":history.masked,
         "timeCoverageIncomplete":time_incomplete,"degradedMessageIndexParts":history.degraded,"items":items,"nextCursor":next
     }}))

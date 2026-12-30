@@ -416,6 +416,7 @@ struct Plan<'a> {
     moves: BTreeMap<String, String>,
     observed_owners: BTreeMap<String, Option<String>>,
     bindings: BTreeMap<String, Value>,
+    diff: bool,
     actions: Vec<Value>,
     failures: Vec<Value>,
 }
@@ -537,7 +538,7 @@ impl Plan<'_> {
         let (local, blocked) = if let Some(b) = binding {
             let mut p = live(client, dir, source, self.policy, b)?;
             let blocked = attachments(client, &p)?;
-            mapped = self.projected(dir, source, sync, client, &mut p)?;
+            mapped = self.projected(dir, source, sync, client, &mut p, &mut versions)?;
             let rows = observed(&p)?;
             for thread in rows.keys().filter(|id| !mapped.contains(*id)) {
                 self.observed_owners
@@ -627,7 +628,15 @@ impl Plan<'_> {
                 .map(|v| v.id)
                 .filter(|id| *id != self.policy.own)
                 .collect();
-            self.actions.push(json!({"projectId":sync,"threadId":thread,"sources":sources,"action":action,"reason":reason}));
+            let mut row = json!({"projectId":sync,"threadId":thread,"sources":sources,"action":action,"reason":reason});
+            if self.diff {
+                row["localObserved"] = json!(local.contains_key(&thread));
+                row["versions"] = json!(seen
+                    .iter()
+                    .map(|v| json!({"device":v.id,"snapshotId":v.snapshot}))
+                    .collect::<Vec<_>>());
+            }
+            self.actions.push(row);
         }
         Some(())
     }
@@ -668,6 +677,37 @@ pub fn preview<T: Transport>(
     from: Option<&[&str]>,
     connect: impl FnOnce() -> Option<Client<T>>,
 ) -> Option<Value> {
+    observe(dir, source, projects, from, None, connect)
+}
+pub fn diff<T: Transport>(
+    dir: &Path,
+    source: &Path,
+    project: &str,
+    from: Option<&[&str]>,
+    limit: usize,
+    cursor: Option<&str>,
+    connect: impl FnOnce() -> Option<Client<T>>,
+) -> Option<Value> {
+    if !(1..=100).contains(&limit) {
+        return None;
+    }
+    observe(
+        dir,
+        source,
+        Some(&[project]),
+        from,
+        Some((limit, cursor)),
+        connect,
+    )
+}
+fn observe<T: Transport>(
+    dir: &Path,
+    source: &Path,
+    projects: Option<&[&str]>,
+    from: Option<&[&str]>,
+    page: Option<(usize, Option<&str>)>,
+    connect: impl FnOnce() -> Option<Client<T>>,
+) -> Option<Value> {
     let policy = Policy::load(dir)?;
     if crate::local::overlap(policy.root()?, source) || crate::local::overlap(dir, source) {
         return None;
@@ -688,6 +728,7 @@ pub fn preview<T: Transport>(
         moves: BTreeMap::new(),
         observed_owners: BTreeMap::new(),
         bindings: BTreeMap::new(),
+        diff: page.is_some(),
         actions: vec![],
         failures: vec![],
     };
@@ -720,9 +761,11 @@ pub fn preview<T: Transport>(
         if !policy.source_matches(dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
-            return Some(
-                json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}}),
-            );
+            let mut report = json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}});
+            if let Some((limit, cursor)) = page {
+                diff_page(&mut report["data"], limit, cursor)?;
+            }
+            return Some(report);
         }
     }
     let client = connect()?;
@@ -742,6 +785,9 @@ pub fn preview<T: Transport>(
         },
         _ => return None,
     };
+    if page.is_some() && ids.len() != 1 {
+        return None;
+    }
     plan.owners();
     for id in &ids {
         if plan.project(id, &client, dir, source).is_none() {
@@ -783,6 +829,11 @@ pub fn preview<T: Transport>(
         let Some(thread) = row["threadId"].as_str() else {
             return true;
         };
+        if plan.diff && unstable.remove(thread) {
+            row["action"] = json!("pause");
+            row["reason"] = json!("ownershipUnknown");
+            return true;
+        }
         if unstable.contains(thread) {
             return false;
         }
@@ -813,5 +864,70 @@ pub fn preview<T: Transport>(
         "skipped":count("pause"),"actions":plan.actions
     }});
     describe_sources(&mut report["data"], &policy, &selected, known.as_ref());
+    if let Some((limit, cursor)) = page {
+        diff_page(&mut report["data"], limit, cursor)?;
+    }
     Some(report)
+}
+fn diff_page(data: &mut Value, limit: usize, cursor: Option<&str>) -> Option<()> {
+    let stamp = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(limit, &*data)).ok()?)
+    );
+    let project = data["projects"][0].clone();
+    let mut items = vec![];
+    let mut notices = vec![];
+    for mut row in data["actions"].take().as_array()?.iter().cloned() {
+        if row.get("threadId").is_none() {
+            notices.push(row);
+            continue;
+        }
+        row["projectId"] = project.clone();
+        row["direction"] = match row["action"].as_str()? {
+            "publish" => "outgoing",
+            "restore" => "incoming",
+            "unchanged" => "none",
+            _ => "blocked",
+        }
+        .into();
+        row["change"] = match row["reason"].as_str()? {
+            "localOnly" | "remoteOnly" => "added",
+            "localChanged" => "modified",
+            "sameObservedHistory" => "unchanged",
+            "dependencyReview" => "unknown",
+            _ if row["localObserved"] == false
+                && row["versions"]
+                    .as_array()?
+                    .iter()
+                    .any(|v| v["device"] == data["device"]) =>
+            {
+                "missing"
+            }
+            "moveNeedsBoth" | "moveReview" => "moved",
+            "divergentSources" => "conflict",
+            _ => "unknown",
+        }
+        .into();
+        items.push(row);
+    }
+    let total = items.len();
+    if let Some(token) = cursor {
+        let (hash, n) = token.split_once('.')?;
+        let offset = n.parse::<usize>().ok()?;
+        if hash != stamp || offset == 0 || offset >= items.len() || !offset.is_multiple_of(limit) {
+            return None;
+        }
+        items.drain(..offset);
+    }
+    data["nextCursor"] = if items.len() > limit {
+        let next = total - items.len() + limit;
+        items.truncate(limit);
+        json!(format!("{stamp}.{next}"))
+    } else {
+        Value::Null
+    };
+    data["items"] = json!(items);
+    data["notices"] = json!(notices);
+    data.as_object_mut()?.remove("actions");
+    Some(())
 }

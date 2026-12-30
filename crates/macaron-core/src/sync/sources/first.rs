@@ -211,7 +211,15 @@ impl Sync<'_> {
         let dir = self.home.join(".macaron");
         let setup = dir.join("setup.json");
         let initial = crate::local::checks::read_setup(&setup).ok()?;
-        let report = self.run_sync(answers, connect);
+        let mut record = false;
+        let report = self.run_sync(answers, connect, &mut record);
+        if !record
+            || answers
+                .iter()
+                .any(|(_, v)| matches!(*v, "cancel" | "defer"))
+        {
+            return report;
+        }
         let Ok(_guard) = lock(&dir) else {
             return crate::config::recent::warn(report);
         };
@@ -226,6 +234,7 @@ impl Sync<'_> {
         &self,
         answers: &[(&str, &str)],
         mut connect: impl FnMut(bool) -> Option<Client<T>>,
+        record: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let home = lock(self.home).ok()?;
@@ -241,7 +250,10 @@ impl Sync<'_> {
             .ok()?
             .bindings();
         let b = match self.project {
-            Some(id) => bindings.iter().find(|b| b["syncId"] == id)?,
+            Some(id) => bindings.iter().find(|b| b["syncId"] == id).or_else(|| {
+                *record = answers.is_empty();
+                None
+            })?,
             None => {
                 let [b] = bindings.as_slice() else {
                     return Some(pause("selectProject"));
@@ -329,6 +341,7 @@ impl Sync<'_> {
                             r["error"] =
                                 json!("来源会话记录或图片对象缺失或校验失败，已暂停同步。");
                             r["data"]["paused"] = json!([m.thread]);
+                            *record = answers.is_empty();
                             // Only expose ordinal positions from the selected sealed manifest.
                             let failed = grants
                                 .iter()
@@ -506,7 +519,7 @@ impl Sync<'_> {
                 map: &map,
                 source_scope: Some(&scope),
             };
-            let mut r = request.sync_locked(&check, answers, || connect(true))?;
+            let mut r = request.sync_locked(&check, answers, || connect(true), record)?;
             if check.recover.is_some() {
                 r["data"]["reason"] = json!("localMissingWithoutBaseline");
             }
@@ -521,6 +534,7 @@ impl Sync<'_> {
             return Some(r);
         }
         if !missing.is_empty() {
+            *record = answers.is_empty();
             let mut r = pause("localMissingWithoutBaseline");
             r["data"]["paused"] = json!(missing);
             return Some(r);
@@ -538,6 +552,7 @@ impl Sync<'_> {
         }
         client.close();
         if data.threads.is_empty() {
+            *record = answers.is_empty();
             let mut r = json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}});
             describe(&mut r);
             return answers.is_empty().then_some(r);
@@ -549,7 +564,11 @@ impl Sync<'_> {
             key: crate::setup::comparison_key,
             sync,
         };
-        let mut report = selection.sync(&check, || connect(false), answers)?;
+        let started = std::cell::Cell::new(false);
+        let result = selection.sync(&check, || connect(false), answers, &started);
+        *record = answers.is_empty() || started.get();
+        let mut report = result?;
+        *record = true;
         describe(&mut report);
         report["data"]["baselineAdvanced"] = json!(false);
         if report["success"] != true {
@@ -808,6 +827,7 @@ impl Plan<'_> {
         sync: &str,
         client: &Client<T>,
         p: &mut Project,
+        versions: &mut BTreeMap<String, Vec<Seen>>,
     ) -> Option<BTreeSet<String>> {
         let mut mapped = BTreeSet::new();
         let Some(c) = self
@@ -818,7 +838,7 @@ impl Plan<'_> {
             return Some(mapped);
         };
         let identity = Local::open(dir.join("identity")).ok()?;
-        let version = archived(self.store, self.policy, self.policy.own, c)?.0;
+        let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
         for (id, owner) in &self.prior {
             if owner != sync
                 || !self
@@ -843,13 +863,18 @@ impl Plan<'_> {
                 continue;
             }
             let peer: VersionRef = serde_json::from_value(row[4][0].clone()).ok()?;
-            let Some(d) = self.branches.get(&peer.device.parse().ok()?) else {
+            let device = peer.device.parse().ok()?;
+            let Some(d) = self.branches.get(&device) else {
                 continue;
             };
-            let [source] = d.projects.as_slice() else {
+            let Some(owner) = d.owners.get(id) else {
                 continue;
             };
-            if archived(self.store, self.policy, peer.device.parse().ok()?, source)?.0 != peer {
+            if d.unknown_owner || d.pending_moves.values().any(|old| old.contains(owner)) {
+                continue;
+            }
+            let source = d.projects.iter().find(|c| c.sync_id == *owner)?;
+            if archived(self.store, self.policy, device, source)?.0 != peer {
                 continue;
             }
             let item = restore::Restore {
@@ -871,6 +896,44 @@ impl Plan<'_> {
                 return None;
             }
             mapped.insert(id.clone());
+        }
+        // The source may never have restored from the receiver. Require
+        // proof of the exact local publication for each returned member.
+        for (&device, d) in &self.branches {
+            if device == self.policy.own {
+                continue;
+            }
+            for source in &d.projects {
+                if source.sync_id == sync
+                    || d.pending_moves
+                        .values()
+                        .any(|old| old.contains(&source.sync_id))
+                    || !versions
+                        .keys()
+                        .any(|id| d.owners.get(id) == Some(&source.sync_id))
+                {
+                    continue;
+                }
+                let Some((_, remote)) = archived(self.store, self.policy, device, source) else {
+                    continue;
+                };
+                if remote.skipped != 0 || remote.project.archived == Some(true) {
+                    continue;
+                }
+                for member in &remote.members {
+                    let Some(seen) = versions.get_mut(&member.thread) else {
+                        continue;
+                    };
+                    if let Some(proof) = returned_digest(self.store, c, member, &remote, &prior) {
+                        seen.push(Seen {
+                            id: device,
+                            masked: false,
+                            digest: Some(proof.native),
+                            snapshot: remote.snapshot.clone(),
+                        });
+                    }
+                }
+            }
         }
         Some(mapped)
     }
