@@ -400,7 +400,7 @@ pub(crate) fn project_sync<T: Transport>(
             && ((!continued && !history.turns.is_empty())
                 || (history.turns.is_empty() && read["thread"]["turns"] != json!([]))))
         || target == thread
-        || !history.metadata["name"].is_null()
+        || (!continued && !history.metadata["name"].is_null())
         || !history.metadata["title"].is_null()
     {
         return None;
@@ -435,7 +435,9 @@ pub(crate) fn project_sync<T: Transport>(
         }
     }
     history.metadata["id"] = json!(thread);
-    history.metadata["name"] = json!(v.member.info.name);
+    if !continued {
+        history.metadata["name"] = json!(v.member.info.name);
+    }
     history.metadata["title"] = json!(v.member.info.title);
     if project
         .threads

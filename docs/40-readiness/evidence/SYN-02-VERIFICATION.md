@@ -786,3 +786,39 @@ SYN-02-04 两项集成后已实现、已有实测，正式验收未判定。仅 
 - 最终树四项基础检查均退出 0。Rust 顶层 291 通过、0 失败、160 忽略、6 组零测试，publication::reopen 子进程及提交前专项各 1 通过。联合专项 63 通过、0 失败、82 过滤，390.72 秒，含上轮单列的合成 Git 恢复链 1 项，退出 0。相对 main 生产 388 行、测试 443 行，共 831 行。
 
 SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验证，其他缺口沿用上一轮。旧 HEAD 的独审和 GitHub 审阅结论不转用。
+
+<a id="evidence-syn-02-05"></a>
+
+## SYN-02-05 同步标题
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local) | 双机、Linux 和正式验收待验证 |
+
+<a id="title-local"></a>
+
+### 2026-12-31 双向改名及续写
+
+#### 版本与验证条件
+
+基线 `09fe5159ecf21b0a3908a07334cc1edbf8fd0f03`，被测 crates 树 `a43e171322f933e9b64cf4441b1af594bc884982`。macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0、LA03_CODEX 为官方 0.180.0。每例在独立临时目录建立 A、B 两套 HOME、CODEX_HOME、项目及测试 Local，使用合成文本和独立环回模型端口。宿主只经 App Server stdio RPC 操作。入口为 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs) 的 incremental，CLI sync --project 配合原文确认。故障注入直接驱动 Core Sync。
+
+#### 开发轮次
+
+初次接入时编译失败，校正标题比较所在的正式同步分支。初版在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title initial::initial_rename`，3 通过、3 失败、144 过滤。left_append、right、right_append 未得到 titleVerified，非空会话缺项目列表依据。补齐列表核验后 6 通过、144 过滤。改用独立连接重新投影并单独保存标题依据，补写前变化和发送失败，7 通过、144 过滤。再增加反向改名和后续交接读回，7 通过、144 过滤。最终树另核实中间确认版本的原文前缀。
+
+#### TEST-25 写入与独立读回
+
+| 样本 | 预期 | 实测与独立读回 |
+|---|---|---|
+| sync_title_left、right | A、B 交换改名，原 ID 保留 | 各 1 个原生目标。titleVerified 退出 1，titleBaselineAdvanced 为 true。重开本地共同记录，前 8 项含归档和历史偏移全部不变，标题依据改变。新宿主 thread/read 按原 ID 读到新名称，原生轮次逐项相同，未进入归档列表。接收方发布后再次改名，原发送方跳过中间确认轮仍读到第二个名称 |
+| left_append、right_append | 对端多 1 轮仍接收标题 | 接收端先追加，再按原 ID 读回改名前后全部原生轮次相同，归档状态和目标集合不变。确认发布退出 0，独立重开 Local 清单和原文，初始及追加用户消息依序各 1 次，原事件为前缀。回传增量经既有交接产生后继目标，新 ID 也读到同一标题和两轮逻辑历史。重试退出 0，目标、创建回执、存储与身份引用均未增加 |
+| conflict | 双方异名不代选 | 连续两次 titleConflict，双方分别重开仍各自保留名称，共同记录不变 |
+| race | 失败或写前变化不得误推进 | 仅在 Transport 发送 thread/name/set 前拒绝，得到 titleReceiptUnknown，原目标仍无名称。再在写连接建立时用独立 RPC 改名，得到 titleChanged，保留并发值。两次重开历史和共同记录均未变化 |
+| initial_rename | 区分首次接收与已交接 | 首次发布前改名两次 dependencyReview。已发布目标改名进入新原文确认，旧确认不能发布。两组按 ID 读回本地名称及零轮状态，存储和身份引用不变 |
+
+#### 最终检查与限制
+
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。工作区顶层 291 通过、0 失败、166 忽略，6 组零测试不算业务证据。publication::reopen 子进程和提交前分页专项各 1 通过。
+- crates 下 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title initial::initial_rename initial::initial_archive initial::sync_increment initial::initial_lost_receipt` 共 29 通过、0 失败、122 过滤，213.46 秒。含上述 7 例和续写、归档、交接回执回归。相对基线新增生产 235 行，测试 185 行。
+- 只覆盖本机两套隔离身份、活动纯文本会话和官方宿主可写的 name。标题写入 RPC 不提供条件更新，最后一次读取与写入之间的外部竞争无法原子排除。未执行整套 Local 扩展、媒体、Git、S3、跨平台、双机、真实模型或正式验收。零轮交接的历史按逻辑原文读回，未将其计为重建的原生轮次。

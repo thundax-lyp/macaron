@@ -3,6 +3,11 @@ use super::*;
 mod increment;
 use crate::local::checks::{fingerprint, lock};
 use increment::Increment;
+
+fn title_key(name: &Option<String>) -> Value {
+    json!(format!("{:x}", Sha256::digest(json!(name).to_string())))
+}
+
 pub struct Sync<'a> {
     pub home: &'a Path,
     pub source: &'a Path,
@@ -960,6 +965,134 @@ impl Sync<'_> {
             return answers.is_empty().then_some(r);
         }
 
+        // Compare the live name against a common field, independent of the
+        // inherited history offset. A sent name is not yet an acknowledgement.
+        let mut titles = BTreeMap::new();
+        if !recovering && self.recover_thread.is_none() {
+            for (id, plan) in &check.increments {
+                let (version, peer) = check.peer.as_ref()?;
+                let old = published
+                    .as_ref()?
+                    .1
+                    .members
+                    .iter()
+                    .find(|m| m.thread == *id)?;
+                let remote = peer.members.iter().find(|m| m.thread == *id)?;
+                let projected = data.threads.iter().find(|h| h.metadata["id"] == *id)?;
+                let local = if plan.active == *id {
+                    plan.name.clone()
+                } else {
+                    plan.name.clone().or_else(|| old.info.name.clone())
+                };
+                let incoming = &remote.info.name;
+                let base = &plan.title_base(&store, (version, peer), &old.info)?;
+                if old.info.title != remote.info.title
+                    || projected.archived != Some(false)
+                    || (local != *incoming && check.tip.as_ref() != Some(version))
+                {
+                    return Some(pause("titleUnknown"));
+                }
+                let ours = title_key(&local);
+                let theirs = title_key(incoming);
+                let chosen = if local == *incoming || ours == *base {
+                    incoming
+                } else if theirs == *base {
+                    &local
+                } else {
+                    return Some(pause("titleConflict"));
+                };
+                titles.insert(
+                    id.clone(),
+                    if chosen == incoming {
+                        json!([theirs, null])
+                    } else {
+                        json!([base, version])
+                    },
+                );
+                let target = links.get(id).unwrap_or(id);
+                let current = if plan.receive {
+                    thread_info(projected).ok()?.name
+                } else {
+                    plan.name.clone()
+                };
+                if current == *chosen {
+                    continue;
+                }
+                let Some(name) = chosen else {
+                    return Some(pause("titleUnknown"));
+                };
+                if !answers.is_empty() || plan.receive && current.is_some() {
+                    return Some(pause("titleChanged"));
+                }
+                let mut writer = connect(true)?;
+                let mut fresh = live(&writer, &dir, self.source, &policy, b)?;
+                let listed = fresh
+                    .threads
+                    .iter()
+                    .find(|h| h.metadata["id"] == *target)
+                    .map(|h| h.metadata.clone());
+                if check.project(&dir, &writer, &mut fresh).as_ref() != Some(&links)
+                    || fresh != data
+                {
+                    return Some(pause("titleChanged"));
+                }
+                check.current(&dir)?;
+                plan.unchanged(&dir, policy.dataset())?;
+                let native = b["nativeProject"].as_str()?;
+                let mut before = writer
+                    .history(
+                        native,
+                        target,
+                        false,
+                        listed.as_ref().map(|v| (false, v)),
+                        None,
+                    )
+                    .ok()?;
+                before.archived = Some(false);
+                if plan.receive {
+                    if !before.metadata["name"].is_null() {
+                        return Some(pause("titleChanged"));
+                    }
+                } else if plan.check(&before).is_none() {
+                    return Some(pause("titleChanged"));
+                }
+                *record = true;
+                let receipt = writer.set_name(target, name);
+                writer.close();
+                if receipt.is_none() {
+                    return Some(pause("titleReceiptUnknown"));
+                }
+                let mut reader = connect(false)?;
+                let mut live_after = live(&reader, &dir, self.source, &policy, b)?;
+                before.metadata["name"] = json!(name);
+                let key = id.clone();
+                let prior = plan.row.clone();
+                let apply = !plan.receive;
+                if apply {
+                    check.increments.get_mut(&key)?.stamp = increment::stamp(&before)?;
+                }
+                data.threads
+                    .iter_mut()
+                    .find(|h| h.metadata["id"] == key)?
+                    .metadata["name"] = json!(name);
+                if check.project(&dir, &reader, &mut live_after).as_ref() != Some(&links)
+                    || observed(&live_after)? != observed(&data)?
+                {
+                    return Some(pause("titleVerificationFailed"));
+                }
+                reader.close();
+                check.current(&dir)?;
+                let mut r = pause("titleVerified");
+                if apply {
+                    save_field(&dir, policy.dataset(), prior, 8, titles.remove(&key)?, None)?;
+                    r["data"]["titleBaselineAdvanced"] = json!(true);
+                }
+                r["error"] = json!("已核实本机标题，请重新运行同步核对发布。");
+                r["data"]["next"] = json!("sync");
+                return Some(r);
+            }
+        }
+
         let selection = formal::Selection {
             home: self.home,
             source: self.source,
@@ -1163,6 +1296,7 @@ impl Sync<'_> {
                 record.as_array_mut()?.push(f.checkpoint.clone());
             }
 
+            let mut title = json!([title_key(&m.info.name), null]);
             let prior = match identity.read_ref(&name) {
                 Ok(_) if recovering && first_local.contains(id) => {
                     return incomplete(report, "historyChanged")
@@ -1177,6 +1311,7 @@ impl Sync<'_> {
                     {
                         return None;
                     }
+                    title = titles.remove(id).unwrap_or_else(|| row[8].clone());
                     if !fields.contains_key(id) && !row[5].is_null() {
                         record.as_array_mut()?.push(row[5].clone());
                     }
@@ -1188,7 +1323,9 @@ impl Sync<'_> {
             if record.as_array()?.len() == 5 {
                 record.as_array_mut()?.push(Value::Null);
             }
-            record.as_array_mut()?.extend([retired, json!(offset)]);
+            record
+                .as_array_mut()?
+                .extend([retired, json!(offset), title]);
             let raw = bytes(&record).ok()?;
             let object = ObjectRef::seal(&raw).key();
             rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
@@ -1588,28 +1725,49 @@ impl Field {
         id: &str,
         checked: &VersionRef,
     ) -> Option<()> {
-        let mut identity = Local::open(dir.join("identity")).ok()?;
-        let name = baseline(dir, dataset, sync, id)?;
-        let head = identity.read_ref(&name).ok()?;
-        let mut row = self.prior.clone()?;
-        let previous = ObjectRef::seal(&bytes(&row).ok()?);
-        if previous.key() != head.object {
+        let prior = self.prior.clone()?;
+        if prior[0] != sync || prior[1] != id {
             return None;
         }
-        let mut checkpoint = self.checkpoint.clone();
+        save_field(
+            dir,
+            dataset,
+            prior,
+            5,
+            self.checkpoint.clone(),
+            Some(checked),
+        )
+    }
+}
+fn save_field(
+    dir: &Path,
+    dataset: &str,
+    mut row: Value,
+    index: usize,
+    mut checkpoint: Value,
+    checked: Option<&VersionRef>,
+) -> Option<()> {
+    let mut identity = Local::open(dir.join("identity")).ok()?;
+    let name = baseline(dir, dataset, row[0].as_str()?, row[1].as_str()?)?;
+    let head = identity.read_ref(&name).ok()?;
+    let previous = ObjectRef::seal(&bytes(&row).ok()?);
+    if previous.key() != head.object {
+        return None;
+    }
+    if let Some(checked) = checked {
         checkpoint
             .as_array_mut()?
             .extend([json!(checked), json!(previous)]);
-        row[5] = checkpoint;
-        let raw = bytes(&row).ok()?;
-        let object = ObjectRef::seal(&raw).key();
-        identity.put(&object, &raw).ok()?;
-        identity
-            .compare_exchange(&name, Some(head.version), &object)
-            .ok()?;
-        (identity.read_ref(&name).ok()?.object == object && identity.get(&object).ok()? == raw)
-            .then_some(())
     }
+    row[index] = checkpoint;
+    let raw = bytes(&row).ok()?;
+    let object = ObjectRef::seal(&raw).key();
+    identity.put(&object, &raw).ok()?;
+    identity
+        .compare_exchange(&name, Some(head.version), &object)
+        .ok()?;
+    (identity.read_ref(&name).ok()?.object == object && identity.get(&object).ok()? == raw)
+        .then_some(())
 }
 impl Check<'_> {
     fn intervening_archive(

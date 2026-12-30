@@ -443,6 +443,21 @@ impl<T: Transport> Client<T> {
             true,
         )
     }
+    pub(crate) fn set_name(&self, id: &str, name: &str) -> Option<()> {
+        let mut conn = self.0.borrow_mut();
+        if !conn.experimental || !conn.caps.inject || name.trim().is_empty() {
+            return None;
+        }
+        let reply = conn
+            .batch(
+                "thread/name/set",
+                vec![json!({"threadId":id,"name":name})],
+                true,
+            )
+            .pop()?
+            .ok()?;
+        (reply == json!({})).then_some(())
+    }
     pub(crate) fn set_archived(&self, id: &str, archive: bool) -> Option<()> {
         let mut conn = self.0.borrow_mut();
         if !conn.experimental || !conn.caps.inject {
