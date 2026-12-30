@@ -48,7 +48,7 @@ pub(super) fn render(
         let opened = history::open(view, thread, snapshot)?;
         detail(opened, thread, snapshot, sync, device)?
     } else {
-        history::page(req, view, sync, &device.to_string(), epoch)?
+        return history::page(req, view, sync, &device.to_string(), epoch);
     };
     report["data"]["datasetId"] = json!(dataset);
     Some(report)
