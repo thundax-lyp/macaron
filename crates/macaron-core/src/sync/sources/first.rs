@@ -16,6 +16,7 @@ pub(crate) struct Check<'a> {
     source: &'a Path,
     peer: Option<(VersionRef, Snapshot)>,
     pub(crate) returned: BTreeMap<String, [u8; 32]>,
+    pub(crate) recover: Option<String>,
     images: ReusedImages,
     prepared: BTreeMap<String, VersionRef>,
     tip: Option<VersionRef>,
@@ -280,6 +281,7 @@ impl Sync<'_> {
         let mut returned = BTreeMap::new();
         let mut prepared = BTreeMap::new();
         let mut receive = vec![];
+        let mut recover = None;
         let mut tip = None;
         let peer = if let Some(&id) = selected.first() {
             let d = branch(&store, &policy, id)?;
@@ -349,12 +351,14 @@ impl Sync<'_> {
                 {
                     return Some(pause("mediaReview"));
                 }
+                let echo = || {
+                    let (_, prior) = published.as_ref()?;
+                    let peer = s.members.iter().find(|m| m.thread == thread)?;
+                    returned_digest(&store, old?, peer, &s, prior)
+                };
                 if data.threads.iter().any(|h| h.metadata["id"] == thread) {
-                    let echo = published.as_ref().and_then(|(_, prior)| {
-                        let peer = s.members.iter().find(|m| m.thread == thread)?;
-                        returned_digest(&store, old?, peer, &s, prior, current.get(&thread)?)
-                    });
-                    if let Some(proof) = echo {
+                    if let Some(proof) = echo().filter(|p| current.get(&thread) == Some(&p.native))
+                    {
                         images.extend(proof.images);
                         returned.insert(thread, proof.native);
                     } else if seen.digest.is_none() {
@@ -401,6 +405,12 @@ impl Sync<'_> {
                     missing.remove(&thread);
                 } else if !missing.contains(&thread) {
                     receive.push(thread);
+                } else if recover.is_none() && echo().is_some() {
+                    let identity = Local::open(dir.join("identity")).ok()?;
+                    let name = baseline(&dir, policy.dataset(), sync, &thread)?;
+                    if matches!(identity.read_ref(&name), Err(Storage::Missing)) {
+                        recover = Some(thread);
+                    }
                 }
             }
             if returned.is_empty() || !receive.is_empty() || !missing.is_empty() {
@@ -410,9 +420,18 @@ impl Sync<'_> {
         } else {
             None
         };
+        // Never include a missing local member in ordinary import consent.
+        if receive.is_empty() {
+            receive.extend(recover.iter().cloned());
+        } else {
+            recover = None;
+        }
         let pin = json!([
             "sync-v1",
             self.channel,
+            recover
+                .as_ref()
+                .map(|id| (id, old.and_then(|c| c.versions.last()))),
             policy.version,
             b,
             peer.as_ref().map(|p| &p.0),
@@ -425,6 +444,7 @@ impl Sync<'_> {
             source: self.source,
             tip,
             images,
+            recover,
             prepared,
             returned,
             peer,
@@ -468,6 +488,9 @@ impl Sync<'_> {
                 source_scope: Some(&scope),
             };
             let mut r = request.sync_locked(&check, answers, || connect(true))?;
+            if check.recover.is_some() {
+                r["data"]["reason"] = json!("localMissingWithoutBaseline");
+            }
             r["data"]["baselineAdvanced"] = json!(false);
             r["data"]["paused"] = json!(missing);
             describe(&mut r);
@@ -640,7 +663,6 @@ fn returned_digest(
     peer: &Member,
     remote: &Snapshot,
     prior: &Snapshot,
-    current: &[u8; 32],
 ) -> Option<VerifiedHistory> {
     let thread = &peer.thread;
     let mut info = peer.info.clone();
@@ -665,7 +687,7 @@ fn returned_digest(
 
     let echoed = verified_history(store, remote, thread, Some(&info))?;
     let local = verified_history(store, prior, thread, None)?;
-    if !echoed.images.is_empty() || local.native != *current || local.inline != echoed.inline {
+    if !echoed.images.is_empty() || local.inline != echoed.inline {
         return None;
     }
     let original = load(
@@ -779,7 +801,6 @@ impl Plan<'_> {
         };
         let identity = Local::open(dir.join("identity")).ok()?;
         let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
-        let mut checked = BTreeSet::new();
         for (id, owner) in &self.prior {
             if owner != sync
                 || !self
@@ -810,9 +831,7 @@ impl Plan<'_> {
             let [source] = d.projects.as_slice() else {
                 continue;
             };
-            let device = peer.device.parse().ok()?;
-            let (current, remote) = archived(self.store, self.policy, device, source)?;
-            if current != peer {
+            if archived(self.store, self.policy, peer.device.parse().ok()?, source)?.0 != peer {
                 continue;
             }
             let item = restore::Restore {
@@ -834,32 +853,31 @@ impl Plan<'_> {
                 return None;
             }
             mapped.insert(id.clone());
-            // A verified handoff can link two different project IDs. Only add
-            // exact echoes of our own published members, never peer-only IDs.
-            if !checked.insert(device)
-                || source.sync_id == sync
-                || remote.skipped != 0
-                || remote.project.archived == Some(true)
-                || !d.pending_moves.is_empty()
-            {
+        }
+        // The source may never have restored from the receiver. Require
+        // proof of the exact local publication for each returned member.
+        for (&device, d) in &self.branches {
+            let [source] = d.projects.as_slice() else {
+                continue;
+            };
+            if device == self.policy.own || source.sync_id == sync || !d.pending_moves.is_empty() {
+                continue;
+            }
+            let Some((_, remote)) = archived(self.store, self.policy, device, source) else {
+                continue;
+            };
+            if remote.skipped != 0 || remote.project.archived == Some(true) {
                 continue;
             }
             for member in &remote.members {
                 let Some(seen) = versions.get_mut(&member.thread) else {
                     continue;
                 };
-                let Some(hash) = seen
-                    .iter()
-                    .find(|v| v.id == self.policy.own)
-                    .and_then(|v| v.digest)
-                else {
-                    continue;
-                };
-                if returned_digest(self.store, c, member, &remote, &prior, &hash).is_some() {
+                if let Some(proof) = returned_digest(self.store, c, member, &remote, &prior) {
                     seen.push(Seen {
                         id: device,
                         masked: false,
-                        digest: Some(hash),
+                        digest: Some(proof.native),
                         snapshot: remote.snapshot.clone(),
                     });
                 }

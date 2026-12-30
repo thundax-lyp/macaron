@@ -88,3 +88,20 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - 17:32:56–17:33:14 独立临时目录原用例 1/1，14.78 秒。仅按本轮合成脚本完整路径及对应摘要核对 syspolicyd，17:32:57.913 排队，17:33:12.244–17:33:12.416 工作。随后上述第二轮覆盖原先未进入的目标，未修改超时或公共用例。
 - 对照 [QRY-04 第 19 轮](QRY-04-VERIFICATION.md#locator-process)，从其基线 9bdbe69 至本候选，Core provider 及该测试文件无差异。临时测试副本沿用原进程锁、脚本、15 秒接收超时和全部断言，仅在 spawn 前至首次 receive 计时。crates/ 执行 `cargo test --locked --no-run -p macaron-core --test mnt0204prov` 后移除临时源码。程序 SHA-256 为 `3408d64a508bacaa6bd43c94bd1c1441a0f2348b65aeafa09e949331c3587d1f`，隔离 HOME、CODEX_HOME、TMPDIR，参数 `--nocapture --exact provider::only_owned_process_is_reaped --test-threads=1`。
 - 17:38:45–17:39:05 单例 1/1，两个 wrapper 启动均收到首帧，超时 0/2。17:39:00.926 首次 4391.101 ms，17:39:05.504 复用同一脚本 19.944 ms。系统日志匹配一次排队 17:39:00.897、工作 17:39:04.720–17:39:05.270。不同计时来源分别记录。两次前置重复 close 检查通过。显式 close 后 drop 与仅 drop 均核实所属宿主 1 秒内退出、4 MiB 发送后 1 秒内完成清理，kill -0 和 try_wait 分别核实非所属子进程和外部 sleep 仍存活。首次定向至补证结束 1699 秒。
+
+<a id="diff-echo"></a>
+
+### 2026-12-30 独审 1 返修，整合缺项补回与单向接收
+
+静态自审发现 `8c8e0d5` 依赖反向恢复记录，单向接收时 A 缺少该记录。整合 [#125](https://github.com/thundax-lyp/macaron/pull/125) 基线 `63208ea34c6341c19b237daf2206b0d4f7469cd3`。沿用其 returned_digest 签名及校验，逐个核对参与预演的授权设备。仅对本机原有成员补入可证明为同版回传的原文依据，不依赖另一条会话。保留 [缺项补回](DEL-01-VERIFICATION.md#evidence-del-01-02) 的确认、取消和重新核对语义，diff 不申请确认或补回。保留双方契约、分册和汇总索引。相对新基线 Rust 差异 SHA-256 为 `20dfe38e12fe259c6ddaa86ad83d34e498b83e45e2bbce748a00e5720dc479cf`，生产 +211/-11、测试 +257。
+
+- 复用上述 macOS Local 合成设备、官方 0.180.0、独立 CODEX_HOME 及 RUST_TEST_THREADS=1。CST 17:42:34–17:47:53 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_roundtrip initial::initial_union initial::initial_missing_and_restore authorization::selection::project_sync_diff authorization::selection::source_switch authorization::service_boundaries`，319 秒含构建，6 过 0 败。官方宿主启动总数及首帧不可观测。
+- [check_continuation](../../../crates/macaron-cli/tests/sync/initial.rs) 对照两组。单向接收并发布后，A 授权 B，A 续写至两轮。双向汇合后仅 A 续写至三轮。B 目标均保留零原生轮。两个入口 data 一致，目标均为 blocked / unknown / noCommonVersion。每次独立从设备引用重开已发布快照，逐一对应 versions 两项。查询前后两端原生 thread/read 轮次及 ID、identity 全目录含共同基线和全库文件含设备引用均一致。
+- 同轮核对 #125 缺项补回、原四类清单和来源切换、授权边界。正式验收未执行。主线和返修均未改动 provider 及回收用例，沿用上一轮计时补证，无法由通过轮次倒推旧超时原因。
+
+#### 整合后回归与分段复验
+
+- pnpm check:rust、pnpm build:rust 通过。CST 17:50:55–18:01:51 隔离 TMPDIR，MACARON_ARCHIVE_TIMING=1、RUST_TEST_THREADS=1 pnpm test:rust 退出 101，39 过 1 败 2 忽略 1 组零测试。archive.rs:98 的 damage::corrupt_index_and_segment 缺“仅供查询”。首次编译 382.449 ms，18:00:28.014 记录 cli，未见 start 或 frame。其余 86 次已记录的启动均有首帧，最早一条从 cli 至 start 14319.608 ms、至 frame 14320.013 ms，余 85 次总耗时中位数 11.256 ms。未记录入口的这次不能计为已测得的首帧超时。
+- 按本次 CLI 和合成宿主可执行文件路径及摘要读取 syspolicyd。CLI 扫描完成于 18:01:07.543，宿主排队 18:01:07.572，工作 18:01:36.397–18:01:36.887，下一例 cli 标记已于 18:01:22.697 出现。宿主扫描排队 28.825 秒，原断言只证明缺提示，不能确定底层错误。18:02:08–18:02:48 在 crates/ 运行 `cargo test --locked -p macaron-cli --test archive -- --exact damage::corrupt_index_and_segment` 1/1，cli 至 start 37766.058 ms，start 至 frame 0.340 ms，超时 0/1。CLI 扫描 18:02:10.343 排队，18:02:48.072 完成。各轮独立临时目录保留 .timing，不修改安全设置。
+- 补齐未进入目标。18:02:48–18:12:53 在 crates/ 依次运行 `cargo test --locked --no-fail-fast -p macaron-cli --test args --test cli --test credential_handoff --test doctor --test history --test projects --test storage_config --test version`、`cargo test --locked --no-fail-fast -p macaron-core -p macaron-web-server` 和 `cargo test --locked --doc -p macaron-cli -p macaron-app-server`。234 过 2 败 124 忽略 5 组零测试。publication.rs:171 未取得确认 ID，原因未证实。provider.rs:60 等待 PID 超时，次数 1，启动总数未采集。18:12:53–18:12:59 根目录 pnpm test:extended --precommit 专项 1/1。
+- 18:13:04–18:14:06 在独立临时目录用同一构建 projects-ad2a7f185b6df90a 和 integration-54d46ad471aca976 分别执行 `--exact publication::synthetic_local --test-threads=1` 和 `--exact provider::only_owned_process_is_reaped --test-threads=1`，各 1/1，均退出 0。另有 publication::reopen 子进程 1/1，重开两个版本各两条记录。原回收保护通过。新基线首测至分段完成 1892 秒，含失败等待。所有失败项原样复验通过，未取得整合后单次 pnpm test:rust 全绿结果，保留 GitHub check 门槛。

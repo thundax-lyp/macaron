@@ -2,6 +2,13 @@
 //! Identical assertions on macOS and Linux.
 use super::*;
 use macaron_core::sync::sources::Policy;
+pub(super) fn by_thread<'a>(rows: &'a Value, id: &Value) -> &'a Value {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["threadId"] == *id)
+        .unwrap()
+}
 pub(super) fn list(m: &Machine) -> Value {
     m.run(&["device", "list"], 0)["data"].clone()
 }

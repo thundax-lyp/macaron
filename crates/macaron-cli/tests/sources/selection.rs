@@ -672,18 +672,16 @@ fn project_sync_diff() {
     let first = w.call("SyncDiff", json!({"limit":2}));
     let cursor = &first["data"]["nextCursor"];
     assert_eq!(first["data"]["items"], json!(items[..2]));
-    let last = m.run(
-        &[
-            "diff",
-            "--project",
-            &sync,
-            "--limit",
-            "2",
-            "--cursor",
-            text(cursor),
-        ],
-        0,
-    );
+    let next = [
+        "diff",
+        "--project",
+        &sync,
+        "--limit",
+        "2",
+        "--cursor",
+        text(cursor),
+    ];
+    let last = m.run(&next, 0);
     assert_eq!(last["data"]["items"], json!(items[2..]));
     assert!(last["data"]["nextCursor"].is_null());
     assert_eq!(
@@ -692,12 +690,7 @@ fn project_sync_diff() {
     );
     let preview = w.call("SyncPreview", json!({}));
     for row in items {
-        let action = preview["data"]["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["threadId"] == row["threadId"])
-            .unwrap();
+        let action = by_thread(&preview["data"]["actions"], &row["threadId"]);
         assert_eq!(action["action"], row["action"]);
         assert_eq!(action["reason"], row["reason"]);
     }
@@ -729,12 +722,7 @@ done | "${0%/*}/official" "$@"
             .unwrap();
         assert_eq!(out.status.code(), Some(1));
         let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
-        let row = failed["data"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["threadId"] == missing)
-            .unwrap();
+        let row = by_thread(&failed["data"]["items"], &missing);
         assert_eq!(row["direction"], "blocked");
         assert_eq!(row["change"], "missing");
         assert_eq!(row["reason"], "ownershipUnknown");

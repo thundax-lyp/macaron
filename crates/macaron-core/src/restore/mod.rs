@@ -78,6 +78,7 @@ enum NativeMode<'a> {
     Single,
     ProjectPreview(&'a Plan, Option<&'a Batch>),
     ProjectWrite(Option<&'a Batch>),
+    Recover(Option<&'a Plan>, &'a VersionRef),
 }
 struct Plan {
     local_text: bool,

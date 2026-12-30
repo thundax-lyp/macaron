@@ -134,7 +134,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，来源范围核实后，接收、双空、本机发布和暂停响应与预演共用 data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason，依次列明本次选择、排除、待授权设备和无可用来源的原因。有选定来源时 sourceReason 为 null。选择只说明范围，不表示已完成跨设备协调。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
 
-1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。
+1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。首次同步遇到本机备份中缺失的会话，先处理普通新增项。再次运行时，若来源可核实为该会话的同版回流且尚无共同记录，data.recoverThreadId 标明本次单独询问的缺项。核对该 ID、来源设备和 data.snapshotId 后用本次问题的 `--confirm <id>=restore` 补回，或用 `--confirm <id>=cancel` 取消。换版后须重新核对。准备成功后仍需再次同步，验证目标和发布版本后才登记共同记录。
 2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。
 3. 核对 data.commonVersions 的逻辑会话、快照和目标 ID。baselineAdvanced 表示本次是否推进本设备记录。复用同版无需再发布。只读预演在本机共同版本、仍获准的来源和未续写目标均可核实时识别已引入项。用相同本机项目与来源复查。此入口不裁决删除、不合并续写分叉。
 

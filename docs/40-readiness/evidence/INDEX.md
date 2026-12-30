@@ -1,5 +1,7 @@
 # 验收证据索引
 
+[DEL-01-02 同步时补回缺项](DEL-01-VERIFICATION.md#evidence-del-01-02) · TEST-21，macOS Local 首次同步、取消、来源换版、[来源续写](DEL-01-VERIFICATION.md#continued)和交接中断开发验证。
+
 [archive 固定合成宿主与逐例隔离](ENGINEERING-VERIFICATION.md#archive-fixed-host) · REQ=NONE，macOS 工程验证，含首版、[断源陷阱修订](ENGINEERING-VERIFICATION.md#archive-trap)、[合入 #123 后三轮及提交检查](ENGINEERING-VERIFICATION.md#archive-main-123)。
 
 [QRY-04-05 共同范围与逐版交付](QRY-04-VERIFICATION.md#comparison-delivery) · TEST-28，macOS Local CLI 开发验证及[合成宿主启动对照](QRY-04-VERIFICATION.md#shared-process)。
@@ -143,5 +145,5 @@ macOS 原生候选包，明文单项目 CLI 子集通过，整项受阻。[ENT-0
 - [REL-03-02 未知格式拒写](REL-03-VERIFICATION.md#evidence-rel-03-02) · macOS 本地仓库和独立包合成样本通过。
 - [REL-03 版本支持范围](REL-03-VERIFICATION.md#4-2026-12-24-b03-主线复验) · REL-03-01 合成判定层通过，跨版本实机验收受阻。 [REL-03-01 LA03](REL-03-VERIFICATION.md#6-2026-12-25-la03-主线整合) 跳过无执行位或启动被拒的候选，握手失败不切换宿主，旧宿主拒绝，实验能力缺失、未知结构、重复 ID、跨来源游标和两次读取漂移均不返回部分结果。
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
-- [MNT-02 同步状态与差异](MNT-02-VERIFICATION.md) · [MNT-02-04 单项目差异](MNT-02-VERIFICATION.md#diff-local)及[来源变更复验](MNT-02-VERIFICATION.md#diff-recheck)、[单端续写复验](MNT-02-VERIFICATION.md#diff-one-sided)，macOS Local 开发验证
+- [MNT-02 同步状态与差异](MNT-02-VERIFICATION.md) · [MNT-02-04 单项目差异](MNT-02-VERIFICATION.md#diff-local)及[来源变更复验](MNT-02-VERIFICATION.md#diff-recheck)、[单端续写整合复验](MNT-02-VERIFICATION.md#diff-echo)，macOS Local 开发验证
 - [AUT-01 宿主部署结果](AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验) · AUT-01-01～03 客户端适配和编译面板模拟通过，真实宿主验收受阻。
