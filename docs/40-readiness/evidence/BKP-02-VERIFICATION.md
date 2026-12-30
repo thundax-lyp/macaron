@@ -25,7 +25,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | BKP-02-01，TEST-35，Core 引用层，验收矩阵基线 cc572aa3 |
-| 被测交付物 | 473cd32ed02475ea3d5e758a9e905975a14e25b8，提交前相同源码与锁文件，[实现](../../../crates/macaron-core/src/objects.rs)与[测试](../../../crates/macaron-core/tests/objects.rs) |
+| 被测交付物 | 473cd32ed02475ea3d5e758a9e905975a14e25b8，提交前相同源码与锁文件，[实现](../../../crates/macaron-core/src/snapshot/objects.rs)与[测试](../../../crates/macaron-core/tests/objects.rs) |
 | 环境 | Darwin arm64，rustc 1.99.1，sha2 0.10.9，Node.js 22.23.2，pnpm 12.15.0 |
 | 隔离与样本 | 临时独立 CODEX_HOME，无原生接入。每例新建 Memory。数据集 d、设备 a、快照 s、项目 p、会话 t、修订 r，记录 0 和 1 各一段，各有一份 Message Index，记录 0 引用一份合成媒体 |
 | 独立对照 | 以 Node.js crypto 从叶到根独立重建紧凑 JSON 字节，根 SHA-256 为 13c4af6c152b1cd2a3957b67b2197e21d194763ee1500755dacd86dea1665c79。旧快照 previous 引用空项目 q |
@@ -87,7 +87,7 @@ BKP-02-01（TEST-35）追加[审阅意见](https://github.com/thundax-lyp/macaro
 
 ### 版本与验证条件
 
-- BKP-02-02（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/capture.rs)与锁文件。F03 引用层结论沿用第 5 轮。
+- BKP-02-02（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/provider/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/capture.rs)与锁文件。F03 引用层结论沿用第 5 轮。
 - Darwin arm64，rustc 1.99.1，Node.js 22.23.2，pnpm 12.15.0。独立临时 CODEX_HOME，Scripted 传输与 Memory，无真实项目或会话。
 - 本机默认 codex-cli 0.161.0 低于 Provider 最低 0.179.0。以应用附带 codex-cli 0.180.0-alpha.5.1 的 `codex app-server generate-json-schema --experimental --out "$OUT"` 为依据，核对 v2 下 ProjectList、ThreadList、ThreadRead、ThreadTurnsList、ThreadItemsList 的 Params 和 Response。确认 projectId、10 个来源枚举、historyMode、itemsView 和带 turnId、item 的 ThreadListEntry。schema 只说明协议形状。
 - 另以空临时目录同时设置 HOME 和 CODEX_HOME，清空其余环境，经该版本 app-server stdio 发送 initialize（experimentalApi 为 true）、initialized 和 project/list（limit 50）。响应 ID 0、1 无错误，项目 0 条，存在 nextCursor 字段。仅验证隔离空项目列表，未用真实线程验证采集或覆盖范围。Provider 自启仅适用于 Unix。
@@ -120,7 +120,7 @@ BKP-02-02 Core 采集前置层，合入主线 `a985530` 后被测提交 `26c0695
 
 ### 版本与验证条件
 
-BKP-02-01，TEST-35，Core 主测。延续[空附件复验](#5-2026-12-24-f03-空附件复验)的格式 1 引用层结论，另测 `53cf05ad511872aec97620758a41376aa3e942cf` 的格式 2、编码 1。Darwin arm64，rustc 1.99.1，pnpm 12.15.0。每例新建 Memory，合成来源 t/r/s，无原生 RPC。以 [固定向量](../../../crates/macaron-core/src/segments.rs) 和输入 Record 为独立预期。
+BKP-02-01，TEST-35，Core 主测。延续[空附件复验](#5-2026-12-24-f03-空附件复验)的格式 1 引用层结论，另测 `53cf05ad511872aec97620758a41376aa3e942cf` 的格式 2、编码 1。Darwin arm64，rustc 1.99.1，pnpm 12.15.0。每例新建 Memory，合成来源 t/r/s，无原生 RPC。以 [固定向量](../../../crates/macaron-core/src/snapshot/segments.rs) 和输入 Record 为独立预期。
 
 ### 执行与复跑
 
@@ -334,7 +334,7 @@ BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒�
 
 用 Node.js 24.19.0 的 zlib.gzipSync 压缩固定 UTF-8 JSONL 原文 SOURCE，含末尾换行。三条合成记录含未知嵌套字段、转义、非规范数值写法、命令输出和两个重复引用。用 Node crypto 独立计算摘要。gzip 为 269 字节，SHA-256 `fd50792c6bc9a8222a499aa4e08744f21de9c5dc6f1607516a2668a554c0f571`。原文为 460 字节，SHA-256 `215ac80d1e6660efb5c00978fc918966c3568bbc4298eaa94c20d4b08e505f35`。
 
-测试端解压固定样本并核对原文，按已有合成 Transport 提供条目。测试预置继承前缀和新增一轮，未从父线程取回历史。生产路径从 Client 采集开始，经 Local 默认 mask 发布，样本无风险命中。复制快照到独立目录，释放源存储与输入，再从版本、回执和索引读取段。此处 [segments::read](../../../crates/macaron-core/src/segments.rs) 只解析未压缩 JSONL，[redaction](../../../crates/macaron-core/src/redaction.rs) 没有压缩来源解码入口。未增加 RPC 字段或生产编解码器。此样本验证解压后内容的保存和重建，不能证明产品能直接导入压缩包、识别损坏的 gzip 容器或取回官方压缩正文。
+测试端解压固定样本并核对原文，按已有合成 Transport 提供条目。测试预置继承前缀和新增一轮，未从父线程取回历史。生产路径从 Client 采集开始，经 Local 默认 mask 发布，样本无风险命中。复制快照到独立目录，释放源存储与输入，再从版本、回执和索引读取段。此处 [segments::read](../../../crates/macaron-core/src/snapshot/segments.rs) 只解析未压缩 JSONL，[redaction](../../../crates/macaron-core/src/protection/redaction.rs) 没有压缩来源解码入口。未增加 RPC 字段或生产编解码器。此样本验证解压后内容的保存和重建，不能证明产品能直接导入压缩包、识别损坏的 gzip 容器或取回官方压缩正文。
 
 ### 断言与结果
 

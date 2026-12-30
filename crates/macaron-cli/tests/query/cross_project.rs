@@ -4,7 +4,7 @@ use macaron_core::{
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
     local::Local,
-    review_a::Decision,
+    review::Decision,
 };
 
 use macaron_app_server::{
@@ -111,7 +111,7 @@ fn archived_sources() {
     drop(bh);
     b.configure(&a.store);
     let dir = b.home.join(".macaron");
-    let policy = macaron_core::backup::sources::Policy::load(&dir).unwrap();
+    let policy = macaron_core::sync::sources::Policy::load(&dir).unwrap();
     // Explicit fixture bindings via the production Core, no Restore or native writes.
     for (sync, native, local, origin) in
         [(&x, &bp, &b.root, &a.root), (&y, &bp2, &second_path, &path)]
@@ -432,7 +432,7 @@ fn long_page() {
     drop(s);
     let dir = m.home.join(".macaron");
     let d = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
-    let policy = backup::sources::Policy::load(&dir).unwrap();
+    let policy = macaron_core::sync::sources::Policy::load(&dir).unwrap();
     let branch = tmp.0.join("branch");
     private_dir(&branch);
     let mut local = Local::open(&branch).unwrap();
@@ -606,7 +606,7 @@ fn both_devices() {
     let db = device(&b);
     let own = da.source().id().to_string();
     let peer = db.source().id().to_string();
-    let policy = backup::sources::Policy::load(&a.home.join(".macaron")).unwrap();
+    let policy = macaron_core::sync::sources::Policy::load(&a.home.join(".macaron")).unwrap();
     let one="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let two="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP49R8AAvYB+iHKH5cAAAAASUVORK5CYII=";
     let publish = |d: &Device, native: &Value, root: &Path, prior, word: &str, png: &str| {
@@ -800,7 +800,7 @@ fn oversized_consent() {
     let (m, s, _, sync) = Machine::new(&tmp.0.join("reader"));
     drop(s);
     let dir = m.home.join(".macaron");
-    let policy = backup::sources::Policy::load(&dir).unwrap();
+    let policy = macaron_core::sync::sources::Policy::load(&dir).unwrap();
     let hash = ObjectRef::seal(policy.dataset().as_bytes())
         .sha256
         .map(|b| format!("{b:02x}"))
@@ -808,7 +808,7 @@ fn oversized_consent() {
     let mut store = Local::open(&m.store).unwrap();
     let key = ObjectRef::seal(b"fixture").key();
     store.put(&key, b"fixture").unwrap();
-    let mut changes = backup::sources::Changes::default();
+    let mut changes = macaron_core::sync::sources::Changes::default();
     for _ in 0..1800 {
         let id = Uuid::new_v4();
         store
@@ -817,9 +817,9 @@ fn oversized_consent() {
         changes.authorize.insert(id);
     }
     drop(store);
-    let q = backup::sources::manage(&dir, None, &changes, false, None).unwrap();
+    let q = macaron_core::sync::sources::manage(&dir, None, &changes, false, None).unwrap();
     let id = text(&q["confirmations"][0]["id"]);
-    backup::sources::manage(&dir, None, &changes, false, Some((id, "save"))).unwrap();
+    macaron_core::sync::sources::manage(&dir, None, &changes, false, Some((id, "save"))).unwrap();
     let ids = changes
         .authorize
         .iter()

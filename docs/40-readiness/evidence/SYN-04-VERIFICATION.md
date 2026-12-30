@@ -16,7 +16,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | dae6899 同版 SYN-04-05，TEST-07 的 Core 补证 |
-| 被测交付物 | 39715e595fe47ff4fef9d1b9136a8b4b911695d9，[领域模块](../../../crates/macaron-core/src/lineage.rs)由集成测试按路径加载 |
+| 被测交付物 | 39715e595fe47ff4fef9d1b9136a8b4b911695d9，[领域模块](../../../crates/macaron-core/src/sync/lineage.rs)由集成测试按路径加载 |
 | 环境 | Darwin arm64，rustc 1.99.1，crates/Cargo.lock，Memory |
 | 原生接入 | 未启动宿主或 RPC |
 | 隔离与样本 | 临时空 CODEX_HOME，每组独立内存存储。合成基版 2 条，本机及远端分别按 1 和 4096 字节目标分段 |
@@ -118,7 +118,7 @@
 
 ### 版本与验证条件
 
-基线 `712a608443dff5f49220431baf7145ec274a385f`，未提交工作区 `git diff -- crates | shasum -a 256` 为 `f8dfcccfdb472716b97384bbe2b42af9b537633a30c4fdc123069c2cc79ae5fc`。macOS arm64，Cargo 1.99.1，pnpm 12.15.0。使用临时 CODEX_HOME 和独立临时 Local 明文目录。合成共同祖先、A1、B1、B2 与异常版本。仅调用 [Core 测试](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，直接提供已打开的样本和模拟阅读有效性，未调用原生服务。
+基线 `712a608443dff5f49220431baf7145ec274a385f`，未提交工作区 `git diff -- crates | shasum -a 256` 为 `f8dfcccfdb472716b97384bbe2b42af9b537633a30c4fdc123069c2cc79ae5fc`。macOS arm64，Cargo 1.99.1，pnpm 12.15.0。使用临时 CODEX_HOME 和独立临时 Local 明文目录。合成共同祖先、A1、B1、B2 与异常版本。仅调用 [Core 测试](../../../crates/macaron-core/src/restore/single_tests.rs)，直接提供已打开的样本和模拟阅读有效性，未调用原生服务。
 
 ### 执行与复跑
 
@@ -162,7 +162,7 @@
 1. 仓库根目录使用隔离的临时 CODEX_HOME。用 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust` 检查并构建当前版本。专项使用下列命令。
 2. [syn04_exchange](../../../crates/macaron-cli/tests/sync/divergence.rs) 通过 project/create、thread/start、turn/start 生成祖先。A 备份，B 加入同一数据集并绑定，按设备授权后用 restore --snapshot 和 --thread 选中原文，分别确认恢复及阅读。B 用 thread/resume 续写并回备，A 独立续写并备份。用单版 grant 授予本机主线及祖先的读取权限。跨端输入使用独立副本，先核验未授权暂停，再授权并交换。
 3. 逐次重开宿主，以固定版本恢复 B1、A1、B2，再恢复 B2。删除外部副本后，按原 --replica 路径、--snapshot 和线程 ID 调用 thread read，撤销 B1 的阅读许可后再次查询。重启宿主后按原 ID 续写，另起服务通过 thread/read 独立核对。
-4. [Core 对照](../../../crates/macaron-core/src/backup/restore/single_tests.rs) 使用独立临时存储逆序投递，并在计划后阻断 received 目录。每次重新运行都重建初态。
+4. [Core 对照](../../../crates/macaron-core/src/restore/single_tests.rs) 使用独立临时存储逆序投递，并在计划后阻断 received 目录。每次重新运行都重建初态。
 
 ```sh
 pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_chain offline::restore::sel03::service_boundaries offline::restore::sel03::imported_dependency offline::restore::sel03::pack_registry offline::restore::joined_first_original offline::restore::single::single_pack_versions offline::restore::single::representation_inherited_mask offline::restore::retry_pinned_version_after_publication
@@ -208,7 +208,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 复核范围
 
-[接收登记](../../../crates/macaron-core/src/backup/restore/succession.rs)和[依赖检查](../../../crates/macaron-core/src/backup/restore/dependencies.rs)共用侧边类型校验、接收键和已重开的 manifest 摘要。严格追加与分叉复用 [lineage](../../../crates/macaron-core/src/lineage.rs) 的判定，同设备仍需世代方向一致及严格前缀。断源阅读逐版核验登记、来源策略和阅读许可，不依赖仍可连接到原副本。第 7 轮限制继续适用。
+[接收登记](../../../crates/macaron-core/src/restore/succession.rs)和[依赖检查](../../../crates/macaron-core/src/restore/dependencies.rs)共用侧边类型校验、接收键和已重开的 manifest 摘要。严格追加与分叉复用 [lineage](../../../crates/macaron-core/src/sync/lineage.rs) 的判定，同设备仍需世代方向一致及严格前缀。断源阅读逐版核验登记、来源策略和阅读许可，不依赖仍可连接到原副本。第 7 轮限制继续适用。
 
 第 8 轮根目录 pnpm check:rust、build:rust、test:rust 和第 7 轮列出的定向 test:extended 均退出 0。默认 268 通过、0 失败、103 忽略，5 组零测试。定向扩展 9 通过、0 失败，含旧版 single_pack_versions、回退换机 restore_chain 和新增 syn04_exchange。未执行完整扩展清单。
 

@@ -604,7 +604,7 @@ fn replaced_root_or_source_invalidates_saved_selection() {
         select(
             &s.0.join("home"),
             &source,
-            macaron_cli::archive::key,
+            macaron_core::setup::comparison_key,
             Selection {
                 project: &p,
                 sync,
@@ -636,7 +636,7 @@ fn replaced_root_or_source_invalidates_saved_selection() {
         assert!(select(
             &s.0.join("home"),
             &source,
-            macaron_cli::archive::key,
+            macaron_core::setup::comparison_key,
             Selection {
                 project: &changed,
                 sync: None,

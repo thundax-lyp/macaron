@@ -69,8 +69,8 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
 
 // macOS/Linux/Windows: CLI confirmation + instrumented official RPC transport.
 use macaron_core::{
-    backup::restore::{single::inspect, Replica, Restore},
     provider::Client,
+    restore::{single::inspect, Replica, Restore},
 };
 struct Counted<'a>(StdioServer, &'a std::cell::Cell<[u32; 2]>);
 impl Transport for Counted<'_> {

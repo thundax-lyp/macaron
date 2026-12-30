@@ -53,7 +53,7 @@ fn original_tool_attachments() {
     let receipt = put(&mut store, &copy.receipt).unwrap();
     let opened = crate::redaction::reopen(&store, &receipt, &src).unwrap();
     let records = opened.native_candidate().unwrap();
-    let media = MediaIndex::V1(grants.iter().cloned().map(media_a::ArchivedGrant).collect());
+    let media = MediaIndex::V1(grants.iter().cloned().map(media::ArchivedGrant).collect());
     let proof = Original {
         cwd: "fixture".into(),
         records: media.seal(records).unwrap(),
@@ -83,7 +83,7 @@ fn original_tool_attachments() {
     for r in records {
         for slot in 0..r.assets.len() {
             let grant = &grants[n];
-            let bytes = media_a::read(&store, r, slot, grant).unwrap();
+            let bytes = media::read(&store, r, slot, grant).unwrap();
             let expected = if grant.expected().position.kind == Kind::ToolBlob {
                 &b"abc"[..]
             } else {
@@ -91,7 +91,7 @@ fn original_tool_attachments() {
             };
             assert_eq!(bytes, expected);
             assert_eq!(grant.expected().blob, ObjectRef::seal(expected));
-            assert!(media_a::read(&store, r, slot, &grants[(n + 1) % 4]).is_err());
+            assert!(media::read(&store, r, slot, &grants[(n + 1) % 4]).is_err());
             n += 1;
         }
         let mut projected: crate::objects::Record = decode(&bytes(r).unwrap()).unwrap();
@@ -102,7 +102,7 @@ fn original_tool_attachments() {
     let mut wrong: crate::objects::Record = decode(&bytes(&records[1]).unwrap()).unwrap();
     wrong.assets[0].location = wrong.assets[0].location.replace("/1/", "/0/");
     assert!(history::project_record("thread", &mut wrong).is_none());
-    assert!(media_a::read(&store, &wrong, 0, &grants[1]).is_err());
+    assert!(media::read(&store, &wrong, 0, &grants[1]).is_err());
 }
 #[test]
 fn compressed_dependencies_block_original() {

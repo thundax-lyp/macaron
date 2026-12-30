@@ -160,7 +160,7 @@ pub(super) fn prepare(
                     .grants
                     .iter()
                     .cloned()
-                    .map(media_a::ArchivedGrant)
+                    .map(media::ArchivedGrant)
                     .collect(),
             )
         };
@@ -346,13 +346,4 @@ pub(super) fn stage_project(
     c.versions.push(v.clone());
     let root = put(store, &bytes(&c)?)?;
     Ok((outcome, v, c, root))
-}
-
-pub(super) fn thread_info(h: &History) -> std::result::Result<ThreadInfo, Skip> {
-    Ok(ThreadInfo {
-        name: field(&h.metadata, "name").map_err(|_| Skip::InvalidMetadata)?,
-        title: field(&h.metadata, "title").map_err(|_| Skip::InvalidMetadata)?,
-        archived: h.archived,
-        turns: Some(turns(h).map_err(|_| Skip::InvalidTurns)?),
-    })
 }

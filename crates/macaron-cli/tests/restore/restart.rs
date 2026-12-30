@@ -465,8 +465,8 @@ fn restart() {
         let prompt = m.run(&input, 1);
         let token = text(&prompt["confirmations"][0]["id"]);
         use macaron_core::{
-            backup::restore::{Replica, Restore},
             provider::Client,
+            restore::{Replica, Restore},
         };
         let restore = Restore {
             from_default: false,
@@ -756,8 +756,8 @@ pub(crate) fn assert_one_handoff(
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn retry_pinned_version_after_publication() {
     use macaron_core::{
-        backup::restore::{Replica, Restore},
         provider::Client,
+        restore::{Replica, Restore},
     };
     let tmp = Temp(
         env::temp_dir()
@@ -982,11 +982,7 @@ pub(crate) fn append_without_member(
     removed: &str,
     other: &str,
 ) {
-    use macaron_core::{
-        backup::{self, Scope},
-        local::Local,
-        storage::ObjectStore,
-    };
+    use macaron_core::{local::Local, repository::Scope, storage::ObjectStore};
     let mut store = Local::open(root).unwrap();
     let scope = Scope {
         dataset: text(&preview["dataset"]),
@@ -1005,7 +1001,10 @@ pub(crate) fn append_without_member(
     );
     let head = store.read_ref(&name).unwrap();
     let mut catalog: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
-    let mut version = backup::versions(&store, &scope).unwrap().pop().unwrap();
+    let mut version = macaron_core::repository::versions(&store, &scope)
+        .unwrap()
+        .pop()
+        .unwrap();
     let mut manifest: Value =
         serde_json::from_slice(&store.get(&version.manifest.key()).unwrap()).unwrap();
     let members = manifest["members"].as_array_mut().unwrap();
@@ -1030,5 +1029,8 @@ pub(crate) fn append_without_member(
     store
         .compare_exchange(&name, Some(head.version), &next.key())
         .unwrap();
-    assert_eq!(backup::skipped(&store, &scope, &version).unwrap(), 0);
+    assert_eq!(
+        macaron_core::repository::skipped(&store, &scope, &version).unwrap(),
+        0
+    );
 }

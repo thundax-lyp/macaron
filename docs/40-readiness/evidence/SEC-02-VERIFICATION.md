@@ -39,7 +39,7 @@
 
 1. 仓库根目录设置空临时 CODEX_HOME。运行 `(cd crates && cargo test --locked -p macaron-core --test redaction --test risk --test segments)`，分别通过 4、6、5 项。
 2. 根目录运行 `pnpm test:rust`，71 项通过，App Server 库、CLI 库和二进制单测及三个包的文档测试均为零项。运行 `pnpm check:repo`，结构、链接、格式及 12 项检查通过。均退出 0。
-3. [取证场景](../../../crates/macaron-core/tests/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-core/src/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
+3. [取证场景](../../../crates/macaron-core/tests/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-core/src/protection/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
 
 ### 逐项实测
 

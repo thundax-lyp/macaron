@@ -2,7 +2,7 @@
 
 按[存储范围](../10-requirements/REQUIREMENTS.md#存储支持范围)，第一阶段正式交付仅覆盖 Local。下文保留 Git 和 S3 的协议与既有调用行为。命令可解析或已有实现不代表该后端已通过验收。
 
-当前开发版支持命令帮助、参数校验和分派。帮助列出可解析的命令和参数，并逐项标注静态检查、限定可用路径或仅支持解析。无参数、`--help` 或 `-h` 显示帮助，`--version` 或 `-V` 可配合 `--json` 查询版本。用法错误退出 2，识别到 `--json` 时返回结构化错误，否则写标准错误流。
+当前开发版支持命令帮助、参数校验和分派。已接通的 CLI 业务通过 [App Server 进程内接口](../../crates/macaron-app-server/src/in_process/mod.rs) 执行。该接口接受受信本机调用方解析后的请求，不能作为浏览器或远程 RPC 的反序列化入口。普通命令不启动 Web 监听器。显式凭证操作使用独立的临时页面。帮助列出可解析的命令和参数，并逐项标注静态检查、限定可用路径或仅支持解析。无参数、`--help` 或 `-h` 显示帮助，`--version` 或 `-V` 可配合 `--json` 查询版本。用法错误退出 2，识别到 `--json` 时返回结构化错误，否则写标准错误流。
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
@@ -41,7 +41,7 @@ Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/Q
 
 同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。命令条目在展示和计算分段字节前移除 `cwd`、`scriptPath` 和操作的 `path`。旧归档可省略 `commandActions`。有该数组时逐项核对 read、listFiles、search、unknown 的原生字段，保留类型、命令、read 的非路径文件名和 search 的查询。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，拼接消息、展示元数据或投影后的条目中残留的带载荷 Base64 数据 URL 会使读取失败。双引号参数内，反斜杠只转义紧随的一个字符，包括制表符、回车和换行。未加引号的参数值中，普通空格与 Unicode 空白均不结束参数值。独立的 `data:` 后即使省略媒体名、只有不含斜杠的名称或名称中有空白，也检查后续参数与载荷。检查混合文本中的相邻 JSON 字符串时允许共用边界引号。嵌套解码累计超过该文本 UTF-8 字节数的 32 倍时拒读。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
-说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
+说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/media/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
 
 Local 默认遮盖路径以 Codex 0.180.0 的有效轮次为准。分页 Fork 的列表父 ID 可为空，按同一线程的稳定读回核对，非空冲突中止。回退后不从父线程或旧快照补轮次。`thread items` 展示 `contextCompaction` 标记和可验证的纯文本 `functionCallOutput`（字符串或仅含 `input_text` 的非空数组）。标记不含压缩正文。工具输出缺少配对依据时单列，不推断调用。二者均不进入问答消息索引。未识别依赖、混合媒体或无法安全遮盖时跳过相关线程。归档保留的扩展字段仍受展示检查限制，展示片段偏移仅适用于投影后的 JSON。
 
@@ -121,7 +121,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 - 追加 `--dry-run` 只预览变更。普通请求退出 1，核对当前设备、数据集与 changes 后，五分钟内在原命令追加 `--confirm <id>=save`。保存退出 0，用 device list 独立读回。cancel 取消并废止本次问题，退出 1。新问题替换旧问题，过期、重放、条件变化或争用时拒绝保存。写入结果不明先读回。来源策略按本机 UUID 与数据集分开保存，不随快照迁移。
 - `macaron sync --dry-run --project <同步ID> --from <设备UUID> --json` 可重复指定项目或来源。省略项目时选择已绑定项目、default 和所选分支的项目。省略来源时仅选择已授权且未排除的其他设备。指定名称时须在可选范围唯一，建议用 ID。显式选择只收窄本次范围。发现设备、项目绑定、快照 ID 和本机离线阅读许可均不授予跨设备同步读取权。
 - data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason 和 projects 说明本次范围。设备发现失败时 sourceReason 为 discoveryIncomplete，待授权列表不可用，仍逐一核对本次已选 UUID，所选分支损坏时返回 sourceUnavailable 并退出 1。actions 逐项列出拟发布 publish、拟引入 restore、观察一致 unchanged、无内容 none 或暂停 pause。未绑定的来源项目即使成员为空也提示 mappingRequired，同名不自动合并。普通项目只改名称或标题时，另列 projectMetadataChanged，changed 统计拟发布和拟引入动作数，threads 只统计会话项。固定选择时，未选项目清单损坏不阻断已确证归属的独立会话。本轮实时归属重复、复核变化或无法排除移动时，对同一会话仅提示一次 ownershipUnknown，不输出未经确认的目标，选中损坏项目仍报读取失败。已绑定和未绑定项目均核对本机恢复关联，兼容旧版数组与 v2 对象，按会话核对同库与独立包的归属文件、连续登记、接收清单身份和回执。记录损坏或准备回执不一致时读取失败。可核实归属的故障不阻断独立会话。无本机共同版本时，关联或无法确认均暂停。不重建版本链、判定恢复资格、修复登记或打开外部副本。仅有恢复记录的来源逻辑会话与新原生目标均提示 dependencyReview，不沿关联自动读取副本。附件列表不完整时也暂停。跨项目移动只生成一个暂停项，仅选任意一端且确认移动时提示 moveNeedsBoth，两端都选时提示 moveReview。独立项目继续比较。同项目某一来源已归档或采集不完整时仍核实其他所选来源，保留各自的暂停和读取失败原因。缺共同版本、仅供查询、附件待复核、分支分歧或仅有备份而本机缺失时暂停，不推断删除。已有本机批次的采集来源指纹不匹配时返回 sourceMismatch，拒绝采集并退出 1。读取失败退出 1，不按空分支处理。退出 0 仅表示预演完成，需核对 skipped 和暂停原因。complete=false、enumeration=unknown，不保证枚举完整。预演不保存授权、发布或推进基线，正式执行重新核实范围和差异。
-- [Policy](../../crates/macaron-core/src/backup/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
+- [Policy](../../crates/macaron-core/src/sync/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
 - `restore --candidates --dry-run [--project <同步ID>]... [--from <设备UUID>]... [--json]` 只读汇总明文 Local 的恢复候选。未限定时含本机已有发布和已授权未排除的设备。可用唯一名称，重复设备按 UUID 合并。用 `--snapshot <项目快照或批次ID>` 替代来源列表时只查指定范围，允许已授权但已排除的来源。撤权后拒绝。无映射、确认或写入。
 - data.snapshots 标明项目、来源和快照。data.projects 按 projectId 列出 threads，各 threadId 的 versions 逐版列出 locations，多个版本标记 choiceRequired。不返回标题、正文或内容摘要哈希。略过归档项目和已归档会话。部分采集时继续列出已独立核实的完整原文，不披露缺失成员身份。data.skipped 仅列获准清单内的跳过项，含 threadId、location 和 reason。maskedOnly 表示该处只有遮盖版，unreadable 表示成员无法读回，unverifiedOriginal 表示原文证明不足。跳过项不参与判同或选主。有采集缺口或上述跳过项时 complete=false，CLI 退出 1。来源不可核实则拒绝整次请求。默认预览仅在业务版本相同且相邻原文成员已读回核实时采用该成员，其他成员逐项检查当前快照。固定批次保留批次级采集缺口，即使已覆盖项目均可读也返回 complete=false。单独固定项目快照时只核对该版本。complete 仅指所选已发布清单，不保证原生枚举完整。预览不选主或推进基线。
 
@@ -171,12 +171,17 @@ RestorePreview 按 results 分页，data 中的计数覆盖整个计划。沿用
 | 调用方 | 入口 | 约定 |
 |---|---|---|
 | Skill、脚本 | 原生 CLI | 采用版本化 JSON 与退出状态。未完成或待用户处理不能报告成功 |
-| App、Web | Sync App Server | JSON-RPC，服务校验授权，Core 执行业务操作 |
+| CLI | Sync App Server | 进程内调用，共用应用授权、任务与结果语义 |
+| Desktop 页面 | Desktop 主进程服务 | 在 Electron 应用内通过受控 IPC 请求桌面操作 |
+| Desktop 主进程服务 | Sync App Server | 经私有连接调用 JSON-RPC |
+| Web 页面 | Web Server | 同源加载页面，通过 Web API 提交请求并接收任务通知 |
+| Web Server | Sync App Server | 校验浏览器访问后在进程内转交请求，保留调用方和授权范围 |
+| Sync App Server | Sync Core | 调用 [Core 用例](../00-governance/ARCHITECTURE.md#core-内部布局)，由 Core 复核操作权限与数据边界，返回业务结果 |
 | Core 的 Codex Provider | 仅官方 Codex App Server JSON-RPC | 连接已授权宿主或自启官方服务，与 Macaron Sync App Server 区分，接口按版本协商 |
 
 ### Sync App Server 业务契约
 
-App 和 Web 通过同一 JSON-RPC 契约访问 Core，允许独立客户端直接调用，无需启动图形界面。CLI 和 RPC 共享业务参数、默认值、范围校验与逐项结果语义。命令行拼写、标准流与进程退出值仅属于 CLI。下表按业务能力组织，不规定方法数量、名称或传输字段。
+Web Server 定义浏览器可用的 API 和授权范围，不向浏览器透传任意 RPC 方法。Desktop 可提供额外的本机操作。两端支持的同一业务操作遵循相同的授权与结果语义。独立客户端可经授权直接调用 Sync App Server，无需启动图形界面。CLI 和 RPC 共享业务参数、默认值、范围校验与逐项结果语义。命令行拼写、标准流与进程退出值仅属于 CLI。下表按业务能力组织，不规定方法数量、名称或传输字段。
 
 | 能力 | 输入与操作 | 可观察结果与限制 |
 |---|---|---|
@@ -240,7 +245,7 @@ Core 依据同一逻辑 ID 的完整归档、已验证的续聊映射和稳定 R
 
 ## CLI 命令树
 
-以下是首版目标契约。命令叶节点共 23 个。Rust CLI 直接调用 Core，普通命令无须启动服务。方括号表示可选，省略号表示可重复，尖括号内容须替换为实际值。
+以下是首版目标契约。命令叶节点共 23 个。Rust CLI 调用进程内 Sync App Server，普通命令无须启动独立服务进程。方括号表示可选，省略号表示可重复，尖括号内容须替换为实际值。
 
 ```text
 macaron
@@ -295,7 +300,7 @@ macaron
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
 | `setup --credentials` | 仅开启存储服务凭证页面。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |
-| `server [--port <1..65535>]` | 启动前台本机 Web 和 JSON-RPC，默认动态端口，仅环回监听。进程退出即停止，不接受业务确认参数 |
+| `server [--port <1..65535>]` | 目标为启动前台 Web Server，进程内调用 Sync App Server，开发版仅支持参数解析。默认动态端口，仅环回监听。进程退出即停止，不接受业务确认参数 |
 
 参数化 setup 支持 --dry-run 与 --confirm。--credentials 与预览、业务确认及非交互模式互斥。首次配置须给出完整目标，更新偏好沿用既有绑定。拒绝凭证参数、含认证信息或签名的 URL。凭证页面按目标隔离凭证引用，切换目标必须重新核验。无人值守不能请求向导或凭证页。
 
@@ -533,7 +538,7 @@ CLI 将 `--since`、`--until` 解析为 UTC 区间 [since, until)。纯日期使
 
 按[任务完成规则](../10-requirements/REQUIREMENTS.md#任务完成与仅供查询的副本)分别报告发布、接收和仅供查询的限制。仅需发布且已验证遮盖副本时成功。必要接收被跳过时整次未完成，保留逐项成果。相同目标、版本和策略去重告警，仍返回限制。最近结果按设备与数据集隔离，和成功时间分别读取。
 
-Sync Core 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Core 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
+Sync Core 经 Sync App Server 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Core 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
 
 ```json
 {

@@ -159,8 +159,8 @@ fn project_plan() {
     // entries unchanged. A scan carried across the RPC would miss this.
     {
         use macaron_core::{
-            backup::restore::{Replica, Restore},
             provider::Client,
+            restore::{Replica, Restore},
         };
         let restore = Restore {
             from_default: true,
@@ -338,10 +338,7 @@ fn project_plan() {
     mode(object, 0o600);
     // Same intact source, independent target. The restricted member is a
     // verified original, so only the trusted scope can explain this refusal.
-    use macaron_core::{
-        backup::{restore::ProjectRestore, Scope},
-        provider::Client,
-    };
+    use macaron_core::{backup::Scope, provider::Client, restore::ProjectRestore};
     let (c, server, third, _) = Machine::new(&tmp.0.join("restricted"));
     drop(server);
     c.configure(&a.store);

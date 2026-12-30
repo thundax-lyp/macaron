@@ -1,8 +1,14 @@
 #![cfg(any(target_os = "macos", target_os = "linux", windows))]
-use credentials::operate;
-#[allow(dead_code)]
-#[path = "../src/setup/credentials.rs"]
-mod credentials;
+use macaron_app_server::in_process::credentials;
+fn operate(
+    task: Maintenance<'_>,
+    ttl: Duration,
+    show: impl FnOnce(&str, &str, &str) -> bool,
+) -> Result<bool> {
+    credentials::operate(task, |id, label, restricted| {
+        macaron_web_server::handoff::exchange(id, label, restricted, ttl, show)
+    })
+}
 use macaron_core::credential::*;
 use std::{
     cell::RefCell,

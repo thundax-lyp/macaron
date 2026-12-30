@@ -1,6 +1,7 @@
 //! Explicit project selection or dynamic authorized scope. Locks cover fresh capture, review and CAS.
 //! A binding alone never starts collection or authorizes external file reads.
-use super::{sources::first::Check, *};
+use super::{sources::Check, *};
+use crate::repository::verification::{verify, verify_members};
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
     capture::Gap as CaptureGap,
@@ -17,7 +18,7 @@ mod batch;
 mod joined;
 mod uploads;
 
-pub(super) fn source_tag(
+pub(crate) fn source_tag(
     key: &[u8; 32],
     dataset: &str,
     device: Uuid,
@@ -29,7 +30,7 @@ pub(super) fn source_tag(
     ))
 }
 
-pub(super) fn move_key(key: &[u8; 32], thread: &str) -> String {
+pub(crate) fn move_key(key: &[u8; 32], thread: &str) -> String {
     tag(key, thread.as_bytes())
         .map(|b| format!("{b:02x}"))
         .concat()
@@ -151,7 +152,7 @@ impl Selection<'_> {
             },
         )
     }
-    pub(super) fn sync<T: Transport>(
+    pub(crate) fn sync<T: Transport>(
         &self,
         check: &Check,
         connect: impl FnOnce() -> Option<Client<T>>,
@@ -994,31 +995,6 @@ impl Selection<'_> {
         }
         Some(report)
     }
-}
-
-pub(super) fn verify(store: &Local, scope: &Scope, v: &VersionRef) -> Option<(usize, usize)> {
-    verify_members(store, v, &load(store, scope, v).ok()?.members, |_, _| {})
-}
-
-fn verify_members(
-    store: &Local,
-    v: &VersionRef,
-    members: &[Member],
-    mut visit: impl FnMut(&Member, usize),
-) -> Option<(usize, usize)> {
-    let mut restricted = 0;
-    let mut total = 0usize;
-    for member in members {
-        // Business comparison omits root redactions. The receipt includes them.
-        let copy =
-            crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot))
-                .ok()?;
-        let query_only = copy.masked_count() > 0;
-        visit(member, copy.masked_count());
-        restricted += usize::from(query_only);
-        total = total.checked_add(copy.masked_count())?;
-    }
-    Some((total, restricted))
 }
 
 // Each explicitly failed pre-CAS attempt keeps its immutable seal. Follow

@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
-use std::collections::BTreeMap;
+use crate::Request;
+use macaron_app_server::in_process::{external_source, search_time as instant};
 
 // Leaf name, positional usage and allowed options. Shared by help and validation.
 type Leaf = (&'static str, &'static str, &'static str);
@@ -30,16 +30,6 @@ const TREE: &[Leaf] = &[
     ("thread items", "<thread-id> <turn-id>", "source snapshot from revision asset limit cursor"),
 ];
 
-#[derive(Default)]
-pub struct Request<'a> {
-    pub since: Option<DateTime<Utc>>,
-    pub until: Option<DateTime<Utc>>,
-    pub command: &'static str,
-    pub positional: Vec<&'a str>,
-    pub options: BTreeMap<&'a str, Vec<&'a str>>,
-    pub mappings: BTreeMap<(&'a str, Option<&'a str>), &'a str>,
-}
-
 fn valid(s: &str) -> bool {
     !s.trim().is_empty() && !s.starts_with('-')
 }
@@ -55,8 +45,6 @@ fn uuid(s: &str) -> bool {
             _ => c.is_ascii_hexdigit(),
         })
 }
-
-use macaron_core::backup::history::search_time as instant;
 
 fn authority_ok(rest: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or_default();
@@ -77,48 +65,6 @@ fn authority_ok(rest: &str) -> bool {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
-// Resolve existing ancestors even when the requested archive does not exist.
-// Inspect path metadata only. Core must recheck identity when opening the file.
-fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::path::Component;
-    let mut result = std::path::PathBuf::new();
-    for part in std::path::absolute(path).ok()?.components() {
-        match part {
-            Component::ParentDir => {
-                result.pop();
-            }
-            Component::Normal(name) => {
-                result.push(name);
-                match result.symlink_metadata() {
-                    Ok(_) => result = result.canonicalize().ok()?,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(_) => return None,
-                }
-            }
-            _ => result.push(part),
-        }
-    }
-    Some(result)
-}
-
-pub(crate) fn external_source(value: &str) -> Option<bool> {
-    let path = std::path::Path::new(value);
-    let internal = |p: &std::path::Path| p.components().any(|c| c.as_os_str() == ".codex");
-    if internal(path) {
-        return Some(false);
-    }
-    let source = resolved(path)?;
-    if internal(&source) || source.is_dir() {
-        return Some(false);
-    }
-    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()) {
-        if source.starts_with(resolved(std::path::Path::new(&home))?) {
-            return Some(false);
-        }
-    }
-    Some(true)
-}
-
 fn value_ok(key: &str, value: &str) -> bool {
     match key {
         "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
@@ -164,102 +110,100 @@ fn value_ok(key: &str, value: &str) -> bool {
     }
 }
 
-impl Request<'_> {
-    fn consistent(&self) -> bool {
-        let opts = &self.options;
-        let has = |k: &str| opts.contains_key(k);
-        let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
-        if self.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
-            return false;
-        }
-        if has("candidates")
-            && (!has("dry-run")
-                || !self.mappings.is_empty()
-                || self.options.keys().any(|k| {
-                    !matches!(
-                        *k,
-                        "candidates"
-                            | "dry-run"
-                            | "json"
-                            | "project"
-                            | "from"
-                            | "snapshot"
-                            | "non-interactive"
-                    )
-                }))
-        {
-            return false;
-        }
-        if !exclusive("project thread")
-            || has("replica")
-                && !has("snapshot")
-                && (self.command != "restore" || has("thread") || has("source"))
-            || !exclusive("source snapshot from")
-            || (has("confirm") && (has("dry-run") || has("non-interactive")))
-            || (has("asset") && (has("cursor") || has("limit")))
-        {
-            return false;
-        }
-        if has("allow-image")
-            && !matches!(self.command, "project archive" | "project unarchive")
-            && (opts.get("project").is_none_or(|v| v.len() != 1)
-                || opts.get("redaction").is_none_or(|v| v != &["original"])
-                || has("offline-read")
-                || has("output")
-                || has("dry-run"))
-        {
-            return false;
-        }
-        if has("offline-read") {
-            return opts.get("project").is_some_and(|v| v.len() == 1)
-                && !has("dry-run")
-                && !has("redaction")
-                && !has("output")
-                && opts.get("confirm").is_none_or(|v| v.len() == 1);
-        }
-        if self.command != "setup" {
-            return true;
-        }
-        let (required, allowed) = match opts.get("storage").map(|v| v[0]) {
-            None => ("", ""),
-            Some("local") => ("path", "path"),
-            Some("git") => ("repository", "repository branch"),
-            Some("s3") => ("bucket region", "bucket region endpoint prefix"),
-            _ => return false,
-        };
-        let connection = |k: &str| k == "storage" || allowed.split_whitespace().any(|v| v == k);
-        if !required.split_whitespace().all(has)
-            || "path repository branch bucket region endpoint prefix"
-                .split_whitespace()
-                .any(|k| has(k) && !connection(k))
-        {
-            return false;
-        }
-        if has("credentials") {
-            return opts
-                .keys()
-                .all(|k| matches!(*k, "credentials" | "json") || connection(k));
-        }
-        if opts
-            .keys()
-            .all(|k| matches!(*k, "json" | "non-interactive" | "dry-run" | "confirm"))
-        {
-            return !has("dry-run") && !has("confirm") && (!has("non-interactive") || has("json"));
-        }
-        [
-            ("authorize-device", "revoke-device"),
-            ("exclude-device", "include-device"),
-        ]
-        .iter()
-        .all(|(a, b)| {
-            !opts.get(a).into_iter().flatten().any(|x| {
-                opts.get(b)
-                    .into_iter()
-                    .flatten()
-                    .any(|y| x.eq_ignore_ascii_case(y))
-            })
-        })
+fn consistent(req: &Request<'_>) -> bool {
+    let opts = &req.options;
+    let has = |k: &str| opts.contains_key(k);
+    let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
+    if req.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
+        return false;
     }
+    if has("candidates")
+        && (!has("dry-run")
+            || !req.mappings.is_empty()
+            || req.options.keys().any(|k| {
+                !matches!(
+                    *k,
+                    "candidates"
+                        | "dry-run"
+                        | "json"
+                        | "project"
+                        | "from"
+                        | "snapshot"
+                        | "non-interactive"
+                )
+            }))
+    {
+        return false;
+    }
+    if !exclusive("project thread")
+        || has("replica")
+            && !has("snapshot")
+            && (req.command != "restore" || has("thread") || has("source"))
+        || !exclusive("source snapshot from")
+        || (has("confirm") && (has("dry-run") || has("non-interactive")))
+        || (has("asset") && (has("cursor") || has("limit")))
+    {
+        return false;
+    }
+    if has("allow-image")
+        && !matches!(req.command, "project archive" | "project unarchive")
+        && (opts.get("project").is_none_or(|v| v.len() != 1)
+            || opts.get("redaction").is_none_or(|v| v != &["original"])
+            || has("offline-read")
+            || has("output")
+            || has("dry-run"))
+    {
+        return false;
+    }
+    if has("offline-read") {
+        return opts.get("project").is_some_and(|v| v.len() == 1)
+            && !has("dry-run")
+            && !has("redaction")
+            && !has("output")
+            && opts.get("confirm").is_none_or(|v| v.len() == 1);
+    }
+    if req.command != "setup" {
+        return true;
+    }
+    let (required, allowed) = match opts.get("storage").map(|v| v[0]) {
+        None => ("", ""),
+        Some("local") => ("path", "path"),
+        Some("git") => ("repository", "repository branch"),
+        Some("s3") => ("bucket region", "bucket region endpoint prefix"),
+        _ => return false,
+    };
+    let connection = |k: &str| k == "storage" || allowed.split_whitespace().any(|v| v == k);
+    if !required.split_whitespace().all(has)
+        || "path repository branch bucket region endpoint prefix"
+            .split_whitespace()
+            .any(|k| has(k) && !connection(k))
+    {
+        return false;
+    }
+    if has("credentials") {
+        return opts
+            .keys()
+            .all(|k| matches!(*k, "credentials" | "json") || connection(k));
+    }
+    if opts
+        .keys()
+        .all(|k| matches!(*k, "json" | "non-interactive" | "dry-run" | "confirm"))
+    {
+        return !has("dry-run") && !has("confirm") && (!has("non-interactive") || has("json"));
+    }
+    [
+        ("authorize-device", "revoke-device"),
+        ("exclude-device", "include-device"),
+    ]
+    .iter()
+    .all(|(a, b)| {
+        !opts.get(a).into_iter().flatten().any(|x| {
+            opts.get(b)
+                .into_iter()
+                .flatten()
+                .any(|y| x.eq_ignore_ascii_case(y))
+        })
+    })
 }
 
 fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Request<'a>> {
@@ -367,7 +311,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
     } else {
         n == usage.split_whitespace().count()
     };
-    (arity && req.consistent()).then_some(req)
+    (arity && consistent(&req)).then_some(req)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -504,7 +448,7 @@ pub fn run(args: &[&str], dispatch: impl FnOnce(Request<'_>) -> Result<(), &'sta
                 env!("CARGO_PKG_VERSION")
             )
         } else {
-            println!("{}", macaron_core::version_line("macaron").unwrap())
+            println!("{}", concat!("macaron ", env!("CARGO_PKG_VERSION")))
         }
         return 0;
     }

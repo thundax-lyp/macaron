@@ -18,7 +18,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 基线 e44ec1c，CFG-02-01～04，TEST-01、02、37、38 的服务层补证，未执行完整 RPC 主测 |
-| 被测交付物 | 4aaa0a851e70049881893bd1e964073034f02a7f 的 [CredentialPage](../../../crates/macaron-app-server/src/credential.rs) 和[集成用例](../../../crates/macaron-app-server/tests/credential.rs) |
+| 被测交付物 | 4aaa0a851e70049881893bd1e964073034f02a7f 的 [CredentialPage](../../../crates/macaron-web-server/src/credential.rs) 和[集成用例](../../../crates/macaron-web-server/tests/credential.rs) |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，锁定依赖 |
 | 隔离与样本 | 临时 CODEX_HOME，IPv4 环回动态端口，单个合成输入、目标 A 和反例 B。可信交接由内存闭包模拟，无外部存储或原生会话 |
 | 独立对照 | 测试端持有原绑定标记和调用计数，起始为原值和 0。独立 Web 通过另一端口读取首页 |

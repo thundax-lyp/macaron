@@ -668,7 +668,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; fin
 
 ### 首发槽位与适用边界
 
-静态复核曾提出“库里只有设备专属意图和封口时新加入被拒”。核对 [Local 初始化与对象寻址](../../../crates/macaron-core/src/local.rs) 和 [设备槽位选择](../../../crates/macaron-core/src/backup/formal/joined.rs) 的全部调用后，保留该拒写条件。
+静态复核曾提出“库里只有设备专属意图和封口时新加入被拒”。核对 [Local 初始化与对象寻址](../../../crates/macaron-core/src/storage/local.rs) 和 [设备槽位选择](../../../crates/macaron-core/src/backup/formal/joined.rs) 的全部调用后，保留该拒写条件。
 
 - 设备引用从首发起就有设备名。意图和封口的命名规则不同。新开 Local 的 branch 为空，首发前没有设备引用，`refs.is_empty()` 直接返回，未调用 `select_branch`。因此初始 A 始终使用全局意图和封口，即使使用修复后的 CLI 初始化也一样。
 - 只有 joined.rs 调用 `select_branch`。其中已有本机引用的分支仅重选已存在的专属槽位。新加入的分支必须先证明全局封口与一个有效设备首版匹配，且逐一验证其余已发布设备的专属封口。两条路径均不会把 A 的全局槽位迁移成专属槽位或移除 A 引用。

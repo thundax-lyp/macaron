@@ -182,7 +182,7 @@ importers:
         specifier: 22.20.8
         version: 22.20.8
 
-  packages/macaron-app:
+  packages/macaron-desktop:
     devDependencies:
       '@types/node':
         specifier: ^22.20.8

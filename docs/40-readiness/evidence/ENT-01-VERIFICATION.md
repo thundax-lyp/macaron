@@ -86,7 +86,7 @@ ENT-01-03（TEST-01）客户端补证。被测代码与矩阵版本 `702736ef555
 
 ## 7. 2026-12-24 K13 本机服务
 
-ENT-01-03（TEST-01）服务层补证。Darwin arm64，Rust 1.99.1，pnpm 12.15.0，httparse 1.10.1、getrandom 0.4.4。被测提交 `b7ab7db` 已合入 #12 的 Core 依赖，`6594a26afa8ed8c212985e3eba86833050e665d0` 再合入 #13，Rust 树不变。两次均在临时 CODEX_HOME 下运行[服务样本](../../../crates/macaron-app-server/tests/web.rs)，仅使用进程内计数器、动态端口、匿名管道与测试子进程，无真实会话和存储。
+ENT-01-03（TEST-01）服务层补证。Darwin arm64，Rust 1.99.1，pnpm 12.15.0，httparse 1.10.1、getrandom 0.4.4。被测提交 `b7ab7db` 已合入 #12 的 Core 依赖，`6594a26afa8ed8c212985e3eba86833050e665d0` 再合入 #13，Rust 树不变。两次均在临时 CODEX_HOME 下运行[服务样本](../../../crates/macaron-web-server/tests/web.rs)，仅使用进程内计数器、动态端口、匿名管道与测试子进程，无真实会话和存储。
 
 两次均在 crates 运行 `cargo test --locked -p macaron-app-server --test web`，各 5 通过、0 失败。根目录 `pnpm check:repo` 各 12/12，`pnpm check:rust` 和 `pnpm build:rust` 成功，`pnpm test:rust` 各 38 通过、0 失败、1 忽略（K10 宿主专用样本），7 个单元或文档目标为零测试。
 

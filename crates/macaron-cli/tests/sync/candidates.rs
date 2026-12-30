@@ -1,13 +1,13 @@
 use super::authorization::*;
 use super::*;
 use macaron_app_server::local::data::Access;
-use macaron_core::backup::sources::Policy;
+use macaron_core::sync::sources::Policy;
 use macaron_core::{
     backup,
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
     local::Local,
-    review_a::Decision,
+    review::Decision,
 };
 const METHOD: &str = "RestoreCandidates";
 fn copy_objects(src: &Path, dst: &Path) {
@@ -269,7 +269,7 @@ fn versions() {
     assert!(before == macaron_state(config(&a), false));
     assert!(objects == files(&a.store));
     // Same partial snapshot must not establish equivalence for #91.
-    use backup::history::{search_snapshots, SearchSnapshot};
+    use macaron_core::query::{search_snapshots, SearchSnapshot};
     let store = Local::open(&a.store).unwrap();
     let scope = backup::Scope {
         dataset: policy.dataset(),
@@ -278,9 +278,10 @@ fn versions() {
         native_project: text(&p),
         threads: &["a", "b"],
     };
-    let view = backup::published::Published::new(&store, scope, &["a", "b"], &|| true);
+    let view =
+        macaron_core::repository::published::Published::new(&store, scope, &["a", "b"], &|| true);
     let history = search_snapshots(
-        &backup::history::Request {
+        &macaron_core::query::Request {
             positional: &["QRY_SECRET"],
             options: &Default::default(),
             since: None,

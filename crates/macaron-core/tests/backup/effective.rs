@@ -232,7 +232,7 @@ fn reject_unverified_entries_before_publication() {
 
 #[test]
 fn display_only_verified_items() {
-    use macaron_core::backup::history::{fragment, project_record};
+    use macaron_core::query::{fragment, project_record};
     for (i, entry) in ENTRIES.iter().enumerate() {
         let mut record = macaron_core::objects::Record {
             event: serde_json::from_str(entry).unwrap(),

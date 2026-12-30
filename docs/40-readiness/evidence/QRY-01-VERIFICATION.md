@@ -22,7 +22,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | QRY-01-02、TEST-26，主测 RPC，本轮仅 Core |
-| 被测交付物 | 主线 3b0622a 合入 d232eba 所在分支后的 2073b10，[reader](../../../crates/macaron-core/src/reader.rs) |
+| 被测交付物 | 主线 3b0622a 合入 d232eba 所在分支后的 2073b10，[reader](../../../crates/macaron-core/src/query/reader.rs) |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，Local |
 | 原生接入 | 无宿主、RPC 或网络调用，未关闭系统网络 |
 | 隔离与样本 | 临时 CODEX_HOME 与独立随机目录，合成 old、new 各 9 条，另有缺段、缺索引和遮盖样本 |

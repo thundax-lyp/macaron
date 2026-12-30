@@ -52,9 +52,10 @@
 | 变更范围 | Rust | TypeScript |
 | --- | --- | --- |
 | 仅文档、AGENTS、PR 模板、仓库技能 Markdown 和 agents/openai.yaml | 跳过 | 跳过 |
-| macaron-core | Core、CLI、App Server | 启动器、App、Web |
+| macaron-core | Core、App Server、Web Server、CLI | 启动器、Desktop、Web |
 | macaron-cli | CLI | 启动器 |
-| macaron-app-server | App Server | App、Web |
+| macaron-app-server | App Server、Web Server、CLI | 启动器、Desktop、Web |
+| macaron-web-server | Web Server、CLI | 启动器、Web |
 | packages 下已登记包的源码或测试 | 跳过 | 对应包及 pnpm 工作区下游 |
 | 模块清单、共享配置、插件、交付、CI、未知或空差异、首次推送、手动运行 | 全量 | 全量 |
 

@@ -528,7 +528,7 @@ fn bind_local() {
         select(
             &home,
             &source,
-            macaron_cli::archive::key,
+            macaron_core::setup::comparison_key,
             Selection {
                 project: &project,
                 sync: Some(sync),

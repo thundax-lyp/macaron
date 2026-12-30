@@ -7,11 +7,11 @@ license.workspace = true
 
 [dependencies]
 macaron-core = { path = "../macaron-core" }
-httparse = "1"
+chrono = "0.4.46"
+uuid = { version = "1", features = ["v4"] }
 getrandom = "0.4"
-
-[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = {version="1", features=["raw_value"]}
+serde_json = { version = "1", features = ["raw_value"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

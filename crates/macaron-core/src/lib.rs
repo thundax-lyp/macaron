@@ -1,27 +1,39 @@
-//! Macaron Session Sync domain and storage boundary.
+//! Macaron use cases, domain rules and persistence adapters.
 
-pub mod assets;
 pub mod backup;
-pub mod binding;
-pub mod capture;
+pub mod config;
 pub mod contracts;
-pub mod identity;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod credential;
 pub mod journal;
-pub mod lineage;
-pub mod local;
-pub mod media_a;
-pub mod media_preview;
-pub mod media_restore;
-pub mod objects;
-pub mod preferences_a;
+pub mod media;
+pub mod project;
+pub mod protection;
 pub mod provider;
-pub mod reader;
-pub mod redaction;
-pub mod review_a;
-pub mod risk;
-pub mod segments;
+pub mod query;
+pub mod repository;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod restore;
+pub mod session;
+pub mod snapshot;
 pub mod storage;
-pub mod versions_a;
+pub mod sync;
+
+pub use config::identity;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use config::setup;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use credential::vault;
+pub use media::{assets, preview as media_preview, restore as media_restore};
+pub use project::binding;
+pub use protection::{redaction, review, risk};
+pub use provider::capture;
+pub use query::reader;
+pub use snapshot::{objects, portable, segments, versions};
+pub use storage::local;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use storage::{git, remote, s3};
+pub use sync::{lineage, preferences};
 
 /// Format a component's version line using the shared workspace version.
 pub fn version_line(component: &str) -> Option<String> {
@@ -30,20 +42,6 @@ pub fn version_line(component: &str) -> Option<String> {
     }
     Some(format!("{component} {}", env!("CARGO_PKG_VERSION")))
 }
-
-pub mod portable;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod setup;
-
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod credential;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod git;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod remote;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod s3;
-pub mod vault;
 
 #[cfg(test)]
 mod wire_tests;
