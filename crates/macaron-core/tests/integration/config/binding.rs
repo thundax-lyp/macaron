@@ -1,33 +1,10 @@
-#![cfg(any(unix, windows))]
+use super::Temp;
 use macaron_core::{
     binding::{Candidate, Choice::*, Failure, Policy::*, Root, Settings},
-    identity::Device,
-    local::Local,
     storage::Error,
 };
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 use uuid::Uuid;
-
-struct Temp(PathBuf);
-impl Temp {
-    fn new() -> Self {
-        let path = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string());
-        fs::create_dir(&path).unwrap();
-        Device::initialize_with(Local::open(&path).unwrap(), || Some("local".into())).unwrap();
-        Self(path)
-    }
-    fn open<'a>(&self, grants: &'a [Candidate]) -> Settings<'a> {
-        Settings::open(&self.0, "dataset", grants).unwrap()
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
-}
 fn root(sync_id: &str) -> Root<'_> {
     Root {
         sync_id,

@@ -45,6 +45,8 @@
 
 ## CI 检查
 
+Rust 作业按[本地与 CI 测试分层](VERIFICATION-RULES.md#本地与-ci-测试分层)执行默认回归。
+
 [Checks 工作流](../../.github/workflows/checks.yml) 保留唯一必需门禁 `check`。`scope` 判定范围，`repository` 并行执行冻结安装、仓库与格式检查。范围确定后，`rust` 和 `typescript` 可并行执行。门禁始终核对四个作业结果，仅允许明确未选中的语言作业跳过。失败、取消、缺少范围或意外跳过均不放行。PR 新建、更新提交、重开、编辑及转为待审时验证新增提交、PR 标题和模板正文。五个二级标题下均须填入内容，HTML 注释不算正文。可用 `pnpm check:pr --pr event.json` 在本地读取含 pull_request.title 和 pull_request.body 的事件文件。推送到 main 时检查新增提交。手动运行只执行全量工程检查。
 
 [路径分流](../../scripts/checks/ci-scope.mjs) 对 PR 使用目标提交与测试合并结果的差异，重命名同时考虑旧路径和新路径。多路径按模块取并集，沿依赖关系覆盖下游。新增模块或改变依赖时同步更新分流映射。

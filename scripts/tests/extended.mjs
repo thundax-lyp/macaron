@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
 const args = process.argv.slice(2);
+const searchBoundary = 'access::search_crosses_100_once_per_page_and_rechecks_grant';
 const listOnly = args.includes('--list');
 const requested = new Set();
 let backend;
@@ -50,8 +51,8 @@ function group(name) {
 function run(bin, args, cwd) {
     return spawnSync(bin, args, { env, cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
-function cargo(args) {
-    const r = run('cargo', [...args, '--locked', '--release', '--message-format=json'], 'crates');
+function cargo(args, profile = ['--release']) {
+    const r = run('cargo', [...args, '--locked', ...profile, '--message-format=json'], 'crates');
     if (r.status !== 0) throw Error(r.error?.message ?? r.stderr + ' Cargo build failed');
     return r.stdout
         .trim()
@@ -79,6 +80,7 @@ function execute(name, artifact) {
     else if (
         !['macaron_core', 'parent', 'credential_handoff'].includes(target) &&
         name !== 'git::setup_rechecks_before_writing' &&
+        name !== searchBoundary &&
         name !== linuxOnly &&
         name !== 'publication::reopen'
     )
@@ -123,7 +125,16 @@ function execute(name, artifact) {
         Date.now() - start,
     );
 }
-try {
+function runExtended() {
+    // The local Rust gate has already built this debug target. Keep exact-result checks.
+    if (args.length === 1 && args[0] === '--precommit') {
+        const target = cargo(
+            ['test', '-p', 'macaron-core', '--test', 'backup', '--no-run'],
+            [],
+        ).find((a) => a.profile.test && a.target.name === 'backup');
+        if (!target) throw Error('未找到 Core backup 测试程序');
+        return execute(searchBoundary, target);
+    }
     const cli = cargo(['build', '-p', 'macaron-cli', '--bin', 'macaron']).find(
         (a) => a.target.name === 'macaron',
     );
@@ -186,6 +197,9 @@ try {
     }
     if ([...all].some((name) => selected(name) && !results.has(name)))
         throw Error('专项用例发现不完整');
+}
+try {
+    runExtended();
 } finally {
     rmSync(scratch, { recursive: true, force: true });
 }

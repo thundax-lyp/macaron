@@ -39,7 +39,7 @@
 
 1. 仓库根目录设置空临时 CODEX_HOME。运行 `(cd crates && cargo test --locked -p macaron-core --test redaction --test risk --test segments)`，分别通过 4、6、5 项。
 2. 根目录运行 `pnpm test:rust`，71 项通过，App Server 库、CLI 库和二进制单测及三个包的文档测试均为零项。运行 `pnpm check:repo`，结构、链接、格式及 12 项检查通过。均退出 0。
-3. [取证场景](../../../crates/macaron-core/tests/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-core/src/protection/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
+3. [取证场景](../../../crates/macaron-core/tests/domain/protection/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-core/src/protection/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
 
 ### 逐项实测
 
@@ -75,7 +75,7 @@
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
 | SEC-02-01 | 正反向 | 保存前仍须验证投影和段 | 首轮 8 组各两次，9 处遮盖，B 两处，独立项 0 处，失败两项，结果一致 | 局部通过 | 首轮同名测试 |
-| SEC-02-03 | 反向 | 缺段阻断，缺查询索引保留历史和限制 | 缺段返回 Integrity，补齐历史段后报告降级段 0、1、2，首条消息仍为遮盖文本，候选检查返回 QueryOnly | 模拟通过 | [reopen_and_retry_never_inject](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-03 | 反向 | 缺段阻断，缺查询索引保留历史和限制 | 缺段返回 Integrity，补齐历史段后报告降级段 0、1、2，首条消息仍为遮盖文本，候选检查返回 QueryOnly | 模拟通过 | [reopen_and_retry_never_inject](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 
 ### 写入与恢复读回
 
@@ -99,7 +99,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 | 正反向 | 主线新增媒体模块后，原有无附件遮盖与跳过语义不变 | 8 组各 2 次，A 每次 9 处，B 共 2 处，原件和未选项保持不变。残缺块和损坏索引跳过，独立项 0 命中，批次码 1 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 | 正反向 | 主线新增媒体模块后，原有无附件遮盖与跳过语义不变 | 8 组各 2 次，A 每次 9 处，B 共 2 处，原件和未选项保持不变。残缺块和损坏索引跳过，独立项 0 命中，批次码 1 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-03 | 反向 | 降级不改变用途，缺段阻断 | 缺索引报告 3 段降级，仍能读取遮盖记录，缺段返回 Integrity，两次模拟恢复均拒绝 | 模拟通过 | reopen_and_retry_never_inject |
 
 ### 写入与恢复读回
@@ -125,7 +125,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 跨片 | 反向 | 整项跳过，不暴露尾部 | UnsafeRange，无可发布段或消息，批次码 1，另 1 项独立成功 | 局部通过 | [split_hit_does_not_publish_a_suffix](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 跨片 | 反向 | 整项跳过，不暴露尾部 | UnsafeRange，无可发布段或消息，批次码 1，另 1 项独立成功 | 局部通过 | [split_hit_does_not_publish_a_suffix](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-01 默认策略 | 正向 | 单片与同段对照保持有效 | 8 组各 2 次，A 每次 9 处，B 共 2 处，段和投影逐字节一致 | 局部通过 | 同第四节 |
 | SEC-02-03 | 反向 | 重开仍拒绝恢复 | 独立项返回 QueryOnly，原两次模拟重试写入 0 次，缺段阻断，缺索引降级 | 模拟通过 | 同上及 reopen_and_retry_never_inject |
 
@@ -151,7 +151,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 | 正反向 | 遮盖与跳过边界不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片项跳过，独立项保存，批次码 1 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 | 正反向 | 遮盖与跳过边界不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片项跳过，独立项保存，批次码 1 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-03 | 反向 | 降级仍仅供查询 | 缺段阻断，缺索引报告 3 段降级，恢复和重试均拒绝 | 模拟通过 | reopen_and_retry_never_inject |
 
 ### 写入与恢复读回
@@ -177,7 +177,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 越界重叠 | 反向 | 拒绝整项并保留独立项 | UnsafeRange，受影响项无段或投影输出，独立项成功，批次码 1 | 局部通过 | [overlapping_hit_does_not_publish_a_suffix](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 越界重叠 | 反向 | 拒绝整项并保留独立项 | UnsafeRange，受影响项无段或投影输出，独立项成功，批次码 1 | 局部通过 | [overlapping_hit_does_not_publish_a_suffix](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-01 默认与跨片 | 正反向 | 第六节断言不变 | 8 组各两次，A 每次 9 处，B 共 2 处，跨片仍跳过 | 局部通过 | 同第六节 |
 | SEC-02-03 | 反向 | 不注入遮盖副本 | 缺段拒绝，缺索引报告 3 段降级，两次恢复拒绝，写入 0 次，保留 2 轮 | 模拟通过 | reopen_and_retry_never_inject |
 
@@ -203,7 +203,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-03 | 反向 | 遮盖历史仅查询 | 缺段阻断，缺索引报告 3 段降级，模拟恢复两次均拒绝 | 模拟通过 | reopen_and_retry_never_inject |
 
 ### 写入与恢复读回
@@ -228,7 +228,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| SEC-02-01 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/redaction.rs) |
+| SEC-02-01 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
 | SEC-02-03 | 反向 | 遮盖历史仅查询 | 缺段阻断，缺索引报告 3 段降级，模拟恢复两次均拒绝 | 模拟通过 | reopen_and_retry_never_inject |
 
 ### 写入与恢复读回

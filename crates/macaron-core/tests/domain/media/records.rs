@@ -1,125 +1,14 @@
+use crate::media_fixture::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use macaron_core::{
-    assets::{Gap, Position, ReadFailure, Uploads},
-    capture::{History, Verification},
-    local::Local,
+    assets::Gap,
     media::*,
     objects::ObjectRef,
     redaction::{reopen, Defaults, Operation, Skip},
-    segments::{self, Archive, Source},
+    segments,
     storage::{Memory, ObjectStore},
 };
-use serde_json::{json, Value};
-fn png() -> Vec<u8> {
-    let mut buf = std::io::Cursor::new(vec![]);
-    image::RgbImage::new(3, 2)
-        .write_to(&mut buf, image::ImageFormat::Png)
-        .unwrap();
-    buf.into_inner()
-}
-struct Library(bool);
-impl Uploads for Library {
-    fn authorized(&self, p: &Position, path: &str) -> bool {
-        p.thread == "A" && path == "allowed"
-    }
-    fn read(&mut self, _: &Position, path: &str, _: usize) -> Result<Vec<u8>, ReadFailure> {
-        assert_eq!(path, "allowed");
-        if self.0 {
-            Ok(png())
-        } else {
-            Err(ReadFailure::ConfirmedAbsent)
-        }
-    }
-}
-pub fn history(items: Value) -> History {
-    let entries = items
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| json!({"turnId":"t","item":item,"sourceKey":"k"}))
-        .collect();
-    History {
-        raw_entries: None,
-        verification: Verification::BidirectionalPages,
-        archived: Some(false),
-        metadata: json!({"id":"A"}),
-        turns: vec![json!({"id":"t","items":items})],
-        entries: vec![entries],
-    }
-}
-fn user() -> Value {
-    json!({"type":"userMessage","id":"u","content":[{"type":"text","text":"password=ABC"},{"type":"localImage","path":"allowed"}]})
-}
-fn mixed() -> History {
-    let data = STANDARD.encode(png());
-    let url = format!("data:image/png;base64,{data}");
-    let mut u = user();
-    u["content"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"type":"image","url":url}));
-    history(json!([u,{"type":"imageGeneration","id":"g","result":data},
-    {"type":"dynamicToolCall","id":"d","contentItems":[{"type":"inputImage","imageUrl":url}]},
-    {"type":"mcpToolCall","id":"m","result":{"content":[{"type":"image","data":data}]}}]))
-}
-fn put(s: &mut dyn ObjectStore, b: &[u8]) -> ObjectRef {
-    let r = ObjectRef::seal(b);
-    s.put(&r.key(), b).unwrap();
-    r
-}
-fn save(s: &mut dyn ObjectStore, a: &Archive) -> ObjectRef {
-    for b in a.segments.iter().chain(&a.messages) {
-        put(s, b);
-    }
-    put(s, &a.index.bytes().unwrap())
-}
-fn source() -> Source {
-    Source {
-        thread: "A".into(),
-        revision: "r".into(),
-        snapshot: "s".into(),
-    }
-}
-#[test]
-fn offline() {
-    struct Dir(std::path::PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
-    let path = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir(&path).unwrap();
-    let dir = Dir(path);
-    for _ in 0..2 {
-        let mut s = Local::open(&dir.0).unwrap();
-        let a = collect(&mixed(), &mut Library(true), &mut s).unwrap();
-        assert_eq!(a.grants.len(), 5);
-        let root = save(&mut s, &segments::encode(source(), &a.records, 1).unwrap());
-        drop(s);
-        let s = Local::open(&dir.0).unwrap();
-        let mut h = segments::read(&s, &root, &source()).unwrap();
-        assert!(h.degraded.is_empty());
-        assert!(segments::project("A", &h.records[1..2]).bytes.is_empty());
-        for (i, (r, j)) in [(0, 0), (0, 1), (1, 0), (2, 0), (3, 0)]
-            .into_iter()
-            .enumerate()
-        {
-            assert_eq!(read(&s, &h.records[r], j, &a.grants[i]), Ok(png()));
-        }
-        assert_eq!(read(&s, &h.records[0], 1, &a.grants[0]), Err(Gap::Denied));
-        for url in ["invalid", "data:image/png;base64,AAAA"] {
-            h.records[0].event["item"]["content"][2]["url"] = json!(url);
-            assert_eq!(
-                read(&s, &h.records[0], 1, &a.grants[1]),
-                Err(Gap::DigestMismatch)
-            );
-        }
-    }
-}
+use serde_json::json;
 #[test]
 fn gaps() {
     let h = history(json!([

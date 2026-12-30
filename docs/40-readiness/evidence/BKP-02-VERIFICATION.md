@@ -25,7 +25,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | BKP-02-01，TEST-35，Core 引用层，验收矩阵基线 cc572aa3 |
-| 被测交付物 | 473cd32ed02475ea3d5e758a9e905975a14e25b8，提交前相同源码与锁文件，[实现](../../../crates/macaron-core/src/snapshot/objects.rs)与[测试](../../../crates/macaron-core/tests/objects.rs) |
+| 被测交付物 | 473cd32ed02475ea3d5e758a9e905975a14e25b8，提交前相同源码与锁文件，[实现](../../../crates/macaron-core/src/snapshot/objects.rs)与[测试](../../../crates/macaron-core/tests/domain/snapshot/objects.rs) |
 | 环境 | Darwin arm64，rustc 1.99.1，sha2 0.10.9，Node.js 22.23.2，pnpm 12.15.0 |
 | 隔离与样本 | 临时独立 CODEX_HOME，无原生接入。每例新建 Memory。数据集 d、设备 a、快照 s、项目 p、会话 t、修订 r，记录 0 和 1 各一段，各有一份 Message Index，记录 0 引用一份合成媒体 |
 | 独立对照 | 以 Node.js crypto 从叶到根独立重建紧凑 JSON 字节，根 SHA-256 为 13c4af6c152b1cd2a3957b67b2197e21d194763ee1500755dacd86dea1665c79。旧快照 previous 引用空项目 q |
@@ -87,7 +87,7 @@ BKP-02-01（TEST-35）追加[审阅意见](https://github.com/thundax-lyp/macaro
 
 ### 版本与验证条件
 
-- BKP-02-02（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/provider/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/capture.rs)与锁文件。F03 引用层结论沿用第 5 轮。
+- BKP-02-02（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/provider/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/domain/provider/capture.rs)与锁文件。F03 引用层结论沿用第 5 轮。
 - Darwin arm64，rustc 1.99.1，Node.js 22.23.2，pnpm 12.15.0。独立临时 CODEX_HOME，Scripted 传输与 Memory，无真实项目或会话。
 - 本机默认 codex-cli 0.161.0 低于 Provider 最低 0.179.0。以应用附带 codex-cli 0.180.0-alpha.5.1 的 `codex app-server generate-json-schema --experimental --out "$OUT"` 为依据，核对 v2 下 ProjectList、ThreadList、ThreadRead、ThreadTurnsList、ThreadItemsList 的 Params 和 Response。确认 projectId、10 个来源枚举、historyMode、itemsView 和带 turnId、item 的 ThreadListEntry。schema 只说明协议形状。
 - 另以空临时目录同时设置 HOME 和 CODEX_HOME，清空其余环境，经该版本 app-server stdio 发送 initialize（experimentalApi 为 true）、initialized 和 project/list（limit 50）。响应 ID 0、1 无错误，项目 0 条，存在 nextCursor 字段。仅验证隔离空项目列表，未用真实线程验证采集或覆盖范围。Provider 自启仅适用于 Unix。
@@ -128,7 +128,7 @@ BKP-02-01，TEST-35，Core 主测。延续[空附件复验](#5-2026-12-24-f03-�
 
 ### 逐项实测与独立读回
 
-[segments 测试](../../../crates/macaron-core/tests/segments.rs)按以下预期断言，失败使测试非零退出。
+[segments 测试](../../../crates/macaron-core/tests/domain/snapshot/segments.rs)按以下预期断言，失败使测试非零退出。
 
 | BKP-02-01 对照 | 预期与实测一致 | 本层判定 |
 |---|---|---|
@@ -144,7 +144,7 @@ BKP-02-01，TEST-35，Core 主测。延续[空附件复验](#5-2026-12-24-f03-�
 
 BKP-02-01，TEST-35。开发审核发现[上一轮](#8-2026-12-24-b03)查询对象由测试补入，编码器没有随段生成问答索引，不能证明正常封存。改测 `7cd94b791e9640d705a864be6c1dfa0a39a93a5a`，沿用该轮平台、隔离、命令与清理方式。segments 5 项、versions_a 1 项通过，Rust 工作区复跑 55 项通过，23 个目标中 7 个零测试。check:rust 通过，check:repo 12 项通过，均退出 0。
 
-[visible_messages](../../../crates/macaron-core/tests/segments.rs) 使用 750 字节目标，5 条合成记录分两段，逐组新建 Memory。对照结果如下。
+[visible_messages](../../../crates/macaron-core/tests/domain/snapshot/segments.rs) 使用 750 字节目标，5 条合成记录分两段，逐组新建 Memory。对照结果如下。
 
 | 断言 | 实测与预期 | 判定 |
 |---|---|---|
@@ -309,7 +309,7 @@ BKP-02-01 保留原段，用截短一字节的副本替换，列表与读取拒�
 
 1. 根目录 `pnpm install --frozen-lockfile`。指定宿主执行 `codex app-server generate-json-schema --experimental --out "$OUT"`。核对 v2 ThreadItemsListResponse、ThreadTurnsListResponse 和 ThreadRevertParams。ThreadItem 的 contextCompaction 只声明类型和 ID，分页实测还带 startedAtMs、completedAtMs。functionCallOutput.output 可为字符串或内容数组，纯文本数组元素为 input_text。未观察到可解压的二进制来源，不推断其格式。
 2. 隔离 RPC 先 project/create、thread/start（paginated），两次 turn/start，分别等 turn/completed。thread/fork 后，原线程 thread/revert 指向第二轮 beforeTurnId。按 thread/turns/list、thread/items/list 正序核对，原线程 2 轮变 1 轮，第二轮标记消失，Fork 保留 2 轮。再执行 thread/compact/start 等完成，原线程增加一轮，唯一条目为 contextCompaction。关闭宿主并重新启动独立 App Server 核对条目类型和归属。
-3. 首次探针源目录权限不符合绑定要求，改用 0700。随后备份因 Fork 的列表父字段为 null、读回有值而误判变化。限定兼容分页列表这一差异并识别时间字段后复跑，非空冲突仍由 [capture 回归](../../../crates/macaron-core/tests/capture.rs)拒绝。正式 CLI setup --storage local --path TARGET --encrypted false、project bind、backup --project 分别预览再确认 save、bind、mask 和 grant。预览退出 1，确认均退出 0，发布 2 条、跳过 0。移走隔离源目录并将 PATH 设为无宿主目录，按发布快照调用 thread turns 和 thread items 共 6 次均退出 0。原线程逆序为压缩标记、保留问答，未读到已撤销内容。Fork 仍为两轮问答。
+3. 首次探针源目录权限不符合绑定要求，改用 0700。随后备份因 Fork 的列表父字段为 null、读回有值而误判变化。限定兼容分页列表这一差异并识别时间字段后复跑，非空冲突仍由 [capture 回归](../../../crates/macaron-core/tests/domain/provider/capture.rs)拒绝。正式 CLI setup --storage local --path TARGET --encrypted false、project bind、backup --project 分别预览再确认 save、bind、mask 和 grant。预览退出 1，确认均退出 0，发布 2 条、跳过 0。移走隔离源目录并将 PATH 设为无宿主目录，按发布快照调用 thread turns 和 thread items 共 6 次均退出 0。原线程逆序为压缩标记、保留问答，未读到已撤销内容。Fork 仍为两轮问答。
 4. 在 crates 执行 `cargo test -p macaron-core --test backup --test capture`，26 + 12 通过。下表列新增 5 项测试覆盖的开发断言。正式宿主与 Core 合成记录分开判定。
 
 | 场景 | 对照与实测 | 限制 |

@@ -34,7 +34,7 @@
 
 ### 逐项实测
 
-下表均为 QRY-01-02。[独立用例](../../../crates/macaron-core/tests/reader.rs)中位置从 0 开始。
+下表均为 QRY-01-02。[独立用例](../../../crates/macaron-core/tests/integration/query/reader.rs)中位置从 0 开始。
 
 | 断言 | 方向 | 预期 | 实测 | 判定 | 用例 |
 |---|---|---|---|---|---|
@@ -64,7 +64,7 @@ QRY-01-02、TEST-26，RPC 主测仍受阻。代码 0713c2f 整合主线 a6ed196�
 
 ### 逐项实测
 
-| QRY-01-02 断言 | 方向 | 预期 | 实测 | 判定 | [用例](../../../crates/macaron-core/tests/reader.rs) |
+| QRY-01-02 断言 | 方向 | 预期 | 实测 | 判定 | [用例](../../../crates/macaron-core/tests/integration/query/reader.rs) |
 |---|---|---|---|---|---|
 | 同值别名和轮次 | 正向 | 保持交错配对 | 1→4、2→3、5→5 | 本层通过 | offline_versions |
 | 别名冲突、内外轮次冲突 | 反向 | 不采信任一冲突身份 | 9、11 缺结果，10、12 缺调用，7、8 仍跨轮分离 | 本层通过 | offline_versions |

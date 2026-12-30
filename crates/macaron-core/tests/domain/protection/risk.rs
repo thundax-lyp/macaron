@@ -134,33 +134,6 @@ fn boundaries() {
     );
 }
 #[test]
-fn simulated_cancel() {
-    let root = std::env::temp_dir().join(format!("macaron-b05-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
-    let target = root.join("target");
-    let baseline = root.join("baseline");
-    std::fs::write(&target, b"old").unwrap();
-    std::fs::write(&baseline, b"base").unwrap();
-    let preview = |cancel: bool| {
-        let result = text("password=synthetic");
-        if !cancel {
-            std::fs::write(&target, b"new").unwrap();
-            std::fs::write(&baseline, b"advanced").unwrap();
-        }
-        result
-    };
-    {
-        assert_eq!(preview(true).counts[&Password], 1);
-        assert_eq!(std::fs::read(&target).unwrap(), b"old");
-        assert_eq!(std::fs::read(&baseline).unwrap(), b"base");
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
-    }
-    preview(false);
-    assert_eq!(std::fs::read(&baseline).unwrap(), b"advanced");
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn nested_text_and_unknown_parts() {
     let mut h = history(vec![
         json!({"type":"userMessage","content":[{"type":"future","text":"password=sample01"}]}),

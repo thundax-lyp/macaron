@@ -64,7 +64,7 @@
 
 1. 仓库根目录设置空临时 CODEX_HOME，进入 crates，运行 `cargo test --locked -p macaron-core --test journal`。加强新版保护和中断断言后连续两次各 4 通过、0 失败。此前初跑 4 通过。
 2. 同目录运行 `cargo clippy --locked -p macaron-core --test journal -- -D warnings`，回根目录运行 `pnpm check:repo`，均退出 0，仓库测试 12 通过、0 失败。
-3. [测试](../../../crates/macaron-core/tests/journal.rs)每次新建日志，用例结束自动删除样本目录，Shell 退出时删除临时 CODEX_HOME。
+3. [测试](../../../crates/macaron-core/tests/integration/journal.rs)每次新建日志，用例结束自动删除样本目录，Shell 退出时删除临时 CODEX_HOME。
 
 ### 逐项实测
 
@@ -112,7 +112,7 @@ REL-02-01，TEST-34。被测提交 `f1497bc` 合入主线 `98fb93a`，公开接�
 
 ### 写入与恢复读回
 
-[公开接口测试](../../../crates/macaron-core/tests/journal.rs)重新打开日志核对 Unknown 与 Published，独立计数发布调用。失败后日志字节及受保护版本均与预期一致。
+[公开接口测试](../../../crates/macaron-core/tests/integration/journal.rs)重新打开日志核对 Unknown 与 Published，独立计数发布调用。失败后日志字节及受保护版本均与预期一致。
 
 ### 限制与复验
 
@@ -138,7 +138,7 @@ REL-02-01，TEST-34。合并提交 `276784b` 保留主线 `4510578` 的 identity
 
 ### 写入与恢复读回
 
-[日志用例](../../../crates/macaron-core/tests/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，全部符合预期。
+[日志用例](../../../crates/macaron-core/tests/integration/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，全部符合预期。
 
 ### 限制与复验
 
@@ -164,7 +164,7 @@ REL-02-01，TEST-34。合并提交 `448cb02` 保留主线 `aef0cbf` 的 identity
 
 ### 写入与恢复读回
 
-[公开接口测试](../../../crates/macaron-core/tests/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
+[公开接口测试](../../../crates/macaron-core/tests/integration/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
 
 ### 限制与复验
 
@@ -190,7 +190,7 @@ REL-02-01，TEST-34。合并提交 `56b152b` 保留主线 `9b3035d` 的 identity
 
 ### 写入与恢复读回
 
-[公开接口测试](../../../crates/macaron-core/tests/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
+[公开接口测试](../../../crates/macaron-core/tests/integration/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
 
 ### 限制与复验
 

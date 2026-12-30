@@ -28,13 +28,7 @@ impl Transport for Wire {
     }
 }
 
-const ENTRIES: &[&str] = &[
-    r#"{"turnId":"kept", "item":{"type":"userMessage","id":"u","content":[{"type":"text","text":"password=ABC"}]}, "future":{"x":"literal: ABC"}}"#,
-    r#"{"turnId":"kept","item":{"type":"commandExecution","command":"echo hello","commandActions":[],"cwd":".","id":"c","status":"completed","aggregatedOutput":"password=密码","future":42}}"#,
-    r#"{"item":{"type":"functionCallOutput","id":"o","name":"tool","output":"password=\u0041"},"turnId":"kept"}"#,
-    r#"{"item":{"id":"m","type":"contextCompaction","startedAtMs":1,"completedAtMs":2},"turnId":"kept"}"#,
-    r#"{"turnId":"kept","item":{"type":"functionCallOutput","id":"r","name":"tool","output":[{"type":"input_text","text":"password=ABC"}]}}"#,
-];
+use crate::entries::ENTRIES;
 const NEXT: &str = r#"{"turnId":"branch","item":{"id":"b","type":"agentMessage","text":"branch"}}"#;
 
 fn capture(rows: &[&str], append: bool) -> Result<Project, capture::Gap> {
@@ -228,30 +222,6 @@ fn reject_unverified_entries_before_publication() {
         Err(capture::Gap::PartialView)
     );
     assert!(dir.files().is_empty());
-}
-
-#[test]
-fn display_only_verified_items() {
-    use macaron_core::query::{fragment, project_record};
-    for (i, entry) in ENTRIES.iter().enumerate() {
-        let mut record = macaron_core::objects::Record {
-            event: serde_json::from_str(entry).unwrap(),
-            assets: vec![],
-        };
-        let projection = project_record("a", &mut record);
-        if i < 2 {
-            // Unknown fields survive storage but cannot silently enter display.
-            assert!(projection.is_none());
-        } else {
-            projection.unwrap();
-            let (row, next) = fragment((i, &record), 0).unwrap();
-            assert_eq!(next, 0);
-            assert_eq!(
-                serde_json::from_str::<Value>(row["content"].as_str().unwrap()).unwrap(),
-                record.event["item"]
-            );
-        }
-    }
 }
 
 #[test]

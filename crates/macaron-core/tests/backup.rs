@@ -278,8 +278,10 @@ impl ObjectStore for Inspected {
 
 #[path = "backup/effective.rs"]
 mod effective;
+#[path = "fixtures/entries.rs"]
+mod entries;
 
-#[path = "backup/search_groups.rs"]
+#[path = "query/search_groups.rs"]
 mod search_groups;
 
 #[path = "backup/versions.rs"]
@@ -288,7 +290,7 @@ mod versions;
 #[path = "backup/publication.rs"]
 mod publication;
 
-#[path = "backup/access.rs"]
+#[path = "query/access.rs"]
 mod access;
 
 #[path = "backup/risk.rs"]
