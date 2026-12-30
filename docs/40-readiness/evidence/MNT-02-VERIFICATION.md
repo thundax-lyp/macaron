@@ -274,3 +274,14 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - 改用 as_chunks 后 CST 23:21–23:23 依次 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均退出 0。282 过 0 败 128 忽略，含 provider::only_owned_process_is_reaped，提交前专项另 1 过。两轮 CLI main、web-server lib 和四组 doc-tests 均零测试。原 PID 超时根因仍未确定。
 - 同版同命令定向六例 6 过，含 initial_roundtrip 双向多项目原快照、引用、共同版本、目标身份及轮次对照。23:20:56–23:30:54 取消 RUST_TEST_THREADS 执行 pnpm test:extended，退出 0，114 过 0 败，Linux 只读挂载 1 项不适用。逐名核对上列八例全部通过。以上轮次重复覆盖不累加。
 - 本任务认领 MNT-02-04，CLI diff 和 RPC SyncDiff 复用项目成员与来源判定，逐会话返回方向、变化和可核实原因，未核实缺失不作删除。该三级需求已实现，macOS Local 开发验证通过。MNT-02-02 仅记录整合回归，保留其原验证范围。未执行正式验收。
+
+#### 2026-12-30 至 31 日 TEST-30 发布后故障及主线整合
+
+- 首轮静态自审在 `79c30b3` 发现 P2，带确认的正式发布在设备引用更新后若无法写入完成标记，返回空结果会漏记失败。结束审查后回开发阶段，在上述隔离环境用同一 cargo 命令定向 initial::initial_lost_receipt，先 0 过 1 败（initial.rs:1093 仍返回上次成功）。编辑期间一次格式化、编译因生命周期拼写失败，修正后单例 1 过，继而补充摘要原始字节对照。
+- `d5c06772e8b9e450d99392925619c9a2e66bfad8` 在有效确认完成核验、准备写入时标记执行阶段，覆盖单项目与批次发布，并传递给同步。单项目 backup 和 sync 分别先成功，再续写。无效确认前后配置和测试存储完全相同。以当前有效确认构造对应标记键，预占后正式发布，读回设备引用已到新快照、原冲突标记未被覆盖。摘要仅 latest 变更为对应操作失败、pending 为 null，连续两次新进程 status --offline 保留上次成功时间且配置和存储不变。未单独注入批次提交故障。
+- 下列各轮均执行 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust，全部退出 0。每轮另有提交前专项 1 过、CLI main、web-server lib 和四组 doc-tests 共六组零测试。定向七例为上轮六例加 initial::initial_lost_receipt。扩展均取消 RUST_TEST_THREADS，运行 pnpm test:extended 默认 Local，Linux 专用 1 项不适用。
+- d5c0677 补字节对照前后两轮串行各 282 过 0 败 128 忽略，定向七例 7 过，23:34:56–23:43:52 扩展 114 过 0 败。
+- 合入 #130 后 `cbe057b74f8216c9ecffc62d4888bbca572bcc3e` 保留 MNT-03、MNT-02 分册与索引。串行 282 过 0 败 130 忽略，定向 7 过，23:44:12–23:53:46 扩展 115 过 1 败，single::single_pack_versions 在 import.rs:72 两端测试重复插入同一摘要。
+- `34e02f1f60ef804e4d04072faf8454975205ae64` 统一为先检查不存在，再校验完整字节并加入预期，保留状态入口断言和全目录对照。串行 282 过 0 败 130 忽略，定向 single::single_pack_versions 1 过，23:54:06–次日 00:02:03 扩展 116 过 0 败。
+- 合入 #131 后 `e90f93a80b9dcb1bd293b2c5baeb1579d17f078c` 保留 MNT-01 第七轮和本项状态。相对 main `5d1b87459b2b4f74926e36f68b14375bb0d5224f` 全分支 crates 新增生产 326、测试 570 行，含前述授权追加的发布故障修正及测试。串行 284 过 0 败 131 忽略，定向 7 过。
+- 12 月 31 日 CST 00:02:23–00:11:15 同版扩展 117 过 0 败，未执行正式验收。#132、#133 在验证期间合入主线，未包含在上述实测版本。
