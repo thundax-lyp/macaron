@@ -217,6 +217,7 @@ impl Restore<'_> {
             || answers
                 .iter()
                 .any(|(_, v)| matches!(*v, "grant" | "revoke"))
+                && !answers.iter().any(|(_, v)| *v == "restore")
         {
             return report;
         }

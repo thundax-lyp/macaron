@@ -5,6 +5,15 @@ use super::*;
 fn latest_formal_result_survives_restart() {
     let tmp = Temp(rpc_temp());
     let (a, mut host, project, sync) = Machine::new(&tmp.0.join("a"));
+    let synced = a.run(&["sync", "--project", &sync], 0);
+    let read = || a.run(&["status", "--offline"], 0)["data"].clone();
+    let first = read();
+    assert!(first["lastSyncAt"].is_string());
+    for data in [first.clone(), read()] {
+        assert_eq!(data["lastResult"]["operation"], "sync");
+        assert_eq!(data["lastResult"]["success"], synced["success"]);
+        assert_eq!(data["lastSyncAt"], first["lastSyncAt"]);
+    }
     let endpoint = responder();
     let id=rpc(&mut host,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     turn(&mut host, 3, &id, "MNT_PRIVATE_BODY");
@@ -24,6 +33,7 @@ fn latest_formal_result_survives_restart() {
     assert_eq!(before["lastResult"]["success"], saved["success"]);
     assert_eq!(before["lastResult"]["operation"], "backup");
     assert!(before["lastBackupAt"].is_string());
+    assert_eq!(before, status());
     let dir = a.home.join(".macaron");
     let path = dir.join(format!(
         "recent-{}-{}.json",
@@ -50,7 +60,7 @@ fn latest_formal_result_survives_restart() {
         let record: Value = serde_json::from_str(&disk).unwrap();
         assert_eq!(record["latest"][0], "restore");
         assert_eq!(record["latest"][1], false);
-        assert_eq!(record["latest"][2], pending[0]);
+        assert_eq!(record["latest"][2], pending);
         let after = status();
         assert_eq!(after, status());
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
@@ -104,7 +114,26 @@ fn latest_formal_result_survives_restart() {
     let after = status();
     assert_eq!(after["lastResult"]["operation"], "sync");
     assert_eq!(after["lastResult"]["success"], failed["success"]);
-    assert!(after["lastSyncAt"].is_null());
+    assert_eq!(after["lastSyncAt"], first["lastSyncAt"]);
     assert_eq!(after["lastBackupAt"], before["lastBackupAt"]);
     assert_eq!(after, status());
+    let previous = path.with_extension("saved");
+    fs::rename(&path, &previous).unwrap();
+    fs::create_dir(&path).unwrap();
+    let published = a.confirm(&backup, "original");
+    assert_eq!(published["success"], true);
+    assert_eq!(published["data"]["published"], true);
+    assert_eq!(published["results"][0]["threadId"], id);
+    assert!(published["summaryWarning"]
+        .as_str()
+        .unwrap()
+        .contains("摘要"));
+    assert!(published["data"]["snapshotId"].is_string());
+    assert!(files(&a.store)
+        .values()
+        .any(|bytes| serde_json::from_slice::<Value>(bytes)
+            .is_ok_and(|v| v["version"]["snapshot"] == published["data"]["snapshotId"])));
+    fs::remove_dir(&path).unwrap();
+    fs::rename(previous, path).unwrap();
+    assert_eq!(status(), after);
 }

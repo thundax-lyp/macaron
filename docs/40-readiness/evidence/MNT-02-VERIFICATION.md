@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- |
-| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230) | 开发验证，正式验收另行安排 |
+| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)与[返修读回](#mnt-02-02-repair-20261230) | 开发验证，正式验收另行安排 |
 
 <a id="mnt-02-02-restart-20261230"></a>
 
@@ -39,3 +39,26 @@
 最终在独立 TMPDIR 设置 MACARON_ARCHIVE_TIMING=1，18:14:30–18:16:13 pnpm test:rust 通过 277（含 reopen 子进程），0 失败 126 忽略，CLI main、Web 库和四个 doc 目标零测试。另 precommit 通过 1。回归首轮至通过 26 分 02 秒，含失败等待。首次定向至回归通过 31 分 01 秒。archive 49 份 timing，按 PID start 到 frame 配对 87/87，超时 0/87。前两次不同样本宿主首帧 0.692、0.050 ms，从所在样本最近 CLI 起 1687.374、8.196 ms。无同版并发基线，不推断提速。
 
 pnpm check:repo 首次失败，既有 packages/macaron-app 仅含忽略的 dist 和 node_modules。暂移至本线隔离位置后通过 5459 个本地链接和格式检查，已原样放回。
+
+<a id="mnt-02-02-repair-20261230"></a>
+
+### 2026-12-30 第二轮正式回执与摘要写入故障
+
+#### 版本与验证条件
+
+TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d356f1862676b7a3ff6 为起点，`git diff 6a7fd46 -- crates` 的 SHA-256 为 806deef92ffa7642756a7dc679f7781ad19fff1cf37cb06bde9680b6c5eee8c2。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，LA03_CODEX 指向官方 0.180.0，stdio experimentalApi。独立 TMPDIR、临时 CODEX_HOME、合成项目与设备、隔离 Local 存储、回环模型。Rust 测试串行，按 CLI 新进程核对重启，未重启操作系统。未做正式验收、其他平台、Git、S3 或全量专项。
+
+#### 执行与复跑
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- recent::latest_formal_result_survives_restart --ignored --exact`。首次失败 1，摘要路径被目录占用时正式备份及告警断言已通过，随后 snapshot list 退出 1，改用独立读取 Local 发布标记对照快照。加入 bind_local 和 restart::restart 同跑，2 通过、1 失败，另 reopen 子进程通过 1。恢复与阅读授权同时确认时，原逻辑跳过正式成功摘要，读回仍为失败。区分单独授权后 restart::restart 定向复跑 1 通过。补入原子替换故障与临时文件清理后执行以下最终验证。
+
+22:18:16–22:19:56 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均通过。默认回归 278 通过（含 reopen 子进程），失败 0，忽略 126，CLI main、Web 库与四个 doc 目标零测试。precommit 的 access::search_crosses_100_once_per_page_and_rechecks_grant 另通过 1。Debug CLI SHA-256 为 52f00f30e01e47f91fcbe1e5a3149b3aa6ea060f03733c86b296a026e40e88fe。相对接管点，生产 +73/-20，测试 +107/-2，含 Core 同文件测试 36 行。main 后续 #126 仅更新派单模板，未影响代码或验证。
+
+22:20:02–22:21:17 CST，`pnpm test:extended bind_local recent::latest_formal_result_survives_restart restart::restart`。首轮继承 RUST_TEST_THREADS=1，2 通过，bind_local 受阻 1（exit=0，未确认目标通过）。Debug 串行输出中 reopen 子进程将父项名称与 ok 分隔，专项入口要求完整单行。去掉该环境变量，仍由入口逐项串行执行相同命令，3 通过，0 失败，0 受阻，依次 4912、1083、11172 ms。Release CLI SHA-256 为 6bbf6eac205e0d10658cad5af1268b84ffeb2cae91e1f556f1b6e2ecce3dfc8f。未统计宿主首帧或超时率。
+
+#### 预期、实测及独立读回
+
+- [最近结果](../../../crates/macaron-cli/tests/projects/recent.rs)以无变化 Sync 和原文 Backup 成功回执对照两次离线状态。无关项目失败后再次连读，两类操作对应成功时间保持。逐项替换 device、dataset 不见原摘要，错置文件拒读，复原后结果一致。真实与无关 UUID 的恢复失败分别读到单成员和 null。文件与输出未见合成正文、路径、快照和无关标识。
+- [恢复](../../../crates/macaron-cli/tests/restore/restart.rs)在第二台合成设备加入副本后同时确认恢复和授权。成功及无效确认失败均重启 CLI 连读两次，与各自回执一致，失败保留 lastRestoreAt。
+- [部分发布](../../../crates/macaron-cli/tests/projects/publication.rs)核对两条会话一条失败、全部失败。两次离线查询均只列回执失败成员，正式宿主对应 1、2 个 UUID，合成 stdio 的非 UUID 不进入摘要。
+- 摘要文件位置被目录占用时，正式备份仍退出 0，保留发布状态、成员及 summaryWarning。独立核对 Local 发布标记与回执 snapshotId 相同，移回旧摘要后原状态未变。[Core 故障注入](../../../crates/macaron-core/src/config/recent.rs)在加载后占用目标令 rename 失败，验证告警之外的失败回执逐字段不变，临时文件已清理。未单测文本告警、断电或磁盘耗尽。

@@ -79,6 +79,9 @@ pub fn run(req: Request) -> Result<u8, &'static str> {
 fn render_report(req: &Request, mut report: Value) -> u8 {
     report["schemaVersion"] = json!(1);
     if !req.options.contains_key("json") {
+        crate::sources::summary_warning(&report);
+    }
+    if !req.options.contains_key("json") {
         if let Some(missing) = report["data"]["missing"].as_u64().filter(|n| *n > 0) {
             eprintln!("来源缺图 {missing} 处，404 占位不计入原图。");
         }
@@ -307,6 +310,9 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
 
     let mut report = service::restore(&req)?;
     report["schemaVersion"] = json!(1);
+    if !req.options.contains_key("json") {
+        crate::sources::summary_warning(&report);
+    }
     if req.options.contains_key("json") {
         println!("{}", history::safe(&report.to_string()));
     } else {

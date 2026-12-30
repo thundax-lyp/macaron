@@ -24,7 +24,7 @@ struct Record {
     last_backup_at: Option<i64>,
     last_restore_at: Option<i64>,
     last_sync_at: Option<i64>,
-    latest: Option<(Operation, bool, Option<Uuid>)>,
+    latest: Option<(Operation, bool, Option<Vec<Uuid>>)>,
 }
 
 fn scope(dir: &Path) -> Option<(Uuid, Uuid)> {
@@ -54,19 +54,25 @@ fn load(dir: &Path, device: Uuid, dataset: Uuid) -> Option<(std::path::PathBuf, 
 fn save(path: &Path, record: &Record) -> Option<()> {
     let tmp = path.with_extension(Uuid::new_v4().to_string());
     let mut file = crate::local::create_file(&tmp).ok()?;
-    let bytes = serde_json::to_vec(&serde_json::to_value(record).ok()?).ok()?;
-    file.write_all(&bytes).ok()?;
-    file.sync_all().ok()?;
-    drop(file);
-    ensure_file(&tmp).ok()?;
-    #[cfg(windows)]
-    crate::local::ntfs::replace(&tmp, path).ok()?;
-    #[cfg(unix)]
-    {
-        fs::rename(tmp, path).ok()?;
-        fs::File::open(path.parent()?).ok()?.sync_all().ok()?;
+    let saved = (|| {
+        let bytes = serde_json::to_vec(&serde_json::to_value(record).ok()?).ok()?;
+        file.write_all(&bytes).ok()?;
+        file.sync_all().ok()?;
+        drop(file);
+        ensure_file(&tmp).ok()?;
+        #[cfg(windows)]
+        crate::local::ntfs::replace(&tmp, path).ok()?;
+        #[cfg(unix)]
+        {
+            fs::rename(&tmp, path).ok()?;
+            fs::File::open(path.parent()?).ok()?.sync_all().ok()?;
+        }
+        Some(())
+    })();
+    if saved.is_none() {
+        let _ = std::fs::remove_file(tmp);
     }
-    Some(())
+    saved
 }
 
 // Caller holds the configuration lock through completion, including failures
@@ -83,9 +89,28 @@ pub(crate) fn finish(
     {
         return report;
     }
+    let result = persist(dir, op, report.as_ref(), member);
+    if result.is_none() {
+        return warn(report);
+    }
+    report
+}
+
+pub(crate) fn warn(report: Option<Value>) -> Option<Value> {
+    let mut value = report.unwrap_or_else(|| json!({"success":false,"error":"任务未确认完成"}));
+    value["summaryWarning"] = json!("最近任务摘要未确认保存，离线状态可能过期。");
+    Some(value)
+}
+
+fn persist(
+    dir: &Path,
+    op: Operation,
+    report: Option<&Value>,
+    member: impl FnOnce() -> Option<Uuid>,
+) -> Option<()> {
     let (device, dataset) = scope(dir)?;
     let (path, mut record) = load(dir, device, dataset)?;
-    let success = report.as_ref().is_some_and(|r| r["success"] == true);
+    let success = report.is_some_and(|r| r["success"] == true);
     let pending = if success {
         let timestamp = match op {
             Operation::Backup => &mut record.last_backup_at,
@@ -96,10 +121,21 @@ pub(crate) fn finish(
         None
     } else {
         member()
+            .map(|id| vec![id])
+            .or_else(|| report.and_then(failed_members))
     };
     record.latest = Some((op, success, pending));
-    save(&path, &record)?;
-    report
+    save(&path, &record)
+}
+
+fn failed_members(report: &Value) -> Option<Vec<Uuid>> {
+    let ids: Vec<_> = report["results"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["success"] == false)
+        .filter_map(|row| Uuid::parse_str(row["threadId"].as_str()?).ok())
+        .collect();
+    (!ids.is_empty()).then_some(ids)
 }
 
 fn timestamp(value: Option<i64>) -> Value {
@@ -124,10 +160,46 @@ pub fn status(home: &Path) -> Option<Value> {
             data["lastRestoreAt"] = timestamp(record.last_restore_at);
             data["lastSyncAt"] = timestamp(record.last_sync_at);
             data["lastResult"]=json!(record.latest.map(|(operation,success,id)| {
-                let pending=if success {json!([])} else {id.map_or(Value::Null,|id|json!([id]))};
+                let pending=if success {json!([])} else {json!(id)};
                 json!({"operation":operation,"success":success,"message":if success {"已完成"} else {"未确认完成，请核对后再重试"},"pending":pending})
             }));
         }
     }
     Some(json!({"schemaVersion":1,"success":true,"data":data}))
+}
+
+#[cfg(unix)]
+#[test]
+fn replacement_failure_keeps_formal_failure() {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let device = Uuid::new_v4();
+    let dataset = Uuid::new_v4();
+    let path = dir.join(format!("recent-{device}-{dataset}.json"));
+    let config = json!({"device":device,"dataset":dataset});
+    crate::local::create_file(&dir.join("setup.json"))
+        .unwrap()
+        .write_all(config.to_string().as_bytes())
+        .unwrap();
+    let original = json!({"success":false,"error":"fixture","data":{"published":true}});
+    let mut report = finish(&dir, Operation::Restore, Some(original.clone()), || {
+        // Occupy the destination after loading but before the atomic rename.
+        fs::create_dir(&path).unwrap();
+        None
+    })
+    .unwrap();
+    assert!(report
+        .as_object_mut()
+        .unwrap()
+        .remove("summaryWarning")
+        .unwrap()
+        .is_string());
+    assert_eq!(report, original);
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -212,9 +212,11 @@ impl Sync<'_> {
         let setup = dir.join("setup.json");
         let initial = crate::local::checks::read_setup(&setup).ok()?;
         let report = self.run_sync(answers, connect);
-        let _guard = lock(&dir).ok()?;
-        if crate::local::checks::read_setup(&setup).ok()? != initial {
-            return None;
+        let Ok(_guard) = lock(&dir) else {
+            return crate::config::recent::warn(report);
+        };
+        if crate::local::checks::read_setup(&setup).ok().as_ref() != Some(&initial) {
+            return crate::config::recent::warn(report);
         }
         crate::config::recent::finish(&dir, crate::config::recent::Operation::Sync, report, || {
             None
