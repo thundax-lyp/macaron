@@ -1,6 +1,7 @@
 use super::*;
 
 struct Inputs {
+    scan: Option<RepositoryScan>,
     v: Verified,
     cwd: PathBuf,
     project: String,
@@ -41,6 +42,15 @@ impl Restore<'_> {
         c: &Value,
         v: &Verified,
     ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
+        self.target_with_scan(dir, c, v, None)
+    }
+    fn target_with_scan(
+        &self,
+        dir: &Path,
+        c: &Value,
+        v: &Verified,
+        scan: Option<&RepositoryScan>,
+    ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
         let mapping = mapping(
@@ -62,7 +72,7 @@ impl Restore<'_> {
         let row = &mapping.row;
         let project = row["nativeProject"].as_str()?.to_owned();
         let sync = row["syncId"].as_str()?;
-        let binding = offline::scope(dir, sync)?;
+        let binding = offline::restore_scope(dir, sync, scan)?;
         let roots: Vec<String> = serde_json::from_value(row["roots"].clone()).ok()?;
         let grants: Vec<_> = roots
             .iter()
@@ -110,11 +120,17 @@ impl Restore<'_> {
             return None;
         }
         let purpose = restore_purpose(include);
-        let v = self.replica.verify(dir, purpose)?;
+        let scan = if replica == local && c.get("git").is_none() && c.get("s3").is_none() {
+            Some(RepositoryScan::new(replica).ok()?)
+        } else {
+            None
+        };
+        let v = self.replica.verify_with_scan(dir, purpose, scan.as_ref())?;
         if !include && v.member.info.archived == Some(true) {
             return None;
         }
-        let (cwd, project, binding, host, mapping) = self.target(dir, &c, &v)?;
+        let (cwd, project, binding, host, mapping) =
+            self.target_with_scan(dir, &c, &v, scan.as_ref())?;
         let dataset = c["dataset"].as_str()?;
         let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
@@ -126,6 +142,7 @@ impl Restore<'_> {
             }
         }
         Some(Inputs {
+            scan,
             v,
             cwd,
             project,
@@ -148,7 +165,9 @@ impl Restore<'_> {
         }
         // Reopen the receipt after checking the target. Never carry a grant
         // across RPCs, even if the host and working directory are locked.
-        let end = self.replica.verify(dir, restore_purpose(include))?;
+        let end =
+            self.replica
+                .verify_with_scan(dir, restore_purpose(include), live.scan.as_ref())?;
         (end.selection == live.v.selection
             && end.head == live.v.head
             && live.pin(self.from_default)?.1 == plan.pin)
@@ -160,6 +179,7 @@ impl Restore<'_> {
         let v = &inputs.v;
         let purpose = restore_purpose(include);
         let (store, git) = self.replica.open(dir)?;
+        let store = store.check_restore_reads(inputs.scan.as_ref())?;
         let (media, unindexed) = resources(v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
@@ -182,7 +202,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify(dir, purpose)
+                .verify_with_scan(dir, purpose, inputs.scan.as_ref())
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);

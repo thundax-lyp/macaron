@@ -178,6 +178,24 @@ pub(crate) fn lock(path: &Path) -> Result<File> {
 pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
     scan(dir)
 }
+
+/// Only valid during one synchronous Local validation.
+pub(crate) struct RepositoryScan(Value);
+
+impl RepositoryScan {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        private(root)?;
+        let stamp = fingerprint(root)?;
+        ensure_files(root)?;
+        let checked = Self(stamp);
+        checked.check(root)?;
+        Ok(checked)
+    }
+
+    pub(crate) fn check(&self, root: &Path) -> Result<()> {
+        (fingerprint(root)? == self.0).then_some(()).ok_or(STALE)
+    }
+}
 #[cfg(windows)]
 fn scan(dir: &Path) -> Result<()> {
     super::ntfs::scan(dir).ok_or(STATE)

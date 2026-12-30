@@ -16,12 +16,25 @@ impl Replica<'_> {
         Some((Local::repository(self.root, dir)?, None))
     }
     pub(super) fn verify(&self, dir: &Path, purpose: Purpose) -> Option<Verified> {
+        self.verify_with_scan(dir, purpose, None)
+    }
+    pub(super) fn verify_with_scan(
+        &self,
+        dir: &Path,
+        purpose: Purpose,
+        scan: Option<&RepositoryScan>,
+    ) -> Option<Verified> {
         let root = self.root;
         private(root).ok()?;
-        ensure_files(root).ok()?;
+        if let Some(checked) = scan {
+            checked.check(root).ok()?;
+        } else {
+            ensure_files(root).ok()?;
+        }
         let stamp = fingerprint(root).ok()?;
         Uuid::parse_str(self.snapshot).ok()?;
         let (store, _git) = self.open(dir)?;
+        let store = store.check_restore_reads(scan)?;
         let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
         let v = &p.version;
         if v.snapshot != self.snapshot || p.generation == 0 {
