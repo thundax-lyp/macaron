@@ -103,7 +103,7 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 ### Local 跨项目检索
 
-同一数据集可为多个已绑定的同步 ID 分别确认离线阅读。原有单项目许可和备份附带的阅读问题仅覆盖本机来源。先用 setup 授权其他来源，再对每个已绑定项目执行 `macaron backup --project <同步ID> --offline-read grant` 并核对确认问题中的设备 UUID。独立 CLI 确认只增加 CLI 范围。RPC 和 CLI 的授权按已确认的来源累加，后续只确认本机不会清空既有来源。收窄项目许可时先 revoke，再按需重授。新增来源须重新确认项目，撤销设备读取权即时停止该来源的读取。排除协调不撤销读取。项目 revoke 同时撤销该项目的 CLI 和 RPC 阅读，不影响其他项目。列表仍按单项目读取，有多项许可时显式指定 --project。
+同一数据集可为多个已绑定的同步 ID 分别确认离线阅读。原有单项目许可和备份附带的阅读问题仅覆盖本机来源。先用 setup 授权其他来源，再对每个已绑定项目执行 `macaron backup --project <同步ID> --offline-read grant` 并核对确认问题中的设备 UUID。独立 CLI 确认只增加 CLI 范围。RPC 和 CLI 的授权按已确认的来源累加，后续只确认本机不会清空既有来源。收窄项目许可时先 revoke，再按需重授。新增来源须重新确认项目，撤销设备读取权即时停止该来源的读取。重新授权同一设备后，须按项目重新确认 CLI 或 RPC 范围，单会话副本也须按快照另行确认。其他设备的许可保留，旧游标失效。排除协调不撤销读取。项目 revoke 同时撤销该项目的 CLI 和 RPC 阅读，不影响其他项目。列表仍按单项目读取，有多项许可时显式指定 --project。
 
 `macaron thread search <正文> --json` 搜索许可内的默认遮盖快照，不连接 Codex。可重复 --project 指定同步 ID，可重复 --from 指定设备 UUID。--snapshot 单独选版，与 --from 互斥。多版结果的 coverage 按项目、设备、快照列出，items 按逻辑会话 ID 排序。versions 各有命中片段、代表快照和 locations，后者列出 projectId、source、snapshotId。只有可复核的相同原文记录、媒体索引和元数据才合并来源，缺乏证明时分列并标记 equivalence=unknown。同数据集、同逻辑会话下，项目 roots 和会话 cwd 仅描述本机位置，记录正文内的路径仍参与原文校验。按任一位置的 snapshotId 调用原有 occurrences、turns、items 复查，附件只返回引用。
 

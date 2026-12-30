@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)、[成员隔离复验](#archive-siblings)、[独立备份复验](#archive-verified-backup)及[连续切换复验](#archive-repeated-backup) | Linux、两台实体设备和正式验收待验证 |
+| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)、[成员隔离复验](#archive-siblings)、[独立备份复验](#archive-verified-backup)及[连续切换复验](#archive-repeated-backup)、[主线整合复验](#archive-main-135) | Linux、两台实体设备和正式验收待验证 |
 
 <a id="archive-local"></a>
 
@@ -88,3 +88,15 @@
 据上述复验，本项开发状态恢复为已实现，验证状态为已有实测，正式验收仍为 —。相对派发基线累计新增生产 546 行、测试 447 行，本轮净增 22、31 行，覆盖已核实版本定位、上条记录读回、多次切换及未核实中间状态。
 
 根目录四项命令均退出 0，Rust 汇总 28 组、286 通过、0 失败、135 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 退出 101，18 通过、3 失败、99 过滤。五项归档通过，三项失败仍为派发基线复现的第 52、974、1109 行断言。宿主专项整体未通过。未合入并行主线变化，未验证整合结果，未做正式验收。
+
+<a id="archive-main-135"></a>
+
+### TEST-25 主线整合与最近任务记录
+
+沿用[首轮](#archive-local)隔离环境及四项根目录命令。候选 7f995d2 整合 90452da 后的 bbc3f61a54f0f1217280a86ab15096d39dbdd457 和再整合 9eaf758d0fc49653438993c9c71a55b7c9c6f749 后的版本均通过四项检查。后者被测差异 `git diff 9eaf758d0fc49653438993c9c71a55b7c9c6f749 -- crates | shasum -a 256` 为 `fda418949fdb54a9ae8c19de530188f00e963bd4b7944d36d0adfa6dab988c2d`。两版 Rust 各 28 组、286 通过、0 失败、138 忽略、6 个零项目标，提交前专项各 1 通过。
+
+两版五项归档均通过。沿用连续备份轮次的正反样本与独立读回。新增预期及实测一致，分别从两端经官方 RPC 读回切换结果，消息、项目标记及逻辑映射保持，核实后推进字段记录。离线 status 在归档询问时保留原 lastResult，实际写入后记录 sync、success=false，lastSyncAt 保持上次成功时间。重放旧确认不改该结果或字段记录。
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial:: --test-threads=1`，首版 20 通过、2 失败、101 过滤，另将过滤条件换为 recent::，2 通过、121 过滤。
+
+再整合版合并过滤条件 `--ignored initial:: recent:: --test-threads=1`，22 通过、2 失败、99 过滤。两版 initial_join_publication_probe 已通过，initial_masked_and_revoked、initial_unknown_before_receive 仍在 initial.rs 第 1193、1328 行状态不变断言失败，派发基线有同类失败，根因未定，宿主整组未通过。相对 9eaf758 新增生产 548 行、测试 455 行，超出原预算 258、205 行，整合新增 2、8 行用于写入记录与离线读回。SYN-02-06 已实现，已有 macOS Local 实测，正式验收 —。未覆盖 Linux、实体双机及真实进程断流。

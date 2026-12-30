@@ -134,9 +134,9 @@ fn selected(
         .map(|ids| {
             ids.iter()
                 .map(|s| Uuid::parse_str(s).ok())
-                .collect::<Option<Peers>>()
+                .collect::<Option<BTreeSet<Uuid>>>()
         })
-        .unwrap_or_else(|| Some(Peers::new()))?;
+        .unwrap_or_else(|| Some(BTreeSet::new()))?;
     let mut grants = BTreeMap::new();
     for grant in std::iter::once(state).chain(&state.others) {
         let sync = grant.sync()?;
@@ -148,7 +148,11 @@ fn selected(
         } else {
             &grant.peers
         };
-        for id in peers.iter().copied().chain([own]) {
+        for id in peers
+            .iter()
+            .filter_map(|(&id, &epoch)| (policy.generation(id) == epoch).then_some(id))
+            .chain([own])
+        {
             if !policy.allows(id) || !from.is_empty() && !from.contains(&id) {
                 continue;
             }
@@ -180,7 +184,7 @@ fn selected(
     let scope_key = grants.iter().map(|(k, v)| (k, v.epoch)).collect::<Vec<_>>();
     let key = serde_json::to_vec(&(&scope_key, policy.reading_sources().1, &from, rpc)).ok()?;
     let query_epoch = Uuid::from_bytes(Sha256::digest(key)[..16].try_into().ok()?);
-    for device in grants.keys().map(|k| k.0).collect::<Peers>() {
+    for device in grants.keys().map(|k| k.0).collect::<BTreeSet<Uuid>>() {
         let (name, head, catalogs) = match branch(&store, dataset, device) {
             Ok(value) => value,
             Err(_) if fixed.is_some() => continue,
@@ -281,9 +285,17 @@ pub fn fixed(
     req: &Request,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
+    fixed_for(dir, None, req, render)
+}
+pub fn fixed_for(
+    dir: &Path,
+    issued: Option<&BTreeMap<String, Binding>>,
+    req: &Request,
+    render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+) -> Option<Value> {
     selected(
         dir,
-        None,
+        issued,
         req,
         Some(req.options.get("snapshot")?[0]),
         |pins| {

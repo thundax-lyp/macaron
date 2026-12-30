@@ -133,11 +133,20 @@ impl Restore<'_> {
         let operation = &p.key;
         data["operationId"] = json!(operation);
         let access = self.replica.read_key(dir)?;
-        let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?});
-        let granted = !absent(&access).ok()?;
-        if granted && read_setup(&access).ok()? != grant {
-            return None;
-        }
+        let source_epoch = replica::generation(dir, &p.binding, &p.proof.version)?;
+        let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?,"sourceEpoch":source_epoch});
+        let existing = !absent(&access).ok()?;
+        let granted = if existing {
+            let mut saved = read_setup(&access).ok()?;
+            let old = saved["sourceEpoch"].take();
+            saved["sourceEpoch"] = json!(source_epoch);
+            if saved != grant {
+                return None;
+            }
+            old == json!(source_epoch)
+        } else {
+            false
+        };
         data["readGranted"] = json!(granted);
         let token = digest(json!([
             "restore-v2",
@@ -152,7 +161,7 @@ impl Restore<'_> {
             p.mapping.previous,
             epoch(dir, &p.key)?
         ]));
-        let read = digest(json!(["read-v1", token]));
+        let read = digest(json!(["read-v1", token, source_epoch]));
         if dry {
             return answers
                 .is_empty()
@@ -214,7 +223,20 @@ impl Restore<'_> {
         }
         if allow {
             current()?;
-            persist(&access, &grant)?;
+            if existing {
+                let stage = dir.join(format!(".reading-{}", Uuid::new_v4()));
+                persist(&stage, &grant)?;
+                #[cfg(windows)]
+                crate::local::ntfs::replace(&stage, &access).ok()?;
+                #[cfg(unix)]
+                {
+                    std::fs::rename(stage, &access).ok()?;
+                    File::open(access.parent()?).ok()?.sync_all().ok()?;
+                }
+                (read_setup(&access).ok()? == grant).then_some(())?;
+            } else {
+                persist(&access, &grant)?;
+            }
             data["readGranted"] = json!(true);
         }
         if !apply {
@@ -321,6 +343,7 @@ impl Restore<'_> {
                 }
                 .read_key(dir)?;
                 let permission = read_setup(&read).ok()?;
+                replica::current_grant(dir, &permission)?;
                 if permission["binding"] != p.binding
                     || permission["selection"] != s["selection"]
                     || permission["root"] != s["selection"][0]

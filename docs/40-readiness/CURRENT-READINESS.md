@@ -161,7 +161,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [SEL-01](READINESS-SELECTION.md#sel-01) | 任务项目集合 | 部分实现 | 受阻 | 正式入口核对执行宿主、动态新增项目、固定选择与非法混选的零写入。 |
 | [SEL-02](READINESS-SELECTION.md#sel-02) | 单会话可移植副本 | 部分实现 | 受阻 | 在独立副本核对继承前缀、资源及未选尾部，分别核验导出与单会话 Sync 拒绝。 |
-| [SEL-03](READINESS-SELECTION.md#sel-03) | 已授权来源集合 | 部分实现 | 受阻 | 从未预置许可开始，记录授权、重启、排除、取消排除、撤销和重新授权后的可见集合，另测旧快照与附件。 |
+| [SEL-03](READINESS-SELECTION.md#sel-03) | 已授权来源集合 | 部分实现 | 受阻 | [SEL-03-08](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-08) 已实现，macOS Local 已核对重授后的项目、单快照、旧游标及[副本迁移后重授](evidence/SEL-03-VERIFICATION.md#sel-03-08-b2)。[两轮源码回读](evidence/SEL-03-VERIFICATION.md#sel-03-08-b3)与原记录一致。Linux 待验证，正式验收未判定。其余来源授权、排除与旧附件仍须分别核实。 |
 
 ### BKP 备份与快照
 
@@ -185,7 +185,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [SYN-01](READINESS-SYNC.md#syn-01) | 首次协调基线 | 部分实现 | 受阻 | [SYN-01-02 空机接收](evidence/SYN-01-VERIFICATION.md#receive-images)在 macOS Local 核对授权原图、双端发布与共同记录，断源重开后核对宿主请求。断源重开前后列表未列出目标，按 ID 可读，原生零轮，继承两轮。真实模型与双机往返待验。[SYN-01-05 首次汇合](evidence/SYN-01-VERIFICATION.md#union-local)在 macOS Local 开发验证中双端各读回四条独立历史，未授权第三端未混入。双方重试后复核目标 ID，断源逐目标核对宿主请求中的两轮问答及[回流原图及多图故障位置](evidence/SYN-01-VERIFICATION.md#union-images)。[项目名遮盖回程](evidence/SYN-01-VERIFICATION.md#union-pair)已开发复验。 |
-| [SYN-02](READINESS-SYNC.md#syn-02) | 双方协调结果 | 部分实现 | 受阻 | [SYN-02-06 会话归档](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-06)已在 macOS Local 双向核对归档、解档、独立字段记录及[其他会话新增时的隔离](evidence/SYN-02-VERIFICATION.md#archive-siblings)，并验证[多次切换后分别独立备份和未核实变化保护](evidence/SYN-02-VERIFICATION.md#archive-repeated-backup)。双机往返、最新上下文、独立新增、标题、共同版本及条件发布仍待联验。 |
+| [SYN-02](READINESS-SYNC.md#syn-02) | 双方协调结果 | 部分实现 | 受阻 | [SYN-02-06 会话归档](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-06)已在 macOS Local 双向核对归档、解档、独立字段记录及[其他会话新增时的隔离](evidence/SYN-02-VERIFICATION.md#archive-siblings)，并验证[多次切换后分别独立备份和未核实变化保护](evidence/SYN-02-VERIFICATION.md#archive-repeated-backup)、[主线整合与任务记录](evidence/SYN-02-VERIFICATION.md#archive-main-135)。双机往返、最新上下文、独立新增、标题、共同版本及条件发布仍待联验。 |
 | [SYN-03](READINESS-SYNC.md#syn-03) | 多来源候选集合 | 部分实现 | 受阻 | 以不同来源顺序对照候选及来源集合。正式 CLI 选主后独立读回，RPC 只验预览和拒绝提交。 |
 | [SYN-04](READINESS-SYNC.md#syn-04) | 主会话与侧边历史 | 部分实现 | 受阻 | 断开原来源后分别读取侧支与主线，核对本设备实际发布版本，恢复结果不能证明 Sync 已发布。 |
 

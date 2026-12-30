@@ -1,4 +1,19 @@
 use super::*;
+// The binding scopes the decision to one installation and dataset. A
+// revocation rotates only that source, even if its UUID later returns.
+pub(super) fn generation(dir: &Path, binding: &Value, v: &VersionRef) -> Option<Uuid> {
+    let setup = &binding["setup"];
+    if setup["dataset"] != v.dataset || setup.get("git").is_some() || setup.get("s3").is_some() {
+        return Some(Uuid::nil());
+    }
+    let policy = sources::Policy::load(dir)?;
+    (policy.dataset() == v.dataset).then_some(policy.generation(v.device.parse().ok()?))
+}
+pub(super) fn current_grant(dir: &Path, grant: &Value) -> Option<()> {
+    let proof: Completion = serde_json::from_value(grant["selection"][1].clone()).ok()?;
+    (grant["sourceEpoch"] == json!(generation(dir, &grant["binding"], &proof.version)?))
+        .then_some(())
+}
 impl Replica<'_> {
     pub(super) fn open(&self, dir: &Path) -> Option<(Local, Option<crate::remote::Store>)> {
         let c = read_setup(&dir.join("setup.json")).ok()?;
@@ -152,6 +167,7 @@ impl Replica<'_> {
     pub fn read_media(&self, dir: &Path) -> Option<(published::History, String, Uuid, Value)> {
         let path = self.read_key(dir)?;
         let auth = read_setup(&path).ok()?;
+        current_grant(dir, &auth)?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
         let selected = &auth["selection"];
         let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;

@@ -323,7 +323,18 @@ impl Restore<'_> {
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
-                report["data"]["readGranted"] = json!(true);
+                // Prefer a fresh decision for the same replica. A moved or
+                // unavailable replica must still allow local removal.
+                let granted = replica::current_grant(&dir, &grant).is_some();
+                report["data"]["readGranted"] = json!(granted);
+                if !granted
+                    && report["confirmations"]
+                        .as_array()?
+                        .iter()
+                        .any(|q| q["subject"] == "offlineRead")
+                {
+                    return Some(report);
+                }
                 report["confirmations"].as_array_mut()?.push(json!({"id":id,"subject":"offlineRead","question":"撤销此版本的副本阅读许可？","options":[{"value":"revoke","label":"撤销阅读"}]}));
                 return Some(report);
             }
