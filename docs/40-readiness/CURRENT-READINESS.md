@@ -188,7 +188,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
-| [DEL-01](READINESS-DELETION.md#del-01) | 生效的删除记录 | 部分实现 | 受阻 | [DEL-01-02 开发验证](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02)覆盖 Local 首次同步确认补回及共同记录读回。缺删除决定发布、暂缓及完整保护验证。 |
+| [DEL-01](READINESS-DELETION.md#del-01) | 生效的删除记录 | 部分实现 | 受阻 | [DEL-01-02 开发验证](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02)覆盖 Local 首次同步确认补回、共同记录读回及[来源续写拒绝](evidence/DEL-01-VERIFICATION.md#continued)。缺删除决定发布、暂缓及完整保护验证。 |
 | [DEL-02](READINESS-DELETION.md#del-02) | 重连后的有效版本 | 待实现 | 受阻 | 按每条删除修订核对前缀、有效后继和离线未改副本，不依据设备时钟选择。 |
 | [DEL-03](READINESS-DELETION.md#del-03) | 删除冲突决定 | 待实现 | 受阻 | 同一分歧分别验证保留、删除和暂缓，读回被覆盖版本及双方原状态。 |
 | [DEL-04](READINESS-DELETION.md#del-04) | 设备独立的保护副本 | 待实现 | 受阻 | 分别核对各设备首次成功发布时间、保护依赖、失败保留和重试不续期。 |
