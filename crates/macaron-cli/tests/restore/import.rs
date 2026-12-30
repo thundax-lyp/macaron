@@ -12,7 +12,7 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
     );
     let initial = members(&b, &dest);
     assert_eq!(initial.len(), 1);
-    let mut before = state(&b);
+    let before = state(&b);
     let storage = files(&a.store);
     let args = [
         "restore",
@@ -26,7 +26,6 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
     let yes = answer(&b.run(&args, 1), 0, "restore");
     assert!(before == state(&b));
     let result = b.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
-    project_plan::expect_restore(&b, &mut before, None, Value::Null);
     assert_eq!(result["data"]["skipped"], 2);
     assert_eq!(result["data"]["baselineAdvanced"], false);
     let [only] = result["results"].as_array().unwrap().as_slice() else {
@@ -69,9 +68,8 @@ pub(super) fn partial_project(a: &Machine, sync: &str, covered: &Value, snap: &s
         text(&status["dataset"])
     ));
     let mut expected = before;
-    assert!(expected
-        .insert(recent.clone(), ObjectRef::seal(&fs::read(&recent).unwrap()))
-        .is_none());
+    assert!(!expected.contains_key(&recent));
+    project_plan::expect_restore(&b, &mut expected, None, Value::Null);
     assert!(expected == state(&b));
     let operations = files_for_intent(&b.home);
     assert!(!operations.is_empty());
@@ -105,10 +103,10 @@ impl Transport for Counted<'_> {
     }
 }
 // A completed restore attempt updates its own recent-task receipt.
-// Compare all other state and check that receipt through the status consumer.
+// Compare all state and check that receipt through the status consumer.
 fn checked_state(
     b: &Machine,
-    mut snapshot: std::collections::BTreeMap<PathBuf, ObjectRef>,
+    snapshot: std::collections::BTreeMap<PathBuf, ObjectRef>,
 ) -> std::collections::BTreeMap<PathBuf, ObjectRef> {
     let status = b.run(&["status"], 0)["data"].clone();
     let path = b.home.join(format!(
@@ -116,7 +114,7 @@ fn checked_state(
         text(&status["device"]),
         text(&status["dataset"])
     ));
-    if snapshot.remove(&path).is_some() {
+    if snapshot.contains_key(&path) {
         assert_eq!(status["lastResult"]["operation"], "restore");
         assert!(status["lastResult"]["success"].is_boolean());
         assert!(status["lastSyncAt"].is_null() && status["lastBackupAt"].is_null());
