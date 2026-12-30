@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod staging;
 
 pub(super) struct Context<'a> {
+    pub started: &'a std::cell::Cell<bool>,
     pub check: Option<&'a Check<'a>>,
     pub archive: Option<bool>,
     pub dry: bool,
@@ -851,6 +852,7 @@ impl Context<'_> {
             staged = Some(root);
             Ok(receipt)
         };
+        self.started.set(true);
         if generation.is_none() {
             Journal::run_local_first(&journal, &tx, commit).ok()?;
         } else {

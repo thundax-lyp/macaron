@@ -564,8 +564,10 @@ impl Sync<'_> {
             key: crate::setup::comparison_key,
             sync,
         };
-        *record = answers.is_empty();
-        let mut report = selection.sync(&check, || connect(false), answers)?;
+        let started = std::cell::Cell::new(false);
+        let result = selection.sync(&check, || connect(false), answers, &started);
+        *record = answers.is_empty() || started.get();
+        let mut report = result?;
         *record = true;
         describe(&mut report);
         report["data"]["baselineAdvanced"] = json!(false);

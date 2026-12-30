@@ -1026,6 +1026,86 @@ fn missing(restore_only: bool) {
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
 fn initial_lost_receipt() {
+    for backup in [true, false] {
+        let tmp = Temp(rpc_temp());
+        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+        let id = scope::add(&mut host, 10, &a.root, &p);
+        let (op, stamp) = if backup {
+            ("backup", "lastBackupAt")
+        } else {
+            ("sync", "lastSyncAt")
+        };
+        let mut cmd = vec![op, "--project", &sync];
+        if backup {
+            cmd.extend(["--redaction", "original"]);
+        }
+        let saved = a.confirm(&cmd, "original");
+        let read = || a.run(&["status", "--offline"], 0)["data"].clone();
+        let before = read();
+        assert!(before[stamp].is_string());
+        turn(&mut host, 14, &id, "MARKER_FAILURE");
+        drop(host);
+        let q = a.run(&cmd, 1);
+        let token = text(&q["confirmations"][0]["id"]);
+        let state = || (macaron_state(config(&a), false), files(&a.store));
+        let clean = state();
+        a.run(&[&cmd[..], &["--confirm", "invalid=original"]].concat(), 1);
+        assert!(clean == state());
+        use macaron_core::{
+            contracts::{Action, Item, LogicalThreadId, Revision, Task},
+            journal::Intent,
+            local::Local,
+            storage::{Key, ObjectStore},
+        };
+        let task = Task {
+            action: Action::Backup,
+            selected: vec![Item {
+                operation_id: sync.clone(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId(text(&id).into()),
+                    source_revision: token.into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let intent = Intent::new(token, a.store.to_str().unwrap(), token, &task).unwrap();
+        let snap = uuid::Builder::from_random_bytes(intent.identity()[..16].try_into().unwrap())
+            .into_uuid()
+            .to_string();
+        let mut store = Local::open(&a.store).unwrap();
+        assert_eq!(
+            latest_version(&store, &a)["snapshot"],
+            saved["data"]["snapshotId"]
+        );
+        let key = Key::Named(format!("published-v1:{snap}"));
+        store.put(&key, b"collision").unwrap();
+        let path = config(&a).join(format!(
+            "recent-{}-{}.json",
+            text(&before["device"]),
+            text(&before["dataset"])
+        ));
+        let mut expected: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        expected["latest"] = json!([op, false, null]);
+        a.run(
+            &[&cmd[..], &["--confirm", &answer(&q, 0, "original")]].concat(),
+            1,
+        );
+        assert_eq!(latest_version(&store, &a)["snapshot"], snap);
+        assert_eq!(store.get(&key).unwrap(), b"collision");
+        assert_eq!(
+            fs::read(path).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        let stable = state();
+        for _ in 0..2 {
+            let after = read();
+            assert_eq!(after[stamp], before[stamp]);
+            assert_eq!(after["lastResult"]["operation"], op);
+            assert_eq!(after["lastResult"]["success"], false);
+            assert_eq!(after["lastResult"]["pending"], Value::Null);
+        }
+        assert!(stable == state());
+    }
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);

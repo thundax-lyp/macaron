@@ -46,6 +46,7 @@ pub(crate) struct EmptyArchive {
     archive: bool,
 }
 struct ProjectOptions<'a> {
+    publication: Option<&'a std::cell::Cell<bool>>,
     check: Option<&'a Check<'a>>,
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,
@@ -54,6 +55,7 @@ struct ProjectOptions<'a> {
 }
 impl ProjectOptions<'_> {
     const SINGLE: Self = Self {
+        publication: None,
         check: None,
         paths: &[],
         ids: None,
@@ -144,6 +146,7 @@ impl Selection<'_> {
             None,
             true,
             ProjectOptions {
+                publication: None,
                 paths,
                 ids: Some(ids),
                 check: None,
@@ -157,6 +160,7 @@ impl Selection<'_> {
         check: &Check,
         connect: impl FnOnce() -> Option<Client<T>>,
         answer: &[(&str, &str)],
+        publication: &std::cell::Cell<bool>,
     ) -> Option<Value> {
         self.run(
             connect,
@@ -165,6 +169,7 @@ impl Selection<'_> {
             None,
             false,
             ProjectOptions {
+                publication: Some(publication),
                 check: Some(check),
                 ids: Some(&[self.sync]),
                 ..ProjectOptions::SINGLE
@@ -184,17 +189,19 @@ impl Selection<'_> {
         let _home = lock(self.home).ok()?;
         let guard = lock(&dir).ok()?;
         let formal = !options.dry && options.archive.is_none() && options.check.is_none();
+        let local = std::cell::Cell::new(false);
+        let publication = options.publication.unwrap_or(&local);
         let report = self.run_locked(
             connect,
             answer,
             redaction,
             (bound, allow_reading),
             options,
-            &guard,
+            (&guard, publication),
         );
         if !formal
             || matches!(answer, [(_, "cancel" | "defer")])
-            || (!answer.is_empty() && report.is_none())
+            || (!answer.is_empty() && report.is_none() && !publication.get())
         {
             return report;
         }
@@ -217,8 +224,9 @@ impl Selection<'_> {
             check,
             archive,
             dry,
+            ..
         }: ProjectOptions,
-        guard: &std::fs::File,
+        (guard, started): (&std::fs::File, &std::cell::Cell<bool>),
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -362,6 +370,7 @@ impl Selection<'_> {
                     };
                     validate()?;
                     let ctx = batch::Context {
+                        started,
                         home,
                         source,
                         dir: &dir,
@@ -667,6 +676,7 @@ impl Selection<'_> {
                     let head = store.read_ref(&name).ok()?;
                     let prior = directory::read_prior(&store, dataset, id, &head).ok()?;
                     let ctx = batch::Context {
+                        started,
                         home,
                         source,
                         dir: &dir,
@@ -879,6 +889,7 @@ impl Selection<'_> {
                 return None;
             };
             current()?;
+            started.set(true);
             if missing {
                 Journal::create(&journal).ok()?;
             }
