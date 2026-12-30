@@ -33,7 +33,7 @@ fn main() {
     let mut lines = input.lines();
     let probe = match lines.next().unwrap() {
         "trap" => {
-            fs::write(home.join("started"), []).unwrap();
+            fs::write(root.join("started"), []).unwrap();
             process::exit(1);
         }
         "probe" => true,

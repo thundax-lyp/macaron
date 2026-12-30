@@ -262,7 +262,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ### 工程验证适用范围
 
-[archive 固定合成宿主](evidence/ENGINEERING-VERIFICATION.md#archive-fixed-host)在 macOS 单线程连续三轮各 29 项通过，复跑首次启动仍接近超时。范围仅限 CLI 合成宿主工程验证，不变更业务状态及统计，不覆盖官方宿主、跨平台验收或长期稳定性。
+[archive 固定合成宿主](evidence/ENGINEERING-VERIFICATION.md#archive-trap)在 macOS 单线程连续三轮各 29 项通过，断源误启动标记正反路径已核实，首版复跑首次启动曾接近超时。范围仅限 CLI 合成宿主工程验证，不变更业务状态及统计，不覆盖官方宿主、跨平台验收或长期稳定性。
 
 ## 原型证据与产品验收缺口
 
