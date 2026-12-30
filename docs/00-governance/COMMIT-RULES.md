@@ -53,8 +53,8 @@ PR 检查 base 到来源 HEAD 的新增提交，排除 GitHub 临时合并结果
 | `crates`   | `macaron-cli`          | 原生 CLI 与命令测试                                        |
 | `crates`   | `macaron-app-server`   | 本机服务与 JSON-RPC                                        |
 | `packages` | `macaron`              | Node.js 启动封装                                           |
-| `packages` | `macaron-app`          | Electron 应用                                              |
-| `packages` | `macaron-web`          | Web 与共享界面                                             |
+| `packages` | `macaron-web`          | 浏览器页面                                                 |
+| `packages` | `macaron-desktop`      | Electron 桌面客户端                                         |
 | `plugins`  | `macaron-session-sync` | 插件清单与 Skill                                           |
 | `deploy`   | `plugin`               | `deploy/plugin/` 插件打包清单和分发配置                    |
 | `deploy`   | `native`               | `deploy/native/` 原生程序构建参数和平台产物配置            |

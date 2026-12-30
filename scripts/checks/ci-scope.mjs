@@ -6,9 +6,9 @@ import { checkCommits, checkPR, git } from './policy.mjs';
 const consumers = {
     'macaron-core': ['macaron-cli', 'macaron-app-server'],
     'macaron-cli': ['macaron'],
-    'macaron-app-server': ['macaron-app', 'macaron-web'],
+    'macaron-app-server': ['macaron-desktop', 'macaron-web'],
 };
-const packages = ['macaron', 'macaron-app', 'macaron-web'];
+const packages = ['macaron', 'macaron-desktop', 'macaron-web'];
 
 export function select(paths) {
     const affected = new Set();
