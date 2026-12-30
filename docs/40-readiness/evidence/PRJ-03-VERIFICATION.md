@@ -34,7 +34,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径，见[第三轮](#move-recheck)、[第四轮](#move-receipt) | 仅开发样本。Linux、真实双机及正式验收未执行 |
+| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径，见[第三轮](#move-recheck)、[第四轮](#move-receipt)、[第五轮](#move-integration) | 仅开发样本。Linux、真实双机及正式验收未执行 |
 
 <a id="move-native"></a>
 
@@ -86,7 +86,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执，见[第三轮](#move-recheck)、[第四轮](#move-receipt) | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
+| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执，见[第三轮](#move-recheck)、[第四轮](#move-receipt)、[第五轮](#move-integration) | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
 
 <a id="move-interrupt"></a>
 
@@ -156,3 +156,18 @@ TEST-24，PRJ-03-01、PRJ-03-05。首次独审退回 ee6bb4b75d009e95e120a0d085e
 - 另跑 `pnpm test:extended initial::initial_masked_and_revoked initial::initial_unknown_before_receive`，退出 1，2 项仍在 initial.rs 第 1229、1364 行失败。沿用[基线对照与诊断](#move-regression)，本轮 CLI 诊断退出 101，2 项均为存储字节相同、仅 1 个 observation 缓存变化。未修改断言，不作全量通过结论。
 
 两项需求维持已实现、已有实测，正式验收未判定。未整合另行推进的 main，未复跑完整 Local 清单、其他平台及完整跨后端专项。
+
+<a id="move-integration"></a>
+
+### 2026-12-31 第五轮　整合批次失败处理与移动恢复
+
+TEST-24，PRJ-03-01、PRJ-03-05。将 main 9f641755b2c9695f4efa6a4ddaed46e7295db303 整合至 a62d00fc543d04605a8955f247da59fb7cb5e709。被测提交 ea58ca2f7e12d3278931efe9a4b71c0d134b78d3，Release CLI SHA-256 为 0eb48ef5771eb7ecb458c6c44d63e9a8b7aac8cf85897c79901e4d7c81eeef2c。相对本轮 main 生产 +575/−45、测试 +372，新增合计 947 行，较原估算增加 127 行，含整合日志分支的必要增量。沿用[第四轮](#move-receipt)的 macOS 隔离环境和样本。
+
+[批次发布](../../../crates/macaron-core/src/backup/formal/batch.rs)首次失败保留 first_failure，后续明确失败沿用 discard_failed。移动发布结果不明保留 MoveIntent，以锁内前代和已提交引用判定。首次整合时两条日志调用成功返回类型不同，check:rust 报 E0308，扩展构建失败、0 项执行。统一成功返回值后复验如下。
+
+- `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 退出 0。Cargo 291 通过、0 失败、144 忽略，6 个零测试目标同第二轮，另有提交前专项 1 通过。
+- `pnpm test:extended` 按第四轮 37 个全名加 scope::quota_preserves_published_batch，退出 1，37 通过、1 失败。移动 12 项全通过。PRJ-03-01 复验原生目标和创建记录不变、双表合计一条有效成员、拒绝跨入口回执。PRJ-03-05 在 CAS 前中断后重开独立读回原引用和两表，重试仅推进一次，丢失回执后重放两次仍为同一批次。容量限制下保留已发布批次。失败为下述 initial_lost_receipt。
+- 在 crates 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial:: recent:: --test-threads=1`，退出 101，21 通过、3 失败、105 过滤。initial_lost_receipt 注入单项目发布标记冲突后，initial.rs 第 1129 行最新快照断言失败，第四轮此项通过。initial_masked_and_revoked、initial_unknown_before_receive 在 1229、1364 行仍失败。两组统计有交集，不累加。
+- 在克隆内隔离目录通过 `git archive 9f641755b2c9695f4efa6a4ddaed46e7295db303 crates` 导出 main 并独立构建。上述 Cargo 命令筛选条件改为 `initial::initial_lost_receipt initial::initial_masked_and_revoked initial::initial_unknown_before_receive`，退出 101，0 通过、3 失败、121 过滤。逐项复现相同行断言，未修改主线用例。仅证明基线亦失败，不判定其根因或宣称专项整体通过。
+
+两项三级需求仍为已实现、已有实测，正式验收未执行。未重跑完整 Local 清单、其他平台或完整跨后端专项。GitHub 审阅及 CI 另按 PR 当前 HEAD 核对。
