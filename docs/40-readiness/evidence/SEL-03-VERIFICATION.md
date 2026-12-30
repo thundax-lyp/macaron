@@ -338,7 +338,7 @@ cargo test --locked -p macaron-cli --test archive -- --exact \
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SEL-03-08](../../10-requirements/REQ-SELECTION.md#sel-03-08) | — | macOS Local | 已实现 | 已有实测 | — | [TEST-03](../READINESS-SELECTION.md#test-03) [第一轮](#sel-03-08-b1)、[迁移返修](#sel-03-08-b2) | Linux 待验证，未执行正式验收 |
+| [SEL-03-08](../../10-requirements/REQ-SELECTION.md#sel-03-08) | — | macOS Local | 已实现 | 已有实测 | — | [TEST-03](../READINESS-SELECTION.md#test-03) [第一轮](#sel-03-08-b1)、[迁移返修](#sel-03-08-b2)、[版本回读](#sel-03-08-b3) | Linux 待验证，未执行正式验收 |
 
 <a id="sel-03-08-b1"></a>
 
@@ -384,3 +384,25 @@ pnpm test:extended authorization::policy_and_preview authorization::service_boun
 从 crates 运行 `cargo test -p macaron-cli --test projects -- --ignored restart::restart exchange_preserves_local_main --test-threads=2`，2/2。
 
 根目录 `pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。默认 285 通过、132 忽略，6 个零测试目标同第一轮，提交前专项 1/1。运行 `pnpm test:extended restart::restart restart::retry_pinned_version_after_publication divergence::exchange_preserves_local_main media::media_project cross_project::archived_sources cross_project::both_devices`，6/6，零失败，restart::restart 耗时 10680 ms。仓库结构、链接与格式用 `pnpm check:repo` 核对。开发状态和验收边界同上。
+
+<a id="sel-03-08-b3"></a>
+
+### 2026-12-31 第三轮 · TEST-03 被测版本回读
+
+首次独审从 GitHub compare 补丁重构的差异文本未复得原摘要。本轮在 macOS 使用 Git 2.50.1（Apple Git-155），直接从提交对象读取。远端 main `90452da8634ee9d982955998b7bd240a6e5085fa` 与第二轮 HEAD 的共同祖先仍为下列 base。两轮差异摘要均与各自开发验证记录逐字相同，未发现被测源码差异。独审可直接核对每个提交根树下的 crates 子树，避免依赖补丁文本格式。
+
+| 轮次 | 被测提交 | crates 树对象 | 相对共同祖先的差异 SHA-256 |
+|---|---|---|---|
+| [第一轮](#sel-03-08-b1) | `e51934b05e15c03b224ddcfd5a4212c577d2f1d1` | `c9d38b14e1385bc5ebe6cb9d632d840adb338c4d` | `7b49e573c52612dc04e2e0c1125649acd1d69d1d0d50242d30008f54d45b91b2` |
+| [第二轮](#sel-03-08-b2) | `8fadb4894d481c9589e162fc017189f5046fa437` | `0c936e648041204d6dd04c688309b9564aa10c2d` | `2f770d389d8ab576de2fa074db376cfa6a2ec4809e550af2fefce95e67f9105b` |
+
+```sh
+base=9d712762dfcef0d0171f9c9a45a3973fead6556a
+for rev in e51934b05e15c03b224ddcfd5a4212c577d2f1d1 8fadb4894d481c9589e162fc017189f5046fa437; do
+    git rev-parse "${rev}:crates"
+    git ls-tree "$rev" crates
+    git diff --binary "$base" "$rev" -- crates | shasum -a 256
+done
+```
+
+两种树读取结果一致，命令退出 0。本轮仅补文档，执行 `pnpm check:repo`，产品测试新增执行 0 项。沿用前两轮各自构建的实测结果，开发状态已实现，验证状态已有实测，Linux 待验证，正式验收未判定。

@@ -20,7 +20,7 @@
 
 [QRY-03 跨授权项目检索并区分同一会话的多个版本](QRY-03-VERIFICATION.md#30-2026-12-28-双项目断源与撤权) · QRY-02-01、QRY-03-01/02、QRY-04-01。macOS 明文 Local 双项目断源、旧游标固定、附件摘要和撤权。[授权共存与来源失联](QRY-03-VERIFICATION.md#31-2026-12-28-授权共存与来源失联)复核两种授权顺序与独立选版。[完整分页与判同](QRY-03-VERIFICATION.md#32-2026-12-28-请求内复用与完整分页)覆盖长 ID、异目录与媒体对照。[双来源聚合与缺失引用](QRY-03-VERIFICATION.md#33-2026-12-28-双来源聚合与缺失引用)核对同版位置、逐版附件与撤权。[续页帧与受限读取](QRY-03-VERIFICATION.md#34-2026-12-28-续页帧与受限读取)复验长请求与普通 CLI 失败输出。[不可拆分结果超限](QRY-03-VERIFICATION.md#35-2026-12-28-不可拆分结果超限)核对双端无部分返回。[多来源确认帧](QRY-03-VERIFICATION.md#36-2026-12-29-多来源确认帧)补验待答保护。[按来源复核发布头](QRY-03-VERIFICATION.md#37-2026-12-29-按来源复核发布头)核对读取次数与版本变化。[同请求复用](QRY-03-VERIFICATION.md#38-2026-12-29-同请求权限与最新快照复用)核对双项目权限和快照读取次数。[受限视图](QRY-03-VERIFICATION.md#39-2026-12-29-受限视图发布头复核)补验发布头计数。另见[Core 判同对照](QRY-03-VERIFICATION.md#28-2026-12-28-跨项目检索开发验证)及[整合基线](QRY-03-VERIFICATION.md#29-2026-12-28-来源策略整合复验)。
 
-[SEL-03-08 撤权后缩小阅读范围](SEL-03-VERIFICATION.md#evidence-sel-03-08) · TEST-03，macOS Local CLI 与数据 RPC 开发验证，含单快照、侧支和[副本迁移复验](SEL-03-VERIFICATION.md#sel-03-08-b2)。
+[SEL-03-08 撤权后缩小阅读范围](SEL-03-VERIFICATION.md#evidence-sel-03-08) · TEST-03，macOS Local CLI 与数据 RPC 开发验证，含单快照、侧支和[副本迁移复验](SEL-03-VERIFICATION.md#sel-03-08-b2)。[两轮被测版本](SEL-03-VERIFICATION.md#sel-03-08-b3)。
 
 [SEL-03-06 加入后来源授权](SEL-03-VERIFICATION.md#evidence-sel-03-06) · [RST-05-01 遮盖资格对照](RST-05-VERIFICATION.md#evidence-rst-05-01) · macOS Local 复验，含原失败。
 
