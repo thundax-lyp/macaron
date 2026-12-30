@@ -1,6 +1,8 @@
 // Local project coordination. Every write reopens the authorized Local pair.
 use super::*;
+mod increment;
 use crate::local::checks::{fingerprint, lock};
+use increment::Increment;
 pub struct Sync<'a> {
     pub home: &'a Path,
     pub source: &'a Path,
@@ -12,6 +14,7 @@ pub struct Sync<'a> {
 }
 
 pub(crate) struct Check<'a> {
+    increments: BTreeMap<String, Increment>,
     policy: Policy,
     pub(crate) binding: Value,
     source: &'a Path,
@@ -116,6 +119,16 @@ impl Check<'_> {
         }
         Some(())
     }
+    pub(crate) fn before_receive(&self, dir: &Path, id: &str) -> Option<()> {
+        self.current(dir)?;
+        let plan = self.increments.get(id)?;
+        plan.unchanged(dir, self.policy.dataset())?;
+        let store = Local::repository(self.policy.root()?, dir)?;
+        let d = own(&store, &self.policy, dir, self.source)??;
+        let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
+        let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
+        (plan.receive && plan.row[2] == json!(v)).then_some(())
+    }
     pub(crate) fn project<T: Transport>(
         &self,
         dir: &Path,
@@ -147,6 +160,17 @@ impl Check<'_> {
                 if self.returned.contains_key(&m.thread) {
                     continue;
                 }
+                let inc = self.increments.get(&m.thread);
+                if let Some(i) = inc {
+                    i.unchanged(dir, self.policy.dataset())?;
+                    i.prune(client, p)?;
+                    if !i.receive && i.row[4].is_null() {
+                        continue;
+                    }
+                    if i.receive && !map.is_empty() {
+                        continue;
+                    }
+                }
                 if !map.is_empty() && !deps.check(self.policy.dataset(), &m.thread)? {
                     continue;
                 }
@@ -154,6 +178,10 @@ impl Check<'_> {
                     return None;
                 }
                 let v = self.prepared.get(&m.thread).unwrap_or(v);
+                // A peer may echo our latest publication. Reopen the specific
+                // handoff that created this native target, never the echo.
+                let parent = inc.filter(|i| !i.receive).and_then(Increment::parent);
+                let v = parent.as_ref().unwrap_or(v);
                 let item = restore::Restore {
                     home: dir.parent()?,
                     host: self.source,
@@ -165,13 +193,20 @@ impl Check<'_> {
                         thread: &m.thread,
                     },
                 };
-                let target = restore::chain::project_member(
+                let target = restore::chain::project_sync(
                     &item,
                     client,
                     v,
                     p,
                     self.field_targets.get(&m.thread).map(String::as_str),
+                    inc.is_some_and(|i| !i.receive),
                 )?;
+                if let Some(i) = inc {
+                    if !i.receive && i.row[4][1] != target {
+                        return None;
+                    }
+                    i.normalize(p.threads.last_mut()?)?;
+                }
                 if !deps.check(self.policy.dataset(), &m.thread)?
                     || !deps.check(self.policy.dataset(), &target)?
                     || linked.values().any(|t| t == &target)
@@ -320,6 +355,7 @@ impl Sync<'_> {
         let mut returned = BTreeMap::new();
         let mut prepared = BTreeMap::new();
         let mut field_targets = BTreeMap::new();
+        let mut increments = BTreeMap::new();
         let mut receive = vec![];
         let mut recover = None;
         let mut tip = None;
@@ -374,8 +410,6 @@ impl Sync<'_> {
                 }
                 return Some(pause("sourceUnavailable"));
             };
-            let _ =
-                crate::config::recent::observe(&dir, id, &s.sync_id, &v.snapshot, entries.len());
             for (thread, seen) in entries {
                 if seen.masked {
                     return Some(pause("queryOnly"));
@@ -399,6 +433,41 @@ impl Sync<'_> {
                     let peer = s.members.iter().find(|m| m.thread == thread)?;
                     returned_digest(&store, old?, peer, &s, prior)
                 };
+
+                if let Some((lv, ls)) = &published {
+                    if let Some(m) = ls.members.iter().find(|m| m.thread == thread) {
+                        let remote = s.members.iter().find(|m| m.thread == thread)?;
+                        let native = data.threads.iter().find(|h| h.metadata["id"] == thread);
+                        // A missing handed marker makes the dependency index uncertain.
+                        // Only the native route can validate a ready receipt for that exact operation.
+                        if seen.digest.is_some()
+                            && m.info.archived == Some(false)
+                            && remote.info.archived == Some(false)
+                            && native.is_none_or(|h| h.archived == Some(false))
+                        {
+                            if let Some(i) = Increment::plan(
+                                &client,
+                                &dir,
+                                &store,
+                                (lv, ls),
+                                (&v, &s),
+                                &thread,
+                                &data,
+                            ) {
+                                missing.remove(&thread);
+                                if i.receive && !restore::chain::prepared(&dir, &v, &thread)? {
+                                    receive.push(thread.clone());
+                                }
+                                increments.insert(thread, i);
+                                continue;
+                            } else if m.info.turns.as_ref()?.len()
+                                != remote.info.turns.as_ref()?.len()
+                            {
+                                return Some(pause("dependencyReview"));
+                            }
+                        }
+                    }
+                }
                 if let Some(h) = data.threads.iter().find(|h| h.metadata["id"] == thread) {
                     let peer = s.members.iter().find(|m| m.thread == thread)?;
                     let n = peer.info.turns.as_ref()?.len();
@@ -502,6 +571,7 @@ impl Sync<'_> {
         }
         let pin = json!([
             "sync-v1",
+            increments,
             self.channel,
             recover
                 .as_ref()
@@ -513,6 +583,7 @@ impl Sync<'_> {
             fingerprint(self.source).ok()?
         ]);
         let mut check = Check {
+            increments,
             policy: policy.clone(),
             binding,
             source: self.source,
@@ -529,6 +600,27 @@ impl Sync<'_> {
             && settled(&dir, &policy, &store, prior.as_ref()).is_none()
         {
             return Some(pause("verifyCurrentBatch"));
+        }
+        // Rejected confirmations and unverified handoffs must leave local state intact.
+        let observe = || {
+            if let (Some(&source), Some((v, s))) = (selected.first(), &check.peer) {
+                let _ = crate::config::recent::observe(
+                    &dir,
+                    source,
+                    &s.sync_id,
+                    &v.snapshot,
+                    s.members.len(),
+                );
+            }
+        };
+        // A fallback original behind a masked tip is not the latest observation.
+        if answers.is_empty()
+            && check
+                .peer
+                .as_ref()
+                .is_some_and(|(v, _)| Some(v) == check.tip.as_ref())
+        {
+            observe();
         }
         let mut map = vec![];
         if !receive.is_empty() {
@@ -552,6 +644,7 @@ impl Sync<'_> {
             && check.peer.as_ref().is_some_and(|(_, s)| {
                 s.members.iter().any(|m| {
                     !check.returned.contains_key(&m.thread)
+                        && !check.increments.contains_key(&m.thread)
                         && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
                 })
             })
@@ -677,6 +770,9 @@ impl Sync<'_> {
                 source_scope: Some(&scope),
             };
             let mut r = request.sync_locked(&check, answers, || connect(true), record)?;
+            if *record {
+                observe();
+            }
             if check.recover.is_some() {
                 r["data"]["reason"] = json!("localMissingWithoutBaseline");
             }
@@ -796,6 +892,39 @@ impl Sync<'_> {
                 .map(|(target, (version, _))| {
                     json!([check.prepared.get(id).unwrap_or(version), target])
                 });
+            let retired = check
+                .increments
+                .get(id)
+                .map(Increment::saved)
+                .unwrap_or(json!({}));
+            let offset = if peer.is_some() {
+                check
+                    .peer
+                    .as_ref()?
+                    .1
+                    .members
+                    .iter()
+                    .find(|m| m.thread == *id)?
+                    .info
+                    .turns
+                    .as_ref()?
+                    .len()
+            } else {
+                0
+            };
+
+            let (peer, offset) = if let Some(i) = check.increments.get(id) {
+                if i.receive {
+                    (peer, offset)
+                } else {
+                    (
+                        serde_json::from_value(i.row[4].clone()).ok()?,
+                        usize::try_from(i.row[7].as_u64()?).ok()?,
+                    )
+                }
+            } else {
+                (peer, offset)
+            };
             let mut record = json!([sync, id, v, m.business, peer]);
             if let Some(f) = fields.get(id) {
                 if f.expected != m.info.archived? {
@@ -823,6 +952,10 @@ impl Sync<'_> {
                 Err(Storage::Missing) => None,
                 _ => return None,
             };
+            if record.as_array()?.len() == 5 {
+                record.as_array_mut()?.push(Value::Null);
+            }
+            record.as_array_mut()?.extend([retired, json!(offset)]);
             let raw = bytes(&record).ok()?;
             let object = ObjectRef::seal(&raw).key();
             if prior.as_ref().is_none_or(|r| r.object != object) {
@@ -1220,12 +1353,11 @@ impl Field {
         if previous.key() != head.object {
             return None;
         }
-        row.as_array_mut()?.truncate(5);
         let mut checkpoint = self.checkpoint.clone();
         checkpoint
             .as_array_mut()?
             .extend([json!(checked), json!(previous)]);
-        row.as_array_mut()?.push(checkpoint);
+        row[5] = checkpoint;
         let raw = bytes(&row).ok()?;
         let object = ObjectRef::seal(&raw).key();
         identity.put(&object, &raw).ok()?;
@@ -1303,7 +1435,12 @@ impl Check<'_> {
             let id = &m.thread;
             // Pending imports have no common field. Their independent consent
             // is requested only after resolving existing archive changes.
-            if !links.contains_key(id) && !self.returned.contains_key(id) {
+            let direct = self.returned.contains_key(id)
+                || self
+                    .increments
+                    .get(id)
+                    .is_some_and(|i| !i.receive && i.row[4].is_null());
+            if !links.contains_key(id) && !direct {
                 continue;
             }
             let remote = m.info.archived?;
@@ -1340,7 +1477,8 @@ impl Check<'_> {
                             return None;
                         }
                     }
-                    if !row[4].is_null() && row[4][1] != json!(links.get(id)) {
+                    if !self.advancing(id) && !row[4].is_null() && row[4][1] != json!(links.get(id))
+                    {
                         return None;
                     }
                     if !row[5].is_null() {
@@ -1360,7 +1498,7 @@ impl Check<'_> {
                             return None;
                         }
                         base = Some(false);
-                    } else if self.returned.contains_key(id) {
+                    } else if direct {
                         // A first unchanged echo already has the active original as its
                         // baseline. Do not mutate identity merely to restate it.
                         if !local && !remote {

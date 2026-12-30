@@ -104,7 +104,7 @@ fn initial_pairs() {
         roundtrip(Some(last_mask))
     }
 }
-fn verify_created(b: &Machine, row: &Value) {
+fn verify_created(b: &Machine, row: &Value) -> PathBuf {
     let created = fs::read_dir(config(b))
         .unwrap()
         .filter_map(|e| {
@@ -127,6 +127,7 @@ fn verify_created(b: &Machine, row: &Value) {
     b.verify_handoff(
         &json!({"data":{"operationId":created[0],"targetThreadId":row["targetThreadId"]}}),
     );
+    config(b).join(format!("restore-{}.created", created[0]))
 }
 fn scope_fields(data: &Value, selected: Value, excluded: Value, pending: Value) {
     assert_eq!(data["sourceDeviceIds"], selected);
@@ -2018,14 +2019,25 @@ fn union_sample(images: bool, masked_project: bool) {
         check_diff(&a, &b, &sa, id, peer, 3);
     }
     let paused = a.run(&["sync", "--project", &sa], 1);
-    assert_eq!(
-        paused["data"]["reason"],
-        if images {
-            "mediaReview"
-        } else {
-            "noCommonVersion"
-        }
-    );
+    if images {
+        assert_eq!(paused["data"]["reason"], "mediaReview");
+    } else {
+        // A proved text append is not a same-version echo. Require a new
+        // publication decision, and retain the missing-evidence refusal.
+        assert!(!answer(&paused, 0, "original").is_empty());
+        let file = common_rows(&a)
+            .into_iter()
+            .find(|x| x.2[1] == expected[0].0)
+            .unwrap()
+            .0;
+        let path = &file;
+        let away = tmp.0.join("missing-baseline");
+        fs::rename(path, &away).unwrap();
+        let denied = a.run(&["sync", "--project", &sa], 1);
+        fs::rename(away, path).unwrap();
+        assert_eq!(denied["data"]["reason"], "noCommonVersion");
+        assert!(denied["confirmations"].is_null());
+    }
     assert!(stable == files(&a.store) && base == files(&config(&a).join("identity")));
     let read = rpc(
         &mut a.start(),
@@ -3061,4 +3073,344 @@ fn deferred_pair(
         .all(|(_, id)| target["targetThreadId"] == *id));
     assert_eq!(b.host_threads(), peer);
     assert!(before == evidence());
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+// SYN-02-04 / TEST-16
+fn sync_increment() {
+    incremental("roundtrip")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_stale() {
+    incremental("stale")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_continuous() {
+    incremental("continuous")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_behind() {
+    incremental("behind")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_fork() {
+    incremental("fork")
+}
+fn incremental(case: &str) {
+    #[track_caller]
+    fn publish_sync(m: &Machine, cmd: &[&str]) {
+        let q = m.run(cmd, 1);
+        assert!(
+            q["confirmations"][0]["id"].is_string(),
+            "publish {:?} {:?} {:?}",
+            q["error"],
+            q["data"]["reason"],
+            q["data"]["paused"].as_array().map(Vec::len)
+        );
+        let token = answer(&q, 0, "original");
+        m.run(&[cmd, &["--confirm", &token]].concat(), 0);
+    }
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, ap, left) = Machine::new(&tmp.0.join("a"));
+    let first = scope::add(&mut host, 10, &a.root, &ap);
+    drop(host);
+    let ac = ["sync", "--project", &left];
+    publish_sync(&a, &ac);
+    let (b, host, bp, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let right = join(&b, &a.store, &bp);
+    let bc = ["sync", "--project", &right];
+    let allow = |m: &Machine, peer: &Machine| {
+        m.confirm(
+            &["setup", "--authorize-device", text(&list(peer)["device"])],
+            "save",
+        );
+    };
+    let receive = |m: &Machine, cmd: &[&str]| {
+        let q = m.run(cmd, 1);
+
+        let token = answer(&q, 0, "restore");
+        let r = m.run(&[cmd, &["--confirm", &token]].concat(), 1);
+        assert_eq!(
+            r["results"][0]["prepared"], true,
+            "{:?} {:?}",
+            r["error"], r["results"][0]["reason"]
+        );
+        verify_created(m, &r["results"][0]);
+        r["results"][0]["targetThreadId"].clone()
+    };
+    let append = |m: &Machine, p: &Value, id: &Value, msg: &str| {
+        let mut s = m.start();
+        rpc(
+            &mut s,
+            2,
+            "thread/resume",
+            json!({"threadId":id,"cwd":m.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}}),
+        );
+        turn(&mut s, 3, id, msg);
+    };
+    allow(&b, &a);
+    let inspect = |m: &Machine, project: &Value, sync: &str, expected: &[&str]| {
+        use macaron_core::{
+            backup::Scope, local::Local, redaction, repository, segments::Source,
+            storage::ObjectStore,
+        };
+        let store = Local::open(&a.store).unwrap();
+        let policy = Policy::load(&config(m)).unwrap();
+        let scope = Scope {
+            dataset: policy.dataset(),
+            device: policy.device(),
+            sync_id: sync,
+            native_project: text(project),
+            threads: &[text(&first)],
+        };
+        let versions = repository::versions(&store, &scope).unwrap();
+        let v = versions.last().unwrap();
+        let bytes = store.get(&v.manifest.key()).unwrap();
+        assert!(ObjectRef::seal(&bytes) == v.manifest);
+        let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+        let members = manifest["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0]["thread"], first);
+        if case == "continuous" && project == &ap && expected.len() >= 3 {
+            let turns = members[0]["info"]["turns"].as_array().unwrap();
+            let origin = &turns[1]["inherited"];
+            assert_eq!(origin["device"], list(&b)["device"]);
+            assert_eq!(origin["snapshot"], turns[2]["inherited"]["snapshot"]);
+            let b_policy = Policy::load(&config(&b)).unwrap();
+            let bs = Scope {
+                dataset: b_policy.dataset(),
+                device: b_policy.device(),
+                sync_id: &right,
+                native_project: text(&bp),
+                threads: &[text(&first)],
+            };
+            assert_eq!(
+                origin["snapshot"],
+                repository::versions(&store, &bs)
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .snapshot
+            );
+        }
+        let receipt = serde_json::from_value(members[0]["receipt"].clone()).unwrap();
+        let source = Source {
+            thread: text(&first).into(),
+            revision: v.snapshot.clone(),
+            snapshot: v.snapshot.clone(),
+        };
+        let copy = redaction::reopen(&store, &receipt, &source).unwrap();
+        let records = copy.native_candidate().unwrap();
+        let users = records
+            .iter()
+            .filter(|r| r.event["item"]["type"] == "userMessage")
+            .map(|r| text(&r.event["item"]["content"][0]["text"]))
+            .collect::<Vec<_>>();
+        assert!(users == expected);
+        records.iter().map(|r| r.event.clone()).collect::<Vec<_>>()
+    };
+    let retry = |m: &Machine, cmd: &[&str]| {
+        let before = files(&a.store);
+        let refs = files(&config(m).join("identity"));
+        let targets = m.host_threads();
+        let r = m.run(cmd, 0);
+        assert!(targets == m.host_threads());
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+        assert!(before == files(&a.store) && refs == files(&config(m).join("identity")));
+    };
+    let prefix = inspect(&a, &ap, &left, &["SCOPE_TEST"]);
+    let b1 = receive(&b, &bc);
+    publish_sync(&b, &bc);
+
+    allow(&a, &b);
+
+    if case == "fork" {
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let b2 = receive(&b, &bc);
+        append(&b, &bp, &b2, "B_ONE");
+        append(&a, &ap, &first, "A_THREE");
+        publish_sync(&a, &ac);
+        let refs = files(&a.store);
+        let common = files(&config(&b).join("identity"));
+        let ids = b.host_threads();
+        for _ in 0..2 {
+            let denied = b.run(&bc, 1);
+            assert!(denied["confirmations"].is_null());
+            assert!(
+                refs == files(&a.store)
+                    && common == files(&config(&b).join("identity"))
+                    && ids == b.host_threads()
+            );
+        }
+        assert!(inspect(&b, &bp, &right, &["SCOPE_TEST"]) == prefix);
+        return;
+    }
+    if case == "behind" {
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        retry(&a, &ac);
+        let updated = inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]);
+        assert!(updated.starts_with(&prefix));
+        let b2 = receive(&b, &bc);
+        assert_ne!(b1, b2);
+        publish_sync(&b, &bc);
+        retry(&b, &bc);
+        retry(&a, &ac);
+        assert!(inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE"]) == updated);
+        return;
+    }
+    append(&b, &bp, &b1, "B_ONE");
+
+    publish_sync(&b, &bc);
+    let second = inspect(&b, &bp, &right, &["SCOPE_TEST", "B_ONE"]);
+    assert!(second.starts_with(&prefix));
+    if case == "stale" {
+        let old = answer(&a.run(&ac, 1), 0, "restore");
+        append(&b, &bp, &b1, "SOURCE_CHANGED");
+        publish_sync(&b, &bc);
+        let reject = |token: &str| {
+            let before = files(&a.store);
+            let state = macaron_state(config(&a), false);
+            let ids = a.host_threads();
+            let r = a.run(&[&ac[..], &["--confirm", token]].concat(), 1);
+            assert_ne!(r["results"][0]["prepared"], true);
+            assert!(
+                before == files(&a.store)
+                    && state == macaron_state(config(&a), false)
+                    && ids == a.host_threads()
+            );
+        };
+        reject(&old);
+        let latest = answer(&a.run(&ac, 1), 0, "restore");
+        assert_ne!(latest, old);
+        let reference = common_rows(&a).pop().unwrap().0;
+        let aside = tmp.0.join("missing");
+        fs::rename(&reference, &aside).unwrap();
+        reject(&latest);
+        fs::rename(aside, &reference).unwrap();
+        append(&a, &ap, &first, "LOCAL_CHANGED");
+        reject(&latest);
+        let conflict = a.run(&ac, 1);
+        assert!(conflict["confirmations"].is_null());
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST"]) == prefix);
+        return;
+    }
+    if case == "continuous" {
+        append(&b, &bp, &b1, "B_TWO");
+        publish_sync(&b, &bc);
+        retry(&b, &bc);
+        let full = inspect(&b, &bp, &right, &["SCOPE_TEST", "B_ONE", "B_TWO"]);
+        assert!(full.starts_with(&second));
+        let a2 = receive(&a, &ac);
+        let created = verify_created(&a, &json!({"targetThreadId":a2}));
+        let handed = created.with_extension("handed");
+        let ready = created.with_extension("ready");
+
+        let targets = a.host_threads();
+        fs::remove_file(&handed).unwrap();
+        let lost = tmp.0.join("lost-ready");
+        fs::rename(&ready, &lost).unwrap();
+        let denied = a.run(&ac, 1);
+        assert!(denied["confirmations"].is_null());
+        assert!(targets == a.host_threads() && !handed.exists());
+        fs::rename(lost, &ready).unwrap();
+        let reused = receive(&a, &ac);
+        assert_eq!(reused, a2);
+        assert!(targets == a.host_threads() && handed.exists());
+        publish_sync(&a, &ac);
+        retry(&a, &ac);
+        retry(&b, &bc);
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "B_ONE", "B_TWO"]) == full);
+        append(&a, &ap, &a2, "A_TWO");
+        publish_sync(&a, &ac);
+        let expected = ["SCOPE_TEST", "B_ONE", "B_TWO", "A_TWO"];
+        let latest = inspect(&a, &ap, &left, &expected);
+        assert!(latest.starts_with(&full));
+        let b2 = receive(&b, &bc);
+        assert_ne!(b1, b2);
+        publish_sync(&b, &bc);
+        retry(&b, &bc);
+        retry(&a, &ac);
+        assert!(inspect(&b, &bp, &right, &expected) == latest);
+        return;
+    }
+    let a2 = receive(&a, &ac);
+    assert_ne!(first, a2);
+    publish_sync(&a, &ac);
+    retry(&a, &ac);
+    retry(&b, &bc);
+    assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "B_ONE"]) == second);
+    append(&a, &ap, &a2, "A_TWO");
+    publish_sync(&a, &ac);
+    let third = inspect(&a, &ap, &left, &["SCOPE_TEST", "B_ONE", "A_TWO"]);
+    assert!(third.starts_with(&second));
+    let b2 = receive(&b, &bc);
+    assert_ne!(b1, b2);
+    publish_sync(&b, &bc);
+    retry(&b, &bc);
+    retry(&a, &ac);
+    assert!(inspect(&b, &bp, &right, &["SCOPE_TEST", "B_ONE", "A_TWO"]) == third);
+    // Read the persisted consumption boundary after both peers have retried.
+    for (m, active, retired, count) in [(&a, &a2, &first, 2), (&b, &b2, &b1, 3)] {
+        let rows = common_rows(m);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0].2;
+        assert_eq!(row[1], first);
+        assert_eq!(row[4][1], *active);
+        assert!(row[6][text(retired)].is_string());
+        assert_eq!(row[7], count);
+        let read = rpc(
+            &mut m.start(),
+            6,
+            "thread/read",
+            json!({"threadId":active,"includeTurns":true}),
+        );
+        assert_eq!(read["thread"]["id"], *active);
+        if active == &b2 {
+            assert_eq!(read["thread"]["turns"], json!([]));
+        }
+    }
+    for (m, id, p, msg) in [
+        (&a, &first, &ap, "SCOPE_TEST"),
+        (&b, &b1, &bp, "B_ONE"),
+        (&a, &a2, &ap, "A_TWO"),
+    ] {
+        let read = rpc(
+            &mut m.start(),
+            7,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert_eq!(read["thread"]["projectId"], *p);
+        let turns = read["thread"]["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1);
+        assert!(turns[0].to_string().matches(msg).count() == 1);
+    }
+}
+
+fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let path = config(m).join("identity");
+    let identity = Local::open(&path).unwrap();
+    let prefix = Device::open(Local::open(&path).unwrap())
+        .unwrap()
+        .namespace(Policy::load(&config(m)).unwrap().dataset())
+        .unwrap()
+        .baseline();
+    files(&path)
+        .into_iter()
+        .filter_map(|(path, bytes)| {
+            let item: Value = serde_json::from_slice(&bytes).ok()?;
+            let name = item["name"].as_str().filter(|n| n.starts_with(&prefix))?;
+            let r = identity.read_ref(name).unwrap();
+            let row = serde_json::from_slice(&identity.get(&r.object).unwrap()).unwrap();
+            Some((path, bytes, row))
+        })
+        .collect()
 }

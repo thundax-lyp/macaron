@@ -36,7 +36,7 @@
 | <a id="syn-02-01"></a>[SYN-02-01](../10-requirements/REQ-SYNC.md#syn-02-01) 连续往返 | 正常 | 待核实 | 待补证 | 宿主 | [TEST-16](#test-16) | 待补 | — |
 | <a id="syn-02-02"></a>[SYN-02-02](../10-requirements/REQ-SYNC.md#syn-02-02) 独立新增 | 正常 | 待核实 | 待补证 | Core | [TEST-16](#test-16) | 待补 | — |
 | <a id="syn-02-03"></a>[SYN-02-03](../10-requirements/REQ-SYNC.md#syn-02-03) 无变化重试 | 正常 | 待核实 | 待补证 | Core | [TEST-16](#test-16) | 待补 | — |
-| <a id="syn-02-04"></a>[SYN-02-04](../10-requirements/REQ-SYNC.md#syn-02-04) 单方增量 | 正常 | 待实现 | 待补证 | Core | [TEST-16](#test-16) | 待补 | — |
+| <a id="syn-02-04"></a>[SYN-02-04](../10-requirements/REQ-SYNC.md#syn-02-04) 单方增量 | 正常 | 部分实现 | 已有实测 | Core | [TEST-16](#test-16) | [双向交接与拒绝保护](evidence/SYN-02-VERIFICATION.md#increment-handoff)，多成员中断恢复待补 | — |
 | <a id="syn-02-05"></a>[SYN-02-05](../10-requirements/REQ-SYNC.md#syn-02-05) 同步标题 | 正常 | 待核实 | 待补证 | Core | [TEST-25](READINESS-PROJECT.md#test-25) | 待补 | — |
 | <a id="syn-02-06"></a>[SYN-02-06](../10-requirements/REQ-SYNC.md#syn-02-06) 同步会话归档状态 | 正常 | 已实现 | 已有实测 | Core | [TEST-25](READINESS-PROJECT.md#test-25) | [Local 双向读回与同批新增](evidence/SYN-02-VERIFICATION.md#archive-siblings)、[连续切换与独立备份](evidence/SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](evidence/SYN-02-VERIFICATION.md#archive-main-135) | — |
 | <a id="syn-02-07"></a>[SYN-02-07](../10-requirements/REQ-SYNC.md#syn-02-07) 保住并发发布 | 异常 | 待核实 | 待补证 | Core | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待补 | — |

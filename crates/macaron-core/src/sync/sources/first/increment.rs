@@ -1,0 +1,442 @@
+// Sync alone may supersede a continued handoff. Bind every retired native
+// thread to its exact observed history so a later edit cannot disappear.
+use super::*;
+use crate::{
+    capture::History,
+    lineage::{classify, Decision},
+    session::TurnInfo,
+};
+
+#[derive(Serialize)]
+pub(super) struct Increment {
+    // Header [project, logical ID, publication, business, handoff],
+    // then retired target digests and inherited prefix length.
+    pub(super) row: Value,
+    previous: Vec<TurnInfo>,
+    retired: BTreeMap<String, String>,
+    active: String,
+    stamp: String,
+    pub(super) receive: bool,
+}
+
+fn stamp(h: &History) -> Option<String> {
+    Some(format!(
+        "{:x}",
+        Sha256::digest(
+            bytes(&json!([
+                h.metadata["id"],
+                h.metadata["projectId"],
+                h.metadata["cwd"],
+                h.metadata["forkedFromId"],
+                thread_info(h).ok()?,
+                h.entries
+            ]))
+            .ok()?
+        )
+    ))
+}
+
+fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Value>> {
+    let m = s.members.iter().find(|m| m.thread == id)?;
+    let copy = crate::redaction::reopen(store, &m.receipt, &source(id, &s.snapshot)).ok()?;
+    let records = copy.native_candidate().ok()?;
+    m.original.as_ref()?.verified_media(records)?;
+    if !copy.degraded().is_empty() || m.masked != 0 || records.iter().any(|r| !r.assets.is_empty())
+    {
+        return None;
+    }
+    Some(records.iter().map(|r| r.event.clone()).collect())
+}
+
+fn extension(old: &[TurnInfo], new: &[TurnInfo], base: &[Value], events: &[Value]) -> Option<bool> {
+    let n = old.len();
+    if n == 0 || !events.starts_with(base) || new.len() < n {
+        return None;
+    }
+    let shared = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| {
+            let mut t = (*b).clone();
+            t.inherited = a.inherited.clone();
+            **a == t
+        })
+        .count();
+    match classify(n, n, new.len(), shared).ok()? {
+        Decision::AtBase if events.len() == base.len() => Some(false),
+        Decision::ExtendLocal { from } if from == n => {
+            let mut rest = &events[base.len()..];
+            for t in &new[n..] {
+                let count = rest.iter().take_while(|e| e["turnId"] == t.id).count();
+                if t.status != "completed"
+                    || t.inherited.is_some()
+                    || count < 2
+                    || rest[0]["item"]["type"] != "userMessage"
+                    || rest[count - 1]["item"]["type"] != "agentMessage"
+                {
+                    return None;
+                }
+                rest = &rest[count..];
+            }
+            rest.is_empty().then_some(true)
+        }
+        _ => None,
+    }
+}
+
+impl Increment {
+    pub(super) fn plan<T: Transport>(
+        client: &Client<T>,
+        dir: &Path,
+        store: &Local,
+        local: (&VersionRef, &Snapshot),
+        peer: (&VersionRef, &Snapshot),
+        id: &str,
+        p: &Project,
+    ) -> Option<Self> {
+        let (v, s) = local;
+        let (remote, r) = peer;
+        let m = s.members.iter().find(|m| m.thread == id)?;
+        let identity = Local::open(dir.join("identity")).ok()?;
+        let head = identity
+            .read_ref(&baseline(dir, &v.dataset, &s.sync_id, id)?)
+            .ok()?;
+        let raw = identity.get(&head.object).ok()?;
+        let row: Value = decode(&raw).ok()?;
+        if ObjectRef::seal(&raw).key() != head.object
+            || row[0] != s.sync_id
+            || row[1] != id
+            || row[2] != json!(v)
+            || row[3] != json!(m.business)
+        {
+            return None;
+        }
+
+        let retired: BTreeMap<String, String> = serde_json::from_value(row[6].clone()).ok()?;
+        let active = row[4][1].as_str().unwrap_or(id).to_owned();
+
+        let mut observed;
+        let h = if let Some(h) = p.threads.iter().find(|h| h.metadata["id"] == active) {
+            h
+        } else {
+            observed = client
+                .history(&s.native_project, &active, false, None, None)
+                .ok()?;
+            if !observed.turns.is_empty() || active == id {
+                return None;
+            }
+            observed.archived = Some(false);
+            &observed
+        };
+        if h.archived != Some(false)
+            || !h.metadata["forkedFromId"].is_null()
+            || h.metadata["cwd"] != m.original.as_ref()?.cwd
+            || retired.contains_key(&active)
+        {
+            return None;
+        }
+
+        let previous = m.info.turns.clone()?;
+        let base = original(store, s, id)?;
+
+        let other = original(store, r, id)?;
+        let incoming = r
+            .members
+            .iter()
+            .find(|m| m.thread == id)?
+            .info
+            .turns
+            .as_ref()?;
+
+        let same_parent = row[4][0] == json!(remote);
+        let mut receive = false;
+        if !same_parent {
+            if !row[4].is_null() && row[4][0]["device"] != remote.device {
+                return None;
+            }
+            if incoming.len() < previous.len() {
+                extension(incoming, &previous, &other, &base)?;
+            } else {
+                receive = extension(&previous, incoming, &base, &other)?;
+            }
+            // The source of a returned turn is the snapshot actually consumed
+            // by the peer. Several local publications may precede that read.
+            let scope = Scope {
+                dataset: &v.dataset,
+                device: v.device.parse().ok()?,
+                sync_id: &s.sync_id,
+                native_project: &s.native_project,
+                threads: &[id],
+            };
+            let mut verified = BTreeMap::new();
+            for (n, (old, t)) in previous.iter().zip(incoming).enumerate() {
+                if let Some(origin) = &old.inherited {
+                    if t.inherited.as_ref() != Some(origin)
+                        && !(origin.device == remote.device
+                            && t.inherited.is_none()
+                            && !row[4].is_null())
+                    {
+                        return None;
+                    }
+                    continue;
+                }
+                let origin = t.inherited.as_ref()?;
+                if origin.dataset != v.dataset
+                    || origin.device != v.device
+                    || origin.thread != id
+                    || origin.turn != old.id
+                {
+                    return None;
+                }
+                if origin.snapshot == v.snapshot {
+                    continue;
+                }
+                if !verified.contains_key(&origin.snapshot) {
+                    let versions = crate::repository::versions(store, &scope).ok()?;
+                    let source = versions
+                        .iter()
+                        .take_while(|x| *x != v)
+                        .find(|x| x.snapshot == origin.snapshot)?;
+                    let snap = load(store, &scope, source).ok()?;
+                    let turns = snap
+                        .members
+                        .iter()
+                        .find(|m| m.thread == id)?
+                        .info
+                        .turns
+                        .as_ref()?;
+                    if snap.skipped != 0
+                        || !previous.starts_with(turns)
+                        || !base.starts_with(&original(store, &snap, id)?)
+                    {
+                        return None;
+                    }
+                    verified.insert(&origin.snapshot, turns.len());
+                }
+                if n >= *verified.get(&origin.snapshot)? {
+                    return None;
+                }
+            }
+        }
+
+        let info = thread_info(h).ok()?;
+        if active == id && (info.name != m.info.name || info.title != m.info.title) {
+            return None;
+        }
+        let turns = info.turns.as_ref()?;
+        let offset = if active == id {
+            0
+        } else {
+            usize::try_from(row[7].as_u64()?).ok()?
+        };
+        if offset > previous.len() {
+            return None;
+        }
+        let mut events = h.entries.iter().flatten().cloned().collect::<Vec<_>>();
+        for e in &mut events {
+            if let Some(key) = e.get_mut("threadId") {
+                if *key != active {
+                    return None;
+                }
+                *key = json!(id);
+            }
+        }
+
+        let start = if offset == previous.len() {
+            base.len()
+        } else {
+            base.iter()
+                .position(|e| e["turnId"] == previous[offset].id)?
+        };
+        if !turns.starts_with(&previous[offset..])
+            || !events.starts_with(&base[start..])
+            || (receive
+                && (turns.len() != previous.len() - offset || events.len() != base.len() - start))
+        {
+            return None;
+        }
+        if turns.len() > previous.len() - offset {
+            let mut all = previous[..offset].to_vec();
+            all.extend_from_slice(turns);
+            let mut records = base[..start].to_vec();
+            records.extend(events);
+            if !extension(&previous, &all, &base, &records)? {
+                return None;
+            }
+        }
+        if same_parent && (!base.starts_with(&other) || incoming.len() > previous.len()) {
+            return None;
+        }
+
+        Some(Self {
+            row,
+            previous,
+            retired,
+            active,
+            stamp: stamp(h)?,
+            receive,
+        })
+    }
+    pub(super) fn unchanged(&self, dir: &Path, dataset: &str) -> Option<()> {
+        let name = baseline(dir, dataset, self.row[0].as_str()?, self.row[1].as_str()?)?;
+        let identity = Local::open(dir.join("identity")).ok()?;
+        let r = identity.read_ref(&name).ok()?;
+        let raw = identity.get(&r.object).ok()?;
+        (ObjectRef::seal(&raw).key() == r.object && decode::<Value>(&raw).ok()? == self.row)
+            .then_some(())
+    }
+    pub(super) fn parent(&self) -> Option<VersionRef> {
+        serde_json::from_value(self.row[4][0].clone()).ok()
+    }
+    pub(super) fn saved(&self) -> Value {
+        let mut retired = self.retired.clone();
+        if self.receive {
+            retired.insert(self.active.clone(), self.stamp.clone());
+        }
+        json!(retired)
+    }
+    pub(super) fn check(&self, h: &History) -> Option<()> {
+        (stamp(h)? == self.stamp && h.metadata["id"] == self.active).then_some(())
+    }
+    pub(super) fn prune<T: Transport>(&self, client: &Client<T>, p: &mut Project) -> Option<()> {
+        let absent = |id: &str| {
+            let mut h = client
+                .history(p.metadata["id"].as_str()?, id, false, None, None)
+                .ok()?;
+            h.archived = Some(false);
+            stamp(&h)
+        };
+        for (id, expected) in &self.retired {
+            let now = match p.threads.iter().position(|h| h.metadata["id"] == *id) {
+                Some(i) => stamp(&p.threads.remove(i))?,
+                None => absent(id)?,
+            };
+            if now != *expected {
+                return None;
+            }
+        }
+        let Some(i) = p
+            .threads
+            .iter()
+            .position(|h| h.metadata["id"] == self.active)
+        else {
+            return (absent(&self.active)? == self.stamp).then_some(());
+        };
+        self.check(&p.threads[i])?;
+        if self.receive {
+            p.threads.remove(i);
+        }
+        Some(())
+    }
+    pub(super) fn normalize(&self, h: &mut History) -> Option<()> {
+        if h.turns.len() < self.previous.len() {
+            return None;
+        }
+        for (t, old) in h.turns.iter_mut().zip(&self.previous) {
+            if t["id"] != old.id {
+                return None;
+            }
+            t["macaronInherited"] = json!(old.inherited);
+        }
+        Some(())
+    }
+}
+
+impl Check<'_> {
+    pub(crate) fn advancing(&self, id: &str) -> bool {
+        self.increments.get(id).is_some_and(|i| i.receive)
+    }
+    pub(crate) fn targets(&self, id: &str) -> Option<Vec<&str>> {
+        let i = self.increments.get(id)?;
+        Some(
+            i.retired
+                .keys()
+                .chain([&i.active])
+                .map(String::as_str)
+                .collect(),
+        )
+    }
+    pub(crate) fn verify_target(&self, id: &str, h: &History) -> Option<()> {
+        let i = self.increments.get(id)?;
+        let key = h.metadata["id"].as_str()?;
+        if key == i.active {
+            return i.check(h);
+        }
+        (stamp(h)? == *i.retired.get(key)?).then_some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_prefix_and_new_business_turn_are_both_required() {
+        let turn = |id: &str| TurnInfo {
+            inherited: None,
+            id: id.into(),
+            status: "completed".into(),
+            started_at: None,
+            completed_at: None,
+            duration_ms: None,
+        };
+        let old = [turn("one")];
+        let next = [turn("one"), turn("two")];
+        let events = |id: &str, text: &str| {
+            [
+                json!({"turnId":id,"item":{"type":"userMessage","content":[{"type":"text","text":text}]}}),
+                json!({"turnId":id,"item":{"type":"agentMessage","text":"reply"}}),
+            ]
+        };
+        let base = events("one", "original");
+        let tail = events("two", "next");
+        let valid = [base.clone(), tail.clone()].concat();
+        assert_eq!(extension(&old, &next, &base, &valid), Some(true));
+        assert_eq!(extension(&old, &next, &base, &base), None);
+        assert_eq!(extension(&old, &old, &base, &valid), None);
+        let rewrite = events("one", "different");
+        assert_eq!(extension(&old, &old, &base, &rewrite), None);
+        assert_eq!(
+            extension(&old, &next, &base, &[rewrite, tail].concat()),
+            None
+        );
+        let masked = |events: &[Value]| {
+            use crate::{objects::Record, redaction, segments, storage::Memory};
+            let mut store = Memory::default();
+            let src = source("t", "s");
+            let records = events
+                .iter()
+                .map(|event| Record {
+                    event: event.clone(),
+                    assets: vec![],
+                })
+                .collect::<Vec<_>>();
+            let a = segments::encode(src.clone(), &records, 4096).unwrap();
+            let mut put = |b: &[u8]| {
+                let o = ObjectRef::seal(b);
+                store.put(&o.key(), b).unwrap();
+                o
+            };
+            for b in a.segments.iter().chain(&a.messages) {
+                put(b);
+            }
+            let root = put(&a.index.bytes().unwrap());
+            let copy = redaction::stage(&store, &root, &src, None, false).unwrap();
+            assert!(copy.masked > 0);
+            copy.archive.segments
+        };
+        let a = events("one", "password=AAA");
+        let b = events("one", "password=BBB");
+        assert!(masked(&a) == masked(&b));
+        assert_eq!(
+            extension(&old, &next, &a, &[b, events("two", "next")].concat()),
+            None
+        );
+        let mut changed = next.clone();
+        changed[0].status = "interrupted".into();
+        assert_eq!(extension(&old, &changed, &base, &valid), None);
+        let mut partial = next;
+        partial[1].status = "failed".into();
+        assert_eq!(extension(&old, &partial, &base, &valid), None);
+    }
+}
