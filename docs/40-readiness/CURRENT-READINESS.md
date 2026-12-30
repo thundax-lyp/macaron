@@ -70,7 +70,7 @@
 | Sync App Server | 部分实现 | 受阻 | [服务模块](../../crates/macaron-app-server/src/lib.rs) 已接入共享版本和本机会话权限检查，提供[宿主退出收尾接口](../../crates/macaron-app-server/src/parent.rs)。[进程内查询](../../crates/macaron-app-server/src/in_process/archive.rs)通过回调保持授权至交付结束，见[锁回归用例](../../crates/macaron-cli/tests/archive/listing.rs)。[业务契约](../20-interfaces/INTERFACE.md#sync-app-server-业务契约)已定义，单项目数据会话 v1 已由 macOS 和 Linux ARM64 独立客户端验证，其余协议待定。[本机配置和绑定](../20-interfaces/INTERFACE.md#本机配置与绑定开发子集)覆盖 4 项需求的部分 RPC 断言，21 项主测均未完整验收 |
 | Web Server | 部分实现 | 待验证 | [HTTP 入口](../../crates/macaron-web-server/src/web.rs)复用会话授权和实例收尾。[原有样本](evidence/ENT-01-VERIFICATION.md#7-2026-12-24-k13-本机服务)覆盖受限静态资源和操作探测。[临时凭证页](../../crates/macaron-web-server/src/credential.rs)已接入 CLI，保留[合成凭证交付证据](evidence/CFG-02-VERIFICATION.md#3-2026-12-24-k06-主线复验)。独立前台命令、正式页面和完整 Web API 待实现 |
 | npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#6-2026-12-24-k11-主线复验)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
-| App 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现和共享路由及 RPC 客户端。[App 生命周期](../../packages/macaron-desktop/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调。[部署面板](../../packages/macaron-web/src/deploy_panel.ts)可挂载，支持预览、复制和确认后三种导航，缺正式页面和 Electron 接入 |
+| Desktop 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现。Web 包含路由和 RPC 客户端，Desktop 独立维护页面与本机服务。[Desktop 生命周期](../../packages/macaron-desktop/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调。[部署面板](../../packages/macaron-web/src/deploy_panel.ts)可挂载，支持预览、复制和确认后三种导航，缺正式 Web 页面。Electron 端的部署交互尚未实现 |
 | Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与开发 Skill，缺少业务调用路径，未验收宿主安装、调用或市场分发 |
 
 交付清单为内部配置草案，尚无自动打包或发布流程。
