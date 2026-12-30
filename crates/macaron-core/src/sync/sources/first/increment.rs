@@ -10,18 +10,20 @@ use crate::{
 #[derive(Serialize)]
 pub(super) struct Increment {
     // Header [project, logical ID, publication, business, handoff],
-    // then retired target digests and inherited prefix length.
+    // then retired targets, prefix length and [common name digest, pending peer].
     pub(super) row: Value,
     pub(super) recovery: bool,
     pub(super) consumed: Option<(VersionRef, usize)>,
     previous: Vec<TurnInfo>,
     retired: BTreeMap<String, String>,
-    active: String,
-    stamp: String,
+    pub(super) active: String,
+    #[serde(skip)]
+    pub(super) name: Option<String>,
+    pub(super) stamp: String,
     pub(super) receive: bool,
 }
 
-fn stamp(h: &History) -> Option<String> {
+pub(super) fn stamp(h: &History) -> Option<String> {
     Some(format!(
         "{:x}",
         Sha256::digest(
@@ -115,7 +117,7 @@ fn reopen(store: &Local, scope: &Scope<'_>, v: &VersionRef) -> Option<Snapshot> 
     (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
 }
 
-fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
+pub(super) fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
     let identity = Local::open(dir.join("identity")).ok()?;
     let head = identity.read_ref(&baseline(dir, dataset, sync, id)?).ok()?;
     let raw = identity.get(&head.object).ok()?;
@@ -334,7 +336,7 @@ impl Increment {
             receive = false;
         }
         let info = thread_info(h).ok()?;
-        if active == id && (info.name != m.info.name || info.title != m.info.title) {
+        if info.title != m.info.title || (recovery && active == id && info.name != m.info.name) {
             return None;
         }
         let turns = info.turns.as_ref()?;
@@ -388,10 +390,44 @@ impl Increment {
             consumed,
             previous,
             retired,
+            name: info.name,
             active,
             stamp: stamp(h)?,
             receive,
         })
+    }
+    // An intervening peer publication may have accepted our last title
+    // before another rename. Compare to that common value, not a stale echo.
+    pub(super) fn title_base(
+        &self,
+        store: &Local,
+        peer: (&VersionRef, &Snapshot),
+        old: &ThreadInfo,
+    ) -> Option<Value> {
+        let field = &self.row[8];
+        let base = field[0].as_str()?;
+        if field[1].is_null() {
+            return Some(json!(base));
+        }
+        let id = self.row[1].as_str()?;
+        let threads = &[id];
+        let foreign = scope(peer, threads)?;
+        let versions = through(store, &foreign, peer.0)?;
+        let start = versions.iter().position(|v| json!(v) == field[1])?;
+        for version in versions.iter().skip(start + 1) {
+            let s = reopen(store, &foreign, version)?;
+            let m = s.members.iter().find(|m| m.thread == id)?;
+            if m.info.name == old.name {
+                extension(
+                    member_turns(&s, id)?,
+                    member_turns(peer.1, id)?,
+                    &original(store, &s, id)?,
+                    &original(store, peer.1, id)?,
+                )?;
+                return Some(title_key(&old.name));
+            }
+        }
+        Some(json!(base))
     }
     pub(super) fn unchanged(&self, dir: &Path, dataset: &str) -> Option<()> {
         (read_row(dir, dataset, self.row[0].as_str()?, self.row[1].as_str()?)? == self.row)

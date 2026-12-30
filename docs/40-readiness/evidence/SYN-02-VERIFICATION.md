@@ -786,3 +786,78 @@ SYN-02-04 两项集成后已实现、已有实测，正式验收未判定。仅 
 - 最终树四项基础检查均退出 0。Rust 顶层 291 通过、0 失败、160 忽略、6 组零测试，publication::reopen 子进程及提交前专项各 1 通过。联合专项 63 通过、0 失败、82 过滤，390.72 秒，含上轮单列的合成 Git 恢复链 1 项，退出 0。相对 main 生产 388 行、测试 443 行，共 831 行。
 
 SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验证，其他缺口沿用上一轮。旧 HEAD 的独审和 GitHub 审阅结论不转用。
+
+<a id="evidence-syn-02-05"></a>
+
+## SYN-02-05 同步标题
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive)、[交接期间再次改名](#title-window)、[恢复期间标题待办](#title-pending) | 双机、Linux 和正式验收待验证 |
+
+<a id="title-local"></a>
+
+### 2026-12-31 双向改名及续写
+
+#### 版本与验证条件
+
+基线 `09fe5159ecf21b0a3908a07334cc1edbf8fd0f03`，被测 crates 树 `a43e171322f933e9b64cf4441b1af594bc884982`。macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0、LA03_CODEX 为官方 0.180.0。每例在独立临时目录建立 A、B 两套 HOME、CODEX_HOME、项目及测试 Local，使用合成文本和独立环回模型端口。宿主只经 App Server stdio RPC 操作。入口为 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs) 的 incremental，CLI sync --project 配合原文确认。故障注入直接驱动 Core Sync。
+
+#### 开发轮次
+
+初次接入时编译失败，校正标题比较所在的正式同步分支。初版在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title initial::initial_rename`，3 通过、3 失败、144 过滤。left_append、right、right_append 未得到 titleVerified，非空会话缺项目列表依据。补齐列表核验后 6 通过、144 过滤。改用独立连接重新投影并单独保存标题依据，补写前变化和发送失败，7 通过、144 过滤。再增加反向改名和后续交接读回，7 通过、144 过滤。最终树另核实中间确认版本的原文前缀。
+
+#### TEST-25 写入与独立读回
+
+| 样本 | 预期 | 实测与独立读回 |
+|---|---|---|
+| sync_title_left、right | A、B 交换改名，原 ID 保留 | 各 1 个原生目标。titleVerified 退出 1，titleBaselineAdvanced 为 true。重开本地共同记录，前 8 项含归档和历史偏移全部不变，标题依据改变。新宿主 thread/read 按原 ID 读到新名称，原生轮次逐项相同，未进入归档列表。接收方发布后再次改名，原发送方跳过中间确认轮仍读到第二个名称 |
+| left_append、right_append | 对端多 1 轮仍接收标题 | 接收端先追加，再按原 ID 读回改名前后全部原生轮次相同，归档状态和目标集合不变。确认发布退出 0，独立重开 Local 清单和原文，初始及追加用户消息依序各 1 次，原事件为前缀。回传增量经既有交接产生后继目标，新 ID 也读到同一标题和两轮逻辑历史。重试退出 0，目标、创建回执、存储与身份引用均未增加 |
+| conflict | 双方异名不代选 | 连续两次 titleConflict，双方分别重开仍各自保留名称，共同记录不变 |
+| race | 失败或写前变化不得误推进 | 仅在 Transport 发送 thread/name/set 前拒绝，得到 titleReceiptUnknown，原目标仍无名称。再在写连接建立时用独立 RPC 改名，得到 titleChanged，保留并发值。两次重开历史和共同记录均未变化 |
+| initial_rename | 区分首次接收与已交接 | 首次发布前改名两次 dependencyReview。已发布目标改名进入新原文确认，旧确认不能发布。两组按 ID 读回本地名称及零轮状态，存储和身份引用不变 |
+
+#### 最终检查与限制
+
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。工作区顶层 291 通过、0 失败、166 忽略，6 组零测试不算业务证据。publication::reopen 子进程和提交前分页专项各 1 通过。
+- crates 下 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title initial::initial_rename initial::initial_archive initial::sync_increment initial::initial_lost_receipt` 共 29 通过、0 失败、122 过滤，213.46 秒。含上述 7 例和续写、归档、交接回执回归。相对基线新增生产 235 行，测试 185 行。
+- 只覆盖本机两套隔离身份、活动纯文本会话和官方宿主可写的 name。标题写入 RPC 不提供条件更新，最后一次读取与写入之间的外部竞争无法原子排除。未执行整套 Local 扩展、媒体、Git、S3、跨平台、双机、真实模型或正式验收。零轮交接的历史按逻辑原文读回，未将其计为重建的原生轮次。
+
+<a id="title-archive"></a>
+
+### 2026-12-31 TEST-25 标题同步后连续归档、解档
+
+同[上一轮](#title-local)基线、环境和隔离方式。为核对静态自审发现的交接投影问题，在 `698a1028a4a544f0edddd8a7a8a62c26e8a52841` 的生产代码上新增两个样本。运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_archive`，0 通过、2 失败、151 过滤。首次发布已有标题的 named 在归档确认前返回 dependencyReview。交接后改名的 renamed 在归档发布前返回 noCommonVersion。修复后先按发送方已同步回执的顺序复跑，2 通过、151 过滤。
+
+最终 crates 树 `9016fe122ab04805e3194ba8fb0fe08b4ea05de6` 进一步覆盖接收端已发布同名回执、发送方尚未再次同步便归档的顺序。仅在共同记录和双方发布值可核对时按已确认名称比较旧交接，原文与内联表示仍分别验证，原生目标和名称必须匹配。
+
+- 两组均在 A、B 互换来源后依次归档、解档，再由 A 归档、B 解档。逐次核对 archiveConfirmation、单独确认、archiveVerified、独立读回和旧许可拒绝。按原生 ID 重开，双方标题保持，A 的一轮原消息与 B 的零原生轮次不变，A 列表和 B 唯一附件所有者的归档值同步切换，项目状态不变。共同记录仅推进归档字段，标题依据与原交接保持。发布及无变化重试后复核存储与引用。
+- 另测取消后复用旧许可、确认前目标再次改名。后者返回 dependencyReview，原生目标保留再次修改的名称、仍未归档，共同记录不变。
+- 上轮四项基础检查均退出 0。工作区顶层 291 通过、0 失败、168 忽略，6 组零测试。publication::reopen 子进程、提交前分页专项各 1 通过。重跑上轮完整专项命令，31 通过、0 失败、122 过滤，257.42 秒。相对 main 新增生产 304 行、测试 233 行，超出原估算用于交接名称核实和连续归档解档回归。
+- SYN-02-05 已实现、已有实测，正式验收未判定。环境和未覆盖项沿用上一轮，未扩展归档决策范围。
+
+<a id="title-window"></a>
+
+### 2026-12-31 TEST-25 后继目标发布前再次改名
+
+环境与[双向改名及续写](#title-local)相同。先在 `fcdae69d661f9dc215b3352fc946b11d9706c5db` 的生产代码上执行新增样本。crates 下运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_window`，1 通过、1 失败、153 过滤。active 在原活动会话单方改名后返回 titleChanged，未得到 titleVerified。independent 保留后继目标独立改名。修复后在 crates 树 `d4436e95c94e9bfefa43cd4cb1ef344489077e12` 补核写入依据和回传读回，同命令 2 通过、0 失败、153 过滤。
+
+| 样本 | 预期与操作 | CLI 和重开读回 |
+|---|---|---|
+| sync_title_window_active | 两端确认 T1 后，B 追加一轮并发布。A 接收后继目标，写入 T1 并核实。发布前只将 A 原活动会话改为 T2 | 首次 titleVerified 后原记录前 9 项不变，新增依据对应 B 的交接版本、A 后继原生 ID 和 T1 摘要。再次同步返回 titleVerified，依据只更新名称摘要。逐个重开 A 原目标、后继目标和 B 目标，依次读到 T2、T2、T1，均未归档，三处原生轮次与改名前一致。发布后临时依据移除，交接绑定后继 ID，共同标题仍为 T1。B 接收 T2 后发布，A 再同步，双方标题依据相等且已离开 T1。两端重开 Local 原文，初始和追加消息各一次，顺序不变，重试不增加目标或回执 |
+| sync_title_window_independent | 交换方向，B 原活动会话改为 T2，后继目标另改为 T3 | 两次重试均返回 titleChanged，逐个重开 B 原目标、后继目标和 A 目标，依次保留 T2、T3、T1。均未归档，原生历史、目标集合、创建回执、共同记录与临时依据不变 |
+
+按[归档交叉复验](#title-archive)相同命令重跑四项基础检查，均退出 0。工作区顶层 291 通过、0 失败、170 忽略，6 组零测试。publication::reopen 子进程和提交前分页专项各 1 通过。按[首轮完整专项命令](#title-local)重跑，33 通过、0 失败、122 过滤，272.75 秒。相对 main 新增生产 327 行、测试 323 行，增加了后继目标写入依据及正反向交接窗口验证。SYN-02-05 已实现、已有实测，正式验收未判定。原生 RPC 最后读写间的并发窗口和前述平台范围限制仍在。
+
+<a id="title-pending"></a>
+
+### 2026-12-31 TEST-25 共同记录恢复期间的标题待办
+
+按[GitHub 审阅意见](https://github.com/thundax-lyp/macaron/pull/143#discussion_r5102213810)补测。沿用[本机双身份环境](#title-local)，在 `55fa485039817888c6ca2cb7015471ada302baf3` 的生产代码上加入 sync_title_pending_local、sync_title_pending_remote。在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_pending`，0 通过、2 失败、155 过滤。两例均在仍有标题差异时错误退出 0。修复后 crates 树 `09c4f5bc15d6f810f0b3943e2c96bbe9e232c231` 同命令 2 通过、0 失败、155 过滤。
+
+| 样本与预期 | 操作与独立读回 |
+|---|---|
+| remote，修复 X 时保留对端 Y 的待接收标题 | A 发布 X 的追加轮次，B 接收 X 并单独改名 Y 后发布。仅将 Macaron 的 X 共同引用还原至发布前模拟写回中断。A 运行 sync 退出 1，只修复 X，data.paused 仅 Y。重开两端 Y 的原生 ID，标题和历史均未改变。共同引用与先前完整记录一致，存储、目标及创建回执不变。连续两次 status --offline 均返回失败和待办 Y，lastSyncAt 未推进。下一次 sync 才返回 titleVerified，原文确认后按 ID 读到 Y 新标题，原生轮次不变 |
+| local，修复 X 时保留本机 Y 的待发布标题 | A 发布 X 的追加轮次后仅在本机改名 Y。同样模拟 X 中断。相同的恢复、离线状态和拒写断言通过。下一轮确认发布，重开 Y 保留本机名称和原轮次。两例发布后重试均退出 0，引用及存储不变，重开 Local 中 X 初始与追加消息依次各 1 次 |
+
+与[交接窗口复验](#title-window)相同的四项基础检查均退出 0。工作区顶层 291 通过、0 失败、172 忽略，6 组零测试。publication::reopen 子进程和提交前分页专项各 1 通过。[完整专项](#title-local) 35 通过、0 失败、122 过滤，285.81 秒。相对 main 新增生产 335 行、测试 396 行，新增范围为恢复待办判定及本机和对端两个回归样本。SYN-02-05 已实现、已有实测，正式验收未判定，原生 RPC 非原子窗口和前述平台限制不变。

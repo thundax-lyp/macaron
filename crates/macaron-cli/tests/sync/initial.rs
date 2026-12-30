@@ -572,7 +572,11 @@ fn renamed_target(published: bool) {
     }
     for args in [cmd.to_vec(), [&cmd[..], &["--confirm", &pending]].concat()] {
         let r = b.run(&args, 1);
-        assert_eq!(r["data"]["reason"], "dependencyReview");
+        if published && args == cmd {
+            assert!(r["confirmations"][0]["id"].is_string());
+        } else if !published {
+            assert_eq!(r["data"]["reason"], "dependencyReview");
+        }
         scope_fields(
             &r["data"],
             json!([list(&a)["device"]]),
@@ -2157,11 +2161,35 @@ fn initial_archive_new_local_backup() {
 fn initial_archive_verified_backup() {
     archive_case(None, true);
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_archive_named() {
+    named_archive(None, false, Some(true));
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_archive_renamed() {
+    named_archive(None, false, Some(false));
+}
 fn archive_case(append: Option<bool>, extra: bool) {
+    named_archive(append, extra, None);
+}
+fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
     drop(host);
+    let rename = || {
+        rpc(
+            &mut a.start(),
+            31,
+            "thread/name/set",
+            json!({"threadId":id,"name":"ARCHIVE_TITLE"}),
+        );
+    };
+    if named == Some(true) {
+        rename();
+    }
     let left = ["sync", "--project", &sync];
     a.confirm(&left, "original");
     let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
@@ -2181,6 +2209,19 @@ fn archive_case(append: Option<bool>, extra: bool) {
         "save",
     );
     a.run(&left, 0);
+    if let Some(first) = named {
+        if !first {
+            rename();
+            a.confirm(&left, "original");
+        }
+        assert_eq!(b.run(&right, 1)["data"]["reason"], "titleVerified");
+        if first {
+            b.run(&right, 0);
+        } else {
+            b.confirm(&right, "original");
+        }
+        // Archive before the sender has synchronized the acknowledgement.
+    }
     let baseline = |m: &Machine| {
         use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
         let path = config(m).join("identity");
@@ -2222,6 +2263,9 @@ fn archive_case(append: Option<bool>, extra: bool) {
                 json!({"threadId":native,"includeTurns":true}),
             );
             let thread = &t["thread"];
+            if named.is_some() {
+                assert_eq!(thread["name"], "ARCHIVE_TITLE");
+            }
             assert_eq!(thread["id"], *native);
             assert_eq!(thread["projectId"], *project);
             assert_eq!(thread["turns"].as_array().unwrap().len(), n);
@@ -2422,6 +2466,7 @@ fn archive_case(append: Option<bool>, extra: bool) {
             &after.as_array().unwrap()[..5]
         );
         assert_eq!(after[5][1], archive);
+        assert_eq!(after[8], base[8]);
         assert_eq!(done["data"]["archiveBaselineAdvanced"], true);
         let pending = status();
         assert_eq!(pending["lastSyncAt"], previous["lastSyncAt"]);
@@ -2620,6 +2665,13 @@ fn archive_case(append: Option<bool>, extra: bool) {
     let refused = b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
     assert_eq!(refused["data"]["reason"], "dependencyReview");
     assert_eq!(before, baseline(&b));
+    let live = rpc(
+        &mut b.start(),
+        62,
+        "thread/read",
+        json!({"threadId":target,"includeTurns":true}),
+    );
+    assert_eq!(live["thread"]["name"], "changed");
     assert!(!b.host_threads().contains(&(true, text(target).into())));
 }
 
@@ -3164,6 +3216,56 @@ fn sync_increment_new_local() {
 fn sync_increment_new_local_changed() {
     incremental("new_local_changed")
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_left() {
+    incremental("title_left");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_right() {
+    incremental("title_right");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_left_append() {
+    incremental("title_left_append");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_right_append() {
+    incremental("title_right_append");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_conflict() {
+    incremental("title_conflict");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_race() {
+    incremental("title_race");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_active() {
+    incremental("title_window_append");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent() {
+    incremental("title_window_right_append");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pending_remote() {
+    incremental("remote_name");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pending_local() {
+    incremental("local_name");
+}
 fn incremental(case: &str) {
     #[track_caller]
     fn publish_sync(m: &Machine, cmd: &[&str]) {
@@ -3181,8 +3283,8 @@ fn incremental(case: &str) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, ap, left) = Machine::new(&tmp.0.join("a"));
     let first = scope::add(&mut host, 10, &a.root, &ap);
-    let sibling =
-        (matches!(case, "pending" | "mixed")).then(|| scope::add(&mut host, 20, &a.root, &ap));
+    let sibling = (matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
+        .then(|| scope::add(&mut host, 20, &a.root, &ap));
     drop(host);
     let ac = ["sync", "--project", &left];
     publish_sync(&a, &ac);
@@ -3404,6 +3506,297 @@ fn incremental(case: &str) {
         check_pending(m, &r, &time, json!([id]));
         r
     };
+    if matches!(case, "remote_name" | "local_name") {
+        let y = sibling.as_ref().unwrap();
+        let y_target = common_rows(&b)
+            .into_iter()
+            .find(|r| r.2[1] == *y)
+            .unwrap()
+            .2[4][1]
+            .clone();
+        let (path, old, _) = common_rows(&a)
+            .into_iter()
+            .find(|r| r.2[1] == first)
+            .unwrap();
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let saved = common_rows(&a);
+        let remote = case == "remote_name";
+        let (source, native) = if remote {
+            receive(&b, &bc);
+            (&b, &y_target)
+        } else {
+            (&a, y)
+        };
+        rpc(
+            &mut source.start(),
+            60,
+            "thread/name/set",
+            json!({"threadId":native,"name":"Y_NAME"}),
+        );
+        if remote {
+            publish_sync(&b, &bc);
+        }
+        fs::write(path, old).unwrap();
+        let read = |m: &Machine, id: &Value| {
+            rpc(
+                &mut m.start(),
+                61,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            )["thread"]
+                .clone()
+        };
+        let before = [read(&a, y), read(&b, &y_target)];
+        let original = state();
+        let report = partial(&a, &ac, y);
+        assert_eq!(
+            report["data"]["commonVersions"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(report["data"]["commonVersions"][0]["threadId"], first);
+        assert!(common_rows(&a) == saved && state() == original);
+        assert!([read(&a, y), read(&b, &y_target)] == before);
+        if remote {
+            assert_eq!(a.run(&ac, 1)["data"]["reason"], "titleVerified");
+        }
+        publish_sync(&a, &ac);
+        assert_eq!(read(&a, y)["name"], "Y_NAME");
+        assert!(read(&a, y)["turns"] == before[0]["turns"]);
+        retry(&a, &ac);
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]).starts_with(&prefix));
+        return;
+    }
+    if case.starts_with("title_") {
+        let reverse = case.contains("right");
+        let (src, sc, sid, dst, dc, did, project, sync) = if reverse {
+            (&b, &bc, &b1, &a, &ac, &first, &ap, &left)
+        } else {
+            (&a, &ac, &first, &b, &bc, &b1, &bp, &right)
+        };
+        let rename = |m: &Machine, id: &Value, name: &str| {
+            rpc(
+                &mut m.start(),
+                31,
+                "thread/name/set",
+                json!({"threadId":id,"name":name}),
+            );
+        };
+        let read = |m: &Machine, id: &Value| {
+            let t = rpc(
+                &mut m.start(),
+                32,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            assert_eq!(t["thread"]["id"], *id);
+            assert!(!m.host_threads().contains(&(true, text(id).into())));
+            t["thread"].clone()
+        };
+        let more = case.ends_with("append");
+        let window = case.contains("window");
+        if more && !window {
+            append(dst, project, did, "TITLE_MORE");
+        }
+        let before = read(dst, did);
+        rename(src, sid, "NEW_TITLE");
+        publish_sync(src, sc);
+        let rows = common_rows(dst);
+        let original = targets();
+        if case == "title_conflict" {
+            rename(dst, did, "OTHER");
+            for _ in 0..2 {
+                assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleConflict");
+                assert!(rows == common_rows(dst));
+                assert_eq!(read(dst, did)["name"], "OTHER");
+                assert_eq!(read(src, sid)["name"], "NEW_TITLE");
+            }
+            return;
+        }
+        if case == "title_race" {
+            use macaron_core::provider::{Client, StdioServer, Transport};
+            use std::io;
+            struct Reject(StdioServer);
+            impl Transport for Reject {
+                fn local_capture(&self) -> bool {
+                    true
+                }
+                fn send(&mut self, frame: Value) -> io::Result<()> {
+                    if frame["method"] == "thread/name/set" {
+                        return Err(io::Error::other("synthetic write failure"));
+                    }
+                    self.0.send(frame)
+                }
+                fn receive(&mut self) -> io::Result<Value> {
+                    self.0.receive()
+                }
+                fn take_frame(&mut self) -> Option<String> {
+                    self.0.take_frame()
+                }
+                fn close(&mut self) {
+                    self.0.close()
+                }
+            }
+            for race in [false, true] {
+                let result = macaron_core::sync::Sync {
+                    home: &dst.home,
+                    source: &dst.host,
+                    project: Some(sync),
+                    from: None,
+                    recover_thread: None,
+                    channel: "cli",
+                    binding: None,
+                }
+                .execute(&[], |write| {
+                    if write && race {
+                        rename(dst, did, "RACE");
+                    }
+                    let server = Reject(StdioServer::spawn(&dst.program, &dst.host).ok()?);
+                    if write {
+                        Client::connect_restore(server).ok()
+                    } else {
+                        Client::connect_capture(server).ok()
+                    }
+                })
+                .unwrap();
+                assert_eq!(
+                    result["data"]["reason"],
+                    if race {
+                        "titleChanged"
+                    } else {
+                        "titleReceiptUnknown"
+                    }
+                );
+                assert!(rows == common_rows(dst));
+                let actual = read(dst, did);
+                assert_eq!(
+                    actual["name"],
+                    if race { json!("RACE") } else { Value::Null }
+                );
+                assert!(actual["turns"] == before["turns"]);
+            }
+            return;
+        }
+        let outcome = dst.run(dc, 1);
+        assert_eq!(outcome["data"]["reason"], "titleVerified");
+        assert_eq!(outcome["data"]["titleBaselineAdvanced"], true);
+        let saved = common_rows(dst);
+        assert!(saved[0].2.as_array().unwrap()[..8] == rows[0].2.as_array().unwrap()[..8]);
+        assert_ne!(saved[0].2[8], rows[0].2[8]);
+        let after = read(dst, did);
+        assert_eq!(after["name"], "NEW_TITLE");
+        assert!(after["turns"] == before["turns"]);
+        publish_sync(dst, dc);
+        retry(dst, dc);
+        assert!(original == targets());
+        assert_eq!(read(dst, did)["name"], "NEW_TITLE");
+        if window {
+            src.run(sc, 0);
+            assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
+            append(dst, project, did, "TITLE_MORE");
+            publish_sync(dst, dc);
+        }
+        let expected = if more {
+            vec!["SCOPE_TEST", "TITLE_MORE"]
+        } else {
+            vec!["SCOPE_TEST"]
+        };
+        assert!(inspect(dst, project, sync, &expected).starts_with(&prefix));
+        assert_ne!(common_rows(dst)[0].2[8], rows[0].2[8]);
+        if more {
+            let successor = receive(src, sc);
+            let start = common_rows(src);
+            assert_eq!(src.run(sc, 1)["data"]["reason"], "titleVerified");
+            let next = read(src, &successor);
+            assert_eq!(next["name"], "NEW_TITLE");
+            if window {
+                let active = read(src, sid);
+                let peer = read(dst, did);
+                let pending = common_rows(src);
+                let proof = &pending[0].2[9];
+                assert_eq!(proof[0], common_rows(dst)[0].2[2]);
+                assert_eq!(proof[1], successor);
+                assert_eq!(proof[2], start[0].2[8][0]);
+                assert!(
+                    pending[0].2.as_array().unwrap()[..9] == start[0].2.as_array().unwrap()[..9]
+                );
+                let snapshot = targets();
+                rename(src, sid, "SECOND_TITLE");
+                if reverse {
+                    rename(src, &successor, "INDEPENDENT");
+                }
+                for _ in 0..if reverse { 2 } else { 1 } {
+                    let r = src.run(sc, 1);
+                    assert_eq!(
+                        r["data"]["reason"],
+                        if reverse {
+                            "titleChanged"
+                        } else {
+                            "titleVerified"
+                        }
+                    );
+                    let old = read(src, sid);
+                    let current = read(src, &successor);
+                    let remote = read(dst, did);
+                    assert_eq!(old["name"], "SECOND_TITLE");
+                    assert_eq!(
+                        current["name"],
+                        if reverse {
+                            "INDEPENDENT"
+                        } else {
+                            "SECOND_TITLE"
+                        }
+                    );
+                    assert_eq!(remote["name"], "NEW_TITLE");
+                    assert!(
+                        active["turns"] == old["turns"]
+                            && next["turns"] == current["turns"]
+                            && peer["turns"] == remote["turns"]
+                    );
+                    assert!(snapshot == targets());
+                    assert_eq!(common_rows(src)[0].2[8], start[0].2[8]);
+                }
+                if reverse {
+                    assert!(pending == common_rows(src));
+                    return;
+                }
+                let changed = common_rows(src);
+                assert_eq!(changed[0].2[9][0], proof[0]);
+                assert_eq!(changed[0].2[9][1], proof[1]);
+                assert_ne!(changed[0].2[9][2], proof[2]);
+            }
+            publish_sync(src, sc);
+            retry(src, sc);
+            if window {
+                let saved = common_rows(src);
+                assert!(saved[0].2.get(9).is_none());
+                assert_eq!(saved[0].2[4][1], successor);
+                assert_eq!(saved[0].2[8][0], start[0].2[8][0]);
+                assert_eq!(read(src, &successor)["name"], "SECOND_TITLE");
+                assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleVerified");
+                assert_eq!(read(dst, did)["name"], "SECOND_TITLE");
+                publish_sync(dst, dc);
+                src.run(sc, 0);
+                assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
+                assert_ne!(common_rows(src)[0].2[8][0], start[0].2[8][0]);
+                retry(src, sc);
+                assert!(inspect(dst, project, sync, &expected).starts_with(&prefix));
+            }
+            assert!(
+                inspect(src, if reverse { &bp } else { &ap }, sc[2], &expected)
+                    .starts_with(&prefix)
+            );
+        } else {
+            // The first sender has not yet seen acknowledgement of NEW_TITLE.
+            rename(dst, did, "RETURN_TITLE");
+            publish_sync(dst, dc);
+            assert_eq!(src.run(sc, 1)["data"]["reason"], "titleVerified");
+            assert_eq!(read(src, sid)["name"], "RETURN_TITLE");
+            publish_sync(src, sc);
+            retry(src, sc);
+        }
+        return;
+    }
     if matches!(case, "pending" | "mixed") {
         let refs = |m: &Machine| {
             let rows = common_rows(m);
