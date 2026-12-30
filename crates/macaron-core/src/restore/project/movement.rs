@@ -29,7 +29,13 @@ impl ProjectRestore<'_> {
             .any(|p| p["data"]["verifiedMoves"].as_u64().unwrap_or(0) > 0)
             || rows
                 .iter()
-                .any(|p| p["data"]["actions"].as_u64().unwrap_or(0) > 0)
+                .flat_map(|p| p["results"].as_array().into_iter().flatten())
+                .any(|r| {
+                    !matches!(
+                        r["decision"].as_str(),
+                        Some("moveVerified" | "unchangedVerified")
+                    )
+                })
             || report["success"] != true
         {
             report["success"] = json!(false);
@@ -54,25 +60,34 @@ impl Restore<'_> {
     ) -> Option<Option<Value>> {
         let id = self.replica.thread;
         let mut prior = None;
-        for v in &old.catalog.versions {
-            let key = self.replica.operation_key(v);
-            let path = dir.join(format!("restore-{key}"));
-            if !absent(&path).ok()? && prior.replace((v, key, path)).is_some() {
-                return Some(Some(
-                    json!({"threadId":id,"decision":"dependencyReview","prepared":false}),
-                ));
+        for source in [old, new] {
+            for v in &source.catalog.versions {
+                let key = self.replica.operation_key(v);
+                let path = dir.join(format!("restore-{key}"));
+                if absent(&path).ok()? {
+                    continue;
+                }
+                if let Some((previous, _, _, _)) = prior.replace((source, v, key, path)) {
+                    if previous.catalog.sync_id == new.catalog.sync_id {
+                        return Some(None);
+                    }
+                    return Some(Some(
+                        json!({"threadId":id,"decision":"dependencyReview","prepared":false}),
+                    ));
+                }
             }
         }
-        let Some((version, key, path)) = prior else {
+        let Some((source, version, key, path)) = prior else {
             return Some(None);
         };
+        let moved = source.catalog.sync_id != new.catalog.sync_id;
         let verify = || -> Option<Value> {
             let config = read_setup(&dir.join("setup.json")).ok()?;
             let (store, remote) = self.replica.open(dir)?;
             let device = version.device.parse().ok()?;
             let head = store.read_ref(&reference(&version.dataset, device)).ok()?;
             let d = directory::read(&store, &version.dataset, device, &head).ok()?;
-            let from = &old.catalog.sync_id;
+            let from = &source.catalog.sync_id;
             let to = &new.catalog.sync_id;
             if remote.is_some()
                 || !d.pending_moves.is_empty()
@@ -89,31 +104,37 @@ impl Restore<'_> {
             }
             // Verify one transition from the registered source to the selected
             // destination, not two unrelated project revisions.
-            let index = old.catalog.versions.iter().position(|v| v == version)?;
-            let scope = old.catalog.scope(&version.dataset, device);
-            let mut outgoing = None;
-            for v in &old.catalog.versions[index..] {
-                let s = load(&store, &scope, v).ok()?;
-                if s.skipped != 0 || s.project.archived == Some(true) {
-                    return None;
-                }
-                if s.members.iter().any(|m| m.thread == id) {
-                    if outgoing.is_some() {
+            let entered = if moved {
+                let index = old.catalog.versions.iter().position(|v| v == version)?;
+                let scope = old.catalog.scope(&version.dataset, device);
+                let mut outgoing = None;
+                for v in &old.catalog.versions[index..] {
+                    let s = load(&store, &scope, v).ok()?;
+                    if s.skipped != 0 || s.project.archived == Some(true) {
                         return None;
                     }
-                } else {
-                    if v == version {
-                        return None;
+                    if s.members.iter().any(|m| m.thread == id) {
+                        if outgoing.is_some() {
+                            return None;
+                        }
+                    } else {
+                        if v == version {
+                            return None;
+                        }
+                        outgoing.get_or_insert(v);
                     }
-                    outgoing.get_or_insert(v);
                 }
-            }
-            let left = outgoing?;
-            let batch = d.batches.iter().find(|b| b.changed.contains(left))?;
-            let entered = batch
-                .changed
-                .iter()
-                .find(|v| new.catalog.versions.contains(v))?;
+                let left = outgoing?;
+                let batch = d.batches.iter().find(|b| b.changed.contains(left))?;
+                batch
+                    .changed
+                    .iter()
+                    .find(|v| new.catalog.versions.contains(v))?
+            } else {
+                // U may have an unchanged history under a newer project
+                // version solely because T moved. Do not create a successor.
+                version
+            };
             let target_scope = new.catalog.scope(&version.dataset, device);
             for v in new.catalog.versions.iter().skip_while(|v| *v != entered) {
                 let s = load(&store, &target_scope, v).ok()?;
@@ -136,19 +157,27 @@ impl Restore<'_> {
                 &previous["roots"],
                 |cursor| client.projects(self.host.to_str()?, 100, cursor).ok(),
             )?;
-            let v = self.replica.verify(dir, Purpose::Read)?;
+            let v = self.replica.verify(
+                dir,
+                if moved {
+                    Purpose::Read
+                } else {
+                    Purpose::Restore
+                },
+            )?;
             let (cwd, project, current, stamp, _) = self.target(dir, &config, &v)?;
             let media = chain::complete_media(&self.replica, dir, &v)?;
             let items = messages(&v, &media, true)?;
             if proof.version != *version
                 || proof.sync != *from
-                || proof.native != old.catalog.native_project
+                || proof.native != source.catalog.native_project
                 || saved["registered"] != true
                 || saved["fromDefault"] != true
                 || saved["replica"] != json!(self.replica.root)
                 || a[0] != json!(proof)
                 || a[1] != offline::scope(dir, a[1]["project"]["syncId"].as_str()?)?
-                || previous["nativeProject"] == project
+                || (moved && previous["nativeProject"] == project)
+                || (!moved && a[1] != current)
                 || a[2] != stamp
                 || a[3] != json!(fingerprint(&cwd).ok()?)
                 || a[4] != id
@@ -171,9 +200,12 @@ impl Restore<'_> {
                 return None;
             }
             Some(
-                json!({"threadId":id,"targetThreadId":target,"decision":"moveVerified","from":from,"to":to,"prepared":true,"reused":true,"listed":check["data"]["listed"],"nativeChanged":false}),
+                json!({"threadId":id,"targetThreadId":target,"decision":if moved{"moveVerified"}else{"unchangedVerified"},"from":from,"to":to,"prepared":true,"reused":true,"listed":check["data"]["listed"],"nativeChanged":false}),
             )
         };
+        if !moved {
+            return Some(verify());
+        }
         Some(Some(verify().unwrap_or_else(||json!({"threadId":id,"decision":"nativeMoveRequired","prepared":false,"error":"无法核实目标已移动及新项目目录授权，未更改原生归属、目录或基线。"}))))
     }
 }

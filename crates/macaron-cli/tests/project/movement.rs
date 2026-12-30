@@ -446,10 +446,23 @@ fn nested_project(m: &Machine, s: &mut StdioServer) -> (Value, String) {
 #[test]
 #[ignore = "requires official Codex 0.180.0"]
 fn verify_linked_native_move() {
+    linked_move(false)
+}
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_linked_default_move() {
+    linked_move(true)
+}
+fn linked_move(default: bool) {
     let tmp = temp();
     let (m, mut s, a, x) = Machine::new(&tmp.0.join("src"));
-    let (b, y) = nested_project(&m, &mut s);
+    let (b, y) = if default {
+        (json!(""), "default".to_string())
+    } else {
+        nested_project(&m, &mut s)
+    };
     let t = add(&mut s, 31, &m.root.join("nested"), &a);
+    let u = (!default).then(|| add(&mut s, 33, &m.root, &a));
     m.confirm(
         &["backup", "--project", &x, "--redaction", "original"],
         "original",
@@ -471,7 +484,12 @@ fn verify_linked_native_move() {
     let mx = format!("{x}={}", dest.root.display());
     let my = format!("{y}={}", dest.root.join("nested").display());
     let first = dest.confirm(&["restore", "--project", &x, "--map", &mx], "restore");
-    let native = &first["results"][0]["targetThreadId"];
+    let targets = first["results"].as_array().unwrap();
+    let lookup = |id: &Value| {
+        targets.iter().find(|r| r["threadId"] == *id).unwrap()["targetThreadId"].clone()
+    };
+    let native = &lookup(&t);
+    let independent = u.as_ref().map(lookup);
     assert!(native.is_string());
     rpc(
         &mut s,
@@ -496,7 +514,9 @@ fn verify_linked_native_move() {
     let before = current(&m);
     let paused = dest.run(&restore, 1);
     assert_eq!(decision(&paused)["decision"], "nativeMoveRequired");
-    assert!(paused.get("confirmations").is_none());
+    if default {
+        assert!(paused.get("confirmations").is_none());
+    }
     rpc(
         &mut h,
         52,
@@ -537,6 +557,13 @@ fn verify_linked_native_move() {
         json!({"threadId":native,"projectId":next}),
     );
     drop(h);
+    if default {
+        let q = dest.run(&restore, 1);
+        let cancel = answer(&q, 0, "cancel");
+        dest.run(&[restore.as_slice(), &["--confirm", &cancel]].concat(), 1);
+        let without = dest.run(&restore[..5], 1);
+        assert!(without.get("confirmations").is_none());
+    }
     let ok = dest.confirm(&restore, "restore");
     let row = decision(&ok);
     assert_eq!(row["decision"], "moveVerified");
@@ -559,7 +586,35 @@ fn verify_linked_native_move() {
     dest.confirm(&["setup", "--authorize-device", device], "save");
     let synced = dest.run(&peer, 0);
     assert_eq!(decision(&synced), row);
-    assert_eq!(decision(&dest.run(&peer, 0)), row);
+    let again = dest.run(&peer, 0);
+    assert_eq!(decision(&again), row);
+    assert_eq!(again["data"]["baselineAdvanced"], false);
+    if let Some(other) = independent {
+        for report in [&ok, &synced, &again] {
+            let stable = &report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["data"]["projectId"] == x)
+                .unwrap()["results"][0];
+            assert_eq!(stable["decision"], "unchangedVerified");
+            assert_eq!(stable["targetThreadId"], other);
+            assert_eq!(stable["threadId"], *u.as_ref().unwrap());
+        }
+        let mut h = dest.start();
+        let r = rpc(
+            &mut h,
+            77,
+            "thread/read",
+            json!({"threadId":other,"includeTurns":true}),
+        );
+        assert_eq!(r["thread"]["projectId"], target);
+        assert_eq!(r["thread"]["turns"], json!([]));
+        assert_eq!(
+            owners(&manifests(&m, &saved), u.as_ref().unwrap()),
+            std::slice::from_ref(&x)
+        );
+    }
     dest.confirm(&["setup", "--revoke-device", device], "save");
     assert!(dest.run(&peer, 1).get("confirmations").is_none());
     assert_eq!(synced["data"]["baselineAdvanced"], false);

@@ -154,7 +154,7 @@ CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选
 
 - 没有参与协调的来源设备时，A、B 为本机绑定 ID 或 default。先保存原归属。原生端完成移动后核对 data.moves、projectVersions 和原文风险，追加本轮 --confirm ID=original。移动与两个项目内已确认的独立变化一并提交。缺侧、归属不明或仅可查询时暂停。没有移动的新增或修改须走常规发布。重试遇到已发布回执只返回原批次，未提交且前代可核实时重新确认。
 - 有一个已授权且参与协调的来源时，A、B 为该设备的来源同步 ID。只读复核已完成的移动和已确认的目录映射。多个来源须用 --from 消除歧义。首次确认新映射用 `restore --project A --project B --from DEVICE --map B OLD NEW --json`，按提示核对两侧和本机目标，追加 --confirm ID=restore。多根逐根给出。不得用旧项目的授权代替新映射。
-- 对已有交接目标，逐项目查看 results。moveVerified 表示已从两份成员清单、同一逻辑 ID 的历史及原生目标核实移动，targetThreadId 沿用原值，nativeChanged=false。不能确认时提示 nativeMoveRequired 或映射缺口，退出 1。不会代改原生项目或工作目录，不创建替代线程，不推进同步基线。其他独立项仍按普通项目恢复规则处理。
+- 对已有交接目标，逐项目查看 results。moveVerified 表示已从两份成员清单、同一逻辑 ID 的历史及原生目标核实移动，targetThreadId 沿用原值，nativeChanged=false。同批中历史和映射均未变化的已交接成员经核实后返回 unchangedVerified。首次映射到 Default 也须确认，取消后不保存该目录。不能确认时提示 nativeMoveRequired 或映射缺口，退出 1。不会代改原生项目或工作目录，不创建替代线程，不推进同步基线。其他独立项仍按普通项目恢复规则处理。
 
 ### Local 首次同步
 

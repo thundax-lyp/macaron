@@ -208,14 +208,31 @@ impl ProjectRestore<'_> {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let counterpart = |id: &str| {
-            if ids.len() != 2
-                || selected.len() != 2
-                || self.snapshot.is_some()
-                || self.root != local
-                || config.get("git").is_some()
-                || config.get("s3").is_some()
+        // Preserve the ordinary project-set workflow unless an in-scope
+        // member has a prior handoff in the other selected project.
+        let linked = |from: &Selection, to: &Selection| {
+            from.catalog.versions.iter().any(|v| {
+                to.snapshot.members.iter().any(|m| {
+                    let key = association_key(v, &m.thread);
+                    absent(&dir.join(format!("restore-{key}"))).ok() == Some(false)
+                })
+            })
+        };
+        let paired = match ids {
+            [a, b]
+                if a != b
+                    && self.snapshot.is_none()
+                    && self.root == local
+                    && config.get("git").is_none()
+                    && config.get("s3").is_none() =>
             {
+                let (a, b) = (selected.get(*a)?, selected.get(*b)?);
+                linked(a, b) || linked(b, a)
+            }
+            _ => false,
+        };
+        let counterpart = |id: &str| {
+            if !paired {
                 return None;
             }
             selected.values().find(|s| s.catalog.sync_id != id)
@@ -537,6 +554,7 @@ impl ProjectRestore<'_> {
         let batch = batch.as_ref();
         let mut unchanged = 0;
         let mut verified_moves = 0;
+        let mut verified_unchanged = 0;
         for m in &s.members {
             let id = &m.thread;
             if check.is_some_and(|guard| {
@@ -564,6 +582,9 @@ impl ProjectRestore<'_> {
                     if row["decision"] == "moveVerified" {
                         unchanged += 1;
                         verified_moves += 1;
+                    } else if row["decision"] == "unchangedVerified" {
+                        unchanged += 1;
+                        verified_unchanged += 1;
                     }
                     results.push(row);
                     continue;
@@ -700,11 +721,17 @@ impl ProjectRestore<'_> {
         let save_move = verified_moves > 0
             && complete
             && !self.map.is_empty()
-            && s.sync_id != directory::DEFAULT
-            && mapping.previous["pairs"] != json!(mapping.pairs);
+            && if s.sync_id == directory::DEFAULT {
+                default_target(&dir, &config, &s.sync_id)?.is_none()
+            } else {
+                mapping.previous["pairs"] != json!(mapping.pairs)
+            };
         if dry || (actions.is_empty() && !save_move) {
-            report["success"] =
-                json!((dry || verified_moves > 0) && complete && answers.is_empty());
+            report["success"] = json!(
+                (dry || verified_moves > 0 || verified_unchanged > 0)
+                    && complete
+                    && answers.is_empty()
+            );
             return Some(report);
         }
         if answers.is_empty() {
@@ -796,6 +823,9 @@ impl ProjectRestore<'_> {
                 });
                 ok = false;
             }
+        }
+        if ok && save_move && s.sync_id == directory::DEFAULT {
+            mapping.pin_default()?;
         }
         if ok && s.sync_id != directory::DEFAULT && !self.map.is_empty() {
             mapping.save(&dir)?;
