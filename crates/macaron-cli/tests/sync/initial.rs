@@ -1856,15 +1856,25 @@ fn union_sample(images: bool, masked_project: bool) {
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-02-06 TEST-25
 fn initial_archive() {
-    archive_case(None);
+    archive_case(None, false);
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_archive_append() {
-    archive_case(Some(true));
-    archive_case(Some(false));
+    archive_case(Some(true), false);
+    archive_case(Some(false), false);
 }
-fn archive_case(append: Option<bool>) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_archive_new_peer_member() {
+    archive_case(Some(false), true)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_archive_new_local_backup() {
+    archive_case(Some(true), true)
+}
+fn archive_case(append: Option<bool>, extra: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
@@ -1969,6 +1979,54 @@ fn archive_case(append: Option<bool>) {
         state
     };
     if let Some(left_receives) = append {
+        if extra {
+            let other = scope::add(&mut a.start(), 200, &a.root, &p);
+            let (src, send, t, dst, recv) = if left_receives {
+                (&b, right, target, &a, left)
+            } else {
+                (&a, left, &id, &b, right)
+            };
+            rpc(
+                &mut src.start(),
+                65,
+                "thread/archive",
+                json!({"threadId":t}),
+            );
+            src.confirm(&send, "original");
+            if left_receives {
+                a.confirm(
+                    &["backup", "--project", &sync, "--redaction", "original"],
+                    "original",
+                );
+            }
+            let before = baseline(dst);
+            let created = || {
+                fs::read_dir(config(&b))
+                    .unwrap()
+                    .flatten()
+                    .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+                    .count()
+            };
+            assert_eq!(created(), 1);
+            let store = files(&a.store);
+            let prompt = dst.run(&recv, 1);
+            assert_eq!(prompt["data"]["reason"], "archiveConfirmation");
+            let permit = answer(&prompt, 0, "archive");
+            let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
+            assert_eq!(done["data"]["reason"], "archiveVerified");
+            let after = baseline(dst);
+            assert_eq!(
+                &before.as_array().unwrap()[..5],
+                &after.as_array().unwrap()[..5]
+            );
+            assert_eq!(after[5][1], true);
+            assert!(store == files(&a.store));
+            assert!(a.host_threads().contains(&(false, text(&other).into())));
+            assert_eq!(b.host_threads().len(), 1);
+            assert_eq!(created(), 1);
+            assert_eq!(read(true)[0][0].as_array().unwrap().len(), 1);
+            return;
+        }
         let (src, send, t, dst, recv, native, project) = if left_receives {
             (&b, right, target, &a, left, &id, &p)
         } else {

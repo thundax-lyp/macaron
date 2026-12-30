@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[SYN-02-06 原生会话归档](SYN-02-VERIFICATION.md#evidence-syn-02-06) · TEST-25，macOS Local 双向归档、解档、交接关联和重试开发验证。
+[SYN-02-06 原生会话归档](SYN-02-VERIFICATION.md#evidence-syn-02-06) · TEST-25，macOS Local 双向归档、解档、交接关联、重试及[同批新增复验](SYN-02-VERIFICATION.md#archive-siblings)。
 
 [DEL-01-02 同步时补回缺项](DEL-01-VERIFICATION.md#evidence-del-01-02) · TEST-21，macOS Local 首次同步、取消、来源换版、[来源续写](DEL-01-VERIFICATION.md#continued)和交接中断开发验证。
 

@@ -419,7 +419,11 @@ impl Sync<'_> {
                             {
                                 return None;
                             }
-                            if !row[4].is_null() && row[2] == json!(published.as_ref()?.0) {
+                            if !row[4].is_null() {
+                                let (local_version, local_snapshot) = published.as_ref()?;
+                                if row[2] != json!(local_version) {
+                                    same_member(&store, old?, &row, local_version, local_snapshot)?;
+                                }
                                 let target = row[4][1].as_str()?;
                                 if data.threads.iter().any(|h| {
                                     h.metadata["id"] == target
@@ -458,7 +462,7 @@ impl Sync<'_> {
                     }
                 }
             }
-            if !receive.is_empty() || !missing.is_empty() {
+            if !missing.is_empty() {
                 prepared.clear();
             }
             Some((v, s))
@@ -501,69 +505,33 @@ impl Sync<'_> {
         {
             return Some(pause("verifyCurrentBatch"));
         }
-        if !receive.is_empty() && !check.field_targets.is_empty() {
-            return Some(pause("dependencyReview"));
-        }
+        let mut map = vec![];
         if !receive.is_empty() {
-            let (v, s) = check.peer.as_ref()?;
+            let (_, s) = check.peer.as_ref()?;
             let [target] = b["roots"].as_array()?.as_slice() else {
                 return Some(pause("mappingRequired"));
             };
             let [source] = s.project.roots.as_ref()?.as_slice() else {
                 return Some(pause("mappingRequired"));
             };
-            let map = [(s.sync_id.as_str(), Some(source.as_str()), target.as_str()?)];
-            let Some(linked) = check.project_with_map(&dir, &client, &mut data, &map) else {
-                return Some(pause("dependencyReview"));
-            };
-            receive.extend(linked.into_keys());
-            client.close();
-            let scope = Scope {
-                dataset: &v.dataset,
-                device: v.device.parse().ok()?,
-                sync_id: &s.sync_id,
-                native_project: &s.native_project,
-                threads: &receive.iter().map(String::as_str).collect::<Vec<_>>(),
-            };
-            let request = restore::ProjectRestore {
-                home: self.home,
-                host: self.source,
-                root,
-                from_default: true,
-                device: Some(&v.device),
-                project: Some(&s.sync_id),
-                snapshot: None,
-                map: &map,
-                source_scope: Some(&scope),
-            };
-            let mut r = request.sync_locked(&check, answers, || connect(true))?;
-            if check.recover.is_some() {
-                r["data"]["reason"] = json!("localMissingWithoutBaseline");
-            }
-            r["data"]["baselineAdvanced"] = json!(false);
-            r["data"]["paused"] = json!(missing);
-            describe(&mut r);
-            r["data"]["next"] = json!("sync");
-            if r["success"] == true {
-                r["success"] = json!(false);
-                r["error"] = json!("已接收，请重新运行同步核对本机原文发布。");
-            }
-            return Some(r);
+            map.push((s.sync_id.as_str(), Some(source.as_str()), target.as_str()?));
         }
-        if !missing.is_empty() {
+        if receive.is_empty() && !missing.is_empty() {
             let mut r = pause("localMissingWithoutBaseline");
             r["data"]["paused"] = json!(missing);
             return Some(r);
         }
-        if check.peer.as_ref().is_some_and(|(_, s)| {
-            s.members.iter().any(|m| {
-                !check.returned.contains_key(&m.thread)
-                    && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
+        if receive.is_empty()
+            && check.peer.as_ref().is_some_and(|(_, s)| {
+                s.members.iter().any(|m| {
+                    !check.returned.contains_key(&m.thread)
+                        && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
+                })
             })
-        }) {
+        {
             return Some(pause("noCommonVersion"));
         }
-        let Some(links) = check.project(&dir, &client, &mut data) else {
+        let Some(links) = check.project_with_map(&dir, &client, &mut data, &map) else {
             return Some(pause("dependencyReview"));
         };
         client.close();
@@ -618,7 +586,7 @@ impl Sync<'_> {
             restore::advance(&dir, "sync-archive")?;
             let mut writer = connect(true)?;
             let mut fresh = live(&writer, &dir, self.source, &policy, b)?;
-            if check.project(&dir, &writer, &mut fresh)? != links || fresh != data {
+            if check.project_with_map(&dir, &writer, &mut fresh, &map)? != links || fresh != data {
                 return Some(pause("archiveChanged"));
             }
             check.current(&dir)?;
@@ -634,7 +602,7 @@ impl Sync<'_> {
                     .returned
                     .insert(id.clone(), *observed(&after)?.get(id)?);
             }
-            if check.project(&dir, &reader, &mut after)? != links
+            if check.project_with_map(&dir, &reader, &mut after, &map)? != links
                 || !archive_only(&data, &after, id, field.remote)
             {
                 return Some(pause("archiveVerificationFailed"));
@@ -653,6 +621,41 @@ impl Sync<'_> {
         }
         if matches!(answers, [(_, "archive" | "unarchive")]) {
             return Some(pause("archiveChanged"));
+        }
+        if !receive.is_empty() {
+            let (v, s) = check.peer.as_ref()?;
+            receive.extend(links.into_keys());
+            let scope = Scope {
+                dataset: &v.dataset,
+                device: v.device.parse().ok()?,
+                sync_id: &s.sync_id,
+                native_project: &s.native_project,
+                threads: &receive.iter().map(String::as_str).collect::<Vec<_>>(),
+            };
+            let request = restore::ProjectRestore {
+                home: self.home,
+                host: self.source,
+                root,
+                from_default: true,
+                device: Some(&v.device),
+                project: Some(&s.sync_id),
+                snapshot: None,
+                map: &map,
+                source_scope: Some(&scope),
+            };
+            let mut r = request.sync_locked(&check, answers, || connect(true))?;
+            if check.recover.is_some() {
+                r["data"]["reason"] = json!("localMissingWithoutBaseline");
+            }
+            r["data"]["baselineAdvanced"] = json!(false);
+            r["data"]["paused"] = json!(missing);
+            describe(&mut r);
+            r["data"]["next"] = json!("sync");
+            if r["success"] == true {
+                r["success"] = json!(false);
+                r["error"] = json!("已接收，请重新运行同步核对本机原文发布。");
+            }
+            return Some(r);
         }
         if data.threads.is_empty() {
             let mut r = json!({"success":true,"data":{"threads":0,"published":false,"changed":0,"baselineAdvanced":false}});
@@ -1039,6 +1042,39 @@ fn archive_only(before: &Project, after: &Project, id: &str, value: bool) -> boo
         })
 }
 
+// Backup includes project coverage in the business tag. A sibling addition
+// can change that tag without changing this thread. Verify the entire span.
+fn same_member(
+    store: &Local,
+    c: &Catalog,
+    row: &Value,
+    v: &VersionRef,
+    s: &Snapshot,
+) -> Option<()> {
+    let id = row[1].as_str()?;
+    let member = s.members.iter().find(|m| m.thread == id)?;
+    let from = c.versions.iter().position(|prev| row[2] == json!(prev))?;
+    let to = c.versions.iter().position(|last| last == v)?;
+    let scope = c.scope(&v.dataset, v.device.parse().ok()?);
+    let latest = verified_history(store, s, id, None)?;
+    for previous in c.versions.get(from..to)? {
+        let snap = load(store, &scope, previous).ok()?;
+        let old = snap.members.iter().find(|m| m.thread == id)?;
+        let history = verified_history(store, &snap, id, None)?;
+        if snap.skipped != 0
+            || snap.project.archived == Some(true)
+            || (row[2] == json!(previous) && row[3] != json!(old.business))
+            || history.native != latest.native
+            || history.inline != latest.inline
+            || old.original.as_ref()?.cwd != member.original.as_ref()?.cwd
+            || old.info != member.info
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 struct Field {
     prior: Option<Value>,
     apply: bool,
@@ -1125,6 +1161,11 @@ impl Check<'_> {
         let identity = Local::open(dir.join("identity")).ok()?;
         for m in &peer.members {
             let id = &m.thread;
+            // Pending imports have no common field. Their independent consent
+            // is requested only after resolving existing archive changes.
+            if !links.contains_key(id) && !self.returned.contains_key(id) {
+                continue;
+            }
             let remote = m.info.archived?;
             let local = data
                 .threads
@@ -1145,10 +1186,16 @@ impl Check<'_> {
                     if local != remote {
                         prior = Some(row.clone());
                         let (v, s) = published?;
-                        let member = s.members.iter().find(|p| p.thread == *id)?;
-                        if row[2] != json!(v)
-                            || row[3] != json!(member.business)
-                            || row[4][1] != json!(links.get(id))
+                        if row[4][1] != json!(links.get(id)) {
+                            return None;
+                        }
+                        if row[2] != json!(v) {
+                            let store = Local::repository(self.policy.root()?, dir)?;
+                            let d = own(&store, &self.policy, dir, self.source)??;
+                            let c = d.projects.iter().find(|c| c.sync_id == sync)?;
+                            same_member(&store, c, &row, v, s)?;
+                        } else if row[3]
+                            != json!(s.members.iter().find(|m| m.thread == *id)?.business)
                         {
                             return None;
                         }

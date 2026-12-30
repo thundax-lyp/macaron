@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local) | Linux、两台实体设备和正式验收待验证 |
+| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)及[成员隔离复验](#archive-siblings) | Linux、两台实体设备和正式验收待验证 |
 
 <a id="archive-local"></a>
 
@@ -43,3 +43,18 @@
 
 - 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。默认 Rust 输出 28 组汇总（含子进程），共 286 通过、0 失败、132 忽略。零项为 CLI main、Web Server lib 和四个 crate 的文档测试。另有提交前搜索边界专项 1 项通过。
 - 最终 initial:: 宿主专项退出 101，15 通过、3 失败、99 过滤。两项归档和三项首次汇合均通过。失败仍为上述基线复现的三项，未据此宣称整组通过。仅在本次开发验证范围报告，未做两台 PC、Linux、真实续聊、全量扩展清单和正式验收。当前 main 保护要求 check，审批人数 0，未运行 PR CI。
+
+<a id="archive-siblings"></a>
+
+### 2026-12-31 TEST-25 成员隔离复验
+
+沿用[首轮](#archive-local)的基线、环境、命令和隔离条件。首轮提交 `abde82c1e2dba89719a493a1ac584b8f76476016` 静态核对发现两项组合缺口。返修版 `git diff 0e25183cfa1dfdb340cd872860f0b9752edfdf70 -- crates | shasum -a 256` 为 `548a1c1b7a208d118ab45c26dc84720f87204e6bc6086ec21b519f6414376b8d`。
+
+| 场景 | 首次失败及修复 | 复验和独立读回 |
+|---|---|---|
+| initial_archive_new_peer_member | A 同批发布 T 归档和新增 C。B 先前丢失 T 的交接版本，返回 dependencyReview。现保留已核实的交接版本，先核对已有成员的字段，再单独走接收确认。 | B 收到 archiveConfirmation，仅确认 T。重开 B 的 T 关联，唯一 owner 已归档。B 的创建记录仍为 1，未自动接收 C。 |
+| initial_archive_new_local_backup | 首轮样本在来源发布前即让另一端出现新会话，无法取得预期原文确认。改为 B 先发布 T 归档，A 在接收之前新增 C 并独立原文备份，复现 archiveUnknown。仅比较业务标签仍失败，标签含项目覆盖范围。现逐版本核验 T 的原文、历史、资源、元数据和路径。 | A 确认后在归档列表命中 T，C 仍在活动列表。两种组合均经 thread/read 核对 T 的原有一轮与交接端零轮。重开 identity 后字段为 true，基线前五项不动，Local 仓库逐文件相同。 |
+
+两项定向首跑 0 通过、2 失败，调整本机备份样本单跑 1 失败，首次修复后 1 通过、1 失败，补齐连续性核验后 2 通过。新增生产 508 行、测试 360 行，相对初估增加 218、110 行，新增部分覆盖字段与新增接收的独立处理、逐版校验和两个组合反例。
+
+根目录四项命令均退出 0。Rust 汇总 28 组，286 通过、0 失败、134 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 最终复验 17 通过、3 失败、99 过滤，退出 101。四项归档及三项汇合均通过。三项失败与首轮及派发基线的断言位置一致。其余限制沿用首轮，未做正式验收。
