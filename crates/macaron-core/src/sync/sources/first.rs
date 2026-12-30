@@ -825,13 +825,18 @@ impl Plan<'_> {
                 continue;
             }
             let peer: VersionRef = serde_json::from_value(row[4][0].clone()).ok()?;
-            let Some(d) = self.branches.get(&peer.device.parse().ok()?) else {
+            let device = peer.device.parse().ok()?;
+            let Some(d) = self.branches.get(&device) else {
                 continue;
             };
-            let [source] = d.projects.as_slice() else {
+            let Some(owner) = d.owners.get(id) else {
                 continue;
             };
-            if archived(self.store, self.policy, peer.device.parse().ok()?, source)?.0 != peer {
+            if d.unknown_owner || d.pending_moves.values().any(|old| old.contains(owner)) {
+                continue;
+            }
+            let source = d.projects.iter().find(|c| c.sync_id == *owner)?;
+            if archived(self.store, self.policy, device, source)?.0 != peer {
                 continue;
             }
             let item = restore::Restore {

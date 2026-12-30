@@ -247,10 +247,18 @@ fn roundtrip(pair: Option<bool>) {
             .unwrap();
         let head = store.read_ref(&ns.device_ref()).unwrap();
         let paired = pair.is_some() && project == sync;
-        assert_eq!(head.version, if paired { 2 } else { 1 });
         let raw = store.get(&head.object).unwrap();
         assert_eq!(ObjectRef::seal(&raw).key(), head.object);
         let catalog: Value = serde_json::from_slice(&raw).unwrap();
+        let catalog = if let Some(projects) = catalog["projects"].as_array() {
+            assert_eq!(head.version, 2);
+            assert_eq!(projects.len(), 2);
+            assert!(projects.iter().any(|c| c["sync_id"] == "default"));
+            projects.iter().find(|c| c["sync_id"] == project).unwrap()
+        } else {
+            assert_eq!(head.version, if paired { 2 } else { 1 });
+            &catalog
+        };
         let name = files(&path)
             .values()
             .filter_map(|r| serde_json::from_slice::<Value>(r).ok())
@@ -269,16 +277,20 @@ fn roundtrip(pair: Option<bool>) {
         assert_eq!(baseline[1], id);
         let i = usize::from(paired && pair == Some(false));
         assert_eq!(baseline[2], catalog["versions"][i]);
+        let read = |n: usize| {
+            let obj: ObjectRef =
+                serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
+            let bytes = store.get(&obj.key()).unwrap();
+            assert!(ObjectRef::seal(&bytes) == obj);
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let raw = read(i);
+        assert_eq!(raw["snapshot"], baseline[2]["snapshot"]);
+        if !paired {
+            assert_eq!(catalog["versions"].as_array().unwrap().len(), 1);
+        }
         if paired {
             assert_eq!(baseline[2]["snapshot"], original);
-            let read = |n: usize| {
-                let obj: ObjectRef =
-                    serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
-                let bytes = store.get(&obj.key()).unwrap();
-                assert!(ObjectRef::seal(&bytes) == obj);
-                serde_json::from_slice::<Value>(&bytes).unwrap()
-            };
-            let raw = read(i);
             let mask = read(1 - i);
             assert_eq!(raw["publication"], "original");
             assert_eq!(raw["snapshot"], original);
@@ -391,6 +403,37 @@ fn roundtrip(pair: Option<bool>) {
     assert_eq!(inspect(&a, &sync), left);
     assert!(before == files(&a.store));
     if pair.is_none() {
+        let receiver = || {
+            let stable = files(&a.store);
+            let state = [&a, &b].map(|m| files(&config(m).join("identity")));
+            read();
+            let diff = b.run(&["diff", "--project", &local], 0);
+            let mut service = wire(&b, &a.store, &local, Access::SyncPreview);
+            assert_eq!(service.call("SyncDiff", json!({}))["data"], diff["data"]);
+            let plan = service.call("SyncPreview", json!({}));
+            service.finish();
+            let items = &diff["data"]["items"];
+            assert_eq!(items.as_array().unwrap().len(), 1);
+            assert_eq!(items[0]["threadId"], id);
+            assert_eq!(items[0]["reason"], "sameObservedHistory");
+            assert_eq!(items[0]["direction"], "none");
+            assert_eq!(items[0]["change"], "unchanged");
+            let actions = &plan["data"]["actions"];
+            assert_eq!(actions.as_array().unwrap().len(), 1);
+            assert_eq!(actions[0]["threadId"], id);
+            assert_eq!(actions[0]["action"], "unchanged");
+            assert_eq!(actions[0]["reason"], items[0]["reason"]);
+            assert_eq!(inspect(&a, &sync), left);
+            assert_eq!(inspect(&b, &local), right);
+            read();
+            assert!(stable == files(&a.store));
+            assert!(state == [&a, &b].map(|m| files(&config(m).join("identity"))));
+            (items.clone(), actions.clone())
+        };
+        let original_rows = receiver();
+        scope::add(&mut a.start(), 10, &a.root, &Value::Null);
+        a.confirm(&["backup", "--project", "default"], "mask");
+        assert_eq!(receiver(), original_rows);
         a.confirm(
             &["setup", "--authorize-device", text(&list(&b)["device"])],
             "save",
@@ -588,7 +631,13 @@ fn latest_version(store: &macaron_core::local::Local, m: &Machine) -> Value {
     let raw = store.get(&head.object).unwrap();
     assert_eq!(ObjectRef::seal(&raw).key(), head.object);
     let dir: Value = serde_json::from_slice(&raw).unwrap();
-    let catalog = dir.get("projects").map_or(&dir, |p| &p[0]);
+    let catalog = dir.get("projects").map_or(&dir, |p| {
+        p.as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["sync_id"] != "default")
+            .unwrap()
+    });
     catalog["versions"]
         .as_array()
         .unwrap()
