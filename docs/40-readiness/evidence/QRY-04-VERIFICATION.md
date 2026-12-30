@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[QRY-04-04 开发验证](#locator-arguments)仅覆盖 Local CLI。历史 [LV01 实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[QRY-04-04 开发验证](#locator-fragments)仅覆盖 Local CLI。历史 [LV01 实测](#lv01-macos-2026-12-25)，双平台验收受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -152,3 +152,13 @@ B 的进程名为 sync，C 未采集该名称，不能用 archive 计数推断 B
 - 相对 main 生产新增 95 行，测试新增 146 行。未超过原预算。第 15 轮并发对照只对应当时的二进制。
 
 pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 退出 0，276 通过、0 失败、121 忽略，零执行目标同第 15 轮末次回归。提交前专项另 1 通过。pnpm check:repo 按第 15 轮隔离遗留目录后复查。
+
+<a id="locator-fragments"></a>
+
+## 17. 2026-12-30 跨轮与分段回查
+
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。对 5c52642 的静态复审确认[第 16 轮](#locator-arguments)的两项修复，指出分页读回缺少跨轮位置比对。本轮仅补 [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 测试及证据，文档前树 c07692619d8cb4897e9058565ea81018be48eb05。生产代码不变，沿用第 16 轮参数和双项目逐条比对结果。
+
+[第 15 轮](#record-locator)同一 macOS Local 隔离条件和官方 App Server 版本，原命令 `cargo test -p macaron-cli --test projects cross_project::archived_sources -- --ignored --exact`，1 通过、0 失败。断源后分别按完整来源调用 read 和 turns，旧版 1 轮、新版 2 轮，摘要消息的索引均指向对应轮次。每次 items 只取一段，首轮长工具内容确实发生分段。各段的 recordIndex 与独立整版数组的当前位置一致，byteStart、byteEnd 与累计 UTF-8 字节数一致。仅末段推进记录序号，切换轮次不归零。重组后的每个 Item 与原事件相同，各轮无残段，逐版最终序号均等于 records 长度。继续保留错项目及撤权拒读。相对 main 生产新增 95 行、测试新增 180 行。模型交付、其他平台和正式验收缺口不变。
+
+pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，276 通过、0 失败、121 忽略，零执行目标同第 15 轮末次回归，提交前专项另 1 通过。pnpm check:repo 沿用第 15 轮遗留目录隔离。
