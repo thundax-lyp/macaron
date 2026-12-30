@@ -100,3 +100,7 @@
 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial:: --test-threads=1`，首版 20 通过、2 失败、101 过滤，另将过滤条件换为 recent::，2 通过、121 过滤。
 
 再整合版合并过滤条件 `--ignored initial:: recent:: --test-threads=1`，22 通过、2 失败、99 过滤。两版 initial_join_publication_probe 已通过，initial_masked_and_revoked、initial_unknown_before_receive 仍在 initial.rs 第 1193、1328 行状态不变断言失败，派发基线有同类失败，根因未定，宿主整组未通过。相对 9eaf758 新增生产 548 行、测试 455 行，超出原预算 258、205 行，整合新增 2、8 行用于写入记录与离线读回。SYN-02-06 已实现，已有 macOS Local 实测，正式验收 —。未覆盖 Linux、实体双机及真实进程断流。
+
+#### 回流预演返修
+
+59a1553 静态自审发现原始端回流预演漏计归档值。返修后仅字段协调排除归档，预演用已核验原始内容及对端归档状态。沿用本轮环境和 9eaf758 差异命令，摘要 `7875a6f62bb98ffdabd335afd90ff7c814eec919f2589ac0861544e037bfb7d1`。测试参数类型错误首次编译未执行，修正后单筛 initial_archive_verified_backup 通过 1、过滤 122，组合筛选 initial_archive initial_roundtrip 通过 6、过滤 117。初始活动及四轮切换各自备份后一致时，原始端 diff 与 SyncPreview 均为 unchanged，对端单改时分别为 unknown、pause。逐次核对逻辑 ID、两端最新设备和快照、仓库文件及两端基线，预演无写入。根目录四项检查通过，Rust 28 组、286 通过、138 忽略、6 个零项目标，提交前专项 1 通过。未重跑其余宿主用例，保留上轮两项失败。

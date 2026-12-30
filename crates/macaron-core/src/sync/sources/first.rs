@@ -1061,11 +1061,29 @@ impl Plan<'_> {
                     let Some(seen) = versions.get_mut(&member.thread) else {
                         continue;
                     };
-                    if let Some(proof) = returned_digest(self.store, c, member, &remote, &prior) {
+                    if returned_digest(self.store, c, member, &remote, &prior).is_some() {
+                        // Preview compares the original rendition with the peer's actual archive flag.
+                        let original = prior.members.iter().find(|m| m.thread == member.thread)?;
+                        let mut info = original.info.clone();
+                        info.archived = member.info.archived;
+                        let copy = crate::redaction::reopen(
+                            self.store,
+                            &original.receipt,
+                            &self::source(&original.thread, &prior.snapshot),
+                        )
+                        .ok()?;
+                        let digest = signature(
+                            &info,
+                            copy.native_candidate()
+                                .ok()?
+                                .iter()
+                                .map(|r| &r.event)
+                                .collect(),
+                        )?;
                         seen.push(Seen {
                             id: device,
                             masked: false,
-                            digest: Some(proof.native),
+                            digest: Some(digest),
                             snapshot: remote.snapshot.clone(),
                         });
                     }

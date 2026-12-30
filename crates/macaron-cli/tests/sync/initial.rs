@@ -2351,6 +2351,29 @@ fn archive_case(append: Option<bool>, extra: bool) {
         };
         let backup = ["backup", "--project", &sync, "--redaction", "original"];
         let store = macaron_core::local::Local::open(&a.store).unwrap();
+        let preview = |same: bool| {
+            let before = files(&a.store);
+            let base = [baseline(&a), baseline(&b)];
+            let diff = a.run(&["diff", "--project", &sync], 0);
+            let row = by_thread(&diff["data"]["items"], &id);
+            let versions = row["versions"].as_array().unwrap();
+            assert_eq!(versions.len(), 2);
+            for m in [&a, &b] {
+                let v = latest_version(&store, m);
+                assert!(
+                    versions.contains(&json!({"device":v["device"],"snapshotId":v["snapshot"]}))
+                );
+            }
+            let mut service = wire(&a, &a.store, &sync, Access::SyncPreview);
+            let plan = service.call("SyncPreview", json!({}));
+            service.finish();
+            let action = by_thread(&plan["data"]["actions"], &id);
+            assert_eq!(row["change"], if same { "unchanged" } else { "unknown" });
+            assert_eq!(action["action"], if same { "unchanged" } else { "pause" });
+            assert_eq!(base, [baseline(&a), baseline(&b)]);
+            assert!(before == files(&a.store));
+        };
+        preview(true);
         let original = baseline(&a);
         let mut saved = original[2].clone();
         for archived in [true, false, true, false] {
@@ -2359,6 +2382,7 @@ fn archive_case(append: Option<bool>, extra: bool) {
             } else {
                 "thread/unarchive"
             });
+            preview(false);
             let prior = baseline(&a);
             let before = files(&a.store);
             apply(&a, &left, archived);
@@ -2377,6 +2401,7 @@ fn archive_case(append: Option<bool>, extra: bool) {
             let next = latest_version(&store, &a);
             assert_ne!(next, saved);
             saved = next;
+            preview(true);
             assert_eq!(baseline(&a), verified);
             assert_eq!(read(archived), initial);
         }
