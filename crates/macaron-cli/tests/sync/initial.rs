@@ -647,6 +647,14 @@ fn latest_version(store: &macaron_core::local::Local, m: &Machine) -> Value {
         .clone()
 }
 
+fn created_count(a: &Machine) -> usize {
+    fs::read_dir(config(a))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+        .count()
+}
+
 // TEST-21: the source continues the received conversation after A sees the prompt.
 fn changed_source() {
     let tmp = Temp(rpc_temp());
@@ -754,8 +762,18 @@ fn changed_source() {
         saved["data"]["snapshotId"]
     );
     assert!(turns[1]["inherited"].is_null());
+    assert_eq!(created_count(&a), 0);
     let denied = a.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
     assert_ne!(denied["data"]["baselineAdvanced"], true);
+    assert!(
+        denied["results"].is_null()
+            || denied["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["prepared"] == false && r["targetThreadId"].is_null())
+    );
+    assert_eq!(created_count(&a), 0);
     let next = a.run(&cmd, 1);
     assert_eq!(next["data"]["snapshotId"], v["snapshot"], "{next}");
     assert!(
@@ -2423,13 +2441,6 @@ fn deferred_pair(
         });
         (refs, files(&a.store))
     };
-    let created = || {
-        fs::read_dir(config(a))
-            .unwrap()
-            .map(Result::unwrap)
-            .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
-            .count()
-    };
     let peer_targets = || {
         let mut host = b.start();
         for (i, row) in saved["data"]["commonVersions"]
@@ -2457,7 +2468,7 @@ fn deferred_pair(
         }
     };
     peer_targets();
-    assert_eq!(created(), 0);
+    assert_eq!(created_count(a), 0);
     let before = evidence();
     let cmd = ["sync", "--project", sync];
     let expected = a.host_threads();
@@ -2499,7 +2510,7 @@ fn deferred_pair(
         .all(|(_, id)| rows[0]["targetThreadId"] == *id));
     let unchanged = || {
         peer_targets();
-        assert_eq!(created(), 1);
+        assert_eq!(created_count(a), 1);
         read(rows[0]);
         assert_eq!(a.host_threads(), listed);
         assert_eq!(b.host_threads(), peer);
@@ -2544,7 +2555,7 @@ fn deferred_pair(
         .unwrap();
     assert_eq!(target["prepared"], true, "{restored}");
     read(target);
-    assert_eq!(created(), 2);
+    assert_eq!(created_count(a), 2);
     peer_targets();
     let next = a.run(&cmd, 1);
     assert_eq!(next["data"]["paused"], json!([first]), "{next}");

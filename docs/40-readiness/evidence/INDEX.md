@@ -2,7 +2,7 @@
 
 [DEL-01-02 同步时补回缺项](DEL-01-VERIFICATION.md#evidence-del-01-02) · TEST-21，macOS Local 首次同步、取消、来源换版、[来源续写](DEL-01-VERIFICATION.md#continued)和交接中断开发验证。
 
-[DEL-01-05 暂缓缺项](DEL-01-VERIFICATION.md#evidence-del-01-05) · TEST-21，macOS Local CLI 双缺项逐项选择、正常项接收和来源续写复核。
+[DEL-01-05 暂缓缺项](DEL-01-VERIFICATION.md#evidence-del-01-05) · TEST-21，macOS Local CLI 双缺项逐项选择、正常项接收和[来源续写复核](DEL-01-VERIFICATION.md#defer-recheck)。
 
 [archive 固定合成宿主与逐例隔离](ENGINEERING-VERIFICATION.md#archive-fixed-host) · REQ=NONE，macOS 工程验证，含首版、[断源陷阱修订](ENGINEERING-VERIFICATION.md#archive-trap)、[合入 #123 后三轮及提交检查](ENGINEERING-VERIFICATION.md#archive-main-123)。
 

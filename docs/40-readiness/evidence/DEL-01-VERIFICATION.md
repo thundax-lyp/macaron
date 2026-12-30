@@ -122,3 +122,13 @@
 第二、三轮均执行 `pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust`，退出 0。每轮 Cargo 285 通过（含 publication::reopen 子进程 1）、0 失败、133 忽略，CLI main、Web 库及四个文档目标均为 0 项。另有提交前搜索分页专项 1 通过。第三轮 `pnpm test:extended initial::initial_missing_and_restore initial::initial_rpc initial::initial_partial_retry initial::initial_union` 4 通过、0 失败，覆盖本项、RPC、部分重试及首次汇合。未执行全部忽略项、其他平台、跨机或其他后端验证。
 
 首次 `pnpm check:repo` 因两张表首列同用 TEST-21 操作而报重复场景编号，改用暂缓操作区分表头，保留同一场景链接。复查通过，核对 5679 个本地链接及格式。
+
+<a id="defer-recheck"></a>
+
+### 2026-12-31 旧确认创建回执补证
+
+首轮静态自审核对 90452da8634ee9d982955998b7bd240a6e5085fa 至 65697e46a10897b2d3d250da678124d89da50134 全部 12 个文件及调用方，未确认生产缺陷。续写拒绝样本仅凭 thread/list 无法排除空目标，返回开发阶段补证。沿用上轮环境、命令和隔离方式，生产代码不变。以下摘要按 `git diff 90452da8634ee9d982955998b7bd240a6e5085fa -- crates | shasum -a 256` 计算。
+
+- 第四轮 e8d53b3b3302d9a5e8bc743d2ffba90db68d5fc42e292a7abfde999a4fabc24e。四项专项 3 通过、1 失败，定向复查 1 失败、117 过滤。误要求 results 为空。实际返回 sourceDenied 和 unverified 两条拒绝结果，均为 prepared=false 且无目标 ID。
+- 第五轮 3c985d0ced71fa9a054d5b295e2d5b1522efdd60c5df2513e5fc3a3aa88a5b9a。四项专项 4 通过。TEST-21 改为拒绝任何已准备结果和目标 ID，允许逐项拒绝。来源续写发布后，A 使用旧确认前后独立枚举 .created 均为 0。新预览显示 B 的新快照，原生列表及基线未变。生产 41 行、测试 193 行，补证使用授权增加的 3 行测试预算，合计 234 行。
+- 两轮 check:rust、build:rust、串行 test:rust 均通过，每轮 Cargo 285 通过（含子进程 1）、0 失败、133 忽略，零测试目标同第三轮，另有提交前专项 1 通过。开发状态已实现，验证状态已有实测，正式验收未判定。正式删除记录读回及跨平台缺口不变。
