@@ -346,6 +346,22 @@ fn interrupt_move_before_device_cas() {
     let both = ["backup", "--project", &x, "--project", &y];
     let old = m.confirm(&both, "mask");
     let prior = current(&m);
+    use macaron_core::{
+        identity::Device,
+        local::Local,
+        storage::{Error, Key, ObjectStore},
+        sync::sources::Policy,
+    };
+    let marker = |v: &Value| Key::Named(format!("published-v1:{}", text(&v["snapshot"])));
+    let prior_markers = || {
+        old["data"]["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| Local::open(&m.store).unwrap().get(&marker(v)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let original = prior_markers();
     rpc(
         &mut s,
         10,
@@ -361,6 +377,20 @@ fn interrupt_move_before_device_cas() {
     let rows = manifests(&m, &old);
     assert_eq!(owners(&rows, &t), std::slice::from_ref(&x));
     assert_eq!(owners(&rows, &u), std::slice::from_ref(&y));
+    assert!(prior_markers() == original);
+    let staged = files(&m.store)
+        .values()
+        .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .find(|v| v["batches"].as_array().is_some_and(|a| a.len() == 2))
+        .unwrap();
+    let candidates = staged["batches"][1]["changed"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    for v in candidates {
+        assert!(matches!(
+            Local::open(&m.store).unwrap().get(&marker(v)),
+            Err(Error::Missing)
+        ));
+    }
     let stale = answer(&q, 0, "mask");
     let fresh = m.run(&[both.as_slice(), &["--confirm", &stale]].concat(), 1);
     assert!(points(&journal).ends_with(&[8, 3]));
@@ -388,6 +418,36 @@ fn interrupt_move_before_device_cas() {
     );
     assert_eq!(read["thread"]["cwd"], json!(m.root));
     assert_eq!(read["thread"]["turns"].as_array().unwrap().len(), 1);
+    drop(s);
+    let (peer, mut host, p, _) = Machine::new(&tmp.0.join("peer"));
+    add(&mut host, 12, &peer.root, &p);
+    drop(host);
+    let project = crate::authorization::join(&peer, &m.store, &p);
+    let published = peer.confirm(
+        &["backup", "--project", &project, "--redaction", "original"],
+        "original",
+    );
+    let reopen = |machine: &Machine| {
+        let dir = machine.home.join(".macaron");
+        let name = Device::open(Local::open(dir.join("identity")).unwrap())
+            .unwrap()
+            .namespace(Policy::load(&dir).unwrap().dataset())
+            .unwrap()
+            .device_ref();
+        let store = Local::open(&m.store).unwrap();
+        let r = store.read_ref(&name).unwrap();
+        let raw = store.get(&r.object).unwrap();
+        assert_eq!(ObjectRef::seal(&raw).key(), r.object);
+        (r.version, serde_json::from_slice::<Value>(&raw).unwrap())
+    };
+    assert_eq!(reopen(&m), head);
+    let (generation, catalog) = reopen(&peer);
+    assert_eq!(generation, 1);
+    assert_eq!(
+        text(&catalog["versions"][0]["snapshot"]),
+        text(&published["data"]["snapshotId"])
+    );
+    assert!(prior_markers() == original);
 }
 
 #[test]

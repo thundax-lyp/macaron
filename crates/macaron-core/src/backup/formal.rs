@@ -1200,6 +1200,7 @@ fn verify_binding(
 #[cfg(test)]
 #[test]
 fn quota_join_after_failed_cas() {
+    use crate::journal::{Error, Point};
     use crate::local::{create_dir, try_directory_lock, LockMode};
     use std::fs;
     let root = std::env::temp_dir()
@@ -1220,6 +1221,36 @@ fn quota_join_after_failed_cas() {
     let retry = publication::marker("retry");
     let first = ObjectRef::seal(b"first").key();
     let next = ObjectRef::seal(b"next").key();
+    let move_cas = |store: &mut Local, ticket: &str, expected: Storage| {
+        let path = root.with_extension(ticket);
+        Journal::create(&path).unwrap();
+        let task = Task {
+            action: contracts::Action::Backup,
+            selected: vec![contracts::Item {
+                operation_id: "new-project".into(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId("thread".into()),
+                    source_revision: ticket.into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let tx = Intent::new(ticket, device, ticket, &task).unwrap();
+        let error = Journal::run_move(&path, &tx, [1; 32], || {
+            let result = store.compare_exchange(device, Some(1), &next);
+            assert_eq!(result, Err(expected));
+            result?;
+            Ok([2; 32])
+        })
+        .unwrap_err();
+        assert_eq!(
+            Journal::inspect(&path, &tx).unwrap(),
+            Some(Point::MoveIntent([1; 32]))
+        );
+        fs::remove_file(path).unwrap();
+        assert!(discard_failed(store, &error).is_none());
+        error
+    };
     {
         let mut store = Local::open(&root).unwrap();
         store.put(&meta, &raw).unwrap();
@@ -1237,10 +1268,9 @@ fn quota_join_after_failed_cas() {
         }
         store.fill_next_write();
         assert_eq!(
-            store.compare_exchange(device, Some(1), &next),
-            Err(Storage::Capacity)
+            move_cas(&mut store, "full", Storage::Capacity),
+            Error::Failed
         );
-        assert!(discard_failed(&mut store, &crate::journal::Error::Failed).is_none());
     }
     {
         let mut store = open();
@@ -1251,10 +1281,9 @@ fn quota_join_after_failed_cas() {
         put_checked(&mut store, retry.clone(), b"complete").unwrap();
         store.lose_next_ack();
         assert_eq!(
-            store.compare_exchange(device, Some(1), &next),
-            Err(Storage::Unknown)
+            move_cas(&mut store, "lost", Storage::Unknown),
+            Error::Unknown
         );
-        assert!(discard_failed(&mut store, &crate::journal::Error::Unknown).is_none());
     }
     {
         let mut store = open();

@@ -481,9 +481,13 @@ impl Journal {
             return Err(Error::Unknown);
         }
         h.append(&mut file, i, Point::MoveIntent(base))?;
-        // Even a failed call can have reached CAS. Only reconciliation may
-        // resolve the intent against the locked device reference.
-        let hash = publish().map_err(|_| Error::Unknown)?;
+        // Keep the intent for locked reconciliation. Only definite failures
+        // let the current writer discard its own staged markers.
+        let hash = publish().map_err(|failure| match failure {
+            Failure::Failed(_) => Error::Failed,
+            Failure::Rejected(_) => Error::Rejected,
+            Failure::Unknown(_) => Error::Unknown,
+        })?;
         h.append(&mut file, i, Point::Published(hash))
     }
 
