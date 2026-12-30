@@ -1,6 +1,7 @@
 //! Flat, private local directory. Requires cooperative writers, stable ancestors,
 //! per-store locks and atomic same-directory rename. No network filesystem or
 //! hostile concurrent filesystem mutation support.
+mod limits;
 #[cfg(windows)]
 pub mod ntfs;
 #[cfg(windows)]
@@ -9,6 +10,9 @@ use crate::{
     contracts::{Failure, LogicalThreadId, Revision, Storage},
     storage::{Capabilities, Error, Key, ObjectStore, Reference},
 };
+pub use checks::rename_exclusive;
+pub use limits::full;
+pub(crate) use limits::Notice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,6 +25,9 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 fn failure(e: io::Error) -> Error {
     use io::ErrorKind::*;
+    if full(&e) {
+        return Error::Capacity;
+    }
     match e.kind() {
         PermissionDenied | ReadOnlyFilesystem => Error::Denied,
         Unsupported => Error::Unsupported,
@@ -84,7 +91,9 @@ pub struct Local {
     // device references remain shared; only bootstrap slots are device-local.
     branch: Option<String>,
     committed: std::collections::HashSet<PathBuf>,
-    interrupt: bool,
+    pending_markers: std::collections::HashMap<PathBuf, Option<crate::objects::ObjectRef>>,
+    limits: limits::Limits,
+    interrupt: Option<io::ErrorKind>,
     lose_ack: bool,
 }
 
@@ -152,7 +161,9 @@ impl Local {
             configured: None,
             branch: None,
             committed: Default::default(),
-            interrupt: false,
+            pending_markers: Default::default(),
+            limits: Default::default(),
+            interrupt: None,
             lose_ack: false,
         })
     }
@@ -160,7 +171,12 @@ impl Local {
     /// Test fault: abandon the next staged write before publication.
     #[doc(hidden)]
     pub fn interrupt_next_write(&mut self) {
-        self.interrupt = true;
+        self.interrupt = Some(io::ErrorKind::Other);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fill_next_write(&mut self) {
+        self.interrupt = Some(io::ErrorKind::StorageFull);
     }
 
     #[doc(hidden)]
@@ -312,6 +328,27 @@ impl Local {
         Ok(())
     }
 
+    // Only record files created by this attempt under the configured writer lock.
+    pub(crate) fn track_marker(&mut self, key: &Key) -> Result<()> {
+        self.configured.as_ref().ok_or(Error::Denied)?;
+        self.pending_markers.insert(self.object(key)?, None);
+        Ok(())
+    }
+
+    pub(crate) fn discard_markers(&mut self) -> Result<()> {
+        let (_dir, _pin) = self.writer()?;
+        for (path, seal) in std::mem::take(&mut self.pending_markers) {
+            let Some(expected) = seal else { continue };
+            if crate::objects::ObjectRef::seal(&self.load(&path)?) != expected {
+                return Err(Error::Conflict);
+            }
+            fs::remove_file(path).map_err(failure)?;
+        }
+        #[cfg(unix)]
+        _dir.sync_all().map_err(failure)?;
+        Ok(())
+    }
+
     fn writer(&self) -> Result<(File, Option<File>)> {
         if let Some((dir, _)) = &self.configured {
             return Ok((dir.try_clone().map_err(failure)?, None));
@@ -330,6 +367,19 @@ impl Local {
     }
 
     fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.check_size(path, bytes.len() as u64, 0)?;
+        self.stage_file(dir, path, bytes).map_err(|e| {
+            if e == Error::Capacity {
+                self.limit(
+                    path,
+                    "目标卷空间不足或触及文件系统限制，实际可用额度未知".into(),
+                )
+            } else {
+                e
+            }
+        })
+    }
+    fn stage_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
         let (stage, mut file) = loop {
@@ -351,13 +401,16 @@ impl Local {
                 Err(e) => return Err(failure(e)),
             }
         };
-        if std::mem::take(&mut self.interrupt) {
+        if let Some(kind) = self.interrupt.take() {
             file.write_all(&bytes[..bytes.len() / 2]).map_err(failure)?;
-            return Err(Error::Unknown);
+            return Err(failure(kind.into()));
         }
         file.write_all(bytes).map_err(failure)?;
         file.sync_all().map_err(failure)?;
         drop(file);
+        if read(&stage.0)? != bytes {
+            return Err(Error::Conflict);
+        }
         #[cfg(windows)]
         windows::publish(dir, &stage.0, path)?;
         #[cfg(not(windows))]
@@ -424,7 +477,13 @@ impl ObjectStore for Local {
         match self.load(&path) {
             Ok(old) if old == bytes => Ok(()),
             Ok(_) => Err(Error::Conflict),
-            Err(Error::Missing) => self.publish_file(&dir, &path, bytes),
+            Err(Error::Missing) => {
+                self.publish_file(&dir, &path, bytes)?;
+                if let Some(slot) = self.pending_markers.get_mut(&path) {
+                    *slot = Some(crate::objects::ObjectRef::seal(bytes));
+                }
+                Ok(())
+            }
             Err(e) => Err(e),
         }
     }

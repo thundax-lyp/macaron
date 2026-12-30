@@ -266,7 +266,7 @@ use uuid::Uuid;
 
 /// Publish only if the destination is absent. Never fall back to replacing rename.
 #[cfg(unix)]
-pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     let from = CString::new(from.as_os_str().as_encoded_bytes())?;
     let to = CString::new(to.as_os_str().as_encoded_bytes())?;
@@ -362,7 +362,7 @@ pub(crate) fn handle_id(file: &File) -> Result<[u64; 2]> {
     }
 }
 #[cfg(windows)]
-pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();

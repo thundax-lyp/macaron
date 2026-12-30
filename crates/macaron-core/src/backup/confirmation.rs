@@ -44,7 +44,7 @@ impl Reviewed<'_> {
         {
             return Err(Storage::Conflict.into());
         }
-        commit(self.store, self.request, self.prepared)
+        commit(self.store, self.request, self.prepared, true)
     }
 }
 
