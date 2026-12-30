@@ -562,8 +562,13 @@ impl Sync<'_> {
             return Some(pause("dependencyReview"));
         };
         client.close();
-        let Some(fields) = check.archive_fields(&dir, sync, &data, &links, published.as_ref())
-        else {
+        let fields = if self.recover_thread.is_some() {
+            BTreeMap::new()
+        } else if let Some(fields) =
+            check.archive_fields(&dir, sync, &data, &links, published.as_ref())
+        {
+            fields
+        } else {
             return Some(pause("archiveUnknown"));
         };
         if let Some((id, field)) = fields.iter().find(|(_, field)| field.apply) {

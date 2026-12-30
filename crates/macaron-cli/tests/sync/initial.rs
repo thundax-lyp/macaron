@@ -2290,6 +2290,41 @@ fn archive_case(append: Option<bool>, extra: bool) {
             assert_eq!(b.host_threads().len(), 1);
             assert_eq!(created(), 1);
             assert_eq!(read(true)[0][0].as_array().unwrap().len(), 1);
+            if left_receives {
+                let permit = answer(&b.run(&right, 1), 0, "restore");
+                b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
+                rpc(
+                    &mut b.start(),
+                    70,
+                    "thread/unarchive",
+                    json!({"threadId":target}),
+                );
+                b.confirm(&right, "original");
+                rpc(
+                    &mut a.start(),
+                    71,
+                    "thread/delete",
+                    json!({"threadId":other}),
+                );
+                let before = files(&a.store);
+                let select = ["sync", "--project", &sync, "--recover-thread", text(&other)];
+                let prompt = a.run(&select, 1);
+                assert_eq!(prompt["data"]["recoverThreadId"], other, "{prompt}");
+                assert_eq!(
+                    prompt["data"]["snapshotId"],
+                    latest_version(&macaron_core::local::Local::open(&a.store).unwrap(), &b)
+                        ["snapshot"]
+                );
+                let _ = answer(&prompt, 0, "restore");
+                assert_eq!(baseline(&a), after);
+                assert!(before == files(&a.store));
+                assert!(a.host_threads().contains(&(true, text(&id).into())));
+                let permit = answer(&a.run(&left, 1), 0, "unarchive");
+                let done = a.run(&[&left[..], &["--confirm", &permit]].concat(), 1);
+                assert_eq!(done["data"]["reason"], "archiveVerified");
+                assert_eq!(baseline(&a)[5][1], false);
+                assert!(a.host_threads().contains(&(false, text(&id).into())));
+            }
             return;
         }
         let (src, send, t, dst, recv, native, project) = if left_receives {
