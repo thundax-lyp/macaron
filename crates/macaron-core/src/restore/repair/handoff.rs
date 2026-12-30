@@ -157,14 +157,32 @@ impl Repair<'_> {
         project_matches(self.project, &binding["project"]["roots"], |cursor| {
             c.projects(self.host.to_str()?, 100, cursor).ok()
         })?;
-        single::reuse(
-            c,
-            &json!([id, owner, payload]),
-            self.project,
-            cwd,
-            json!({}),
-        )?;
-        Some(json!({"target":id,"revision":digest(json!([row,version,ready]))}))
+        let target = NativeThreadId(id.to_owned());
+        let live = c.read(&target).ok()?.get("thread")?.clone();
+        let link = recovery::Link {
+            id: &target,
+            key: owner,
+            payload,
+        };
+        if !recovery::unchanged(&live, &target, self.project, cwd, false)
+            || !link.inspect(c).ok()?
+        {
+            return None;
+        }
+        // An independently verified handoff may be unlisted. A conflicting
+        // list response, however, invalidates the preceding read by ID.
+        recovery::listed_if(c, &target, |listed| {
+            recovery::unchanged(listed, &target, self.project, cwd, false)
+                && ["sessionId", "createdAt", "updatedAt", "name"]
+                    .iter()
+                    .all(|key| listed[*key] == live[*key])
+        })?;
+        if c.read(&target).ok()?["thread"] != live {
+            return None;
+        }
+        Some(
+            json!({"target":id,"revision":digest(json!([row,version,ready,live["sessionId"],live["createdAt"],live["updatedAt"],live["name"]]))}),
+        )
     }
 
     pub(super) fn handoff_plan<T: Transport>(

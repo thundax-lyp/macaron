@@ -333,6 +333,57 @@ fn media_after_source_disconnect() {
     b.run(&retry, 1);
     assert!(!locator.exists());
     fs::rename(&moved, blob).unwrap();
+    let observe = || {
+        let mut host = b.start();
+        let thread = rpc(
+            &mut host,
+            1,
+            "thread/read",
+            json!({"threadId":target,"includeTurns":true}),
+        );
+        let links = rpc(
+            &mut host,
+            2,
+            "thread/attachment/list",
+            json!({"threadId":target,"limit":100}),
+        );
+        (files_for_intent(&b.home), thread["thread"].clone(), links)
+    };
+    let prior = observe();
+    for (field, value) in [
+        ("status", json!({"type":"active"})),
+        ("projectId", project.clone()),
+        ("cwd", json!(a.root)),
+    ] {
+        let hit = std::cell::Cell::new(false);
+        let client = macaron_core::provider::Client::connect_capture(ListChange {
+            server: StdioServer::spawn(&b.program, &b.host).unwrap(),
+            field,
+            value,
+            hit: &hit,
+            reads: 0,
+            row: Value::Null,
+            pending: None,
+        })
+        .unwrap();
+        let report = macaron_core::restore::repair::Repair {
+            home: &b.home,
+            host: &b.host,
+            project: text(&dest),
+            thread: Some(text(&id)),
+            register: false,
+            inspect: false,
+            dry: false,
+            answers: &[&accepted],
+        }
+        .run(&client)
+        .unwrap();
+        drop(client);
+        assert!(hit.get() && !locator.exists());
+        assert_eq!(report["success"], false);
+        assert_eq!(report["data"]["results"][0]["status"], "unverified");
+        assert!(observe() == prior);
+    }
     let recovered = b.confirm(&repair, "rebind");
     assert_eq!(recovered["data"]["results"][0]["targetThreadId"], *target);
     assert_eq!(fs::read(&locator).unwrap(), old);
@@ -769,4 +820,47 @@ fn media_pair(previous: Option<String>, include_git: bool) {
     assert!(history["data"]["versions"][0]["resources"].is_null());
     assert!(files_for_intent(&a.home).is_empty());
     assert_eq!(head(), tip);
+}
+
+// On the second active listing (the locked apply), return the previous
+// successful read with only one field changed. Never change native data.
+struct ListChange<'a> {
+    server: StdioServer,
+    field: &'static str,
+    value: Value,
+    hit: &'a std::cell::Cell<bool>,
+    reads: usize,
+    row: Value,
+    pending: Option<Value>,
+}
+impl Transport for ListChange<'_> {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, frame: Value) -> std::io::Result<()> {
+        if frame["method"] == "thread/list" && frame["params"]["archived"] == false {
+            self.reads += 1;
+            if self.reads == 2 {
+                self.pending = Some(frame["id"].clone())
+            }
+        }
+        self.server.send(frame)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        let mut reply = self.server.receive()?;
+        if reply["result"]["thread"].is_object() {
+            self.row = reply["result"]["thread"].clone()
+        }
+        if self.pending.as_ref() == Some(&reply["id"]) {
+            assert!(self.row["id"].is_string());
+            self.row[self.field] = self.value.clone();
+            reply["result"]["data"] = json!([self.row]);
+            self.hit.set(true);
+            self.pending = None;
+        }
+        Ok(reply)
+    }
+    fn close(&mut self) {
+        self.server.close()
+    }
 }

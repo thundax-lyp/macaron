@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份及已有交接 | 已实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) | Linux、Windows 和更多资源格式未验 |
+| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份及已有交接 | 已实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) · [第四轮](#local-repair-4) | Linux、Windows 和更多资源格式未验 |
 
 <a id="evidence-mnt-03-02"></a>
 
@@ -16,7 +16,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 已实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) | 真实并发、只读卷和逻辑删除记录待验 |
+| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 已实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) · [第四轮](#local-repair-4) | 真实并发、只读卷和逻辑删除记录待验 |
 
 <a id="local-repair"></a>
 
@@ -97,3 +97,15 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 进入 crates，使用 cargo test -p macaron-cli --test projects 加上述过滤条件及 -- --ignored。Debug 的本机两项和正式媒体专项分别通过。single::single_pack_versions 首次在 partial_project 对比失败，诊断复跑确认差异只有此设备和数据集的 recent 文件，status 显示 restore 失败、未推进成功时间。随后在 newer 的两处全状态比较及 both 的跨入口比较遇到同类旧断言。按现行状态契约分开核对精确的最近任务回执及其他文件，保留原有基线、会话和归档对照。修正后 Debug 单项通过，未改变状态生产代码。
 
 根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 全部通过。RUST_TEST_THREADS=1 pnpm test:rust 工作区主测试 281 通过、0 失败、129 忽略，另有 publication 子进程及预提交专项各 1 通过。CLI main、Web Server lib 和四个 Doc-tests 零测试。指定 LA03_CODEX 为官方绝对路径，pnpm test:extended repair::local_rebind repair::archived_image media::media_after_source_disconnect single::single_pack_versions 四项 Release 全部通过，耗时分别为 1368、526、3099、48183 毫秒。Release CLI SHA-256 为 fdc6e5de1a7faeacda5ac477ec09bf6bcaefcb03fce55e6129ae8e6c29a1b883。未补跑其余无关忽略项。Linux 预期与 macOS 业务断言一致，Windows 后续单列，均未在本轮执行。
+
+<a id="local-repair-4"></a>
+
+### 2026-12-30 第四轮 交接候选的列表冲突
+
+对 42912c97df96ad2747a01d121fb05c120030e528 至 360b5bd2cd166f00ef4676f581406441f211d877 的静态复审发现一项 P2。交接目标按 ID 读回后，活动列表若返回冲突元数据，原先仅核对 ID。返修后在列表前后两次按 ID 读回，要求目标保持一致。存在列表行时复核归属、活动状态、目录、来源和版本。无列表行仍要求独立完整回执和唯一原生 owner。其余 Restore 调用沿用原列表判断。
+
+沿用[第三轮](#local-repair-3)的基线、隔离环境、命令和限制。全部 crates 差异 SHA-256 为 7e300bab3d5e113775f27ee2b7e97539441f30cd99682993d9d1d220155026d9。累计生产 658、测试 624 非空新增或修改行，共 1282 行，按授权补足列表复核和响应故障注入。
+
+TEST-14 L 在 [media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 用正式 CLI 生成确认。经 Core 在加锁提交前的第二次活动列表响应中，分别将先前成功读回的目标改为 active、不同项目、不同工作目录。三组均命中注入点、success=false、状态 unverified。created 保持缺失，重新启动官方服务按 ID 读取的完整线程和附件与原件相同，Macaron 意图和其余回执逐字节不变。未注入故障时按 I 继续重绑和原入口复用。Debug 定向 1 通过、0 失败。此处模拟列表冲突，未制造真实外部进程竞写。
+
+最终 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 主测试 281 通过、0 失败、129 忽略，另有子进程和预提交专项各 1 通过，六个零测试目标同第三轮。按第三轮原命令复跑四项 Release 专项均通过，覆盖 A 至 L，CLI SHA-256 为 c1bb95f53ad6df9904ddfad92526b06e3c7ace92e628d1758866c84e8aa4399d。未开展跨平台或正式验收。
