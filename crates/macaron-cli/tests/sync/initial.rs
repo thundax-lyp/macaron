@@ -295,6 +295,16 @@ fn roundtrip(pair: Option<bool>) {
     };
     let left = inspect(&a, &sync);
     let right = inspect(&b, &local);
+    if pair.is_none() {
+        let published = files(&a.store);
+        let state = macaron_state(config(&b), false);
+        let diff = b.run(&["diff", "--project", &local], 0);
+        assert_eq!(diff["data"]["items"][0]["threadId"], id);
+        assert_eq!(inspect(&a, &sync), left);
+        assert_eq!(inspect(&b, &local), right);
+        assert!(published == files(&a.store));
+        assert!(state == macaron_state(config(&b), false));
+    }
     assert_ne!(left[2], right[2]);
     assert!(left[4].is_null());
     assert_eq!(

@@ -63,6 +63,20 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             opts.get("from").map(Vec::as_slice),
             opts.get("snapshot").map(|v| v[0]),
         ),
+        "diff" => {
+            let Some([project]) = opts.get("project").map(Vec::as_slice) else {
+                return Err("请指定一个项目。");
+            };
+            sources::diff(
+                &dir,
+                &crate::in_process::codex_home(&home),
+                project,
+                opts.get("from").map(Vec::as_slice),
+                opts.get("limit").map_or(20, |v| v[0].parse().unwrap_or(0)),
+                opts.get("cursor").map(|v| v[0]),
+                || crate::in_process::projects::connect().map(|(_, c)| c),
+            )
+        }
         "sync" if dry => sources::preview(
             &dir,
             &crate::in_process::codex_home(&home),
