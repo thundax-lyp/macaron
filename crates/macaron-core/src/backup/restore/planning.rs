@@ -107,7 +107,7 @@ impl Restore<'_> {
         }
         Some((cwd, project, binding, host, mapping))
     }
-    fn inputs(&self, dir: &Path, include: bool) -> Option<Inputs> {
+    fn inputs(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Inputs> {
         private(self.host).ok()?;
         let c = read_setup(&dir.join("setup.json")).ok()?;
         let local = Path::new(c["target"].as_str()?);
@@ -120,12 +120,21 @@ impl Restore<'_> {
             return None;
         }
         let purpose = restore_purpose(include);
+        // A batch is bound to one configured Local store. Never carry it
+        // into a different store or remote view after a setup change.
         let scan = if replica == local && c.get("git").is_none() && c.get("s3").is_none() {
-            Some(RepositoryScan::new(replica).ok()?)
+            Some(match batch {
+                Some(b) => b.scan(replica)?,
+                None => RepositoryScan::new(replica).ok()?,
+            })
+        } else if batch.is_some() {
+            return None;
         } else {
             None
         };
-        let v = self.replica.verify_with_scan(dir, purpose, scan.as_ref())?;
+        let v = self
+            .replica
+            .verify_with_scan(dir, purpose, scan.as_ref(), batch)?;
         if !include && v.member.info.archived == Some(true) {
             return None;
         }
@@ -152,22 +161,31 @@ impl Restore<'_> {
         })
     }
 
-    pub(super) fn current(&self, dir: &Path, include: bool, plan: &Plan) -> Option<()> {
+    pub(super) fn current(
+        &self,
+        dir: &Path,
+        include: bool,
+        plan: &Plan,
+        batch: Option<&Batch>,
+    ) -> Option<()> {
         // Only reuse derived text for the configured Local repository. Media and
         // remote objects have separate dependencies outside the pinned receipt.
         if !plan.local_text {
-            let live = self.plan(dir, include)?;
+            let live = self.plan_in(dir, include, batch)?;
             return (live.pin == plan.pin && live.mapping == plan.mapping).then_some(());
         }
-        let live = self.inputs(dir, include)?;
+        let live = self.inputs(dir, include, batch)?;
         if live.mapping != plan.mapping {
             return None;
         }
         // Reopen the receipt after checking the target. Never carry a grant
         // across RPCs, even if the host and working directory are locked.
-        let end =
-            self.replica
-                .verify_with_scan(dir, restore_purpose(include), live.scan.as_ref())?;
+        let end = self.replica.verify_with_scan(
+            dir,
+            restore_purpose(include),
+            live.scan.as_ref(),
+            batch,
+        )?;
         (end.selection == live.v.selection
             && end.head == live.v.head
             && live.pin(self.from_default)?.1 == plan.pin)
@@ -175,7 +193,10 @@ impl Restore<'_> {
     }
 
     pub(super) fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
-        let inputs = self.inputs(dir, include)?;
+        self.plan_in(dir, include, None)
+    }
+    pub(super) fn plan_in(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Plan> {
+        let inputs = self.inputs(dir, include, batch)?;
         let v = &inputs.v;
         let purpose = restore_purpose(include);
         let (store, git) = self.replica.open(dir)?;
@@ -202,7 +223,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify_with_scan(dir, purpose, inputs.scan.as_ref())
+                .verify_with_scan(dir, purpose, inputs.scan.as_ref(), batch)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);

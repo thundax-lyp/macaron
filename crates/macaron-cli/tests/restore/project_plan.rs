@@ -357,6 +357,29 @@ fn project_plan() {
     assert!(request
         .execute(&[(prior, "restore")], false, connect)
         .is_none());
+    // After selection and preview, change the manifest during the last
+    // inventory RPC. Neither cached members nor a prior scan may permit a write.
+    let (manifest_path, original) = before
+        .iter()
+        .find(|(_, bytes)| serde_json::from_slice::<Value>(bytes).ok().as_ref() == Some(&manifest))
+        .unwrap();
+    let mut altered = original.clone();
+    altered[0] = b'!';
+    let question = request.execute(&[], false, connect).unwrap();
+    let permit = text(&question["confirmations"][0]["id"]);
+    let mut calls = 0;
+    let paused = request.execute(&[(permit, "restore")], false, || {
+        let client = connect()?;
+        calls += 1;
+        if calls == 3 {
+            fs::write(manifest_path, &altered).unwrap();
+        }
+        Some(client)
+    });
+    fs::write(manifest_path, original).unwrap();
+    assert_eq!(calls, 3);
+    assert_eq!(row(&paused.unwrap(), &independent)["prepared"], false);
+    assert!(files_for_intent(&c.home).is_empty());
     let prompt = request.execute(&[], false, connect).unwrap();
     let restricted = row(&prompt, &damaged);
     assert_eq!(restricted["decision"], "sourceDenied");

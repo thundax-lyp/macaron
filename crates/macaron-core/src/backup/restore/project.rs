@@ -477,6 +477,10 @@ impl ProjectRestore<'_> {
         let mut results = Vec::new();
         let mut actions = Vec::new();
         let expected_head = json!(ObjectRef::seal(&bytes(&selected.catalog).ok()?));
+        let batch =
+            (self.root == local && config.get("git").is_none() && config.get("s3").is_none())
+                .then(|| Batch::new(self.root));
+        let batch = batch.as_ref();
         for m in &s.members {
             let id = &m.thread;
             let mut result = json!({"threadId":id,"prepared":false});
@@ -515,7 +519,7 @@ impl ProjectRestore<'_> {
                 if m.original.is_none() {
                     return Some("queryOnly");
                 }
-                let Some(plan) = item.plan(&dir, include) else {
+                let Some(plan) = item.plan_in(&dir, include, batch) else {
                     return Some(if item.replica.verify(&dir, Purpose::Restore).is_none() {
                         "missingOrUnverifiedSource"
                     } else {
@@ -544,7 +548,7 @@ impl ProjectRestore<'_> {
                     false,
                     include,
                     || None,
-                    NativeMode::ProjectPreview(&plan),
+                    NativeMode::ProjectPreview(&plan, batch),
                 )?;
                 if report["data"]["frozen"] == true {
                     return Some("frozen");
@@ -639,7 +643,7 @@ impl ProjectRestore<'_> {
                         false,
                         include,
                         &mut connect,
-                        NativeMode::ProjectWrite,
+                        NativeMode::ProjectWrite(batch),
                     )
                 })
                 .flatten();

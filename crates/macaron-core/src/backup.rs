@@ -216,9 +216,13 @@ pub fn versions(store: &dyn ObjectStore, scope: &Scope) -> Result<Vec<VersionRef
 
 fn load(store: &dyn ObjectStore, scope: &Scope, v: &VersionRef) -> Result<Snapshot> {
     let data = store.get(&v.manifest.key())?;
-    let s: Snapshot = decode(&data).map_err(|_| Error::Invalid)?;
+    parse_snapshot(&data, scope, v)
+}
+
+fn parse_snapshot(data: &[u8], scope: &Scope, v: &VersionRef) -> Result<Snapshot> {
+    let s: Snapshot = decode(data).map_err(|_| Error::Invalid)?;
     let mut seen = HashSet::new();
-    if ObjectRef::seal(&data) != v.manifest
+    if ObjectRef::seal(data) != v.manifest
         || s.snapshot != v.snapshot
         || s.origin.id() != scope.device
         || s.dataset != scope.dataset
