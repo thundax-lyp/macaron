@@ -44,7 +44,7 @@ cargo test --locked -p macaron-cli --test projects -- --ignored --test-threads=1
 
 A 从内根的 leaf 发出一轮并正式备份。B 反序提交两对路径，确认前核对两对及目标 cwd。重新启动 App Server，仅传 threadId 执行 thread/resume。返回完整两根及内根对应的 leaf。回环请求中出现源输入和仅存在于该 leaf 的相对文件标记，工具实际读取命中。续写一轮后重开 thread/read，核对目标 cwd 和新增输入。B 正式原文备份后再次备份直接复用相同快照。独立读取两份清单的 original.cwd，A 仍为嵌套来源路径，B 为映射后子目录。A 原生线程路径和源库逐文件内容未改。C 项目恢复再确认读回同一目标 ID 和子目录。未将两端不同线程认定为同一业务版本。
 
-[Core 路径用例](../../../crates/macaron-core/src/backup/restore.rs) 覆盖根外、相似前缀、Unix 大小写、盘符、UNC、扩展路径、父目录、控制语义和同深度歧义。真实工具测试用相对读，尚未验证相对写文件。跨入口复用沿用 [单包对照](../../../crates/macaron-cli/tests/backup/package.rs) 的创建和注入次数及前后状态比对。
+[Core 路径用例](../../../crates/macaron-core/src/restore/mod.rs) 覆盖根外、相似前缀、Unix 大小写、盘符、UNC、扩展路径、父目录、控制语义和同深度歧义。真实工具测试用相对读，尚未验证相对写文件。跨入口复用沿用 [单包对照](../../../crates/macaron-cli/tests/backup/package.rs) 的创建和注入次数及前后状态比对。
 
 ### 调试与复验
 

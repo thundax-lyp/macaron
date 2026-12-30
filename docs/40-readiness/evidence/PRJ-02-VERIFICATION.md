@@ -54,7 +54,7 @@ PRJ-02-01 Core local_scope_before_body 对同路径空归属及错误归属拒�
 |---|---|---|
 | SEL-01-01～04 | dynamic_and_fixed 先保存 A，固定 A、B、B 命中 2 条，全量含无归属共 3 条。新增绑定 C 后提交旧全量答复，刷新显示 4 条但未写入，固定旧答复仍只更新 B。混入 all、未知 ID 退出 1，空值退出 2，仓库字节不变。project list 的 scopeWarning 含本机服务、SSH、附属线程、遗漏和删除限制 | CLI 样本通过。无真实 SSH 挂载、自动化和 RPC 全量入口验证 |
 | PRJ-01-01～02 | 随后新全量只生成 C 和 default 两版，A 仍可按旧 ID 选择。固定先前批次只见 2 个项目。无变化重跑 changed=false，仓库不变。move_both 对照两侧项目版本计数与设备引用 | 项目版本增量通过。单会话局部版本、业务时间独立推进及跨设备 Sync 未验 |
-| PRJ-01-03、PRJ-02-01 | removed_project_is_a_gap 调用 project/delete 使绑定失联。缺口退出 1，引用及文件不变。新增独立无归属后仅该条进入 Default，旧项目清单逐项不变，代次仅加 1。dynamic_and_fixed 中同名普通项目与无归属分开，源 thread/read 仍为显式空值。[三态用例](../../../crates/macaron-core/src/capture.rs) 另验字段缺失、孤立空值、保留标识及错误归属 | 宿主正向及受控反向通过。不能据此排除稳定漏扫，失联项目中原有成员去向未核实则保留 |
+| PRJ-01-03、PRJ-02-01 | removed_project_is_a_gap 调用 project/delete 使绑定失联。缺口退出 1，引用及文件不变。新增独立无归属后仅该条进入 Default，旧项目清单逐项不变，代次仅加 1。dynamic_and_fixed 中同名普通项目与无归属分开，源 thread/read 仍为显式空值。[三态用例](../../../crates/macaron-core/src/provider/capture.rs) 另验字段缺失、孤立空值、保留标识及错误归属 | 宿主正向及受控反向通过。不能据此排除稳定漏扫，失联项目中原有成员去向未核实则保留 |
 | PRJ-02-02 | default_binding_and_restore_set 对普通项目和 default 分别绑定两个目标。缩小范围套用组合答复退出 1，恢复意图为空。按原计划恢复，两个目标关联均 verified，读回项目 ID 和 cwd 与各自绑定一致。Default 不再传映射重试 reused=true。dynamic_and_fixed 单独授权后按项目及版本列出无归属线程 | Mac 同端新设备样本通过。未证明原生旧轮重建、修改默认绑定或跨系统路径行为 |
 | PRJ-02-03 | archive_default 只新增 Default 的 archived 版本，不含普通项目成员。默认恢复未写意图，另选普通项目只返回其同步 ID。显式纳入后 verified，重跑备份无变化，解档清单不再标记归档 | 已验证 CLI 归档筛选，未验证跨设备归档同步 |
 | PRJ-03-01～03 | move_both 用 thread/metadata/update 将 T 从 A 移至 B。单选 A 或 B 均不发布，文件不变。独立续写后退出 1 且 published=true，A 仍有 T。补选两侧后一次设备代次同时新增两份项目版本，T 同 ID 只属 B。重新读取旧清单仍只属 A。move_last_member_and_restore 另验最后一条移出、原批次重放、目标项目与 cwd，复验两条均复用 | Mac 通过。移动样本的 cwd 已在目标根内，未验证旧目标原地改绑和跨端移动 |

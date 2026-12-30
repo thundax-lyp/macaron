@@ -87,7 +87,7 @@ ENT-02-01（TEST-31）受控集成补证，代码和验收矩阵 `702736ef555388
 ### 复跑
 
 1. 根目录运行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`，均退出 0。15 项通过，3 个单测目标和 2 个文档测试目标零测试。[owned_service](../../../crates/macaron-app-server/tests/parent.rs) 为辅助入口，默认忽略 1 项。
-2. 根目录运行 `pnpm --dir packages/macaron-app run test -- tests/lifecycle.test.ts`。默认 Node 合成服务及另设 K10_SERVER 为上一步生成的 parent 测试可执行文件绝对路径各运行一次，均 7/7、退出 0。仅宿主异常用例切换 Rust 服务。参见[生命周期测试](../../../packages/macaron-app/tests/lifecycle.test.ts)。
+2. 按现目录复跑用 `pnpm --dir packages/macaron-desktop run test -- tests/lifecycle.test.ts`。默认 Node 合成服务及另设 K10_SERVER 为上一步生成的 parent 测试可执行文件绝对路径各运行一次，均 7/7、退出 0。仅宿主异常用例切换 Rust 服务。参见[生命周期测试](../../../packages/macaron-desktop/tests/lifecycle.test.ts)。
 3. `pnpm check:ts`、`pnpm build:ts`、`pnpm run test:ts`、`pnpm check:repo` 均退出 0，TS 16/16，治理 12/12。测试结束回收探针、清理目录，重复执行重新生成样本。
 
 ### 逐项实测

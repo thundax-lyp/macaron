@@ -19,7 +19,7 @@
 ### 版本与验证条件
 
 - 基线 31d1c61286d0b36642879589d1f104a4099a3f93，暂存 crates 树 c18685282964da9acbf74488d0b42e98e06e11f9。新增生产 628 行、测试 590 行。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。官方 Codex CLI 0.180.0，App Server stdio，合成会话、回环 Responses，不访问真实账户。
-- [TEST-09](../READINESS-SELECTION.md#test-09)、TEST-07、TEST-08。主测 [Core 单会话依赖隔离](../../../crates/macaron-core/src/backup/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/backup/package.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [MED-01 第 15 轮](MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合)核对图片位置与授权。沿用 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)的隔离驱动，未把 Local 撤权证据算作包内许可。
+- [TEST-09](../READINESS-SELECTION.md#test-09)、TEST-07、TEST-08。主测 [Core 单会话依赖隔离](../../../crates/macaron-core/src/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/backup/package.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [MED-01 第 15 轮](MED-01-VERIFICATION.md#15-2026-12-27-git-发布整合)核对图片位置与授权。沿用 [RST-04 第 3～6 轮](RST-04-VERIFICATION.md#3-2026-12-26-阅读权限复验)的隔离驱动，未把 Local 撤权证据算作包内许可。
 
 ### 执行与复跑
 

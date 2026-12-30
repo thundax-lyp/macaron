@@ -4,27 +4,39 @@
 
 ## 工程布局
 
-根目录通过 [pnpm 脚本](../../package.json) 统一编排构建、检查、测试与清理。pnpm 管理 `packages/*`，Rust 依赖、锁文件与工具链由 [crates 工作区](../../crates/Cargo.toml) 独立管理。Rust 命令先进入 `crates/`，使 rustup 使用该目录的工具链配置。以下路径均相对工程根目录。表中职责为模块边界，实际实现见[当前状态](../40-readiness/CURRENT-READINESS.md)。
+根目录通过 [pnpm 脚本](../../package.json) 统一编排构建、检查、测试与清理。pnpm 管理 `packages/*`，Rust 依赖、锁文件与工具链由 [crates 工作区](../../crates/Cargo.toml) 独立管理。Rust 命令先进入 `crates/`，使 rustup 使用该目录的工具链配置。以下路径均相对工程根目录。表中路径、包名和职责为目标架构，实际实现见[当前状态](../40-readiness/CURRENT-READINESS.md)。
 
-| 工程路径 | 包名或用途 | 开发语言与运行环境 | 职责 |
-|---|---|---|---|
-| `crates/macaron-core/` | `macaron-core` | Rust | 实现 Backup、Restore、Sync，管理快照、增量、冲突、加密与校验，封装 Codex Provider 和存储适配器 |
-| `crates/macaron-cli/` | `macaron-cli` | Rust | 生成可执行文件 `macaron`，解析参数，调用 Core，输出文本或版本化 JSON，管理退出状态并按需启动服务 |
-| `crates/macaron-app-server/` | `macaron-app-server` | Rust | 提供 Sync App Server 的 JSON-RPC、连接授权、任务通知和临时配置服务，托管 Web，调用 Core |
-| `packages/macaron/` | `macaron` | TypeScript、Node.js | 定位并启动原生程序，不实现命令解析或同步逻辑 |
-| `packages/macaron-app/` | `macaron-app` | TypeScript、Electron | 桌面窗口、系统集成及自有服务进程管理，复用 Web 组件和 JSON-RPC 客户端 |
-| `packages/macaron-web/` | `macaron-web` | TypeScript、浏览器 | 本机配置向导、项目绑定、历史浏览和冲突处理，提供可复用界面与客户端逻辑 |
-| `plugins/macaron-session-sync/` | `macaron-session-sync` | Markdown、JSON | 维护 Skill 指令和插件清单，以 `session-sync` 标识接入 Codex，调用 CLI 并解释脱敏结果 |
-| [deploy/plugin/](../../deploy/plugin/bundle.json) | 插件打包清单 | JSON | 指定插件源目录、所需文件和配套原生产物配置 |
-| [deploy/native/](../../deploy/native/artifact.json) | 原生产物配置 | JSON | 指定 Cargo 工作区、包、命令及构建参数 |
-| `scripts/` | 工程自动化 | Shell、Node.js ESM | 按 build、checks、tests、deploy 分别组织构建、检查、测试与交付脚本 |
-| `docs/` | 工程文档 | Markdown | 维护需求、设计、架构、数据模型及测试与验收方案 |
+| 工程路径                                            | 包名或用途             | 开发语言与运行环境   | 职责                                                                                                              |
+| --------------------------------------------------- | ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `crates/macaron-core/`                              | `macaron-core`         | Rust                 | 编排备份、恢复、同步和查询，执行领域规则，管理归档并适配 Codex 和存储后端                    |
+| `crates/macaron-cli/`                               | `macaron-cli`          | Rust                 | 生成可执行文件 `macaron`，解析参数，调用进程内 Sync App Server，输出文本或版本化 JSON，管理退出状态并按需启动服务 |
+| `crates/macaron-app-server/`                        | `macaron-app-server`   | Rust                 | 提供进程内应用接口与 JSON-RPC，统一管理授权、配置、任务和进度通知，调用 Core                                      |
+| `crates/macaron-web-server/`                        | `macaron-web-server`   | Rust                 | 向浏览器提供 Web API，托管页面与临时配置向导，校验访问权限并调用应用服务                                          |
+| `packages/macaron/`                                 | `macaron`              | TypeScript、Node.js  | 定位并启动原生程序，不实现命令解析或同步逻辑                                                                      |
+| `packages/macaron-desktop/`                         | `macaron-desktop`      | TypeScript、Electron | 在同一应用内维护桌面页面、IPC 桥接和主进程服务，负责系统集成及自有服务进程管理                                    |
+| `packages/macaron-web/`                             | `macaron-web`          | TypeScript、浏览器   | 调用 Web Server 提供的 API，展示配置向导、项目绑定、历史浏览和冲突处理页面                                        |
+| `plugins/macaron-session-sync/`                     | `macaron-session-sync` | Markdown、JSON       | 维护 Skill 指令和插件清单，以 `session-sync` 标识接入 Codex，调用 CLI 并解释脱敏结果                              |
+| [deploy/plugin/](../../deploy/plugin/bundle.json)   | 插件打包清单           | JSON                 | 指定插件源目录、所需文件和配套原生产物配置                                                                        |
+| [deploy/native/](../../deploy/native/artifact.json) | 原生产物配置           | JSON                 | 指定 Cargo 工作区、包、命令及构建参数                                                                             |
+| `scripts/`                                          | 工程自动化             | Shell、Node.js ESM   | 按 build、checks、tests、deploy 分别组织构建、检查、测试与交付脚本                                                |
+| `docs/`                                             | 工程文档               | Markdown             | 维护需求、设计、架构、数据模型及测试与验收方案                                                                    |
+
+### Core 内部布局
+
+[Core](../../crates/macaron-core/src/lib.rs) 保持单一 Rust crate，按业务用例和领域能力组织。应用服务编排执行步骤，领域模型与领域服务决定允许的操作，仓储负责持久化。模块边界按职责划分，无需为每层建立独立 crate 或通用服务基类。
+
+- **用例。** [backup](../../crates/macaron-core/src/backup/mod.rs) 准备、确认和提交备份，[restore](../../crates/macaron-core/src/restore/mod.rs) 规划恢复并验证原生写入，[sync](../../crates/macaron-core/src/sync/mod.rs) 协调来源与版本决策，[query](../../crates/macaron-core/src/query/mod.rs) 负责授权历史的离线阅读、搜索和分页。用例复用领域规则和读写能力，不能以调用另一个入口命令代替授权复核。
+- **领域。** `project/` 管理项目元数据与绑定，`session/` 校验会话轮次与继承信息，`snapshot/` 定义快照成员、版本、分段与表示一致性。同步判断与偏好合并放在 `sync/`，附件和内容保护规则分别放在 `media/` 和 `protection/`。
+- **归档与存储。** [repository](../../crates/macaron-core/src/repository/mod.rs) 按设备引用定位项目版本，读取清单、校验发布凭据并执行条件发布。[storage](../../crates/macaron-core/src/storage/mod.rs) 提供对象与引用操作，封装 Local、Git、S3 的后端差异。存储成功本身不授予读取或恢复权限。
+- **本机与原生接入。** `provider/` 接入官方 Codex App Server，`config/` 管理配置和设备身份，`credential/` 管理凭证，`journal/` 记录操作意图与发布事实。
 
 ## 依赖与职责
 
 本机执行、存储后端和操作系统是三个独立维度。本机启动的 Codex App Server 通过 Provider 和 Transport 访问，Local 是 ObjectStore 的文件系统后端。切换存储不改变进程平台。核心按编译目标选择 Windows、macOS 或 Linux 适配实现，后两者共享 Unix 行为，文件系统与 ACL 差异留在对应平台模块。业务层统一处理授权、恢复计划、写入权和未知结果。见[本机平台接口](../30-designs/DESIGN.md#本机平台接口)。
 
-- Plugin 通过 CLI 接入。CLI 和 Sync App Server 直接依赖 Sync Core。App 与 Web 复用同一套客户端，通过 Sync App Server 访问核心。
+- Plugin 通过 CLI 接入。只有 Sync App Server 直接调用 Sync Core。CLI 和 Macaron Desktop 直接使用 Sync App Server，Web 页面只调用 Web Server 提供的 API。Desktop 独立维护页面与桌面服务，不依赖 Web 页面或 Web Server。
+- [CLI](../../crates/macaron-cli/Cargo.toml) 的生产代码通过 [in_process](../../crates/macaron-app-server/src/in_process/mod.rs) 调用 Core。CLI 负责参数校验、交互、输出和退出状态。测试可直接使用 Core 构造合成数据和核对结果。
+- [Web Server](../../crates/macaron-web-server/Cargo.toml) 依赖 Sync App Server。Sync App Server 不依赖 Web Server 或界面资源。CLI 可装配并启动 Web Server，普通命令无需监听端口。HTTP 路由、静态页面和临时凭证页面只属于 Web Server。会话授权与实例收尾由 App Server 提供，浏览器请求不得进入受信 CLI 调用路径。
 - Core 通过 Codex Provider 访问原生数据，通过 Storage Adapter 访问快照存储。两类适配器互不依赖。包边界不要求独立进程。
 
 - 入口负责交互和协议适配。业务判断由共享核心统一执行，不得依赖特定界面、宿主或分发渠道。

@@ -16,7 +16,7 @@
 
 ### 版本与验证条件
 
-REL-03-01，TEST-38。Core 主测 `53cf05a`，Darwin arm64、Memory。隔离、命令、工具链与清理见[同轮记录](BKP-02-VERIFICATION.md#8-2026-12-24-b03)。[versions_a](../../../crates/macaron-core/tests/versions_a.rs) 专项 1 项通过，工作区复跑通过，0 失败。无真实宿主，方法能力由样本独立输入。
+REL-03-01，TEST-38。Core 主测 `53cf05a`，Darwin arm64、Memory。隔离、命令、工具链与清理见[同轮记录](BKP-02-VERIFICATION.md#8-2026-12-24-b03)。[versions_a](../../../crates/macaron-core/tests/versions.rs) 专项 1 项通过，工作区复跑通过，0 失败。无真实宿主，方法能力由样本独立输入。
 
 ### 逐项实测与独立读回
 

@@ -29,7 +29,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | BKP-01-01，Core，TEST-08、历史增量复用 的本地对象子集，标准基线 `a985530` |
-| 被测交付物 | `e10fda97e375dd9de25b7272f3ed753bdb5ea3a9` 的 [Local](../../../crates/macaron-core/src/local.rs) 和[取证场景](../../../crates/macaron-core/tests/local.rs) |
+| 被测交付物 | `e10fda97e375dd9de25b7272f3ed753bdb5ea3a9` 的 [Local](../../../crates/macaron-core/src/storage/local.rs) 和[取证场景](../../../crates/macaron-core/tests/local.rs) |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，本机临时目录，无存储远端 |
 | 原生接入 | 未调用 Codex 或网络服务，无宿主会话 |
 | 隔离与样本 | 临时 CODEX_HOME，与临时源仓、目标仓及哨兵目录分离。two_versions 从空仓写入 old、new 两个 3 字节对象，按 ObjectRef::seal 生成键 |
@@ -171,7 +171,7 @@ BKP-01-01，Core。沿用[第 5 轮](#5-2026-12-24-b02-集成复验)的隔离环
 | 范围 | BKP-01-01，TEST-08 的 Core 层，沿用[第 6 轮](#6-2026-12-24-b02-目录链接复验)的可信本地目录前提，新增单项目采集结果、遮盖和按版本读回 |
 | 被测交付物 | 基线 `a88215e7f07c579fbf260d804ef8ffda6557398d`，被测代码提交 `c44f34e6a6cedfb4f23e87db7d2c0ce711ee13ca`。验证在提交前的 `codex/b08` 工作树执行，下列三份 Rust 文件的 SHA-256 与该提交一致 |
 | [模块导出](../../../crates/macaron-core/src/lib.rs) | `cb794abc2f3f44ff3bb37c7d6664bea7dda28e369ca9ad7dc297f5e1770101af` |
-| [封存实现](../../../crates/macaron-core/src/backup.rs) | `17c1dcca995f46f2276c40f6ab585f4f49c07360d841975d385db6b657aff7be` |
+| [封存实现](../../../crates/macaron-core/src/backup/mod.rs) | `17c1dcca995f46f2276c40f6ab585f4f49c07360d841975d385db6b657aff7be` |
 | [专项用例](../../../crates/macaron-core/tests/backup.rs) | `0b73ad4fb8e2e500d9b046dbca947653136d4be3db1fe67ad146a8df4f16e1b0` |
 | 原沙盒环境 | Linux x86_64，rustc 和 Cargo 1.99.1，仓库锁定依赖，Node.js 22.23.2，pnpm 12.15.0，无远端配置，网络受限 |
 | 隔离与样本 | 临时 CODEX_HOME，身份库 A、Local 目标和副本 B 分目录。合成项目 1 个，基础线程 1 个，首版 1 条带敏感字段及图片的记录，次版追加 1 轮。部分成功样本加 1 个未获图片读取授权的线程 |
@@ -217,7 +217,7 @@ BKP-01-01，TEST-08，Linux x86_64 Core。main 基线 `a88215e7f07c579fbf260d804
 
 | 文件 | SHA-256 |
 |---|---|
-| [封存实现](../../../crates/macaron-core/src/backup.rs) | `6fb07f3dcf35999a2449e0575e8631e7153c0342ab2f2399b28a637fffba4e12` |
+| [封存实现](../../../crates/macaron-core/src/backup/mod.rs) | `6fb07f3dcf35999a2449e0575e8631e7153c0342ab2f2399b28a637fffba4e12` |
 | [专项用例](../../../crates/macaron-core/tests/backup.rs) | `626abf1c9edb6058c149e463cd1255350e40057e355240db578affca28933d4f` |
 
 沿用[第 7 轮](#7-2026-12-24-b08-单项目快照复验)的工具版本、模块导出、隔离目录、合成历史及 PNG 对照。新增等长合成赋值、四组项目名与线程标题及归档状态、仅元数据命中、空仓首发故障和陌生目录。仅使用测试比较材料，无真实凭证、宿主会话和远端访问。
@@ -259,7 +259,7 @@ BKP-01-01，TEST-08，Linux x86_64 Core。PR #32 第二轮返修，main 基线 `
 
 | 文件 | SHA-256 |
 |---|---|
-| [封存实现](../../../crates/macaron-core/src/backup.rs) | `2776167c3e1d99cc4faf3643312f393244d48a54b64a6dd92dc6fa6f4e1ffce4` |
+| [封存实现](../../../crates/macaron-core/src/backup/mod.rs) | `2776167c3e1d99cc4faf3643312f393244d48a54b64a6dd92dc6fa6f4e1ffce4` |
 | [专项用例](../../../crates/macaron-core/tests/backup.rs) | `4ea0a0b46cd6efefc0521c03dcc7ed54d2adb4b6c5a7d57366f962dff5fb289d` |
 
 ### 执行与复跑
@@ -493,7 +493,7 @@ Linux 最后一次定向执行，E 用临时只读 Node 程序重算合成对象
 |---|---|---|---|
 | [BKP-01-01](../READINESS-BACKUP.md#old-bkp-01-01) · TEST-08 | 有效版本可读，零命中不报备份成功 | 矩阵区分两版读回与连续零命中，后者要求无新 ID、无空发布、旧引用不变 | 零命中保护及正式配置 CLI 离线读取待验 |
 
-保留 [#46 双平台发布与独立读回](#25-2026-12-25-la08-双平台复验)的原结论。[archive.rs](../../../crates/macaron-cli/src/archive.rs) 仅在发布时分派正式 setup，预置读取须通过 legacy_only。不能据发布成功推定正式配置可直接用 CLI 离线读取，待 LA17 补证。
+保留 [#46 双平台发布与独立读回](#25-2026-12-25-la08-双平台复验)的原结论。[execution.rs](../../../crates/macaron-app-server/src/in_process/archive/execution.rs) 仅在发布时分派正式 setup，预置读取须通过 legacy_only。不能据发布成功推定正式配置可直接用 CLI 离线读取，待 LA17 补证。
 
 ## 27. 2026-12-25 LA16
 
@@ -551,7 +551,7 @@ macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，基线 e10a67c，含本轮改
 
 根目录 `pnpm run ci` 最终退出 0。Rust 209 通过、0 失败、8 忽略，服务库单测、CLI 主程序单测及三包文档测试共 5 个目标零测试。TypeScript 31 通过、0 失败，Chromium 面板 1 项跳过。首次采集退出码时 zsh 保留变量 status 使外围命令失败，改用 rc 完整重跑。另在 crates/ 设置 LA12_CLI 指向本次构建的 macaron，执行 `cargo test --locked -p macaron-app-server --test local -- --ignored`，官方配置 RPC 1 通过、0 失败。上述独立运行与默认忽略项分列。
 
-对照基线 CLI history.rs 前 537 行及 archive/listing.rs 前 59 行与 [Core 投影](../../../crates/macaron-core/src/backup/history.rs)，原样迁移 558 个非空行，其余差异为请求借用、模块路径、可见性及列表函数命名。CLI 保留终端输出，回归覆盖遮盖、附件、分片、控制字符和分页。crates 差异 +1568/-584，排除锁文件、空行和原样迁移后生产 394 行、测试 585 行，较估算分别少 206、115 行。
+对照基线 CLI history.rs 前 537 行及 archive/listing.rs 前 59 行与 [Core 投影](../../../crates/macaron-core/src/query/mod.rs)，原样迁移 558 个非空行，其余差异为请求借用、模块路径、可见性及列表函数命名。CLI 保留终端输出，回归覆盖遮盖、附件、分片、控制字符和分页。crates 差异 +1568/-584，排除锁文件、空行和原样迁移后生产 394 行、测试 585 行，较估算分别少 206、115 行。
 
 ## 32. 2026-12-25 RPC 许可隔离
 

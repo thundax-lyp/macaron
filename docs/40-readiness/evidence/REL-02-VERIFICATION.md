@@ -54,7 +54,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | REL-02-01，TEST-34，按 dae6899 的验收矩阵做 Core 领域补证 |
-| 被测交付物 | d0cfec6，按路径加载 [journal.rs](../../../crates/macaron-core/src/journal.rs)，尚未注册公开模块 |
+| 被测交付物 | d0cfec6，按路径加载 [journal.rs](../../../crates/macaron-core/src/journal/mod.rs)，尚未注册公开模块 |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，本机临时文件 |
 | 原生接入 | 未调用宿主或 RPC |
 | 隔离与样本 | 临时 CODEX_HOME，独立临时目录，Backup、Sync 各一个合成批次，内存模拟发布端 |
@@ -397,7 +397,7 @@ cargo test -p macaron-cli --test projects -- --ignored two_versions representati
 
 pnpm check:repo 和 pnpm run ci 均退出 0。Rust 262 通过（含 publication::reopen 子进程 1），39 忽略，0 失败。零测试为 macaron-app-server lib、macaron main 和三个 crate 的 doc-tests。TS 三包分别 6、9、17 通过。下列专项单独统计，未列出的忽略项不作通过结论。
 
-[适配器](../../../crates/macaron-core/src/s3_tests.rs) 2 通过，项目首组 14 通过、20 过滤，Chromium 3 通过、7 过滤，仓库配置 25 通过（含 24 项常规用例），项目次组 5 通过、29 过滤。均退出 0，不与常规测试重复累计。配置测试修复只改 setup 测试目录，原项目专项和适配器结果仍适用。
+[适配器](../../../crates/macaron-core/src/storage/s3_tests.rs) 2 通过，项目首组 14 通过、20 过滤，Chromium 3 通过、7 过滤，仓库配置 25 通过（含 24 项常规用例），项目次组 5 通过、29 过滤。均退出 0，不与常规测试重复累计。配置测试修复只改 setup 测试目录，原项目专项和适配器结果仍适用。
 
 ### 场景及独立读回
 
@@ -409,7 +409,7 @@ pnpm check:repo 和 pnpm run ci 均退出 0。Rust 262 通过（含 publication:
 | REL-02-02～03，[项目及单项](../../../crates/macaron-cli/tests/restore/restart.rs) | Local 明密文项目、多根、原版本重试及来源推进复验通过。已交接项复用原目标，受阻项单列，已续写目标不重复注入 | 本层通过 |
 | REL-01-01～02，TEST-15、TEST-35 | 三后端无变化不再次发布。denied_only_keeps_previous_snapshot、missing_or_truncated_segment_with_intact_index 与损坏完成记录反例通过。读取失败保留原快照，不推断删除 | 本层通过 |
 | REL-03-01，TEST-38 | legacy_list_and_unchanged_retry、legacy_replay_keeps_project_access、legacy_is_read_only_and_never_replaced 和 unknown_nonempty_or_unsafe_target_is_not_empty 通过。旧记录可读，未知内容拒绝覆盖 | 本层通过，未做跨 Codex 版本验收 |
-| CFG-03-03，TEST-02 | 两远端均拒绝明文加入加密库和错误改密。B 在旧版本等待，A 改密后 B 退出 1。旧密码无法新加入，C 用新密码加入并读取原快照。B 用最新密码更新本机锚点，原目标只创建一次。Local 自动解锁撤销由 encrypted_restart 复验。[Git HTTP](../../../crates/macaron-core/src/git_tests.rs) 在公布引用后撤权，同一合成授权后续抓取和重新打开均 403，分支不变。S3 回环代理撤权后原确认退出 1，无新确认，独立直读 HEAD 不变 | 本层通过，撤权不控制已下载内容 |
+| CFG-03-03，TEST-02 | 两远端均拒绝明文加入加密库和错误改密。B 在旧版本等待，A 改密后 B 退出 1。旧密码无法新加入，C 用新密码加入并读取原快照。B 用最新密码更新本机锚点，原目标只创建一次。Local 自动解锁撤销由 encrypted_restart 复验。[Git HTTP](../../../crates/macaron-core/src/storage/git_tests.rs) 在公布引用后撤权，同一合成授权后续抓取和重新打开均 403，分支不变。S3 回环代理撤权后原确认退出 1，无新确认，独立直读 HEAD 不变 | 本层通过，撤权不控制已下载内容 |
 
 ### 失败与复验
 
@@ -495,7 +495,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 - 动态部分发布注入读取不可用、格式错误、身份不符和成员缺失。仅返回已保存的独立更新及 Default，保留 success=false 和首次 gaps 条数。skipped 按缺口计，不推算受影响会话总数。
 - [加密动态批次](../../../crates/macaron-cli/tests/restore/batch_recovery.rs)包含命名项目及 Default 各一条，补帧后另一客户端仍可单独恢复 Default 并复用同一目标。
 
-[旧部分批次序列化回归](../../../crates/macaron-core/src/backup/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
+[旧部分批次序列化回归](../../../crates/macaron-core/src/repository/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
 
 ### 文档版本复核
 

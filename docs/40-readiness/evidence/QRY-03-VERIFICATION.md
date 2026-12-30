@@ -435,7 +435,7 @@ QRY-03-01 单项目旧版首条截断，发布新版、重开服务、移走源�
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，267 通过、0 失败、102 忽略，5 个零执行目标同上轮。指定同一 LA03_CODEX 执行 pnpm test:extended data_rpc::independent，1 通过、0 失败，12576 ms。旧页续读、两版片段及图片摘要和业务 RPC 对照仍通过。未补跑 SEL-03 专项。
 
-QRY-02-01、QRY-03-01/02、QRY-04-01 仍受阻。[来源策略](../../../crates/macaron-core/src/backup/sources.rs)区分读取和协调。[离线许可](../../../crates/macaron-core/src/backup/offline.rs)确认范围固定本机来源、单个绑定项目，已有许可时拒绝切换项目。[数据服务](../../../crates/macaron-app-server/src/local/data.rs)签发时固定单个项目。未将设备授权推定为离线项目或 RPC 许可。双项目断源、跨来源附件及实际撤权尚未接通，选主对照尚未运行。
+QRY-02-01、QRY-03-01/02、QRY-04-01 仍受阻。[来源策略](../../../crates/macaron-core/src/sync/sources.rs)区分读取和协调。[离线许可](../../../crates/macaron-core/src/query/offline/mod.rs)确认范围固定本机来源、单个绑定项目，已有许可时拒绝切换项目。[数据服务](../../../crates/macaron-app-server/src/local/data.rs)签发时固定单个项目。未将设备授权推定为离线项目或 RPC 许可。双项目断源、跨来源附件及实际撤权尚未接通，选主对照尚未运行。
 
 ## 30. 2026-12-28 双项目断源与撤权
 
@@ -492,8 +492,8 @@ macOS Local 开发验证。1508aa4 加本轮代码，补文档前 Git 树 f9b850
 
 ### 复用与授权核对
 
-- QRY-02-01、QRY-04-01。[单项目入口](../../../crates/macaron-core/src/backup/offline.rs)和[选版入口](../../../crates/macaron-core/src/backup/offline/query.rs)共用 branch、Readable::open 和 view。先取 SEL-03 Policy、逐项目许可、RPC 签发范围和请求交集，再构造可读快照与线程范围。[search_members](../../../crates/macaron-core/src/backup/published.rs)直接消费这次加载的快照。保留目录自身的完整性验证、发布引用检查和返回前策略与许可复核。未跨请求缓存。单项目列表沿用原有读页逻辑，固定目标允许跳过失联的无关来源，全范围查询不能漏掉应查来源。
-- QRY-03-01/02。[检索](../../../crates/macaron-core/src/backup/history/search.rs)与[聚合](../../../crates/macaron-core/src/backup/history/aggregate.rs)共用校验和 Results::finish。聚合先按会话分组，续页绑定成员与快照，按完整序列化结果回退整组并重算游标。单快照逐次命中保留独立定位预算。
+- QRY-02-01、QRY-04-01。[单项目入口](../../../crates/macaron-core/src/query/offline/mod.rs)和[选版入口](../../../crates/macaron-core/src/query/offline/query.rs)共用 branch、Readable::open 和 view。先取 SEL-03 Policy、逐项目许可、RPC 签发范围和请求交集，再构造可读快照与线程范围。[search_members](../../../crates/macaron-core/src/repository/published.rs)直接消费这次加载的快照。保留目录自身的完整性验证、发布引用检查和返回前策略与许可复核。未跨请求缓存。单项目列表沿用原有读页逻辑，固定目标允许跳过失联的无关来源，全范围查询不能漏掉应查来源。
+- QRY-03-01/02。[检索](../../../crates/macaron-core/src/query/search.rs)与[聚合](../../../crates/macaron-core/src/query/aggregate.rs)共用校验和 Results::finish。聚合先按会话分组，续页绑定成员与快照，按完整序列化结果回退整组并重算游标。单快照逐次命中保留独立定位预算。
 
 ### 样本及断言
 
@@ -512,7 +512,7 @@ macOS Local 开发验证。1508aa4 加本轮代码，补文档前 Git 树 f9b850
 
 macOS Local 开发验证，沿用第 32 轮隔离环境。f2cbb18 加本轮代码，文档前 Git 树 8363721fc1ccdf4fcd9a7ccb195d52839c78e2e7。原生准备只经官方 App Server。为精确控制相同逻辑会话 ID、原文和图片，[both_devices](../../../crates/macaron-cli/tests/query/cross_project.rs) 用 Core publish 分别构造两个合成设备的测试发布，放入同一临时 Local 库，使用不同本机路径、项目原生 ID 和比较密钥。CLI 和业务 RPC 分别确认阅读许可，RPC 另起检索连接。合成样本未模拟真实设备同步、Restore 或选主。
 
-- QRY-02-01、QRY-03-01。[选版入口](../../../crates/macaron-core/src/backup/offline/query.rs)无从区分从未发布与已丢失引用，二者均拒绝包含该来源的聚合查询。先仅发布远端，再发布本机、移走本机引用。两种情况下，默认全范围与显式双来源均返回范围不完整错误，CLI 退出 1，无 data，RPC 仅有 success=false 和相同错误。显式仅查远端时两端首页一致且首条有两版，CLI 固定快照仍读回会话 a。还原引用后 CLI 首页与故障前完全相同。原双项目断源及翻页追加仍按第 30 轮复跑。
+- QRY-02-01、QRY-03-01。[选版入口](../../../crates/macaron-core/src/query/offline/query.rs)无从区分从未发布与已丢失引用，二者均拒绝包含该来源的聚合查询。先仅发布远端，再发布本机、移走本机引用。两种情况下，默认全范围与显式双来源均返回范围不完整错误，CLI 退出 1，无 data，RPC 仅有 success=false 和相同错误。显式仅查远端时两端首页一致且首条有两版，CLI 固定快照仍读回会话 a。还原引用后 CLI 首页与故障前完全相同。原双项目断源及翻页追加仍按第 30 轮复跑。
 - QRY-03-02。两设备各发布相同图文版本，远端再发布另一图文版本。limit=1，CLI 与 RPC 首页 items 一致，同版精确对应两个来源位置，分叉只对应远端新快照。按三个位置分别执行 CLI thread items，对照片段、预期 PNG 摘要与另一图片摘要缺席。多项目检索令牌仅用于检索，未扩展为附件读取令牌。
 - QRY-04-01。撤销远端后 CLI 和 RPC 原游标均拒绝，无结果。新页仅一个 coverage 条目和本机一个位置，两端响应均不含远端设备、两个快照 ID 或分叉片段。原远端分叉的固定附件读回拒绝。
 
@@ -530,8 +530,8 @@ macOS 明文 Local，沿用第 33 轮隔离环境和样本。bde1dd1 加本轮�
 
 ### 复用与保留的复核
 
-- [选版](../../../crates/macaron-core/src/backup/offline/query.rs)直接把已校验的版本与快照对交给单快照视图。聚合 search_members 的 find 仅在这一对上核对 ID，不再逐快照从整张版本表查找。单项目接口按外部传入的 ID 找一次版本，需保留授权范围内的匹配。
-- [Published](../../../crates/macaron-core/src/backup/published.rs) 的受限 scan 直接遍历此次读取的可读快照，open 将匹配的不可变快照借给 Handle::read。句柄不保留授权结果，按线程重取成员及正文，复核发布引用、授权与内容。目录读取本身仍验证最新快照，不能省掉目录完整性检查。独立 Published::new 没有已校验的快照集合，current 回调也不保证绑定发布头，故独立句柄仍需 resolve 和 locate 重新核对版本、成员与引用。不同请求间不复用快照。
+- [选版](../../../crates/macaron-core/src/query/offline/query.rs)直接把已校验的版本与快照对交给单快照视图。聚合 search_members 的 find 仅在这一对上核对 ID，不再逐快照从整张版本表查找。单项目接口按外部传入的 ID 找一次版本，需保留授权范围内的匹配。
+- [Published](../../../crates/macaron-core/src/repository/published.rs) 的受限 scan 直接遍历此次读取的可读快照，open 将匹配的不可变快照借给 Handle::read。句柄不保留授权结果，按线程重取成员及正文，复核发布引用、授权与内容。目录读取本身仍验证最新快照，不能省掉目录完整性检查。独立 Published::new 没有已校验的快照集合，current 回调也不保证绑定发布头，故独立句柄仍需 resolve 和 locate 重新核对版本、成员与引用。不同请求间不复用快照。
 - [Core 回归](../../../crates/macaron-core/tests/backup.rs)核对独立列表每次读取一次目录、前后发布头一致、句柄授权变化与共享附件。受限路径通过 CLI 与 RPC 功能读回和静态调用点核对，未计量物理 I/O。每页仍全扫所选成员并重建分组，未测大库延迟，未加索引或跨请求缓存。
 
 ### 场景与读回
@@ -549,7 +549,7 @@ macOS 明文 Local，沿用第 33 轮隔离环境和样本。bde1dd1 加本轮�
 
 macOS Local，沿用第 34 轮隔离环境、合成样本与命令。3006ae8 加本轮代码，文档前树 e5f9678ec7d3d9c74e7b58dd7e7d2fea6e11abb6。
 
-QRY-03-01/02。[long_page](../../../crates/macaron-cli/tests/query/cross_project.rs) 新增同一 39998 字节会话 ID 的 16 版记录，以不同尾部和需 JSON 转义的片段形成不可拆分组。先核实授权与固定范围，再由[聚合](../../../crates/macaron-core/src/backup/history/aggregate.rs)和[完整响应预算](../../../crates/macaron-core/src/backup/history/search.rs)共用超限提示。CLI 退出 1，提示缩小范围且不带 data，RPC 仅返回 success=false 与相同错误。与可缩页的三个长 ID、定位标识本身过长的缺口、续页请求帧过大的失败分开核对。定向 long_page 1 项通过。
+QRY-03-01/02。[long_page](../../../crates/macaron-cli/tests/query/cross_project.rs) 新增同一 39998 字节会话 ID 的 16 版记录，以不同尾部和需 JSON 转义的片段形成不可拆分组。先核实授权与固定范围，再由[聚合](../../../crates/macaron-core/src/query/aggregate.rs)和[完整响应预算](../../../crates/macaron-core/src/query/search.rs)共用超限提示。CLI 退出 1，提示缩小范围且不带 data，RPC 仅返回 success=false 与相同错误。与可缩页的三个长 ID、定位标识本身过长的缺口、续页请求帧过大的失败分开核对。定向 long_page 1 项通过。
 
 相对 f4141f2，crates 新增非空行忽略纯空白后生产 912、测试 1051，合计 1963，分别超估算 332、431。含缩进变更为 1010、1051，共 2061。本轮变更仅为明确错误及对应回归，其余偏差和每页全扫限制见第 34 轮。
 
@@ -559,7 +559,7 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0，268 通过、0 失
 
 QRY-04-01 开发层。基线 f4141f2，098c091 静态自审发现多来源 Consent 可能先写入无法送达的待答。被测代码为 098c091 加本轮修改，补文档前树 bb4c5aa418586b3f5dee1b93793c901a6c66c1d5。macOS Local，临时 CODEX_HOME、合成测试库与官方 App Server，未访问真实会话。
 
-[oversized_consent](../../../crates/macaron-cli/tests/query/cross_project.rs) 用 Local 对象接口准备 1800 条合成设备引用，通过 SEL-03 manage 确认来源许可。首连接取得本机待答，另一连接以 1800 个无连字符 UUID 发起 Consent。请求数组 63001 字节，问题内标准化设备集合本身为 68400 字节。[RPC](../../../crates/macaron-app-server/src/local/data.rs) 按实际 id、完整结果和换行核算帧，[Core](../../../crates/macaron-core/src/backup/offline.rs) 在保存前检查。实测第二连接收到缩小来源范围错误且无确认 ID，第一连接原 ID 答复 grant 后读回 granted，第二连接改为一个来源后取得确认 ID。此次仅验证来源授权与响应边界，未将合成引用当作可阅读历史。
+[oversized_consent](../../../crates/macaron-cli/tests/query/cross_project.rs) 用 Local 对象接口准备 1800 条合成设备引用，通过 SEL-03 manage 确认来源许可。首连接取得本机待答，另一连接以 1800 个无连字符 UUID 发起 Consent。请求数组 63001 字节，问题内标准化设备集合本身为 68400 字节。[RPC](../../../crates/macaron-app-server/src/local/data.rs) 按实际 id、完整结果和换行核算帧，[Core](../../../crates/macaron-core/src/query/offline/mod.rs) 在保存前检查。实测第二连接收到缩小来源范围错误且无确认 ID，第一连接原 ID 答复 grant 后读回 granted，第二连接改为一个来源后取得确认 ID。此次仅验证来源授权与响应边界，未将合成引用当作可阅读历史。
 
 相对 main 忽略纯空白变动的 crates 新增非空行生产 927、测试 1106，合计 2033，分别超估算 347、486。含缩进变动为 1025、1106，共 2131。较第 35 轮多 15 行生产、55 行测试，保护响应和持久待答一致。其余偏差、独立句柄重读与每页全扫限制见[第 34 轮](#34-2026-12-28-续页帧与受限读取)。本轮未改变检索，聚合逐版本只匹配已配对的单快照，单项目接口仍需按外部 ID 选择授权版本，独立句柄仍复核实时引用。
 
@@ -569,7 +569,7 @@ QRY-04-01 开发层。基线 f4141f2，098c091 静态自审发现多来源 Conse
 
 QRY-03-01/02、QRY-04-01 开发层。6a3fb3a 静态复审核实第 36 轮待答保护，另发现逐成员检查重复读取无关发布头。基线 f4141f2，补文档前 Git 树 682829a1857789fe92d3d0a43141fc87e5769a4a。沿用第 36 轮隔离环境和命令。
 
-[head_checks 与计数回归](../../../crates/macaron-core/src/backup/offline/query.rs)按来源绑定检查函数，视图内仅检查所属发布头，交付前仍遍历全部所选发布头并核对 Policy 和阅读许可。每来源调用一次再统一复核一次，2 和 8 个来源的旧循环按代码推算分别需 6、72 次。新回调计数预期 4、16 次。改变第一来源版本后，第二来源单独检查仍成功，最终统一检查失败。计数仅针对注入的引用读取函数，不代表完整 CLI 物理 I/O。独立句柄重读、单项目按 ID 匹配、每页全扫缺口同第 34 轮。
+[head_checks 与计数回归](../../../crates/macaron-core/src/query/offline/query.rs)按来源绑定检查函数，视图内仅检查所属发布头，交付前仍遍历全部所选发布头并核对 Policy 和阅读许可。每来源调用一次再统一复核一次，2 和 8 个来源的旧循环按代码推算分别需 6、72 次。新回调计数预期 4、16 次。改变第一来源版本后，第二来源单独检查仍成功，最终统一检查失败。计数仅针对注入的引用读取函数，不代表完整 CLI 物理 I/O。独立句柄重读、单项目按 ID 匹配、每页全扫缺口同第 34 轮。
 
 按第 36 轮口径，相对 main 忽略纯空白后 src 新增非空行 965，tests 1106。将 src 内本轮 31 行单元测试归入测试后生产 934、测试 1137，共 2071，分别超估算 354、517。含缩进变动为 1032、1137，共 2169。新增职责仅为消除逐成员跨来源重复读取及验证，其他偏差见第 34～36 轮。
 
@@ -585,9 +585,9 @@ QRY-02-01、QRY-03-01/02、QRY-04-01。204ba508 静态复审发现逐项目重�
 
 | 调用点 | 修改前 | 修改后 | 保留依据 |
 |---|---:|---:|---|
-| [权限扫描](../../../crates/macaron-core/src/backup/offline.rs) ensure_files | 12 | 4 | 进入和交付前各检查仓库与身份目录，不能沿用进入时的权限代替最终核验 |
-| [批次目录](../../../crates/macaron-core/src/backup/directory.rs) 最新清单 load | 2 | 2 | 每项目最新快照参与成员归属验证 |
-| [可读版本](../../../crates/macaron-core/src/backup/offline/query.rs) 额外 load | 4 | 2 | 两个旧版本仍需独立加载，两个最新快照直接使用目录验证结果 |
+| [权限扫描](../../../crates/macaron-core/src/query/offline/mod.rs) ensure_files | 12 | 4 | 进入和交付前各检查仓库与身份目录，不能沿用进入时的权限代替最终核验 |
+| [批次目录](../../../crates/macaron-core/src/repository/directory.rs) 最新清单 load | 2 | 2 | 每项目最新快照参与成员归属验证 |
+| [可读版本](../../../crates/macaron-core/src/query/offline/query.rs) 额外 load | 4 | 2 | 两个旧版本仍需独立加载，两个最新快照直接使用目录验证结果 |
 
 计数针对调用点，不是系统调用或吞吐量。计数标签和额外查询已移除。检索每个阶段共享同一环境和绑定集合，仍逐项核对 roots、阅读许可、SEL-03 Policy 与签发范围。RPC 会话入口还须核验启动方主绑定，独立签发及其他请求不复用本次结果。旧格式无已验最新快照时仍加载。发布头复核、独立句柄、逐版本单快照匹配及每页全扫限制见第 34、37 轮。
 
@@ -599,7 +599,7 @@ QRY-02-01、QRY-03-01/02、QRY-04-01。204ba508 静态复审发现逐项目重�
 
 QRY-03-01/02、QRY-04-01。42d4a05 静态复审指出受限视图入口与结束已有固定引用检查，额外的直接读取重复。文档前树 92ca21fd8f52f373125fb3b2744ae996cd00b249。沿用第 38 轮 macOS Local 合成环境和 archived_sources 计数命令。
 
-按第 38 轮同一双项目四快照查询，临时在 [search_members](../../../crates/macaron-core/src/backup/published.rs) 前后直接读取发布头和 [head_checks](../../../crates/macaron-core/src/backup/offline/query.rs) 读取回调分别输出固定计数标签。修改前后各 1 项通过。直接读取从 8 次降至 0，回调从 29 次降至 25。每个快照移除两次直接读取，结束时两次夹住直接读取的回调合为一次。计数不含初次打开目录。临时标签与额外查询已移除。
+按第 38 轮同一双项目四快照查询，临时在 [search_members](../../../crates/macaron-core/src/repository/published.rs) 前后直接读取发布头和 [head_checks](../../../crates/macaron-core/src/query/offline/query.rs) 读取回调分别输出固定计数标签。修改前后各 1 项通过。直接读取从 8 次降至 0，回调从 29 次降至 25。每个快照移除两次直接读取，结束时两次夹住直接读取的回调合为一次。计数不含初次打开目录。临时标签与额外查询已移除。
 
 受限列表和检索共用 finish_check，保留入口、成员读取、结束和交付前固定引用检查。独立视图缺少固定发布头保证，仍须前后直接比对并复核权限。读正文和附件时的授权回调、交付前全来源和全部相关许可复核均保留。每页全扫仍未测大库性能。
 
