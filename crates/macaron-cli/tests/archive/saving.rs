@@ -90,7 +90,7 @@ fn protection() {
         let partial = h.run(&format!("thread search {term} --snapshot {id}"), 1);
         assert_eq!(
             partial["data"]["gaps"],
-            json!([{"reason":"unreadableHistory"}])
+            json!([{"reason":"incompleteCapture"}])
         );
         assert_eq!(
             partial["data"]["items"].as_array().unwrap().len(),

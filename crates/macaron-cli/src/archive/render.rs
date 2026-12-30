@@ -21,7 +21,15 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
     if data["messageIndexDegraded"] == true {
         println!("消息索引降级，已回查归档正文。");
     }
-    if data["items"] == json!([]) && data["gaps"] == json!([]) {
+    if data["gaps"]
+        .as_array()
+        .is_some_and(|gaps| gaps.iter().any(|gap| gap["reason"] == "incompleteCapture"))
+    {
+        println!("部分对象尚未采集。请补采后查询新快照。");
+        if data["items"] == json!([]) && data["gaps"].as_array().is_some_and(|g| g.len() == 1) {
+            println!("本次可查范围内无匹配。");
+        }
+    } else if data["items"] == json!([]) && data["gaps"] == json!([]) {
         println!("本次查询范围内无匹配。");
     }
     for hit in data["items"].as_array().into_iter().flatten() {
