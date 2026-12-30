@@ -558,7 +558,7 @@ impl ProjectRestore<'_> {
         for m in &s.members {
             let id = &m.thread;
             if check.is_some_and(|guard| {
-                guard.returned.contains_key(id) ||
+                guard.returned.contains_key(id) || (guard.targets(id).is_some() && !guard.advancing(id)) ||
                 // During single-member recovery the remaining in-scope targets
                 // have already been verified by Check::project_with_map.
                 (recover.is_some_and(|t|t!=id) && self.source_scope.is_some_and(|scope| scope.threads.contains(&id.as_str())))
@@ -601,19 +601,30 @@ impl ProjectRestore<'_> {
                 // Current Local format has no deletion records. M4 owns ingestion.
                 // A Default source cannot be in the destination project.
                 // Cross-version evidence is checked by the shared native plan.
-                if let Some(reason) = blocked(
-                    Some(false),
-                    existing.contains_key(id),
-                    (own && !own_default)
-                        || prior.as_ref().is_some_and(|d| {
-                            d.unknown_owner
-                                || d.owners.get(id).is_some_and(|owner| {
-                                    recover != Some(id) || *owner != row["syncId"]
-                                })
-                        }),
-                    false,
-                ) {
-                    return Some(reason);
+                let increment = check.filter(|c| c.advancing(id));
+                if increment.is_some()
+                    && prior.as_ref().is_none_or(|d| {
+                        d.unknown_owner
+                            || d.owners.get(id).is_none_or(|owner| *owner != row["syncId"])
+                    })
+                {
+                    return Some("relationshipUnknown");
+                }
+                if increment.is_none() {
+                    if let Some(reason) = blocked(
+                        Some(false),
+                        existing.contains_key(id),
+                        (own && !own_default)
+                            || prior.as_ref().is_some_and(|d| {
+                                d.unknown_owner
+                                    || d.owners.get(id).is_some_and(|owner| {
+                                        recover != Some(id) || *owner != row["syncId"]
+                                    })
+                            }),
+                        false,
+                    ) {
+                        return Some(reason);
+                    }
                 }
                 if own_default
                     && (s.native_project != crate::capture::UNASSIGNED
@@ -659,7 +670,7 @@ impl ProjectRestore<'_> {
                     if recover == Some(id) {
                         NativeMode::Recover(Some(&plan), v)
                     } else {
-                        NativeMode::ProjectPreview(&plan, batch)
+                        NativeMode::ProjectPreview(&plan, batch, increment)
                     },
                 )?;
                 if report["data"]["frozen"] == true {
@@ -794,7 +805,10 @@ impl ProjectRestore<'_> {
                         if recover == Some(&member.thread) {
                             NativeMode::Recover(None, v)
                         } else {
-                            NativeMode::ProjectWrite(batch)
+                            NativeMode::ProjectWrite(
+                                batch,
+                                check.filter(|c| c.advancing(&member.thread)),
+                            )
                         },
                     )
                 })

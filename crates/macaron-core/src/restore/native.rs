@@ -17,18 +17,20 @@ impl Restore<'_> {
         // Only a read-only preview can reuse the candidate. Recompute under
         // both locks below. A confirmed write always starts with a fresh plan.
         let owned;
-        let (p, batch) = match mode {
-            NativeMode::ProjectPreview(plan, batch) if answers.is_empty() => (plan, batch),
+        let (p, batch, sync) = match mode {
+            NativeMode::ProjectPreview(plan, batch, sync) if answers.is_empty() => {
+                (plan, batch, sync)
+            }
             NativeMode::ProjectPreview(..) => return None,
-            NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None),
+            NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None, None),
             NativeMode::Recover(Some(_), _) => return None,
             NativeMode::Single(_) | NativeMode::Recover(None, _) => {
                 owned = self.plan(dir, include)?;
-                (&owned, None)
+                (&owned, None, None)
             }
-            NativeMode::ProjectWrite(batch) => {
+            NativeMode::ProjectWrite(batch, sync) => {
                 owned = self.plan_in(dir, include, batch)?;
-                (&owned, batch)
+                (&owned, batch, sync)
             }
         };
         let Ok(_cwd) = lock(&p.cwd) else {
@@ -73,6 +75,21 @@ impl Restore<'_> {
                 return Some(frozen());
             }
             None
+        } else if let Some(check) = sync {
+            check.before_receive(dir, self.replica.thread)?;
+            // An unconsumed earlier handoff must not authorize another target.
+            let known = check.targets(self.replica.thread)?;
+            if !p.local_text
+                || !route.sides.is_empty()
+                || !route.peer.is_null()
+                || route
+                    .prior
+                    .iter()
+                    .any(|link| !known.iter().any(|id| link[0] == *id))
+            {
+                return Some(frozen());
+            }
+            None
         } else {
             self.branch(dir, p, &route, include)?
         };
@@ -105,6 +122,17 @@ impl Restore<'_> {
             let Ok(saved) = read_setup(&reservation) else {
                 return Some(frozen());
             };
+            // Sync can only complete a proven injection. Unknown creation or
+            // injection outcomes stay frozen instead of starting another thread.
+            if sync.is_some()
+                && (saved["registered"] != true
+                    || saved["turnHashes"] != p.hashes
+                    || saved["replica"] != json!(self.replica.root)
+                    || saved["fromDefault"] != true
+                    || saved["key"] != json!(route.native))
+            {
+                return Some(frozen());
+            }
             if read_setup(&receipt).is_err()
                 || (saved != association
                     && (saved["v"] != 2
@@ -383,8 +411,15 @@ impl Restore<'_> {
         if fresh && !route.available(&client) {
             return Some(frozen());
         }
+        let held = if let Some(check) = sync {
+            let c = connect()?;
+            route.hold_sync(&c, check, self.replica.thread, p)?;
+            Some(c)
+        } else {
+            None
+        };
         let Some(guard) = route.hold(
-            absent(&handed).ok()?,
+            held.is_none() && absent(&handed).ok()?,
             &mut connect,
             &p.project,
             &p.cwd,
@@ -396,6 +431,10 @@ impl Restore<'_> {
         };
         let validate = current;
         let current = || {
+            if let (Some(c), Some(check)) = (&held, sync) {
+                route.check_sync(c, check, self.replica.thread, p)?;
+                check.before_receive(dir, self.replica.thread)?;
+            }
             route.check(&guard, &p.project, &p.cwd)?;
             if guard.is_some() && lookup()?.prior != route.prior {
                 return None;
@@ -530,7 +569,7 @@ impl Restore<'_> {
                 Ok(value) => value,
                 Err(recovery::LinkError::MultipleTargets) => return Some(multiple()),
                 Err(recovery::LinkError::Unknown) => {
-                    return Some(pause("关联载荷、归属或分页无法核实。"))
+                    return Some(pause("关联载荷、归属或分页无法核实。"));
                 }
             };
             if committed {
