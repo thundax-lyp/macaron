@@ -1057,9 +1057,20 @@ fn same_member(
     let to = c.versions.iter().position(|last| last == v)?;
     let scope = c.scope(&v.dataset, v.device.parse().ok()?);
     let latest = verified_history(store, s, id, None)?;
+    let mut reached_latest = false;
     for previous in c.versions.get(from..to)? {
         let snap = load(store, &scope, previous).ok()?;
         let old = snap.members.iter().find(|m| m.thread == id)?;
+        // Field::save advances the archive checkpoint independently of row[2].
+        // Allow only a single transition to that verified value, never a pending send.
+        if old.info.archived == member.info.archived {
+            reached_latest = true;
+        } else if reached_latest
+            || row[5][1].as_bool()? != member.info.archived?
+            || !row[5][2].is_null()
+        {
+            return None;
+        }
         let history = verified_history(store, &snap, id, None)?;
         if snap.skipped != 0
             || snap.project.archived == Some(true)
@@ -1067,7 +1078,6 @@ fn same_member(
             || history.native != latest.native
             || history.inline != latest.inline
             || old.original.as_ref()?.cwd != member.original.as_ref()?.cwd
-            || old.info != member.info
         {
             return None;
         }
@@ -1109,7 +1119,7 @@ impl Check<'_> {
         &self,
         dir: &Path,
         id: &str,
-        local: bool,
+        sent: bool,
         pending: &Value,
     ) -> Option<bool> {
         let (version, peer) = self.peer.as_ref()?;
@@ -1128,14 +1138,22 @@ impl Check<'_> {
             .versions
             .get(position(&prior)? + 1..position(version)?)?;
         let scope = catalog.scope(self.policy.dataset(), device);
-        let mut adopted = false;
+        // The verified tip may itself acknowledge the value we published,
+        // even if the native user has already switched it back.
+        let mut adopted = peer
+            .members
+            .iter()
+            .find(|m| m.thread == id)?
+            .info
+            .archived?
+            == sent;
         for v in range {
             let s = load(&store, &scope, v).ok()?;
             let entry = s.members.iter().find(|entry| entry.thread == id)?;
             if s.skipped != 0 || s.project.archived == Some(true) {
                 return None;
             }
-            if entry.original.is_some() && entry.info.archived == Some(local) {
+            if entry.original.is_some() && entry.info.archived == Some(sent) {
                 let middle = verified_history(&store, &s, id, None)?;
                 let last = verified_history(&store, peer, id, None)?;
                 if middle.native != last.native || middle.inline != last.inline {
@@ -1207,15 +1225,13 @@ impl Check<'_> {
                         if row[5][0] != version.device {
                             return None;
                         }
-                        base = Some(row[5][1].as_bool()?);
-                        // The peer can adopt our published value and switch it back
-                        // between our runs. Count only an intervening verified original.
+                        let common = row[5][1].as_bool()?;
+                        base = Some(common);
                         if local != remote
-                            && base == Some(remote)
                             && !row[5][2].is_null()
-                            && self.intervening_archive(dir, id, local, &row[5][2])?
+                            && self.intervening_archive(dir, id, !common, &row[5][2])?
                         {
-                            base = Some(local);
+                            base = Some(!common);
                         }
                     } else if !row[4].is_null() {
                         if row[4][0]["device"] != version.device {

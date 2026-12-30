@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)及[成员隔离复验](#archive-siblings) | Linux、两台实体设备和正式验收待验证 |
+| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)、[成员隔离复验](#archive-siblings)及[独立备份复验](#archive-verified-backup) | Linux、两台实体设备和正式验收待验证 |
 
 <a id="archive-local"></a>
 
@@ -58,3 +58,16 @@
 两项定向首跑 0 通过、2 失败，调整本机备份样本单跑 1 失败，首次修复后 1 通过、1 失败，补齐连续性核验后 2 通过。新增生产 508 行、测试 360 行，相对初估增加 218、110 行，新增部分覆盖字段与新增接收的独立处理、逐版校验和两个组合反例。
 
 根目录四项命令均退出 0。Rust 汇总 28 组，286 通过、0 失败、134 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 最终复验 17 通过、3 失败、99 过滤，退出 101。四项归档及三项汇合均通过。三项失败与首轮及派发基线的断言位置一致。其余限制沿用首轮，未做正式验收。
+
+<a id="archive-verified-backup"></a>
+
+### 2026-12-31 TEST-25 已核实归档进入独立备份后解档
+
+沿用[首轮](#archive-local)隔离环境与命令。返修起点 `d6db806da0f0fbbe2d7aa60fc21bcb77099703ee`，被测 Rust 差异 `git diff 0e25183cfa1dfdb340cd872860f0b9752edfdf70 -- crates | shasum -a 256` 为 `0b7d091c0d973fc78e89bbfb8bde298808eb30a3c2c7a5a08943734c61359526`。在 crates/ 用 `cargo test --locked -p macaron-cli --test projects -- --ignored initial_archive_verified_backup --test-threads=1` 定位。
+
+- 正向样本中 B 先归档并确认原文发布，A 确认归档后只更新字段。A 不执行整体 Sync，改用 `backup --project <本机同步ID> --redaction original` 确认发布。独立读取 A 最新项目版本，已与共同记录不同，字段仍为 true。B 解档并确认发布，A 再确认解档。
+- 首跑和加阶段标记的诊断各 1 失败。B 未识别 A 最新备份已采用 B 发布的归档状态，发布解档时退出 1。将获准且核实的当前版本一并纳入已采用状态判断后，复跑 1 失败，A 返回 archiveUnknown。连续版本比较只允许从旧值转到已核实且无待发送记录的字段值，保持历史与内嵌资源摘要、其他会话元数据及路径核验。修复后定向 1 通过、119 过滤。
+- 写后两次均返回 archiveVerified，archiveBaselineAdvanced=true。按逻辑 ID 重开基线，前五项和原消息版本未变，独立字段由 true 变为 false。A 双列表、B 唯一 owner 与原生 ID 一致。两端 thread/read 的消息、项目 ID 以及 project/list 的归档字段与 metadata 和初始对照一致。A 解档后独立备份仍为原最新版本，仓库逐文件未变。
+- 反向再由 B 归档发布，A 经 thread/name/set 改名并独立备份。Sync 退出 1，noCommonVersion，无确认问题。基线与仓库逐文件对照不变，A 仍活动且 thread/read 保留本机新名称及原消息。此例验证整体入口的元数据保护。
+
+最终复跑进一步要求重放旧确认返回 archiveChanged 且基线不变。根目录四项命令均退出 0，Rust 汇总 28 组、286 通过、0 失败、135 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 退出 101，18 通过、3 失败、99 过滤。五项归档通过，三项失败仍是首轮派发基线复现的第 52、974、1109 行断言。整组未通过。未合入并行主线变更，未验证整合结果，未做正式验收。相对派发基线累计新增生产 524 行、测试 416 行，本轮净增 16、56 行，覆盖字段确认与独立备份顺序、改名拒绝及重试。

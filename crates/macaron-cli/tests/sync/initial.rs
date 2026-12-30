@@ -1874,6 +1874,11 @@ fn initial_archive_new_peer_member() {
 fn initial_archive_new_local_backup() {
     archive_case(Some(true), true)
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_archive_verified_backup() {
+    archive_case(None, true);
+}
 fn archive_case(append: Option<bool>, extra: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
@@ -2103,8 +2108,59 @@ fn archive_case(append: Option<bool>, extra: bool) {
         assert_eq!(after[5][1], archive);
         assert_eq!(done["data"]["archiveBaselineAdvanced"], true);
         assert_eq!(read(archive), initial);
-        assert_ne!(m.run(&args, 1)["data"]["reason"], "archiveVerified");
+        assert_eq!(m.run(&args, 1)["data"]["reason"], "archiveChanged");
+        assert_eq!(baseline(m), after);
     };
+    if extra {
+        let publish = |method: &str| {
+            rpc(&mut b.start(), 80, method, json!({"threadId":target}));
+            let r = b.confirm(&right, "original");
+            assert_eq!(r["data"]["commonVersions"][0]["threadId"], id);
+        };
+        let backup = ["backup", "--project", &sync, "--redaction", "original"];
+        let store = macaron_core::local::Local::open(&a.store).unwrap();
+        let original = baseline(&a);
+        publish("thread/archive");
+        apply(&a, &left, true);
+        let verified = baseline(&a);
+        a.confirm(&backup, "original");
+        let saved = latest_version(&store, &a);
+        assert_ne!(saved, original[2]);
+        assert_eq!(baseline(&a), verified);
+        publish("thread/unarchive");
+        let before = files(&a.store);
+        apply(&a, &left, false);
+        assert_eq!(baseline(&a)[2], original[2]);
+        assert_eq!(latest_version(&store, &a), saved);
+        assert!(before == files(&a.store));
+        assert_eq!(read(false), initial);
+
+        publish("thread/archive");
+        rpc(
+            &mut a.start(),
+            81,
+            "thread/name/set",
+            json!({"threadId":id,"name":"PROTECTED_NAME"}),
+        );
+        a.confirm(&backup, "original");
+        let before = files(&a.store);
+        let base = baseline(&a);
+        let refused = a.run(&left, 1);
+        assert_eq!(refused["data"]["reason"], "noCommonVersion");
+        assert!(refused["confirmations"].is_null());
+        assert_eq!(base, baseline(&a));
+        assert!(before == files(&a.store));
+        assert!(a.host_threads().contains(&(false, text(&id).into())));
+        let read = rpc(
+            &mut a.start(),
+            82,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert_eq!(read["thread"]["name"], "PROTECTED_NAME");
+        assert_eq!(read["thread"]["turns"], initial[0][0]);
+        return;
+    }
     for (src, t, send, dst, recv) in [(&a, &id, left, &b, right), (&b, target, right, &a, left)] {
         for archive in [true, false] {
             rpc(
