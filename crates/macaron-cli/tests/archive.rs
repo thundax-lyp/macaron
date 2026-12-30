@@ -149,6 +149,7 @@ impl Home {
         if title.starts_with("shared-") {
             for row in &mut rows {
                 row["cwd"] = json!("/private/test");
+                row["title"] = json!("shared");
             }
         }
         for reverse in [false, true] {

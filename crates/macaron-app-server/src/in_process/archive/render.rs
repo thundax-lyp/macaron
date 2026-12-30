@@ -33,15 +33,23 @@ pub(super) fn render(
     {
         return None;
     }
-    let mut report = if req.command == "thread read" {
+    let mut report = if let Some(ids) = req.options.get("compare") {
+        let (common, histories) = macaron_core::query::compare(view, thread, snapshot, ids)?;
+        let versions = histories
+            .into_iter()
+            .zip(std::iter::once(snapshot).chain(ids.iter().copied()))
+            .map(|(opened, id)| version(opened, id, device))
+            .collect::<Vec<_>>();
+        json!({"success":true,"data":{
+            "threadId":thread,"projectId":sync,"title":versions.first()?["title"],
+            "updatedAt":versions[0]["updatedAt"],"commonHistory":common,"versions":versions
+        }})
+    } else if req.command == "thread read" {
         let opened = history::open(view, thread, snapshot)?;
         detail(opened, thread, snapshot, sync, device)?
     } else {
         history::page(req, view, sync, &device.to_string(), epoch)?
     };
-    if let Some(ids) = req.options.get("compare") {
-        report["data"]["commonHistory"] = view.common_history(thread, snapshot, ids)?;
-    }
     report["data"]["datasetId"] = json!(dataset);
     Some(report)
 }
@@ -52,13 +60,23 @@ pub(super) fn detail(
     sync: &str,
     device: Uuid,
 ) -> Option<Value> {
+    let mut entry = version(opened, snapshot, device);
+    let title = entry.as_object_mut()?.remove("title")?;
+    let updated = entry.as_object_mut()?.remove("updatedAt")?;
+    Some(json!({"success":true,"data":{
+        "threadId":thread,"title":title,"projectId":sync,"updatedAt":updated,
+        "versions":[entry]
+    }}))
+}
+fn version(
+    opened: macaron_core::repository::published::History,
+    snapshot: &str,
+    device: Uuid,
+) -> Value {
     let info = opened.info;
     let history = opened.reading;
-    Some(json!({"success":true,"data":{
-        "threadId":thread,"title":info.title.or(info.name),"projectId":sync,"updatedAt":listing::updated(opened.updated_at).map(listing::utc),
-        "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device.to_string()],
+    json!({"title":info.title.or(info.name),"updatedAt":listing::updated(opened.updated_at).map(listing::utc),"snapshotId":snapshot,"versionId":snapshot,"sources":[device.to_string()],
                      "turns":info.turns,"tools":history.tools,
                      "degradedMessageIndexParts":history.degraded,
-                     "redacted":history.masked,"queryOnly":history.masked,"records":history.records}]
-    }}))
+                     "redacted":history.masked,"queryOnly":history.masked,"records":history.records})
 }

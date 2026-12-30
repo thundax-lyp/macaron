@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[QRY-04-05 共同记录与逐版位置](QRY-04-VERIFICATION.md#shared-history) · TEST-28，macOS Local CLI 开发验证及[合成宿主启动对照](QRY-04-VERIFICATION.md#shared-process)。
+[QRY-04-05 共同范围与逐版交付](QRY-04-VERIFICATION.md#comparison-delivery) · TEST-28，macOS Local CLI 开发验证及[合成宿主启动对照](QRY-04-VERIFICATION.md#shared-process)。
 
 [QRY-04-04 来源回查及进程复验](QRY-04-VERIFICATION.md#locator-process) · TEST-28，macOS Local CLI 双项目、跨版本、错库和撤权开发验证。
 

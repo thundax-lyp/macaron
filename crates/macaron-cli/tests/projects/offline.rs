@@ -170,8 +170,24 @@ fn exercise(other_project: bool) {
         "--compare",
         new,
     ];
+    let compared = run(&compare, 0);
+    let versions = compared["data"]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    for (version, id) in versions.iter().zip([old, new]) {
+        assert_eq!(version["snapshotId"], id);
+        let records = version["records"].to_string();
+        assert!(records.contains("QRY_ONE"));
+        assert_eq!(records.contains("QRY_TWO"), id == new);
+    }
+    let shown = cli(&compare, 0, false);
+    let blocks = text(&shown).split("会话 ").skip(1).collect::<Vec<_>>();
+    assert_eq!(blocks.len(), 2);
+    for (block, id) in blocks.iter().zip([old, new]) {
+        assert!(block.lines().next().unwrap().contains(id) && block.contains("QRY_ONE"));
+        assert_eq!(block.contains("QRY_TWO"), id == new);
+    }
     assert_eq!(
-        run(&compare, 0)["data"]["commonHistory"],
+        compared["data"]["commonHistory"],
         json!({"status":"unknown"})
     );
     denied(&[

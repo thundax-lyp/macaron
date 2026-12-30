@@ -375,6 +375,20 @@ pub fn open(view: &Published, thread: &str, snapshot: &str) -> Option<History> {
     let (_, opened) = view.open(thread, snapshot).ok()?;
     display(opened, thread)
 }
+/// Project the exact readings used for comparison, including unproven ones.
+pub fn compare(
+    view: &Published,
+    thread: &str,
+    base: &str,
+    others: &[&str],
+) -> Option<(Value, Vec<History>)> {
+    let (common, histories) = view.common_history(thread, base, others)?;
+    let versions = histories
+        .into_iter()
+        .map(|h| display(h, thread))
+        .collect::<Option<_>>()?;
+    Some((common, versions))
+}
 pub(super) fn display(mut opened: History, thread: &str) -> Option<History> {
     let info = &opened.info;
     let title = info.title.as_ref().or(info.name.as_ref());
