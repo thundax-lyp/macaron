@@ -285,3 +285,9 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - `34e02f1f60ef804e4d04072faf8454975205ae64` 统一为先检查不存在，再校验完整字节并加入预期，保留状态入口断言和全目录对照。串行 282 过 0 败 130 忽略，定向 single::single_pack_versions 1 过，23:54:06–次日 00:02:03 扩展 116 过 0 败。
 - 合入 #131 后 `e90f93a80b9dcb1bd293b2c5baeb1579d17f078c` 保留 MNT-01 第七轮和本项状态。相对 main `5d1b87459b2b4f74926e36f68b14375bb0d5224f` 全分支 crates 新增生产 326、测试 570 行，含前述授权追加的发布故障修正及测试。串行 284 过 0 败 131 忽略，定向 7 过。
 - 12 月 31 日 CST 00:02:23–00:11:15 同版扩展 117 过 0 败，未执行正式验收。#132、#133 在验证期间合入主线，未包含在上述实测版本。
+
+#### 2026-12-31 TEST-30 首次批次日志故障
+
+- 静态复审 d691f18 发现批次执行标记落后于日志创建。回到开发阶段，沿用上述 macOS Local 隔离环境与命令。batch_recovery::default_batch_replay 新增项目及默认范围首次备份的反例，无效确认不改配置。有效确认在日志不存在检查后、连接真实测试宿主时用空目录占用日志路径。原版定向 0 过 1 败，batch_recovery.rs:51 重启后操作为 null。
+- `7312e6314c904776ff3649ef6ec9119e379d4153` 将执行标记移至 bootstrap 核验后、首次创建日志前。清除注入的空目录，核对测试存储文件全量未变，设备引用未推进。两次独立 status --offline 均读到 backup 失败，pending 与首次成功时间均为空。全配置仅新增精确匹配的失败摘要。原有同票重试和重放断言继续执行。
+- pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均通过，284 过 0 败 131 忽略，六组零测试同前，提交前专项另 1 过。cargo 定向上述批次、initial::initial_lost_receipt、initial::initial_join_publication_probe 共 3 过。pnpm test:extended 指定上述批次、scope::batch_retry::first_batch_interrupted、scope::batch_retry::first_batch_uncertain 共 3 过。其余沿用 e90f93a 的 117 项，不重复累计。本轮生产移动 1 行、测试增加 50 行，相对共同祖先全分支 crates 新增生产 326、测试 620 行。正式验收未执行。
