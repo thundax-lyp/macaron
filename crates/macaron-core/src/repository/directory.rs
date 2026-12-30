@@ -33,6 +33,8 @@ pub(crate) struct Batch {
     pub selection: Vec<String>,
     pub dynamic: bool,
     pub action: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub move_sync: bool,
     pub changed: Vec<VersionRef>,
     pub covered: std::collections::BTreeMap<String, String>,
     pub partial: bool,
@@ -86,6 +88,7 @@ pub(crate) fn read_projects(
     Ok(d.projects.into_iter().map(|c| (c, tips.next())).collect())
 }
 pub(crate) struct Prior {
+    pub head: Reference,
     pub directory: Directory,
     pub tips: std::collections::BTreeMap<String, Snapshot>,
 }
@@ -99,7 +102,11 @@ pub(crate) fn read_prior(
     let directory = checked_directory(store, dataset, device, head, false, |s| {
         tips.insert(s.snapshot.clone(), s);
     })?;
-    Ok(Prior { directory, tips })
+    Ok(Prior {
+        head: head.clone(),
+        directory,
+        tips,
+    })
 }
 fn checked_directory(
     store: &dyn ObjectStore,

@@ -409,7 +409,7 @@ fn help(prefix: &str) {
         let capability = match cmd {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "diff" => "diff --project <同步ID> [--from <设备UUID>] [--limit 1..100] [--cursor <游标>] 只读逐会话差异",
-            "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。用 --recover-thread <缺项ID> 单独核对补回或暂缓。",
+            "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。用 --recover-thread <缺项ID> 单独核对补回或暂缓。正式移动同步须显式指定两次 --project，单机核对本机项目，有来源时核对来源两项目及既有映射。",
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",

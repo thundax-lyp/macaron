@@ -10,6 +10,12 @@ pub(super) struct Mapping {
     pub(super) pin: Value,
 }
 impl Mapping {
+    pub(super) fn pin_default(&self) -> Option<()> {
+        if absent(&self.path).ok()? {
+            persist(&self.path, &self.row)?;
+        }
+        (read_setup(&self.path).ok()? == self.row).then_some(())
+    }
     pub(super) fn save(&self, dir: &Path) -> Option<()> {
         let value = json!({"target":self.row["syncId"],"pairs":self.pairs,"pin":self.pin});
         if self.previous == value {

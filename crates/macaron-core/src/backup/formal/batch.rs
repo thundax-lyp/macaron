@@ -7,6 +7,7 @@ mod staging;
 
 pub(super) struct Context<'a> {
     pub started: &'a std::cell::Cell<bool>,
+    pub movement: Option<&'a sources::Policy>,
     pub check: Option<&'a Check<'a>>,
     pub archive: Option<bool>,
     pub dry: bool,
@@ -320,6 +321,17 @@ impl Context<'_> {
         let dataset = self.dataset;
         let name = self.device.namespace(dataset).ok()?.device_ref();
         let target = self.root.to_str()?;
+        let move_base = match prior.as_ref().map(|p| &p.head) {
+            Some(crate::storage::Reference {
+                version,
+                object: Key::Named(key),
+            }) => Some(tag(
+                self.key,
+                &bytes(&("move-base-v1", &name, target, version, key)).ok()?,
+            )),
+            Some(_) => return None,
+            None => None,
+        };
         let (prior, mut tips) = prior
             .map(|p| (Some(p.directory), p.tips))
             .unwrap_or_default();
@@ -378,10 +390,12 @@ impl Context<'_> {
             crate::journal::Recovery::default()
         } else {
             ensure_file(&journal).ok()?;
-            Journal::reconcile(
+            Journal::reconcile_locked(
                 &journal,
                 &directory.receipts,
                 answers.first().filter(|a| a.1 == policy).map(|a| a.0),
+                move_base,
+                |_, _| false,
             )
             .ok()?
         };
@@ -411,7 +425,11 @@ impl Context<'_> {
         }
         if let Some(receipt) = recovery.receipt {
             let b = directory.batches.iter().find(|b| b.id == receipt)?;
-            if b.selection != selection || b.dynamic != all || b.action != policy {
+            if b.selection != selection
+                || b.dynamic != all
+                || b.action != policy
+                || b.move_sync != self.movement.is_some()
+            {
                 return None;
             }
             // A covered project may reuse an earlier representation. Never
@@ -469,6 +487,26 @@ impl Context<'_> {
                 owner.insert(id.to_owned(), sync.clone());
                 true
             });
+        }
+        let moves: Vec<_> = owner
+            .iter()
+            .filter_map(|(id, to)| {
+                let from = prior_owner.get(id)?;
+                (from != to).then_some((id, from, to))
+            })
+            .collect();
+        if self.movement.is_some() {
+            let deps = restore::dependencies::Index::load(self.dir)?;
+            if directory.unknown_owner
+                || !directory.pending_moves.is_empty()
+                || owner
+                    .keys()
+                    .any(|id| deps.check(dataset, id) != Some(false))
+            {
+                return Some(
+                    json!({"success":false,"error":"关联目标或项目归属待核实，未移动。","data":{"reason":"dependencyReview","published":false}}),
+                );
+            }
         }
         let protection = Protection::Plain;
         let mut empty_archive = None;
@@ -658,6 +696,17 @@ impl Context<'_> {
             return None;
         }
         let mut report = json!({"success":false,"data":{"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
+        if self.movement.is_some() {
+            report["data"]["moves"] = json!(moves
+                .iter()
+                .map(|(id, from, to)| json!({"threadId":id,"from":from,"to":to}))
+                .collect::<Vec<_>>());
+            if partial || query_only > 0 || (moves.is_empty() && !changes.is_empty()) {
+                report["data"]["reason"] = json!("moveNeedsBoth");
+                report["error"] = json!("双项目同步仅提交已核实的移动，请核对两侧完整原文及归属。");
+                return Some(report);
+            }
+        }
         if self.dry {
             report["data"]["dryRun"] = json!(true);
             report["success"] = json!(!partial && count > 0);
@@ -761,6 +810,7 @@ impl Context<'_> {
             id: tx.snapshot().to_string(),
             dynamic: all,
             action: policy.into(),
+            move_sync: self.movement.is_some(),
             covered,
             selection,
             changed: vec![],
@@ -842,7 +892,21 @@ impl Context<'_> {
                 version: generation.unwrap_or(0) + 1,
                 object: root.key(),
             };
-            directory::read(store, dataset, device, &reference).ok()?;
+            let staged = directory::read(store, dataset, device, &reference).ok()?;
+            // A unique index alone cannot detect an omitted member. Both
+            // sides must advance in this batch, even when one becomes empty.
+            let last = staged.batches.last()?;
+            for (id, from, to) in &moves {
+                if staged.owners.get(*id) != Some(*to)
+                    || ![*from, *to].iter().all(|side| {
+                        last.covered
+                            .get(*side)
+                            .is_some_and(|s| last.changed.iter().any(|v| &v.snapshot == s))
+                    })
+                {
+                    return None;
+                }
+            }
             current()?;
             Some((root, manifest.sha256))
         };
@@ -873,9 +937,15 @@ impl Context<'_> {
             if let Err(error) = Journal::run_local_first(&journal, &tx, commit) {
                 return first_failure(store, authenticated, error, &tx);
             }
-        } else if let Err(error) = Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(())))
-        {
-            return discard_failed(store, &error);
+        } else {
+            let result = if moves.is_empty() {
+                Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(()))).map(|_| ())
+            } else {
+                Journal::run_move(&journal, &tx, move_base?, || commit(&mut || Ok(())))
+            };
+            if let Err(error) = result {
+                return discard_failed(store, &error);
+            }
         }
         let root = staged?;
         let head = store.read_ref(&name).ok()?;

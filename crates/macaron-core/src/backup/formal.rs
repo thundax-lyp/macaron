@@ -47,6 +47,7 @@ pub(crate) struct EmptyArchive {
 }
 struct ProjectOptions<'a> {
     publication: Option<&'a std::cell::Cell<bool>>,
+    movement: Option<&'a sources::Policy>,
     check: Option<&'a Check<'a>>,
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,
@@ -56,6 +57,7 @@ struct ProjectOptions<'a> {
 impl ProjectOptions<'_> {
     const SINGLE: Self = Self {
         publication: None,
+        movement: None,
         check: None,
         paths: &[],
         ids: None,
@@ -149,9 +151,32 @@ impl Selection<'_> {
                 publication: None,
                 paths,
                 ids: Some(ids),
+                movement: None,
                 check: None,
                 archive,
                 dry,
+            },
+        )
+    }
+    pub(crate) fn sync_move<T: Transport>(
+        &self,
+        policy: &sources::Policy,
+        other: &str,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        publication: &std::cell::Cell<bool>,
+    ) -> Option<Value> {
+        self.run(
+            connect,
+            answer,
+            Some("original"),
+            None,
+            false,
+            ProjectOptions {
+                publication: Some(publication),
+                movement: Some(policy),
+                ids: Some(&[self.sync, other]),
+                ..ProjectOptions::SINGLE
             },
         )
     }
@@ -188,7 +213,10 @@ impl Selection<'_> {
         let dir = self.home.join(".macaron");
         let _home = lock(self.home).ok()?;
         let guard = lock(&dir).ok()?;
-        let formal = !options.dry && options.archive.is_none() && options.check.is_none();
+        let formal = !options.dry
+            && options.archive.is_none()
+            && options.check.is_none()
+            && options.movement.is_none();
         let local = std::cell::Cell::new(false);
         let publication = options.publication.unwrap_or(&local);
         let notice = crate::local::Notice::default();
@@ -239,6 +267,7 @@ impl Selection<'_> {
         ProjectOptions {
             paths,
             ids: selection,
+            movement,
             check,
             archive,
             dry,
@@ -368,6 +397,9 @@ impl Selection<'_> {
                         joined::published(&mut store, name)?;
                     }
                     let validate = || {
+                        if movement.is_some_and(|p| !p.current(&dir)) {
+                            return None;
+                        }
                         if let Some(check) = check {
                             check.current(&dir)?;
                         }
@@ -394,6 +426,7 @@ impl Selection<'_> {
                     validate()?;
                     let ctx = batch::Context {
                         started,
+                        movement,
                         home,
                         source,
                         dir: &dir,
@@ -700,6 +733,7 @@ impl Selection<'_> {
                     let prior = directory::read_prior(&store, dataset, id, &head).ok()?;
                     let ctx = batch::Context {
                         started,
+                        movement,
                         home,
                         source,
                         dir: &dir,
@@ -1166,6 +1200,7 @@ fn verify_binding(
 #[cfg(test)]
 #[test]
 fn quota_join_after_failed_cas() {
+    use crate::journal::{Error, Point};
     use crate::local::{create_dir, try_directory_lock, LockMode};
     use std::fs;
     let root = std::env::temp_dir()
@@ -1186,6 +1221,36 @@ fn quota_join_after_failed_cas() {
     let retry = publication::marker("retry");
     let first = ObjectRef::seal(b"first").key();
     let next = ObjectRef::seal(b"next").key();
+    let move_cas = |store: &mut Local, ticket: &str, expected: Storage| {
+        let path = root.with_extension(ticket);
+        Journal::create(&path).unwrap();
+        let task = Task {
+            action: contracts::Action::Backup,
+            selected: vec![contracts::Item {
+                operation_id: "new-project".into(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId("thread".into()),
+                    source_revision: ticket.into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let tx = Intent::new(ticket, device, ticket, &task).unwrap();
+        let error = Journal::run_move(&path, &tx, [1; 32], || {
+            let result = store.compare_exchange(device, Some(1), &next);
+            assert_eq!(result, Err(expected));
+            result?;
+            Ok([2; 32])
+        })
+        .unwrap_err();
+        assert_eq!(
+            Journal::inspect(&path, &tx).unwrap(),
+            Some(Point::MoveIntent([1; 32]))
+        );
+        fs::remove_file(path).unwrap();
+        assert!(discard_failed(store, &error).is_none());
+        error
+    };
     {
         let mut store = Local::open(&root).unwrap();
         store.put(&meta, &raw).unwrap();
@@ -1203,10 +1268,9 @@ fn quota_join_after_failed_cas() {
         }
         store.fill_next_write();
         assert_eq!(
-            store.compare_exchange(device, Some(1), &next),
-            Err(Storage::Capacity)
+            move_cas(&mut store, "full", Storage::Capacity),
+            Error::Failed
         );
-        assert!(discard_failed(&mut store, &crate::journal::Error::Failed).is_none());
     }
     {
         let mut store = open();
@@ -1217,10 +1281,9 @@ fn quota_join_after_failed_cas() {
         put_checked(&mut store, retry.clone(), b"complete").unwrap();
         store.lose_next_ack();
         assert_eq!(
-            store.compare_exchange(device, Some(1), &next),
-            Err(Storage::Unknown)
+            move_cas(&mut store, "lost", Storage::Unknown),
+            Error::Unknown
         );
-        assert!(discard_failed(&mut store, &crate::journal::Error::Unknown).is_none());
     }
     {
         let mut store = open();
