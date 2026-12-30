@@ -4,7 +4,7 @@
 
 [MNT-01 环境检查报告](#mnt-01) · [MNT-02 同步状态与差异](#mnt-02) · [MNT-03 修复后的会话映射](#mnt-03) · [MNT-04 容量与限制说明](#mnt-04)
 
-正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
+正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。开发状态与验证状态按[分项口径](CURRENT-READINESS.md#判定口径)分别更新。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
 
 ## MNT-01
 
@@ -12,10 +12,10 @@
 
 **补证重点**　未配置存储时检查宿主，比较探测前后原生及仓库状态，无依据时报告未知。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="mnt-01-01"></a>[MNT-01-01](../10-requirements/REQ-MAINTENANCE.md#mnt-01-01) 检查环境 | 正常 | RPC | [TEST-14](#test-14) | [旧 MNT-01-01](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-01) | — |
-| <a id="mnt-01-02"></a>[MNT-01-02](../10-requirements/REQ-MAINTENANCE.md#mnt-01-02) 禁止试写探测 | 底线 | RPC | [TEST-14](#test-14) | [旧 MNT-01-02](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-02) | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="mnt-01-01"></a>[MNT-01-01](../10-requirements/REQ-MAINTENANCE.md#mnt-01-01) 检查环境 | 正常 | 部分实现 | 旧证待核 | RPC | [TEST-14](#test-14) | [旧 MNT-01-01](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-01) | — |
+| <a id="mnt-01-02"></a>[MNT-01-02](../10-requirements/REQ-MAINTENANCE.md#mnt-01-02) 禁止试写探测 | 底线 | 待核实 | 旧证待核 | RPC | [TEST-14](#test-14) | [旧 MNT-01-02](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-02) | — |
 
 **原判定依据**　[MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读。[MNT-01-01、MNT-01-02](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 通过 doctor 静态报告和只读样本对照，握手仅确认版本下限和连接，客户端开关不证明宿主方法可用
 
@@ -25,17 +25,17 @@
 
 **补证重点**　以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="mnt-02-01"></a>[MNT-02-01](../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) 核对同版计数 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | RPC | [TEST-30](#test-30) | [逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local) · [排除来源与来源切换](evidence/MNT-02-VERIFICATION.md#diff-recheck) · [单向接收与双向汇合后续写](evidence/MNT-02-VERIFICATION.md#diff-echo) · [接收端新增其他项目及进程回收复验](evidence/MNT-02-VERIFICATION.md#diff-multi)（macOS Local 开发验证） | — |
-| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | CLI | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-08"></a>[MNT-02-08](../10-requirements/REQ-MAINTENANCE.md#mnt-02-08) 最近结果隔离 | 异常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-09"></a>[MNT-02-09](../10-requirements/REQ-MAINTENANCE.md#mnt-02-09) 未确认对象 | 异常 | RPC | [TEST-30](#test-30) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="mnt-02-01"></a>[MNT-02-01](../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) 核对同版计数 | 正常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | 待实现 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | 已实现 | 通过 | RPC | [TEST-30](#test-30) | [逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local) · [排除来源与来源切换](evidence/MNT-02-VERIFICATION.md#diff-recheck) · [单向接收与双向汇合后续写](evidence/MNT-02-VERIFICATION.md#diff-echo) · [接收端新增其他项目及进程回收复验](evidence/MNT-02-VERIFICATION.md#diff-multi)（macOS Local 开发验证） | — |
+| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | 待核实 | 待补证 | CLI | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-08"></a>[MNT-02-08](../10-requirements/REQ-MAINTENANCE.md#mnt-02-08) 最近结果隔离 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-09"></a>[MNT-02-09](../10-requirements/REQ-MAINTENANCE.md#mnt-02-09) 未确认对象 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
 
 **原判定依据**　无同步差异及状态汇总
 
@@ -45,10 +45,10 @@
 
 **补证重点**　真实宿主只重绑已确认的唯一目标，多候选及活动写入时检查未修改。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | Codex | [TEST-14](#test-14) | 待补 | — |
-| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | Codex | [TEST-14](#test-14) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | 待实现 | 待补证 | Codex | [TEST-14](#test-14) | 待补 | — |
+| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | 待实现 | 待补证 | Codex | [TEST-14](#test-14) | 待补 | — |
 
 **原判定依据**　无唯一目标复核和确认重绑
 
@@ -58,10 +58,10 @@
 
 **补证重点**　区分本机与仓库容量、估算与实测，超限后旧版仍可读。整仓迁移不参与判定。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | RPC | [TEST-36](#test-36) | 待补 | — |
-| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | RPC | [TEST-36](#test-36) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 待实现 | 待补证 | RPC | [TEST-36](#test-36) | 待补 | — |
+| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 待核实 | 待补证 | RPC | [TEST-36](#test-36) | 待补 | — |
 
 **原判定依据**　无容量统计和后端限制报告
 

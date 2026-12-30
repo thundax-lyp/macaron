@@ -6,9 +6,9 @@
 
 ## MNT-02-04 同步差异
 
-| 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|---|
-| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local | 受阻 | [TEST-30 四项清单和断连](#diff-local) · [多项目及进程复验](#diff-multi) | 完成开发验证，正式验收另行执行 |
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local 开发验证 | 已实现 | 通过 | — | [TEST-30 四项清单和断连](#diff-local) · [多项目及进程复验](#diff-multi) | 完成开发验证，正式验收另行执行 |
 
 <a id="diff-local"></a>
 
@@ -132,3 +132,5 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - 固定快照与项目阅读对同一目标、项目和授权轮次构造搜索游标时，前者还绑定 dataset。项目阅读补入已用于打开该视图的 dataset，保留所有绑定、授权及游标检查。未开放新入口或跨项目读取。上述 Debug 单例 1 过，旧、新、旧快照分别按 limit=1 核对 Turns 的 datasetId 和完整 data，保留 Items 整页、跨入口续页、跳转、撤权及旧游标拒绝断言。
 - 相对 1078d6d，最终 git diff -- crates 的 SHA-256 为 `e0800d750024503971cec7da2d6af58b65dd49aaa624053f0faa6eee2a3a1257`。生产 +4/-3、测试 +14。CST 22:29:19–22:30:53 pnpm check:repo、build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过，277 过 0 败 126 忽略，六组零测试同上，提交前 1 过。pnpm check:rust 首次仅 rustfmt 换行失败，格式化后复查通过。
 - 格式化后提交 `ef7d64a5c341ffd0c193515116234827b2deac6a` 对应源码重跑 pnpm build:rust 和 RUST_TEST_THREADS=1 pnpm test:rust，均退出 0，277 过、0 败、126 忽略、六组零测试，提交前专项 1 过。CST 22:29:20–22:39:14 使用同一逻辑（启动后仅上述换行变动），指定 LA03_CODEX 0.180.0、MACARON_RUSTFS 1.0.7，取消 RUST_TEST_THREADS，pnpm test:extended 默认 Local 清单退出 0，112 过、0 败、0 受阻、Linux 只读挂载 1 项不适用。含上述六例、data_rpc::independent、bind_local、publication::reopen 与两项 RustFS 回归。未执行 Git/S3 全专项、跨平台矩阵或正式验收。
+
+整合 main 2c9e42c（#126、#127）仅涉及派单、治理与 Readiness，保留原各轮记录。Rust 与验证脚本相对 ef7d64a 无变化，沿用上述测试结果。验证状态仅覆盖 macOS Local 开发范围，正式验收未执行。
