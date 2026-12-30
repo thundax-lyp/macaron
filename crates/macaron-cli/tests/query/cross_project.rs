@@ -241,7 +241,24 @@ fn archived_sources() {
     let limited = b.run(&[&search[..], &["--project", &y]].concat(), 0);
     assert_eq!(limited["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!limited.to_string().contains(&x));
-    assert_eq!(b.run(&denied, 0)["data"]["threadId"], other);
+    let uppercase = uuid.to_ascii_uppercase();
+    let mut located_read = denied.to_vec();
+    located_read.extend([
+        "--dataset",
+        policy.dataset(),
+        "--project",
+        &y,
+        "--from",
+        &uppercase,
+        "--revision",
+        text(&second),
+    ]);
+    let delivered = b.run(&located_read, 0);
+    assert_eq!(delivered["data"]["threadId"], other);
+    assert_eq!(delivered["data"]["datasetId"], policy.dataset());
+    let mut wrong_project = located_read.clone();
+    wrong_project[8] = &x;
+    assert!(b.run(&wrong_project, 1).get("data").is_none());
     assert_eq!(
         b.run(
             &[&search[..], &["--project", &x, "--project", &y]].concat(),
@@ -261,8 +278,42 @@ fn archived_sources() {
         if has_new {
             assert!(text(&hits["data"]["items"][0]["snippet"]).contains("CROSS_NEW"))
         }
-        let turns = b.run(&["thread", "turns", text(&t), "--snapshot", text(snap)], 0);
+        let locator = [
+            "--dataset",
+            policy.dataset(),
+            "--project",
+            &x,
+            "--from",
+            &uppercase,
+            "--revision",
+            text(snap),
+        ];
+        let turns = b.run(
+            &[
+                &["thread", "turns", text(&t), "--snapshot", text(snap)][..],
+                &locator,
+            ]
+            .concat(),
+            0,
+        );
+        assert_eq!(turns["data"]["datasetId"], policy.dataset());
         assert_eq!(turns.to_string().contains(text(&tid2)), has_new);
+        let read = b.run(
+            &[
+                &["thread", "read", text(&t), "--snapshot", text(snap)][..],
+                &locator,
+            ]
+            .concat(),
+            0,
+        );
+        let records = read["data"]["versions"][0]["records"].as_array().unwrap();
+        for turn in turns["data"]["items"].as_array().unwrap() {
+            for msg in turn["messages"].as_array().unwrap() {
+                let i = msg["recordIndex"].as_u64().unwrap() as usize;
+                assert_eq!(records[i]["event"]["turnId"], turn["turnId"]);
+            }
+        }
+        let mut index = 0;
         for (turn_id, expected_png) in [(&tid, png), (&tid2, png2)] {
             let args = [
                 "thread",
@@ -286,13 +337,31 @@ fn archived_sources() {
             let mut content = String::new();
             let mut located = false;
             let mut truncated = false;
+            let mut joined = String::new();
             loop {
                 let mut cmd = args.to_vec();
+                cmd.extend(locator);
                 if let Some(token) = cursor.as_str() {
                     cmd.extend(["--cursor", token]);
                 }
                 let r = b.run(&cmd, 0);
+                assert_eq!(r["data"]["datasetId"], policy.dataset());
                 let item = &r["data"]["items"][0];
+                assert_eq!(item["recordIndex"], index);
+                let event = &records[index]["event"];
+                assert_eq!(&event["turnId"], turn_id);
+                assert_eq!(item["byteStart"], joined.len());
+                joined.push_str(text(&item["content"]));
+                assert_eq!(item["byteEnd"], joined.len());
+                if item["truncated"] == false {
+                    assert_eq!(item["totalBytes"], joined.len());
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&joined).unwrap(),
+                        event["item"]
+                    );
+                    joined.clear();
+                    index += 1;
+                }
                 content.push_str(text(&item["content"]));
                 located |= item["assets"].to_string().contains(&digest);
                 truncated |= item["truncated"] == true;
@@ -301,17 +370,19 @@ fn archived_sources() {
                     break;
                 }
             }
+            assert!(joined.is_empty());
             assert!(located);
             if turn_id == &tid {
                 assert!(truncated && content.contains(&tool) && content.contains("CROSS_ONE"))
             }
         }
+        assert_eq!(index, records.len());
     }
     assert!(!marker.exists());
     assert!(before == files(&a.store));
     assert!(!b.host.exists());
     b.confirm(&["setup", "--revoke-device", uuid], "save");
-    for cmd in [&search[..], &more, &denied] {
+    for cmd in [&search[..], &more, &denied, &located_read] {
         assert!(b.run(cmd, 1).get("data").is_none())
     }
     assert_eq!(w.call("thread/search", next.clone()), false);
@@ -329,6 +400,7 @@ fn archived_sources() {
     let narrowed = w.call("thread/search", params);
     assert_eq!(narrowed["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!narrowed.to_string().contains(&y));
+    assert!(b.run(&located_read, 1).get("data").is_none());
     assert!(b.run(&denied, 1).get("data").is_none());
     assert!(before == files(&a.store));
     w.finish();

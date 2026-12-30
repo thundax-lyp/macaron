@@ -39,6 +39,10 @@ macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，�
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
+Local 固定快照的 `thread read`、`thread turns` 和 `thread items` 均在 JSON 的 `data` 中返回 `datasetId`、`projectId` 和 `threadId`。来源设备 `sources[0]`、快照 `snapshotId` 和版本 `versionId` 在 read 的 `data.versions[0]` 中，分页命令在 `data` 中直接返回。按 `turnId` 展开，消息和条目的 `recordIndex` 从 0 起指向该版本的 `records` 数组，跨页或切换轮次不重排。分段按同一来源、版本和记录位置拼接。
+
+回查时用 `--snapshot <snapshotId> --revision <versionId> --dataset <datasetId> --project <projectId> --from <设备UUID>` 固定来源。数据集与项目也可用等号赋值，标识以连字符开头时使用 `--dataset=-set` 或 `--project=-p`。将会话 ID 和所需轮次 ID 放在 `--` 后。数据集和项目标识逐字匹配，设备按 UUID 值比较，十六进制字母不区分大小写。三个约束各可选一次，每次调用重新核验，任何一项不符均不返回记录。它们不授予读取权限，不适用于 `--source` 或 `--replica`。
+
 同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。命令条目在展示和计算分段字节前移除 `cwd`、`scriptPath` 和操作的 `path`。旧归档可省略 `commandActions`。有该数组时逐项核对 read、listFiles、search、unknown 的原生字段，保留类型、命令、read 的非路径文件名和 search 的查询。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，拼接消息、展示元数据或投影后的条目中残留的带载荷 Base64 数据 URL 会使读取失败。双引号参数内，反斜杠只转义紧随的一个字符，包括制表符、回车和换行。未加引号的参数值中，普通空格与 Unicode 空白均不结束参数值。独立的 `data:` 后即使省略媒体名、只有不含斜杠的名称或名称中有空白，也检查后续参数与载荷。检查混合文本中的相邻 JSON 字符串时允许共用边界引号。嵌套解码累计超过该文本 UTF-8 字节数的 32 倍时拒读。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
 说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/media/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。

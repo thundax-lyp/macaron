@@ -272,11 +272,11 @@ pub fn fixed(
         Some(req.options.get("snapshot")?[0]),
         |pins| {
             let [pin] = pins else { return None };
-            let (_, sync, device) = pin.view.search_source();
+            let (dataset, sync, device) = pin.view.search_source();
             let setup = read_setup(&dir.join("setup.json")).ok()?;
             render(
                 pin.view,
-                &json!({"syncId":sync,"target":format!("{}:{}",setup["target"],pin.epoch)}),
+                &json!({"dataset":dataset,"syncId":sync,"target":format!("{}:{}",setup["target"],pin.epoch)}),
                 device,
                 pin.epoch,
             )

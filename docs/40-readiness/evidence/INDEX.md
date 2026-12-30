@@ -1,5 +1,7 @@
 # 验收证据索引
 
+[QRY-04-04 来源回查及进程复验](QRY-04-VERIFICATION.md#locator-process) · TEST-28，macOS Local CLI 双项目、跨版本、错库和撤权开发验证。
+
 下列旧记录中的三段编号指[旧样本](../INDEX.md#历史场景)。从[现行分册](../INDEX.md)按旧样本追溯，不能凭同号推定通过。新增记录使用现行三级需求号，另列复用样本。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
 [SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)及[拒绝响应校验](SYN-03-VERIFICATION.md#拒绝响应校验)，选主与执行待验证。

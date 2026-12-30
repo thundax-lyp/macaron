@@ -153,6 +153,15 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
         listing::print(&report);
     } else if req.command == "thread read" {
         let data = &report["data"];
+        if let Some(dataset) = data.get("datasetId") {
+            println!(
+                "{}",
+                history::safe(&format!(
+                    "数据集 {} 项目 {} 来源 {}",
+                    dataset, data["projectId"], data["versions"][0]["sources"]
+                ))
+            );
+        }
         println!(
             "会话 {}  快照 {}",
             history::safe(&data["threadId"].to_string()),
@@ -184,8 +193,16 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
         } else {
             println!("未遮盖，恢复资格待核验")
         }
-        for record in data["versions"][0]["records"].as_array().unwrap() {
-            println!("{}", history::safe(&record["event"].to_string()));
+        for (index, record) in data["versions"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            println!(
+                "记录 {index}\n{}",
+                history::safe(&record["event"].to_string())
+            );
             for asset in record["assets"].as_array().unwrap() {
                 println!("附件引用 {}", history::safe(&asset.to_string()))
             }

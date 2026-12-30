@@ -35,8 +35,13 @@ pub(crate) fn navigation(thread: &Value, snapshot: &Value) -> String {
 
 pub(crate) fn terminal(data: &Value) -> String {
     let mut lines = vec![format!(
-        "项目 {} 会话 {} 快照 {} 来源 {} 遮盖 {}",
-        data["projectId"], data["threadId"], data["snapshotId"], data["sources"], data["redacted"]
+        "数据集 {} 项目 {} 会话 {} 快照 {} 来源 {} 遮盖 {}",
+        data["datasetId"],
+        data["projectId"],
+        data["threadId"],
+        data["snapshotId"],
+        data["sources"],
+        data["redacted"]
     )];
     if data["degradedMessageIndexParts"] != json!([]) {
         lines.push("消息索引降级，按正文读取".into());
@@ -54,7 +59,10 @@ pub(crate) fn terminal(data: &Value) -> String {
                 row["turnId"], row["startedAt"], row["toolCount"], row["assetCount"]
             ));
             for message in messages {
-                lines.push(format!("{} {}", message["role"], message["text"]));
+                lines.push(format!(
+                    "记录 {} {} {}",
+                    message["recordIndex"], message["role"], message["text"]
+                ));
             }
             if row["truncated"] == true {
                 lines.push("问答已截断，请用 thread items 从本轮开头续读".into());
@@ -67,7 +75,9 @@ pub(crate) fn terminal(data: &Value) -> String {
             ));
         } else {
             lines.push(format!(
-                "条目 {} {} {} 字节 [{}, {}) / {} {}",
+                "轮次 {} 记录 {} 条目 {} {} {} 字节 [{}, {}) / {} {}",
+                data["turnId"],
+                row["recordIndex"],
                 row["itemId"],
                 row["type"],
                 row["timestamp"],

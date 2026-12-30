@@ -46,6 +46,8 @@ fn offline_versions() {
                 .collect::<Value>()
         };
         assert_eq!(labeled("标题 "), json!([title]));
+        assert_eq!(labeled("记录 "), json!([0, 1, 2]));
+        assert!(body.contains("数据集 \"set\" 项目 \"sync\" 来源"));
         let events: Vec<Value> = body
             .lines()
             .filter(|line| line.starts_with('{'))
@@ -453,6 +455,92 @@ while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
             let read = home.run(&format!("thread read a --snapshot {id}"), 0);
             assert!(read.to_string().contains("first"));
             assert_eq!(state(), before);
+        }
+    }
+}
+
+#[test]
+fn record_locator() {
+    for (project, dataset) in [("alpha", "set"), ("beta", "-set")] {
+        let h = Home::new();
+        let config = h.0.join(".macaron/local.json");
+        let configure = |thread: &str| {
+            h.configure(&[thread], &[]);
+            let mut c: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+            c["syncId"] = json!(project);
+            c["dataset"] = json!(dataset);
+            fs::write(&config, c.to_string()).unwrap();
+        };
+        configure("a");
+        let mut saved = vec![];
+        for n in 1..=2 {
+            let answer = format!("{project}-{n}");
+            h.host_sample("same", &answer, &["a"], false);
+            let result = h.run(&format!("backup --project {project}"), 0);
+            saved.push((
+                answer,
+                result["data"]["snapshotId"].as_str().unwrap().to_owned(),
+            ));
+        }
+        remove_host(&h.0);
+        for (answer, id) in &saved {
+            let page = h.run(&format!("thread turns a --snapshot {id}"), 0);
+            let d = &page["data"];
+            assert_eq!(d["datasetId"], dataset);
+            assert_eq!(d["projectId"], project);
+            assert_eq!(d["threadId"], "a");
+            assert_eq!(d["versionId"], id.as_str());
+            assert_eq!(d["snapshotId"], id.as_str());
+            let turn = &d["items"][0];
+            assert_eq!(turn["turnId"], "t");
+            let device = d["sources"][0].as_str().unwrap();
+            let locator = format!(
+                "--dataset={dataset} --project={project} --from {device} --snapshot {id} --revision {id}"
+            );
+            let commands = ["thread read a", "thread turns a", "thread items a t"];
+            let [read, turns, items] = commands.map(|cmd| h.run(&format!("{cmd} {locator}"), 0));
+            let upper = locator.replace(device, &device.to_ascii_uppercase());
+            let same = commands.map(|cmd| h.run(&format!("{cmd} {upper}"), 0));
+            assert_eq!(same.each_ref(), [&read, &turns, &items]);
+            assert_eq!(turns, page);
+            for v in [&read, &items] {
+                for key in ["datasetId", "projectId", "threadId"] {
+                    assert_eq!(v["data"][key], d[key]);
+                }
+            }
+            let version = &read["data"]["versions"][0];
+            assert_eq!(read["data"]["title"], "same");
+            for key in ["sources", "snapshotId", "versionId"] {
+                assert_eq!(version[key], d[key]);
+                assert_eq!(items["data"][key], d[key]);
+            }
+            let records = version["records"].as_array().unwrap();
+            assert_eq!(records[2]["event"]["item"]["text"], answer.as_str());
+            assert_eq!(turn["messages"][1]["recordIndex"], 2);
+            let rows = items["data"]["items"].as_array().unwrap();
+            assert_eq!(rows.len(), records.len());
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row["recordIndex"], i);
+                let event = &records[i]["event"];
+                assert_eq!(event["turnId"], turn["turnId"]);
+                assert_eq!(
+                    serde_json::from_str::<Value>(row["content"].as_str().unwrap()).unwrap(),
+                    event["item"]
+                );
+            }
+            let other = &saved.iter().find(|(_, s)| s != id).unwrap().1;
+            let denied = |loc: &str| {
+                for cmd in commands {
+                    assert!(h.run(&format!("{cmd} {loc}"), 1).get("data").is_none());
+                }
+            };
+            denied(&locator.replace(&format!("--dataset={dataset}"), "--dataset=wrong"));
+            denied(&locator.replace(project, if project == "alpha" { "beta" } else { "alpha" }));
+            denied(&locator.replace(device, &Uuid::new_v4().to_string().to_ascii_uppercase()));
+            denied(&locator.replace(&format!("--revision {id}"), &format!("--revision {other}")));
+            configure("b");
+            denied(&locator);
+            configure("a");
         }
     }
 }
