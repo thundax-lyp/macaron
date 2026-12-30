@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)与[项目恢复](#mnt-02-02-project-20261230) | Linux 待验证，正式验收另行安排 |
+| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)、[项目恢复](#mnt-02-02-project-20261230)与[同步接收](#mnt-02-02-sync-20261230) | Linux 待验证，正式验收另行安排 |
 
 <a id="mnt-02-02-restart-20261230"></a>
 
@@ -86,3 +86,27 @@ TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d
 #### 主线整合复验
 
 合入 2c9e42c038fd4734e59035ceed8f1afde97615b6 的分项判定模板，维护分册按新列保留本项三轮证据。22:32:06–22:33:23 CST，以相同命令再次运行仓库检查、Rust 检查、构建、串行回归和上述四项 Release 专项。两份 CLI 摘要与整合前一致，检查和构建通过，默认 279 通过、0 失败、127 忽略、相同六个零测试目标，precommit 1 通过，Release 4 通过、0 受阻。开发状态按本项正式入口判定，已有实测仅覆盖上述环境，验收未判定。
+
+<a id="mnt-02-02-sync-20261230"></a>
+
+### 2026-12-30 第四轮同步部分接收和缺失成员
+
+#### 版本与验证条件
+
+TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时 CODEX_HOME 和隔离合成设备。起点 40dc1a97bbf3aa93bd3005a0ed04f8ddcc86a6cd，`git diff 40dc1a9 -- crates` SHA-256 为 4feb648254a93a2eeae3aa256f3f6239d93e955104e84f305c18e66149ccdbd0。相对接管点 6a7fd46，生产 +106/-20、测试 +258/-2，含 Core 同文件测试 63 行。第三轮已核实项目恢复，本轮补核 Sync 同类回执。
+
+#### 执行与复跑
+
+在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- initial::initial_partial_retry initial::initial_missing_and_restore --ignored --exact`。原实现加断言 2 失败（6.82 秒），两例均应列出 1 个会话，实际 pending 为 null。修复后 2 通过（25.23 秒），两轮各过滤 111 项。
+
+#### 预期与独立读回
+
+[正式同步](../../../crates/macaron-cli/tests/sync/initial.rs)先在同设备和数据集执行无变化 Sync，对照成功回执记录 lastSyncAt。以下每次正式失败后均启动两个独立 CLI 进程执行 status --offline --json，核对 operation、success、pending 和原成功时间。
+
+- 长短两条源会话以 thread/start 的 ID 为独立清单。收紧合成目标的上下文预算后，正式回执短会话准备成功，长会话暂停。重启只见长会话 ID。恢复预算后核实短会话复用、长会话准备成功，仍需后续发布，摘要保留最近失败，pending 为 null。
+- 三条本机会话原文备份后通过 RPC 删除一条，独立枚举确认缺失。仅有 data.paused 且无 results 时读回该 ID。接收另一设备会话后，摘要仍只列原缺失项。正式补回成功后排除回执中执行前的缺失项，pending 为 null。各次 lastSyncAt 未变。
+- [Core 成员提取](../../../crates/macaron-core/src/config/recent.rs)用构造回执组合发布失败、接收时目标或来源变化与已核实缺失，去除重复、已补回、未核实、无效及全零 UUID。组合场景仅验证提取逻辑，未在真实宿主同时触发多类故障。
+
+#### 最终构建与回归
+
+22:36:50–22:38:30 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 280 通过，0 失败，127 忽略，CLI main、Web 库和四个 doc 目标零测试，precommit 另通过 1。22:38:30–22:39:47 CST，按默认线程设置执行 `pnpm test:extended initial::initial_missing_and_restore initial::initial_partial_retry recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，6 通过，0 失败，0 受阻。Debug CLI SHA-256 为 6ec5199b2971df274b9338293777b339a7cbe37065826ddad40fdc5e7a7d9295，Release 为 1db1aee3fa568de9c91fb2c0a4b366af115130a3f95f54f7e776a9a9c9a35414。仅 macOS Local CLI 开发验证，未做其他平台、全量专项及正式验收。

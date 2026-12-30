@@ -129,25 +129,45 @@ fn persist(
 }
 
 fn failed_members(op: Operation, report: &Value) -> Option<Vec<Uuid>> {
-    let ids: Vec<_> = report["results"]
-        .as_array()?
-        .iter()
+    let mut paused = std::collections::BTreeSet::new();
+    if matches!(op, Operation::Sync) {
+        paused.extend(
+            report["data"]["paused"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(super::setup::uuid),
+        );
+    }
+    let mut ids = Vec::new();
+    for row in report["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|row| match (op, row["results"].as_array()) {
             (Operation::Restore, Some(members)) => members.as_slice(),
             _ => std::slice::from_ref(row),
         })
-        .filter(|row| match op {
-            Operation::Restore => {
-                row["prepared"] == false
-                    && matches!(
-                        row["decision"].as_str(),
-                        Some("paused" | "targetOrSourceChanged")
-                    )
-            }
-            _ => row["success"] == false,
-        })
-        .filter_map(|row| Uuid::parse_str(row["threadId"].as_str()?).ok())
-        .collect();
+    {
+        let Some(id) = super::setup::uuid(&row["threadId"]) else {
+            continue;
+        };
+        // Sync snapshots missing IDs before recovery. A successful preparation
+        // supersedes that observation, even when the next sync is still due.
+        let failed = row["success"] == false
+            || (row["prepared"] == false
+                && matches!(
+                    row["decision"].as_str(),
+                    Some("paused" | "targetOrSourceChanged")
+                ));
+        if failed || row["prepared"] == true {
+            paused.remove(&id);
+        }
+        if failed {
+            ids.push(id);
+        }
+    }
+    ids.extend(paused);
     (!ids.is_empty()).then_some(ids)
 }
 
@@ -227,4 +247,19 @@ fn restore_pending_requires_verified_failure() {
     assert_eq!(failed_members(Operation::Restore, &report), None);
     report["results"][0]["decision"] = json!("targetOrSourceChanged");
     assert_eq!(failed_members(Operation::Restore, &report), Some(vec![id]));
+}
+
+#[test]
+fn sync_pending_combines_verified_failures() {
+    let [publish, receive, missing, ready] = [(); 4].map(|_| Uuid::new_v4());
+    let report = json!({"data":{"paused":[receive,missing,ready,"invalid",Uuid::nil()]},"results":[
+        {"threadId":publish,"success":false},
+        {"threadId":receive,"prepared":false,"decision":"targetOrSourceChanged"},
+        {"threadId":ready,"prepared":true},
+        {"threadId":Uuid::new_v4(),"prepared":false,"decision":"unverified"}
+    ]});
+    assert_eq!(
+        failed_members(Operation::Sync, &report),
+        Some(vec![publish, receive, missing])
+    );
 }
