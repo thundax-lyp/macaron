@@ -4,6 +4,8 @@ use super::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) struct Batch {
+    #[cfg(target_os = "macos")]
+    guard: Option<crate::local::scan_guard::Guard>,
     manifests: RefCell<Vec<Rc<Manifest>>>,
 }
 
@@ -21,14 +23,24 @@ impl Manifest {
 }
 
 impl Batch {
-    pub(super) fn new(_root: &Path) -> Self {
+    pub(super) fn new(root: &Path) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = root;
         Self {
+            #[cfg(target_os = "macos")]
+            guard: crate::local::scan_guard::Guard::new(root),
             manifests: RefCell::default(),
         }
     }
+
     pub(super) fn scan(&self, root: &Path) -> Option<RepositoryScan> {
+        #[cfg(target_os = "macos")]
+        if let Some(scan) = self.guard.as_ref().and_then(|guard| guard.current(root)) {
+            return Some(scan);
+        }
         RepositoryScan::new(root).ok()
     }
+
     pub(super) fn manifest(
         &self,
         store: &Local,

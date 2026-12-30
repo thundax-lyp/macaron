@@ -179,7 +179,9 @@ pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
     scan(dir)
 }
 
-/// Only valid during one synchronous Local validation.
+/// A directory identity alone cannot establish that file permissions are
+/// unchanged. Reuse across calls requires a live guard covering every entry.
+#[derive(Clone)]
 pub(crate) struct RepositoryScan(Value);
 
 impl RepositoryScan {

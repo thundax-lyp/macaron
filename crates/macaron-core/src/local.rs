@@ -480,6 +480,8 @@ impl Storage for Local {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) mod checks;
+#[cfg(target_os = "macos")]
+pub(crate) mod scan_guard;
 
 /// Compare directory boundaries, including mixed drive and verbatim paths.
 pub fn overlap(a: &Path, b: &Path) -> bool {
