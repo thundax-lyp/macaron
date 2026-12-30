@@ -481,8 +481,14 @@ impl ProjectRestore<'_> {
             (self.root == local && config.get("git").is_none() && config.get("s3").is_none())
                 .then(|| Batch::new(self.root));
         let batch = batch.as_ref();
+        let mut unchanged = 0;
         for m in &s.members {
             let id = &m.thread;
+            if check.is_some_and(|guard| guard.returned.contains_key(id)) {
+                unchanged += 1;
+                results.push(json!({"threadId":id,"prepared":false,"decision":"unchanged"}));
+                continue;
+            }
             let mut result = json!({"threadId":id,"prepared":false});
             let item = self.item(&local, &v.snapshot, id);
             let mut decide = || -> Option<&'static str> {
@@ -578,7 +584,7 @@ impl ProjectRestore<'_> {
         {
             return None;
         }
-        let complete = actions.len() == results.len() && s.skipped == 0;
+        let complete = actions.len() + unchanged == results.len() && s.skipped == 0;
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,

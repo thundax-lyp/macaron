@@ -1159,3 +1159,159 @@ fn initial_images() {
     assert_eq!(request["input"].to_string().matches(png).count(), 1);
     assert_eq!(inherited[4]["content"][0]["text"], "B_PROBE");
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_union() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut ha, pa, sa) = Machine::new(&tmp.0.join("a"));
+    let (b, mut hb, pb, _) = Machine::new(&tmp.0.join("b"));
+    let mut expected = vec![];
+    for (i, (m, h, p)) in [(&a, &mut ha, &pa), (&b, &mut hb, &pb)]
+        .into_iter()
+        .enumerate()
+    {
+        for j in [0, 2] {
+            let id = scope::add(h, 10 + j * 10, &m.root, p);
+            turn(h, 14 + j * 10, &id, &format!("T{}", i + 1 + j as usize));
+            let history = rpc(
+                h,
+                15 + j * 10,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            expected.push((id, history["thread"]["turns"].clone()));
+        }
+    }
+    drop(hb);
+    a.confirm(&["sync", "--project", &sa], "original");
+    let sb = join(&b, &a.store, &pb);
+    let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+    for (m, other, s) in [(&b, &a, &sb), (&a, &b, &sa)] {
+        m.confirm(
+            &["setup", "--authorize-device", text(&list(other)["device"])],
+            "save",
+        );
+        let cmd = ["sync", "--project", s];
+        let permit = answer(&m.run(&cmd, 1), 0, "restore");
+        m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+        let result = m.confirm(&cmd, "original");
+        scope_fields(
+            &result["data"],
+            json!([list(other)["device"]]),
+            json!([]),
+            json!([list(&c)["device"]]),
+        );
+        let mut ids = std::collections::BTreeSet::new();
+        let mut h = m.start();
+        for (n, (id, turns)) in expected.iter().enumerate() {
+            let row = result["data"]["commonVersions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["threadId"] == *id)
+                .unwrap();
+            let tid = row
+                .get("targetThreadId")
+                .filter(|v| v.is_string())
+                .unwrap_or(id);
+            assert!(ids.insert((false, text(tid).to_owned())));
+            let actual = rpc(
+                &mut h,
+                100 + n as u64,
+                "thread/read",
+                json!({"threadId":tid,"includeTurns":true}),
+            );
+            assert_eq!(
+                actual["thread"]["projectId"],
+                if std::ptr::eq(m, &a) {
+                    pa.clone()
+                } else {
+                    pb.clone()
+                }
+            );
+            if tid == id {
+                assert_eq!(actual["thread"]["turns"], *turns);
+            } else {
+                verify_created(m, row);
+            }
+            let snapshot = text(&result["data"]["snapshotId"]);
+            let out = tmp.0.join(format!("{snapshot}-{n}"));
+            m.confirm(
+                &[
+                    "backup",
+                    "--thread",
+                    text(id),
+                    "--snapshot",
+                    snapshot,
+                    "--output",
+                    out.to_str().unwrap(),
+                    "--redaction",
+                    "original",
+                ],
+                "original",
+            );
+            let package = macaron_core::restore::single::inspect(&fs::read(out).unwrap()).unwrap();
+            let history = package.query(text(id)).unwrap();
+            let records = history["records"].as_array().unwrap();
+            assert_eq!(records.len(), 4);
+            for k in 0..4 {
+                let event = &records[k]["event"];
+                assert_eq!(event["turnId"], turns[k / 2]["id"]);
+                let source = &turns[k / 2]["items"][k % 2];
+                for key in ["id", "type", "content", "text"] {
+                    assert!(event["item"][key] == source[key], "item mismatch {k} {key}");
+                }
+            }
+        }
+        assert_eq!(
+            result["data"]["commonVersions"].as_array().unwrap().len(),
+            4
+        );
+        let members = || {
+            let mut all = m.host_threads();
+            let mut count = 0;
+            for entry in fs::read_dir(config(m)).unwrap().flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "created") {
+                    count += 1;
+                    all.insert((
+                        false,
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap(),
+                    ));
+                }
+            }
+            assert_eq!(count, 2);
+            all
+        };
+        assert_eq!(members(), ids);
+        assert_eq!(m.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+        assert_eq!(members(), ids);
+    }
+
+    let stable = files(&a.store);
+    for (m, s) in [(&b, &sb), (&a, &sa)] {
+        assert_eq!(
+            m.run(&["sync", "--project", s], 0)["data"]["baselineAdvanced"],
+            false
+        );
+        assert!(stable == files(&a.store));
+    }
+
+    let base = files(&config(&a).join("identity"));
+    turn(&mut ha, 90, &expected[0].0, "LOCAL_NEW_TURN");
+    drop(ha);
+    let paused = a.run(&["sync", "--project", &sa], 1);
+    assert_eq!(paused["data"]["reason"], "noCommonVersion");
+    assert!(stable == files(&a.store) && base == files(&config(&a).join("identity")));
+    let read = rpc(
+        &mut a.start(),
+        99,
+        "thread/read",
+        json!({"threadId":expected[0].0,"includeTurns":true}),
+    );
+    assert_eq!(
+        read["thread"]["turns"][2]["items"][0]["content"][0]["text"],
+        "LOCAL_NEW_TURN"
+    );
+}

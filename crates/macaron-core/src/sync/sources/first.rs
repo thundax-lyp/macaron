@@ -15,6 +15,8 @@ pub(crate) struct Check<'a> {
     pub(crate) binding: Value,
     source: &'a Path,
     peer: Option<(VersionRef, Snapshot)>,
+    pub(crate) returned: BTreeMap<String, [u8; 32]>,
+    prepared: BTreeMap<String, VersionRef>,
     tip: Option<VersionRef>,
     pub(crate) pin: Value,
 }
@@ -94,14 +96,26 @@ impl Check<'_> {
         self.current(dir)?;
         let deps = restore::dependencies::Index::load(dir)?;
         let mut linked = BTreeMap::new();
+        if !self.returned.is_empty() {
+            let current = observed(p)?;
+            for (id, digest) in &self.returned {
+                if current.get(id) != Some(digest) {
+                    return None;
+                }
+            }
+        }
         if let Some((v, s)) = &self.peer {
             for m in &s.members {
+                if self.returned.contains_key(&m.thread) {
+                    continue;
+                }
                 if !map.is_empty() && !deps.check(self.policy.dataset(), &m.thread)? {
                     continue;
                 }
                 if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     return None;
                 }
+                let v = self.prepared.get(&m.thread).unwrap_or(v);
                 let item = restore::Restore {
                     home: dir.parent()?,
                     host: self.source,
@@ -204,6 +218,7 @@ impl Sync<'_> {
         let mut client = connect(false)?;
         let mut data = live(&client, &dir, self.source, &policy, b)?;
         let mut missing = BTreeSet::new();
+        let mut published = BTreeMap::new();
         if let Some(c) = old {
             let snap = load(
                 &store,
@@ -214,6 +229,9 @@ impl Sync<'_> {
             if snap.skipped != 0 || snap.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
+            if !selected.is_empty() {
+                published.extend(index(&store, &snap)?);
+            }
             for m in snap.members {
                 if !data.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     missing.insert(m.thread);
@@ -221,6 +239,8 @@ impl Sync<'_> {
             }
         }
         let deps = restore::dependencies::Index::load(&dir)?;
+        let mut returned = BTreeMap::new();
+        let mut prepared = BTreeMap::new();
         let mut receive = vec![];
         let mut tip = None;
         let peer = if let Some(&id) = selected.first() {
@@ -233,6 +253,7 @@ impl Sync<'_> {
             if !d.pending_moves.is_empty() || s.skipped != 0 || s.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
+            let current = observed(&data)?;
             for (thread, seen) in index(&store, &s)? {
                 if seen.masked {
                     return Some(pause("queryOnly"));
@@ -252,13 +273,51 @@ impl Sync<'_> {
                     return Some(pause("mediaReview"));
                 }
                 if data.threads.iter().any(|h| h.metadata["id"] == thread) {
+                    let echo = published.get(&thread).and_then(|prior| {
+                        seen.digest?;
+                        let peer = s.members.iter().find(|m| m.thread == thread)?;
+                        returned_digest(&store, old?, peer, &v, prior, current.get(&thread)?)
+                    });
+                    if let Some(digest) = echo {
+                        returned.insert(thread, digest);
+                    }
                     continue;
                 }
                 if deps.check(policy.dataset(), &thread)? {
+                    // A newer project publication can still carry the exact member
+                    // we prepared. Keep the native handoff bound to its original version.
+                    if seen.digest.is_some() && old.is_some() && published.contains_key(&thread) {
+                        let identity = Local::open(dir.join("identity")).ok()?;
+                        let name = baseline(&dir, policy.dataset(), sync, &thread)?;
+                        if let Ok(head) = identity.read_ref(&name) {
+                            let raw = identity.get(&head.object).ok()?;
+                            let row: Value = decode(&raw).ok()?;
+                            if ObjectRef::seal(&raw).key() != head.object
+                                || row[0] != sync
+                                || row[1] != thread
+                            {
+                                return None;
+                            }
+                            if !row[4].is_null() && row[2] == json!(old?.versions.last()?) {
+                                let prev: VersionRef =
+                                    serde_json::from_value(row[4][0].clone()).ok()?;
+                                if prev != v && c.versions.contains(&prev) {
+                                    let snap =
+                                        load(&store, &c.scope(policy.dataset(), id), &prev).ok()?;
+                                    if original_digest(&store, &snap, &thread) == seen.digest {
+                                        prepared.insert(thread.clone(), prev);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     missing.remove(&thread);
                 } else if !missing.contains(&thread) {
                     receive.push(thread);
                 }
+            }
+            if returned.is_empty() || !receive.is_empty() || !missing.is_empty() {
+                prepared.clear();
             }
             Some((v, s))
         } else {
@@ -278,6 +337,8 @@ impl Sync<'_> {
             binding,
             source: self.source,
             tip,
+            prepared,
+            returned,
             peer,
             pin,
         };
@@ -335,9 +396,10 @@ impl Sync<'_> {
             return Some(r);
         }
         if check.peer.as_ref().is_some_and(|(_, s)| {
-            s.members
-                .iter()
-                .any(|m| data.threads.iter().any(|h| h.metadata["id"] == m.thread))
+            s.members.iter().any(|m| {
+                !check.returned.contains_key(&m.thread)
+                    && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
+            })
         }) {
             return Some(pause("noCommonVersion"));
         }
@@ -443,7 +505,9 @@ impl Sync<'_> {
             let peer = links
                 .get(id)
                 .zip(check.peer.as_ref())
-                .map(|(target, (version, _))| json!([version, target]));
+                .map(|(target, (version, _))| {
+                    json!([check.prepared.get(id).unwrap_or(version), target])
+                });
             let raw = bytes(&json!([sync, id, v, m.business, peer])).ok()?;
             let object = ObjectRef::seal(&raw).key();
             let prior = match identity.read_ref(&name) {
@@ -479,6 +543,69 @@ impl Sync<'_> {
         report["data"]["commonVersions"] = json!(rows);
         Some(report)
     }
+}
+
+// A peer may have republished our exact original alongside its own sessions.
+fn returned_digest(
+    store: &Local,
+    catalog: &Catalog,
+    peer: &Member,
+    v: &VersionRef,
+    prior: &Seen,
+    current: &[u8; 32],
+) -> Option<[u8; 32]> {
+    let thread = &peer.thread;
+    let mut info = peer.info.clone();
+    let turns = info.turns.as_mut()?;
+    if turns.is_empty() {
+        return None;
+    }
+    let snapshot = &turns.first()?.inherited.as_ref()?.snapshot;
+
+    let version = catalog.versions.iter().find(|v| &v.snapshot == snapshot)?;
+    for t in turns {
+        let origin = t.inherited.take()?;
+        if origin.dataset != version.dataset
+            || origin.device != version.device
+            || origin.snapshot != version.snapshot
+            || origin.thread != *thread
+            || origin.turn != t.id
+        {
+            return None;
+        }
+    }
+
+    let copy = crate::redaction::reopen(store, &peer.receipt, &source(thread, &v.snapshot)).ok()?;
+    let digest = signature(
+        &info,
+        copy.native_candidate()
+            .ok()?
+            .iter()
+            .map(|r| &r.event)
+            .collect(),
+    )?;
+    if prior.digest != Some(digest) || current != &digest {
+        return None;
+    }
+    let original = load(
+        store,
+        &catalog.scope(&version.dataset, version.device.parse().ok()?),
+        version,
+    )
+    .ok()?;
+    (original_digest(store, &original, thread)? == digest).then_some(digest)
+}
+
+fn original_digest(store: &Local, snap: &Snapshot, thread: &str) -> Option<[u8; 32]> {
+    let member = snap.members.iter().find(|m| m.thread == thread)?;
+    let copy =
+        crate::redaction::reopen(store, &member.receipt, &source(thread, &snap.snapshot)).ok()?;
+    let records = copy.native_candidate().ok()?;
+    member.original.as_ref()?.verified_media(records)?;
+    if records.iter().any(|r| !r.assets.is_empty()) {
+        return None;
+    }
+    signature(&member.info, records.iter().map(|r| &r.event).collect())
 }
 
 fn baseline(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
