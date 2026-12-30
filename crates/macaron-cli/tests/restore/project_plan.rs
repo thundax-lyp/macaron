@@ -185,7 +185,22 @@ fn project_plan() {
             .unwrap()
             .0;
         let alias = tmp.0.join("external-link");
-        for link in [true, false] {
+        // Losing only the message projection degrades history without
+        // changing the selected receipt, raw segments or snapshot.
+        let index = before
+            .values()
+            .filter_map(|bytes| serde_json::from_slice::<macaron_core::segments::Index>(bytes).ok())
+            .find(|index| index.source.thread == damaged)
+            .unwrap();
+        let projection = before
+            .iter()
+            .find(|(_, bytes)| {
+                json!(macaron_core::objects::ObjectRef::seal(bytes))
+                    == index.parts[0].messages["object"]
+            })
+            .unwrap()
+            .0;
+        for path in [unrelated, projection, object] {
             let question = restore
                 .execute::<StdioServer>(&[], false, || panic!("unexpected preview RPC"))
                 .unwrap();
@@ -194,18 +209,21 @@ fn project_plan() {
             let result = restore.execute(&[(token, "restore")], false, || {
                 let host = StdioServer::spawn(&b.program, &b.host).unwrap();
                 let client = Client::connect_restore(host).unwrap();
-                if link {
+                if path == unrelated {
                     fs::hard_link(unrelated, &alias).unwrap();
-                } else {
-                    fs::remove_file(object).unwrap();
+                } else if !connected {
+                    fs::remove_file(path).unwrap();
                 }
                 connected = true;
                 Some(client)
             });
             assert!(connected && result.is_none());
             assert_eq!(files_for_intent(&b.home), intents);
-            if link {
+            if path == unrelated {
                 fs::remove_file(&alias).unwrap();
+            } else if path == projection {
+                fs::write(path, &before[path]).unwrap();
+                mode(path, 0o600);
             }
         }
     }

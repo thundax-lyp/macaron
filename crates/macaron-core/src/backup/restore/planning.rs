@@ -175,7 +175,7 @@ impl Restore<'_> {
             return (live.pin == plan.pin && live.mapping == plan.mapping).then_some(());
         }
         let live = self.inputs(dir, include, batch)?;
-        if live.mapping != plan.mapping {
+        if !live.v.data.degraded().is_empty() || live.mapping != plan.mapping {
             return None;
         }
         // Reopen the receipt after checking the target. Never carry a grant
@@ -186,7 +186,8 @@ impl Restore<'_> {
             live.scan.as_ref(),
             batch,
         )?;
-        (end.selection == live.v.selection
+        (end.data.degraded().is_empty()
+            && end.selection == live.v.selection
             && end.head == live.v.head
             && live.pin(self.from_default)?.1 == plan.pin)
             .then_some(())
