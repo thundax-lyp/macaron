@@ -137,6 +137,10 @@ fn local_rebind() {
         .unwrap();
     let map = dir.join(format!("{logical}.map"));
     let original = fs::read(&map).unwrap();
+    // A truncated stage from another registration is never an authoritative proof.
+    let stage = dir.join(format!(".repair-{}", Uuid::new_v4()));
+    macaron_core::local::create_file(&stage).unwrap();
+    assert_eq!(cli("inspect", &["--thread", logical])["success"], true);
     assert!(!fs::read_to_string(dir.join(format!("{logical}.proof")))
         .unwrap()
         .contains("CANARY"));
@@ -169,6 +173,31 @@ fn local_rebind() {
         cli("repair", &["--register", "--thread", id])["success"],
         false
     );
+    fs::remove_file(&map).unwrap();
+    let client = macaron_core::provider::Client::connect_capture(Disconnect(
+        StdioServer::spawn(&program, &host).unwrap(),
+        map.clone(),
+    ))
+    .unwrap();
+    let answer = format!("{token}=rebind");
+    let report = macaron_core::restore::repair::Repair {
+        home: &home,
+        host: &host,
+        project,
+        thread: None,
+        register: false,
+        inspect: false,
+        dry: false,
+        answers: &[&answer],
+    }
+    .run(&client)
+    .unwrap();
+    drop(client);
+    assert_eq!(report["success"], false);
+    assert_eq!(report["data"]["results"][0]["status"], "savedUnverified");
+    assert_eq!(fs::read(&map).unwrap(), original);
+    assert_eq!(inspect()["data"]["results"][0]["targetThreadId"], id);
+    assert_eq!(read(), before);
     fs::remove_file(&map).unwrap();
     let wrong = json!({"target":Uuid::new_v4(),"proof":"wrong"}).to_string();
     let write = |value: &str| {
@@ -221,4 +250,27 @@ fn local_rebind() {
     assert_eq!(fs::read_to_string(&map).unwrap(), stale);
     assert_eq!(read(), before);
     fs::remove_dir_all(base).unwrap();
+}
+
+// Drop the first outbound RPC after atomic map publication.
+struct Disconnect(StdioServer, PathBuf);
+impl Transport for Disconnect {
+    fn local_capture(&self) -> bool {
+        true
+    }
+    fn send(&mut self, frame: Value) -> std::io::Result<()> {
+        if self.1.exists() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.0.send(frame)
+    }
+    fn receive(&mut self) -> std::io::Result<Value> {
+        self.0.receive()
+    }
+    fn take_frame(&mut self) -> Option<String> {
+        self.0.take_frame()
+    }
+    fn close(&mut self) {
+        self.0.close()
+    }
 }

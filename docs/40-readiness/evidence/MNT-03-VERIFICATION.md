@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份 | 部分实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) | Linux、复杂依赖及已有 Restore 回执未覆盖 |
+| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份 | 部分实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) | Linux、复杂依赖及已有 Restore 回执未覆盖 |
 
 <a id="evidence-mnt-03-02"></a>
 
@@ -16,7 +16,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 部分实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) | 活动写入、权限受限、已知删除、复制标记和跨项目对照待补 |
+| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 部分实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) | 活动写入、权限受限、已知删除、复制标记和跨项目对照待补 |
 
 <a id="local-repair"></a>
 
@@ -48,3 +48,20 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 #### 工程检查
 
 根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 的工作区主测试汇总 281 通过、0 失败、128 忽略。另有 publication 子进程 1 通过，预提交专项 access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过。零测试为 CLI main、Web Server lib 及四个包的 Doc-tests。pnpm test:extended repair::local_rebind 在 Release 实测 1 通过、0 失败，CLI SHA-256 为 ee93e1532571a24175efa6dded0d260b5bd5616f83ebfdd96cd1607805ed51ce。其余忽略用例未全量补跑。
+
+<a id="local-repair-2"></a>
+
+### 2026-12-30 第二轮 暂存隔离和写后复验
+
+第一轮自审覆盖 42912c97df96ad2747a01d121fb05c120030e528 至 06ad9d29d5d7b01d8fab1ff22ff46839844e1f9a 全部差异、调用方和证据。隔离 CLI 自审返回 401，按授权使用只读子代理。两项 P2 均返修。生产 369、测试 275 非空新增或修改行，按登记和复验授权将总预算从 620 调至 644 行。与第一轮相同的基线加本轮全部 crates 差异，SHA-256 为 f550fdfe7f6ac1dacf9f012296795c5e06630e3d53ef0f7f422dfdd8a26fd99f。
+
+沿用[首轮](#local-repair)环境、样本、命令和限制。凭据也改用同目录暂存和原子发布。仅在发布后本地读回且重新查询宿主、核实候选和版本时返回 saved。新增两项断言，见[同一专项](../../../crates/macaron-cli/tests/projects/repair.rs)。
+
+| 断言 | 故障位置与预期 | 实测和独立对照 |
+|---|---|---|
+| E | 模拟其他登记发布前中断，留下零字节临时文件，不影响有效登记 | 独立 CLI 进程 inspect 退出 0，原登记可复核。只模拟残留状态，未实际耗尽磁盘或杀进程 |
+| F | 用正式 CLI 建立登记，移除 map。Core 通过官方 stdio 执行原计划，测试传输层在映射出现后中断首次出站 RPC | 返回 success=false、savedUnverified。落盘映射与原件逐字节一致。重新启动 CLI inspect 返回原目标 N，另启官方服务核对活动 1 条及原轮次未变，未自动重放 |
+
+新增故障断言 Debug 1 通过。首次 check:rust 因 needless_borrows_for_generic_args 未通过，移除 rename 的多余借用后重跑。
+
+最终 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 主测试 281 通过、0 失败、128 忽略，另有子进程 1 通过、预提交专项 1 通过，六个零测试目标同首轮。pnpm test:extended repair::local_rebind 复跑 A 至 F，Release 1 通过，0 失败。CLI SHA-256 为 fed00ed90f9b32d338c5c213548bb58b30ac39ea9ea9b77b8798238fb14b0a30。此次仅注入写后失联，未模拟提交瞬间外部原生进程同时改写。

@@ -186,6 +186,7 @@ impl Repair<'_> {
         }
         for (index, record, action) in pending {
             if let Some(saved) = self.apply(c, &dir, &record, &action) {
+                ok &= saved["status"] == "saved";
                 results[index] = saved
             } else {
                 ok = false;
@@ -288,24 +289,33 @@ impl Repair<'_> {
         }
         if self.register {
             proof["logical"] = json!(Uuid::new_v4());
-            persist(
-                &dir.join(format!("{}.proof", proof["logical"].as_str()?)),
-                &proof,
-            )?;
+            let path = dir.join(format!("{}.proof", proof["logical"].as_str()?));
+            absent(&path).ok()?.then_some(())?;
+            publish(dir, &path, &proof)?;
         }
         let path = dir.join(format!("{}.map", proof["logical"].as_str()?));
         let value = json!({"target":id,"proof":digest(proof.clone())});
-        let tmp = dir.join(format!(".repair-{}", Uuid::new_v4()));
-        persist(&tmp, &value)?;
-        #[cfg(windows)]
-        crate::local::ntfs::replace(&tmp, &path).ok()?;
-        #[cfg(unix)]
-        {
-            std::fs::rename(tmp, &path).ok()?;
-            File::open(dir).ok()?.sync_all().ok()?;
+        publish(dir, &path, &value)?;
+        let mut result =
+            json!({"status":"saved","logicalThreadId":proof["logical"],"targetThreadId":id});
+        let logical = proof.as_object_mut()?.remove("logical")?;
+        if self.observe(c, id, false).as_ref() != Some(&proof) {
+            result = json!({"status":"savedUnverified","logicalThreadId":logical,
+            "reason":"映射已写入，但宿主复验失败。请先 inspect 核对，不要重放确认。"});
         }
-        (read_setup(&path).ok()? == value).then(
-            || json!({"status":"saved","logicalThreadId":proof["logical"],"targetThreadId":id}),
-        )
+        Some(result)
     }
+}
+
+fn publish(dir: &Path, path: &Path, value: &Value) -> Option<()> {
+    let tmp = dir.join(format!(".repair-{}", Uuid::new_v4()));
+    persist(&tmp, value)?;
+    #[cfg(windows)]
+    crate::local::ntfs::replace(&tmp, path).ok()?;
+    #[cfg(unix)]
+    {
+        std::fs::rename(tmp, path).ok()?;
+        File::open(dir).ok()?.sync_all().ok()?;
+    }
+    (read_setup(path).ok()? == *value).then_some(())
 }

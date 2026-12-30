@@ -12,7 +12,7 @@
 
 1. 首次运行 `macaron repair --project P --register --thread N --dry-run`，N 为已知原生 ID。核对 data.actions 的目标、版本摘要和风险后，移除 --dry-run，追加 `--confirm ID=register`。仅此操作分配本机逻辑 ID，保存独立凭据与映射。不能传入自选逻辑 ID。
 2. `macaron inspect --project P [--thread L]` 按本机逻辑 ID L 复验已登记映射。当前不支持分页。只在映射及原生目标均可核实时返回 verified 和 targetThreadId。
-3. 映射缺失或同目标校验失效时，运行 `macaron repair --project P [--thread L] --dry-run`。逐项核对，保留业务参数，移除 --dry-run 后追加 `--confirm ID=rebind`。可重复答复不同事项。登记、修复均可用 `--confirm ID=cancel` 暂缓。无登记、待答或未核实退出 1，成功预览、明确取消及完成退出 0。未核实先复查，不自动重试。
+3. 映射缺失或同目标校验失效时，运行 `macaron repair --project P [--thread L] --dry-run`。逐项核对，保留业务参数，移除 --dry-run 后追加 `--confirm ID=rebind`。可重复答复不同事项。登记、修复均可用 `--confirm ID=cancel` 暂缓。无登记、待答或未核实退出 1，成功预览、明确取消及完成退出 0。savedUnverified 表示本机映射已写入但宿主复验失败，退出 1。先 inspect 复查，不自动重试。
 
 Local 使用 `macaron setup --storage local --path <directory>`。仓库和导出包以明文存储，用户负责保密。
 
