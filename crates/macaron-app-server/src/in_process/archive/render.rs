@@ -23,11 +23,22 @@ pub(super) fn render(
     if matches!(req.command, "thread search" | "thread occurrences") {
         return macaron_core::query::search(&history::query(req), view, c, device, epoch);
     }
-    if req.command != "thread read" {
-        return history::page(req, view, sync, &device.to_string(), epoch);
+    let dataset = c["dataset"].as_str()?;
+    let matches = |key, expected: &str| req.options.get(key).is_none_or(|ids| ids == &[expected]);
+    if !matches("dataset", dataset)
+        || !matches("project", sync)
+        || !matches("from", &device.to_string())
+    {
+        return None;
     }
-    let opened = history::open(view, thread, snapshot)?;
-    detail(opened, thread, snapshot, sync, device)
+    let mut report = if req.command == "thread read" {
+        let opened = history::open(view, thread, snapshot)?;
+        detail(opened, thread, snapshot, sync, device)?
+    } else {
+        history::page(req, view, sync, &device.to_string(), epoch)?
+    };
+    report["data"]["datasetId"] = json!(dataset);
+    Some(report)
 }
 pub(super) fn detail(
     opened: macaron_core::repository::published::History,

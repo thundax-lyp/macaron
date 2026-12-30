@@ -15,6 +15,9 @@ pub(super) fn execute(
             "json" | "non-interactive" => (),
             "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
+            "dataset" | "project" | "from"
+                if matches!(req.command, "thread read" | "thread turns" | "thread items")
+                    && !req.options.contains_key("replica") => {}
             "project" | "from" if req.command == "thread search" => (),
             "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),

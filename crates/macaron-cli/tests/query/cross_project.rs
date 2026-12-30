@@ -241,7 +241,23 @@ fn archived_sources() {
     let limited = b.run(&[&search[..], &["--project", &y]].concat(), 0);
     assert_eq!(limited["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!limited.to_string().contains(&x));
-    assert_eq!(b.run(&denied, 0)["data"]["threadId"], other);
+    let mut located_read = denied.to_vec();
+    located_read.extend([
+        "--dataset",
+        policy.dataset(),
+        "--project",
+        &y,
+        "--from",
+        uuid,
+        "--revision",
+        text(&second),
+    ]);
+    let delivered = b.run(&located_read, 0);
+    assert_eq!(delivered["data"]["threadId"], other);
+    assert_eq!(delivered["data"]["datasetId"], policy.dataset());
+    let mut wrong_project = located_read.clone();
+    wrong_project[8] = &x;
+    assert!(b.run(&wrong_project, 1).get("data").is_none());
     assert_eq!(
         b.run(
             &[&search[..], &["--project", &x, "--project", &y]].concat(),
@@ -261,7 +277,25 @@ fn archived_sources() {
         if has_new {
             assert!(text(&hits["data"]["items"][0]["snippet"]).contains("CROSS_NEW"))
         }
-        let turns = b.run(&["thread", "turns", text(&t), "--snapshot", text(snap)], 0);
+        let locator = [
+            "--dataset",
+            policy.dataset(),
+            "--project",
+            &x,
+            "--from",
+            uuid,
+            "--revision",
+            text(snap),
+        ];
+        let turns = b.run(
+            &[
+                &["thread", "turns", text(&t), "--snapshot", text(snap)][..],
+                &locator,
+            ]
+            .concat(),
+            0,
+        );
+        assert_eq!(turns["data"]["datasetId"], policy.dataset());
         assert_eq!(turns.to_string().contains(text(&tid2)), has_new);
         for (turn_id, expected_png) in [(&tid, png), (&tid2, png2)] {
             let args = [
@@ -288,10 +322,12 @@ fn archived_sources() {
             let mut truncated = false;
             loop {
                 let mut cmd = args.to_vec();
+                cmd.extend(locator);
                 if let Some(token) = cursor.as_str() {
                     cmd.extend(["--cursor", token]);
                 }
                 let r = b.run(&cmd, 0);
+                assert_eq!(r["data"]["datasetId"], policy.dataset());
                 let item = &r["data"]["items"][0];
                 content.push_str(text(&item["content"]));
                 located |= item["assets"].to_string().contains(&digest);
@@ -311,7 +347,7 @@ fn archived_sources() {
     assert!(before == files(&a.store));
     assert!(!b.host.exists());
     b.confirm(&["setup", "--revoke-device", uuid], "save");
-    for cmd in [&search[..], &more, &denied] {
+    for cmd in [&search[..], &more, &denied, &located_read] {
         assert!(b.run(cmd, 1).get("data").is_none())
     }
     assert_eq!(w.call("thread/search", next.clone()), false);
@@ -329,6 +365,7 @@ fn archived_sources() {
     let narrowed = w.call("thread/search", params);
     assert_eq!(narrowed["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!narrowed.to_string().contains(&y));
+    assert!(b.run(&located_read, 1).get("data").is_none());
     assert!(b.run(&denied, 1).get("data").is_none());
     assert!(before == files(&a.store));
     w.finish();

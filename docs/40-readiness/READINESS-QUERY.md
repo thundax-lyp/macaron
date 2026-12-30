@@ -72,7 +72,7 @@
 | <a id="qry-04-01"></a>[QRY-04-01](../10-requirements/REQ-QUERY.md#qry-04-01) 授予本机阅读 | 正常 | RPC | [TEST-28](#test-28) | [项目阅读许可](evidence/QRY-03-VERIFICATION.md#30-2026-12-28-双项目断源与撤权) | — |
 | <a id="qry-04-02"></a>[QRY-04-02](../10-requirements/REQ-QUERY.md#qry-04-02) 授权 AI 取数 | 正常 | 宿主 | [TEST-28](#test-28) | [旧 QRY-04-03](evidence/QRY-04-VERIFICATION.md#sample-qry-04-03) | — |
 | <a id="qry-04-03"></a>[QRY-04-03](../10-requirements/REQ-QUERY.md#qry-04-03) 解析交付记录 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
-| <a id="qry-04-04"></a>[QRY-04-04](../10-requirements/REQ-QUERY.md#qry-04-04) 定位原记录 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
+| <a id="qry-04-04"></a>[QRY-04-04](../10-requirements/REQ-QUERY.md#qry-04-04) 定位原记录 | 正常 | CLI | [TEST-28](#test-28) | [QRY-04-04 来源与位置回查](evidence/QRY-04-VERIFICATION.md#record-locator) | — |
 | <a id="qry-04-05"></a>[QRY-04-05](../10-requirements/REQ-QUERY.md#qry-04-05) 识别共同历史 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
 | <a id="qry-04-06"></a>[QRY-04-06](../10-requirements/REQ-QUERY.md#qry-04-06) 集合交付完整 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
 | <a id="qry-04-07"></a>[QRY-04-07](../10-requirements/REQ-QUERY.md#qry-04-07) 隔离历史指令 | 底线 | 宿主 | [TEST-28](#test-28) | 待补 | — |

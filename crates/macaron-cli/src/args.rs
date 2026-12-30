@@ -23,11 +23,11 @@ const TREE: &[Leaf] = &[
     ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
-    ("thread read", "<thread-id>", "source snapshot replica from revision"),
+    ("thread read", "<thread-id>", "dataset project source snapshot replica from revision"),
     ("thread search", "<text>", "source snapshot from project since until limit cursor"),
     ("thread occurrences", "<thread-id> <text>", "source snapshot from revision since until limit cursor"),
-    ("thread turns", "<thread-id>", "source snapshot from revision since until limit cursor"),
-    ("thread items", "<thread-id> <turn-id>", "source snapshot from revision asset limit cursor"),
+    ("thread turns", "<thread-id>", "dataset project source snapshot from revision since until limit cursor"),
+    ("thread items", "<thread-id> <turn-id>", "dataset project source snapshot from revision asset limit cursor"),
 ];
 
 fn valid(s: &str) -> bool {
@@ -135,11 +135,24 @@ fn consistent(req: &Request<'_>) -> bool {
     {
         return false;
     }
+    let locate = matches!(req.command, "thread read" | "thread turns" | "thread items")
+        && has("snapshot")
+        && !has("replica");
+    if matches!(req.command, "thread read" | "thread turns" | "thread items")
+        && (has("dataset") || has("project") || has("from"))
+        && (!locate
+            || opts.get("project").is_some_and(|v| v.len() != 1)
+            || opts
+                .get("from")
+                .is_some_and(|v| v.len() != 1 || !uuid(v[0])))
+    {
+        return false;
+    }
     if !exclusive("project thread")
         || has("replica")
             && !has("snapshot")
             && (req.command != "restore" || has("thread") || has("source"))
-        || !exclusive("source snapshot from")
+        || !exclusive("source snapshot from") && !(locate && !has("source"))
         || (has("confirm") && (has("dry-run") || has("non-interactive")))
         || (has("asset") && (has("cursor") || has("limit")))
     {
@@ -402,11 +415,11 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
-            "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权单项目 Local：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
+            "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(any(unix, windows))]
-            "thread turns" => "已授权单项目 Local：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
+            "thread turns" => "已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(any(unix, windows))]
-            "thread items" => "已授权单项目 Local：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
+            "thread items" => "已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };
         println!("    {capability}");
