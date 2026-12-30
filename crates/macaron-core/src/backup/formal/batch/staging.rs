@@ -19,7 +19,7 @@ impl Context<'_> {
             .map(|m| reindex(store, m, change.snapshot))
             .collect::<Option<Vec<_>>>()?;
         let (_, v, c, root) = stage_project(store, &req, change.prepared, false, carry).ok()?;
-        publication::stage_marker(store, &c, &v, root)?;
+        publication::stage_marker(store, &c, &v, root).ok()?;
         let scope = c.scope(dataset, device);
         let written = load(store, &scope, &v).ok()?;
         verify_members(store, &v, &written.members, |m, masked| {

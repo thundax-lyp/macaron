@@ -314,6 +314,7 @@ pub(crate) fn project_member<T: Transport>(
     client: &Client<T>,
     version: &VersionRef,
     project: &mut Project,
+    field_target: Option<&str>,
 ) -> Option<String> {
     let dir = item.home.join(".macaron");
     let p = item.plan(&dir, false)?;
@@ -345,11 +346,32 @@ pub(crate) fn project_member<T: Transport>(
         return None;
     }
     let link = succession::receipt(&path, &saved, true, &p.key, item.replica.snapshot)?;
-    single::reuse(client, &link, &p.project, &p.cwd, json!({}))?;
+    let id = NativeThreadId(link[0].as_str()?.into());
+    let association = recovery::Link {
+        id: &id,
+        key: link[1].as_str()?,
+        payload: link[2].as_str()?.into(),
+    };
+    let archived = association.sync_archive(client)?;
+    let read = client.read(&id).ok()?;
+    if !recovery::same_target(&read["thread"], &id, &p.project, &p.cwd, false) {
+        return None;
+    }
     let target = link[0].as_str()?;
-    let mut history = client.history(&p.project, target, false, None, None).ok()?;
+    let mut history = if field_target.is_some() {
+        // The project scan already verified both pagination directions. A
+        // continued target must be positively listed, even when archived.
+        let pos = project.threads.iter().position(|h| {
+            h.metadata["id"] == target && h.archived == Some(archived) && !h.turns.is_empty()
+        })?;
+        project.threads.remove(pos)
+    } else {
+        client.history(&p.project, target, false, None, None).ok()?
+    };
     // A prepared zero-turn target starts unnamed. Never hide a local rename.
-    if !history.turns.is_empty()
+    if field_target.is_some_and(|t| t != target)
+        || (field_target.is_none()
+            && (!history.turns.is_empty() || read["thread"]["turns"] != json!([])))
         || target == thread
         || !history.metadata["name"].is_null()
         || !history.metadata["title"].is_null()
@@ -360,11 +382,19 @@ pub(crate) fn project_member<T: Transport>(
     if v.selection != p.selection {
         return None;
     }
-    project.threads.retain(|h| h.metadata["id"] != target);
+
     history.metadata["id"] = json!(thread);
     history.metadata["name"] = json!(v.member.info.name);
     history.metadata["title"] = json!(v.member.info.title);
-    history.archived = v.member.info.archived;
+    if project
+        .threads
+        .iter()
+        .any(|h| h.metadata["id"] == target && h.archived != Some(archived))
+    {
+        return None;
+    }
+    project.threads.retain(|h| h.metadata["id"] != target);
+    history.archived = Some(archived);
     let media = complete_media(&item.replica, &dir, &v)?;
     if messages(&v, &media, true)? != p.items {
         return None;

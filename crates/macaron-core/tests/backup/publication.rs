@@ -13,6 +13,7 @@ fn failure_race_and_lost_ack() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     let failed = save(&mut store, request(&d, Some(1)), "broken");
@@ -58,6 +59,7 @@ fn retry_first_publication() {
         heads: Default::default(),
         puts: 0,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     assert_eq!(
@@ -123,6 +125,7 @@ fn first_race_and_unknown() {
         heads: Default::default(),
         puts: 4,
         swaps: 0,
+        full_marker: false,
         deny_cas: false,
     };
     let loser = publish(
@@ -160,6 +163,7 @@ fn denied_after_first_seal_preserves_unpublished_catalog() {
         heads: Default::default(),
         puts: 4,
         swaps: 0,
+        full_marker: false,
         deny_cas: true,
     };
     let req = request(&d, None);
@@ -190,4 +194,54 @@ fn denied_after_first_seal_preserves_unpublished_catalog() {
         Error::Storage(Fault::Conflict)
     );
     assert_eq!(before, dir.files());
+}
+
+#[test]
+fn quota_before_single_project_marker() {
+    let (home, dir) = (Dir::new(), Dir::new());
+    let d = home.device();
+    let s = scope(d.source().id());
+    let publish = |store: &mut dyn ObjectStore, expected, tail: &str| {
+        let p = project(tail);
+        let id = preview(store, request(&d, expected), &p).id.unwrap();
+        let Review::Ready(handle) = review_local(
+            store,
+            request(&d, expected),
+            &p,
+            &mut Library(true),
+            |_| true,
+            None,
+            Action::Answer(&[(&id, "mask")]),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        handle.commit()
+    };
+    let old = publish(&mut dir.open(), None, "").unwrap().version.unwrap();
+    let mut full = Inject {
+        inner: dir.open(),
+        gets: Default::default(),
+        heads: Default::default(),
+        puts: 4,
+        swaps: 0,
+        deny_cas: false,
+        full_marker: true,
+    };
+    assert_eq!(
+        publish(&mut full, Some(1), "next").unwrap_err(),
+        Error::Storage(Fault::Capacity)
+    );
+    assert_eq!(full.swaps, 0);
+    assert_eq!(
+        versions(&dir.open(), &s).unwrap(),
+        std::slice::from_ref(&old)
+    );
+    verify(&dir, &s, &old, "");
+    let next = publish(&mut dir.open(), Some(1), "next")
+        .unwrap()
+        .version
+        .unwrap();
+    assert_eq!(versions(&dir.open(), &s).unwrap(), [old, next.clone()]);
+    verify(&dir, &s, &next, "next");
 }

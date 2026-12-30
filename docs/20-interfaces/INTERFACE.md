@@ -93,6 +93,8 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 ### 正式 Local 项目范围
 
+正式备份可在私有的 `~/.macaron/limits-<数据集 UUID>.json` 记录已知上限，例如 `{"fileBytes":4194304,"repositoryBytes":1073741824}`。Unix 文件权限为 0600。字段可省略，按非负整数字节计，等于上限可写。发布时在写锁内核对单文件长度和替换后的仓库文件总长度，包括以前留下的候选对象。目录元数据和临时写入另占空间。返回的 `data.storageLimits` 中，未配置的上限和无法确认的可用额度 `availableBytes` 为 null。配置无法核实时暂停。超限后按错误中的对象名检查仓库，确认未发布后再释放空间或缩小范围重试。回执未知时先核实原批次，禁止直接重发。首次批次写满且缺少可信暂存记录或已经进入提交阶段时，保留仓库和日志，按 data.batchId 核对设备引用、批次和发布回执。只凭缺少引用无法证明发布从未发生。已有有效版本时，发布日志明确记录失败或拒绝后，仅清理本轮新建且内容仍匹配的候选完成标记。结果未知时保留标记。
+
 - `backup` 每次解析当前配置绑定的本机项目及确证无归属的会话。新增项目须先完成本机绑定。`backup --project A --project B` 按同步 ID 固定选择，重复 ID 只处理一次。保留 ID `default` 专指 Default，原生同名项目仍用自己的同步 ID。空值、未知 ID 或混入 all 均拒绝。Git、S3、预置配置和数据 RPC 仍限原有单项目路径。
 - 批次预览用 `--dry-run`，不提供写入许可。正式请求核对 data.scope、projectVersions、selected、gaps、遮盖策略和未检查项后，原命令追加 `--confirm <id>=mask` 或显式原文策略对应的 original。取消或暂缓用 cancel、defer。范围变化需新确认。data.batchId 定位已提交批次，versions 只列变化项目，单个 snapshot 用于按版本读取。无变化不新建版本。覆盖未知或漏项不推断删除，独立项目可能已发布，退出 1 时核对 published 和 gaps。首次批次准备中断后，核实未进入提交阶段才可重新确认，旧确认不可复用。重新确认按当前项目范围执行，可以从动态全部改为只选一个普通项目，首项目增减不要求恢复原排序。旧项目失联的成员暂停移动，独立更新可发布。结果不明时暂停。
 - `project archive default` 和 `project unarchive default` 也接受普通项目同步 ID。先完整备份，状态变更时按提示确认 archive 或 unarchive。若当前完整原文含本地图片，预览和确认均须逐路径重复传入 `--allow-image <绝对路径>`，不继承备份或上次归档授权。仅核对该项目当前原文索引内的同一资源。缺少、额外、变更或无法核实均暂停，不自动升级遮盖版。已由双侧移动确认移空的项目也能变更归档状态。预览 selected 和 members 均为 0，仅发布该项目状态版本。重复设置同一状态不发布。仅枚举为空、未备份或缺少移空证明时拒绝。源项目、原生会话及目录不变。归档项目在恢复时默认列为跳过，`--include-archived` 只影响本次恢复。归档前已获许可的指定版本可继续用 `thread read --replica` 阅读，仍须通过绑定、成员与版本校验，撤销后不可读。
@@ -163,6 +165,8 @@ CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选
 1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。首次同步遇到本机备份中缺失的会话，先处理普通新增项。再次运行时，若来源可核实为该会话的同版回流且尚无共同记录，data.recoverThreadId 标明本次单独询问的缺项。核对该 ID、来源设备和 data.snapshotId 后用本次问题的 `--confirm <id>=restore` 补回，用 `--confirm <id>=cancel` 取消，或用 `--confirm <id>=defer` 暂缓。暂缓退出 1，该项 decision 为 deferred，仍列入 data.paused，不创建目标、不发布、不推进基线。再次同步重新核对本机与来源，旧确认失效。多个缺项可用 `sync --project <本机同步ID> --recover-thread <缺项ID>` 单独预览并在该命令后追加本次答复。指定项不符合条件或仍有普通新增项时暂停，先重新运行不指定缺项的同步。来源续写后查新 snapshotId，未经同版核实不提供补回。准备成功后仍需再次同步，验证目标和发布版本后才登记共同记录。
 2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。
 3. 核对 data.commonVersions 的逻辑会话、快照和目标 ID。baselineAdvanced 表示本次是否推进本设备记录。复用同版无需再发布。只读预演在本机共同版本、仍获准的来源和未续写目标均可核实时识别已引入项。用相同本机项目与来源复查。此入口不裁决删除、不合并续写分叉。
+
+已建立共同版本的原生会话可经同一 Sync 入口同步归档状态。来源先确认原文发布。对端收到 archiveConfirmation 时，核对逻辑会话和本机目标，用本轮 `--confirm <id>=archive` 或 `--confirm <id>=unarchive` 单独确认，取消选 cancel。仅写入这一条会话。archiveVerified 表示新连接已读回目标状态，archiveBaselineAdvanced 表示该字段记录已推进。此时退出 1，按 next 重新执行 Sync 核对发布或剩余差异。baselineAdvanced 仍指整体共同记录。目标变化或回执不明时重新核对，不重放旧确认。该操作不改变项目归档或选择，不接收追加消息。
 
 ### Local 数据会话 v1
 
@@ -462,7 +466,7 @@ macaron restore --source "$FILE" --json
 macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 ```
 
-两次未确认命令分别退出 1，从各自 confirmations 取 id，五分钟内在同一目录确认。预览核对消息数、风险计数与摘要。明文包只交给可信目标，摘要需与独立可信来源比对，包内校验不能证明来源。导出不覆盖已有文件。导入在当前工作目录创建新线程，通过官方 RPC 注入上下文并重新连接读回线程。contextPrepared 表示目标可定位，nativeHistory=false 表示不重建界面旧回合。命令不会发送续聊请求。固定 HOME 下以目标 CODEX_HOME 和包摘要去重，回执在 HOME/.macaron-imports。若写入中断留下空回执，停止自动重试并核对目标，不自行删除回执或换目录重试。本入口不处理项目映射和增量同步。
+两次未确认命令分别退出 1，从各自 confirmations 取 id，五分钟内在同一目录确认。预览核对消息数、风险计数与摘要。明文包只交给可信目标，摘要需与独立可信来源比对，包内校验不能证明来源。两类独立包均限 4194304 字节。在同目录写完、同步并读回核验后才发布，导出不覆盖已有文件。空间不足时旧包仍可用，释放空间后使用未占用的路径重试。导入在当前工作目录创建新线程，通过官方 RPC 注入上下文并重新连接读回线程。contextPrepared 表示目标可定位，nativeHistory=false 表示不重建界面旧回合。命令不会发送续聊请求。固定 HOME 下以目标 CODEX_HOME 和包摘要去重，回执在 HOME/.macaron-imports。若写入中断留下空回执，停止自动重试并核对目标，不自行删除回执或换目录重试。本入口不处理项目映射和增量同步。
 
 分页使用 `--limit <n>`（默认 20，范围 1～100）和 `--cursor <opaque>`。列表按稳定顺序读取，翻页保留查询条件。时间范围见下文。
 

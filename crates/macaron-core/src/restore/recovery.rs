@@ -69,20 +69,39 @@ impl Link<'_> {
             _ => None,
         }
     }
+    pub(super) fn sync_archive<T: Transport>(&self, c: &Client<T>) -> Option<bool> {
+        let owners = self.owners(c)?;
+        let [one] = owners.as_slice() else {
+            return None;
+        };
+        let local = attachments(c, &self.id.0)?;
+        let mut links = local.iter().filter(|a| a["attachmentType"] == KIND);
+        if one["threadId"] != self.id.0
+            || local.iter().any(|a| !a["attachmentType"].is_string())
+            || !self.matches(links.next()?)
+            || links.next().is_some()
+        {
+            return None;
+        }
+        one["archived"].as_bool()
+    }
     pub fn inspect<T: Transport>(&self, c: &Client<T>) -> std::result::Result<bool, LinkError> {
-        let owners = pages(|cursor| {
+        let owners = self.owners(c).ok_or(LinkError::Unknown)?;
+
+        let local = attachments(c, &self.id.0).ok_or(LinkError::Unknown)?;
+        if Self::multiple_targets(&owners) {
+            return Err(LinkError::MultipleTargets);
+        }
+        self.evidence(&owners, &local).ok_or(LinkError::Unknown)
+    }
+    fn owners<T: Transport>(&self, c: &Client<T>) -> Option<Vec<Value>> {
+        pages(|cursor| {
             c.inspect(
                 "thread/attachmentOwner/list",
                 json!({"attachmentType":KIND,"identityKey":self.key,"cursor":cursor,"limit":100}),
             )
             .ok()
         })
-        .ok_or(LinkError::Unknown)?;
-        let local = attachments(c, &self.id.0).ok_or(LinkError::Unknown)?;
-        if Self::multiple_targets(&owners) {
-            return Err(LinkError::MultipleTargets);
-        }
-        self.evidence(&owners, &local).ok_or(LinkError::Unknown)
     }
     pub fn add<T: Transport>(&self, c: &Client<T>) -> Option<()> {
         let r=c.restore_rpc("thread/attachment/add",json!({"threadId":self.id.0,"attachmentType":KIND,"identityKey":self.key,"payload":self.payload})).ok()?;
@@ -99,13 +118,21 @@ pub(super) fn unchanged(
     cwd: &Path,
     owned: bool,
 ) -> bool {
+    t["turns"] == json!([]) && same_target(t, id, project, cwd, owned)
+}
+pub(super) fn same_target(
+    t: &Value,
+    id: &NativeThreadId,
+    project: &str,
+    cwd: &Path,
+    owned: bool,
+) -> bool {
     t["id"] == id.0
         && t["projectId"] == project
         && t["cwd"] == json!(cwd)
         && t.get("attachedToThreadId") == Some(&Value::Null)
         && t.get("forkedFromId") == Some(&Value::Null)
         && t["ephemeral"] == false
-        && t["turns"] == json!([])
         && (t["status"]["type"] == "idle" || (!owned && t["status"]["type"] == "notLoaded"))
 }
 
