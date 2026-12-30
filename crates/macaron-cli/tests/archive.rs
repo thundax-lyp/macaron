@@ -1,6 +1,6 @@
-#[cfg(windows)]
-#[path = "support/host.rs"]
-mod host;
+#[path = "archive/fixture.rs"]
+mod fixture;
+use fixture::remove_host;
 #[cfg(windows)]
 #[path = "support/windows.rs"]
 mod windows;
@@ -10,20 +10,9 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 #[path = "../../tests/windows_links.rs"]
 mod windows_links;
 #[cfg(windows)]
-use windows_links::link_file as symlink;
+use windows::mode;
 #[cfg(windows)]
-fn mode(p: &Path, bits: u32) {
-    if p.file_name().unwrap() == "codex" {
-        host::install(p)
-    } else {
-        windows::mode(p, bits)
-    }
-}
-fn remove_host(root: &Path) {
-    fs::remove_file(root.join("codex")).unwrap();
-    #[cfg(windows)]
-    fs::remove_file(root.join("codex.exe")).unwrap();
-}
+use windows_links::link_file as symlink;
 
 use serde_json::{json, Value};
 use std::{
@@ -76,6 +65,7 @@ impl Home {
             fs::create_dir(&p).unwrap();
             mode(&p, 0o700)
         }
+        h.mark("home");
         h.configure(&["a"], &["a"]);
         h
     }
@@ -88,6 +78,7 @@ impl Home {
         let mut args: Vec<_> = line.split_whitespace().collect();
         let index = args.iter().position(|a| *a == "--").unwrap_or(args.len());
         args.insert(index, "--json");
+        self.mark("cli");
         let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
             .env_clear()
             .env("HOME", &self.0)
@@ -127,17 +118,16 @@ impl Home {
         image: bool,
         updated: fn(&str) -> i64,
     ) {
-        let mut script = String::from("#!/bin/sh\nset -eu\n");
+        let mut input = String::from("capture\n");
         let mut n = 0;
         let mut send = |method: &str, result: Value| {
-            script.push_str(&format!("IFS= read -r req\ncase \"$req\" in *'\"method\":\"{method}\"'*) ;; *) exit 1;; esac\n"));
+            input.push_str(method);
+            input.push('\t');
             if method != "initialized" {
-                script.push_str(&format!(
-                    "printf '%s\\n' '{}'\n",
-                    json!({"id":n,"result":result})
-                ));
+                input.push_str(&json!({"id":n,"result":result}).to_string());
                 n += 1
             }
+            input.push('\n');
         };
         send(
             "initialize",
@@ -231,9 +221,7 @@ impl Home {
             }
             send("thread/list", page(json!([])));
         }
-        let p = self.0.join("codex");
-        fs::write(&p, script).unwrap();
-        mode(&p, 0o700)
+        fixture::install(&self.0, &input)
     }
 }
 

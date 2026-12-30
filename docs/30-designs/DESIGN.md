@@ -8,6 +8,16 @@
 
 工程布局与依赖方向见[整体架构约束](../00-governance/ARCHITECTURE.md#工程布局)。Core 提供 Backup、Restore、Sync 和 Query 用例，检查和维护复用其中的领域规则与存取能力。模块边界见 [Core 内部布局](../00-governance/ARCHITECTURE.md#core-内部布局)。设备仅标识来源，不设注册中心、心跳、远程控制或调度服务。以 Thread 为冲突边界，不引入消息级合并引擎。设备分支与发布机制对用户透明。首版不执行物理垃圾回收。
 
+<a id="archive-host"></a>
+
+### archive 合成宿主
+
+按[包职责](../00-governance/ARCHITECTURE.md#依赖与职责)，仅 [macaron-cli 的 archive 测试](../../crates/macaron-cli/tests/archive.rs)使用此路径。测试程序嵌入[宿主源码](../../crates/macaron-cli/tests/archive/host.rs)。[测试夹具](../../crates/macaron-cli/tests/archive/fixture.rs)在本次构建首次需要时用 rustc 编译到测试产物旁，按测试程序路径和修改时间区分构建，持锁编译后改名发布到缓存。同一构建复用可执行文件，Unix 在各例目录创建链接，Windows 复制程序。不增加生产二进制、安装入口或发布内容，其他宿主不受影响。
+
+每例创建独立临时根目录、CLI HOME、source、配置及 Local 存储。合成方法与响应序列单独写入该例的 archive.rpc。每次需要采集时，CLI 经原有 Provider 启动新进程，宿主 HOME 与 CODEX_HOME 均指向该例 source。宿主从头读取本例输入，按序检查请求并逐帧应答。多次备份只在同例内延续存储，进程与读写游标不复用。断源场景移除入口和输入，误启动陷阱及空列表探测保留独立行为。
+
+[StdioServer](../../crates/macaron-core/src/provider/mod.rs)等候首帧及后续各帧仍各限 15 秒，只关闭、终止和回收自己启动的子进程。测试结束由 Home 清理该例目录，构建缓存随 Cargo 产物清理。显式开启计时时，操作者使用独立 TMPDIR，汇总后清理同级时间标记。此路径只验证合成协议下的 CLI 行为，官方接入仍按[原生接入原则](../00-governance/ARCHITECTURE.md#codex-集成基本原则强制)验证。
+
 ## 1. 组件协作与运行路径
 
 下图从调用方指向服务提供方。App 指 Macaron Desktop，Web 指浏览器页面（`macaron-web`）。当前可运行的项目路径见[开发版 Local 路径](#开发版-local-路径)。

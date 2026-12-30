@@ -13,6 +13,7 @@ fn clean_backup() {
     let masked = h.run("backup --project sync --non-interactive", 0);
     assert_eq!(masked["data"]["maskedCount"], 2);
     assert_eq!(masked["results"][0]["queryOnly"], true);
+    h.mark("cli");
     let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
         .env_clear()
         .env("HOME", &h.0)
@@ -42,6 +43,7 @@ fn denied_only_keeps_previous_snapshot() {
     assert_eq!(v["data"]["skipped"], 1);
     assert!(v["data"].get("snapshotId").is_none());
     assert_eq!(v["results"][0]["success"], false);
+    h.mark("cli");
     let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
         .env_clear()
         .env("HOME", &h.0)
@@ -159,6 +161,7 @@ fn cancel() {
     script.args(["-q", "/dev/null", "/bin/sh", "-c", line]);
     #[cfg(target_os = "linux")]
     script.args(["-qc", line, "/dev/null"]);
+    h.mark("cli");
     let mut child = script
         .env_clear()
         .env("BIN", env!("CARGO_BIN_EXE_macaron"))
@@ -187,7 +190,7 @@ fn source_time_alone_does_not_publish() {
     let h = Home::new();
     h.host("first", &["a"]);
     let id = h.run(BACKUP, 0)["data"]["snapshotId"].clone();
-    let host = h.0.join("codex");
+    let host = h.0.join("archive.rpc");
     let script = fs::read_to_string(&host)
         .unwrap()
         .replace(r#""updatedAt":7"#, r#""updatedAt":8"#);
@@ -255,6 +258,7 @@ fn cancel() {
         0
     );
     assert_eq!(count, 2);
+    h.mark("cli");
     let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
         .env_clear()
         .env("HOME", &h.0)
