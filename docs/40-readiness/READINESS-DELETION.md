@@ -4,7 +4,7 @@
 
 [DEL-01 生效的删除记录](#del-01) · [DEL-02 重连后的有效版本](#del-02) · [DEL-03 删除冲突决定](#del-03) · [DEL-04 设备独立的保护副本](#del-04) · [DEL-05 保护清理结果](#del-05)
 
-正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
+正常和底线属于 MVP，异常补齐完整产品。点击需求号查看验收对照。开发状态与验证状态按[分项口径](CURRENT-READINESS.md#判定口径)分别更新。[旧样本](#旧样本追溯)只定位原范围，证据栏的旧号指向原记录，须核对适用断言后再判定。待补表示缺少已对齐的分项证据。
 
 ## DEL-01
 
@@ -12,13 +12,13 @@
 
 **补证重点**　严格区分未核实缺失、已确认删除和首次补回。保留原生线程与基线读回。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="del-01-01"></a>[DEL-01-01](../10-requirements/REQ-DELETION.md#del-01-01) 发布逻辑删除 | 正常 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-01-02"></a>[DEL-01-02](../10-requirements/REQ-DELETION.md#del-01-02) 同步时补回缺项 | 正常 | Core | [TEST-21](READINESS-SYNC.md#test-21) | [补回开发验证](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02) · [续写拒绝](evidence/DEL-01-VERIFICATION.md#continued) · [旧 SYN-01-03](evidence/SYN-01-VERIFICATION.md#sample-syn-01-03) | — |
-| <a id="del-01-03"></a>[DEL-01-03](../10-requirements/REQ-DELETION.md#del-01-03) 缺失待核实 | 底线 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
-| <a id="del-01-04"></a>[DEL-01-04](../10-requirements/REQ-DELETION.md#del-01-04) 保留原生线程 | 底线 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="del-01-01"></a>[DEL-01-01](../10-requirements/REQ-DELETION.md#del-01-01) 发布逻辑删除 | 正常 | 待实现 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-01-02"></a>[DEL-01-02](../10-requirements/REQ-DELETION.md#del-01-02) 同步时补回缺项 | 正常 | 已实现 | 已有实测 | Core | [TEST-21](READINESS-SYNC.md#test-21) | [补回开发验证](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02) · [续写拒绝](evidence/DEL-01-VERIFICATION.md#continued) · [旧 SYN-01-03](evidence/SYN-01-VERIFICATION.md#sample-syn-01-03) | — |
+| <a id="del-01-03"></a>[DEL-01-03](../10-requirements/REQ-DELETION.md#del-01-03) 缺失待核实 | 底线 | 待核实 | 待补证 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
+| <a id="del-01-04"></a>[DEL-01-04](../10-requirements/REQ-DELETION.md#del-01-04) 保留原生线程 | 底线 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | 待实现 | 待补证 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
 
 **原判定依据**　无删除修订发布和版本保护
 
@@ -28,12 +28,12 @@
 
 **补证重点**　按每条删除修订核对前缀、有效后继和离线未改副本，不依据设备时钟选择。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="del-02-01"></a>[DEL-02-01](../10-requirements/REQ-DELETION.md#del-02-01) 保留严格续写 | 正常 | Core | [TEST-23](#test-23) | 待补 | — |
-| <a id="del-02-02"></a>[DEL-02-02](../10-requirements/REQ-DELETION.md#del-02-02) 未改设备接收删除 | 正常 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-02-03"></a>[DEL-02-03](../10-requirements/REQ-DELETION.md#del-02-03) 阻止旧副本再发布 | 底线 | Core | [TEST-23](#test-23) | 待补 | — |
-| <a id="del-02-04"></a>[DEL-02-04](../10-requirements/REQ-DELETION.md#del-02-04) 多次删除 | 异常 | Core | [TEST-23](#test-23) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="del-02-01"></a>[DEL-02-01](../10-requirements/REQ-DELETION.md#del-02-01) 保留严格续写 | 正常 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
+| <a id="del-02-02"></a>[DEL-02-02](../10-requirements/REQ-DELETION.md#del-02-02) 未改设备接收删除 | 正常 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-02-03"></a>[DEL-02-03](../10-requirements/REQ-DELETION.md#del-02-03) 阻止旧副本再发布 | 底线 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
+| <a id="del-02-04"></a>[DEL-02-04](../10-requirements/REQ-DELETION.md#del-02-04) 多次删除 | 异常 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
 
 **原判定依据**　无重连时删除与严格续写的判定
 
@@ -43,11 +43,11 @@
 
 **补证重点**　同一分歧分别验证保留、删除和暂缓，读回被覆盖版本及双方原状态。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="del-03-01"></a>[DEL-03-01](../10-requirements/REQ-DELETION.md#del-03-01) 应用冲突决定 | 正常 | RPC | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-03-02"></a>[DEL-03-02](../10-requirements/REQ-DELETION.md#del-03-02) 冲突中选择删除 | 正常 | RPC | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-03-03"></a>[DEL-03-03](../10-requirements/REQ-DELETION.md#del-03-03) 暂停不明分歧 | 异常 | RPC | [TEST-22](#test-22) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="del-03-01"></a>[DEL-03-01](../10-requirements/REQ-DELETION.md#del-03-01) 应用冲突决定 | 正常 | 待核实 | 待补证 | RPC | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-03-02"></a>[DEL-03-02](../10-requirements/REQ-DELETION.md#del-03-02) 冲突中选择删除 | 正常 | 待核实 | 待补证 | RPC | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-03-03"></a>[DEL-03-03](../10-requirements/REQ-DELETION.md#del-03-03) 暂停不明分歧 | 异常 | 待核实 | 待补证 | RPC | [TEST-22](#test-22) | 待补 | — |
 
 **原判定依据**　无修改与删除冲突的确认路径
 
@@ -57,11 +57,11 @@
 
 **补证重点**　分别核对各设备首次成功发布时间、保护依赖、失败保留和重试不续期。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="del-04-01"></a>[DEL-04-01](../10-requirements/REQ-DELETION.md#del-04-01) 独立计期 | 正常 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-04-02"></a>[DEL-04-02](../10-requirements/REQ-DELETION.md#del-04-02) 保护失败 | 底线 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-04-03"></a>[DEL-04-03](../10-requirements/REQ-DELETION.md#del-04-03) 禁止重复计期 | 异常 | Core | [TEST-23](#test-23) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="del-04-01"></a>[DEL-04-01](../10-requirements/REQ-DELETION.md#del-04-01) 独立计期 | 正常 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-04-02"></a>[DEL-04-02](../10-requirements/REQ-DELETION.md#del-04-02) 保护失败 | 底线 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-04-03"></a>[DEL-04-03](../10-requirements/REQ-DELETION.md#del-04-03) 禁止重复计期 | 异常 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
 
 **原判定依据**　无设备独立保护副本及起算记录
 
@@ -71,12 +71,12 @@
 
 **补证重点**　区分保护引用、历史引用与删除修订，比较到期前后及失败保存后的状态。
 
-| 需求与结果 | 范围 | 主测 | 取证流程 | 证据 | 验收 |
-| --- | --- | --- | --- | --- | --- |
-| <a id="del-05-01"></a>[DEL-05-01](../10-requirements/REQ-DELETION.md#del-05-01) 到期解除保护 | 正常 | Core | [TEST-23](#test-23) | 待补 | — |
-| <a id="del-05-02"></a>[DEL-05-02](../10-requirements/REQ-DELETION.md#del-05-02) 保留历史查阅 | 正常 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-05-03"></a>[DEL-05-03](../10-requirements/REQ-DELETION.md#del-05-03) 禁止提前清理 | 异常 | Core | [TEST-23](#test-23) | 待补 | — |
-| <a id="del-05-04"></a>[DEL-05-04](../10-requirements/REQ-DELETION.md#del-05-04) 保护到期不撤销删除 | 底线 | Core | [TEST-23](#test-23) | 待补 | — |
+| 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <a id="del-05-01"></a>[DEL-05-01](../10-requirements/REQ-DELETION.md#del-05-01) 到期解除保护 | 正常 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
+| <a id="del-05-02"></a>[DEL-05-02](../10-requirements/REQ-DELETION.md#del-05-02) 保留历史查阅 | 正常 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
+| <a id="del-05-03"></a>[DEL-05-03](../10-requirements/REQ-DELETION.md#del-05-03) 禁止提前清理 | 异常 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
+| <a id="del-05-04"></a>[DEL-05-04](../10-requirements/REQ-DELETION.md#del-05-04) 保护到期不撤销删除 | 底线 | 待核实 | 待补证 | Core | [TEST-23](#test-23) | 待补 | — |
 
 **原判定依据**　无保护到期和成功保存后的清理
 

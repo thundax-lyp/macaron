@@ -6,9 +6,9 @@
 
 ## MNT-02-02 重启后查看最近一次正式任务结果
 
-| 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-| --- | --- | --- | --- | --- | --- |
-| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)与[项目恢复](#mnt-02-02-project-20261230) | 开发验证，正式验收另行安排 |
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)与[项目恢复](#mnt-02-02-project-20261230) | Linux 待验证，正式验收另行安排 |
 
 <a id="mnt-02-02-restart-20261230"></a>
 
@@ -69,7 +69,7 @@ TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d
 
 #### 版本与验证条件
 
-TEST-30，补第二轮未核对的项目恢复回执。起点 a09ae8566ae4f3c9a779d1e0dae8cef6efb04aa3，`git diff a09ae85 -- crates` SHA-256 为 8025dba95ebe270a86ee9b20806b62fcc73d1bf4780d30d6840884dda7b2cc3d。本轮生产 +16/-3、测试 +103。相对接管点 6a7fd46 合计生产 +86/-20、测试 +210/-2。沿用第二轮 macOS Local、隔离目录、工具版本和官方 RPC 条件，每个用例新建合成来源、目标和测试存储。
+实现 901d5e1b3873992e9aa8cb964f924189952c9b78。正式入口为 backup、restore、sync，重启后执行 status --offline --json。TEST-30，补第二轮未核对的项目恢复回执。起点 a09ae8566ae4f3c9a779d1e0dae8cef6efb04aa3，`git diff a09ae85 -- crates` SHA-256 为 8025dba95ebe270a86ee9b20806b62fcc73d1bf4780d30d6840884dda7b2cc3d。本轮生产 +16/-3、测试 +103。相对接管点 6a7fd46 合计生产 +86/-20、测试 +210/-2。沿用第二轮 macOS Local、隔离目录、工具版本和官方 RPC 条件，每个用例新建合成来源、目标和测试存储。
 
 #### 执行与复跑
 
@@ -82,3 +82,7 @@ TEST-30，补第二轮未核对的项目恢复回执。起点 a09ae8566ae4f3c9a7
 [Core 回归](../../../crates/macaron-core/src/config/recent.rs)另以构造的回执验证 unchanged、unverified 和无效 UUID 不进入 pending，只有未知项时为 null，改为 targetOrSourceChanged 后返回对应 UUID。该分支只在成员提取层验证，未在宿主制造并发变化。
 
 22:27:54–22:29:24 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 和 RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 279 通过，0 失败，127 忽略，零测试目标仍为 CLI main、Web 库和四个 doc 目标。precommit 另通过 1。22:29:24–22:31:06 CST，按默认线程设置运行 `pnpm test:extended recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，4 通过，0 失败，0 受阻。Debug CLI SHA-256 为 a7c794d240df30e335eb10331bc284e808705b04dbd2b45d6716aeada5cae791，Release 为 f456038a67c78839bd122f1423a3b5a91ebcb4842a8f711006693d222fbcc50d。仍限 macOS Local CLI 开发验证，未执行其他平台、全量专项或正式验收。
+
+#### 主线整合复验
+
+合入 2c9e42c038fd4734e59035ceed8f1afde97615b6 的分项判定模板，维护分册按新列保留本项三轮证据。22:32:06–22:33:23 CST，以相同命令再次运行仓库检查、Rust 检查、构建、串行回归和上述四项 Release 专项。两份 CLI 摘要与整合前一致，检查和构建通过，默认 279 通过、0 失败、127 忽略、相同六个零测试目标，precommit 1 通过，Release 4 通过、0 受阻。开发状态按本项正式入口判定，已有实测仅覆盖上述环境，验收未判定。
