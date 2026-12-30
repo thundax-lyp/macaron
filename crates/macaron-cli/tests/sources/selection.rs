@@ -363,6 +363,13 @@ fn source_switch() {
         "同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。"
     );
     assert!(plain.stderr.is_empty());
+    let blocked = a.run(&["diff", "--project", "default"], 1);
+    let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+    assert_eq!(w.call("SyncDiff", json!({}))["data"], blocked["data"]);
+    w.finish();
+    assert_eq!(blocked["data"]["items"], json!([]));
+    assert_eq!(blocked["data"]["notices"][0]["reason"], "sourceMismatch");
+    assert_eq!(blocked["data"].get("nextCursor"), Some(&Value::Null));
     let report = preview(&a, &opts, 1);
     assert_eq!(report["changed"], 0);
     assert_eq!(

@@ -16,7 +16,7 @@
 
 #### 版本与验证条件
 
-- 基线 `0f8b660a567ac033c48918b7a8094240a7209efa`。四例复验的 Rust 差异 `git diff 0f8b660a567ac033c48918b7a8094240a7209efa -- crates | shasum -a 256` 为 `ef9f0c4475ff9478978d64fc42630907c7fb05122832c02fe1bbd2ff72d04c71`。生产新增 173 行、删除 6 行，测试最终新增 170 行。
+- 基线 `0f8b660a567ac033c48918b7a8094240a7209efa`。四例复验的 Rust 差异 `git diff 0f8b660a567ac033c48918b7a8094240a7209efa -- crates | shasum -a 256` 为 `ef9f0c4475ff9478978d64fc42630907c7fb05122832c02fe1bbd2ff72d04c71`。生产新增 173 行、删除 6 行，首轮测试新增 170 行。
 - [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的单项目差异断言。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 App Server stdio，临时 HOME、CODEX_HOME、独立项目根与 Local 库。两个合成设备，测试响应只用于生成历史，无模型交付断言。
 - [project_sync_diff](../../../crates/macaron-cli/tests/sources/selection.rs) 先保存三条原文的 ID 和发布快照，再移走一条、续写一条、新增一条。另设其他项目和未授权设备各一条。用预置 ID 对照，独立读取存储文件、本机状态和宿主清单。
 
@@ -50,5 +50,15 @@
 
 - 原基线 pnpm check:rust、pnpm build:rust 通过。CST 16:26:41–16:36:19 串行 pnpm test:rust 常规 277 过、0 败、126 忽略、6 组零测试，提交前专项 1 过。16:36:23–16:36:56 在同一产品构建追加上述双端读回，crates/ 下 `cargo test --locked -p macaron-cli --test projects initial_roundtrip -- --ignored` 1/1。首次定向至双端通过共 1018 秒。
 - pnpm check:repo 初查因更名前 packages/macaron-app 遗留的 dist 和 node_modules 失败，保留至本机忽略目录后复验通过。
-- 快进至 `52ce3f4860fb0b5bf3f07a6c64f4308ff5713478`，主线仅变更 archive 测试和文档。保留工程证据及索引。最终 Rust 差异按上式换用新基线，SHA-256 为 `e846e4cee8cf6bc96d282f0c258b387d93a6793356c9cb3a61ab254cc2e09078`。相对四例复验仅新增 initial_roundtrip 的 10 行断言，产品及定向样本未变，沿用实测。
+- 快进至 `52ce3f4860fb0b5bf3f07a6c64f4308ff5713478`，主线仅变更 archive 测试和文档。保留工程证据及索引。首轮提交 Rust 差异按上式换用新基线，SHA-256 为 `e846e4cee8cf6bc96d282f0c258b387d93a6793356c9cb3a61ab254cc2e09078`。相对四例复验仅新增 initial_roundtrip 的 10 行断言，产品及定向样本未变，沿用实测。
 - 新基线 CST 16:37:04–16:41:05 顺序执行 pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均退出 0。常规 277 过、0 败、126 忽略、6 组零测试，提交前专项 1 过。首次测试至整合验证通过共 1267 秒。
+
+<a id="diff-recheck"></a>
+
+### 2026-12-30 来源变更复验
+
+首轮静态自审 `52ce3f4..d9b2063` 指出两处 P2。排除来源后无法核实映射，不能凭缺少逻辑 ID 判为 missing。切换采集来源时也应按 diff 契约交付 notices。两处均已修正。基线、隔离和宿主同上，最终 Rust 差异 SHA-256 为 `653a4f924f9b431544b26550ee8de5e2cc858127fb3215d02852aec11ec6c08f`，生产 +179/-9，测试 +204。
+
+- CST 16:43:09–16:44:50 在 crates/ 串行执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial_roundtrip authorization::selection::source_switch project_sync_diff`。2 过 1 败。四项清单和故障恢复仍通过。source_switch 切换临时 CODEX_HOME，CLI 退出 1，RPC 与 CLI data 相同，items 为空、nextCursor 为 null、首项 notices 为 sourceMismatch，原状态、库和宿主清单未变。
+- initial_roundtrip 初次把逻辑 ID 和恢复目标预期为两项，实际仅一项。补充按 ID 独立读回，16:45:01–16:46:47 单跑该例 1/1。来源参与时一条逻辑记录，排除后仍一条，localObserved=false，blocked / unknown / dependencyReview。官方 thread/read 核实实际目标 ID 和项目仍一致。重开共同版本、对比配置摘要和库文件均不变，恢复来源后继续原往返验证。两轮之间只调整此用例。返修定向含等待 218 秒，未报告超时，启动总数与首帧不可观测。
+- pnpm check:rust、pnpm build:rust 通过。CST 16:49:50–16:56:52 RUST_TEST_THREADS=1 pnpm test:rust 退出 101，39 过、1 败、2 忽略、1 组零测试。archive 的 damage::corrupt_index_and_segment 在 archive.rs:98 检查 stderr 缺“仅供查询”，宿主编译 375.862541 ms，入口前、启动及首帧耗时未知，不能确定根因。16:57:00–16:57:04 在 crates/ 单跑 cargo test --locked -p macaron-cli --test archive damage::corrupt_index_and_segment 1/1，16:57:04–17:05:34 原串行命令退出 0，277 过、0 败、126 忽略、6 组零测试，提交前专项 1 过。未改超时、断言或代码。两轮均在收到分段计时安排前启动，未开启 MACARON_ARCHIVE_TIMING。首测以来含失败等待 2736 秒。

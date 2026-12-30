@@ -304,6 +304,33 @@ fn roundtrip(pair: Option<bool>) {
         assert_eq!(inspect(&b, &local), right);
         assert!(published == files(&a.store));
         assert!(state == macaron_state(config(&b), false));
+        assert_eq!(diff["data"]["items"].as_array().unwrap().len(), 1);
+        b.confirm(&["setup", "--exclude-device", text(&device)], "save");
+        let state = macaron_state(config(&b), false);
+        let excluded = b.run(&["diff", "--project", &local], 0);
+        let members = excluded["data"]["items"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        let row = &members[0];
+        assert_eq!(row["threadId"], id);
+        assert_eq!(row["reason"], "dependencyReview");
+        assert_eq!(row["change"], "unknown");
+        assert_eq!(row["direction"], "blocked");
+        assert_eq!(row["localObserved"], false);
+        let mut host = b.start();
+        let actual = &received["results"][0]["targetThreadId"];
+        let live = rpc(
+            &mut host,
+            80,
+            "thread/read",
+            json!({"threadId":actual,"includeTurns":true}),
+        );
+        assert_eq!(live["thread"]["id"], *actual);
+        assert_eq!(live["thread"]["projectId"], p);
+        drop(host);
+        assert_eq!(inspect(&b, &local), right);
+        assert!(published == files(&a.store));
+        assert!(state == macaron_state(config(&b), false));
+        b.confirm(&["setup", "--include-device", text(&device)], "save");
     }
     assert_ne!(left[2], right[2]);
     assert!(left[4].is_null());

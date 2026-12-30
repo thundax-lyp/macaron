@@ -761,9 +761,11 @@ fn observe<T: Transport>(
         if !policy.source_matches(dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
-            return Some(
-                json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}}),
-            );
+            let mut report = json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}});
+            if let Some((limit, cursor)) = page {
+                diff_page(&mut report["data"], limit, cursor)?;
+            }
+            return Some(report);
         }
     }
     let client = connect()?;
@@ -892,6 +894,7 @@ fn diff_page(data: &mut Value, limit: usize, cursor: Option<&str>) -> Option<()>
             "localOnly" | "remoteOnly" => "added",
             "localChanged" => "modified",
             "sameObservedHistory" => "unchanged",
+            "dependencyReview" => "unknown",
             _ if row["localObserved"] == false
                 && row["versions"]
                     .as_array()?
