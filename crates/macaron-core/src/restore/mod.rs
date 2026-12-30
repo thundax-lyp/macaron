@@ -211,6 +211,37 @@ impl Restore<'_> {
         let Ok(_config) = lock(&dir) else {
             return busy();
         };
+
+        let report = self.run_single(answers, dry, include, connect);
+        if dry
+            || answers
+                .iter()
+                .any(|(_, v)| matches!(*v, "grant" | "revoke"))
+        {
+            return report;
+        }
+        crate::config::recent::finish(
+            &dir,
+            crate::config::recent::Operation::Restore,
+            report,
+            || {
+                let c = read_setup(&dir.join("setup.json")).ok()?;
+                if c.get("git").is_some() || c.get("s3").is_some() {
+                    return None;
+                }
+                let verified = self.replica.verify(&dir, Purpose::Read)?;
+                Uuid::parse_str(&verified.member.thread).ok()
+            },
+        )
+    }
+    fn run_single<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
+        dry: bool,
+        include: bool,
+        connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
         if self.from_default && configured_root(self.home)? != self.replica.root {
             return None;
         }

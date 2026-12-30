@@ -206,6 +206,23 @@ impl Sync<'_> {
     pub fn execute<T: Transport>(
         &self,
         answers: &[(&str, &str)],
+        connect: impl FnMut(bool) -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
+        let setup = dir.join("setup.json");
+        let initial = crate::local::checks::read_setup(&setup).ok()?;
+        let report = self.run_sync(answers, connect);
+        let _guard = lock(&dir).ok()?;
+        if crate::local::checks::read_setup(&setup).ok()? != initial {
+            return None;
+        }
+        crate::config::recent::finish(&dir, crate::config::recent::Operation::Sync, report, || {
+            None
+        })
+    }
+    fn run_sync<T: Transport>(
+        &self,
+        answers: &[(&str, &str)],
         mut connect: impl FnMut(bool) -> Option<Client<T>>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");

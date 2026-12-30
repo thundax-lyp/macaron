@@ -51,6 +51,24 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             status = setup::run(request)?;
             return Ok(());
         }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if request.command == "status" {
+            let result = macaron_app_server::in_process::status()?;
+            if request.options.contains_key("json") {
+                println!("{result}")
+            } else {
+                let d = &result["data"];
+                println!(
+                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，观察时间 {}",
+                    d["lastResult"],
+                    d["lastBackupAt"],
+                    d["lastRestoreAt"],
+                    d["lastSyncAt"],
+                    d["checkedAt"]
+                );
+            }
+            return Ok(());
+        }
         if request.command == "doctor" {
             status = macaron_cli::doctor::print_report(request.options.contains_key("json"));
             return Ok(());

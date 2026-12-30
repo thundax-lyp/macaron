@@ -231,7 +231,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 部分实现 | 受阻 | 未配置存储时检查宿主，比较探测前后原生及仓库状态，无依据时报告未知。 |
-| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 待实现 | 受阻 | 以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
+| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 最近失败、上次成功时间及重启隔离。仍需以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
 | [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 待实现 | 受阻 | 真实宿主只重绑已确认的唯一目标，多候选及活动写入时检查未修改。 |
 | [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 待实现 | 受阻 | 区分本机与仓库容量、估算与实测，超限后旧版仍可读。整仓迁移不参与判定。 |
 

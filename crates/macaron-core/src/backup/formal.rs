@@ -178,6 +178,36 @@ impl Selection<'_> {
         redaction: Option<&str>,
         bound: Option<&offline::Binding>,
         allow_reading: bool,
+        options: ProjectOptions,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
+        let _home = lock(self.home).ok()?;
+        let guard = lock(&dir).ok()?;
+        let formal = !options.dry && options.archive.is_none() && options.check.is_none();
+        let report = self.run_locked(
+            connect,
+            answer,
+            redaction,
+            (bound, allow_reading),
+            options,
+            &guard,
+        );
+        if !formal {
+            return report;
+        }
+        crate::config::recent::finish(
+            &dir,
+            crate::config::recent::Operation::Backup,
+            report,
+            || None,
+        )
+    }
+    fn run_locked<T: Transport>(
+        &self,
+        connect: impl FnOnce() -> Option<Client<T>>,
+        answer: &[(&str, &str)],
+        redaction: Option<&str>,
+        (bound, allow_reading): (Option<&offline::Binding>, bool),
         ProjectOptions {
             paths,
             ids: selection,
@@ -185,6 +215,7 @@ impl Selection<'_> {
             archive,
             dry,
         }: ProjectOptions,
+        guard: &std::fs::File,
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -200,8 +231,6 @@ impl Selection<'_> {
         } = *self;
         let dir = home.join(".macaron");
         let identity = dir.join("identity");
-        let _home = lock(home).ok()?;
-        let guard = lock(&dir).ok()?;
         let _identity = lock(&identity).ok()?;
         if let Some(check) = check {
             check.current(&dir)?;
@@ -312,7 +341,7 @@ impl Selection<'_> {
                         ensure_files(&identity).ok()?;
                         ensure_files(root).ok()?;
                         ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
-                        (directory_id(&dir).ok()? == handle_id(&guard).ok()?
+                        (directory_id(&dir).ok()? == handle_id(guard).ok()?
                             && absent(&dir.join("local.json")).ok()?
                             && read_setup(&config).ok()? == c
                             && c == crate::setup::expected(
@@ -367,7 +396,7 @@ impl Selection<'_> {
             if grants
                 .iter()
                 .any(|c| git.as_ref().is_some_and(|g| !g.separate(&c.target)))
-                || directory_id(&dir).ok()? != handle_id(&guard).ok()?
+                || directory_id(&dir).ok()? != handle_id(guard).ok()?
                 || !absent(&dir.join("local.json")).ok()?
                 || read_setup(&config).ok()? != c
                 || c != crate::setup::expected(&c, root, root_id, uuid, id)?
