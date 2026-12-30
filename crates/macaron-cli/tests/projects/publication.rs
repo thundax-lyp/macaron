@@ -326,7 +326,7 @@ pub(super) fn exercise(
     let after = snapshot();
     let saved = fs::read(&key).unwrap();
     fs::remove_file(&key).unwrap();
-    macaron_cli::archive::key(&dir, owner(&dir), true, &c).unwrap();
+    macaron_core::setup::comparison_key(&dir, owner(&dir), true, &c).unwrap();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     fs::write(&key, saved).unwrap();
 
@@ -647,7 +647,7 @@ fn synthetic_local() {
     let setup = dir.join("setup.json");
     fs::write(&setup, config.to_string()).unwrap();
     mode(&setup, 0o600);
-    macaron_cli::archive::key(&dir, owner(&dir), true, &config).unwrap();
+    macaron_core::setup::comparison_key(&dir, owner(&dir), true, &config).unwrap();
     let stamp = |p: &Path| {
         let m = p.metadata().unwrap();
         let [v, i] = directory(p);

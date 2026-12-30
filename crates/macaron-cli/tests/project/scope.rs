@@ -234,7 +234,7 @@ fn fail_scan_for(m: &Machine, ids: &[&str], ticket: &str, archive: Option<bool>)
     let r = Selection {
         home: &m.home,
         source: &m.host,
-        key: macaron_cli::archive::key,
+        key: macaron_core::setup::comparison_key,
         sync: ids.first().copied().unwrap_or(""),
     }
     .projects(

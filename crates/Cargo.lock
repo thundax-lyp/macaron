@@ -1064,11 +1064,13 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "macaron-app-server"
 version = "0.1.0-dev"
 dependencies = [
+ "chrono",
  "getrandom 0.4.4",
  "libc",
  "macaron-core",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -1079,7 +1081,6 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "core-foundation-sys",
- "getrandom 0.4.4",
  "libc",
  "macaron-app-server",
  "macaron-core",

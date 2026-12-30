@@ -1,45 +1,15 @@
-use macaron_web_server::credential::{CredentialPage, Outcome};
-use macaron_core::credential::{Maintenance, Result, System, Target};
-use std::{net::Ipv4Addr, time::Duration};
-
-pub fn run(req: macaron_cli::Request<'_>) -> Result<u8> {
-    let target = target(&req)?;
-    let endpoint = req
-        .options
-        .get("storage")
-        .filter(|v| v == &&["git"])
-        .and_then(|_| {
-            macaron_core::git::Endpoint::new(
-                req.options["repository"][0],
-                req.options.get("branch").map_or("", |v| v[0]),
+use std::time::Duration;
+pub fn run(req: macaron_cli::Request<'_>) -> Result<u8, &'static str> {
+    let ready =
+        macaron_app_server::in_process::credentials::manage(&req, |id, label, restricted| {
+            macaron_web_server::handoff::exchange(
+                id,
+                label,
+                restricted,
+                Duration::from_secs(900),
+                desktop,
             )
-            .ok()
-        });
-    let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
-    let s3 = if get("storage") == "s3" {
-        macaron_core::s3::Endpoint::new(
-            get("bucket"),
-            get("region"),
-            get("endpoint"),
-            get("prefix"),
-        )
-        .ok()
-    } else {
-        None
-    };
-    let check = |t: &Target, v: &[u8]| {
-        macaron_cli::home_dir().is_some_and(|home| {
-            s3.as_ref().is_some_and(|e| e.verify(&home, t, v))
-                || endpoint.as_ref().is_some_and(|e| e.verify(&home, t, v))
-        })
-    };
-    let task = Maintenance {
-        target: &target,
-        vault: &System,
-        verify: (endpoint.is_some() || s3.is_some())
-            .then_some(&check as macaron_core::credential::Verify),
-    };
-    let ready = operate(task, Duration::from_secs(900), desktop)?;
+        })?;
     if req.options.contains_key("json") {
         println!(
             "{}",
@@ -51,58 +21,6 @@ pub fn run(req: macaron_cli::Request<'_>) -> Result<u8> {
         println!("本机授权已撤销。")
     }
     Ok(0)
-}
-
-pub fn target(req: &macaron_cli::Request<'_>) -> Result<Target> {
-    let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
-    match get("storage") {
-        "git" => Target::new("git", &[get("repository"), get("branch")]),
-        "s3" => Target::new(
-            "s3",
-            &[get("bucket"), get("region"), get("endpoint"), get("prefix")],
-        ),
-        _ => Err("当前 Local 明文配置无凭证，请明确指定 Git 或 S3 目标。"),
-    }
-}
-
-const BLOCKED: &str = "无法安全交接一次性授权，请在本机桌面重试。";
-
-pub fn operate(
-    task: Maintenance<'_>,
-    ttl: Duration,
-    show: impl FnOnce(&str, &str, &str) -> bool,
-) -> Result<bool> {
-    let mode = if task.verify.is_some() {
-        "manage"
-    } else {
-        "revoke"
-    };
-    let id = format!("{mode}-{}", task.target.id());
-    let mut grant = String::new();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let restricted = task.verify.is_none();
-    let page = CredentialPage::start(
-        true,
-        Ipv4Addr::LOCALHOST.into(),
-        &id,
-        ttl,
-        |key| {
-            grant.push_str(key);
-            true
-        },
-        move |_, body| (!restricted || body == b"revoke") && tx.send(body.to_vec()).is_ok(),
-    )
-    .map_err(|_| BLOCKED)?;
-    if !show(&page.url(), &grant, &format!("{}\n{id}", task.target.label)) {
-        page.cancel();
-        return Err(BLOCKED);
-    }
-    match page.wait() {
-        Outcome::Cancelled => Err("已取消，未修改授权。"),
-        Outcome::Expired => Err("授权已过期，未修改授权。"),
-        Outcome::Failed => Err("未能提交凭证操作。"),
-        Outcome::CredentialsReady => task.apply(&rx.try_recv().map_err(|_| BLOCKED)?),
-    }
 }
 
 pub(crate) fn desktop(url: &str, grant: &str, target: &str) -> bool {

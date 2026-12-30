@@ -1,5 +1,10 @@
 use super::*;
-pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Value> {
+pub(super) fn execute(
+    req: &Request,
+    guard: &mut Option<fs::File>,
+    decide: impl FnOnce(&Notice) -> Decision,
+    warn: impl Fn(&str),
+) -> Option<Value> {
     let publish = matches!(
         req.command,
         "backup" | "project archive" | "project unarchive"
@@ -18,7 +23,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
             _ => return None,
         }
     }
-    let home = crate::home_dir()?;
+    let home = crate::in_process::home_dir()?;
     let owner = macaron_core::local::effective_uid();
     private(&home, owner, true)?;
     let dir = home.join(".macaron");
@@ -140,7 +145,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
     }
     private(root, owner, true)?;
     private(&state, owner, true)?;
-    let source = crate::codex_home(&home);
+    let source = crate::in_process::codex_home(&home);
     if !source.is_absolute() || !separate(root, &source) || !separate(&dir, &source) {
         return None;
     }
@@ -150,7 +155,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
     let current =
         || private(&path, owner, false).is_some() && fs::read(&path).ok().as_ref() == Some(&raw);
     let collect = || {
-        let server = crate::projects::launch(&source)?;
+        let server = crate::in_process::projects::launch(&source)?;
         let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
         let capture = match client.capture(&[capture::Scope {
             project,
@@ -170,8 +175,8 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
             }
             Err(gap) => {
                 match gap {
-                    capture::Gap::Attached => eprintln!("附属持久线程不支持，已停止采集。"),
-                    _ => eprintln!("本机项目归属、权限或历史无法确认，已停止采集。"),
+                    capture::Gap::Attached => warn("附属持久线程不支持，已停止采集。"),
+                    _ => warn("本机项目归属、权限或历史无法确认，已停止采集。"),
                 }
                 return None;
             }
@@ -181,7 +186,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
             .flat_map(|p| &p.threads)
             .any(|h| h.archived.is_none())
         {
-            eprintln!("已知会话未列出，覆盖未知，已停止发布。");
+            warn("已知会话未列出，覆盖未知，已停止发布。");
             return None;
         }
         drop(client);
@@ -255,7 +260,7 @@ pub(super) fn execute(req: &Request, guard: &mut Option<fs::File>) -> Option<Val
         &mut NoFiles,
         |e| e.position.kind == Kind::Inline && images.contains(&e.position.thread.as_str()),
         |notice| {
-            let action = decide(req, notice);
+            let action = decide(notice);
             cancelled = action == Decision::Cancel;
             if current() {
                 action

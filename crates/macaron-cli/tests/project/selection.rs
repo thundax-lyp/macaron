@@ -304,7 +304,7 @@ fn mixed_scan_failures() {
             home: &m.home,
             source: &m.host,
             sync: "",
-            key: macaron_cli::archive::key,
+            key: macaron_core::setup::comparison_key,
         }
         .projects(
             &[],

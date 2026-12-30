@@ -139,7 +139,7 @@ fn bind(site: &Site) -> String {
         select(
             &site.0.join("home"),
             &site.0.join("source"),
-            macaron_cli::archive::key,
+            macaron_core::setup::comparison_key,
             Selection {
                 project: &p,
                 sync: None,
@@ -321,7 +321,7 @@ fn late_failure_after_preparation_keeps_the_original_pointer() {
         &other,
         Some(&reply),
         |dir, uid, new, c| {
-            let bytes = macaron_cli::archive::key(dir, uid, new, c)?;
+            let bytes = macaron_core::setup::comparison_key(dir, uid, new, c)?;
             // Simulate an unavailable prepared comparison at final verification.
             (new || c["version"] == 2).then_some(bytes)
         },

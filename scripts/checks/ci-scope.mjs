@@ -4,9 +4,10 @@ import { checkCommits, checkPR, git } from './policy.mjs';
 
 // Include runtime consumers as well as Cargo dependencies. Unknown paths fail open to full coverage.
 const consumers = {
-    'macaron-core': ['macaron-cli', 'macaron-app-server'],
+    'macaron-core': ['macaron-app-server'],
     'macaron-cli': ['macaron'],
-    'macaron-app-server': ['macaron-desktop', 'macaron-web'],
+    'macaron-app-server': ['macaron-cli', 'macaron-web-server', 'macaron-desktop'],
+    'macaron-web-server': ['macaron-cli', 'macaron-web'],
 };
 const packages = ['macaron', 'macaron-desktop', 'macaron-web'];
 

@@ -1,25 +1,4 @@
-use crate::Request;
-pub(crate) use macaron_core::query::open;
-#[allow(unused_imports)]
-pub(crate) use macaron_core::query::{fragment, project_record};
 use serde_json::{json, Value};
-pub(crate) fn query<'a>(req: &'a Request<'_>) -> macaron_core::query::Request<'a> {
-    macaron_core::query::Request {
-        options: &req.options,
-        positional: &req.positional,
-        since: req.since,
-        until: req.until,
-    }
-}
-pub(crate) fn page(
-    req: &Request,
-    view: &macaron_core::repository::published::Published,
-    project: &str,
-    device: &str,
-    epoch: Option<uuid::Uuid>,
-) -> Option<Value> {
-    macaron_core::query::page(&query(req), view, project, device, epoch)
-}
 // Escape terminal controls and direction overrides even inside historical IDs.
 pub(crate) fn safe(text: &str) -> String {
     let mut out = String::new();
