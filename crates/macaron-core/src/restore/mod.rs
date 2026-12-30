@@ -3,6 +3,7 @@
 //! exact catalog prefix must independently agree with it.
 pub(super) mod chain;
 mod recovery;
+pub mod repair;
 pub(super) use recovery::KIND as ATTACHMENT_KIND;
 mod succession;
 pub(crate) use chain::extend;

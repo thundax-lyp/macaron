@@ -8,6 +8,14 @@
 
 可选 `macaron doctor --trusted-codex <绝对路径>` 仅供本机操作人指定已核实来源的 Codex 原生程序。该选项会执行指定程序，路径本身不证明可信，禁止从项目配置、远程请求或 PATH 自动填入。使用独立临时 HOME、CODEX_HOME 和工作目录启动 app-server，仅发起 initialize 并在版本达标后发送 initialized。报告仅保留版本数字和可识别的预发布标记，低版本仍显示版本，握手失败。握手不证明具体方法或权限可用。
 
+本机登记与修复不要求配置存储。用 `project list` 取得原生项目 P。按下列步骤对该项目授权读取指定目标及其有效轮次，宿主活动和归档列表只用于排查关联冲突。每步均支持 `--json`。
+
+1. 无交接凭据时首次运行 `macaron repair --project P --register --thread N --dry-run`，N 为已知原生 ID。核对 data.actions 的目标、版本摘要和风险后，移除 --dry-run，追加 `--confirm ID=register`。仅此操作分配本机逻辑 ID，保存独立凭据与映射。不能传入自选逻辑 ID。
+2. `macaron inspect --project P [--thread L]` 按逻辑 ID L 复验已登记映射或已有恢复交接。已有受信 Local 或独立包交接时，L 用来源逻辑 ID，不再登记。当前不支持分页。只在映射及原生目标均可核实时返回 verified 和 targetThreadId。
+3. 本机映射缺失、同目标校验失效或已有交接缺少目标 ID 文件时，运行 `macaron repair --project P [--thread L] --dry-run`。逐项核对，保留业务参数，移除 --dry-run 后追加 `--confirm ID=rebind`。可重复答复不同事项。登记、修复均可用 `--confirm ID=cancel` 暂缓。无登记、待答或未核实退出 1，成功预览、明确取消及完成退出 0。savedUnverified 表示本机映射已写入但宿主复验失败，退出 1。先 inspect 复查，不自动重试。
+
+本机登记预览列出 archived 和 resources。只核实授权范围内能由原生 RPC 完整读回的轮次和资源，不通过文件路径补读。归档状态必须与登记时一致，修复后仍保留归档。已有恢复交接仅在独立版本和归属证据完整、原生标记归属唯一时恢复原目标 ID。正式 Local 复用有效阅读许可、原始版本和来源授权，独立包核对已接收的本机归档。目标已变、多个历史候选、缺少依赖或无法排除冲突时返回未核实。不会解档、新建、注入或重新发布。
+
 Local 使用 `macaron setup --storage local --path <directory>`。仓库和导出包以明文存储，用户负责保密。
 
 撤销冻结恢复的本机阅读许可无需读取正文。
@@ -323,8 +331,8 @@ macaron
 | `diff` | `--project`、`--from`、分页 | 返回待同步差异与阻断原因，不应用变化 |
 | `verify` | `--source`、`--snapshot`、`--project` 或 `--thread` | 校验指定包或已发布版本及依赖，默认检查当前授权视图，完整性通过不代表允许原生恢复 |
 | `doctor` | `--trusted-codex <绝对路径>` | 默认静态检查，可显式核对受信宿主握手，无需存储 |
-| `inspect` | `--project`、分页 | 授权范围、关联、可见性与依赖缺口，不执行恢复 |
-| `repair` | `--project`、`--dry-run` | 仅重绑已有目标，预览后逐项确认，禁止注入 |
+| `inspect` | `--project`、`--thread` | 授权范围、关联、可见性与依赖缺口，不执行恢复 |
+| `repair` | `--project`、`--register`、`--thread`、`--dry-run`、`--confirm` | 显式登记或重绑已有目标，预览后逐项确认，禁止注入 |
 | `device list` | 分页 | 显示设备身份及本机授权、排除状态，不泄露未授权历史 |
 | `project list` | `--source`、`--snapshot`、`--from`、分页 | 默认本机项目，明确来源时列出其可读项目 |
 | `project bind` | 路径列表或逐根 --map，二者互斥 | 首次绑定或更新本机一个或多个根目录，确认映射，不移动项目文件 |
@@ -487,8 +495,8 @@ macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 | 目的 | 命令 |
 |---|---|
 | 判断当前环境和数据能否安全操作 | `macaron doctor` |
-| 查找本机未识别的会话和缺失依赖 | `macaron inspect` |
-| 先预览，再确认修复动作 | `macaron repair --dry-run`、`macaron repair` |
+| 查找本机未识别的会话和缺失依赖 | `macaron inspect --project P` |
+| 先预览，再确认修复动作 | `macaron repair --project P --dry-run`、`macaron repair --project P` |
 | 查看待同步汇总，离线时标明远端观察时间 | `macaron status`、`macaron status --offline` |
 | 按项目查看每条会话的变化方向和冲突 | `macaron diff` |
 
@@ -647,7 +655,7 @@ macaron restore --project bento --confirm c01=v2 --json
 | 引入外部备份 | `macaron restore --source ./backup.codexsync --dry-run --json` |
 | 手动同步 | `macaron sync --json`，使用交互式风险策略 |
 | 了解待同步内容 | 先 `macaron status --json`，需要明细再 `macaron diff --json` |
-| 找回本机不可见会话 | 先 `macaron inspect --json`，再 `macaron repair --dry-run --json`，逐项确认后重算执行 |
+| 找回本机不可见会话 | 先 `macaron inspect --project P --json`，再 `macaron repair --project P --dry-run --json`，逐项确认后重算执行 |
 | 查阅归档历史 | 按[历史查询](#历史查询)逐步展开，不必先恢复 |
 
 1. 首次调用先执行 `macaron --version --json`，按安装契约处理缺失或不兼容。已验证的同一宿主可复用结果，命令位置或版本变化时复检。
