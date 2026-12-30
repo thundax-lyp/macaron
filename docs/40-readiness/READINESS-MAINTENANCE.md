@@ -23,7 +23,7 @@
 
 **同步状态与差异** · [MNT-02](../10-requirements/REQ-MAINTENANCE.md#req-mnt-02)
 
-**补证重点**　以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。
+**补证重点**　以独立成员清单核实分类和差异，在 Linux 复核断源重启、授权隔离及观察时间。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,8 +31,8 @@
 | <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | 已实现 | 已有实测 | RPC | [TEST-30](#test-30) | [重启读回、摘要写入故障、项目恢复与同步接收开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02) | — |
 | <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | 待实现 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | 待核实 | 待补证 | CLI | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
+| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | 已实现 | 已有实测 | CLI | [TEST-30](#test-30) | [断源重启和授权隔离](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) | — |
+| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | 已实现 | 已有实测 | RPC | [TEST-30](#test-30) | [观察时效和数据集切换](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) | — |
 | <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-08"></a>[MNT-02-08](../10-requirements/REQ-MAINTENANCE.md#mnt-02-08) 最近结果隔离 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-09"></a>[MNT-02-09](../10-requirements/REQ-MAINTENANCE.md#mnt-02-09) 未确认对象 | 异常 | 待核实 | 待补证 | RPC | [TEST-30](#test-30) | 待补 | — |

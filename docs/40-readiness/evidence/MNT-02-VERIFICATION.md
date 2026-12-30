@@ -110,3 +110,49 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 #### 最终构建与回归
 
 22:36:50–22:38:30 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 280 通过，0 失败，127 忽略，CLI main、Web 库和四个 doc 目标零测试，precommit 另通过 1。22:38:30–22:39:47 CST，按默认线程设置执行 `pnpm test:extended initial::initial_missing_and_restore initial::initial_partial_retry recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，6 通过，0 失败，0 受阻。Debug CLI SHA-256 为 6ec5199b2971df274b9338293777b339a7cbe37065826ddad40fdc5e7a7d9295，Release 为 1db1aee3fa568de9c91fb2c0a4b366af115130a3f95f54f7e776a9a9c9a35414。仅 macOS Local CLI 开发验证，未做其他平台、全量专项及正式验收。
+
+<a id="evidence-mnt-02-05"></a>
+
+## MNT-02-05 离线查看
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [MNT-02-05](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local CLI、独立授权 RPC | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [断源重启](#mnt-offline-20261231) | Linux 待测，未正式验收 |
+
+<a id="mnt-offline-20261231"></a>
+
+### 2026-12-31 第一轮断源重启与授权隔离
+
+两项共用基线 a9c119ab4133a484bdd94c533615859e57472643 加本轮变更，`git diff a9c119a -- crates` SHA-256 为 e0a5cd98834041134433dae1a65e6a149a1ab4644eb030b523adde65308a33a1。按非空新增行计生产 186、测试 197，含独立授权和拒绝路径。macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，LA03_CODEX 指向官方 0.180.0，stdio RPC、临时 CODEX_HOME、两套合成设备、私有目录、Local 仓库及独立环回端口。未使用真实会话。
+
+[initial::offline_status](../../../crates/macaron-cli/tests/sync/initial.rs) 在无记录和有旧观察两种状态下移走仓库目录。预期只用本机记录，配置和观察均不改变。分别执行以下核对。
+
+- macOS sandbox-exec 同时禁止 network* 和 file-write*，两次新进程执行 `status --offline --json`，均成功且版本符合预期。重启指 CLI 进程重启。
+- 另起两个 CLI 进程配置六个大小写代理变量，独立环回监听器统计连接为 0。各次新建 [Status RPC](../../20-interfaces/INTERFACE.md#离线状态) 并读回相同观察。递归比较 .macaron 全部文件路径及内容摘要，无增删或变化。代理计数覆盖经过代理的请求，禁网沙箱单独约束直接连接。未抓取主机全网流量，RPC 本身使用环回传输。
+- 错令牌、Status 令牌调用 Doctor、配置令牌调用 Status 均被拒绝，配置内容不变。RPC 不返回 pending 会话 ID。正式 setup 切换回 B 自有数据集后，CLI 读到不同数据集且无观察，原连接返回 -32000。切回共享数据集后原观察可读。另发令牌后撤销 A 的设备授权，旧连接返回 -32000，CLI 降级为未知。
+
+<a id="evidence-mnt-02-06"></a>
+
+## MNT-02-06 离线不冒充实时
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [MNT-02-06](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local，正式同步所选来源项目 | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [新旧观察](#mnt-observation-20261231) | Linux 待测，未正式验收 |
+
+<a id="mnt-observation-20261231"></a>
+
+### 2026-12-31 第一轮核对观察版本、范围与时效
+
+沿用[断源重启](#mnt-offline-20261231)版本、样本和用例。用正式备份生成 A 的项目快照，在 B 授权 A 后运行 [Sync](../../../crates/macaron-core/src/sync/sources/first.rs)。独立读取 A 的设备引用及目录，核对对象摘要和最新版本，再经 [Core](../../../crates/macaron-core/src/config/recent.rs) 的 CLI 与 RPC 入口读回。
+
+- 未观察时 remoteStatus 为 unknown，版本、观察时间和八项会话数均为 null。首次同步待确认即有观察，设备、项目及快照与来源相符，lastSyncAt 仍为 null。确认接收后再次核实相同版本，观察时间更新。
+- 断源后均为 stale，原时间和版本不变，checkedAt 与观察时间不同，total 为 1，synced 未知。A 新增第二条会话并发布后，B 再次正式同步，返回新快照和不同观察时间，total 更新为 2。破坏缓存后读到 unknown 和 null。切换及撤权结果见上节。
+- 仅验证所选来源项目清单，不判定实时协调、其他分类或差异。未运行 Linux、Windows、Git、S3、全量扩展及正式验收。
+
+#### 两项共用的开发验证记录
+
+2026-12-31 CST，独立临时目录，RUST_TEST_THREADS=1。最终 Debug CLI SHA-256 为 76518f4d868cae406cfe0e8ce9317f7789ff494e121230a0e5866c5ae7cef226，Release 为 192b432d561f5a3b915b148427bf8b2e17b9c81f8d0ebf9fdca2907f3a742771。
+
+- crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- initial::offline_status --ignored --exact`。基础断源、加入禁网与真实切换、扩至无记录断源和授权持锁三次各通过 1，过滤 116。
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust` 通过。`RUST_TEST_THREADS=1 pnpm test:rust` 开发回归和最终复跑各通过 284、失败 0、忽略 132。嵌套 publication::reopen 不重复计数。CLI main、Web 库与四个 doc 目标零测试，precommit 搜索边界各另通过 1。
+- `pnpm test:extended initial::offline_status initial::initial_roundtrip recent::latest_formal_result_survives_restart recent::project_restore_pending initial::initial_partial_retry` 通过 5，失败 0，受阻 0。此处只核对 macOS Local 开发范围。

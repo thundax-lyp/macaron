@@ -1851,3 +1851,204 @@ fn union_sample(images: bool, masked_project: bool) {
         assert_eq!(count, 2);
     }
 }
+
+// TEST-30. The trusted launcher issues a separate service credential.
+fn status_wire(m: &Machine, status: bool) -> Wire {
+    use macaron_app_server::local::{Local, Server};
+    let local = Local {
+        home: m.home.clone(),
+        source: m.host.clone(),
+        target: m.store.clone(),
+        program: m.program.clone(),
+    };
+    let bind = if status {
+        Server::bind_status
+    } else {
+        Server::bind
+    };
+    let (service, addr, key) = bind(local, Default::default()).unwrap();
+    let mut w = Wire::connect(addr, key, "", move || service.serve_one().unwrap());
+    w.init();
+    w
+}
+
+fn request(w: &mut Wire, method: &str) -> Value {
+    use std::io::{BufRead, Write};
+    let params = if method == "Status" {
+        json!({"offline":true})
+    } else {
+        json!({})
+    };
+    let frame = json!({"token":w.token,"host":w.addr,"origin":format!("http://{}",w.addr),"rpc":{"id":4,"jsonrpc":"2.0","method":method,"params":params}});
+    writeln!(w.socket.get_mut(), "{frame}").unwrap();
+    let mut line = String::new();
+    if w.socket.read_line(&mut line).unwrap() == 0 {
+        return Value::Null;
+    }
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn offline_status() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut source, project, sync) = Machine::new(&tmp.0.join("a"));
+    scope::add(&mut source, 10, &a.root, &project);
+    let publish = || {
+        a.confirm(
+            &["backup", "--project", &sync, "--redaction", "original"],
+            "original",
+        )
+    };
+    publish();
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    let device = list(&a)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let read = || b.run(&["status", "--offline"], 0)["data"].clone();
+    let unknown = |v: Value| {
+        assert_eq!(v["remoteStatus"], "unknown");
+        assert!(v["remoteObservedAt"].is_null() && v["remoteVersion"].is_null());
+        let counts = v["threads"].as_object().unwrap();
+        assert_eq!(counts.len(), 8);
+        assert!(counts.values().all(Value::is_null));
+    };
+    let disconnected = |expected: &Value| {
+        let detached = tmp.0.join("offline");
+        fs::rename(&a.store, &detached).unwrap();
+        let before = macaron_state(config(&b), false);
+        #[cfg(target_os = "macos")]
+        for _ in 0..2 {
+            let out = b
+                .command("/usr/bin/sandbox-exec")
+                .args([
+                    "-p",
+                    "(version 1)(allow default)(deny network*)(deny file-write*)",
+                    &binary(),
+                    "status",
+                    "--offline",
+                    "--json",
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["remoteVersion"],
+                expected["remoteVersion"]
+            );
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        for _ in 0..2 {
+            let mut command = b.command(binary());
+            for key in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            ] {
+                command.env(key, &proxy);
+            }
+            let out = command
+                .args(["status", "--offline", "--json"])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let mut w = status_wire(&b, true);
+            let rpc = request(&mut w, "Status");
+            w.finish();
+            assert_eq!(rpc["result"]["data"]["lastResult"]["pending"], Value::Null);
+            for v in [&cli["data"], &rpc["result"]["data"]] {
+                if expected["remoteVersion"].is_null() {
+                    unknown(v.clone());
+                    continue;
+                }
+                assert_eq!(v["remoteStatus"], "stale");
+                assert_eq!(v["remoteVersion"], expected["remoteVersion"]);
+                assert_eq!(v["remoteObservedAt"], expected["remoteObservedAt"]);
+                assert_ne!(v["checkedAt"], v["remoteObservedAt"]);
+                assert_eq!(v["threads"]["total"], 1);
+                assert!(v["threads"]["synced"].is_null());
+            }
+        }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(before == macaron_state(config(&b), false));
+        fs::rename(detached, &a.store).unwrap();
+    };
+    disconnected(&read());
+    unknown(read());
+    let cmd = ["sync", "--project", &local];
+    let q = b.run(&cmd, 1);
+    let first = read();
+    let store = macaron_core::local::Local::open(&a.store).unwrap();
+    let version = latest_version(&store, &a)["snapshot"].clone();
+    assert!(version.is_string());
+    assert_eq!(first["remoteVersion"], version);
+    assert_eq!(
+        first["remoteScope"],
+        json!({"device":device,"project":sync})
+    );
+    assert!(first["remoteObservedAt"].is_string() && first["lastSyncAt"].is_null());
+    let permit = answer(&q, 0, "restore");
+    let result = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    assert_eq!(result["results"][0]["prepared"], true);
+    let old = read();
+    assert_ne!(old["remoteObservedAt"], first["remoteObservedAt"]);
+    assert_eq!(old["remoteVersion"], version);
+    disconnected(&old);
+    let before = macaron_state(config(&b), false);
+    for (status, method, bad) in [
+        (true, "Status", true),
+        (true, "Doctor", false),
+        (false, "Status", false),
+    ] {
+        let mut w = status_wire(&b, status);
+        if bad {
+            w.token = "wrong".into()
+        }
+        assert!(request(&mut w, method).is_null());
+        w.finish();
+    }
+    assert!(before == macaron_state(config(&b), false));
+
+    let mut w = status_wire(&b, true);
+    b.configure(&b.store);
+    assert_ne!(read()["dataset"], old["dataset"]);
+    unknown(read());
+    assert_eq!(request(&mut w, "Status")["error"]["code"], -32000);
+    w.finish();
+    b.configure(&a.store);
+    assert_eq!(read()["remoteVersion"], version);
+    scope::add(&mut source, 20, &a.root, &project);
+    drop(source);
+    publish();
+    let next = latest_version(&store, &a)["snapshot"].clone();
+    assert_ne!(version, next);
+    b.run(&cmd, 1);
+    let new = read();
+    assert_eq!(new["remoteVersion"], next);
+    assert_ne!(old["remoteObservedAt"], new["remoteObservedAt"]);
+    assert_eq!(new["threads"]["total"], 2);
+    let path = config(&b).join(format!(
+        "observation-{}-{}.json",
+        text(&new["device"]),
+        text(&new["dataset"])
+    ));
+    let saved = fs::read(&path).unwrap();
+    fs::write(&path, b"{}").unwrap();
+    unknown(read());
+    fs::write(path, saved).unwrap();
+    let mut w = status_wire(&b, true);
+    b.confirm(&["setup", "--revoke-device", text(&device)], "save");
+    assert_eq!(request(&mut w, "Status")["error"]["code"], -32000);
+    w.finish();
+    unknown(read());
+}

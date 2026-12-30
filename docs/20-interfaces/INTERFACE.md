@@ -109,6 +109,12 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 分页时将 coverage、完整快照游标和缺口信息计入响应大小，按整组会话缩短当前页。检索专用 RPC 还为原请求携带完整游标及后续请求 ID 预留帧空间。无法装入 65536 字节时返回缩小范围提示，不发出不可用游标。续页原样带回 nextCursor 和查询条件。首查后新增的快照留给新查询。来源策略代次、许可、已固定的可读成员或查询条件变化可使续页失效。授权或目标快照无法核实时退出 1，不返回命中数。固定快照查询只依赖目标来源的有效发布引用，其他获准设备的引用失联时仍可核验目标。聚合检索无法核验所选来源的发布引用时，返回范围不完整错误，不返回 data 或命中数。本机从未发布和已发布后引用失联均适用。可用 --from 或 sourceDeviceIds 只查有权读取的健康来源。已知消息缺口沿用 gaps。项目搜索中，获准快照清单有跳过项时，对应 coverage 对象标记 `captureIncomplete=true`，各页 gaps 增列 `reason=incompleteCapture`，保留命中和其他缺口，返回 `success=false`，CLI 退出 1。零命中只说明本次可查范围，不披露跳过对象或数量。补采后可指定新快照，旧版仍保留缺口。单会话 occurrences 不继承项目漏采标记。单个会话的版本集合、范围或游标过大无法装入结果时，返回超限错误且无 data。请缩小范围或指定快照。
 
+### 离线状态
+
+`macaron status --offline --json` 与独立 Status RPC 使用同一份本机记录。受信启动方调用 [Server::bind_status](../../crates/macaron-app-server/src/local.rs)，以私有 HOME 中当前 Local 默认数据集签发最长五分钟的独立令牌。沿用[配置连接](#本机配置与绑定开发子集)的环回帧和 Initialize 握手，只接受 Status 的参数 {"offline":true}。本机设备、配置、身份目录或来源授权代次不匹配时拒绝。配置令牌不授予 Status，Status 不授予配置或历史读取。RPC 的 lastResult.pending 固定为 null，CLI 仍按最近结果规则显示。
+
+checkedAt 是本机检查时间，storage 为 unchecked。正式 Sync 读到已授权来源的完整项目版本并核实成员后可更新观察，任务仍待确认时也可获得新观察。remoteStatus 为 stale 时，remoteScope.device、remoteScope.project、remoteVersion、remoteObservedAt 与 threads.total 仅描述该次来源项目快照。未核实的分类为 null。无观察、记录损坏或授权不符时 remoteStatus 为 unknown，观察范围、版本、时间和会话数量均为 null。离线查询不检查仓库可达性，不更新观察或协调基线。
+
 ### 本机配置与绑定开发子集
 
 配置与绑定 RPC 和下节 Local 数据会话均在 macOS、Linux 编译。初始化在产生确认项和确认保存时检查目录，已只读的挂载不得创建身份或待提交配置。最终配置提交使用 macOS `renamex_np + RENAME_EXCL` 或 Linux `renameat2 + RENAME_NOREPLACE`。不支持时保留待提交现场，禁止降级为覆盖式重命名。[Linux ARM64 开发复验](../40-readiness/evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)只覆盖 Ubuntu 同机明文 Local，双平台正式验收仍受阻。
