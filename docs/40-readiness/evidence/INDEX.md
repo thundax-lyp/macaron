@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)、[整合及先续聊复验](SYN-02-VERIFICATION.md#increment-pr140)与[中断恢复及缺项补回](SYN-02-VERIFICATION.md#increment-member-repair)、[部分恢复摘要复验](SYN-02-VERIFICATION.md#increment-partial-summary)。
+[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)、[整合及先续聊复验](SYN-02-VERIFICATION.md#increment-pr140)与[中断恢复及缺项补回](SYN-02-VERIFICATION.md#increment-member-repair)、[部分恢复摘要复验](SYN-02-VERIFICATION.md#increment-partial-summary)、[待接收与暂缓摘要](SYN-02-VERIFICATION.md#increment-deferred-summary)。
 
 [SYN-02-06 原生会话归档](SYN-02-VERIFICATION.md#evidence-syn-02-06) · TEST-25，macOS Local 双向归档、解档、交接关联、重试及[同批新增复验](SYN-02-VERIFICATION.md#archive-siblings)、[独立备份后解档](SYN-02-VERIFICATION.md#archive-verified-backup)及[连续四轮切换](SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](SYN-02-VERIFICATION.md#archive-main-135)。
 
@@ -55,6 +55,8 @@
 [单会话独立包](SEL-02-VERIFICATION.md#2-2026-12-27-mac-开发验证) · SEL-02-01～02、BKP-01-02、SEC-02-03～04 的 macOS 开发验证，含断源、两种导入顺序和遮盖拒写。[部分快照补证](SEL-02-VERIFICATION.md#3-2026-12-27-部分快照补证)核对恢复后单会话 Sync 拒绝。[跨入口去重](SEL-02-VERIFICATION.md#4-2026-12-27-跨入口去重)覆盖正式恢复和独立包两种次序。[主线整合复验](SEL-02-VERIFICATION.md#5-2026-12-27-s3-主线整合)包括 S3。
 
 [项目范围与独立包回归拆分](PRJ-02-VERIFICATION.md#项目范围与独立包回归拆分) · 仅核对 CLI 测试迁移，不改变需求验收状态。
+
+[PRJ-03-01 移动唯一归属](PRJ-03-VERIFICATION.md#evidence-prj-03-01) · [PRJ-03-05 移动中断](PRJ-03-VERIFICATION.md#evidence-prj-03-05) · TEST-24，macOS Local CLI 双项目提交、Default、既有原生目标核对和回执重试。补充[第三轮复验](PRJ-03-VERIFICATION.md#move-recheck)、[第四轮回执隔离与两表计数](PRJ-03-VERIFICATION.md#move-receipt)、[第五轮整合复验](PRJ-03-VERIFICATION.md#move-integration)、[第六轮失败清理](PRJ-03-VERIFICATION.md#move-cleanup)、[第七轮加入复验](PRJ-03-VERIFICATION.md#move-join)。
 
 [项目批次与 Default](PRJ-02-VERIFICATION.md#5-2026-12-27-macos-项目批次) · SEL-01、PRJ-01～03 的 Mac CLI 开发断言，含移动两侧、归档筛选与 #71 正式恢复和独立包去重。[第 6 轮](PRJ-02-VERIFICATION.md#6-2026-12-27-macos-补证)补验混合扫描、项目时间、恢复范围、历史路径与包拒绝。[第 7 轮](PRJ-02-VERIFICATION.md#7-2026-12-27-macos-首轮独审返修)补验首批中断、旧目录移动和已授权归档阅读。[第 8 轮](PRJ-02-VERIFICATION.md#8-2026-12-27-macos-同版批次整合)核对 #72 两种发布顺序及批次恢复选版。[第 9 轮](PRJ-02-VERIFICATION.md#9-2026-12-27-macos-首项目变化复验)验证首次准备失败后移除或新增首项目。[第 10 轮](PRJ-02-VERIFICATION.md#10-2026-12-27-macos-首批失败后固定单选)核对动态全部失败后改为固定单选与多根整合。[第 11 轮](PRJ-02-VERIFICATION.md#11-2026-12-27-macos-同设备-default-恢复)验证同设备恢复与移动拒绝。[第 12 轮](PRJ-02-VERIFICATION.md#12-2026-12-27-macos-归档图片重授)验证图片重授与归档双向变更。[第 13 轮](PRJ-02-VERIFICATION.md#13-2026-12-27-macos-同设备项目入口)核对同设备项目恢复及跨入口复用。[第 14 轮](PRJ-02-VERIFICATION.md#14-2026-12-27-macos-移空后的归档状态)核对已确认移空后的归档与重试。
 

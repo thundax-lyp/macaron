@@ -449,11 +449,7 @@ impl Restore<'_> {
                 data["prepared"] = json!(false);
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
-            let setup = &p.binding["setup"];
-            let path = crate::setup::state_path(dir, setup, "default-target")?;
-            if absent(&path).ok()? {
-                persist(&path, &p.binding["project"])?;
-            }
+            p.mapping.pin_default()?;
             current()?;
         }
         let pause = |reason: &str| json!({"success":false,"error":reason,"data":{"operationId":operation,"frozen":true,"prepared":false}});

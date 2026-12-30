@@ -269,7 +269,7 @@ pub(crate) fn sync_images(replica: &Replica<'_>, dir: &Path, version: &VersionRe
         .then_some(())
 }
 
-fn complete_media(replica: &Replica<'_>, dir: &Path, v: &Verified) -> Option<Value> {
+pub(super) fn complete_media(replica: &Replica<'_>, dir: &Path, v: &Verified) -> Option<Value> {
     let (store, remote) = replica.open(dir)?;
     let (media, unindexed) = resources(v, &store)?;
     if remote.is_some() || unindexed || media.as_array()?.iter().any(|r| r["missing"] != false) {

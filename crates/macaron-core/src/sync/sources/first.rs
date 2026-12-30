@@ -264,11 +264,75 @@ impl Sync<'_> {
         answers: &[(&str, &str)],
         connect: impl FnMut(bool) -> Option<Client<T>>,
     ) -> Option<Value> {
+        self.execute_selected(None, answers, connect)
+    }
+    pub fn execute_selected<T: Transport>(
+        &self,
+        second: Option<&str>,
+        answers: &[(&str, &str)],
+        mut connect: impl FnMut(bool) -> Option<Client<T>>,
+    ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let setup = dir.join("setup.json");
         let initial = crate::local::checks::read_setup(&setup).ok()?;
         let mut record = false;
-        let report = self.run_sync(answers, connect, &mut record);
+        let report = if let Some(other) = second {
+            let sync = self.project?;
+            if sync == other
+                || self.binding.is_some()
+                || self.channel != "cli"
+                || self.recover_thread.is_some()
+            {
+                return None;
+            }
+            let guard = lock(&dir).ok()?;
+            let policy = Policy::load(&dir)?;
+            let root = policy.root()?;
+            if crate::local::overlap(root, self.source) || crate::local::overlap(&dir, self.source)
+            {
+                return None;
+            }
+            let repo = lock(root).ok()?;
+            let store = Local::repository(root, &dir)?;
+            let selected = resolve(&policy, &store, self.from)?;
+            let known = policy.discovered(&store)?;
+            drop((guard, store, repo));
+            let mut r = if selected.is_empty() {
+                let selection = formal::Selection {
+                    home: self.home,
+                    source: self.source,
+                    key: crate::setup::comparison_key,
+                    sync,
+                };
+                let started = std::cell::Cell::new(false);
+                let result =
+                    selection.sync_move(&policy, other, || connect(false), answers, &started);
+                record = result.is_some() || started.get();
+                result?
+            } else {
+                if selected.len() != 1 {
+                    return Some(pause("ambiguousSources"));
+                }
+                let device = selected.first()?.to_string();
+                let plan = restore::ProjectRestore {
+                    source_scope: None,
+                    home: self.home,
+                    host: self.source,
+                    from_default: true,
+                    root,
+                    map: &[],
+                    snapshot: None,
+                    project: None,
+                    device: Some(&device),
+                };
+                plan.verify_move(&policy, &[sync, other], answers, || connect(false))?
+            };
+            describe_sources(&mut r["data"], &policy, &selected, Some(&known));
+            r["data"]["baselineAdvanced"] = json!(false);
+            Some(r)
+        } else {
+            self.run_sync(answers, connect, &mut record)
+        };
         if !record
             || answers
                 .iter()
@@ -902,13 +966,34 @@ impl Sync<'_> {
             key: crate::setup::comparison_key,
             sync,
         };
+        let mut pending = BTreeSet::new();
         let repair = if recovering {
             if !answers.is_empty() || settled(&dir, &policy, &store, prior.as_ref()).is_none() {
                 return Some(pause("verifyCurrentBatch"));
             }
-            let v = &published.as_ref()?.0;
+            let (v, local) = published.as_ref()?;
+            // Deferred projection also contains newly repaired members. Only
+            // count work left beyond the publication we are repairing.
+            pending.extend(missing.iter().cloned());
+            let lengths = local
+                .members
+                .iter()
+                .map(|m| Some((m.thread.as_str(), m.info.turns.as_ref()?.len())))
+                .collect::<Option<BTreeMap<_, _>>>()?;
+            for m in &check.peer.as_ref()?.1.members {
+                let count = m.info.turns.as_ref()?.len();
+                if lengths.get(m.thread.as_str()).is_none_or(|n| count > *n) {
+                    pending.insert(m.thread.clone());
+                }
+            }
+            for h in &data.threads {
+                let id = h.metadata["id"].as_str()?;
+                if lengths.get(id) != Some(&h.turns.len()) {
+                    pending.insert(id.to_owned());
+                }
+            }
             Some(
-                json!({"success":true,"data":{"snapshotId":v.snapshot,"published":false,"changed":0,"next":"sync","paused":missing}}),
+                json!({"success":true,"data":{"snapshotId":v.snapshot,"published":false,"changed":0,"next":"sync","paused":pending}}),
             )
         } else {
             None
@@ -1115,10 +1200,12 @@ impl Sync<'_> {
             }
         }
         report["data"]["commonVersions"] = json!(rows);
-        if recovering && !missing.is_empty() {
+        if !pending.is_empty() {
             report["success"] = json!(false);
-            report["data"]["reason"] = json!("localMissingWithoutBaseline");
-            report["error"] = json!("已恢复可核实的共同版本，仍有本机会话缺失。");
+            if !missing.is_empty() {
+                report["data"]["reason"] = json!("localMissingWithoutBaseline");
+            }
+            report["error"] = json!("已恢复可核实的共同版本，仍有会话待处理，请再次同步。");
         }
         Some(report)
     }

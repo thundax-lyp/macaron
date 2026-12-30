@@ -14,8 +14,8 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
     if req.command == "sync" && !dry {
         let project = match opts.get("project").map(Vec::as_slice) {
             None => None,
-            Some([p]) => Some(*p),
-            _ => return Err("首次同步请指定单个绑定项目。"),
+            Some([p] | [p, _]) => Some(*p),
+            _ => return Err("移动同步请明确选择两个不同项目。"),
         };
         let answers = opts
             .get("confirm")
@@ -34,18 +34,22 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             channel: "cli",
             binding: None,
         }
-        .execute(&answers, |write| {
-            let (path, server) = crate::in_process::projects::host()?;
-            if path != source {
-                return None;
-            }
-            use macaron_core::provider::Client;
-            if write {
-                Client::connect_restore(server).ok()
-            } else {
-                Client::connect_capture(server).ok()
-            }
-        })
+        .execute_selected(
+            opts.get("project").and_then(|v| v.get(1)).copied(),
+            &answers,
+            |write| {
+                let (path, server) = crate::in_process::projects::host()?;
+                if path != source {
+                    return None;
+                }
+                use macaron_core::provider::Client;
+                if write {
+                    Client::connect_restore(server).ok()
+                } else {
+                    Client::connect_capture(server).ok()
+                }
+            },
+        )
         .ok_or("未核实首次同步，请检查授权、来源和本机状态，结果未知时先查批次。")?;
         r["schemaVersion"] = 1.into();
         return Ok(deliver(r));

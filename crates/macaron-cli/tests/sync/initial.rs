@@ -3037,7 +3037,10 @@ fn deferred_pair(
         .unwrap()
         .iter()
         .any(|v| v["value"] == "defer"));
+    let time = a.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
+    assert!(time.is_string());
     let held = apply(&cmd, &plan, "defer");
+    check_pending(a, &held, &time, plan["data"]["paused"].clone());
     assert_eq!(held["data"]["baselineAdvanced"], false);
     assert_eq!(held["data"]["published"], false);
     assert!(held["results"]
@@ -3193,15 +3196,14 @@ fn incremental(case: &str) {
             "save",
         );
     };
+    fn received<'a>(r: &'a Value, id: &Value) -> &'a Value {
+        let rows = r["results"].as_array().unwrap();
+        rows.iter().find(|x| x["threadId"] == *id).unwrap()
+    }
     let receive_id = |m: &Machine, cmd: &[&str], id: &Value| {
         let token = answer(&m.run(cmd, 1), 0, "restore");
         let r = m.run(&[cmd, &["--confirm", &token]].concat(), 1);
-        let row = r["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|x| x["threadId"] == *id)
-            .unwrap();
+        let row = received(&r, id);
         assert_eq!(
             row["prepared"], true,
             "{:?} {:?}",
@@ -3301,22 +3303,17 @@ fn incremental(case: &str) {
                 assert!(users == ["SCOPE_TEST"] || users == ["SCOPE_TEST", "Y_MORE"]);
             }
             let mut saved = unchanged.borrow_mut();
-            if matches!(case, "mixed" | "batch")
-                && events
-                    .iter()
-                    .any(|e| e["item"]["content"][0]["text"] == "Y_MORE")
-            {
+            let extra = events
+                .iter()
+                .filter(|e| e["item"]["content"][0]["text"] == "Y_MORE")
+                .count();
+            if matches!(case, "mixed" | "batch") && extra > 0 {
+                assert_eq!(extra, 1);
+                let prior = saved.as_ref().unwrap();
                 if (project == &bp) == (case == "mixed") {
-                    assert!(saved.as_ref().unwrap() == &events)
+                    assert!(prior == &events)
                 }
-                assert!(events.starts_with(saved.as_ref().unwrap()));
-                assert_eq!(
-                    events
-                        .iter()
-                        .filter(|e| e["item"]["content"][0]["text"] == "Y_MORE")
-                        .count(),
-                    1
-                );
+                assert!(events.starts_with(prior));
                 *saved = Some(events);
             } else {
                 assert!(
@@ -3397,6 +3394,15 @@ fn incremental(case: &str) {
     allow(&a, &b);
 
     let targets = || (targets_and_receipts(&a), targets_and_receipts(&b));
+    let partial = |m: &Machine, cmd: &[&str], id: &Value| {
+        let time = m.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
+        assert!(time.is_string());
+        let r = m.run(cmd, 1);
+        assert_eq!(r["data"]["baselineAdvanced"], true);
+        assert_eq!(r["data"]["paused"], json!([id]));
+        check_pending(m, &r, &time, json!([id]));
+        r
+    };
     if matches!(case, "pending" | "mixed") {
         let refs = |m: &Machine| {
             let rows = common_rows(m);
@@ -3408,11 +3414,18 @@ fn incremental(case: &str) {
             let old = refs(m);
             publish_sync(m, cmd);
             let new = refs(m);
+            let repair = || {
+                if cmd == bc {
+                    partial(m, cmd, &first)
+                } else {
+                    m.run(cmd, 0)
+                }
+            };
             let store = files(&a.store);
             let ids = targets();
             for (path, bytes, _) in &old {
                 fs::write(path, bytes).unwrap();
-                let r = m.run(cmd, 0);
+                let r = repair();
                 assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 1);
                 assert!(refs(m) == new);
             }
@@ -3420,7 +3433,7 @@ fn incremental(case: &str) {
                 assert!(fs::read(&path).unwrap() != bytes);
                 fs::write(path, bytes).unwrap();
             }
-            let r = m.run(cmd, 0);
+            let r = repair();
             assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
             assert!(refs(m) == new && store == files(&a.store) && ids == targets());
         };
@@ -3474,21 +3487,18 @@ fn incremental(case: &str) {
         assert!(ids == targets() && inspect(&b, &bp, &right, &expected) == full);
         return;
     }
-    let recover = |m: &Machine, cmd: &[&str], path: &Path, expected: &[u8]| {
-        let store = files(&a.store);
-        let ids = targets();
-        assert_eq!(m.run(cmd, 0)["data"]["baselineAdvanced"], true);
-        assert!(
-            store == files(&a.store) && ids == targets() && fs::read(path).unwrap() == expected
-        );
-    };
     let interrupt = |m: &Machine, cmd: &[&str]| {
         let (file, old, _) = common_rows(m).pop().unwrap();
         publish_sync(m, cmd);
         let current = fs::read(&file).unwrap();
         assert!(current != old);
         fs::write(&file, &old).unwrap();
-        recover(m, cmd, &file, &current);
+        let store = files(&a.store);
+        let ids = targets();
+        assert_eq!(m.run(cmd, 0)["data"]["baselineAdvanced"], true);
+        assert!(
+            store == files(&a.store) && ids == targets() && fs::read(&file).unwrap() == current
+        );
         (file, old, current)
     };
     if matches!(
@@ -3521,18 +3531,13 @@ fn incremental(case: &str) {
             if case == "partial" {
                 fs::write(&file, &old).unwrap();
                 delete();
-                let time = a.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
-                assert!(time.is_string());
                 let store = files(&a.store);
                 let ids = targets();
-                let r = a.run(&ac, 1);
-                assert_eq!(r["data"]["baselineAdvanced"], true);
-                assert_eq!(r["data"]["paused"], json!([other]));
+                let r = partial(&a, &ac, &other);
                 assert_eq!(r["data"]["commonVersions"][0]["threadId"], first);
                 assert!(
                     common_rows(&a) == [x.clone()] && store == files(&a.store) && ids == targets()
                 );
-                check_pending(&a, &r, &time, json!([other]));
             }
             receive_id(&b, &bc, &other);
             publish_sync(&b, &bc);
@@ -3550,13 +3555,9 @@ fn incremental(case: &str) {
             let token = answer(&preview, 0, "restore");
             let confirm = [&ac[..], &["--confirm", &token]].concat();
             if case == "source_changed" {
-                let target = common_rows(&b)
-                    .into_iter()
-                    .find(|x| x.2[1] == first)
-                    .unwrap()
-                    .2[4][1]
-                    .clone();
-                append(&b, &bp, &target, "B_ONE");
+                let rows = common_rows(&b);
+                let x = rows.iter().find(|x| x.2[1] == first).unwrap();
+                append(&b, &bp, &x.2[4][1], "B_ONE");
                 publish_sync(&b, &bc);
                 let store = files(&a.store);
                 refused(&a.run(&confirm, 1));
@@ -3566,12 +3567,7 @@ fn incremental(case: &str) {
                 return;
             }
             let result = a.run(&confirm, 1);
-            let row = result["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["threadId"] == other)
-                .unwrap();
+            let row = received(&result, &other);
             assert_eq!(row["prepared"], true);
             verify_created(&a, row);
             assert_eq!(created_count(&a), 1);
@@ -3634,7 +3630,7 @@ fn incremental(case: &str) {
         fs::remove_file(&y.0).unwrap();
         let store = files(&a.store);
         let ids = targets();
-        let r = a.run(&ac, 0);
+        let r = partial(&a, &ac, &other);
         assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
         assert!(common_rows(&a) == rows && files(&a.store) == store && targets() == ids);
         let next = receive_id(&a, &ac, &other);
@@ -3649,14 +3645,25 @@ fn incremental(case: &str) {
         assert!(inspect(&b, &bp, &right, &expected) == two);
         return;
     }
-    if matches!(case, "new_local" | "new_local_changed") {
+    if matches!(case, "new_local" | "new_local_changed" | "new_peer") {
         append(&a, &ap, &first, "A_MORE");
         let (file, old, current) = interrupt(&a, &ac);
         fs::write(&file, old).unwrap();
-        let two = inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]);
-        assert!(two.starts_with(&prefix));
-        let other = scope::add(&mut a.start(), 10, &a.root, &ap);
+        let mut expected = vec!["SCOPE_TEST", "A_MORE"];
+        let mut full = inspect(&a, &ap, &left, &expected);
+        assert!(full.starts_with(&prefix));
+        let peer = case == "new_peer";
+        let other = if peer {
+            receive(&b, &bc);
+            scope::add(&mut b.start(), 10, &b.root, &bp)
+        } else {
+            scope::add(&mut a.start(), 10, &a.root, &ap)
+        };
         added.set(other.clone()).unwrap();
+        if peer {
+            publish_sync(&b, &bc);
+            assert!(inspect(&b, &bp, &right, &expected) == full);
+        }
         if case == "new_local_changed" {
             rpc(
                 &mut a.start(),
@@ -3674,47 +3681,40 @@ fn incremental(case: &str) {
             }
             return;
         }
-        recover(&a, &ac, &file, &current);
+        let store = files(&a.store);
+        let ids = targets();
+        let r = partial(&a, &ac, &other);
+        assert_eq!(r["data"]["commonVersions"][0]["threadId"], first);
+        assert!(store == files(&a.store) && ids == targets() && fs::read(file).unwrap() == current);
         assert_eq!(common_rows(&a).len(), 1);
-        append(&a, &ap, &first, "A_THREE");
-        publish_sync(&a, &ac);
-        let expected = ["SCOPE_TEST", "A_MORE", "A_THREE"];
-        let full = inspect(&a, &ap, &left, &expected);
-        assert!(full.starts_with(&two));
-        let target = receive_id(&b, &bc, &other);
-        publish_sync(&b, &bc);
-        let rows = common_rows(&b);
+        let (m, cmd) = if peer {
+            (&a, &ac)
+        } else {
+            append(&a, &ap, &first, "A_THREE");
+            publish_sync(&a, &ac);
+            expected.push("A_THREE");
+            let latest = inspect(&a, &ap, &left, &expected);
+            assert!(latest.starts_with(&full));
+            full = latest;
+            (&b, &bc)
+        };
+        let count = created_count(m);
+        let target = receive_id(m, cmd, &other);
+        publish_sync(m, cmd);
+        let rows = common_rows(m);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|x| x.2[1] == other && x.2[4][1] == target));
         let ids = targets();
         retry(&a, &ac);
         retry(&b, &bc);
-        assert!(ids == targets() && inspect(&b, &bp, &right, &expected) == full);
-        return;
-    }
-    if case == "new_peer" {
-        append(&a, &ap, &first, "A_MORE");
-        let (file, old, current) = interrupt(&a, &ac);
-        fs::write(&file, old).unwrap();
-        let expected = ["SCOPE_TEST", "A_MORE"];
-        let full = inspect(&a, &ap, &left, &expected);
-        assert!(full.starts_with(&prefix));
-        receive(&b, &bc);
-        let other = scope::add(&mut b.start(), 10, &b.root, &bp);
-        added.set(other.clone()).unwrap();
-        publish_sync(&b, &bc);
-        assert!(inspect(&b, &bp, &right, &expected) == full);
-        recover(&a, &ac, &file, &current);
-        assert_eq!(common_rows(&a).len(), 1);
-        let target = receive_id(&a, &ac, &other);
-        publish_sync(&a, &ac);
-        let rows = common_rows(&a);
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|x| x.2[1] == other && x.2[4][1] == target));
-        let ids = targets();
-        retry(&a, &ac);
-        retry(&b, &bc);
-        assert!(ids == targets() && inspect(&a, &ap, &left, &expected) == full);
+        if peer {
+            assert_eq!(created_count(m), count + 1);
+        }
+        assert!(
+            ids == targets()
+                && inspect(&a, &ap, &left, &expected) == full
+                && inspect(&b, &bp, &right, &expected) == full
+        );
         return;
     }
     if case == "target" {
