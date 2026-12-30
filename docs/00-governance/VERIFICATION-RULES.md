@@ -39,7 +39,7 @@ Core 在 crates/ 下运行 `cargo test --locked -p macaron-core`。库内单元�
 
 - 开发时用 `pnpm test:rust:fast` 运行工作区默认回归。GitHub CI 在 Ubuntu 上按影响范围运行同一组默认用例，覆盖单元测试、轻量集成测试和平台行为。涉及进程所有权、授权拒绝和数据完整性的关键断言应保留在默认回归。
 - Rust 提交前运行 `pnpm test:rust`，本地全量入口 `pnpm run ci` 也包含此步骤。默认回归通过后自动运行 `pnpm test:extended --precommit`，复用 Debug 测试目标，按用例全名核对执行结果。未发现目标、零项执行或失败均不得记为通过。新增重型用例按场景明确归属，避免仅凭耗时移出 CI。
-- QRY-02-02、QRY-02-04 的[搜索分页测试](../../crates/macaron-core/tests/backup/access.rs)共用发布、翻页、读取次数和撤权断言。默认回归使用 3 条合成会话、每页 2 条，提交前另测 101 条、每页 100 条。完整边界用例也保留在 Local 扩展清单，不依赖真实 Codex。MNT-01-01 的[进程所有权测试](../../crates/macaron-core/tests/integration/provider.rs)仍由默认回归执行。
+- QRY-02-02、QRY-02-04 的[搜索分页测试](../../crates/macaron-core/tests/query/access.rs)共用发布、翻页、读取次数和撤权断言。默认回归使用 3 条合成会话、每页 2 条，提交前另测 101 条、每页 100 条。完整边界用例也保留在 Local 扩展清单，不依赖真实 Codex。MNT-01-01 的[进程所有权测试](../../crates/macaron-core/tests/integration/provider.rs)仍由默认回归执行。
 - 涉及真实宿主、外部服务和跨平台的专项按变更影响及验收矩阵另行执行。提交前合成用例不能替代专项证据。
 
 ## 默认跳过用例的统一验证

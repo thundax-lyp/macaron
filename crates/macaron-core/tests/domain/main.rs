@@ -26,4 +26,7 @@ mod sync {
     mod lineage;
 }
 mod contracts;
+#[path = "../fixtures/entries.rs"]
+mod entries;
+mod query;
 mod storage;
