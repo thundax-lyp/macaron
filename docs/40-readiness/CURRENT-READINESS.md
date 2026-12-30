@@ -144,7 +144,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [PRJ-01](READINESS-PROJECT.md#prj-01) | 项目当前版本 | 部分实现 | 受阻 | 比较部分保存的实际成员与继承视图，验证项目移除后的重新选择和漏列保护。 |
 | [PRJ-02](READINESS-PROJECT.md#prj-02) | Default 会话集合 | 部分实现 | 受阻 | 从活动、归档和无归属独立清单核实 Default，冲突与无读取权限不得归入。 |
-| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[整合复验](evidence/PRJ-03-VERIFICATION.md#move-integration)。续写、归属分歧和双机验收仍缺。 |
+| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[复验失败清理及新设备加入](evidence/PRJ-03-VERIFICATION.md#move-join)。续写、归属分歧和双机验收仍缺。 |
 | [PRJ-04](READINESS-PROJECT.md#prj-04) | 本机组织偏好 | 部分实现 | 受阻 | 四种开关组合重启后按字段分别判定，单端持久化不能代替对端写回。 |
 
 ### BND 项目绑定与路径映射
