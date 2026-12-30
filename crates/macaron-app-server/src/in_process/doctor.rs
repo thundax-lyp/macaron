@@ -1,4 +1,4 @@
-//! Static CLI checks. Never launch a PATH candidate or open a Codex home.
+//! Static by default. Only an explicit trusted program may be launched.
 use macaron_core::provider::Capabilities;
 use serde_json::{json, Value};
 use std::{env, fs, path::Path};
@@ -102,7 +102,7 @@ fn directory(checks: &mut Checks, path: Option<&Path>) {
     }
 }
 
-fn native(checks: &mut Checks, service: Service) {
+fn native(checks: &mut Checks, service: Service, version: Option<&str>) {
     use State::*;
     let retry = "请在受信宿主中核对 App Server 和授权。";
     match service {
@@ -111,14 +111,26 @@ fn native(checks: &mut Checks, service: Service) {
             checks.add("handshake", Unknown, "未主动发起握手。", retry);
         }
         Service::Unavailable => {
-            checks.add("version", Unknown, "无法确认服务版本。", retry);
+            if let Some(v) = version {
+                checks.add(
+                    "version",
+                    Confirmed,
+                    &format!("服务报告版本 {v}，未完成握手，请核对最低要求 0.179.0。"),
+                    retry,
+                );
+            } else {
+                checks.add("version", Unknown, "无法确认服务版本。", retry);
+            }
             checks.add("handshake", Failed, "服务握手失败。", retry);
         }
         Service::Connected(_) => {
             checks.add(
                 "version",
                 Confirmed,
-                "服务版本满足 Core 下限。",
+                &version.map_or_else(
+                    || "服务版本满足 Core 下限。".to_owned(),
+                    |v| format!("服务版本 {v} 满足 Core 下限。"),
+                ),
                 "升级后重新核验。",
             );
             checks.add(
@@ -188,6 +200,43 @@ fn storage(checks: &mut Checks, source: Storage) {
 
 /// Render only allowlisted facts, never filesystem names or server replies.
 pub fn report(path: Option<&Path>, service: Service, source: Storage) -> Value {
+    render(path, service, source, None)
+}
+
+/// The trusted launcher supplies a fresh transport, never client capability claims.
+pub fn probe(path: Option<&Path>, transport: impl macaron_core::provider::Transport) -> Value {
+    use macaron_core::provider::Client;
+    let (version, ready) = Client::diagnose(transport);
+    let service = if ready {
+        Service::Connected(Capabilities::default())
+    } else {
+        Service::Unavailable
+    };
+    render(path, service, Storage::Unconfigured, version.as_deref())
+}
+
+pub fn trusted_report(path: Option<&Path>, program: &Path) -> Value {
+    use macaron_core::provider::StdioServer;
+    let failed = || report(path, Service::Unavailable, Storage::Unconfigured);
+    let home = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir.mode(0o700);
+    }
+    if !home.is_absolute() || dir.create(&home).is_err() {
+        return failed();
+    }
+    let result = match StdioServer::diagnostic(program, &home) {
+        Ok(server) => probe(path, server),
+        Err(_) => failed(),
+    };
+    let _ = fs::remove_dir_all(home);
+    result
+}
+
+fn render(path: Option<&Path>, service: Service, source: Storage, version: Option<&str>) -> Value {
     use State::*;
     let mut checks = Checks::default();
     checks.add(
@@ -217,7 +266,7 @@ pub fn report(path: Option<&Path>, service: Service, source: Storage) -> Value {
             "检查 PATH 和平台权限。",
         ),
     }
-    native(&mut checks, service);
+    native(&mut checks, service, version);
     storage(&mut checks, source);
     checks.finish()
 }

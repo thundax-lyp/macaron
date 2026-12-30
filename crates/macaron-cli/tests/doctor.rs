@@ -214,3 +214,147 @@ fn mode_is_not_a_handshake() {
     check(&v, "codex.mode", "unknown");
     check(&v, "handshake", "unknown");
 }
+
+#[cfg(unix)]
+#[test]
+fn explicit_host_isolated_from_path_and_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let sample = Sample::new("explicit");
+    let selected = sample.0.join("selected");
+    let decoy = sample.0.join("codex");
+    fs::write(&decoy, b"#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&decoy, fs::Permissions::from_mode(0o700)).unwrap();
+    sample.invoke(&["doctor", "--trusted-codex", "codex", "--json"], 2);
+    let args = [
+        "doctor",
+        "--trusted-codex",
+        selected.to_str().unwrap(),
+        "--json",
+    ];
+    for (reply, version, handshake) in [
+        ("", "unknown", "failed"),
+        ("codex/0.178.0", "confirmed", "failed"),
+        (
+            "codex/0.180.0-alpha.5.1+private-marker",
+            "confirmed",
+            "confirmed",
+        ),
+    ] {
+        fs::write(
+            &selected,
+            format!(
+                r#"#!/bin/sh
+[ "$1" = app-server ] && [ "$HOME" = "$CODEX_HOME" ] && [ . -ef "$HOME" ] || exit 1
+read -r frame || exit 1
+[ -n '{reply}' ] || exit 1
+echo '{{"id":0,"result":{{"userAgent":"{reply} private-marker"}}}}'
+read -r frame
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&selected, fs::Permissions::from_mode(0o700)).unwrap();
+        let text = sample.invoke(&args, 1);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        check(&v, "codex.mode", "confirmed");
+        check(&v, "version", version);
+        check(&v, "handshake", handshake);
+        if !reply.is_empty() {
+            assert!(text.contains(reply.split('/').nth(1).unwrap().split('+').next().unwrap()));
+        }
+        check(&v, "thread/read", "unknown");
+        check(&v, "storage.conditional", "unknown");
+    }
+}
+
+#[test]
+fn diagnostic_rpc_only_negotiates() {
+    use macaron_app_server::in_process::doctor::probe;
+    struct Host {
+        reply: Option<Value>,
+        frames: Vec<Value>,
+        closed: bool,
+    }
+    impl Transport for &mut Host {
+        fn send(&mut self, frame: Value) -> io::Result<()> {
+            self.frames.push(frame);
+            Ok(())
+        }
+        fn receive(&mut self) -> io::Result<Value> {
+            self.reply.take().ok_or(io::ErrorKind::UnexpectedEof.into())
+        }
+        fn close(&mut self) {
+            self.closed = true;
+        }
+    }
+    let s = Sample::new("rpc");
+    let repo = s.0.join("repo");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("object"), "baseline").unwrap();
+    let inventory = || {
+        let mut entries = fs::read_dir(&repo)
+            .unwrap()
+            .map(|e| {
+                let entry = e.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            })
+            .collect::<Vec<_>>();
+        entries.sort();
+        entries
+    };
+    let before = inventory();
+    for (reply, connected) in [
+        (
+            Some(json!({"id":0,"result":{"userAgent":"codex/0.180.0"}})),
+            true,
+        ),
+        (None, false),
+        (
+            Some(json!({"id":0,"result":{"userAgent":"codex/0.179.0","capabilities":{}}})),
+            true,
+        ),
+        (
+            Some(json!({"id":1,"result":{"userAgent":"codex/0.180.0"}})),
+            false,
+        ),
+        (
+            Some(json!({"id":0,"error":{"message":"private-marker"}})),
+            false,
+        ),
+    ] {
+        let mut host = Host {
+            reply,
+            frames: vec![],
+            closed: false,
+        };
+        let v = probe(Some(&s.0), &mut host);
+        assert!(!v.to_string().contains("private-marker"));
+        check(
+            &v,
+            "handshake",
+            if connected { "confirmed" } else { "failed" },
+        );
+        for name in [
+            "thread/read",
+            "thread/inject_items",
+            "experimentalApi",
+            "binding",
+            "storage.read",
+            "storage.write",
+            "storage.conditional",
+        ] {
+            check(&v, name, "unknown");
+        }
+        assert!(host.closed);
+        assert_eq!(host.frames.len(), if connected { 2 } else { 1 });
+        assert_eq!(host.frames[0]["method"], "initialize");
+        assert_eq!(
+            host.frames[0]["params"]["capabilities"]["experimentalApi"],
+            false
+        );
+        if connected {
+            assert_eq!(host.frames[1], json!({"method":"initialized"}));
+        }
+        assert_eq!(before, inventory());
+    }
+}
