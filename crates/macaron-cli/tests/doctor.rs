@@ -88,9 +88,12 @@ fn first_install_and_invalid_arguments() {
     let err: Value = serde_json::from_str(&s.invoke(&bad, 2)).unwrap();
     assert!(err.get("results").is_none());
     assert_eq!(err["success"], false);
-    assert!(s
-        .invoke(&["status", "--json"], 1)
-        .contains("Command unavailable"));
+    let status: Value = serde_json::from_str(&s.invoke(&["status", "--json"], 0)).unwrap();
+    assert_eq!(status["schemaVersion"], 1);
+    assert_eq!(status["success"], true);
+    assert_eq!(status["data"]["configured"], false);
+    assert!(status["data"]["lastResult"].is_null());
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
 }
 
 #[cfg(unix)]

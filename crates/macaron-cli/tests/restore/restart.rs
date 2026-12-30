@@ -243,6 +243,23 @@ fn restart() {
         &[&local[..], &["--confirm", &accept, "--confirm", &allow]].concat(),
         0,
     );
+    let check_recent = |report: &Value| {
+        let read = || {
+            let mut data = c.run(&["status", "--offline"], 0)["data"].clone();
+            data.as_object_mut().unwrap().remove("checkedAt");
+            data
+        };
+        let data = read();
+        assert_eq!(data, read());
+        assert_eq!(data["lastResult"]["operation"], "restore");
+        assert_eq!(data["lastResult"]["success"], report["success"]);
+        assert!(data["lastRestoreAt"].is_string());
+        data["lastRestoreAt"].clone()
+    };
+    let time = check_recent(&restored);
+    let failed = c.run(&[&local[..], &["--confirm", "invalid=restore"]].concat(), 1);
+    assert_eq!(failed["success"], false);
+    assert_eq!(check_recent(&failed), time);
     let joined_id = &restored["data"]["targetThreadId"];
     assert!(joined_id.is_string());
     // Joining the dataset brings its source policy into force.

@@ -570,6 +570,28 @@ echo '{"id":1,"result":{"data":[]}}'
             .count(),
         1
     );
+    let check_pending = |report: &Value| {
+        let ids: Vec<_> = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["success"] == false)
+            .filter_map(|row| Uuid::parse_str(row["threadId"].as_str()?).ok())
+            .collect();
+        let expected = if ids.is_empty() {
+            Value::Null
+        } else {
+            json!(ids)
+        };
+        for _ in 0..2 {
+            let status = cli(&["status", "--offline"], 0);
+            let result = &status["data"]["lastResult"];
+            assert_eq!(result["operation"], "backup");
+            assert_eq!(result["success"], report["success"]);
+            assert_eq!(result["pending"], expected);
+        }
+    };
+    check_pending(&partial);
     lost(&token, 1, 0);
     assert_eq!(partial["data"]["skipped"], 1);
     assert_eq!(partial["data"]["published"], true);
@@ -598,6 +620,7 @@ echo '{"id":1,"result":{"data":[]}}'
     assert!(rows
         .iter()
         .all(|r| r["success"] == false && r["error"].is_string()));
+    check_pending(&all);
     assert_eq!(all["data"]["skipped"], 2);
     assert_eq!(all["data"]["published"], false);
     assert_eq!(prior, snapshot());

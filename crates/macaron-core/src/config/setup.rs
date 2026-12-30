@@ -45,7 +45,7 @@ fn sync(file: &File) -> Result<()> {
     file.sync_all().map_err(|_| STATE)
 }
 
-fn uuid(v: &Value) -> Option<Uuid> {
+pub(super) fn uuid(v: &Value) -> Option<Uuid> {
     Uuid::parse_str(v.as_str()?).ok().filter(|id| !id.is_nil())
 }
 fn primary(c: &Value) -> Option<Uuid> {

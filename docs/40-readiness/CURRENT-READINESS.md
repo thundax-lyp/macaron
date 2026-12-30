@@ -236,7 +236,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 部分实现 | 受阻 | 未配置存储时检查宿主，比较探测前后原生及仓库状态，无依据时报告未知。 |
-| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-04 逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local)已在 macOS Local 开发验证 CLI 与 RPC 的新增、未变、修改、缺失、权限过滤及只读性。[来源变更复验](evidence/MNT-02-VERIFICATION.md#diff-recheck)覆盖排除设备与切换采集来源。[单端续写](evidence/MNT-02-VERIFICATION.md#diff-echo)在单向接收和双向汇合后均核实回传原文，缺少分叉依据时显示未知。[接收端新增其他项目](evidence/MNT-02-VERIFICATION.md#diff-multi)后差异一致，串行回归和进程回收复验通过。以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
+| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。[MNT-02-04 逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local)已在 macOS Local 开发验证 CLI 与 RPC 的新增、未变、修改、缺失、权限过滤及只读性。[来源变更复验](evidence/MNT-02-VERIFICATION.md#diff-recheck)覆盖排除设备与切换采集来源。[单端续写](evidence/MNT-02-VERIFICATION.md#diff-echo)在单向接收和双向汇合后均核实回传原文，缺少分叉依据时显示未知。[来源端或接收端新增其他项目](evidence/MNT-02-VERIFICATION.md#diff-multi)后差异一致，串行回归和进程回收复验通过，整合后 Local 扩展 8 项状态断言失败待核实。仍需以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
 | [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 待实现 | 受阻 | 真实宿主只重绑已确认的唯一目标，多候选及活动写入时检查未修改。 |
 | [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 待实现 | 受阻 | 区分本机与仓库容量、估算与实测，超限后旧版仍可读。整仓迁移不参与判定。 |
 
