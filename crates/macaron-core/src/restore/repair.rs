@@ -1,5 +1,6 @@
 //! Local-only identity receipts. Never consumed as restore or publication grants.
 use super::*;
+mod handoff;
 
 pub struct Repair<'a> {
     pub home: &'a Path,
@@ -39,7 +40,7 @@ impl Repair<'_> {
             }
         }
         let roots = roots?;
-        let mut active = None;
+        let mut candidate = None;
         let mut others = HashSet::new();
         for archived in [false, true] {
             let rows=c.pages("thread/list",json!({"archived":archived,"modelProviders":[],"sourceKinds":crate::capture::SOURCES})).ok()?;
@@ -51,26 +52,36 @@ impl Repair<'_> {
                     others.insert(digest(row.get("preview")?.clone()));
                 }
                 if row["id"] == id
-                    && (archived
-                        || row["projectId"] != self.project
-                        || active.replace(row).is_some())
+                    && (row["projectId"] != self.project
+                        || !matches!(row["status"]["type"].as_str(), Some("idle" | "notLoaded"))
+                        || candidate.replace((archived, row)).is_some())
                 {
                     return None;
                 }
             }
         }
-        let row = active?;
+        let (archived, row) = candidate?;
         // A paginated fork can omit lineage in list. A shared preview only vetoes, never identifies.
         if others.contains(&digest(row.get("preview")?.clone())) {
             return None;
         }
         let cwd = row["cwd"].as_str()?;
-        if !roots.iter().any(|r| r == cwd) || !recovery::attachments(c, id)?.is_empty() {
+        if roots
+            .iter()
+            .filter(|r| Path::new(cwd).starts_with(r))
+            .count()
+            != 1
+            || !recovery::attachments(c, id)?.is_empty()
+        {
             return None;
         }
         let h = c
-            .history(self.project, id, reverse, Some((false, &row)), None)
+            .history(self.project, id, reverse, Some((archived, &row)), None)
             .ok()?;
+        let media = media::preview::preview(std::slice::from_ref(&h)).ok()?;
+        if !media.gaps().is_empty() || !media.missing.is_empty() {
+            return None;
+        }
         let m = &h.metadata;
         if m["cwd"] != cwd
             || m["ephemeral"] != false
@@ -78,23 +89,12 @@ impl Repair<'_> {
             || m.get("attachedToThreadId") != Some(&Value::Null)
             || m["createdAt"].as_i64().is_none()
             || h.turns.is_empty()
-            || h.turns.iter().any(|t| {
-                t["status"] != "completed"
-                    || t["items"].as_array().is_none_or(|items| {
-                        items.iter().any(|i| match i["type"].as_str() {
-                            Some("agentMessage") => !i["text"].is_string(),
-                            Some("userMessage") => i["content"]
-                                .as_array()
-                                .is_none_or(|a| a.iter().any(|v| v["type"] != "text")),
-                            _ => true,
-                        })
-                    })
-            })
+            || h.turns.iter().any(|t| t["status"] != "completed")
         {
             return None;
         }
         Some(
-            json!({"host":fingerprint(self.host).ok()?,"project":self.project,"roots":roots,
+            json!({"archived":archived,"resources":media.resources().len(),"host":fingerprint(self.host).ok()?,"project":self.project,"roots":roots,
             "cwd":fingerprint(Path::new(cwd)).ok()?,"target":id,
             "revision":digest(json!([m["createdAt"],m["updatedAt"],m["sessionId"],m["name"],h.turns,h.entries]))}),
         )
@@ -115,7 +115,8 @@ impl Repair<'_> {
             let record = read_setup(&path).ok()?;
             let key = uuid(path.file_stem()?.to_str()?)?;
             let target = uuid(record["target"].as_str()?)?;
-            if record["logical"] != key
+            if record.get("handoff").is_some()
+                || record["logical"] != key
                 || !targets.insert((record["host"].to_string(), target.to_owned()))
             {
                 return None;
@@ -129,7 +130,10 @@ impl Repair<'_> {
     pub fn run<T: Transport>(&self, c: &Client<T>) -> Option<Value> {
         let dir = self.home.join(".macaron-repair");
         fingerprint(self.home).ok()?;
-        if overlap(&dir, self.host) || self.project.is_empty() {
+        if overlap(&dir, self.host)
+            || overlap(&self.home.join(".macaron"), self.host)
+            || self.project.is_empty()
+        {
             return None;
         }
         let _host = lock(self.host).ok()?;
@@ -151,6 +155,11 @@ impl Repair<'_> {
                     && self.thread.is_none_or(|s| r["logical"] == s)
             });
         }
+        let config = self.home.join(".macaron");
+        if !self.register {
+            records.extend(self.handoffs(&config)?);
+            records.sort_by(|a, b| a["logical"].as_str().cmp(&b["logical"].as_str()));
+        }
         let mut results = vec![];
         let mut actions = vec![];
         let mut ok = true;
@@ -162,9 +171,27 @@ impl Repair<'_> {
                 return None;
             }
         }
-        for record in records {
-            let mut item = json!({"logicalThreadId":record["logical"],"status":"unverified","reason":"候选缺失、歧义、归属或版本未核实，或不支持依赖。"});
-            if let Some((result, action)) = self.plan(c, &dir, &record) {
+        let mut records = records.into_iter().peekable();
+        while let Some(record) = records.next() {
+            if records
+                .next_if(|r| r["logical"] == record["logical"])
+                .is_some()
+            {
+                while records
+                    .next_if(|r| r["logical"] == record["logical"])
+                    .is_some()
+                {}
+                ok = false;
+                results.push(json!({"logicalThreadId":record["logical"],"status":"unverified","reason":"存在多个历史关联，不能确定唯一目标。"}));
+                continue;
+            }
+            let mut item = json!({"logicalThreadId":record["logical"],"status":"unverified","reason":"缺少可信映射、候选不唯一、目标忙，或无法复核归属、版本及必要依赖。"});
+            let plan = if record.get("handoff").is_some() {
+                self.handoff_plan(c, &config, &record)
+            } else {
+                self.plan(c, &dir, &record)
+            };
+            if let Some((result, action)) = plan {
                 item = result;
                 if let Some(a) = action {
                     match answers.remove(a["id"].as_str()?) {
@@ -185,7 +212,12 @@ impl Repair<'_> {
             return None;
         }
         for (index, record, action) in pending {
-            if let Some(saved) = self.apply(c, &dir, &record, &action) {
+            let saved = if record.get("handoff").is_some() {
+                self.repair_handoff(c, &config, &record, &action)
+            } else {
+                self.apply(c, &dir, &record, &action)
+            };
+            if let Some(saved) = saved {
                 ok &= saved["status"] == "saved";
                 results[index] = saved
             } else {
@@ -195,7 +227,11 @@ impl Repair<'_> {
             }
         }
         let confirmations:Vec<_>=actions.iter().map(|a|json!({"id":a["id"],"subject":a["targetThreadId"],"question":"确认本机登记或重绑到此目标？","options":[{"value":a["value"],"label":"确认"},{"value":"cancel","label":"取消"}]})).collect();
-        let success = ok && !results.is_empty() && (self.dry || actions.is_empty());
+        if results.is_empty() {
+            results.push(json!({"logicalThreadId":self.thread,"status":"unverified","reason":"本机授权范围内没有可核实的登记或交接凭据。"}));
+            ok = false;
+        }
+        let success = ok && (self.dry || actions.is_empty());
         Some(
             json!({"schemaVersion":1,"success":success,"confirmations":confirmations,"data":{"count":results.len(),"results":results,"actions":actions}}),
         )
@@ -243,7 +279,7 @@ impl Repair<'_> {
         Some((
             json!({"logicalThreadId":r["logical"],"status":"pending","candidate":id}),
             Some(
-                json!({"id":token,"value":op,"project":self.project,"targetThreadId":id,"logicalThreadId":r["logical"],"revision":observed["revision"],"risk":"仅本机关联，不恢复或写入原文。"}),
+                json!({"id":token,"value":op,"project":self.project,"targetThreadId":id,"logicalThreadId":r["logical"],"revision":observed["revision"],"archived":observed["archived"],"resources":observed["resources"],"risk":"仅本机关联，不恢复或写入原文。"}),
             ),
         ))
     }

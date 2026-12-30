@@ -301,6 +301,104 @@ fn media_after_source_disconnect() {
         opened["data"]["versions"][0]["resources"][0]["url"]
             == format!("data:image/png;base64,{png}")
     );
+
+    let locator = b.home.join(format!(
+        ".macaron/restore-{}.created",
+        text(&done["data"]["operationId"])
+    ));
+    let target = &done["data"]["targetThreadId"];
+    let old = fs::read(&locator).unwrap();
+    let check = |command| [command, "--project", text(&dest), "--thread", text(&id)];
+    assert_eq!(
+        b.run(&check("inspect"), 0)["data"]["results"][0]["targetThreadId"],
+        *target
+    );
+    fs::remove_file(&locator).unwrap();
+    b.run(&check("inspect"), 1);
+    let repair = check("repair");
+    b.run(
+        &["repair", "--project", text(&project), "--thread", text(&id)],
+        1,
+    );
+    assert!(!locator.exists());
+    let q = b.run(&[&repair[..], &["--dry-run"]].concat(), 0);
+    let accepted = answer(&q, 0, "rebind");
+    let cancel = answer(&q, 0, "cancel");
+    b.run(&[&repair[..], &["--confirm", &cancel]].concat(), 0);
+    assert!(!locator.exists());
+    let blob = sealed.iter().find(|(_, bytes)| **bytes == raw).unwrap().0;
+    let moved = tmp.0.join("suspended");
+    fs::rename(blob, &moved).unwrap();
+    let retry = [&repair[..], &["--confirm", &accepted]].concat();
+    b.run(&retry, 1);
+    assert!(!locator.exists());
+    fs::rename(&moved, blob).unwrap();
+    let recovered = b.confirm(&repair, "rebind");
+    assert_eq!(recovered["data"]["results"][0]["targetThreadId"], *target);
+    assert_eq!(fs::read(&locator).unwrap(), old);
+    let reused = b.confirm(&args, "restore");
+    assert_eq!(reused["data"]["targetThreadId"], *target);
+    assert_eq!(reused["data"]["reused"], true);
+    fs::remove_file(&locator).unwrap();
+    let yes = answer(&b.run(&repair, 1), 0, "rebind");
+    let mut probe = b.start();
+    let links = |s: &mut StdioServer, n| {
+        rpc(
+            s,
+            n,
+            "thread/attachment/list",
+            json!({"threadId":target,"limit":100}),
+        )["data"]
+            .clone()
+    };
+    let original = links(&mut probe, 1);
+    let link = &original[0];
+    // Create an unrelated synthetic owner outside the authorized project.
+    let other = rpc(
+        &mut probe,
+        2,
+        "thread/start",
+        json!({"cwd":b.root,"ephemeral":false}),
+    )["thread"]["id"]
+        .clone();
+    rpc(
+        &mut probe,
+        3,
+        "thread/inject_items",
+        json!({"threadId":other,"items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"duplicate owner"}]}]}),
+    );
+    rpc(
+        &mut probe,
+        4,
+        "thread/attachment/add",
+        json!({"threadId":other,"attachmentType":link["attachmentType"],"identityKey":link["identityKey"],"payload":link["payload"]}),
+    );
+    let owners = |s: &mut StdioServer, n| {
+        rpc(
+            s,
+            n,
+            "thread/attachmentOwner/list",
+            json!({"attachmentType":link["attachmentType"],"identityKey":link["identityKey"]}),
+        )["data"]
+            .clone()
+    };
+    let prior = owners(&mut probe, 5);
+    assert_eq!(prior.as_array().unwrap().len(), 2);
+    let before = files_for_intent(&b.home);
+    b.run(&[&repair[..], &["--confirm", &yes]].concat(), 1);
+    assert!(before == files_for_intent(&b.home) && !locator.exists());
+    assert_eq!(b.run(&repair, 1)["data"]["actions"], json!([]));
+    assert_eq!(links(&mut probe, 6), original);
+    assert_eq!(owners(&mut probe, 7), prior);
+    assert_eq!(
+        rpc(
+            &mut probe,
+            8,
+            "thread/read",
+            json!({"threadId":target,"includeTurns":true})
+        )["thread"]["turns"],
+        json!([])
+    );
     assert!(files(&repo) == sealed);
 }
 

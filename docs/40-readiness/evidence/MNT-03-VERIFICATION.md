@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份 | 部分实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) | Linux、复杂依赖及已有 Restore 回执未覆盖 |
+| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份及已有交接 | 已实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) | Linux、Windows 和更多资源格式未验 |
 
 <a id="evidence-mnt-03-02"></a>
 
@@ -16,7 +16,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 部分实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) | 活动写入、权限受限、已知删除、复制标记和跨项目对照待补 |
+| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 已实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) | 真实并发、只读卷和逻辑删除记录待验 |
 
 <a id="local-repair"></a>
 
@@ -65,3 +65,35 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 新增故障断言 Debug 1 通过。首次 check:rust 因 needless_borrows_for_generic_args 未通过，移除 rename 的多余借用后重跑。
 
 最终 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 主测试 281 通过、0 失败、128 忽略，另有子进程 1 通过、预提交专项 1 通过，六个零测试目标同首轮。pnpm test:extended repair::local_rebind 复跑 A 至 F，Release 1 通过，0 失败。CLI SHA-256 为 fed00ed90f9b32d338c5c213548bb58b30ac39ea9ea9b77b8798238fb14b0a30。此次仅注入写后失联，未模拟提交瞬间外部原生进程同时改写。
+
+<a id="local-repair-3"></a>
+
+### 2026-12-30 第三轮 既有交接与依赖核验
+
+#### 版本与验证条件
+
+前次静态复审覆盖 42912c97df96ad2747a01d121fb05c120030e528 至 f2d7b8a6e6a95e060d069899d40c0b05720bbb1d，暂存及写后复核两项 P2 已关闭。本轮扩充原分支生产路径，基线相同，全部 crates 差异 SHA-256 为 d964d1ce150db4ed051536f5cf0b643ab32cf1fae0aa0149b0a51c919a29fb3f。按授权扩充至生产 632、测试 531 非空新增或修改行，合计 1163。Debug CLI SHA-256 为 061723e6d027a7c497ab703b655847c1fee6ad950a46297daf1633a4e73fa25d。
+
+沿用[首轮](#local-repair)平台、官方宿主、实验接口及隔离约束。新增独立源和目标 HOME、CODEX_HOME、项目根、Local 存储及独立包。通过正式备份和恢复入口建立意图、原生目标及附件。故障注入仅移除 Macaron 的 created、暂时移走实验媒体对象、在合成宿主准备额外 owner，或改变测试传输层响应。不读取原生内部文件。
+
+#### 按需求核对
+
+- MNT-03-01 的[本机登记](../../../crates/macaron-core/src/restore/repair.rs)校验活动或归档目标、原生 ID、项目、宿主、目录、有效轮次和依赖。已有[正式或独立包交接](../../../crates/macaron-core/src/restore/repair/handoff.rs)直接使用逻辑 ID，要求登记链、独立回执、版本和唯一原生 owner 一致。先预览再逐项确认，重新计算并只发布缺失的定位文件。原 Restore 可直接消费结果。
+- MNT-03-02 拒绝多代候选、归属冲突、重复标记、权限不足、活动状态、目标换版或依赖不可核实。无可信原目标不代选。正式来源按 Restore 的逐版可见性复核，后续版本成员消失即停止。原生无目标、列表缺项或 RPC 失败不推断删除。现行 [Local 格式](../../../crates/macaron-core/src/restore/project.rs)没有独立逻辑删除记录，本轮未模拟未来格式。
+- 两项开发状态按正常入口与关键保护落地判为已实现。平台并集及完整正式验收未执行。测试注入的 active 响应不证明独立客户端的实时活动一定可观测，写后变化仍须重新 inspect。
+
+#### 逐项实测与写后独立读回
+
+| TEST-14 断言 | 预期 | 实测与证据 |
+|---|---|---|
+| G 本机归档和内嵌资源 | 预览后归档使旧答复失效，明确登记归档目标后允许原状态重绑 | [archived_image](../../../crates/macaron-cli/tests/projects/repair.rs) 实测资源 1，旧确认退出 1、无登记目录。重新登记后删除 map，预览 archived=true，确认退出 0。重启 thread/list 归档视图仍为原 ID，thread/turns/list 含原 PNG |
+| H 活动与外部变化 | 预览后出现活动写入、换项目或换目标时停止 | [local_rebind](../../../crates/macaron-cli/tests/projects/repair.rs) 对官方 RPC 读回分别注入 active、不同 projectId、不同 id，均确认故障到达，旧答复未执行。每组新进程读回活动 1 条、原文不变、无 map。另复跑 A–F |
+| I 正式 Local | 缺少媒体、跨项目或取消时不重绑。唯一可信目标修复后被原入口复用 | [media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 源宿主断开，读取授权后核实 PNG 1 个。删除 created，inspect 退出 1。错误项目退出 1，取消退出 0，依赖移走后确认退出 1，定位文件均缺失。放回依赖重新确认退出 0，created 与原件字节相同。再次 restore 返回同一目标、reused=true。源库逐文件不变 |
+| J 重复 owner | 预览后在项目外复制同一关联，拒绝旧答复和新预览 | 同一专项经 RPC 构造第二归属，反查由 1 变 2。确认退出 1，actions 为空，意图及回执集合不变，created 仍缺失。按 ID 核对附件、两个 owner 与零可见轮次不变 |
+| K 独立包 | 核验完整接收归档并恢复丢失 ID，正式入口重开同一目标 | [single_pack_versions 的 both](../../../crates/macaron-cli/tests/restore/import.rs) 独立包先引入时删除 created，repair 确认后 ID、定位文件字节和最近任务结果复核一致。交叉入口 reused=true、association=verified，计数仍为 1 次创建、1 次注入，已有线程及未选对照不变 |
+
+#### 执行与复跑
+
+进入 crates，使用 cargo test -p macaron-cli --test projects 加上述过滤条件及 -- --ignored。Debug 的本机两项和正式媒体专项分别通过。single::single_pack_versions 首次在 partial_project 对比失败，诊断复跑确认差异只有此设备和数据集的 recent 文件，status 显示 restore 失败、未推进成功时间。随后在 newer 的两处全状态比较及 both 的跨入口比较遇到同类旧断言。按现行状态契约分开核对精确的最近任务回执及其他文件，保留原有基线、会话和归档对照。修正后 Debug 单项通过，未改变状态生产代码。
+
+根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 全部通过。RUST_TEST_THREADS=1 pnpm test:rust 工作区主测试 281 通过、0 失败、129 忽略，另有 publication 子进程及预提交专项各 1 通过。CLI main、Web Server lib 和四个 Doc-tests 零测试。指定 LA03_CODEX 为官方绝对路径，pnpm test:extended repair::local_rebind repair::archived_image media::media_after_source_disconnect single::single_pack_versions 四项 Release 全部通过，耗时分别为 1368、526、3099、48183 毫秒。Release CLI SHA-256 为 fdc6e5de1a7faeacda5ac477ec09bf6bcaefcb03fce55e6129ae8e6c29a1b883。未补跑其余无关忽略项。Linux 预期与 macOS 业务断言一致，Windows 后续单列，均未在本轮执行。

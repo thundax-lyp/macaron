@@ -174,31 +174,50 @@ fn local_rebind() {
         false
     );
     fs::remove_file(&map).unwrap();
-    let client = macaron_core::provider::Client::connect_capture(Disconnect(
-        StdioServer::spawn(&program, &host).unwrap(),
-        map.clone(),
-    ))
-    .unwrap();
-    let answer = format!("{token}=rebind");
-    let report = macaron_core::restore::repair::Repair {
-        home: &home,
-        host: &host,
-        project,
-        thread: None,
-        register: false,
-        inspect: false,
-        dry: false,
-        answers: &[&answer],
+    for change in [
+        Some(("status", json!({"type":"active"}))),
+        Some(("projectId", json!(Uuid::new_v4()))),
+        Some(("id", json!(Uuid::new_v4()))),
+        None,
+    ] {
+        let changed = change.is_some();
+        let hit = std::cell::Cell::new(false);
+        let client = macaron_core::provider::Client::connect_capture(Fault(
+            StdioServer::spawn(&program, &host).unwrap(),
+            map.clone(),
+            change,
+            &hit,
+        ))
+        .unwrap();
+        let answer = format!("{token}=rebind");
+        let report = macaron_core::restore::repair::Repair {
+            home: &home,
+            host: &host,
+            project,
+            thread: None,
+            register: false,
+            inspect: false,
+            dry: false,
+            answers: &[&answer],
+        }
+        .run(&client);
+        drop(client);
+
+        assert!(hit.get());
+        if changed {
+            assert!(report.is_none());
+            assert!(!map.exists());
+            assert_eq!(read(), before);
+            continue;
+        }
+        let report = report.unwrap();
+        assert_eq!(report["success"], false);
+        assert_eq!(report["data"]["results"][0]["status"], "savedUnverified");
+        assert_eq!(fs::read(&map).unwrap(), original);
+        assert_eq!(inspect()["data"]["results"][0]["targetThreadId"], id);
+        assert_eq!(read(), before);
+        fs::remove_file(&map).unwrap();
     }
-    .run(&client)
-    .unwrap();
-    drop(client);
-    assert_eq!(report["success"], false);
-    assert_eq!(report["data"]["results"][0]["status"], "savedUnverified");
-    assert_eq!(fs::read(&map).unwrap(), original);
-    assert_eq!(inspect()["data"]["results"][0]["targetThreadId"], id);
-    assert_eq!(read(), before);
-    fs::remove_file(&map).unwrap();
     let wrong = json!({"target":Uuid::new_v4(),"proof":"wrong"}).to_string();
     let write = |value: &str| {
         use std::io::Write;
@@ -252,20 +271,33 @@ fn local_rebind() {
     fs::remove_dir_all(base).unwrap();
 }
 
-// Drop the first outbound RPC after atomic map publication.
-struct Disconnect(StdioServer, PathBuf);
-impl Transport for Disconnect {
+// Change only the RPC response during confirmation, or disconnect after publication.
+struct Fault<'a>(
+    StdioServer,
+    PathBuf,
+    Option<(&'static str, Value)>,
+    &'a std::cell::Cell<bool>,
+);
+impl Transport for Fault<'_> {
     fn local_capture(&self) -> bool {
         true
     }
     fn send(&mut self, frame: Value) -> std::io::Result<()> {
-        if self.1.exists() {
+        if self.2.is_none() && self.1.exists() {
+            self.3.set(true);
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
         self.0.send(frame)
     }
     fn receive(&mut self) -> std::io::Result<Value> {
-        self.0.receive()
+        let mut frame = self.0.receive()?;
+        if let Some((key, value)) = &self.2 {
+            if frame["result"]["thread"].is_object() {
+                self.3.set(true);
+                frame["result"]["thread"][*key] = value.clone();
+            }
+        }
+        Ok(frame)
     }
     fn take_frame(&mut self) -> Option<String> {
         self.0.take_frame()
@@ -273,4 +305,68 @@ impl Transport for Disconnect {
     fn close(&mut self) {
         self.0.close()
     }
+}
+
+#[test]
+#[ignore = "isolated RPC with embedded image and archived native target"]
+fn archived_image() {
+    let tmp = Temp(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string()),
+    );
+    let (m, mut s, p, _) = Machine::new(&tmp.0);
+    let model = json!({"cwd":m.root,"projectId":p,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}});
+    let id = rpc(&mut s, 2, "thread/start", model)["thread"]["id"].clone();
+    let url="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    rpc(
+        &mut s,
+        3,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"PRIVATE_CANARY"},{"type":"image","url":url}]}),
+    );
+    wait_turn(&mut s, &id);
+    drop(s);
+    let register = [
+        "repair",
+        "--register",
+        "--project",
+        text(&p),
+        "--thread",
+        text(&id),
+    ];
+    let pending = m.run(&register, 1);
+    assert_eq!(pending["data"]["actions"][0]["resources"], 1);
+    let stale = answer(&pending, 0, "register");
+    let mut host = m.start();
+    rpc(&mut host, 4, "thread/archive", json!({"threadId":id}));
+    drop(host);
+    m.run(&[&register[..], &["--confirm", &stale]].concat(), 1);
+    assert!(!m.home.join(".macaron-repair").exists());
+    let registered = m.confirm(&register, "register");
+    let logical = text(&registered["data"]["results"][0]["logicalThreadId"]);
+    let path = m.home.join(format!(".macaron-repair/{logical}.map"));
+    fs::remove_file(&path).unwrap();
+    let repair = ["repair", "--project", text(&p), "--thread", logical];
+    let preview = m.run(&repair, 1);
+    assert_eq!(preview["data"]["actions"][0]["archived"], true);
+    let yes = answer(&preview, 0, "rebind");
+    let done = m.run(&[&repair[..], &["--confirm", &yes]].concat(), 0);
+    assert_eq!(done["data"]["results"][0]["targetThreadId"], id);
+    let mut probe = m.start();
+    let rows = rpc(
+        &mut probe,
+        1,
+        "thread/list",
+        json!({"archived":true,"modelProviders":[],"sourceKinds":macaron_core::capture::SOURCES}),
+    );
+    assert_eq!(rows["data"][0]["id"], id);
+    let turns = rpc(
+        &mut probe,
+        2,
+        "thread/turns/list",
+        json!({"threadId":id,"itemsView":"full","sortDirection":"asc"}),
+    );
+    assert!(turns.to_string().contains(url));
 }
