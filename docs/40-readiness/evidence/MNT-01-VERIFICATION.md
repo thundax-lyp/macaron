@@ -146,3 +146,7 @@ MASTER 复核发现第 3、4 轮把调用方传入的能力位当作宿主方法
 **C　无试写。** 官方专项在独立原生连接前后各调用 thread/list 两次，活动及归档均 0，无下一页。目标前后不存在，配置 HOME 保持为空。[逐帧回归](../../../crates/macaron-cli/tests/doctor.rs) 对照正常、断连、空能力、错 ID 和错误帧。仅握手成功才追加三个固定列表请求，畸形页不确认。五次均核对合成仓库唯一对象名称和字节未变。无原生内容读取、注入、绑定或存储写请求。隔离宿主可以在自己的临时目录初始化。无法安全核实的权限按需求保留未知。
 
 **执行记录。** `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均通过，默认 284 通过、0 失败、130 忽略，CLI main、Web Server lib 及四包文档共 6 个目标零测试。提交前专项 1/1。LA03_CODEX 指定受信原生程序，在 crates 执行 `cargo test -p macaron-app-server --locked --test local -- doctor_official --ignored --exact` 和根目录 `pnpm test:extended doctor_official` 均 1/1，同一用例 Debug 与 Release 分别核对。未跑其余扩展、Linux 或正式验收。需求数和分类不变。
+
+### 2026-12-30 第 7 轮汇总状态复核
+
+在 `64cf8568bfa9217ab42b6f3dd33e1030c555f635` 上仅修订文档。[MNT-01 汇总](../CURRENT-READINESS.md#mnt-状态检查与维护)的验收列原误填验证状态「已有实测」，现为「受阻」。按表头逐列核对，父项开发状态仍为「已实现」，两项三级需求均为「已实现 / 已有实测 / —」，与本轮证据和索引一致。核对 TEST-14、证据锚点及相对链接，`pnpm check:repo` 通过。产品代码与测试未变，沿用第 7 轮结果，未重跑 Rust 或正式验收。
