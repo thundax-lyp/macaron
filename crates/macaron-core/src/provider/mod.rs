@@ -443,6 +443,27 @@ impl<T: Transport> Client<T> {
             true,
         )
     }
+    pub(crate) fn set_archived(&self, id: &str, archive: bool) -> Option<()> {
+        let mut conn = self.0.borrow_mut();
+        if !conn.experimental || !conn.caps.inject {
+            return None;
+        }
+        let method = if archive {
+            "thread/archive"
+        } else {
+            "thread/unarchive"
+        };
+        let reply = conn
+            .batch(method, vec![json!({"threadId":id})], true)
+            .pop()?
+            .ok()?;
+        (if archive {
+            reply == json!({})
+        } else {
+            reply["thread"]["id"] == id
+        })
+        .then_some(())
+    }
     pub(crate) fn restore_rpc(&self, method: &str, params: Value) -> Reply {
         let mut conn = self.0.borrow_mut();
         if !conn.experimental || !conn.caps.inject {
@@ -733,3 +754,25 @@ fn restore_roots_trusted(cwd: &Path, config: &Value) -> Option<bool> {
 }
 
 pub mod capture;
+
+#[test]
+fn archive_requires_a_bound_receipt_without_replay() {
+    for (archive, reply) in [
+        (true, None),
+        (false, Some(json!({"thread":{"id":"other"}}))),
+        (true, Some(Value::Null)),
+    ] {
+        let mut host = Scripted::default();
+        host.responses
+            .push_back(json!({"id":0,"result":{"userAgent":"codex/0.180.0"}}));
+        if let Some(value) = reply {
+            host.responses.push_back(json!({"id":1,"result":value}))
+        }
+        let sent = host.sent.clone();
+        let client = Client::connect_restore(host).unwrap();
+        assert!(client.set_archived("target", archive).is_none());
+        let calls = sent.borrow();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2]["params"], json!({"threadId":"target"}));
+    }
+}

@@ -149,6 +149,8 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。
 3. 核对 data.commonVersions 的逻辑会话、快照和目标 ID。baselineAdvanced 表示本次是否推进本设备记录。复用同版无需再发布。只读预演在本机共同版本、仍获准的来源和未续写目标均可核实时识别已引入项。用相同本机项目与来源复查。此入口不裁决删除、不合并续写分叉。
 
+已建立共同版本的原生会话可经同一 Sync 入口同步归档状态。来源先确认原文发布。对端收到 archiveConfirmation 时，核对逻辑会话和本机目标，用本轮 `--confirm <id>=archive` 或 `--confirm <id>=unarchive` 单独确认，取消选 cancel。仅写入这一条会话。archiveVerified 表示新连接已读回目标状态，archiveBaselineAdvanced 表示该字段记录已推进。此时退出 1，按 next 重新执行 Sync 核对发布或剩余差异。baselineAdvanced 仍指整体共同记录。目标变化或回执不明时重新核对，不重放旧确认。该操作不改变项目归档或选择，不接收追加消息。
+
 ### Local 数据会话 v1
 
 [DataServer::bind](../../crates/macaron-app-server/src/local/data.rs) 只供受信原生启动方调用。沿用[本机配置与绑定](#本机配置与绑定开发子集)的环回 TCP 帧格式，单独签发地址与随机令牌，通过私有通道交付。服务按启动方指定期限生效，最多 300 秒，父进程停接后拒绝新帧。每帧校验对端、Host、Origin、令牌、操作和正式绑定。配置会话与数据会话不能互换。Publish 允许 Backup、Confirm、Batch，Read 允许四个查询和 RestorePreview，Both 兼有两者，可答复附带的阅读申请或单独调用 Consent。Publish 不产生、替换、取消或消费阅读问题。旧许可和 CLI 单独授权不开放 RPC。用户明确选择 grant 后，许可覆盖 CLI 和获授权的本机数据 RPC。CLI revoke 同时撤销两者。仅限明文 Local、单项目、默认遮盖与授权内嵌图片。

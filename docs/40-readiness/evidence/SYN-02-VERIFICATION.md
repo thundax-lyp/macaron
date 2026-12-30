@@ -1,0 +1,45 @@
+# SYN-02 双方协调结果验证证据
+
+[需求](../../10-requirements/REQ-SYNC.md#req-syn-02) · [分册](../READINESS-SYNC.md#syn-02) · [判定口径](../CURRENT-READINESS.md#判定口径)
+
+<a id="evidence-syn-02-06"></a>
+
+## SYN-02-06 同步会话归档状态
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local) | Linux、两台实体设备和正式验收待验证 |
+
+<a id="archive-local"></a>
+
+### 2026-12-31 Local 开发验证
+
+#### 版本与验证条件
+
+- 基线 `0e25183cfa1dfdb340cd872860f0b9752edfdf70`，本轮 Rust 差异 `git diff crates | shasum -a 256` 为 `01b3535d06bedb86c4c77a655d5c3515ad78904d46f89aedebb4bccf3b8225da`。入口为 [Sync](../../../crates/macaron-core/src/sync/sources/first.rs) 和 [CLI 样本](../../../crates/macaron-cli/tests/sync/initial.rs)。
+- macOS 26.5.1 arm64，pnpm 12.15.0，Debug CLI，LA03_CODEX 指向官方 Codex 0.180.0。每套 A、B 分开临时 HOME、CODEX_HOME、项目根和本机配置。只共享本套 Local 测试仓库。stdio 使用实验能力查询项目及交接，合成模型使用回环临时端口。无真实账户、用户会话或实际模型。
+- A 创建一轮合成对话，B 接收为不同原生 ID 的零轮目标。双方互相授权。按逻辑 ID 重开 identity 引用，校验对象摘要、映射、共同版本及独立归档记录。按原生 ID 读取 thread/read、双列表和 B 的关联。对照初始轮次、内容、项目 ID、项目归档字段及 metadata。
+
+#### 执行与复跑
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial:: --test-threads=1`，单独定位时改用 initial_archive。样本结束由 Temp 回收。执行 `sync --project <本机同步ID>`，按提示分别确认接收、原文发布和原生状态写入。确认前和字段写完待发布时退出 1，整体核实后退出 0。字段应用不发布消息。对端有追加时只核对字段，历史协调另判。
+
+| TEST-25 断言 | 预期与实际读回 | 判定 |
+|---|---|---|
+| 隔离宿主探查 | 先用 thread/start、thread/inject_items 和 thread/attachment/add 构造零轮关联。thread/read 未给出归档字段。普通与归档列表按 ID 查询先为 0/0，归档后 0/1，解档后 0/0。thread/attachmentOwner/list 在相同 ID 上依次读回 false、true、false。先前一轮进程未退出时收到 active writer，等待退出后重新隔离执行。 | 不用缺席推断解档 |
+| initial_archive 双向切换 | 两端轮流发起归档、解档，接收端确认后重新连接读回。A 双列表命中预期状态，B 唯一 owner 与逻辑映射匹配。原生轮次始终为 1、0，消息及项目标记与初始值一致。字段写后基线前五项不变，独立布尔值随状态切换。 | 符合预期 |
+| 重试及保护 | 重放确认未再次返回 archiveVerified，重复 Sync 的 baselineAdvanced=false，仓库逐文件相同，基线和原生状态不变。B 在 A 再次观察前连续接收归档又解档，A 依据中间版本核实解档。取消后旧确认被拒，改名后原确认返回 dependencyReview，基线不动。 | 符合预期 |
+| 回执不明 | [Provider](../../../crates/macaron-core/src/provider/mod.rs) 的 archive_requires_a_bound_receipt_without_replay 分别模拟断流、解档返回其他 ID 和空值，均未确认成功。每例初始化后仅一条写请求。 | 模拟 RPC，未在真实进程注入断流 |
+| initial_archive_append 同步时对端续写 | 两端交换角色。在目标收到归档问题后用本机合成模型追加一轮，旧确认返回 archiveChanged，基线不变。重新确认归档、解档各一次，宿主列表按原生 ID 命中相应状态，thread/read 仍含新增文本，字段记录更新，消息版本引用不动。 | 符合预期 |
+
+#### 修复与复验
+
+- 初版归档正向各轮为单例。首次在交接来源换版时被 dependencyReview 阻断。保留经核实的原始交接版本后，写后核对因项目 recencyAt 更新而失败。诊断复跑确认只有 recencyAt 变化，消息摘要一致。改为独立核对状态和项目其他字段。期间一次诊断插入位置错误导致编译失败，修复后双向切换和补充读取各复跑 1 项通过。加入单独写入确认、取消和旧确认失效后再跑 1 项通过。
+- 首次扩大至 initial:: 为 11 通过、6 失败、99 过滤。三项 initial_union 系列在未变重试时错误新增基线，改为复用未变化的活动原文依据。复跑 14 通过、3 失败、99 过滤。另三项 initial_join_publication_probe、initial_masked_and_revoked、initial_unknown_before_receive 在 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs) 第 52、974、1109 行的本机目录与存储联合不变断言失败。单独在干净派发基线运行同一命令并将过滤器改为这三个名称，0 通过、3 失败、112 过滤，均在相同行失败。基线也会写最近任务摘要，联合断言未区分具体差异，根因未定。未改这些断言，不能据此判整个首次同步通过。
+- 追加样本首轮 1 失败，交接目标已有轮次时按未列出的零轮目标复核，被 dependencyReview 拒绝。改为只在归档字段路径使用项目双向分页已核实的目标。归档两例复跑 2 通过、115 过滤。补解档后追加单例 1 通过、116 过滤。普通 Restore 仍要求零轮、未归档且关联唯一。
+- Rust 新增生产 439 行、测试 302 行，分别较初估增加 149、52 行，共增加 201 行。包含校验唯一 owner 与载荷、绑定明确写入确认、独立条件更新字段、追溯错过的中间状态，以及双向续写时的确认失效和消息保护。未增加消息接收或项目选择逻辑。
+
+#### 候选结果与限制
+
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。默认 Rust 输出 28 组汇总（含子进程），共 286 通过、0 失败、132 忽略。零项为 CLI main、Web Server lib 和四个 crate 的文档测试。另有提交前搜索边界专项 1 项通过。
+- 最终 initial:: 宿主专项退出 101，15 通过、3 失败、99 过滤。两项归档和三项首次汇合均通过。失败仍为上述基线复现的三项，未据此宣称整组通过。仅在本次开发验证范围报告，未做两台 PC、Linux、真实续聊、全量扩展清单和正式验收。当前 main 保护要求 check，审批人数 0，未运行 PR CI。

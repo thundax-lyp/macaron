@@ -1851,3 +1851,283 @@ fn union_sample(images: bool, masked_project: bool) {
         assert_eq!(count, 2);
     }
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+// SYN-02-06 TEST-25
+fn initial_archive() {
+    archive_case(None);
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_archive_append() {
+    archive_case(Some(true));
+    archive_case(Some(false));
+}
+fn archive_case(append: Option<bool>) {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let left = ["sync", "--project", &sync];
+    a.confirm(&left, "original");
+    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &q);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let right = ["sync", "--project", &local];
+    let permit = answer(&b.run(&right, 1), 0, "restore");
+    let done = b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
+    let target = &done["results"][0]["targetThreadId"];
+    b.confirm(&right, "original");
+    a.confirm(
+        &["setup", "--authorize-device", text(&list(&b)["device"])],
+        "save",
+    );
+    a.run(&left, 0);
+    let baseline = |m: &Machine| {
+        use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+        let path = config(m).join("identity");
+        let identity = Local::open(&path).unwrap();
+        let prefix = Device::open(Local::open(&path).unwrap())
+            .unwrap()
+            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .unwrap()
+            .baseline();
+        let name = files(&path)
+            .values()
+            .filter_map(|b| serde_json::from_slice::<Value>(b).ok())
+            .find_map(|v| {
+                v["name"]
+                    .as_str()
+                    .filter(|n| n.starts_with(&prefix))
+                    .map(str::to_owned)
+            })
+            .unwrap();
+        let head = identity.read_ref(&name).unwrap();
+        let raw = identity.get(&head.object).unwrap();
+        assert_eq!(ObjectRef::seal(&raw).key(), head.object);
+        let row: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(row[1], id);
+        if std::ptr::eq(m, &b) {
+            assert_eq!(row[4][1], *target)
+        }
+        row
+    };
+    let read = |archive: bool| {
+        assert!(a.host_threads().contains(&(archive, text(&id).into())));
+        let mut state = vec![];
+        for (m, native, project, n) in [(&a, &id, &p, 1), (&b, target, &q, 0)] {
+            let mut host = m.start();
+            let t = rpc(
+                &mut host,
+                51,
+                "thread/read",
+                json!({"threadId":native,"includeTurns":true}),
+            );
+            let thread = &t["thread"];
+            assert_eq!(thread["id"], *native);
+            assert_eq!(thread["projectId"], *project);
+            assert_eq!(thread["turns"].as_array().unwrap().len(), n);
+            if n == 0 {
+                let links = rpc(
+                    &mut host,
+                    52,
+                    "thread/attachment/list",
+                    json!({"threadId":native}),
+                );
+                let link = &links["data"][0];
+                let owners = rpc(
+                    &mut host,
+                    53,
+                    "thread/attachmentOwner/list",
+                    json!({"attachmentType":link["attachmentType"],"identityKey":link["identityKey"]}),
+                );
+                assert_eq!(owners["data"].as_array().unwrap().len(), 1);
+                assert_eq!(owners["data"][0]["threadId"], *native);
+                assert_eq!(owners["data"][0]["archived"], archive);
+            } else {
+                assert!(thread["turns"].to_string().contains("SCOPE_TEST"))
+            }
+            let projects = rpc(&mut host, 54, "project/list", json!({}));
+            let project = projects["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == *project)
+                .unwrap();
+            state.push(json!([
+                thread["turns"],
+                project["archived"],
+                project["archivedAt"],
+                project["metadata"]
+            ]));
+        }
+        state
+    };
+    if let Some(left_receives) = append {
+        let (src, send, t, dst, recv, native, project) = if left_receives {
+            (&b, right, target, &a, left, &id, &p)
+        } else {
+            (&a, left, &id, &b, right, target, &q)
+        };
+        rpc(
+            &mut src.start(),
+            60,
+            "thread/archive",
+            json!({"threadId":t}),
+        );
+        src.confirm(&send, "original");
+        let old = answer(&dst.run(&recv, 1), 0, "archive");
+        let mut host = dst.start();
+        let endpoint = observed_fixture(false, None);
+        rpc(
+            &mut host,
+            120,
+            "thread/resume",
+            json!({"threadId":native,"projectId":project,"cwd":dst.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}),
+        );
+        turn(&mut host, 121, native, "APPEND_LOCAL");
+        drop(host);
+        let before = baseline(dst);
+        let stale = dst.run(&[&recv[..], &["--confirm", &old]].concat(), 1);
+        assert_eq!(
+            stale["data"]["reason"], "archiveChanged",
+            "left={left_receives}"
+        );
+        assert_eq!(before, baseline(dst));
+        for (archived, choice) in [(true, "archive"), (false, "unarchive")] {
+            if !archived {
+                rpc(
+                    &mut src.start(),
+                    61,
+                    "thread/unarchive",
+                    json!({"threadId":t}),
+                );
+                src.confirm(&send, "original");
+            }
+            let permit = answer(&dst.run(&recv, 1), 0, choice);
+            let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
+            assert_eq!(done["data"]["reason"], "archiveVerified");
+            let after = baseline(dst);
+            assert_eq!(after[5][1], archived);
+            assert_eq!(before[2], after[2]);
+            assert!(dst
+                .host_threads()
+                .contains(&(archived, text(native).into())));
+            let r = rpc(
+                &mut dst.start(),
+                122,
+                "thread/read",
+                json!({"threadId":native,"includeTurns":true}),
+            );
+            assert!(r["thread"]["turns"].to_string().contains("APPEND_LOCAL"));
+        }
+        return;
+    }
+    let initial = read(false);
+    let apply = |m: &Machine, cmd: &[&str], archive: bool| {
+        let request = m.run(cmd, 1);
+        assert_eq!(request["data"]["reason"], "archiveConfirmation");
+        let permit = answer(&request, 0, if archive { "archive" } else { "unarchive" });
+        let base = baseline(m);
+        let args = [cmd, &["--confirm", &permit]].concat();
+        let done = m.run(&args, 1);
+        assert_eq!(done["data"]["reason"], "archiveVerified");
+        let after = baseline(m);
+        assert_eq!(
+            &base.as_array().unwrap()[..5],
+            &after.as_array().unwrap()[..5]
+        );
+        assert_eq!(after[5][1], archive);
+        assert_eq!(done["data"]["archiveBaselineAdvanced"], true);
+        assert_eq!(read(archive), initial);
+        assert_ne!(m.run(&args, 1)["data"]["reason"], "archiveVerified");
+    };
+    for (src, t, send, dst, recv) in [(&a, &id, left, &b, right), (&b, target, right, &a, left)] {
+        for archive in [true, false] {
+            rpc(
+                &mut src.start(),
+                40,
+                if archive {
+                    "thread/archive"
+                } else {
+                    "thread/unarchive"
+                },
+                json!({"threadId":t}),
+            );
+            for (m, cmd) in [(src, send), (dst, recv)] {
+                if std::ptr::eq(m, dst) {
+                    apply(m, &cmd, archive)
+                }
+                let before = baseline(m);
+                let prompt = m.run(&cmd, 1);
+                assert_eq!(before, baseline(m));
+                assert!(
+                    prompt["confirmations"].is_array(),
+                    "{:?} {:?}",
+                    prompt["data"]["reason"],
+                    prompt["error"]
+                );
+                let permit = answer(&prompt, 0, "original");
+                let result = m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 0);
+                assert_eq!(result["data"]["commonVersions"][0]["threadId"], id);
+            }
+            for (m, cmd) in [(src, send), (dst, recv)] {
+                m.run(&cmd, 0);
+                assert_eq!(baseline(m)[5][1], archive);
+                let before = files(&a.store);
+                let base = baseline(m);
+                assert_eq!(m.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+                assert!(before == files(&a.store));
+                assert_eq!(base, baseline(m));
+                assert_eq!(read(archive), initial);
+            }
+        }
+    }
+
+    rpc(&mut a.start(), 60, "thread/archive", json!({"threadId":id}));
+    a.confirm(&left, "original");
+    apply(&b, &right, true);
+    b.confirm(&right, "original");
+    assert_eq!(read(true), initial);
+    rpc(
+        &mut b.start(),
+        60,
+        "thread/unarchive",
+        json!({"threadId":target}),
+    );
+    b.confirm(&right, "original");
+    apply(&a, &left, false);
+    a.confirm(&left, "original");
+    assert_eq!(read(false), initial);
+    b.run(&right, 0);
+    rpc(&mut a.start(), 60, "thread/archive", json!({"threadId":id}));
+    a.confirm(&left, "original");
+    let request = b.run(&right, 1);
+    let permit = answer(&request, 0, "archive");
+    let cancel = answer(&request, 0, "cancel");
+    assert_eq!(
+        b.run(&[&right[..], &["--confirm", &cancel]].concat(), 1)["data"]["reason"],
+        "archiveCancelled"
+    );
+    assert_eq!(
+        b.run(&[&right[..], &["--confirm", &permit]].concat(), 1)["data"]["reason"],
+        "archiveChanged"
+    );
+    let permit = answer(&b.run(&right, 1), 0, "archive");
+    let before = baseline(&b);
+    rpc(
+        &mut b.start(),
+        61,
+        "thread/name/set",
+        json!({"threadId":target,"name":"changed"}),
+    );
+    let refused = b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
+    assert_eq!(refused["data"]["reason"], "dependencyReview");
+    assert_eq!(before, baseline(&b));
+    assert!(!b.host_threads().contains(&(true, text(target).into())));
+}
