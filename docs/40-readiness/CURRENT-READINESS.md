@@ -260,6 +260,10 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 - [现有 CI](../../.github/workflows/checks.yml) 由 PR、main 推送和手动触发，范围见[工程检查](../00-governance/PR-RULES.md#ci-检查)。每日构建和业务回归属于[目标策略](#兼容性与发布范围)，尚未接入。远端结果按各 PR 的 Checks 单独核对。
 - [用户验收](../10-requirements/REQUIREMENTS.md#两条基础路径)与[验收分册](INDEX.md)中的完整业务验证尚未执行，已有 Core、CLI 和本机服务的分层证据，尚未通过 Sync App Server 业务 RPC 的正式验收。优先验证纯 RPC 下的目标定位、注入异常恢复、真实续聊和三端归档链。下表列出正式入口仍须复验的条件。取证见[验证规则](../00-governance/VERIFICATION-RULES.md)。
 
+### 工程验证适用范围
+
+[archive 固定合成宿主](evidence/ENGINEERING-VERIFICATION.md#archive-fixed-host)在 macOS 单线程连续三轮各 29 项通过，复跑首次启动仍接近超时。范围仅限 CLI 合成宿主工程验证，不变更业务状态及统计，不覆盖官方宿主、跨平台验收或长期稳定性。
+
 ## 原型证据与产品验收缺口
 
 以下为独立原型或宿主样本的观察。对应的[取证场景](INDEX.md#历史场景)均待使用产品执行。

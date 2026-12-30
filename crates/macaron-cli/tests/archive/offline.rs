@@ -96,8 +96,7 @@ fn offline_denials_are_indistinguishable() {
     let id = saved["data"]["snapshotId"].as_str().unwrap();
     let read = format!("thread read a --snapshot {id}");
     fs::rename(h.0.join("source"), h.0.join("gone")).unwrap();
-    let trap = "#!/bin/sh\n: > \"$HOME/started\"\nexit 1\n";
-    fs::write(h.0.join("codex"), trap).unwrap();
+    fixture::install(&h.0, "trap\n");
     let before = files(&h.0);
     let ok = h.run(&read, 0);
     let records = ok["data"]["versions"][0]["records"].as_array().unwrap();
@@ -391,39 +390,30 @@ fn empty_lists_preserve_count_and_prior_version() {
                 "无法核实",
             ),
         ] {
-            let host = home.0.join("codex");
-            fs::write(
-                &host,
-                format!(
-                    r#"#!/bin/sh
-set -eu
-log="$HOME/requests"
-: > "$log"
-next() {{
-    IFS= read -r req
-    case "$req" in *"\"method\":\"$1\""*) ;; *) exit 1;; esac
-    echo "$1" >> "$log"
-}}
-next initialize
-echo '{{"id":0,"result":{{"userAgent":"sample/0.180.0"}}}}'
-next initialized
-next project/list
-echo '{{"id":1,"result":{{"data":[{{"id":"p","updatedAt":1}}],"nextCursor":null}}}}'
-for pair in 2:false 3:true; do
-    next thread/list
-    case "$req" in *"\"archived\":${{pair#*:}}"*) ;; *) exit 2;; esac
-    echo "{{\"id\":${{pair%:*}},\"result\":{{\"data\":[],\"nextCursor\":null}}}}"
-done
-next thread/read
-case "$req" in *'"includeTurns":false'*) ;; *) exit 3;; esac
-case "$req" in *'"threadId":"a"'*) ;; *) exit 4;; esac
-echo '{response}'
-while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
-"#
+            let mut input = String::from("probe\n");
+            for (method, reply) in [
+                (
+                    "initialize",
+                    json!({"id":0,"result":{"userAgent":"sample/0.180.0"}}),
                 ),
-            )
-            .unwrap();
-            mode(&host, 0o700);
+                ("initialized", Value::Null),
+                (
+                    "project/list",
+                    json!({"id":1,"result":{"data":[{"id":"p","updatedAt":1}],"nextCursor":null}}),
+                ),
+                (
+                    "thread/list",
+                    json!({"id":2,"result":{"data":[],"nextCursor":null}}),
+                ),
+                (
+                    "thread/list",
+                    json!({"id":3,"result":{"data":[],"nextCursor":null}}),
+                ),
+                ("thread/read", response),
+            ] {
+                input.push_str(&format!("{method}\t{reply}\n"));
+            }
+            fixture::install(&home.0, &input);
             for machine in [true, false] {
                 let message = if machine {
                     let v = home.run(BACKUP, 1);
@@ -433,6 +423,7 @@ while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
                     );
                     v["error"].as_str().unwrap().to_owned()
                 } else {
+                    home.mark("cli");
                     let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
                         .env_clear()
                         .env("HOME", &home.0)

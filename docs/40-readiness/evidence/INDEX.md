@@ -1,5 +1,7 @@
 # 验收证据索引
 
+[archive 固定合成宿主与逐例隔离](ENGINEERING-VERIFICATION.md#archive-fixed-host) · REQ=NONE，macOS 工程验证，含三轮完整目标和提交检查。
+
 [QRY-04-05 共同范围与逐版交付](QRY-04-VERIFICATION.md#comparison-delivery) · TEST-28，macOS Local CLI 开发验证及[合成宿主启动对照](QRY-04-VERIFICATION.md#shared-process)。
 
 [QRY-04-04 来源回查及进程复验](QRY-04-VERIFICATION.md#locator-process) · TEST-28，macOS Local CLI 双项目、跨版本、错库和撤权开发验证。
