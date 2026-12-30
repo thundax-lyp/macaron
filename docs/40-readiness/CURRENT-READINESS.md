@@ -161,7 +161,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [SEL-01](READINESS-SELECTION.md#sel-01) | 任务项目集合 | 部分实现 | 受阻 | 正式入口核对执行宿主、动态新增项目、固定选择与非法混选的零写入。 |
 | [SEL-02](READINESS-SELECTION.md#sel-02) | 单会话可移植副本 | 部分实现 | 受阻 | 在独立副本核对继承前缀、资源及未选尾部，分别核验导出与单会话 Sync 拒绝。 |
-| [SEL-03](READINESS-SELECTION.md#sel-03) | 已授权来源集合 | 部分实现 | 受阻 | 从未预置许可开始，记录授权、重启、排除、取消排除、撤销和重新授权后的可见集合，另测旧快照与附件。 |
+| [SEL-03](READINESS-SELECTION.md#sel-03) | 已授权来源集合 | 部分实现 | 受阻 | [SEL-03-08](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-08) 已实现，macOS Local 已核对重授后的项目、单快照及旧游标。Linux 待验证，正式验收未判定。其余来源授权、排除与旧附件仍须分别核实。 |
 
 ### BKP 备份与快照
 

@@ -257,6 +257,16 @@ impl Restore<'_> {
             let path = self.replica.read_key(&dir)?;
             if !absent(&path).ok()? {
                 let grant = read_setup(&path).ok()?;
+                if replica::current_grant(&dir, &grant).is_none() && answers.is_empty() {
+                    return self.native(
+                        &dir,
+                        answers,
+                        dry,
+                        include,
+                        connect,
+                        NativeMode::Single(started),
+                    );
+                }
                 let selected = &grant["selection"];
                 let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
                 let key = self.replica.operation_key(&proof.version);

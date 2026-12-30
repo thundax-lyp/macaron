@@ -127,6 +127,7 @@ impl Repair<'_> {
         }
         let version = if formal {
             let grant = read_setup(&restore.replica.read_key(dir)?).ok()?;
+            crate::restore::replica::current_grant(dir, &grant)?;
             if grant["binding"] != *binding
                 || grant["root"] != fingerprint(root).ok()?
                 || grant["selection"] != json!([grant["root"], proof, logical])

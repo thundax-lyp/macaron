@@ -206,6 +206,7 @@ impl Restore<'_> {
             snapshot: &o.snapshot,
         };
         let auth = read_setup(&base.read_key(dir)?).ok()?;
+        crate::restore::replica::current_grant(dir, &auth)?;
         let intent;
         if back.is_none() {
             // Reopen only the native handoff that produced this published target.

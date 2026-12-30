@@ -381,6 +381,7 @@ fn archived_sources() {
     assert!(!marker.exists());
     assert!(before == files(&a.store));
     assert!(!b.host.exists());
+    let stale = answer(&b.run(&grant, 1), 0, "grant");
     b.confirm(&["setup", "--revoke-device", uuid], "save");
     for cmd in [&search[..], &more, &denied, &located_read] {
         assert!(b.run(cmd, 1).get("data").is_none())
@@ -389,6 +390,49 @@ fn archived_sources() {
     b.confirm(&allow, "save");
     assert!(b.run(&more, 1).get("data").is_none());
     assert_eq!(w.call("thread/search", next), false);
+    assert_eq!(w.call("thread/search", params.clone()), false);
+    w.finish();
+    let read = ["thread", "read", text(&t), "--snapshot", text(&new)];
+    b.run(&[&grant[..], &["--confirm", &stale]].concat(), 1);
+    for cmd in [&search[..], &read, &denied] {
+        assert!(b.run(cmd, 1).get("data").is_none());
+    }
+    let cancel = answer(&b.run(&grant, 1), 0, "cancel");
+    b.run(&[&grant[..], &["--confirm", &cancel]].concat(), 1);
+    assert!(b.run(&read, 1).get("data").is_none());
+    b.confirm(&grant, "grant");
+    let direct = |project: &str, snap: &Value| {
+        let mut w = wire(&b, &a.store, &[project.into()], false);
+        let result = w.call("Threads", json!({"snapshot":snap}));
+        w.finish();
+        result
+    };
+    assert_eq!(direct(&x, &new), false);
+    let mut rpc = wire(&b, &a.store, &projects, true);
+    assert_eq!(rpc.call("thread/search", params.clone()), false);
+    rpc.finish();
+    consent(&b, &a.store, &x, uuid);
+    let mut w = wire(&b, &a.store, &projects, true);
+    let approved = b.run(&[&search[..], &["--project", &x]].concat(), 0);
+    let cli = b.run(&search, 0);
+    assert_eq!(cli["data"]["items"], approved["data"]["items"]);
+    assert_eq!(cli["data"]["coverage"], approved["data"]["coverage"]);
+    assert!(!cli.to_string().contains(&y));
+    assert_eq!(cli["data"]["items"].as_array().unwrap().len(), 1);
+    let rpc = w.call("thread/search", params.clone());
+    assert_eq!(rpc["data"]["items"], cli["data"]["items"]);
+    assert_eq!(rpc["data"]["coverage"], cli["data"]["coverage"]);
+    assert!(!rpc.to_string().contains(&y));
+    assert!(rpc["data"]["nextCursor"].is_null());
+    assert_eq!(b.run(&read, 0)["data"]["threadId"], t);
+    assert_eq!(direct(&x, &new)["data"]["items"][0]["threadId"], t);
+    assert_eq!(direct(&y, &second), false);
+    assert!(b.run(&denied, 1).get("data").is_none());
+    assert!(b.run(&more, 1).get("data").is_none());
+    let mut old_rpc = params.clone();
+    old_rpc["cursor"] = page["data"]["nextCursor"].clone();
+    assert_eq!(w.call("thread/search", old_rpc), false);
+    consent(&b, &a.store, &y, uuid);
     let active = w.call("thread/search", params.clone());
     assert!(active["data"]["nextCursor"].is_string());
     let _pending = b.run(&grant, 1);
@@ -861,7 +905,42 @@ fn both_devices() {
         .run(&["thread", "items", "a", "t", "--snapshot", &fork], 1)
         .get("data")
         .is_none());
-    w.finish()
+    w.finish();
+    let (c, host, _, _) = Machine::new(&tmp.0.join("c"));
+    drop(host);
+    let dc = device(&c);
+    assert_eq!(dc.source().name(), db.source().name());
+    let cid = dc.source().id().to_string();
+    assert_ne!(cid, peer);
+    let third = publish(&dc, &q, &b.root, None, "duo third", one);
+    a.confirm(&["setup", "--authorize-device", &cid], "save");
+    let read = ["thread", "read", "a", "--snapshot", &third];
+    assert!(a.run(&read, 1).get("data").is_none());
+    consent(&a, &a.store, &x, &cid);
+    a.confirm(&["setup", "--authorize-device", &peer], "save");
+    assert!(a
+        .run(&["thread", "read", "a", "--snapshot", &fork], 1)
+        .get("data")
+        .is_none());
+    consent(&a, &a.store, &x, &peer);
+    assert_eq!(
+        a.run(&["thread", "read", "a", "--snapshot", &fork], 0)["data"]["threadId"],
+        "a"
+    );
+    a.confirm(&["setup", "--revoke-device", &peer], "save");
+    assert_eq!(a.run(&read, 0)["data"]["threadId"], "a");
+    a.confirm(&["setup", "--authorize-device", &peer], "save");
+    assert_eq!(a.run(&read, 0)["data"]["threadId"], "a");
+    let mut rpc = wire(&a, &a.store, std::slice::from_ref(&x), false);
+    assert_eq!(rpc.call("Threads", json!({"snapshot":fork})), false);
+    assert_eq!(
+        rpc.call("Threads", json!({"snapshot":third}))["data"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    rpc.finish()
 }
 
 #[test]

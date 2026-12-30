@@ -303,6 +303,18 @@ fn restart() {
     assert_eq!(files_for_intent(&c.home), intent);
     c.configure(&replica);
     c.run(&read, 0);
+    let source = text(&first["data"]["sourceDevice"]);
+    let targets = c.host_threads();
+    c.confirm(&["setup", "--revoke-device", source], "save");
+    c.run(&read, 1);
+    c.confirm(&["setup", "--authorize-device", source], "save");
+    c.run(&read, 1);
+    let renewal = c.run(&local, 1);
+    assert_eq!(renewal["data"]["readGranted"], false);
+    let regrant = answer(&renewal, 1, "grant");
+    c.run(&[&local[..], &["--confirm", &regrant]].concat(), 1);
+    c.run(&read, 0);
+    assert_eq!(targets, c.host_threads());
     let repeated = c.confirm(&local, "restore");
     assert_eq!(repeated["data"]["targetThreadId"], *joined_id);
     assert_eq!(files_for_intent(&c.home), intent);
