@@ -121,7 +121,7 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-04](../../10-requirements/REQ-SYNC.md#syn-02-04) | TEST-16 | macOS Local CLI | 部分实现 | 已有实测 | — | [本轮严格续写](#increment-handoff)、[初测](#increment-red)、[定位](#increment-diagnosis)、[开发验证](#increment-local)、[返修复验](#increment-retry)、[#120 整合](#increment-integration)、[基线恢复](#increment-recovery)、[回传后恢复](#increment-echo)、[交错恢复](#increment-prefix)、[交接及多成员恢复](#increment-pending)、[交接目标追加](#increment-target)、[跨成员与 #123 整合](#increment-union)、[精简及 #124 复验](#increment-compact)、[#125 整合](#increment-125)、[中断后新增成员](#increment-deferred)、[接管复验](#increment-final)、[本机新增成员与原成员变更](#increment-local-add)、[同批首次发布成员恢复](#increment-batch)、[提前回传与 #128 整合失败](#increment-early)、[正式失败与未授权隔离复验](#increment-formal)、[#129 分项交付](#increment-parts) | 多成员中断恢复、双机共享挂载、真实模型及跨平台验收待补 |
+| [SYN-02-04](../../10-requirements/REQ-SYNC.md#syn-02-04) | TEST-16 | macOS Local CLI | 已实现 | 已有实测 | — | [本轮严格续写](#increment-handoff)、[初测](#increment-red)、[定位](#increment-diagnosis)、[开发验证](#increment-local)、[返修复验](#increment-retry)、[#120 整合](#increment-integration)、[基线恢复](#increment-recovery)、[回传后恢复](#increment-echo)、[交错恢复](#increment-prefix)、[交接及多成员恢复](#increment-pending)、[交接目标追加](#increment-target)、[跨成员与 #123 整合](#increment-union)、[精简及 #124 复验](#increment-compact)、[#125 整合](#increment-125)、[中断后新增成员](#increment-deferred)、[接管复验](#increment-final)、[本机新增成员与原成员变更](#increment-local-add)、[同批首次发布成员恢复](#increment-batch)、[提前回传与 #128 整合失败](#increment-early)、[正式失败与未授权隔离复验](#increment-formal)、[#129 分项交付](#increment-parts)、[多成员中断恢复与缺项补回](#increment-member-repair)、[部分恢复摘要复验](#increment-partial-summary)、[待接收与暂缓摘要](#increment-deferred-summary)、[归档待办](#increment-archive-pending) | 双机共享挂载、真实模型及跨平台验收待补 |
 
 以下至「#129 整合后的分项交付」保留原分支 `63bd668861347a8e00439cd5418002678d7fd1f0` 的历史轮次及失败。原分支未整体合入，历史结果不能用于判定本次交付。当前边界与结论见[本轮](#increment-handoff)。
 
@@ -708,3 +708,81 @@ SYN-02-04 部分实现、已有实测，正式验收未判定。限合成文本�
 - `crates` 树 `d01b56f703fd78d20af9017c9897885e15c0c842`。四项基础检查退出 0，Rust 三项 01:44:08–01:45:28 CST，顶层 291 通过，0 失败，145 忽略，6 组零测试，publication::reopen 子进程和 precommit 各 1 通过。
 - 两轮联合专项过滤条件相同，`initial:: recent:: scope::quota_preserves_published_batch divergence::exchange_preserves_local_main project_plan::project_plan restart::restart restart::retry_pinned_version_after_publication`。01:44:09–01:49:56 CST，35 通过、0 失败、95 过滤，346.76 秒，退出 0。覆盖原轮次双向实际输入、同版补回、零轮创建回执、分叉和中断保护，并核对限额失败保留已发布批次。未统计宿主启动数、首帧和跨机性能。
 - 相对 main，生产 714 行、测试 524 行，合计 1238，比估算多 118 行。增加主线适配、发布前追加核验及独立读回。SYN-02-04 仍为部分实现、已有实测，正式验收未判定。[未覆盖范围](#increment-handoff)不变。
+
+<a id="increment-member-repair"></a>
+
+### 2026-12-31 TEST-16 共同引用写回中断后恢复多成员并安全补回缺项
+
+#### 版本与验证条件
+
+基线 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 已含 [#140](https://github.com/thundax-lyp/macaron/pull/140)。本轮 crates 树 `73aa06bc29abb716fd0c76b7ad7f82830c3f911d`。从 `63bd668` 选取恢复逻辑和样例，保留主线归档检查点、指定补回、正式任务摘要和交接后先续聊的检查。入口为 [sync --project](../../20-interfaces/INTERFACE.md)，[成员计划](../../../crates/macaron-core/src/sync/sources/first/increment.rs)核对版本、来源、继承前缀和目标，[同步写回](../../../crates/macaron-core/src/sync/sources/first.rs)区分可核实的本机成员、缺项和已交接目标。
+
+macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时目录中按发布包 SHA-512 校验的官方 Darwin arm64 0.180.0。沿用[首项隔离条件](#increment-handoff)，两套合成身份、临时 CODEX_HOME、Local 和环回响应服务。用官方 RPC 删除合成会话及改名，写回故障仅在合成 Macaron 共同引用上模拟。各命令设 `RUST_TEST_THREADS=1`。
+
+#### 开发中间轮次
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored` 并追加下表过滤条件。简写均加 `initial::sync_increment_` 前缀。[用例及读回](../../../crates/macaron-cli/tests/sync/initial.rs)与生产代码同批交付。
+
+| 过滤条件 | 通过 / 失败 / 过滤 | 观察及调整 |
+|---|---|---|
+| missing_echo | 0 / 1 / 138 | 同版确认后创建一次，重新发布失败。已交接替代目标不能再当作原生首次新增成员恢复，改为按本机逻辑 ID 是否仍在场区分 |
+| `initial::sync_increment` | 12 / 3 / 124 | batch 提前回传被长度检查拦下，fork 错误出现确认，mixed 的旧断言读取了退役目标表。保留失败，分别修正 |
+| batch、missing_echo 精确匹配 | 1 / 1 / 137 | 缺项补回通过，提前回传仍暂停 |
+| batch、mixed、pending 精确匹配 | 3 / 0 / 136 | 长度不同仍须通过首次出现、原文与继承来源核验。按主线第 8 项读取消费轮数。验证完待写成员后才逐项交换引用 |
+| fork | 1 / 0 / 138 | 已交接旧前缀后本机与来源分别追加，拒绝确认和写入 |
+
+中间轮次失败用例对应 Cargo 退出 101，成功轮次退出 0。中间树四项基础检查退出 0，默认回归顶层 291 通过、0 失败、154 忽略，6 组零测试。publication::reopen 子进程及提交前专项各 1 通过。以下以末轮复验为准。
+
+#### 首次候选树开发验证与独立读回
+
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。顶层 291 通过、0 失败、154 忽略、6 组零测试。另计 publication::reopen 子进程 1 通过，提交前 access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过。
+- crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial:: recent:: scope::quota_preserves_published_batch divergence::exchange_preserves_local_main project_plan::project_plan restart::restart restart::retry_pinned_version_after_publication`，44 通过、0 失败、95 过滤，372.74 秒，退出 0。包含 [#140 联合专项](#increment-pr140)的 35 项及本次 9 项。生产新增或修改非空 351 行、测试 434 行，合计 785 行。
+
+| [TEST-16](../READINESS-SYNC.md#test-16) 断言 | 样本与实测 |
+|---|---|
+| X 已写回、Y 首发未写回，B 原样发布后 A 丢失 Y | missing_echo 移走 Y 引用并用 thread/delete 删除 A 的 Y。预览只列 Y，双端目标和创建回执、共同记录与 Local 文件不变。确认后读回 prepared 目标和创建记录，旧确认再用遭拒。重新发布后 X、Y 各一条引用，Y 指向新目标。两端重试后 A 仍只有一次创建，双端 X 原文均为原前缀加 A_MORE，Y 与先前原文相等 |
+| 保护未决项 | source_changed 在预览后由 B 追加并发布，旧确认不能创建目标、写引用或改存储。原有多个缺项的暂缓、指定恢复和其他成员保持未决的断言同轮通过 |
+| 按成员重建 | pending 逐条及同时回退两条引用，修复数为 1、1、2，引用文件恢复至中断前发布对应内容。batch 覆盖仅缺 Y、与 X 同缺及 B 已先续写 Y，先恢复引用且不创建目标，再接收一次 Y_MORE。旧 Y 曾在更早版本出现而引用缺失时两次暂停，未推进 |
+| 交错追加及重试 | mixed 复核消费快照和 2 轮偏移。new_peer、new_local 在恢复后才处理新增成员，new_local_changed 改名后两次拒绝推进。恢复与重试分别比对 Local、引用或目标集合。双端重试另用 status --offline 读回 sync 成功及 lastSyncAt，重开清单及原文比对次序和次数。首项双向交接、实际输入、先续写再发布、分叉及拒绝保护通过 |
+
+按 SYN-02-04 单方可核实严格续写断言，两项在本候选树集成后已实现、已有实测，正式验收未判定。仅覆盖 macOS 本机 Local 合成文本。未执行全套 Local 扩展、媒体增量、Git、S3、Linux、Windows、双机挂载、第三端、真实模型及工具落点验收。独审、合并及标题同步依赖解除另行核对。
+
+<a id="increment-partial-summary"></a>
+
+### 2026-12-31 TEST-16 部分恢复摘要复验
+
+基线同[上一轮](#increment-member-repair)。隔离环境的只读命令行自审返回 401，按授权采用只读 Codex 子代理。对 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 至 `f59f22e554d41a5bd5e086a8579edfa172d075aa` 的七文件差异、调用方和证据静态自审发现 P2。B 尚未接收 Y 时 A 丢失 Y，修复 X 后仍有缺项，原结果会误记成功并清空待办。结束自审后返回开发验证。返修 crates 树 `143eb6c5732a6125dd7596667f4385e7c0cb1748`，相对基线生产 356 行、测试 450 行，合计 806 行。
+
+- 沿用上轮环境和命令。单项筛选 `initial::sync_increment_partial` 通过 1、失败 0、过滤 139，退出 0。X 退回上一版引用，Y 无引用且本机原生会话已删除。同步退出 1，baselineAdvanced 为真，commonVersions 指向 X，paused 只含 Y。重读仅有 X，内容与本次发布的 X 引用一致。存储和双方目标、创建回执不变。两次 status --offline 均为 sync 失败，pending 只含 Y，lastSyncAt 保持原值。
+- B 随后接收并发布，A 再次预览及确认补回 Y，沿用 missing_echo 的唯一创建、拒绝重放、重新发布、双端重试、引用与原文及摘要读回断言。联合专项 45 通过、0 失败、95 过滤，347.29 秒，退出 0。
+- 四项基础检查均退出 0，顶层 291 通过、0 失败、155 忽略，6 组零测试。publication::reopen 子进程及提交前专项各 1 通过。SYN-02-04 已实现、已有实测，正式验收未判定，范围与缺口同上轮。
+
+<a id="increment-deferred-summary"></a>
+
+### 2026-12-31 TEST-16 独审返修与 #141 整合
+
+首次独审核对 main `080b286116847c1ee162e40c51991b51b81a47d2`、共同祖先 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 和候选 `cf395bc87a6082dc513b7ead28100219d8a6b400`。原 P1 已通过静态核对。P2 指出 new_peer 误期望退出 0，X 写回后 Y 尚未接收，摘要却清空待办并推进成功时间。前轮通过数不证明此断言。
+
+返修整合 [#141](https://github.com/thundax-lyp/macaron/pull/141) 移动、授权与交接，保留[移动验证轮次](PRJ-03-VERIFICATION.md#move-join)。沿用[恢复轮](#increment-member-repair)隔离环境，最终 crates 树 `519ed1b4784a1ff0b6552a412da2945eb1edfb10`。相对本轮 main，生产 379 行、测试 450 行，共 829 行。恢复仅写回已发布快照可核实的引用，独立比对快照、来源及本机投影，将缺项、新成员和仍需同步的追加列入 paused。本次刚修复的首发成员不会因被跳过接收而自动列入待办。
+
+#### 实测与读回
+
+- 在 crates/ 设 `RUST_TEST_THREADS=1`，使用 `cargo test --locked -p macaron-cli --test projects -- --ignored`。中间轮筛选 `initial::sync_increment`，16 通过、0 失败、129 过滤，156.34 秒。随后精简来源变化断言取值，联合轮筛选 `initial:: recent:: scope::quota_preserves_published_batch divergence::exchange_preserves_local_main project_plan::project_plan restart::restart restart::retry_pinned_version_after_publication scope::movement:: joining:: mapping:: chain::`，63 通过、0 失败、82 过滤，417.64 秒。其中移动 12 项，另含合成 Git 的 chain::trusted_git_restore_chain 1 项，单列且不计作 Local。联合轮启动后仅为 initial_missing_and_restore 增加暂缓摘要读回，最终树用 `initial::initial_missing_and_restore --exact` 单独复验 1 通过、0 失败、144 过滤，33.79 秒。各轮退出 0，重复项不累加。
+- new_peer 中 A 只修复 X，退出 1，baselineAdvanced 为真。X 引用文件与原发布一致，引用仅一条，Local、目标和创建回执不变。paused 仅 Y，两次 status --offline 均为 sync 失败、pending 仅 Y，lastSyncAt 保持原值。接收并发布后引用两条，Y 指向核实目标，A 创建回执只增 1。两端重试无新增，离线摘要恢复成功，X、Y 原文与预期一致。
+- pending 中 B 已消费 A 的第二轮，A 已发布第三轮。分别回退单个及两个引用，恢复结果只列未接收的 X 为待办，引用与实际消费快照对应。batch 中 Y 首发无引用且对端已追加，恢复两条引用后仅 Y 待办。new_local 中新增成员留待下一次发布。以上均核对退出 1、两次离线读回和原成功时间。没有剩余任务的单纯写回仍退出 0。partial、missing_echo、旧确认、改名及分叉保护均复验通过。
+- initial_missing_and_restore 两缺项同时存在时，暂缓不创建、不发布、不推进基线，离线两次仍保留原缺项集合与成功时间，指定补回一项后另一项仍待决。移动、拒绝未授权来源、加入、映射、交接重试与批次保护按上述筛选复验。
+- 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。顶层 291 通过、0 失败、160 忽略、6 组零测试，另计 publication::reopen 子进程与提交前专项各 1 通过。
+
+SYN-02-04 两项集成后已实现、已有实测，正式验收未判定。仅 macOS 开发验证，未执行全套扩展、跨平台、双机共享挂载、真实模型及工具落点验收。标题同步依赖待独审和合并证据核对。
+
+<a id="increment-archive-pending"></a>
+
+### 2026-12-31 TEST-16 PR #142 恢复期间的归档待办
+
+[GitHub Codex P2](https://github.com/thundax-lyp/macaron/pull/142#discussion_r5101707685) 指出共同引用恢复时忽略仅归档变化。基线 `080b286116847c1ee162e40c51991b51b81a47d2`，沿用[上一轮环境、四项基础检查和联合专项命令](#increment-deferred-summary)。恢复时对照本机发布快照，分别比较本机投影及对端成员的轮数和归档状态，归档变化保留为待办。保留原生交接及归档确认流程，恢复引用本身不替用户执行归档。
+
+- 生产版本 `3ef484d21e216192690f61c835d972dd6c40177d` 加测试文件 Git 对象 `7dfe69dd7b91495b42d1de007364fca37e3d4dfd`，在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored initial::sync_increment_pending --exact`，0 通过、1 失败、144 过滤，退出 101。仅归档 Y 后回退 X 的共同引用，预期同步退出 1，实际退出 0。
+- 修复后 crates 树 `febe26506e53704acc3ae3e7315f4cb0b73da276`，同命令 1 通过、0 失败、144 过滤，16.91 秒。A 已发布 X、Y 后用 thread/archive 归档 Y，模拟 X 写回中断。重试退出 1，baselineAdvanced 为真，仅 Y 位于 paused。两次 status --offline 读回 sync 失败、pending 只有 Y，lastSyncAt 保留原值。两条引用逐字节与本次发布一致，Local、两端目标及创建回执与修复前一致。通过 thread/unarchive 恢复样本后继续验证无待办写回和双向增量。对端归档比较随同修正，未单独注入镜像中断。
+- 最终树四项基础检查均退出 0。Rust 顶层 291 通过、0 失败、160 忽略、6 组零测试，publication::reopen 子进程及提交前专项各 1 通过。联合专项 63 通过、0 失败、82 过滤，390.72 秒，含上轮单列的合成 Git 恢复链 1 项，退出 0。相对 main 生产 388 行、测试 443 行，共 831 行。
+
+SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验证，其他缺口沿用上一轮。旧 HEAD 的独审和 GitHub 审阅结论不转用。

@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)与[整合及先续聊复验](SYN-02-VERIFICATION.md#increment-pr140)。
+[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)、[整合及先续聊复验](SYN-02-VERIFICATION.md#increment-pr140)与[中断恢复及缺项补回](SYN-02-VERIFICATION.md#increment-member-repair)、[部分恢复摘要复验](SYN-02-VERIFICATION.md#increment-partial-summary)、[待接收与暂缓摘要](SYN-02-VERIFICATION.md#increment-deferred-summary)、[归档待办](SYN-02-VERIFICATION.md#increment-archive-pending)。
 
 [SYN-02-06 原生会话归档](SYN-02-VERIFICATION.md#evidence-syn-02-06) · TEST-25，macOS Local 双向归档、解档、交接关联、重试及[同批新增复验](SYN-02-VERIFICATION.md#archive-siblings)、[独立备份后解档](SYN-02-VERIFICATION.md#archive-verified-backup)及[连续四轮切换](SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](SYN-02-VERIFICATION.md#archive-main-135)。
 
