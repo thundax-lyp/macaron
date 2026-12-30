@@ -2120,22 +2120,53 @@ fn archive_case(append: Option<bool>, extra: bool) {
         let backup = ["backup", "--project", &sync, "--redaction", "original"];
         let store = macaron_core::local::Local::open(&a.store).unwrap();
         let original = baseline(&a);
-        publish("thread/archive");
-        apply(&a, &left, true);
-        let verified = baseline(&a);
-        a.confirm(&backup, "original");
-        let saved = latest_version(&store, &a);
-        assert_ne!(saved, original[2]);
-        assert_eq!(baseline(&a), verified);
-        publish("thread/unarchive");
-        let before = files(&a.store);
-        apply(&a, &left, false);
-        assert_eq!(baseline(&a)[2], original[2]);
-        assert_eq!(latest_version(&store, &a), saved);
-        assert!(before == files(&a.store));
-        assert_eq!(read(false), initial);
+        let mut saved = original[2].clone();
+        for archived in [true, false, true, false] {
+            publish(if archived {
+                "thread/archive"
+            } else {
+                "thread/unarchive"
+            });
+            let prior = baseline(&a);
+            let before = files(&a.store);
+            apply(&a, &left, archived);
+            let verified = baseline(&a);
+            assert_eq!(verified[5][3], saved);
+            let parent: ObjectRef = serde_json::from_value(verified[5][4].clone()).unwrap();
+            use macaron_core::storage::ObjectStore;
+            let identity = macaron_core::local::Local::open(config(&a).join("identity")).unwrap();
+            let raw = identity.get(&parent.key()).unwrap();
+            assert_eq!(ObjectRef::seal(&raw), parent);
+            assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), prior);
+            assert_eq!(verified[2], original[2]);
+            assert_eq!(latest_version(&store, &a), saved);
+            assert!(before == files(&a.store));
+            a.confirm(&backup, "original");
+            let next = latest_version(&store, &a);
+            assert_ne!(next, saved);
+            saved = next;
+            assert_eq!(baseline(&a), verified);
+            assert_eq!(read(archived), initial);
+        }
 
+        // An unverified detour must not be hidden by equal endpoint values.
+        let verified = baseline(&a);
+        for method in ["thread/archive", "thread/unarchive"] {
+            rpc(&mut a.start(), 83, method, json!({"threadId":id}));
+            a.confirm(&backup, "original");
+            let next = latest_version(&store, &a);
+            assert_ne!(next, saved);
+            saved = next;
+            assert_eq!(baseline(&a), verified);
+        }
         publish("thread/archive");
+        let before = files(&a.store);
+        let refused = a.run(&left, 1);
+        assert_eq!(refused["data"]["reason"], "archiveUnknown");
+        assert!(refused["confirmations"].is_null());
+        assert!(before == files(&a.store));
+        assert_eq!(baseline(&a), verified);
+        assert!(a.host_threads().contains(&(false, text(&id).into())));
         rpc(
             &mut a.start(),
             81,

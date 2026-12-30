@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)、[成员隔离复验](#archive-siblings)及[独立备份复验](#archive-verified-backup) | Linux、两台实体设备和正式验收待验证 |
+| [SYN-02-06](../../10-requirements/REQ-SYNC.md#syn-02-06) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local CLI | 已实现 | 已有实测 | — | [双向归档与解档](#archive-local)、[成员隔离复验](#archive-siblings)、[独立备份复验](#archive-verified-backup)及[连续切换复验](#archive-repeated-backup) | Linux、两台实体设备和正式验收待验证 |
 
 <a id="archive-local"></a>
 
@@ -71,3 +71,20 @@
 - 反向再由 B 归档发布，A 经 thread/name/set 改名并独立备份。Sync 退出 1，noCommonVersion，无确认问题。基线与仓库逐文件对照不变，A 仍活动且 thread/read 保留本机新名称及原消息。此例验证整体入口的元数据保护。
 
 最终复跑进一步要求重放旧确认返回 archiveChanged 且基线不变。根目录四项命令均退出 0，Rust 汇总 28 组、286 通过、0 失败、135 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 退出 101，18 通过、3 失败、99 过滤。五项归档通过，三项失败仍是首轮派发基线复现的第 52、974、1109 行断言。整组未通过。未合入并行主线变更，未验证整合结果，未做正式验收。相对派发基线累计新增生产 524 行、测试 416 行，本轮净增 16、56 行，覆盖字段确认与独立备份顺序、改名拒绝及重试。
+
+<a id="archive-repeated-backup"></a>
+
+### 2026-12-31 TEST-25 连续切换与独立备份
+
+沿用[首轮](#archive-local)的 macOS Local 隔离环境与[独立备份复验](#archive-verified-backup)的定向命令。上一轮 `5812491615b9d9e9463e24abbb24c3249ba95ec8` 只支持一次状态转换。扩展 initial_archive_verified_backup 后定向 1 失败、119 过滤，第三次归档返回 archiveUnknown，开发状态据此判为部分实现。修复后定向 1 通过、119 过滤。被测版本按 `git diff 0e25183cfa1dfdb340cd872860f0b9752edfdf70 -- crates | shasum -a 256` 定位，摘要为 `bc866f5fbee4986d4f497c512cbf0c3723e681f45faed324aac2f6938a15a9dc`。
+
+每次原生写入经新连接核实后，字段记录保留本次写前已核对的本机版本及上条记录的对象引用。后续独立备份必须逐版符合已确认值。较早版本仍逐版核对原文资格、消息、其他元数据、资源与路径。待发送记录不能用作已核实转换的依据。
+
+| 操作与对照 | 原生读回与结果 | 字段及版本读回 |
+|---|---|---|
+| B 依次归档、解档、归档、解档并分别发布。A 每轮只确认字段并独立原文 Backup，不通过整体 Sync 推进消息版本 | A 每轮退出 1，archiveVerified 且 archiveBaselineAdvanced=true。重连后 A 按 ID 查双列表，B 按映射核对唯一 owner，依次为 true、false、true、false。thread/read 仍为原一轮与零轮，项目 ID、归档标记及 metadata 保持初态 | 每轮逻辑 ID 和映射不变，基线前五项不动。逐轮按引用重开上条记录，摘要和内容一致。字段写入前后 Local 仓库逐文件不变，旧确认返回 archiveChanged。四次独立备份分别生成不同的最新版本，不修改已核实字段记录 |
+| A 直接经原生 RPC 归档、解档，各独立备份一次，均未通过 Sync 确认。B 再发布归档 | A 退出 1，archiveUnknown，无确认问题，仍活动。首尾状态相同没有掩盖未核实的中间变化 | 两次独立备份均推进项目版本且不改字段记录。拒绝前后仓库逐文件一致，基线不变。再改名备份仍返回 noCommonVersion，保留本机名称及原消息 |
+
+据上述复验，本项开发状态恢复为已实现，验证状态为已有实测，正式验收仍为 —。相对派发基线累计新增生产 546 行、测试 447 行，本轮净增 22、31 行，覆盖已核实版本定位、上条记录读回、多次切换及未核实中间状态。
+
+根目录四项命令均退出 0，Rust 汇总 28 组、286 通过、0 失败、135 忽略，6 个零项目标同首轮，提交前专项 1 通过。initial:: 退出 101，18 通过、3 失败、99 过滤。五项归档通过，三项失败仍为派发基线复现的第 52、974、1109 行断言。宿主专项整体未通过。未合入并行主线变化，未验证整合结果，未做正式验收。

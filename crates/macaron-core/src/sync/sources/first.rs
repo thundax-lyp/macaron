@@ -609,7 +609,7 @@ impl Sync<'_> {
             }
             reader.close();
             check.current(&dir)?;
-            field.save(&dir, policy.dataset(), sync, id)?;
+            field.save(&dir, policy.dataset(), sync, id, &published.as_ref()?.0)?;
             let mut r = pause("archiveVerified");
             r["data"]["archiveBaselineAdvanced"] = json!(true);
             r["error"] = json!("已核实本机归档状态，请重新运行同步核对发布。");
@@ -1057,18 +1057,28 @@ fn same_member(
     let to = c.versions.iter().position(|last| last == v)?;
     let scope = c.scope(&v.dataset, v.device.parse().ok()?);
     let latest = verified_history(store, s, id, None)?;
-    let mut reached_latest = false;
-    for previous in c.versions.get(from..to)? {
+    // A field-only save pins the last local publication checked before the
+    // native write. Its prefix was verified on that write. Every later backup
+    // must carry the confirmed value, including all intermediate versions.
+    let checked = if row[5][3].is_null() {
+        None
+    } else {
+        let at = c
+            .versions
+            .iter()
+            .position(|entry| json!(entry) == row[5][3])?;
+        if !(from..=to).contains(&at)
+            || !row[5][2].is_null()
+            || (at < to && member.info.archived? != row[5][1].as_bool()?)
+        {
+            return None;
+        }
+        Some(at)
+    };
+    for (index, previous) in c.versions.get(from..to)?.iter().enumerate() {
         let snap = load(store, &scope, previous).ok()?;
         let old = snap.members.iter().find(|m| m.thread == id)?;
-        // Field::save advances the archive checkpoint independently of row[2].
-        // Allow only a single transition to that verified value, never a pending send.
-        if old.info.archived == member.info.archived {
-            reached_latest = true;
-        } else if reached_latest
-            || row[5][1].as_bool()? != member.info.archived?
-            || !row[5][2].is_null()
-        {
+        if checked.is_none_or(|at| from + index > at) && old.info.archived != member.info.archived {
             return None;
         }
         let history = verified_history(store, &snap, id, None)?;
@@ -1094,16 +1104,28 @@ struct Field {
 }
 impl Field {
     // Advance just the verified field. Local history may still await coordination.
-    fn save(&self, dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<()> {
+    fn save(
+        &self,
+        dir: &Path,
+        dataset: &str,
+        sync: &str,
+        id: &str,
+        checked: &VersionRef,
+    ) -> Option<()> {
         let mut identity = Local::open(dir.join("identity")).ok()?;
         let name = baseline(dir, dataset, sync, id)?;
         let head = identity.read_ref(&name).ok()?;
         let mut row = self.prior.clone()?;
-        if ObjectRef::seal(&bytes(&row).ok()?).key() != head.object {
+        let previous = ObjectRef::seal(&bytes(&row).ok()?);
+        if previous.key() != head.object {
             return None;
         }
         row.as_array_mut()?.truncate(5);
-        row.as_array_mut()?.push(self.checkpoint.clone());
+        let mut checkpoint = self.checkpoint.clone();
+        checkpoint
+            .as_array_mut()?
+            .extend([json!(checked), json!(previous)]);
+        row.as_array_mut()?.push(checkpoint);
         let raw = bytes(&row).ok()?;
         let object = ObjectRef::seal(&raw).key();
         identity.put(&object, &raw).ok()?;
