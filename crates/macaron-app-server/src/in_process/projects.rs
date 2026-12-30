@@ -110,3 +110,27 @@ pub fn bind(req: &Request) -> Result<(macaron_core::setup::Outcome, Value), &'st
     )?;
     Ok((result, review))
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn maintenance(req: &Request) -> Option<Value> {
+    let o = &req.options;
+    if o.contains_key("cursor") || o.contains_key("limit") {
+        return None;
+    }
+    let [project] = o.get("project")?.as_slice() else {
+        return None;
+    };
+    let home = super::home_dir()?;
+    let (host, client) = connect()?;
+    macaron_core::restore::repair::Repair {
+        home: &home,
+        host: &host,
+        project,
+        thread: o.get("thread").map(|v| v[0]),
+        inspect: req.command == "inspect",
+        register: o.contains_key("register"),
+        dry: o.contains_key("dry-run"),
+        answers: o.get("confirm").map_or(&[], Vec::as_slice),
+    }
+    .run(&client)
+}

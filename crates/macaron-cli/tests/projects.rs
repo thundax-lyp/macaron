@@ -741,3 +741,6 @@ use macaron_core::objects::ObjectRef;
 
 #[path = "projects/recent.rs"]
 mod recent;
+
+#[path = "projects/repair.rs"]
+mod repair;

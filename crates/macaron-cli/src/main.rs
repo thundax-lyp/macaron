@@ -69,6 +69,31 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             }
             return Ok(());
         }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if matches!(request.command, "repair" | "inspect") {
+            let result = macaron_app_server::in_process::projects::maintenance(&request).ok_or(
+                "无法核实本机登记、目标或确认。请核对原生项目 ID、线程和私有目录，重新预览。",
+            )?;
+            status = u8::from(result["success"] != true);
+            if request.options.contains_key("json") {
+                println!("{result}")
+            } else {
+                println!(
+                    "本机核验 {} 项，{}。",
+                    result["data"]["count"], result["data"]["results"]
+                );
+                for a in result["data"]["actions"].as_array().unwrap() {
+                    println!(
+                        "{} 移除 --dry-run 后追加 --confirm {}={}，取消用 --confirm {}=cancel。",
+                        a,
+                        a["id"].as_str().unwrap(),
+                        a["value"].as_str().unwrap(),
+                        a["id"].as_str().unwrap()
+                    );
+                }
+            }
+            return Ok(());
+        }
         if request.command == "doctor" {
             status = macaron_cli::doctor::print_report(
                 request.options.contains_key("json"),
