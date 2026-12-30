@@ -975,20 +975,29 @@ impl Sync<'_> {
             // Deferred projection also contains newly repaired members. Only
             // count work left beyond the publication we are repairing.
             pending.extend(missing.iter().cloned());
-            let lengths = local
+            let published_members = local
                 .members
                 .iter()
-                .map(|m| Some((m.thread.as_str(), m.info.turns.as_ref()?.len())))
+                .map(|m| {
+                    Some((
+                        m.thread.as_str(),
+                        (m.info.turns.as_ref()?.len(), m.info.archived?),
+                    ))
+                })
                 .collect::<Option<BTreeMap<_, _>>>()?;
             for m in &check.peer.as_ref()?.1.members {
                 let count = m.info.turns.as_ref()?.len();
-                if lengths.get(m.thread.as_str()).is_none_or(|n| count > *n) {
+                let archived = m.info.archived?;
+                if published_members
+                    .get(m.thread.as_str())
+                    .is_none_or(|&(n, a)| count > n || archived != a)
+                {
                     pending.insert(m.thread.clone());
                 }
             }
             for h in &data.threads {
                 let id = h.metadata["id"].as_str()?;
-                if lengths.get(id) != Some(&h.turns.len()) {
+                if published_members.get(id) != Some(&(h.turns.len(), h.archived?)) {
                     pending.insert(id.to_owned());
                 }
             }

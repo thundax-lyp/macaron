@@ -3394,6 +3394,7 @@ fn incremental(case: &str) {
     allow(&a, &b);
 
     let targets = || (targets_and_receipts(&a), targets_and_receipts(&b));
+    let state = || (files(&a.store), targets());
     let partial = |m: &Machine, cmd: &[&str], id: &Value| {
         let time = m.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
         assert!(time.is_string());
@@ -3421,13 +3422,22 @@ fn incremental(case: &str) {
                     m.run(cmd, 0)
                 }
             };
-            let store = files(&a.store);
-            let ids = targets();
-            for (path, bytes, _) in &old {
+            let before = state();
+            for (path, bytes, row) in &old {
                 fs::write(path, bytes).unwrap();
                 let r = repair();
                 assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 1);
                 assert!(refs(m) == new);
+                if cmd == ac && row[1] == first {
+                    let y = sibling.as_ref().unwrap();
+                    let args = json!({"threadId":y});
+                    rpc(&mut a.start(), 60, "thread/archive", args.clone());
+                    fs::write(path, bytes).unwrap();
+                    let archived = state();
+                    partial(m, cmd, y);
+                    assert!(refs(m) == new && archived == state());
+                    rpc(&mut a.start(), 61, "thread/unarchive", args);
+                }
             }
             for (path, bytes, _) in old {
                 assert!(fs::read(&path).unwrap() != bytes);
@@ -3435,7 +3445,7 @@ fn incremental(case: &str) {
             }
             let r = repair();
             assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
-            assert!(refs(m) == new && store == files(&a.store) && ids == targets());
+            assert!(refs(m) == new && before == state());
         };
         append(&a, &ap, &first, "A_MORE");
         recover(&a, &ac);
@@ -3493,12 +3503,9 @@ fn incremental(case: &str) {
         let current = fs::read(&file).unwrap();
         assert!(current != old);
         fs::write(&file, &old).unwrap();
-        let store = files(&a.store);
-        let ids = targets();
+        let before = state();
         assert_eq!(m.run(cmd, 0)["data"]["baselineAdvanced"], true);
-        assert!(
-            store == files(&a.store) && ids == targets() && fs::read(&file).unwrap() == current
-        );
+        assert!(before == state() && fs::read(&file).unwrap() == current);
         (file, old, current)
     };
     if matches!(
@@ -3520,24 +3527,15 @@ fn incremental(case: &str) {
         assert!(x.2[2] == y.2[2] && y.2[4].is_null());
         if matches!(case, "partial" | "missing_echo" | "source_changed") {
             fs::remove_file(&y.0).unwrap();
-            let delete = || {
-                rpc(
-                    &mut a.start(),
-                    42,
-                    "thread/delete",
-                    json!({"threadId":other}),
-                )
-            };
+            let args = json!({"threadId":other});
+            let delete = || rpc(&mut a.start(), 42, "thread/delete", args.clone());
             if case == "partial" {
                 fs::write(&file, &old).unwrap();
                 delete();
-                let store = files(&a.store);
-                let ids = targets();
+                let before = state();
                 let r = partial(&a, &ac, &other);
                 assert_eq!(r["data"]["commonVersions"][0]["threadId"], first);
-                assert!(
-                    common_rows(&a) == [x.clone()] && store == files(&a.store) && ids == targets()
-                );
+                assert!(common_rows(&a) == [x.clone()] && before == state());
             }
             receive_id(&b, &bc, &other);
             publish_sync(&b, &bc);
@@ -3596,29 +3594,27 @@ fn incremental(case: &str) {
             fs::write(&file, &x.1).unwrap();
             fs::remove_file(&y.0).unwrap();
             let refs = common_rows(&a);
-            let store = files(&a.store);
-            let ids = targets();
+            let before = state();
             for _ in 0..2 {
                 let r = a.run(&ac, 1);
                 assert_eq!(r["data"]["reason"], "noCommonVersion");
                 assert_eq!(r["data"]["baselineAdvanced"], false);
-                assert!(common_rows(&a) == refs && files(&a.store) == store && targets() == ids);
+                assert!(common_rows(&a) == refs && before == state());
             }
             return;
         }
         fs::write(&file, &old).unwrap();
         fs::remove_file(&y.0).unwrap();
-        let store = files(&a.store);
-        let ids = targets();
+        let before = state();
         let r = a.run(&ac, 0);
         assert!(common_rows(&a) == rows);
         assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
-        assert!(files(&a.store) == store && targets() == ids);
+        assert!(before == state());
         fs::remove_file(&y.0).unwrap();
         let r = a.run(&ac, 0);
         assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 1);
         assert_eq!(r["data"]["commonVersions"][0]["threadId"], other);
-        assert!(common_rows(&a) == rows && files(&a.store) == store && targets() == ids);
+        assert!(common_rows(&a) == rows && before == state());
         let target = receive_id(&b, &bc, &other);
         publish_sync(&b, &bc);
         assert!(inspect(&b, &bp, &right, &expected) == two);
@@ -3628,11 +3624,10 @@ fn incremental(case: &str) {
         // Replay the interruption with the peer already ahead on Y.
         fs::write(&file, old).unwrap();
         fs::remove_file(&y.0).unwrap();
-        let store = files(&a.store);
-        let ids = targets();
+        let before = state();
         let r = partial(&a, &ac, &other);
         assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
-        assert!(common_rows(&a) == rows && files(&a.store) == store && targets() == ids);
+        assert!(common_rows(&a) == rows && before == state());
         let next = receive_id(&a, &ac, &other);
         publish_sync(&a, &ac);
         let refs = common_rows(&a);
@@ -3672,20 +3667,18 @@ fn incremental(case: &str) {
                 json!({"threadId":first,"name":"LOCAL_NAME"}),
             );
             let refs = common_rows(&a);
-            let store = files(&a.store);
-            let ids = targets();
+            let before = state();
             for _ in 0..2 {
                 let r = a.run(&ac, 1);
                 assert_eq!(r["data"]["baselineAdvanced"], false);
-                assert!(common_rows(&a) == refs && files(&a.store) == store && targets() == ids);
+                assert!(common_rows(&a) == refs && before == state());
             }
             return;
         }
-        let store = files(&a.store);
-        let ids = targets();
+        let before = state();
         let r = partial(&a, &ac, &other);
         assert_eq!(r["data"]["commonVersions"][0]["threadId"], first);
-        assert!(store == files(&a.store) && ids == targets() && fs::read(file).unwrap() == current);
+        assert!(before == state() && fs::read(file).unwrap() == current);
         assert_eq!(common_rows(&a).len(), 1);
         let (m, cmd) = if peer {
             (&a, &ac)

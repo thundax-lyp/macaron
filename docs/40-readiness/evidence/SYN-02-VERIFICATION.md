@@ -121,7 +121,7 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-04](../../10-requirements/REQ-SYNC.md#syn-02-04) | TEST-16 | macOS Local CLI | 已实现 | 已有实测 | — | [本轮严格续写](#increment-handoff)、[初测](#increment-red)、[定位](#increment-diagnosis)、[开发验证](#increment-local)、[返修复验](#increment-retry)、[#120 整合](#increment-integration)、[基线恢复](#increment-recovery)、[回传后恢复](#increment-echo)、[交错恢复](#increment-prefix)、[交接及多成员恢复](#increment-pending)、[交接目标追加](#increment-target)、[跨成员与 #123 整合](#increment-union)、[精简及 #124 复验](#increment-compact)、[#125 整合](#increment-125)、[中断后新增成员](#increment-deferred)、[接管复验](#increment-final)、[本机新增成员与原成员变更](#increment-local-add)、[同批首次发布成员恢复](#increment-batch)、[提前回传与 #128 整合失败](#increment-early)、[正式失败与未授权隔离复验](#increment-formal)、[#129 分项交付](#increment-parts)、[多成员中断恢复与缺项补回](#increment-member-repair)、[部分恢复摘要复验](#increment-partial-summary)、[待接收与暂缓摘要](#increment-deferred-summary) | 双机共享挂载、真实模型及跨平台验收待补 |
+| [SYN-02-04](../../10-requirements/REQ-SYNC.md#syn-02-04) | TEST-16 | macOS Local CLI | 已实现 | 已有实测 | — | [本轮严格续写](#increment-handoff)、[初测](#increment-red)、[定位](#increment-diagnosis)、[开发验证](#increment-local)、[返修复验](#increment-retry)、[#120 整合](#increment-integration)、[基线恢复](#increment-recovery)、[回传后恢复](#increment-echo)、[交错恢复](#increment-prefix)、[交接及多成员恢复](#increment-pending)、[交接目标追加](#increment-target)、[跨成员与 #123 整合](#increment-union)、[精简及 #124 复验](#increment-compact)、[#125 整合](#increment-125)、[中断后新增成员](#increment-deferred)、[接管复验](#increment-final)、[本机新增成员与原成员变更](#increment-local-add)、[同批首次发布成员恢复](#increment-batch)、[提前回传与 #128 整合失败](#increment-early)、[正式失败与未授权隔离复验](#increment-formal)、[#129 分项交付](#increment-parts)、[多成员中断恢复与缺项补回](#increment-member-repair)、[部分恢复摘要复验](#increment-partial-summary)、[待接收与暂缓摘要](#increment-deferred-summary)、[归档待办](#increment-archive-pending) | 双机共享挂载、真实模型及跨平台验收待补 |
 
 以下至「#129 整合后的分项交付」保留原分支 `63bd668861347a8e00439cd5418002678d7fd1f0` 的历史轮次及失败。原分支未整体合入，历史结果不能用于判定本次交付。当前边界与结论见[本轮](#increment-handoff)。
 
@@ -774,3 +774,15 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时�
 - 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。顶层 291 通过、0 失败、160 忽略、6 组零测试，另计 publication::reopen 子进程与提交前专项各 1 通过。
 
 SYN-02-04 两项集成后已实现、已有实测，正式验收未判定。仅 macOS 开发验证，未执行全套扩展、跨平台、双机共享挂载、真实模型及工具落点验收。标题同步依赖待独审和合并证据核对。
+
+<a id="increment-archive-pending"></a>
+
+### 2026-12-31 TEST-16 PR #142 恢复期间的归档待办
+
+[GitHub Codex P2](https://github.com/thundax-lyp/macaron/pull/142#discussion_r5101707685) 指出共同引用恢复时忽略仅归档变化。基线 `080b286116847c1ee162e40c51991b51b81a47d2`，沿用[上一轮环境、四项基础检查和联合专项命令](#increment-deferred-summary)。恢复时对照本机发布快照，分别比较本机投影及对端成员的轮数和归档状态，归档变化保留为待办。保留原生交接及归档确认流程，恢复引用本身不替用户执行归档。
+
+- 生产版本 `3ef484d21e216192690f61c835d972dd6c40177d` 加测试文件 Git 对象 `7dfe69dd7b91495b42d1de007364fca37e3d4dfd`，在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored initial::sync_increment_pending --exact`，0 通过、1 失败、144 过滤，退出 101。仅归档 Y 后回退 X 的共同引用，预期同步退出 1，实际退出 0。
+- 修复后 crates 树 `febe26506e53704acc3ae3e7315f4cb0b73da276`，同命令 1 通过、0 失败、144 过滤，16.91 秒。A 已发布 X、Y 后用 thread/archive 归档 Y，模拟 X 写回中断。重试退出 1，baselineAdvanced 为真，仅 Y 位于 paused。两次 status --offline 读回 sync 失败、pending 只有 Y，lastSyncAt 保留原值。两条引用逐字节与本次发布一致，Local、两端目标及创建回执与修复前一致。通过 thread/unarchive 恢复样本后继续验证无待办写回和双向增量。对端归档比较随同修正，未单独注入镜像中断。
+- 最终树四项基础检查均退出 0。Rust 顶层 291 通过、0 失败、160 忽略、6 组零测试，publication::reopen 子进程及提交前专项各 1 通过。联合专项 63 通过、0 失败、82 过滤，390.72 秒，含上轮单列的合成 Git 恢复链 1 项，退出 0。相对 main 生产 388 行、测试 443 行，共 831 行。
+
+SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验证，其他缺口沿用上一轮。旧 HEAD 的独审和 GitHub 审阅结论不转用。
