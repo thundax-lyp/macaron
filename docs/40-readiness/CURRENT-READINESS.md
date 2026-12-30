@@ -204,7 +204,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [QRY-01](READINESS-QUERY.md#qry-01) | 离线归档项目 | 部分实现 | 受阻 | 断源读取后交叉核对项目归档、解除归档和原生线程标记，不能用恢复线程代替查阅。 |
-| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | 对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
+| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | [QRY-02-09](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-09) 已实现，macOS Local 实测漏采、补采与未授权来源隔离，正式验收待定。对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
 | [QRY-03](READINESS-QUERY.md#qry-03) | 固定版本的历史页 | 部分实现 | 受阻 | 按记录位置核对页间完整性和重复，跨版本、长内容及旧游标失效分别判定。 |
 | [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process)覆盖 macOS Local CLI 固定版读回。[QRY-04-05 共同记录](evidence/QRY-04-VERIFICATION.md#comparison-delivery)已开发验证同来源多版逐版交付、共同范围、未知时分列及单版失权整体拒绝。仍需比较授权清单、工具实际交付、模型首个请求和中途撤权结果。 |
 

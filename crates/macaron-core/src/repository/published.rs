@@ -507,7 +507,7 @@ impl<'a> Published<'a> {
         only: Option<&str>,
         compare: bool,
         mut visit: impl FnMut(&str, Option<[u8; 32]>, History) -> Option<()>,
-    ) -> Option<(String, bool)> {
+    ) -> Option<(String, bool, bool)> {
         let thread = only.or_else(|| self.scope.threads.first().copied())?;
         self.check(thread).ok()?;
         let mut observed = None;
@@ -533,7 +533,8 @@ impl<'a> Published<'a> {
         };
         // A partial publication cannot prove a project-wide miss. Never expose
         // omitted identities or counts, and keep a single-thread lookup local.
-        let mut unavailable = only.is_none() && pinned.skipped != 0;
+        let incomplete = only.is_none() && pinned.skipped != 0;
+        let mut unavailable = false;
         let mut members: Vec<_> = pinned.members.iter().collect();
         members.retain(|m| {
             only.is_none_or(|id| id == m.thread) && self.scope.threads.contains(&m.thread.as_str())
@@ -576,7 +577,7 @@ impl<'a> Published<'a> {
         }
         self.finish_check(thread, observed).ok()?;
         visible.then_some(())?;
-        Some((format!("{:x}", digest.finalize()), unavailable))
+        Some((format!("{:x}", digest.finalize()), unavailable, incomplete))
     }
 
     // Only member-local failures may be omitted from navigation. Authorization

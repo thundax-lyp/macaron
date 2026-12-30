@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-本轮限 macOS 单项目 Local 固定快照。开发判定见[逐项实测](#逐项实测)、[返修复验](#返修复验)、[字符与定位复验](#字符与定位复验)、[标题分页复验](#标题分页复验)、[整合复验](#整合复验)、[定位缺口复验](#定位缺口复验)及[组合页预算复验](#组合页预算复验)。正式验收受阻，未覆盖 QRY-02-01 的多来源合并、Skill、模型转交、其他平台及真实用户数据。
+[第十轮](#evidence-qry-02-09)覆盖固定和聚合搜索。此前各轮限 macOS 单项目 Local 固定快照。开发判定见[逐项实测](#逐项实测)、[返修复验](#返修复验)、[字符与定位复验](#字符与定位复验)、[标题分页复验](#标题分页复验)、[整合复验](#整合复验)、[定位缺口复验](#定位缺口复验)及[组合页预算复验](#组合页预算复验)。正式验收受阻，未覆盖 QRY-02-01 的多来源合并、Skill、模型转交、其他平台及真实用户数据。
 
 | 场景编号 | 适用条件 | 验收状态 | 本轮证据 | 剩余缺口 |
 |---|---|---|---|---|
@@ -147,3 +147,29 @@ QRY-02-02、QRY-02-04 在 `3060f34f8ca36adda0d615531974940b687aa675` 上增加 [
 根目录 `pnpm check:rust` 通过，在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored data_rpc::independent`，1 通过、0 失败、69 过滤。未重跑第八轮其余套件，正式验收范围和缺口未变。
 
 整理记录时 Shell 误展开 Markdown 反引号，重复执行 Rust 检查，误从根目录调用 Cargo 未找到工作区，零测试。已补回版本和命令，专项结果取自此前 crates/ 内的隔离执行。
+
+<a id="evidence-qry-02-09"></a>
+
+## 10. QRY-02-09 搜索未命中时说明已知的采集缺口
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [QRY-02-09](../../10-requirements/REQ-QUERY.md#qry-02-09) | — | macOS Local | 已实现 | 已有实测 | — | [TEST-27](../READINESS-QUERY.md#test-27) [固定版和聚合结果](#漏采与补采对照) | Linux、发布候选与正式验收未执行 |
+
+### 2026-12-31 漏采与补采
+
+基线 `5d1b87459b2b4f74926e36f68b14375bb0d5224f`，含本轮实现与测试的 Git 树 `8057e55de527e466308b1df4d25d5356f14d3a69`，文档另计。生产 37 行，测试 160 行。macOS 26.5.1 arm64，Rust 1.99.1，pnpm 12.15.0，LA03_CODEX 指向官方 0.180.0。临时 CODEX_HOME、独立 Local 和环回端口。由 App Server 建立测试项目，通过 Core 发布合成快照，使用 CLI 及独立数据 RPC 读回。
+
+#### 漏采与补采对照
+
+[搜索专项](../../../crates/macaron-cli/tests/query/cross_project.rs) 的 `cross_project::capture_gap` 在同一项目两条会话中仅给第二条放入唯一词，旧版用无效标题触发跳过，新版修正标题。另建未授权设备发布漏采快照。分别读回三份清单，成员数和 skipped 依次为旧版 1/1、未授权版 1/1、新版 2/0。预期和实测一致。
+
+- 旧版固定及聚合 CLI 搜索退出 1，items 为空，coverage 标出 captureIncomplete，gaps 仅有 incompleteCapture。终端注明尚未采集及本次可查范围内无匹配。聚合只含本机旧版，响应不含跳过的会话 ID、未授权设备及其快照 ID。单独授予 RPC 阅读许可后，thread/search 的 data 与 CLI 一致。加时间下限时同时保留 unknownTime。
+- 补采后聚合仍报旧版缺口且命中新版，指定新版退出 0 并命中第二条。重查旧版响应不变。新版查不存在的词退出 0，items 和 gaps 均空。指定未授权快照退出 1 且无 data。固定版查询前后存储逐文件一致。
+- [默认回归](../../../crates/macaron-cli/tests/archive/saving.rs) 的 `saving::protection` 对照被拒成员，命中和未命中均报采集缺口，已采会话的 occurrences 仍成功。读取失败沿用 unreadableHistory，本轮未单独注入读取失败与漏采同时发生的组合。
+
+#### 验证过程
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- cross_project::capture_gap --ignored`。样本调试先遇借用编译错误（零测试）和设备未初始化（1 失败），修正后在原实现复现 1 失败，实际 unreadableHistory，预期 incompleteCapture。接入新原因后 RPC 未单独授权，调试两次各 1 失败，补齐 Consent 后 1 通过。首次默认回归 41 通过、1 失败、3 忽略、1 个零测试目标，旧断言仍要求漏采返回读取错误。更新断言，限制同时存在其他缺口时不输出无匹配结论，补充时间和多版断言，最终树定向 1 通过、115 过滤。
+
+最终 crates 子树 `0cde607915448ae2acafff16d2c5f7c8ce46aa83`。根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust` 均通过。`RUST_TEST_THREADS=1 pnpm test:rust` 默认 284 通过、0 失败、131 忽略，CLI main、Web Server lib 与四个文档测试目标共 6 个零测试，提交前 101 会话分页专项另 1 通过。`pnpm test:extended cross_project::capture_gap cross_project::long_page cross_project::both_devices cross_project::archived_sources cross_project::fixed_without_unrelated_source` Release 定向 5 通过、0 失败。未执行其余扩展、其他平台或正式验收。
