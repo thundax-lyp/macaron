@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)、[项目恢复](#mnt-02-02-project-20261230)与[同步接收](#mnt-02-02-sync-20261230)、[正式失败与拒绝对照](#diff-recent) | Linux 待验证，正式验收另行安排 |
+| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)、[项目恢复](#mnt-02-02-project-20261230)与[同步接收](#mnt-02-02-sync-20261230)、[正式失败与拒绝对照](#diff-recent)、[双确认](#diff-pair) | Linux 待验证，正式验收另行安排 |
 
 <a id="mnt-02-02-restart-20261230"></a>
 
@@ -117,7 +117,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local 开发验证 | 已实现 | 通过 | — | [TEST-30 四项清单和断连](#diff-local) · [双向多项目及进程复验](#diff-multi) | [摘要整合复验](#diff-recent)通过，未正式验收 |
+| [MNT-02-04](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) | — | macOS Local 开发验证 | 已实现 | 通过 | — | [TEST-30 四项清单和断连](#diff-local) · [双向多项目及进程复验](#diff-multi) | [摘要整合复验](#diff-recent)和[双确认](#diff-pair)通过，未正式验收 |
 
 <a id="diff-local"></a>
 
@@ -291,3 +291,12 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - 静态复审 d691f18 发现批次执行标记落后于日志创建。回到开发阶段，沿用上述 macOS Local 隔离环境与命令。batch_recovery::default_batch_replay 新增项目及默认范围首次备份的反例，无效确认不改配置。有效确认在日志不存在检查后、连接真实测试宿主时用空目录占用日志路径。原版定向 0 过 1 败，batch_recovery.rs:51 重启后操作为 null。
 - `7312e6314c904776ff3649ef6ec9119e379d4153` 将执行标记移至 bootstrap 核验后、首次创建日志前。清除注入的空目录，核对测试存储文件全量未变，设备引用未推进。两次独立 status --offline 均读到 backup 失败，pending 与首次成功时间均为空。全配置仅新增精确匹配的失败摘要。原有同票重试和重放断言继续执行。
 - pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均通过，284 过 0 败 131 忽略，六组零测试同前，提交前专项另 1 过。cargo 定向上述批次、initial::initial_lost_receipt、initial::initial_join_publication_probe 共 3 过。pnpm test:extended 指定上述批次、scope::batch_retry::first_batch_interrupted、scope::batch_retry::first_batch_uncertain 共 3 过。其余沿用 e90f93a 的 117 项，不重复累计。本轮生产移动 1 行、测试增加 50 行，相对共同祖先全分支 crates 新增生产 326、测试 620 行。正式验收未执行。
+
+<a id="diff-pair"></a>
+
+#### 2026-12-31 TEST-30 双确认取消、暂缓与阅读取消对照
+
+- 独审首次复审反馈 MNT-02-02 摘要回归。macOS Local，官方 0.180.0，独立临时 CODEX_HOME、合成项目、会话及测试存储。原候选 `5b5479bacf63dadd1bf7ad81159c2c8923a744c8` 加新样本，crates/ 下 RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored --exact recent::latest_formal_result_survives_restart，0 过 1 败。recent.rs:117 原备份成功被覆盖为失败，双确认绕过单回答保护。
+- `8dc99fa3c47cf79e7748a95f1ace0482b92823b8` 在未进入发布阶段时按全部回答检查取消或暂缓。先成功发布遮盖表示，再续写。发布 cancel、defer 各与阅读 grant、cancel、defer 组合，分别交换顺序，共 12 组。每组均未发布，独立两次新进程 status --offline 读回最近结果和成功时间不变，逐字节比较原摘要，通过 Local 设备引用重读代数与目标内容均不变。反向顺序提交阅读 cancel 与发布 mask，发布成功，设备引用代数加一，成功时间更新，两次读回均为备份成功。
+- CST 00:19–00:21 同命令定向 recent::latest_formal_result_survives_restart、batch_recovery::default_batch_replay、initial::initial_lost_receipt、restart::restart 共 4 过。取消 RUST_TEST_THREADS，pnpm test:extended 指定上述前三例和 offline::two_versions、offline::other_project_cancel 共 5 过。保留无效确认、有效确认后故障和首次批次日志故障断言。pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 均退出 0，284 过 0 败 131 忽略，六组零测试同前，提交前专项另 1 过。
+- 本轮生产 +4/−2、测试 +63/−1，沿用追加授权。仅复验受影响路径，未重复执行全量扩展。MNT-02-04 双向多项目判定未变，沿用原轮次。未执行正式验收。
