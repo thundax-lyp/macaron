@@ -49,6 +49,7 @@ pub struct StdioServer {
     channel: Option<platform::Channel>,
     child: Child,
     input: Option<Sender<Value>>,
+    acknowledgement: Option<Receiver<()>>,
     output: Option<Receiver<String>>,
     frame: Option<String>,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -63,7 +64,22 @@ impl StdioServer {
     /// must never cause a caller to try another host.
     #[cfg(any(unix, windows))]
     pub fn spawn_if_permitted(program: &Path, home: &Path) -> Result<Option<Self>, Failure> {
+        Self::launch(program, home, false)
+    }
+
+    /// Start only the operator-selected binary, outside the project.
+    pub fn diagnostic(program: &Path, home: &Path) -> Result<Self, Failure> {
+        if !program.is_absolute() || !home.is_absolute() {
+            return Err(unavailable());
+        }
+        Self::launch(program, home, true)?.ok_or_else(unavailable)
+    }
+
+    fn launch(program: &Path, home: &Path, isolated: bool) -> Result<Option<Self>, Failure> {
         let mut command = Command::new(program);
+        if isolated {
+            command.current_dir(home);
+        }
         command
             .arg("app-server")
             .env_clear()
@@ -84,9 +100,10 @@ impl StdioServer {
         })?;
         let (input, requests) = mpsc::channel::<Value>();
         let (responses, output) = mpsc::sync_channel(16);
+        let (written, ack) = mpsc::channel();
         let writer = std::thread::spawn(move || {
             for frame in requests {
-                if writeln!(stdin, "{frame}").is_err() {
+                if writeln!(stdin, "{frame}").is_err() || (isolated && written.send(()).is_err()) {
                     break;
                 }
             }
@@ -105,6 +122,7 @@ impl StdioServer {
             channel: Some(channel),
             child,
             input: Some(input),
+            acknowledgement: isolated.then_some(ack),
             output: Some(output),
             frame: None,
             workers: vec![writer, reader],
@@ -126,7 +144,12 @@ impl Transport for StdioServer {
             .as_ref()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .send(frame)
-            .map_err(|_| io::ErrorKind::BrokenPipe.into())
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
+        if let Some(ack) = &self.acknowledgement {
+            ack.recv_timeout(Duration::from_secs(15))
+                .map_err(|_| io::ErrorKind::BrokenPipe)?;
+        }
+        Ok(())
     }
     fn receive(&mut self) -> io::Result<Value> {
         let line = self
@@ -463,6 +486,42 @@ impl<T: Transport> Client<T> {
         self.0.borrow_mut().transport.take_frame()
     }
     fn initialize(transport: T, caps: Capabilities, experimental: bool) -> Result<Self, Failure> {
+        Self::negotiate(transport, caps, experimental, &mut None)
+    }
+
+    /// Only report the parsed version and whether initialization completed.
+    pub fn diagnose(transport: T) -> (Option<String>, bool) {
+        let mut version = None;
+        let result = Self::negotiate(transport, Capabilities::default(), false, &mut version);
+        let version = version.map(|version| {
+            // Never forward arbitrary user-agent or build metadata.
+            let mut label = format!("{}.{}.{}", version.major, version.minor, version.patch);
+            if !version.pre.is_empty() {
+                let mut parts = version.pre.split('.');
+                if matches!(parts.next(), Some("alpha" | "beta" | "rc"))
+                    && version.pre.len() <= 32
+                    && parts.all(|p| p.parse::<u32>().is_ok())
+                {
+                    label.push_str(&format!("-{}", version.pre));
+                } else {
+                    label.push_str("-prerelease");
+                }
+            }
+            label
+        });
+        if let Ok(mut client) = result {
+            client.close();
+            return (version, true);
+        }
+        (version, false)
+    }
+
+    fn negotiate(
+        transport: T,
+        caps: Capabilities,
+        experimental: bool,
+        observed: &mut Option<Version>,
+    ) -> Result<Self, Failure> {
         let mut conn = Connection {
             experimental,
             transport,
@@ -487,6 +546,7 @@ impl<T: Transport> Client<T> {
                 .and_then(|s| s.split_once('/'))
                 .and_then(|(_, v)| Version::parse(v).ok())
                 .ok_or_else(unavailable)?;
+            *observed = Some(version.clone());
             if version < Version::new(0, 179, 0) {
                 return Err(Failure::Rejected(
                     "Upgrade codex-cli to 0.179.0 or later".into(),

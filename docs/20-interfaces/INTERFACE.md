@@ -6,6 +6,8 @@
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
+可选 `macaron doctor --trusted-codex <绝对路径>` 仅供本机操作人指定已核实来源的 Codex 原生程序。该选项会执行指定程序，路径本身不证明可信，禁止从项目配置、远程请求或 PATH 自动填入。使用独立临时 HOME、CODEX_HOME 和工作目录启动 app-server，仅发起 initialize 并在版本达标后发送 initialized。报告仅保留版本数字和可识别的预发布标记，低版本仍显示版本，握手失败。握手不证明具体方法或权限可用。
+
 Local 使用 `macaron setup --storage local --path <directory>`。仓库和导出包以明文存储，用户负责保密。
 
 撤销冻结恢复的本机阅读许可无需读取正文。
@@ -320,7 +322,7 @@ macaron
 | `status` | `--offline` | 默认读取当前状态。离线读取本机状态与上次授权观察，不访问远端，未知值用 null |
 | `diff` | `--project`、`--from`、分页 | 返回待同步差异与阻断原因，不应用变化 |
 | `verify` | `--source`、`--snapshot`、`--project` 或 `--thread` | 校验指定包或已发布版本及依赖，默认检查当前授权视图，完整性通过不代表允许原生恢复 |
-| `doctor` | 无 | 静态环境与可用性检查，未配置时仍可检查本机 |
+| `doctor` | `--trusted-codex <绝对路径>` | 默认静态检查，可显式核对受信宿主握手，无需存储 |
 | `inspect` | `--project`、分页 | 授权范围、关联、可见性与依赖缺口，不执行恢复 |
 | `repair` | `--project`、`--dry-run` | 仅重绑已有目标，预览后逐项确认，禁止注入 |
 | `device list` | 分页 | 显示设备身份及本机授权、排除状态，不泄露未授权历史 |

@@ -14,8 +14,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-01-01"></a>[MNT-01-01](../10-requirements/REQ-MAINTENANCE.md#mnt-01-01) 检查环境 | 正常 | 部分实现 | 旧证待核 | RPC | [TEST-14](#test-14) | [旧 MNT-01-01](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-01) | — |
-| <a id="mnt-01-02"></a>[MNT-01-02](../10-requirements/REQ-MAINTENANCE.md#mnt-01-02) 禁止试写探测 | 底线 | 待核实 | 旧证待核 | RPC | [TEST-14](#test-14) | [旧 MNT-01-02](evidence/MNT-01-VERIFICATION.md#sample-mnt-01-02) | — |
+| <a id="mnt-01-01"></a>[MNT-01-01](../10-requirements/REQ-MAINTENANCE.md#mnt-01-01) 检查环境 | 正常 | 部分实现 | 已有实测 | RPC | [TEST-14](#test-14) | [受信握手与零试写](evidence/MNT-01-VERIFICATION.md#mnt-host-20261230) | — |
+| <a id="mnt-01-02"></a>[MNT-01-02](../10-requirements/REQ-MAINTENANCE.md#mnt-01-02) 禁止试写探测 | 底线 | 部分实现 | 已有实测 | RPC | [TEST-14](#test-14) | [受信握手与零试写](evidence/MNT-01-VERIFICATION.md#mnt-host-20261230) | — |
 
 **原判定依据**　[MNT-01-01](evidence/MNT-01-VERIFICATION.md#2-2026-12-24-f04) 已验证 Unix Provider 握手和模拟只读。[MNT-01-01、MNT-01-02](evidence/MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验) 通过 doctor 静态报告和只读样本对照，握手仅确认版本下限和连接，客户端开关不证明宿主方法可用
 
