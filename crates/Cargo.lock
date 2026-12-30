@@ -1065,7 +1065,6 @@ name = "macaron-app-server"
 version = "0.1.0-dev"
 dependencies = [
  "getrandom 0.4.4",
- "httparse",
  "libc",
  "macaron-core",
  "serde",
@@ -1084,6 +1083,7 @@ dependencies = [
  "libc",
  "macaron-app-server",
  "macaron-core",
+ "macaron-web-server",
  "serde_json",
  "uuid",
  "windows-sys 0.61.2",
@@ -1115,6 +1115,15 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "macaron-web-server"
+version = "0.1.0-dev"
+dependencies = [
+ "getrandom 0.4.4",
+ "httparse",
+ "macaron-app-server",
 ]
 
 [[package]]

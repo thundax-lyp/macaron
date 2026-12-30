@@ -1,4 +1,4 @@
-use macaron_app_server::{
+use macaron_web_server::{
     credential::{CredentialPage, Outcome},
     web::Web,
 };

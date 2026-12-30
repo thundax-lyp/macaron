@@ -52,6 +52,7 @@ PR 检查 base 到来源 HEAD 的新增提交，排除 GitHub 临时合并结果
 | `crates`   | `macaron-core`         | 核心业务、存储与原生适配                                   |
 | `crates`   | `macaron-cli`          | 原生 CLI 与命令测试                                        |
 | `crates`   | `macaron-app-server`   | 本机服务与 JSON-RPC                                        |
+| `crates`   | `macaron-web-server`   | Web 托管与浏览器接入                                       |
 | `packages` | `macaron`              | Node.js 启动封装                                           |
 | `packages` | `macaron-web`          | 浏览器页面                                                 |
 | `packages` | `macaron-desktop`      | Electron 桌面客户端                                         |

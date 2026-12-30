@@ -1,5 +1,5 @@
 //! One temporary listener per explicit interactive setup request.
-use crate::session::{Operation, Request, Scope, Session};
+use macaron_app_server::session::{Operation, Request, Scope, Session};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};

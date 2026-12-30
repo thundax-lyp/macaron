@@ -7,7 +7,6 @@ license.workspace = true
 
 [dependencies]
 macaron-core = { path = "../macaron-core" }
-httparse = "1"
 getrandom = "0.4"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]

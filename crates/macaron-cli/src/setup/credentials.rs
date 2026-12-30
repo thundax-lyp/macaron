@@ -1,4 +1,4 @@
-use macaron_app_server::credential::{CredentialPage, Outcome};
+use macaron_web_server::credential::{CredentialPage, Outcome};
 use macaron_core::credential::{Maintenance, Result, System, Target};
 use std::{net::Ipv4Addr, time::Duration};
 

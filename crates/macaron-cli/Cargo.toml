@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 macaron-app-server = { path = "../macaron-app-server" }
+macaron-web-server = { path = "../macaron-web-server" }
 chrono = "0.4.46"
 getrandom = "0.4"
 macaron-core = { path = "../macaron-core" }

@@ -1,7 +1,7 @@
 //! Instance-local Web bootstrap. The fragment is a secret for the launcher,
 //! never part of an HTTP request target. No filesystem or shell fallback.
-use crate::parent::Parent;
-use crate::session::{Operation, Request, Scope, Session};
+use macaron_app_server::parent::Parent;
+use macaron_app_server::session::{Operation, Request, Scope, Session};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
