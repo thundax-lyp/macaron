@@ -365,6 +365,8 @@ impl Sync<'_> {
                 }
                 return Some(pause("sourceUnavailable"));
             };
+            let _ =
+                crate::config::recent::observe(&dir, id, &s.sync_id, &v.snapshot, entries.len());
             for (thread, seen) in entries {
                 if seen.masked {
                     return Some(pause("queryOnly"));

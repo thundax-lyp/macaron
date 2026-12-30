@@ -51,7 +51,7 @@ fn load(dir: &Path, device: Uuid, dataset: Uuid) -> Option<(std::path::PathBuf, 
     (record.device == device && record.dataset == dataset).then_some((path, record))
 }
 
-fn save(path: &Path, record: &Record) -> Option<()> {
+fn save(path: &Path, record: &impl Serialize) -> Option<()> {
     let tmp = path.with_extension(Uuid::new_v4().to_string());
     let mut file = crate::local::create_file(&tmp).ok()?;
     let saved = (|| {
@@ -177,15 +177,155 @@ fn timestamp(value: Option<i64>) -> Value {
         .map(|t| t.to_rfc3339()))
 }
 
-pub fn status(home: &Path) -> Option<Value> {
-    let dir = home.join(".macaron");
-    let mut data = json!({"configured":false,"checkedAt":Utc::now().to_rfc3339()});
-    if !absent(&dir).ok()? {
+use crate::{identity::Device, local::Local, sync::sources::Policy};
+use sha2::{Digest, Sha256};
+
+#[derive(PartialEq)]
+pub struct StatusGrant([u8; 32]);
+
+fn digest(v: &impl Serialize) -> Option<[u8; 32]> {
+    Some(Sha256::digest(serde_json::to_vec(v).ok()?).into())
+}
+
+impl StatusGrant {
+    pub fn issue(home: &Path) -> Option<Self> {
+        let dir = home.join(".macaron");
         private(&dir).ok()?;
         let _guard = try_directory_lock(&dir, LockMode::Shared)?;
+        Self::local(&dir).map(|p| p.0)
+    }
+
+    // Deliberately avoid Policy::load: it scans the repository.
+    fn local(dir: &Path) -> Option<(Self, Policy)> {
+        let identity = dir.join("identity");
+        for path in [dir.parent()?, dir, identity.as_path()] {
+            private(path).ok()?;
+            #[cfg(unix)]
+            no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&fs::File::open(path).ok()?)).ok()?;
+        }
+        ensure_files(&identity).ok()?;
+        let setup = read_setup(&dir.join("setup.json")).ok()?;
+        if setup.get("git").is_some() || setup.get("s3").is_some() {
+            return None;
+        }
+        let id = Device::open(Local::open(&identity).ok()?)
+            .ok()?
+            .source()
+            .id();
+        let dataset = super::setup::uuid(&setup["dataset"])?;
+        if setup
+            != super::setup::expected(
+                &setup,
+                Path::new(setup["target"].as_str()?),
+                serde_json::from_value(setup["directory"].clone()).ok()?,
+                dataset,
+                id,
+            )?
+        {
+            return None;
+        }
+        let policy = Policy::load_checked(dir, json!({"setup":setup}))?;
+        let key = digest(&(
+            fingerprint(dir).ok()?,
+            fingerprint(&identity).ok()?,
+            setup,
+            policy.reading_sources(),
+        ))?;
+        Some((Self(key), policy))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observation {
+    source: Uuid,
+    project: String,
+    version: String,
+    total: usize,
+    at: i64,
+}
+
+fn cache(dir: &Path) -> Option<std::path::PathBuf> {
+    let (device, dataset) = scope(dir)?;
+    Some(dir.join(format!("observation-{device}-{dataset}.json")))
+}
+
+// Only a verified selected source manifest, never a completion timestamp.
+pub(crate) fn observe(
+    dir: &Path,
+    source: Uuid,
+    project: &str,
+    version: &str,
+    total: usize,
+) -> Option<()> {
+    let at = Utc::now().timestamp_micros();
+    let (grant, policy) = StatusGrant::local(dir)?;
+    policy.participates(source).then_some(())?;
+    let row = Observation {
+        source,
+        project: project.into(),
+        version: version.into(),
+        total,
+        at,
+    };
+    let seal = digest(&(grant.0, &row))?;
+    save(&cache(dir)?, &(seal, row))
+}
+
+fn cached(dir: &Path, grant: &StatusGrant, policy: &Policy) -> Option<Observation> {
+    let (seal, row): ([u8; 32], Observation) =
+        serde_json::from_value(read_setup(&cache(dir)?).ok()?).ok()?;
+    (policy.participates(row.source)
+        && row.at <= Utc::now().timestamp_micros()
+        && digest(&(grant.0, &row))? == seal)
+        .then_some(row)
+}
+
+pub fn status(home: &Path) -> Option<Value> {
+    read_status(home, None, &mut None)
+}
+
+impl StatusGrant {
+    /// Keep the shared lock through RPC delivery so revocation cannot race the reply.
+    pub fn read(&self, home: &Path, guard: &mut Option<std::fs::File>) -> Option<Value> {
+        read_status(home, Some(self), guard)
+    }
+}
+
+fn read_status(
+    home: &Path,
+    issued: Option<&StatusGrant>,
+    guard: &mut Option<std::fs::File>,
+) -> Option<Value> {
+    let dir = home.join(".macaron");
+    let mut data = json!({"configured":false,"checkedAt":Utc::now().to_rfc3339()});
+    let mut authorized = false;
+    if !absent(&dir).ok()? {
+        private(&dir).ok()?;
+        *guard = Some(try_directory_lock(&dir, LockMode::Shared)?);
         if !absent(&dir.join("setup.json")).ok()? {
             let (device, dataset) = scope(&dir)?;
             let (_, record) = load(&dir, device, dataset)?;
+            data["checkedAt"] = json!(Utc::now().to_rfc3339());
+            data["storage"] = json!("unchecked");
+            data["unlocked"] = Value::Null;
+            data["projects"] = json!({"active":null,"archived":null});
+            data["threads"] = json!({"total":null,"synced":null,"queryOnly":null,"localChanged":null,"remoteChanged":null,"conflicts":null,"pendingDeletion":null,"unverified":null});
+            data["remoteObservedAt"] = Value::Null;
+            data["remoteVersion"] = Value::Null;
+            data["remoteScope"] = Value::Null;
+            data["remoteStatus"] = json!("unknown");
+            if let Some((grant, policy)) = StatusGrant::local(&dir) {
+                authorized = issued == Some(&grant);
+                if let Some(row) = cached(&dir, &grant, &policy) {
+                    data["remoteObservedAt"] =
+                        json!(DateTime::from_timestamp_micros(row.at)?.to_rfc3339());
+                    data["remoteVersion"] = json!(row.version);
+                    data["remoteScope"] = json!({"device":row.source,"project":row.project});
+                    data["remoteStatus"] = json!("stale");
+                    data["threads"]["total"] = json!(row.total);
+                }
+            }
             data["configured"] = json!(true);
             data["device"] = json!(device);
             data["dataset"] = json!(dataset);
@@ -196,6 +336,12 @@ pub fn status(home: &Path) -> Option<Value> {
                 let pending=if success {json!([])} else {json!(id)};
                 json!({"operation":operation,"success":success,"message":if success {"已完成"} else {"未确认完成，请核对后再重试"},"pending":pending})
             }));
+        }
+    }
+    if issued.is_some() {
+        authorized.then_some(())?;
+        if data["lastResult"].is_object() {
+            data["lastResult"]["pending"] = Value::Null;
         }
     }
     Some(json!({"schemaVersion":1,"success":true,"data":data}))
