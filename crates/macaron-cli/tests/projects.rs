@@ -738,3 +738,6 @@ mod initial;
 #[path = "restore/remote.rs"]
 mod remote;
 use macaron_core::objects::ObjectRef;
+
+#[path = "projects/recent.rs"]
+mod recent;

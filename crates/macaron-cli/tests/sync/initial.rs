@@ -617,9 +617,30 @@ fn changed_source() {
     assert!(before == files(&identity));
     assert_eq!(targets, a.host_threads());
 }
+fn sync_time(m: &Machine, project: &str) -> Value {
+    let synced = m.run(&["sync", "--project", project], 0);
+    let status = m.run(&["status", "--offline"], 0);
+    assert_eq!(status["data"]["lastResult"]["success"], synced["success"]);
+    assert!(status["data"]["lastSyncAt"].is_string());
+    status["data"]["lastSyncAt"].clone()
+}
+
+fn check_pending(m: &Machine, report: &Value, time: &Value, pending: Value) {
+    assert_eq!(report["success"], false);
+    for _ in 0..2 {
+        let status = m.run(&["status", "--offline"], 0);
+        let latest = &status["data"]["lastResult"];
+        assert_eq!(latest["operation"], "sync");
+        assert_eq!(latest["success"], report["success"]);
+        assert_eq!(latest["pending"], pending);
+        assert_eq!(status["data"]["lastSyncAt"], *time);
+    }
+}
+
 fn missing(restore_only: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let time = sync_time(&a, &sync);
     let ids = [10, 20, 30].map(|n| scope::add(&mut host, n, &a.root, &p));
 
     a.confirm(
@@ -629,6 +650,10 @@ fn missing(restore_only: bool) {
     rpc(&mut host, 42, "thread/delete", json!({"threadId":ids[0]}));
     drop(host);
     assert!(!a.host_threads().iter().any(|(_, t)| ids[0] == *t));
+    let missing = a.run(&["sync", "--project", &sync], 1);
+    assert!(missing.get("results").is_none());
+    assert_eq!(missing["data"]["paused"], json!([ids[0]]));
+    check_pending(&a, &missing, &time, json!([ids[0]]));
     let (b, mut host, q, _) = Machine::new(&tmp.0.join("b"));
     let d = scope::add(&mut host, 12, &b.root, &q);
     drop(host);
@@ -679,6 +704,9 @@ fn missing(restore_only: bool) {
     let received = a.run(&[action, &["--confirm", &permit]].concat(), 1);
     if restore_only {
         assert_eq!(held(&received), "localMissing");
+    } else {
+        assert_eq!(received["data"]["paused"], json!([ids[0]]));
+        check_pending(&a, &received, &time, json!([ids[0]]));
     }
     assert_eq!(
         received["results"]
@@ -781,6 +809,7 @@ fn missing(restore_only: bool) {
         .find(|r| r["threadId"] == ids[0])
         .unwrap();
     assert_eq!(row["prepared"], true, "{received}");
+    check_pending(&a, &received, &time, Value::Null);
     verify_created(&a, row);
     let targets = a.host_threads();
     let ready = fs::read_dir(config(&a))
@@ -977,6 +1006,7 @@ fn initial_partial_retry() {
     let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
     drop(host);
     let local = join(&b, &a.store, &q);
+    let time = sync_time(&b, &local);
     b.confirm(
         &["setup", "--authorize-device", text(&list(&a)["device"])],
         "save",
@@ -1006,6 +1036,8 @@ fn initial_partial_retry() {
     let held = item(&first, &short);
     assert_eq!(held["prepared"], true);
     assert_eq!(item(&first, &long)["prepared"], false);
+    assert_eq!(item(&first, &long)["decision"], "paused");
+    check_pending(&b, &first, &time, json!([long]));
     assert_eq!(first["data"]["baselineAdvanced"], false);
     assert!(before == files(&a.store) && baseline == files(&config(&b).join("identity")));
     fs::write(&budget, full).unwrap();
@@ -1016,6 +1048,7 @@ fn initial_partial_retry() {
     );
     assert_eq!(item(&second, &short)["reused"], true);
     assert_eq!(item(&second, &long)["prepared"], true);
+    check_pending(&b, &second, &time, Value::Null);
     for row in second["results"].as_array().unwrap() {
         verify_created(&b, row);
     }

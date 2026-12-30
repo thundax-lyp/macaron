@@ -3,9 +3,17 @@ use serde_json::Value;
 pub fn run(req: Request) -> Result<u8, &'static str> {
     macaron_app_server::in_process::sources::run(&req, |result| render(&req, result))
 }
+pub(crate) fn summary_warning(report: &Value) {
+    if let Some(warning) = report["summaryWarning"].as_str() {
+        eprintln!("{warning}");
+    }
+}
 fn render(req: &Request, result: Value) -> u8 {
     let json = req.options.contains_key("json");
     if req.command == "sync" && !req.options.contains_key("dry-run") {
+        if !json {
+            summary_warning(&result);
+        }
         let r = result;
         if json {
             println!("{r}");

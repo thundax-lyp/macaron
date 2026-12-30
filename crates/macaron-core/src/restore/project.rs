@@ -133,11 +133,33 @@ impl ProjectRestore<'_> {
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
-        mut connect: impl FnMut() -> Option<Client<T>>,
+        connect: impl FnMut() -> Option<Client<T>>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let _home = lock(self.home).ok()?;
         let _config = lock(&dir).ok()?;
+
+        let report = self.run_projects(ids, maps, answers, dry, include, connect);
+        if dry {
+            return report;
+        }
+        crate::config::recent::finish(
+            &dir,
+            crate::config::recent::Operation::Restore,
+            report,
+            || None,
+        )
+    }
+    fn run_projects<T: Transport>(
+        &self,
+        ids: &[&str],
+        maps: &[(&str, Option<&str>, &str)],
+        answers: &[(&str, &str)],
+        dry: bool,
+        include: bool,
+        mut connect: impl FnMut() -> Option<Client<T>>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
         let config = read_setup(&dir.join("setup.json")).ok()?;
         let local = configured_root(self.home)?;
         if (self.from_default && local != self.root)

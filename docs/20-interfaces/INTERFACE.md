@@ -583,7 +583,7 @@ Restore 和 Sync 逐项说明保留的本机主会话及自动收纳的侧边会
 | --version | version |
 | setup | configured、storage、repository、device。凭证页面完成仅返回 credentialsReady，不等于已提交配置 |
 | backup、restore、sync | projects、threads、changed、unchanged、skipped、redacted、sideThreads、实际发布的 snapshotId 或导出路径 output。预览返回 preview=true 和 actions，自动删除逐项列明 |
-| status | configured=false 时即可返回。已配置时含 device、storage、unlocked、lastBackupAt、lastRestoreAt、lastSyncAt、最近任务摘要 lastResult、checkedAt、remoteObservedAt、remoteVersion、projects 和 threads 统计。threads 包含 total、synced、queryOnly、localChanged、remoteChanged、conflicts、pendingDeletion、unverified，按[状态口径](../10-requirements/REQUIREMENTS.md#111-同步状态与差异p0)去重，未知为 null。lastResult 仅含操作、完成状态、脱敏说明和未完成对象，查询本身不覆盖该摘要 |
+| status | configured=false 时即可返回。已配置时含 device、storage、unlocked、lastBackupAt、lastRestoreAt、lastSyncAt、最近任务摘要 lastResult、checkedAt、remoteObservedAt、remoteVersion、projects 和 threads 统计。threads 包含 total、synced、queryOnly、localChanged、remoteChanged、conflicts、pendingDeletion、unverified，按[状态口径](../10-requirements/REQUIREMENTS.md#111-同步状态与差异p0)去重，未知为 null。lastResult 无记录时为 null，有记录时仅含 operation（backup、restore 或 sync）、本次任务的 success、脱敏说明 message 和未完成会话 pending。成功时 pending 为 []，失败时仅列已核实的会话 UUID，无可靠依据时为 null。部分备份和同步发布按失败项列出已核实成员。项目恢复和同步接收列出执行暂停或目标与来源发生变化的成员。同步另计已核实的缺失成员，排除已成功补回的会话。查询和待确认提示不覆盖摘要，失败保留各操作原成功时间。摘要保存未确认时，正式回执保留原结果并附顶层 summaryWarning，文本模式输出告警 |
 | diff | 每项 projectId、threadId、direction、change、reason |
 | doctor、inspect、verify、repair | 检查数量及逐项 results，记录检查对象、发现、建议或验证结果。修复预览列 actions |
 | device list | 每项 id、name、local、authorized、excluded |

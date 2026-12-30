@@ -117,3 +117,10 @@ pub fn external_source(value: &str) -> Option<bool> {
 pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
     macaron_core::query::search_time(value)
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn status() -> Result<serde_json::Value, &'static str> {
+    home_dir()
+        .and_then(|home| macaron_core::config::recent::status(&home))
+        .ok_or("无法核实本机最近任务，请核对配置和记录。")
+}
