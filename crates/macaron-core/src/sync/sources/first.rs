@@ -14,6 +14,7 @@ pub struct Sync<'a> {
 }
 
 pub(crate) struct Check<'a> {
+    deferred: BTreeSet<String>,
     increments: BTreeMap<String, Increment>,
     policy: Policy,
     pub(crate) binding: Value,
@@ -157,7 +158,7 @@ impl Check<'_> {
         }
         if let Some((v, s)) = &self.peer {
             for m in &s.members {
-                if self.returned.contains_key(&m.thread) {
+                if self.returned.contains_key(&m.thread) || self.deferred.contains(&m.thread) {
                     continue;
                 }
                 let inc = self.increments.get(&m.thread);
@@ -167,7 +168,7 @@ impl Check<'_> {
                     if !i.receive && i.row[4].is_null() {
                         continue;
                     }
-                    if i.receive && !map.is_empty() {
+                    if i.receive && i.consumed.is_none() && !map.is_empty() {
                         continue;
                     }
                 }
@@ -177,7 +178,11 @@ impl Check<'_> {
                 if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     return None;
                 }
-                let v = self.prepared.get(&m.thread).unwrap_or(v);
+                let v = inc
+                    .and_then(|i| i.consumed.as_ref())
+                    .map(|x| &x.0)
+                    .or_else(|| self.prepared.get(&m.thread))
+                    .unwrap_or(v);
                 // A peer may echo our latest publication. Reopen the specific
                 // handoff that created this native target, never the echo.
                 let parent = inc.filter(|i| !i.receive).and_then(Increment::parent);
@@ -205,7 +210,15 @@ impl Check<'_> {
                     if !i.receive && i.row[4][1] != target {
                         return None;
                     }
-                    i.normalize(p.threads.last_mut()?, m.info.turns.as_ref()?.len())?;
+                    let incoming = m.info.turns.as_ref()?.len();
+                    let consumed = i.consumed.as_ref().map_or(incoming, |x| x.1);
+                    let projected = p.threads.last_mut()?;
+                    // A later peer append and a local append from the same
+                    // handed prefix form a fork, even before local publication.
+                    if !i.recovery && consumed < incoming && projected.turns.len() > consumed {
+                        return None;
+                    }
+                    i.normalize(projected, consumed)?;
                 }
                 if !deps.check(self.policy.dataset(), &m.thread)?
                     || !deps.check(self.policy.dataset(), &target)?
@@ -356,6 +369,7 @@ impl Sync<'_> {
         let mut prepared = BTreeMap::new();
         let mut field_targets = BTreeMap::new();
         let mut increments = BTreeMap::new();
+        let mut unverified = BTreeSet::new();
         let mut receive = vec![];
         let mut recover = None;
         let mut tip = None;
@@ -455,7 +469,13 @@ impl Sync<'_> {
                                 &data,
                             ) {
                                 missing.remove(&thread);
-                                if i.receive && !restore::chain::prepared(&dir, &v, &thread)? {
+                                if i.receive
+                                    && i.consumed.is_none()
+                                    && !restore::chain::prepared(&dir, &v, &thread)?
+                                {
+                                    if i.recovery {
+                                        return Some(pause("dependencyReview"));
+                                    }
                                     receive.push(thread.clone());
                                 }
                                 increments.insert(thread, i);
@@ -463,7 +483,9 @@ impl Sync<'_> {
                             } else if m.info.turns.as_ref()?.len()
                                 != remote.info.turns.as_ref()?.len()
                             {
-                                return Some(pause("dependencyReview"));
+                                // A first publication can already have a longer echo.
+                                unverified.insert(thread.clone());
+                                continue;
                             }
                         }
                     }
@@ -557,6 +579,85 @@ impl Sync<'_> {
         } else {
             None
         };
+        let mut first_local = BTreeSet::new();
+        if !increments.is_empty() && recover.is_none() && old?.versions.len() > 1 {
+            let (tip, local) = published.as_ref()?;
+            let remote = &peer.as_ref()?.1;
+            let identity = Local::open(dir.join("identity")).ok()?;
+            for m in &local.members {
+                let id = &m.thread;
+                if increments.contains_key(id)
+                    || !data.threads.iter().any(|h| h.metadata["id"] == *id)
+                {
+                    continue;
+                }
+                let name = baseline(&dir, policy.dataset(), sync, id)?;
+                match identity.read_ref(&name) {
+                    Ok(_) => continue,
+                    Err(Storage::Missing) => (),
+                    _ => return Some(pause("noCommonVersion")),
+                }
+                let turns = m.info.turns.as_ref()?;
+                if turns.is_empty() || turns.iter().any(|t| t.inherited.is_some()) {
+                    return Some(pause("noCommonVersion"));
+                }
+                if remote.members.iter().any(|x| x.thread == *id) {
+                    let incoming = increment::member_turns(remote, id)?;
+                    if increment::extension(
+                        turns,
+                        incoming,
+                        &increment::original(&store, local, id)?,
+                        &increment::original(&store, remote, id)?,
+                    )
+                    .is_none()
+                        || turns.iter().zip(incoming).any(|(t, u)| {
+                            !u.inherited.as_ref().is_some_and(|o| {
+                                o.dataset == tip.dataset
+                                    && o.device == tip.device
+                                    && o.snapshot == tip.snapshot
+                                    && o.thread == *id
+                                    && o.turn == t.id
+                            })
+                        })
+                    {
+                        return Some(pause("noCommonVersion"));
+                    }
+                }
+                first_local.insert(id.clone());
+            }
+            if !first_local.is_empty() {
+                let catalog = old?;
+                let scope = catalog.scope(policy.dataset(), policy.own);
+                for version in catalog.versions.iter().rev().skip(1) {
+                    let prior = load(&store, &scope, version).ok()?;
+                    if prior.skipped != 0
+                        || prior
+                            .members
+                            .iter()
+                            .any(|m| first_local.contains(&m.thread))
+                    {
+                        return Some(pause("noCommonVersion"));
+                    }
+                }
+            }
+        }
+        if !unverified.is_subset(&first_local) {
+            return Some(pause("dependencyReview"));
+        }
+        // Leave same-version consent and its pinned source intact. A prepared
+        // replacement is projected by the handoff path on the next sync.
+        let recovering = recover.is_none()
+            && (!first_local.is_empty() || increments.values().any(|i| i.recovery));
+        let mut deferred = BTreeSet::new();
+        if recovering {
+            for i in increments.values_mut().filter(|i| !i.recovery) {
+                i.receive = false;
+                i.consumed = None;
+            }
+            deferred.extend(receive.drain(..).filter(|id| !increments.contains_key(id)));
+            deferred.extend(first_local.iter().cloned());
+            deferred.extend(missing.iter().cloned());
+        }
         if self.recover_thread.is_some() && (recover.is_none() || !receive.is_empty()) {
             let mut r = pause("recheckMissing");
             r["data"]["paused"] = json!(missing);
@@ -583,6 +684,7 @@ impl Sync<'_> {
             fingerprint(self.source).ok()?
         ]);
         let mut check = Check {
+            deferred,
             increments,
             policy: policy.clone(),
             binding,
@@ -633,7 +735,7 @@ impl Sync<'_> {
             };
             map.push((s.sync_id.as_str(), Some(source.as_str()), target.as_str()?));
         }
-        if receive.is_empty() && !missing.is_empty() {
+        if !recovering && receive.is_empty() && !missing.is_empty() {
             *record = answers.is_empty();
             let mut r = pause("localMissingWithoutBaseline");
             r["data"]["snapshotId"] = json!(check.peer.as_ref().map(|(v, _)| &v.snapshot));
@@ -643,7 +745,8 @@ impl Sync<'_> {
         if receive.is_empty()
             && check.peer.as_ref().is_some_and(|(_, s)| {
                 s.members.iter().any(|m| {
-                    !check.returned.contains_key(&m.thread)
+                    !check.deferred.contains(&m.thread)
+                        && !check.returned.contains_key(&m.thread)
                         && !check.increments.contains_key(&m.thread)
                         && data.threads.iter().any(|h| h.metadata["id"] == m.thread)
                 })
@@ -655,7 +758,7 @@ impl Sync<'_> {
             return Some(pause("dependencyReview"));
         };
         client.close();
-        let fields = if self.recover_thread.is_some() {
+        let fields = if recovering || self.recover_thread.is_some() {
             BTreeMap::new()
         } else if let Some(fields) =
             check.archive_fields(&dir, sync, &data, &links, published.as_ref())
@@ -792,17 +895,33 @@ impl Sync<'_> {
             describe(&mut r);
             return answers.is_empty().then_some(r);
         }
-        drop((store, repo, config, home));
+
         let selection = formal::Selection {
             home: self.home,
             source: self.source,
             key: crate::setup::comparison_key,
             sync,
         };
-        let started = std::cell::Cell::new(false);
-        let result = selection.sync(&check, || connect(false), answers, &started);
-        *record = answers.is_empty() || started.get();
-        let mut report = result?;
+        let repair = if recovering {
+            if !answers.is_empty() || settled(&dir, &policy, &store, prior.as_ref()).is_none() {
+                return Some(pause("verifyCurrentBatch"));
+            }
+            let v = &published.as_ref()?.0;
+            Some(
+                json!({"success":true,"data":{"snapshotId":v.snapshot,"published":false,"changed":0,"next":"sync","paused":missing}}),
+            )
+        } else {
+            None
+        };
+        drop((store, repo, config, home));
+        let mut report = if let Some(r) = repair {
+            r
+        } else {
+            let started = std::cell::Cell::new(false);
+            let result = selection.sync(&check, || connect(false), answers, &started);
+            *record = answers.is_empty() || started.get();
+            result?
+        };
         *record = true;
         describe(&mut report);
         report["data"]["baselineAdvanced"] = json!(false);
@@ -838,15 +957,31 @@ impl Sync<'_> {
         let client = connect(false)?;
         let mut after = live(&client, &dir, self.source, &policy, b)?;
         let links = check.project(&dir, &client, &mut after)?;
-        if after != data || snapshot.skipped != 0 || snapshot.members.len() != after.threads.len() {
+        if after != data
+            || snapshot.skipped != 0
+            || (!recovering && snapshot.members.len() != after.threads.len())
+        {
             return incomplete(report, "historyChanged");
         }
         let mut identity = Local::open(dir.join("identity")).ok()?;
 
         let mut rows = vec![];
+        let mut writes = vec![];
         for m in &snapshot.members {
             let id = &m.thread;
-            let history = after.threads.iter().find(|h| h.metadata["id"] == *id)?;
+            if recovering
+                && !first_local.contains(id)
+                && !check.increments.get(id).is_some_and(|i| i.recovery)
+            {
+                continue;
+            }
+            let mut matching = after.threads.iter().filter(|h| h.metadata["id"] == *id);
+            let Some(history) = matching.next() else {
+                return incomplete(report, "historyChanged");
+            };
+            if matching.next().is_some() {
+                return incomplete(report, "historyChanged");
+            }
             let copy =
                 crate::redaction::reopen(&store, &m.receipt, &source(id, &v.snapshot)).ok()?;
             let records = copy.native_candidate().ok()?;
@@ -876,7 +1011,30 @@ impl Sync<'_> {
                     }
                 }
             }
-            if !records
+            if recovering {
+                let mut info = thread_info(history).ok()?;
+                let turns = info.turns.take()?;
+                info.turns = m.info.turns.clone();
+                let prefix = info.turns.as_ref()?;
+                if info != m.info
+                    || history.metadata["cwd"] != m.original.as_ref()?.cwd
+                    || !turns.starts_with(prefix)
+                    || increment::extension(
+                        prefix,
+                        &turns,
+                        &increment::original(&store, &snapshot, id)?,
+                        &history
+                            .entries
+                            .iter()
+                            .flatten()
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    )
+                    .is_none()
+                {
+                    return incomplete(report, "verificationFailed");
+                }
+            } else if !records
                 .iter()
                 .map(|r| &r.event)
                 .eq(history.entries.iter().flatten())
@@ -886,44 +1044,22 @@ impl Sync<'_> {
                 return incomplete(report, "verificationFailed");
             }
             let name = baseline(&dir, policy.dataset(), sync, id)?;
-            let peer = links
-                .get(id)
-                .zip(check.peer.as_ref())
-                .map(|(target, (version, _))| {
-                    json!([check.prepared.get(id).unwrap_or(version), target])
-                });
-            let retired = check
-                .increments
-                .get(id)
-                .map(Increment::saved)
-                .unwrap_or(json!({}));
-            let offset = if peer.is_some() {
-                check
-                    .peer
-                    .as_ref()?
-                    .1
-                    .members
-                    .iter()
-                    .find(|m| m.thread == *id)?
-                    .info
-                    .turns
-                    .as_ref()?
-                    .len()
+            let plan = check.increments.get(id);
+            let retired = plan.map(Increment::saved).unwrap_or(json!({}));
+            let (peer, offset) = if let Some(i) = plan.filter(|i| !i.receive) {
+                (i.row[4].clone(), usize::try_from(i.row[7].as_u64()?).ok()?)
+            } else if let Some(target) = links.get(id) {
+                let (version, snap) = check.peer.as_ref()?;
+                let (source, count) = match plan.and_then(|i| i.consumed.as_ref()) {
+                    Some((v, n)) => (v, *n),
+                    None => (
+                        check.prepared.get(id).unwrap_or(version),
+                        increment::member_turns(snap, id)?.len(),
+                    ),
+                };
+                (json!([source, target]), count)
             } else {
-                0
-            };
-
-            let (peer, offset) = if let Some(i) = check.increments.get(id) {
-                if i.receive {
-                    (peer, offset)
-                } else {
-                    (
-                        serde_json::from_value(i.row[4].clone()).ok()?,
-                        usize::try_from(i.row[7].as_u64()?).ok()?,
-                    )
-                }
-            } else {
-                (peer, offset)
+                (Value::Null, 0)
             };
             let mut record = json!([sync, id, v, m.business, peer]);
             if let Some(f) = fields.get(id) {
@@ -934,6 +1070,9 @@ impl Sync<'_> {
             }
 
             let prior = match identity.read_ref(&name) {
+                Ok(_) if recovering && first_local.contains(id) => {
+                    return incomplete(report, "historyChanged")
+                }
                 Ok(r) => {
                     let prior = identity.get(&r.object).ok()?;
                     let row: Value = decode(&prior).ok()?;
@@ -958,6 +1097,10 @@ impl Sync<'_> {
             record.as_array_mut()?.extend([retired, json!(offset)]);
             let raw = bytes(&record).ok()?;
             let object = ObjectRef::seal(&raw).key();
+            rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
+            writes.push((name, prior, object, raw));
+        }
+        for (name, prior, object, raw) in writes {
             if prior.as_ref().is_none_or(|r| r.object != object) {
                 check.current(&dir)?;
                 identity.put(&object, &raw).ok()?;
@@ -970,7 +1113,6 @@ impl Sync<'_> {
             {
                 return None;
             }
-            rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
         }
         report["data"]["commonVersions"] = json!(rows);
         Some(report)

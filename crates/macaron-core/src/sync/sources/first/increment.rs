@@ -12,6 +12,8 @@ pub(super) struct Increment {
     // Header [project, logical ID, publication, business, handoff],
     // then retired target digests and inherited prefix length.
     pub(super) row: Value,
+    pub(super) recovery: bool,
+    pub(super) consumed: Option<(VersionRef, usize)>,
     previous: Vec<TurnInfo>,
     retired: BTreeMap<String, String>,
     active: String,
@@ -36,7 +38,7 @@ fn stamp(h: &History) -> Option<String> {
     ))
 }
 
-fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Value>> {
+pub(super) fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Value>> {
     let m = s.members.iter().find(|m| m.thread == id)?;
     let copy = crate::redaction::reopen(store, &m.receipt, &source(id, &s.snapshot)).ok()?;
     let records = copy.native_candidate().ok()?;
@@ -48,7 +50,12 @@ fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Value>> {
     Some(records.iter().map(|r| r.event.clone()).collect())
 }
 
-fn extension(old: &[TurnInfo], new: &[TurnInfo], base: &[Value], events: &[Value]) -> Option<bool> {
+pub(super) fn extension(
+    old: &[TurnInfo],
+    new: &[TurnInfo],
+    base: &[Value],
+    events: &[Value],
+) -> Option<bool> {
     let n = old.len();
     if n == 0 || !events.starts_with(base) || new.len() < n {
         return None;
@@ -84,6 +91,44 @@ fn extension(old: &[TurnInfo], new: &[TurnInfo], base: &[Value], events: &[Value
     }
 }
 
+pub(super) fn member_turns<'a>(s: &'a Snapshot, id: &str) -> Option<&'a [TurnInfo]> {
+    s.members
+        .iter()
+        .find(|m| m.thread == id)?
+        .info
+        .turns
+        .as_deref()
+}
+
+fn scope<'a>((v, s): (&'a VersionRef, &'a Snapshot), threads: &'a [&'a str]) -> Option<Scope<'a>> {
+    Some(Scope {
+        dataset: &v.dataset,
+        device: v.device.parse().ok()?,
+        sync_id: &s.sync_id,
+        native_project: &s.native_project,
+        threads,
+    })
+}
+
+fn reopen(store: &Local, scope: &Scope<'_>, v: &VersionRef) -> Option<Snapshot> {
+    let s = load(store, scope, v).ok()?;
+    (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
+}
+
+fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
+    let identity = Local::open(dir.join("identity")).ok()?;
+    let head = identity.read_ref(&baseline(dir, dataset, sync, id)?).ok()?;
+    let raw = identity.get(&head.object).ok()?;
+    let row: Value = decode(&raw).ok()?;
+    (ObjectRef::seal(&raw).key() == head.object && row[0] == sync && row[1] == id).then_some(row)
+}
+
+fn through(store: &Local, scope: &Scope<'_>, tip: &VersionRef) -> Option<Vec<VersionRef>> {
+    let mut versions = crate::repository::versions(store, scope).ok()?;
+    versions.truncate(versions.iter().position(|x| x == tip)? + 1);
+    Some(versions)
+}
+
 impl Increment {
     pub(super) fn plan<T: Transport>(
         client: &Client<T>,
@@ -94,24 +139,53 @@ impl Increment {
         id: &str,
         p: &Project,
     ) -> Option<Self> {
+        let threads = &[id];
+        let own = scope(local, threads)?;
+        let foreign = scope(peer, threads)?;
         let (v, s) = local;
         let (remote, r) = peer;
+        let row = read_row(dir, &v.dataset, &s.sync_id, id)?;
+        // Replay only the immediately preceding plan. The caller verifies the
+        // entire projected history against the published tip before selection.
+        let recovery = row[2] != json!(v);
+        let tip_turns = member_turns(s, id)?;
+        let prior;
+        let (v, s) = if recovery {
+            let versions = crate::repository::versions(store, &own).ok()?;
+            let [.., last, current] = versions.as_slice() else {
+                return None;
+            };
+            if current != v || row[2] != json!(last) {
+                return None;
+            }
+            prior = (last.clone(), reopen(store, &own, last)?);
+            (&prior.0, &prior.1)
+        } else {
+            (v, s)
+        };
         let m = s.members.iter().find(|m| m.thread == id)?;
-        let identity = Local::open(dir.join("identity")).ok()?;
-        let head = identity
-            .read_ref(&baseline(dir, &v.dataset, &s.sync_id, id)?)
-            .ok()?;
-        let raw = identity.get(&head.object).ok()?;
-        let row: Value = decode(&raw).ok()?;
-        if ObjectRef::seal(&raw).key() != head.object
-            || row[0] != s.sync_id
-            || row[1] != id
-            || row[2] != json!(v)
-            || row[3] != json!(m.business)
-        {
+        if row[3] != json!(m.business) {
             return None;
         }
 
+        // A peer may already have consumed a local append. Validate that
+        // append independently before comparing its echo against the tip.
+        let local_prefix = if recovery {
+            let old = m.info.turns.as_ref()?;
+            let new = tip_turns;
+            new.starts_with(old)
+                && extension(
+                    old,
+                    new,
+                    &original(store, s, id)?,
+                    &original(store, local.1, id)?,
+                )
+                .is_some()
+        } else {
+            false
+        };
+        let (v, s) = if local_prefix { local } else { (v, s) };
+        let m = s.members.iter().find(|m| m.thread == id)?;
         let retired: BTreeMap<String, String> = serde_json::from_value(row[6].clone()).ok()?;
         let active = row[4][1].as_str().unwrap_or(id).to_owned();
 
@@ -139,14 +213,40 @@ impl Increment {
         let previous = m.info.turns.clone()?;
         let base = original(store, s, id)?;
 
+        // A later publication cannot stand in for the handoff we consumed.
+        let mut consumed = None;
+        let historical;
+        let (remote, r) = if recovery && !local_prefix {
+            let turns = tip_turns;
+            let origin = turns.get(previous.len())?.inherited.as_ref()?;
+            if origin.device != remote.device
+                || origin.dataset != remote.dataset
+                || origin.thread != id
+            {
+                return None;
+            }
+            let versions = through(store, &foreign, remote)?;
+            let v = versions.iter().find(|v| v.snapshot == origin.snapshot)?;
+            historical = (v.clone(), reopen(store, &foreign, v)?);
+            let source_turns = member_turns(&historical.1, id)?;
+            if !restore::chain::prepared(dir, v, id)?
+                || extension(
+                    source_turns,
+                    turns,
+                    &original(store, &historical.1, id)?,
+                    &original(store, local.1, id)?,
+                )
+                .is_none()
+            {
+                return None;
+            }
+            consumed = Some((v.clone(), source_turns.len()));
+            (&historical.0, &historical.1)
+        } else {
+            (remote, r)
+        };
         let other = original(store, r, id)?;
-        let incoming = r
-            .members
-            .iter()
-            .find(|m| m.thread == id)?
-            .info
-            .turns
-            .as_ref()?;
+        let incoming = member_turns(r, id)?;
 
         let same_parent = row[4][0] == json!(remote);
         let mut receive = false;
@@ -161,13 +261,6 @@ impl Increment {
             }
             // The source of a returned turn is the snapshot actually consumed
             // by the peer. Several local publications may precede that read.
-            let scope = Scope {
-                dataset: &v.dataset,
-                device: v.device.parse().ok()?,
-                sync_id: &s.sync_id,
-                native_project: &s.native_project,
-                threads: &[id],
-            };
             let mut verified = BTreeMap::new();
             for (n, (old, t)) in previous.iter().zip(incoming).enumerate() {
                 if let Some(origin) = &old.inherited {
@@ -192,21 +285,11 @@ impl Increment {
                     continue;
                 }
                 if !verified.contains_key(&origin.snapshot) {
-                    let versions = crate::repository::versions(store, &scope).ok()?;
-                    let source = versions
-                        .iter()
-                        .take_while(|x| *x != v)
-                        .find(|x| x.snapshot == origin.snapshot)?;
-                    let snap = load(store, &scope, source).ok()?;
-                    let turns = snap
-                        .members
-                        .iter()
-                        .find(|m| m.thread == id)?
-                        .info
-                        .turns
-                        .as_ref()?;
-                    if snap.skipped != 0
-                        || !previous.starts_with(turns)
+                    let versions = through(store, &own, v)?;
+                    let source = versions.iter().find(|x| x.snapshot == origin.snapshot)?;
+                    let snap = reopen(store, &own, source)?;
+                    let turns = member_turns(&snap, id)?;
+                    if !previous.starts_with(turns)
                         || !base.starts_with(&original(store, &snap, id)?)
                     {
                         return None;
@@ -219,6 +302,37 @@ impl Increment {
             }
         }
 
+        // A handed target can precede local publication. Finish the exact
+        // source first, even if a later append is already visible.
+        if receive && !recovery && !restore::chain::prepared(dir, remote, id)? {
+            for candidate in through(store, &foreign, remote)?.iter().rev().skip(1) {
+                if row[4][0] == json!(candidate) {
+                    break;
+                }
+                if !restore::chain::prepared(dir, candidate, id)? {
+                    continue;
+                }
+                let snap = reopen(store, &foreign, candidate)?;
+                let turns = member_turns(&snap, id)?;
+                if turns.len() <= previous.len() {
+                    break;
+                }
+                let records = original(store, &snap, id)?;
+                if !incoming.starts_with(turns)
+                    || !extension(&previous, turns, &base, &records)?
+                    || !other.starts_with(&records)
+                {
+                    return None;
+                }
+                consumed = Some((candidate.clone(), turns.len()));
+                break;
+            }
+        }
+        // Finish the interrupted baseline first. Further peer additions
+        // are processed by the next plan with a durable common record.
+        if local_prefix {
+            receive = false;
+        }
         let info = thread_info(h).ok()?;
         if active == id && (info.name != m.info.name || info.title != m.info.title) {
             return None;
@@ -270,6 +384,8 @@ impl Increment {
 
         Some(Self {
             row,
+            recovery,
+            consumed,
             previous,
             retired,
             active,
@@ -278,11 +394,7 @@ impl Increment {
         })
     }
     pub(super) fn unchanged(&self, dir: &Path, dataset: &str) -> Option<()> {
-        let name = baseline(dir, dataset, self.row[0].as_str()?, self.row[1].as_str()?)?;
-        let identity = Local::open(dir.join("identity")).ok()?;
-        let r = identity.read_ref(&name).ok()?;
-        let raw = identity.get(&r.object).ok()?;
-        (ObjectRef::seal(&raw).key() == r.object && decode::<Value>(&raw).ok()? == self.row)
+        (read_row(dir, dataset, self.row[0].as_str()?, self.row[1].as_str()?)? == self.row)
             .then_some(())
     }
     pub(super) fn parent(&self) -> Option<VersionRef> {
