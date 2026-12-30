@@ -430,7 +430,7 @@ impl ProjectRestore<'_> {
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
         if let Some(guard) = check {
-            guard.current(&dir)?;
+            guard.verify_images(&dir)?;
             if binding != guard.binding {
                 return None;
             }
@@ -633,7 +633,7 @@ impl ProjectRestore<'_> {
         for (index, permit) in actions {
             let result = &mut report["results"][index];
             let member = &s.members[index];
-            let current = check.is_none_or(|guard| guard.current(&dir).is_some())
+            let current = check.is_none_or(|guard| guard.verify_images(&dir).is_some())
                 && self.select(&config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index
                 })

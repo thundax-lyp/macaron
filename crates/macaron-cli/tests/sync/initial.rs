@@ -1180,6 +1180,9 @@ fn union_sample(images: bool) {
     let (a, mut ha, pa, sa) = Machine::new(&tmp.0.join("a"));
     let (b, mut hb, pb, _) = Machine::new(&tmp.0.join("b"));
     let image = a.root.join("allowed.png");
+    let another = a.root.join("another.png");
+    let second="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGPY8h8AAmoBtHh2bkwAAAAASUVORK5CYII=";
+    let other_bytes = STANDARD.decode(second).unwrap();
     let mut expected = vec![];
     for (i, (m, h, p)) in [(&a, &mut ha, &pa), (&b, &mut hb, &pb)]
         .into_iter()
@@ -1190,11 +1193,13 @@ fn union_sample(images: bool) {
             if images && i == 0 && j == 0 {
                 fs::write(&image, &raw).unwrap();
                 mode(&image, 0o600);
+                fs::write(&another, &other_bytes).unwrap();
+                mode(&another, 0o600);
                 rpc(
                     h,
                     14,
                     "turn/start",
-                    json!({"threadId":id,"input":[{"type":"text","text":"T1"},{"type":"localImage","path":image}]}),
+                    json!({"threadId":id,"input":[{"type":"text","text":"T1"},{"type":"localImage","path":image},{"type":"localImage","path":another}]}),
                 );
                 wait_turn(h, &id);
             } else {
@@ -1220,10 +1225,13 @@ fn union_sample(images: bool) {
                 "original",
                 "--allow-image",
                 image.to_str().unwrap(),
+                "--allow-image",
+                another.to_str().unwrap(),
             ],
             "original",
         );
         fs::remove_file(&image).unwrap();
+        fs::remove_file(&another).unwrap();
     } else {
         a.confirm(&["sync", "--project", &sa], "original");
     }
@@ -1254,7 +1262,7 @@ fn union_sample(images: bool) {
         let cmd = ["sync", "--project", s];
         if images && std::ptr::eq(m, &a) {
             let before = files(&a.store);
-            let blob = before.iter().find(|(_, v)| **v == raw).unwrap().0;
+            let blob = before.iter().find(|(_, v)| **v == other_bytes).unwrap().0;
             let base = files(&config(m).join("identity"));
             let permit = answer(&m.run(&cmd, 1), 0, "restore");
             let attempt = [&cmd[..], &["--confirm", &permit]].concat();
@@ -1269,8 +1277,12 @@ fn union_sample(images: bool) {
                 assert!(refusal["error"].is_string());
                 assert_eq!(refusal["data"]["reason"], "mediaReview");
                 assert_eq!(refusal["data"]["paused"], json!([expected[0].0]));
+                assert_eq!(
+                    refusal["data"]["mediaIssues"],
+                    json!([{"thread":expected[0].0,"slots":[1]}])
+                );
                 assert!(damaged == files(&a.store));
-                fs::write(blob, &raw).unwrap();
+                fs::write(blob, &other_bytes).unwrap();
                 mode(blob, 0o600);
             }
             assert!(before == files(&a.store) && base == files(&config(m).join("identity")));
@@ -1296,6 +1308,10 @@ fn union_sample(images: bool) {
             let damaged = files(&a.store);
             let refusal = m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(refusal["data"]["reason"], "mediaReview");
+            assert_eq!(
+                refusal["data"]["mediaIssues"],
+                json!([{"thread":expected[0].0,"slots":[0]}])
+            );
             assert!(files(&a.store) == damaged && base == files(&config(m).join("identity")));
             fs::write(blob, &raw).unwrap();
             assert!(stable == files(&a.store));
@@ -1361,7 +1377,15 @@ fn union_sample(images: bool) {
             let records = history["records"].as_array().unwrap();
             assert_eq!(records.len(), 4);
             if images && n == 0 {
-                assert_eq!(history["resources"].as_array().unwrap().len(), 1);
+                assert_eq!(history["resources"].as_array().unwrap().len(), 2);
+                assert_eq!(
+                    history["resources"][1]["blob"],
+                    json!(ObjectRef::seal(&other_bytes))
+                );
+                assert_eq!(
+                    history["resources"][1]["url"],
+                    format!("data:image/png;base64,{second}")
+                );
                 assert_eq!(
                     history["resources"][0]["blob"],
                     json!(ObjectRef::seal(&raw))
@@ -1508,8 +1532,14 @@ fn union_sample(images: bool) {
                     format!("data:image/png;base64,{png}")
                 );
                 assert_eq!(request["input"].to_string().matches(png).count(), 1);
+                assert_eq!(
+                    inherited[2]["content"][2]["image_url"],
+                    format!("data:image/png;base64,{second}")
+                );
+                assert_eq!(request["input"].to_string().matches(second).count(), 1);
             } else {
                 assert!(!request["input"].to_string().contains(png));
+                assert!(!request["input"].to_string().contains(second));
             }
             assert_eq!(inherited[4]["content"][0]["text"], "UNION_PROBE");
         }

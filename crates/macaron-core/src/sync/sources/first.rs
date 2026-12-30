@@ -69,7 +69,7 @@ impl Check<'_> {
         if blob.length > limit as u64 {
             return None;
         }
-        self.current(dir)?;
+        // Selected::read has just checked the live binding and source tip.
         let bytes = Local::repository(self.policy.root()?, dir)?
             .get(&blob.key())
             .ok()?;
@@ -82,11 +82,6 @@ impl Check<'_> {
             return None;
         }
         let store = Local::repository(self.policy.root()?, dir)?;
-        for (_, blob) in self.images.values() {
-            if ObjectRef::seal(&store.get(&blob.key()).ok()?) != *blob {
-                return None;
-            }
-        }
         if let Some((v, s)) = &self.peer {
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
@@ -96,6 +91,22 @@ impl Check<'_> {
                 || c.versions.last() != self.tip.as_ref()
                 || archived(&store, &self.policy, id, c)?.0 != *v
                 || !self.policy.participates(id)
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
+    pub(crate) fn verify_images(&self, dir: &Path) -> Option<()> {
+        self.current(dir)?;
+        if self.images.is_empty() {
+            return Some(());
+        }
+        let store = Local::repository(self.policy.root()?, dir)?;
+        let mut verified = BTreeSet::new();
+        for (_, blob) in self.images.values() {
+            if verified.insert((blob.sha256, blob.length))
+                && ObjectRef::seal(&store.get(&blob.key()).ok()?) != *blob
             {
                 return None;
             }
@@ -117,7 +128,7 @@ impl Check<'_> {
         p: &mut Project,
         map: &[(&str, Option<&str>, &str)],
     ) -> Option<BTreeMap<String, String>> {
-        self.current(dir)?;
+        self.verify_images(dir)?;
         let deps = restore::dependencies::Index::load(dir)?;
         let mut linked = BTreeMap::new();
         if !self.returned.is_empty() {
@@ -293,6 +304,23 @@ impl Sync<'_> {
                             r["error"] =
                                 json!("来源会话记录或图片对象缺失或校验失败，已暂停同步。");
                             r["data"]["paused"] = json!([m.thread]);
+                            // Only expose ordinal positions from the selected sealed manifest.
+                            let failed = grants
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(slot, g)| {
+                                    let blob = &g.0.expected().blob;
+                                    (!store
+                                        .get(&blob.key())
+                                        .is_ok_and(|b| ObjectRef::seal(&b) == *blob))
+                                    .then_some(slot)
+                                })
+                                .collect::<Vec<_>>();
+                            if !failed.is_empty() {
+                                r["error"]=json!(format!("来源会话 {} 的图片缺失或损坏，按出现顺序从 0 计数，位置 {:?}。",m.thread,failed));
+                                r["data"]["mediaIssues"] =
+                                    json!([{"thread":m.thread,"slots":failed}]);
+                            }
                             return Some(r);
                         }
                     }
