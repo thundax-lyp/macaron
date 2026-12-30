@@ -617,6 +617,119 @@ fn missing(restore_only: bool) {
     }
     drop(peer);
     assert!(before == files(&a.store));
+    assert_eq!(paused["data"]["recoverThreadId"], ids[0], "{paused}");
+    let apply = |q: &Value, choice: &str| {
+        assert!(q["confirmations"][0]["id"].is_string(), "{q}");
+        a.run(
+            &[&cmd[..], &["--confirm", &answer(q, 0, choice)]].concat(),
+            1,
+        )
+    };
+    let cancelled = apply(&paused, "cancel");
+    assert_eq!(cancelled["data"]["baselineAdvanced"], false);
+    assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
+    let q = a.run(&cmd, 1);
+    if restore_only {
+        let mut host = b.start();
+        scope::add(&mut host, 10, &b.root, &q_project);
+        drop(host);
+        let changed = b.confirm(&["sync", "--project", &local], "original");
+        assert_ne!(changed["data"]["snapshotId"], q["data"]["snapshotId"]);
+        let targets = a.host_threads();
+        let rejected = apply(&q, "restore");
+        assert_ne!(rejected["data"]["baselineAdvanced"], true);
+        assert!(targets == a.host_threads());
+        assert!(bases[0] == files(&config(&a).join("identity")));
+        return;
+    }
+    let received = apply(&q, "restore");
+    let row = received["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["threadId"] == ids[0])
+        .unwrap();
+    assert_eq!(row["prepared"], true, "{received}");
+    verify_created(&a, row);
+    let targets = a.host_threads();
+    let ready = fs::read_dir(config(&a))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|s| s == "ready")
+                && serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap()[1]
+                    == row["targetThreadId"]
+        })
+        .unwrap();
+    let held = tmp.0.join("held");
+    fs::rename(&ready, &held).unwrap();
+    let interrupted = a.run(&cmd, 1);
+    assert_ne!(interrupted["data"]["baselineAdvanced"], true);
+    assert!(before == files(&a.store));
+    assert_eq!(targets, a.host_threads());
+    fs::rename(&held, &ready).unwrap();
+    assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
+    let published = a.confirm(&cmd, "original");
+    assert_eq!(published["data"]["baselineAdvanced"], true);
+    assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+    // Reopen the two device heads and the coordination reference independently.
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let store = Local::open(&a.store).unwrap();
+    let ns = |m: &Machine| {
+        Device::open(Local::open(config(m).join("identity")).unwrap())
+            .unwrap()
+            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .unwrap()
+    };
+    let latest = |m: &Machine| {
+        let head = store.read_ref(&ns(m).device_ref()).unwrap();
+        let raw = store.get(&head.object).unwrap();
+        assert_eq!(ObjectRef::seal(&raw).key(), head.object);
+        let catalog: Value = serde_json::from_slice(&raw).unwrap();
+        catalog["versions"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    };
+    let path = config(&a).join("identity");
+    let identity = Local::open(&path).unwrap();
+    let records: Vec<_> = files(&path)
+        .values()
+        .filter_map(|raw| {
+            let v: Value = serde_json::from_slice(raw).ok()?;
+            let name = v["name"]
+                .as_str()
+                .filter(|s| s.starts_with(&ns(&a).baseline()))?;
+            let reference = identity.read_ref(name).unwrap();
+            let raw = identity.get(&reference.object).unwrap();
+            assert_eq!(ObjectRef::seal(&raw).key(), reference.object);
+            let item: Value = serde_json::from_slice(&raw).unwrap();
+            (item[1] == ids[0]).then_some((reference.version, item))
+        })
+        .collect();
+    assert_eq!(records.len(), 1);
+    let (generation, record) = &records[0];
+    assert_eq!(*generation, 1);
+    assert_eq!(record[0], sync);
+    assert_eq!(record[2], latest(&a));
+    assert_eq!(record[4], json!([latest(&b), row["targetThreadId"]]));
+    assert_eq!(record[4][0]["snapshot"], q["data"]["snapshotId"]);
+    let manifest: ObjectRef = serde_json::from_value(record[2]["manifest"].clone()).unwrap();
+    let raw = store.get(&manifest.key()).unwrap();
+    assert!(ObjectRef::seal(&raw) == manifest);
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    let member = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["thread"] == ids[0])
+        .unwrap();
+    assert_eq!(record[3], member["business"]);
+    assert!(!record[3].is_null());
+    assert_eq!(targets, a.host_threads());
 }
 
 #[test]

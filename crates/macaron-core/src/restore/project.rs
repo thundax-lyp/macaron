@@ -429,10 +429,14 @@ impl ProjectRestore<'_> {
         data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
+        let recover = check.and_then(|g| g.recover.as_ref());
         if let Some(guard) = check {
             guard.verify_images(&dir)?;
             if binding != guard.binding {
                 return None;
+            }
+            if let Some(id) = recover {
+                data["recoverThreadId"] = json!(id);
             }
             data["syncScope"] = json!(digest(guard.pin.clone()));
         }
@@ -484,7 +488,12 @@ impl ProjectRestore<'_> {
         let mut unchanged = 0;
         for m in &s.members {
             let id = &m.thread;
-            if check.is_some_and(|guard| guard.returned.contains_key(id)) {
+            if check.is_some_and(|guard| {
+                guard.returned.contains_key(id) ||
+                // During single-member recovery the remaining in-scope targets
+                // have already been verified by Check::project_with_map.
+                (recover.is_some_and(|t|t!=id) && self.source_scope.is_some_and(|scope| scope.threads.contains(&id.as_str())))
+            }) {
                 unchanged += 1;
                 results.push(json!({"threadId":id,"prepared":false,"decision":"unchanged"}));
                 continue;
@@ -506,9 +515,12 @@ impl ProjectRestore<'_> {
                     Some(false),
                     existing.contains_key(id),
                     (own && !own_default)
-                        || prior
-                            .as_ref()
-                            .is_some_and(|d| d.unknown_owner || d.owners.contains_key(id)),
+                        || prior.as_ref().is_some_and(|d| {
+                            d.unknown_owner
+                                || d.owners.get(id).is_some_and(|owner| {
+                                    recover != Some(id) || *owner != row["syncId"]
+                                })
+                        }),
                     false,
                 ) {
                     return Some(reason);
@@ -554,7 +566,11 @@ impl ProjectRestore<'_> {
                     false,
                     include,
                     || None,
-                    NativeMode::ProjectPreview(&plan, batch),
+                    if recover == Some(id) {
+                        NativeMode::Recover(Some(&plan), v)
+                    } else {
+                        NativeMode::ProjectPreview(&plan, batch)
+                    },
                 )?;
                 if report["data"]["frozen"] == true {
                     return Some("frozen");
@@ -615,6 +631,9 @@ impl ProjectRestore<'_> {
         }
         if answers.is_empty() {
             report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？续写版须独占核验旧线程、接收归档并另建目标。必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
+            if let Some(id) = recover {
+                report["confirmations"][0]["question"] = json!(format!("本机备份中的会话 {id} 已缺失，确认从所列同版来源补回该会话？补回后须再次同步核验。"));
+            }
             return Some(report);
         }
         let [(answer, choice)] = answers else {
@@ -649,7 +668,11 @@ impl ProjectRestore<'_> {
                         false,
                         include,
                         &mut connect,
-                        NativeMode::ProjectWrite(batch),
+                        if recover == Some(&member.thread) {
+                            NativeMode::Recover(None, v)
+                        } else {
+                            NativeMode::ProjectWrite(batch)
+                        },
                     )
                 })
                 .flatten();
