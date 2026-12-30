@@ -770,6 +770,30 @@ impl Context<'_> {
         if generation.is_none() && !retry {
             bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;
         }
+        let initial = if generation.is_none() {
+            let first = &changes.first()?.prepared.intent;
+
+            directory.retry_snapshot = retry.then_some(changes.first()?.snapshot);
+            let stage = Staging {
+                intent: *first,
+                retry: directory.retry_snapshot,
+                projects: changes
+                    .iter()
+                    .map(|change| {
+                        let c = &change.prepared.catalog;
+                        (c.sync_id.clone(), c.native_project.clone(), change.snapshot)
+                    })
+                    .collect(),
+            };
+            let slot = intent_slot(stage.retry);
+            let mac = self.seal(source_tag, tx.identity(), &stage)?;
+            let key = staging_key(tx.identity());
+            let raw = bytes(&(stage, mac)).ok()?;
+            store.check_stage(&key, raw.len() as u64).ok()?;
+            Some((key, raw, slot, *first))
+        } else {
+            None
+        };
         self.started.set(true);
         if missing {
             Journal::create(&journal).ok()?;
@@ -777,30 +801,9 @@ impl Context<'_> {
         ensure_file(&journal).ok()?;
         let mut results = vec![];
         let publish = |store: &mut Local| -> Option<(ObjectRef, [u8; 32])> {
-            if generation.is_none() {
-                let first = &changes.first()?.prepared.intent;
-
-                directory.retry_snapshot = retry.then_some(changes.first()?.snapshot);
-                let stage = Staging {
-                    intent: *first,
-                    retry: directory.retry_snapshot,
-                    projects: changes
-                        .iter()
-                        .map(|change| {
-                            let c = &change.prepared.catalog;
-                            (c.sync_id.clone(), c.native_project.clone(), change.snapshot)
-                        })
-                        .collect(),
-                };
-                let slot = intent_slot(stage.retry);
-                let mac = self.seal(source_tag, tx.identity(), &stage)?;
-                put_checked(
-                    store,
-                    staging_key(tx.identity()),
-                    &bytes(&(stage, mac)).ok()?,
-                )
-                .ok()?;
-                put_checked(store, slot, first).ok()?;
+            if let Some((key, raw, slot, first)) = initial {
+                put_checked(store, key, &raw).ok()?;
+                put_checked(store, slot, &first).ok()?;
             }
             for change in changes {
                 let (c, v) = self.stage_change(store, change, generation, &owner, &mut results)?;
@@ -838,6 +841,10 @@ impl Context<'_> {
         let commit = |begin: &mut dyn FnMut() -> std::result::Result<(), Failure>| {
             let (root, receipt) = publish(store).ok_or_else(|| Failure::Failed(String::new()))?;
             (self.valid)().ok_or_else(|| Failure::Rejected(String::new()))?;
+            if generation.is_none() {
+                let seal = bytes(&root).map_err(|_| Failure::Failed(String::new()))?;
+                store.check_first(&name, &root.key(), seal.len() as u64)?;
+            }
             begin()?;
             if generation.is_none() {
                 put_checked(

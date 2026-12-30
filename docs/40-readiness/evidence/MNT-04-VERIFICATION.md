@@ -74,3 +74,47 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 ### 2026-12-30 合入 #131 后的同入口复验
 
 基线 `5d1b87459b2b4f74926e36f68b14375bb0d5224f`，代码树 `6bbc82898999f206618853fa675ab41d072bae93`。保留同一测试文件中新增的 Doctor 与 Capacity 用例，核对独立方法、授权、接口表、MNT-01 与 MNT-04 的分册和证据索引。与上一轮相同的环境与构建检查，pnpm check:rust、pnpm build:rust 均通过。crates 下指定 LA12_CLI 和 LA03_CODEX 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-app-server --test local -- --include-ignored`，6 通过、0 失败、0 忽略，包括 A 至 E 的容量读回、3 条 Doctor、official 和 restricted。上轮范围限制不变。
+
+<a id="evidence-mnt-04-02"></a>
+
+## MNT-04-02 文件或仓库超限后仍能打开上次有效版本
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231) | Linux 和正式验收待安排 |
+
+<a id="quota-20261231"></a>
+
+### 2026-12-31 Local 写入限额与旧版读回
+
+#### 版本与验证条件
+
+基线 `9eaf758d0fc49653438993c9c71a55b7c9c6f749`，候选相对该基线的 `git diff 9eaf758d0fc49653438993c9c71a55b7c9c6f749 -- crates` 的 SHA-256 为 `dae2bcb4f290e5f2e7df209b7db5320673997725632268872506a99292b87105`。Debug macaron 的 SHA-256 为 `76da19e770793de61d31cb9e3c59b4efdb7f4ca46b87c6aadc7d5ce42b133eca`。Rust 新增 494 行，其中生产 243 行，测试 251 行，含首次超限、重开导出和项目缺项补证。
+
+macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。指定 LA03_CODEX 为本线已核对的 Codex CLI 0.180.0。独立临时 CODEX_HOME，CLI 样本另建隔离 HOME、宿主目录、合成项目和仓库，使用随机回环端口及官方 App Server stdio RPC。无真实会话。每轮从新样本开始，用例退出后清理样本目录。
+
+#### 逐项实测与独立读回
+
+| TEST-36 断言 | 预期 | 实测与对照 |
+|---|---|---|
+| [Local 对象边界](../../../crates/macaron-core/src/storage/local/limits.rs) | 不超过限额可写，超过时保留旧版 | 固定新对象 256 字节。单文件上限 257、256 时读回一致，255 时拒绝且新键缺失。仓库限额以旧版文件长度之和加 257、256、255 分别重复，结果一致。六次重开均读到原引用和 prior 内容。 |
+| 引用切换 | 核验后才可见 | 新对象已写入，等长引用替换后总量超 1 字节时 CAS 拒绝。恢复上限到精确总量，在暂存引用写到一半时中断，重开仍为原版本且总长度未变。重试 CAS 后沿新引用读回完整 256 字节，旧对象仍能读。 |
+| [正式 CLI](../../../crates/macaron-cli/tests/project/scope.rs) | 超限可定位，未知不估算 | 初次仓库限额 1 字节，确认后退出 1，仓库逐文件不变。移除限制后发布成功，storageLimits 三项均为 null。再增加一个会话，分别限制单文件 1 字节和仓库不允许增长，确认两次均退出 1，报告限制类型及重试办法。逐文件内容、设备引用代次和根对象、清单摘要均与成功版一致。每次从旧快照另导出，verify 退出 0，包摘要与失败前一致。解除限制后两成员均归属原项目。 |
+| 项目缺项 | 不按缺项删除 | 通过 project/delete 移除合成项目，再新增无归属会话。预览列出缺项，单文件超限时根引用不变。解除限制后重新确认，部分发布退出 1，published 为 true，根目录保留原项目记录，旧清单仍可读。 |
+| [独立包](../../../crates/macaron-app-server/src/in_process/portable.rs) | 旧包保留，新包不提前可见 | 对 4194304 字节上限检查下界相邻值、等值、上界相邻值，仅超 1 字节拒绝。在真实暂存文件写入一半后分别注入 StorageFull、QuotaExceeded、FileTooLarge，报告 --output、额度未知与重试提示。每次目录内只剩旧包，重新解码及 SHA-256 对照一致。短写后返回成功也因读回不符被拒。同名竞写由先建文件保留内容。腾出新路径后再次导出，新旧两包分别读回。 |
+
+#### 执行与复跑
+
+在仓库根目录设置上述隔离环境，运行 `pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust`。首次 Clippy 指出测试中不必要的 clone，改用 std::slice::from_ref 后复验。两项库内用例可在 crates 目录用 `cargo test --locked -p macaron-core -p macaron-app-server --lib quota_` 定位。
+
+最终仓库规范、Rust 检查和构建均退出 0。串行 Rust 回归退出 0，各测试摘要合计 287 通过（含 publication::reopen 子进程 1 项），0 失败，134 忽略。CLI main、Web Server lib 及四个 crate 的 Doc-tests 为零测试。预提交检索专项另计 1/1 通过。
+
+Release macaron 的 SHA-256 为 `22575da8c8f92f076dd8aafa897772eee9304d21ad3d0177a77da9690f3ea745`。以下专项退出 0，5/5 通过，依次覆盖限额与重试、首次批次中断、结果未知、独立包与正式快照共用恢复目标、移除项目缺项。
+
+```sh
+pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::first_batch_interrupted scope::batch_retry::first_batch_uncertain scope::selection::batch_and_single_package_share_target scope::movement::removed_project_is_a_gap
+```
+
+#### 限制
+
+两类导出共用暂存与独占发布。空间错误采用真实部分写入后注入 I/O 错误，未耗尽物理卷。竞写在暂存期间创建同名目标，独占改名拒绝覆盖。未验证断电、文件系统损坏、Linux、Windows 或正式验收。首阶段仅覆盖 Local，Git 和 S3 暂缓。引用切换后若目录同步失败仍按回执未知处理。

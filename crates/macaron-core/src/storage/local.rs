@@ -1,6 +1,7 @@
 //! Flat, private local directory. Requires cooperative writers, stable ancestors,
 //! per-store locks and atomic same-directory rename. No network filesystem or
 //! hostile concurrent filesystem mutation support.
+mod limits;
 #[cfg(windows)]
 pub mod ntfs;
 #[cfg(windows)]
@@ -9,6 +10,9 @@ use crate::{
     contracts::{Failure, LogicalThreadId, Revision, Storage},
     storage::{Capabilities, Error, Key, ObjectStore, Reference},
 };
+pub use checks::rename_exclusive;
+pub use limits::full;
+pub(crate) use limits::Notice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,6 +25,9 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 fn failure(e: io::Error) -> Error {
     use io::ErrorKind::*;
+    if full(&e) {
+        return Error::Capacity;
+    }
     match e.kind() {
         PermissionDenied | ReadOnlyFilesystem => Error::Denied,
         Unsupported => Error::Unsupported,
@@ -84,6 +91,7 @@ pub struct Local {
     // device references remain shared; only bootstrap slots are device-local.
     branch: Option<String>,
     committed: std::collections::HashSet<PathBuf>,
+    limits: limits::Limits,
     interrupt: bool,
     lose_ack: bool,
 }
@@ -152,6 +160,7 @@ impl Local {
             configured: None,
             branch: None,
             committed: Default::default(),
+            limits: Default::default(),
             interrupt: false,
             lose_ack: false,
         })
@@ -330,6 +339,19 @@ impl Local {
     }
 
     fn publish_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.check_size(path, bytes.len() as u64, 0)?;
+        self.stage_file(dir, path, bytes).map_err(|e| {
+            if e == Error::Capacity {
+                self.limit(
+                    path,
+                    "目标卷空间不足或触及文件系统限制，实际可用额度未知".into(),
+                )
+            } else {
+                e
+            }
+        })
+    }
+    fn stage_file(&mut self, dir: &File, path: &Path, bytes: &[u8]) -> Result<()> {
         // A crashed writer may leave an unowned file. Never reuse or remove it.
         let mut index = 0u64;
         let (stage, mut file) = loop {
@@ -358,6 +380,9 @@ impl Local {
         file.write_all(bytes).map_err(failure)?;
         file.sync_all().map_err(failure)?;
         drop(file);
+        if read(&stage.0)? != bytes {
+            return Err(Error::Conflict);
+        }
         #[cfg(windows)]
         windows::publish(dir, &stage.0, path)?;
         #[cfg(not(windows))]

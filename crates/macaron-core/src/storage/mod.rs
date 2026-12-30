@@ -19,6 +19,7 @@ pub struct Reference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    Capacity,
     Missing,
     Conflict,
     Denied,
@@ -29,6 +30,7 @@ pub enum Error {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
+            Error::Capacity => Self::Failed("写入超限，请释放空间或缩小范围后重试。".into()),
             Error::Missing => Self::Failed("未找到存储项，请核对目标。".into()),
             Error::Conflict => Self::Rejected("版本或内容冲突，请重新读取。".into()),
             Error::Denied => Self::Rejected("访问被拒绝，请检查权限。".into()),

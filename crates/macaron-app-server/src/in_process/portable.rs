@@ -1,5 +1,6 @@
 //! Published single-thread packages and legacy text-only contexts.
 use crate::in_process::{archive::private, projects, Request};
+use macaron_core::restore::single::{oversized, PACKAGE_LIMIT as LIMIT};
 use macaron_core::{
     contracts::{NativeThreadId, Provider},
     objects::ObjectRef,
@@ -13,7 +14,6 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-const LIMIT: u64 = 4 * 1024 * 1024;
 fn digest(bytes: &[u8]) -> String {
     ObjectRef::seal(bytes)
         .sha256
@@ -28,6 +28,42 @@ fn create(path: &Path, uid: u32) -> Option<File> {
 fn save(mut f: File, bytes: &[u8]) -> Option<()> {
     f.write_all(bytes).ok()?;
     f.sync_all().ok()
+}
+fn publish(
+    path: &Path,
+    uid: u32,
+    bytes: &[u8],
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use macaron_core::local;
+    use std::io::{Error, ErrorKind};
+    let stage = path.with_file_name(format!(".macaron-{}", uuid::Uuid::new_v4()));
+    let mut file = local::create_file(&stage)?;
+    let result = (|| {
+        private(&stage, uid, false).ok_or(ErrorKind::PermissionDenied)?;
+        write(&mut file, bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if read(&stage, uid).as_deref() != Some(bytes) {
+            return Err(Error::from(ErrorKind::InvalidData));
+        }
+        local::rename_exclusive(&stage, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(stage);
+    }
+    result
+}
+fn export_package(path: &Path, uid: u32, bytes: &[u8]) -> Result<(), Value> {
+    publish(path, uid, bytes, |file, raw| file.write_all(raw)).map_err(export_error)
+}
+fn export_error(e: std::io::Error) -> Value {
+    let reason = if macaron_core::local::full(&e) {
+        "独立包 --output 目标卷空间不足或触及文件系统限制，可用额度未知，请释放空间或缩小范围后重试。"
+    } else {
+        "独立包不可用，请检查 --output 目录权限、文件完整性和同名文件。"
+    };
+    json!({"success":false,"error":reason})
 }
 fn read(path: &Path, uid: u32) -> Option<Vec<u8>> {
     private(path, uid, false)?;
@@ -145,13 +181,9 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
         }
         .review(crate::in_process::archive::key, answer, dry)?;
         if let Some(bytes) = bytes {
-            if bytes.len() > LIMIT as usize {
-                return None;
-            }
             private(path.parent()?, uid, true)?;
-            save(create(path, uid)?, &bytes)?;
-            if read(path, uid)? != bytes {
-                return None;
+            if let Err(error) = export_package(path, uid, &bytes) {
+                return Some((error, 1));
             }
         }
         let code = u8::from(report["success"] != true);
@@ -251,8 +283,8 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
     let home = home.canonicalize().ok()?;
     private(&home, uid, true)?;
     let bytes = ctx.encode();
-    if bytes.len() > LIMIT as usize {
-        return None;
+    if let Some(error) = oversized(bytes.len()) {
+        return Some((error, 1));
     }
     let hash = digest(&bytes);
     let key = digest(json!([home, hash]).to_string().as_bytes());
@@ -284,10 +316,72 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
         return None;
     }
     if export {
-        save(create(path, uid)?, &bytes)?;
+        if let Err(error) = export_package(path, uid, &bytes) {
+            return Some((error, 1));
+        }
     } else {
         data["threadId"] = json!(restore(&ctx, &home, &key, uid)?);
         data["state"] = json!("contextPrepared");
     }
     Some((json!({"data":data}), 0))
+}
+
+#[test]
+#[cfg(unix)]
+fn quota_package() {
+    use macaron_core::local;
+    use std::{fs, io::ErrorKind};
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(uuid::Uuid::new_v4().to_string());
+    local::create_dir(&dir).unwrap();
+    let uid = local::effective_uid();
+    let old = dir.join("old");
+    let new = dir.join("new");
+    let package = |id| {
+        Context::capture(&json!({"id":id,"turns":[{"status":"completed","items":[{"type":"userMessage","content":[{"type":"text","text":"test"}]},{"type":"agentMessage","text":"reply"}]}]})).unwrap().encode()
+    };
+    assert!(oversized(LIMIT as usize - 1).is_none());
+    assert!(oversized(LIMIT as usize).is_none());
+    assert_eq!(oversized(LIMIT as usize + 1).unwrap()["success"], false);
+    let first = package("first");
+    let second = package("second");
+    export_package(&old, uid, &first).unwrap();
+    for kind in [
+        ErrorKind::StorageFull,
+        ErrorKind::QuotaExceeded,
+        ErrorKind::FileTooLarge,
+    ] {
+        let error = publish(&new, uid, &second, |file, data| {
+            file.write_all(&data[..data.len() / 2])?;
+            assert!(!new.exists());
+            Err(kind.into())
+        })
+        .unwrap_err();
+        let report = export_error(error);
+        let message = report["error"].as_str().unwrap();
+        assert!(
+            message.contains("--output") && message.contains("未知") && message.contains("重试")
+        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let saved = read(&old, uid).unwrap();
+        assert_eq!(digest(&saved), digest(&first));
+        assert_eq!(Context::decode(&saved).unwrap().thread, "first");
+    }
+    assert!(publish(&new, uid, &second, |file, _| file.write_all(b"short")).is_err());
+    assert!(!new.exists());
+    assert!(publish(&new, uid, &second, |file, data| {
+        file.write_all(data)?;
+        local::create_file(&new)?.write_all(&first)
+    })
+    .is_err());
+    assert_eq!(read(&new, uid).unwrap(), first);
+    fs::remove_file(&new).unwrap();
+    export_package(&new, uid, &second).unwrap();
+    let saved = read(&new, uid).unwrap();
+    assert_eq!(digest(&saved), digest(&second));
+    assert_eq!(Context::decode(&saved).unwrap().thread, "second");
+    assert_eq!(read(&old, uid).unwrap(), first);
+    fs::remove_dir_all(dir).unwrap();
 }

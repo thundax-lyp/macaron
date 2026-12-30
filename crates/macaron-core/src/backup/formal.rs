@@ -191,14 +191,27 @@ impl Selection<'_> {
         let formal = !options.dry && options.archive.is_none() && options.check.is_none();
         let local = std::cell::Cell::new(false);
         let publication = options.publication.unwrap_or(&local);
-        let report = self.run_locked(
+        let notice = crate::local::Notice::default();
+        let mut report = self.run_locked(
             connect,
             answer,
             redaction,
             (bound, allow_reading),
             options,
-            (&guard, publication),
+            (&guard, publication, notice.clone()),
         );
+        if let Some(reason) = notice.reason.get() {
+            let r = report.get_or_insert_with(|| json!({"success":false}));
+            let prior = r["error"].as_str().unwrap_or("");
+            r["error"] = json!(format!(
+                "{reason}{prior} 请先核对发布记录，确认未发布后释放空间或缩小范围再重试。"
+            ));
+        }
+        if formal {
+            if let (Some(r), Some(limits)) = (&mut report, notice.limits.get()) {
+                r["data"]["storageLimits"] = limits.clone();
+            }
+        }
         // A second answer can decline reading while publication still runs.
         if !formal
             || (!publication.get()
@@ -228,7 +241,7 @@ impl Selection<'_> {
             dry,
             ..
         }: ProjectOptions,
-        (guard, started): (&std::fs::File, &std::cell::Cell<bool>),
+        (guard, started, notice): (&std::fs::File, &std::cell::Cell<bool>, crate::local::Notice),
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -297,6 +310,11 @@ impl Selection<'_> {
         };
         let marker_lock = writer.try_clone().ok()?;
         store.configured(writer, &object, &data).ok()?;
+        if git.is_none() && store.set_limits(&dir, uuid, notice).is_none() {
+            return Some(
+                json!({"success":false,"error":"无法核实 Local 仓库限额，请检查限额文件和权限。"}),
+            );
+        }
         let comparison = key(&dir, owner, false, &c)?;
         let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
         if let Some(ids) = selection {
