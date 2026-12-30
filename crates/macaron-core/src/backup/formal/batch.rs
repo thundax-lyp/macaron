@@ -770,6 +770,7 @@ impl Context<'_> {
         if generation.is_none() && !retry {
             bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;
         }
+        self.started.set(true);
         if missing {
             Journal::create(&journal).ok()?;
         }
@@ -852,7 +853,6 @@ impl Context<'_> {
             staged = Some(root);
             Ok(receipt)
         };
-        self.started.set(true);
         if generation.is_none() {
             Journal::run_local_first(&journal, &tx, commit).ok()?;
         } else {
