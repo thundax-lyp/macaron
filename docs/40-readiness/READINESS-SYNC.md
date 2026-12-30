@@ -38,7 +38,7 @@
 | <a id="syn-02-03"></a>[SYN-02-03](../10-requirements/REQ-SYNC.md#syn-02-03) 无变化重试 | 正常 | 待核实 | 待补证 | Core | [TEST-16](#test-16) | 待补 | — |
 | <a id="syn-02-04"></a>[SYN-02-04](../10-requirements/REQ-SYNC.md#syn-02-04) 单方增量 | 正常 | 待实现 | 待补证 | Core | [TEST-16](#test-16) | 待补 | — |
 | <a id="syn-02-05"></a>[SYN-02-05](../10-requirements/REQ-SYNC.md#syn-02-05) 同步标题 | 正常 | 待核实 | 待补证 | Core | [TEST-25](READINESS-PROJECT.md#test-25) | 待补 | — |
-| <a id="syn-02-06"></a>[SYN-02-06](../10-requirements/REQ-SYNC.md#syn-02-06) 同步会话归档状态 | 正常 | 待实现 | 待补证 | Core | [TEST-25](READINESS-PROJECT.md#test-25) | 待补 | — |
+| <a id="syn-02-06"></a>[SYN-02-06](../10-requirements/REQ-SYNC.md#syn-02-06) 同步会话归档状态 | 正常 | 已实现 | 已有实测 | Core | [TEST-25](READINESS-PROJECT.md#test-25) | [Local 双向读回与同批新增](evidence/SYN-02-VERIFICATION.md#archive-siblings)、[连续切换与独立备份](evidence/SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](evidence/SYN-02-VERIFICATION.md#archive-main-135) | — |
 | <a id="syn-02-07"></a>[SYN-02-07](../10-requirements/REQ-SYNC.md#syn-02-07) 保住并发发布 | 异常 | 待核实 | 待补证 | Core | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待补 | — |
 | <a id="syn-02-08"></a>[SYN-02-08](../10-requirements/REQ-SYNC.md#syn-02-08) 拒绝过期写入 | 底线 | 待核实 | 待补证 | Core | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待补 | — |
 | <a id="syn-02-09"></a>[SYN-02-09](../10-requirements/REQ-SYNC.md#syn-02-09) 来源并发更新 | 异常 | 待核实 | 待补证 | Core | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待补 | — |
