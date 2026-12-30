@@ -6,7 +6,7 @@
 
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
-可选 `macaron doctor --trusted-codex <绝对路径>` 仅供本机操作人指定已核实来源的 Codex 原生程序。该选项会执行指定程序，路径本身不证明可信，禁止从项目配置、远程请求或 PATH 自动填入。使用独立临时 HOME、CODEX_HOME 和工作目录启动 app-server，仅发起 initialize 并在版本达标后发送 initialized。报告仅保留版本数字和可识别的预发布标记，低版本仍显示版本，握手失败。握手不证明具体方法或权限可用。
+可选 `macaron doctor --trusted-codex <绝对路径>` 仅供本机操作人指定已核实来源的 Codex 原生程序。该选项会执行指定程序，路径本身不证明可信，禁止从项目配置、远程请求或 PATH 自动填入。使用独立临时 HOME、CODEX_HOME 和工作目录启动 app-server，发起 initialize 并在版本达标后发送 initialized。握手成功后仅依次请求 thread/list、project/list、experimentalFeature/list 的首项（limit=1），不输出内容。有效列表页确认本次连接可调用该方法，-32601 表示该连接没有此方法。其他错误或无法确认时标为未知。诊断连接不启用实验 API，不推断真实会话访问权、实验开关或项目绑定权限。报告仅保留版本数字和可识别的预发布标记，低版本仍显示版本，握手失败。握手不证明具体方法或权限可用。
 
 本机登记与修复不要求配置存储。用 `project list` 取得原生项目 P。按下列步骤对该项目授权读取指定目标及其有效轮次，宿主活动和归档列表只用于排查关联冲突。每步均支持 `--json`。
 
@@ -120,6 +120,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | method | params 与结果 |
 |---|---|
 | Initialize | 首次传 version 数字 1，回显版本 |
+| Doctor | 空对象默认静态检查，可传布尔 probe=true 使用启动方固定的受信程序。拒绝传入路径。返回与 doctor JSON 同形的 16 项报告，目录项检查启动方 HOME，不读取配置、打开目标或消费确认。 |
 | Preview | 空对象。返回已保存配置或指定空目标的明文风险和 save、cancel 选项 |
 | List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
 | Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |

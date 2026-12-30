@@ -54,6 +54,10 @@ enum Call {
     Initialize {
         version: u32,
     },
+    Doctor {
+        #[serde(default)]
+        probe: bool,
+    },
     Preview {},
     List {
         cursor: Option<String>,
@@ -101,6 +105,7 @@ impl Server {
             Scope::Service,
             vec![
                 Handshake,
+                Doctor,
                 PreviewConfig,
                 ListProjects,
                 SelectProject,
@@ -139,6 +144,7 @@ impl Server {
             };
             let operation = match frame.rpc.call {
                 Call::Initialize { .. } => Operation::Handshake,
+                Call::Doctor { .. } => Operation::Doctor,
                 Call::Preview {} => Operation::PreviewConfig,
                 Call::List { .. } => Operation::ListProjects,
                 Call::Bind { .. } => Operation::SelectProject,
@@ -210,6 +216,15 @@ impl Local {
         }
         let plan = match call {
             Call::Initialize { .. } => return Err(INVALID),
+            Call::Doctor { probe } => {
+                use crate::in_process::doctor::{report, trusted_report, Service, Storage};
+                let path = Some(self.home.as_path());
+                return Ok(if probe {
+                    trusted_report(path, &self.program)
+                } else {
+                    report(path, Service::Unprobed, Storage::Unconfigured)
+                });
+            }
             Call::List { cursor } => {
                 let page = self
                     .client()?
