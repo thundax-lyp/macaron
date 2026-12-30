@@ -12,6 +12,7 @@ pub enum Scope {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     Handshake,
+    Doctor,
     ListProjects,
     Capacity,
     SelectProject,

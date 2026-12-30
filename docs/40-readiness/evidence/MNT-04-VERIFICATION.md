@@ -70,3 +70,7 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 同机、同工具和隔离样本。pnpm check:rust、pnpm build:rust 通过。crates 下容量定向测试 1 通过，随后 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-app-server --test local` 2 通过、1 忽略。设置 LA12_CLI 为本轮 debug/macaron 的绝对路径并指定官方 0.180.0，追加 `-- --include-ignored` 后 3 通过、0 忽略。原 A 至 D 与独立读回仍符合预期。
 
 断言 E 在客户端按同步顺序持有 HOME、配置、仓库的独占锁，并持有接收归档独占锁。服务线程在锁未释放期间成功返回两项与首次一致的统计。客户端仍持锁时写入 2 B，下一次查询读回本地 7 B、仓库不变。仅验证锁互不排斥和写后读回，未执行完整并发同步或外部进程竞态注入。按本轮范围未重复无关全量，首轮专项失败记录保留。
+
+### 2026-12-30 合入 #131 后的同入口复验
+
+基线 `5d1b87459b2b4f74926e36f68b14375bb0d5224f`，代码树 `6bbc82898999f206618853fa675ab41d072bae93`。保留同一测试文件中新增的 Doctor 与 Capacity 用例，核对独立方法、授权、接口表、MNT-01 与 MNT-04 的分册和证据索引。与上一轮相同的环境与构建检查，pnpm check:rust、pnpm build:rust 均通过。crates 下指定 LA12_CLI 和 LA03_CODEX 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-app-server --test local -- --include-ignored`，6 通过、0 失败、0 忽略，包括 A 至 E 的容量读回、3 条 Doctor、official 和 restricted。上轮范围限制不变。

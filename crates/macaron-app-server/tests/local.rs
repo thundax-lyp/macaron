@@ -388,3 +388,151 @@ fn capacity_separates_received_archive_and_repository() {
     drop(w);
     worker.join().unwrap();
 }
+
+fn doctor_session(site: &Site, program: PathBuf) -> Value {
+    let (server, addr, key) = Server::bind(
+        Local {
+            home: site.0.join("home"),
+            source: site.0.join("source"),
+            target: site.0.join("absent"),
+            program,
+        },
+        Default::default(),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        for _ in 0..3 {
+            server.serve_one().unwrap()
+        }
+    });
+    let addr = addr.to_string();
+    assert!(Wire::new(&addr, "bad")
+        .call("Doctor", json!({"probe":true}))
+        .is_null());
+    {
+        let mut w = Wire::new(&addr, &key);
+        w.init();
+        assert!(w
+            .call("Doctor", json!({"probe":true,"program":"/tmp/untrusted"}))
+            .is_null());
+    }
+    let mut w = Wire::new(&addr, &key);
+    assert!(w.call("Doctor", json!({"probe":true}))["error"].is_object());
+    w.init();
+    let status = |v: &Value, name: &str| {
+        v["result"]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["subject"] == name)
+            .unwrap()["status"]
+            .clone()
+    };
+    let static_report = w.call("Doctor", json!({}));
+    assert_eq!(status(&static_report, "handshake"), "unknown");
+    let v = w.call("Doctor", json!({"probe":true}));
+    drop(w);
+    worker.join().unwrap();
+    assert_eq!(v["result"]["data"]["checks"], 16);
+    assert_eq!(v["result"]["success"], false);
+    for name in [
+        "storage.read",
+        "storage.write",
+        "storage.conditional",
+        "host.permissions",
+        "binding",
+        "thread/read",
+        "thread/inject_items",
+        "experimentalApi",
+    ] {
+        assert_eq!(status(&v, name), "unknown");
+    }
+    assert!(!site.0.join("absent").exists());
+    assert_eq!(fs::read_dir(site.0.join("home")).unwrap().count(), 0);
+    assert!(!v.to_string().contains(site.0.to_str().unwrap()));
+    v["result"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["subject"].as_str().unwrap().to_owned(),
+                r["status"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn doctor_without_program() {
+    let site = Site::new();
+    let status = doctor_session(&site, "codex".into());
+    assert_eq!(status["handshake"], "failed");
+    assert_eq!(status["thread/list"], "unknown");
+}
+
+#[test]
+#[ignore = "LA03_CODEX absolute binary"]
+fn doctor_official() {
+    let site = Site::new();
+    let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
+    let mut native = StdioServer::spawn(&program, &site.0.join("source")).unwrap();
+    rpc(
+        &mut native,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":false}}),
+    );
+    native.send(json!({"method":"initialized"})).unwrap();
+    let inventory = |native: &mut StdioServer, id: u64| {
+        for (offset, archived) in [false, true].into_iter().enumerate() {
+            let page = rpc(
+                native,
+                id + offset as u64,
+                "thread/list",
+                json!({"archived":archived,"sourceKinds":[]}),
+            );
+            assert_eq!(page["data"], json!([]));
+            assert!(page["nextCursor"].is_null());
+        }
+        assert!(!site.0.join("absent").exists());
+    };
+    inventory(&mut native, 1);
+    let status = doctor_session(&site, program);
+    assert_eq!(status["handshake"], "confirmed");
+    assert_eq!(status["version"], "confirmed");
+    assert_eq!(status["thread/list"], "confirmed");
+    inventory(&mut native, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_disconnect_and_missing_method() {
+    use std::os::unix::fs::PermissionsExt;
+    let site = Site::new();
+    let disconnected = doctor_session(&site, "/usr/bin/false".into());
+    assert_eq!(disconnected["handshake"], "failed");
+    assert_eq!(disconnected["version"], "unknown");
+    let program = site.0.join("fixture");
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+read -r init
+echo '{"id":0,"result":{"userAgent":"codex/0.180.0"}}'
+read -r ready
+read -r list
+echo '{"id":1,"error":{"code":-32601,"message":"missing"}}'
+read -r projects
+echo '{"id":2,"error":{"code":-32600,"message":"denied"}}'
+read -r features
+echo '{"id":3,"result":{"data":[],"nextCursor":null}}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let status = doctor_session(&site, program);
+    assert_eq!(status["handshake"], "confirmed");
+    assert_eq!(status["thread/list"], "failed");
+    assert_eq!(status["project/list"], "unknown");
+    assert_eq!(status["experimentalFeature/list"], "confirmed");
+}
