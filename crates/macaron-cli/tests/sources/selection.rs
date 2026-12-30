@@ -634,7 +634,8 @@ fn project_sync_diff() {
     }
     m.run(&["diff", "--project", &private], 1);
     m.run(&["diff", "--project", &sync, "--from", text(&denied)], 1);
-    let report = m.run(&["diff", "--project", &sync], 0);
+    let query = ["diff", "--project", &sync];
+    let report = m.run(&query, 0);
     let data = &report["data"];
     assert_eq!(w.call("SyncDiff", json!({}))["data"], *data);
     for excluded in [
@@ -670,18 +671,10 @@ fn project_sync_diff() {
         }
     }
     let first = w.call("SyncDiff", json!({"limit":2}));
-    let cursor = &first["data"]["nextCursor"];
+    let cursor = text(&first["data"]["nextCursor"]);
     assert_eq!(first["data"]["items"], json!(items[..2]));
-    let next = [
-        "diff",
-        "--project",
-        &sync,
-        "--limit",
-        "2",
-        "--cursor",
-        text(cursor),
-    ];
-    let last = m.run(&next, 0);
+    let page = ["--limit", "2", "--cursor", cursor];
+    let last = m.run(&[&query[..], &page].concat(), 0);
     assert_eq!(last["data"]["items"], json!(items[2..]));
     assert!(last["data"]["nextCursor"].is_null());
     assert_eq!(
@@ -726,7 +719,7 @@ done | "${0%/*}/official" "$@"
         assert_eq!(row["direction"], "blocked");
         assert_eq!(row["change"], "missing");
         assert_eq!(row["reason"], "ownershipUnknown");
-        assert_eq!(m.run(&["diff", "--project", &sync], 0)["data"], *data);
+        assert_eq!(m.run(&query, 0)["data"], *data);
     }
     w.finish();
     assert!(before == files(&m.store));

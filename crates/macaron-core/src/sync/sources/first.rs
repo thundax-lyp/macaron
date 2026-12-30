@@ -857,29 +857,38 @@ impl Plan<'_> {
         // The source may never have restored from the receiver. Require
         // proof of the exact local publication for each returned member.
         for (&device, d) in &self.branches {
-            let [source] = d.projects.as_slice() else {
-                continue;
-            };
-            if device == self.policy.own || source.sync_id == sync || !d.pending_moves.is_empty() {
+            if device == self.policy.own {
                 continue;
             }
-            let Some((_, remote)) = archived(self.store, self.policy, device, source) else {
-                continue;
-            };
-            if remote.skipped != 0 || remote.project.archived == Some(true) {
-                continue;
-            }
-            for member in &remote.members {
-                let Some(seen) = versions.get_mut(&member.thread) else {
+            for source in &d.projects {
+                if source.sync_id == sync
+                    || d.pending_moves
+                        .values()
+                        .any(|old| old.contains(&source.sync_id))
+                    || !versions
+                        .keys()
+                        .any(|id| d.owners.get(id) == Some(&source.sync_id))
+                {
+                    continue;
+                }
+                let Some((_, remote)) = archived(self.store, self.policy, device, source) else {
                     continue;
                 };
-                if let Some(proof) = returned_digest(self.store, c, member, &remote, &prior) {
-                    seen.push(Seen {
-                        id: device,
-                        masked: false,
-                        digest: Some(proof.native),
-                        snapshot: remote.snapshot.clone(),
-                    });
+                if remote.skipped != 0 || remote.project.archived == Some(true) {
+                    continue;
+                }
+                for member in &remote.members {
+                    let Some(seen) = versions.get_mut(&member.thread) else {
+                        continue;
+                    };
+                    if let Some(proof) = returned_digest(self.store, c, member, &remote, &prior) {
+                        seen.push(Seen {
+                            id: device,
+                            masked: false,
+                            digest: Some(proof.native),
+                            snapshot: remote.snapshot.clone(),
+                        });
+                    }
                 }
             }
         }

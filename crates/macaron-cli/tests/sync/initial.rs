@@ -404,19 +404,18 @@ fn roundtrip(pair: Option<bool>) {
         );
         turn(&mut host, 3, &id, "SOURCE_ONLY");
         drop(host);
-        check_continuation(&a, &b, &sync, &id, target, 2);
+        let single = check_diff(&a, &b, &sync, &id, target, 2);
+        scope::add(&mut b.start(), 10, &b.root, &Value::Null);
+        b.confirm(&["backup", "--project", "default"], "mask");
+        assert_eq!(check_diff(&a, &b, &sync, &id, target, 2), single);
     }
 }
 
-fn check_continuation(a: &Machine, b: &Machine, sync: &str, id: &Value, peer: &Value, n: usize) {
+fn check_diff(a: &Machine, b: &Machine, sync: &str, id: &Value, peer: &Value, n: usize) -> Value {
     let read = || {
         [(a, id), (b, peer)].map(|(m, t)| {
-            let r = rpc(
-                &mut m.start(),
-                99,
-                "thread/read",
-                json!({"threadId":t,"includeTurns":true}),
-            );
+            let params = json!({"threadId":t,"includeTurns":true});
+            let r = rpc(&mut m.start(), 99, "thread/read", params);
             assert_eq!(r["thread"]["id"], *t);
             (
                 r["thread"]["turns"].clone(),
@@ -443,6 +442,7 @@ fn check_continuation(a: &Machine, b: &Machine, sync: &str, id: &Value, peer: &V
         assert!(versions.contains(&json!({"device":v["device"],"snapshotId":v["snapshot"]})));
     }
     assert!(read() == prior && stable == files(&a.store));
+    diff["data"]["items"].clone()
 }
 
 #[test]
@@ -1817,7 +1817,7 @@ fn union_sample(images: bool, masked_project: bool) {
     if !images && !masked_project {
         let id = &expected[0].0;
         let peer = &by_thread(&endpoints[0].3["data"]["commonVersions"], id)["targetThreadId"];
-        check_continuation(&a, &b, &sa, id, peer, 3);
+        check_diff(&a, &b, &sa, id, peer, 3);
     }
     let paused = a.run(&["sync", "--project", &sa], 1);
     assert_eq!(

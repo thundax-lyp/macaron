@@ -105,3 +105,13 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 - 按本次 CLI 和合成宿主可执行文件路径及摘要读取 syspolicyd。CLI 扫描完成于 18:01:07.543，宿主排队 18:01:07.572，工作 18:01:36.397–18:01:36.887，下一例 cli 标记已于 18:01:22.697 出现。宿主扫描排队 28.825 秒，原断言只证明缺提示，不能确定底层错误。18:02:08–18:02:48 在 crates/ 运行 `cargo test --locked -p macaron-cli --test archive -- --exact damage::corrupt_index_and_segment` 1/1，cli 至 start 37766.058 ms，start 至 frame 0.340 ms，超时 0/1。CLI 扫描 18:02:10.343 排队，18:02:48.072 完成。各轮独立临时目录保留 .timing，不修改安全设置。
 - 补齐未进入目标。18:02:48–18:12:53 在 crates/ 依次运行 `cargo test --locked --no-fail-fast -p macaron-cli --test args --test cli --test credential_handoff --test doctor --test history --test projects --test storage_config --test version`、`cargo test --locked --no-fail-fast -p macaron-core -p macaron-web-server` 和 `cargo test --locked --doc -p macaron-cli -p macaron-app-server`。234 过 2 败 124 忽略 5 组零测试。publication.rs:171 未取得确认 ID，原因未证实。provider.rs:60 等待 PID 超时，次数 1，启动总数未采集。18:12:53–18:12:59 根目录 pnpm test:extended --precommit 专项 1/1。
 - 18:13:04–18:14:06 在独立临时目录用同一构建 projects-ad2a7f185b6df90a 和 integration-54d46ad471aca976 分别执行 `--exact publication::synthetic_local --test-threads=1` 和 `--exact provider::only_owned_process_is_reaped --test-threads=1`，各 1/1，均退出 0。另有 publication::reopen 子进程 1/1，重开两个版本各两条记录。原回收保护通过。新基线首测至分段完成 1892 秒，含失败等待。所有失败项原样复验通过，未取得整合后单次 pnpm test:rust 全绿结果，保留 GitHub check 门槛。
+
+<a id="diff-multi"></a>
+
+### 2026-12-30 独审 1 返修，接收设备保留其他项目
+
+静态复审核对 `63208ea..9c72311` 发现接收端备份无关项目后会跳过整台设备。现复用已核验的目录成员归属，只对所选设备下含候选成员的项目核对回传原文，保留项目、移动和归档检查。相对 `63208ea34c6341c19b237daf2206b0d4f7469cd3` 的 Rust 差异 SHA-256 为 `0ccf0e46f8e89b2ea3f95f55c96d579b4357e6eae7e1c0cf92cdaf1f4c52c80a`，生产 +220/-11，测试 +250。
+
+沿用[整合复验](#diff-echo)的环境、隔离及六例串行命令。CST 18:16:40–18:18:50 含构建 130 秒，6 过 0 败，官方宿主启动总数和首帧不可观测。[check_diff](../../../crates/macaron-cli/tests/sync/initial.rs) 在 B 仅有接收项目时检查一次，再新增一条未分配会话并备份 default 后重查。两次 items 相同，CLI 与 RPC 一致，A 的目标仍为 blocked / unknown / noCommonVersion。两端设备和快照逐项对应，A 两轮、B 目标零原生轮，各次查询前后均核实双方轮次、基线和库文件不变。双向汇合、缺项补回、四类差异、来源切换和服务权限回归通过。
+
+下班交接。pnpm check:rust、pnpm build:rust 通过。CST 18:19:49–18:28:14 独立临时目录 MACARON_ARCHIVE_TIMING=1 RUST_TEST_THREADS=1 pnpm test:rust 退出 101，266 过 1 败 126 忽略 1 组零测试。provider.rs:60 等待测试宿主 PID 超时，未验证本次回收，未进入后续目标和提交前专项。与此前相同行号，原因未确定，旧轮通过不能替代本轮。archive 超时 0/87，首次 cli 至 start 2438.076 ms、start 至 frame 0.116 ms，后 86 次 cli 至 frame 中位数 10.974 ms、最长 22.784 ms。定向首测至停止 694 秒。未再复跑，待续办时补齐未通过及未执行项。
