@@ -9,7 +9,7 @@ const TREE: &[Leaf] = &[
     ("server", "", "port"),
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
-    ("sync", "", "project from dry-run confirm"),
+    ("sync", "", "project from dry-run confirm recover-thread"),
     ("status", "", "offline"),
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
@@ -104,6 +104,7 @@ fn value_ok(key: &str, value: &str) -> bool {
                 == Some(true)
         }
         "offline-read" => matches!(value, "grant" | "revoke"),
+        "recover-thread" => uuid(value),
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
         _ => true,
@@ -140,6 +141,9 @@ fn consistent(req: &Request<'_>) -> bool {
         return false;
     }
     let locate = fixed_read(req.command) && has("snapshot") && !has("replica");
+    if has("recover-thread") && (has("dry-run") || !has("project")) {
+        return false;
+    }
     if has("compare") && !locate {
         return false;
     }
@@ -405,7 +409,7 @@ fn help(prefix: &str) {
         let capability = match cmd {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "diff" => "diff --project <同步ID> [--from <设备UUID>] [--limit 1..100] [--cursor <游标>] 只读逐会话差异",
-            "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。",
+            "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。用 --recover-thread <缺项ID> 单独核对补回或暂缓。",
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",

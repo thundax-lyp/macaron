@@ -344,6 +344,7 @@ impl DataServer {
                         source: &l.source,
                         project: Some(&self.project),
                         from: ids.as_deref(),
+                        recover_thread: None,
                         channel: &channel,
                         binding: self.binding.project(),
                     }

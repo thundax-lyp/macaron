@@ -658,6 +658,9 @@ impl ProjectRestore<'_> {
         if answers.is_empty() {
             report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？续写版须独占核验旧线程、接收归档并另建目标。必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
             if let Some(id) = recover {
+                report["confirmations"][0]["options"]
+                    .as_array_mut()?
+                    .push(json!({"value":"defer","label":"稍后处理"}));
                 report["confirmations"][0]["question"] = json!(format!("本机备份中的会话 {id} 已缺失，确认从所列同版来源补回该会话？补回后须再次同步核验。"));
             }
             return Some(report);
@@ -665,7 +668,21 @@ impl ProjectRestore<'_> {
         let [(answer, choice)] = answers else {
             return None;
         };
-        if *answer != token || !matches!(*choice, "cancel" | "restore") {
+        if *answer != token {
+            return None;
+        }
+        if let (Some(id), "defer") = (recover, *choice) {
+            let row = report["results"]
+                .as_array_mut()?
+                .iter_mut()
+                .find(|r| r["threadId"] == *id)?;
+            row["decision"] = json!("deferred");
+            advance(&dir, &key)?;
+            report["data"]["published"] = json!(false);
+            report["error"] = json!("已暂缓该缺项，重新同步时将再次核实。");
+            return Some(report);
+        }
+        if !matches!(*choice, "cancel" | "restore") {
             return None;
         }
         advance(&dir, &key)?;

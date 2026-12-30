@@ -616,8 +616,9 @@ fn initial_rpc() {
 // SYN-01
 fn initial_missing_and_restore() {
     changed_source();
+    missing(false, true);
     for restore_only in [true, false] {
-        missing(restore_only)
+        missing(restore_only, false)
     }
 }
 
@@ -677,6 +678,13 @@ fn changed_source() {
     let cmd = ["sync", "--project", &sync];
     let plan = a.run(&cmd, 1);
     assert_eq!(plan["data"]["recoverThreadId"], id, "{plan}");
+    let deferred = a.run(
+        &[&cmd[..], &["--confirm", &answer(&plan, 0, "defer")]].concat(),
+        1,
+    );
+    assert_eq!(deferred["results"][0]["decision"], "deferred");
+    let plan = a.run(&cmd, 1);
+    assert_eq!(plan["data"]["recoverThreadId"], id);
     let permit = answer(&plan, 0, "restore");
     let targets = a.host_threads();
     let identity = config(&a).join("identity");
@@ -749,6 +757,7 @@ fn changed_source() {
     let denied = a.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
     assert_ne!(denied["data"]["baselineAdvanced"], true);
     let next = a.run(&cmd, 1);
+    assert_eq!(next["data"]["snapshotId"], v["snapshot"], "{next}");
     assert!(
         next["data"]["recoverThreadId"].is_null() && next["confirmations"].is_null(),
         "{next}"
@@ -776,7 +785,7 @@ fn check_pending(m: &Machine, report: &Value, time: &Value, pending: Value) {
     }
 }
 
-fn missing(restore_only: bool) {
+fn missing(restore_only: bool, two: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let time = sync_time(&a, &sync);
@@ -814,6 +823,15 @@ fn missing(restore_only: bool) {
     assert_eq!(saved["data"]["commonVersions"].as_array().unwrap().len(), 4);
     let bid = list(&b)["device"].clone();
     a.confirm(&["setup", "--authorize-device", text(&bid)], "save");
+    if two {
+        rpc(
+            &mut a.start(),
+            43,
+            "thread/delete",
+            json!({"threadId":ids[1]}),
+        );
+        return deferred_pair(&a, &b, &sync, &ids, &d, &saved);
+    }
     let before = files(&a.store);
     let restore = [
         "restore",
@@ -2375,4 +2393,168 @@ fn offline_status() {
     assert_eq!(request(&mut w, "Status")["error"]["code"], -32000);
     w.finish();
     unknown(read());
+}
+
+fn deferred_pair(
+    a: &Machine,
+    b: &Machine,
+    sync: &str,
+    ids: &[Value],
+    normal: &Value,
+    saved: &Value,
+) {
+    use macaron_core::{local::Local, storage::ObjectStore};
+    let evidence = || {
+        let store = Local::open(&a.store).unwrap();
+        let refs = [a, b].map(|m| {
+            let v = latest_version(&store, m);
+            let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
+            let bytes = store.get(&manifest.key()).unwrap();
+            assert!(ObjectRef::seal(&bytes) == manifest);
+            let s: Value = serde_json::from_slice(&bytes).unwrap();
+            for id in &ids[..2] {
+                assert!(s["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["thread"] == *id));
+            }
+            (v, s["members"].clone(), files(&config(m).join("identity")))
+        });
+        (refs, files(&a.store))
+    };
+    let created = || {
+        fs::read_dir(config(a))
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+            .count()
+    };
+    let peer_targets = || {
+        let mut host = b.start();
+        for (i, row) in saved["data"]["commonVersions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let tid = if row["threadId"] == *normal {
+                normal
+            } else {
+                &row["targetThreadId"]
+            };
+            let t = rpc(
+                &mut host,
+                80 + i as u64,
+                "thread/read",
+                json!({"threadId":tid,"includeTurns":true}),
+            );
+            assert_eq!(t["thread"]["id"], *tid);
+            assert_eq!(
+                t["thread"]["turns"].as_array().unwrap().len(),
+                usize::from(tid == normal)
+            );
+        }
+    };
+    peer_targets();
+    assert_eq!(created(), 0);
+    let before = evidence();
+    let cmd = ["sync", "--project", sync];
+    let expected = a.host_threads();
+    let peer = b.host_threads();
+    assert_eq!(expected.len(), 1);
+    let q = a.run(&cmd, 1);
+    let apply = |args: &[&str], plan: &Value, choice: &str| {
+        a.run(
+            &[args, &["--confirm", &answer(plan, 0, choice)]].concat(),
+            1,
+        )
+    };
+    let received = apply(&cmd, &q, "restore");
+    let rows = received["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["prepared"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "{received}");
+    assert_eq!(rows[0]["threadId"], *normal);
+    // A prepared, empty native target may be readable before listing.
+    let read = |row: &Value| {
+        let id = &row["targetThreadId"];
+        let t = rpc(
+            &mut a.start(),
+            51,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert_eq!(t["thread"]["id"], *id);
+        assert_eq!(t["thread"]["turns"], json!([]));
+    };
+    read(rows[0]);
+    let listed = a.host_threads();
+    assert!(expected.is_subset(&listed));
+    assert!(listed
+        .difference(&expected)
+        .all(|(_, id)| rows[0]["targetThreadId"] == *id));
+    let unchanged = || {
+        peer_targets();
+        assert_eq!(created(), 1);
+        read(rows[0]);
+        assert_eq!(a.host_threads(), listed);
+        assert_eq!(b.host_threads(), peer);
+        assert!(before == evidence());
+    };
+    unchanged();
+    let plan = a.run(&cmd, 1);
+    let first = &plan["data"]["recoverThreadId"];
+    assert!(ids[..2].contains(first));
+    let other = ids[..2].iter().find(|id| *id != first).unwrap();
+    assert!(plan["confirmations"][0]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["value"] == "defer"));
+    let held = apply(&cmd, &plan, "defer");
+    assert_eq!(held["data"]["baselineAdvanced"], false);
+    assert_eq!(held["data"]["published"], false);
+    assert!(held["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["threadId"] == *first && r["decision"] == "deferred" && r["prepared"] == false));
+    let rejected = apply(&cmd, &plan, "restore");
+    assert!(rejected["results"].is_null(), "{rejected}");
+    unchanged();
+    let select = ["sync", "--project", sync, "--recover-thread", text(other)];
+    let second = a.run(&select, 1);
+    assert_eq!(second["data"]["recoverThreadId"], *other, "{second}");
+    let pending = second["data"]["paused"].as_array().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(pending.contains(first) && pending.contains(other));
+    let wrong = apply(&select, &a.run(&cmd, 1), "restore");
+    assert!(wrong["results"].is_null(), "{wrong}");
+    unchanged();
+    let restored = apply(&select, &second, "restore");
+    let target = restored["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["threadId"] == *other)
+        .unwrap();
+    assert_eq!(target["prepared"], true, "{restored}");
+    read(target);
+    assert_eq!(created(), 2);
+    peer_targets();
+    let next = a.run(&cmd, 1);
+    assert_eq!(next["data"]["paused"], json!([first]), "{next}");
+    assert_eq!(next["data"]["recoverThreadId"], *first);
+    read(rows[0]);
+    let after = a.host_threads();
+    assert!(listed.is_subset(&after));
+    assert!(after
+        .difference(&listed)
+        .all(|(_, id)| target["targetThreadId"] == *id));
+    assert_eq!(b.host_threads(), peer);
+    assert!(before == evidence());
 }

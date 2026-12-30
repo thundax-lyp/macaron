@@ -18,7 +18,7 @@
 | <a id="del-01-02"></a>[DEL-01-02](../10-requirements/REQ-DELETION.md#del-01-02) 同步时补回缺项 | 正常 | 已实现 | 已有实测 | Core | [TEST-21](READINESS-SYNC.md#test-21) | [补回开发验证](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02) · [续写拒绝](evidence/DEL-01-VERIFICATION.md#continued) · [旧 SYN-01-03](evidence/SYN-01-VERIFICATION.md#sample-syn-01-03) | — |
 | <a id="del-01-03"></a>[DEL-01-03](../10-requirements/REQ-DELETION.md#del-01-03) 缺失待核实 | 底线 | 待核实 | 待补证 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
 | <a id="del-01-04"></a>[DEL-01-04](../10-requirements/REQ-DELETION.md#del-01-04) 保留原生线程 | 底线 | 待核实 | 待补证 | Core | [TEST-22](#test-22) | 待补 | — |
-| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | 待实现 | 待补证 | Core | [TEST-21](READINESS-SYNC.md#test-21) | 待补 | — |
+| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | 已实现 | 已有实测 | Core | [TEST-21](READINESS-SYNC.md#test-21) | [逐项暂缓与复核](evidence/DEL-01-VERIFICATION.md#evidence-del-01-05) | — |
 
 **原判定依据**　无删除修订发布和版本保护
 

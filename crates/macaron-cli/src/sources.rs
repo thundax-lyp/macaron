@@ -24,6 +24,9 @@ fn render(req: &Request, result: Value) -> u8 {
                 r["data"]
             );
             if let Some(q) = r["confirmations"].get(0) {
+                if r["data"]["recoverThreadId"].is_string() {
+                    println!("稍后处理用 =defer。可另用 --recover-thread <paused 中的会话ID> 重新预览指定缺项。");
+                }
                 println!(
                     "{} 原命令追加 --confirm {}={} 或 =cancel。",
                     q["question"],
