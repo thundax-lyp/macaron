@@ -161,6 +161,44 @@ fn exercise(other_project: bool) {
     assert_eq!(rows.len(), 2);
     let new = text(&rows.iter().find(|r| r["id"] != old).unwrap()["id"]);
     assert_eq!(new, two["data"]["snapshotId"]);
+    let compare = [
+        "thread",
+        "read",
+        thread,
+        "--snapshot",
+        old,
+        "--compare",
+        new,
+    ];
+    let compared = run(&compare, 0);
+    let versions = compared["data"]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    for (version, id) in versions.iter().zip([old, new]) {
+        assert_eq!(version["snapshotId"], id);
+        let records = version["records"].to_string();
+        assert!(records.contains("QRY_ONE"));
+        assert_eq!(records.contains("QRY_TWO"), id == new);
+    }
+    let shown = cli(&compare, 0, false);
+    let blocks = text(&shown).split("会话 ").skip(1).collect::<Vec<_>>();
+    assert_eq!(blocks.len(), 2);
+    for (block, id) in blocks.iter().zip([old, new]) {
+        assert!(block.lines().next().unwrap().contains(id) && block.contains("QRY_ONE"));
+        assert_eq!(block.contains("QRY_TWO"), id == new);
+    }
+    assert_eq!(
+        compared["data"]["commonHistory"],
+        json!({"status":"unknown"})
+    );
+    denied(&[
+        "thread",
+        "read",
+        thread,
+        "--snapshot",
+        old,
+        "--compare",
+        "absent",
+    ]);
     for id in [old, new, old] {
         let result = run(&["thread", "list", "--snapshot", id], 0);
         let rows = result["data"]["items"].as_array().unwrap();
@@ -255,6 +293,7 @@ fn exercise(other_project: bool) {
     };
     let old_reply = manage("grant", "grant", 0);
     manage("revoke", "revoke", 0);
+    denied(&compare);
     for args in [&list[..], &read, &resume, &more] {
         denied(args)
     }

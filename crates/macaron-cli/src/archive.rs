@@ -162,49 +162,68 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
                 ))
             );
         }
-        println!(
-            "会话 {}  快照 {}",
-            history::safe(&data["threadId"].to_string()),
-            data["versions"][0]["snapshotId"]
-        );
-        println!(
-            "{}",
-            history::navigation(&data["threadId"], &data["versions"][0]["snapshotId"])
-        );
-        println!("标题 {}", history::safe(&data["title"].to_string()));
-        for field in ["turns", "tools"] {
-            if let Some(entries) = data["versions"][0][field].as_array() {
-                let label = if field == "turns" {
-                    "轮次"
-                } else {
-                    "工具配对"
-                };
-                for entry in entries {
-                    println!("{label} {}", history::safe(&entry.to_string()));
+        if let Some(common) = data.get("commonHistory") {
+            if let Some(positions) = common["positions"].as_array() {
+                println!(
+                    "共同前缀 {} 条（记录下标从 0 开始，右端不含）",
+                    common["count"]
+                );
+                for p in positions {
+                    println!(
+                        "{}",
+                        history::safe(&format!(
+                            "快照 {}  记录 [0, {})",
+                            p["snapshotId"], p["endRecordIndexExclusive"]
+                        ))
+                    );
                 }
+            } else {
+                println!("共同历史未知，原文依据不足");
             }
         }
-        let degraded = &data["versions"][0]["degradedMessageIndexParts"];
-        if degraded != &json!([]) {
-            println!("消息索引降级，已读取校验通过的历史。受影响分段 {degraded}")
-        }
-        if data["versions"][0]["queryOnly"] == true {
-            println!("已遮盖，仅供查询")
-        } else {
-            println!("未遮盖，恢复资格待核验")
-        }
-        for (index, record) in data["versions"][0]["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
+        for version in data["versions"].as_array().unwrap() {
             println!(
-                "记录 {index}\n{}",
-                history::safe(&record["event"].to_string())
+                "会话 {}  快照 {}",
+                history::safe(&data["threadId"].to_string()),
+                version["snapshotId"]
             );
-            for asset in record["assets"].as_array().unwrap() {
-                println!("附件引用 {}", history::safe(&asset.to_string()))
+            println!(
+                "{}",
+                history::navigation(&data["threadId"], &version["snapshotId"])
+            );
+            println!(
+                "标题 {}",
+                history::safe(&version.get("title").unwrap_or(&data["title"]).to_string())
+            );
+            for field in ["turns", "tools"] {
+                if let Some(entries) = version[field].as_array() {
+                    let label = if field == "turns" {
+                        "轮次"
+                    } else {
+                        "工具配对"
+                    };
+                    for entry in entries {
+                        println!("{label} {}", history::safe(&entry.to_string()));
+                    }
+                }
+            }
+            let degraded = &version["degradedMessageIndexParts"];
+            if degraded != &json!([]) {
+                println!("消息索引降级，已读取校验通过的历史。受影响分段 {degraded}")
+            }
+            if version["queryOnly"] == true {
+                println!("已遮盖，仅供查询")
+            } else {
+                println!("未遮盖，恢复资格待核验")
+            }
+            for (index, record) in version["records"].as_array().unwrap().iter().enumerate() {
+                println!(
+                    "记录 {index}\n{}",
+                    history::safe(&record["event"].to_string())
+                );
+                for asset in record["assets"].as_array().unwrap() {
+                    println!("附件引用 {}", history::safe(&asset.to_string()))
+                }
             }
         }
     } else if req.command != "backup" {

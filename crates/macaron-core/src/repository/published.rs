@@ -398,6 +398,76 @@ impl<'a> Published<'a> {
         Ok(entries)
     }
 
+    /// Compare original records before the display projection drops fields.
+    /// An unavailable member denies the request. An unproven one makes
+    /// the whole prefix unknown, even after an earlier divergence.
+    pub(crate) fn common_history(
+        &self,
+        thread: &str,
+        base: &str,
+        others: &[&str],
+    ) -> Option<(serde_json::Value, Vec<History>)> {
+        let mut ids = vec![base];
+        ids.extend_from_slice(others);
+        if others.is_empty()
+            || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+        {
+            return None;
+        }
+        let observed = if self.allowed.is_none() {
+            let name = self.scope.name().ok()?;
+            Some((name.clone(), self.store.read_ref(&name).ok()?))
+        } else {
+            None
+        };
+        let mut histories: Vec<History> = Vec::with_capacity(ids.len());
+        let mut verified = true;
+        let mut count = 0;
+        for &id in &ids {
+            let (handle, history) = self.open(thread, id).ok()?;
+            let loaded;
+            let snapshot = if let Some(s) = handle.pinned {
+                s
+            } else {
+                loaded = load(self.store, &self.scope, &handle.version).ok()?;
+                &loaded
+            };
+            let member = snapshot.members.iter().find(|m| m.thread == thread)?;
+            verified &= member_proof(snapshot, member, &history.reading).is_some();
+            let records = &history.reading.records;
+            if let Some(base) = histories.first() {
+                let original = &base.reading.records;
+                for (i, (a, b)) in records.iter().zip(original).take(count).enumerate() {
+                    if crate::objects::encode(a).ok()? != crate::objects::encode(b).ok()? {
+                        count = i;
+                        break;
+                    }
+                }
+                count = count.min(records.len());
+            } else {
+                count = records.len();
+            }
+            histories.push(history);
+        }
+        self.finish_check(thread, observed).ok()?;
+        if !verified {
+            return Some((serde_json::json!({"status":"unknown"}), histories));
+        }
+        let positions = ids
+            .into_iter()
+            .map(|id| {
+                serde_json::json!({
+                    "snapshotId":id,"versionId":id,"sources":[self.scope.device],
+                    "startRecordIndex":0,"endRecordIndexExclusive":count
+                })
+            })
+            .collect::<Vec<_>>();
+        Some((
+            serde_json::json!({"status":"verified","count":count,"positions":positions}),
+            histories,
+        ))
+    }
+
     pub(crate) fn search_source(&self) -> (&str, &str, uuid::Uuid) {
         (self.scope.dataset, self.scope.sync_id, self.scope.device)
     }

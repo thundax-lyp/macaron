@@ -544,3 +544,170 @@ fn record_locator() {
         }
     }
 }
+
+#[test]
+fn common_history() {
+    let h = Home::new();
+    h.configure(&["a"], &["a"]);
+    let save = |title: &str, answer: &str| {
+        h.host_sample(title, answer, &["a"], false);
+        h.run(BACKUP, 0)["data"]["snapshotId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = save("shared-M1", "M3");
+    let b = save("shared-M1", "M4");
+    let c = save("shared-X1", "M4");
+    let missing = save("unproven-M1", "M4");
+    let masked = save("shared-password=abcdefgh", "M3");
+    let other = save("shared-password=ijklmnop", "M4");
+    h.host_sample("shared-M1", "M5", &["a"], true);
+    let image = h.run(BACKUP, 0)["data"]["snapshotId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    remove_host(&h.0);
+    let before = files(&h.0);
+    let compare = |id: &str, next: &str| format!("thread read a --snapshot {id} --compare {next}");
+    let cmd = compare(&a, &b);
+    let v = h.run(&cmd, 0);
+    let versions = |report: &Value, expected: &[(&str, &str)]| {
+        let rows = report["data"]["versions"].as_array().unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for (row, &(id, tail)) in rows.iter().zip(expected) {
+            assert_eq!(row["snapshotId"], id);
+            assert_eq!(row["versionId"], id);
+            assert_eq!(row["records"].as_array().unwrap().len(), 3);
+            assert_eq!(row["records"][1]["event"]["item"]["command"], "echo sample");
+            assert_eq!(row["records"][2]["event"]["item"]["text"], tail);
+        }
+    };
+    versions(&v, &[(&a, "M3"), (&b, "M4")]);
+    let shared = &v["data"]["commonHistory"];
+    assert_eq!(shared["status"], "verified", "{shared}");
+    assert_eq!(shared["count"], 2);
+    let positions = shared["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 2);
+    for (p, (id, tail)) in positions.iter().zip([(&a, "M3"), (&b, "M4")]) {
+        assert_eq!(p["snapshotId"], id.as_str());
+        assert_eq!(p["versionId"], id.as_str());
+        assert_eq!(p["startRecordIndex"], 0);
+        assert_eq!(p["endRecordIndexExclusive"], 2);
+        let device = p["sources"][0].as_str().unwrap();
+        let loc =
+            format!("--dataset set --project sync --from {device} --snapshot {id} --revision {id}");
+        let read = h.run(&format!("thread read a {loc}"), 0);
+        let turns = h.run(&format!("thread turns a {loc}"), 0);
+        let items = h.run(&format!("thread items a t {loc}"), 0);
+        assert_eq!(turns["data"]["items"][0]["turnId"], "t");
+        let records = &read["data"]["versions"][0]["records"];
+        assert_eq!(
+            v["data"]["versions"][usize::from(id == &b)]["records"],
+            *records
+        );
+        assert_eq!(records[0]["event"]["item"]["content"][0]["text"], "M1");
+        assert_eq!(records[1]["event"]["item"]["command"], "echo sample");
+        assert_eq!(records[2]["event"]["item"]["text"], tail);
+        for i in 0..3 {
+            let row = &items["data"]["items"][i];
+            assert_eq!(row["recordIndex"], i);
+            assert_eq!(
+                serde_json::from_str::<Value>(row["content"].as_str().unwrap()).unwrap(),
+                records[i]["event"]["item"]
+            );
+        }
+    }
+    assert_eq!(
+        h.run(&format!("{cmd} --compare {c}"), 0)["data"]["commonHistory"]["count"],
+        0
+    );
+    let first = |id: &str| {
+        h.run(&format!("thread read a --snapshot {id}"), 0)["data"]["versions"][0]["records"][0]
+            .clone()
+    };
+    assert_eq!(first(&masked), first(&other));
+    assert_eq!(first(&missing), first(&a));
+    let terminal = |line: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .env("PATH", &h.0)
+            .args(line.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let check_terminal = |shown: &str, expected: &[(&str, &str)]| {
+        let blocks = shown.split("会话 ").skip(1).collect::<Vec<_>>();
+        assert_eq!(blocks.len(), expected.len());
+        for (block, &(id, tail)) in blocks.iter().zip(expected) {
+            assert!(block.lines().next().unwrap().contains(id));
+            assert!(block.contains("echo sample"));
+            assert!(block.split_once("记录 2").unwrap().1.contains(tail));
+            assert_eq!(block.matches("记录 2").count(), 1);
+        }
+    };
+    let shown = terminal(&cmd);
+    check_terminal(&shown, &[(&a, "M3"), (&b, "M4")]);
+    let triple = format!("{} --compare {a}", compare(&c, &b));
+    let sequence = [(c.as_str(), "M4"), (b.as_str(), "M4"), (a.as_str(), "M3")];
+    versions(&h.run(&triple, 0), &sequence);
+    check_terminal(&terminal(&triple), &sequence);
+    for (left, right) in [(&masked, &other), (&a, &missing)] {
+        let line = compare(left, right);
+        let result = h.run(&line, 0);
+        let expected = [(left.as_str(), "M3"), (right.as_str(), "M4")];
+        versions(&result, &expected);
+        let text = terminal(&line);
+        assert!(text.contains("共同历史未知"));
+        check_terminal(&text, &expected);
+        for secret in ["abcdefgh", "ijklmnop"] {
+            assert!(!text.contains(secret) && !result.to_string().contains(secret));
+        }
+    }
+    assert!(shown.contains(&a) && shown.contains(&b));
+    assert_eq!(shown.matches("[0, 2)").count(), 2);
+    assert!(terminal(&compare(&masked, &other)).contains("共同历史未知"));
+    for line in [
+        compare(&masked, &other),
+        compare(&a, &missing),
+        format!("{cmd} --compare {masked}"),
+    ] {
+        assert_eq!(
+            h.run(&line, 0)["data"]["commonHistory"],
+            json!({"status":"unknown"})
+        );
+    }
+    for line in [
+        compare(&a, &a),
+        compare(&a, "absent"),
+        format!("{cmd} --project wrong"),
+    ] {
+        assert!(h.run(&line, 1).get("data").is_none());
+    }
+    assert_eq!(files(&h.0), before);
+    let mixed = format!("{cmd} --compare {image}");
+    versions(&h.run(&mixed, 0), &[(&a, "M3"), (&b, "M4"), (&image, "M5")]);
+    h.configure(&["a"], &[]);
+    versions(&h.run(&cmd, 0), &[(&a, "M3"), (&b, "M4")]);
+    for denied in [mixed, compare(&image, &a), compare(&b, &image)] {
+        assert!(h.run(&denied, 1).get("data").is_none());
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .env("PATH", &h.0)
+            .args(denied.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let notice = String::from_utf8(out.stderr).unwrap();
+        assert!(!notice.contains("M3") && !notice.contains("M4") && !notice.contains("M5"));
+    }
+    h.configure(&["b"], &[]);
+    assert!(h.run(&cmd, 1).get("data").is_none());
+}
