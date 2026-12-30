@@ -76,7 +76,7 @@ pub struct Restore<'a> {
     pub map: &'a [Pair<'a>],
 }
 enum NativeMode<'a> {
-    Single,
+    Single(&'a std::cell::Cell<bool>),
     ProjectPreview(&'a Plan, Option<&'a Batch>),
     ProjectWrite(Option<&'a Batch>),
     Recover(Option<&'a Plan>, &'a VersionRef),
@@ -213,13 +213,9 @@ impl Restore<'_> {
             return busy();
         };
 
-        let report = self.run_single(answers, dry, include, connect);
-        if dry
-            || answers
-                .iter()
-                .any(|(_, v)| matches!(*v, "grant" | "revoke"))
-                && !answers.iter().any(|(_, v)| *v == "restore")
-        {
+        let started = std::cell::Cell::new(false);
+        let report = self.run_single(answers, dry, include, connect, &started);
+        if !started.get() || configured_root(self.home).as_deref() != Some(self.replica.root) {
             return report;
         }
         crate::config::recent::finish(
@@ -232,6 +228,13 @@ impl Restore<'_> {
                     return None;
                 }
                 let verified = self.replica.verify(&dir, Purpose::Read)?;
+                let policy = sources::Policy::load(&dir)?;
+                let version = &verified.proof.version;
+                if version.dataset != policy.dataset()
+                    || !policy.allows(version.device.parse().ok()?)
+                {
+                    return None;
+                }
                 Uuid::parse_str(&verified.member.thread).ok()
             },
         )
@@ -242,6 +245,7 @@ impl Restore<'_> {
         dry: bool,
         include: bool,
         connect: impl FnMut() -> Option<Client<T>>,
+        started: &std::cell::Cell<bool>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         if self.from_default && configured_root(self.home)? != self.replica.root {
@@ -315,7 +319,7 @@ impl Restore<'_> {
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,include,connect,NativeMode::Single).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(&dir,answers,dry,include,connect,NativeMode::Single(started)).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
@@ -324,7 +328,14 @@ impl Restore<'_> {
                 return Some(report);
             }
         }
-        self.native(&dir, answers, dry, include, connect, NativeMode::Single)
+        self.native(
+            &dir,
+            answers,
+            dry,
+            include,
+            connect,
+            NativeMode::Single(started),
+        )
     }
 }
 pub fn configured_root(home: &Path) -> Option<PathBuf> {

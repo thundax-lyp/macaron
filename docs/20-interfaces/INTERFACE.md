@@ -107,7 +107,13 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 `macaron thread search <正文> --json` 搜索许可内的默认遮盖快照，不连接 Codex。可重复 --project 指定同步 ID，可重复 --from 指定设备 UUID。--snapshot 单独选版，与 --from 互斥。多版结果的 coverage 按项目、设备、快照列出，items 按逻辑会话 ID 排序。versions 各有命中片段、代表快照和 locations，后者列出 projectId、source、snapshotId。只有可复核的相同原文记录、媒体索引和元数据才合并来源，缺乏证明时分列并标记 equivalence=unknown。同数据集、同逻辑会话下，项目 roots 和会话 cwd 仅描述本机位置，记录正文内的路径仍参与原文校验。按任一位置的 snapshotId 调用原有 occurrences、turns、items 复查，附件只返回引用。
 
-分页时将 coverage、完整快照游标和缺口信息计入响应大小，按整组会话缩短当前页。检索专用 RPC 还为原请求携带完整游标及后续请求 ID 预留帧空间。无法装入 65536 字节时返回缩小范围提示，不发出不可用游标。续页原样带回 nextCursor 和查询条件。首查后新增的快照留给新查询。来源策略代次、许可、已固定的可读成员或查询条件变化可使续页失效。授权或目标快照无法核实时退出 1，不返回命中数。固定快照查询只依赖目标来源的有效发布引用，其他获准设备的引用失联时仍可核验目标。聚合检索无法核验所选来源的发布引用时，返回范围不完整错误，不返回 data 或命中数。本机从未发布和已发布后引用失联均适用。可用 --from 或 sourceDeviceIds 只查有权读取的健康来源。已知消息缺口沿用 gaps。单个会话的版本集合、范围或游标过大无法装入结果时，返回超限错误且无 data。请缩小范围或指定快照。
+分页时将 coverage、完整快照游标和缺口信息计入响应大小，按整组会话缩短当前页。检索专用 RPC 还为原请求携带完整游标及后续请求 ID 预留帧空间。无法装入 65536 字节时返回缩小范围提示，不发出不可用游标。续页原样带回 nextCursor 和查询条件。首查后新增的快照留给新查询。来源策略代次、许可、已固定的可读成员或查询条件变化可使续页失效。授权或目标快照无法核实时退出 1，不返回命中数。固定快照查询只依赖目标来源的有效发布引用，其他获准设备的引用失联时仍可核验目标。聚合检索无法核验所选来源的发布引用时，返回范围不完整错误，不返回 data 或命中数。本机从未发布和已发布后引用失联均适用。可用 --from 或 sourceDeviceIds 只查有权读取的健康来源。已知消息缺口沿用 gaps。项目搜索中，获准快照清单有跳过项时，对应 coverage 对象标记 `captureIncomplete=true`，各页 gaps 增列 `reason=incompleteCapture`，保留命中和其他缺口，返回 `success=false`，CLI 退出 1。零命中只说明本次可查范围，不披露跳过对象或数量。补采后可指定新快照，旧版仍保留缺口。单会话 occurrences 不继承项目漏采标记。单个会话的版本集合、范围或游标过大无法装入结果时，返回超限错误且无 data。请缩小范围或指定快照。
+
+### 离线状态
+
+`macaron status --offline --json` 与独立 Status RPC 使用同一份本机记录。受信启动方调用 [Server::bind_status](../../crates/macaron-app-server/src/local.rs)，以私有 HOME 中当前 Local 默认数据集签发最长五分钟的独立令牌。沿用[配置连接](#本机配置与绑定开发子集)的环回帧和 Initialize 握手，只接受 Status 的参数 {"offline":true}。本机设备、配置、身份目录或来源授权代次不匹配时拒绝。配置令牌不授予 Status，Status 不授予配置或历史读取。RPC 的 lastResult.pending 固定为 null，CLI 仍按最近结果规则显示。
+
+checkedAt 是本机检查时间，storage 为 unchecked。正式 Sync 读到已授权来源的完整项目版本并核实成员后可更新观察，任务仍待确认时也可获得新观察。remoteStatus 为 stale 时，remoteScope.device、remoteScope.project、remoteVersion、remoteObservedAt 与 threads.total 仅描述该次来源项目快照。未核实的分类为 null。无观察、记录损坏或授权不符时 remoteStatus 为 unknown，观察范围、版本、时间和会话数量均为 null。离线查询不检查仓库可达性，不更新观察或协调基线。
 
 ### 本机配置与绑定开发子集
 
@@ -135,6 +141,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 - `macaron setup --authorize-device <UUID> --exclude-device <UUID>` 可同时允许读取并排除协调。四项操作见[配置与服务](#配置与服务)，独立于仓库配置命令。include 只取消排除，revoke 只撤销读取，均保留另一维度。仅撤销本机已授权的 UUID 时不依赖设备发现，localPolicyOnly=true，items 仅含本机策略记录，available=null 表示未探测。混合变更仍须完整发现。新授权必须存在对应数据集的设备引用，未知设备、本机和矛盾变更拒绝。
 - 追加 `--dry-run` 只预览变更。普通请求退出 1，核对当前设备、数据集与 changes 后，五分钟内在原命令追加 `--confirm <id>=save`。保存退出 0，用 device list 独立读回。cancel 取消并废止本次问题，退出 1。新问题替换旧问题，过期、重放、条件变化或争用时拒绝保存。写入结果不明先读回。来源策略按本机 UUID 与数据集分开保存，不随快照迁移。
+- `macaron diff --project <同步ID> [--from <设备UUID>] [--limit 20] [--cursor <游标>] --json` 查询一个 Local 项目，来源选择同预演。每次重新观察，按会话 ID 排序，页大小 1 至 100，默认 20。续页保留原条件，观察结果变化时从首页重查。data.items 逐条给出 projectId、threadId、direction（outgoing、incoming、none、blocked）、change（added、modified、unchanged、missing、moved、conflict、unknown）和预演 action、reason。localObserved 标明本机是否观察到，versions 按设备列出参与比较的 snapshotId。缺失不代表删除。noCommonVersion 仅说明未核实共同版本，返回 blocked 和 unknown，不推断分叉。项目级说明见 notices，计数覆盖整次观察。查询不写入，也不授予执行权限。
 - `macaron sync --dry-run --project <同步ID> --from <设备UUID> --json` 可重复指定项目或来源。省略项目时选择已绑定项目、default 和所选分支的项目。省略来源时仅选择已授权且未排除的其他设备。指定名称时须在可选范围唯一，建议用 ID。显式选择只收窄本次范围。发现设备、项目绑定、快照 ID 和本机离线阅读许可均不授予跨设备同步读取权。
 - data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason 和 projects 说明本次范围。设备发现失败时 sourceReason 为 discoveryIncomplete，待授权列表不可用，仍逐一核对本次已选 UUID，所选分支损坏时返回 sourceUnavailable 并退出 1。actions 逐项列出拟发布 publish、拟引入 restore、观察一致 unchanged、无内容 none 或暂停 pause。未绑定的来源项目即使成员为空也提示 mappingRequired，同名不自动合并。普通项目只改名称或标题时，另列 projectMetadataChanged，changed 统计拟发布和拟引入动作数，threads 只统计会话项。固定选择时，未选项目清单损坏不阻断已确证归属的独立会话。本轮实时归属重复、复核变化或无法排除移动时，对同一会话仅提示一次 ownershipUnknown，不输出未经确认的目标，选中损坏项目仍报读取失败。已绑定和未绑定项目均核对本机恢复关联，兼容旧版数组与 v2 对象，按会话核对同库与独立包的归属文件、连续登记、接收清单身份和回执。记录损坏或准备回执不一致时读取失败。可核实归属的故障不阻断独立会话。无本机共同版本时，关联或无法确认均暂停。不重建版本链、判定恢复资格、修复登记或打开外部副本。仅有恢复记录的来源逻辑会话与新原生目标均提示 dependencyReview，不沿关联自动读取副本。附件列表不完整时也暂停。跨项目移动只生成一个暂停项，仅选任意一端且确认移动时提示 moveNeedsBoth，两端都选时提示 moveReview。独立项目继续比较。同项目某一来源已归档或采集不完整时仍核实其他所选来源，保留各自的暂停和读取失败原因。缺共同版本、仅供查询、附件待复核、分支分歧或仅有备份而本机缺失时暂停，不推断删除。已有本机批次的采集来源指纹不匹配时返回 sourceMismatch，拒绝采集并退出 1。读取失败退出 1，不按空分支处理。退出 0 仅表示预演完成，需核对 skipped 和暂停原因。complete=false、enumeration=unknown，不保证枚举完整。预演不保存授权、发布或推进基线，正式执行重新核实范围和差异。
 - [Policy](../../crates/macaron-core/src/sync/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
@@ -165,6 +172,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 |---|---|---|
 | Sources | changes 对象，答复追加 confirmation、choice | 仅 Sources。空对象列举，authorize、revoke、exclude、include 各接 UUID 数组。同连接重传变更并用 confirmations[0].id 答复 save 或 cancel。CLI 和其他连接不能代答 |
 | Sync | 可省略 sourceDeviceIds，答复传 confirmation、choice | 单独签发 Access::Sync，仅绑定普通项目。同连接按 CLI 顺序确认。原有权限不能写入同步结果。超出单帧时改用 CLI 先核实已有结果 |
+| SyncDiff | project、可选 sourceDeviceIds、limit、cursor | 仅 SyncPreview 权限，项目、来源校验同 SyncPreview。结果同 CLI diff，超帧拒绝，缩小页或改用 CLI |
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
 | Confirm | batch、choice，按需传 reading | 同连接答复一次。choice 为 mask、cancel 或 defer。有阅读问题时 reading 可选 grant、cancel 或 defer。取消或暂缓不发布也不新增阅读许可。发布报告 snapshotId、manifest、changed 和 skipped，部分完成有版本但 success=false。申请阅读另查 offlineRead，未返回该字段表示没有新增许可报告 |

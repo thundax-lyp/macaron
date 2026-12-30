@@ -110,8 +110,13 @@ pub fn search_snapshots(req: &Request, pins: &[SearchSnapshot]) -> Option<Value>
             only: None,
             term,
         };
-        membership.push((pin.epoch, scan.run(&mut out, Some(&mut groups))?));
-        coverage.push(json!({"projectId":sync,"source":device,"snapshotId":snapshot}));
+        let (members, incomplete) = scan.run(&mut out, Some(&mut groups))?;
+        membership.push((pin.epoch, members));
+        let mut entry = json!({"projectId":sync,"source":device,"snapshotId":snapshot});
+        if incomplete {
+            entry["captureIncomplete"] = json!(true);
+        }
+        coverage.push(entry);
     }
     let scope = json!([
         "search-groups-v1",

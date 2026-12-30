@@ -26,7 +26,9 @@ pub struct Local {
     pub program: PathBuf,
     pub target: PathBuf,
 }
+use macaron_core::config::recent::StatusGrant;
 pub struct Server {
+    status: Option<(StatusGrant, Instant)>,
     listener: TcpListener,
     session: Session,
     parent: Parent,
@@ -60,6 +62,9 @@ enum Call {
     },
     Preview {},
     Capacity {},
+    Status {
+        offline: bool,
+    },
     List {
         cursor: Option<String>,
     },
@@ -96,6 +101,17 @@ fn random() -> io::Result<String> {
 impl Server {
     /// Pass address and secret privately to the native client. Never log the tuple.
     pub fn bind(local: Local, parent: Parent) -> io::Result<(Self, SocketAddr, String)> {
+        Self::listen(local, parent, None)
+    }
+    pub fn bind_status(local: Local, parent: Parent) -> io::Result<(Self, SocketAddr, String)> {
+        let grant = StatusGrant::issue(&local.home).ok_or(io::ErrorKind::PermissionDenied)?;
+        Self::listen(local, parent, Some((grant, Instant::now())))
+    }
+    fn listen(
+        local: Local,
+        parent: Parent,
+        status: Option<(StatusGrant, Instant)>,
+    ) -> io::Result<(Self, SocketAddr, String)> {
         use Operation::*;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
@@ -104,19 +120,24 @@ impl Server {
             addr,
             secret.clone(),
             Scope::Service,
-            vec![
-                Handshake,
-                Doctor,
-                PreviewConfig,
-                Capacity,
-                ListProjects,
-                SelectProject,
-                Decide,
-            ],
+            if status.is_some() {
+                vec![Handshake, OfflineStatus]
+            } else {
+                vec![
+                    Handshake,
+                    Doctor,
+                    PreviewConfig,
+                    Capacity,
+                    ListProjects,
+                    SelectProject,
+                    Decide,
+                ]
+            },
         )
         .map_err(|_| io::ErrorKind::PermissionDenied)?;
         Ok((
             Self {
+                status,
                 listener,
                 session,
                 parent,
@@ -146,6 +167,7 @@ impl Server {
             };
             let operation = match frame.rpc.call {
                 Call::Initialize { .. } => Operation::Handshake,
+                Call::Status { .. } => Operation::OfflineStatus,
                 Call::Doctor { .. } => Operation::Doctor,
                 Call::Preview {} => Operation::PreviewConfig,
                 Call::Capacity {} => Operation::Capacity,
@@ -157,7 +179,19 @@ impl Server {
             if frame.rpc.jsonrpc != "2.0" {
                 return Ok(());
             }
+            let mut guard = None;
             let Ok(result) = self.session.dispatch(&request, operation, |_| {
+                if let Some((grant, start)) = &self.status {
+                    if start.elapsed() >= self.ttl {
+                        return Err(INVALID);
+                    }
+                    if matches!(frame.rpc.call, Call::Status { offline: true }) && context.ready {
+                        return grant.read(&self.local.home, &mut guard).ok_or(INVALID);
+                    }
+                    if StatusGrant::issue(&self.local.home).as_ref() != Some(grant) {
+                        return Err(INVALID);
+                    }
+                }
                 self.local.run(&mut context, frame.rpc.call, self.ttl)
             }) else {
                 return Ok(());
@@ -218,7 +252,7 @@ impl Local {
             return Err(INVALID);
         }
         let plan = match call {
-            Call::Initialize { .. } => return Err(INVALID),
+            Call::Initialize { .. } | Call::Status { .. } => return Err(INVALID),
             Call::Doctor { probe } => {
                 use crate::in_process::doctor::{report, trusted_report, Service, Storage};
                 let path = Some(self.home.as_path());

@@ -277,6 +277,20 @@ fn independent() {
                 "Turns",
                 json!({"thread":thread,"snapshot":snap,"limit":1,"cursor":cursor}),
             );
+            let mut args = vec![
+                "thread",
+                "turns",
+                thread,
+                "--snapshot",
+                snap,
+                "--limit",
+                "1",
+            ];
+            if let Some(c) = cursor.as_str() {
+                args.extend(["--cursor", c]);
+            }
+            assert!(page["data"]["datasetId"].is_string());
+            assert_eq!(page["data"], run(&args, 0)["data"]);
             turns.push(page["data"]["items"][0].clone());
             cursor = page["data"]["nextCursor"].clone();
             if cursor.is_null() {

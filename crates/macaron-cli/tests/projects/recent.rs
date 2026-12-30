@@ -1,8 +1,142 @@
 use super::*;
 
+// Use the CLI's live approval. Only the post-approval host launch fails.
+pub(super) fn fail_restore(
+    m: &Machine,
+    args: &[&str],
+    root: &Path,
+    hide_marker: bool,
+    pending: Value,
+) {
+    use macaron_core::restore::{Replica, Restore};
+    let q = m.run(args, 1);
+    let token = text(&q["confirmations"][0]["id"]);
+    let map = args[5..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|a| (a[1], Some(a[2]), a[3]))
+        .collect::<Vec<_>>();
+    let op = Restore {
+        home: &m.home,
+        host: &m.host,
+        from_default: true,
+        map: &map,
+        replica: Replica {
+            root,
+            snapshot: args[2],
+            thread: args[4],
+        },
+    };
+    let dir = m.home.join(".macaron");
+    let mut expected = macaron_state(dir.clone(), false);
+    let path = expected
+        .keys()
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("recent-")
+        })
+        .unwrap()
+        .clone();
+    let mut prior: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    prior["latest"] = json!(["restore", false, pending]);
+    expected.insert(path, ObjectRef::seal(&serde_json::to_vec(&prior).unwrap()));
+    let mut attempts = 0;
+    let mut marker = None;
+    let report = op.execute::<StdioServer>(&[(token, "restore")], false, || {
+        attempts += 1;
+        if hide_marker {
+            let (path, raw) = files(root)
+                .into_iter()
+                .find(|(_, raw)| {
+                    serde_json::from_slice::<Value>(raw).is_ok_and(|v| {
+                        v["version"]["snapshot"] == args[2] && v["generation"].is_number()
+                    })
+                })
+                .unwrap();
+            fs::remove_file(&path).unwrap();
+            marker = Some((path, raw));
+        }
+        assert!(StdioServer::spawn(&m.home.join("absent-host"), &m.host).is_err());
+        None
+    });
+    assert_eq!(attempts, 1);
+    assert!(report.is_none());
+    assert!(expected == macaron_state(dir, false));
+    if let Some((path, raw)) = marker {
+        fs::write(&path, raw).unwrap();
+        mode(&path, 0o600);
+    }
+}
+
+fn paired_answers() {
+    let tmp = Temp(rpc_temp());
+    let (b, mut host, p, sync) = Machine::new(&tmp.0.join("pair"));
+    let id = scope::add(&mut host, 10, &b.root, &p);
+    let args = ["backup", "--project", &sync];
+    b.confirm(&args, "mask");
+    turn(&mut host, 15, &id, "PAIR_NEXT");
+    drop(host);
+    let status = || b.run(&["status", "--offline"], 0)["data"].clone();
+    let old = status();
+    let path = b.home.join(format!(
+        ".macaron/recent-{}-{}.json",
+        text(&old["device"]),
+        text(&old["dataset"])
+    ));
+    let raw = fs::read(&path).unwrap();
+    let head = scope::current(&b);
+    assert!(old["lastBackupAt"].is_string());
+    let pair = |publish, read, reverse, code| {
+        let q = b.run(&args, 1);
+        assert_eq!(q["confirmations"][1]["subject"], "offlineRead");
+        let mut answers = [answer(&q, 0, publish), answer(&q, 1, read)];
+        if reverse {
+            answers.reverse();
+        }
+        b.run(
+            &[
+                &args[..],
+                &["--confirm", &answers[0], "--confirm", &answers[1]],
+            ]
+            .concat(),
+            code,
+        )
+    };
+    for action in ["cancel", "defer"] {
+        for read in ["grant", "cancel", "defer"] {
+            for reverse in [false, true] {
+                let r = pair(action, read, reverse, 1);
+                assert_eq!(r["data"]["published"], false);
+                for _ in 0..2 {
+                    let d = status();
+                    assert_eq!(d["lastResult"], old["lastResult"]);
+                    assert_eq!(d["lastBackupAt"], old["lastBackupAt"]);
+                    assert!(raw == fs::read(&path).unwrap());
+                    assert!(head == scope::current(&b));
+                }
+            }
+        }
+    }
+    let saved = pair("mask", "cancel", true, 0);
+    assert_eq!(saved["data"]["published"], true);
+    assert_eq!(scope::current(&b).0, head.0 + 1);
+    let now = status();
+    assert_ne!(now["lastBackupAt"], old["lastBackupAt"]);
+    assert!(now["lastBackupAt"].is_string());
+    for d in [now.clone(), status()] {
+        assert_eq!(d["lastResult"]["operation"], "backup");
+        assert_eq!(d["lastResult"]["success"], true);
+        assert_eq!(d["lastBackupAt"], now["lastBackupAt"]);
+    }
+}
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn latest_formal_result_survives_restart() {
+    paired_answers();
     let tmp = Temp(rpc_temp());
     let (a, mut host, project, sync) = Machine::new(&tmp.0.join("a"));
     let synced = a.run(&["sync", "--project", &sync], 0);
@@ -43,6 +177,9 @@ fn latest_formal_result_survives_restart() {
     let snap = text(&saved["data"]["snapshotId"]);
     let unrelated = Uuid::new_v4().to_string();
     for (thread, pending) in [(text(&id), json!([id])), (&unrelated, Value::Null)] {
+        let state = macaron_state(dir.clone(), false);
+        let storage = files(&a.store);
+        let native = a.host_threads();
         let failure = a.run(
             &[
                 "restore",
@@ -56,6 +193,18 @@ fn latest_formal_result_survives_restart() {
             1,
         );
         assert_eq!(failure["success"], false);
+        assert!(state == macaron_state(dir.clone(), false));
+        assert!(storage == files(&a.store));
+        assert_eq!(native, a.host_threads());
+        fail_restore(
+            &a,
+            &["restore", "--snapshot", snap, "--thread", text(&id)],
+            &a.store,
+            pending.is_null(),
+            pending.clone(),
+        );
+        assert!(storage == files(&a.store));
+        assert_eq!(native, a.host_threads());
         let disk = fs::read_to_string(&path).unwrap();
         let record: Value = serde_json::from_str(&disk).unwrap();
         assert_eq!(record["latest"][0], "restore");
@@ -66,7 +215,8 @@ fn latest_formal_result_survives_restart() {
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         assert_eq!(after["lastBackupAt"], before["lastBackupAt"]);
         assert_eq!(after["lastRestoreAt"], Value::Null);
-        assert_eq!(after["lastResult"]["success"], failure["success"]);
+        assert_eq!(after["lastResult"]["success"], false);
+        assert_eq!(after["lastSyncAt"], before["lastSyncAt"]);
         assert_eq!(after["lastResult"]["operation"], "restore");
         assert_eq!(after["lastResult"]["pending"], pending);
         for forbidden in [
@@ -185,6 +335,19 @@ fn project_restore_pending() {
         } else {
             &single
         };
+        let state = || {
+            (
+                macaron_state(b.home.join(".macaron"), false),
+                files(&a.store),
+                b.host_threads(),
+            )
+        };
+        let original = state();
+        b.run(
+            &[args.as_slice(), &["--confirm", "invalid=restore"]].concat(),
+            1,
+        );
+        assert!(original == state());
         let token = answer(&b.run(args, 1), 0, "restore");
         let report = b.run(&[args.as_slice(), &["--confirm", &token]].concat(), 1);
         assert_eq!(report["success"], false);

@@ -16,6 +16,56 @@ fn default_batch_replay() {
     drop(host);
     let backup = ["backup"];
     let token = answer(&a.run(&backup, 1), 0, "mask");
+    // Occupy the journal path after the absence check, before first publication.
+    {
+        use macaron_core::{backup::formal::Selection, provider::Client};
+        let dir = a.home.join(".macaron");
+        let journal = dir.join("publication.journal");
+        let storage = files(&repo);
+        let state = macaron_state(dir.clone(), false);
+        a.run(&["backup", "--confirm", "invalid=mask"], 1);
+        assert!(state == macaron_state(dir.clone(), false));
+        let result = Selection {
+            home: &a.home,
+            source: &a.host,
+            key: macaron_core::setup::comparison_key,
+            sync: "",
+        }
+        .projects(
+            &[],
+            (None, false),
+            &[],
+            || {
+                fs::create_dir(&journal).unwrap();
+                Client::connect_capture(StdioServer::spawn(&a.program, &a.host).unwrap()).ok()
+            },
+            &[(token.strip_suffix("=mask").unwrap(), "mask")],
+            None,
+        );
+        assert!(result.is_none());
+        fs::remove_dir(&journal).unwrap();
+        assert!(storage == files(&repo));
+        for _ in 0..2 {
+            let status = a.run(&["status", "--offline"], 0);
+            let d = &status["data"];
+            let path = dir.join(format!(
+                "recent-{}-{}.json",
+                text(&d["device"]),
+                text(&d["dataset"])
+            ));
+            let expected = json!({"device":d["device"],"dataset":d["dataset"],"lastBackupAt":null,"lastSyncAt":null,"lastRestoreAt":null,"latest":["backup",false,null]});
+            let mut wanted = state.clone();
+            wanted.insert(
+                path,
+                ObjectRef::seal(&serde_json::to_vec(&expected).unwrap()),
+            );
+            assert!(wanted == macaron_state(dir.clone(), false));
+            assert_eq!(d["lastResult"]["operation"], "backup");
+            assert_eq!(d["lastResult"]["success"], false);
+            assert_eq!(d["lastResult"]["pending"], Value::Null);
+            assert_eq!(d["lastBackupAt"], Value::Null);
+        }
+    }
     let apply = [&backup[..], &["--confirm", &token]].concat();
     let saved = a.run(&apply, 0);
     assert!(saved["data"].get("encrypted").is_none());

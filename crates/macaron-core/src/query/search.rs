@@ -106,6 +106,13 @@ impl Results {
     ) -> Option<Value> {
         let mut more = self.more;
         let mut gaps = vec![];
+        let partial = |c: &Value| c["captureIncomplete"] == true;
+        let incomplete = coverage
+            .as_array()
+            .map_or_else(|| partial(&coverage), |pins| pins.iter().any(partial));
+        if incomplete {
+            gaps.push(json!({"reason":"incompleteCapture"}))
+        }
         if self.unknown {
             gaps.push(json!({"reason":"unknownTime"}))
         }
@@ -121,6 +128,8 @@ impl Results {
         if !gaps.is_empty() {
             report["error"] = if self.oversized {
                 json!("查询不完整，部分定位标识过长，已跳过这些命中。请查阅固定版本原文。")
+            } else if incomplete && gaps.len() == 1 {
+                json!("部分快照采集不完整，结果仅限本次可查范围。请补采后查询新快照。")
             } else {
                 json!("查询不完整，请核对归档及时间缺口，缺时间时可去掉时间条件重查。")
             };
@@ -209,7 +218,7 @@ pub fn search(
     let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only});
     // The RPC report must be shorter than 65,000 bytes. Reserve the escaped
     // coverage and repeated project ID, plus 1 KiB for fixed keys, flags,
-    // all three gaps, both error strings and the longest offset cursor.
+    // all four gaps, both error strings and the longest offset cursor.
     let budget = 64999usize
         .saturating_sub(coverage.to_string().len() + json!(sync).to_string().len() + 1024)
         .min(48000);
@@ -222,7 +231,7 @@ pub fn search(
         skip: offset,
         ..Default::default()
     };
-    let members = Scan {
+    let (members, incomplete) = Scan {
         req,
         view,
         sync,
@@ -233,6 +242,9 @@ pub fn search(
         term,
     }
     .run(&mut out, None)?;
+    if incomplete {
+        coverage["captureIncomplete"] = json!(true);
+    }
     let scope = json!([
         "search-v5",
         config,
@@ -270,7 +282,7 @@ impl Scan<'_> {
         self,
         out: &mut Results,
         mut groups: Option<&mut super::aggregate::Groups>,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         let Self {
             req,
             view,
@@ -283,7 +295,7 @@ impl Scan<'_> {
         } = self;
         let budget = out.budget;
         let needle: String = term.chars().default_case_fold().collect();
-        let (members, unavailable) = view.search_members(snapshot, only, groups.is_some(), |id, identity, raw| {
+        let (members, unavailable, incomplete) = view.search_members(snapshot, only, groups.is_some(), |id, identity, raw| {
             let records = &raw.reading.records;
             let times: Vec<_> = records.iter().map(|r| message_time(&r.event)).collect();
             let projection = crate::segments::project(id, records);
@@ -368,6 +380,6 @@ impl Scan<'_> {
             Some(())
         })?;
         out.unavailable |= unavailable;
-        Some(members)
+        Some((members, incomplete))
     }
 }

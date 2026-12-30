@@ -21,7 +21,7 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             return Ok(());
         }
         #[cfg(any(unix, windows))]
-        if matches!(request.command, "sync" | "device list")
+        if matches!(request.command, "sync" | "diff" | "device list")
             || request.command == "setup" && request.options.keys().any(|k| k.ends_with("-device"))
         {
             status = macaron_cli::sources::run(request)?;
@@ -59,12 +59,12 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             } else {
                 let d = &result["data"];
                 println!(
-                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，观察时间 {}",
+                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，本机检查时间 {}。来源状态 {}，上次观察时间 {}，版本 {}，范围 {}，观察会话数 {}（非实时）",
                     d["lastResult"],
                     d["lastBackupAt"],
                     d["lastRestoreAt"],
                     d["lastSyncAt"],
-                    d["checkedAt"]
+                    d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"]
                 );
             }
             return Ok(());

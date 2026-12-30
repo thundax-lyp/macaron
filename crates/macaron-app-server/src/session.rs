@@ -13,6 +13,7 @@ pub enum Scope {
 pub enum Operation {
     Handshake,
     Doctor,
+    OfflineStatus,
     ListProjects,
     Capacity,
     SelectProject,

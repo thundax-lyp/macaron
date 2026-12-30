@@ -204,7 +204,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [QRY-01](READINESS-QUERY.md#qry-01) | 离线归档项目 | 部分实现 | 受阻 | 断源读取后交叉核对项目归档、解除归档和原生线程标记，不能用恢复线程代替查阅。 |
-| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | 对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
+| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | [QRY-02-09](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-09) 已实现，macOS Local 实测漏采、补采与未授权来源隔离，正式验收待定。对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
 | [QRY-03](READINESS-QUERY.md#qry-03) | 固定版本的历史页 | 部分实现 | 受阻 | 按记录位置核对页间完整性和重复，跨版本、长内容及旧游标失效分别判定。 |
 | [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process)覆盖 macOS Local CLI 固定版读回。[QRY-04-05 共同记录](evidence/QRY-04-VERIFICATION.md#comparison-delivery)已开发验证同来源多版逐版交付、共同范围、未知时分列及单版失权整体拒绝。仍需比较授权清单、工具实际交付、模型首个请求和中途撤权结果。 |
 
@@ -236,7 +236,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 已实现 | 受阻 | [MNT-01-01、MNT-01-02 第 7 轮](evidence/MNT-01-VERIFICATION.md#mnt-rpc-20261230)覆盖 macOS 无存储 CLI 与配置 RPC，核实握手及列表调用，真实权限和条件发布无法安全确认时报告未知。两项均已实现、已有实测，未正式验收。Linux、非空原生样本和实际只读后端待补证。 |
-| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。仍需以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
+| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。[双确认复验](evidence/MNT-02-VERIFICATION.md#diff-pair)核实取消或暂缓发布保留原摘要，单独取消阅读仍记录成功发布。[MNT-02-04 逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local)已在 macOS Local 开发验证 CLI 与 RPC 的新增、未变、修改、缺失、权限过滤及只读性。[来源变更复验](evidence/MNT-02-VERIFICATION.md#diff-recheck)覆盖排除设备与切换采集来源。[单端续写](evidence/MNT-02-VERIFICATION.md#diff-echo)在单向接收和双向汇合后均核实回传原文，缺少分叉依据时显示未知。[来源端或接收端新增其他项目](evidence/MNT-02-VERIFICATION.md#diff-multi)后差异一致，串行回归和进程回收复验通过，整合后八项回归经[摘要、发布与批次日志故障复验](evidence/MNT-02-VERIFICATION.md#diff-recent)全部通过。[MNT-02-05](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) 和 [MNT-02-06](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) 已实现，macOS Local 断源查询、来源版本更新、授权隔离及[RPC 服务端出站限制与计数](evidence/MNT-02-VERIFICATION.md#mnt-status-rpc-20261231)已有实测，[最近任务与来源观察相互隔离](evidence/MNT-02-VERIFICATION.md#mnt-offline-134)已复核。未正式验收，Linux 和同版分类仍待验证。 |
 | [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 已实现 | 待验证 | [MNT-03-01、MNT-03-02 开发验证](evidence/MNT-03-VERIFICATION.md#local-repair)覆盖本机登记、取消、重绑与分叉拒绝。[第二轮](evidence/MNT-03-VERIFICATION.md#local-repair-2)补测临时文件残留和写后失联。[第三轮](evidence/MNT-03-VERIFICATION.md#local-repair-3)核对含图归档、正式及独立包交接、跨项目复制标记和活动响应。[第四轮](evidence/MNT-03-VERIFICATION.md#local-repair-4)补测交接列表迟到冲突。Linux 与真实并发窗口未验。 |
 | [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 部分实现 | 受阻 | [MNT-04-01](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) 已实现，macOS Local 容量 RPC 与同步锁共存已有实测，正式验收未判定。Linux 待验证，MNT-04-02 超限保护尚待核实。 |
 

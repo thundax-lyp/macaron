@@ -431,7 +431,7 @@ fn project_plan() {
     assert!(files(&a.store) == before);
 }
 
-// Only restoration receipts and confirmation epochs may change. Compare
+// Only restoration receipts and confirmation epochs are omitted. Compare
 // all other Macaron state, including the complete local identity store.
 pub(crate) fn target_state(
     machine: &Machine,
@@ -481,6 +481,35 @@ pub(crate) fn macaron_state(
     state
 }
 
+// Fresh destination, first formal restore. Pin the whole receipt, including
+// the absence of unrelated success times, before comparing the entire tree.
+pub(crate) fn expect_restore(
+    m: &Machine,
+    expected: &mut std::collections::BTreeMap<PathBuf, ObjectRef>,
+    success_since: Option<i64>,
+    pending: Value,
+) {
+    let dir = m.home.join(".macaron");
+    let setup: Value = serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
+    let path = dir.join(format!(
+        "recent-{}-{}.json",
+        text(&setup["device"]),
+        text(&setup["dataset"])
+    ));
+    let raw = fs::read(&path).unwrap();
+    let record: Value = serde_json::from_slice(&raw).unwrap();
+    let at = success_since.map(|start| {
+        let t = record["lastRestoreAt"].as_i64().unwrap();
+        assert!((start..=chrono::Utc::now().timestamp_millis()).contains(&t));
+        t
+    });
+    let wanted = json!({"device":setup["device"],"dataset":setup["dataset"],
+        "lastBackupAt":null,"lastSyncAt":null,"lastRestoreAt":at,
+        "latest":["restore",at.is_some(),pending]});
+    assert_eq!(raw, serde_json::to_vec(&wanted).unwrap());
+    expected.insert(path, ObjectRef::seal(&raw));
+}
+
 // All three hosts: 100 published, 99 prepared, one divergent continuation,
 // 21 independent local additions. Verify the target through fresh RPC sessions.
 #[test]
@@ -517,7 +546,7 @@ fn project_hundred() {
         "bind",
     );
     let state = || target_state(&b, text(&joined["repository"]));
-    let original = state();
+    let mut original = state();
     let before = files(&a.store);
     let args = [
         "restore",
@@ -536,6 +565,7 @@ fn project_hundred() {
     };
     fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let initial = apply(1);
+    expect_restore(&b, &mut original, None, Value::Null);
     assert!(state() == original);
     let rows = initial["results"].as_array().unwrap();
     assert_eq!(rows.len(), 100);
@@ -608,6 +638,11 @@ fn project_hundred() {
     };
     let result = apply(1);
     check_handoff(&result);
+    let paused = rows
+        .iter()
+        .find(|r| r["targetThreadId"] == *diverged)
+        .unwrap();
+    expect_restore(&b, &mut original, None, json!([paused["threadId"]]));
     assert!(state() == original);
     assert_eq!(result["data"]["snapshotId"], backup["data"]["snapshotId"]);
     let added: Vec<_> = result["results"]

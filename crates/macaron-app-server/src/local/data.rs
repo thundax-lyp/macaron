@@ -277,7 +277,7 @@ impl DataServer {
                     && (op == Operation::ReadHistory
                         || matches!(
                             method,
-                            "Batch" | "Sources" | "SyncPreview" | "RestoreCandidates"
+                            "Batch" | "Sources" | "SyncPreview" | "SyncDiff" | "RestoreCandidates"
                         ))
                 {
                     let mode = if matches!(method, "Batch" | "Sources") {
@@ -359,7 +359,42 @@ impl DataServer {
                     })
                     .filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= 65536 - 80));
                 }
-                if matches!(method, "SyncPreview" | "RestoreCandidates") {
+                if matches!(method, "SyncPreview" | "SyncDiff" | "RestoreCandidates") {
+                    if method == "SyncDiff" {
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                        struct Diff {
+                            project: String,
+                            #[serde(default, deserialize_with = "explicit_list")]
+                            source_device_ids: Option<Vec<String>>,
+                            limit: Option<usize>,
+                            cursor: Option<String>,
+                        }
+                        let p: Diff = serde_json::from_str(msg.params.get()).ok()?;
+                        if p.project != self.project
+                            || p.source_device_ids
+                                .iter()
+                                .flatten()
+                                .any(|id| !macaron_core::sync::sources::valid_device_id(id))
+                        {
+                            return None;
+                        }
+                        let ids = p
+                            .source_device_ids
+                            .as_ref()
+                            .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+                        let v = macaron_core::sync::sources::diff(
+                            &dir,
+                            &self.local.source,
+                            &self.project,
+                            ids.as_deref(),
+                            p.limit.unwrap_or(20),
+                            p.cursor.as_deref(),
+                            || self.local.client().ok(),
+                        )?;
+                        let frame = json!({"jsonrpc":"2.0","id":msg.id,"result":v});
+                        return (serde_json::to_vec(&frame).ok()?.len() < 65536).then_some(v);
+                    }
                     let (p, fixed) = match serde_json::from_str::<Preview>(msg.params.get()) {
                         Ok(p) => (p, None),
                         Err(_) if method == "RestoreCandidates" => {
@@ -710,7 +745,7 @@ impl DataServer {
             }
             "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
             _ if matches!(self.access, Access::Sync) => return None,
-            "SyncPreview" if ready && matches!(self.access, Access::SyncPreview) => {
+            "SyncPreview" | "SyncDiff" if ready && matches!(self.access, Access::SyncPreview) => {
                 Operation::RunTask
             }
             "Sources" if ready && matches!(self.access, Access::Sources) => Operation::RunTask,
