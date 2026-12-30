@@ -58,6 +58,10 @@ pub struct Export<'a> {
     pub output: &'a Path,
     pub representation: &'a str,
 }
+pub const PACKAGE_LIMIT: u64 = 4 * 1024 * 1024;
+pub fn oversized(size: usize) -> Option<Value> {
+    (size as u64 > PACKAGE_LIMIT).then(|| json!({"success":false,"error":format!("独立包 --output 超过单文件上限 {PACKAGE_LIMIT} 字节，请缩小范围后重试。")}))
+}
 impl Export<'_> {
     pub fn review(
         &self,
@@ -118,15 +122,18 @@ impl Export<'_> {
             objects,
         };
         let bytes = package.encode()?;
-        let mut data = inspect(&bytes)?.report;
         let choice = if publication == Publication::Original {
             "original"
         } else {
             "mask"
         };
-        if choice != representation || bytes.len() > 4 * 1024 * 1024 {
+        if choice != representation {
             return None;
         }
+        if let Some(error) = oversized(bytes.len()) {
+            return Some((error, None));
+        }
+        let mut data = inspect(&bytes)?.report;
         let parent = output.parent()?;
         let identity = fingerprint(parent).ok()?;
         let secret = key(

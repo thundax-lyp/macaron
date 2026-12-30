@@ -1127,7 +1127,13 @@ fn initial_lost_receipt() {
             &[&cmd[..], &["--confirm", &answer(&q, 0, "original")]].concat(),
             1,
         );
-        assert_eq!(latest_version(&store, &a)["snapshot"], snap);
+        // Local stages the completion marker before CAS. A collision must
+        // preserve both the published snapshot and the foreign marker.
+        assert_ne!(saved["data"]["snapshotId"], snap);
+        assert_eq!(
+            latest_version(&store, &a)["snapshot"],
+            saved["data"]["snapshotId"]
+        );
         assert_eq!(store.get(&key).unwrap(), b"collision");
         assert_eq!(
             fs::read(path).unwrap(),
@@ -3100,6 +3106,11 @@ fn sync_increment_behind() {
 fn sync_increment_fork() {
     incremental("fork")
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_before_publish() {
+    incremental("target")
+}
 fn incremental(case: &str) {
     #[track_caller]
     fn publish_sync(m: &Machine, cmd: &[&str]) {
@@ -3278,6 +3289,37 @@ fn incremental(case: &str) {
 
     allow(&a, &b);
 
+    if case == "target" {
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let two = inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]);
+        let b2 = receive(&b, &bc);
+        assert_ne!(b1, b2);
+        append(&b, &bp, &b2, "B_ONE");
+        publish_sync(&b, &bc);
+        retry(&b, &bc);
+        let three = inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE", "B_ONE"]);
+        assert!(two.starts_with(&prefix) && three.starts_with(&two));
+        let a3 = receive(&a, &ac);
+        append(&a, &ap, &a3, "A_TWO");
+        publish_sync(&a, &ac);
+        retry(&a, &ac);
+        for (m, id, count) in [(&a, &a3, 3), (&b, &b2, 2)] {
+            let row = common_rows(m).pop().unwrap().2;
+            assert_eq!(row[4][1], *id);
+            assert_eq!(row[7], count);
+        }
+        let expected = ["SCOPE_TEST", "A_MORE", "B_ONE", "A_TWO"];
+        let four = inspect(&a, &ap, &left, &expected);
+        assert!(four.starts_with(&three));
+        let b4 = receive(&b, &bc);
+        assert_ne!(b2, b4);
+        publish_sync(&b, &bc);
+        retry(&a, &ac);
+        retry(&b, &bc);
+        assert!(inspect(&b, &bp, &right, &expected) == four);
+        return;
+    }
     if case == "fork" {
         append(&a, &ap, &first, "A_MORE");
         publish_sync(&a, &ac);

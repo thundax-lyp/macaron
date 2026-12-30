@@ -688,3 +688,23 @@ SYN-02-04 部分实现、已有实测，正式验收未判定。限合成文本�
 - crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored initial::sync_increment`，5 通过、0 失败，123 过滤，46.39 秒。初审版本其余 26 项及 recent:: 2 项的源码、生产逻辑和依赖未变，沿用上轮结果。
 - 每次重试、过期确认、分叉拒绝、缺 ready 拒绝与归还 ready 后复用，均独立比较宿主列表和所有 .created 路径到 UUID 的完整映射，前后相同。拒绝结果无 prepared 成功或新增目标。恢复时仅原 ID 的 handed 恢复。
 - B → A 接收后在 A 发送第 3 轮，捕获本机模拟端点收到的 5 条用户与助手消息。A → B 接收并重试后断开存储，在 B 发送探针，收到 7 条。两次从首条合成消息起角色严格交替，用户消息逐位等于原始轮、B 追加、A 追加，第二次末尾仅多一个探针。未将模型回文作为交接证据。状态和未验范围沿用上轮。
+
+<a id="increment-pr140"></a>
+
+### 2026-12-31 TEST-16 整合 #139 与交接后先续聊
+
+#### 版本与验证条件
+
+[PR #140](https://github.com/thundax-lyp/macaron/pull/140) 首次独审覆盖 main `9f641755b2c9695f4efa6a4ddaed46e7295db303` 与 HEAD `5fca3e7177a679e7687af36bb4151ccca42ea163`。复用[上轮环境](#increment-handoff)。按本次 main 整合，保留 #139 发布前标记检查与 MNT-04 证据。下列构建以 `git rev-parse HEAD:crates` 可核的源码树标识。所有专项在 crates/ 设置 LA03_CODEX 和 RUST_TEST_THREADS=1，命令为 `cargo test --locked -p macaron-cli --test projects -- --ignored` 加所列过滤条件。根目录基础检查为 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust`。
+
+#### 整合初测与返修
+
+- 自动合并的 crates 树 `90b406075689ac8cb5c1e437e03ff269890d6b7c`。Rust 检查、构建和串行回归成功，顶层 291 通过，144 忽略，6 组零测试，重开子进程及 precommit 各 1 通过。联合专项 33 通过、1 失败、95 过滤，310.15 秒，退出 101。initial_lost_receipt 仍预期冲突后已切换引用，实际仍指向旧快照。按 #139 的先标记再 CAS 顺序修正断言。分别从 Backup 与 Sync 注入冲突，独立读回旧快照、冲突内容和最近任务失败摘要，原成功时间不前进。保留原有丢回执重放断言。
+- [GitHub Codex P2](https://github.com/thundax-lyp/macaron/pull/140#discussion_r5101131232) 在相同生产树增加 `--exact initial::sync_increment_before_publish`，1 失败、129 过滤，首次交接后先续聊，发布返回 dependencyReview。原生投影现在仅在有严格续写计划时允许同一已交接目标继续写入。核对来源轮数之后的完整业务轮与原文，按实际接收长度记录消费位置。未增加中断后多成员恢复。
+- 修复后 `--exact initial::initial_lost_receipt initial::sync_increment_before_publish initial::sync_increment_fork` 3 通过、127 过滤，20.02 秒。A 先发布第 2 轮，B 在新目标续写第 3 轮再发布，A 在新目标续写第 4 轮再发布。两次独立读取共同记录，目标 ID 对应本次交接，B 仅消费 2 轮、A 仅消费 3 轮。B 最终接收第 4 轮，重试后四轮事件与 A 逐条一致，旧前缀保留，目标和创建回执均不增加。分叉时仍拒绝新建和发布。
+
+#### 最终复验
+
+- `crates` 树 `d01b56f703fd78d20af9017c9897885e15c0c842`。四项基础检查退出 0，Rust 三项 01:44:08–01:45:28 CST，顶层 291 通过，0 失败，145 忽略，6 组零测试，publication::reopen 子进程和 precommit 各 1 通过。
+- 两轮联合专项过滤条件相同，`initial:: recent:: scope::quota_preserves_published_batch divergence::exchange_preserves_local_main project_plan::project_plan restart::restart restart::retry_pinned_version_after_publication`。01:44:09–01:49:56 CST，35 通过、0 失败、95 过滤，346.76 秒，退出 0。覆盖原轮次双向实际输入、同版补回、零轮创建回执、分叉和中断保护，并核对限额失败保留已发布批次。未统计宿主启动数、首帧和跨机性能。
+- 相对 main，生产 714 行、测试 524 行，合计 1238，比估算多 118 行。增加主线适配、发布前追加核验及独立读回。SYN-02-04 仍为部分实现、已有实测，正式验收未判定。[未覆盖范围](#increment-handoff)不变。

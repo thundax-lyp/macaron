@@ -191,14 +191,30 @@ impl Selection<'_> {
         let formal = !options.dry && options.archive.is_none() && options.check.is_none();
         let local = std::cell::Cell::new(false);
         let publication = options.publication.unwrap_or(&local);
-        let report = self.run_locked(
+        let notice = crate::local::Notice::default();
+        let mut report = self.run_locked(
             connect,
             answer,
             redaction,
             (bound, allow_reading),
             options,
-            (&guard, publication),
+            (&guard, publication, notice.clone()),
         );
+        if let Some(reason) = notice.reason.get() {
+            let r = report.get_or_insert_with(|| json!({"success":false}));
+            let prior = r["error"].as_str().unwrap_or("");
+            let next = if r["data"]["publicationStatus"] == "unknown" {
+                "请先释放空间并核对原批次，禁止直接重试。"
+            } else {
+                "请先核对发布记录，确认未发布后释放空间或缩小范围再重试。"
+            };
+            r["error"] = json!(format!("{reason}{prior}{next}"));
+        }
+        if formal {
+            if let (Some(r), Some(limits)) = (&mut report, notice.limits.get()) {
+                r["data"]["storageLimits"] = limits.clone();
+            }
+        }
         // A second answer can decline reading while publication still runs.
         if !formal
             || (!publication.get()
@@ -228,7 +244,7 @@ impl Selection<'_> {
             dry,
             ..
         }: ProjectOptions,
-        (guard, started): (&std::fs::File, &std::cell::Cell<bool>),
+        (guard, started, notice): (&std::fs::File, &std::cell::Cell<bool>, crate::local::Notice),
     ) -> Option<Value> {
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
@@ -297,6 +313,11 @@ impl Selection<'_> {
         };
         let marker_lock = writer.try_clone().ok()?;
         store.configured(writer, &object, &data).ok()?;
+        if git.is_none() && store.set_limits(&dir, uuid, notice).is_none() {
+            return Some(
+                json!({"success":false,"error":"无法核实 Local 仓库限额，请检查限额文件和权限。"}),
+            );
+        }
         let comparison = key(&dir, owner, false, &c)?;
         let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
         if let Some(ids) = selection {
@@ -556,7 +577,7 @@ impl Selection<'_> {
                 Err(_) => return None,
             }
         };
-        // Local CAS precedes marker creation. Only an exact journal match
+        // Only an exact journal match
         // permits filling a missing locator; never overwrite a foreign one.
         for published in missing_markers {
             current()?;
@@ -877,6 +898,11 @@ impl Selection<'_> {
                 offline::discard(&dir, sync, token);
             }
             let intent = batch(token)?;
+            if git.is_none() && !versions.is_empty() {
+                store
+                    .track_marker(&publication::marker(&intent.snapshot().to_string()))
+                    .ok()?;
+            }
             let Review::Ready(approved) = confirmation::review_at(
                 &mut store,
                 request(intent.snapshot()),
@@ -948,6 +974,11 @@ impl Selection<'_> {
                 },
             );
             if let Err(e) = publication {
+                if git.is_none() && !versions.is_empty() {
+                    if let Some(warning) = discard_failed(&mut store, &e) {
+                        return Some(warning);
+                    }
+                }
                 if residual {
                     return Some(
                         json!({"success":false,"error":crate::s3::RESIDUAL,"data":{"storage":"s3","published":false}}),
@@ -981,9 +1012,6 @@ impl Selection<'_> {
             {
                 return None;
             }
-        }
-        if changed && git.is_none() {
-            publication::complete(&mut store, &local, &name, version.as_ref()?)?;
         }
         let mut results = vec![];
         let mut total = 0usize;
@@ -1043,6 +1071,20 @@ impl Selection<'_> {
     }
 }
 
+// Never remove a locator when the CAS or its durable receipt may have succeeded.
+fn discard_failed(store: &mut Local, error: &crate::journal::Error) -> Option<Value> {
+    if matches!(
+        error,
+        crate::journal::Error::Failed | crate::journal::Error::Rejected
+    ) && store.discard_markers().is_err()
+    {
+        return Some(
+            json!({"success":false,"data":{"publicationStatus":"unknown"},"error":"未确认候选标记清理结果，请保留仓库并核对发布日志和引用，禁止直接重试。"}),
+        );
+    }
+    None
+}
+
 // Each explicitly failed pre-CAS attempt keeps its immutable seal. Follow
 // only a complete chain of verified single-version catalogs with matching
 // Failed journal records. A lost published ref never supplies this proof.
@@ -1075,6 +1117,11 @@ fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Opti
             return None;
         }
         verify(store, scope, version)?;
+        let marker = publication::marker(&version.snapshot);
+        if !matches!(store.get(&marker), Err(Storage::Missing)) {
+            publication::check_marker(store, &catalog, version)?;
+            markers.push(marker);
+        }
         markers.push(key);
         slot = format!("{CLOSED}:{}", version.snapshot);
     }
@@ -1114,4 +1161,78 @@ fn verify_binding(
         }
     }
     live.bindings().contains(binding).then_some(())
+}
+
+#[cfg(test)]
+#[test]
+fn quota_join_after_failed_cas() {
+    use crate::local::{create_dir, try_directory_lock, LockMode};
+    use std::fs;
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(Uuid::new_v4().to_string());
+    create_dir(&root).unwrap();
+    let (meta, raw) = crate::local::checks::metadata(Uuid::new_v4());
+    let open = || {
+        let mut store = Local::open(&root).unwrap();
+        let lock = try_directory_lock(&root, LockMode::Exclusive).unwrap();
+        store.configured(lock, &meta, &raw).unwrap();
+        store
+    };
+    let device = "device:source";
+    let old = publication::marker("old");
+    let failed = publication::marker("failed");
+    let retry = publication::marker("retry");
+    let first = ObjectRef::seal(b"first").key();
+    let next = ObjectRef::seal(b"next").key();
+    {
+        let mut store = Local::open(&root).unwrap();
+        store.put(&meta, &raw).unwrap();
+        store.compare_exchange("repository", None, &meta).unwrap();
+        store.put(&first, b"first").unwrap();
+        store.put(&old, b"published").unwrap();
+        store.compare_exchange(device, None, &first).unwrap();
+    }
+    {
+        let mut store = open();
+        store.put(&next, b"next").unwrap();
+        for (key, body) in [(&old, b"published".as_slice()), (&failed, b"candidate")] {
+            store.track_marker(key).unwrap();
+            put_checked(&mut store, key.clone(), body).unwrap();
+        }
+        store.fill_next_write();
+        assert_eq!(
+            store.compare_exchange(device, Some(1), &next),
+            Err(Storage::Capacity)
+        );
+        assert!(discard_failed(&mut store, &crate::journal::Error::Failed).is_none());
+    }
+    {
+        let mut store = open();
+        assert_eq!(store.read_ref(device).unwrap().object, first);
+        assert_eq!(store.get(&old).unwrap(), b"published");
+        assert_eq!(store.get(&failed), Err(Storage::Missing));
+        store.track_marker(&retry).unwrap();
+        put_checked(&mut store, retry.clone(), b"complete").unwrap();
+        store.lose_next_ack();
+        assert_eq!(
+            store.compare_exchange(device, Some(1), &next),
+            Err(Storage::Unknown)
+        );
+        assert!(discard_failed(&mut store, &crate::journal::Error::Unknown).is_none());
+    }
+    {
+        let mut store = open();
+        assert_eq!(store.read_ref(device).unwrap().object, next);
+        assert_eq!(store.get(&retry).unwrap(), b"complete");
+        let joined = "device:joined";
+        store
+            .select_branch(joined.into(), &[device.into()], &[old, retry])
+            .unwrap();
+        bootstrap(&store, joined, b"intent", CLOSED).unwrap();
+        store.compare_exchange(joined, None, &next).unwrap();
+    }
+    assert_eq!(open().read_ref("device:joined").unwrap().object, next);
+    fs::remove_dir_all(root).unwrap();
 }

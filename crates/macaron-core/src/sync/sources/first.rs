@@ -199,13 +199,13 @@ impl Check<'_> {
                     v,
                     p,
                     self.field_targets.get(&m.thread).map(String::as_str),
-                    inc.is_some_and(|i| !i.receive),
+                    inc.is_some(),
                 )?;
                 if let Some(i) = inc {
                     if !i.receive && i.row[4][1] != target {
                         return None;
                     }
-                    i.normalize(p.threads.last_mut()?)?;
+                    i.normalize(p.threads.last_mut()?, m.info.turns.as_ref()?.len())?;
                 }
                 if !deps.check(self.policy.dataset(), &m.thread)?
                     || !deps.check(self.policy.dataset(), &target)?

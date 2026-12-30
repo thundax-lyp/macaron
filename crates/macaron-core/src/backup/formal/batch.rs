@@ -770,37 +770,49 @@ impl Context<'_> {
         if generation.is_none() && !retry {
             bootstrap(store, &name, &changes.first()?.prepared.intent, CLOSED).ok()?;
         }
+        let initial = if generation.is_none() {
+            let first = &changes.first()?.prepared.intent;
+
+            directory.retry_snapshot = retry.then_some(changes.first()?.snapshot);
+            let stage = Staging {
+                intent: *first,
+                retry: directory.retry_snapshot,
+                projects: changes
+                    .iter()
+                    .map(|change| {
+                        let c = &change.prepared.catalog;
+                        (c.sync_id.clone(), c.native_project.clone(), change.snapshot)
+                    })
+                    .collect(),
+            };
+            let slot = intent_slot(stage.retry);
+            let mac = self.seal(source_tag, tx.identity(), &stage)?;
+            let key = staging_key(tx.identity());
+            let raw = bytes(&(stage, mac)).ok()?;
+            store.check_stage(&key, raw.len() as u64).ok()?;
+            Some((key, raw, slot, *first))
+        } else {
+            None
+        };
         self.started.set(true);
         if missing {
             Journal::create(&journal).ok()?;
         }
         ensure_file(&journal).ok()?;
         let mut results = vec![];
+        if generation.is_some() {
+            for change in &changes {
+                store
+                    .track_marker(&publication::marker(&change.snapshot.to_string()))
+                    .ok()?;
+            }
+        }
+        let mut authenticated = false;
         let publish = |store: &mut Local| -> Option<(ObjectRef, [u8; 32])> {
-            if generation.is_none() {
-                let first = &changes.first()?.prepared.intent;
-
-                directory.retry_snapshot = retry.then_some(changes.first()?.snapshot);
-                let stage = Staging {
-                    intent: *first,
-                    retry: directory.retry_snapshot,
-                    projects: changes
-                        .iter()
-                        .map(|change| {
-                            let c = &change.prepared.catalog;
-                            (c.sync_id.clone(), c.native_project.clone(), change.snapshot)
-                        })
-                        .collect(),
-                };
-                let slot = intent_slot(stage.retry);
-                let mac = self.seal(source_tag, tx.identity(), &stage)?;
-                put_checked(
-                    store,
-                    staging_key(tx.identity()),
-                    &bytes(&(stage, mac)).ok()?,
-                )
-                .ok()?;
-                put_checked(store, slot, first).ok()?;
+            if let Some((key, raw, slot, first)) = initial {
+                put_checked(store, key, &raw).ok()?;
+                authenticated = true;
+                put_checked(store, slot, &first).ok()?;
             }
             for change in changes {
                 let (c, v) = self.stage_change(store, change, generation, &owner, &mut results)?;
@@ -838,6 +850,10 @@ impl Context<'_> {
         let commit = |begin: &mut dyn FnMut() -> std::result::Result<(), Failure>| {
             let (root, receipt) = publish(store).ok_or_else(|| Failure::Failed(String::new()))?;
             (self.valid)().ok_or_else(|| Failure::Rejected(String::new()))?;
+            if generation.is_none() {
+                let seal = bytes(&root).map_err(|_| Failure::Failed(String::new()))?;
+                store.check_first(&name, &root.key(), seal.len() as u64)?;
+            }
             begin()?;
             if generation.is_none() {
                 put_checked(
@@ -854,9 +870,12 @@ impl Context<'_> {
             Ok(receipt)
         };
         if generation.is_none() {
-            Journal::run_local_first(&journal, &tx, commit).ok()?;
-        } else {
-            Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(()))).ok()?;
+            if let Err(error) = Journal::run_local_first(&journal, &tx, commit) {
+                return first_failure(store, authenticated, error, &tx);
+            }
+        } else if let Err(error) = Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(())))
+        {
+            return discard_failed(store, &error);
         }
         let root = staged?;
         let head = store.read_ref(&name).ok()?;
@@ -961,4 +980,97 @@ pub(super) fn first_stage(store: &Local, initial: &Directory, intent: &[u8]) -> 
         found = Some(key);
     }
     found
+}
+
+fn first_failure(
+    store: &Local,
+    authenticated: bool,
+    error: crate::journal::Error,
+    tx: &Intent,
+) -> Option<Value> {
+    if store.capacity_failed() && (!authenticated || error != crate::journal::Error::Failed) {
+        return Some(
+            json!({"success":false,"data":{"publicationStatus":"unknown","batchId":tx.snapshot()},"error":"首次发布缺少可恢复的暂存证明或已进入提交阶段。保留仓库和发布日志，核对本机设备引用、批次 ID 与日志回执，禁止重发。"}),
+        );
+    }
+    None
+}
+
+#[test]
+fn quota_first_write_requires_reconciliation() {
+    use crate::journal::{Error as LogError, Point};
+    use std::fs;
+    for step in 0..3 {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string());
+        crate::local::create_dir(&root).unwrap();
+        let dir = root.join("store");
+        crate::local::create_dir(&dir).unwrap();
+        let path = root.join("journal");
+        Journal::create(&path).unwrap();
+        let task = Task {
+            action: contracts::Action::Backup,
+            selected: vec![contracts::Item {
+                operation_id: "test".into(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId("thread".into()),
+                    source_revision: "rev".into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let tx = Intent::new("batch", "local", "scope", &task).unwrap();
+        let key = staging_key(tx.identity());
+        let seal = Key::Named(CLOSED.into());
+        let mut store = Local::open(&dir).unwrap();
+        let error = Journal::run_local_first(&path, &tx, |begin| {
+            if step == 0 {
+                store.fill_next_write();
+            }
+            store.put(&key, b"stage")?;
+            begin()?;
+            if step == 1 {
+                store.fill_next_write();
+            }
+            store.put(&seal, b"closed")?;
+            store.fill_next_write();
+            store.compare_exchange("device", None, &key)?;
+            Ok([0; 32])
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            if step == 0 {
+                LogError::Failed
+            } else {
+                LogError::Unknown
+            }
+        );
+        let report = first_failure(&store, step != 0, error, &tx).unwrap();
+        assert_eq!(report["data"]["publicationStatus"], "unknown");
+        assert!(report["error"].as_str().unwrap().contains("禁止重发"));
+        assert_eq!(
+            Journal::inspect(&path, &tx).unwrap(),
+            Some(if step == 0 {
+                Point::Failed
+            } else {
+                Point::Intent
+            })
+        );
+        let reader = Local::open(&dir).unwrap();
+        assert_eq!(reader.read_ref("device"), Err(Storage::Missing));
+        assert_eq!(reader.get(&key).is_ok(), step > 0);
+        assert_eq!(reader.get(&seal).is_ok(), step == 2);
+        assert_eq!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".pending-"))
+                .count(),
+            0
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }

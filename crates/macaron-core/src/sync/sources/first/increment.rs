@@ -328,7 +328,7 @@ impl Increment {
         }
         Some(())
     }
-    pub(super) fn normalize(&self, h: &mut History) -> Option<()> {
+    pub(super) fn normalize(&self, h: &mut History, consumed: usize) -> Option<()> {
         if h.turns.len() < self.previous.len() {
             return None;
         }
@@ -337,6 +337,26 @@ impl Increment {
                 return None;
             }
             t["macaronInherited"] = json!(old.inherited);
+        }
+        // The verified handoff supplies only the source prefix. Local turns
+        // written before publication must form their own complete extension.
+        if self.receive && h.turns.len() > consumed {
+            let turns = thread_info(h).ok()?.turns?;
+            let boundary = h
+                .entries
+                .get(..consumed)?
+                .iter()
+                .map(Vec::len)
+                .sum::<usize>();
+            let events = h.entries.iter().flatten().cloned().collect::<Vec<_>>();
+            if !extension(
+                turns.get(..consumed)?,
+                &turns,
+                events.get(..boundary)?,
+                &events,
+            )? {
+                return None;
+            }
         }
         Some(())
     }

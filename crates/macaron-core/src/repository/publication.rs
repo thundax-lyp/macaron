@@ -54,11 +54,11 @@ pub(crate) fn completion(
 }
 
 pub(crate) fn stage_marker(
-    store: &mut Local,
+    store: &mut dyn ObjectStore,
     c: &Catalog,
     v: &VersionRef,
     catalog: ObjectRef,
-) -> Option<()> {
+) -> Result<()> {
     let proof = Completion {
         version: v.clone(),
         generation: c.versions.len(),
@@ -66,7 +66,7 @@ pub(crate) fn stage_marker(
         sync: c.sync_id.clone(),
         native: c.native_project.clone(),
     };
-    put_checked(store, marker(&v.snapshot), &bytes(&proof).ok()?).ok()
+    put_checked(store, marker(&v.snapshot), &bytes(&proof)?)
 }
 pub(crate) fn check_marker(store: &Local, c: &Catalog, v: &VersionRef) -> Option<()> {
     let p: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;

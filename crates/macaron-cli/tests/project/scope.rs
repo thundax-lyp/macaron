@@ -653,3 +653,122 @@ mod archive;
 
 #[path = "batch_retry.rs"]
 mod batch_retry;
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn quota_preserves_published_batch() {
+    let tmp = temp();
+    let (a, mut host, project, sync) = Machine::new(&tmp.0.join("quota"));
+    let old = add(&mut host, 10, &a.root, &project);
+    let args = ["backup", "--redaction", "original"];
+    let config = a.home.join(".macaron");
+    let setup: Value =
+        serde_json::from_slice(&fs::read(config.join("setup.json")).unwrap()).unwrap();
+    let limits = config.join(format!("limits-{}.json", text(&setup["dataset"])));
+    let empty = files(&a.store);
+    fs::write(&limits, r#"{"repositoryBytes":1}"#).unwrap();
+    mode(&limits, 0o600);
+    let token = answer(&a.run(&args, 1), 0, "original");
+    let failed = a.run(&[args.as_slice(), &["--confirm", &token]].concat(), 1);
+    assert!(text(&failed["error"]).contains("仓库写入后"));
+    assert!(files(&a.store) == empty);
+    fs::remove_file(&limits).unwrap();
+    let saved = a.confirm(&args, "original");
+    assert_eq!(
+        saved["data"]["storageLimits"],
+        json!({"fileBytes":null,"repositoryBytes":null,"availableBytes":null})
+    );
+    let original = manifests(&a, &saved);
+    assert_eq!(owners(&original, &old), std::slice::from_ref(&sync));
+    let head = current(&a);
+    let export = |name: &str| {
+        let path = tmp.0.join(name);
+        let file = path.to_str().unwrap();
+        a.confirm(
+            &[
+                "backup",
+                "--thread",
+                text(&old),
+                "--snapshot",
+                text(&original[0]["snapshot"]),
+                "--output",
+                file,
+                "--redaction",
+                "original",
+            ],
+            "original",
+        );
+        a.run(&["verify", "--source", file], 0);
+        ObjectRef::seal(&fs::read(path).unwrap())
+    };
+    let digest = export("old");
+    let before = files(&a.store);
+    let next = add(&mut host, 20, &a.root, &project);
+    for (rule, reason) in [
+        (json!({"fileBytes":1}), "单文件"),
+        (
+            json!({"repositoryBytes":before.values().map(Vec::len).sum::<usize>()}),
+            "仓库写入后",
+        ),
+    ] {
+        fs::write(&limits, rule.to_string()).unwrap();
+        mode(&limits, 0o600);
+        let token = answer(&a.run(&args, 1), 0, "original");
+        let r = a.run(&[args.as_slice(), &["--confirm", &token]].concat(), 1);
+        let message = text(&r["error"]);
+        assert!(
+            message.contains(reason) && message.contains("重试"),
+            "{message}"
+        );
+        assert_ne!(r["data"]["published"], true);
+        assert_eq!(current(&a), head);
+        assert_eq!(export(reason), digest);
+        assert!(files(&a.store) == before);
+        assert_eq!(manifests(&a, &saved), original);
+    }
+    fs::remove_file(&limits).unwrap();
+    let latest = a.confirm(&args, "original");
+    let rows = manifests(&a, &latest);
+    for id in [old, next] {
+        assert_eq!(owners(&rows, &id), std::slice::from_ref(&sync));
+    }
+    let prior = current(&a);
+    rpc(
+        &mut host,
+        30,
+        "project/delete",
+        json!({"projectId":project}),
+    );
+    add(&mut host, 31, &a.root, &Value::Null);
+    fs::write(&limits, r#"{"fileBytes":1}"#).unwrap();
+    mode(&limits, 0o600);
+    let gap = a.run(&args, 1);
+    assert!(gap["data"]["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["projectId"] == sync));
+    let failed = a.run(
+        &[
+            args.as_slice(),
+            &["--confirm", &answer(&gap, 0, "original")],
+        ]
+        .concat(),
+        1,
+    );
+    assert!(text(&failed["error"]).contains("单文件"));
+    assert_eq!(current(&a), prior);
+    fs::remove_file(&limits).unwrap();
+    let question = a.run(&args, 1);
+    let retried = a.run(
+        &[
+            args.as_slice(),
+            &["--confirm", &answer(&question, 0, "original")],
+        ]
+        .concat(),
+        1,
+    );
+    assert_eq!(retried["data"]["published"], true);
+    assert_eq!(current(&a).1["projects"][0], prior.1["projects"][0]);
+    assert_eq!(manifests(&a, &saved), original);
+}

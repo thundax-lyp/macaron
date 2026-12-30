@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)。
+[SYN-02-04 单方增量](SYN-02-VERIFICATION.md#evidence-syn-02-04)保留原分支失败轮次，[本轮](SYN-02-VERIFICATION.md#increment-handoff)核对双向严格续写、拒绝保护与重试去重，另见[目标与输入补证](SYN-02-VERIFICATION.md#increment-native-proof)与[整合及先续聊复验](SYN-02-VERIFICATION.md#increment-pr140)。
 
 [SYN-02-06 原生会话归档](SYN-02-VERIFICATION.md#evidence-syn-02-06) · TEST-25，macOS Local 双向归档、解档、交接关联、重试及[同批新增复验](SYN-02-VERIFICATION.md#archive-siblings)、[独立备份后解档](SYN-02-VERIFICATION.md#archive-verified-backup)及[连续四轮切换](SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](SYN-02-VERIFICATION.md#archive-main-135)。
 
@@ -159,4 +159,5 @@ macOS 原生候选包，明文单项目 CLI 子集通过，整项受阻。[ENT-0
 - [MNT-02-05 离线查看](MNT-02-VERIFICATION.md#evidence-mnt-02-05) · [MNT-02-06 观察时效](MNT-02-VERIFICATION.md#evidence-mnt-02-06) · TEST-30，macOS Local 断源、只读 RPC、授权与数据集切换。[第二轮服务端网络取证](MNT-02-VERIFICATION.md#mnt-status-rpc-20261231) · [第三轮摘要与观察隔离](MNT-02-VERIFICATION.md#mnt-offline-134)。
 - [MNT-03 本机映射](MNT-03-VERIFICATION.md#local-repair) · TEST-14，MNT-03-01、MNT-03-02，macOS 无备份登记、重绑和分叉保护。 [第二轮](MNT-03-VERIFICATION.md#local-repair-2)核对凭据暂存及写后失联。 [第三轮](MNT-03-VERIFICATION.md#local-repair-3)覆盖既有交接、依赖和冲突保护。 [第四轮](MNT-03-VERIFICATION.md#local-repair-4)补测交接列表冲突。
 - [MNT-04-01 分开查看本地与仓库用量及统计依据](MNT-04-VERIFICATION.md#evidence-mnt-04-01) · TEST-36，macOS Local 容量 RPC 对账、不可读与重叠保护及[同步锁复验](MNT-04-VERIFICATION.md#capacity-lock)。
+- [MNT-04-02 文件或仓库超限后仍能打开上次有效版本](MNT-04-VERIFICATION.md#evidence-mnt-04-02) · TEST-36，macOS Local 限额边界、独立包部分写入、竞写、旧版读回和[首次提交复验](MNT-04-VERIFICATION.md#quota-recheck)。另见[失败标记清理与新设备接入](MNT-04-VERIFICATION.md#quota-join)。
 - [AUT-01 宿主部署结果](AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验) · AUT-01-01～03 客户端适配和编译面板模拟通过，真实宿主验收受阻。
