@@ -117,7 +117,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [MNT-02-05](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local CLI、独立授权 RPC | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [断源重启](#mnt-offline-20261231) | Linux 待测，未正式验收 |
+| [MNT-02-05](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local CLI、独立授权 RPC | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [断源重启](#mnt-offline-20261231)、[服务端网络取证](#mnt-status-rpc-20261231) | Linux 待测，未正式验收 |
 
 <a id="mnt-offline-20261231"></a>
 
@@ -137,7 +137,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [MNT-02-06](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local，正式同步所选来源项目 | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [新旧观察](#mnt-observation-20261231) | Linux 待测，未正式验收 |
+| [MNT-02-06](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) | [旧 MNT-02-01](../READINESS-MAINTENANCE.md#old-mnt-02-01) | macOS Local，正式同步所选来源项目 | 已实现 | 已有实测 | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) [新旧观察](#mnt-observation-20261231)、[断源复验](#mnt-status-rpc-20261231) | Linux 待测，未正式验收 |
 
 <a id="mnt-observation-20261231"></a>
 
@@ -156,3 +156,22 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 - crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- initial::offline_status --ignored --exact`。基础断源、加入禁网与真实切换、扩至无记录断源和授权持锁三次各通过 1，过滤 116。
 - 根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust` 通过。`RUST_TEST_THREADS=1 pnpm test:rust` 开发回归和最终复跑各通过 284、失败 0、忽略 132。嵌套 publication::reopen 不重复计数。CLI main、Web 库与四个 doc 目标零测试，precommit 搜索边界各另通过 1。
 - `pnpm test:extended initial::offline_status initial::initial_roundtrip recent::latest_formal_result_survives_restart recent::project_restore_pending initial::initial_partial_retry` 通过 5，失败 0，受阻 0。此处只核对 macOS Local 开发范围。
+
+<a id="mnt-status-rpc-20261231"></a>
+
+### 2026-12-31 第二轮 TEST-30 独立核对 RPC 服务端出站访问
+
+**版本与范围。** 首轮 e893df60bcc347f4cb419c4b709eec6ac95b964a 的代理计数和禁网沙箱只覆盖 CLI，缺少对 RPC 服务进程的独立约束。第二轮沿用首轮环境和正式入口，只修改[测试](../../../crates/macaron-cli/tests/sync/initial.rs)与文档。相对首轮的 `git diff e893df6 -- crates` SHA-256 为 f5ed59065eedbb81128585c69f50cb38bde1aa0a01e38373eec8825ca41a0253，相对 a9c119ab4133a484bdd94c533615859e57472643 为 d1ee53a6363a4a2e17487983676d21403d83ced2d86a1df8c468cb3575480e5b。独立服务进程、私有通道和出站对照使累计非空新增行变为生产 186、测试 284，按独立授权与补证范围调整。
+
+**MNT-02-05。** 移走共享仓库后，父进程对每次查询创建独立的计数端口和禁止端口。在 macOS 用 sandbox-exec 启动当前测试程序的 `--exact initial::offline_status --ignored` 子进程。只向子进程传入 MNT_STATUS_CONTROL 作为禁止端口，六个代理变量指向计数端口。沙箱拒绝文件写入及主动出站，唯一出站例外为本轮环回计数端口。子进程先验证连接禁止端口得到 PermissionDenied，再成功连接计数端口一次。父进程消费这一次正对照。受信子进程通过私有 Unix 套接字交付动态地址和令牌。父进程主动连接，执行 Initialize 和 Status，断开后等待服务进程成功退出，再检查计数端口没有新连接，并独立读回 .macaron 全部文件路径及内容摘要。
+
+| 断源状态 | 独立服务进程 | 禁止端口拒绝 | 计数端口正对照 | 查询新增连接 | 配置与观察逐次读回 |
+| --- | --- | --- | --- | --- | --- |
+| 无观察 | 连续 2 次 | 2/2 | 2/2 | 0、0 | 均不变 |
+| 有旧观察 | 连续 2 次 | 2/2 | 2/2 | 0、0 | 均不变 |
+
+两组均只使用必要的环回 RPC，服务端无对外请求发出。计数针对唯一放行端口，其他出站由沙箱禁止，未统计被内核拒绝的系统调用次数。**MNT-02-06** 同轮复核无观察的八项数量均为 null，旧观察为 stale、版本与原观察时间不变、检查时间单列、total 为 1 且 synced 未知。切换、撤权、损坏降级和新版本 total 为 2 的断言一并复跑。两项维持已实现、已有实测，正式验收未判定，范围仍限 macOS Local。
+
+**执行记录。** 在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- initial::offline_status --ignored --exact`。首次 1 失败，父进程提前关闭输出管道，子进程退出时 Broken pipe。延长管道生命周期后 1 通过。改为独立私有套接字交付并丢弃子进程标准输出后 1 通过。每次过滤 116。四个受限服务进程由父用例启动，不另计独立用例。
+
+根目录 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 通过。默认 284 通过、0 失败、132 忽略，CLI main、Web 库及四个 doc 目标零测试，precommit 另通过 1。执行 `pnpm test:extended initial::offline_status initial::initial_roundtrip recent::latest_formal_result_survives_restart recent::project_restore_pending initial::initial_partial_retry`，5 通过、0 失败、0 受阻。Debug 与 Release CLI 摘要与第一轮一致。

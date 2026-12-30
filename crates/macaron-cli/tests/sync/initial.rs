@@ -1888,9 +1888,103 @@ fn request(w: &mut Wire, method: &str) -> Value {
     serde_json::from_str(&line).unwrap()
 }
 
+fn set_proxy(command: &mut Command, proxy: &str) {
+    for key in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        command.env(key, proxy);
+    }
+}
+
+// Only the parent makes the RPC connection. The server may initiate connections
+// solely to the parent's counting socket. Pass the token over a private socket pair.
+#[cfg(target_os = "macos")]
+fn sandbox_status(m: &Machine) -> Wire {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        os::{fd::OwnedFd, unix::net::UnixStream},
+    };
+    let (parent, client) = UnixStream::pair().unwrap();
+    let counter = TcpListener::bind("127.0.0.1:0").unwrap();
+    counter.set_nonblocking(true).unwrap();
+    let blocked = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = counter.local_addr().unwrap();
+    let profile = format!(
+        r#"(version 1)(allow default)(deny file-write*)(deny network-outbound)(allow network-outbound (remote ip "localhost:{}"))"#,
+        addr.port()
+    );
+    let mut command = m.command("/usr/bin/sandbox-exec");
+    set_proxy(&mut command, &format!("http://{addr}"));
+    let mut child = command
+        .args(["-p", &profile])
+        .arg(env::current_exe().unwrap())
+        .args(["--exact", "initial::offline_status", "--ignored"])
+        .env(
+            "MNT_STATUS_CONTROL",
+            blocked.local_addr().unwrap().to_string(),
+        )
+        .stdin(OwnedFd::from(client))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(parent).read_line(&mut line).unwrap();
+    let (endpoint, key) = line.trim().split_once(' ').unwrap();
+    // Drain exactly the positive control before Initialize.
+    drop(counter.accept().unwrap());
+    let mut wire = Wire::connect(endpoint.parse().unwrap(), key.into(), "", move || {
+        assert!(child.wait().unwrap().success());
+        assert_eq!(
+            counter.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    });
+    wire.init();
+    wire
+}
+
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn offline_status() {
+    #[cfg(target_os = "macos")]
+    if let Ok(blocked) = env::var("MNT_STATUS_CONTROL") {
+        use macaron_app_server::local::{Local, Server};
+        use std::net::TcpStream;
+        assert_eq!(
+            TcpStream::connect(blocked).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        drop(
+            TcpStream::connect(
+                env::var("HTTP_PROXY")
+                    .unwrap()
+                    .strip_prefix("http://")
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        let local = Local {
+            home: env::var_os("HOME").unwrap().into(),
+            source: env::var_os("CODEX_HOME").unwrap().into(),
+            program: PathBuf::new(),
+            target: PathBuf::new(),
+        };
+        let (service, addr, key) = Server::bind_status(local, Default::default()).unwrap();
+        use std::{
+            io::Write,
+            os::{fd::AsFd, unix::net::UnixStream},
+        };
+        let mut private = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
+        writeln!(private, "{addr} {key}").unwrap();
+        service.serve_one().unwrap();
+        return;
+    }
     let tmp = Temp(rpc_temp());
     let (a, mut source, project, sync) = Machine::new(&tmp.0.join("a"));
     scope::add(&mut source, 10, &a.root, &project);
@@ -1943,25 +2037,20 @@ fn offline_status() {
         let proxy = format!("http://{}", listener.local_addr().unwrap());
         for _ in 0..2 {
             let mut command = b.command(binary());
-            for key in [
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
-                "ALL_PROXY",
-                "http_proxy",
-                "https_proxy",
-                "all_proxy",
-            ] {
-                command.env(key, &proxy);
-            }
+            set_proxy(&mut command, &proxy);
             let out = command
                 .args(["status", "--offline", "--json"])
                 .output()
                 .unwrap();
             assert!(out.status.success());
             let cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+            #[cfg(target_os = "macos")]
+            let mut w = sandbox_status(&b);
+            #[cfg(not(target_os = "macos"))]
             let mut w = status_wire(&b, true);
             let rpc = request(&mut w, "Status");
             w.finish();
+            assert!(before == macaron_state(config(&b), false));
             assert_eq!(rpc["result"]["data"]["lastResult"]["pending"], Value::Null);
             for v in [&cli["data"], &rpc["result"]["data"]] {
                 if expected["remoteVersion"].is_null() {
