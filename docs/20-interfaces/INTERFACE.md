@@ -122,6 +122,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | Initialize | 首次传 version 数字 1，回显版本 |
 | Doctor | 空对象默认静态检查，可传布尔 probe=true 使用启动方固定的受信程序。拒绝传入路径。返回与 doctor JSON 同形的 16 项报告，目录项检查启动方 HOME，不读取配置、打开目标或消费确认。 |
 | Preview | 空对象。返回已保存配置或指定空目标的明文风险和 save、cancel 选项 |
+| Capacity | 空对象。仅查询启动方指定且与当前配置匹配的 Local 目标。observedAtUnixSeconds 为查询完成时刻，local 为当前数据集接收归档与资源，repository 为仓库可见文件。两项分别给出 scope、source、limits、bytes 和 kind。本机按文件长度实测 measured，仓库按可见地址估算 estimated。无法完整枚举的一侧返回 unknown 和 null 字节。配置或授权范围不符时拒绝请求 |
 | List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
 | Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |
 | Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。答复一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |

@@ -280,6 +280,115 @@ fn official() {
     assert_eq!(snapshot(), baseline)
 }
 
+#[cfg(unix)]
+#[test]
+fn capacity_separates_received_archive_and_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let site = Site::new();
+    let (s, a, k) = site.server("target");
+    let worker = thread::spawn(move || s.serve_one().unwrap());
+    let mut w = Wire::new(&a, &k);
+    w.init();
+    let p = w.call("Preview", json!({}));
+    assert!(w.decide(&p, "save")["result"].is_object());
+    let local = site.0.join("home/.macaron/received");
+    let repo = site.0.join("target");
+    let mut report = || w.call("Capacity", json!({}))["result"].take();
+    assert_eq!(report()["local"]["bytes"], 0);
+    assert!(!local.exists());
+    macaron_core::local::create_dir(&local).unwrap();
+    let put = |path: PathBuf, bytes: &[u8]| {
+        macaron_core::local::create_file(&path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    };
+    put(local.join("asset"), b"local");
+    put(repo.join("segment"), b"shared");
+    put(repo.join("snapshot1"), b"segment");
+    put(repo.join("snapshot2"), b"segment");
+    let snapshot = || {
+        let mut files = std::collections::BTreeMap::new();
+        for dir in [&local, &repo] {
+            for item in fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                files.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+        files
+    };
+    let before = snapshot();
+    let total: usize = before
+        .iter()
+        .filter(|(p, _)| p.starts_with(&repo))
+        .map(|(_, v)| v.len())
+        .sum();
+    let first = report();
+    assert_eq!(snapshot(), before);
+    assert_eq!(first["local"]["bytes"], 5);
+    assert_eq!(first["repository"]["bytes"], total);
+    assert_eq!(first["local"]["kind"], "measured");
+    assert_eq!(first["repository"]["kind"], "estimated");
+    assert!(first["observedAtUnixSeconds"].is_u64());
+    for key in ["local", "repository"] {
+        for field in ["scope", "source", "limits"] {
+            assert!(!first[key][field].as_str().unwrap().is_empty());
+        }
+    }
+    // A writer can keep all sync locks throughout a query and still publish.
+    {
+        use macaron_core::local::{try_directory_lock, LockMode};
+        let exclusive = |p: &std::path::Path| try_directory_lock(p, LockMode::Exclusive).unwrap();
+        let home = site.0.join("home");
+        let _home = exclusive(&home);
+        let _config = exclusive(&home.join(".macaron"));
+        let _repo = exclusive(&repo);
+        let _archive = exclusive(&local);
+        let concurrent = report();
+        assert_eq!(concurrent["repository"], first["repository"]);
+        assert_eq!(concurrent["local"], first["local"]);
+        put(local.join("another"), b"12");
+    }
+    let second = report();
+    assert_eq!(second["local"]["bytes"], 7);
+    assert_eq!(second["repository"], first["repository"]);
+    put(repo.join("extra"), b"123");
+    let third = report();
+    assert_eq!(third["repository"]["bytes"], total + 3);
+    assert_eq!(third["local"], second["local"]);
+    let before = snapshot();
+    for (path, key, other) in [
+        (repo.join("extra"), "repository", "local"),
+        (local.join("asset"), "local", "repository"),
+    ] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let partial = report();
+        assert_eq!(partial[key]["kind"], "unknown");
+        assert_eq!(partial[key].get("bytes"), Some(&Value::Null));
+        assert!(partial[key]["limits"].as_str().unwrap().contains("权限"));
+        assert_eq!(partial[other], third[other]);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(snapshot(), before);
+    fs::hard_link(repo.join("extra"), local.join("alias")).unwrap();
+    let linked = report();
+    assert_eq!(linked["local"]["kind"], "unknown");
+    assert_eq!(linked["repository"]["kind"], "unknown");
+    fs::remove_file(local.join("alias")).unwrap();
+    let home = site.0.join("home");
+    let source = site.0.join("source");
+    assert!(macaron_core::setup::capacity(&home, &source, &local).is_none());
+    assert!(macaron_core::setup::capacity(&home, &repo, &repo).is_none());
+    fs::rename(&repo, site.0.join("old")).unwrap();
+    macaron_core::local::create_dir(&repo).unwrap();
+    let replaced = report();
+    assert_eq!(replaced["repository"]["kind"], "unknown");
+    assert_eq!(replaced["local"], third["local"]);
+    drop(w);
+    worker.join().unwrap();
+}
+
 fn doctor_session(site: &Site, program: PathBuf) -> Value {
     let (server, addr, key) = Server::bind(
         Local {

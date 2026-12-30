@@ -14,6 +14,7 @@ pub enum Operation {
     Handshake,
     Doctor,
     ListProjects,
+    Capacity,
     SelectProject,
     TestStorage,
     PreviewConfig,

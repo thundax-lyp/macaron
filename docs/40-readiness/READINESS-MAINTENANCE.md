@@ -60,7 +60,7 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 待实现 | 待补证 | RPC | [TEST-36](#test-36) | 待补 | — |
+| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 已实现 | 已有实测 | RPC | [TEST-36](#test-36) | [Local 容量对账、不可读降级与同步锁复验](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) | — |
 | <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 待核实 | 待补证 | RPC | [TEST-36](#test-36) | 待补 | — |
 
 **原判定依据**　无容量统计和后端限制报告
