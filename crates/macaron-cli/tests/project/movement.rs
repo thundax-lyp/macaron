@@ -374,7 +374,7 @@ fn interrupt_move_before_device_cas() {
     let head = current(&m);
     assert_eq!(head.0, prior.0 + 1);
     let rows = manifests(&m, &saved);
-    assert_eq!(rows.len(), 2);
+    unique_live_member(&rows, &t);
     assert_eq!(owners(&rows, &t), std::slice::from_ref(&y));
     assert_eq!(owners(&rows, &u), std::slice::from_ref(&y));
     assert_eq!(m.run(&both, 0)["data"]["changed"], false);
@@ -414,9 +414,10 @@ fn sync_pair_default_move() {
     let args = [pair.as_slice(), &["--confirm", &permit]].concat();
     let saved = m.run(&args, 0);
     assert_eq!(saved["data"]["baselineAdvanced"], false);
+    lost_receipt(&m, &m.store, &saved, || m.run(&args, 0));
     assert_eq!(owners(&manifests(&m, &old), &t), std::slice::from_ref(&x));
     let rows = manifests(&m, &saved);
-    assert_eq!(rows.len(), 2);
+    unique_live_member(&rows, &t);
     for id in [&t, &u] {
         assert_eq!(owners(&rows, id), ["default"]);
     }
@@ -490,6 +491,20 @@ fn linked_move(default: bool) {
     };
     let native = &lookup(&t);
     let independent = u.as_ref().map(lookup);
+    // Empty handoff targets can be absent from thread/list. Pin all creation
+    // receipts and independently read each original ID via thread/read below.
+    let intents = files_for_intent(&dest.home);
+    let created = intents
+        .iter()
+        .filter(|(path, _)| path.extension().is_some_and(|ext| ext == "created"))
+        .map(|(_, bytes)| serde_json::from_slice::<Value>(bytes).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(created.len(), 1 + usize::from(u.is_some()));
+    assert!(created.contains(native));
+    if let Some(id) = &independent {
+        assert_ne!(id, native);
+        assert!(created.contains(id));
+    }
     assert!(native.is_string());
     rpc(
         &mut s,
@@ -500,7 +515,9 @@ fn linked_move(default: bool) {
     drop(s);
     let pair = ["sync", "--project", &x, "--project", &y];
     let saved = m.confirm(&pair, "original");
-    assert_eq!(owners(&manifests(&m, &saved), &t), std::slice::from_ref(&y));
+    let rows = manifests(&m, &saved);
+    unique_live_member(&rows, &t);
+    assert_eq!(owners(&rows, &t), std::slice::from_ref(&y));
     let restore = ["restore", "--project", &x, "--project", &y, "--map", &my];
     let decision = |r: &Value| {
         r["results"]
@@ -619,5 +636,73 @@ fn linked_move(default: bool) {
     assert!(dest.run(&peer, 1).get("confirmations").is_none());
     assert_eq!(synced["data"]["baselineAdvanced"], false);
     assert_eq!(current(&m), before);
+    assert!(files_for_intent(&dest.home) == intents);
     assert_eq!(device, text(&saved["data"]["versions"][0]["device"]));
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn reject_backup_as_move() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    add(&mut s, 2, &m.root, &a);
+    let (b, y, path) = bind(&m, &mut s, 6);
+    add(&mut s, 7, &path, &b);
+    drop(s);
+    let backup = [
+        "backup",
+        "--project",
+        &x,
+        "--project",
+        &y,
+        "--redaction",
+        "original",
+    ];
+    let permit = answer(&m.run(&backup, 1), 0, "original");
+    let apply = [backup.as_slice(), &["--confirm", &permit]].concat();
+    let saved = m.run(&apply, 0);
+    assert_eq!(saved["data"]["published"], true);
+    let before = files(&m.store);
+    let rejected = m.run(
+        &[
+            "sync",
+            "--project",
+            &x,
+            "--project",
+            &y,
+            "--confirm",
+            &permit,
+        ],
+        1,
+    );
+    assert_eq!(rejected["success"], false);
+    assert_ne!(rejected["data"]["published"], true);
+    assert_ne!(rejected["data"]["publicationStatus"], "verified");
+    assert_eq!(
+        m.run(&apply, 0)["data"]["batchId"],
+        saved["data"]["batchId"]
+    );
+    assert!(before == files(&m.store));
+}
+
+// Local has only live content revisions. Count entries, not matching projects.
+fn unique_live_member(rows: &[Value], id: &Value) {
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["skipped"], 0);
+        assert!(row.get("deletions").is_none());
+        for member in row["members"].as_array().unwrap() {
+            assert!(member.get("deleted").is_none());
+            assert!(member["content"]["length"].as_u64().unwrap() > 0);
+            assert!(member["receipt"]["length"].as_u64().unwrap() > 0);
+        }
+    }
+    let members = rows
+        .iter()
+        .flat_map(|r| r["members"].as_array().unwrap())
+        .filter(|m| &m["thread"] == id)
+        .collect::<Vec<_>>();
+    assert_eq!(members.len(), 1);
+    let m = members[0];
+    assert_eq!(m["business"].as_array().unwrap().len(), 32);
 }

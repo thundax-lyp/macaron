@@ -33,6 +33,8 @@ pub(crate) struct Batch {
     pub selection: Vec<String>,
     pub dynamic: bool,
     pub action: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub move_sync: bool,
     pub changed: Vec<VersionRef>,
     pub covered: std::collections::BTreeMap<String, String>,
     pub partial: bool,

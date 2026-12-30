@@ -425,7 +425,11 @@ impl Context<'_> {
         }
         if let Some(receipt) = recovery.receipt {
             let b = directory.batches.iter().find(|b| b.id == receipt)?;
-            if b.selection != selection || b.dynamic != all || b.action != policy {
+            if b.selection != selection
+                || b.dynamic != all
+                || b.action != policy
+                || b.move_sync != self.movement.is_some()
+            {
                 return None;
             }
             // A covered project may reuse an earlier representation. Never
@@ -806,6 +810,7 @@ impl Context<'_> {
             id: tx.snapshot().to_string(),
             dynamic: all,
             action: policy.into(),
+            move_sync: self.movement.is_some(),
             covered,
             selection,
             changed: vec![],
