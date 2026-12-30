@@ -53,6 +53,7 @@ pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) 
 }
 
 pub(super) struct Selected<'a, T> {
+    pub sync: Option<(&'a Check<'a>, &'a Path)>,
     pub histories: &'a [History],
     pub archived: Option<&'a Index>,
     pub paths: &'a [&'a str],
@@ -115,7 +116,10 @@ impl<T: Transport> Selected<'_, T> {
 }
 impl<T: Transport> Uploads for Selected<'_, T> {
     fn authorized(&self, p: &Position, path: &str) -> bool {
-        self.inherited_missing(p) || self.stamp(p, path).is_some()
+        self.sync
+            .is_some_and(|(check, _)| check.existing_image(p, path).is_some())
+            || self.inherited_missing(p)
+            || self.stamp(p, path).is_some()
     }
     fn read(
         &mut self,
@@ -124,6 +128,12 @@ impl<T: Transport> Uploads for Selected<'_, T> {
         limit: usize,
     ) -> std::result::Result<Vec<u8>, ReadFailure> {
         use ReadFailure::*;
+        if let Some((check, dir)) = self.sync {
+            if let Some(blob) = check.existing_image(p, path) {
+                (self.live)().ok_or(Denied)?;
+                return check.read_image(dir, blob, limit).ok_or(Denied);
+            }
+        }
         if self.inherited_missing(p) {
             (self.live)().ok_or(Denied)?;
             return Err(ConfirmedAbsent);

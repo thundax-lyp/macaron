@@ -1163,9 +1163,23 @@ fn initial_images() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_union() {
+    union_sample(false)
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_union_images() {
+    union_sample(true)
+}
+
+fn union_sample(images: bool) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let raw = STANDARD.decode(png).unwrap();
     let tmp = Temp(rpc_temp());
     let (a, mut ha, pa, sa) = Machine::new(&tmp.0.join("a"));
     let (b, mut hb, pb, _) = Machine::new(&tmp.0.join("b"));
+    let image = a.root.join("allowed.png");
     let mut expected = vec![];
     for (i, (m, h, p)) in [(&a, &mut ha, &pa), (&b, &mut hb, &pb)]
         .into_iter()
@@ -1173,7 +1187,19 @@ fn initial_union() {
     {
         for j in [0, 2] {
             let id = scope::add(h, 10 + j * 10, &m.root, p);
-            turn(h, 14 + j * 10, &id, &format!("T{}", i + 1 + j as usize));
+            if images && i == 0 && j == 0 {
+                fs::write(&image, &raw).unwrap();
+                mode(&image, 0o600);
+                rpc(
+                    h,
+                    14,
+                    "turn/start",
+                    json!({"threadId":id,"input":[{"type":"text","text":"T1"},{"type":"localImage","path":image}]}),
+                );
+                wait_turn(h, &id);
+            } else {
+                turn(h, 14 + j * 10, &id, &format!("T{}", i + 1 + j as usize));
+            }
             let history = rpc(
                 h,
                 15 + j * 10,
@@ -1184,7 +1210,23 @@ fn initial_union() {
         }
     }
     drop(hb);
-    a.confirm(&["sync", "--project", &sa], "original");
+    if images {
+        a.confirm(
+            &[
+                "backup",
+                "--project",
+                &sa,
+                "--redaction",
+                "original",
+                "--allow-image",
+                image.to_str().unwrap(),
+            ],
+            "original",
+        );
+        fs::remove_file(&image).unwrap();
+    } else {
+        a.confirm(&["sync", "--project", &sa], "original");
+    }
     let sb = join(&b, &a.store, &pb);
     let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
     let members = |m: &Machine| {
@@ -1210,8 +1252,54 @@ fn initial_union() {
             "save",
         );
         let cmd = ["sync", "--project", s];
+        if images && std::ptr::eq(m, &a) {
+            let before = files(&a.store);
+            let blob = before.iter().find(|(_, v)| **v == raw).unwrap().0;
+            let base = files(&config(m).join("identity"));
+            let permit = answer(&m.run(&cmd, 1), 0, "restore");
+            let attempt = [&cmd[..], &["--confirm", &permit]].concat();
+            for corrupt in [true, false] {
+                if corrupt {
+                    fs::write(blob, b"broken").unwrap();
+                } else {
+                    fs::remove_file(blob).unwrap();
+                }
+                let damaged = files(&a.store);
+                let refusal = m.run(&attempt, 1);
+                assert!(refusal["error"].is_string());
+                assert_eq!(refusal["data"]["reason"], "mediaReview");
+                assert_eq!(refusal["data"]["paused"], json!([expected[0].0]));
+                assert!(damaged == files(&a.store));
+                fs::write(blob, &raw).unwrap();
+                mode(blob, 0o600);
+            }
+            assert!(before == files(&a.store) && base == files(&config(m).join("identity")));
+            let device = list(other)["device"].clone();
+            m.confirm(&["setup", "--revoke-device", text(&device)], "save");
+            let base = files(&config(m).join("identity"));
+            m.run(&attempt, 1);
+            assert!(before == files(&a.store) && base == files(&config(m).join("identity")));
+            assert!(!fs::read_dir(config(m))
+                .unwrap()
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|s| s == "created")));
+            m.confirm(&["setup", "--authorize-device", text(&device)], "save");
+        }
         let permit = answer(&m.run(&cmd, 1), 0, "restore");
         m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+        if images && std::ptr::eq(m, &a) {
+            let permit = answer(&m.run(&cmd, 1), 0, "original");
+            let stable = files(&a.store);
+            let blob = stable.iter().find(|(_, v)| **v == raw).unwrap().0;
+            let base = files(&config(m).join("identity"));
+            fs::write(blob, b"corrupt").unwrap();
+            let damaged = files(&a.store);
+            let refusal = m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+            assert_eq!(refusal["data"]["reason"], "mediaReview");
+            assert!(files(&a.store) == damaged && base == files(&config(m).join("identity")));
+            fs::write(blob, &raw).unwrap();
+            assert!(stable == files(&a.store));
+        }
         let result = m.confirm(&cmd, "original");
         scope_fields(
             &result["data"],
@@ -1272,11 +1360,26 @@ fn initial_union() {
             let history = package.query(text(id)).unwrap();
             let records = history["records"].as_array().unwrap();
             assert_eq!(records.len(), 4);
+            if images && n == 0 {
+                assert_eq!(history["resources"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    history["resources"][0]["blob"],
+                    json!(ObjectRef::seal(&raw))
+                );
+                assert_eq!(
+                    history["resources"][0]["url"],
+                    format!("data:image/png;base64,{png}")
+                );
+            }
             for k in 0..4 {
                 let event = &records[k]["event"];
                 assert_eq!(event["turnId"], turns[k / 2]["id"]);
                 let source = &turns[k / 2]["items"][k % 2];
                 for key in ["id", "type", "content", "text"] {
+                    if images && n == 0 && k == 2 && key == "content" {
+                        assert_eq!(event["item"][key][0]["text"], source[key][0]["text"]);
+                        continue;
+                    }
                     assert!(event["item"][key] == source[key], "item mismatch {k} {key}");
                 }
             }
@@ -1326,7 +1429,14 @@ fn initial_union() {
     turn(&mut ha, 90, &expected[0].0, "LOCAL_NEW_TURN");
     drop(ha);
     let paused = a.run(&["sync", "--project", &sa], 1);
-    assert_eq!(paused["data"]["reason"], "noCommonVersion");
+    assert_eq!(
+        paused["data"]["reason"],
+        if images {
+            "mediaReview"
+        } else {
+            "noCommonVersion"
+        }
+    );
     assert!(stable == files(&a.store) && base == files(&config(&a).join("identity")));
     let read = rpc(
         &mut a.start(),
@@ -1391,6 +1501,15 @@ fn initial_union() {
                     inherited[2 * n + 1]["content"][0]["text"],
                     turns[n]["items"][1]["text"]
                 );
+            }
+            if images && row["threadId"] == expected[0].0 {
+                assert_eq!(
+                    inherited[2]["content"][1]["image_url"],
+                    format!("data:image/png;base64,{png}")
+                );
+                assert_eq!(request["input"].to_string().matches(png).count(), 1);
+            } else {
+                assert!(!request["input"].to_string().contains(png));
             }
             assert_eq!(inherited[4]["content"][0]["text"], "UNION_PROBE");
         }

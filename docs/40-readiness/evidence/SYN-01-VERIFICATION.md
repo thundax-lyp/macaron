@@ -6,7 +6,7 @@
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据 | 缺口 |
 |---|---|---|---|---|
-| [SYN-01-05](../READINESS-SYNC.md#syn-01-05) | macOS Local 明文 | 受阻 | [TEST-17 首次汇合](#union-local)开发验证，双方各四条 | 双机与跨平台验收待执行 |
+| [SYN-01-05](../READINESS-SYNC.md#syn-01-05) | macOS Local 明文 | 受阻 | [TEST-17 首次汇合](#union-local)开发验证，双方各四条，含[原图回流](#union-images) | 双机与跨平台验收待执行 |
 | <a id="sample-syn-01-01"></a>SYN-01-01 | macOS Local 明文 | 受阻 | [正式同步来源范围](#result-sources)。[PR 返修](#pr92-scope)。[整合复验](#qry-integration)。[同版原文与独立接收对照](#same-version)。[首轮](#join-probe)验证加入前置条件，[第二轮](#first-local)覆盖五种组合及[接收重试](#receive-retry) | 仅开发层，待正式验收 |
 | [SYN-01-02](../../10-requirements/REQ-SYNC.md#syn-01-02) | macOS Local | 受阻 | [授权图片与断源重开](#receive-images) | 双机与真实模型待验 |
 | <a id="sample-syn-01-03"></a>SYN-01-03 | macOS Local 明文 | 受阻 | [同版原文与独立接收对照](#same-version)。[删除后引入](#first-local)，两端核对 | 待跨平台正式验收 |
@@ -257,3 +257,18 @@ pnpm check:repo 初次发现遗留的 Git 忽略目录 packages/macaron-app，�
 - 移走共享库，分别为 A 接收的 T2、T4 和 B 接收的 T1、T3 重启官方宿主。按目标 ID 执行 thread/resume，核对返回 ID 和本机项目，追加探针。四次独立读取发往隔离回环端点的请求，源首轮标记起均为用户、助手、用户、助手、探针五条消息，逐轮角色及文本与源端读回一致，第二轮各自的唯一标记匹配。仅验证宿主请求，未用模拟回答证明真实模型交付。未观测宿主启动总数、首帧耗时及超时率。
 
 补证后 pnpm check:rust、pnpm build:rust 通过。RUST_TEST_THREADS=1 pnpm test:rust 在 15:13:16–15:14:52 CST 一次通过，96 秒，276 通过、0 失败、123 忽略、6 个零测试目标，提交前专项另 1 通过。
+
+#### <a id="union-images"></a>2026-12-30 原图回流与保护
+
+静态复审 9eaa4e1 确认首次自审两项已补，另发现带图成员因无普通摘要而无法回流。按 [SYN-01-05](../../10-requirements/REQ-SYNC.md#syn-01-05) 和 [TEST-17](../READINESS-SYNC.md#test-17) 续验。基线 0e0e66eda467151554d2f0bb197a128548630587，git diff 0e0e66e -- crates 的 SHA-256 为 `6230d1fd75faf2299ce183bf24c8c4f1908c54f2ccd4eedb3993b9c4d360ab0a`。生产新增 260 行，测试新增 357 行，合计 617 行。获准增加的 37 行测试覆盖原图和拒绝条件。沿用前述 macOS Local、独立构建目录、原生程序与临时 CODEX_HOME。全程 RUST_TEST_THREADS=1。
+
+A 用 backup --allow-image 只授权 T1 第二轮的一张合成 PNG，发布后移除本机文件。回流核验原发布版本、当前版本、原生历史、对端逐轮继承来源、图片所在位置和实际字节。原有会话不重新接收。发布并集时仅按核实的位置、原定位串和内容摘要取既有对象，未给本机路径增加读取权限。普通备份不带同步校验上下文。
+
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects initial_union_images -- --ignored`。每轮 1 项，CST 15:26:47–15:28:11 三次失败，前两次修正导出资源与文本分开读回以及撤权更新身份状态的测试假设，第三次未取得确认。15:28:52–15:31:15 三次失败，前两次定位单项目发布仍报“同步需要完整原文。”，接入单项目后纠正 A 的导出资源比较。15:31:25–15:31:50 加 --nocapture 首次通过，发现对象失败仅返回通用错误。15:32:59–15:33:41 增加错误定位及发布前损坏断言后 1 通过、0 失败、109 过滤。跨版本从首次探针至首次通过含开发时间 303 秒，最终版本单次含构建 42 秒，测试程序 22.20 秒。无逐次宿主首帧和超时率数据。
+
+- 实测两端各自四条，逐 ID 核对两轮内容。两份 T1 导出各一张图，摘要和数据 URL 均与原 PNG 一致。双方重试成员、身份记录和共享库不变。断源重开四个接收目标，只有 T1 的宿主请求包含该图，位于第二轮且仅一次。
+- 确认接收前分别损坏、移除图片对象，均退出 1，mediaReview 指向 T1，拒绝后对象集合和身份记录未变。修复后撤销 B 的授权，旧确认被拒绝，无新增目标回执。重新授权接收后在发布确认前破坏对象，再次退出 1，mediaReview，未推进身份或修改存储。修复后重新确认成功。A 本机 T1 新增一轮后退出 1，原文第三轮仍可读，未覆盖双方版本。未测真实模型、跨机验收与其他资源类型。
+
+pnpm check:rust、pnpm build:rust 通过。pnpm test:rust 在 15:34:02–15:35:18 有 38 通过、1 失败、2 忽略、1 个零测试目标，offline::navigate_offline_by_lists_only 缺“仅供查询”提示。15:35:24–15:37:02 复跑 276 通过、0 失败、124 忽略、6 个零测试目标，提交前专项另 1 通过。含首次失败与等待共 180 秒。15:37:23–15:38:27 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial::initial_union initial::initial_images initial::initial_pairs initial::initial_masked_and_revoked initial::initial_partial_retry`，6 通过、0 失败、104 过滤，含构建 64 秒。未见显式 TimedOut，无法观测宿主启动总数及首帧分布。
+
+拟合并基线 c0e6830e8fafa9456ee4d0dbc6d355dee93075cf 新增查询比较入口，published.rs 新增 common_history，未改变本轮单条导出、同步和原生接收路径。保留 QRY-04-05 记录。上述结果来自任务分支，未在拟合并树重复运行。
