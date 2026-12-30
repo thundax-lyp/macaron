@@ -3113,6 +3113,11 @@ fn sync_increment_before_publish() {
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
+fn sync_increment_partial() {
+    incremental("partial")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
 fn sync_increment_missing_echo() {
     incremental("missing_echo")
 }
@@ -3407,26 +3412,16 @@ fn incremental(case: &str) {
             let ids = targets();
             for (path, bytes, _) in &old {
                 fs::write(path, bytes).unwrap();
-                assert_eq!(
-                    m.run(cmd, 0)["data"]["commonVersions"]
-                        .as_array()
-                        .unwrap()
-                        .len(),
-                    1
-                );
+                let r = m.run(cmd, 0);
+                assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 1);
                 assert!(refs(m) == new);
             }
             for (path, bytes, _) in old {
                 assert!(fs::read(&path).unwrap() != bytes);
                 fs::write(path, bytes).unwrap();
             }
-            assert_eq!(
-                m.run(cmd, 0)["data"]["commonVersions"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-                2
-            );
+            let r = m.run(cmd, 0);
+            assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 2);
             assert!(refs(m) == new && store == files(&a.store) && ids == targets());
         };
         append(&a, &ap, &first, "A_MORE");
@@ -3498,7 +3493,7 @@ fn incremental(case: &str) {
     };
     if matches!(
         case,
-        "batch" | "batch_missing_prior" | "missing_echo" | "source_changed"
+        "batch" | "batch_missing_prior" | "partial" | "missing_echo" | "source_changed"
     ) {
         let (file, old, _) = common_rows(&a).pop().unwrap();
         append(&a, &ap, &first, "A_MORE");
@@ -3513,17 +3508,38 @@ fn incremental(case: &str) {
         let y = rows.iter().find(|x| x.2[1] == other).unwrap();
         let x = rows.iter().find(|x| x.2[1] == first).unwrap();
         assert!(x.2[2] == y.2[2] && y.2[4].is_null());
-        if matches!(case, "missing_echo" | "source_changed") {
+        if matches!(case, "partial" | "missing_echo" | "source_changed") {
             fs::remove_file(&y.0).unwrap();
+            let delete = || {
+                rpc(
+                    &mut a.start(),
+                    42,
+                    "thread/delete",
+                    json!({"threadId":other}),
+                )
+            };
+            if case == "partial" {
+                fs::write(&file, &old).unwrap();
+                delete();
+                let time = a.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
+                assert!(time.is_string());
+                let store = files(&a.store);
+                let ids = targets();
+                let r = a.run(&ac, 1);
+                assert_eq!(r["data"]["baselineAdvanced"], true);
+                assert_eq!(r["data"]["paused"], json!([other]));
+                assert_eq!(r["data"]["commonVersions"][0]["threadId"], first);
+                assert!(
+                    common_rows(&a) == [x.clone()] && store == files(&a.store) && ids == targets()
+                );
+                check_pending(&a, &r, &time, json!([other]));
+            }
             receive_id(&b, &bc, &other);
             publish_sync(&b, &bc);
             assert!(inspect(&b, &bp, &right, &expected) == two);
-            rpc(
-                &mut a.start(),
-                42,
-                "thread/delete",
-                json!({"threadId":other}),
-            );
+            if case != "partial" {
+                delete();
+            }
             let before = targets();
             let refs = common_rows(&a);
             let store = files(&a.store);

@@ -1115,6 +1115,11 @@ impl Sync<'_> {
             }
         }
         report["data"]["commonVersions"] = json!(rows);
+        if recovering && !missing.is_empty() {
+            report["success"] = json!(false);
+            report["data"]["reason"] = json!("localMissingWithoutBaseline");
+            report["error"] = json!("已恢复可核实的共同版本，仍有本机会话缺失。");
+        }
         Some(report)
     }
 }
