@@ -110,6 +110,10 @@ fn value_ok(key: &str, value: &str) -> bool {
     }
 }
 
+fn fixed_read(command: &str) -> bool {
+    matches!(command, "thread read" | "thread turns" | "thread items")
+}
+
 fn consistent(req: &Request<'_>) -> bool {
     let opts = &req.options;
     let has = |k: &str| opts.contains_key(k);
@@ -135,13 +139,10 @@ fn consistent(req: &Request<'_>) -> bool {
     {
         return false;
     }
-    let locate = matches!(req.command, "thread read" | "thread turns" | "thread items")
-        && has("snapshot")
-        && !has("replica");
-    if matches!(req.command, "thread read" | "thread turns" | "thread items")
+    let locate = fixed_read(req.command) && has("snapshot") && !has("replica");
+    if fixed_read(req.command)
         && (has("dataset") || has("project") || has("from"))
         && (!locate
-            || opts.get("project").is_some_and(|v| v.len() != 1)
             || opts
                 .get("from")
                 .is_some_and(|v| v.len() != 1 || !uuid(v[0])))
@@ -248,6 +249,14 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             req.positional.push(arg);
             continue;
         };
+        let (key, inline) = match key.split_once('=') {
+            Some((name @ ("dataset" | "project"), value))
+                if fixed_read(command) && !value.trim().is_empty() =>
+            {
+                (name, Some(value))
+            }
+            _ => (key, None),
+        };
         if !(allowed.split_whitespace().any(|k| k == key)
             || key == "non-interactive"
             || (key == "json" && command != "server"))
@@ -276,7 +285,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         }
         let repeat = matches!(key, "project" | "from" | "confirm" | "allow-image")
             || key.ends_with("-device");
-        if !repeat && req.options.contains_key(key) {
+        if (!repeat || fixed_read(command)) && req.options.contains_key(key) {
             return None;
         }
         let values = req.options.entry(key).or_default();
@@ -292,7 +301,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
         ) {
             continue;
         }
-        let value = take()?;
+        let value = inline.or_else(take)?;
         if !value_ok(key, value)
             || (key == "confirm"
                 && values
@@ -415,11 +424,11 @@ fn help(prefix: &str) {
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
-            "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
+            "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread read <thread-id> --snapshot <snapshot-id>，以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(any(unix, windows))]
-            "thread turns" => "已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
+            "thread turns" => "已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",
             #[cfg(any(unix, windows))]
-            "thread items" => "已授权 Local（可加 --dataset 数据集 --project 同步ID --from 设备UUID）：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
+            "thread items" => "已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread items <thread-id> <turn-id> --snapshot <snapshot-id>，仅展示附件引用",
             _ => "仅支持参数解析，尚未接通业务处理",
         };
         println!("    {capability}");

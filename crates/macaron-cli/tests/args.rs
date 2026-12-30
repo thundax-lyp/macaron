@@ -270,3 +270,24 @@ fn explicit_uploads() {
         check(&format!("{prefix} --allow-image {path}"), false)
     }
 }
+
+#[test]
+fn fixed_read_constraints_are_single_use() {
+    let device = "10000000-0000-4000-8000-000000000001";
+    for cmd in ["thread read a", "thread turns a", "thread items a t"] {
+        let line = format!("{cmd} --snapshot s --dataset=-set --project=-p --from {device}");
+        check(&line, true);
+        for duplicate in [
+            "--dataset=-set",
+            "--project=-p",
+            &format!("--from {device}"),
+        ] {
+            check(&format!("{line} {duplicate}"), false);
+        }
+        check(
+            &format!("{cmd} --snapshot s --project p --project p"),
+            false,
+        );
+        check(&format!("{cmd} --snapshot s --dataset="), false);
+    }
+}

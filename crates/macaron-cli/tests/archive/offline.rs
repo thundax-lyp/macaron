@@ -461,13 +461,14 @@ while IFS= read -r req; do echo unexpected >> "$log"; exit 5; done
 
 #[test]
 fn record_locator() {
-    for project in ["alpha", "beta"] {
+    for (project, dataset) in [("alpha", "set"), ("beta", "-set")] {
         let h = Home::new();
         let config = h.0.join(".macaron/local.json");
         let configure = |thread: &str| {
             h.configure(&[thread], &[]);
             let mut c: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
             c["syncId"] = json!(project);
+            c["dataset"] = json!(dataset);
             fs::write(&config, c.to_string()).unwrap();
         };
         configure("a");
@@ -485,7 +486,7 @@ fn record_locator() {
         for (answer, id) in &saved {
             let page = h.run(&format!("thread turns a --snapshot {id}"), 0);
             let d = &page["data"];
-            assert_eq!(d["datasetId"], "set");
+            assert_eq!(d["datasetId"], dataset);
             assert_eq!(d["projectId"], project);
             assert_eq!(d["threadId"], "a");
             assert_eq!(d["versionId"], id.as_str());
@@ -494,7 +495,7 @@ fn record_locator() {
             assert_eq!(turn["turnId"], "t");
             let device = d["sources"][0].as_str().unwrap();
             let locator = format!(
-                "--dataset set --project {project} --from {device} --snapshot {id} --revision {id}"
+                "--dataset={dataset} --project={project} --from {device} --snapshot {id} --revision {id}"
             );
             let commands = ["thread read a", "thread turns a", "thread items a t"];
             let [read, turns, items] = commands.map(|cmd| h.run(&format!("{cmd} {locator}"), 0));
@@ -530,7 +531,7 @@ fn record_locator() {
                     assert!(h.run(&format!("{cmd} {loc}"), 1).get("data").is_none());
                 }
             };
-            denied(&locator.replace("--dataset set", "--dataset wrong"));
+            denied(&locator.replace(&format!("--dataset={dataset}"), "--dataset=wrong"));
             denied(&locator.replace(project, if project == "alpha" { "beta" } else { "alpha" }));
             denied(&locator.replace(device, &Uuid::new_v4().to_string()));
             denied(&locator.replace(&format!("--revision {id}"), &format!("--revision {other}")));
