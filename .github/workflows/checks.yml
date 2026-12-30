@@ -65,7 +65,7 @@ jobs:
                   workspaces: crates
                   cache-bin: 'false'
                   key: ${{ hashFiles('crates/rust-toolchain.toml') }}
-            - name: Check, build and test affected crates
+            - name: Check, build and run default regression tests for affected crates
               working-directory: crates
               shell: bash
               env:

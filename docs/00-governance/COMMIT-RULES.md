@@ -24,7 +24,7 @@
 
 | 变更         | 基础检查                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------ |
-| Rust         | 根目录执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`                                |
+| Rust         | 根目录执行 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`（含[本地提交前专项](VERIFICATION-RULES.md#本地与-ci-测试分层)）                                |
 | TypeScript   | 按需运行 `pnpm install --frozen-lockfile`，执行 `pnpm check:ts`、`pnpm build:ts`、`pnpm test:ts` |
 | Plugin       | 解析清单、核对 Skill 路径及 CLI 调用约定，涉及宿主行为时补做隔离验证                             |
 | 仓库协作技能 | 执行 `pnpm check:repo`，核对调用策略、链接及发布隔离                                             |

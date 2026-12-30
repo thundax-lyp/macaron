@@ -165,11 +165,22 @@ fn excluded_snapshots_read_only_catalog_and_manifests() {
 }
 
 #[test]
+fn search_crosses_page_and_rechecks_grant() {
+    search_across_pages(2);
+}
+
+#[test]
+#[ignore = "pnpm test:extended access::search_crosses_100_once_per_page_and_rechecks_grant"]
 fn search_crosses_100_once_per_page_and_rechecks_grant() {
+    search_across_pages(100);
+}
+
+fn search_across_pages(limit: usize) {
+    let page_size = limit.to_string();
     let (home, dir) = (Dir::new(), Dir::new());
     let device = home.device();
     let id = device.source().id();
-    let names: Vec<_> = (0..101).map(|i| format!("t{i:03}")).collect();
+    let names: Vec<_> = (0..=limit).map(|i| format!("t{i:03}")).collect();
     let ids: Vec<_> = names.iter().map(String::as_str).collect();
     let selected = || Scope {
         threads: &ids,
@@ -209,7 +220,7 @@ fn search_crosses_100_once_per_page_and_rechecks_grant() {
     let run = |cursor: Option<&str>, current: &dyn Fn() -> bool| {
         let mut opts = std::collections::BTreeMap::from([
             ("snapshot", vec![v.snapshot.as_str()]),
-            ("limit", vec!["100"]),
+            ("limit", vec![page_size.as_str()]),
         ]);
         if let Some(t) = cursor {
             opts.insert("cursor", vec![t]);
@@ -231,7 +242,7 @@ fn search_crosses_100_once_per_page_and_rechecks_grant() {
     };
     let first = run(None, &|| true).unwrap();
     let rows = first["data"]["items"].as_array().unwrap();
-    assert_eq!(rows.len(), 100);
+    assert_eq!(rows.len(), limit);
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row["threadId"], ids[i])
     }
@@ -257,7 +268,7 @@ fn search_crosses_100_once_per_page_and_rechecks_grant() {
     store.heads.borrow_mut().clear();
     let last = run(Some(next), &|| true).unwrap();
     assert_eq!(last["data"]["items"].as_array().unwrap().len(), 1);
-    assert_eq!(last["data"]["items"][0]["threadId"], "t100");
+    assert_eq!(last["data"]["items"][0]["threadId"], ids[limit]);
     assert!(last["data"]["nextCursor"].is_null());
     assert_eq!(store.gets.borrow().len(), reads);
     assert_eq!(store.heads.borrow().len(), 2);

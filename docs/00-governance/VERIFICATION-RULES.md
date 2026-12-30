@@ -25,6 +25,14 @@
 
 Linux 嵌套沙箱须在非 root 身份下验证工具执行和只读挂载。安全策略变更须限定授权范围，保留隔离、回退与复验证据。
 
+## 本地与 CI 测试分层
+
+
+- 开发时用 `pnpm test:rust:fast` 运行工作区默认回归。GitHub CI 在 Ubuntu 上按影响范围运行同一组默认用例，覆盖单元测试、轻量集成测试和平台行为。涉及进程所有权、授权拒绝和数据完整性的关键断言应保留在默认回归。
+- Rust 提交前运行 `pnpm test:rust`，本地全量入口 `pnpm run ci` 也包含此步骤。默认回归通过后自动运行 `pnpm test:extended --precommit`，复用 Debug 测试目标，按用例全名核对执行结果。未发现目标、零项执行或失败均不得记为通过。新增重型用例按场景明确归属，避免仅凭耗时移出 CI。
+- QRY-02-02、QRY-02-04 的[搜索分页测试](../../crates/macaron-core/tests/backup/access.rs)共用发布、翻页、读取次数和撤权断言。默认回归使用 3 条合成会话、每页 2 条，提交前另测 101 条、每页 100 条。完整边界用例也保留在 Local 扩展清单，不依赖真实 Codex。MNT-01-01 的[进程所有权测试](../../crates/macaron-core/tests/provider.rs)仍由默认回归执行。
+- 涉及真实宿主、外部服务和跨平台的专项按变更影响及验收矩阵另行执行。提交前合成用例不能替代专项证据。
+
 ## 默认跳过用例的统一验证
 
 在仓库根目录先运行 `pnpm test:rust`，再运行 `pnpm test:extended` 补齐默认跳过的 Local 和公共专项。普通 Rust 测试和专项均默认排除 Git、S3 存储专属用例。共用参数校验、凭证隔离及使用 Git 克隆验证项目映射的用例仍保留。两个支持平台分别运行，按用例全名合并，不能替代跨平台恢复矩阵。
@@ -39,7 +47,7 @@ Linux 嵌套沙箱须在非 root 身份下验证工具执行和只读挂载。�
 
 使用隔离的可写临时目录和非提升账号。`LA03_CODEX` 指向官方 Codex 0.180.0 原生可执行文件，避免隔离 PATH 下的 Node 启动器失效。Git 和 Node 在 PATH 可用。macOS 使用 `MACARON_HEADLESS_SHELL` 指向 Chromium，Linux 只读挂载要求 bwrap 和用户命名空间。仅 S3 服务测试需要 `MACARON_RUSTFS` 指向 RustFS 1.0.7 和支持 AWS SigV4 的 curl。Windows 临时目录须继承私有 ACL。
 
-[专项入口](../../scripts/tests/extended.mjs) 从 Cargo release 构建结果定位 CLI 和测试程序，枚举各目标的 ignored 清单，串行运行独立用例。仅由父用例启动以下子进程，子进程不再作为独立测试调用。
+[专项入口](../../scripts/tests/extended.mjs) 除 `--precommit` 外，从 Cargo release 构建结果定位 CLI 和测试程序，枚举各目标的 ignored 清单，串行运行独立用例。仅由父用例启动以下子进程，子进程不再作为独立测试调用。
 
 | 子进程 | 取证入口 |
 |---|---|
