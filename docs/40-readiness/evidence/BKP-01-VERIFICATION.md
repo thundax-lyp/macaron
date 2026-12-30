@@ -29,7 +29,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | BKP-01-01，Core，TEST-08、历史增量复用 的本地对象子集，标准基线 `a985530` |
-| 被测交付物 | `e10fda97e375dd9de25b7272f3ed753bdb5ea3a9` 的 [Local](../../../crates/macaron-core/src/storage/local.rs) 和[取证场景](../../../crates/macaron-core/tests/local.rs) |
+| 被测交付物 | `e10fda97e375dd9de25b7272f3ed753bdb5ea3a9` 的 [Local](../../../crates/macaron-core/src/storage/local.rs) 和[取证场景](../../../crates/macaron-core/tests/integration/storage/local.rs) |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，本机临时目录，无存储远端 |
 | 原生接入 | 未调用 Codex 或网络服务，无宿主会话 |
 | 隔离与样本 | 临时 CODEX_HOME，与临时源仓、目标仓及哨兵目录分离。two_versions 从空仓写入 old、new 两个 3 字节对象，按 ObjectRef::seal 生成键 |
@@ -76,7 +76,7 @@ BKP-01-01，Core，`8062c8f03c19a03d439b7fadaa7c2db322f81799`。沿用[首轮](#
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| BKP-01-01 目录锁 | 反 | 父进程持锁时子进程不能取锁 | 两个独立进程 try_lock 均为 WouldBlock，各输出 READY 后父进程释放锁 | 本层通过 | [one_winner](../../../crates/macaron-core/tests/local.rs) |
+| BKP-01-01 目录锁 | 反 | 父进程持锁时子进程不能取锁 | 两个独立进程 try_lock 均为 WouldBlock，各输出 READY 后父进程释放锁 | 本层通过 | [one_winner](../../../crates/macaron-core/tests/integration/storage/local.rs) |
 | BKP-01-01 同版本发布 | 正反 | b、c 同争版本 1，恰有一个成功 | 成功子进程退出 0，Conflict 子进程按约定退出 42，无其他结果 | 本层通过 | one_winner |
 
 ### 写入与恢复读回
@@ -101,7 +101,7 @@ BKP-01-01，Core，主线 `4bc6ba0`，被测提交 `7f7dfde4b8345c725bfcfc99891b
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| BKP-01-01 修订发布 | 正反 | 丢回执禁止重放，重开可读，异内容不能覆盖或移动引用 | WriteAttempt 两次返回同一 Unknown，第二次闭包未执行。异内容 put 返回 Conflict，publish 返回 Rejected | 本层通过 | [probe_and_immutable](../../../crates/macaron-core/tests/local.rs) |
+| BKP-01-01 修订发布 | 正反 | 丢回执禁止重放，重开可读，异内容不能覆盖或移动引用 | WriteAttempt 两次返回同一 Unknown，第二次闭包未执行。异内容 put 返回 Conflict，publish 返回 Rejected | 本层通过 | [probe_and_immutable](../../../crates/macaron-core/tests/integration/storage/local.rs) |
 | BKP-01-01 竞争、中断、越界及复制 | 正反 | 保持前两轮保护范围 | 子进程退出码 0 和 42，第三进程读回成功。中断后旧版可读，重开发布成功，模拟残留和哨兵不变，源目录删除后副本两版均可读 | 本层通过 | one_winner、two_versions、escape |
 
 ### 写入与恢复读回
@@ -152,7 +152,7 @@ BKP-01-01，Core。沿用[第 5 轮](#5-2026-12-24-b02-集成复验)的隔离环
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
 | BKP-01-01 旧实现 | 反 | 拒绝目录链接 | link/ 未返回 Denied，前轮未覆盖尾部分隔符 | 失败 | escape 退出 101 |
-| BKP-01-01 修复后 | 正反 | 保留父目录拒绝与可信根边界 | link、link/、link//、link/.、link/./、link/..、.. 均 Denied，可信目录附加 ./ 成功 | 本层通过 | [escape](../../../crates/macaron-core/tests/local.rs) |
+| BKP-01-01 修复后 | 正反 | 保留父目录拒绝与可信根边界 | link、link/、link//、link/.、link/./、link/..、.. 均 Denied，可信目录附加 ./ 成功 | 本层通过 | [escape](../../../crates/macaron-core/tests/integration/storage/local.rs) |
 
 ### 写入与恢复读回
 

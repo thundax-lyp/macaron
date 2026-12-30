@@ -25,7 +25,7 @@
 
 1. 从根目录进入 crates，执行 `export CODEX_HOME=$(mktemp -d)`。连续两次运行 `cargo test --locked -p macaron-core --test media_restore`，各 4 通过、0 失败、0 忽略。
 2. 运行 `cargo clippy --locked -q -p macaron-core --test media_restore -- -D warnings`，退出 0。退出测试子 Shell 时用 rmdir 移除临时目录，内存随进程释放。根目录 `pnpm check:repo` 通过，12 通过、0 失败。
-3. [测试样本](../../../crates/macaron-core/tests/media_restore.rs) 每例重建库存和目标。重跑使用相同命令。
+3. [测试样本](../../../crates/macaron-core/tests/domain/media/media_restore.rs) 每例重建库存和目标。重跑使用相同命令。
 
 ### 逐项结果
 
@@ -58,7 +58,7 @@ MED-02-01，TEST-12。注册提交 `8c5e485`，整合 origin/main `98fb93a` 后�
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| MED-02-01 公开接口 | 正向 | 有效顺序、来源和图片一致 | 每轮 5 次暂存重开及发布后解码，原图与 404 均原位保留 | 领域通过 | [样本](../../../crates/macaron-core/tests/media_restore.rs) |
+| MED-02-01 公开接口 | 正向 | 有效顺序、来源和图片一致 | 每轮 5 次暂存重开及发布后解码，原图与 404 均原位保留 | 领域通过 | [样本](../../../crates/macaron-core/tests/domain/media/media_restore.rs) |
 | MED-02-01 异常保护 | 反向 | 注入前阻断，重开不符不发布 | 每轮 10 组归档失败零注入，8 组目标异常未替换旧值，未知回执仅写一次 | 领域通过 | 同一测试文件的 3 个反向用例 |
 
 ### 限制与复验
@@ -79,7 +79,7 @@ MED-02-01，TEST-12。被测提交 `7e32d28` 合入 origin/main `4510578` 的身
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| MED-02-01 映射 | 正向 | 来源、位置、404 及图片字节一致 | 每轮 5 次独立重开和发布后解码均一致 | 领域通过 | [测试](../../../crates/macaron-core/tests/media_restore.rs) |
+| MED-02-01 映射 | 正向 | 来源、位置、404 及图片字节一致 | 每轮 5 次独立重开和发布后解码均一致 | 领域通过 | [测试](../../../crates/macaron-core/tests/domain/media/media_restore.rs) |
 | MED-02-01 拒绝与保护 | 反向 | 失败不污染旧目标 | 每轮 10 组归档异常零注入，8 组目标异常旧值不变，未知结果仅一次写入 | 领域通过 | 同文件异常用例 |
 
 ### 限制与复验
@@ -100,7 +100,7 @@ MED-02-01，TEST-12。被测提交 `6d0040e` 合入 origin/main `aef0cbf` 的历
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| MED-02-01 映射 | 正向 | 来源、位置、404 及图片字节一致 | 每轮 5 次独立重开和发布后解码均一致 | 领域通过 | [测试](../../../crates/macaron-core/tests/media_restore.rs) |
+| MED-02-01 映射 | 正向 | 来源、位置、404 及图片字节一致 | 每轮 5 次独立重开和发布后解码均一致 | 领域通过 | [测试](../../../crates/macaron-core/tests/domain/media/media_restore.rs) |
 | MED-02-01 拒绝与保护 | 反向 | 失败不污染旧目标 | 每轮 10 组归档异常零注入，8 组目标异常旧值不变，未知结果仅一次写入 | 领域通过 | 同文件异常用例 |
 
 ### 限制与复验

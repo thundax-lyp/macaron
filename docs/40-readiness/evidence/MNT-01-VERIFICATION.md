@@ -72,7 +72,7 @@ CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配�
 
 ### 版本与验证条件
 
-[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[第 3 轮](#3-2026-12-24-mnt01a)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-core/tests/provider.rs)。
+[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[第 3 轮](#3-2026-12-24-mnt01a)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-core/tests/integration/provider.rs)和[协议回归](../../../crates/macaron-core/tests/domain/provider/protocol.rs)。
 
 ### 执行与复跑
 

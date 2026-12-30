@@ -17,7 +17,7 @@
 | 范围 | PRJ-04-01，TEST-25，Core 补证，RPC 主测未接入 |
 | 被测交付物 | `3f59f215f07ca29962d6c66eb0360c165943c58c`，基于 `4510578` 的需求与矩阵 |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0 |
-| 隔离与对照 | 临时 CODEX_HOME，每例新建 UUID 目录和 Local 设备。按[合成用例](../../../crates/macaron-core/tests/preferences.rs)固定输入与期望，重新打开 Device 与 Settings 读回 |
+| 隔离与对照 | 临时 CODEX_HOME，每例新建 UUID 目录和 Local 设备。按[合成用例](../../../crates/macaron-core/tests/integration/config/preferences.rs)固定输入与期望，重新打开 Device 与 Settings 读回 |
 
 ### 执行与复跑
 

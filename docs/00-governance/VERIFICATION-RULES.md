@@ -27,10 +27,19 @@ Linux 嵌套沙箱须在非 root 身份下验证工具执行和只读挂载。�
 
 ## 本地与 CI 测试分层
 
+Core 在 crates/ 下运行 `cargo test --locked -p macaron-core`。库内单元测试用 `--lib`。按领域定位集成测试时，使用下列目标，避免为每个文件单独生成可执行程序。
+
+| 目标 | 范围 |
+| --- | --- |
+| [domain](../../crates/macaron-core/tests/domain/main.rs) | 纯规则、内存仓储与模拟 RPC，可用 `--test domain protection::` 过滤 |
+| [integration](../../crates/macaron-core/tests/integration/main.rs) | 临时目录、Local 重开、文件锁与子进程，按用例隔离可写状态 |
+| [backup](../../crates/macaron-core/tests/backup.rs) | 真实发布、版本及依赖发布快照的查询。跨页边界保留原有全名 |
+
+同一目标内由 Rust 测试框架并行调度。共享样本构造函数，禁止在并发用例间共享可写仓库。历史证据保留当时的命令，复跑时按现行目标和 `-- --list` 返回的全名选择用例。
 
 - 开发时用 `pnpm test:rust:fast` 运行工作区默认回归。GitHub CI 在 Ubuntu 上按影响范围运行同一组默认用例，覆盖单元测试、轻量集成测试和平台行为。涉及进程所有权、授权拒绝和数据完整性的关键断言应保留在默认回归。
 - Rust 提交前运行 `pnpm test:rust`，本地全量入口 `pnpm run ci` 也包含此步骤。默认回归通过后自动运行 `pnpm test:extended --precommit`，复用 Debug 测试目标，按用例全名核对执行结果。未发现目标、零项执行或失败均不得记为通过。新增重型用例按场景明确归属，避免仅凭耗时移出 CI。
-- QRY-02-02、QRY-02-04 的[搜索分页测试](../../crates/macaron-core/tests/backup/access.rs)共用发布、翻页、读取次数和撤权断言。默认回归使用 3 条合成会话、每页 2 条，提交前另测 101 条、每页 100 条。完整边界用例也保留在 Local 扩展清单，不依赖真实 Codex。MNT-01-01 的[进程所有权测试](../../crates/macaron-core/tests/provider.rs)仍由默认回归执行。
+- QRY-02-02、QRY-02-04 的[搜索分页测试](../../crates/macaron-core/tests/backup/access.rs)共用发布、翻页、读取次数和撤权断言。默认回归使用 3 条合成会话、每页 2 条，提交前另测 101 条、每页 100 条。完整边界用例也保留在 Local 扩展清单，不依赖真实 Codex。MNT-01-01 的[进程所有权测试](../../crates/macaron-core/tests/integration/provider.rs)仍由默认回归执行。
 - 涉及真实宿主、外部服务和跨平台的专项按变更影响及验收矩阵另行执行。提交前合成用例不能替代专项证据。
 
 ## 默认跳过用例的统一验证

@@ -23,7 +23,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | MED-01-01 Core，关联 TEST-12、图片复用与缺图标记 的部分断言，标准基线 0893a2d |
-| 被测交付物 | 366106de2a80441a5802176a055a3b5669aa3e04 的 [assets](../../../crates/macaron-core/src/media/assets.rs) 和[取证场景](../../../crates/macaron-core/tests/assets.rs)，提交前同内容工作区 |
+| 被测交付物 | 366106de2a80441a5802176a055a3b5669aa3e04 的 [assets](../../../crates/macaron-core/src/media/assets.rs) 和[取证场景](../../../crates/macaron-core/tests/domain/media/assets.rs)及[重开验证](../../../crates/macaron-core/tests/integration/media/assets.rs)，提交前同内容工作区 |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，image 0.25.10，Memory 和 Local |
 | 原生接入 | 未连接原生服务。Uploads 替身只授权线程 A、来源 src、合成上传 ok.png。真实源宿主、内部路径排除和 fs/readFile 仍需 Provider 实现 |
 | 隔离与样本 | 临时空 CODEX_HOME、独立空存储、内存图片库。mixed 构造 A、B 同形历史，每线程两轮四条目，跨轮复用条目名 u |
@@ -85,7 +85,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | MED-01-01～03 Core，TEST-12、TEST-35、图片复用与缺图标记 部分断言，标准基线 3b0622a |
-| 被测交付物 | 26a8c46549c243facac34d7490e47719208582ec 提交前同内容工作区，[资源接口](../../../crates/macaron-core/src/media/mod.rs)、[遮盖](../../../crates/macaron-core/src/protection/redaction.rs)、[回归](../../../crates/macaron-core/tests/media.rs) |
+| 被测交付物 | 26a8c46549c243facac34d7490e47719208582ec 提交前同内容工作区，[资源接口](../../../crates/macaron-core/src/media/mod.rs)、[遮盖](../../../crates/macaron-core/src/protection/redaction.rs)、[回归](../../../crates/macaron-core/tests/domain/media/records.rs)及[离线读回](../../../crates/macaron-core/tests/integration/media/offline.rs) |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，锁定依赖，Local 与 Memory，无原生服务 |
 | 隔离与样本 | 临时空 CODEX_HOME，独占临时目录、合成线程 A，授权替身只允许指定路径，工具和回放引用不外读 |
 | 独立对照 | mixed 的 4 条记录对应 5 个位置，预期为同一 3×2 PNG。missing 预置 keep 对象，另一存储在同键注入错误字节 |
@@ -167,7 +167,7 @@
 
 ### 版本与验证条件
 
-MED-01-01～03、BKP-02-02（TEST-12、TEST-35 的 Core 补证）。基线 `e647eaf` 加本轮 [预览模块](../../../crates/macaron-core/src/media/preview.rs) 与[四个集成测试](../../../crates/macaron-core/tests/media_preview.rs)，测试二进制 SHA-256 为 `e0975270b9452578e491c4f81cb76bc16faed277fef4f42c5446e9c6685f61a9`。Linux x86_64，rustc 1.99.1，pnpm 12.15.0。单项目明文 Local 默认遮盖范围，直接传入已授权合成 History，使用 Memory，无原生 RPC。两线程复用 [M1 PNG](../../../crates/macaron-cli/tests/archive.rs)，工具附件为 abc 和空串。每次调用重新构造输入与内存存储。
+MED-01-01～03、BKP-02-02（TEST-12、TEST-35 的 Core 补证）。基线 `e647eaf` 加本轮 [预览模块](../../../crates/macaron-core/src/media/preview.rs) 与[四个集成测试](../../../crates/macaron-core/tests/domain/media/media_preview.rs)，测试二进制 SHA-256 为 `e0975270b9452578e491c4f81cb76bc16faed277fef4f42c5446e9c6685f61a9`。Linux x86_64，rustc 1.99.1，pnpm 12.15.0。单项目明文 Local 默认遮盖范围，直接传入已授权合成 History，使用 Memory，无原生 RPC。两线程复用 [M1 PNG](../../../crates/macaron-cli/tests/archive.rs)，工具附件为 abc 和空串。每次调用重新构造输入与内存存储。
 
 ### 执行与复跑
 

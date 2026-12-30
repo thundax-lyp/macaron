@@ -26,7 +26,7 @@
 
 1. 在 crates 下使用 mktemp -d 新建 CODEX_HOME 并导出，退出时用 rmdir 清理。进程结束释放 Memory。
 2. 初始占位实现执行 `cargo test --locked -p macaron-core --test lineage`，1 项失败，预期 AtBase 实得 Missing，退出 101。实现后 5 项通过，补齐反例后同命令连续两轮均 7 通过、0 失败，退出 0。
-3. `cargo clippy --locked -p macaron-core --test lineage -- -D warnings` 完成。按[用例](../../../crates/macaron-core/tests/lineage.rs)重建索引，替换来源、转换凭据或对象引用可复跑以下对照。
+3. `cargo clippy --locked -p macaron-core --test lineage -- -D warnings` 完成。按[用例](../../../crates/macaron-core/tests/domain/sync/lineage.rs)重建索引，替换来源、转换凭据或对象引用可复跑以下对照。
 
 ### 逐项实测
 
@@ -56,7 +56,7 @@
 | 范围 | SYN-04-05，TEST-07 领域补证，验收矩阵与[前轮](#2-2026-12-24-b13-领域判定)相同 |
 | 被测交付物 | cacbeca 注册公开模块，合入 origin/main 98fb93a 后在 3340eaa1622f31e0a09f36d4bcf82c7948b5c69e 复验 |
 | 环境与隔离 | Darwin arm64，rustc 1.99.1，Node v22.23.2，pnpm 12.15.0。沿用前轮 Memory、合成样本和独立对照，不启动宿主 |
-| 变更 | [测试](../../../crates/macaron-core/tests/lineage.rs)直接调用 macaron_core::lineage，判定逻辑及样本未变 |
+| 变更 | [测试](../../../crates/macaron-core/tests/domain/sync/lineage.rs)直接调用 macaron_core::lineage，判定逻辑及样本未变 |
 
 ### 执行与复跑
 
@@ -108,7 +108,7 @@
 
 ### 写入与恢复读回
 
-[测试](../../../crates/macaron-core/tests/lineage.rs)的 check 两次独立重开并比对三份历史、对象数和 coord 引用，均未变化。来源篡改仅断言错误，基版丢失另从原引用读回 2 条并核对 coord。
+[测试](../../../crates/macaron-core/tests/domain/sync/lineage.rs)的 check 两次独立重开并比对三份历史、对象数和 coord 引用，均未变化。来源篡改仅断言错误，基版丢失另从原引用读回 2 条并核对 coord。
 
 ### 限制与复验
 

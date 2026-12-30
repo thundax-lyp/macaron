@@ -37,7 +37,7 @@
 
 1. 根目录设置临时空 CODEX_HOME。在 crates 执行 `cargo test --locked -p macaron-core --test identity`，5 通过。首次 `pnpm check:rust` 因导入排序退出 1，按工作区格式修正，重跑专项 5 通过。
 2. 根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`、`pnpm check:repo` 均退出 0。Rust 27 组共 75 通过，7 组零测试。仓库检查 12 通过。
-3. [测试样本](../../../crates/macaron-core/tests/identity.rs) 每次创建新目录，断言失败由 Cargo 非零退出。Temp 析构清理存储，命令结束用 rmdir 清理临时主目录。
+3. [测试样本](../../../crates/macaron-core/tests/integration/identity.rs) 每次创建新目录，断言失败由 Cargo 非零退出。Temp 析构清理存储，命令结束用 rmdir 清理临时主目录。
 
 ### 逐项实测
 

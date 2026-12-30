@@ -28,7 +28,7 @@
 
 ### 执行与复跑
 
-从仓库根目录用 mktemp -d 创建空目录并导出为 CODEX_HOME，退出后用 rmdir 清理。执行以下命令，均退出 0。[合成用例](../../../crates/macaron-core/tests/risk.rs)每次重建输入，断言失败使测试非零退出，模拟存储用后删除。
+从仓库根目录用 mktemp -d 创建空目录并导出为 CODEX_HOME，退出后用 rmdir 清理。执行以下命令，均退出 0。[合成用例](../../../crates/macaron-core/tests/domain/protection/risk.rs)及[取消写入验证](../../../crates/macaron-core/tests/integration/protection/risk.rs)每次重建输入，断言失败使测试非零退出，模拟存储用后删除。
 
 ```sh
 (cd crates && cargo test --locked -p macaron-core --test risk)
@@ -129,7 +129,7 @@ SEC-01-01、SEC-01-02 的 Core 补证使用 `707b04b109ec3fd1959a7ab58877b282021
 | 场景 | 实测与独立读回 |
 |---|---|
 | SEC-01-01 | 两种目标和模式均四类各 1，调试输出无样本标志，取消、暂停后仅有原基线 |
-| SEC-01-02 | [invalid_scope](../../../crates/macaron-core/tests/review.rs) 断言空清单返回 EmptyScope、重复标识返回 InvalidIdentity。重开目标目录仅 1 项，基线字节等于预设值 |
+| SEC-01-02 | [invalid_scope](../../../crates/macaron-core/tests/integration/protection/review.rs) 断言空清单返回 EmptyScope、重复标识返回 InvalidIdentity。重开目标目录仅 1 项，基线字节等于预设值 |
 | SEC-01-02 | 五种计划变化均拒绝旧确认，重新确认后读回第二版。遮盖组两次均跳过 7 项，独立位置 3 读回八个星号，全阻断时暂停 |
 
 临时目录已清理。模拟存储只验证领域输出与测试调用方的行为。实际转换、加密、业务发布、RPC、日志和 Skill 仍待联调，正式验收受阻。
@@ -234,7 +234,7 @@ Linux x86_64、rustc 1.99.1、pnpm 12.15.0。新建临时 CODEX_HOME，CARGO_BUI
 |---|---|---|
 | SEC-01-01、SEC-01-02 | 告警并跳过未知依赖，取消不写入 | 密码 6、令牌 1、未知 1，跳过位置 1，独立项可继续，取消后目标为空 |
 | SEC-02-01、SEC-02-02 | 正文、索引和工具记录按序列化字节遮盖 | 命令参数 7 星、输出 15 星，转义对照 3、6、6 星。写前和落盘检查 7 个标记均未命中，重开 Local 读回遮盖回执和工具输出 |
-| MED-01-03 | 按图片逐项复核授权与内容 | 内嵌和外置越权均无候选，换图使旧确认失效。[媒体预览](../../../crates/macaron-core/tests/media_preview.rs)另有 4 项通过 |
+| MED-01-03 | 按图片逐项复核授权与内容 | 内嵌和外置越权均无候选，换图使旧确认失效。[媒体预览](../../../crates/macaron-core/tests/domain/media/media_preview.rs)另有 4 项通过 |
 | ENT-03-01 | 变化须重确认，复用不改写 | 等长换值返回新问题，复用无确认 ID，文件逐字节不变，重开两版回执依次为未遮盖、已遮盖 |
 
 [备份测试](../../../crates/macaron-core/tests/backup.rs)的五项 local_review 及 roots_are_snapshot_only、[转义测试](../../../crates/macaron-core/src/protection/redaction.rs)均通过。仅验证 Linux 明文单项目 Core，未串联正式 CLI 和真实宿主，未重启进程。第 11 轮其余缺口仍在，正式验收受阻。

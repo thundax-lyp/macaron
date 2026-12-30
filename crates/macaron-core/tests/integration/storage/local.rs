@@ -8,7 +8,7 @@ use macaron_core::{
 #[cfg(unix)]
 use std::os::unix::fs::{symlink as link_dir, symlink as link_file};
 #[cfg(windows)]
-#[path = "../../tests/windows_links.rs"]
+#[path = "../../../../tests/windows_links.rs"]
 mod windows_links;
 use std::{
     fs,
@@ -154,6 +154,8 @@ fn two_versions() {
 
 #[test]
 fn one_winner() {
+    #[cfg(unix)]
+    let _spawn = crate::PROCESS_CREATION.read().unwrap();
     if let Ok(role) = std::env::var("MACARON_B02_CHILD") {
         let mut s = Local::open(".").unwrap();
         let data = role.as_bytes();
@@ -185,7 +187,7 @@ fn one_winner() {
     let spawn = |role: &str| {
         Command::new(std::env::current_exe().unwrap())
             .current_dir(&d.0)
-            .args(["--exact", "one_winner", "--nocapture"])
+            .args(["--exact", "storage::local::one_winner", "--nocapture"])
             .env("MACARON_B02_CHILD", role)
             .stdout(Stdio::piped())
             .spawn()
@@ -335,6 +337,8 @@ fn preview_excludes_plain_writers_without_creating_a_lock_file() {
 
 #[test]
 fn directory_lock_excludes_writers_until_last_reader_drops() {
+    #[cfg(unix)]
+    let _no_spawn = crate::PROCESS_CREATION.write().unwrap();
     use macaron_core::local::{
         try_directory_lock,
         LockMode::{Exclusive, Shared},
