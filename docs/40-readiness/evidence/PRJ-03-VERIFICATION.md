@@ -34,7 +34,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径，见[第三轮](#move-recheck) | 仅开发样本。Linux、真实双机及正式验收未执行 |
+| [PRJ-03-01](../../10-requirements/REQ-PROJECT.md#prj-03-01) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [双侧移动](#move-local) 覆盖普通项目、Default、已关联目标与拒绝路径，见[第三轮](#move-recheck)、[第四轮](#move-receipt) | 仅开发样本。Linux、真实双机及正式验收未执行 |
 
 <a id="move-native"></a>
 
@@ -86,7 +86,7 @@ PRJ-03-02 Core 移动或撤权停止后续正文请求，断源移走根后两�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执，见[第三轮](#move-recheck) | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
+| [PRJ-03-05](../../10-requirements/REQ-PROJECT.md#prj-03-05) | [TEST-24](../READINESS-PROJECT.md#test-24) | macOS Local CLI | 已实现 | 已有实测 | — | [提交边界](#move-interrupt) 核对中断、重开、重试和丢失回执，见[第三轮](#move-recheck)、[第四轮](#move-receipt) | 未注入整机掉电、文件系统损坏或远端故障，未正式验收 |
 
 <a id="move-interrupt"></a>
 
@@ -135,3 +135,24 @@ TEST-24，PRJ-03-01、PRJ-03-05。沿用[第二轮](#move-local)隔离环境和�
 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。Rust 285 通过、137 忽略、0 失败，6 个零测试目标同第二轮，另有提交前专项 1 项通过。
 
 `pnpm test:extended` 按全名选择 scope::movement 全部 11 项、scope::default_project 6 项、scope::selection 5 项、project_plan::project_plan、batch_recovery::project_plan_replay 及 initial 下 initial_missing_and_restore、initial_pairs、initial_union，27 项全部通过，含上述两项。另跑 `pnpm test:extended initial::initial_masked_and_revoked initial::initial_unknown_before_receive`，退出 1，2 项仍在 1229、1364 行失败。沿用[第二轮诊断](#move-regression)以本轮 CLI 独立读回，两次均为存储未变、仅一个 observation 缓存变化。未修改既有断言。本轮未重跑完整 Local 清单，平台、后端及验收缺口同第二轮。
+
+<a id="move-receipt"></a>
+
+### 2026-12-31 第四轮　回执隔离与两表计数
+
+TEST-24，PRJ-03-01、PRJ-03-05。首次独审退回 ee6bb4b75d009e95e120a0d085e63379781f5187，P2 普通 Backup 已发布回执可能被当成移动 Sync 成功。沿用[第二轮](#move-local)环境与隔离方式。返修构建 d99115b978d73336f7d85ac812aa0887115f4831，Release CLI SHA-256 为 71274e5e3d1f179cb31d0fc9e7096381aa329bf4f218444ddb4532fc4446effd。相对共同祖先 a8e68fe 生产 +568/−42，测试 +372，合计新增 940 行。经批准按必要量增加，累计超原估算 120 行，第四轮增量用于隔离操作类型及补充独立读回断言。
+
+| [开发样本](../../../crates/macaron-cli/tests/project/movement.rs) | 预期与实测 | 独立读回 |
+| --- | --- | --- |
+| PRJ-03-01 reject_backup_as_move | 无协调来源。A、B 各新增一条，固定选择两项目按 original 完成普通 Backup。以同一确认 ID 与 original 答复执行双项目 Sync。修复前退出 0，违背预期。修复后核对批次内的 move_sync 标志，退出 1，未报告已发布或 verified | 原 Backup 重放返回相同批次 ID，拒绝与重放前后测试存储逐字节相同 |
+| PRJ-03-01 verify_linked_native_move、verify_linked_default_move | 两份清单展开后 T 总数为 1，归 B 或 Default。两表无跳过、无删除记录，成员均含非空内容和回执，T 有业务摘要。Local 当前只支持有效内容修订 | 首次恢复后普通场景有 2 个不同目标，Default 有 1 个。移动复核、重复 Sync 及撤权拒绝后，全部 restore- 文件含 .created 与原记录逐字节一致，未新增创建记录。通过 thread/read 独立核实原 ID、归属、目录或轮次 |
+| PRJ-03-05 interrupt_move_before_device_cas、sync_pair_default_move | 重跑[中断恢复](#move-interrupt)，提交前保留原视图。真实移动 Sync 提交后截去末条本机发布日志回执，连续两次重放均 verified | 日志恢复至原字节，批次、版本和逐条结果与原提交一致，存储无变化。两表中 T 仅一条且在新项目，设备引用仅推进一次 |
+
+在 crates 下运行 `cargo test --locked -p macaron-cli --test projects -- --ignored scope::movement::reject_backup_as_move`，修复前 1 失败。改用同命令筛选 `scope::movement::`，首次 9 通过、3 失败，其中一处误把 Restore 结果当成成员清单，另两处用 thread/list 数零轮交接目标均得 0。改正清单输入，尝试 useStateDbOnly 后 10 通过、2 失败，仍漏列零轮目标。改用 Macaron 创建记录与原生 ID 分别读回，最终 12 通过、0 失败、111 过滤。未访问原生内部存储。
+
+`pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 在调整目标计数前后各一轮，全部退出 0。每轮 Cargo 285 通过、0 失败、138 忽略，零测试目标 6 个同第二轮，另有提交前专项 1 通过。
+
+- `pnpm test:extended` 按全名执行[第三轮](#move-recheck)的 27 项与 reject_backup_as_move，28 项通过。增跑 scope::batch_retry 全部 6 项、batch_recovery::default_batch_replay、candidates::partial_batch 和 initial::initial_lost_receipt，9 项通过。两组合计 37 通过、0 失败。
+- 另跑 `pnpm test:extended initial::initial_masked_and_revoked initial::initial_unknown_before_receive`，退出 1，2 项仍在 initial.rs 第 1229、1364 行失败。沿用[基线对照与诊断](#move-regression)，本轮 CLI 诊断退出 101，2 项均为存储字节相同、仅 1 个 observation 缓存变化。未修改断言，不作全量通过结论。
+
+两项需求维持已实现、已有实测，正式验收未判定。未整合另行推进的 main，未复跑完整 Local 清单、其他平台及完整跨后端专项。
