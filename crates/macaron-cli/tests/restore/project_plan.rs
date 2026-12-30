@@ -154,7 +154,61 @@ fn project_plan() {
         .iter()
         .find(|(_, bytes)| json!(macaron_core::objects::ObjectRef::seal(bytes)) == *seal)
         .unwrap();
-    fs::remove_file(object).unwrap();
+    // Change the store while connecting, after the confirmed plan was built.
+    // Linking an unrelated receipt outside the store leaves its directory
+    // entries unchanged. A scan carried across the RPC would miss this.
+    {
+        use macaron_core::{
+            backup::restore::{Replica, Restore},
+            provider::Client,
+        };
+        let restore = Restore {
+            from_default: true,
+            home: &b.home,
+            host: &b.host,
+            replica: Replica {
+                root: &a.store,
+                snapshot: v2,
+                thread: text(&damaged),
+            },
+            map: &[(&sync, Some(map[2]), map[3])],
+        };
+        let other = &manifest["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["thread"] == independent)
+            .unwrap()["receipt"];
+        let unrelated = before
+            .iter()
+            .find(|(_, bytes)| json!(macaron_core::objects::ObjectRef::seal(bytes)) == *other)
+            .unwrap()
+            .0;
+        let alias = tmp.0.join("external-link");
+        for link in [true, false] {
+            let question = restore
+                .execute::<StdioServer>(&[], false, || panic!("unexpected preview RPC"))
+                .unwrap();
+            let token = text(&question["confirmations"][0]["id"]);
+            let mut connected = false;
+            let result = restore.execute(&[(token, "restore")], false, || {
+                let host = StdioServer::spawn(&b.program, &b.host).unwrap();
+                let client = Client::connect_restore(host).unwrap();
+                if link {
+                    fs::hard_link(unrelated, &alias).unwrap();
+                } else {
+                    fs::remove_file(object).unwrap();
+                }
+                connected = true;
+                Some(client)
+            });
+            assert!(connected && result.is_none());
+            assert_eq!(files_for_intent(&b.home), intents);
+            if link {
+                fs::remove_file(&alias).unwrap();
+            }
+        }
+    }
     b.run(&[&preview[..], &["--project", "unrelated"]].concat(), 1);
     b.run(
         &[&preview[..], &["--from", &Uuid::new_v4().to_string()]].concat(),

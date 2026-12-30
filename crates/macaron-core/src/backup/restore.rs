@@ -57,6 +57,7 @@ enum NativeMode<'a> {
     ProjectWrite,
 }
 struct Plan {
+    local_text: bool,
     hashes: Value,
     mapping: Mapping,
     binding: Value,
