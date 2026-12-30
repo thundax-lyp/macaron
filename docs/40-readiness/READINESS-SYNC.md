@@ -18,7 +18,7 @@
 | <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | Core | [TEST-15](#test-15) | [接收重试](evidence/SYN-01-VERIFICATION.md#receive-retry) · [授权图片与断源重开](evidence/SYN-01-VERIFICATION.md#receive-images) · [拒绝与恢复前读回](evidence/SYN-01-VERIFICATION.md#receive-pre-resume)（[TEST-16](#test-16) 宿主请求） | — |
 | <a id="syn-01-03"></a>[SYN-01-03](../10-requirements/REQ-SYNC.md#syn-01-03) 单设备更新 | 正常 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01) | — |
 | <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01) | — |
-| <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | Core | [TEST-17](#test-17) | [双端逐条读回与重试](evidence/SYN-01-VERIFICATION.md#union-local)（macOS Local 开发验证） | — |
+| <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | Core | [TEST-17](#test-17) | [双端逐条读回、重试和断源请求](evidence/SYN-01-VERIFICATION.md#union-local)（macOS Local 开发验证） | — |
 | <a id="syn-01-06"></a>[SYN-01-06](../10-requirements/REQ-SYNC.md#syn-01-06) 防止误补回 | 异常 | Core | [TEST-21](#test-21) | [旧 SYN-01-03](evidence/SYN-01-VERIFICATION.md#sample-syn-01-03) | — |
 | <a id="syn-01-07"></a>[SYN-01-07](../10-requirements/REQ-SYNC.md#syn-01-07) 限定写入设备 | 底线 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01)、[旧 SYN-03-01](evidence/SYN-03-VERIFICATION.md#sample-syn-03-01) | — |
 | <a id="syn-01-08"></a>[SYN-01-08](../10-requirements/REQ-SYNC.md#syn-01-08) 区分发布与接收 | 底线 | Core | [TEST-15](#test-15) | [旧 SYN-01-01](evidence/SYN-01-VERIFICATION.md#sample-syn-01-01) | — |

@@ -6,7 +6,7 @@
 
 [SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)及[拒绝响应校验](SYN-03-VERIFICATION.md#拒绝响应校验)，选主与执行待验证。
 
-[SYN-01-05 首次汇合](SYN-01-VERIFICATION.md#union-local) · TEST-17 双端独立会话并集、未授权来源、重试与本机续写保护。
+[SYN-01-05 首次汇合](SYN-01-VERIFICATION.md#union-local) · TEST-17 双端独立会话并集、未授权来源、重试后目标映射、断源逐目标请求与本机续写保护。
 
 [SYN-01-02 空机接收授权原图](SYN-01-VERIFICATION.md#receive-images) · macOS Local 开发验证，含断源宿主请求、共同记录及[恢复前读回](SYN-01-VERIFICATION.md#receive-pre-resume)。
 

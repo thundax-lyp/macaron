@@ -1187,6 +1187,23 @@ fn initial_union() {
     a.confirm(&["sync", "--project", &sa], "original");
     let sb = join(&b, &a.store, &pb);
     let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+    let members = |m: &Machine| {
+        let mut all = m.host_threads();
+        let mut count = 0;
+        for entry in fs::read_dir(config(m)).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "created") {
+                count += 1;
+                all.insert((
+                    false,
+                    serde_json::from_slice(&fs::read(path).unwrap()).unwrap(),
+                ));
+            }
+        }
+        assert_eq!(count, 2);
+        all
+    };
+    let mut endpoints = vec![];
     for (m, other, s) in [(&b, &a, &sb), (&a, &b, &sa)] {
         m.confirm(
             &["setup", "--authorize-device", text(&list(other)["device"])],
@@ -1268,34 +1285,41 @@ fn initial_union() {
             result["data"]["commonVersions"].as_array().unwrap().len(),
             4
         );
-        let members = || {
-            let mut all = m.host_threads();
-            let mut count = 0;
-            for entry in fs::read_dir(config(m)).unwrap().flatten() {
-                let path = entry.path();
-                if path.extension().is_some_and(|e| e == "created") {
-                    count += 1;
-                    all.insert((
-                        false,
-                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap(),
-                    ));
-                }
-            }
-            assert_eq!(count, 2);
-            all
-        };
-        assert_eq!(members(), ids);
+        assert_eq!(members(m), ids);
         assert_eq!(m.run(&cmd, 0)["data"]["baselineAdvanced"], false);
-        assert_eq!(members(), ids);
+        assert_eq!(members(m), ids);
+        endpoints.push((m, s, ids, result, files(&config(m).join("identity"))));
     }
 
     let stable = files(&a.store);
-    for (m, s) in [(&b, &sb), (&a, &sa)] {
+    for &(m, s, ref ids, ref result, ref identity) in &endpoints {
         assert_eq!(
             m.run(&["sync", "--project", s], 0)["data"]["baselineAdvanced"],
             false
         );
         assert!(stable == files(&a.store));
+        assert_eq!(members(m), *ids);
+        assert!(*identity == files(&config(m).join("identity")));
+        let mut host = m.start();
+        for row in result["data"]["commonVersions"].as_array().unwrap() {
+            let id = &row["threadId"];
+            let target = if row["targetThreadId"].is_string() {
+                verify_created(m, row);
+                &row["targetThreadId"]
+            } else {
+                id
+            };
+            let read = rpc(
+                &mut host,
+                110,
+                "thread/read",
+                json!({"threadId":target,"includeTurns":true}),
+            );
+            assert_eq!(read["thread"]["id"], *target);
+            if target != id {
+                assert_eq!(read["thread"]["turns"], json!([]));
+            }
+        }
     }
 
     let base = files(&config(&a).join("identity"));
@@ -1314,4 +1338,62 @@ fn initial_union() {
         read["thread"]["turns"][2]["items"][0]["content"][0]["text"],
         "LOCAL_NEW_TURN"
     );
+
+    // Only after the retry checks, disconnect storage and inspect each native
+    // target's outgoing history. No model response is evidence of delivery.
+    fs::rename(&a.store, tmp.0.join("offline")).unwrap();
+    for (m, _, _, result, _) in endpoints {
+        let mut count = 0;
+        for row in result["data"]["commonVersions"].as_array().unwrap() {
+            let target = &row["targetThreadId"];
+            if target.is_null() {
+                continue;
+            }
+            count += 1;
+            let (_, turns) = expected
+                .iter()
+                .find(|(id, _)| *id == row["threadId"])
+                .unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let endpoint = observed_fixture(false, Some(tx));
+            let mut host = m.start();
+            let project = if std::ptr::eq(m, &a) { &pa } else { &pb };
+            let resumed = rpc(
+                &mut host,
+                120,
+                "thread/resume",
+                json!({"threadId":target,"projectId":project,"cwd":m.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}),
+            );
+            assert_eq!(resumed["thread"]["id"], *target);
+            assert_eq!(resumed["thread"]["projectId"], *project);
+            turn(&mut host, 121, target, "UNION_PROBE");
+            let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let messages = request["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| matches!(v["role"].as_str(), Some("user" | "assistant")))
+                .collect::<Vec<_>>();
+            let first = messages
+                .iter()
+                .position(|v| v["content"][0]["text"] == "SCOPE_TEST")
+                .unwrap();
+            let inherited = &messages[first..];
+            assert_eq!(inherited.len(), 5);
+            for n in 0..2 {
+                assert_eq!(inherited[2 * n]["role"], "user");
+                assert_eq!(
+                    inherited[2 * n]["content"][0]["text"],
+                    turns[n]["items"][0]["content"][0]["text"]
+                );
+                assert_eq!(inherited[2 * n + 1]["role"], "assistant");
+                assert_eq!(
+                    inherited[2 * n + 1]["content"][0]["text"],
+                    turns[n]["items"][1]["text"]
+                );
+            }
+            assert_eq!(inherited[4]["content"][0]["text"], "UNION_PROBE");
+        }
+        assert_eq!(count, 2);
+    }
 }
