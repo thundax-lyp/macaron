@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 mod query;
 pub use query::{fixed, search};
-type Peers = std::collections::BTreeSet<Uuid>;
+type Peers = std::collections::BTreeMap<Uuid, Uuid>;
 use crate::{
     binding::Settings,
     local::{checks::*, Local},
@@ -245,11 +245,16 @@ impl State {
                     if id == policy.device() || !policy.allows(id) {
                         return None;
                     }
-                    selected.insert(id);
+                    selected.insert(id, policy.generation(id));
                 }
                 selected
             } else {
-                policy.reading_sources().0.clone()
+                policy
+                    .reading_sources()
+                    .0
+                    .iter()
+                    .map(|&id| (id, policy.generation(id)))
+                    .collect()
             }
         } else {
             Peers::new()
@@ -257,7 +262,10 @@ impl State {
         let extra = if peers.is_empty() {
             String::new()
         } else {
-            format!(" 另允许检索以下来源的该项目并按快照阅读，逐页复核来源授权 {peers:?}。")
+            format!(
+                " 另允许检索以下来源的该项目并按快照阅读，逐页复核来源授权 {:?}。",
+                peers.keys().collect::<Vec<_>>()
+            )
         };
         self.pending = Some(Pending {
             peers,
@@ -303,7 +311,18 @@ impl State {
         let choice = if action == "rpc" { "grant" } else { action };
         match answer.1 {
             "cancel" | "defer" => Some(None),
-            v if v == choice => Some(Some(p.peers)),
+            v if v == choice => {
+                if !p.peers.is_empty() {
+                    let policy = sources::Policy::load(dir)?;
+                    if p.peers
+                        .iter()
+                        .any(|(&id, &epoch)| !policy.allows(id) || policy.generation(id) != epoch)
+                    {
+                        return None;
+                    }
+                }
+                Some(Some(p.peers))
+            }
             _ => None,
         }
     }
@@ -459,6 +478,7 @@ pub fn read_project(
 }
 
 /// Native launcher pin. This conveys neither consent nor a reading grant.
+#[derive(Clone)]
 pub struct Binding(Value);
 impl Binding {
     pub fn pin(dir: &Path, sync: &str, target: &Path) -> Option<Self> {
@@ -500,6 +520,20 @@ impl Binding {
         }
         state.save(dir)?;
         Some(report)
+    }
+    pub fn read_page(
+        &self,
+        dir: &Path,
+        sync: &str,
+        req: &history::Request,
+        render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
+    ) -> Option<Value> {
+        if !req.options.contains_key("snapshot") {
+            return self.read(dir, sync, render);
+        }
+        self.check(dir, sync)?;
+        let issued = std::collections::BTreeMap::from([(sync.to_owned(), self.clone())]);
+        query::fixed_for(dir, Some(&issued), req, render)
     }
     pub fn read(
         &self,

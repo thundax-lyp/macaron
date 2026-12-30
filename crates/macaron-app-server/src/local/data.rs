@@ -685,7 +685,7 @@ impl DataServer {
         }
         self.binding
             .project()?
-            .read(dir, &self.project, |view, c, device, epoch| {
+            .read_page(dir, &self.project, &req, |view, c, device, epoch| {
                 if c["syncId"] != self.project {
                     return None;
                 }
@@ -722,7 +722,7 @@ impl DataServer {
         };
         self.binding
             .project()?
-            .read(dir, &self.project, |view, c, device, epoch| {
+            .read_page(dir, &self.project, &req, |view, c, device, epoch| {
                 if c["syncId"] != self.project {
                     return None;
                 }

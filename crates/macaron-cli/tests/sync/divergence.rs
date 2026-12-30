@@ -492,6 +492,19 @@ fn exchange_preserves_local_main() {
     );
     assert!(state == macaron_state(dir.clone(), false));
     change("--authorize-device");
+    read_old(1);
+    let renew = |snap: &Value| {
+        let mut cmd = args;
+        cmd[2] = text(snap);
+        let q = a.run(&cmd, 1);
+        assert_eq!(q["data"]["readGranted"], false);
+        let grant = answer(&q, 1, "grant");
+        let done = a.run(&[&cmd[..], &["--confirm", &grant]].concat(), 1);
+        assert_eq!(done["data"]["readGranted"], true);
+    };
+    renew(&b1);
+    read_old(0);
+    renew(&b2);
     scope::add(&mut b.start(), 10, &b.root, &bp);
     let b3 = publish(&b, text(&sb));
     assert_ne!(b3, b2);
@@ -508,6 +521,12 @@ fn exchange_preserves_local_main() {
     change("--revoke-device");
     read_old(1);
     change("--authorize-device");
+    read_old(1);
+    fs::rename(&disconnected, &external).unwrap();
+    for snap in [&b1, &b2, &b3] {
+        renew(snap);
+    }
+    fs::rename(&external, &disconnected).unwrap();
     read_old(0);
     for (m, id, snap, expected) in [
         (&a, &tb, &b1, "SIDE_B1"),

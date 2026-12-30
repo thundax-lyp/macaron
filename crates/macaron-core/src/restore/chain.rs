@@ -131,6 +131,7 @@ pub(crate) fn extend<T: Transport>(
             return None;
         }
         let auth = read_setup(&replica.read_key(dir)?).ok()?;
+        crate::restore::replica::current_grant(dir, &auth)?;
         if auth["binding"] != binding || auth["root"] != json!(fingerprint(replica.root).ok()?) {
             return None;
         }

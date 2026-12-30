@@ -56,6 +56,7 @@ struct Ticket {
 struct State {
     name: String,
     authorized: Devices,
+    epochs: BTreeMap<Uuid, Uuid>,
     excluded: Devices,
     pending: Option<Ticket>,
 }
@@ -85,6 +86,7 @@ impl Policy {
                 State {
                     name,
                     authorized: Devices::new(),
+                    epochs: BTreeMap::new(),
                     excluded: Devices::new(),
                     pending: None,
                 },
@@ -114,6 +116,9 @@ impl Policy {
     }
     pub(crate) fn reading_sources(&self) -> (&Devices, Option<u64>) {
         (&self.state.authorized, self.version)
+    }
+    pub(crate) fn generation(&self, id: Uuid) -> Uuid {
+        self.state.epochs.get(&id).copied().unwrap_or_default()
     }
     pub fn allows(&self, id: Uuid) -> bool {
         id == self.own || self.state.authorized.contains(&id)
@@ -299,6 +304,15 @@ pub fn manage(
         // Do not open a previously unauthorized catalog for discovery.
         store.read_ref(&reference(policy.dataset(), id)).ok()?;
     }
+    for id in changes.revoke.intersection(&policy.state.authorized) {
+        next.epochs.insert(*id, Uuid::new_v4());
+    }
+    // A decision made while revoked cannot be carried into a new grant.
+    for id in changes.authorize.difference(&policy.state.authorized) {
+        if let Some(epoch) = next.epochs.get_mut(id) {
+            *epoch = Uuid::new_v4();
+        }
+    }
     next.authorized.extend(&changes.authorize);
     next.authorized.retain(|id| !changes.revoke.contains(id));
     next.excluded.extend(&changes.exclude);
@@ -319,7 +333,7 @@ pub fn manage(
     }
     let id = Uuid::new_v4();
     let question = format!(
-        "保存本机 {} 在数据集 {} 的来源变更 {}？授权允许读取，排除仅停止按设备协调。",
+        "保存本机 {} 在数据集 {} 的来源变更 {}？授权允许读取，重新授权后须另行确认项目和单快照阅读范围。排除仅停止按设备协调。",
         policy.own,
         policy.dataset(),
         data["changes"]
