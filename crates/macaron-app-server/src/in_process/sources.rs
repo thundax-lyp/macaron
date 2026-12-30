@@ -30,6 +30,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             source: &source,
             project,
             from: opts.get("from").map(Vec::as_slice),
+            recover_thread: opts.get("recover-thread").map(|v| v[0]),
             channel: "cli",
             binding: None,
         }

@@ -90,3 +90,45 @@
 17:29:24–17:29:47 从 crates/ 执行未修改的 target/debug/deps/projects-ad2a7f185b6df90a publication::synthetic_local --exact，1 失败、110 过滤，仍在第 171 行，首帧未知。原始测试程序 SHA-256 为 b97a84c323b6fc4606eabd8c8a63819d8123053d8929b8c2567edcecfcd3a31c，候选 CLI 为 e8843d7c4e91c86b51e09ecc601686f871f40eaf2571be73478b491785ec9172，main CLI 为 0da657257aac4de3db2d99415b591b74d408baed8572778c3ef650ce903c63ce。按续办授权保留此基线失败，交独审复核。
 
 17:29:59–17:32:59 在 crates/ 设置 RUST_TEST_THREADS=1 串行补跑未进入的目标。依次执行 `cargo test --locked -p macaron-cli --test storage_config --test version`、`cargo test --locked -p macaron-core -p macaron-web-server --lib --tests`、`cargo test --locked --workspace --doc`。共 201 通过、0 失败、10 忽略，含 Web 库和四个文档零测试目标。补证版回归开始至分项补跑结束共 17 分 26 秒，含失败、等待及隔离诊断。前轮通过的 277 计数包含 publication::reopen 子进程 1 项。本版完整回归仍为失败，不能将分项补跑与已通过的专项合称完整回归通过。
+
+<a id="evidence-del-01-05"></a>
+
+## DEL-01-05 暂缓缺项
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [DEL-01-05](../../10-requirements/REQ-DELETION.md#del-01-05) | — | macOS Local 首次 Sync CLI | 已实现 | 已有实测 | — | [TEST-21](../READINESS-SYNC.md#test-21) · [逐项复核](#defer-pair) | Local 无正式删除记录格式，待该能力落地后单独读回。未作正式验收 |
+
+<a id="defer-pair"></a>
+
+### 2026-12-31 逐项暂缓与重启复核
+
+基线 90452da8634ee9d982955998b7bd240a6e5085fa。三轮生产差异相同，`git diff -- crates ':!crates/macaron-cli/tests' | shasum -a 256` 为 4df73c66f4adc32016651325c36ff8511d0bd9c130089fdc89481e24c032df7a。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0，LA03_CODEX 指向官方 Codex 0.180.0。每轮使用隔离 HOME、CODEX_HOME，A、B 独立项目，共享临时 Local 库，合成回复，原生读写走 App Server stdio。开发验证只覆盖本机 CLI。
+
+在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects initial_missing_and_restore -- --ignored`。每轮运行 [initial_missing_and_restore](../../../crates/macaron-cli/tests/sync/initial.rs) 1 项，过滤 117 项。
+
+1. 第一轮 1 失败。正常项已准备，预期列表从 1 增至 2，重启后 thread/list 仅列出 1。空目标不能只靠列表判定。
+2. 第二轮改为核对列表差集并按目标 ID 调 thread/read，读回空目标和零轮次，1 通过。Rust 差异 SHA-256 为 90610218917d2b99177d4700dbb8c7ff2e3bb721620a90f5514c53167250e29d。
+3. 第三轮补核创建回执、B 端目标及旧答复拒绝，1 通过。最终 `git diff -- crates | shasum -a 256` 为 03dcdd7122e3fa36c7cc036b1120153964ad59695cabe3f60b0f01449b158014。生产 41 行、测试 183 行，按非空新增或修改行统计，未超原预算。
+
+| 暂缓操作 | 预期与独立读回 | 结果 |
+| --- | --- | --- |
+| A 备份三项后缺失两项，B 引入原三项并带独立 d 发布，A 同步 | 只准备 d。A 创建回执 0 到 1，按 ID 读到 d 的空目标。原生列表仅允许该目标新增 | 符合 |
+| 对首项答 defer，再重放旧 restore | 退出 1，deferred、prepared=false、published=false、baselineAdvanced=false。旧答复无执行结果。每次重启核对 A、B 活跃及归档列表、A 的 d 目标及 B 四个线程，B 自有 d 为 1 轮，三个接收目标均为 0 轮。A 创建回执仍为 1 | 符合 |
+| 指定另一缺项，先错用首项新确认，再用指定项的确认补回 | 再预览仍有两个 paused。跨项答复无执行结果，回执仍为 1。有效补回后回执为 2，按 ID 读回第二目标，下一次仅剩首项待定 | 符合 |
+| 上述各阶段对照共享存储与双方基线 | 双方指向同一 Local 库，完整文件集合和逐文件字节均未变。分别从 Device Ref 取目录、版本与清单，校验对象摘要，两个争议 ID 在双方成员中，成员引用及两端 identity 文件集合和内容不变。未发布删除，无法直接读回正式删除记录 | 符合当前格式 |
+| 独立样本暂缓后重新预览，B 续写并发布 | 读回新清单中 2 轮，首轮继承 A 快照，后轮为新增。旧恢复答复未推进基线，A 原生列表及 identity 未变，新预览 snapshotId 与 B 新版本一致，不再提供同版补回 | 符合 |
+
+第二、三轮均执行 `pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust`，退出 0。每轮 Cargo 285 通过（含 publication::reopen 子进程 1）、0 失败、133 忽略，CLI main、Web 库及四个文档目标均为 0 项。另有提交前搜索分页专项 1 通过。第三轮 `pnpm test:extended initial::initial_missing_and_restore initial::initial_rpc initial::initial_partial_retry initial::initial_union` 4 通过、0 失败，覆盖本项、RPC、部分重试及首次汇合。未执行全部忽略项、其他平台、跨机或其他后端验证。
+
+首次 `pnpm check:repo` 因两张表首列同用 TEST-21 操作而报重复场景编号，改用暂缓操作区分表头，保留同一场景链接。复查通过，核对 5679 个本地链接及格式。
+
+<a id="defer-recheck"></a>
+
+### 2026-12-31 旧确认创建回执补证
+
+首轮静态自审核对 90452da8634ee9d982955998b7bd240a6e5085fa 至 65697e46a10897b2d3d250da678124d89da50134 全部 12 个文件及调用方，未确认生产缺陷。续写拒绝样本仅凭 thread/list 无法排除空目标，返回开发阶段补证。沿用上轮环境、命令和隔离方式，生产代码不变。以下摘要按 `git diff 90452da8634ee9d982955998b7bd240a6e5085fa -- crates | shasum -a 256` 计算。
+
+- 第四轮 e8d53b3b3302d9a5e8bc743d2ffba90db68d5fc42e292a7abfde999a4fabc24e。四项专项 3 通过、1 失败，定向复查 1 失败、117 过滤。误要求 results 为空。实际返回 sourceDenied 和 unverified 两条拒绝结果，均为 prepared=false 且无目标 ID。
+- 第五轮 3c985d0ced71fa9a054d5b295e2d5b1522efdd60c5df2513e5fc3a3aa88a5b9a。四项专项 4 通过。TEST-21 改为拒绝任何已准备结果和目标 ID，允许逐项拒绝。来源续写发布后，A 使用旧确认前后独立枚举 .created 均为 0。新预览显示 B 的新快照，原生列表及基线未变。生产 41 行、测试 193 行，补证使用授权增加的 3 行测试预算，合计 234 行。
+- 两轮 check:rust、build:rust、串行 test:rust 均通过，每轮 Cargo 285 通过（含子进程 1）、0 失败、133 忽略，零测试目标同第三轮，另有提交前专项 1 通过。开发状态已实现，验证状态已有实测，正式验收未判定。正式删除记录读回及跨平台缺口不变。
