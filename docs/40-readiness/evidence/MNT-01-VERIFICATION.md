@@ -127,3 +127,22 @@ MASTER 复核发现第 3、4 轮把调用方传入的能力位当作宿主方法
 **C　独立读回。** A 使用隔离 HOME、CODEX_HOME、临时目录和含一个 baseline 对象的合成仓库。首轮前和每次后重新启动官方 0.180.0-alpha.5.1，经 initialize、initialized 和 thread/list 分别查询归档及未归档清单。5 次均为 0/0，无下一页，仓库均仅 object 且内容为 baseline，诊断临时目录剩余 0。B 五组另逐次比对合成仓库名称及字节一致。只证明空原生清单与合成仓库范围，未读取宿主内部文件。诊断程序在独立临时目录启动，宿主自身初始化文件不属于目标试写。
 
 **开发检查。** 隔离 CODEX_HOME 下 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 通过。默认 282 通过、0 失败、127 忽略，含 Provider 进程回收。CLI main、Web Server lib 和四个包文档共 6 个目标零测试。提交前专项 101 会话边界 1/1。真实宿主专项见 A、C。未跑其余扩展清单、其他平台或正式验收。需求数量与分类不变。
+
+<a id="mnt-rpc-20261230"></a>
+
+## 7. 2026-12-30 配置 RPC 与隔离方法检查
+
+[TEST-14](../READINESS-MAINTENANCE.md#test-14) 仅覆盖 [§1.10](../../10-requirements/REQ-MAINTENANCE.md#110-运行环境与本机会话检查p0) 的无存储 doctor。第 6 轮只验证握手，本轮通过[本机配置 RPC](../../20-interfaces/INTERFACE.md#本机配置与绑定开发子集)和 CLI 核对具体只读调用。版本为基线 `6de069065cb64a033b482bba30bb06a84f8dd8b8` 加本轮 Rust 变更，Debug macaron SHA-256 `9718b9c6f468e25d6eb485e0f7d850fc50c3011117865127fe8d6ed3d206633d`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0-alpha.5.1，独立临时 HOME、CODEX_HOME、环回随机端口和不存在的目标。生产 121、测试 165 非空新增或修改行。
+
+| 需求 | 入口 | 开发状态 | 验证状态 | 正式验收 | 依据及待补证 |
+|---|---|---|---|---|---|
+| [MNT-01-01](../READINESS-MAINTENANCE.md#mnt-01-01) | CLI、Doctor RPC | 已实现 | 已有实测 | — | A、B，Linux 及非空原生样本未测 |
+| [MNT-01-02](../READINESS-MAINTENANCE.md#mnt-01-02) | 隔离诊断 | 已实现 | 已有实测 | — | B、C，真实只读后端及 Revert 对照未测 |
+
+**A　核实方法。** 在另一隔离目录直接以官方 stdio 初始化，experimentalApi=false，三个列表请求各 limit=1。thread/list 返回空页，project/list 返回 -32600 要求实验能力，experimentalFeature/list 返回一项。运行 `macaron doctor --trusted-codex <官方程序绝对路径> --json`，16 项，退出 1。版本和握手均 confirmed，三项依次 confirmed、unknown、confirmed，与独立结果相符。PATH 不含 codex，执行位检查 failed 不干扰指定程序。仅确认隔离连接可调用，实验功能列表不证明实验 API 已开启。
+
+**B　正式入口。** [local.rs](../../../crates/macaron-app-server/tests/local.rs) 使用 Server::bind、Initialize v1 和 Doctor。错误令牌及传入 program 均断开，初始化前报错，空参数握手 unknown。probe=true 时相对程序路径和断连均 failed。合成程序握手成功，方法不存在、拒绝、正常空页依次为 failed、unknown、confirmed。doctor_official 用受信绝对路径验证版本、握手及 thread/list 均 confirmed。各次真实会话访问权、绑定、实验开关、读写及条件发布、thread/read、thread/inject_items 均 unknown，未把客户端开关当作宿主证据。
+
+**C　无试写。** 官方专项在独立原生连接前后各调用 thread/list 两次，活动及归档均 0，无下一页。目标前后不存在，配置 HOME 保持为空。[逐帧回归](../../../crates/macaron-cli/tests/doctor.rs) 对照正常、断连、空能力、错 ID 和错误帧。仅握手成功才追加三个固定列表请求，畸形页不确认。五次均核对合成仓库唯一对象名称和字节未变。无原生内容读取、注入、绑定或存储写请求。隔离宿主可以在自己的临时目录初始化。无法安全核实的权限按需求保留未知。
+
+**执行记录。** `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均通过，默认 284 通过、0 失败、130 忽略，CLI main、Web Server lib 及四包文档共 6 个目标零测试。提交前专项 1/1。LA03_CODEX 指定受信原生程序，在 crates 执行 `cargo test -p macaron-app-server --locked --test local -- doctor_official --ignored --exact` 和根目录 `pnpm test:extended doctor_official` 均 1/1，同一用例 Debug 与 Release 分别核对。未跑其余扩展、Linux 或正式验收。需求数和分类不变。

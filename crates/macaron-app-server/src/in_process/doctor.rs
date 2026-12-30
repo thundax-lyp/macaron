@@ -1,5 +1,5 @@
 //! Static by default. Only an explicit trusted program may be launched.
-use macaron_core::provider::Capabilities;
+use macaron_core::provider::{Availability, Capabilities, Diagnosis, DIAGNOSTIC_METHODS};
 use serde_json::{json, Value};
 use std::{env, fs, path::Path};
 
@@ -84,7 +84,7 @@ fn directory(checks: &mut Checks, path: Option<&Path>) {
         Some(Ok(_)) => checks.add(
             "directory",
             Confirmed,
-            "可打开本机目录。",
+            "可打开检查目录。",
             "另行核实项目绑定权限。",
         ),
         Some(Err(_)) => checks.add(
@@ -158,7 +158,22 @@ fn native(checks: &mut Checks, service: Service, version: Option<&str>) {
         };
         checks.add(name, Unknown, finding, retry);
     }
-    checks.add("experimentalApi", Unknown, "未核实宿主实验开关。", retry);
+    checks.add(
+        "experimentalApi",
+        Unknown,
+        if version.is_some() {
+            "诊断连接未请求实验 API，无法据此判定宿主实验开关。"
+        } else {
+            "未核实宿主实验开关。"
+        },
+        retry,
+    );
+    checks.add(
+        "host.permissions",
+        Unknown,
+        "未核实真实会话访问权限，隔离检查不读取会话内容。",
+        retry,
+    );
     checks.add(
         "binding",
         Unknown,
@@ -206,13 +221,13 @@ pub fn report(path: Option<&Path>, service: Service, source: Storage) -> Value {
 /// The trusted launcher supplies a fresh transport, never client capability claims.
 pub fn probe(path: Option<&Path>, transport: impl macaron_core::provider::Transport) -> Value {
     use macaron_core::provider::Client;
-    let (version, ready) = Client::diagnose(transport);
-    let service = if ready {
+    let diagnosis = Client::diagnose(transport);
+    let service = if diagnosis.connected {
         Service::Connected(Capabilities::default())
     } else {
         Service::Unavailable
     };
-    render(path, service, Storage::Unconfigured, version.as_deref())
+    render(path, service, Storage::Unconfigured, Some(diagnosis))
 }
 
 pub fn trusted_report(path: Option<&Path>, program: &Path) -> Value {
@@ -236,13 +251,18 @@ pub fn trusted_report(path: Option<&Path>, program: &Path) -> Value {
     result
 }
 
-fn render(path: Option<&Path>, service: Service, source: Storage, version: Option<&str>) -> Value {
+fn render(
+    path: Option<&Path>,
+    service: Service,
+    source: Storage,
+    diagnosis: Option<Diagnosis>,
+) -> Value {
     use State::*;
     let mut checks = Checks::default();
     checks.add(
         "host",
         Confirmed,
-        &format!("CLI {} {}", env::consts::OS, env::consts::ARCH),
+        &format!("Macaron {} {}", env::consts::OS, env::consts::ARCH),
         "请核对宿主兼容性。",
     );
     directory(&mut checks, path);
@@ -266,7 +286,20 @@ fn render(path: Option<&Path>, service: Service, source: Storage, version: Optio
             "检查 PATH 和平台权限。",
         ),
     }
-    native(&mut checks, service, version);
+    native(
+        &mut checks,
+        service,
+        diagnosis.as_ref().and_then(|d| d.version.as_deref()),
+    );
+    let methods = diagnosis.map(|d| d.methods).unwrap_or_default();
+    for (name, availability) in DIAGNOSTIC_METHODS.into_iter().zip(methods) {
+        let (state, finding) = match availability {
+            Availability::Available => (Confirmed, "隔离诊断连接已返回列表页。"),
+            Availability::Missing => (Failed, "当前连接返回方法不存在（-32601）。"),
+            Availability::Unknown => (Unknown, "未取得可核实的列表页，方法或授权未知。"),
+        };
+        checks.add(name, state, finding, "仅核对此连接，不推断真实项目权限。");
+    }
     storage(&mut checks, source);
     checks.finish()
 }
