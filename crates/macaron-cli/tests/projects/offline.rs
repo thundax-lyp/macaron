@@ -161,6 +161,28 @@ fn exercise(other_project: bool) {
     assert_eq!(rows.len(), 2);
     let new = text(&rows.iter().find(|r| r["id"] != old).unwrap()["id"]);
     assert_eq!(new, two["data"]["snapshotId"]);
+    let compare = [
+        "thread",
+        "read",
+        thread,
+        "--snapshot",
+        old,
+        "--compare",
+        new,
+    ];
+    assert_eq!(
+        run(&compare, 0)["data"]["commonHistory"],
+        json!({"status":"unknown"})
+    );
+    denied(&[
+        "thread",
+        "read",
+        thread,
+        "--snapshot",
+        old,
+        "--compare",
+        "absent",
+    ]);
     for id in [old, new, old] {
         let result = run(&["thread", "list", "--snapshot", id], 0);
         let rows = result["data"]["items"].as_array().unwrap();
@@ -255,6 +277,7 @@ fn exercise(other_project: bool) {
     };
     let old_reply = manage("grant", "grant", 0);
     manage("revoke", "revoke", 0);
+    denied(&compare);
     for args in [&list[..], &read, &resume, &more] {
         denied(args)
     }

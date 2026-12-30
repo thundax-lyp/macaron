@@ -73,7 +73,7 @@
 | <a id="qry-04-02"></a>[QRY-04-02](../10-requirements/REQ-QUERY.md#qry-04-02) 授权 AI 取数 | 正常 | 宿主 | [TEST-28](#test-28) | [旧 QRY-04-03](evidence/QRY-04-VERIFICATION.md#sample-qry-04-03) | — |
 | <a id="qry-04-03"></a>[QRY-04-03](../10-requirements/REQ-QUERY.md#qry-04-03) 解析交付记录 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
 | <a id="qry-04-04"></a>[QRY-04-04](../10-requirements/REQ-QUERY.md#qry-04-04) 定位原记录 | 正常 | CLI | [TEST-28](#test-28) | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process) | — |
-| <a id="qry-04-05"></a>[QRY-04-05](../10-requirements/REQ-QUERY.md#qry-04-05) 识别共同历史 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
+| <a id="qry-04-05"></a>[QRY-04-05](../10-requirements/REQ-QUERY.md#qry-04-05) 识别共同历史 | 正常 | CLI | [TEST-28](#test-28) | [同来源多版共同记录开发验证](evidence/QRY-04-VERIFICATION.md#shared-history) | — |
 | <a id="qry-04-06"></a>[QRY-04-06](../10-requirements/REQ-QUERY.md#qry-04-06) 集合交付完整 | 正常 | CLI | [TEST-28](#test-28) | 待补 | — |
 | <a id="qry-04-07"></a>[QRY-04-07](../10-requirements/REQ-QUERY.md#qry-04-07) 隔离历史指令 | 底线 | 宿主 | [TEST-28](#test-28) | 待补 | — |
 | <a id="qry-04-08"></a>[QRY-04-08](../10-requirements/REQ-QUERY.md#qry-04-08) 隔离模型授权 | 底线 | 宿主 | [TEST-28](#test-28) | [旧 QRY-04-03](evidence/QRY-04-VERIFICATION.md#sample-qry-04-03) | — |

@@ -21,6 +21,7 @@ pub(super) fn execute(
             "project" | "from" if req.command == "thread search" => (),
             "project" if publish && !values.is_empty() => (),
             "redaction" if publish && matches!(values.as_slice(), ["mask" | "original"]) => (),
+            "compare" if req.command == "thread read" && !req.options.contains_key("replica") => (),
             "replica" if req.command == "thread read" => (),
             "snapshot" | "revision" | "since" | "until" | "limit" | "cursor" if !publish => (),
             _ => return None,

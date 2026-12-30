@@ -145,7 +145,12 @@ impl Home {
         );
         send("initialized", Value::Null);
         let page = |rows: Value| json!({"nextCursor":null,"data":rows});
-        let rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":updated(t),"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        let mut rows:Vec<_>=threads.iter().map(|t|json!({"id":t,"title":title,"projectId":"p","source":"cli","updatedAt":updated(t),"status":{"type":"idle"},"turns":[],"historyMode":"paginated"})).collect();
+        if title.starts_with("shared-") {
+            for row in &mut rows {
+                row["cwd"] = json!("/private/test");
+            }
+        }
         for reverse in [false, true] {
             send(
                 "project/list",
@@ -156,7 +161,13 @@ impl Home {
             send("thread/list", page(json!(rows)));
             for row in &rows {
                 let text = json!({"type":"text","text":if answer=="clean" {"hello"} else {"password=SYNTHETIC"}});
-                let mut content = vec![text];
+                let mut content = vec![match title
+                    .strip_prefix("shared-")
+                    .or_else(|| title.strip_prefix("unproven-"))
+                {
+                    Some(message) => json!({"type":"text","text":message}),
+                    None => text,
+                }];
                 if image {
                     content
                         .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));

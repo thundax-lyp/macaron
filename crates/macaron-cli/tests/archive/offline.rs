@@ -544,3 +544,103 @@ fn record_locator() {
         }
     }
 }
+
+#[test]
+fn common_history() {
+    let h = Home::new();
+    h.configure(&["a"], &[]);
+    let save = |title: &str, answer: &str| {
+        h.host_sample(title, answer, &["a"], false);
+        h.run(BACKUP, 0)["data"]["snapshotId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = save("shared-M1", "M3");
+    let b = save("shared-M1", "M4");
+    let c = save("shared-X1", "M4");
+    let missing = save("unproven-M1", "M4");
+    let masked = save("shared-password=abcdefgh", "M3");
+    let other = save("shared-password=ijklmnop", "M4");
+    remove_host(&h.0);
+    let before = files(&h.0);
+    let compare = |id: &str, next: &str| format!("thread read a --snapshot {id} --compare {next}");
+    let cmd = compare(&a, &b);
+    let v = h.run(&cmd, 0);
+    let shared = &v["data"]["commonHistory"];
+    assert_eq!(shared["status"], "verified", "{shared}");
+    assert_eq!(shared["count"], 2);
+    let positions = shared["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 2);
+    for (p, (id, tail)) in positions.iter().zip([(&a, "M3"), (&b, "M4")]) {
+        assert_eq!(p["snapshotId"], id.as_str());
+        assert_eq!(p["versionId"], id.as_str());
+        assert_eq!(p["startRecordIndex"], 0);
+        assert_eq!(p["endRecordIndexExclusive"], 2);
+        let device = p["sources"][0].as_str().unwrap();
+        let loc =
+            format!("--dataset set --project sync --from {device} --snapshot {id} --revision {id}");
+        let read = h.run(&format!("thread read a {loc}"), 0);
+        let turns = h.run(&format!("thread turns a {loc}"), 0);
+        let items = h.run(&format!("thread items a t {loc}"), 0);
+        assert_eq!(turns["data"]["items"][0]["turnId"], "t");
+        let records = &read["data"]["versions"][0]["records"];
+        assert_eq!(records[0]["event"]["item"]["content"][0]["text"], "M1");
+        assert_eq!(records[1]["event"]["item"]["command"], "echo sample");
+        assert_eq!(records[2]["event"]["item"]["text"], tail);
+        for i in 0..3 {
+            let row = &items["data"]["items"][i];
+            assert_eq!(row["recordIndex"], i);
+            assert_eq!(
+                serde_json::from_str::<Value>(row["content"].as_str().unwrap()).unwrap(),
+                records[i]["event"]["item"]
+            );
+        }
+    }
+    assert_eq!(
+        h.run(&format!("{cmd} --compare {c}"), 0)["data"]["commonHistory"]["count"],
+        0
+    );
+    let first = |id: &str| {
+        h.run(&format!("thread read a --snapshot {id}"), 0)["data"]["versions"][0]["records"][0]
+            .clone()
+    };
+    assert_eq!(first(&masked), first(&other));
+    assert_eq!(first(&missing), first(&a));
+    let terminal = |line: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .env("PATH", &h.0)
+            .args(line.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let shown = terminal(&cmd);
+    assert!(shown.contains(&a) && shown.contains(&b));
+    assert_eq!(shown.matches("[0, 2)").count(), 2);
+    assert!(terminal(&compare(&masked, &other)).contains("共同历史未知"));
+    for line in [
+        compare(&masked, &other),
+        compare(&a, &missing),
+        format!("{cmd} --compare {masked}"),
+    ] {
+        assert_eq!(
+            h.run(&line, 0)["data"]["commonHistory"],
+            json!({"status":"unknown"})
+        );
+    }
+    for line in [
+        compare(&a, &a),
+        compare(&a, "absent"),
+        format!("{cmd} --project wrong"),
+    ] {
+        assert!(h.run(&line, 1).get("data").is_none());
+    }
+    assert_eq!(files(&h.0), before);
+    h.configure(&["b"], &[]);
+    assert!(h.run(&cmd, 1).get("data").is_none());
+}

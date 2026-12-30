@@ -196,7 +196,13 @@ fn selected(
             }
             let grant_epoch = grant.epoch;
             let group = Readable::open(&store, dataset, device, (catalog, tip), |id| {
-                fixed.is_none_or(|s| s == id) && wanted.as_ref().is_none_or(|w| w.contains(id))
+                fixed.is_none_or(|s| {
+                    s == id
+                        || req
+                            .options
+                            .get("compare")
+                            .is_some_and(|ids| ids.contains(&id))
+                }) && wanted.as_ref().is_none_or(|w| w.contains(id))
             })?;
             for (version, _) in &group.versions {
                 if !found.insert(version.snapshot.clone()) {
@@ -220,6 +226,16 @@ fn selected(
     let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
     let mut views = Vec::new();
     for ((g, epoch), ids) in entries.iter().zip(&threads) {
+        // A fixed comparison stays inside one authorized device and project.
+        // fixed() rejects multiple groups, open() rejects missing members.
+        if let Some(id) = fixed.filter(|_| req.options.contains_key("compare")) {
+            views.push((
+                g.view(&store, dataset, ids, checks.get(&g.device)?),
+                id,
+                *epoch,
+            ));
+            continue;
+        }
         for pair @ (v, s) in &g.versions {
             if !s.members.is_empty() || s.skipped != 0 {
                 let view = g

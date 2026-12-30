@@ -172,6 +172,25 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
             history::navigation(&data["threadId"], &data["versions"][0]["snapshotId"])
         );
         println!("标题 {}", history::safe(&data["title"].to_string()));
+        if let Some(common) = data.get("commonHistory") {
+            if let Some(positions) = common["positions"].as_array() {
+                println!(
+                    "共同前缀 {} 条（记录下标从 0 开始，右端不含）",
+                    common["count"]
+                );
+                for p in positions {
+                    println!(
+                        "{}",
+                        history::safe(&format!(
+                            "快照 {}  记录 [0, {})",
+                            p["snapshotId"], p["endRecordIndexExclusive"]
+                        ))
+                    );
+                }
+            } else {
+                println!("共同历史未知，原文依据不足");
+            }
+        }
         for field in ["turns", "tools"] {
             if let Some(entries) = data["versions"][0][field].as_array() {
                 let label = if field == "turns" {

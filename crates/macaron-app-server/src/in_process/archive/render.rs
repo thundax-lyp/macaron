@@ -39,6 +39,9 @@ pub(super) fn render(
     } else {
         history::page(req, view, sync, &device.to_string(), epoch)?
     };
+    if let Some(ids) = req.options.get("compare") {
+        report["data"]["commonHistory"] = view.common_history(thread, snapshot, ids)?;
+    }
     report["data"]["datasetId"] = json!(dataset);
     Some(report)
 }
