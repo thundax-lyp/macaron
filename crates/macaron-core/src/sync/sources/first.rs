@@ -767,6 +767,7 @@ impl Plan<'_> {
         sync: &str,
         client: &Client<T>,
         p: &mut Project,
+        versions: &mut BTreeMap<String, Vec<Seen>>,
     ) -> Option<BTreeSet<String>> {
         let mut mapped = BTreeSet::new();
         let Some(c) = self
@@ -777,7 +778,8 @@ impl Plan<'_> {
             return Some(mapped);
         };
         let identity = Local::open(dir.join("identity")).ok()?;
-        let version = archived(self.store, self.policy, self.policy.own, c)?.0;
+        let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
+        let mut checked = BTreeSet::new();
         for (id, owner) in &self.prior {
             if owner != sync
                 || !self
@@ -808,7 +810,9 @@ impl Plan<'_> {
             let [source] = d.projects.as_slice() else {
                 continue;
             };
-            if archived(self.store, self.policy, peer.device.parse().ok()?, source)?.0 != peer {
+            let device = peer.device.parse().ok()?;
+            let (current, remote) = archived(self.store, self.policy, device, source)?;
+            if current != peer {
                 continue;
             }
             let item = restore::Restore {
@@ -830,6 +834,36 @@ impl Plan<'_> {
                 return None;
             }
             mapped.insert(id.clone());
+            // A verified handoff can link two different project IDs. Only add
+            // exact echoes of our own published members, never peer-only IDs.
+            if !checked.insert(device)
+                || source.sync_id == sync
+                || remote.skipped != 0
+                || remote.project.archived == Some(true)
+                || !d.pending_moves.is_empty()
+            {
+                continue;
+            }
+            for member in &remote.members {
+                let Some(seen) = versions.get_mut(&member.thread) else {
+                    continue;
+                };
+                let Some(hash) = seen
+                    .iter()
+                    .find(|v| v.id == self.policy.own)
+                    .and_then(|v| v.digest)
+                else {
+                    continue;
+                };
+                if returned_digest(self.store, c, member, &remote, &prior, &hash).is_some() {
+                    seen.push(Seen {
+                        id: device,
+                        masked: false,
+                        digest: Some(hash),
+                        snapshot: remote.snapshot.clone(),
+                    });
+                }
+            }
         }
         Some(mapped)
     }

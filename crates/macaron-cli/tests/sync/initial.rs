@@ -1526,6 +1526,58 @@ fn union_sample(images: bool, masked_project: bool) {
     let base = files(&config(&a).join("identity"));
     turn(&mut ha, 90, &expected[0].0, "LOCAL_NEW_TURN");
     drop(ha);
+    if !images && !masked_project {
+        let id = &expected[0].0;
+        let peer = &endpoints[0].3["data"]["commonVersions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["threadId"] == *id)
+            .unwrap()["targetThreadId"];
+        let histories = || {
+            [(&a, id), (&b, peer)].map(|(m, t)| {
+                let read = rpc(
+                    &mut m.start(),
+                    99,
+                    "thread/read",
+                    json!({"threadId":t,"includeTurns":true}),
+                );
+                assert_eq!(read["thread"]["id"], *t);
+                read["thread"]["turns"].clone()
+            })
+        };
+        let prior = histories();
+        assert_eq!(prior[0].as_array().unwrap().len(), 3);
+        assert_eq!(prior[1], json!([]));
+        let diff = a.run(&["diff", "--project", &sa], 0);
+        let mut service = wire(&a, &a.store, &sa, Access::SyncPreview);
+        assert_eq!(service.call("SyncDiff", json!({}))["data"], diff["data"]);
+        service.finish();
+        let row = diff["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["threadId"] == *id)
+            .unwrap();
+        assert_eq!(row["direction"], "blocked");
+        assert_eq!(row["change"], "unknown");
+        assert_eq!(row["reason"], "noCommonVersion");
+        assert_eq!(row["versions"].as_array().unwrap().len(), 2);
+        for (m, _, _, report, _) in &endpoints {
+            let snapshot = &report["data"]["commonVersions"][0]["snapshotId"];
+            let device = list(m)["device"].clone();
+            assert!(row["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["device"] == device && v["snapshotId"] == *snapshot));
+        }
+        assert!(histories() == prior);
+        for (m, _, _, _, identity) in &endpoints {
+            assert!(*identity == files(&config(m).join("identity")));
+        }
+        assert!(stable == files(&a.store));
+    }
     let paused = a.run(&["sync", "--project", &sa], 1);
     assert_eq!(
         paused["data"]["reason"],

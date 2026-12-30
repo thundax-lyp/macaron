@@ -30,7 +30,7 @@
 | <a id="mnt-02-01"></a>[MNT-02-01](../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) 核对同版计数 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | RPC | [TEST-30](#test-30) | 待补 | — |
-| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | RPC | [TEST-30](#test-30) | [逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local) · [排除来源与来源切换](evidence/MNT-02-VERIFICATION.md#diff-recheck)（macOS Local 开发验证） | — |
+| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | RPC | [TEST-30](#test-30) | [逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local) · [排除来源与来源切换](evidence/MNT-02-VERIFICATION.md#diff-recheck) · [双端汇合后单端续写](evidence/MNT-02-VERIFICATION.md#diff-one-sided)（macOS Local 开发验证） | — |
 | <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | CLI | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | RPC | [TEST-30](#test-30) | 待补 | — |
 | <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | RPC | [TEST-30](#test-30) | 待补 | — |

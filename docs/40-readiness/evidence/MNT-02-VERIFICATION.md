@@ -62,3 +62,29 @@
 - CST 16:43:09–16:44:50 在 crates/ 串行执行 `cargo test --locked -p macaron-cli --test projects -- --ignored initial_roundtrip authorization::selection::source_switch project_sync_diff`。2 过 1 败。四项清单和故障恢复仍通过。source_switch 切换临时 CODEX_HOME，CLI 退出 1，RPC 与 CLI data 相同，items 为空、nextCursor 为 null、首项 notices 为 sourceMismatch，原状态、库和宿主清单未变。
 - initial_roundtrip 初次把逻辑 ID 和恢复目标预期为两项，实际仅一项。补充按 ID 独立读回，16:45:01–16:46:47 单跑该例 1/1。来源参与时一条逻辑记录，排除后仍一条，localObserved=false，blocked / unknown / dependencyReview。官方 thread/read 核实实际目标 ID 和项目仍一致。重开共同版本、对比配置摘要和库文件均不变，恢复来源后继续原往返验证。两轮之间只调整此用例。返修定向含等待 218 秒，未报告超时，启动总数与首帧不可观测。
 - pnpm check:rust、pnpm build:rust 通过。CST 16:49:50–16:56:52 RUST_TEST_THREADS=1 pnpm test:rust 退出 101，39 过、1 败、2 忽略、1 组零测试。archive 的 damage::corrupt_index_and_segment 在 archive.rs:98 检查 stderr 缺“仅供查询”，宿主编译 375.862541 ms，入口前、启动及首帧耗时未知，不能确定根因。16:57:00–16:57:04 在 crates/ 单跑 cargo test --locked -p macaron-cli --test archive damage::corrupt_index_and_segment 1/1，16:57:04–17:05:34 原串行命令退出 0，277 过、0 败、126 忽略、6 组零测试，提交前专项 1 过。未改超时、断言或代码。两轮均在收到分段计时安排前启动，未开启 MACARON_ARCHIVE_TIMING。首测以来含失败等待 2736 秒。
+
+<a id="diff-one-sided"></a>
+
+### 2026-12-30 独审 1 返修，双端汇合后单端续写
+
+[TEST-30](../READINESS-MAINTENANCE.md#test-30) · [initial_union](../../../crates/macaron-cli/tests/sync/initial.rs)。基线 `52ce3f4860fb0b5bf3f07a6c64f4308ff5713478`，返修前 `e3160e09a3b018939d2317adaf1ff0c8486c0eb6`，返修后 Rust 差异按上式计算 SHA-256 为 `987e32fdc76d5ddb234ee940e76e34dd64057b008e1ded69f8a8e26fa117b6ed`。累计生产 +216/-12，测试 +256。沿用上述 macOS Local 隔离环境、Codex 0.180.0 和串行设置。
+
+- 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_union`。两端各两条合成会话，完成汇合后仅 A 的第一条从两轮续写至三轮。CST 17:10:46–17:12:19 原实现 0 过 1 败。两端项目 ID 不同，预演遗漏 B 回传的版本，实际方向为 outgoing。另据独审，noCommonVersion 不能证明分叉。
+- 在已授权、已核实的项目交接内，复用 returned_digest 核对回传原文，只补入本机已发布且完全匹配的成员依据。noCommonVersion 保持阻断并显示未知。17:12:38–17:14:17 单例 1/1。再补逐设备快照断言，17:14:29–17:15:50 同命令追加 `initial::initial_roundtrip authorization::selection::source_switch authorization::selection::project_sync_diff authorization::service_boundaries`，5 过 0 败。首测至定向通过 304 秒，含失败等待。官方宿主首帧及启动次数未采集。
+- CLI diff 和业务 RPC SyncDiff 的 data 相同，目标逻辑 ID 返回 blocked / unknown / noCommonVersion。两条版本依据逐一对应两端发布时的设备及共同记录快照。查询前后经官方 thread/read 读取 A 原会话三轮和 B 恢复目标零原生轮，轮次内容分别不变。独立比较两端 identity 全目录和共享库全文件，基线、设备引用及对象字节均未变。正式验收和 GitHub CI 未执行。
+
+#### 串行回归及独立宿主取证
+
+pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR、CODEX_HOME，根目录 `MACARON_ARCHIVE_TIMING=1 RUST_TEST_THREADS=1 pnpm test:rust`。计时按各目录 .timing 中最近一次 cli 至 start、start 至 frame 配对。archive 两轮 damage::corrupt_index_and_segment 均通过。
+
+| CST | 常规结果（过 / 败 / 忽略 / 零测试目标） | 专项 | archive 超时 / 启动 | 首次 cli 至 start / start 至 frame（ms） | 后 86 次 cli 至 frame 中位数 / 最大（ms） |
+|---|---|---|---|---|---|
+| 17:18:30–17:31:39 | 266 / 1 / 126 / 1，退出 101 | 未进入 | 0 / 87 | 2267.442 / 0.117 | 10.066 / 386.974 |
+| 17:33:17–17:37:56 | 277 / 0 / 126 / 6，退出 0 | 1 过 | 0 / 87 | 2141.695 / 0.722 | 9.672 / 31.712 |
+
+首次定向至回归通过 1630 秒，含等待及失败。无同版并发对照。下列计时仅解释测试环境，与会话差异产品结论分开。
+
+- 首轮失败在 [provider.rs 第 60 行](../../../crates/macaron-core/tests/integration/provider.rs)，等待 wrapper.sh 子进程号返回 Kind(TimedOut)，未进入后续回收断言。crates/ 单跑 `cargo test --locked -p macaron-core --test integration provider::only_owned_process_is_reaped`，17:31:48 起和 17:32:28–17:32:46 各 0 过 1 败，均 15.02 秒。后者的合成路径仅匹配到 17:32:48.935 清理后文件不存在，未确认超时原因。三次失败的实际启动总数未知。
+- 17:32:56–17:33:14 独立临时目录原用例 1/1，14.78 秒。仅按本轮合成脚本完整路径及对应摘要核对 syspolicyd，17:32:57.913 排队，17:33:12.244–17:33:12.416 工作。随后上述第二轮覆盖原先未进入的目标，未修改超时或公共用例。
+- 对照 [QRY-04 第 19 轮](QRY-04-VERIFICATION.md#locator-process)，从其基线 9bdbe69 至本候选，Core provider 及该测试文件无差异。临时测试副本沿用原进程锁、脚本、15 秒接收超时和全部断言，仅在 spawn 前至首次 receive 计时。crates/ 执行 `cargo test --locked --no-run -p macaron-core --test mnt0204prov` 后移除临时源码。程序 SHA-256 为 `3408d64a508bacaa6bd43c94bd1c1441a0f2348b65aeafa09e949331c3587d1f`，隔离 HOME、CODEX_HOME、TMPDIR，参数 `--nocapture --exact provider::only_owned_process_is_reaped --test-threads=1`。
+- 17:38:45–17:39:05 单例 1/1，两个 wrapper 启动均收到首帧，超时 0/2。17:39:00.926 首次 4391.101 ms，17:39:05.504 复用同一脚本 19.944 ms。系统日志匹配一次排队 17:39:00.897、工作 17:39:04.720–17:39:05.270。不同计时来源分别记录。两次前置重复 close 检查通过。显式 close 后 drop 与仅 drop 均核实所属宿主 1 秒内退出、4 MiB 发送后 1 秒内完成清理，kill -0 和 try_wait 分别核实非所属子进程和外部 sleep 仍存活。首次定向至补证结束 1699 秒。

@@ -538,7 +538,7 @@ impl Plan<'_> {
         let (local, blocked) = if let Some(b) = binding {
             let mut p = live(client, dir, source, self.policy, b)?;
             let blocked = attachments(client, &p)?;
-            mapped = self.projected(dir, source, sync, client, &mut p)?;
+            mapped = self.projected(dir, source, sync, client, &mut p, &mut versions)?;
             let rows = observed(&p)?;
             for thread in rows.keys().filter(|id| !mapped.contains(*id)) {
                 self.observed_owners
@@ -904,7 +904,7 @@ fn diff_page(data: &mut Value, limit: usize, cursor: Option<&str>) -> Option<()>
                 "missing"
             }
             "moveNeedsBoth" | "moveReview" => "moved",
-            "noCommonVersion" | "divergentSources" => "conflict",
+            "divergentSources" => "conflict",
             _ => "unknown",
         }
         .into();
