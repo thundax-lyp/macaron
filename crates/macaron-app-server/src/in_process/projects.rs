@@ -1,0 +1,112 @@
+use crate::in_process::Request;
+use macaron_core::provider::{Client, StdioServer};
+use serde_json::Value;
+use std::{env, path::PathBuf};
+
+pub(crate) fn connect() -> Option<(PathBuf, Client<StdioServer>)> {
+    let (home, server) = host()?;
+    Some((home, Client::connect_capture(server).ok()?))
+}
+pub(crate) fn host() -> Option<(PathBuf, StdioServer)> {
+    let home = match env::var_os("CODEX_HOME") {
+        Some(path) => PathBuf::from(path),
+        None => crate::in_process::home_dir()?.join(".codex"),
+    };
+    let server = launch(&home)?;
+    Some((home, server))
+}
+pub(crate) fn launch(home: &std::path::Path) -> Option<StdioServer> {
+    crate::in_process::archive::private(home, macaron_core::local::effective_uid(), true)?;
+    let path = env::var_os("PATH")?;
+    let mut candidates = crate::in_process::candidates(&path).flatten();
+    candidates
+        .find_map(|p| StdioServer::spawn_if_permitted(&p, home).transpose())?
+        .ok()
+}
+fn list(req: &Request) -> Option<macaron_core::capture::Candidates> {
+    let (home, client) = connect()?;
+    let limit = req
+        .options
+        .get("limit")
+        .map_or(Some(20), |v| v[0].parse().ok())?;
+    let cursor = req.options.get("cursor").map(|v| v[0]);
+
+    client.projects(home.to_str()?, limit, cursor).ok()
+}
+
+pub fn list_projects(req: &Request) -> Result<macaron_core::capture::Candidates, &'static str> {
+    if req
+        .options
+        .keys()
+        .any(|k| !matches!(*k, "json" | "non-interactive" | "limit" | "cursor"))
+    {
+        return Err("仅支持本机项目，不能指定归档、快照或设备来源。");
+    }
+    list(req).ok_or("项目列表受限。请检查私有 CODEX_HOME、Codex 0.179.0+ 和实验接口 project/list，列表变化或游标失效时请从首页重试。")
+}
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn bind(req: &Request) -> Result<(macaron_core::setup::Outcome, Value), &'static str> {
+    use macaron_core::setup::bind_pairs;
+    const INVALID: &str =
+        "请用 project list 查看本机项目，指定一个原生 ID 和该项目全部现有根目录。";
+    let id = req.positional[0];
+    let answer = match req.options.get("confirm").map(Vec::as_slice) {
+        None => None,
+        Some([a]) => Some(*a),
+        _ => return Err(INVALID),
+    };
+    let home = crate::in_process::home_dir().ok_or(INVALID)?;
+
+    let pairs: Vec<_> = req
+        .mappings
+        .iter()
+        .map(|((_, from), to)| (from.unwrap_or_default(), *to))
+        .collect();
+    let mut targets = if pairs.is_empty() {
+        req.positional[1..].to_vec()
+    } else {
+        pairs.iter().map(|p| p.1).collect()
+    };
+    targets.sort();
+    let (result, review) = bind_pairs(
+        &home,
+        None,
+        crate::in_process::archive::key,
+        answer,
+        &pairs,
+        || {
+            let (source, client) = connect().ok_or("无法核验项目，请检查宿主。")?;
+            let mut next = None;
+            let mut found = None;
+            let mut cursors = std::collections::HashSet::new();
+            loop {
+                let page = client
+                    .projects(source.to_str().ok_or(INVALID)?, 100, next.as_deref())
+                    .map_err(|_| "无法核验项目，请检查宿主。")?;
+                for p in page.items.into_iter().filter(|p| p.id == id) {
+                    if found.replace(p).is_some() {
+                        return Err(INVALID);
+                    }
+                }
+                next = page.next;
+                if next.is_none() {
+                    break;
+                }
+                if !cursors.insert(next.clone()) {
+                    return Err(INVALID);
+                }
+            }
+            let project = found.ok_or("项目已不在宿主清单中，绑定失效，请核对项目。")?;
+            let mut roots = project.roots.clone();
+            roots.sort();
+            if pairs.is_empty()
+                && roots != targets
+                && !(targets.len() == 1 && macaron_core::setup::matches_root(&roots, targets[0]))
+            {
+                return Err(INVALID);
+            }
+            Ok((source, project))
+        },
+    )?;
+    Ok((result, review))
+}

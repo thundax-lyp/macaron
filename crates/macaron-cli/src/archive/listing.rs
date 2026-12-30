@@ -1,8 +1,4 @@
 use super::*;
-pub(super) use macaron_core::backup::history::{updated, utc};
-pub(super) fn page(req: &Request, view: &Published, config: &Value, device: Uuid) -> Option<Value> {
-    backup::history::list(&history::query(req), view, config, device)
-}
 pub(super) fn print(report: &Value) {
     let data = &report["data"];
     let time = |v: &Value| v.as_str().unwrap_or("时间未知").to_owned();

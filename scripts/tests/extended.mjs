@@ -99,7 +99,7 @@ function execute(name, artifact) {
                   '--test',
                   '--test-reporter=tap',
                   '--test-name-pattern=' + title,
-                  'packages/macaron-app/tests/lifecycle.test.ts',
+                  'packages/macaron-desktop/tests/lifecycle.test.ts',
               ],
               '.',
           )

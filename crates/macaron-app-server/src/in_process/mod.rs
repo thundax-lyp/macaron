@@ -1,0 +1,119 @@
+//! Trusted native calls. No listener or RPC session is created here.
+//! Parsed local options retain the CLI authorization channel. Never dispatch
+//! untrusted browser or socket input through these entry points.
+use chrono::{DateTime, Utc};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Request<'a> {
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+    pub command: &'static str,
+    pub positional: Vec<&'a str>,
+    pub options: BTreeMap<&'a str, Vec<&'a str>>,
+    pub mappings: BTreeMap<(&'a str, Option<&'a str>), &'a str>,
+}
+
+#[cfg(any(unix, windows))]
+pub mod archive;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod credentials;
+pub mod doctor;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod setup;
+
+#[cfg(any(unix, windows))]
+pub mod projects;
+
+#[cfg(any(unix, windows))]
+mod history;
+
+/// Prefer an explicit HOME (including isolated test homes). A native Windows
+/// shell commonly supplies only USERPROFILE.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME");
+    #[cfg(windows)]
+    let home = home.or_else(|| std::env::var_os("USERPROFILE"));
+    home.filter(|s| !s.is_empty()).map(Into::into)
+}
+#[cfg(any(unix, windows))]
+pub mod portable;
+
+pub fn codex_home(home: &std::path::Path) -> std::path::PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .map(Into::into)
+        .unwrap_or_else(|| home.join(".codex"))
+}
+fn candidates(
+    path: &std::ffi::OsStr,
+) -> impl Iterator<Item = std::io::Result<std::path::PathBuf>> + '_ {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .filter_map(|dir| {
+            let file = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+            let meta = match file.metadata() {
+                Ok(m) => m,
+                Err(e) => return Some(Err(e)),
+            };
+            if !meta.is_file() {
+                return None;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 == 0 {
+                    return None;
+                }
+            }
+            Some(Ok(file))
+        })
+}
+
+#[cfg(any(unix, windows))]
+pub mod sources;
+
+// Resolve existing ancestors even when the requested archive does not exist.
+// Inspect path metadata only. Core must recheck identity when opening the file.
+fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let mut result = std::path::PathBuf::new();
+    for part in std::path::absolute(path).ok()?.components() {
+        match part {
+            Component::ParentDir => {
+                result.pop();
+            }
+            Component::Normal(name) => {
+                result.push(name);
+                match result.symlink_metadata() {
+                    Ok(_) => result = result.canonicalize().ok()?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return None,
+                }
+            }
+            _ => result.push(part),
+        }
+    }
+    Some(result)
+}
+
+pub fn external_source(value: &str) -> Option<bool> {
+    let path = std::path::Path::new(value);
+    let internal = |p: &std::path::Path| p.components().any(|c| c.as_os_str() == ".codex");
+    if internal(path) {
+        return Some(false);
+    }
+    let source = resolved(path)?;
+    if internal(&source) || source.is_dir() {
+        return Some(false);
+    }
+    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()) {
+        if source.starts_with(resolved(std::path::Path::new(&home))?) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
+    macaron_core::query::search_time(value)
+}

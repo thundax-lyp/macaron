@@ -512,9 +512,9 @@ fn project_rename() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn first_move() {
     use macaron_core::{
-        backup::sources,
         local::{try_directory_lock, LockMode},
         provider::Client,
+        sync::sources,
     };
     let tmp = Temp(rpc_temp());
     for outside in [false, true] {

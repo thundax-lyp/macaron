@@ -1,0 +1,11 @@
+[package]
+name = "macaron-web-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+macaron-app-server = { path = "../macaron-app-server" }
+httparse = "1"
+getrandom = "0.4"

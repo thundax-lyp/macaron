@@ -11,10 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 macaron-app-server = { path = "../macaron-app-server" }
-chrono = "0.4.46"
-getrandom = "0.4"
-macaron-core = { path = "../macaron-core" }
+macaron-web-server = { path = "../macaron-web-server" }
 serde_json = "1.0.157"
+
+[dev-dependencies]
+macaron-core = { path = "../macaron-core" }
+chrono = "0.4.46"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]

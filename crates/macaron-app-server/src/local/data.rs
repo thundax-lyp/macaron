@@ -1,6 +1,8 @@
 //! Native-only issuance. No wire method upgrades a configuration connection.
 use super::*;
-use macaron_core::backup::{formal::Selection, history, offline::Binding, sources::Policy};
+use macaron_core::{
+    backup::formal::Selection, query as history, query::offline::Binding, sync::sources::Policy,
+};
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
@@ -153,7 +155,7 @@ fn explicit_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<St
 #[serde(deny_unknown_fields)]
 struct Sources {
     project: String,
-    changes: macaron_core::backup::sources::Changes,
+    changes: macaron_core::sync::sources::Changes,
     confirmation: Option<String>,
     choice: Option<String>,
 }
@@ -308,7 +310,7 @@ impl DataServer {
                         (Some(a), Some(b)) => Some((a.as_str(), b.as_str())),
                         _ => return None,
                     };
-                    return macaron_core::backup::sources::manage(
+                    return macaron_core::sync::sources::manage(
                         &dir,
                         Some((&self.local.target, &channel)),
                         &c.changes,
@@ -317,7 +319,7 @@ impl DataServer {
                     );
                 }
                 if method == "Sync" {
-                    use macaron_core::backup::sources;
+                    use macaron_core::sync::sources;
                     let p: SyncParams = serde_json::from_str(msg.params.get()).ok()?;
                     if p.project != self.project
                         || p.source_device_ids
@@ -337,7 +339,7 @@ impl DataServer {
                         .as_ref()
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                     let l = &self.local;
-                    return sources::Sync {
+                    return macaron_core::sync::Sync {
                         home: &l.home,
                         source: &l.source,
                         project: Some(&self.project),
@@ -379,7 +381,7 @@ impl DataServer {
                     if ids
                         .iter()
                         .flatten()
-                        .any(|v| !macaron_core::backup::sources::valid_device_id(v))
+                        .any(|v| !macaron_core::sync::sources::valid_device_id(v))
                     {
                         return None;
                     }
@@ -387,7 +389,7 @@ impl DataServer {
                         .as_ref()
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                     if method == "RestoreCandidates" {
-                        let v = macaron_core::backup::sources::candidates::preview(
+                        let v = macaron_core::sync::sources::candidates::preview(
                             &dir,
                             &self.local.source,
                             Some(&[&self.project]),
@@ -397,7 +399,7 @@ impl DataServer {
                         let frame = json!({"jsonrpc":"2.0","id":msg.id,"result":v});
                         return (serde_json::to_vec(&frame).ok()?.len() < 65536).then_some(v);
                     }
-                    return macaron_core::backup::sources::preview(
+                    return macaron_core::sync::sources::preview(
                         &dir,
                         &self.local.source,
                         Some(&[&self.project]),
@@ -419,7 +421,7 @@ impl DataServer {
                         .map(|[from, to]| (p.project.as_str(), Some(from.as_str()), to.as_str()))
                         .collect();
                     let local = &self.local;
-                    return macaron_core::backup::restore::ProjectRestore {
+                    return macaron_core::restore::ProjectRestore {
                         home: &local.home,
                         host: &local.source,
                         root: &local.target,
@@ -634,8 +636,7 @@ impl DataServer {
             },
         };
         if !self.search_scope.is_empty() {
-            let report =
-                macaron_core::backup::offline::search(dir, Some(&self.search_scope), &req)?;
+            let report = macaron_core::query::offline::search(dir, Some(&self.search_scope), &req)?;
             if let Some(next) = report["data"]["nextCursor"].as_str() {
                 // Replace an old token, reserve the cursor field and up to 20 digits for the next RPC id.
                 let old = p.cursor.as_deref().map_or(0, |c| c.len() + 12);

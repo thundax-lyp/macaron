@@ -4,6 +4,8 @@
 
 ## 1. 操作与状态变化
 
+[同步用例](../../crates/macaron-core/src/sync/sources/first.rs) 的开发版入口 `sync::Sync` 处理首次协调。它复核授权来源与版本，按计划调用恢复或发布步骤，写入前再次核对同一选择。[历史关系判断](../../crates/macaron-core/src/sync/lineage.rs) 和[偏好合并](../../crates/macaron-core/src/sync/preferences.rs) 提供独立决策规则。决策结果本身不授予写权限。下表描述目标行为，完整覆盖范围见[当前状态](../40-readiness/CURRENT-READINESS.md)。
+
 | 操作 | 本机变化 | 本设备分支与协调状态 |
 |---|---|---|
 | Backup | 采集稳定版本，不修改来源 | 按策略复用或发布，独立导出不发布。保存依据不授予同步删除资格 |
@@ -22,7 +24,7 @@ Status 在同一观察版本下按 Thread 汇总。先核对当前版本及可�
 
 ### 本机批次核实
 
-[数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1) 预览以 Core 发布确认 ID 标识批次。答复绑定当前连接内待办，确认前重新采集并复核范围。未收到确认不得发布。断线不撤销已开始的提交。查询通过 [Binding::batch](../../crates/macaron-core/src/backup/offline.rs) 持配置排他锁，核对本机身份、绑定与设备引用链，按 Journal 批次匹配版本，复验清单和成员再回查引用。可补记已发布回执，不写目标，不依赖来源，不返回正文或授予阅读许可。无证据时保持未知。取消、无变化与全部跳过不创建新发布回执。
+[数据会话](../20-interfaces/INTERFACE.md#local-数据会话-v1) 预览以 Core 发布确认 ID 标识批次。答复绑定当前连接内待办，确认前重新采集并复核范围。未收到确认不得发布。断线不撤销已开始的提交。查询通过 [Binding::batch](../../crates/macaron-core/src/query/offline/mod.rs) 持配置排他锁，核对本机身份、绑定与设备引用链，按 Journal 批次匹配版本，复验清单和成员再回查引用。可补记已发布回执，不写目标，不依赖来源，不返回正文或授予阅读许可。无证据时保持未知。取消、无变化与全部跳过不创建新发布回执。
 
 ## 2. 计算输入
 

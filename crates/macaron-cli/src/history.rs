@@ -1,25 +1,4 @@
-use crate::Request;
-pub(crate) use macaron_core::backup::history::open;
-#[allow(unused_imports)]
-pub(crate) use macaron_core::backup::history::{fragment, project_record};
 use serde_json::{json, Value};
-pub(crate) fn query<'a>(req: &'a Request<'_>) -> macaron_core::backup::history::Request<'a> {
-    macaron_core::backup::history::Request {
-        options: &req.options,
-        positional: &req.positional,
-        since: req.since,
-        until: req.until,
-    }
-}
-pub(crate) fn page(
-    req: &Request,
-    view: &macaron_core::backup::published::Published,
-    project: &str,
-    device: &str,
-    epoch: Option<uuid::Uuid>,
-) -> Option<Value> {
-    macaron_core::backup::history::page(&query(req), view, project, device, epoch)
-}
 // Escape terminal controls and direction overrides even inside historical IDs.
 pub(crate) fn safe(text: &str) -> String {
     let mut out = String::new();

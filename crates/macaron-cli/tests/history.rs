@@ -4,14 +4,15 @@ mod history;
 #[cfg(windows)]
 #[path = "support/host.rs"]
 mod host;
-use macaron_cli::{run, Request};
+use macaron_cli::run;
 use macaron_core::{
     assets::{Position, ReadFailure, Uploads},
-    backup::{self, published::Published, Scope},
+    backup::{self, Scope},
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
     local::Local,
-    review_a::Decision,
+    repository::published::Published,
+    review::Decision,
 };
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
@@ -140,7 +141,19 @@ fn query_args<'a>(
     let mut result = None;
     assert_eq!(
         run(&args, |req| {
-            result = history::page(&req, view, "sync", "device", None).map(|v| v["data"].clone());
+            result = macaron_core::query::page(
+                &macaron_core::query::Request {
+                    since: req.since,
+                    until: req.until,
+                    options: &req.options,
+                    positional: &req.positional,
+                },
+                view,
+                "sync",
+                "device",
+                None,
+            )
+            .map(|v| v["data"].clone());
             Ok(())
         }),
         0
@@ -174,7 +187,7 @@ fn fixed_snapshot() {
     let allowed = std::cell::Cell::new(true);
     let current = || allowed.get();
     let view = Published::new(&store, scope(&device), &["-a"], &current);
-    let read = history::open(&view, "-a", &first).unwrap();
+    let read = macaron_core::query::open(&view, "-a", &first).unwrap();
     assert_eq!(
         read.reading.records[1].event["item"]["aggregatedOutput"],
         items[1]["aggregatedOutput"]
@@ -316,23 +329,23 @@ fn invalid_arguments() {
 
 #[test]
 fn tool_attachments() {
-    use macaron_core::{media_a, storage::Memory};
+    use macaron_core::{media, storage::Memory};
     let blob = "QUJD".repeat(2000);
     let fixture = sample(&[json!({"id":"m","type":"mcpToolCall","result":{"content":[
         {"type":"text","text":"答".repeat(2000)},{"type":"image","data":PNG},
         {"type":"resource","resource":{"blob":blob}}]}})]);
     let collect = || {
-        media_a::collect(&fixture, &mut NoFiles, &mut Memory::default())
+        media::collect(&fixture, &mut NoFiles, &mut Memory::default())
             .unwrap()
             .records
             .remove(0)
     };
     let mut r = collect();
     assert_eq!(r.assets.len(), 2);
-    history::project_record("-a", &mut r).unwrap();
+    macaron_core::query::project_record("-a", &mut r).unwrap();
     let mut joined = String::new();
     loop {
-        let (row, next) = history::fragment((0, &r), joined.len()).unwrap();
+        let (row, next) = macaron_core::query::fragment((0, &r), joined.len()).unwrap();
         joined.push_str(row["content"].as_str().unwrap());
         let page = json!({"items":[row]});
         for out in [page.to_string(), history::terminal(&page)] {
@@ -347,13 +360,13 @@ fn tool_attachments() {
     let mut residual = collect();
     residual.event["item"]["arguments"] =
         json!({"input":format!("prefix DaTa:unknown/x;charset=utf-8;BaSe64,\n{PNG}")});
-    assert!(history::project_record("-a", &mut residual).is_none());
+    assert!(macaron_core::query::project_record("-a", &mut residual).is_none());
     let mut ambiguous = collect();
     ambiguous.event["item"]["result"]["extra"] = json!(blob);
-    assert!(history::project_record("-a", &mut ambiguous).is_none());
+    assert!(macaron_core::query::project_record("-a", &mut ambiguous).is_none());
     let mut invalid = collect();
     invalid.assets.swap(0, 1);
-    assert!(history::project_record("-a", &mut invalid).is_none());
+    assert!(macaron_core::query::project_record("-a", &mut invalid).is_none());
 }
 
 fn assert_refused(history: History) {
@@ -373,7 +386,7 @@ fn assert_refused(history: History) {
         &Value::Null
     )
     .is_none());
-    assert!(history::open(&view, "-a", &id).is_none());
+    assert!(macaron_core::query::open(&view, "-a", &id).is_none());
     assert_eq!(dir.files(), before);
 }
 
@@ -391,7 +404,7 @@ fn optional_command_output() {
             event: json!({"turnId":"t","item":command}),
         };
         assert_eq!(
-            history::project_record("a", &mut record).is_some(),
+            macaron_core::query::project_record("a", &mut record).is_some(),
             readable
         );
         assert_eq!(record.event["item"], command);
@@ -562,7 +575,7 @@ fn quoted_whitespace() {
                                 "command":"ls","aggregatedOutput":value}}),
                         };
                         assert_eq!(
-                            history::project_record("a", &mut record).is_some(),
+                            macaron_core::query::project_record("a", &mut record).is_some(),
                             readable,
                             "{value:?}"
                         );
@@ -612,7 +625,7 @@ fn check_splits(parts: [&str; 10]) {
                 event: json!({"turnId":"t","item":{"id":"x","type":"commandExecution","command":"ls","aggregatedOutput":empty}}),
             };
             assert!(
-                history::project_record("a", &mut record).is_some(),
+                macaron_core::query::project_record("a", &mut record).is_some(),
                 "{empty:?}"
             );
         }
@@ -629,7 +642,7 @@ fn reject_splits(url: &str) {
                 {"type":"text","text":"prefix_"},{"type":"text","text":&url[..cut]},{"type":"text","text":&url[cut..]}]}}),
         };
         assert!(
-            history::project_record("a", &mut record).is_none(),
+            macaron_core::query::project_record("a", &mut record).is_none(),
             "{url:?} at {cut}"
         );
     }
@@ -647,7 +660,7 @@ fn command_metadata() {
             {"type":"search","command":"rg"},
             {"type":"listFiles","command":"ls"}]}}),
     };
-    history::project_record("a", &mut record).unwrap();
+    macaron_core::query::project_record("a", &mut record).unwrap();
     assert!(!record.event.to_string().contains("dir"));
     for action in [
         json!({"type":"unknown","command":"ls","path":"unexpected"}),

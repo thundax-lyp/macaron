@@ -26,7 +26,7 @@
 |---|---|---|
 | A | project_plan 先跨库选择副本，再加入同库并绑定。比较默认、显式同源、单设备及历史版本，缺映射提示，错误范围拒绝 | 跨库、错误来源设备、冲突项目均退出 1。缺映射返回来源根。三份最新预览一致，指定旧版只含当时 1 条，退出 0。取消和新增本机成员后原确认失效 |
 | B | 最新版含遮盖祖先与干净后缀、移除必要回执的成员、独立原文。确认不得回退、拼接、补取或整批报成功 | 分别 queryOnly、missingOrUnverifiedSource、prepare。仅独立项 prepared，首次 reused=false，重试复用同 ID，部分完成退出 1。重连按 ID 读回新目标和本机新增的项目归属。放回夹具后比对仓库字节一致 |
-| C | [计划层](../../../crates/macaron-core/src/backup/restore/project.rs) 混合有效删除、删除证据无法核实和无删除三种受控输入 | verified_deletion_and_uncertainty_stop_only_the_affected_member 通过。前两项停为 deleted 和 deletionUnknown，独立项可继续核验。缺项不判删除，本机来源缺失和未知关系暂停。未向真实仓库写入删除证据 |
+| C | [计划层](../../../crates/macaron-core/src/restore/project.rs) 混合有效删除、删除证据无法核实和无删除三种受控输入 | verified_deletion_and_uncertainty_stop_only_the_affected_member 通过。前两项停为 deleted 和 deletionUnknown，独立项可继续核验。缺项不判删除，本机来源缺失和未知关系暂停。未向真实仓库写入删除证据 |
 | D | project_hundred 固定 100 条旧版，后版有 101 条。暂缺子目录先准备 99 条，再恢复目录。在一条目标续写，另增 21 条，补缺后重复 | 旧版计划仅 100 条。后版新增未入选。按 thread/list 分页及 thread/read 对比 21 条新增和 1 条分歧的全部原生轮次，均保持。仅缺项目标首次创建，按 ID 重连核对目标项目。重跑全部 reused，列表及轮次未变。恢复前后比较仓库全部文件名及字节，含设备引用和目录，均未变化。未执行 Sync，未验证自动收纳来源分叉 |
 
 ### 调试及限制
@@ -50,9 +50,9 @@
 
 以 f8dcbcc1f6ca6fb44c5e52ace1f80506b87020ac 加本轮返修为准，沿用第 2 节隔离环境。debug macaron SHA-256 为 c68710e4d3f13dc98e42e8dc2aabb72787f201417b437b39c8ed1d9e9e019b92，release 为 979f92bc32fa60ce3faf61bfebbfc1c3feb319bc4a8ba3704ac9e400da430495。复跑 [project_plan 和 project_hundred](../../../crates/macaron-cli/tests/restore/project_plan.rs)，三端预期相同，本轮只在 Mac 执行。
 
-**RST-05-04，TEST-12。** 第 2 节错误来源只能证明选择层拒绝。复验在同一完整快照、同一绑定目标上先确认一条完整原文可准备，再用受信调用方的 [Scope](../../../crates/macaron-core/src/backup.rs) 限制可读成员。旧确认拒绝，无恢复意图。新计划该成员单独返回 sourceDenied，无预览详情，执行后仍未准备。遮盖项为 queryOnly，独立原文成功。目标端仅有一组 3 个恢复文件，独立读取意图核对来源 ID 只属于获准原文，重连 thread/read 核对目标项目。结果经 [CLI 退出码函数](../../../crates/macaron-cli/src/archive.rs) 返回 1。受控限制由 Core 入参提供，未模拟 CLI 存在逐成员授权开关，CLI 实际进程非零仍由混合缺项样本验证。正式持久化成员权限及运行中动态撤权未验。
+**RST-05-04，TEST-12。** 第 2 节错误来源只能证明选择层拒绝。复验在同一完整快照、同一绑定目标上先确认一条完整原文可准备，再用受信调用方的 [Scope](../../../crates/macaron-core/src/repository/mod.rs) 限制可读成员。旧确认拒绝，无恢复意图。新计划该成员单独返回 sourceDenied，无预览详情，执行后仍未准备。遮盖项为 queryOnly，独立原文成功。目标端仅有一组 3 个恢复文件，独立读取意图核对来源 ID 只属于获准原文，重连 thread/read 核对目标项目。结果经 [CLI 退出码函数](../../../crates/macaron-cli/src/archive.rs) 返回 1。受控限制由 Core 入参提供，未模拟 CLI 存在逐成员授权开关，CLI 实际进程非零仍由混合缺项样本验证。正式持久化成员权限及运行中动态撤权未验。
 
-**RST-02-04，TEST-11、TEST-37。** [Namespace](../../../crates/macaron-core/src/identity.rs) 定义本机设备与数据集的 baseline 名称。搜索 crates 下的 .baseline() 调用仅命中测试，当前 [CLI 分派](../../../crates/macaron-cli/src/main.rs) 未实现正式 Sync。项目路径的 advance 更新确认代次，[单项恢复](../../../crates/macaron-core/src/backup/restore.rs) 写入意图、创建和就绪记录。不能以 baselineAdvanced 字段或仓库不变替代目标端检查。本轮在绑定后、部分完成 99 条后、补齐第 100 条后和重跑后，独立打开目标 identity 存储，用本机 Device 和已加入的数据集定位 namespace。四次 read_ref 均为 Error::Missing。递归比较目标 .macaron 常规文件的相对位置与内容摘要，仅排除根下 restore- 和 confirmation- 前缀文件，其余文件含配置和完整身份存储均一致。来源仓库逐字节比较也通过。未验证已有正式同步基线、首次 Sync 或后续传播。
+**RST-02-04，TEST-11、TEST-37。** [Namespace](../../../crates/macaron-core/src/config/identity.rs) 定义本机设备与数据集的 baseline 名称。搜索 crates 下的 .baseline() 调用仅命中测试，当前 [CLI 分派](../../../crates/macaron-cli/src/main.rs) 未实现正式 Sync。项目路径的 advance 更新确认代次，[单项恢复](../../../crates/macaron-core/src/restore/mod.rs) 写入意图、创建和就绪记录。不能以 baselineAdvanced 字段或仓库不变替代目标端检查。本轮在绑定后、部分完成 99 条后、补齐第 100 条后和重跑后，独立打开目标 identity 存储，用本机 Device 和已加入的数据集定位 namespace。四次 read_ref 均为 Error::Missing。递归比较目标 .macaron 常规文件的相对位置与内容摘要，仅排除根下 restore- 和 confirmation- 前缀文件，其余文件含配置和完整身份存储均一致。来源仓库逐字节比较也通过。未验证已有正式同步基线、首次 Sync 或后续传播。
 
 ### 执行
 
@@ -136,7 +136,7 @@ LA03_CODEX 指向 Codex 0.180.0 原生程序。每次使用新临时 CODEX_HOME�
 
 | 场景与定位 | 预期 | 实测与结论 |
 |---|---|---|
-| RST-01-01、RST-01-03 · [bounded_restore_pages](../../../crates/macaron-core/src/backup/restore/project.rs) | 限制整帧，不能混版、截断或漏项 | 合成 901 条决定，未分页大于 65536 字节。limit=100 拼接后逐项与原序列相同，每页按最大 u64 请求 ID 加换行不超过 65536 字节。变更授权、页长、版本或第 556 条决定均拒绝续页。两条各 40000 字节自动拆页，65536 字节单项或元数据拒绝。Core 断言通过，不代表宿主实跑 901 条 |
+| RST-01-01、RST-01-03 · [bounded_restore_pages](../../../crates/macaron-core/src/restore/project.rs) | 限制整帧，不能混版、截断或漏项 | 合成 901 条决定，未分页大于 65536 字节。limit=100 拼接后逐项与原序列相同，每页按最大 u64 请求 ID 加换行不超过 65536 字节。变更授权、页长、版本或第 556 条决定均拒绝续页。两条各 40000 字节自动拆页，65536 字节单项或元数据拒绝。Core 断言通过，不代表宿主实跑 901 条 |
 | RST-01-01、SEL-03-06 · [independent](../../../crates/macaron-cli/tests/projects/data_rpc.rs) | 真实 RPC 同版续页，默认版本推进后旧游标拒绝 | 追加三个合成会话，逐次发布。两成员时固定版本按 1 条分页，两页版本相同且拼接等于完整计划，末页游标为空。改为默认查询复用固定版游标返回 -32000。第三次发布后默认查询旧游标返回 -32000，重新预览为 3 条。每次读取均核对实际行长。第 6 轮权限断言同跑 |
 | RST-01-02、RST-01-03、SEL-03-07 · [project_plan](../../../crates/macaron-cli/tests/restore/project_plan.rs) | 同库的两个有效来源可区分，失败不读默认库 | 首次发布留存 V1 副本，第二次留存 V2。默认库有 V2 时，旧副本默认 1 条，指定 V2 拒绝且无版本和结果。仅在测试库将变化的引用暂时还原到 V1，默认库指定 V2 无版本，显式 V2 副本返回原 V2 完整计划，3 个成员且含受限项，退出 1。前后默认计划仍为 V1，setup 字节及恢复意图不变。恢复引用后读回原 V2 计划及库文件。未改动宿主内部数据 |
 

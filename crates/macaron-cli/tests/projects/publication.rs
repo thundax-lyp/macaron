@@ -2,10 +2,7 @@ use super::*;
 #[cfg(windows)]
 use crate::windows::mode;
 use macaron_core::{
-    backup::{self, published::Published},
-    local::Local,
-    objects::ObjectRef,
-    segments::Index,
+    backup, local::Local, objects::ObjectRef, repository::published::Published, segments::Index,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -52,11 +49,11 @@ fn reopen() {
         sync_id: get("sync"),
         threads: std::slice::from_ref(&t),
     };
-    let versions = backup::versions(&store, &scope()).unwrap();
+    let versions = macaron_core::repository::versions(&store, &scope()).unwrap();
     let images = [t];
     let view = Published::new(&store, scope(), &images, &|| true);
     assert_eq!(versions.len(), 2);
-    use backup::published::{Item, Query};
+    use macaron_core::repository::published::{Item, Query};
     let page = |snapshot: Option<String>| {
         let q = Query {
             snapshot: snapshot.as_deref(),
@@ -329,7 +326,7 @@ pub(super) fn exercise(
     let after = snapshot();
     let saved = fs::read(&key).unwrap();
     fs::remove_file(&key).unwrap();
-    macaron_cli::archive::key(&dir, owner(&dir), true, &c).unwrap();
+    macaron_core::setup::comparison_key(&dir, owner(&dir), true, &c).unwrap();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     fs::write(&key, saved).unwrap();
 
@@ -650,7 +647,7 @@ fn synthetic_local() {
     let setup = dir.join("setup.json");
     fs::write(&setup, config.to_string()).unwrap();
     mode(&setup, 0o600);
-    macaron_cli::archive::key(&dir, owner(&dir), true, &config).unwrap();
+    macaron_core::setup::comparison_key(&dir, owner(&dir), true, &config).unwrap();
     let stamp = |p: &Path| {
         let m = p.metadata().unwrap();
         let [v, i] = directory(p);

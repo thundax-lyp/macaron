@@ -237,3 +237,53 @@ fn threads_sort_by_update_before_id_across_pages() {
         ])
     );
 }
+
+// QRY-01: macOS and Linux must retain the read grant through delivery.
+// A subprocess gives this call a private HOME without changing other tests.
+#[test]
+fn in_process_delivery_holds_the_read_lock() {
+    use macaron_core::local::{try_directory_lock, LockMode};
+    const CHILD: &str = "MACARON_TEST_DELIVERY_HOME";
+    if let Some(home) = std::env::var_os(CHILD) {
+        assert_eq!(std::env::var_os("HOME"), Some(home.clone()));
+        let dir = PathBuf::from(home).join(".macaron");
+        let exclusive = || try_directory_lock(&dir, LockMode::Exclusive);
+        assert!(exclusive().is_some());
+        let mut delivered = false;
+        let status = macaron_cli::run(&["snapshot", "list", "--json"], |req| {
+            macaron_app_server::in_process::archive::run(
+                &req,
+                |_| panic!("read requested a decision"),
+                |_| panic!("unexpected diagnostic"),
+                |report| {
+                    assert_eq!(report["success"], true);
+                    assert_eq!(report["data"]["items"].as_array().unwrap().len(), 1);
+                    assert!(exclusive().is_none());
+                    delivered = true;
+                },
+            )
+        });
+        assert_eq!(status, 0);
+        assert!(delivered && exclusive().is_some());
+        return;
+    }
+    let h = Home::new();
+    h.host("one", &["a"]);
+    h.run(BACKUP, 0);
+    remove_host(&h.0);
+    let result = Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env(CHILD, &h.0)
+        .env("HOME", &h.0)
+        .env("CODEX_HOME", h.0.join("source"))
+        .args([
+            "--exact",
+            "listing::in_process_delivery_holds_the_read_lock",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+}

@@ -73,7 +73,7 @@ cargo test --locked -p macaron-cli --test credential_handoff encrypted_page -- -
 
 按 A 线经 MASTER 回报的 SEC-03-05 专项结果，冻结版 4a3c87110976e3384fca648884cd69d4704d6907 在 macOS、Linux 合计 14/16。两端各失败 1 项，均为先发原文、后发遮盖时默认项目恢复选中末次遮盖，返回 queryOnly。反向顺序、显式指定和新版不回退通过。14/16 是该专项断言数，不是 M1 组合数。B 未复跑冻结版。
 
-修正版本 8ecf488929e3a37ca16204cf9a37a1fd08e7d4d1 基于 #71，修改 [Local 项目选版](../../../crates/macaron-core/src/backup/restore/project.rs) 以核验相邻同版的完整原文，保留指定版本及模型资格检查。下列证据仅为 B 的 Mac 开发验证。M1 仍受阻，待 A 独立复验。多项目目录及批次发布需在后续整合版本分别核对选版、复用和引用，不计入此次结果。
+修正版本 8ecf488929e3a37ca16204cf9a37a1fd08e7d4d1 基于 #71，修改 [Local 项目选版](../../../crates/macaron-core/src/restore/project.rs) 以核验相邻同版的完整原文，保留指定版本及模型资格检查。下列证据仅为 B 的 Mac 开发验证。M1 仍受阻，待 A 独立复验。多项目目录及批次发布需在后续整合版本分别核对选版、复用和引用，不计入此次结果。
 
 ### 逐项实测与写入读回
 

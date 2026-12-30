@@ -1,7 +1,7 @@
 //! Local CLI and native service, isolated official App Server per machine.
 //! Identical assertions on macOS and Linux.
 use super::*;
-use macaron_core::backup::sources::Policy;
+use macaron_core::sync::sources::Policy;
 pub(super) fn list(m: &Machine) -> Value {
     m.run(&["device", "list"], 0)["data"].clone()
 }

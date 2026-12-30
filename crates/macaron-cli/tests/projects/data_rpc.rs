@@ -704,7 +704,7 @@ fn independent() {
         Selection {
             home,
             source,
-            key: macaron_cli::archive::key,
+            key: macaron_core::setup::comparison_key,
             sync,
         }
         .backup(

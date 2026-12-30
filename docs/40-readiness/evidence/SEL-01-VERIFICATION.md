@@ -75,7 +75,7 @@ SEL-01-02，沿用上轮 macOS 与隔离样本。f11efa1 加入 invalid_first_pa
 | [SEL-01-02](../READINESS-SELECTION.md#old-sel-01-02) · TEST-17 | 选择前说明宿主、连接、单项目限制与缺口后果 | FLOW-03 和矩阵要求展示，固定范围、单会话与已知 ID 均须复核 | 提示时序和重试范围待验 |
 | [SEL-01-04](../READINESS-SELECTION.md#old-sel-01-04) · TEST-17、TEST-24 | 合法本机项目可选，无效或不支持项目整次拒绝，不回退全量 | 矩阵分列远程挂载、跨主机和附属持久线程，计划对照 Fork、附件、普通枚举参数和零写入 | 拒绝及已知 ID 防绕过待验 |
 
-[capture.rs](../../../crates/macaron-core/src/capture.rs) 旧采集仍传 includeAttachedThreads，正式发布调用的 preview_project 省略该参数。静态差异不能证明运行时覆盖完整。
+[capture.rs](../../../crates/macaron-core/src/provider/capture.rs) 旧采集仍传 includeAttachedThreads，正式发布调用的 preview_project 省略该参数。静态差异不能证明运行时覆盖完整。
 
 ## 10. 2026-12-25 LA16
 

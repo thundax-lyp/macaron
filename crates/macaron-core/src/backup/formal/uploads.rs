@@ -27,7 +27,7 @@ pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) 
                 if e.missing || e.position.thread != m.thread {
                     return None;
                 }
-                media_a::read(store, record, slot, grant).ok()?;
+                media::read(store, record, slot, grant).ok()?;
                 if e.position.kind == Kind::LocalImage {
                     let path = record.event["item"]
                         .pointer(&e.position.pointer)?
