@@ -482,9 +482,140 @@ fn initial_rpc() {
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
 fn initial_missing_and_restore() {
+    changed_source();
     for restore_only in [true, false] {
         missing(restore_only)
     }
+}
+
+fn latest_version(store: &macaron_core::local::Local, m: &Machine) -> Value {
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let ns = Device::open(Local::open(config(m).join("identity")).unwrap())
+        .unwrap()
+        .namespace(Policy::load(&config(m)).unwrap().dataset())
+        .unwrap();
+    let head = store.read_ref(&ns.device_ref()).unwrap();
+    let raw = store.get(&head.object).unwrap();
+    assert_eq!(ObjectRef::seal(&raw).key(), head.object);
+    let dir: Value = serde_json::from_slice(&raw).unwrap();
+    let catalog = dir.get("projects").map_or(&dir, |p| &p[0]);
+    catalog["versions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone()
+}
+
+// TEST-21: the source continues the received conversation after A sees the prompt.
+fn changed_source() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    let saved = a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    rpc(&mut host, 42, "thread/delete", json!({"threadId":id}));
+    drop(host);
+    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &a.store, &q);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let cmd = ["sync", "--project", &local];
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    let target = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1)["results"][0]
+        ["targetThreadId"]
+        .clone();
+    b.confirm(&cmd, "original");
+    a.confirm(
+        &["setup", "--authorize-device", text(&list(&b)["device"])],
+        "save",
+    );
+    let cmd = ["sync", "--project", &sync];
+    let plan = a.run(&cmd, 1);
+    assert_eq!(plan["data"]["recoverThreadId"], id, "{plan}");
+    let permit = answer(&plan, 0, "restore");
+    let targets = a.host_threads();
+    let identity = config(&a).join("identity");
+    let before = files(&identity);
+    let read = [
+        "restore",
+        "--snapshot",
+        text(&saved["data"]["snapshotId"]),
+        "--thread",
+        text(&id),
+    ];
+    let grant = b.run(&read, 1);
+    assert_eq!(
+        grant["confirmations"][1]["subject"], "offlineRead",
+        "{grant}"
+    );
+    let reused = b.run(
+        &[
+            &read[..],
+            &[
+                "--confirm",
+                &answer(&grant, 0, "restore"),
+                "--confirm",
+                &answer(&grant, 1, "grant"),
+            ],
+        ]
+        .concat(),
+        0,
+    );
+    assert_eq!(reused["data"]["targetThreadId"], target);
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":target,"cwd":b.root,"projectId":q,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, &target, "DEL_CHANGED");
+    drop(host);
+    let publish = ["backup", "--project", &local, "--redaction", "original"];
+    let preview = b.run(&publish, 1);
+    assert!(preview["confirmations"].is_array(), "{preview}");
+    let changed = b.run(
+        &[
+            &publish[..],
+            &["--confirm", &answer(&preview, 0, "original")],
+        ]
+        .concat(),
+        1,
+    );
+    assert_eq!(changed["data"]["published"], true, "{changed}");
+    use macaron_core::{local::Local, storage::ObjectStore};
+    let store = Local::open(&a.store).unwrap();
+    let v = latest_version(&store, &b);
+    assert_ne!(v["snapshot"], plan["data"]["snapshotId"]);
+    let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
+    let raw = store.get(&manifest.key()).unwrap();
+    assert!(ObjectRef::seal(&raw) == manifest);
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    let members = snapshot["members"].as_array().unwrap();
+    let continued = members.iter().find(|m| m["thread"] == target).unwrap();
+    let turns = continued["info"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["inherited"]["thread"], id);
+    assert_eq!(
+        turns[0]["inherited"]["snapshot"],
+        saved["data"]["snapshotId"]
+    );
+    assert!(turns[1]["inherited"].is_null());
+    let denied = a.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    assert_ne!(denied["data"]["baselineAdvanced"], true);
+    let next = a.run(&cmd, 1);
+    assert!(
+        next["data"]["recoverThreadId"].is_null() && next["confirmations"].is_null(),
+        "{next}"
+    );
+    assert!(before == files(&identity));
+    assert_eq!(targets, a.host_threads());
 }
 fn missing(restore_only: bool) {
     let tmp = Temp(rpc_temp());
@@ -617,6 +748,110 @@ fn missing(restore_only: bool) {
     }
     drop(peer);
     assert!(before == files(&a.store));
+    assert_eq!(paused["data"]["recoverThreadId"], ids[0], "{paused}");
+    let apply = |q: &Value, choice: &str| {
+        assert!(q["confirmations"][0]["id"].is_string(), "{q}");
+        a.run(
+            &[&cmd[..], &["--confirm", &answer(q, 0, choice)]].concat(),
+            1,
+        )
+    };
+    let cancelled = apply(&paused, "cancel");
+    assert_eq!(cancelled["data"]["baselineAdvanced"], false);
+    assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
+    let q = a.run(&cmd, 1);
+    if restore_only {
+        let mut host = b.start();
+        scope::add(&mut host, 10, &b.root, &q_project);
+        drop(host);
+        let changed = b.confirm(&["sync", "--project", &local], "original");
+        assert_ne!(changed["data"]["snapshotId"], q["data"]["snapshotId"]);
+        let targets = a.host_threads();
+        let rejected = apply(&q, "restore");
+        assert_ne!(rejected["data"]["baselineAdvanced"], true);
+        assert!(targets == a.host_threads());
+        assert!(bases[0] == files(&config(&a).join("identity")));
+        return;
+    }
+    let received = apply(&q, "restore");
+    let row = received["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["threadId"] == ids[0])
+        .unwrap();
+    assert_eq!(row["prepared"], true, "{received}");
+    verify_created(&a, row);
+    let targets = a.host_threads();
+    let ready = fs::read_dir(config(&a))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|s| s == "ready")
+                && serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap()[1]
+                    == row["targetThreadId"]
+        })
+        .unwrap();
+    let held = tmp.0.join("held");
+    fs::rename(&ready, &held).unwrap();
+    let interrupted = a.run(&cmd, 1);
+    assert_ne!(interrupted["data"]["baselineAdvanced"], true);
+    assert!(before == files(&a.store));
+    assert_eq!(targets, a.host_threads());
+    fs::rename(&held, &ready).unwrap();
+    assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
+    let published = a.confirm(&cmd, "original");
+    assert_eq!(published["data"]["baselineAdvanced"], true);
+    assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
+    // Reopen the two device heads and the coordination reference independently.
+    use macaron_core::{identity::Device, local::Local, storage::ObjectStore};
+    let store = Local::open(&a.store).unwrap();
+    let ns = |m: &Machine| {
+        Device::open(Local::open(config(m).join("identity")).unwrap())
+            .unwrap()
+            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .unwrap()
+    };
+    let path = config(&a).join("identity");
+    let identity = Local::open(&path).unwrap();
+    let records: Vec<_> = files(&path)
+        .values()
+        .filter_map(|raw| {
+            let v: Value = serde_json::from_slice(raw).ok()?;
+            let name = v["name"]
+                .as_str()
+                .filter(|s| s.starts_with(&ns(&a).baseline()))?;
+            let reference = identity.read_ref(name).unwrap();
+            let raw = identity.get(&reference.object).unwrap();
+            assert_eq!(ObjectRef::seal(&raw).key(), reference.object);
+            let item: Value = serde_json::from_slice(&raw).unwrap();
+            (item[1] == ids[0]).then_some((reference.version, item))
+        })
+        .collect();
+    assert_eq!(records.len(), 1);
+    let (generation, record) = &records[0];
+    assert_eq!(*generation, 1);
+    assert_eq!(record[0], sync);
+    assert_eq!(record[2], latest_version(&store, &a));
+    assert_eq!(
+        record[4],
+        json!([latest_version(&store, &b), row["targetThreadId"]])
+    );
+    assert_eq!(record[4][0]["snapshot"], q["data"]["snapshotId"]);
+    let manifest: ObjectRef = serde_json::from_value(record[2]["manifest"].clone()).unwrap();
+    let raw = store.get(&manifest.key()).unwrap();
+    assert!(ObjectRef::seal(&raw) == manifest);
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    let member = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["thread"] == ids[0])
+        .unwrap();
+    assert_eq!(record[3], member["business"]);
+    assert!(!record[3].is_null());
+    assert_eq!(targets, a.host_threads());
 }
 
 #[test]

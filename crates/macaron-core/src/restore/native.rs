@@ -20,7 +20,9 @@ impl Restore<'_> {
         let (p, batch) = match mode {
             NativeMode::ProjectPreview(plan, batch) if answers.is_empty() => (plan, batch),
             NativeMode::ProjectPreview(..) => return None,
-            NativeMode::Single => {
+            NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None),
+            NativeMode::Recover(Some(_), _) => return None,
+            NativeMode::Single | NativeMode::Recover(None, _) => {
                 owned = self.plan(dir, include)?;
                 (&owned, None)
             }
@@ -59,7 +61,21 @@ impl Restore<'_> {
         let Some(route) = lookup() else {
             return Some(frozen());
         };
-        let branch = self.branch(dir, p, &route, include)?;
+        // Sync has already proved the entire returned history against the local
+        // backup under the repository lock. Never use this for a successor.
+        let branch = if let NativeMode::Recover(_, version) = mode {
+            if p.proof.version != *version
+                || !fresh
+                || !route.peer.is_null()
+                || !route.prior.is_empty()
+                || !route.sides.is_empty()
+            {
+                return Some(frozen());
+            }
+            None
+        } else {
+            self.branch(dir, p, &route, include)?
+        };
         let side = branch.as_ref();
         let side_pin = side.map_or(Some(Value::Null), succession::Branch::pin)?;
         if let Some(b) = side {
