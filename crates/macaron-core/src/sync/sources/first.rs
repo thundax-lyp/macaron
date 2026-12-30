@@ -237,7 +237,18 @@ impl Sync<'_> {
                 if seen.masked {
                     return Some(pause("queryOnly"));
                 }
-                if seen.digest.is_none() {
+                if seen.digest.is_none()
+                    && restore::chain::sync_images(
+                        &restore::Replica {
+                            root,
+                            snapshot: &v.snapshot,
+                            thread: &thread,
+                        },
+                        &dir,
+                        &v,
+                    )
+                    .is_none()
+                {
                     return Some(pause("mediaReview"));
                 }
                 if data.threads.iter().any(|h| h.metadata["id"] == thread) {
@@ -393,7 +404,32 @@ impl Sync<'_> {
             let copy =
                 crate::redaction::reopen(&store, &m.receipt, &source(id, &v.snapshot)).ok()?;
             let records = copy.native_candidate().ok()?;
-            m.original.as_ref()?.verified_media(records)?;
+            let media = m.original.as_ref()?.verified_media(records)?;
+            if links.contains_key(id) {
+                // The inherited projection contains only inline originals. Reopen the
+                // local publication and compare its bytes to those exact events.
+                let mut grants = match media {
+                    MediaIndex::Absent => [].iter(),
+                    MediaIndex::V1(index) => index.iter(),
+                };
+                for record in records {
+                    for slot in 0..record.assets.len() {
+                        let grant = &grants.next()?.0;
+                        let expected = grant.expected();
+                        let bytes = crate::media::read(&store, record, slot, grant).ok()?;
+                        if expected.missing
+                            || expected.position.thread != *id
+                            || expected.position.kind != crate::assets::Kind::Inline
+                            || record.event["item"]
+                                .pointer(&expected.position.pointer)?
+                                .as_str()?
+                                != crate::media_restore::convert(&bytes, false).ok()?
+                        {
+                            return incomplete(report, "verificationFailed");
+                        }
+                    }
+                }
+            }
             if !records
                 .iter()
                 .map(|r| &r.event)
