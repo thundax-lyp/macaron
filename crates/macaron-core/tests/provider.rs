@@ -165,7 +165,14 @@ fn only_owned_process_is_reaped() {
         &wrapper,
         r#"#!/bin/sh
 exec 3<&0
-/bin/sleep 3 <&3 &
+# Keep the pipe open until the fixture is removed, with a fallback if the test aborts.
+(
+    n=0
+    while [ -f "$HOME/wrapper.sh" ] && [ "$n" -lt 60 ]; do
+        /bin/sleep 0.05
+        n=$((n+1))
+    done
+) <&3 &
 echo "$!"
 "#,
     )
@@ -198,7 +205,6 @@ echo "$!"
             .success());
         assert!(outside.0.try_wait().unwrap().is_none());
     }
-    std::thread::sleep(Duration::from_secs(3));
 }
 
 #[test]
