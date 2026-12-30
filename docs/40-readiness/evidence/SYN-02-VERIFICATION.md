@@ -793,7 +793,7 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive)、[交接期间再次改名](#title-window) | 双机、Linux 和正式验收待验证 |
+| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive)、[交接期间再次改名](#title-window)、[恢复期间标题待办](#title-pending) | 双机、Linux 和正式验收待验证 |
 
 <a id="title-local"></a>
 
@@ -848,3 +848,16 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 | sync_title_window_independent | 交换方向，B 原活动会话改为 T2，后继目标另改为 T3 | 两次重试均返回 titleChanged，逐个重开 B 原目标、后继目标和 A 目标，依次保留 T2、T3、T1。均未归档，原生历史、目标集合、创建回执、共同记录与临时依据不变 |
 
 按[归档交叉复验](#title-archive)相同命令重跑四项基础检查，均退出 0。工作区顶层 291 通过、0 失败、170 忽略，6 组零测试。publication::reopen 子进程和提交前分页专项各 1 通过。按[首轮完整专项命令](#title-local)重跑，33 通过、0 失败、122 过滤，272.75 秒。相对 main 新增生产 327 行、测试 323 行，增加了后继目标写入依据及正反向交接窗口验证。SYN-02-05 已实现、已有实测，正式验收未判定。原生 RPC 最后读写间的并发窗口和前述平台范围限制仍在。
+
+<a id="title-pending"></a>
+
+### 2026-12-31 TEST-25 共同记录恢复期间的标题待办
+
+按[GitHub 审阅意见](https://github.com/thundax-lyp/macaron/pull/143#discussion_r5102213810)补测。沿用[本机双身份环境](#title-local)，在 `55fa485039817888c6ca2cb7015471ada302baf3` 的生产代码上加入 sync_title_pending_local、sync_title_pending_remote。在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_pending`，0 通过、2 失败、155 过滤。两例均在仍有标题差异时错误退出 0。修复后 crates 树 `09c4f5bc15d6f810f0b3943e2c96bbe9e232c231` 同命令 2 通过、0 失败、155 过滤。
+
+| 样本与预期 | 操作与独立读回 |
+|---|---|
+| remote，修复 X 时保留对端 Y 的待接收标题 | A 发布 X 的追加轮次，B 接收 X 并单独改名 Y 后发布。仅将 Macaron 的 X 共同引用还原至发布前模拟写回中断。A 运行 sync 退出 1，只修复 X，data.paused 仅 Y。重开两端 Y 的原生 ID，标题和历史均未改变。共同引用与先前完整记录一致，存储、目标及创建回执不变。连续两次 status --offline 均返回失败和待办 Y，lastSyncAt 未推进。下一次 sync 才返回 titleVerified，原文确认后按 ID 读到 Y 新标题，原生轮次不变 |
+| local，修复 X 时保留本机 Y 的待发布标题 | A 发布 X 的追加轮次后仅在本机改名 Y。同样模拟 X 中断。相同的恢复、离线状态和拒写断言通过。下一轮确认发布，重开 Y 保留本机名称和原轮次。两例发布后重试均退出 0，引用及存储不变，重开 Local 中 X 初始与追加消息依次各 1 次 |
+
+与[交接窗口复验](#title-window)相同的四项基础检查均退出 0。工作区顶层 291 通过、0 失败、172 忽略，6 组零测试。publication::reopen 子进程和提交前分页专项各 1 通过。[完整专项](#title-local) 35 通过、0 失败、122 过滤，285.81 秒。相对 main 新增生产 335 行、测试 396 行，新增范围为恢复待办判定及本机和对端两个回归样本。SYN-02-05 已实现、已有实测，正式验收未判定，原生 RPC 非原子窗口和前述平台限制不变。

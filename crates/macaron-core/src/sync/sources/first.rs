@@ -1155,29 +1155,33 @@ impl Sync<'_> {
             // Deferred projection also contains newly repaired members. Only
             // count work left beyond the publication we are repairing.
             pending.extend(missing.iter().cloned());
+            fn fields(info: &ThreadInfo) -> Option<(bool, Option<&str>, Option<&str>)> {
+                Some((info.archived?, info.name.as_deref(), info.title.as_deref()))
+            }
             let published_members = local
                 .members
                 .iter()
                 .map(|m| {
                     Some((
                         m.thread.as_str(),
-                        (m.info.turns.as_ref()?.len(), m.info.archived?),
+                        (m.info.turns.as_ref()?.len(), fields(&m.info)?),
                     ))
                 })
                 .collect::<Option<BTreeMap<_, _>>>()?;
             for m in &check.peer.as_ref()?.1.members {
                 let count = m.info.turns.as_ref()?.len();
-                let archived = m.info.archived?;
+                let remote = fields(&m.info)?;
                 if published_members
                     .get(m.thread.as_str())
-                    .is_none_or(|&(n, a)| count > n || archived != a)
+                    .is_none_or(|&(n, metadata)| count > n || remote != metadata)
                 {
                     pending.insert(m.thread.clone());
                 }
             }
             for h in &data.threads {
                 let id = h.metadata["id"].as_str()?;
-                if published_members.get(id) != Some(&(h.turns.len(), h.archived?)) {
+                let info = thread_info(h).ok()?;
+                if published_members.get(id) != Some(&(h.turns.len(), fields(&info)?)) {
                     pending.insert(id.to_owned());
                 }
             }

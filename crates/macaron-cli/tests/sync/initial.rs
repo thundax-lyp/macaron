@@ -3256,6 +3256,16 @@ fn sync_title_window_active() {
 fn sync_title_window_independent() {
     incremental("title_window_right_append");
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pending_remote() {
+    incremental("remote_name");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pending_local() {
+    incremental("local_name");
+}
 fn incremental(case: &str) {
     #[track_caller]
     fn publish_sync(m: &Machine, cmd: &[&str]) {
@@ -3273,8 +3283,8 @@ fn incremental(case: &str) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, ap, left) = Machine::new(&tmp.0.join("a"));
     let first = scope::add(&mut host, 10, &a.root, &ap);
-    let sibling =
-        (matches!(case, "pending" | "mixed")).then(|| scope::add(&mut host, 20, &a.root, &ap));
+    let sibling = (matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
+        .then(|| scope::add(&mut host, 20, &a.root, &ap));
     drop(host);
     let ac = ["sync", "--project", &left];
     publish_sync(&a, &ac);
@@ -3496,6 +3506,67 @@ fn incremental(case: &str) {
         check_pending(m, &r, &time, json!([id]));
         r
     };
+    if matches!(case, "remote_name" | "local_name") {
+        let y = sibling.as_ref().unwrap();
+        let y_target = common_rows(&b)
+            .into_iter()
+            .find(|r| r.2[1] == *y)
+            .unwrap()
+            .2[4][1]
+            .clone();
+        let (path, old, _) = common_rows(&a)
+            .into_iter()
+            .find(|r| r.2[1] == first)
+            .unwrap();
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let saved = common_rows(&a);
+        let remote = case == "remote_name";
+        let (source, native) = if remote {
+            receive(&b, &bc);
+            (&b, &y_target)
+        } else {
+            (&a, y)
+        };
+        rpc(
+            &mut source.start(),
+            60,
+            "thread/name/set",
+            json!({"threadId":native,"name":"Y_NAME"}),
+        );
+        if remote {
+            publish_sync(&b, &bc);
+        }
+        fs::write(path, old).unwrap();
+        let read = |m: &Machine, id: &Value| {
+            rpc(
+                &mut m.start(),
+                61,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            )["thread"]
+                .clone()
+        };
+        let before = [read(&a, y), read(&b, &y_target)];
+        let original = state();
+        let report = partial(&a, &ac, y);
+        assert_eq!(
+            report["data"]["commonVersions"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(report["data"]["commonVersions"][0]["threadId"], first);
+        assert!(common_rows(&a) == saved && state() == original);
+        assert!([read(&a, y), read(&b, &y_target)] == before);
+        if remote {
+            assert_eq!(a.run(&ac, 1)["data"]["reason"], "titleVerified");
+        }
+        publish_sync(&a, &ac);
+        assert_eq!(read(&a, y)["name"], "Y_NAME");
+        assert!(read(&a, y)["turns"] == before[0]["turns"]);
+        retry(&a, &ac);
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]).starts_with(&prefix));
+        return;
+    }
     if case.starts_with("title_") {
         let reverse = case.contains("right");
         let (src, sc, sid, dst, dc, did, project, sync) = if reverse {
