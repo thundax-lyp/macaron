@@ -75,7 +75,7 @@ fn first_install_and_invalid_arguments() {
             check(&v, name, "unknown");
         }
         let human = s.invoke(&["doctor"], 1);
-        assert!(human.contains("12 项检查"));
+        assert!(human.contains("16 项检查"));
         for item in v["results"].as_array().unwrap() {
             for key in ["subject", "status", "finding", "advice"] {
                 assert!(human.contains(item[key].as_str().unwrap()));
@@ -268,7 +268,7 @@ read -r frame
 }
 
 #[test]
-fn diagnostic_rpc_only_negotiates() {
+fn diagnostic_rpc_only_lists_after_handshake() {
     use macaron_app_server::in_process::doctor::probe;
     struct Host {
         reply: Option<Value>,
@@ -281,7 +281,12 @@ fn diagnostic_rpc_only_negotiates() {
             Ok(())
         }
         fn receive(&mut self) -> io::Result<Value> {
-            self.reply.take().ok_or(io::ErrorKind::UnexpectedEof.into())
+            match self.frames.len() {
+                3 => Ok(json!({"id":1,"result":{"data":[{"id":"private-marker"}]}})),
+                4 => Ok(json!({"id":2,"error":{"code":-32601,"message":"private-marker"}})),
+                5 => Ok(json!({"id":3,"result":{"data":null}})),
+                _ => self.reply.take().ok_or(io::ErrorKind::UnexpectedEof.into()),
+            }
         }
         fn close(&mut self) {
             self.closed = true;
@@ -346,13 +351,25 @@ fn diagnostic_rpc_only_negotiates() {
             check(&v, name, "unknown");
         }
         assert!(host.closed);
-        assert_eq!(host.frames.len(), if connected { 2 } else { 1 });
+        assert_eq!(host.frames.len(), if connected { 5 } else { 1 });
         assert_eq!(host.frames[0]["method"], "initialize");
         assert_eq!(
             host.frames[0]["params"]["capabilities"]["experimentalApi"],
             false
         );
         if connected {
+            for (i, name) in ["thread/list", "project/list", "experimentalFeature/list"]
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    host.frames[i + 2],
+                    json!({"id":i+1,"method":name,"params":{"limit":1}})
+                );
+            }
+            check(&v, "thread/list", "confirmed");
+            check(&v, "project/list", "failed");
+            check(&v, "experimentalFeature/list", "unknown");
             assert_eq!(host.frames[1], json!({"method":"initialized"}));
         }
         assert_eq!(before, inventory());

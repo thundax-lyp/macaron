@@ -212,6 +212,20 @@ struct Connection<T> {
     caps: Capabilities,
     experimental: bool,
 }
+#[derive(Clone, Copy, Default)]
+pub enum Availability {
+    Available,
+    Missing,
+    #[default]
+    Unknown,
+}
+pub const DIAGNOSTIC_METHODS: [&str; 3] =
+    ["thread/list", "project/list", "experimentalFeature/list"];
+pub struct Diagnosis {
+    pub version: Option<String>,
+    pub connected: bool,
+    pub methods: [Availability; 3],
+}
 pub struct Client<T>(RefCell<Connection<T>>);
 pub type Reply = Result<Value, Failure>;
 
@@ -489,8 +503,45 @@ impl<T: Transport> Client<T> {
         Self::negotiate(transport, caps, experimental, &mut None)
     }
 
-    /// Only report the parsed version and whether initialization completed.
-    pub fn diagnose(transport: T) -> (Option<String>, bool) {
+    // Never inspect a real thread or use a write as a capability test.
+    fn list_availability(&mut self, method: &str) -> Availability {
+        use Availability::*;
+        let conn = self.0.get_mut();
+        if conn.closed {
+            return Unknown;
+        }
+        let id = conn.next;
+        conn.next += 1;
+        let request = json!({"id":id,"method":method,"params":{"limit":1}});
+        let reply = conn.transport.send(request).and_then(|_| conn.response());
+        if let Ok(frame) = reply {
+            if frame["id"] == id {
+                match (frame.get("result"), frame.get("error")) {
+                    (Some(page), None)
+                        if page["data"].as_array().is_some_and(|rows| {
+                            rows.len() <= 1 && rows.iter().all(Value::is_object)
+                        }) && (page["nextCursor"].is_null()
+                            || page["nextCursor"].is_string()) =>
+                    {
+                        return Available
+                    }
+                    (None, Some(e)) if e["message"].is_string() && e["code"].is_i64() => {
+                        return if e["code"] == -32601 {
+                            Missing
+                        } else {
+                            Unknown
+                        };
+                    }
+                    _ => (),
+                }
+            }
+        }
+        conn.close();
+        Unknown
+    }
+
+    /// Only for a trusted, isolated diagnostic transport.
+    pub fn diagnose(transport: T) -> Diagnosis {
         let mut version = None;
         let result = Self::negotiate(transport, Capabilities::default(), false, &mut version);
         let version = version.map(|version| {
@@ -510,10 +561,19 @@ impl<T: Transport> Client<T> {
             label
         });
         if let Ok(mut client) = result {
+            let methods = DIAGNOSTIC_METHODS.map(|method| client.list_availability(method));
             client.close();
-            return (version, true);
+            return Diagnosis {
+                version,
+                connected: true,
+                methods,
+            };
         }
-        (version, false)
+        Diagnosis {
+            version,
+            connected: false,
+            methods: Default::default(),
+        }
     }
 
     fn negotiate(
