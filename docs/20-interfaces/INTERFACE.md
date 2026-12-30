@@ -166,7 +166,7 @@ CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选
 2. 重新运行原命令。按提示确认 `--confirm <id>=original` 发布原文，须核对风险。取消选 cancel，退出 1。结果未知先用原确认核对批次，勿新建任务重发。
 3. 核对 data.commonVersions 的逻辑会话、快照和目标 ID。baselineAdvanced 表示本次是否推进本设备记录。复用同版无需再发布。只读预演在本机共同版本、仍获准的来源和未续写目标均可核实时识别已引入项。用相同本机项目与来源复查。此入口不裁决删除、不合并续写分叉。
 
-已建立共同版本的活动会话在 Sync 时独立比较标题。来源确认原文发布后，接收端可在本机已续写时接收单方改名。每次最多写一条原生会话。titleVerified 表示通过新连接按目标 ID 核实标题、归档状态和历史，退出 1，按 next 重新执行 Sync 核对发布。titleBaselineAdvanced 为 true 表示仅标题依据已推进。新接收的续写目标在发布核实后与交接记录一起登记。titleConflict 保留双方不同的改名，titleUnknown、titleChanged、titleReceiptUnknown 或 titleVerificationFailed 表示未完成，重新核实后再同步。响应不返回标题内容。
+已建立共同版本的活动会话在 Sync 时独立比较标题。来源确认原文发布后，接收端可在本机已续写时接收单方改名。每次最多写一条原生会话。titleVerified 表示通过新连接按目标 ID 核实标题、归档状态和历史，退出 1，按 next 重新执行 Sync 核对发布。titleBaselineAdvanced 为 true 表示仅标题依据已推进。后继目标在发布前单独记录已核实的标题写入依据，不提前推进共同标题。原活动会话再次单方改名时，仅在交接版本、原生目标 ID 及现场标题仍与该依据一致时更新后继目标。后继目标另行改名且与待写值不同时暂停。发布核实后登记交接并移除临时依据。titleConflict 保留双方不同的改名，titleUnknown、titleChanged、titleReceiptUnknown 或 titleVerificationFailed 表示未完成，重新核实后再同步。响应不返回标题内容。
 
 已建立共同版本的原生会话可经同一 Sync 入口同步归档状态。来源先确认原文发布。对端收到 archiveConfirmation 时，核对逻辑会话和本机目标，用本轮 `--confirm <id>=archive` 或 `--confirm <id>=unarchive` 单独确认，取消选 cancel。仅写入这一条会话。archiveVerified 表示新连接已读回目标状态，archiveBaselineAdvanced 表示该字段记录已推进。此时退出 1，按 next 重新执行 Sync 核对发布或剩余差异。baselineAdvanced 仍指整体共同记录。目标变化或回执不明时重新核对，不重放旧确认。该操作不改变项目归档或选择，不接收追加消息。
 

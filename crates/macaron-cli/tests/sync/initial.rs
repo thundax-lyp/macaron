@@ -3246,6 +3246,16 @@ fn sync_title_conflict() {
 fn sync_title_race() {
     incremental("title_race");
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_active() {
+    incremental("title_window_append");
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent() {
+    incremental("title_window_right_append");
+}
 fn incremental(case: &str) {
     #[track_caller]
     fn publish_sync(m: &Machine, cmd: &[&str]) {
@@ -3513,7 +3523,8 @@ fn incremental(case: &str) {
             t["thread"].clone()
         };
         let more = case.ends_with("append");
-        if more {
+        let window = case.contains("window");
+        if more && !window {
             append(dst, project, did, "TITLE_MORE");
         }
         let before = read(dst, did);
@@ -3608,6 +3619,12 @@ fn incremental(case: &str) {
         retry(dst, dc);
         assert!(original == targets());
         assert_eq!(read(dst, did)["name"], "NEW_TITLE");
+        if window {
+            src.run(sc, 0);
+            assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
+            append(dst, project, did, "TITLE_MORE");
+            publish_sync(dst, dc);
+        }
         let expected = if more {
             vec!["SCOPE_TEST", "TITLE_MORE"]
         } else {
@@ -3617,10 +3634,83 @@ fn incremental(case: &str) {
         assert_ne!(common_rows(dst)[0].2[8], rows[0].2[8]);
         if more {
             let successor = receive(src, sc);
+            let start = common_rows(src);
             assert_eq!(src.run(sc, 1)["data"]["reason"], "titleVerified");
-            assert_eq!(read(src, &successor)["name"], "NEW_TITLE");
+            let next = read(src, &successor);
+            assert_eq!(next["name"], "NEW_TITLE");
+            if window {
+                let active = read(src, sid);
+                let peer = read(dst, did);
+                let pending = common_rows(src);
+                let proof = &pending[0].2[9];
+                assert_eq!(proof[0], common_rows(dst)[0].2[2]);
+                assert_eq!(proof[1], successor);
+                assert_eq!(proof[2], start[0].2[8][0]);
+                assert!(
+                    pending[0].2.as_array().unwrap()[..9] == start[0].2.as_array().unwrap()[..9]
+                );
+                let snapshot = targets();
+                rename(src, sid, "SECOND_TITLE");
+                if reverse {
+                    rename(src, &successor, "INDEPENDENT");
+                }
+                for _ in 0..if reverse { 2 } else { 1 } {
+                    let r = src.run(sc, 1);
+                    assert_eq!(
+                        r["data"]["reason"],
+                        if reverse {
+                            "titleChanged"
+                        } else {
+                            "titleVerified"
+                        }
+                    );
+                    let old = read(src, sid);
+                    let current = read(src, &successor);
+                    let remote = read(dst, did);
+                    assert_eq!(old["name"], "SECOND_TITLE");
+                    assert_eq!(
+                        current["name"],
+                        if reverse {
+                            "INDEPENDENT"
+                        } else {
+                            "SECOND_TITLE"
+                        }
+                    );
+                    assert_eq!(remote["name"], "NEW_TITLE");
+                    assert!(
+                        active["turns"] == old["turns"]
+                            && next["turns"] == current["turns"]
+                            && peer["turns"] == remote["turns"]
+                    );
+                    assert!(snapshot == targets());
+                    assert_eq!(common_rows(src)[0].2[8], start[0].2[8]);
+                }
+                if reverse {
+                    assert!(pending == common_rows(src));
+                    return;
+                }
+                let changed = common_rows(src);
+                assert_eq!(changed[0].2[9][0], proof[0]);
+                assert_eq!(changed[0].2[9][1], proof[1]);
+                assert_ne!(changed[0].2[9][2], proof[2]);
+            }
             publish_sync(src, sc);
             retry(src, sc);
+            if window {
+                let saved = common_rows(src);
+                assert!(saved[0].2.get(9).is_none());
+                assert_eq!(saved[0].2[4][1], successor);
+                assert_eq!(saved[0].2[8][0], start[0].2[8][0]);
+                assert_eq!(read(src, &successor)["name"], "SECOND_TITLE");
+                assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleVerified");
+                assert_eq!(read(dst, did)["name"], "SECOND_TITLE");
+                publish_sync(dst, dc);
+                src.run(sc, 0);
+                assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
+                assert_ne!(common_rows(src)[0].2[8][0], start[0].2[8][0]);
+                retry(src, sc);
+                assert!(inspect(dst, project, sync, &expected).starts_with(&prefix));
+            }
             assert!(
                 inspect(src, if reverse { &bp } else { &ap }, sc[2], &expected)
                     .starts_with(&prefix)

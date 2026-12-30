@@ -1050,9 +1050,25 @@ impl Sync<'_> {
                 let Some(name) = chosen else {
                     return Some(pause("titleUnknown"));
                 };
-                if !answers.is_empty() || plan.receive && current.is_some() {
+                // A successor is not the active target until publication. Only
+                // update a nonempty name we wrote and verified on this handoff.
+                let source = plan
+                    .consumed
+                    .as_ref()
+                    .map(|x| &x.0)
+                    .or_else(|| check.prepared.get(id))
+                    .unwrap_or(version);
+                let receipt = |value| json!([source, target, title_key(value)]);
+                if !answers.is_empty()
+                    || (plan.receive
+                        && match plan.row.get(9) {
+                            Some(saved) => *saved != receipt(&current),
+                            None => current.is_some(),
+                        })
+                {
                     return Some(pause("titleChanged"));
                 }
+                let verified = receipt(chosen);
                 let mut writer = connect(true)?;
                 let mut fresh = live(&writer, &dir, self.source, &policy, b)?;
                 let listed = fresh
@@ -1079,7 +1095,7 @@ impl Sync<'_> {
                     .ok()?;
                 before.archived = Some(false);
                 if plan.receive {
-                    if !before.metadata["name"].is_null() {
+                    if before.metadata["name"] != json!(current) {
                         return Some(pause("titleChanged"));
                     }
                 } else if plan.check(&before).is_none() {
@@ -1115,6 +1131,8 @@ impl Sync<'_> {
                 if apply {
                     save_field(&dir, policy.dataset(), prior, 8, titles.remove(&key)?, None)?;
                     r["data"]["titleBaselineAdvanced"] = json!(true);
+                } else {
+                    save_field(&dir, policy.dataset(), prior, 9, verified, None)?;
                 }
                 r["error"] = json!("已核实本机标题，请重新运行同步核对发布。");
                 r["data"]["next"] = json!("sync");
@@ -1817,7 +1835,12 @@ fn save_field(
             .as_array_mut()?
             .extend([json!(checked), json!(previous)]);
     }
-    row[index] = checkpoint;
+    let fields = row.as_array_mut()?;
+    if index == fields.len() {
+        fields.push(checkpoint);
+    } else {
+        *fields.get_mut(index)? = checkpoint;
+    }
     let raw = bytes(&row).ok()?;
     let object = ObjectRef::seal(&raw).key();
     identity.put(&object, &raw).ok()?;

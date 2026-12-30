@@ -793,7 +793,7 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive) | 双机、Linux 和正式验收待验证 |
+| [SYN-02-05](../../10-requirements/REQ-SYNC.md#syn-02-05) | [TEST-25](../READINESS-PROJECT.md#test-25) | macOS Local 活动文本会话 | 已实现 | 已有实测 | — | [双向改名及续写](#title-local)及[归档交叉复验](#title-archive)、[交接期间再次改名](#title-window) | 双机、Linux 和正式验收待验证 |
 
 <a id="title-local"></a>
 
@@ -835,3 +835,16 @@ SYN-02-04 已实现、已有实测，正式验收未判定。限 macOS 开发验
 - 另测取消后复用旧许可、确认前目标再次改名。后者返回 dependencyReview，原生目标保留再次修改的名称、仍未归档，共同记录不变。
 - 上轮四项基础检查均退出 0。工作区顶层 291 通过、0 失败、168 忽略，6 组零测试。publication::reopen 子进程、提交前分页专项各 1 通过。重跑上轮完整专项命令，31 通过、0 失败、122 过滤，257.42 秒。相对 main 新增生产 304 行、测试 233 行，超出原估算用于交接名称核实和连续归档解档回归。
 - SYN-02-05 已实现、已有实测，正式验收未判定。环境和未覆盖项沿用上一轮，未扩展归档决策范围。
+
+<a id="title-window"></a>
+
+### 2026-12-31 TEST-25 后继目标发布前再次改名
+
+环境与[双向改名及续写](#title-local)相同。先在 `fcdae69d661f9dc215b3352fc946b11d9706c5db` 的生产代码上执行新增样本。crates 下运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects -- --ignored initial::sync_title_window`，1 通过、1 失败、153 过滤。active 在原活动会话单方改名后返回 titleChanged，未得到 titleVerified。independent 保留后继目标独立改名。修复后在 crates 树 `d4436e95c94e9bfefa43cd4cb1ef344489077e12` 补核写入依据和回传读回，同命令 2 通过、0 失败、153 过滤。
+
+| 样本 | 预期与操作 | CLI 和重开读回 |
+|---|---|---|
+| sync_title_window_active | 两端确认 T1 后，B 追加一轮并发布。A 接收后继目标，写入 T1 并核实。发布前只将 A 原活动会话改为 T2 | 首次 titleVerified 后原记录前 9 项不变，新增依据对应 B 的交接版本、A 后继原生 ID 和 T1 摘要。再次同步返回 titleVerified，依据只更新名称摘要。逐个重开 A 原目标、后继目标和 B 目标，依次读到 T2、T2、T1，均未归档，三处原生轮次与改名前一致。发布后临时依据移除，交接绑定后继 ID，共同标题仍为 T1。B 接收 T2 后发布，A 再同步，双方标题依据相等且已离开 T1。两端重开 Local 原文，初始和追加消息各一次，顺序不变，重试不增加目标或回执 |
+| sync_title_window_independent | 交换方向，B 原活动会话改为 T2，后继目标另改为 T3 | 两次重试均返回 titleChanged，逐个重开 B 原目标、后继目标和 A 目标，依次保留 T2、T3、T1。均未归档，原生历史、目标集合、创建回执、共同记录与临时依据不变 |
+
+按[归档交叉复验](#title-archive)相同命令重跑四项基础检查，均退出 0。工作区顶层 291 通过、0 失败、170 忽略，6 组零测试。publication::reopen 子进程和提交前分页专项各 1 通过。按[首轮完整专项命令](#title-local)重跑，33 通过、0 失败、122 过滤，272.75 秒。相对 main 新增生产 327 行、测试 323 行，增加了后继目标写入依据及正反向交接窗口验证。SYN-02-05 已实现、已有实测，正式验收未判定。原生 RPC 最后读写间的并发窗口和前述平台范围限制仍在。
