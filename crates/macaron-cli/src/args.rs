@@ -404,6 +404,7 @@ fn help(prefix: &str) {
         println!();
         let capability = match cmd {
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            "diff" => "diff --project <同步ID> [--from <设备UUID>] [--limit 1..100] [--cursor <游标>] 只读逐会话差异",
             "sync" => "sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。",
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]

@@ -40,7 +40,9 @@ fn render(req: &Request, result: Value) -> u8 {
         println!("{result}");
     } else {
         let data = &result["data"];
-        if req.command == "restore" {
+        if req.command == "diff" {
+            println!("只读差异，未核实缺失不表示删除。{data}");
+        } else if req.command == "restore" {
             println!(
                 "只读恢复候选，完整性 {}，未选择或写入。项目 {}，跳过 {}",
                 data["complete"], data["projects"], data["skipped"]

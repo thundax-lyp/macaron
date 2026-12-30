@@ -247,10 +247,18 @@ fn roundtrip(pair: Option<bool>) {
             .unwrap();
         let head = store.read_ref(&ns.device_ref()).unwrap();
         let paired = pair.is_some() && project == sync;
-        assert_eq!(head.version, if paired { 2 } else { 1 });
         let raw = store.get(&head.object).unwrap();
         assert_eq!(ObjectRef::seal(&raw).key(), head.object);
         let catalog: Value = serde_json::from_slice(&raw).unwrap();
+        let catalog = if let Some(projects) = catalog["projects"].as_array() {
+            assert_eq!(head.version, 2);
+            assert_eq!(projects.len(), 2);
+            assert!(projects.iter().any(|c| c["sync_id"] == "default"));
+            projects.iter().find(|c| c["sync_id"] == project).unwrap()
+        } else {
+            assert_eq!(head.version, if paired { 2 } else { 1 });
+            &catalog
+        };
         let name = files(&path)
             .values()
             .filter_map(|r| serde_json::from_slice::<Value>(r).ok())
@@ -269,16 +277,20 @@ fn roundtrip(pair: Option<bool>) {
         assert_eq!(baseline[1], id);
         let i = usize::from(paired && pair == Some(false));
         assert_eq!(baseline[2], catalog["versions"][i]);
+        let read = |n: usize| {
+            let obj: ObjectRef =
+                serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
+            let bytes = store.get(&obj.key()).unwrap();
+            assert!(ObjectRef::seal(&bytes) == obj);
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let raw = read(i);
+        assert_eq!(raw["snapshot"], baseline[2]["snapshot"]);
+        if !paired {
+            assert_eq!(catalog["versions"].as_array().unwrap().len(), 1);
+        }
         if paired {
             assert_eq!(baseline[2]["snapshot"], original);
-            let read = |n: usize| {
-                let obj: ObjectRef =
-                    serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
-                let bytes = store.get(&obj.key()).unwrap();
-                assert!(ObjectRef::seal(&bytes) == obj);
-                serde_json::from_slice::<Value>(&bytes).unwrap()
-            };
-            let raw = read(i);
             let mask = read(1 - i);
             assert_eq!(raw["publication"], "original");
             assert_eq!(raw["snapshot"], original);
@@ -295,6 +307,43 @@ fn roundtrip(pair: Option<bool>) {
     };
     let left = inspect(&a, &sync);
     let right = inspect(&b, &local);
+    if pair.is_none() {
+        let published = files(&a.store);
+        let state = macaron_state(config(&b), false);
+        let diff = b.run(&["diff", "--project", &local], 0);
+        assert_eq!(diff["data"]["items"][0]["threadId"], id);
+        assert_eq!(inspect(&a, &sync), left);
+        assert_eq!(inspect(&b, &local), right);
+        assert!(published == files(&a.store));
+        assert!(state == macaron_state(config(&b), false));
+        assert_eq!(diff["data"]["items"].as_array().unwrap().len(), 1);
+        b.confirm(&["setup", "--exclude-device", text(&device)], "save");
+        let state = macaron_state(config(&b), false);
+        let excluded = b.run(&["diff", "--project", &local], 0);
+        let members = excluded["data"]["items"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        let row = &members[0];
+        assert_eq!(row["threadId"], id);
+        assert_eq!(row["reason"], "dependencyReview");
+        assert_eq!(row["change"], "unknown");
+        assert_eq!(row["direction"], "blocked");
+        assert_eq!(row["localObserved"], false);
+        let mut host = b.start();
+        let actual = &received["results"][0]["targetThreadId"];
+        let live = rpc(
+            &mut host,
+            80,
+            "thread/read",
+            json!({"threadId":actual,"includeTurns":true}),
+        );
+        assert_eq!(live["thread"]["id"], *actual);
+        assert_eq!(live["thread"]["projectId"], p);
+        drop(host);
+        assert_eq!(inspect(&b, &local), right);
+        assert!(published == files(&a.store));
+        assert!(state == macaron_state(config(&b), false));
+        b.confirm(&["setup", "--include-device", text(&device)], "save");
+    }
     assert_ne!(left[2], right[2]);
     assert!(left[4].is_null());
     assert_eq!(
@@ -353,6 +402,90 @@ fn roundtrip(pair: Option<bool>) {
     assert_eq!(inspect(&b, &local), right);
     assert_eq!(inspect(&a, &sync), left);
     assert!(before == files(&a.store));
+    if pair.is_none() {
+        let receiver = || {
+            let stable = files(&a.store);
+            let state = [&a, &b].map(|m| macaron_state(config(m), false));
+            read();
+            let diff = b.run(&["diff", "--project", &local], 0);
+            let mut service = wire(&b, &a.store, &local, Access::SyncPreview);
+            assert_eq!(service.call("SyncDiff", json!({}))["data"], diff["data"]);
+            let plan = service.call("SyncPreview", json!({}));
+            service.finish();
+            let items = &diff["data"]["items"];
+            assert_eq!(items.as_array().unwrap().len(), 1);
+            assert_eq!(items[0]["threadId"], id);
+            assert_eq!(items[0]["reason"], "sameObservedHistory");
+            assert_eq!(items[0]["direction"], "none");
+            assert_eq!(items[0]["change"], "unchanged");
+            let actions = &plan["data"]["actions"];
+            assert_eq!(actions.as_array().unwrap().len(), 1);
+            assert_eq!(actions[0]["threadId"], id);
+            assert_eq!(actions[0]["action"], "unchanged");
+            assert_eq!(actions[0]["reason"], items[0]["reason"]);
+            assert_eq!(inspect(&a, &sync), left);
+            assert_eq!(inspect(&b, &local), right);
+            read();
+            assert!(stable == files(&a.store));
+            assert!(state == [&a, &b].map(|m| macaron_state(config(m), false)));
+            (items.clone(), actions.clone())
+        };
+        let original_rows = receiver();
+        scope::add(&mut a.start(), 10, &a.root, &Value::Null);
+        a.confirm(&["backup", "--project", "default"], "mask");
+        assert_eq!(receiver(), original_rows);
+        a.confirm(
+            &["setup", "--authorize-device", text(&list(&b)["device"])],
+            "save",
+        );
+        let mut host = a.start();
+        rpc(
+            &mut host,
+            2,
+            "thread/resume",
+            json!({"threadId":id,"cwd":a.root,"projectId":source_project,"modelProvider":"fixture"}),
+        );
+        turn(&mut host, 3, &id, "SOURCE_ONLY");
+        drop(host);
+        let single = check_diff(&a, &b, &sync, &id, target, 2);
+        scope::add(&mut b.start(), 10, &b.root, &Value::Null);
+        b.confirm(&["backup", "--project", "default"], "mask");
+        assert_eq!(check_diff(&a, &b, &sync, &id, target, 2), single);
+    }
+}
+
+fn check_diff(a: &Machine, b: &Machine, sync: &str, id: &Value, peer: &Value, n: usize) -> Value {
+    let read = || {
+        [(a, id), (b, peer)].map(|(m, t)| {
+            let params = json!({"threadId":t,"includeTurns":true});
+            let r = rpc(&mut m.start(), 99, "thread/read", params);
+            assert_eq!(r["thread"]["id"], *t);
+            (
+                r["thread"]["turns"].clone(),
+                files(&config(m).join("identity")),
+            )
+        })
+    };
+    let prior = read();
+    assert_eq!(prior[0].0.as_array().unwrap().len(), n);
+    assert_eq!(prior[1].0, json!([]));
+    let stable = files(&a.store);
+    let diff = a.run(&["diff", "--project", sync], 0);
+    let mut service = wire(a, &a.store, sync, Access::SyncPreview);
+    assert_eq!(service.call("SyncDiff", json!({}))["data"], diff["data"]);
+    service.finish();
+    let row = by_thread(&diff["data"]["items"], id);
+    assert_eq!(row["direction"], "blocked");
+    assert_eq!(row["change"], "unknown");
+    assert_eq!(row["reason"], "noCommonVersion");
+    let versions = row["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    for m in [a, b] {
+        let v = latest_version(&macaron_core::local::Local::open(&a.store).unwrap(), m);
+        assert!(versions.contains(&json!({"device":v["device"],"snapshotId":v["snapshot"]})));
+    }
+    assert!(read() == prior && stable == files(&a.store));
+    diff["data"]["items"].clone()
 }
 
 #[test]
@@ -498,7 +631,13 @@ fn latest_version(store: &macaron_core::local::Local, m: &Machine) -> Value {
     let raw = store.get(&head.object).unwrap();
     assert_eq!(ObjectRef::seal(&raw).key(), head.object);
     let dir: Value = serde_json::from_slice(&raw).unwrap();
-    let catalog = dir.get("projects").map_or(&dir, |p| &p[0]);
+    let catalog = dir.get("projects").map_or(&dir, |p| {
+        p.as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["sync_id"] != "default")
+            .unwrap()
+    });
     catalog["versions"]
         .as_array()
         .unwrap()
@@ -887,6 +1026,86 @@ fn missing(restore_only: bool) {
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
 fn initial_lost_receipt() {
+    for backup in [true, false] {
+        let tmp = Temp(rpc_temp());
+        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+        let id = scope::add(&mut host, 10, &a.root, &p);
+        let (op, stamp) = if backup {
+            ("backup", "lastBackupAt")
+        } else {
+            ("sync", "lastSyncAt")
+        };
+        let mut cmd = vec![op, "--project", &sync];
+        if backup {
+            cmd.extend(["--redaction", "original"]);
+        }
+        let saved = a.confirm(&cmd, "original");
+        let read = || a.run(&["status", "--offline"], 0)["data"].clone();
+        let before = read();
+        assert!(before[stamp].is_string());
+        turn(&mut host, 14, &id, "MARKER_FAILURE");
+        drop(host);
+        let q = a.run(&cmd, 1);
+        let token = text(&q["confirmations"][0]["id"]);
+        let state = || (macaron_state(config(&a), false), files(&a.store));
+        let clean = state();
+        a.run(&[&cmd[..], &["--confirm", "invalid=original"]].concat(), 1);
+        assert!(clean == state());
+        use macaron_core::{
+            contracts::{Action, Item, LogicalThreadId, Revision, Task},
+            journal::Intent,
+            local::Local,
+            storage::{Key, ObjectStore},
+        };
+        let task = Task {
+            action: Action::Backup,
+            selected: vec![Item {
+                operation_id: sync.clone(),
+                revision: Revision {
+                    logical_thread_id: LogicalThreadId(text(&id).into()),
+                    source_revision: token.into(),
+                },
+                target_thread_id: None,
+            }],
+        };
+        let intent = Intent::new(token, a.store.to_str().unwrap(), token, &task).unwrap();
+        let snap = uuid::Builder::from_random_bytes(intent.identity()[..16].try_into().unwrap())
+            .into_uuid()
+            .to_string();
+        let mut store = Local::open(&a.store).unwrap();
+        assert_eq!(
+            latest_version(&store, &a)["snapshot"],
+            saved["data"]["snapshotId"]
+        );
+        let key = Key::Named(format!("published-v1:{snap}"));
+        store.put(&key, b"collision").unwrap();
+        let path = config(&a).join(format!(
+            "recent-{}-{}.json",
+            text(&before["device"]),
+            text(&before["dataset"])
+        ));
+        let mut expected: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        expected["latest"] = json!([op, false, null]);
+        a.run(
+            &[&cmd[..], &["--confirm", &answer(&q, 0, "original")]].concat(),
+            1,
+        );
+        assert_eq!(latest_version(&store, &a)["snapshot"], snap);
+        assert_eq!(store.get(&key).unwrap(), b"collision");
+        assert_eq!(
+            fs::read(path).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        let stable = state();
+        for _ in 0..2 {
+            let after = read();
+            assert_eq!(after[stamp], before[stamp]);
+            assert_eq!(after["lastResult"]["operation"], op);
+            assert_eq!(after["lastResult"]["success"], false);
+            assert_eq!(after["lastResult"]["pending"], Value::Null);
+        }
+        assert!(stable == state());
+    }
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
@@ -1757,6 +1976,11 @@ fn union_sample(images: bool, masked_project: bool) {
     let base = files(&config(&a).join("identity"));
     turn(&mut ha, 90, &expected[0].0, "LOCAL_NEW_TURN");
     drop(ha);
+    if !images && !masked_project {
+        let id = &expected[0].0;
+        let peer = &by_thread(&endpoints[0].3["data"]["commonVersions"], id)["targetThreadId"];
+        check_diff(&a, &b, &sa, id, peer, 3);
+    }
     let paused = a.run(&["sync", "--project", &sa], 1);
     assert_eq!(
         paused["data"]["reason"],
@@ -2072,7 +2296,8 @@ fn offline_status() {
         assert!(before == macaron_state(config(&b), false));
         fs::rename(detached, &a.store).unwrap();
     };
-    disconnected(&read());
+    let empty = read();
+    disconnected(&empty);
     unknown(read());
     let cmd = ["sync", "--project", &local];
     let q = b.run(&cmd, 1);
@@ -2080,6 +2305,7 @@ fn offline_status() {
     let store = macaron_core::local::Local::open(&a.store).unwrap();
     let version = latest_version(&store, &a)["snapshot"].clone();
     assert!(version.is_string());
+    assert_eq!(first["lastResult"], empty["lastResult"]);
     assert_eq!(first["remoteVersion"], version);
     assert_eq!(
         first["remoteScope"],
@@ -2092,6 +2318,19 @@ fn offline_status() {
     let old = read();
     assert_ne!(old["remoteObservedAt"], first["remoteObservedAt"]);
     assert_eq!(old["remoteVersion"], version);
+    let observation = config(&b).join(format!(
+        "observation-{}-{}.json",
+        text(&old["device"]),
+        text(&old["dataset"])
+    ));
+    let bytes = fs::read(&observation).unwrap();
+    b.run(&["backup", "--project", &Uuid::new_v4().to_string()], 1);
+    let failed = read();
+    assert_eq!(failed["lastResult"]["operation"], "backup");
+    assert_eq!(failed["lastResult"]["success"], false);
+    assert_ne!(failed["lastResult"], old["lastResult"]);
+    assert_eq!(failed["remoteObservedAt"], old["remoteObservedAt"]);
+    assert!(bytes == fs::read(&observation).unwrap());
     disconnected(&old);
     let before = macaron_state(config(&b), false);
     for (status, method, bad) in [
@@ -2126,11 +2365,7 @@ fn offline_status() {
     assert_eq!(new["remoteVersion"], next);
     assert_ne!(old["remoteObservedAt"], new["remoteObservedAt"]);
     assert_eq!(new["threads"]["total"], 2);
-    let path = config(&b).join(format!(
-        "observation-{}-{}.json",
-        text(&new["device"]),
-        text(&new["dataset"])
-    ));
+    let path = observation;
     let saved = fs::read(&path).unwrap();
     fs::write(&path, b"{}").unwrap();
     unknown(read());

@@ -21,7 +21,7 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             return Ok(());
         }
         #[cfg(any(unix, windows))]
-        if matches!(request.command, "sync" | "device list")
+        if matches!(request.command, "sync" | "diff" | "device list")
             || request.command == "setup" && request.options.keys().any(|k| k.ends_with("-device"))
         {
             status = macaron_cli::sources::run(request)?;

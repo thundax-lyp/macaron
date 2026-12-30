@@ -363,6 +363,13 @@ fn source_switch() {
         "同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。"
     );
     assert!(plain.stderr.is_empty());
+    let blocked = a.run(&["diff", "--project", "default"], 1);
+    let mut w = wire(&a, &a.store, "default", Access::SyncPreview);
+    assert_eq!(w.call("SyncDiff", json!({}))["data"], blocked["data"]);
+    w.finish();
+    assert_eq!(blocked["data"]["items"], json!([]));
+    assert_eq!(blocked["data"]["notices"][0]["reason"], "sourceMismatch");
+    assert_eq!(blocked["data"].get("nextCursor"), Some(&Value::Null));
     let report = preview(&a, &opts, 1);
     assert_eq!(report["changed"], 0);
     assert_eq!(
@@ -577,4 +584,145 @@ fn first_move() {
                 && before == files(&m.store)
         );
     }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn project_sync_diff() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, p, sync) = Machine::new(&tmp.0.join("diff"));
+    let same = scope::add(&mut host, 10, &m.root, &p);
+    let changed = scope::add(&mut host, 12, &m.root, &p);
+    let missing = scope::add(&mut host, 14, &m.root, &p);
+    let (q, other, path) = scope::bind(&m, &mut host, 16);
+    let hidden = scope::add(&mut host, 20, &path, &q);
+    let saved = m.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    rpc(
+        &mut host,
+        25,
+        "thread/metadata/update",
+        json!({"threadId":missing,"projectId":q}),
+    );
+    drop(host);
+    let mut host = m.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":changed,"cwd":m.root,"projectId":p,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, &changed, "UPDATED_SYNTHETIC");
+    let added = scope::add(&mut host, 5, &m.root, &p);
+    drop(host);
+    let (peer, private, secret) = publish(&tmp.0.join("peer"), Some(&m.store));
+    let denied = list(&peer)["device"].clone();
+    let before = files(&m.store);
+    let state = macaron_state(config(&m), false);
+    let threads = m.host_threads();
+    let mut w = wire(&m, &m.store, &sync, Access::SyncPreview);
+    for bad in [
+        json!({"project":other}),
+        json!({"sourceDeviceIds":[denied]}),
+        json!({"sourceDeviceIds":null}),
+        json!({"limit":0}),
+        json!({"cursor":"invalid"}),
+    ] {
+        assert_eq!(w.call("SyncDiff", bad), false);
+    }
+    m.run(&["diff", "--project", &private], 1);
+    m.run(&["diff", "--project", &sync, "--from", text(&denied)], 1);
+    let query = ["diff", "--project", &sync];
+    let report = m.run(&query, 0);
+    let data = &report["data"];
+    assert_eq!(w.call("SyncDiff", json!({}))["data"], *data);
+    for excluded in [
+        &other,
+        &private,
+        text(&hidden),
+        text(&secret),
+        "UPDATED_SYNTHETIC",
+    ] {
+        assert!(!data.to_string().contains(excluded));
+    }
+    let items = data["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (id, direction, change, reason) in [
+        (&added, "outgoing", "added", "localOnly"),
+        (&same, "none", "unchanged", "sameObservedHistory"),
+        (&changed, "outgoing", "modified", "localChanged"),
+        (&missing, "blocked", "missing", "moveNeedsBoth"),
+    ] {
+        let row = items.iter().find(|r| r["threadId"] == *id).unwrap();
+        assert_eq!(row["projectId"], sync);
+        assert_eq!(row["direction"], direction);
+        assert_eq!(row["change"], change);
+        assert_eq!(row["reason"], reason);
+        assert_eq!(row["localObserved"], id != &missing);
+        if id == &added {
+            assert_eq!(row["versions"], json!([]));
+        } else {
+            assert_eq!(
+                row["versions"],
+                json!([{"device":data["device"],"snapshotId":saved["data"]["snapshotId"]}])
+            );
+        }
+    }
+    let first = w.call("SyncDiff", json!({"limit":2}));
+    let cursor = text(&first["data"]["nextCursor"]);
+    assert_eq!(first["data"]["items"], json!(items[..2]));
+    let page = ["--limit", "2", "--cursor", cursor];
+    let last = m.run(&[&query[..], &page].concat(), 0);
+    assert_eq!(last["data"]["items"], json!(items[2..]));
+    assert!(last["data"]["nextCursor"].is_null());
+    assert_eq!(
+        w.call("SyncDiff", json!({"limit":1,"cursor":cursor})),
+        false
+    );
+    let preview = w.call("SyncPreview", json!({}));
+    for row in items {
+        let action = by_thread(&preview["data"]["actions"], &row["threadId"]);
+        assert_eq!(action["action"], row["action"]);
+        assert_eq!(action["reason"], row["reason"]);
+    }
+    #[cfg(unix)]
+    {
+        let bin = m.home.join("fault");
+        private_dir(&bin);
+        let exe = bin.join("codex");
+        std::os::unix::fs::symlink(&m.program, bin.join("official")).unwrap();
+        fs::write(
+            &exe,
+            r#"#!/bin/sh
+while IFS= read -r frame; do
+    case "$frame" in
+        *includedThreadIds*"ABSENT_ID"*) exit 0 ;;
+    esac
+    printf '%s\n' "$frame"
+done | "${0%/*}/official" "$@"
+"#
+            .replace("ABSENT_ID", text(&missing)),
+        )
+        .unwrap();
+        mode(&exe, 0o700);
+        let out = m
+            .command(binary())
+            .env("PATH", &bin)
+            .args(["diff", "--project", &sync, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = by_thread(&failed["data"]["items"], &missing);
+        assert_eq!(row["direction"], "blocked");
+        assert_eq!(row["change"], "missing");
+        assert_eq!(row["reason"], "ownershipUnknown");
+        assert_eq!(m.run(&query, 0)["data"], *data);
+    }
+    w.finish();
+    assert!(before == files(&m.store));
+    assert!(state == macaron_state(config(&m), false));
+    assert!(threads == m.host_threads());
 }

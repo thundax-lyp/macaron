@@ -243,7 +243,7 @@ fn restart() {
         &[&local[..], &["--confirm", &accept, "--confirm", &allow]].concat(),
         0,
     );
-    let check_recent = |report: &Value| {
+    let check_recent = |success: &Value| {
         let read = || {
             let mut data = c.run(&["status", "--offline"], 0)["data"].clone();
             data.as_object_mut().unwrap().remove("checkedAt");
@@ -252,14 +252,29 @@ fn restart() {
         let data = read();
         assert_eq!(data, read());
         assert_eq!(data["lastResult"]["operation"], "restore");
-        assert_eq!(data["lastResult"]["success"], report["success"]);
+        assert_eq!(data["lastResult"]["success"], *success);
         assert!(data["lastRestoreAt"].is_string());
         data["lastRestoreAt"].clone()
     };
-    let time = check_recent(&restored);
+    let time = check_recent(&restored["success"]);
+    let current = || {
+        (
+            macaron_state(c.home.join(".macaron"), false),
+            files(&replica),
+            c.host_threads(),
+        )
+    };
+    let stable = current();
     let failed = c.run(&[&local[..], &["--confirm", "invalid=restore"]].concat(), 1);
     assert_eq!(failed["success"], false);
-    assert_eq!(check_recent(&failed), time);
+    assert!(stable == current());
+    assert_eq!(check_recent(&restored["success"]), time);
+    recent::fail_restore(&c, &local, &replica, false, Value::Null);
+    assert_eq!(check_recent(&json!(false)), time);
+    assert_eq!(
+        c.run(&["status", "--offline"], 0)["data"]["lastResult"]["pending"],
+        Value::Null
+    );
     let joined_id = &restored["data"]["targetThreadId"];
     assert!(joined_id.is_string());
     // Joining the dataset brings its source policy into force.
