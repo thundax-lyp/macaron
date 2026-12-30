@@ -72,9 +72,71 @@ pub(super) fn fail_restore(
     }
 }
 
+fn paired_answers() {
+    let tmp = Temp(rpc_temp());
+    let (b, mut host, p, sync) = Machine::new(&tmp.0.join("pair"));
+    let id = scope::add(&mut host, 10, &b.root, &p);
+    let args = ["backup", "--project", &sync];
+    b.confirm(&args, "mask");
+    turn(&mut host, 15, &id, "PAIR_NEXT");
+    drop(host);
+    let status = || b.run(&["status", "--offline"], 0)["data"].clone();
+    let old = status();
+    let path = b.home.join(format!(
+        ".macaron/recent-{}-{}.json",
+        text(&old["device"]),
+        text(&old["dataset"])
+    ));
+    let raw = fs::read(&path).unwrap();
+    let head = scope::current(&b);
+    assert!(old["lastBackupAt"].is_string());
+    let pair = |publish, read, reverse, code| {
+        let q = b.run(&args, 1);
+        assert_eq!(q["confirmations"][1]["subject"], "offlineRead");
+        let mut answers = [answer(&q, 0, publish), answer(&q, 1, read)];
+        if reverse {
+            answers.reverse();
+        }
+        b.run(
+            &[
+                &args[..],
+                &["--confirm", &answers[0], "--confirm", &answers[1]],
+            ]
+            .concat(),
+            code,
+        )
+    };
+    for action in ["cancel", "defer"] {
+        for read in ["grant", "cancel", "defer"] {
+            for reverse in [false, true] {
+                let r = pair(action, read, reverse, 1);
+                assert_eq!(r["data"]["published"], false);
+                for _ in 0..2 {
+                    let d = status();
+                    assert_eq!(d["lastResult"], old["lastResult"]);
+                    assert_eq!(d["lastBackupAt"], old["lastBackupAt"]);
+                    assert!(raw == fs::read(&path).unwrap());
+                    assert!(head == scope::current(&b));
+                }
+            }
+        }
+    }
+    let saved = pair("mask", "cancel", true, 0);
+    assert_eq!(saved["data"]["published"], true);
+    assert_eq!(scope::current(&b).0, head.0 + 1);
+    let now = status();
+    assert_ne!(now["lastBackupAt"], old["lastBackupAt"]);
+    assert!(now["lastBackupAt"].is_string());
+    for d in [now.clone(), status()] {
+        assert_eq!(d["lastResult"]["operation"], "backup");
+        assert_eq!(d["lastResult"]["success"], true);
+        assert_eq!(d["lastBackupAt"], now["lastBackupAt"]);
+    }
+}
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn latest_formal_result_survives_restart() {
+    paired_answers();
     let tmp = Temp(rpc_temp());
     let (a, mut host, project, sync) = Machine::new(&tmp.0.join("a"));
     let synced = a.run(&["sync", "--project", &sync], 0);

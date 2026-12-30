@@ -199,9 +199,11 @@ impl Selection<'_> {
             options,
             (&guard, publication),
         );
+        // A second answer can decline reading while publication still runs.
         if !formal
-            || matches!(answer, [(_, "cancel" | "defer")])
-            || (!answer.is_empty() && report.is_none() && !publication.get())
+            || (!publication.get()
+                && ((!answer.is_empty() && report.is_none())
+                    || answer.iter().any(|(_, v)| matches!(*v, "cancel" | "defer"))))
         {
             return report;
         }

@@ -116,7 +116,7 @@ fn owners(rows: &[Value], id: &Value) -> Vec<String> {
         .collect()
 }
 
-fn current(m: &Machine) -> (u64, Value) {
+pub(super) fn current(m: &Machine) -> (u64, Value) {
     use macaron_core::{local::Local, storage::ObjectStore};
     let data = files(&m.store);
     let hint = data
