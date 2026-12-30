@@ -2413,10 +2413,10 @@ fn media_pair(previous: Option<String>, include_git: bool) {
 #[path = "s3.rs"]
 mod s3;
 
-#[path = "scope.rs"]
+#[path = "../project/scope.rs"]
 mod scope;
 
-#[path = "single.rs"]
+#[path = "../backup/package.rs"]
 mod single;
 
 // BND-01..03. Same expectations on macOS, Linux and Windows with a working shell sandbox.
