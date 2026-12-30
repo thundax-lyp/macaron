@@ -238,7 +238,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 部分实现 | 受阻 | [MNT-01-01、MNT-01-02 开发实测](evidence/MNT-01-VERIFICATION.md#mnt-host-20261230)在 macOS 无存储 CLI 对照两版官方握手、断连和能力缺失，原生清单与仓库对象不变。两项均部分实现、已有实测，正式验收未判定。缺 Linux、项目权限和实际只读后端对照。 |
 | [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。仍需以独立成员清单核实分类和差异，断网重启并切换数据集，核对观察时间和实际请求数。 |
 | [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 已实现 | 待验证 | [MNT-03-01、MNT-03-02 开发验证](evidence/MNT-03-VERIFICATION.md#local-repair)覆盖本机登记、取消、重绑与分叉拒绝。[第二轮](evidence/MNT-03-VERIFICATION.md#local-repair-2)补测临时文件残留和写后失联。[第三轮](evidence/MNT-03-VERIFICATION.md#local-repair-3)核对含图归档、正式及独立包交接、跨项目复制标记和活动响应。[第四轮](evidence/MNT-03-VERIFICATION.md#local-repair-4)补测交接列表迟到冲突。Linux 与真实并发窗口未验。 |
-| [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 待实现 | 受阻 | 区分本机与仓库容量、估算与实测，超限后旧版仍可读。整仓迁移不参与判定。 |
+| [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 部分实现 | 受阻 | [MNT-04-01](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) 已实现，macOS Local 容量 RPC 已有实测，正式验收未判定。Linux 待验证，MNT-04-02 超限保护尚待核实。 |
 
 ### AUT 部署与自动化
 

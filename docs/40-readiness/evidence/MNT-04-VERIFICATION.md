@@ -1,0 +1,62 @@
+# MNT-04 容量与限制说明
+
+[需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-04) · [验收分册](../READINESS-MAINTENANCE.md#mnt-04) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+
+<a id="evidence-mnt-04-01"></a>
+
+## MNT-04-01 分开查看本地与仓库用量及统计依据
+
+| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
+|---|---|---|---|---|---|---|---|
+| [MNT-04-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) | [旧 MNT-04-01](../READINESS-MAINTENANCE.md#old-mnt-04-01) | macOS Local，受信本机 RPC | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [容量开发验证](#capacity-20261230) | Linux 与正式验收待安排 |
+
+<a id="capacity-20261230"></a>
+
+### 2026-12-30 Local 容量开发验证
+
+#### 版本与验证条件
+
+基线 `42912c97df96ad2747a01d121fb05c120030e528`，生产新增 95 行，测试新增 96 行。验证代码树 `ca8950ef45223d304fbc70a5b5fb286465ea2de9`（文档更新前）。macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0，专项使用 Codex CLI 0.180.0、Chrome。隔离 CODEX_HOME，独立临时 HOME、Local 目标与环回随机端口。
+
+#### 执行与复跑
+
+[独立客户端](../../../crates/macaron-app-server/tests/local.rs) 的 `capacity_separates_received_archive_and_repository` 通过 Initialize、Preview 和 Decide 保存合成配置，随后只发 Capacity。进入 crates 执行 `cargo test -p macaron-app-server --test local capacity_`。初次 1 失败，漏授 Capacity 导致返回空，补齐服务授权后 1 通过。补充重叠和替换断言后最终专项 1 通过、2 过滤。首次 check:rust 因测试权限字面量触发 non_octal_unix_permissions，改为等值 0o000，复查与构建均通过。
+
+#### 逐项实测
+
+| 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| 断言 A | 正向 | 分开计量，重复引用不重复计对象 | 归档未创建时 0 且目录仍不存在。写入后本机 measured 5 B。仓库 estimated 与独立逐文件读回总长相同，含初始化文件、6 B 对象和两份各 7 B 引用。两侧有来源、范围、限制及共同观测时间 | 符合 | first、snapshot |
+| 断言 B | 正向 | 单侧变更不影响另一侧 | 本机增至 7 B，仓库不变。仓库增加 3 B，本机不变 | 符合 | second、third |
+| 断言 C | 反向 | 局部不可读不报总量 | 先后将两侧各一个文件设为 000，受影响侧 unknown、bytes 为 null 且说明权限限制，另一侧不变 | 符合 | partial |
+| 断言 D | 反向 | 拒绝重叠，目录替换不误报空仓库 | 跨侧硬链接两侧均未知，配置与目标嵌套或来源等于目标时 Core 拒绝，仓库换成同名空目录仅仓库未知 | 符合 | linked、replaced |
+
+#### 写入与恢复读回
+
+容量请求无写入。测试直接枚举归档和仓库并读回文件名与完整字节，正常查询前后相同。不可读时读回权限仍为 000，由夹具恢复 0600 后再次逐文件对账一致。未改配额或触发回收，无恢复和重启写入流程。
+
+#### 限制与复验
+
+仅覆盖 Local 受信服务，使用扁平合成对象与共享引用样本。未测不同物理卷、Linux、图形入口、其他后端及历史到期或超限保护。Local 无独立计费用量接口，按可见文件估算。无正式验收结论。
+
+#### 工程检查与未决专项
+
+根目录 pnpm check:repo 首次通过，补文档时发现重复场景编号，改为同一场景下四条断言后通过。pnpm check:rust、pnpm build:rust 最终均退出 0。RUST_TEST_THREADS=1 pnpm test:rust 在权限字面量修正前后各 283 通过、0 失败、127 忽略、6 个零测试目标，另各有提交前专项 1 通过。
+
+RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败、2 受阻、1 Linux 专用不适用。失败项如下，尚无基线对照，未判定归因。
+
+- data_rpc::independent 在 projects/data_rpc.rs 第 319 行比较 CLI 和 RPC 的分页结果失败。
+- divergence::exchange_preserves_local_main、initial::initial_join_publication_probe、initial::initial_masked_and_revoked、initial::initial_unknown_before_receive 在 sync/divergence.rs 第 163 行及 sync/initial.rs 第 52、974、1109 行失败。
+- mapping::root_mapping、project_plan::project_hundred、single::representation_title、single::single_pack_versions 分别在 restore/mapping.rs 第 124 行、restore/project_plan.rs 第 539 行、backup/package.rs 第 585 行及 restore/import.rs 第 59 行失败。
+- 默认清单还运行了 storage::s3::tests::isolated_cas 和 storage::s3::tests::wire_faults，未设置 MACARON_RUSTFS，两项均在 crates/tests/s3_service.rs 第 36 行失败。
+- bind_local 和 publication::reopen 子进程退出 0，专项入口未确认目标通过，按受阻记录。
+
+容量断言已通过，整套专项未通过。涉及同步、恢复、历史查询和专项入口的处置范围待协调。
+
+### 2026-12-30 合入 #130 后的定向复验
+
+同机同工具，基线 `6de069065cb64a033b482bba30bb06a84f8dd8b8`，文档更新前代码树 `89c40d11328d7f8daebb02eda7c98e83247e9a88`。#130 修改恢复、交接登记及相关测试，未改容量实现与测试。按受影响范围复验，pnpm check:rust、pnpm build:rust 退出 0。在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-app-server --test local capacity_`，1 通过、2 过滤，A 至 D 及独立文件读回均符合首轮预期。文档整合后核对 MNT-03 与 MNT-04 条目及链接，需求总数不变。
+
+- 不设置 RUST_TEST_THREADS，运行 `pnpm test:extended bind_local publication::reopen` 退出 0，2 个清单项通过。专项逐行核对完整的 test 名与 ok。第二项由 publication::synthetic_local 执行，两个父用例均通过 publication::exercise 启动 reopen 并断言子进程成功，子进程不另加计。首轮串行输出未匹配，保留原受阻记录。
+- 按派单续办提供的独立基线复现结果核对，首轮同步 4 项、恢复 2 项、独立包 2 项与既有 recent 摘要相关断言一致，data_rpc 第 319 行也已在容量改动前复现。#130 已修订 import.rs 第 59 行附近的断言，显式核对 recent，`pnpm test:extended single::single_pack_versions` 退出 0，1 通过。其余未复跑，保留原失败。
+- 新增方法仅由配置服务显式分派 Capacity，既有 CLI、数据服务 Items、同步及恢复路径均不调用，未改共享统计或摘要写入。上述失败不由本次容量查询引入。两个 S3 服务测试缺 RustFS，未计入 Local。未重跑无关全量，不推定整套专项通过。

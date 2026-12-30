@@ -13,6 +13,7 @@ pub enum Scope {
 pub enum Operation {
     Handshake,
     ListProjects,
+    Capacity,
     SelectProject,
     TestStorage,
     PreviewConfig,

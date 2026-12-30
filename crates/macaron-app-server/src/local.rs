@@ -55,6 +55,7 @@ enum Call {
         version: u32,
     },
     Preview {},
+    Capacity {},
     List {
         cursor: Option<String>,
     },
@@ -102,6 +103,7 @@ impl Server {
             vec![
                 Handshake,
                 PreviewConfig,
+                Capacity,
                 ListProjects,
                 SelectProject,
                 Decide,
@@ -140,6 +142,7 @@ impl Server {
             let operation = match frame.rpc.call {
                 Call::Initialize { .. } => Operation::Handshake,
                 Call::Preview {} => Operation::PreviewConfig,
+                Call::Capacity {} => Operation::Capacity,
                 Call::List { .. } => Operation::ListProjects,
                 Call::Bind { .. } => Operation::SelectProject,
                 Call::Decide { .. } => Operation::Decide,
@@ -221,6 +224,10 @@ impl Local {
                     .map(|p| json!({"id":p.id,"name":p.name,"roots":p.roots,"threadCount":null}))
                     .collect();
                 return Ok(json!({"items":items,"nextCursor":page.next}));
+            }
+            Call::Capacity {} => {
+                return macaron_core::setup::capacity(&self.home, &self.source, &self.target)
+                    .ok_or(INVALID)
             }
             Call::Preview {} => Plan::Save,
             Call::Bind { project, root } => Plan::Bind(project, root),

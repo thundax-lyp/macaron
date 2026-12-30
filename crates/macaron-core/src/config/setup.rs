@@ -285,6 +285,8 @@ type LockedSelection<'a> = (
     &'a [(&'a str, &'a str)],
     Option<&'a std::cell::Cell<Value>>,
 );
+mod capacity;
+pub use capacity::capacity;
 mod configuration;
 use configuration::configure_inner;
 mod projects;
