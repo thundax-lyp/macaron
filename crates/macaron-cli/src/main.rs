@@ -70,7 +70,10 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
             return Ok(());
         }
         if request.command == "doctor" {
-            status = macaron_cli::doctor::print_report(request.options.contains_key("json"));
+            status = macaron_cli::doctor::print_report(
+                request.options.contains_key("json"),
+                request.options.get("trusted-codex").map(|v| v[0]),
+            );
             return Ok(());
         }
         Err("Command unavailable in this build. Check for updates.")

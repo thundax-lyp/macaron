@@ -101,3 +101,29 @@ MASTER 复核发现第 3、4 轮把调用方传入的能力位当作宿主方法
 | MNT-01-02 | 对调开关后仍不试写，不从对象数量判断丢失 | 可读与只读样本条件发布均未知，1 项变 2 项报告不变，两个对象读回一致 | 通过 |
 
 编辑中 cargo fmt 首次因多余右括号失败，修正后格式与 Clippy 通过。Provider 7、doctor 4、CLI 集成 10、Rust 工作区 45 通过 1 忽略，CLI 单元与文档各 0，仓库检查 12 通过。无真实宿主方法探测，第 4 轮正式验收缺口不变。
+
+<a id="mnt-host-20261230"></a>
+
+## 6. 2026-12-30 无存储受信宿主开发验证
+
+[TEST-14](../READINESS-MAINTENANCE.md#test-14) 仅核对环境检查。基线 `014298cb2252a6cac14327893cbb39e89f68fc37` 加本轮 Rust 差异，Debug macaron SHA-256 `7c3a22e10085d1b35ce7edfbf2023f5e700766a5fc5b978f8660ac225542ed06`。macOS 26.5.1 arm64，pnpm 12.15.0。生产 124、测试 142 非空新增或修改行。无存储配置，无真实数据。
+
+| 需求 | 条件 | 开发状态 | 验证状态 | 验收 | 依据与缺口 |
+|---|---|---|---|---|---|
+| [MNT-01-01](../READINESS-MAINTENANCE.md#mnt-01-01) | CLI、stdio RPC | 部分实现 | 已有实测 | — | A、B，缺 Linux 和项目绑定权限核对 |
+| [MNT-01-02](../READINESS-MAINTENANCE.md#mnt-01-02) | 未配置存储 | 部分实现 | 已有实测 | — | B、C，缺真实只读后端与 Revert 对照 |
+
+**A　独立版本对照。** 从临时工作目录依次运行 `macaron doctor --json --trusted-codex <受信原生程序绝对路径>` 三次和默认 `macaron doctor --json` 一次。先各自用 `--version` 取得版本。PATH 仅含系统目录，四次 codex.mode 均 failed，12 项报告均退出 1。实测与预期一致。
+
+| 样本 | version | handshake | 限制 |
+|---|---|---|---|
+| ChatGPT 内置 0.180.0-alpha.5.1 | confirmed，匹配 | confirmed | 独立 initialize 返回 userAgent、codexHome、platformFamily、platformOs，无方法清单 |
+| 官方 CLI 0.149.1 | confirmed，匹配 | failed | 低于 0.179.0 |
+| /usr/bin/false 断连 | unknown | failed | 未取得回执 |
+| 默认静态 | unknown | unknown | 不启动候选 |
+
+**B　请求清单。** [doctor 回归](../../../crates/macaron-cli/tests/doctor.rs) 6/6，含新增 2 项。diagnostic_rpc_only_negotiates 逐帧比对正常、断连、空能力、错 ID、错误帧五组。仅正常和空能力在 initialize 后发送 initialized，五组均关闭，业务请求 0。explicit_host_isolated_from_path_and_project 对照相对路径拒绝、PATH 干扰、断连、低版本、达标版本与脱敏。A 和合成握手均未据客户端开关推定方法，thread/read、thread/inject_items、实验开关、绑定及三项存储权限均 unknown。
+
+**C　独立读回。** A 使用隔离 HOME、CODEX_HOME、临时目录和含一个 baseline 对象的合成仓库。首轮前和每次后重新启动官方 0.180.0-alpha.5.1，经 initialize、initialized 和 thread/list 分别查询归档及未归档清单。5 次均为 0/0，无下一页，仓库均仅 object 且内容为 baseline，诊断临时目录剩余 0。B 五组另逐次比对合成仓库名称及字节一致。只证明空原生清单与合成仓库范围，未读取宿主内部文件。诊断程序在独立临时目录启动，宿主自身初始化文件不属于目标试写。
+
+**开发检查。** 隔离 CODEX_HOME 下 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 通过。默认 282 通过、0 失败、127 忽略，含 Provider 进程回收。CLI main、Web Server lib 和四个包文档共 6 个目标零测试。提交前专项 101 会话边界 1/1。真实宿主专项见 A、C。未跑其余扩展清单、其他平台或正式验收。需求数量与分类不变。

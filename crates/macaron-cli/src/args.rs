@@ -13,7 +13,7 @@ const TREE: &[Leaf] = &[
     ("status", "", "offline"),
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
-    ("doctor", "", ""),
+    ("doctor", "", "trusted-codex"),
     ("inspect", "", "project limit cursor"),
     ("repair", "", "project dry-run confirm"),
     ("device list", "", "limit cursor"),
@@ -91,7 +91,7 @@ fn value_ok(key: &str, value: &str) -> bool {
                 && !rest.contains(char::is_whitespace)
                 && !rest.contains(char::is_control)
         }
-        "allow-image" => {
+        "allow-image" | "trusted-codex" => {
             std::path::Path::new(value).is_absolute() && !value.contains(char::is_control)
         }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
@@ -407,7 +407,7 @@ fn help(prefix: &str) {
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",
-            "doctor" => "静态检查，未探测项报告未知",
+            "doctor" => "默认静态检查，--trusted-codex 仅接受受信程序绝对路径，未探测项报告未知",
             #[cfg(any(unix, windows))]
             "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
