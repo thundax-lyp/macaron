@@ -514,6 +514,3 @@ fn verify_rejected_pairs(
     }
     initial
 }
-
-#[path = "restore.rs"]
-mod restore;

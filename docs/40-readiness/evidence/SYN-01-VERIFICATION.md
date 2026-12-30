@@ -26,7 +26,7 @@
 
 基线 f4141f2ea2501ac15821fb49730060a971bc574e，候选 Rust 差异摘要见本轮检查记录。macOS 26.5.1 arm64，pnpm 12.15.0，Cargo 1.99.1，官方 Codex 0.180.0 stdio。仅开发层。每个测试用临时 HOME、CODEX_HOME、合成项目、回环模型、独立 Macaron 配置和测试库。明文走真实 CLI，加密用现有 CLI dispatch 驱动，凭证输入与系统存储由测试夹具代替。业务 RPC 用独立环回连接。官方命令 `codex app-server generate-ts` 在隔离临时目录确认 thread/delete 参数。用例结束清理临时样本。未访问原生内部文件。
 
-在 crates 设置隔离 CODEX_HOME 和指向原生可执行文件的 LA03_CODEX。运行 `cargo test --locked -p macaron-cli --test projects -- --ignored sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。入口见[合成样本](../../../crates/macaron-cli/tests/sync/initial.rs)、[加密驱动](../../../crates/macaron-cli/tests/projects/representations.rs)、[既有加入和项目恢复](../../../crates/macaron-cli/tests/projects/restore.rs)。两平台使用相同断言，本轮只执行 macOS。
+在 crates 设置隔离 CODEX_HOME 和指向原生可执行文件的 LA03_CODEX。运行 `cargo test --locked -p macaron-cli --test projects -- --ignored sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。入口见[合成样本](../../../crates/macaron-cli/tests/sync/initial.rs)、[加密驱动](../../../crates/macaron-cli/tests/backup/representations.rs)、[既有加入和项目恢复](../../../crates/macaron-cli/tests/restore/restart.rs)。两平台使用相同断言，本轮只执行 macOS。
 
 ### 对照、写入和独立读回
 

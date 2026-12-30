@@ -24,6 +24,16 @@ impl Machine {
         fs::rename(saved, path).unwrap();
         result
     }
+    pub(crate) fn budget_gate(&self, run: impl FnOnce() -> Value) {
+        let before = files_for_intent(&self.home);
+        let report = self.without_budget(run);
+        let error = report["results"][0]["error"]
+            .as_str()
+            .or_else(|| report["error"].as_str())
+            .unwrap();
+        assert!(error.contains("context-budget.json"));
+        assert!(before == files_for_intent(&self.home));
+    }
     pub(crate) fn run(&self, args: &[&str], code: i32) -> Value {
         self.run_with(&binary(), args, code)
     }

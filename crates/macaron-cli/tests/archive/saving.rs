@@ -207,12 +207,16 @@ fn cancel() {
     // invoking terminal or the developer's input queue.
     if std::env::var_os("MACARON_CANCEL_CONSOLE").is_none() {
         let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "cancel", "--nocapture"])
+            .args(["--exact", "saving::cancel", "--nocapture"])
             .creation_flags(CREATE_NO_WINDOW)
             .env("MACARON_CANCEL_CONSOLE", "1")
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("cancel-verified"),
+            "{out:?}"
+        );
         return;
     }
     let h = Home::new();
@@ -267,4 +271,5 @@ fn cancel() {
         "{body}"
     );
     assert_eq!(files(&h.0), before);
+    println!("cancel-verified");
 }

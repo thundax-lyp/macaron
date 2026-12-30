@@ -1,5 +1,4 @@
 use super::authorization::*;
-use super::uploads::Empty;
 use super::*;
 use macaron_app_server::local::data::Access;
 use macaron_core::backup::sources::Policy;

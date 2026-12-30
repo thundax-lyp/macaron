@@ -694,3 +694,47 @@ use std::path::Path;
 #[path = "fixtures/machine.rs"]
 mod machine;
 use machine::*;
+#[path = "restore/batch_recovery.rs"]
+mod batch_recovery;
+#[path = "restore/chain.rs"]
+mod chain;
+#[path = "sync/divergence.rs"]
+mod divergence;
+#[path = "restore/joining.rs"]
+mod joining;
+#[path = "restore/mapping.rs"]
+mod mapping;
+#[path = "restore/media.rs"]
+mod media;
+#[path = "restore/project_plan.rs"]
+mod project_plan;
+#[path = "restore/restart.rs"]
+mod restart;
+#[path = "restore/trust.rs"]
+mod trust;
+use project_plan::{macaron_state, target_state};
+use restart::{assert_one_handoff, files_for_intent, Lost, RetryGuard};
+#[path = "projects/git.rs"]
+mod git;
+#[path = "backup/representations.rs"]
+mod representations;
+#[path = "projects/s3.rs"]
+mod s3;
+#[path = "project/scope.rs"]
+mod scope;
+#[path = "backup/package.rs"]
+mod single;
+#[path = "fixtures/uploads.rs"]
+mod uploads;
+use uploads::*;
+#[path = "sources/authorization.rs"]
+mod authorization;
+#[path = "sync/candidates.rs"]
+mod candidates;
+#[path = "query/cross_project.rs"]
+mod cross_project;
+#[path = "sync/initial.rs"]
+mod initial;
+#[path = "restore/remote.rs"]
+mod remote;
+use macaron_core::objects::ObjectRef;

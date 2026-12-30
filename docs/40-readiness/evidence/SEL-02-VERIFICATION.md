@@ -32,7 +32,7 @@ cargo test --locked -p macaron-cli --test projects offline::restore::restart -- 
 cargo test --locked -p macaron-cli --test projects offline::restore::media_roundtrip -- --ignored --exact
 ```
 
-四次分别 2、3、1、1 通过，0 失败，过滤 22、20、22、22。后两项为 [Local 回归](../../../crates/macaron-cli/tests/projects/restore.rs)，包括原文拒写、重启、旧包及媒体位置和缺图处理。专项与全量重叠，不累加。
+四次分别 2、3、1、1 通过，0 失败，过滤 22、20、22、22。后两项为 [Local 回归](../../../crates/macaron-cli/tests/restore/restart.rs)，包括原文拒写、重启、旧包及媒体位置和缺图处理。专项与全量重叠，不累加。
 
 根目录两轮 `pnpm check:repo` 和 `pnpm run ci` 均退出 0，末轮覆盖帮助修改。Rust 按 test result 汇总 257 通过、0 失败、25 忽略。App Server lib、CLI main 和三个 crate 的 doc-tests 共 5 组零测试。TypeScript App 9、Web 17、启动器 6 通过，0 失败。调试 macaron SHA-256 为 6fea8d9ca0faca4e64f53834026b2312a4a21e3858554b4bdee6b4f66e29ba16。
 

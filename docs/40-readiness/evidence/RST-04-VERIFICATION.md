@@ -32,7 +32,7 @@
 
 - 基线 d858d52cd8c74834e0f3687a81af74b3b9de9132 加本轮 Rust 改动，debug macaron SHA-256 为 370d7e3971bd1ba8f71bf5dce936b0e4be1f0915bf5f8ec18d9847ba21f01ac6。
 - macOS 26.5.1 ARM64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0，Codex CLI 0.180.0 独立 stdio App Server，实验接口，模型为仅回环的合成响应器。
-- [真实入口用例](../../../crates/macaron-cli/tests/projects/restore.rs)从空白私有目录建立来源、目标和两个断连目标。每方独立 HOME、CODEX_HOME、项目和仓库，正式 setup、project bind。仅复制 Local 仓库，逐文件比较字节，关闭来源、改名隔离整个来源目录。没有复制身份、配置或日志。
+- [真实入口用例](../../../crates/macaron-cli/tests/restore/restart.rs)从空白私有目录建立来源、目标和两个断连目标。每方独立 HOME、CODEX_HOME、项目和仓库，正式 setup、project bind。仅复制 Local 仓库，逐文件比较字节，关闭来源、改名隔离整个来源目录。没有复制身份、配置或日志。
 
 ### 执行与复跑
 
@@ -77,9 +77,9 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 
 | 场景及独审项 | 预期与实测 | 判定 |
 |---|---|---|
-| SEC-03-02、SEC-03-04、BKP-01-01，P1-01 | [CLI](../../../crates/macaron-cli/tests/projects/restore.rs) 先授权项目阅读，再单独发布风险原文。列表只见两份默认版本，已遮盖版仍可读，内容相同和有风险的显式原文均拒读。仅对指定原文另答 grant 后，指定仓库详情可读，普通查询仍拒绝。单独 revoke 后该详情拒读 | Mac 子集通过 |
+| SEC-03-02、SEC-03-04、BKP-01-01，P1-01 | [CLI](../../../crates/macaron-cli/tests/restore/restart.rs) 先授权项目阅读，再单独发布风险原文。列表只见两份默认版本，已遮盖版仍可读，内容相同和有风险的显式原文均拒读。仅对指定原文另答 grant 后，指定仓库详情可读，普通查询仍拒绝。单独 revoke 后该详情拒读 | Mac 子集通过 |
 | SEC-03-02，P1-01 | [独立数据 RPC](../../../crates/macaron-cli/tests/projects/data_rpc.rs) 已持有 Both 许可。断源后 Snapshots 仅两份默认版本，原文 Threads、Turns、Items 均拒绝，旧版仍可翻页，重新授权后仍拒绝原文。全文搜索尚未接通，无对应运行结论 | Mac 子集通过 |
-| RST-03-03、RST-04-04、RST-02-02，P1-02 | [丢回执测试](../../../crates/macaron-cli/tests/projects/restore.rs) 同次确认恢复和阅读。创建、注入分别丢响应，两次冻结后读回成功。前者移走宿主目录后从 CLI 撤权，后者用禁止连接的工厂撤权。两次撤权后读取失败，恢复意图和已有创建记录逐字节不变，旧联合确认和恢复重试均不重连，仍冻结 | Mac 子集通过 |
+| RST-03-03、RST-04-04、RST-02-02，P1-02 | [丢回执测试](../../../crates/macaron-cli/tests/restore/restart.rs) 同次确认恢复和阅读。创建、注入分别丢响应，两次冻结后读回成功。前者移走宿主目录后从 CLI 撤权，后者用禁止连接的工厂撤权。两次撤权后读取失败，恢复意图和已有创建记录逐字节不变，旧联合确认和恢复重试均不重连，仍冻结 | Mac 子集通过 |
 
 根目录 pnpm check:repo、pnpm run ci 通过。按第 2 节同一口径 Rust 217 通过、0 失败、9 默认忽略、5 个零测试目标，TypeScript 32 通过（含 Chromium）。指定宿主串行补跑 projects 7/7，子进程 reopen 两次各 1/1，App Server official 1/1。新增生产 127 行、测试 122 行，按本轮 Git 增行统计。其余平台、配置方加入已有库、Desktop、关联补偿和正式验收缺口同第 2 节。
 
@@ -219,7 +219,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 ```
 
 - M、L 各 11 + 1 通过，0 失败。projects 分别耗时 1793.42、936.74 秒，另各见嵌套 reopen 1 通过。两个 skip 名称是需父样本的子进程，driver 由加密用例校验非空结果，未单独空跑。projects 第三个过滤项为 CI 已运行的 synthetic_local。official 各执行 1 项，非零测试。
-- [正式宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)覆盖 project_hundred 目标基线缺失与非回执状态不变、project_plan 受限成员与可独立准备项、restart 更换目标后旧确认失效、创建及注入丢应答冻结、仅关联修复、重复 owner 拒绝及冻结撤权。retry_pinned_version_after_publication 核对新发布使旧确认失效、固定旧版关联复用。上述故障点按端补证，跨端直接断连点为关联前。未将受控成员限制视为正式权限配置。
+- [正式宿主用例](../../../crates/macaron-cli/tests/restore/restart.rs)覆盖 project_hundred 目标基线缺失与非回执状态不变、project_plan 受限成员与可独立准备项、restart 更换目标后旧确认失效、创建及注入丢应答冻结、仅关联修复、重复 owner 拒绝及冻结撤权。retry_pinned_version_after_publication 核对新发布使旧确认失效、固定旧版关联复用。上述故障点按端补证，跨端直接断连点为关联前。未将受控成员限制视为正式权限配置。
 - 本轮隔离目录 `ci.EBsP7s7m/cases.csv` 的 SHA-256 为 `7909a805a543d55dc587a8f111bb9dd0d4c45ade666a8b4e2c9ff87d5fb5f313`。按包、测试目标、名称对照 CI 与补测，M、L 已发现并集 294，M 适用 293、L 适用 289，均有执行证据。Windows 未发现清单，专有用例和跨平台等价验证待补，不以此数作为三端并集。M、L 分端日志为 `{macos,linux}-{ci,extra,switch,service}.log`，其他补测为 `macos-browser.log`、`linux-readonly.log`。组合以脚本名和来源、目标代号定位，darwin 表示 M，linux 表示 L。
 - 12 月 27 日 00:14 再查 Guest Agent 为 RUNNING，控制台仍为 Conn。未创建 Windows 测试用户，未执行其 CI 或三组恢复。未完成跨端全量故障点、真实活动写入排他、多根工具落点、Desktop 发现或回传。九项需求验收状态保持受阻，统计不变。矩阵明文副本已清理，待 Windows 复验的 Linux 合成样本在隔离区临时加密保存，完整性已回读，不入库。
 
@@ -228,7 +228,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 [主线 #68](https://github.com/thundax-lyp/macaron/pull/68) 变更了 Local 共用的配置、仓库打开、发布日志和恢复入口。对整合提交 `0f04d34b7e2d4f3b5dc8f7e5750d2626f6fa7e55` 做 macOS 开发补证。其 crates 与主线 `93b56fe7b296074961074f0eb2d784eb19c65eca` 一致。第 7 轮 M1 被测版本仍为 `4a3c871`，3/6、整体受阻。本轮不增加组合数。
 
 - 同第 7 轮 M 端工具版本。在独立目录解出该提交的 crates，使用独立 TMPDIR、CODEX_HOME、指定宿主、debug CLI 和回环模型。CLI SHA-256 为 `6cac2e5d0d507f65c7e78a7c47c4b50fdc64f452db9a4010c67550665f047ac7`。在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::restart offline::restore::project_plan offline::restore::retry_pinned_version_after_publication --test-threads=1`，3 通过，0 失败，13 过滤。
-- BKP-01-01、SEC-03-02、SEC-03-04、RST-01-01、RST-02-02、RST-04-01、RST-05-05、BND-03-01。上述[宿主用例](../../../crates/macaron-cli/tests/projects/restore.rs)核对遮盖仅供查询、指定遮盖拒绝、风险原文单独授权阅读且不写模型。固定可用旧版重复恢复复用 ID，RPC 读回项目和子目录，回环按序包含两轮历史及新增输入，重启读回一轮。来源推进后旧确认失效，重新确认只补关联。
+- BKP-01-01、SEC-03-02、SEC-03-04、RST-01-01、RST-02-02、RST-04-01、RST-05-05、BND-03-01。上述[宿主用例](../../../crates/macaron-cli/tests/restore/restart.rs)核对遮盖仅供查询、指定遮盖拒绝、风险原文单独授权阅读且不写模型。固定可用旧版重复恢复复用 ID，RPC 读回项目和子目录，回环按序包含两轮历史及新增输入，重启读回一轮。来源推进后旧确认失效，重新确认只补关联。
 - RST-03-03、RST-04-04、REL-02-02、REL-02-03。独立执行 `node small.mjs pack`、`node verify.mjs`、`node mixed.mjs read darwin`，脚本指向本轮 debug CLI。直接核对两份发布清单各 3、4 条。断源包 SHA-256 为 `ecec323a1764ac7b74cf7395944cb3ed5f155954d59c8fef97d6ae8efc55b413`。与第 7 轮混合中断预期一致，1 项完成、1 项关联前断开、1 项缺目录。重试复用两个目标，创建和注入累计各 2，关联从 1 增至 2。两项各有唯一 owner，项目和 cwd 正确。回环收到 3 项，重启读回 1 轮，续写后重试冻结且计数未增。归档清单 SHA-256 保持 `2187445287c1e34242bd69a5df32a6302991d6caafd74747057d1422011f5d07`，已清理明文样本。
 - 证据位于 `ci.EBsP7s7m/integration.ngHxfYSa` 下的 host.log、pack.log、mixed.log 和独立 cases.csv，清单 SHA-256 为 `4fe452a36c61a1060723c123048723063dfaff6e37cc4eb612212ccc79d0f50b`。未复跑百条矩阵或其他平台，未解除 SEC-03-05 前提缺口。既有冻结版和主线 Git 证据分别保留。
 
@@ -237,7 +237,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 ### 版本与验证条件
 
 - 基线 05e2732b3e92005b5a2cdfdadfdebdec01957e85，crates 树 084f54518c66d0d6eba9e7dab3d2d3bb12a03323，scripts 树 33565705b6ba80110d039756f2db2e09e758d865。debug CLI SHA-256 为 c51ea78a5f1d873e3beaa432be5aaeb25ba5a8a8b8486cd3c7d4c34e942fe151。生产增加 379 行、删除 28 行，测试增加 321 行、删除 17 行。
-- macOS 26.5.1 arm64、Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。[正式入口](../../../crates/macaron-cli/tests/projects/restore.rs)使用私有 HOME、CODEX_HOME、独立项目和 Local 仓库。仅通过 Codex 0.180.0 stdio App Server RPC 访问合成会话。回环 Responses，未向真实模型发送数据。
+- macOS 26.5.1 arm64、Rust 1.99.1、Node 24.19.0、pnpm 12.15.0。[正式入口](../../../crates/macaron-cli/tests/restore/restart.rs)使用私有 HOME、CODEX_HOME、独立项目和 Local 仓库。仅通过 Codex 0.180.0 stdio App Server RPC 访问合成会话。回环 Responses，未向真实模型发送数据。
 - TEST-03、TEST-04、TEST-10、TEST-12、TEST-16 的 Mac 开发补证。专项在 crates 下运行，PATH 首项为 /Volumes/storage/utm-data/setup/macaron-ci/bin，LA03_CODEX 指向其中的 codex，LA12_CLI 指向本克隆 debug macaron。最终复跑另设临时 CODEX_HOME，Mac Chromium 使用 MACARON_HEADLESS_SHELL 指向本机 Google Chrome。
 
 ### 正向与独立读回
@@ -287,7 +287,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 ### 验证与独立读回
 
 - RST-04-01～04、MED-02-01～02、DEV-01-04、DEV-02-03、BND-03-01。复跑第 9、10 轮的连续换机、访问控制、目录、独立归档、官方 RPC 和回环输入断言。连续换机只计 Local。三后端明密文仅复验正式快照原有恢复、重试及断源路径。
-- [Local](../../../crates/macaron-cli/tests/projects/restore.rs) 的 restore_chain 在两次换机前分别移走预算，确认后报告缺少 context-budget.json，未写恢复回执。有效契约下读回 capacity.limit 为 1000000，upperBound 高于预留量及两图额外上界之和。移走预算复核原 ID，reused=true。restart 在原宿主离线时核验既有快照。[加密 Local](../../../crates/macaron-cli/tests/projects/representations.rs) 的 encrypted_restart 在移走来源后分别使用改密凭证和恢复材料，错误解锁、对象损坏和缺预算均拒绝创建，有效条件恢复成功。移走交接标记和预算后仍能恢复同一交接记录并只读复核。
+- [Local](../../../crates/macaron-cli/tests/restore/restart.rs) 的 restore_chain 在两次换机前分别移走预算，确认后报告缺少 context-budget.json，未写恢复回执。有效契约下读回 capacity.limit 为 1000000，upperBound 高于预留量及两图额外上界之和。移走预算复核原 ID，reused=true。restart 在原宿主离线时核验既有快照。[加密 Local](../../../crates/macaron-cli/tests/backup/representations.rs) 的 encrypted_restart 在移走来源后分别使用改密凭证和恢复材料，错误解锁、对象损坏和缺预算均拒绝创建，有效条件恢复成功。移走交接标记和预算后仍能恢复同一交接记录并只读复核。
 - [Git](../../../crates/macaron-cli/tests/projects/git.rs) 和 [S3](../../../crates/macaron-cli/tests/projects/s3.rs) 明文各用两版，移走来源目录后新客户端重开。无预算确认暂停，配置后创建，再移走预算仍复用同一目标。git_sealed_batches 与 s3_sealed_batches 在轮换凭证、拒绝旧密码后移走来源宿主，缺预算确认后未见目标或新增回执，恢复预算后关联 verified。移除交接标记和预算仍复用原 ID，续写一轮后重试冻结且读回未变。跨客户端检查远端 HEAD 未改变。额外复核两项 remote_proofs，缺失或错代的完成记录不能授权重写。
 - [使用说明](../../20-interfaces/INTERFACE.md#业务与资源参数)与实际 macaron restore --help 均列出本机预算契约。正式代码没有测试型号、默认窗口或特定后端放行。用户须提供经核实的上界，不能确定时只保留归档及允许的只读操作。模型拒绝仍以实际回合失败为准。
 
@@ -301,7 +301,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 
 ### 版本与条件
 
-第 1 轮独审对 1c991ad76757f978e61a34e5183558e518557c57 提出两项读回缺口。本轮仅增强 [restore_chain](../../../crates/macaron-cli/tests/projects/restore.rs) 及文证。相对 06e1c775a1cd16a2f968b75249359d3c6a747e6c 累计生产增加 433 行、删除 37 行，测试增加 590 行、删除 21 行。被测 crates 树 876600b3f374e673d2a32e2bf3493bc09bd87c57，scripts 树和 debug CLI SHA-256 与第 11 轮相同。
+第 1 轮独审对 1c991ad76757f978e61a34e5183558e518557c57 提出两项读回缺口。本轮仅增强 [restore_chain](../../../crates/macaron-cli/tests/restore/chain.rs) 及文证。相对 06e1c775a1cd16a2f968b75249359d3c6a747e6c 累计生产增加 433 行、删除 37 行，测试增加 590 行、删除 21 行。被测 crates 树 876600b3f374e673d2a32e2bf3493bc09bd87c57，scripts 树和 debug CLI SHA-256 与第 11 轮相同。
 
 适用 TEST-03、TEST-10、TEST-12、TEST-16。沿用第 11 轮 macOS arm64、指定 Codex 0.180.0、三个临时 HOME 和 CODEX_HOME、回环模型以及独立 Local 仓库。所有会话读回均经官方 stdio RPC。以下仅记录相等关系和数量，不保存会话、设备 UUID 或原始内容。
 
@@ -518,7 +518,7 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 
 **反例与修复。** A 已在库中发布。新设备 B 加入同库并另获读取许可后仍无原文确认项。旧实现将 A 的首次发布意图与 B 的本机校验值比较。将新增回归单独放入基线隔离源码包，在 Mac 运行下述定向命令，1 项失败，退出 101，停在授权后的预览。修复后，在写锁内核对已有设备引用、数据集、首版目录封口、各版快照与完成标记。保留原发布者的全局槽位，加入者的意图与封口按设备隔离。外来意图仅校验结构，不取得其他设备的本机比较密钥。无可验证首版单项目封口、残留未知命名对象等情况仍拒绝加入。未扩展 Git、S3 或批次入口。
 
-**真实入口与读回。** 每端使用临时 HOME、独立 CODEX_HOME、合成项目、私有 Local 存储、官方 App Server RPC 和回环模型。三端各自运行 [joined_first_original](../../../crates/macaron-cli/tests/projects/restore.rs)，以下断言均通过。
+**真实入口与读回。** 每端使用临时 HOME、独立 CODEX_HOME、合成项目、私有 Local 存储、官方 App Server RPC 和回环模型。三端各自运行 [joined_first_original](../../../crates/macaron-cli/tests/restore/joining.rs)，以下断言均通过。
 
 | 操作 | 预期与实测 |
 |---|---|
@@ -558,7 +558,7 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 
 **版本与范围。** [RST-04-03](../READINESS-RESTORE.md#old-rst-04-03)、[DEV-01-04](../READINESS-DEVICE.md#old-dev-01-04)。第 16 轮的原三端提交未推送，无法通过远端独立核对。本轮以已推送的 `74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 为基线，三端重新构建同一源码并执行加固后的同库测试。无需取得旧分支即可复核。
 
-1. `git archive --format=tar.gz 74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 的本次传输包 SHA-256 为 `25f080436323b9f5ddf4c4b2c159c762b97bc46f477706980bccf96d96838d48`。三端解包后只替换 [restore.rs](../../../crates/macaron-cli/tests/projects/restore.rs)，该文件实际 SHA-256 均为 `e6a04f18145e03591c0c0e356b1d0c2bf8c06658f3bf6c5a43e96634e8ba39ae`。
+1. `git archive --format=tar.gz 74b4ff4d05f8dd770ae566d7d80357a5b533b7bb` 的本次传输包 SHA-256 为 `25f080436323b9f5ddf4c4b2c159c762b97bc46f477706980bccf96d96838d48`。三端解包后只替换 [restore.rs](../../../crates/macaron-cli/tests/restore/restart.rs)，该文件实际 SHA-256 均为 `e6a04f18145e03591c0c0e356b1d0c2bf8c06658f3bf6c5a43e96634e8ba39ae`。
 2. 该输入对应提交 `7a2bb8a37b07ece63c3424d9ec6732350685676f`。用 `git diff --name-only 74b4ff4 7a2bb8a` 核对唯一差异，`git show 7a2bb8a:crates/macaron-cli/tests/projects/restore.rs | shasum -a 256` 核对文件。crates 树为 `88577765526142fbb9f84e55d45c2b7bbcbf09a8`，测试文件对象为 `a0817ddb3956aebbe4d1f1abe38f9a36afbb8a95`。产品代码、依赖和入口未改。
 3. 沿用第 16 轮工具版本和身份约束，独立临时样本、官方 App Server RPC、合成线程和回环模型。Windows 活动控制台 macaron，LIMITED、中完整性。三端在 crates 目录指定 LA03_CODEX，执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::joined_first_original --nocapture`。Mac 开发时首次取错切库后的日志路径，测试自身报文件不存在，改为按数据集定位后复验。未触发浏览器或重跑整套 CI。
 

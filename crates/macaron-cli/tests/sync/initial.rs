@@ -1,5 +1,5 @@
-use super::authorization::*;
 use super::*;
+use crate::authorization::*;
 use macaron_app_server::local::data::Access;
 use macaron_core::backup::sources::Policy;
 
@@ -840,5 +840,38 @@ fn initial_unknown_before_receive() {
         assert!(denied["confirmations"].is_null());
         assert!(state == macaron_state(config(&a), false) && before == files(&a.store));
         assert_eq!(threads, a.host_threads());
+    }
+}
+
+// SYN-01
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sensitive_input_requires_confirmation() {
+    {
+        let tmp = Temp(rpc_temp());
+        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+        let root = a.store.clone();
+
+        let id = scope::add(&mut host, 10, &a.root, &p);
+        turn(&mut host, 14, &id, "password=RISK_TEST_VALUE");
+        drop(host);
+        let args = ["sync", "--project", &sync];
+        let run = |extra: &[&str], code: u8| {
+            let full = [&args[..], extra].concat();
+            a.run(&full, code.into())
+        };
+        let before = files(&root);
+        let q = run(&[], 1);
+        assert!(!q.to_string().contains("RISK_TEST_VALUE"));
+        let cancel = answer(&q, 0, "cancel");
+        let token = answer(&q, 0, "original");
+        run(&["--confirm", &cancel], 1);
+        run(&["--confirm", &token], 1);
+        assert!(before == files(&root));
+        let q = run(&[], 1);
+        let r = run(&["--confirm", &answer(&q, 0, "original")], 0);
+        assert!(r["results"][0].get("encrypted").is_none());
+        assert_eq!(r["results"][0]["originalVerified"], true);
+        assert_eq!(r["data"]["commonVersions"][0]["verified"], true);
     }
 }
