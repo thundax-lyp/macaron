@@ -208,6 +208,56 @@ fn restart() {
     let previous = c.run(&external, 1);
     let stale = answer(&previous, 0, "restore");
     let stale_revoke = answer(&previous, 1, "revoke");
+    {
+        let (d, host, p, _) = Machine::new(&tmp.0.join("reader"));
+        drop(host);
+        d.configure(&replica);
+        d.confirm(
+            &["project", "bind", text(&p), d.root.to_str().unwrap()],
+            "bind",
+        );
+        let source = text(&first["data"]["sourceDevice"]);
+        let authorize = ["setup", "--authorize-device", source];
+        d.confirm(&authorize, "save");
+        let old = tmp.0.join("old");
+        let moved = tmp.0.join("moved");
+        private_dir(&old);
+        for path in archive.keys() {
+            let target = old.join(path.file_name().unwrap());
+            fs::copy(path, &target).unwrap();
+            mode(&target, 0o600);
+        }
+        let mut cmd = args;
+        cmd[10] = d.root.to_str().unwrap();
+        cmd[6] = old.to_str().unwrap();
+        let mut view = read;
+        view[6] = cmd[6];
+        let grant = |cmd: &[&str]| {
+            let yes = answer(&d.run(cmd, 1), 1, "grant");
+            d.run(&[cmd, &["--confirm", &yes]].concat(), 1);
+        };
+        let targets = d.host_threads();
+        grant(&cmd);
+        d.run(&view, 0);
+        d.confirm(&["setup", "--revoke-device", source], "save");
+        fs::rename(&old, &moved).unwrap();
+        d.confirm(&authorize, "save");
+        view[6] = moved.to_str().unwrap();
+        d.run(&view, 1);
+        let offline = tmp.0.join("unavailable");
+        fs::rename(&d.host, &offline).unwrap();
+        let preview = d.run(&cmd, 1);
+        assert_eq!(preview["data"]["readGranted"], false);
+        let remove = answer(&preview, 0, "revoke");
+        d.run(&[&cmd[..], &["--confirm", &remove]].concat(), 0);
+        fs::rename(&offline, &d.host).unwrap();
+        d.run(&view, 1);
+        cmd[6] = view[6];
+        grant(&cmd);
+        d.run(&view, 0);
+        assert_eq!(targets, d.host_threads());
+        assert!(files_for_intent(&d.home).is_empty());
+    }
     let joined = c.configure(&replica);
     assert_eq!(joined["device"], original_config["device"]);
     assert_ne!(joined["device"], first["data"]["sourceDevice"]);

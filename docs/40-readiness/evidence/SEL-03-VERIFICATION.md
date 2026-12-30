@@ -338,7 +338,7 @@ cargo test --locked -p macaron-cli --test archive -- --exact \
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [SEL-03-08](../../10-requirements/REQ-SELECTION.md#sel-03-08) | — | macOS Local | 已实现 | 已有实测 | — | [TEST-03](../READINESS-SELECTION.md#test-03) [第一轮](#sel-03-08-b1) | Linux 待验证，未执行正式验收 |
+| [SEL-03-08](../../10-requirements/REQ-SELECTION.md#sel-03-08) | — | macOS Local | 已实现 | 已有实测 | — | [TEST-03](../READINESS-SELECTION.md#test-03) [第一轮](#sel-03-08-b1)、[迁移返修](#sel-03-08-b2) | Linux 待验证，未执行正式验收 |
 
 <a id="sel-03-08-b1"></a>
 
@@ -372,3 +372,15 @@ pnpm test:extended authorization::policy_and_preview authorization::service_boun
 ```
 
 定向专项退出 0，20 项通过，无失败、受阻或零执行。四个主断言用例按上表顺序耗时 4630、2100、12694、17662 ms。仓库检查使用 `pnpm check:repo`。本轮生产代码 +132/−20 行，测试 +111/−1 行，含单快照许可，未超原预算。
+
+<a id="sel-03-08-b2"></a>
+
+### 2026-12-31 第二轮 · 清除已移走副本的过期许可
+
+首轮 `e51934b05e15c03b224ddcfd5a4212c577d2f1d1` 静态自审发现 P2。副本目录迁移后，新路径指纹与旧许可不符，原路径也无法再生成撤销问题。返修保留旧路径的独立撤销入口，过期状态显示 readGranted=false。未改变恢复意图、原生确认或授权代次的计算。沿用第一轮基线与环境，`git diff --binary 9d71276 -- crates` SHA-256 为 `2f770d389d8ab576de2fa074db376cfa6a2ec4809e550af2fefce95e67f9105b`。相对基线生产 +134/−21，测试 +161/−1。
+
+[restart::restart](../../../crates/macaron-cli/tests/restore/restart.rs) 增加独立设备 D，绑定同库项目，只对外部副本答 grant，另起进程读取成功。撤权、迁移目录并重授设备后，新路径拒读。移走宿主目录，原路径预览 readGranted=false，单答 revoke 退出 0。恢复宿主后新路径仍拒读，另行 grant 后读回成功。宿主线程集合不变，无恢复意图文件。预期与实际一致。其余项目和 RPC 授权逻辑未变，沿用第一轮证据，并复跑双项目、同名、单快照、媒体和侧支对照。
+
+从 crates 运行 `cargo test -p macaron-cli --test projects -- --ignored restart::restart exchange_preserves_local_main --test-threads=2`，2/2。
+
+根目录 `pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均退出 0。默认 285 通过、132 忽略，6 个零测试目标同第一轮，提交前专项 1/1。运行 `pnpm test:extended restart::restart restart::retry_pinned_version_after_publication divergence::exchange_preserves_local_main media::media_project cross_project::archived_sources cross_project::both_devices`，6/6，零失败，restart::restart 耗时 10680 ms。仓库结构、链接与格式用 `pnpm check:repo` 核对。开发状态和验收边界同上。
