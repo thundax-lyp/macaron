@@ -1163,16 +1163,22 @@ fn initial_images() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_union() {
-    union_sample(false)
+    union_sample(false, false)
 }
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_union_images() {
-    union_sample(true)
+    union_sample(true, false)
 }
 
-fn union_sample(images: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_union_masked_project() {
+    union_sample(false, true)
+}
+
+fn union_sample(images: bool, masked_project: bool) {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let raw = STANDARD.decode(png).unwrap();
@@ -1215,7 +1221,28 @@ fn union_sample(images: bool) {
         }
     }
     drop(hb);
-    if images {
+    if masked_project {
+        rpc(
+            &mut ha,
+            60,
+            "project/update",
+            json!({"projectId":pa,"name":"password=RISK_TEST_VALUE"}),
+        );
+        a.confirm(
+            &["backup", "--project", &sa, "--redaction", "original"],
+            "original",
+        );
+        a.confirm(&["backup", "--project", &sa], "mask");
+        assert!(files(&a.store)
+            .values()
+            .any(
+                |bytes| serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["publication"]
+                    == "mask"
+                    && v["members"].as_array().is_some_and(
+                        |rows| rows.len() == 2 && rows.iter().all(|m| m["original"].is_null())
+                    ))
+            ));
+    } else if images {
         a.confirm(
             &[
                 "backup",
@@ -1316,7 +1343,17 @@ fn union_sample(images: bool) {
             fs::write(blob, &raw).unwrap();
             assert!(stable == files(&a.store));
         }
-        let result = m.confirm(&cmd, "original");
+        let prompt = m.run(&cmd, 1);
+        assert!(
+            prompt["confirmations"][0]["id"].is_string(),
+            "{:?} {:?}",
+            prompt["error"],
+            prompt["data"]["reason"]
+        );
+        let result = m.run(
+            &[&cmd[..], &["--confirm", &answer(&prompt, 0, "original")]].concat(),
+            0,
+        );
         scope_fields(
             &result["data"],
             json!([list(other)["device"]]),

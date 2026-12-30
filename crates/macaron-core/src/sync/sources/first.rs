@@ -269,7 +269,11 @@ impl Sync<'_> {
                     missing.insert(m.thread.clone());
                 }
             }
-            published = Some(snap);
+            // Preserve the tip for missing-member checks. For a return trip,
+            // resolve a same-business original only through the verified pair.
+            if !selected.is_empty() {
+                published = Some(archived(&store, &policy, policy.own, c)?);
+            }
         }
         let mut images = ReusedImages::new();
         let deps = restore::dependencies::Index::load(&dir)?;
@@ -346,7 +350,7 @@ impl Sync<'_> {
                     return Some(pause("mediaReview"));
                 }
                 if data.threads.iter().any(|h| h.metadata["id"] == thread) {
-                    let echo = published.as_ref().and_then(|prior| {
+                    let echo = published.as_ref().and_then(|(_, prior)| {
                         let peer = s.members.iter().find(|m| m.thread == thread)?;
                         returned_digest(&store, old?, peer, &s, prior, current.get(&thread)?)
                     });
@@ -363,7 +367,7 @@ impl Sync<'_> {
                     // we prepared. Keep the native handoff bound to its original version.
                     if published
                         .as_ref()
-                        .is_some_and(|p| p.members.iter().any(|m| m.thread == thread))
+                        .is_some_and(|(_, p)| p.members.iter().any(|m| m.thread == thread))
                     {
                         let identity = Local::open(dir.join("identity")).ok()?;
                         let name = baseline(&dir, policy.dataset(), sync, &thread)?;
@@ -376,7 +380,7 @@ impl Sync<'_> {
                             {
                                 return None;
                             }
-                            if !row[4].is_null() && row[2] == json!(old?.versions.last()?) {
+                            if !row[4].is_null() && row[2] == json!(published.as_ref()?.0) {
                                 let prev: VersionRef =
                                     serde_json::from_value(row[4][0].clone()).ok()?;
                                 if prev != v && c.versions.contains(&prev) {
