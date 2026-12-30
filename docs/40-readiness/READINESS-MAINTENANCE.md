@@ -61,7 +61,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 已实现 | 已有实测 | RPC | [TEST-36](#test-36) | [Local 容量对账、不可读降级与同步锁复验](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) | — |
-| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 已实现 | 已有实测 | RPC | [TEST-36](#test-36) | [Local 限额、旧版读回与独立包写满](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-02)、[单项目标记与首批写满复验](evidence/MNT-04-VERIFICATION.md#quota-recheck) | — |
+| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 已实现 | 已有实测 | RPC | [TEST-36](#test-36) | [Local 限额、旧版读回与独立包写满](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-02)、[单项目标记与首批写满复验](evidence/MNT-04-VERIFICATION.md#quota-recheck)、[新设备接入](evidence/MNT-04-VERIFICATION.md#quota-join) | — |
 
 **判定依据**　已验证 macOS Local 用量与写入限额。可用空间未知时不作保证，Linux 和正式验收待补。
 

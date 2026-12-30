@@ -91,6 +91,7 @@ pub struct Local {
     // device references remain shared; only bootstrap slots are device-local.
     branch: Option<String>,
     committed: std::collections::HashSet<PathBuf>,
+    pending_markers: std::collections::HashMap<PathBuf, Option<crate::objects::ObjectRef>>,
     limits: limits::Limits,
     interrupt: Option<io::ErrorKind>,
     lose_ack: bool,
@@ -160,6 +161,7 @@ impl Local {
             configured: None,
             branch: None,
             committed: Default::default(),
+            pending_markers: Default::default(),
             limits: Default::default(),
             interrupt: None,
             lose_ack: false,
@@ -326,6 +328,27 @@ impl Local {
         Ok(())
     }
 
+    // Only record files created by this attempt under the configured writer lock.
+    pub(crate) fn track_marker(&mut self, key: &Key) -> Result<()> {
+        self.configured.as_ref().ok_or(Error::Denied)?;
+        self.pending_markers.insert(self.object(key)?, None);
+        Ok(())
+    }
+
+    pub(crate) fn discard_markers(&mut self) -> Result<()> {
+        let (_dir, _pin) = self.writer()?;
+        for (path, seal) in std::mem::take(&mut self.pending_markers) {
+            let Some(expected) = seal else { continue };
+            if crate::objects::ObjectRef::seal(&self.load(&path)?) != expected {
+                return Err(Error::Conflict);
+            }
+            fs::remove_file(path).map_err(failure)?;
+        }
+        #[cfg(unix)]
+        _dir.sync_all().map_err(failure)?;
+        Ok(())
+    }
+
     fn writer(&self) -> Result<(File, Option<File>)> {
         if let Some((dir, _)) = &self.configured {
             return Ok((dir.try_clone().map_err(failure)?, None));
@@ -454,7 +477,13 @@ impl ObjectStore for Local {
         match self.load(&path) {
             Ok(old) if old == bytes => Ok(()),
             Ok(_) => Err(Error::Conflict),
-            Err(Error::Missing) => self.publish_file(&dir, &path, bytes),
+            Err(Error::Missing) => {
+                self.publish_file(&dir, &path, bytes)?;
+                if let Some(slot) = self.pending_markers.get_mut(&path) {
+                    *slot = Some(crate::objects::ObjectRef::seal(bytes));
+                }
+                Ok(())
+            }
             Err(e) => Err(e),
         }
     }

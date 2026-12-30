@@ -800,6 +800,13 @@ impl Context<'_> {
         }
         ensure_file(&journal).ok()?;
         let mut results = vec![];
+        if generation.is_some() {
+            for change in &changes {
+                store
+                    .track_marker(&publication::marker(&change.snapshot.to_string()))
+                    .ok()?;
+            }
+        }
         let mut authenticated = false;
         let publish = |store: &mut Local| -> Option<(ObjectRef, [u8; 32])> {
             if let Some((key, raw, slot, first)) = initial {
@@ -866,8 +873,9 @@ impl Context<'_> {
             if let Err(error) = Journal::run_local_first(&journal, &tx, commit) {
                 return first_failure(store, authenticated, error, &tx);
             }
-        } else {
-            Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(()))).ok()?;
+        } else if let Err(error) = Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(())))
+        {
+            return discard_failed(store, &error);
         }
         let root = staged?;
         let head = store.read_ref(&name).ok()?;

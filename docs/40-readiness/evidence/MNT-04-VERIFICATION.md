@@ -81,7 +81,7 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231)、[提交边界复验](#quota-recheck) | Linux 和正式验收待安排 |
+| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231)、[提交边界复验](#quota-recheck)、[失败标记与接入](#quota-join) | Linux 和正式验收待安排 |
 
 <a id="quota-20261231"></a>
 
@@ -138,3 +138,19 @@ pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::fi
 ```
 
 第二轮 Debug 和 Release macaron 的 SHA-256 依次为 `c7b9e94d11b2f058d422378e0d5bbc579d9e25b81edd2cddf8b8e9c1d8201fe6`、`f8cba2ac7a483ef19589d2441d9d33236996852ad81435ac262dcf3022b50d06`。两轮表头重复使用场景号导致仓库检查失败，调整表头后通过。Rust 检查和构建退出 0，串行回归摘要合计 289 通过（含 publication::reopen 子进程 1 项），0 失败，134 忽略。CLI main、Web Server lib 和四项 Doc-tests 为零测试。预提交专项另计 1/1，Release 专项 7/7，均退出 0。首轮的平台和物理卷限制仍适用，首批无可靠恢复证明时仅验证安全暂停，未执行人工核销或正式验收。
+
+<a id="quota-join"></a>
+
+### 2026-12-31 引用未切换时清理本次候选标记
+
+[PR #139 审阅意见](https://github.com/thundax-lyp/macaron/pull/139#discussion_r5100911173)指出第二轮 HEAD `280278f28bffed23b4bd64654108a243aec42828` 在已有版本的完成标记写入之后、设备引用切换之前失败，可能遗留无法归属的命名对象，影响新设备发布。本轮沿用前两轮基线和隔离环境。crates 差异 SHA-256 为 `f332fddbfe33c2f7e9b984b06baca6de1f36dd98975ebb2b74f2a4d283c1bfac`。本轮新增 Rust 138 行，含测试约 73 行，累计新增 830 行。
+
+[定向回归](../../../crates/macaron-core/src/backup/formal.rs)首次编译时 metadata 名称有歧义，限定到 Local 后，crates 下执行 `cargo test -p macaron-core --locked --lib quota_join`，1/1 通过。用例在持锁的 Local 仓库预置首版和完成标记，登记旧标记及本次新建标记，引用暂存写到一半注入 StorageFull。向正式清理函数传入 Failed，重新打开后对照首版引用与旧标记，新标记为 Missing。随后另写新标记并模拟 CAS 成功后回执丢失，传入 Unknown，重新打开后新版引用与标记仍在。按已发布标记集合建立新设备视图，bootstrap 和新设备发布成功，另开句柄读回该设备引用。
+
+该用例直接构造日志结果和接入所需的已核实标记集合。真实 CLI 的双设备接入另由 initial::initial_join_publication_probe 覆盖，未在同一 CLI 进程内强制磁盘写满。现有版本的单项目和批次写入在持锁期间只追踪本次实际创建的完成标记，清理前重新核对内容。日志或回执未确认时不删除，保留人工核对要求。平台、物理卷与正式验收限制同前两轮。
+
+```sh
+pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::first_batch_interrupted scope::batch_retry::first_batch_uncertain scope::selection::batch_and_single_package_share_target scope::movement::removed_project_is_a_gap scope::selection::dynamic_and_fixed scope::batch_retry::retry_new_first initial::initial_join_publication_probe
+```
+
+本轮 Debug、Release macaron 的 SHA-256 分别为 `f54f3362f230908d594646f3a97a2a1cef78a8b2a231a02af5ac5a49e4d01156`、`2662d9017bef497355058c23b027f8d8ae43ea1a7f10423a3d844d5915666731`。按首轮命令执行仓库规范检查、Rust 检查、构建与串行回归，全部退出 0。回归摘要合计 290 通过（含 publication::reopen 子进程 1 项）、0 失败、134 忽略。CLI main、Web Server lib 和四项 Doc-tests 为零测试。预提交专项另计 1/1，Release 专项 8/8 通过。
