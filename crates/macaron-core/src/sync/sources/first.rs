@@ -6,6 +6,7 @@ pub struct Sync<'a> {
     pub source: &'a Path,
     pub project: Option<&'a str>,
     pub from: Option<&'a [&'a str]>,
+    pub recover_thread: Option<&'a str>,
     pub channel: &'a str,
     pub binding: Option<&'a offline::Binding>,
 }
@@ -469,7 +470,10 @@ impl Sync<'_> {
                     missing.remove(&thread);
                 } else if !missing.contains(&thread) {
                     receive.push(thread);
-                } else if recover.is_none() && echo().is_some() {
+                } else if recover.is_none()
+                    && self.recover_thread.is_none_or(|id| id == thread)
+                    && echo().is_some()
+                {
                     let identity = Local::open(dir.join("identity")).ok()?;
                     let name = baseline(&dir, policy.dataset(), sync, &thread)?;
                     if matches!(identity.read_ref(&name), Err(Storage::Missing)) {
@@ -484,6 +488,12 @@ impl Sync<'_> {
         } else {
             None
         };
+        if self.recover_thread.is_some() && (recover.is_none() || !receive.is_empty()) {
+            let mut r = pause("recheckMissing");
+            r["data"]["paused"] = json!(missing);
+            r["data"]["snapshotId"] = json!(peer.as_ref().map(|(v, _)| &v.snapshot));
+            return Some(r);
+        }
         // Never include a missing local member in ordinary import consent.
         if receive.is_empty() {
             receive.extend(recover.iter().cloned());
@@ -534,6 +544,7 @@ impl Sync<'_> {
         if receive.is_empty() && !missing.is_empty() {
             *record = answers.is_empty();
             let mut r = pause("localMissingWithoutBaseline");
+            r["data"]["snapshotId"] = json!(check.peer.as_ref().map(|(v, _)| &v.snapshot));
             r["data"]["paused"] = json!(missing);
             return Some(r);
         }
