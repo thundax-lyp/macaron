@@ -474,6 +474,75 @@ impl Route {
             && free(&self.derived)
             && free(&self.native.to_string())
     }
+    // Sync's old target may already contain locally published turns. Keep
+    // all superseded sessions loaded on one dedicated server until handoff.
+    pub(super) fn hold_sync<T: Transport>(
+        &self,
+        c: &Client<T>,
+        check: &sources::Check,
+        thread: &str,
+        p: &Plan,
+    ) -> Option<()> {
+        if !c.restore_trust_safe(&p.cwd) {
+            return None;
+        }
+        let roots = &p.binding["project"]["roots"];
+        for id in check.targets(thread)? {
+            let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
+            if resumed["runtimeWorkspaceRoots"] != *roots || resumed["thread"]["id"] != id {
+                return None;
+            }
+        }
+        self.check_sync(c, check, thread, p)
+    }
+    pub(super) fn check_sync<T: Transport>(
+        &self,
+        c: &Client<T>,
+        check: &sources::Check,
+        thread: &str,
+        p: &Plan,
+    ) -> Option<()> {
+        let targets = check.targets(thread)?;
+        if targets
+            .iter()
+            .any(|id| *id != thread && !self.prior.iter().any(|link| link[0] == *id))
+        {
+            return None;
+        }
+        for link in &self.prior {
+            let id = NativeThreadId(link[0].as_str()?.into());
+            let binding = recovery::Link {
+                id: &id,
+                key: link[1].as_str()?,
+                payload: link[2].as_str()?.into(),
+            };
+            if !targets.contains(&id.0.as_str()) || !binding.inspect(c).ok()? {
+                return None;
+            }
+        }
+        for id in targets {
+            let rows = recovery::pages(|cursor| {
+                c.inspect("thread/list",json!({"includedThreadIds":[id],"archived":false,"cursor":cursor,"limit":100,"modelProviders":[],"sourceKinds":crate::capture::SOURCES})).ok()
+            })?;
+            let listed = match rows.as_slice() {
+                [row] if row["id"] == id && row["projectId"] == p.project => Some((false, row)),
+                [] => None,
+                _ => return None,
+            };
+            let mut h = c.history(&p.project, id, true, listed, None).ok()?;
+            h.archived = Some(false);
+            if h.metadata["status"]["type"] != "idle"
+                || h.metadata["cwd"] != json!(p.cwd)
+                || h.metadata["ephemeral"] != false
+                || !h.metadata["forkedFromId"].is_null()
+                || recovery::listed(c, &NativeThreadId(id.into()))? != listed.is_some()
+            {
+                return None;
+            }
+            check.verify_target(thread, &h)?;
+        }
+        Some(())
+    }
     pub fn hold<T: Transport>(
         &self,
         writing: bool,

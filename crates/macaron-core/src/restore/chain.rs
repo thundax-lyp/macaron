@@ -316,7 +316,26 @@ pub(crate) fn project_member<T: Transport>(
     project: &mut Project,
     field_target: Option<&str>,
 ) -> Option<String> {
+    project_sync(item, client, version, project, field_target, false)
+}
+
+pub(crate) fn prepared(dir: &Path, version: &VersionRef, id: &str) -> Option<bool> {
+    let key = association_key(version, id);
+    // A reservation alone cannot prove injection. Only a handed receipt
+    // can enter projection, where the attachment and exact target are read back.
+    Some(!absent(&dir.join(format!("restore-{key}.handed"))).ok()?)
+}
+
+pub(crate) fn project_sync<T: Transport>(
+    item: &Restore,
+    client: &Client<T>,
+    version: &VersionRef,
+    project: &mut Project,
+    field_target: Option<&str>,
+    continued: bool,
+) -> Option<String> {
     let dir = item.home.join(".macaron");
+
     let p = item.plan(&dir, false)?;
     let thread = item.replica.thread;
     if p.proof.version != *version
@@ -327,6 +346,7 @@ pub(crate) fn project_member<T: Transport>(
         return None;
     }
     let path = dir.join(format!("restore-{}", p.key));
+
     let saved = read_setup(&path).ok()?;
     let a = json!([
         p.proof,
@@ -358,7 +378,13 @@ pub(crate) fn project_member<T: Transport>(
         return None;
     }
     let target = link[0].as_str()?;
-    let mut history = if field_target.is_some() {
+    let mut history = if field_target.is_some()
+        || continued
+            && project
+                .threads
+                .iter()
+                .any(|h| h.metadata["id"] == target && !h.turns.is_empty())
+    {
         // The project scan already verified both pagination directions. A
         // continued target must be positively listed, even when archived.
         let pos = project.threads.iter().position(|h| {
@@ -371,7 +397,8 @@ pub(crate) fn project_member<T: Transport>(
     // A prepared zero-turn target starts unnamed. Never hide a local rename.
     if field_target.is_some_and(|t| t != target)
         || (field_target.is_none()
-            && (!history.turns.is_empty() || read["thread"]["turns"] != json!([])))
+            && ((!continued && !history.turns.is_empty())
+                || (history.turns.is_empty() && read["thread"]["turns"] != json!([]))))
         || target == thread
         || !history.metadata["name"].is_null()
         || !history.metadata["title"].is_null()
@@ -383,6 +410,30 @@ pub(crate) fn project_member<T: Transport>(
         return None;
     }
 
+    if continued {
+        for t in &mut history.turns {
+            t.as_object_mut()?.remove("macaronInherited");
+            if t["status"] != "completed" {
+                return None;
+            }
+        }
+        for e in history.entries.iter_mut().flatten() {
+            if let Some(id) = e.get_mut("threadId") {
+                if *id != target {
+                    return None;
+                }
+                *id = json!(thread);
+            }
+        }
+        if let Some(raw) = &mut history.raw_entries {
+            raw.0 = history
+                .entries
+                .iter()
+                .flatten()
+                .map(Value::to_string)
+                .collect();
+        }
+    }
     history.metadata["id"] = json!(thread);
     history.metadata["name"] = json!(v.member.info.name);
     history.metadata["title"] = json!(v.member.info.title);
