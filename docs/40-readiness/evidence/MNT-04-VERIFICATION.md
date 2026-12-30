@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|---|---|---|
-| [MNT-04-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) | [旧 MNT-04-01](../READINESS-MAINTENANCE.md#old-mnt-04-01) | macOS Local，受信本机 RPC | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [容量开发验证](#capacity-20261230) | Linux 与正式验收待安排 |
+| [MNT-04-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) | [旧 MNT-04-01](../READINESS-MAINTENANCE.md#old-mnt-04-01) | macOS Local，受信本机 RPC | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [容量开发验证](#capacity-20261230)、[同步锁复验](#capacity-lock) | Linux 与正式验收待安排 |
 
 <a id="capacity-20261230"></a>
 
@@ -60,3 +60,13 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 - 不设置 RUST_TEST_THREADS，运行 `pnpm test:extended bind_local publication::reopen` 退出 0，2 个清单项通过。专项逐行核对完整的 test 名与 ok。第二项由 publication::synthetic_local 执行，两个父用例均通过 publication::exercise 启动 reopen 并断言子进程成功，子进程不另加计。首轮串行输出未匹配，保留原受阻记录。
 - 按派单续办提供的独立基线复现结果核对，首轮同步 4 项、恢复 2 项、独立包 2 项与既有 recent 摘要相关断言一致，data_rpc 第 319 行也已在容量改动前复现。#130 已修订 import.rs 第 59 行附近的断言，显式核对 recent，`pnpm test:extended single::single_pack_versions` 退出 0，1 通过。其余未复跑，保留原失败。
 - 新增方法仅由配置服务显式分派 Capacity，既有 CLI、数据服务 Items、同步及恢复路径均不调用，未改共享统计或摘要写入。上述失败不由本次容量查询引入。两个 S3 服务测试缺 RustFS，未计入 Local。未重跑无关全量，不推定整套专项通过。
+
+<a id="capacity-lock"></a>
+
+### 2026-12-30 容量查询与同步锁复验
+
+前版 `cda9e987671f64163faf91dfa795935c996b3bce` 在扫描期间持有共享锁，可能阻止同步获得非等待独占锁。返修代码树 `95920116ac65c9524c7e299badeb0dec749d66c7`，相对 #130 新增生产 122 行、测试 109 行。移除容量路径的目录锁，前后核查配置与身份，每侧两次比对文件名、长度和修改时间，目录身份变化或清单不符时该侧未知。两侧按需观察，不保证跨目录原子快照。
+
+同机、同工具和隔离样本。pnpm check:rust、pnpm build:rust 通过。crates 下容量定向测试 1 通过，随后 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-app-server --test local` 2 通过、1 忽略。设置 LA12_CLI 为本轮 debug/macaron 的绝对路径并指定官方 0.180.0，追加 `-- --include-ignored` 后 3 通过、0 忽略。原 A 至 D 与独立读回仍符合预期。
+
+断言 E 在客户端按同步顺序持有 HOME、配置、仓库的独占锁，并持有接收归档独占锁。服务线程在锁未释放期间成功返回两项与首次一致的统计。客户端仍持锁时写入 2 B，下一次查询读回本地 7 B、仓库不变。仅验证锁互不排斥和写后读回，未执行完整并发同步或外部进程竞态注入。按本轮范围未重复无关全量，首轮专项失败记录保留。

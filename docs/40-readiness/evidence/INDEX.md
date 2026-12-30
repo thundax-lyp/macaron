@@ -147,5 +147,5 @@ macOS 原生候选包，明文单项目 CLI 子集通过，整项受阻。[ENT-0
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · [MNT-01-01、MNT-01-02 受信宿主复验](MNT-01-VERIFICATION.md#mnt-host-20261230)、MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
 - [MNT-02-02 最近正式任务结果](MNT-02-VERIFICATION.md#evidence-mnt-02-02) · TEST-30，macOS Local 重启读回、已核实成员与未知对象、设备和数据集隔离开发验证。[第二轮](MNT-02-VERIFICATION.md#mnt-02-02-repair-20261230)补测三项成功时间、失败成员及摘要告警。[第三轮](MNT-02-VERIFICATION.md#mnt-02-02-project-20261230)核对单项目和多项目恢复失败成员。[第四轮](MNT-02-VERIFICATION.md#mnt-02-02-sync-20261230)核对同步部分接收、缺失和补回。
 - [MNT-03 本机映射](MNT-03-VERIFICATION.md#local-repair) · TEST-14，MNT-03-01、MNT-03-02，macOS 无备份登记、重绑和分叉保护。 [第二轮](MNT-03-VERIFICATION.md#local-repair-2)核对凭据暂存及写后失联。 [第三轮](MNT-03-VERIFICATION.md#local-repair-3)覆盖既有交接、依赖和冲突保护。 [第四轮](MNT-03-VERIFICATION.md#local-repair-4)补测交接列表冲突。
-- [MNT-04-01 分开查看本地与仓库用量及统计依据](MNT-04-VERIFICATION.md#evidence-mnt-04-01) · TEST-36，macOS Local 容量 RPC 对账、不可读与重叠保护。
+- [MNT-04-01 分开查看本地与仓库用量及统计依据](MNT-04-VERIFICATION.md#evidence-mnt-04-01) · TEST-36，macOS Local 容量 RPC 对账、不可读与重叠保护及[同步锁复验](MNT-04-VERIFICATION.md#capacity-lock)。
 - [AUT-01 宿主部署结果](AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验) · AUT-01-01～03 客户端适配和编译面板模拟通过，真实宿主验收受阻。

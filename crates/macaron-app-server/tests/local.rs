@@ -335,7 +335,20 @@ fn capacity_separates_received_archive_and_repository() {
             assert!(!first[key][field].as_str().unwrap().is_empty());
         }
     }
-    put(local.join("another"), b"12");
+    // A writer can keep all sync locks throughout a query and still publish.
+    {
+        use macaron_core::local::{try_directory_lock, LockMode};
+        let exclusive = |p: &std::path::Path| try_directory_lock(p, LockMode::Exclusive).unwrap();
+        let home = site.0.join("home");
+        let _home = exclusive(&home);
+        let _config = exclusive(&home.join(".macaron"));
+        let _repo = exclusive(&repo);
+        let _archive = exclusive(&local);
+        let concurrent = report();
+        assert_eq!(concurrent["repository"], first["repository"]);
+        assert_eq!(concurrent["local"], first["local"]);
+        put(local.join("another"), b"12");
+    }
     let second = report();
     assert_eq!(second["local"]["bytes"], 7);
     assert_eq!(second["repository"], first["repository"]);
