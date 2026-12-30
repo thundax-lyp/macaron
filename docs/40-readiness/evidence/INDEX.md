@@ -145,5 +145,5 @@ macOS 原生候选包，明文单项目 CLI 子集通过，整项受阻。[ENT-0
 - [REL-03-02 未知格式拒写](REL-03-VERIFICATION.md#evidence-rel-03-02) · macOS 本地仓库和独立包合成样本通过。
 - [REL-03 版本支持范围](REL-03-VERIFICATION.md#4-2026-12-24-b03-主线复验) · REL-03-01 合成判定层通过，跨版本实机验收受阻。 [REL-03-01 LA03](REL-03-VERIFICATION.md#6-2026-12-25-la03-主线整合) 跳过无执行位或启动被拒的候选，握手失败不切换宿主，旧宿主拒绝，实验能力缺失、未知结构、重复 ID、跨来源游标和两次读取漂移均不返回部分结果。
 - [MNT-01 环境检查报告](MNT-01-VERIFICATION.md) · MNT-01-01 Unix Provider、[MNT-01-01 与 MNT-01-02 的 doctor 静态复验](MNT-01-VERIFICATION.md#5-2026-12-24-mnt01a-握手复验)，正式验收受阻
-- [MNT-02-02 最近正式任务结果](MNT-02-VERIFICATION.md#evidence-mnt-02-02) · TEST-30，macOS Local 重启读回、已核实成员与未知对象、设备和数据集隔离开发验证。[第二轮](MNT-02-VERIFICATION.md#mnt-02-02-repair-20261230)补测三项成功时间、失败成员及摘要告警。
+- [MNT-02-02 最近正式任务结果](MNT-02-VERIFICATION.md#evidence-mnt-02-02) · TEST-30，macOS Local 重启读回、已核实成员与未知对象、设备和数据集隔离开发验证。[第二轮](MNT-02-VERIFICATION.md#mnt-02-02-repair-20261230)补测三项成功时间、失败成员及摘要告警。[第三轮](MNT-02-VERIFICATION.md#mnt-02-02-project-20261230)核对单项目和多项目恢复失败成员。
 - [AUT-01 宿主部署结果](AUT-01-VERIFICATION.md#4-2026-12-24-aut01a-主线复验) · AUT-01-01～03 客户端适配和编译面板模拟通过，真实宿主验收受阻。

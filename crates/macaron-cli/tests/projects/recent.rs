@@ -137,3 +137,94 @@ fn latest_formal_result_survives_restart() {
     fs::rename(previous, path).unwrap();
     assert_eq!(status(), after);
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn project_restore_pending() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut source, p, x) = Machine::new(&tmp.0.join("source"));
+    let failed = scope::add(&mut source, 2, &a.root, &p);
+    let kept = scope::add(&mut source, 4, &a.root, &p);
+    let (q, y, path) = scope::bind(&a, &mut source, 6);
+    let second = scope::add(&mut source, 7, &path, &q);
+    drop(source);
+    a.confirm(&["backup"], "mask");
+    let (b, mut host, target, _) = Machine::new(&tmp.0.join("destination"));
+    b.configure(&a.store);
+    b.confirm(
+        &["project", "bind", text(&target), b.root.to_str().unwrap()],
+        "bind",
+    );
+    let (_, _, other) = scope::bind(&b, &mut host, 31);
+    drop(host);
+    let map1 = format!("{x}={}", b.root.display());
+    let map2 = format!("{y}={}", other.display());
+    let both = ["restore", "--map", &map1, "--map", &map2];
+    let saved = b.confirm(&both, "restore");
+    let read = || b.run(&["status", "--offline"], 0)["data"].clone();
+    let before = read();
+    assert_eq!(before["lastResult"]["success"], saved["success"]);
+    assert!(before["lastRestoreAt"].is_string());
+    let intents = files_for_intent(&b.home);
+    let break_seal = |id: &Value| {
+        let (path, _) = intents
+            .iter()
+            .find(|(p, v)| {
+                p.extension().is_none()
+                    && serde_json::from_slice::<Value>(v).unwrap()["association"][4] == *id
+            })
+            .unwrap();
+        fs::write(path.with_extension("handed"), b"null").unwrap();
+    };
+    break_seal(&failed);
+    let single = ["restore", "--project", &x, "--map", &map1];
+    for multi in [false, true] {
+        let args = if multi {
+            break_seal(&second);
+            &both
+        } else {
+            &single
+        };
+        let token = answer(&b.run(args, 1), 0, "restore");
+        let report = b.run(&[args.as_slice(), &["--confirm", &token]].concat(), 1);
+        assert_eq!(report["success"], false);
+        let rows = report["results"].as_array().unwrap();
+        let members: Vec<_> = if multi {
+            assert_eq!(rows.len(), 2);
+            rows.iter()
+                .flat_map(|r| r["results"].as_array().unwrap())
+                .collect()
+        } else {
+            rows.iter().collect()
+        };
+        let mut expected = vec![text(&failed)];
+        if multi {
+            expected.push(text(&second));
+        }
+        expected.sort();
+        assert_eq!(members.len(), expected.len() + 1);
+        assert!(members
+            .iter()
+            .any(|r| r["threadId"] == kept && r["prepared"] == true));
+        for id in &expected {
+            assert!(members.iter().any(|r| r["threadId"] == *id
+                && r["decision"] == "paused"
+                && r["prepared"] == false));
+        }
+        for _ in 0..2 {
+            let data = read();
+            assert_eq!(data["lastRestoreAt"], before["lastRestoreAt"]);
+            let latest = &data["lastResult"];
+            assert_eq!(latest["operation"], "restore");
+            assert_eq!(latest["success"], report["success"]);
+            let mut pending: Vec<_> = latest["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(text)
+                .collect();
+            pending.sort();
+            assert_eq!(pending, expected);
+        }
+    }
+}

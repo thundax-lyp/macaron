@@ -8,7 +8,7 @@
 
 | 现行需求号 | 旧样本号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 | --- | --- | --- | --- | --- | --- |
-| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)与[返修读回](#mnt-02-02-repair-20261230) | 开发验证，正式验收另行安排 |
+| [MNT-02-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) | [旧 MNT-02-03](../READINESS-MAINTENANCE.md#old-mnt-02-03) | macOS Local，进程内服务和 CLI | — | [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的[重启读回](#mnt-02-02-restart-20261230)、[返修读回](#mnt-02-02-repair-20261230)与[项目恢复](#mnt-02-02-project-20261230) | 开发验证，正式验收另行安排 |
 
 <a id="mnt-02-02-restart-20261230"></a>
 
@@ -62,3 +62,23 @@ TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d
 - [恢复](../../../crates/macaron-cli/tests/restore/restart.rs)在第二台合成设备加入副本后同时确认恢复和授权。成功及无效确认失败均重启 CLI 连读两次，与各自回执一致，失败保留 lastRestoreAt。
 - [部分发布](../../../crates/macaron-cli/tests/projects/publication.rs)核对两条会话一条失败、全部失败。两次离线查询均只列回执失败成员，正式宿主对应 1、2 个 UUID，合成 stdio 的非 UUID 不进入摘要。
 - 摘要文件位置被目录占用时，正式备份仍退出 0，保留发布状态、成员及 summaryWarning。独立核对 Local 发布标记与回执 snapshotId 相同，移回旧摘要后原状态未变。[Core 故障注入](../../../crates/macaron-core/src/config/recent.rs)在加载后占用目标令 rename 失败，验证告警之外的失败回执逐字段不变，临时文件已清理。未单测文本告警、断电或磁盘耗尽。
+
+<a id="mnt-02-02-project-20261230"></a>
+
+### 2026-12-30 第三轮项目恢复失败成员
+
+#### 版本与验证条件
+
+TEST-30，补第二轮未核对的项目恢复回执。起点 a09ae8566ae4f3c9a779d1e0dae8cef6efb04aa3，`git diff a09ae85 -- crates` SHA-256 为 8025dba95ebe270a86ee9b20806b62fcc73d1bf4780d30d6840884dda7b2cc3d。本轮生产 +16/-3、测试 +103。相对接管点 6a7fd46 合计生产 +86/-20、测试 +210/-2。沿用第二轮 macOS Local、隔离目录、工具版本和官方 RPC 条件，每个用例新建合成来源、目标和测试存储。
+
+#### 执行与复跑
+
+在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- recent::project_restore_pending --ignored --exact`。原实现加新断言失败 1（6.24 秒），单项目正式回执已确认一个成员暂停，一个准备成功，离线 pending 无数组。修复后通过 1（6.31 秒），两轮各过滤 112 项。
+
+#### 预期与独立读回
+
+[项目恢复专项](../../../crates/macaron-cli/tests/projects/recent.rs)按官方 thread/start 回执预先登记两个项目共三条源会话。先在目标设备成功恢复两项目，记录 lastRestoreAt。按来源 ID 找到合成 Macaron 交接标记，依次破坏两个项目各一个标记，不修改宿主数据。单项目确认恢复后，正式回执一条 prepared=true、一条 paused。再确认两项目恢复，嵌套回执一条成功、两条 paused。两次失败后各启动两个独立 CLI 进程，核对最近操作为 restore、失败与正式回执一致、原成功时间未变。pending 排序后分别等于预先指定的 1 个和 2 个失败 UUID，未混入准备成功成员。
+
+[Core 回归](../../../crates/macaron-core/src/config/recent.rs)另以构造的回执验证 unchanged、unverified 和无效 UUID 不进入 pending，只有未知项时为 null，改为 targetOrSourceChanged 后返回对应 UUID。该分支只在成员提取层验证，未在宿主制造并发变化。
+
+22:27:54–22:29:24 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 和 RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 279 通过，0 失败，127 忽略，零测试目标仍为 CLI main、Web 库和四个 doc 目标。precommit 另通过 1。22:29:24–22:31:06 CST，按默认线程设置运行 `pnpm test:extended recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，4 通过，0 失败，0 受阻。Debug CLI SHA-256 为 a7c794d240df30e335eb10331bc284e808705b04dbd2b45d6716aeada5cae791，Release 为 f456038a67c78839bd122f1423a3b5a91ebcb4842a8f711006693d222fbcc50d。仍限 macOS Local CLI 开发验证，未执行其他平台、全量专项或正式验收。

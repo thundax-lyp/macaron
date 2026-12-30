@@ -122,17 +122,30 @@ fn persist(
     } else {
         member()
             .map(|id| vec![id])
-            .or_else(|| report.and_then(failed_members))
+            .or_else(|| report.and_then(|r| failed_members(op, r)))
     };
     record.latest = Some((op, success, pending));
     save(&path, &record)
 }
 
-fn failed_members(report: &Value) -> Option<Vec<Uuid>> {
+fn failed_members(op: Operation, report: &Value) -> Option<Vec<Uuid>> {
     let ids: Vec<_> = report["results"]
         .as_array()?
         .iter()
-        .filter(|row| row["success"] == false)
+        .flat_map(|row| match (op, row["results"].as_array()) {
+            (Operation::Restore, Some(members)) => members.as_slice(),
+            _ => std::slice::from_ref(row),
+        })
+        .filter(|row| match op {
+            Operation::Restore => {
+                row["prepared"] == false
+                    && matches!(
+                        row["decision"].as_str(),
+                        Some("paused" | "targetOrSourceChanged")
+                    )
+            }
+            _ => row["success"] == false,
+        })
         .filter_map(|row| Uuid::parse_str(row["threadId"].as_str()?).ok())
         .collect();
     (!ids.is_empty()).then_some(ids)
@@ -202,4 +215,16 @@ fn replacement_failure_keeps_formal_failure() {
     assert!(path.is_dir());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn restore_pending_requires_verified_failure() {
+    let id = Uuid::new_v4();
+    let mut report = json!({"results":[
+        {"threadId":id,"prepared":false,"decision":"unchanged"},
+        {"threadId":"invalid","prepared":false,"decision":"paused"},
+        {"threadId":id,"prepared":false,"decision":"unverified"}]});
+    assert_eq!(failed_members(Operation::Restore, &report), None);
+    report["results"][0]["decision"] = json!("targetOrSourceChanged");
+    assert_eq!(failed_members(Operation::Restore, &report), Some(vec![id]));
 }
