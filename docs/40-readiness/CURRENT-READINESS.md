@@ -32,6 +32,10 @@
 
 ## 第一阶段测试入口核验
 
+[本地与 CI 测试分层](../00-governance/VERIFICATION-RULES.md#本地与-ci-测试分层)在 macOS arm64、基线 `1f4c85f` 加本轮测试调整的工作区核验。隔离 CODEX_HOME、RUST_TEST_THREADS=2 下 `pnpm run ci` 通过。Rust 默认 274 通过、121 忽略、6 个目标零测试，含 QRY-02 小样本与 MNT-01-01 进程回收。默认忽略的 101 会话边界用例由提交前入口自动补跑通过，单独指定全名执行 Release 专项也通过。TypeScript 31 通过、1 跳过。未执行 Linux CI 和其余扩展专项，产品验收结论不变。
+
+Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认回归逐项核对 175 个用例，均为 166 通过、9 忽略，另有文档测试 0 项。测试程序从 23 个合并为 4 个。目录锁立即重获断言曾在并发运行时失败，隔离子进程创建后，integration 目标连续 10 轮每轮 31 项通过。pnpm run ci 通过，含 101 条会话的提交前专项。未复验 Linux 和 Windows。
+
 2026-12-28，macOS arm64，基线 `fe43f341`。在 `f4b225a` 对应的工作区执行 `pnpm check:repo`、Rust 与 TypeScript 的 check、build、test 均通过。Rust 258 通过、81 忽略，两个单元测试目标与三个文档测试目标为零测试。TypeScript 31 通过、1 跳过。
 
 补齐 Git 和 S3 驱动关联后，`scripts/tests/extended.mjs` 的 Git 对象为 `be19c9f5cc4740ba79b68e77b1994692f0c3c9e1`。运行 `pnpm test:extended --list` 默认列出 61 项（含 1 项 Linux 专用），追加 `--backend git`、`--backend s3`、`--backend all` 分别列出 14、9、82 项，共用驱动按名称去重。定向枚举 `offline::restore::s3::proofs::s3_remote_proofs` 同时列出 S3 驱动与物理读取子进程。枚举仅核验选项与用例关联，未证明专项业务或 M2、M5 通过。
