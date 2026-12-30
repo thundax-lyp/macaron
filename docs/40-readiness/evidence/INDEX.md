@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[archive 固定合成宿主与逐例隔离](ENGINEERING-VERIFICATION.md#archive-fixed-host) · REQ=NONE，macOS 工程验证，含首版、[断源陷阱修订及最终三轮](ENGINEERING-VERIFICATION.md#archive-trap)和提交检查。
+[archive 固定合成宿主与逐例隔离](ENGINEERING-VERIFICATION.md#archive-fixed-host) · REQ=NONE，macOS 工程验证，含首版、[断源陷阱修订](ENGINEERING-VERIFICATION.md#archive-trap)、[合入 #123 后三轮及提交检查](ENGINEERING-VERIFICATION.md#archive-main-123)。
 
 [QRY-04-05 共同范围与逐版交付](QRY-04-VERIFICATION.md#comparison-delivery) · TEST-28，macOS Local CLI 开发验证及[合成宿主启动对照](QRY-04-VERIFICATION.md#shared-process)。
 
@@ -9,6 +9,8 @@
 下列旧记录中的三段编号指[旧样本](../INDEX.md#历史场景)。从[现行分册](../INDEX.md)按旧样本追溯，不能凭同号推定通过。新增记录使用现行三级需求号，另列复用样本。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 
 [SYN-03 恢复前汇总多来源候选并排除越权版本](SYN-03-VERIFICATION.md#开发验证) · SYN-03-01～03、SEL-03-02/03。macOS 明文 Local 开发预览、[部分批次复验](SYN-03-VERIFICATION.md#部分批次)、[混合快照](SYN-03-VERIFICATION.md#混合快照)和[双成员相邻版本回退](SYN-03-VERIFICATION.md#双成员回退)，[首次同步整合复验](SYN-03-VERIFICATION.md#首次同步整合)及[拒绝响应校验](SYN-03-VERIFICATION.md#拒绝响应校验)，选主与执行待验证。
+
+[SYN-01-05 首次汇合](SYN-01-VERIFICATION.md#union-local) · TEST-17 双端独立会话并集、未授权来源、重试后目标映射、断源逐目标请求、本机续写保护和[原图回流与多图故障定位](SYN-01-VERIFICATION.md#union-images)及[配对原文复验](SYN-01-VERIFICATION.md#union-pair)。
 
 [SYN-01-02 空机接收授权原图](SYN-01-VERIFICATION.md#receive-images) · macOS Local 开发验证，含断源宿主请求、共同记录及[恢复前读回](SYN-01-VERIFICATION.md#receive-pre-resume)。
 

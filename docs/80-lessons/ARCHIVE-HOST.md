@@ -35,7 +35,7 @@ archive 通过 CLI 备份合成会话。备份未完成时，有的用例缺少�
 
 按[测试设计](../30-designs/DESIGN.md#archive-host)将宿主逻辑与逐例输入分开。[首版三轮](../40-readiness/evidence/ENGINEERING-VERIFICATION.md#archive-fixed-host)共观测到 261 个首帧，全部用例通过。第二轮首次等待 13.980 秒，其中从宿主入口到写出首帧仅约 1.3 毫秒。应优先排查入口前的 CLI 和进程启动阶段。本轮没有系统扫描取证，无法进一步归因，也不能推算长期超时率。
 
-静态审查又发现一个容易忽略的问题。断源后，陷阱试图在已移走的目录中写标记，即使误启动也可能没有痕迹。把标记移至保留的用例根目录后，[最终三轮及主动触发](../40-readiness/evidence/ENGINEERING-VERIFICATION.md#archive-trap)分别验证了正常离线没有标记、强制误启动有标记。最终三轮各 29 项通过，首帧超时 0/261。
+静态审查又发现一个容易忽略的问题。断源后，陷阱试图在已移走的目录中写标记，即使误启动也可能没有痕迹。把标记移至保留的用例根目录后，[修订版三轮及主动触发](../40-readiness/evidence/ENGINEERING-VERIFICATION.md#archive-trap)分别验证了正常离线没有标记、强制误启动有标记。修订版和[合入 #123 后的构建](../40-readiness/evidence/ENGINEERING-VERIFICATION.md#archive-main-123)各自连续三轮每轮 29 项通过，两组各观察到 0/261 首帧超时。
 
 ## 跨项目复用
 

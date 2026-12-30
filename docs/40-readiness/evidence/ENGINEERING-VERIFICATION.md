@@ -46,7 +46,7 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 <a id="archive-trap"></a>
 
-### 断源陷阱修订及最终三轮
+### 断源陷阱修订及修订版三轮
 
 首次静态自审覆盖 `c0e6830` 到 `bfd3a86`。P2 指出原脚本和首版 Rust 陷阱均尝试在已移走的 source 下写 started，无法保证误启动会留下根目录标记。首版三轮的正常离线断言仍成立，不能证明陷阱有效。修订仅将写入位置改为断言检查的本例根目录。
 
@@ -64,3 +64,23 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 - 16:11:56 在新建临时根目录把 source 改名为 gone，archive.rpc 写入单行 trap，codex 链接到上述修订版程序。执行 `env -i HOME="$p/source" CODEX_HOME="$p/source" "$p/codex" app-server </dev/null`，p 为该根目录。预期并实测退出 1。另用 test -f、wc -c 和 test ! -e 读回根目录 started 存在且为 0 字节，source 仍不存在，清理成功。故障注入不计入三轮首帧。
 
 根目录 pnpm check:rust（16:11:56–16:12:03）、pnpm build:rust（16:12:03–16:12:04）及 `RUST_TEST_THREADS=1 pnpm test:rust`（16:12:04–16:13:15，约 71 秒）均一次退出 0。默认回归 277 通过、0 失败、122 忽略，六个零测试目标同首版，提交前专项另 1 通过。archive 29 项通过，14.58 秒，未开启计时。三份产物摘要复核一致。首版首次执行至本次 Rust 检查全部通过约 723 秒。pnpm check:repo 沿用首版遗留目录隔离与恢复方式，5417 个链接及格式检查通过。
+
+<a id="archive-main-123"></a>
+
+### 2026-12-30 合入 #123 后复验
+
+基线 `0f8b660a567ac033c48918b7a8094240a7209efa` 与已审 `575abaa76a933791488ca4e85532074bdefa7857` 整合，crates 树 `ec9e5d220778ae6419a17a455b7f71098a7332bc`。archive 驱动、宿主源码和断言不变。[归档入口](../../../crates/macaron-app-server/src/in_process/archive/execution.rs)在存在 setup.json 时才把备份交给正式配置。archive 使用 local.json 调用 backup::publish，临时写 setup.json 只验证离线拒绝。[正式备份](../../../crates/macaron-core/src/backup/formal.rs)的 projects 传 check=None，sync 才传 Some(check)。#123 的[已存原图授权与读取](../../../crates/macaron-core/src/backup/formal/uploads.rs)需要此同步上下文。此次回归核对合入后的 CLI 行为，不据此重判 [SYN-01-05](SYN-01-VERIFICATION.md#union-local)。
+
+沿用首版环境、命令、隔离及计时口径。CLI、archive、测试宿主 SHA-256 依次为 `8f919a4c3113a632644a74f98ef295e04e040743c9fd15161458c2e8952e8bcb`、`bfece871d8692fea4ee3a19f6d00412026f439a6c1c7682372c450bef7a8cdb3`、`6f84f3e64d855775233cecfcd3a80870280c711334b8bced8d502fd4b58f22c1`。16:17:13–16:17:35 CST 预编译 22.13 秒，零测试。三轮 Cargo 准备 1.90、0.70、0.52 秒，第一轮测试内编译宿主一次 281.756 毫秒。
+
+| 时段 CST | 测试耗时 | 通过 / 失败 / 忽略 / 过滤 | 首帧超时 / 观测启动 | 每轮首次 / 全轮中位 / 其余最大（毫秒） |
+|---|---:|---:|---:|---:|
+| 16:17:35–16:17:59 | 19.48 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 1399.432 / 13.235 / 43.513 |
+| 16:17:59–16:18:18 | 17.92 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 828.092 / 13.039 / 63.757 |
+| 16:18:18–16:18:35 | 16.49 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 866.261 / 12.798 / 24.164 |
+
+三轮退出 0，首次通过约 24 秒，三轮墙钟约 60 秒，无重试。只有第一轮第一次为新程序冷启。三轮首次宿主入口标记至首帧分别为 0.147、0.128、0.130 毫秒。每轮 49 个临时根目录，28 项调用宿主，未调用项仍为 damage::unknown_package_is_never_imported_or_rewritten。261 个独立 PID 各匹配一次首帧，观测超时率 0%，结束后均不在进程表，目录和计时文件已清理。无同版并发对照。
+
+三轮离线拒绝用例均只有断源前一次启动，断源后未产生根目录标记。16:18:45 按[修订版故障注入](#archive-trap)主动触发本轮宿主，退出 1，独立读回根目录 started 为 0 字节，source 仍不存在，临时目录已清理。
+
+根目录 pnpm check:rust（16:18:45–16:18:58）、pnpm build:rust（16:18:58–16:19:01）和 `RUST_TEST_THREADS=1 pnpm test:rust`（16:19:01–16:23:51，290 秒）均一次退出 0。首次执行 archive 到专项结束约 376 秒。按进程统计默认回归 277 通过、0 失败、125 忽略，六个零测试目标同首版。archive 29 通过，14.17 秒，未开启计时，提交前专项另 1 通过。三份摘要复核一致。未重跑 #123 官方宿主专项，保留原业务状态与索引。pnpm check:repo 沿用首版目录隔离和恢复方式，链接及格式检查通过。
