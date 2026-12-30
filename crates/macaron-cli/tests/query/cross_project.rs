@@ -241,6 +241,7 @@ fn archived_sources() {
     let limited = b.run(&[&search[..], &["--project", &y]].concat(), 0);
     assert_eq!(limited["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!limited.to_string().contains(&x));
+    let uppercase = uuid.to_ascii_uppercase();
     let mut located_read = denied.to_vec();
     located_read.extend([
         "--dataset",
@@ -248,7 +249,7 @@ fn archived_sources() {
         "--project",
         &y,
         "--from",
-        uuid,
+        &uppercase,
         "--revision",
         text(&second),
     ]);
@@ -283,7 +284,7 @@ fn archived_sources() {
             "--project",
             &x,
             "--from",
-            uuid,
+            &uppercase,
             "--revision",
             text(snap),
         ];

@@ -4,7 +4,7 @@
 
 ## 1. 当前结论
 
-[QRY-04-04 开发验证](#locator-fragments)仅覆盖 Local CLI。历史 [LV01 实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+[QRY-04-04 开发验证](#locator-device)仅覆盖 Local CLI。历史 [LV01 实测](#lv01-macos-2026-12-25)，双平台验收受阻。
 
 | 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
 |---|---|---|---|---|
@@ -162,3 +162,15 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 退出 0，276 �
 [第 15 轮](#record-locator)同一 macOS Local 隔离条件和官方 App Server 版本，原命令 `cargo test -p macaron-cli --test projects cross_project::archived_sources -- --ignored --exact`，1 通过、0 失败。断源后分别按完整来源调用 read 和 turns，旧版 1 轮、新版 2 轮，摘要消息的索引均指向对应轮次。每次 items 只取一段，首轮长工具内容确实发生分段。各段的 recordIndex 与独立整版数组的当前位置一致，byteStart、byteEnd 与累计 UTF-8 字节数一致。仅末段推进记录序号，切换轮次不归零。重组后的每个 Item 与原事件相同，各轮无残段，逐版最终序号均等于 records 长度。继续保留错项目及撤权拒读。相对 main 生产新增 95 行、测试新增 180 行。模型交付、其他平台和正式验收缺口不变。
 
 pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，276 通过、0 失败、121 忽略，零执行目标同第 15 轮末次回归，提交前专项另 1 通过。pnpm check:repo 沿用第 15 轮遗留目录隔离。
+
+<a id="locator-device"></a>
+
+## 18. 2026-12-30 设备 UUID 大小写复验
+
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。独审第 1 轮指出 5575fae 按设备文本逐字比较。先只增加用例，按[第 15 轮](#record-locator)隔离条件运行 `cargo test -p macaron-cli --test archive record_locator`，0 通过、1 失败。预期授权读取退出 0，实测退出 1，未返回记录。修复后文档前树 e82e4d660caaccc190e6490bc90d7d4f8df3fb5d，只有设备按 UUID 解析比较，数据集和项目仍逐字匹配。
+
+沿用[第 17 轮](#locator-fragments)跨轮分段断言和正式验收缺口。相对 main 生产新增 97 行、测试 184 行，总计 281 行。测试超原分项估算 4 行，用于比对三命令大小写响应和正式配置分页读回，按已授权预算调整保留。
+
+修复后 record_locator 和 archived_sources 按第 15 轮原命令各 1 通过。预置两项目四版的 read、turns、items 将设备参数转为大写后完整 JSON 与原值相同，换成其他大写 UUID 三命令均退出 1 且无 data。正式配置用大写来源跨轮、跨页按索引重组并与整版比对，撤权后仍拒读。
+
+整合 #120 前 pnpm check:rust、pnpm build:rust 通过。三次默认 pnpm test:rust 在 archive 提前结束，各 2 忽略、1 个零执行目标，专项未执行。分别为 38 通过 1 失败（offline_media_boundaries）、23 通过 16 失败、30 通过 9 失败。除第二次 listing.rs:145 和 offline.rs:430 外均在 archive.rs:107 的备份提示断言失败。保留失败记录，按整合后代码重新验证。

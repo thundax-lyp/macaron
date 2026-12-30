@@ -1,6 +1,6 @@
 # 验收证据索引
 
-[QRY-04-04 跨轮与分段回查](QRY-04-VERIFICATION.md#locator-fragments) · TEST-28，macOS Local CLI 双项目、跨版本、错库和撤权开发验证。
+[QRY-04-04 来源设备与记录回查](QRY-04-VERIFICATION.md#locator-device) · TEST-28，macOS Local CLI 双项目、跨版本、错库和撤权开发验证。
 
 下列旧记录中的三段编号指[旧样本](../INDEX.md#历史场景)。从[现行分册](../INDEX.md)按旧样本追溯，不能凭同号推定通过。新增记录使用现行三级需求号，另列复用样本。当前结论见[逐项需求状态](../CURRENT-READINESS.md#逐项需求状态)，归档方式见[验证规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档)，新增记录使用[证据模板](TEMPLATE.md)。
 

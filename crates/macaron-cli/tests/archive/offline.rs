@@ -499,6 +499,9 @@ fn record_locator() {
             );
             let commands = ["thread read a", "thread turns a", "thread items a t"];
             let [read, turns, items] = commands.map(|cmd| h.run(&format!("{cmd} {locator}"), 0));
+            let upper = locator.replace(device, &device.to_ascii_uppercase());
+            let same = commands.map(|cmd| h.run(&format!("{cmd} {upper}"), 0));
+            assert_eq!(same.each_ref(), [&read, &turns, &items]);
             assert_eq!(turns, page);
             for v in [&read, &items] {
                 for key in ["datasetId", "projectId", "threadId"] {
@@ -533,7 +536,7 @@ fn record_locator() {
             };
             denied(&locator.replace(&format!("--dataset={dataset}"), "--dataset=wrong"));
             denied(&locator.replace(project, if project == "alpha" { "beta" } else { "alpha" }));
-            denied(&locator.replace(device, &Uuid::new_v4().to_string()));
+            denied(&locator.replace(device, &Uuid::new_v4().to_string().to_ascii_uppercase()));
             denied(&locator.replace(&format!("--revision {id}"), &format!("--revision {other}")));
             configure("b");
             denied(&locator);

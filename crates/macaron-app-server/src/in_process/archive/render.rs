@@ -27,7 +27,9 @@ pub(super) fn render(
     let matches = |key, expected: &str| req.options.get(key).is_none_or(|ids| ids == &[expected]);
     if !matches("dataset", dataset)
         || !matches("project", sync)
-        || !matches("from", &device.to_string())
+        || req.options.get("from").is_some_and(
+            |ids| !matches!(ids.as_slice(), [id] if Uuid::parse_str(id).ok() == Some(device)),
+        )
     {
         return None;
     }
