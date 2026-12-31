@@ -260,7 +260,7 @@ impl Group {
                 matches += 1;
             }
         }
-        if matches == 1 {
+        if matches < 2 {
             return Some(Ok(None));
         }
         Some(Self::observe(&store, &policy, &ids, Some(project))?.map(Some))

@@ -539,6 +539,13 @@ fn same_device_restore(project_first: bool) {
         &map,
     ];
     fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
+    if project_first {
+        for name in ["peer1", "peer2"] {
+            let (peer, _, _) = authorization::publish(&tmp.0.join(name), Some(&m.store));
+            let id = authorization::list(&peer)["device"].clone();
+            m.confirm(&["setup", "--authorize-device", text(&id)], "save");
+        }
+    }
     let before = files(&m.store);
     let group = ["restore", "--project", "default", "--map", &map];
     let first = if project_first {
