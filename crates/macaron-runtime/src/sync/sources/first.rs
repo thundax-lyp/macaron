@@ -222,7 +222,7 @@ impl Sync<'_> {
             r["data"]["baselineAdvanced"] = json!(false);
             Some(r)
         } else {
-            self.run_sync(platform, answers, connect, &mut record)
+            self.run_sync(platform, answers, &mut connect, &mut record, None)
         };
         if !record
             || answers
@@ -249,8 +249,9 @@ impl Sync<'_> {
         &self,
         platform: Platform,
         answers: &[(&str, &str)],
-        mut connect: impl FnMut(bool) -> Option<T>,
+        mut connect: &mut impl FnMut(bool) -> Option<T>,
         record: &mut bool,
+        part: Option<candidates::Group>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let home = (platform.files.lock)(self.home).ok()?;
@@ -288,9 +289,28 @@ impl Sync<'_> {
             describe(&mut r);
             r
         };
-        let group = if selected.len() > 1 {
+        let group = if let Some(g) = part {
+            if !g.matches_sources(&selected) {
+                return None;
+            }
+            g.current(platform, &dir)?;
+            Some(g.select(platform, &dir, answers)?)
+        } else if selected.len() > 1 {
             match candidates::Group::observe(&store, &policy, &selected, None) {
-                Some(Ok(g)) => Some(g),
+                Some(Ok(g)) if !g.parts.is_empty() => {
+                    if self.channel != "cli" || self.recover_thread.is_some() {
+                        return Some(pause("ambiguousSources"));
+                    }
+                    drop((store, repo, config, home));
+                    return g.dispatch(answers, |part, replies| {
+                        let mut started = false;
+                        let planning = part.planning;
+                        let r = self.run_sync(platform, replies, connect, &mut started, Some(part));
+                        *record |= started && !planning;
+                        r
+                    });
+                }
+                Some(Ok(g)) => Some(g.select(platform, &dir, answers)?),
                 Some(Err(mut r)) => {
                     describe(&mut r);
                     return Some(r);
@@ -300,6 +320,9 @@ impl Sync<'_> {
         } else {
             None
         };
+        if group.as_ref().is_some_and(|g| g.choice.is_some()) && self.channel != "cli" {
+            return Some(pause("ambiguousSources"));
+        }
         let prior = own(platform, &store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
@@ -344,16 +367,27 @@ impl Sync<'_> {
         let mut unverified = BTreeSet::new();
         let mut receive = vec![];
         let mut recover = None;
+        let mut member_count = 0;
         let mut counts = None;
         let mut tip = None;
-        let peer = if let Some(&id) = selected.first() {
+        let representative = match &group {
+            Some(g) => Some(g.version.device.parse::<Uuid>().ok()?),
+            None => selected.first().copied(),
+        };
+        let peer = if let Some(id) = representative {
             let d = branch(&store, &policy, id)?;
             let [c] = d.projects.as_slice() else {
                 return Some(pause("mappingRequired"));
             };
             tip = c.versions.last().cloned();
-            let (v, s) = archived(&store, &policy, id, c)?;
+            let (v, mut s) = archived(&store, &policy, id, c)?;
             if let Some(g) = &group {
+                if let Some(choice) = &g.choice {
+                    if let Some(prev) = &choice.original {
+                        c.versions.contains(prev).then_some(())?;
+                        prepared.insert(g.thread.clone()?, prev.clone());
+                    }
+                }
                 if g.version != v {
                     return None;
                 }
@@ -363,7 +397,7 @@ impl Sync<'_> {
                 return Some(pause("incompleteOrArchived"));
             }
             let current = observed(&data)?;
-            let Some(entries) = index(&store, &s) else {
+            let Some(mut entries) = index(&store, &s) else {
                 // Segment verification can fail on a missing blob before sync_images.
                 for m in &s.members {
                     if let Some(MediaIndex::V1(grants)) = m.original.as_ref().map(|o| &o.media) {
@@ -415,9 +449,17 @@ impl Sync<'_> {
                 (&v, &s),
                 &entries,
             );
+            member_count = s.members.len();
+            if let Some(thread) = group.as_ref().and_then(|g| g.thread.as_ref()) {
+                s.members.retain(|m| m.thread == *thread);
+                entries.retain(|(id, _)| id == thread);
+                if s.members.len() != 1 || entries.len() != 1 {
+                    return None;
+                }
+            }
             for (thread, seen) in entries {
                 if seen.masked {
-                    if answers.is_empty() {
+                    if answers.is_empty() && !group.as_ref().is_some_and(|g| g.planning) {
                         let _ = crate::config::recent::observe(
                             platform,
                             &dir,
@@ -718,8 +760,10 @@ impl Sync<'_> {
         }
         // Rejected confirmations and unverified handoffs must leave local state intact.
         let observe = || {
-            if let (Some(&source), Some((_, s)), Some(v)) =
-                (selected.first(), &check.peer, &check.tip)
+            if check.group.as_ref().is_some_and(|g| g.planning) {
+                return;
+            }
+            if let (Some(source), Some((_, s)), Some(v)) = (representative, &check.peer, &check.tip)
             {
                 let _ = crate::config::recent::observe(
                     platform,
@@ -727,13 +771,13 @@ impl Sync<'_> {
                     source,
                     &s.sync_id,
                     &v.snapshot,
-                    s.members.len(),
+                    member_count,
                     counts.clone(),
                 );
             }
         };
-        // Report the observed tip even when a verified same-version pair supplies the original.
-        if answers.is_empty() {
+        // A pending choice must not record its preview representative.
+        if answers.is_empty() && check.group.as_ref().is_none_or(|g| g.thread.is_none()) {
             observe();
         }
         let mut map = vec![];
@@ -784,6 +828,20 @@ impl Sync<'_> {
                     return None;
                 }
                 group.current(platform, &dir)?;
+                if let Some(c) = &group.choice {
+                    group.bound(self.source, &check.binding["project"])?;
+                    let target = json!(links.values().next()?);
+                    if c.saved.as_ref()?["target"] != target {
+                        return None;
+                    }
+                    if c.pending && group.planning {
+                        return Some(pause("pendingAdoption"));
+                    }
+                    c.save(platform, &group.version, &target)?;
+                    if c.pending {
+                        observe();
+                    }
+                }
                 let mut r = pause("received");
                 r["error"] = json!("已核实接收目标，多来源共同版本尚未建立。");
                 r["data"]["changed"] = json!(0);

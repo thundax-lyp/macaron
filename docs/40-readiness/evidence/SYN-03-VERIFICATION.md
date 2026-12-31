@@ -89,7 +89,150 @@
 
 ## SYN-03-02 首次选主
 
-每条分歧会话都有 choiceRequired，未执行用户选主后的写入。见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
+<a id="primary-choice"></a>
+
+### TEST-20 空白目标首次选主 2026-12-31
+
+[需求断言](../../10-requirements/REQ-SYNC.md#syn-03-02) · [分册状态](../READINESS-SYNC.md#syn-03-02) · [CLI 样本](../../../crates/macaron/tests/sync/candidates.rs) · [分叉核对](../../../crates/macaron-runtime/src/sync/sources/candidates/choice.rs) · [提交与读回](../../../crates/macaron-runtime/src/restore/project.rs)
+
+#### 被测版本和入口
+
+基线 a6a88c3d6162b057398e7e3fccfd55b4772ff23c。以 `git diff a6a88c3d HEAD -- crates | git hash-object --stdin` 定位 Rust 差异，摘要 930f01092e3af7c98390d0f72b4b23af2fb57037。生产新增 266 行，测试新增 151 行。macOS 26.5.1 arm64，pnpm 12.15.0，LA03_CODEX 指向官方 Codex 0.180.0 原生程序。临时 CODEX_HOME，每例独立宿主、配置和 Local 库。以项目绑定和相同逻辑会话构造四台设备的 A1、B1、D1、B1，使用不同设备密钥和快照。通过项目 Restore 加逐根映射、项目 Sync 的正式 CLI JSON 入口分别执行 primary_restore 和 primary_sync。
+
+| 断言 | 预期与独立读回 |
+| --- | --- |
+| 仅元数据不同、严格前缀、证据不足 | 逐一加入改项目名称的 B1、追加完整轮次的 B1、轮次中断的 Z1。两入口均暂停，无确认项，无目标创建回执，thread/list 无活动目标。 |
+| 选项身份与暂缓 | 每次待选响应恰有一个 primary，提供三版和 defer。通过两台 B 设备的 locations 识别 B1。暂缓前后递归核对配置与存储对象未变。序号 1 无效。 |
+| 复核 | 仅替换一份 B1 的设备引用为另一有效版本，或撤销 D1 授权，原 B1 决定均退出 1，无目标创建回执，thread/list 为空。撤权后的提交未改配置。 |
+| 采用与重试 | 重新授权后以新确认 ID 和固定选项值选择 B1。Restore 退出 0，Sync 已接收但未发布共同版本，退出 1。重启 CLI 后未再出现 primary，重放旧决定退出 1。Restore 经 verifyExisting 复核同一目标且 reused=true。Sync 逆序指定四台来源，目标 ID 相同且 changed=0。 |
+| 内容与数量 | 单个 primary 记录、单个 created 回执。thread/read 核实目标项目和续聊前空原生轮次。thread/resume 后追加 CONTINUE，通过合成模型请求读回 B1 恰好一次，无 A1 或 D1。thread/list 仅一条活动目标，thread/read 读回新增轮次。 |
+
+#### 开发过程与限制
+
+首轮 2 项中 Sync 通过，Restore 错拒重试复核。修正已采用目标与 created 回执比对，保留 verifyExisting。新增配置对照时误用只读平面目录的辅助函数，2 项均报 IsADirectory，改用递归 macaron_state 后 2 项通过。该轮仅验证 Local 单项目、单逻辑会话。多会话分别选主见[独审返修](#independent-primary)。侧支发布、跨平台与正式验收未验证。
+
+在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default`。首次 13 通过、2 失败，same_version_sync 与 single_source_with_unrelated_project 在 fixtures/machine.rs:71 启动 CLI 时遇到 Malformed Mach-o file。同目录仍有构建，未确认因果。构建结束后未改代码，原命令单独复跑退出 0，15 通过、0 失败、148 过滤，含本机及单来源回归。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 通过。默认回归 298 通过、0 失败、178 忽略，提交前搜索专项 1 通过。零测试目标为 macaron 主程序、macaron_web_server 库和六个文档测试目标。未运行 GitHub CI。
+
+#### 首次静态自审返修
+
+自审范围 a6a88c3d 至 ca27763343daa121b62e8d1446d478f823266f4b，首次未通过。三个问题分别为旧前缀阻断独立分叉、确认受默认源根影响、原生就绪后缺少采用回执不能恢复。按同一基线及摘要命令，返修后 Rust 差异 b2952c20c933e613008a01a9533525c50389661a，生产新增 367 行，测试新增 239 行。
+
+沿用上文隔离环境和命令，最终专项退出 0，17 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、180 忽略，零测试目标同上，提交前搜索专项 1 通过。新增 interrupted_primary_restore 与 interrupted_primary_sync，使用同一逻辑会话，故障限合成配置目录。
+
+| 断言 | 预期与独立读回 |
+| --- | --- |
+| 严格前缀与独立分叉共存 | 在 A1、D1 和两份 B1 上加入 B1 的完整后继。选项只含三条末端历史及暂缓，两个 B1 来源均不在可选位置。仅业务内容相同且共同部分轮次与记录一致才允许排除旧前缀。 |
+| 非默认版本的源根 | A 和 D 使用各自不同的源根，按设备 ID 排序避开首台，依据来源与根目录选择 A 或 D。Restore 使用原命令的绑定目标，Sync 反序列出五台来源。thread/read 读回同一目标项目，续聊请求仅包含所选分叉一次，另外两支均为零。 |
+| 原生就绪与采用回执之间中断 | CLI 保存选择意图后，在最终采用文件位置创建目录阻断写入，退出 1。移走空目录，确认 ready 存在。篡改合成 created 目标 ID 后拒绝恢复，无确认及采用记录。还原后启动新进程，未再询问 primary。Restore 复核既有目标，Sync 返回 changed=0。补记的 target 与唯一 created 一致。再次重启仍无选主询问，撤销后继来源授权后旧选择不得复用。thread/list 和续聊内容读回保持唯一。 |
+
+选择意图只含版本引用及来源范围和目标绑定摘要。缺少原生 ready 的不确定写入仍按原生恢复规则暂停。本次故障注入覆盖最终记录不可写，未在原生注入中途终止宿主。
+
+#### 跨入口重试与回执发布
+
+第二轮静态自审覆盖 a6a88c3d 至 bf1ec2c972c5c25963096b79d9c9fb980abd0ab9，原三项已补证，发现跨入口范围不一致和最终文件可能半写，未通过。返修采用实际同步项目 ID 核对来源版本，选主确认仍区分入口。选择意图与采用回执均在配置锁内先写同目录临时文件，完整同步并确认目标不存在后，使用现有 publish_record 发布并读回。
+
+同一基线和摘要命令，Rust 差异 cac89a22a8c8ebe1c7eb4c51989117bc3a96cb50。累计生产新增 377 行、测试新增 273 行。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过，默认回归 298 通过、0 失败、180 忽略，零测试目标同上，另有提交前搜索专项 1 通过。沿用上文环境及专项命令，退出 0，17 通过、0 失败、148 过滤。
+
+- 四个选主用例分别在同入口重试后切换入口。Restore 转 Sync 读回 changed=0，Sync 转 Restore 确认 verifyExisting 后读回 reused=true。两向都没有 primary 询问，目标 ID 和采用记录不变，created 仍只有一份。最后续聊仅带入原选内容一次。
+- 两个中断用例在阻断发布后读回完整临时记录，核实目标与 created 相同，再截断临时记录模拟中途停止。重新执行忽略未发布记录，依据原意图及原生就绪证据完成补记。模拟只改测试配置，不操作原生会话文件。
+
+#### 确认前目标变化
+
+第三轮静态自审覆盖 a6a88c3d 至 b601649d7fd12da8de4d5ccabde4812871892dd6，跨入口和回执发布已补证，尚缺提示后目标新增会话的实测。仅补测试和文档。沿用同一基线、摘要命令、环境和专项命令。Rust 差异 6b0473f1f445143b7820072522adfd23b3c94296，累计生产新增 377 行、测试新增 337 行。
+
+changed_target_restore 与 changed_target_sync 在收到 primary 后，通过官方 thread/start 和合成轮次占用原空项目，原 B1 答复均退出 1、success=false，无确认项。前后分别通过 thread/list 核实活动列表仅原目标、归档列表为空且均无下一页。thread/read 读回 SCOPE_TEST，完整轮次逐项相同。逐文件对照配置和 Local 库不变，未出现 intent、created、ready 或采用记录。
+
+专项 19 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、182 忽略，零测试目标同上，提交前搜索专项另 1 通过。正式验收状态不变。
+
+<a id="independent-primary"></a>
+
+#### TEST-20 同项目多会话独立决定 2026-12-31
+
+首审版本 7b3d8523207bbab167d8d95b5f4d1345a85103d2 已通过单会话补证静态复审。独审指出项目级单成员限制会阻断其他会话，原「已实现」缺多会话依据。返修后以逻辑会话 ID 关联候选、确认和接收动作，写前逐项复核。分册按以下两入口实测登记，正式验收未判定。
+
+仍以 a6a88c3d 为共同祖先，沿用本节环境、Rust 差异摘要命令和专项命令。差异 fb60528309ffcf57ee21d4e75e2f3e6bf40c3aad。原估算生产 540 行、测试 450 行，实际新增 586 和 537 行，分别多 46 和 87 行，合计 1123 行，偏差 133 行。偏差来自分项计划、逐项复核、跨会话误答保护和独立读回。
+
+| 样本及入口 | 预期与实测 |
+| --- | --- |
+| independent_restore、independent_sync | 两来源同项目，T1 含 A1 与 B1，T2 均为 COMMON。按 threadId 识别一项选主和一项普通恢复。仅暂缓 T1 后配置不变。同时暂缓 T1 并确认 T2 后只产生一个 created，T1 无目标。再为 T1 选择非默认来源，目标与 T2 不同，created 增至两份。 |
+| two_choices_restore、two_choices_sync | 两会话各有两条分叉。将第一项选项值用于第二项，整组拒绝，配置与回执不变。分别对 T2、T1 提交不同来源的决定，得到两个独立目标。 |
+| 重启与内容 | 四例重启 CLI 后无 primary。Sync 直接读回两目标，Restore 分别确认复核，两个 ID 均与首次接收相同，仍只有两份创建回执。分别通过 thread/read 核对项目、thread/resume 续聊，合成请求中各自选中内容仅一次，其他三种内容均未带入。thread/list 返回两条活动会话，无下一页。 |
+
+专项退出 0，23 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、186 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+#### 同批根映射与终端结果复验
+
+静态复审 7b3d8523 至 c6e60222f6d147c5de299546f407593614cc2f31，独审提出的分项接收和状态依据已有补证。复审发现同批首项保存映射后，后一项的确认可能过期，另有 Sync 终端遗漏逐项结果。返修在分项确认中对照完整映射记录。已绑定同一目标、相同根对应关系和相同映射标识时无需批准重复写入。不同的旧映射仍参与确认。Sync 人读输出增加逐项结果。
+
+沿用本节环境、命令及共同祖先 a6a88c3d，Rust 差异 ac37c06a48b16b16c1f8502145223f08835d6658。该轮生产新增 618 行、测试新增 596 行，分别比原估算多 78 和 146 行，合计 1214 行，偏差 224 行。
+
+- together_restore、together_sync 各用两个空项目，分别固定分叉项排序在同版项之前或之后。同批选择默认代表来源分叉和确认同版项，两项使用相同的来源映射。两种顺序均读回两个目标，重试未再询问选主，逐条续聊仅带入各自原文，活动会话两条。
+- independent_sync 通过非 JSON 命令同时暂缓分叉项并确认同版项，退出 1。stdout 中按逻辑 ID 读回两行，分别为 deferred 和 prepared=true 且含目标 ID，随后通过重启和原生读回核对。独立执行包含上述两项和两项 independent 用例的专项，4 通过、0 失败、169 过滤。
+
+完整专项退出 0，25 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、188 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+静态复审 c6e60222 至 1eae707895ae899fba10a7d29a6810a6e7b0f95b，发现单根简写映射仅在分叉项补全来源根，同批同版项仍可能确认失效。返修后逐项根据唯一源根补全简写，显式映射仍检查来源。沿用本节环境、命令和基线，Rust 差异 4dd707405879796cd0e1e8aeb026677ad25674fb。新增 together_shorthand_restore 使用 --map 项目ID=目标目录，在两种排序下均接收两项并重试读回相同目标，续聊内容与列表检查同上。专项 26 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、189 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+#### 整合 main 后复验
+
+分支 6b03e8906e039e03c7b94a3b12c8e6f76860cf00 整合 main c5138113ce1acb02dd9a37d1a7534f20754fea95。解决 Sync 来源观察冲突时保留实际选中的设备和最新快照，先按完整清单统计，再按逻辑会话限定接收。等待选主时不记录默认代表。按 `git diff c5138113 HEAD -- crates | git hash-object --stdin` 定位整合后的 Rust 差异，摘要 e7e308781537c2fd66eb007e54cc0231b84cda1d。生产新增 630 行、测试新增 607 行，分别比派单估算多 90 和 157 行，总计 1237 行，偏差 247 行。新增覆盖多会话独立决定、映射顺序、终端读回和基线统计整合。
+
+沿用隔离环境，在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default initial::status_mixed_coordination initial::initial_masked_and_revoked initial::initial_pairs initial::offline_status`，30 通过、0 失败、148 过滤。前述 26 项均复验，另含单来源混合状态、遮盖和撤权、相邻版本及离线状态。100 会话样本读回 80 已同步、20 仅查询，补原文后 80 已同步、20 待核实，未推进基线。该状态对照不代表多来源已经发布共同版本。
+
+pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+#### 项目预览和多来源状态读回
+
+静态复审 c5138113 至 d7fd3815cbb871900cdc28c28408f33571978346，简写映射已有补证，项目预览字段丢失且缺多来源状态读回。修复后同基线差异 aa0d9f7dd0abfd1f48d5ec56298bfee69d8e4e3e。首次编译因 paused 可见性不足报 E0616，未执行测试。修正后 independent 两例通过，过滤 176 项。沿用整合复验命令去掉 initial::status_mixed_coordination，29 通过、0 失败、149 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+- Restore 缺映射时 dry-run 返回 mappingRequired=true。补齐后核实 preview=true、一个项目、两条会话、来源设备及快照、映射及目标根。仅有一个可执行动作，另一项明确列出两个候选和 choiceRequired，无确认项且配置不变。
+- Sync 预览及仅暂缓后 status --offline 无来源范围和版本。T2 接收后读回默认代表设备及其快照，T1 选择另一来源后读回实际设备及快照，重启重试后保持。每次观察总数均为 2、待核实 2、已同步未知。独立读回共同版本记录始终为空。
+
+#### 来源分页整合后复验
+
+d90f18e836cff911a517013c1504270164d1a68e 整合 main 39ef7fdccd1829172fba3f36b3bd58df395e4a8f，保留完整来源清单数量和成员分页。以 `git diff 39ef7fdc HEAD -- crates | git hash-object --stdin` 定位差异 cf3458b3a7e3a75557d07461e817a9cc02695a45。生产新增 676 行、测试新增 661 行，分别比原估算多 136 和 211 行，总计 1337 行，偏差 347 行，含两轮主线整合、预览和统计补证。
+
+同一环境在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=2 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default initial::initial_masked_and_revoked initial::initial_pairs initial::offline_status`。首轮 28 通过、1 失败，interrupted_primary_sync 补记采用回执后来源状态仍为 unknown。补记成功后更新对应来源观察，原命令复跑 29 通过、0 失败、149 过滤。T2 独立接收、T1 改选另一设备及重试后，status --offline --limit 17 逐页读回两个逻辑 ID，均为 unverified，逐字段复算与汇总一致。中断恢复后同样按单成员清单读回，来源状态为 stale。未复跑单来源百会话样本。
+
+pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+#### 逐会话重试与创建边界
+
+dd08a0d2 自审指出项目级快照换版会阻断已采用项，登记前中断也无法继续。沿用上节 macOS CLI 隔离环境、构建和 projects 命令。相对 39ef7fdc 的 crates 差异摘要为 71a31d81dcd6e3d30b1b8016042a3384f24b3887。仅记录版本、证明摘要和绑定，不持久化原始内容。
+
+- independent_restore 与 independent_sync 在选中来源连续发布两版。只改 T2 后，Restore 确认复核、Sync 重启复核均读回 T1 原目标。再改 T1 时不返回原目标或该项确认。created 保持两条，RPC 分别续聊核对内容，thread/list 仅两项。提交前仍绑定完整预览。
+- interrupted_primary_restore 与 interrupted_primary_sync 在选择意图后阻断私有范围记录，独立读回未创建。移除障碍后仅确认恢复。原生创建后暂移 ready，再启动无确认且未补记采用，放回后继续核对错误目标、就绪后恢复、唯一目标与续聊内容。未模拟原生服务在创建调用内崩溃。
+- 增补故障注入前定向 4 通过。直接预置 restore 范围记录的三轮各 2 失败，已有登记保护使选择无法提交。改为登记前私有暂存。重写 ready 后复核两项失败，改为原文件移出再放回以保留权限。最终中断专项 2 通过、0 失败、176 过滤。首轮 cargo check 的字段可见性错误已修正。
+
+最终按上节原命令专项 29 通过、0 失败、149 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 300 通过、0 失败、193 忽略，预提交专项 1 通过，零测试仍为 macaron 主程序、macaron_web_server 库及六组文档测试。累计生产新增 749 行、测试新增 794 行，对照 540 和 450 的估算分别增加 209 和 344 行，总计 1543 行，增加 553 行。偏差来自按会话独立决定、恢复链路、主线整合及正反例。
+
+40c375b 整合 main cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85 后，以 `git diff cd9c3abf HEAD -- crates | git hash-object --stdin` 核对差异仍为 71a31d81dcd6e3d30b1b8016042a3384f24b3887。相同命令复验专项 29 通过、0 失败、150 过滤，默认 301 通过、0 失败、194 忽略，零测试目标同上，预提交专项 1 通过，check:rust、build:rust、test:rust、check:repo 通过。
+
+#### 登记前换版与截断恢复
+
+ffa85d0 静态自审后整合 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130。`git diff e3d75f54 HEAD -- crates | git hash-object --stdin` 为 fccc32b7314eb332139456ded58a500691ea644b。累计生产新增 773 行、测试新增 827 行，较估算分别多 233 和 377 行，共 1600 行，偏差 610 行。本轮增量限登记前意图与私有范围的原子发布、双入口反例。
+
+沿用上节环境，在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates::interrupted_primary`。两入口均先阻断私有范围记录，保留意图。替换非代表来源为有效异版，原恢复确认与原选主确认均不能创建，RPC 列表为空。重新预览要求选主，显式重选后在登记前保留截断的私有范围记录。重启仅需确认恢复。缺 ready 时不再次创建，恢复后核对唯一 created、原生目标、续聊内容及跨入口重放。首轮误读范围暂存文件，0 通过、2 失败。按采用回执路径定位暂存文件并提前检查私有路径后，2 通过、0 失败、179 过滤。未开放对登记损坏或原生创建结果未知的自动重试。
+
+按上节同一组回归命令复验，专项 29 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、195 忽略，预提交专项 1 通过，零测试仍为 macaron 主程序、macaron_web_server 库及六组文档测试。
+
+#### 多项 Sync 校验后补记
+
+独审复审指出 c986a8c 的分项计划可能提前写入。以 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130 为基线，`git diff e3d75f54 HEAD -- crates | git hash-object --stdin` 为 310708afbf98017943fec74810b10dd59fa9f7ea。累计生产新增 793 行、测试新增 928 行，合计 1721 行，比原估算多 731 行，本轮增加分项只读隔离及组合场景读回。
+
+沿用本节 macOS CLI 隔离环境，crates 下执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates::pending_adoption_sync`。T1 已有 ready，移走采用回执，T2 待选。将 T2 答复分别与未知 ID、已消费的 T1 答复合并提交。两次均退出 1，未补记。前后递归比对配置文件摘要及测试存储文件字节，离线状态除查询时间 checkedAt 外一致，含来源观察时间、版本及范围。逐次核对唯一 created、RPC thread/read 的目标 ID 对应零轮内容。无参数 Sync 重试两次，只补记一次，采用回执字节和修改时间稳定，T1 返回 unchangedVerified 且仅 T2 待定。确认 T2 后逐项复核，分别续聊核对 A1 与 COMMON，thread/list 读回两项。
+
+前两轮各 1 失败。零轮目标未出现在 thread/list，改用创建回执与直接 RPC 读回并保留续聊后枚举。第二轮离线查询时间自然变化，排除该字段后 1 通过、0 失败、181 过滤。
+
+上节原命令并发 2 回归首轮 29 通过、1 失败、152 过滤。interrupted_primary_sync 中换版样本和 A1 合并，随机设备顺序导致固定来源不一定为首个位置。中断样本的换版内容改用独立 ALT，续聊增加排除 ALT 的断言。原并发复跑 30 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、196 忽略，预提交专项 1 通过，零测试目标同上。
+
+16e3c0cb 整合 main 122e4e90ecfb910a384a86881b1fbe0f20f36fb5，按 `git diff 122e4e90 HEAD -- crates | git hash-object --stdin` 核实摘要仍为 310708afbf98017943fec74810b10dd59fa9f7ea。沿用上述命令及隔离环境，专项 30 通过、0 失败、152 过滤，默认 302 通过、0 失败、196 忽略，零测试目标同上，预提交专项 1 通过，check:rust、build:rust、test:rust、check:repo 通过。
+
+当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
+
+历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
 
 <a id="evidence-syn-03-03"></a>
 

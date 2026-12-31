@@ -1278,7 +1278,7 @@ fn sync_title_pending_local() {
     incremental::incremental("local_name");
 }
 
-fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
+pub(super) fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
     use macaron_runtime::{identity::Device, storage::ObjectStore};
     let path = config(m).join("identity");
     let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
