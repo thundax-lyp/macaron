@@ -557,14 +557,19 @@ fn missing_companion() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_restore() {
-    same_version(false)
+    same_version(false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_sync() {
-    same_version(true)
+    same_version(true, false)
 }
-fn same_version(sync: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn single_source_with_unrelated_project() {
+    same_version(false, true)
+}
+fn same_version(sync: bool, single: bool) {
     let tmp = Temp(rpc_temp());
     let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
     drop(s);
@@ -665,7 +670,9 @@ fn same_version(sync: bool) {
                 &serde_json::to_vec(&marker).unwrap(),
             )
             .unwrap();
-        copy_objects(&branch, &a.store);
+        if !single || i == 0 || i == 4 {
+            copy_objects(&branch, &a.store);
+        }
         ids.push(d.source().id().to_string());
     }
     let authorize = |i: usize| {
@@ -680,6 +687,31 @@ fn same_version(sync: bool) {
     } else {
         vec!["restore", "--project", &x, "--map", &x, root, root]
     };
+    if single {
+        let mut host = a.start();
+        let existing = scope::add(&mut host, 10, &a.root, &p);
+        drop(host);
+        authorize(0);
+        authorize(4);
+        let result = a.confirm(&cmd, "restore");
+        let target = &result["results"][0]["targetThreadId"];
+        assert!(target.is_string() && *target != existing);
+        let mut host = a.start();
+        for id in [&existing, target] {
+            let row = rpc(
+                &mut host,
+                50,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            assert_eq!(row["thread"]["projectId"], p);
+            assert_eq!(
+                row["thread"]["turns"].as_array().unwrap().is_empty(),
+                id == target
+            );
+        }
+        return;
+    }
     let read = || {
         let mut host = a.start();
         let page = rpc(

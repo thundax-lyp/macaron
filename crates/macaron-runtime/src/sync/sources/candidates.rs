@@ -251,6 +251,18 @@ impl Group {
         if ids.len() < 2 {
             return Some(Ok(None));
         }
+        // Leave single-source Restore (including nonempty targets) intact.
+        // Its own discovery must still resolve exactly one catalog.
+        let mut matches = 0;
+        for &id in &ids {
+            let directory = branch(&store, &policy, id)?;
+            if directory.projects.iter().any(|c| c.sync_id == project) {
+                matches += 1;
+            }
+        }
+        if matches == 1 {
+            return Some(Ok(None));
+        }
         Some(Self::observe(&store, &policy, &ids, Some(project))?.map(Some))
     }
 
@@ -312,7 +324,8 @@ impl Group {
         {
             return None;
         }
-        if plan.incomplete
+        if versions.len() < 2
+            || plan.incomplete
             || plan.projects.len() != 1
             || plan.projects.values().any(|rows| {
                 rows.is_empty()

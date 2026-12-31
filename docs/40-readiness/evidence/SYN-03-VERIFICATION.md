@@ -16,7 +16,7 @@
 
 - 基线 `d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28`，首轮被测差异 `git diff d4d8e2f4 HEAD -- crates | git hash-object --stdin` 为 `09c0f6f78202fd01350d0a15736ed2d082872919`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序设置为 LA03_CODEX。临时 CODEX_HOME，每例单独的合成宿主、配置和 Local 库。
 - 通过 project/create 绑定空项目。使用不同设备和比较键发布相同逻辑会话的两份 B1 和一份 A1，原文各含一轮用户和助手消息。另为非代表设备生成可独立核实的 A1 引用。复用预览判同依据，逐成员核实原文、媒体、项目业务字段、会话信息及记录引用，检查每个来源都覆盖同一组成员。只在判同之后选取稳定位置执行原有恢复确认。
-- 返修后生产新增 220/290 行，测试新增 281/320 行，合计 501/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
+- PR 返修后生产新增 233/290 行，测试新增 313/320 行，合计 546/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
 
 #### 断言与独立读回
 
@@ -37,8 +37,14 @@
 #### 自审返修与最终复验
 
 - 首轮静态自审范围为上述基线到 `1d1bb0d82f228094d30ce266ee36306e3e3ebba6` 全部差异。发现 P1，获准设备仅持有其他项目时会阻断单项目 Restore。现仍固定全部参与设备的引用版本与目录摘要，仅将实际持有目标项目的设备计入覆盖数。缺失或无法核实的设备引用仍停止。
-- 最终被测差异按同一命令计算为 `4e533837c5d1cd06fb646d23cdb27e4cc4e0fdc0`。同一环境运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred`，9 通过、0 失败、151 过滤。复验上表全部断言，Restore 正例增加一台仅持有其他项目的获准设备，目标预览仍为两处来源且无第三台标识，首次引入、重试及续聊均只读回同一个目标。百会话单来源仅计首轮结果。
+- 建 PR 前被测差异按同一命令计算为 `4e533837c5d1cd06fb646d23cdb27e4cc4e0fdc0`。同一环境运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred`，9 通过、0 失败、151 过滤。复验上表全部断言，Restore 正例增加一台仅持有其他项目的获准设备，目标预览仍为两处来源且无第三台标识，首次引入、重试及续聊均只读回同一个目标。百会话单来源仅计首轮结果。
 - pnpm check:rust、pnpm build:rust、pnpm test:rust 复跑均通过，298 通过、0 失败、175 忽略、8 个零测试目标及提交前专项 1 通过。未执行正式验收。
+
+#### PR 147 单来源回归复验
+
+- [P2 意见](https://github.com/thundax-lyp/macaron/pull/147#discussion_r5106887739) 对应 9f82e473。目标项目仅有一个来源时，其他获准设备不应触发空白目标限制。现按核实后的项目来源数进入聚合，单来源沿用原有发现和恢复流程。
+- 同一基线与环境，最终 Rust 差异摘要 `d412bb2789a50e48f7b5e659fa75e762f15551cb`。复跑上节跳过 project_hundred 的定向命令，10 通过、0 失败、151 过滤。新增 single_source_with_unrelated_project，绑定目标已有独立会话，授权设备分别只持有 P、Q。默认 Restore P 确认退出 0，重启官方宿主后 thread/read 分别读回原会话与新目标，ID 不同且项目一致，原会话有历史轮次，新目标处于零轮交接状态。前述多来源正反例均通过。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，298 通过、0 失败、176 忽略、8 个零测试目标，另有提交前专项 1 通过。正式验收仍未执行。
 
 <a id="开发验证"></a>
 ### 开发验证 2026-12-29

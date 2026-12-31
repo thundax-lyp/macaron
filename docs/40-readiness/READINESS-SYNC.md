@@ -56,7 +56,7 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="syn-03-01"></a>[SYN-03-01](../10-requirements/REQ-SYNC.md#syn-03-01) 合并同版候选 | 正常 | 已实现 | 已有实测 | CLI | [Local 按目标项目判同，复核全部来源后首次接收](../../crates/macaron-runtime/src/sync/sources/candidates.rs) | [TEST-20](#test-20) | [合并同版候选](evidence/SYN-03-VERIFICATION.md#evidence-syn-03-01) | — |
+| <a id="syn-03-01"></a>[SYN-03-01](../10-requirements/REQ-SYNC.md#syn-03-01) 合并同版候选 | 正常 | 已实现 | 已有实测 | CLI | [Local 按项目来源数区分单来源恢复与多来源同版接收](../../crates/macaron-runtime/src/sync/sources/candidates.rs) | [TEST-20](#test-20) | [合并同版候选](evidence/SYN-03-VERIFICATION.md#evidence-syn-03-01) | — |
 | <a id="syn-03-02"></a>[SYN-03-02](../10-requirements/REQ-SYNC.md#syn-03-02) 首次选主 | 正常 | 部分实现 | 已有实测 | CLI | [提供候选预览，缺完整选主与暂缓交接](../../crates/macaron-runtime/src/sync/sources/candidates.rs) | [TEST-20](#test-20) | [首次选主](evidence/SYN-03-VERIFICATION.md#evidence-syn-03-02) | — |
 | <a id="syn-03-03"></a>[SYN-03-03](../10-requirements/REQ-SYNC.md#syn-03-03) 多来源集合 | 正常 | 已确认部分路径 | 已有实测 | RPC | [按获准分支汇总预览](../../crates/macaron-runtime/src/sync/sources/candidates.rs) | [TEST-17](#test-17) | [多来源集合](evidence/SYN-03-VERIFICATION.md#evidence-syn-03-03) | — |
 | <a id="syn-03-04"></a>[SYN-03-04](../10-requirements/REQ-SYNC.md#syn-03-04) 候选来源追溯 | 正常 | 已确认部分路径 | 已有实测 | RPC | [候选版本与来源集合](../../crates/macaron-runtime/src/sync/sources/candidates.rs) | [TEST-20](#test-20) | [候选来源追溯](evidence/SYN-03-VERIFICATION.md#evidence-syn-03-04) | — |
