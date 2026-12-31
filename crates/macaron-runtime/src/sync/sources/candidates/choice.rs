@@ -62,6 +62,15 @@ pub(crate) struct Choice {
     path: PathBuf,
 }
 
+// Both entry points hold the configuration directory lock. Only publish
+// fully synced JSON, never replace a receipt encountered under the lock.
+fn publish(platform: Platform, path: &Path, value: &Value) -> Option<()> {
+    let stage = path.with_extension(format!("{}.stage", Uuid::new_v4()));
+    restore::persist(platform, &stage, value)?;
+    (platform.files.absent)(path).ok()?.then_some(())?;
+    (platform.files.publish_record)(&stage, path).ok()?;
+    ((platform.files.read_setup)(path).ok()?.eq(value)).then_some(())
+}
 impl Choice {
     pub(super) fn build(store: &Local, plan: &Candidates, pins: &[Pin]) -> Option<Self> {
         let (project, rows) = plan.projects.first_key_value()?;
@@ -146,7 +155,7 @@ impl Choice {
                 return Some(());
             }
         }
-        restore::persist(
+        publish(
             platform,
             &self.path,
             &json!({"version":version,"target":target}),
@@ -160,7 +169,7 @@ impl Group {
             return Some(());
         };
         let intent = json!({"version":self.version,"scope":restore::digest(self.pin.clone()),"binding":restore::digest(json!([host,project]))});
-        restore::persist(platform, &c.path.with_extension("intent"), &intent)
+        publish(platform, &c.path.with_extension("intent"), &intent)
     }
     pub(crate) fn bound(&self, host: &Path, project: &Value) -> Option<()> {
         if let Some(saved) = self.choice.as_ref().and_then(|c| c.saved.as_ref()) {

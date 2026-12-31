@@ -960,6 +960,14 @@ fn same_version(sync: bool, single: bool, choose: bool, mixed: bool) {
         fs::create_dir(&path).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(1));
         fs::remove_dir(path).unwrap();
+        let stage = record("stage").unwrap();
+        let staged: Value = serde_json::from_slice(&fs::read(&stage).unwrap()).unwrap();
+        assert_eq!(
+            staged["target"],
+            serde_json::from_slice::<Value>(&fs::read(record("created").unwrap()).unwrap())
+                .unwrap()
+        );
+        fs::write(stage, b"{").unwrap();
         assert!(record("ready").is_some());
         let created = record("created").unwrap();
         let target = fs::read(&created).unwrap();
@@ -1022,6 +1030,35 @@ fn same_version(sync: bool, single: bool, choose: bool, mixed: bool) {
     if choose {
         let saved: Value = serde_json::from_slice(&fs::read(primary()).unwrap()).unwrap();
         assert_eq!(saved["target"], *id);
+        let other = if sync {
+            vec!["restore", "--project", &x, "--map", &x, root, root]
+        } else {
+            vec!["sync", "--project", &local]
+        };
+        let cross = a.run(&other, 1);
+        assert!(!cross.to_string().contains("\"primary\""));
+        let checked = if sync {
+            assert_eq!(cross["results"][0]["decision"], "verifyExisting", "{cross}");
+            let result = a.run(
+                &[
+                    other.as_slice(),
+                    &["--confirm", &answer(&cross, 0, "restore")],
+                ]
+                .concat(),
+                0,
+            );
+            assert_eq!(result["results"][0]["reused"], true);
+            result
+        } else {
+            assert_eq!(cross["data"]["changed"], 0, "{cross}");
+            cross
+        };
+        assert_eq!(checked["results"][0]["targetThreadId"], *id);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(primary()).unwrap()).unwrap(),
+            saved
+        );
+        verify();
         if mixed {
             let again = a.run(&cmd, 1);
             assert!(!again.to_string().contains("\"primary\""));

@@ -357,7 +357,7 @@ impl Group {
             ids: ids.clone(),
             project: project.map(str::to_owned),
             version: versions.first()?.0.clone(),
-            pin: json!([policy.version, observed, versions, project]),
+            pin: json!([policy.version, observed, versions, pins.first()?.1.sync_id]),
         }))
     }
 
