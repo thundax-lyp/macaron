@@ -8,9 +8,12 @@
 
 | 工程路径                                            | 包名或用途             | 开发语言与运行环境   | 职责                                                                                                              |
 | --------------------------------------------------- | ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `crates/macaron-core/`                              | `macaron-core`         | Rust                 | 编排备份、恢复、同步和查询，执行领域规则，管理归档并适配 Codex 和存储后端                    |
-| `crates/macaron-cli/`                               | `macaron-cli`          | Rust                 | 生成可执行文件 `macaron`，解析参数，调用进程内 Sync App Server，输出文本或版本化 JSON，管理退出状态并按需启动服务 |
-| `crates/macaron-app-server/`                        | `macaron-app-server`   | Rust                 | 提供进程内应用接口与 JSON-RPC，统一管理授权、配置、任务和进度通知，调用 Core                                      |
+| `crates/macaron/` | `macaron` | Rust | 生成唯一产品二进制，装配适配器，按需启动服务及凭证交接 |
+| `crates/macaron-core/` | `macaron-core` | Rust | 定义领域事实、判断规则和外部能力契约 |
+| `crates/macaron-runtime/` | `macaron-runtime` | Rust | 编排备份、恢复、同步与查询，执行授权复核及失败处理 |
+| `crates/macaron-adapters/` | `macaron-adapters` | Rust | 实现 Core 定义的外部能力，负责原生协议和宿主接入 |
+| `crates/macaron-cli/`                               | `macaron-cli`          | Rust                 | 解析参数，调用进程内 Sync App Server，输出文本或版本化 JSON，管理退出状态 |
+| `crates/macaron-app-server/`                        | `macaron-app-server`   | Rust                 | 提供进程内应用接口与 JSON-RPC，统一管理授权、配置、任务和进度通知，调用 Runtime                                      |
 | `crates/macaron-web-server/`                        | `macaron-web-server`   | Rust                 | 向浏览器提供 Web API，托管页面与临时配置向导，校验访问权限并调用应用服务                                          |
 | `packages/macaron/`                                 | `macaron`              | TypeScript、Node.js  | 定位并启动原生程序，不实现命令解析或同步逻辑                                                                      |
 | `packages/macaron-desktop/`                         | `macaron-desktop`      | TypeScript、Electron | 在同一应用内维护桌面页面、IPC 桥接和主进程服务，负责系统集成及自有服务进程管理                                    |
@@ -21,26 +24,26 @@
 | `scripts/`                                          | 工程自动化             | Shell、Node.js ESM   | 按 build、checks、tests、deploy 分别组织构建、检查、测试与交付脚本                                                |
 | `docs/`                                             | 工程文档               | Markdown             | 维护需求、设计、架构、数据模型及测试与验收方案                                                                    |
 
-### Core 内部布局
+### Rust 模块布局
 
-[Core](../../crates/macaron-core/src/lib.rs) 保持单一 Rust crate，按业务用例和领域能力组织。应用服务编排执行步骤，领域模型与领域服务决定允许的操作，仓储负责持久化。模块边界按职责划分，无需为每层建立独立 crate 或通用服务基类。
+[Core](../../crates/macaron-core/src/lib.rs) 定义规则与接口。[Runtime](../../crates/macaron-runtime/src/lib.rs) 和 [Adapters](../../crates/macaron-adapters/src/lib.rs) 各自只依赖 Core，生产代码只有 [macaron](../../crates/macaron/src/main.rs) 引用具体 Adapters。App Server 依赖 Core 和 Runtime。CLI 与 Web Server 分别只依赖 App Server。以上限制指工作区内的生产依赖。
 
-- **用例。** [backup](../../crates/macaron-core/src/backup/mod.rs) 准备、确认和提交备份，[restore](../../crates/macaron-core/src/restore/mod.rs) 规划恢复并验证原生写入，[sync](../../crates/macaron-core/src/sync/mod.rs) 协调来源与版本决策，[query](../../crates/macaron-core/src/query/mod.rs) 负责授权历史的离线阅读、搜索和分页。用例复用领域规则和读写能力，不能以调用另一个入口命令代替授权复核。
+- **用例。** [backup](../../crates/macaron-runtime/src/backup/mod.rs) 准备、确认和提交备份，[restore](../../crates/macaron-runtime/src/restore/mod.rs) 规划恢复并验证原生写入，[sync](../../crates/macaron-runtime/src/sync/mod.rs) 协调来源与版本决策，[query](../../crates/macaron-runtime/src/query/mod.rs) 负责授权历史的离线阅读、搜索和分页。用例复用领域规则和读写能力，不能以调用另一个入口命令代替授权复核。
 - **领域。** `project/` 管理项目元数据与绑定，`session/` 校验会话轮次与继承信息，`snapshot/` 定义快照成员、版本、分段与表示一致性。同步判断与偏好合并放在 `sync/`，附件和内容保护规则分别放在 `media/` 和 `protection/`。
-- **归档与存储。** [repository](../../crates/macaron-core/src/repository/mod.rs) 按设备引用定位项目版本，读取清单、校验发布凭据并执行条件发布。[storage](../../crates/macaron-core/src/storage/mod.rs) 提供对象与引用操作，封装 Local、Git、S3 的后端差异。存储成功本身不授予读取或恢复权限。
-- **本机与原生接入。** `provider/` 接入官方 Codex App Server，`config/` 管理配置和设备身份，`credential/` 管理凭证，`journal/` 记录操作意图与发布事实。
+- **归档与存储。** [repository](../../crates/macaron-runtime/src/repository/mod.rs) 按设备引用定位项目版本，读取清单、校验发布凭据并执行条件发布。[Core](../../crates/macaron-core/src/storage.rs) 定义对象、引用与仓库探测规则。[Adapters](../../crates/macaron-adapters/src/storage/mod.rs) 实现 Local、Git、S3、文件锁和目录扫描。Runtime 在取得授权后打开仓库，远端发布前重新核对引用。存储成功本身不授予读取或恢复权限。
+- **本机与原生接入。** Adapters 负责官方 Codex App Server 协议、系统凭证和日志落盘。Runtime 管理配置、设备身份、凭证维护和日志状态转换。
 
 ## 依赖与职责
 
-本机执行、存储后端和操作系统是三个独立维度。本机启动的 Codex App Server 通过 Provider 和 Transport 访问，Local 是 ObjectStore 的文件系统后端。切换存储不改变进程平台。核心按编译目标选择 Windows、macOS 或 Linux 适配实现，后两者共享 Unix 行为，文件系统与 ACL 差异留在对应平台模块。业务层统一处理授权、恢复计划、写入权和未知结果。见[本机平台接口](../30-designs/DESIGN.md#本机平台接口)。
+本机执行、存储后端和操作系统是三个独立维度。本机启动的 Codex App Server 通过 Provider 和 Transport 访问，Local 是 ObjectStore 的文件系统后端。切换存储不改变进程平台。Adapters 按编译目标选择 Windows、macOS 或 Linux 适配实现，后两者共享 Unix 行为，文件系统与 ACL 差异留在对应平台模块。业务层统一处理授权、恢复计划、写入权和未知结果。见[本机平台接口](../30-designs/DESIGN.md#本机平台接口)。
 
-- Plugin 通过 CLI 接入。只有 Sync App Server 直接调用 Sync Core。CLI 和 Macaron Desktop 直接使用 Sync App Server，Web 页面只调用 Web Server 提供的 API。Desktop 独立维护页面与桌面服务，不依赖 Web 页面或 Web Server。
-- [CLI](../../crates/macaron-cli/Cargo.toml) 的生产代码通过 [in_process](../../crates/macaron-app-server/src/in_process/mod.rs) 调用 Core。CLI 负责参数校验、交互、输出和退出状态。测试可直接使用 Core 构造合成数据和核对结果。
-- [Web Server](../../crates/macaron-web-server/Cargo.toml) 依赖 Sync App Server。Sync App Server 不依赖 Web Server 或界面资源。CLI 可装配并启动 Web Server，普通命令无需监听端口。HTTP 路由、静态页面和临时凭证页面只属于 Web Server。会话授权与实例收尾由 App Server 提供，浏览器请求不得进入受信 CLI 调用路径。
-- Core 通过 Codex Provider 访问原生数据，通过 Storage Adapter 访问快照存储。两类适配器互不依赖。包边界不要求独立进程。
+- Plugin 通过 CLI 接入。Sync App Server 调用 Runtime。CLI 和 Macaron Desktop 直接使用 Sync App Server，Web 页面只调用 Web Server 提供的 API。Desktop 独立维护页面与桌面服务，不依赖 Web 页面或 Web Server。
+- [CLI](../../crates/macaron-cli/Cargo.toml) 的生产代码通过 [in_process](../../crates/macaron-app-server/src/in_process/mod.rs) 调用应用服务。CLI 负责参数校验、交互、输出和退出状态。需要真实装配的集成测试归入 macaron。
+- [Web Server](../../crates/macaron-web-server/Cargo.toml) 依赖 Sync App Server。Sync App Server 不依赖 Web Server 或界面资源。macaron 按需装配并启动 Web Server，普通命令无需监听端口。HTTP 路由、静态页面和临时凭证页面只属于 Web Server。会话授权与实例收尾由 App Server 提供，浏览器请求不得进入受信 CLI 调用路径。
+- Runtime 通过 Codex Provider 访问原生数据，通过 Storage Adapter 访问快照存储。两类适配器互不依赖。包边界不要求独立进程。
 
 - 入口负责交互和协议适配。业务判断由共享核心统一执行，不得依赖特定界面、宿主或分发渠道。
-- 核心通过适配边界访问外部系统。外部格式、协议和平台差异由对应适配层隔离，不得改变业务语义或绕过核心校验。
+- Runtime 通过 Core 定义的接口访问外部系统。外部格式、协议和平台差异由对应适配层隔离，不得改变业务语义或绕过核心校验。
 - 进程边界不改变授权与数据所有权。调用方只能管理自己启动的进程，不得接管其他实例。
 
 测试辅助程序及合成输入仅供测试目标使用，不进入生产依赖或发布产物。[archive 合成宿主](../30-designs/DESIGN.md#archive-host)遵循同一进程所有权和数据隔离边界。
