@@ -484,15 +484,8 @@ impl Store {
     fn stage(&self, scope: &str) -> Result<String> {
         checks::ensure_files(&self.view)?;
         let mut files = self.files.clone();
-        for entry in fs::read_dir(&self.view).map_err(|_| BAD)? {
-            let name = entry
-                .map_err(|_| BAD)?
-                .file_name()
-                .into_string()
-                .map_err(|_| BAD)?;
-            if name == ".macaron.lock" {
-                continue;
-            }
+        for name in super::remote::view_entries(&self.view, BAD)? {
+            let name = name?;
             if !name
                 .strip_prefix("obj-")
                 .or_else(|| name.strip_prefix("ref-"))

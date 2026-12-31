@@ -8,6 +8,22 @@ use macaron_core::{
 use serde_json::Value;
 use std::{fs::File, path::Path};
 use uuid::Uuid;
+pub(super) fn view_entries(
+    view: &Path,
+    bad: &'static str,
+) -> Result<impl Iterator<Item = Result<String>>> {
+    let entries = std::fs::read_dir(view).map_err(|_| bad)?;
+    Ok(entries
+        .map(move |entry| {
+            entry
+                .map_err(|_| bad)?
+                .file_name()
+                .into_string()
+                .map_err(|_| bad)
+        })
+        .filter(|name| !matches!(name, Ok(n) if n == ".macaron.lock")))
+}
+
 pub struct Backends;
 impl Factory for Backends {
     fn configured(&self, c: &Value, vault: crate::credential::Access) -> Result<Handle> {

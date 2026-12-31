@@ -440,15 +440,8 @@ impl GitStore {
 impl GitStore {
     fn candidate(&self, scope: &str) -> Result<String> {
         checks::ensure_files(&self.view)?;
-        for entry in fs::read_dir(&self.view).map_err(|_| BAD)? {
-            let name = entry
-                .map_err(|_| BAD)?
-                .file_name()
-                .into_string()
-                .map_err(|_| BAD)?;
-            if name == ".macaron.lock" {
-                continue;
-            }
+        for name in super::remote::view_entries(&self.view, BAD)? {
+            let name = name?;
             if fs::read(self.view.join(&name))
                 .map_err(|_| BAD)?
                 .starts_with(b"version https://git-lfs.github.com/spec/")
