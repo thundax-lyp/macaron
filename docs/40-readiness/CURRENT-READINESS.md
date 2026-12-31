@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，224 项已有实测，40 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
+268 项中，225 项已有实测，39 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
 
-40 项待补证中，30 项待实现，10 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+39 项待补证中，29 项待实现，10 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
-| [BND-01](READINESS-BINDING.md#bnd-01) | 已确认的项目关联 | 部分实现 | 受阻 | 使用同名独立克隆，分别确认关联和创建，拒绝后比较实际目录树。 |
+| [BND-01](READINESS-BINDING.md#bnd-01) | 已确认的项目关联 | 部分实现 | 受阻 | [TEST-04 创建目录开发验证](evidence/BND-01-VERIFICATION.md#evidence-bnd-01-02)已覆盖原父卷独立授权、目标卷卸载与临时覆盖。待验同名独立克隆。 |
 | [BND-02](READINESS-BINDING.md#bnd-02) | 逐根目录映射 | 部分实现 | 受阻 | 两个项目共享同一来源根，按项目逐对读回；实挂载失联后核实未创建替代目录。 |
 | [BND-03](READINESS-BINDING.md#bnd-03) | 续聊工作目录 | 部分实现 | 受阻 | 从两个根的子目录分别续聊，核对相对文件实际位置，另验越界、无权限和回退父目录保护。 |
 
