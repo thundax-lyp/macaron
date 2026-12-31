@@ -1,4 +1,4 @@
-//! BKP-02-02 synthetic read boundary.
+//! BKP-02-05, BKP-02-06 and BKP-02-12 synthetic read boundary.
 use macaron_core::{
     capture::{Gap, Scope, SOURCES},
     provider::{Capabilities, Client, Scripted},
@@ -107,7 +107,18 @@ fn twice() -> Vec<Value> {
 fn effective_history_and_wire_scope() {
     for _ in 0..2 {
         let rows = sample();
-        let server = rpc(twice());
+        let mut replies = twice();
+        for reply in &mut replies {
+            if let Some(thread) = reply.get_mut("thread") {
+                thread["name"] = json!("same name");
+            }
+            if let Some(list) = reply["data"].as_array_mut() {
+                for row in list.iter_mut().filter(|r| r.get("projectId").is_some()) {
+                    row["name"] = json!("same name");
+                }
+            }
+        }
+        let server = rpc(replies);
         let sent = server.sent.clone();
         let client = Client::connect_capture(server).unwrap();
         assert!(!client.capabilities().inject);
@@ -124,6 +135,15 @@ fn effective_history_and_wire_scope() {
         assert_eq!(result[1].threads.len(), 1);
         let fork = &result[1].threads[0];
         assert_eq!(fork.archived, Some(true));
+        for (item, project, id) in [
+            (&p[0], "p", "after-revert"),
+            (&p[1], "p", "second"),
+            (fork, "q", "fork"),
+        ] {
+            assert_eq!(item.metadata["name"], "same name");
+            assert_eq!(item.metadata["projectId"], project);
+            assert_eq!(item.metadata["id"], id);
+        }
         assert_eq!(fork.metadata["forkedFromId"], "after-revert");
         assert_eq!(fork.turns, [turn("kept"), turn("branch")]);
         assert_eq!(fork.entries[1][1]["extra"], 1);

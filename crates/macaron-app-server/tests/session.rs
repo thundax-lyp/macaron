@@ -1,4 +1,4 @@
-//! ENT-03-01: local service authorization only.
+//! Local service authorization only. This does not exercise user decisions.
 use macaron_app_server::session::{Denied, Operation, Request, Scope, Session};
 use Operation::*;
 

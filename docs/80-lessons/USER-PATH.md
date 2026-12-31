@@ -10,7 +10,7 @@
 
 ## 操作与成果
 
-Macaron 通过[正式配置发布备份](../40-readiness/evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)，另有[离线读取复验](../40-readiness/evidence/QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)覆盖指定版本的问答、工具和附件引用。两组证据各自保留了可复用的局部结论。
+Macaron 通过[正式配置发布备份](../40-readiness/evidence/BKP-01-VERIFICATION.md#la08-双平台复验-2026-12-25)，另有[离线读取复验](../40-readiness/evidence/QRY-01-VERIFICATION.md#la09-linux-离线读取-2026-12-25)覆盖指定版本的问答、工具和附件引用。两组证据各自保留了可复用的局部结论。
 
 ## 问题与原因
 

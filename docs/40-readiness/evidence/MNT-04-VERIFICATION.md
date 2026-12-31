@@ -1,14 +1,12 @@
 # MNT-04 容量与限制说明
 
-[需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-04) · [验收分册](../READINESS-MAINTENANCE.md#mnt-04) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-04) · [分册](../READINESS-MAINTENANCE.md#mnt-04) · [判定口径](../CURRENT-READINESS.md#判定口径)
 
 <a id="evidence-mnt-04-01"></a>
 
-## MNT-04-01 分开查看本地与仓库用量及统计依据
+## MNT-04-01 说明容量
 
-| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|---|---|---|
-| [MNT-04-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) | [旧 MNT-04-01](../READINESS-MAINTENANCE.md#old-mnt-04-01) | macOS Local，受信本机 RPC | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [容量开发验证](#capacity-20261230)、[同步锁复验](#capacity-lock) | Linux 与正式验收待安排 |
+样本限于 macOS Local，受信本机 RPC。Linux 与正式验收待安排。
 
 <a id="capacity-20261230"></a>
 
@@ -77,11 +75,9 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 
 <a id="evidence-mnt-04-02"></a>
 
-## MNT-04-02 文件或仓库超限后仍能打开上次有效版本
+## MNT-04-02 超限保护
 
-| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|---|---|---|
-| [MNT-04-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) | [旧 MNT-04-04](../READINESS-MAINTENANCE.md#old-mnt-04-04) | macOS Local、独立包 | 已实现 | 已有实测 | — | [TEST-36](../READINESS-MAINTENANCE.md#test-36) [限额与旧版读回](#quota-20261231)、[提交边界复验](#quota-recheck)、[失败标记与接入](#quota-join) | Linux 和正式验收待安排 |
+适用范围为 macOS Local、独立包。Linux 和正式验收待安排。
 
 <a id="quota-20261231"></a>
 
@@ -89,7 +85,7 @@ RUST_TEST_THREADS=1 pnpm test:extended 退出 1，报告 100 通过、11 失败�
 
 #### 版本与验证条件
 
-基线 `9eaf758d0fc49653438993c9c71a55b7c9c6f749`，候选相对该基线的 `git diff 9eaf758d0fc49653438993c9c71a55b7c9c6f749 -- crates` 的 SHA-256 为 `dae2bcb4f290e5f2e7df209b7db5320673997725632268872506a99292b87105`。Debug macaron 的 SHA-256 为 `76da19e770793de61d31cb9e3c59b4efdb7f4ca46b87c6aadc7d5ce42b133eca`。Rust 新增 494 行，其中生产 243 行，测试 251 行，含首次超限、重开导出和项目缺项补证。
+基线 `9eaf758d0fc49653438993c9c71a55b7c9c6f749`，候选相对该基线的 `git diff 9eaf758d0fc49653438993c9c71a55b7c9c6f749 -- crates` 的 SHA-256 为 `dae2bcb4f290e5f2e7df209b7db5320673997725632268872506a99292b87105`。Debug macaron 的 SHA-256 为 `76da19e770793de61d31cb9e3c59b4efdb7f4ca46b87c6aadc7d5ce42b133eca`。
 
 macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。指定 LA03_CODEX 为本线已核对的 Codex CLI 0.180.0。独立临时 CODEX_HOME，CLI 样本另建隔离 HOME、宿主目录、合成项目和仓库，使用随机回环端口及官方 App Server stdio RPC。无真实会话。每轮从新样本开始，用例退出后清理样本目录。
 

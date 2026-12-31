@@ -47,7 +47,7 @@ Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话
 
 macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，普通单项目计数仅接受默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
 
-Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#4-2026-12-24-b16-本地命令)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
+Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#b16-本地命令-2026-12-24)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
 Local 固定快照的 `thread read`、`thread turns` 和 `thread items` 均在 JSON 的 `data` 中返回 `datasetId`、`projectId` 和 `threadId`。来源设备 `sources[0]`、快照 `snapshotId` 和版本 `versionId` 在 read 的 `data.versions[0]` 中，分页命令在 `data` 中直接返回。按 `turnId` 展开，消息和条目的 `recordIndex` 从 0 起指向该版本的 `records` 数组，跨页或切换轮次不重排。分段按同一来源、版本和记录位置拼接。
 
@@ -77,9 +77,9 @@ Local 默认遮盖路径以 Codex 0.180.0 的有效轮次为准。分页 Fork �
 
 本地备份结果按实际发布情况区分。新版本和复用版本都返回 `data.snapshotId`，后者的 `data.changed=false`。部分会话跳过时仍返回已保存的版本，退出 1。全部跳过时 `data.published=false`，省略 `snapshotId`，保留 `results` 逐项原因，退出 1。主动取消同样未发布，单独报告取消原因。结果未知时不得推断未发布。
 
-macOS 和 Linux 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#5-2026-12-25-la01-acl-复验)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --dry-run` 支持文本和 `--json`，提示明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。CLI 目标须为本机可读写的空目录或可核验的 Local 明文仓库，与来源和配置目录相互独立。macOS 接受 APFS、HFS。Linux 检查锁定目录的挂载只读标志和有效读、写、搜索权限，文件系统类型限 ext 系列、OverlayFS、tmpfs、XFS 和 Btrfs。类型匹配不保证支持全部操作。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化仓库。
+macOS 和 Linux 开发版支持 [Local 预览](../40-readiness/evidence/CFG-01-VERIFICATION.md#la01-acl-复验-2026-12-25)。空 HOME 下，`macaron setup --json` 返回 `configured=false`。`macaron setup --storage local --path <directory> --dry-run` 支持文本和 `--json`，提示明文风险。HOME 与目标须为当前用户所有、权限为 0700 的规范绝对目录。CLI 目标须为本机可读写的空目录或可核验的 Local 明文仓库，与来源和配置目录相互独立。macOS 接受 APFS、HFS。Linux 检查锁定目录的挂载只读标志和有效读、写、搜索权限，文件系统类型限 ext 系列、OverlayFS、tmpfs、XFS 和 Btrfs。类型匹配不保证支持全部操作。拒绝路径别名、扩展 ACL、无法取得目录锁或无法确认条件发布能力的目标。预览仅返回候选，不试写、不保存配置、不初始化仓库。
 
-[本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#6-2026-12-25-la02)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实目标后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
+[本机明文初始化](../40-readiness/evidence/CFG-01-VERIFICATION.md#la02-2026-12-25)要求 HOME 和配置目录同样满足本地权限与锁检查。省略 --dry-run 返回待确认项和退出码 1。五分钟内用原参数追加 --confirm `<id>=save`，重新核实目标后保存。若目录已换成其他合法空目录，返回新问题，须重新确认。取消不写入。HOME 下直接子目录作为来源时，拒绝 .macaron 的大小写变体，也拒绝尚不存在且名称含非 ASCII 字符的目录，避免文件系统名称等价导致误写。setup --json 读回数据集、设备 UUID 和 bound=false。同一目标重入不重建身份。旧版预置返回 repository=legacy，不自动迁移。遇未完成初始化保留现场，禁止覆盖重试。
 
 CLI 使用相同参数加入已有明文数据集或切换默认目标。对另一目标执行 --dry-run 只读取仓库标识，data.repository 为 empty 或数据集 UUID，previous 为原默认 UUID 或 null，configured=false 表示候选未提交。已保存的同一路径返回当前绑定。省略 --dry-run 后先核对初始化或加入动作、切换前后的已知 UUID 及明文风险。追加 --confirm <ID>=save 才可提交，cancel 退出 1 且不更改默认值。新安装生成独立设备 UUID，同机切换沿用本机 UUID，不接受指定身份。加入不读取来源历史、不授予阅读权限、不迁移旧设备的发布记录。锁定库、未知非空目录、访问或能力不足均退出 1，不提供明文降级。原生配置服务仍限定启动目标。
 
@@ -87,9 +87,9 @@ CLI 使用相同参数加入已有明文数据集或切换默认目标。对另�
 
 五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
 
-绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式 CLI 支持[项目范围](#正式-local-项目范围)，普通单项目沿用预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#25-2026-12-25-la08-双平台复验)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
+绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式 CLI 支持[项目范围](#正式-local-项目范围)，普通单项目沿用预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#la08-双平台复验-2026-12-25)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
 
-macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源选版。分组与叶命令帮助按操作给出下一步。终端备份待确认提示写 stderr，发布结果区分新快照、沿用、部分完成和全部跳过。机器调用按 JSON 字段和退出码判定，见[候选包复验](../40-readiness/evidence/ENT-02-VERIFICATION.md#38-2026-12-25-原生候选包)。
+macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源选版。分组与叶命令帮助按操作给出下一步。终端备份待确认提示写 stderr，发布结果区分新快照、沿用、部分完成和全部跳过。机器调用按 JSON 字段和退出码判定，见[候选包复验](../40-readiness/evidence/ENT-02-VERIFICATION.md#原生候选包-2026-12-25)。
 
 ### 正式 Local 项目范围
 
@@ -101,7 +101,7 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 - `restore --project A --project default --map A=/work/a --map default=/work/free` 在同数据集内分别映射到已绑定的本机项目，目标不可重用。普通项目有多个根时按同步 ID 分组，组内逐根指定映射。Default 只绑定到已授权的单根项目，不从多个根中自动选取。成功确认准备时保存 Default 本机映射，后续可省略其映射。单条用 `restore --snapshot <项目版本> --thread <id>`。同设备也可用 `restore --project default --map default=/work/free`，源会话须仍确证无归属，项目与单条入口复用同版目标。批次 ID 可用于项目恢复，限定到实际覆盖的项目版本。省略项目及映射时动态选择唯一来源设备上的项目。多项目确认冻结全部预览，逐项目执行，跳过或中断按 results 读回，不自动重复创建。
 - 批次发布不授予阅读许可。已有单项目离线许可仍限定原范围。可单独授权 `backup --project default --offline-read grant`，随后用 `snapshot list --project default` 取得可读版本，再用 `thread list --project default --snapshot <版本>`。多个项目须分别确认，详见[跨项目检索](#local-跨项目检索)。
 
-**正式 Local 离线阅读**　[macOS 实测](../40-readiness/evidence/QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回)。未授权时，`macaron backup --project <sync-id>` 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。两项可按任一顺序提交。发布回答 cancel 或 defer 时，即使阅读回答 grant 也不发布、不新增许可，废止关联阅读请求。退出 1，分别提示取消或暂缓，返回 `data.published=false` 和 `data.offlineRead=unchanged`。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用上文的 snapshot list、thread list、thread read、thread turns 和 thread items。除快照列表及跨项目正文检索外均须指定 --snapshot。缺少权限、配置冲突、目标替换或必需段损坏时拒读，不返回部分内容，旧预置配置仍独立处理。
+**正式 Local 离线阅读**　[macOS 实测](../40-readiness/evidence/QRY-01-VERIFICATION.md#正式配置断源读回-2026-12-25)。未授权时，`macaron backup --project <sync-id>` 的确认列表分别给出发布与阅读问题。追加 `--confirm <发布ID>=mask` 仅备份，同时追加 `--confirm <阅读ID>=grant` 才申请阅读许可。阅读问题可省略或回答 cancel、defer。两项可按任一顺序提交。发布回答 cancel 或 defer 时，即使阅读回答 grant 也不发布、不新增许可，废止关联阅读请求。退出 1，分别提示取消或暂缓，返回 `data.published=false` 和 `data.offlineRead=unchanged`。独立管理用 `macaron backup --project <sync-id> --offline-read grant|revoke`，核对后原命令追加 `--confirm <ID>=grant` 或 `--confirm <ID>=revoke`，不连接来源或发布。两种流程支持 --json。阅读答复五分钟有效，过期、范围变化、重放或非交互缺确认均不得新增许可。data.offlineRead 报告 granted、revoked、unchanged 或 failed，与 data.published 分开。待确认或操作失败退出 1，非法参数退出 2。授权后使用上文的 snapshot list、thread list、thread read、thread turns 和 thread items。除快照列表及跨项目正文检索外均须指定 --snapshot。缺少权限、配置冲突、目标替换或必需段损坏时拒读，不返回部分内容，旧预置配置仍独立处理。
 
 ### Local 跨项目检索
 
@@ -152,7 +152,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 ### Local 双项目移动
 
-CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选择两个不同项目，不能同时指定 --recover-thread。只支持明文 Local。单项目数据会话的权限不扩展到此入口。预演仍按[来源管理与同步预演](#local-来源管理与同步预演)报告待核事项。
+CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选择两个不同项目，不能同时指定 --recover-thread。该选项只接受去重后一个项目，未指定项目、指定多个项目或同时预演均在分派前退出 2。只支持明文 Local。单项目数据会话的权限不扩展到此入口。预演仍按[来源管理与同步预演](#local-来源管理与同步预演)报告待核事项。
 
 - 没有参与协调的来源设备时，A、B 为本机绑定 ID 或 default。先保存原归属。原生端完成移动后核对 data.moves、projectVersions 和原文风险，追加本轮 --confirm ID=original。移动与两个项目内已确认的独立变化一并提交。缺侧、归属不明或仅可查询时暂停。没有移动的新增或修改须走常规发布。重试仅接受同一操作的已发布回执，普通 Backup 与移动 Sync 的回执不可互用。已发布时只返回原批次，未提交且前代可核实时重新确认。
 - 有一个已授权且参与协调的来源时，A、B 为该设备的来源同步 ID。只读复核已完成的移动和已确认的目录映射。多个来源须用 --from 消除歧义。首次确认新映射用 `restore --project A --project B --from DEVICE --map B OLD NEW --json`，按提示核对两侧和本机目标，追加 --confirm ID=restore。多根逐根给出。不得用旧项目的授权代替新映射。
@@ -334,7 +334,7 @@ macaron
 | `setup --storage local` | `--path <directory>` |
 | `setup --storage git` | `--repository <url>`，可选 `--branch <name>` |
 | `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
-| `setup` 设置偏好 | 独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。 |
+| `setup` 设置偏好 | 目标契约，开发版仅解析参数，配置服务尚未接通。独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。 |
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
 | `setup --credentials` | 仅开启存储服务凭证页面。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |

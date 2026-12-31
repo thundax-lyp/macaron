@@ -10,9 +10,9 @@ archive 通过 CLI 备份合成会话。备份未完成时，有的用例缺少�
 
 ## 问题与原因
 
-[第 18 轮启动对照](../40-readiness/evidence/QRY-04-VERIFICATION.md#locator-device)按临时路径核对 macOS 扫描记录。新建脚本和固定脚本各启动 6 次，各有 1 次未观测到宿主入口。两次扫描工作都在 CLI 退出后才开始。单线程也出现过类似失败。[同一构建串行复验](../40-readiness/evidence/QRY-04-VERIFICATION.md#locator-process)通过，只能说明该次运行验证了原断言。
+[启动对照](../40-readiness/evidence/QRY-04-VERIFICATION.md#locator-device)按临时路径核对 macOS 扫描记录。新建脚本和固定脚本各启动 6 次，各有 1 次未观测到宿主入口。两次扫描工作都在 CLI 退出后才开始。单线程也出现过类似失败。[同一构建串行复验](../40-readiness/evidence/QRY-04-VERIFICATION.md#locator-process)通过，只能说明该次运行验证了原断言。
 
-[第 22 轮两个搜索用例](../40-readiness/evidence/QRY-04-VERIFICATION.md#comparison-delivery)改用固定 Rust 程序后，首次约 436 毫秒，后续 16–25 毫秒。原脚本为 281–693 毫秒。两组均未超时，样本不足以评价完整目标的首次启动风险。
+[两个搜索用例](../40-readiness/evidence/QRY-04-VERIFICATION.md#comparison-delivery)改用固定 Rust 程序后，首次约 436 毫秒，后续 16–25 毫秒。原脚本为 281–693 毫秒。两组均未超时，样本不足以评价完整目标的首次启动风险。
 
 ## 操作与成果
 

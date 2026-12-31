@@ -101,6 +101,29 @@ fn probe_and_immutable() {
 }
 
 #[test]
+fn independent_publications_keep_both_device_heads() {
+    let dir = Temp::new();
+    let (mut a, mut b) = (dir.open(), dir.open());
+    for (name, bytes) in [("device-a", b"a1"), ("device-b", b"b1")] {
+        a.put(&key(bytes), bytes).unwrap();
+        a.compare_exchange(name, None, &key(bytes)).unwrap();
+    }
+    let prior = a.read_ref("device-a").unwrap();
+    a.put(&key(b"a2"), b"a2").unwrap();
+    check(&a, "device-b", 1, b"b1");
+    // B publishes after A's last observation but before A commits its own branch.
+    b.put(&key(b"b2"), b"b2").unwrap();
+    b.compare_exchange("device-b", Some(1), &key(b"b2"))
+        .unwrap();
+    a.compare_exchange("device-a", Some(prior.version), &key(b"a2"))
+        .unwrap();
+    for reader in [dir.open(), dir.open()] {
+        check(&reader, "device-a", 2, b"a2");
+        check(&reader, "device-b", 2, b"b2");
+    }
+}
+
+#[test]
 fn two_versions() {
     let (copy, outside) = (Temp::new(), Temp::new());
     let sentinel = outside.0.join("sentinel");
