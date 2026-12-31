@@ -599,7 +599,29 @@ fn changed_target_restore() {
 fn changed_target_sync() {
     same_version(true, Scenario::Occupied)
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn independent_restore() {
+    same_version(false, Scenario::Independent)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn independent_sync() {
+    same_version(true, Scenario::Independent)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn two_choices_restore() {
+    same_version(false, Scenario::TwoChoices)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn two_choices_sync() {
+    same_version(true, Scenario::TwoChoices)
+}
 enum Scenario {
+    TwoChoices,
+    Independent,
     Same,
     Single,
     Primary,
@@ -607,6 +629,9 @@ enum Scenario {
     Occupied,
 }
 fn same_version(sync: bool, scenario: Scenario) {
+    let dual = matches!(scenario, Scenario::TwoChoices);
+    let independent = dual || matches!(scenario, Scenario::Independent);
+    let common = Uuid::new_v4().to_string();
     let single = matches!(scenario, Scenario::Single);
     let mixed = matches!(scenario, Scenario::Interrupted);
     let choose = !matches!(scenario, Scenario::Same | Scenario::Single);
@@ -648,7 +673,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         } else {
             &a.root
         };
-        let members = [thread.as_str()];
+        let mut members = vec![thread.as_str()];
         let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
         let reply =
             json!({"type":"agentMessage","id":"a","text":"fixture reply","phase":"final_answer"});
@@ -667,6 +692,26 @@ fn same_version(sync: bool, scenario: Scenario) {
                 ]],
             }],
         };
+        if independent {
+            members.push(&common);
+            let mut shared = item.clone();
+            shared["content"][0]["text"] = if dual && i == 2 {
+                json!("OTHER")
+            } else {
+                json!("COMMON")
+            };
+            sample.threads.push(History {
+                raw_entries: None,
+                verification: Verification::BidirectionalPages,
+                archived: Some(false),
+                metadata: json!({"id":common,"projectId":native,"cwd":root}),
+                turns: vec![json!({"id":turn_id,"status":"completed","items":[shared,reply]})],
+                entries: vec![vec![
+                    json!({"turnId":turn_id,"item":shared}),
+                    json!({"turnId":turn_id,"item":reply}),
+                ]],
+            });
+        }
         if i == 6 {
             sample.metadata["name"] = json!("different");
         }
@@ -748,6 +793,160 @@ fn same_version(sync: bool, scenario: Scenario) {
     } else {
         vec!["restore", "--project", &x, "--map", &x, root, root]
     };
+    if independent {
+        authorize(0);
+        authorize(2);
+        let preview = a.run(&cmd, 1);
+        let prompts = preview["confirmations"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{preview}"));
+        assert_eq!(prompts.len(), 2);
+        let primary = prompts
+            .iter()
+            .position(|q| q["threadId"] == thread && q["subject"] == "primary")
+            .unwrap();
+        let unique = 1 - primary;
+        assert_eq!(prompts[unique]["threadId"], common);
+        let run = |args: &[&str]| a.run(&[cmd.as_slice(), args].concat(), 1);
+        let defer = answer(&preview, primary, "defer");
+        let choose_source = |i: usize, source: usize| {
+            let opt = prompts[i]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[source])
+                .unwrap();
+            answer(&preview, i, text(&opt["value"]))
+        };
+        let receive = if dual {
+            assert_eq!(prompts[unique]["subject"], "primary");
+            choose_source(unique, 0)
+        } else {
+            answer(&preview, unique, "restore")
+        };
+        let before = macaron_state(config(&a), false);
+        run(&["--confirm", &defer]);
+        assert_eq!(before, macaron_state(config(&a), false));
+        let r = if dual {
+            let picked = choose_source(primary, 2);
+            let wrong = answer(&preview, unique, picked.split_once('=').unwrap().1);
+            run(&["--confirm", &picked, "--confirm", &wrong]);
+            assert_eq!(before, macaron_state(config(&a), false));
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &receive, "--confirm", &picked],
+                ]
+                .concat(),
+                i32::from(sync),
+            )
+        } else {
+            run(&["--confirm", &defer, "--confirm", &receive])
+        };
+        let target = |r: &Value, t: &str| {
+            r["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["threadId"] == t)
+                .unwrap()["targetThreadId"]
+                .clone()
+        };
+        let shared = target(&r, &common);
+        assert!(shared.is_string(), "{r}");
+        if !dual {
+            assert!(target(&r, &thread).is_null());
+        }
+        let created = || {
+            fs::read_dir(config(&a))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+                .count()
+        };
+        let selected = if dual || ids[0] < ids[2] { 2 } else { 0 };
+        let adopted = if dual {
+            r
+        } else {
+            assert_eq!(created(), 1);
+            let r = a.run(&cmd, 1);
+            let qs = r["confirmations"].as_array().unwrap();
+            let pos = qs
+                .iter()
+                .position(|q| q["subject"] == "primary" && q["threadId"] == thread)
+                .unwrap();
+
+            let option = qs[pos]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[selected])
+                .unwrap();
+            let token = answer(&r, pos, text(&option["value"]));
+            a.run(&[cmd.as_slice(), &["--confirm", &token]].concat(), 1)
+        };
+        let chosen = target(&adopted, &thread);
+        assert!(chosen.is_string() && chosen != shared, "{adopted}");
+        assert_eq!(created(), 2);
+        let retry = a.run(&cmd, 1);
+        assert!(!retry.to_string().contains("\"primary\""));
+        let verified = if sync {
+            retry
+        } else {
+            let answers = [answer(&retry, 0, "restore"), answer(&retry, 1, "restore")];
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &answers[0], "--confirm", &answers[1]],
+                ]
+                .concat(),
+                0,
+            )
+        };
+        assert_eq!(target(&verified, &thread), chosen);
+        assert_eq!(target(&verified, &common), shared);
+        assert_eq!(created(), 2);
+        for (id, word) in [
+            (&shared, "COMMON"),
+            (&chosen, if selected == 2 { "A1" } else { "B1" }),
+        ] {
+            let mut host = a.start();
+            let row = rpc(
+                &mut host,
+                42,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            assert_eq!(row["thread"]["projectId"], p);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rpc(
+                &mut host,
+                43,
+                "thread/resume",
+                json!({"threadId":id,"cwd":a.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
+            );
+            turn(&mut host, 44, id, "CONTINUE");
+            drop(host);
+            let input =
+                rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
+            for w in ["A1", "B1", "COMMON", "OTHER"] {
+                assert_eq!(
+                    input.matches(&format!("\"{w}\"")).count(),
+                    usize::from(w == word)
+                );
+            }
+        }
+        let mut host = a.start();
+        let page = rpc(
+            &mut host,
+            350,
+            "thread/list",
+            json!({"projectId":p,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+        );
+        assert!(page["nextCursor"].is_null());
+        assert_eq!(page["data"].as_array().unwrap().len(), 2);
+        return;
+    }
     if single {
         let mut host = a.start();
         let existing = scope::add(&mut host, 10, &a.root, &p);

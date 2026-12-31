@@ -221,7 +221,7 @@ impl Sync<'_> {
             r["data"]["baselineAdvanced"] = json!(false);
             Some(r)
         } else {
-            self.run_sync(platform, answers, connect, &mut record)
+            self.run_sync(platform, answers, &mut connect, &mut record, None)
         };
         if !record
             || answers
@@ -248,8 +248,9 @@ impl Sync<'_> {
         &self,
         platform: Platform,
         answers: &[(&str, &str)],
-        mut connect: impl FnMut(bool) -> Option<T>,
+        mut connect: &mut impl FnMut(bool) -> Option<T>,
         record: &mut bool,
+        part: Option<candidates::Group>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let home = (platform.files.lock)(self.home).ok()?;
@@ -287,8 +288,23 @@ impl Sync<'_> {
             describe(&mut r);
             r
         };
-        let group = if selected.len() > 1 {
+        let group = if let Some(g) = part {
+            if !g.matches_sources(&selected) {
+                return None;
+            }
+            g.current(platform, &dir)?;
+            Some(g.select(platform, &dir, answers)?)
+        } else if selected.len() > 1 {
             match candidates::Group::observe(&store, &policy, &selected, None) {
+                Some(Ok(g)) if !g.parts.is_empty() => {
+                    if self.channel != "cli" || self.recover_thread.is_some() {
+                        return Some(pause("ambiguousSources"));
+                    }
+                    drop((store, repo, config, home));
+                    return g.dispatch(answers, |part, replies| {
+                        self.run_sync(platform, replies, connect, record, Some(part))
+                    });
+                }
                 Some(Ok(g)) => Some(g.select(platform, &dir, answers)?),
                 Some(Err(mut r)) => {
                     describe(&mut r);
@@ -357,8 +373,14 @@ impl Sync<'_> {
                 return Some(pause("mappingRequired"));
             };
             tip = c.versions.last().cloned();
-            let (v, s) = archived(&store, &policy, id, c)?;
+            let (v, mut s) = archived(&store, &policy, id, c)?;
             if let Some(g) = &group {
+                if let Some(thread) = &g.thread {
+                    s.members.retain(|m| m.thread == *thread);
+                    if s.members.len() != 1 {
+                        return None;
+                    }
+                }
                 if g.version != v {
                     return None;
                 }
@@ -713,7 +735,7 @@ impl Sync<'_> {
         };
         // A fallback original behind a masked tip is not the latest observation.
         if answers.is_empty()
-            && check.group.as_ref().is_none_or(|g| g.choice.is_none())
+            && check.group.as_ref().is_none_or(|g| g.thread.is_none())
             && check
                 .peer
                 .as_ref()

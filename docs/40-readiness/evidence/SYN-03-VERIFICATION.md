@@ -109,7 +109,7 @@
 
 #### 开发过程与限制
 
-首轮 2 项中 Sync 通过，Restore 错拒重试复核。修正已采用目标与 created 回执比对，保留 verifyExisting。新增配置对照时误用只读平面目录的辅助函数，2 项均报 IsADirectory，改用递归 macaron_state 后 2 项通过。仅验证 Local 单项目、单逻辑会话。多会话分别选主、侧支发布、跨平台与正式验收未验证。
+首轮 2 项中 Sync 通过，Restore 错拒重试复核。修正已采用目标与 created 回执比对，保留 verifyExisting。新增配置对照时误用只读平面目录的辅助函数，2 项均报 IsADirectory，改用递归 macaron_state 后 2 项通过。该轮仅验证 Local 单项目、单逻辑会话。多会话分别选主见[独审返修](#independent-primary)。侧支发布、跨平台与正式验收未验证。
 
 在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default`。首次 13 通过、2 失败，same_version_sync 与 single_source_with_unrelated_project 在 fixtures/machine.rs:71 启动 CLI 时遇到 Malformed Mach-o file。同目录仍有构建，未确认因果。构建结束后未改代码，原命令单独复跑退出 0，15 通过、0 失败、148 过滤，含本机及单来源回归。
 
@@ -145,6 +145,24 @@
 changed_target_restore 与 changed_target_sync 在收到 primary 后，通过官方 thread/start 和合成轮次占用原空项目，原 B1 答复均退出 1、success=false，无确认项。前后分别通过 thread/list 核实活动列表仅原目标、归档列表为空且均无下一页。thread/read 读回 SCOPE_TEST，完整轮次逐项相同。逐文件对照配置和 Local 库不变，未出现 intent、created、ready 或采用记录。
 
 专项 19 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、182 忽略，零测试目标同上，提交前搜索专项另 1 通过。正式验收状态不变。
+
+<a id="independent-primary"></a>
+
+#### TEST-20 同项目多会话独立决定 2026-12-31
+
+首审版本 7b3d8523207bbab167d8d95b5f4d1345a85103d2 已通过单会话补证静态复审。独审指出项目级单成员限制会阻断其他会话，原「已实现」缺多会话依据。返修后以逻辑会话 ID 关联候选、确认和接收动作，写前逐项复核。分册按以下两入口实测登记，正式验收未判定。
+
+仍以 a6a88c3d 为共同祖先，沿用本节环境、Rust 差异摘要命令和专项命令。差异 fb60528309ffcf57ee21d4e75e2f3e6bf40c3aad。原估算生产 540 行、测试 450 行，实际新增 586 和 537 行，分别多 46 和 87 行，合计 1123 行，偏差 133 行。偏差来自分项计划、逐项复核、跨会话误答保护和独立读回。
+
+| 样本及入口 | 预期与实测 |
+| --- | --- |
+| independent_restore、independent_sync | 两来源同项目，T1 含 A1 与 B1，T2 均为 COMMON。按 threadId 识别一项选主和一项普通恢复。仅暂缓 T1 后配置不变。同时暂缓 T1 并确认 T2 后只产生一个 created，T1 无目标。再为 T1 选择非默认来源，目标与 T2 不同，created 增至两份。 |
+| two_choices_restore、two_choices_sync | 两会话各有两条分叉。将第一项选项值用于第二项，整组拒绝，配置与回执不变。分别对 T2、T1 提交不同来源的决定，得到两个独立目标。 |
+| 重启与内容 | 四例重启 CLI 后无 primary。Sync 直接读回两目标，Restore 分别确认复核，两个 ID 均与首次接收相同，仍只有两份创建回执。分别通过 thread/read 核对项目、thread/resume 续聊，合成请求中各自选中内容仅一次，其他三种内容均未带入。thread/list 返回两条活动会话，无下一页。 |
+
+专项退出 0，23 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、186 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
 

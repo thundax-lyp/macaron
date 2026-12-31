@@ -195,7 +195,6 @@ impl ProjectRestore<'_> {
         let platform = self.platform;
         let dir = self.home.join(".macaron");
         let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
-        let local = configured_root(platform, self.home)?;
         let group = if self.device.is_none()
             && self.snapshot.is_none()
             && self.from_default
@@ -204,12 +203,51 @@ impl ProjectRestore<'_> {
         {
             let project = self.project.or(self.map.first().map(|m| m.0))?;
             match sources::candidates::Group::restore(platform, &dir, project)? {
-                Ok(Some(g)) => Some(g.select(platform, &dir, answers)?),
+                Ok(Some(g)) => Some(g),
                 Ok(None) => None,
                 Err(report) => return Some(report),
             }
         } else {
             None
+        };
+        if group.as_ref().is_some_and(|g| !g.parts.is_empty()) {
+            let g = group?;
+            return g.dispatch(answers, |part, replies| {
+                self.apply_one(
+                    replies,
+                    (dry, include),
+                    &mut connect,
+                    (check, other),
+                    started,
+                    Some(part),
+                )
+            });
+        }
+        self.apply_one(
+            answers,
+            (dry, include),
+            connect,
+            (check, other),
+            started,
+            group,
+        )
+    }
+    fn apply_one<T: Native>(
+        &self,
+        answers: &[(&str, &str)],
+        (dry, include): (bool, bool),
+        mut connect: impl FnMut() -> Option<T>,
+        (check, other): (Option<&sources::Check>, Option<&Selection>),
+        started: &mut bool,
+        group: Option<sources::candidates::Group>,
+    ) -> Option<Value> {
+        let platform = self.platform;
+        let dir = self.home.join(".macaron");
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
+        let local = configured_root(platform, self.home)?;
+        let group = match group {
+            Some(g) => Some(g.select(platform, &dir, answers)?),
+            None => None,
         };
         let mut request = ProjectRestore {
             connection: self.connection.clone(),
@@ -362,7 +400,16 @@ impl ProjectRestore<'_> {
         let mut unchanged = 0;
         let mut verified_moves = 0;
         let mut verified_unchanged = 0;
-        for m in &s.members {
+        let focus = candidates.and_then(|g| g.thread.as_deref());
+        let members = s
+            .members
+            .iter()
+            .filter(|m| focus.is_none_or(|t| m.thread == t))
+            .collect::<Vec<_>>();
+        if members.is_empty() {
+            return None;
+        }
+        for &m in &members {
             let id = &m.thread;
             if check.is_some_and(|guard| {
                 guard.returned.contains_key(id) || (guard.targets(id).is_some() && !guard.advancing(id)) ||
@@ -539,7 +586,13 @@ impl ProjectRestore<'_> {
             );
         }
 
-        let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
+        let key = digest(json!([
+            "project-restore",
+            s.sync_id,
+            v.device,
+            v.dataset,
+            focus
+        ]));
         let token = digest(json!([
             &key,
             epoch(platform, &dir, &key)?,
@@ -597,6 +650,7 @@ impl ProjectRestore<'_> {
                 g.current(platform, &dir)?;
                 let id = digest(json!([
                     "primary",
+                    focus,
                     g.pin,
                     binding,
                     c.roots,
@@ -665,7 +719,7 @@ impl ProjectRestore<'_> {
         let mut created = HashSet::<String>::new();
         for (index, permit) in actions {
             let result = &mut report["results"][index];
-            let member = &s.members[index];
+            let member = members[index];
             let current = check.is_none_or(|guard| guard.verify_images(platform, &dir).is_some())
                 && request.select(platform, &config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index

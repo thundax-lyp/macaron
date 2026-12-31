@@ -4,10 +4,8 @@ use std::path::PathBuf;
 
 type History = Vec<([u8; 32], [u8; 32])>;
 
-fn history(store: &Local, s: &Snapshot) -> Option<History> {
-    let [m] = s.members.as_slice() else {
-        return None;
-    };
+fn history(store: &Local, s: &Snapshot, thread: &str) -> Option<History> {
+    let m = s.members.iter().find(|m| m.thread == thread)?;
     let copy = crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &s.snapshot)).ok()?;
     if !copy.degraded().is_empty() {
         return None;
@@ -50,6 +48,7 @@ fn history(store: &Local, s: &Snapshot) -> Option<History> {
     (rest.is_empty() && !turns.is_empty()).then_some(turns)
 }
 
+#[derive(Clone)]
 pub(crate) struct Choice {
     pub(crate) report: Value,
     pub(crate) options: Vec<Value>,
@@ -57,7 +56,7 @@ pub(crate) struct Choice {
     key: String,
     pub(crate) saved: Option<Value>,
     pub(crate) roots: BTreeSet<String>,
-    thread: String,
+    pub(super) thread: String,
     pending: bool,
     path: PathBuf,
 }
@@ -72,17 +71,13 @@ fn publish(platform: Platform, path: &Path, value: &Value) -> Option<()> {
     ((platform.files.read_setup)(path).ok()?.eq(value)).then_some(())
 }
 impl Choice {
-    pub(super) fn build(store: &Local, plan: &Candidates, pins: &[Pin]) -> Option<Self> {
-        let (project, rows) = plan.projects.first_key_value()?;
-        let (thread, versions) = rows.first_key_value()?;
-        if plan.incomplete
-            || plan.projects.len() != 1
-            || rows.len() != 1
-            || versions.len() < 2
-            || versions.values().map(Vec::len).sum::<usize>() != pins.len()
-        {
-            return None;
-        }
+    pub(super) fn build(
+        store: &Local,
+        project: &str,
+        thread: &str,
+        versions: &Versions,
+        pins: &[Pin],
+    ) -> Option<Self> {
         let mut choices = BTreeMap::new();
         let mut options = vec![];
         let mut histories = vec![];
@@ -96,7 +91,7 @@ impl Choice {
                 return None;
             };
             roots.insert(root.clone());
-            histories.push((history(store, s)?, v, locations, root));
+            histories.push((history(store, s, thread)?, v, locations, root));
         }
         // A complete shorter history is not a competing tip. Equal content
         // under different metadata still cannot authorize a decision.
@@ -134,7 +129,7 @@ impl Choice {
             key: restore::digest(json!([project, thread])),
             saved: None,
             roots,
-            thread: thread.clone(),
+            thread: thread.to_owned(),
             pending: false,
             path: PathBuf::new(),
         })
@@ -229,5 +224,81 @@ impl Group {
             }
         }
         Some(self)
+    }
+}
+
+impl Group {
+    // Resolve every supplied answer against the read-only plans before allowing
+    // any writes. Missing answers and deferrals grant no authority to that item.
+    pub(crate) fn dispatch(
+        self,
+        answers: &[(&str, &str)],
+        mut run: impl FnMut(Self, &[(&str, &str)]) -> Option<Value>,
+    ) -> Option<Value> {
+        let mut plans = vec![];
+        let mut prompts = vec![];
+        let mut matched = BTreeSet::new();
+        for part in self.parts {
+            let thread = part.thread.as_ref()?;
+            let report = run(part.clone(), &[]).unwrap_or(Value::Null);
+            let mut answer = None;
+            if let Some(q) = report["confirmations"].get(0) {
+                let id = q["id"].as_str()?;
+                if let Some(&(key, value)) = answers.iter().find(|(key, _)| *key == id) {
+                    if !matched.insert(key)
+                        || !q["options"].as_array()?.iter().any(|o| o["value"] == value)
+                    {
+                        return None;
+                    }
+                    answer = Some((key, value));
+                } else {
+                    let mut q = q.clone();
+                    q["threadId"] = json!(thread);
+                    q["question"] = json!(format!("会话 {thread} {}", q["question"].as_str()?));
+                    prompts.push(q);
+                }
+            }
+            plans.push((part, report, answer));
+        }
+        if matched.len() != answers.len() {
+            return None;
+        }
+        let mut ok = self.paused.is_empty();
+        let mut results: Vec<_> = self
+            .paused
+            .iter()
+            .map(|id| json!({"threadId":id,"decision":"paused","reason":"ambiguousSources"}))
+            .collect();
+        for (part, mut report, answer) in plans {
+            let thread = part.thread.clone()?;
+            if let Some(pair) = answer {
+                if matches!(pair.1, "defer" | "cancel") {
+                    results.push(json!({"threadId":thread,"decision":"deferred"}));
+                    ok = false;
+                    continue;
+                }
+                report = run(part, &[pair]).unwrap_or(Value::Null);
+            }
+            ok &= report["success"] == true;
+            let mut row = report["results"]
+                .get(0)
+                .cloned()
+                .unwrap_or_else(|| json!({"threadId":thread,"decision":"paused"}));
+            if row["threadId"] != thread {
+                return None;
+            }
+            if let Some(reason) = report["data"].get("reason") {
+                row["reason"] = reason.clone();
+            }
+            results.push(row);
+        }
+        let mut r = json!({"success":ok,"results":results,"data":{"baselineAdvanced":false,"paused":self.paused}});
+        if !prompts.is_empty() {
+            r["confirmations"] = json!(prompts)
+        }
+        if !ok {
+            r["error"] = json!("请逐项核对会话决定和接收结果，未推进共同版本。");
+        }
+        Some(r)
     }
 }

@@ -232,7 +232,11 @@ pub fn preview(
 
 // A representative is usable only when every participating copy proves the
 // same complete set of members. Keep all heads, including non-representatives.
+#[derive(Clone)]
 pub(crate) struct Group {
+    pub(crate) parts: Vec<Self>,
+    paused: Vec<String>,
+    pub(crate) thread: Option<String>,
     pub(crate) choice: Option<choice::Choice>,
     policy: Policy,
     ids: Devices,
@@ -328,39 +332,70 @@ impl Group {
         {
             return None;
         }
-        let mut choice = None;
-        if versions.len() < 2
-            || plan.incomplete
-            || plan.projects.len() != 1
-            || plan.projects.values().any(|rows| {
-                rows.is_empty()
-                    || rows.values().any(|v| {
-                        v.len() != 1
-                            || v.values()
-                                .any(|locations| locations.len() != versions.len())
-                    })
-            })
-        {
-            choice = choice::Choice::build(store, &plan, &pins);
-            let mut report = plan.report();
-            report["success"] = json!(false);
-            report["data"]["reason"] = json!("ambiguousSources");
-            if let Some(c) = &mut choice {
-                c.report = report;
-            } else {
-                return Some(Err(report));
-            }
-        }
-        Some(Ok(Self {
-            choice,
+        let mut group = Self {
+            choice: None,
+            parts: vec![],
+            paused: vec![],
+            thread: None,
             policy: policy.clone(),
             ids: ids.clone(),
             project: project.map(str::to_owned),
             version: versions.first()?.0.clone(),
             pin: json!([policy.version, observed, versions, pins.first()?.1.sync_id]),
-        }))
+        };
+        let (sync, rows) = plan.projects.first_key_value()?;
+        let complete = versions.len() >= 2
+            && !plan.incomplete
+            && plan.projects.len() == 1
+            && !rows.is_empty()
+            && rows
+                .values()
+                .all(|v| v.values().map(Vec::len).sum::<usize>() == versions.len());
+        if complete && rows.values().all(|v| v.len() == 1) {
+            return Some(Ok(group));
+        }
+        let mut parts = vec![];
+        let mut paused = vec![];
+        if complete {
+            for (thread, variants) in rows {
+                let mut part = group.clone();
+                part.thread = Some(thread.clone());
+                if variants.len() > 1 {
+                    part.choice = choice::Choice::build(store, sync, thread, variants, &pins);
+                    if part.choice.is_none() {
+                        paused.push(thread.clone());
+                        continue;
+                    }
+                }
+                parts.push(part);
+            }
+        }
+        let one = rows.len() == 1;
+        let mut report = plan.report();
+        report["success"] = json!(false);
+        report["data"]["reason"] = json!("ambiguousSources");
+        if parts.is_empty() {
+            return Some(Err(report));
+        }
+        for part in &mut parts {
+            if let Some(c) = &mut part.choice {
+                c.report = report.clone();
+                c.report["data"]["projects"][0]["threads"]
+                    .as_array_mut()?
+                    .retain(|r| r["threadId"] == c.thread);
+            }
+        }
+        if one {
+            return Some(Ok(parts.pop()?));
+        }
+        group.paused = paused;
+        group.parts = parts;
+        Some(Ok(group))
     }
 
+    pub(super) fn matches_sources(&self, selected: &Devices) -> bool {
+        self.ids == *selected
+    }
     pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
         let store = platform.repository(self.policy.root()?, dir)?;
         let now = Self::observe(&store, &self.policy, &self.ids, self.project.as_deref())?.ok()?;

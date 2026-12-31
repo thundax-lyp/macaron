@@ -38,9 +38,9 @@ fn render(req: &Request, result: Value) -> u8 {
                 r["error"].as_str().unwrap_or("同步完成"),
                 r["data"]
             );
-            if let Some(q) = r["confirmations"].get(0) {
+            for q in r["confirmations"].as_array().into_iter().flatten() {
                 if primary(q) {
-                    return 1;
+                    continue;
                 }
                 if r["data"]["recoverThreadId"].is_string() {
                     println!("稍后处理用 =defer。可另用 --recover-thread <paused 中的会话ID> 重新预览指定缺项。");
