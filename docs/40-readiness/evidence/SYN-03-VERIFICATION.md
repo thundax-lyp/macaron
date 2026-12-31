@@ -138,6 +138,14 @@
 - 四个选主用例分别在同入口重试后切换入口。Restore 转 Sync 读回 changed=0，Sync 转 Restore 确认 verifyExisting 后读回 reused=true。两向都没有 primary 询问，目标 ID 和采用记录不变，created 仍只有一份。最后续聊仅带入原选内容一次。
 - 两个中断用例在阻断发布后读回完整临时记录，核实目标与 created 相同，再截断临时记录模拟中途停止。重新执行忽略未发布记录，依据原意图及原生就绪证据完成补记。模拟只改测试配置，不操作原生会话文件。
 
+#### 确认前目标变化
+
+第三轮静态自审覆盖 a6a88c3d 至 b601649d7fd12da8de4d5ccabde4812871892dd6，跨入口和回执发布已补证，尚缺提示后目标新增会话的实测。仅补测试和文档。沿用同一基线、摘要命令、环境和专项命令。Rust 差异 6b0473f1f445143b7820072522adfd23b3c94296，累计生产新增 377 行、测试新增 337 行。
+
+changed_target_restore 与 changed_target_sync 在收到 primary 后，通过官方 thread/start 和合成轮次占用原空项目，原 B1 答复均退出 1、success=false，无确认项。前后分别通过 thread/list 核实活动列表仅原目标、归档列表为空且均无下一页。thread/read 读回 SCOPE_TEST，完整轮次逐项相同。逐文件对照配置和 Local 库不变，未出现 intent、created、ready 或采用记录。
+
+专项 19 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、182 忽略，零测试目标同上，提交前搜索专项另 1 通过。正式验收状态不变。
+
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
 
 <a id="evidence-syn-03-03"></a>

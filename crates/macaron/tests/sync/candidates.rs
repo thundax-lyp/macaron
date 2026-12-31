@@ -557,39 +557,59 @@ fn missing_companion() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_restore() {
-    same_version(false, false, false, false)
+    same_version(false, Scenario::Same)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_sync() {
-    same_version(true, false, false, false)
+    same_version(true, Scenario::Same)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn single_source_with_unrelated_project() {
-    same_version(false, true, false, false)
+    same_version(false, Scenario::Single)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn primary_restore() {
-    same_version(false, false, true, false)
+    same_version(false, Scenario::Primary)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn primary_sync() {
-    same_version(true, false, true, false)
+    same_version(true, Scenario::Primary)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn interrupted_primary_restore() {
-    same_version(false, false, true, true)
+    same_version(false, Scenario::Interrupted)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn interrupted_primary_sync() {
-    same_version(true, false, true, true)
+    same_version(true, Scenario::Interrupted)
 }
-fn same_version(sync: bool, single: bool, choose: bool, mixed: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn changed_target_restore() {
+    same_version(false, Scenario::Occupied)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn changed_target_sync() {
+    same_version(true, Scenario::Occupied)
+}
+enum Scenario {
+    Same,
+    Single,
+    Primary,
+    Interrupted,
+    Occupied,
+}
+fn same_version(sync: bool, scenario: Scenario) {
+    let single = matches!(scenario, Scenario::Single);
+    let mixed = matches!(scenario, Scenario::Interrupted);
+    let choose = !matches!(scenario, Scenario::Same | Scenario::Single);
     let tmp = Temp(rpc_temp());
     let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
     drop(s);
@@ -847,6 +867,50 @@ fn same_version(sync: bool, single: bool, choose: bool, mixed: bool) {
         let before = macaron_state(config(&a), false);
         let objects = files(&a.store);
         let old = ask();
+        if matches!(scenario, Scenario::Occupied) {
+            let existing = scope::add(&mut a.start(), 10, &a.root, &p);
+            let inspect = || {
+                let mut host = a.start();
+                for archived in [false, true] {
+                    let page = rpc(
+                        &mut host,
+                        30 + u64::from(archived),
+                        "thread/list",
+                        json!({"projectId":p,"archived":archived,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+                    );
+                    assert!(page["nextCursor"].is_null());
+                    let rows = page["data"].as_array().unwrap();
+                    assert_eq!(rows.len(), usize::from(!archived));
+                    if !archived {
+                        assert_eq!(rows[0]["id"], existing)
+                    }
+                }
+                let turns = rpc(
+                    &mut host,
+                    32,
+                    "thread/read",
+                    json!({"threadId":existing,"includeTurns":true}),
+                )["thread"]["turns"]
+                    .clone();
+                assert!(turns.to_string().contains("SCOPE_TEST"));
+                turns
+            };
+            let initial = inspect();
+            let rejected = apply(&old, 1);
+            assert_eq!(rejected["success"], false);
+            assert!(rejected.get("confirmations").is_none());
+            assert_eq!(inspect(), initial);
+            assert_eq!(macaron_state(config(&a), false), before);
+            assert!(files(&a.store) == objects);
+            assert!(!fs::read_dir(config(&a)).unwrap().flatten().any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("primary-")
+                || e.path()
+                    .extension()
+                    .is_some_and(|x| x == "created" || x == "ready" || x == "intent")));
+            return;
+        }
         let key = old.split_once('=').unwrap().0;
         apply(&format!("{key}=defer"), 1);
         assert_eq!(macaron_state(config(&a), false), before);
