@@ -1,10 +1,28 @@
 # 工程验证记录
 
+<a id="module-split"></a>
+
+## Rust 模块拆分
+
+REQ=NONE。基线 `c9edd7804684dedf1943783b15d3ccef8ab24fa6`，被测 crates Git 树 `07beb0a3a12b480d8bfb38f8a57864c1a2e89e17`。macOS arm64、Rust 1.99.1、Node 24.24、pnpm 12.15.0，临时 CODEX_HOME、串行 Rust 测试。此工程回归不改变业务验收结论。
+
+- 在 crates/ 核对 Cargo metadata 和正常、构建依赖树。七个包，唯一产品二进制为 macaron。生产代码仅[装配入口](../../../crates/macaron/src/bootstrap.rs)引用 Adapters。CLI 与 Web Server 各自只依赖 App Server，后者依赖 Runtime 和 Core，Runtime 与 Adapters 各自只依赖 Core。开发依赖保留合成宿主。CI 分流对 crates/macaron 源码选择 Rust 二进制和启动器，对 packages/macaron 源码仅选择启动器。
+- Git 以 50% 相似度识别 crates、scripts 和 deploy 中的 175 次重命名，其中 36 个文件内容相同。以相同脚本近似统计各包 src 与 tests 下的 Rust 非空非整行注释行，将顶层测试模块与测试函数单列。生产代码 33,385 → 35,005（+1,620），内嵌测试 1,908 → 2,013，集成测试 37,032 → 37,658。整行注释 1,294 → 1,301，空行 1,600 → 1,677。
+- 新增宿主契约、显式装配、用例参数和测试夹具。删除线程局部凭证替换，合并 Git 与 S3 端点解析入口、仓库数据集探测、图片校验及六处状态文件替换与目录落盘逻辑。配置切换另行同步已持锁的目录，以便区分提交失败和提交后持久化未知。生产代码仍净增，未达到规模目标。
+- [同步规则](../../../crates/macaron-core/src/sync/fields.rs)可独立验证。[Runtime](../../../crates/macaron-runtime/src/sync/sources/first.rs)协调授权、写入与[结果复核](../../../crates/macaron-runtime/src/sync/sources/first/readback.rs)。[存储](../../../crates/macaron-adapters/src/storage/mod.rs)、[日志落盘](../../../crates/macaron-adapters/src/journal.rs)和[图片编解码](../../../crates/macaron-adapters/src/images.rs)由 Adapters 实现。Runtime 仍直接访问部分配置和恢复状态文件，未验证全部用例可脱离磁盘执行。Linux、Windows 和真实系统凭证未实测。
+
+### 构建与测试结果
+
+- `pnpm run ci` 退出 0，含仓库检查、Rust 格式与 Clippy、构建、默认回归和提交前搜索边界。迁移前 467 个测试全名含重名逐项匹配，新增标题、归档和修复后待同步判定三例。默认 Rust 297 通过、173 忽略，macaron 二进制单元目标、Web Server 库单元目标及六个文档测试目标各 0 项。计数排除发布测试启动的嵌套子进程。TypeScript 32 通过、0 跳过，含隔离 Chromium 下的 Web 包 17 项。进程内读取夹具补齐平台能力后，交付期间排斥写锁、交付后释放的断言单测及全量回归均通过。
+- `cargo build --locked --release -p macaron --bin macaron` 退出 0。产物 SHA-256 为 `a4bb406b2213d74ec7c4991885f224dcfef2d176f1a2c09d7feceb28e66188fa`。临时目录按启动器约定放置 darwin-arm64 产物，经 dist/index.js 运行版本、帮助和离线状态均退出 0，版本 0.1.0-dev、schemaVersion 1，空 HOME 返回 configured=false。空配置下 `restore --json` 暂停并退出 1，`restore --thread` 与 `restore --source --json` 缺少参数值，均退出 2。Plugin Skill 仍是开发占位，未验证 Skill 端到端执行。
+- Codex 0.180.0 下用 `pnpm test:extended` 运行 initial 模块的 initial_archive_verified_backup、archived_target_on_uncertain_change、sync_increment_stale、sync_title_archive_named，以及 restart::restart、single::single_pack_versions、git_anonymous_probe、storage::git::tests::{competing_push_and_lost_reply, revoked_http_read} 和 storage::s3::tests::namespace，以及 cross_project::both_devices、chromium 和 unattended，13 项全部通过，退出 0。此前 cross_project::both_devices 在 macaron/tests/fixtures/machine.rs 第 71 行启动进程失败，整组退出 1。单独复测四次和本轮整组均通过，首次失败原因未确认。未配置 RustFS，未验证真实 S3 存取及 S3 页面交接。
+- 45 份需求验证正文与 268 项三级需求映射一致。按当前分册保留已有实测 224、待补证 42、通过 1、受阻 1。
+
 <a id="archive-fixed-host"></a>
 
 ## archive 固定合成宿主与逐例隔离 2026-12-30
 
-REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译一次[固定程序](../../../crates/macaron-cli/tests/archive/host.rs)，每次采集独立启动，保留双扫描、拒绝与断源路径、15 秒逐帧等待及回收逻辑。范围见[总体设计](../../30-designs/DESIGN.md#archive-host)和[适用范围](../CURRENT-READINESS.md#工程验证适用范围)。
+REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译一次[固定程序](../../../crates/macaron/tests/archive/host.rs)，每次采集独立启动，保留双扫描、拒绝与断源路径、15 秒逐帧等待及回收逻辑。范围见[总体设计](../../30-designs/DESIGN.md#archive-host)和[适用范围](../CURRENT-READINESS.md#工程验证适用范围)。
 
 ### 构建与复核方法
 
@@ -20,8 +38,8 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 ### 等价性与限制
 
-- 对照基线差异，原测试名、断言及[双向扫描样本](../../../crates/macaron-cli/tests/archive.rs)保留。方法顺序仍按请求原文检查，initialized 无响应，其他应答从 id 0 递增。每次重新打开本例输入。[时间变更用例](../../../crates/macaron-cli/tests/archive/saving.rs)只替换 updatedAt，独立读回快照 ID 及完整文件内容不变。
-- [离线用例](../../../crates/macaron-cli/tests/archive/offline.rs)保留误启动写标记并退出、两次 thread/list 的 archived 顺序、thread/read 参数、成功与拒绝应答及额外请求检测。JSON 和终端路径均读回六条请求，核对原存储和计数。未改 Provider、产品、CI 或提交规则。
+- 对照基线差异，原测试名、断言及[双向扫描样本](../../../crates/macaron/tests/archive.rs)保留。方法顺序仍按请求原文检查，initialized 无响应，其他应答从 id 0 递增。每次重新打开本例输入。[时间变更用例](../../../crates/macaron/tests/archive/saving.rs)只替换 updatedAt，独立读回快照 ID 及完整文件内容不变。
+- [离线用例](../../../crates/macaron/tests/archive/offline.rs)保留误启动写标记并退出、两次 thread/list 的 archived 顺序、thread/read 参数、成功与拒绝应答及额外请求检测。JSON 和终端路径均读回六条请求，核对原存储和计数。未改 Provider、产品、CI 或提交规则。
 - [先前隔离原型](../../80-lessons/ARCHIVE-HOST.md#隔离原型)与本次同基线、同单线程用例集，但驱动、负载和时段不同。原型数据不并入本轮。无同版并发对照，未验证 Linux、Windows、官方服务或长期超时率。
 
 <a id="archive-trap"></a>
@@ -48,7 +66,7 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 ### 2026-12-30 合入 #123 后复验
 
-基线 `0f8b660a567ac033c48918b7a8094240a7209efa` 与已审 `575abaa76a933791488ca4e85532074bdefa7857` 整合，crates 树 `ec9e5d220778ae6419a17a455b7f71098a7332bc`。archive 驱动、宿主源码和断言不变。[归档入口](../../../crates/macaron-app-server/src/in_process/archive/execution.rs)在存在 setup.json 时才把备份交给正式配置。archive 使用 local.json 调用 backup::publish，临时写 setup.json 只验证离线拒绝。[正式备份](../../../crates/macaron-core/src/backup/formal.rs)的 projects 传 check=None，sync 才传 Some(check)。#123 的[已存原图授权与读取](../../../crates/macaron-core/src/backup/formal/uploads.rs)需要此同步上下文。此次回归核对合入后的 CLI 行为，不据此重判 [实测](SYN-01-VERIFICATION.md#union-local)。
+基线 `0f8b660a567ac033c48918b7a8094240a7209efa` 与已审 `575abaa76a933791488ca4e85532074bdefa7857` 整合，crates 树 `ec9e5d220778ae6419a17a455b7f71098a7332bc`。archive 驱动、宿主源码和断言不变。[归档入口](../../../crates/macaron-app-server/src/in_process/archive/execution.rs)在存在 setup.json 时才把备份交给正式配置。archive 使用 local.json 调用 backup::publish，临时写 setup.json 只验证离线拒绝。[正式备份](../../../crates/macaron-runtime/src/backup/formal.rs)的 projects 传 check=None，sync 才传 Some(check)。#123 的[已存原图授权与读取](../../../crates/macaron-runtime/src/backup/formal/uploads.rs)需要此同步上下文。此次回归核对合入后的 CLI 行为，不据此重判 [实测](SYN-01-VERIFICATION.md#union-local)。
 
 沿用首版环境、命令、隔离及计时口径。CLI、archive、测试宿主 SHA-256 依次为 `8f919a4c3113a632644a74f98ef295e04e040743c9fd15161458c2e8952e8bcb`、`bfece871d8692fea4ee3a19f6d00412026f439a6c1c7682372c450bef7a8cdb3`、`6f84f3e64d855775233cecfcd3a80870280c711334b8bced8d502fd4b58f22c1`。16:17:13–16:17:35 CST 预编译 22.13 秒，零测试。三轮 Cargo 准备 1.90、0.70、0.52 秒，第一轮测试内编译宿主一次 281.756 毫秒。
 

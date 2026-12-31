@@ -31,6 +31,6 @@
 
 ## 共用与专项证据
 
-- [工程验证](ENGINEERING-VERIFICATION.md) · [Local 定向验证条件](ENGINEERING-VERIFICATION.md#local-1231) · [正式入口验证](ENGINEERING-VERIFICATION.md#local-entry-1231)
+- [工程验证](ENGINEERING-VERIFICATION.md) · [Rust 模块拆分](ENGINEERING-VERIFICATION.md#module-split) · [Local 定向验证条件](ENGINEERING-VERIFICATION.md#local-1231) · [正式入口验证](ENGINEERING-VERIFICATION.md#local-entry-1231)
 - [CLI 参数互斥](ENT-02-VERIFICATION.md#evidence-ent-02-03) · [跨需求 CI 分项实测](ENT-02-VERIFICATION.md#checks-local)
 - [双版本恢复与交接、跨端失败](CROSS-PLATFORM-VERIFICATION.md)
