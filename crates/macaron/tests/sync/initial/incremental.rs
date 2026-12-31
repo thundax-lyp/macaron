@@ -437,6 +437,9 @@ pub(super) fn incremental(case: &str) {
         retry(dst, dc);
         assert!(original == targets());
         assert_eq!(read_title_thread(dst, did)["name"], "NEW_TITLE");
+        if matches!(case, "title_left" | "title_right") {
+            coordinated(dst);
+        }
         if window {
             src.run(sc, 0);
             assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
@@ -879,6 +882,8 @@ pub(super) fn incremental(case: &str) {
         retry(&a, &ac);
         retry(&b, &bc);
         assert!(inspect(&b, &bp, &right, &expected) == four);
+        coordinated(&a);
+        coordinated(&b);
         return;
     }
     if case == "fork" {
@@ -895,6 +900,9 @@ pub(super) fn incremental(case: &str) {
             let denied = b.run(&bc, 1);
             assert!(denied["confirmations"].is_null());
             refused(&denied);
+            let rows = recount(&b);
+            assert_eq!(rows.len(), 1);
+            assert!(rows.contains_key(text(&first)));
             assert!(
                 refs == files(&a.store)
                     && common == files(&config(&b).join("identity"))
@@ -1048,4 +1056,10 @@ pub(super) fn incremental(case: &str) {
     }
     fs::rename(&a.store, tmp.0.join("offline")).unwrap();
     append(&b, &bp, &b2, "B_PROBE");
+}
+
+fn coordinated(m: &Machine) {
+    let counts = m.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+    assert_eq!(counts["synced"], 1, "{counts}");
+    assert_eq!(counts["unverified"], 0);
 }

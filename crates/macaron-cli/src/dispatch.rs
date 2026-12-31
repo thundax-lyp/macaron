@@ -51,19 +51,38 @@ pub fn dispatch(
         }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "status" {
-            let result = macaron_app_server::in_process::status(host.platform)?;
+            let result = macaron_app_server::in_process::status(
+                host.platform,
+                request
+                    .options
+                    .get("limit")
+                    .and_then(|v| v.first()?.parse().ok()),
+                request
+                    .options
+                    .get("cursor")
+                    .and_then(|v| v.first().copied()),
+            )?;
+            status = u8::from(result["success"] != true);
             if request.options.contains_key("json") {
                 println!("{result}")
+            } else if status != 0 {
+                println!("{}", result["error"]);
             } else {
                 let d = &result["data"];
                 println!(
-                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，本机检查时间 {}。来源状态 {}，上次观察时间 {}，版本 {}，范围 {}，观察会话数 {}（非实时）",
+                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，本机检查时间 {}。来源状态 {}，上次观察时间 {}，版本 {}，范围 {}，观察会话数 {}，已协调 {}，仅供查询 {}，未核实 {}（非实时）",
                     d["lastResult"],
                     d["lastBackupAt"],
                     d["lastRestoreAt"],
                     d["lastSyncAt"],
-                    d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"]
+                    d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"],d["threads"]["synced"],d["threads"]["queryOnly"],d["threads"]["unverified"]
                 );
+                if d["members"].is_array() {
+                    println!(
+                        "观察 {} 分类 {} 明细 {} 续页 {}",
+                        d["observationId"], d["threads"], d["members"], d["nextCursor"]
+                    );
+                }
             }
             return Ok(());
         }

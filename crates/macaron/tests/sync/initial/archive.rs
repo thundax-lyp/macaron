@@ -183,6 +183,19 @@ pub(super) fn archive_direction(
             let store = files(&a.store);
             let prompt = dst.run(&recv, 1);
             assert_eq!(prompt["data"]["reason"], "archiveConfirmation");
+            if left_receives {
+                let counts = dst.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+                assert_eq!(counts["total"], 1);
+                assert_eq!(counts["synced"], 0, "{counts}");
+                assert_eq!(counts["unverified"], 0);
+                assert_eq!(counts["localChanged"], 0);
+                assert_eq!(counts["remoteChanged"], 1);
+                assert_eq!(baseline(dst), before);
+                let rows = recount(dst);
+                let row = rows.values().next().unwrap();
+                assert_eq!(row["localChanged"], false);
+                assert_eq!(row["remoteChanged"], true);
+            }
             let permit = answer(&prompt, 0, "archive");
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
@@ -227,6 +240,16 @@ pub(super) fn archive_direction(
                 assert!(before == files(&a.store));
                 assert!(a.host_threads().contains(&(true, text(&id).into())));
                 let permit = answer(&a.run(&left, 1), 0, "unarchive");
+                let observed = a.run(&["status", "--offline"], 0);
+                assert_eq!(
+                    observed["data"]["remoteVersion"],
+                    prompt["data"]["snapshotId"]
+                );
+                let rows = recount(&a);
+                assert_eq!(rows.len(), 2);
+                assert!(rows[text(&other)]["pendingDeletion"].is_null());
+                assert!(rows.contains_key(text(&id)));
+                assert!(!a.host_threads().iter().any(|(_, key)| key == text(&other)));
                 let done = a.run(&[&left[..], &["--confirm", &permit]].concat(), 1);
                 assert_eq!(done["data"]["reason"], "archiveVerified");
                 assert_eq!(baseline(&a)[5][1], false);
@@ -274,11 +297,34 @@ pub(super) fn archive_direction(
                 );
                 src.confirm(&send, "original");
             }
-            let permit = answer(&dst.run(&recv, 1), 0, choice);
+            let prompt = dst.run(&recv, 1);
+            if archived && left_receives {
+                assert_eq!(prompt["data"]["reason"], "archiveConfirmation");
+                let status = dst.run(&["status", "--offline"], 0);
+                let counts = &status["data"]["threads"];
+                assert_eq!(counts["total"], 1);
+                assert_eq!(counts["synced"], 0);
+                let rows = recount(dst);
+                let row = &rows[text(&id)];
+                assert_eq!(row["localChanged"], true);
+                assert_eq!(row["remoteChanged"], true);
+                assert_eq!(counts["localChanged"], 1);
+                assert_eq!(counts["remoteChanged"], 1);
+                assert_eq!(baseline(dst), before);
+            }
+            let permit = answer(&prompt, 0, choice);
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
             let after = baseline(dst);
             assert_eq!(after[5][1], archived);
+            if archived && left_receives {
+                dst.run(&recv, 1);
+                let counts = dst.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+                assert_eq!(counts["localChanged"], 1, "{counts}");
+                assert_eq!(counts["remoteChanged"], 0);
+                assert_eq!(counts["synced"], 0);
+                assert_eq!(baseline(dst), after);
+            }
             assert_eq!(before[2], after[2]);
             assert!(dst
                 .host_threads()

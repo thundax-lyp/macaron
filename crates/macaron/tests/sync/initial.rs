@@ -250,6 +250,10 @@ fn roundtrip(pair: Option<bool>) {
         result["data"]["commonVersions"][0]["targetThreadId"],
         received["results"][0]["targetThreadId"]
     );
+    let counts = b.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+    assert_eq!(counts["total"], 1);
+    assert_eq!(counts["synced"], 1);
+    assert_eq!(counts["queryOnly"], 0);
     // Reopen both publications and local baselines independently of the CLI.
     use macaron_runtime::{identity::Device, storage::ObjectStore};
     let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
@@ -875,7 +879,27 @@ fn masked(old: Option<bool>) {
         assert_eq!(q["data"]["reason"], "queryOnly");
     }
     assert!(b.host_threads().is_empty());
-    assert!(before == files(&a.store) && state == macaron_state(config(&b), false));
+    let status = b.run(&["status", "--offline"], 0);
+    let data = &status["data"];
+    let path = config(&b).join(format!(
+        "observation-{}-{}.json",
+        text(&data["device"]),
+        text(&data["dataset"])
+    ));
+    let mut after = macaron_state(config(&b), false);
+    assert!(after.remove(&path).is_some());
+    assert!(before == files(&a.store) && state == after);
+    assert_eq!(data["threads"]["total"], 1);
+    assert_eq!(
+        data["threads"]["queryOnly"],
+        usize::from(old != Some(false))
+    );
+    assert_ne!(data["threads"]["synced"], 1);
+    assert!(common_rows(&b).is_empty());
+    if old != Some(false) {
+        assert_eq!(q["data"]["baselineAdvanced"], false);
+        assert_eq!(data["threads"]["synced"], 0);
+    }
     if old.is_some() {
         return;
     }
@@ -1277,4 +1301,172 @@ fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
             Some((path, bytes, row))
         })
         .collect()
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn status_mixed_coordination() {
+    use std::collections::BTreeSet;
+    let tmp = Temp(rpc_temp());
+    let (a, mut source, p, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, host, pb, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let ids = (0..80)
+        .map(|n| text(&scope::add(&mut source, 10 + n * 10, &a.root, &p)).to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(ids.len(), 80);
+    drop(source);
+    a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    let local = join(&b, &a.store, &pb);
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&a)["device"])],
+        "save",
+    );
+    let read = || b.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+    assert!(read().as_object().unwrap().values().all(Value::is_null));
+    let cmd = ["sync", "--project", &local];
+    let permit = answer(&b.run(&cmd, 1), 0, "restore");
+    assert!(read()["synced"].is_null());
+    b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
+    assert!(common_rows(&b).is_empty());
+    b.confirm(&cmd, "original");
+    let baseline = || {
+        common_rows(&b)
+            .into_iter()
+            .map(|(_, _, r)| text(&r[1]).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(baseline(), ids);
+    let mut source = a.start();
+    let mut masked = BTreeSet::new();
+    for n in 0..20 {
+        let id = scope::add(&mut source, 10 + n * 10, &a.root, &p);
+        turn(&mut source, 13 + n * 10, &id, "password=RISK_TEST_VALUE");
+        assert!(masked.insert(text(&id).to_owned()));
+    }
+    drop(source);
+    assert!(ids.is_disjoint(&masked));
+    let saved = a.confirm(&["backup", "--project", &sync], "mask");
+    let rows = saved["results"].as_array().unwrap();
+    let group = |query: bool| {
+        rows.iter()
+            .filter(|m| m["queryOnly"] == query)
+            .map(|m| text(&m["threadId"]).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(group(true), masked);
+    assert_eq!(group(false), ids);
+    let identity = config(&b).join("identity");
+    let before = files(&identity);
+    let paused = b.run(&cmd, 1);
+    assert_eq!(paused["data"]["reason"], "queryOnly");
+    assert_eq!(paused["data"]["baselineAdvanced"], false);
+    assert!(files(&identity) == before);
+    let counts = read();
+    assert_eq!(counts["total"], ids.union(&masked).count());
+    assert_eq!(counts["queryOnly"], masked.len());
+    assert_eq!(counts["synced"], ids.len());
+    assert_eq!(read(), counts);
+    let rows = recount(&b);
+    for id in &ids {
+        assert_eq!(rows[id]["synced"], true);
+    }
+    for id in &masked {
+        assert_eq!(rows[id]["queryOnly"], true);
+    }
+    let page = b.run(&["status", "--offline", "--limit", "1"], 0);
+    let cursor = text(&page["data"]["nextCursor"]);
+    a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    b.run(&cmd, 1);
+    let counts = read();
+    assert_eq!(counts["total"], 100);
+    assert_eq!(counts["queryOnly"], 0);
+    assert_eq!(counts["synced"], 80);
+    assert_eq!(counts["unverified"], 20);
+    let rejected = b.run(&["status", "--offline", "--cursor", cursor], 1);
+    assert!(text(&rejected["error"]).contains("重新查询"));
+    assert!(rejected.get("data").is_none());
+    let fresh = b.run(&["status", "--offline"], 0);
+    assert_ne!(
+        page["data"]["remoteVersion"],
+        fresh["data"]["remoteVersion"]
+    );
+    assert_ne!(
+        page["data"]["observationId"],
+        fresh["data"]["observationId"]
+    );
+    assert_eq!(
+        recount(&b).keys().cloned().collect::<BTreeSet<_>>(),
+        ids.union(&masked).cloned().collect()
+    );
+    assert!(files(&identity) == before);
+    assert_eq!(baseline(), ids);
+}
+
+// TEST-30. Reopen the CLI for every page and independently count each set.
+pub(super) fn recount(m: &Machine) -> std::collections::BTreeMap<String, Value> {
+    let snapshot = m.run(&["status", "--offline"], 0);
+    let summary = &snapshot["data"];
+    assert_eq!(summary["remoteStatus"], "stale");
+    assert!(summary["observationId"].is_string());
+    let mut members = std::collections::BTreeMap::new();
+    let mut cursor = None::<String>;
+    loop {
+        let mut args = vec!["status", "--offline", "--limit", "17"];
+        if let Some(c) = &cursor {
+            args.extend(["--cursor", c]);
+        }
+        let result = m.run(&args, 0);
+        let page = &result["data"];
+        for field in [
+            "observationId",
+            "remoteVersion",
+            "remoteScope",
+            "remoteObservedAt",
+            "threads",
+        ] {
+            assert_eq!(page[field], summary[field]);
+        }
+        let rows = page["members"].as_array().unwrap();
+        assert!(rows.len() <= 17);
+        for row in rows {
+            assert!(members
+                .insert(text(&row["threadId"]).to_owned(), row.clone())
+                .is_none());
+        }
+        if page["nextCursor"].is_null() {
+            break;
+        }
+        assert_eq!(rows.len(), 17);
+        cursor = Some(text(&page["nextCursor"]).to_owned());
+    }
+    let counts = &summary["threads"];
+    assert_eq!(counts["total"], members.len());
+    for key in [
+        "synced",
+        "queryOnly",
+        "localChanged",
+        "remoteChanged",
+        "conflicts",
+        "pendingDeletion",
+        "unverified",
+    ] {
+        assert!(members.values().all(|row| row.get(key).is_some()));
+        let expected = if members.values().any(|row| row[key].is_null()) {
+            Value::Null
+        } else {
+            json!(members
+                .values()
+                .filter(|row| row[key].as_bool().unwrap())
+                .count())
+        };
+        assert_eq!(counts[key], expected, "{key}");
+    }
+    members
 }

@@ -386,11 +386,11 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 #### 验证条件
 
-- macOS arm64，Local，pnpm 12.15.0，Rust 1.99.1。基线 ab965c77ecb5a8b0740f36d347b03ef830028e65，`git diff ab965c77ecb5a8b0740f36d347b03ef830028e65 HEAD -- crates | shasum -a 256` 为 2ed0ad368e4fba7d331a7c8f2fe6310e9b3664ca273122f4eb63c3f3bb8b34ba。生产 +180/-38，测试 +279/-3。
+- macOS arm64，Local，pnpm 12.15.0，Rust 1.99.1。基线 39ef7fdccd1829172fba3f36b3bd58df395e4a8f，`git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f HEAD -- crates | shasum -a 256` 为 2ed0ad368e4fba7d331a7c8f2fe6310e9b3664ca273122f4eb63c3f3bb8b34ba。生产 +180/-38，测试 +279/-3。
 - 临时 CODEX_HOME、独立目录及合成 RPC 会话。先发布 a、b、c，移除宿主，从格式 2 索引按摘要读取段并解析首条记录，独立确认 a、b 引用同一图片，c 无附件。以 `macaron verify --snapshot <id> --json` 检查。每次调用前后对照目录内文件路径与字节。
 - 在 crates/ 运行 `cargo test --locked -p macaron --test archive damage::`，5 项通过。按[仓库选版命令](#evidence-bkp-02-10)逐条加 `--locked` 复跑 8 项，LA03_CODEX 指向 Codex 0.180.0 原生程序。8 项通过，两组均 0 失败、0 忽略。早期两次构建重叠时 4 项在启动 CLI 时报 `Malformed Mach-o file`，后续串行复跑通过。
 - 同目录执行 `cargo test --locked -p macaron-core --test domain snapshot::segments::fixed_vector_and_independent_read -- --exact` 和 `cargo test --locked -p macaron --test projects media::verify_repaired_media_then_restore -- --ignored --exact`，各 1 通过，0 失败、0 忽略。初次尝试在遮盖备份使用仅原文支持的 --allow-image，media_roundtrip 启动备份时退出 2。保留原用例，另用两个携带相同内嵌 PNG 的合成会话验证。来源与目标使用独立临时主目录、Codex 0.180.0 和回环 Responses 服务。
-- 根目录 pnpm check:rust、build:rust、test:rust、check:repo 均退出 0。Rust 工作区 300 通过、0 失败、180 忽略，8 组零测试。另有提交前搜索授权专项 1 项通过。
+- 根目录 pnpm check:rust、build:rust、test:rust、check:repo 均退出 0。Rust 工作区 301 通过、0 失败、181 忽略，8 组零测试。另有提交前搜索授权专项 1 项通过。
 
 #### 验证结果
 

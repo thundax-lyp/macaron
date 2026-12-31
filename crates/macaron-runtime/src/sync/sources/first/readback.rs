@@ -231,6 +231,40 @@ impl Readback {
             }
             report["error"] = json!("已恢复可核实的共同版本，仍有会话待处理，请再次同步。");
         }
+        // Refresh only after the common-version refs and objects were read back.
+        // Observation failures cannot turn a verified sync into a failure.
+        if pending.is_empty() && !recovering {
+            let refresh = || {
+                let (version, remote) = check.peer.as_ref()?;
+                let tip = check.tip.as_ref()?;
+                check.current(platform, &dir)?;
+                let entries = index(&store, remote)?;
+                let current = live(platform, &client, &dir, task.source, policy, b)?;
+                let deps = restore::dependencies::Index::load(platform, &dir)?;
+                let counts = classification::observe_members(
+                    platform,
+                    &dir,
+                    (task.source, root),
+                    &store,
+                    &client,
+                    &current,
+                    &deps,
+                    Some((&c, &(v.clone(), snapshot))),
+                    (version, remote),
+                    &entries,
+                );
+                crate::config::recent::observe(
+                    platform,
+                    &dir,
+                    version.device.parse().ok()?,
+                    &remote.sync_id,
+                    &tip.snapshot,
+                    remote.members.len(),
+                    counts,
+                )
+            };
+            let _ = refresh();
+        }
         Some(report)
     }
 }
