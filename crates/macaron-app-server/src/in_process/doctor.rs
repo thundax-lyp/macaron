@@ -1,5 +1,5 @@
 //! Static by default. Only an explicit trusted program may be launched.
-use macaron_core::provider::{Availability, Capabilities, Diagnosis, DIAGNOSTIC_METHODS};
+use macaron_runtime::provider::{Availability, Capabilities, Diagnosis, DIAGNOSTIC_METHODS};
 use serde_json::{json, Value};
 use std::{env, fs, path::Path};
 
@@ -218,10 +218,7 @@ pub fn report(path: Option<&Path>, service: Service, source: Storage) -> Value {
     render(path, service, source, None)
 }
 
-/// The trusted launcher supplies a fresh transport, never client capability claims.
-pub fn probe(path: Option<&Path>, transport: impl macaron_core::provider::Transport) -> Value {
-    use macaron_core::provider::Client;
-    let diagnosis = Client::diagnose(transport);
+pub fn probe(path: Option<&Path>, diagnosis: Diagnosis) -> Value {
     let service = if diagnosis.connected {
         Service::Connected(Capabilities::default())
     } else {
@@ -230,8 +227,11 @@ pub fn probe(path: Option<&Path>, transport: impl macaron_core::provider::Transp
     render(path, service, Storage::Unconfigured, Some(diagnosis))
 }
 
-pub fn trusted_report(path: Option<&Path>, program: &Path) -> Value {
-    use macaron_core::provider::StdioServer;
+pub fn trusted_report(
+    diagnose: macaron_core::provider::Diagnose,
+    path: Option<&Path>,
+    program: &Path,
+) -> Value {
     let failed = || report(path, Service::Unavailable, Storage::Unconfigured);
     let home = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let mut dir = fs::DirBuilder::new();
@@ -243,7 +243,7 @@ pub fn trusted_report(path: Option<&Path>, program: &Path) -> Value {
     if !home.is_absolute() || dir.create(&home).is_err() {
         return failed();
     }
-    let result = match StdioServer::diagnostic(program, &home) {
+    let result = match diagnose(program, &home) {
         Ok(server) => probe(path, server),
         Err(_) => failed(),
     };

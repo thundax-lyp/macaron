@@ -1,6 +1,6 @@
 use crate::in_process::archive;
-use macaron_core::setup;
-pub use macaron_core::setup::Outcome;
+use macaron_runtime::setup;
+pub use macaron_runtime::setup::Outcome;
 use std::path::Path;
 pub struct Report {
     pub backend: &'static str,
@@ -11,15 +11,16 @@ pub struct Report {
     pub legacy: Option<serde_json::Value>,
 }
 pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str> {
+    let access = req.setup_access()?;
     if req.options.contains_key("non-interactive")
         && req
             .options
             .get("storage")
             .is_some_and(|v| v[0] == "git" && req.options["repository"][0].starts_with("http://"))
     {
-        return Err(macaron_core::credential::MISSING);
+        return Err(macaron_runtime::credential::MISSING);
     }
-    let opts = req.options;
+    let opts = &req.options;
     let home = crate::in_process::home_dir().ok_or("请设置 HOME。")?;
     let source = crate::in_process::codex_home(&home);
     let output = opts.contains_key("json");
@@ -54,15 +55,9 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
         {
             return Err("S3 配置参数无效。");
         }
-        let get = |k: &str| opts.get(k).map_or("", |v| v[0]);
-        let e = macaron_core::s3::Endpoint::new(
-            get("bucket"),
-            get("region"),
-            get("endpoint"),
-            get("prefix"),
-        )?;
+        let e = super::credentials::endpoint(&req)?;
         anchor = e.anchor(&home);
-        endpoint = Some(macaron_core::remote::Endpoint::S3(e));
+        endpoint = Some(e);
         Some(anchor.as_path())
     } else if git {
         if opts.get("confirm").is_some_and(|v| v.len() != 1)
@@ -81,12 +76,9 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
         {
             return Err("Git 配置参数无效。");
         }
-        let e = macaron_core::git::Endpoint::new(
-            opts["repository"][0],
-            opts.get("branch").map_or("", |v| v[0]),
-        )?;
+        let e = super::credentials::endpoint(&req)?;
         anchor = e.anchor(&home);
-        endpoint = Some(macaron_core::remote::Endpoint::Git(e));
+        endpoint = Some(e);
         Some(anchor.as_path())
     } else if output
         && opts
@@ -109,20 +101,29 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
         Some(Path::new(opts["path"][0]))
     };
     let answer = opts.get("confirm").map(|v| v[0]);
-    let warning = macaron_core::setup::STORAGE_WARNING;
+    let warning = macaron_runtime::setup::STORAGE_WARNING;
     let mut preview = setup::Preview {
         remote: endpoint,
         ..Default::default()
     };
     let outcome = match target {
-        Some(path) => {
-            setup::configure_local(&home, &source, path, answer, archive::key, &mut preview)?
-        }
-        None => setup::configure(&home, &source, None, None, archive::key)?,
+        Some(path) => setup::configure_local(
+            access,
+            &home,
+            &source,
+            path,
+            answer,
+            archive::key,
+            &mut preview,
+        )?,
+        None => setup::configure(access, &home, &source, None, None, archive::key)?,
     };
 
     let legacy = if matches!(outcome, Outcome::Legacy) {
-        Some(archive::legacy_summary(&home, &source).ok_or("请检查旧版预置状态。")?)
+        Some(
+            archive::legacy_summary(access.platform, &home, &source)
+                .ok_or("请检查旧版预置状态。")?,
+        )
     } else {
         None
     };

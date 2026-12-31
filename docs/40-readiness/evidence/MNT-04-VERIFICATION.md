@@ -93,9 +93,9 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。指定 LA03_CODEX 为本线已
 
 | TEST-36 断言 | 预期 | 实测与对照 |
 |---|---|---|
-| [Local 对象边界](../../../crates/macaron-core/src/storage/local/limits.rs) | 不超过限额可写，超过时保留旧版 | 固定新对象 256 字节。单文件上限 257、256 时读回一致，255 时拒绝且新键缺失。仓库限额以旧版文件长度之和加 257、256、255 分别重复，结果一致。六次重开均读到原引用和 prior 内容。 |
+| [Local 对象边界](../../../crates/macaron-adapters/src/storage/local/limits.rs) | 不超过限额可写，超过时保留旧版 | 固定新对象 256 字节。单文件上限 257、256 时读回一致，255 时拒绝且新键缺失。仓库限额以旧版文件长度之和加 257、256、255 分别重复，结果一致。六次重开均读到原引用和 prior 内容。 |
 | 引用切换 | 核验后才可见 | 新对象已写入，等长引用替换后总量超 1 字节时 CAS 拒绝。恢复上限到精确总量，在暂存引用写到一半时中断，重开仍为原版本且总长度未变。重试 CAS 后沿新引用读回完整 256 字节，旧对象仍能读。 |
-| [正式 CLI](../../../crates/macaron-cli/tests/project/scope.rs) | 超限可定位，未知不估算 | 初次仓库限额 1 字节，确认后退出 1，仓库逐文件不变。移除限制后发布成功，storageLimits 三项均为 null。再增加一个会话，分别限制单文件 1 字节和仓库不允许增长，确认两次均退出 1，报告限制类型及重试办法。逐文件内容、设备引用代次和根对象、清单摘要均与成功版一致。每次从旧快照另导出，verify 退出 0，包摘要与失败前一致。解除限制后两成员均归属原项目。 |
+| [正式 CLI](../../../crates/macaron/tests/project/scope.rs) | 超限可定位，未知不估算 | 初次仓库限额 1 字节，确认后退出 1，仓库逐文件不变。移除限制后发布成功，storageLimits 三项均为 null。再增加一个会话，分别限制单文件 1 字节和仓库不允许增长，确认两次均退出 1，报告限制类型及重试办法。逐文件内容、设备引用代次和根对象、清单摘要均与成功版一致。每次从旧快照另导出，verify 退出 0，包摘要与失败前一致。解除限制后两成员均归属原项目。 |
 | 项目缺项 | 不按缺项删除 | 通过 project/delete 移除合成项目，再新增无归属会话。预览列出缺项，单文件超限时根引用不变。解除限制后重新确认，部分发布退出 1，published 为 true，根目录保留原项目记录，旧清单仍可读。 |
 | [独立包](../../../crates/macaron-app-server/src/in_process/portable.rs) | 旧包保留，新包不提前可见 | 对 4194304 字节上限检查下界相邻值、等值、上界相邻值，仅超 1 字节拒绝。在真实暂存文件写入一半后分别注入 StorageFull、QuotaExceeded、FileTooLarge，报告 --output、额度未知与重试提示。每次目录内只剩旧包，重新解码及 SHA-256 对照一致。短写后返回成功也因读回不符被拒。同名竞写由先建文件保留内容。腾出新路径后再次导出，新旧两包分别读回。 |
 
@@ -123,8 +123,8 @@ pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::fi
 
 | 提交边界补证 | 预期与实测 |
 |---|---|
-| [单项目完成标记](../../../crates/macaron-core/tests/backup/publication.rs) | publication::quota_before_single_project_marker 通过。使用与固定单项目共用的 Reviewed::commit，已有一版时在 published-v1 写入处返回 Capacity，CAS 调用 0 次。重开仓库只列旧版，读回清单摘要、事件和图片内容一致。解除故障后重新确认，版本数从 1 到 2，新版内容读回一致。 |
-| [首次批次](../../../crates/macaron-core/src/backup/formal/batch.rs) | quota_first_write_requires_reconciliation 通过。在真实 Local 暂存文件写到一半后注入 StorageFull，分别命中首个暂存对象、封存对象和设备引用。独立打开仓库，三次均未出现引用或残留临时文件，前置对象分别保留 0、1、2 件。读回日志末态依次为 Failed、Intent、Intent，均要求按批次核对，禁止直接重发。这里没有上次有效版本，也没有自动恢复的证据。 |
+| [单项目完成标记](../../../crates/macaron-runtime/tests/backup/publication.rs) | publication::quota_before_single_project_marker 通过。使用与固定单项目共用的 Reviewed::commit，已有一版时在 published-v1 写入处返回 Capacity，CAS 调用 0 次。重开仓库只列旧版，读回清单摘要、事件和图片内容一致。解除故障后重新确认，版本数从 1 到 2，新版内容读回一致。 |
+| [首次批次](../../../crates/macaron-runtime/src/backup/formal/batch.rs) | quota_first_write_requires_reconciliation 通过。在真实 Local 暂存文件写到一半后注入 StorageFull，分别命中首个暂存对象、封存对象和设备引用。独立打开仓库，三次均未出现引用或残留临时文件，前置对象分别保留 0、1、2 件。读回日志末态依次为 Failed、Intent、Intent，均要求按批次核对，禁止直接重发。这里没有上次有效版本，也没有自动恢复的证据。 |
 | 已有版本、独立包与缺项 | 复跑首轮边界、部分写入、同名竞写、旧版独立导出、项目缺项及重试。沿用首轮独立读回断言。 |
 
 开发时测试夹具新增字段漏初始化及测试模块缺少 fs 导入导致编译失败，修正后定向运行 `cargo test --locked -p macaron-core --test backup quota_before` 1/1 和 `cargo test --locked -p macaron-core --lib quota_` 2/2 通过。正式复验命令同首轮，Release 专项增加固定范围和首批失败后更新范围。
@@ -141,7 +141,7 @@ pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::fi
 
 [PR #139 审阅意见](https://github.com/thundax-lyp/macaron/pull/139#discussion_r5100911173)指出第二轮 HEAD `280278f28bffed23b4bd64654108a243aec42828` 在已有版本的完成标记写入之后、设备引用切换之前失败，可能遗留无法归属的命名对象，影响新设备发布。本轮沿用前两轮基线和隔离环境。crates 差异 SHA-256 为 `f332fddbfe33c2f7e9b984b06baca6de1f36dd98975ebb2b74f2a4d283c1bfac`。本轮新增 Rust 138 行，含测试约 73 行，累计新增 830 行。
 
-[定向回归](../../../crates/macaron-core/src/backup/formal.rs)首次编译时 metadata 名称有歧义，限定到 Local 后，crates 下执行 `cargo test -p macaron-core --locked --lib quota_join`，1/1 通过。用例在持锁的 Local 仓库预置首版和完成标记，登记旧标记及本次新建标记，引用暂存写到一半注入 StorageFull。向正式清理函数传入 Failed，重新打开后对照首版引用与旧标记，新标记为 Missing。随后另写新标记并模拟 CAS 成功后回执丢失，传入 Unknown，重新打开后新版引用与标记仍在。按已发布标记集合建立新设备视图，bootstrap 和新设备发布成功，另开句柄读回该设备引用。
+[定向回归](../../../crates/macaron-runtime/src/backup/formal.rs)首次编译时 metadata 名称有歧义，限定到 Local 后，crates 下执行 `cargo test -p macaron-core --locked --lib quota_join`，1/1 通过。用例在持锁的 Local 仓库预置首版和完成标记，登记旧标记及本次新建标记，引用暂存写到一半注入 StorageFull。向正式清理函数传入 Failed，重新打开后对照首版引用与旧标记，新标记为 Missing。随后另写新标记并模拟 CAS 成功后回执丢失，传入 Unknown，重新打开后新版引用与标记仍在。按已发布标记集合建立新设备视图，bootstrap 和新设备发布成功，另开句柄读回该设备引用。
 
 该用例直接构造日志结果和接入所需的已核实标记集合。真实 CLI 的双设备接入另由 initial::initial_join_publication_probe 覆盖，未在同一 CLI 进程内强制磁盘写满。现有版本的单项目和批次写入在持锁期间只追踪本次实际创建的完成标记，清理前重新核对内容。日志或回执未确认时不删除，保留人工核对要求。平台、物理卷与正式验收限制同前两轮。
 

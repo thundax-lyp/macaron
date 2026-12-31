@@ -3,9 +3,9 @@ use crate::{
     parent::Parent,
     session::{Operation, Request, Scope, Session},
 };
-use macaron_core::local::{try_directory_lock, LockMode};
-use macaron_core::{
-    provider::{Client, StdioServer},
+use macaron_runtime::local::LockMode;
+use macaron_runtime::{
+    provider::{Access as NativeAccess, Session as NativeSession},
     setup::{self, Outcome},
 };
 use serde::Deserialize;
@@ -17,16 +17,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use macaron_core::local::private_path as private;
-pub(crate) use macaron_core::setup::comparison_key as key;
+pub(crate) use macaron_runtime::setup::comparison_key as key;
 
 pub struct Local {
+    pub host: crate::in_process::Host,
     pub home: PathBuf,
     pub source: PathBuf,
     pub program: PathBuf,
     pub target: PathBuf,
 }
-use macaron_core::config::recent::StatusGrant;
+use macaron_runtime::config::recent::StatusGrant;
 pub struct Server {
     status: Option<(StatusGrant, Instant)>,
     listener: TcpListener,
@@ -104,7 +104,8 @@ impl Server {
         Self::listen(local, parent, None)
     }
     pub fn bind_status(local: Local, parent: Parent) -> io::Result<(Self, SocketAddr, String)> {
-        let grant = StatusGrant::issue(&local.home).ok_or(io::ErrorKind::PermissionDenied)?;
+        let grant = StatusGrant::issue(local.host.platform, &local.home)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
         Self::listen(local, parent, Some((grant, Instant::now())))
     }
     fn listen(
@@ -186,9 +187,13 @@ impl Server {
                         return Err(INVALID);
                     }
                     if matches!(frame.rpc.call, Call::Status { offline: true }) && context.ready {
-                        return grant.read(&self.local.home, &mut guard).ok_or(INVALID);
+                        return grant
+                            .read(self.local.host.platform, &self.local.home, &mut guard)
+                            .ok_or(INVALID);
                     }
-                    if StatusGrant::issue(&self.local.home).as_ref() != Some(grant) {
+                    if StatusGrant::issue(self.local.host.platform, &self.local.home).as_ref()
+                        != Some(grant)
+                    {
                         return Err(INVALID);
                     }
                 }
@@ -208,23 +213,37 @@ impl Server {
 }
 type ResultOf<T> = Result<T, &'static str>;
 impl Local {
-    fn client(&self) -> ResultOf<Client<StdioServer>> {
-        private(&self.source, macaron_core::local::effective_uid(), true).ok_or(INVALID)?;
+    fn client(&self) -> ResultOf<NativeSession> {
+        (self.host.platform.files.private_path)(
+            &self.source,
+            (self.host.platform.files.effective_uid)(),
+            true,
+        )
+        .ok_or(INVALID)?;
         if !self.program.is_absolute() {
             return Err(INVALID);
         }
-        Client::connect_capture(
-            StdioServer::spawn(&self.program, &self.source).map_err(|_| INVALID)?,
-        )
-        .map_err(|_| INVALID)
+        (self.host.connect)(&self.program, &self.source, NativeAccess::Capture)
+            .ok()
+            .flatten()
+            .ok_or(INVALID)
     }
     fn apply(&self, plan: &Plan, answer: Option<&str>) -> ResultOf<Outcome> {
+        let access = setup::Access {
+            platform: self.host.platform,
+            connection: self.host.connection.as_ref(),
+        };
         match plan {
-            Plan::Save => {
-                setup::configure(&self.home, &self.source, Some(&self.target), answer, key)
-            }
+            Plan::Save => setup::configure(
+                access,
+                &self.home,
+                &self.source,
+                Some(&self.target),
+                answer,
+                key,
+            ),
             Plan::Bind(project, root) => {
-                setup::bind_project_at(&self.home, Some(&self.target), key, answer, || {
+                setup::bind_project_at(access, &self.home, Some(&self.target), key, answer, || {
                     let client = self.client()?;
                     let mut cursor = None;
                     loop {
@@ -232,7 +251,7 @@ impl Local {
                             .projects(self.source.to_str().ok_or(INVALID)?, 100, cursor.as_deref())
                             .map_err(|_| INVALID)?;
                         if let Some(p) = page.items.into_iter().find(|p| &p.id == project) {
-                            if !setup::matches_root(&p.roots, root) {
+                            if !setup::matches_root(self.host.platform, &p.roots, root) {
                                 return Err(INVALID);
                             }
                             return Ok((self.source.clone(), p));
@@ -257,7 +276,7 @@ impl Local {
                 use crate::in_process::doctor::{report, trusted_report, Service, Storage};
                 let path = Some(self.home.as_path());
                 return Ok(if probe {
-                    trusted_report(path, &self.program)
+                    trusted_report(self.host.diagnose, path, &self.program)
                 } else {
                     report(path, Service::Unprobed, Storage::Unconfigured)
                 });
@@ -275,8 +294,13 @@ impl Local {
                 return Ok(json!({"items":items,"nextCursor":page.next}));
             }
             Call::Capacity {} => {
-                return macaron_core::setup::capacity(&self.home, &self.source, &self.target)
-                    .ok_or(INVALID)
+                return macaron_runtime::setup::capacity(
+                    self.host.platform,
+                    &self.home,
+                    &self.source,
+                    &self.target,
+                )
+                .ok_or(INVALID)
             }
             Call::Preview {} => Plan::Save,
             Call::Bind { project, root } => Plan::Bind(project, root),
@@ -318,7 +342,7 @@ impl Local {
             Outcome::Candidate(core) => {
                 let value = match &plan {
                     Plan::Save => {
-                        json!({"confirmation":ticket,"target":self.target,"redaction":"mask","question":format!("{}确认初始化空目录并保存身份？", macaron_core::setup::STORAGE_WARNING),"options":["save","cancel"]})
+                        json!({"confirmation":ticket,"target":self.target,"redaction":"mask","question":format!("{}确认初始化空目录并保存身份？", macaron_runtime::setup::STORAGE_WARNING),"options":["save","cancel"]})
                     }
                     Plan::Bind(project, root) => {
                         json!({"confirmation":ticket,"target":self.target,"project":project,"root":root,"question":"确认绑定为默认遮盖备份范围？不授权采集。","options":["bind","cancel"]})

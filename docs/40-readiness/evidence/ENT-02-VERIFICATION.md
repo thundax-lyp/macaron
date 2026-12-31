@@ -10,7 +10,7 @@
 
 ### F06 初测 2026-12-24
 
-[PR #2](https://github.com/thundax-lyp/macaron/pull/2) 合入提交 `6f6215f` 引入 Core 共用版本输出。下述复跑沿用 [CLI 基础用例](../../../crates/macaron-cli/tests/cli.rs)和[版本用例](../../../crates/macaron-cli/tests/version.rs)，未单独重测 #2 的旧二进制。
+[PR #2](https://github.com/thundax-lyp/macaron/pull/2) 合入提交 `6f6215f` 引入 Core 共用版本输出。下述复跑沿用 [CLI 基础用例](../../../crates/macaron/tests/cli.rs)和[版本用例](../../../crates/macaron/tests/version.rs)，未单独重测 #2 的旧二进制。
 
 在下轮相同平台，`ebc245fc7b33f716982627ca1985f9a4f80cae01` 按下轮命令运行，CLI 6 项通过。追加[审阅反例](https://github.com/thundax-lyp/macaron/pull/10#discussion_r5041496530)时，创建空目录 home，将其绝对路径设为 CODEX_HOME，在父目录执行 `macaron restore --source home/sessions --json`。预期退出 2，实测返回占位错误并退出 1，来源边界失败。删除空目录。原测试未覆盖自定义目录的相对别名。
 
@@ -24,7 +24,7 @@
 | 被测交付物 | `230081a6acaa1b29662261e07a62fcafc74c15ab` 对应代码树，macaron-cli 0.1.0-dev，修复来源路径规范化 |
 | 环境 | Darwin arm64，Rust 1.99.1，pnpm 12.15.0，chrono 0.4.46，serde_json 1.0.157，子进程 TZ=America/New_York |
 | 隔离与样本 | 临时 CODEX_HOME，独立测试工作目录含自定义保护目录及一个符号链接，目录内仅有合成保护文件。未连接存储后端、真实会话、凭证或原生服务 |
-| 独立对照 | [args.rs](../../../crates/macaron-cli/tests/args.rs) 手列 23 个合法调用和反向样本，以回调次数、进程退出、两条标准流和文件初值 unchanged 对照 |
+| 独立对照 | [args.rs](../../../crates/macaron/tests/args.rs) 手列 23 个合法调用和反向样本，以回调次数、进程退出、两条标准流和文件初值 unchanged 对照 |
 
 #### 执行与复跑
 
@@ -88,7 +88,7 @@ args 3 项、CLI 6 项、仓库检查 12 项、Rust 工作区 26 项通过，检
 
 #### 执行与复跑
 
-根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均成功。工作区 141 通过、0 失败，owned_service 由生命周期套件另行驱动，本次忽略。App Server 库、CLI 库与主程序及三个文档测试目标均为零测试。[进程测试](../../../crates/macaron-cli/tests/setup.rs) 4/4 通过。初编译的 Request 引用错误已修复。
+根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均成功。工作区 141 通过、0 失败，owned_service 由生命周期套件另行驱动，本次忽略。App Server 库、CLI 库与主程序及三个文档测试目标均为零测试。[进程测试](../../../crates/macaron/tests/setup.rs) 4/4 通过。初编译的 Request 引用错误已修复。
 
 #### 逐项实测
 
@@ -114,7 +114,7 @@ args 3 项、CLI 6 项、仓库检查 12 项、Rust 工作区 26 项通过，检
 
 #### 逐项实测与独立读回
 
-[setup 进程测试](../../../crates/macaron-cli/tests/setup.rs) 5/5 通过。chflags uappnd 后期望拒绝，实测退出 1 并提示条件发布能力不足。chflags nouappnd 后同一目录文本与 JSON 预览均恢复退出 0。前后目录树对照无变化，首轮摘要比较及六种非法调用退出 2 均复验通过。仅验证本机 CLI，首轮正式验收缺口不变。
+[setup 进程测试](../../../crates/macaron/tests/setup.rs) 5/5 通过。chflags uappnd 后期望拒绝，实测退出 1 并提示条件发布能力不足。chflags nouappnd 后同一目录文本与 JSON 预览均恢复退出 0。前后目录树对照无变化，首轮摘要比较及六种非法调用退出 2 均复验通过。仅验证本机 CLI，首轮正式验收缺口不变。
 
 ### LA01 ACL 复验 2026-12-25
 
@@ -128,11 +128,11 @@ args 3 项、CLI 6 项、仓库检查 12 项、Rust 工作区 26 项通过，检
 
 #### 逐项实测与独立读回
 
-[进程测试](../../../crates/macaron-cli/tests/setup.rs) 6/6 通过。chmod +a "everyone deny delete_child" 后按预期退出 1，提示条件发布能力不足。chmod -N 后同目录文本与 JSON 预览退出 0。目录树、摘要对照和非法调用退出 2 均通过。未区分允许发布的 ACL，含扩展 ACL 的目标统一拒绝。仅本机 CLI，正式验收缺口不变。
+[进程测试](../../../crates/macaron/tests/setup.rs) 6/6 通过。chmod +a "everyone deny delete_child" 后按预期退出 1，提示条件发布能力不足。chmod -N 后同目录文本与 JSON 预览退出 0。目录树、摘要对照和非法调用退出 2 均通过。未区分允许发布的 ACL，含扩展 ACL 的目标统一拒绝。仅本机 CLI，正式验收缺口不变。
 
 ### LA10 列表复验 2026-12-25
 
-参数校验 / TEST-01。共用[环境、命令和计数](QRY-01-VERIFICATION.md#la10-导航与时间范围-2026-12-25)。「LA10」两列表起止边界、空页退出 0、无效游标退出 1 无 data、非法时间退出 2 和 unknownTime 缺口均复验通过。[部分结果](../../../crates/macaron-cli/tests/archive/listing.rs)按预期在取消图片许可后仅列无图新版，输出不含第二版 ID。只允许 b 的图片时第二版只列 b。两者均退出 1，success=false，gaps 仅有 reason=unavailable。仅本地 CLI 子集通过。
+参数校验 / TEST-01。共用[环境、命令和计数](QRY-01-VERIFICATION.md#la10-导航与时间范围-2026-12-25)。「LA10」两列表起止边界、空页退出 0、无效游标退出 1 无 data、非法时间退出 2 和 unknownTime 缺口均复验通过。[部分结果](../../../crates/macaron/tests/archive/listing.rs)按预期在取消图片许可后仅列无图新版，输出不含第二版 ID。只允许 b 的图片时第二版只列 b。两者均退出 1，success=false，gaps 仅有 reason=unavailable。仅本地 CLI 子集通过。
 
 ### LA10 主线整合 2026-12-25
 
@@ -140,7 +140,7 @@ args 3 项、CLI 6 项、仓库检查 12 项、Rust 工作区 26 项通过，检
 
 ### LA10 导航与时间范围 2026-12-25
 
-参数校验 / TEST-01。[构建、隔离、命令与计数](QRY-01-VERIFICATION.md#la10-导航与时间范围-2026-12-25)。复跑[LA10 主线整合](#la10-主线整合-2026-12-25)两列表对照，无命中退出 0，无效游标退出 1 且无 data，非法区间退出 2。新增[时间范围对照](../../../crates/macaron-cli/tests/archive/listing.rs)，撤销图片许可，以唯一可读的无图新版创建时间 T 为界。
+参数校验 / TEST-01。[构建、隔离、命令与计数](QRY-01-VERIFICATION.md#la10-导航与时间范围-2026-12-25)。复跑[LA10 主线整合](#la10-主线整合-2026-12-25)两列表对照，无命中退出 0，无效游标退出 1 且无 data，非法区间退出 2。新增[时间范围对照](../../../crates/macaron/tests/archive/listing.rs)，撤销图片许可，以唯一可读的无图新版创建时间 T 为界。
 
 | 条件 | 预期与实测 | 判定 |
 |---|---|---|
@@ -151,7 +151,7 @@ Linux 预置 Local CLI 子集通过，其他正式业务及入口缺口不变。
 
 ### LA10 会话时间复验 2026-12-25
 
-参数校验 / TEST-01。共用[构建、隔离、命令与计数](QRY-01-VERIFICATION.md#la10-会话时间复验-2026-12-25)。[固定第二版](../../../crates/macaron-cli/tests/archive/listing.rs)的 a、b、c 均在 Unix 第 7 秒更新，仅 b 保留图片许可。按 f1f9088 提交记录，65fccfb 加回归用例时在 crates/ 执行 `cargo test --locked -p macaron-cli --test archive listing::list_pages_keep_original_versions -- --exact`，起点为第 7.001 秒时预期退出 0，实测退出 1，1 项失败。修复后同命令 1 项通过。本轮工作区与断网复跑均覆盖以下断言。
+参数校验 / TEST-01。共用[构建、隔离、命令与计数](QRY-01-VERIFICATION.md#la10-会话时间复验-2026-12-25)。[固定第二版](../../../crates/macaron/tests/archive/listing.rs)的 a、b、c 均在 Unix 第 7 秒更新，仅 b 保留图片许可。按 f1f9088 提交记录，65fccfb 加回归用例时在 crates/ 执行 `cargo test --locked -p macaron-cli --test archive listing::list_pages_keep_original_versions -- --exact`，起点为第 7.001 秒时预期退出 0，实测退出 1，1 项失败。修复后同命令 1 项通过。本轮工作区与断网复跑均覆盖以下断言。
 
 | 条件 | 预期与实测 | 判定 |
 |---|---|---|
@@ -164,7 +164,7 @@ Linux 预置 Local CLI 子集通过，其他正式业务及入口缺口不变。
 
 ### LA10 整合与排序 2026-12-25
 
-参数校验 / TEST-01。共用[LA10 整合与排序](QRY-01-VERIFICATION.md#la10-整合与排序-2026-12-25)。[空页与拒绝用例](../../../crates/macaron-cli/tests/archive/listing.rs)在工作区和断网环境均通过。
+参数校验 / TEST-01。共用[LA10 整合与排序](QRY-01-VERIFICATION.md#la10-整合与排序-2026-12-25)。[空页与拒绝用例](../../../crates/macaron/tests/archive/listing.rs)在工作区和断网环境均通过。
 
 | 条件 | 预期与实测 | 判定 |
 |---|---|---|
@@ -278,7 +278,7 @@ Linux 预置 Local CLI 子集通过，其他正式业务及入口缺口不变。
 
 2026-12-31，macOS 26.5.1 arm64，基线 `a3b8fe1`，工作区 `git diff -- crates` 的 SHA-256 为 `eb9252cfd0aeb15a66374bcdd227a068bf4b0e12e03f85c45611d420e682825a`。对应 [ENT-02-03](../READINESS-ENTRY.md#ent-02-03) 与 [DEL-01-02](../READINESS-DELETION.md#del-01-02) 的入口约束。
 
-在 crates 目录使用临时 CODEX_HOME、合成项目和 UUID 执行 `cargo test --locked -p macaron-cli --test args`。[参数用例](../../../crates/macaron-cli/tests/args.rs)用计数回调观察业务分派，不连接宿主。
+在 crates 目录使用临时 CODEX_HOME、合成项目和 UUID 执行 `cargo test --locked -p macaron-cli --test args`。[参数用例](../../../crates/macaron/tests/args.rs)用计数回调观察业务分派，不连接宿主。
 
 <a id="sync-recovery-args"></a>
 
@@ -296,14 +296,14 @@ TEST-01，CLI 主测。7 项通过，0 失败。缺项目、不同项目混选�
 
 | 需求与场景 | 用例和实测范围 |
 |---|---|
-| <a id="checks-empty"></a>CFG-01-05、06，BKP-01-05 · TEST-01、08 | [配置](../../../crates/macaron-cli/tests/setup.rs)拒绝未知非空目录，空库配置后只含仓库元数据，来源目录为空。[首次全跳过](../../../crates/macaron-cli/tests/archive/listing.rs)退出 1，快照列表为空 |
-| <a id="checks-device"></a>DEV-01-01、03、04 · TEST-03 | [设备身份](../../../crates/macaron-core/tests/integration/identity.rs)改名 UUID 不变，丢失身份后重新生成，旧句柄拒写。同名设备引用分开，未模拟完整系统重装 |
-| <a id="checks-project"></a>BND-01-01、03，PRJ-04-01～03 · TEST-04、25 | [候选](../../../crates/macaron-core/tests/integration/config/binding.rs)同名并列，唯一推荐仍待确认，过期确认拒绝。[偏好](../../../crates/macaron-core/tests/integration/config/preferences.rs)四种组合重开后独立判定，关闭项为 Disabled，未执行对端写回 |
-| <a id="checks-lineage"></a>SYN-02-10、11，MED-02-02 · TEST-18、35 | [历史](../../../crates/macaron-core/tests/domain/sync/lineage.rs)改写或截断返回 ChangedPrefix，共同依据丢失时即使两端相同仍暂停。[资源](../../../crates/macaron-core/tests/domain/media/assets.rs)缺失、摘要不符和拒读各自返回错误，未据此判定真实宿主恢复 |
-| <a id="checks-release"></a>SYN-02-08，REL-02-04、06 · TEST-34 | [failure_race_and_lost_ack](../../../crates/macaron-core/tests/backup/publication.rs)拒写后旧版可读，竞争失败返回 Conflict，丢回执场景交换引用一次。限备份发布层 |
-| <a id="checks-search"></a>QRY-02-02、07、08、10 · TEST-27、29 | [时间线检索](../../../crates/macaron-cli/tests/archive/search.rs)分开验证标题和正文、时区及起止边界。未知时间在筛选时报告 unknownTime，未筛选时记录时间为空 |
-| <a id="checks-list"></a>QRY-02-04～06，QRY-03-04、08 · TEST-27、28 | [离线导航](../../../crates/macaron-cli/tests/archive/offline.rs)从列表打开指定版本、轮次、条目。长内容下一段起点等于前段终点，读取前后文件相同，撤权后拒绝旧游标 |
-| <a id="checks-pages"></a>QRY-03-02、03 · TEST-27 | [分页](../../../crates/macaron-core/tests/query/access.rs)分别按 2、100 条分页读取 3、101 个会话，首尾两页逐项匹配预期 ID，末页无游标。未覆盖全部记录类型 |
+| <a id="checks-empty"></a>CFG-01-05、06，BKP-01-05 · TEST-01、08 | [配置](../../../crates/macaron/tests/setup.rs)拒绝未知非空目录，空库配置后只含仓库元数据，来源目录为空。[首次全跳过](../../../crates/macaron/tests/archive/listing.rs)退出 1，快照列表为空 |
+| <a id="checks-device"></a>DEV-01-01、03、04 · TEST-03 | [设备身份](../../../crates/macaron-runtime/tests/integration/identity.rs)改名 UUID 不变，丢失身份后重新生成，旧句柄拒写。同名设备引用分开，未模拟完整系统重装 |
+| <a id="checks-project"></a>BND-01-01、03，PRJ-04-01～03 · TEST-04、25 | [候选](../../../crates/macaron-runtime/tests/integration/config/binding.rs)同名并列，唯一推荐仍待确认，过期确认拒绝。[偏好](../../../crates/macaron-runtime/tests/integration/config/preferences.rs)四种组合重开后独立判定，关闭项为 Disabled，未执行对端写回 |
+| <a id="checks-lineage"></a>SYN-02-10、11，MED-02-02 · TEST-18、35 | [历史](../../../crates/macaron-core/tests/domain/sync/lineage.rs)改写或截断返回 ChangedPrefix，共同依据丢失时即使两端相同仍暂停。[资源](../../../crates/macaron-runtime/tests/domain/media/assets.rs)缺失、摘要不符和拒读各自返回错误，未据此判定真实宿主恢复 |
+| <a id="checks-release"></a>SYN-02-08，REL-02-04、06 · TEST-34 | [failure_race_and_lost_ack](../../../crates/macaron-runtime/tests/backup/publication.rs)拒写后旧版可读，竞争失败返回 Conflict，丢回执场景交换引用一次。限备份发布层 |
+| <a id="checks-search"></a>QRY-02-02、07、08、10 · TEST-27、29 | [时间线检索](../../../crates/macaron/tests/archive/search.rs)分开验证标题和正文、时区及起止边界。未知时间在筛选时报告 unknownTime，未筛选时记录时间为空 |
+| <a id="checks-list"></a>QRY-02-04～06，QRY-03-04、08 · TEST-27、28 | [离线导航](../../../crates/macaron/tests/archive/offline.rs)从列表打开指定版本、轮次、条目。长内容下一段起点等于前段终点，读取前后文件相同，撤权后拒绝旧游标 |
+| <a id="checks-pages"></a>QRY-03-02、03 · TEST-27 | [分页](../../../crates/macaron-runtime/tests/query/access.rs)分别按 2、100 条分页读取 3、101 个会话，首尾两页逐项匹配预期 ID，末页无游标。未覆盖全部记录类型 |
 | <a id="checks-deploy"></a>AUT-01-01～03 · TEST-32 | [部署面板](../../../packages/macaron-web/tests/deploy_panel.test.ts)在隔离 Chromium 中核对取消、已请求、已复制和失败提示。宿主为模拟适配器，未安装插件或创建计划 |
 
 ### 限制与未覆盖范围

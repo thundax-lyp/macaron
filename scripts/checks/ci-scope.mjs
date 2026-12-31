@@ -4,10 +4,25 @@ import { checkCommits, checkPR, git } from './policy.mjs';
 
 // Include runtime consumers as well as Cargo dependencies. Unknown paths fail open to full coverage.
 const consumers = {
-    'macaron-core': ['macaron-app-server'],
-    'macaron-cli': ['macaron'],
-    'macaron-app-server': ['macaron-cli', 'macaron-web-server', 'macaron-desktop'],
-    'macaron-web-server': ['macaron-cli', 'macaron-web'],
+    'crates/macaron-core': [
+        'crates/macaron-runtime',
+        'crates/macaron-adapters',
+        'crates/macaron-app-server',
+    ],
+    'crates/macaron-runtime': ['crates/macaron-app-server', 'crates/macaron'],
+    'crates/macaron-adapters': [
+        'crates/macaron',
+        'crates/macaron-runtime',
+        'crates/macaron-app-server',
+    ],
+    'crates/macaron-cli': ['crates/macaron'],
+    'crates/macaron-app-server': [
+        'crates/macaron-cli',
+        'crates/macaron-web-server',
+        'packages/macaron-desktop',
+    ],
+    'crates/macaron-web-server': ['crates/macaron', 'packages/macaron-web'],
+    'crates/macaron': ['packages/macaron'],
 };
 const packages = ['macaron', 'macaron-desktop', 'macaron-web'];
 
@@ -30,18 +45,20 @@ export function select(paths) {
         )
             continue;
         const [root, name, file] = p.split('/');
-        if (root === 'crates' && file && Object.hasOwn(consumers, name) && file !== 'Cargo.toml')
-            include(name);
+        const key = root + '/' + name;
+        if (root === 'crates' && file && Object.hasOwn(consumers, key) && file !== 'Cargo.toml')
+            include(key);
         else if (root === 'packages' && file && packages.includes(name) && file !== 'package.json')
-            include(name);
+            include(key);
         else return full;
     }
     return {
         rust:
             Object.keys(consumers)
                 .filter((name) => affected.has(name))
+                .map((name) => name.slice('crates/'.length))
                 .join(' ') || 'none',
-        ts: packages.filter((name) => affected.has(name)).join(' ') || 'none',
+        ts: packages.filter((name) => affected.has('packages/' + name)).join(' ') || 'none',
     };
 }
 

@@ -3,7 +3,7 @@ name: macaron-pr-review
 description: 显式调用的 macaron PR 只读评审，依据当前文档、完整差异、证据矩阵和覆盖清单检查正确性、契约、架构、生命周期与验证风险，收敛可执行 findings，不修改代码。
 ---
 
-# macaron PR Review
+# macaron-pr-review
 
 对 macaron 当前分支相对于目标基线的已提交变更执行严格、只读的 PR Review。`SKILL.md` 负责流程编排；具体风险模型、检查项和输出契约分别由 references 承载；Git 基线、changed files、模块分类和 diff 读取由 script 固化。
 

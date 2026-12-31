@@ -47,21 +47,24 @@
 
 Rust 作业按[本地与 CI 测试分层](VERIFICATION-RULES.md#本地与-ci-测试分层)执行默认回归。
 
-[Checks 工作流](../../.github/workflows/checks.yml) 保留唯一必需门禁 `check`。`scope` 判定范围，`repository` 并行执行冻结安装、仓库与格式检查。范围确定后，`rust` 和 `typescript` 可并行执行。门禁始终核对四个作业结果，仅允许明确未选中的语言作业跳过。失败、取消、缺少范围或意外跳过均不放行。PR 新建、更新提交、重开、编辑及转为待审时验证新增提交、PR 标题和模板正文。五个二级标题下均须填入内容，HTML 注释不算正文。可用 `pnpm check:pr --pr event.json` 在本地读取含 pull_request.title 和 pull_request.body 的事件文件。推送到 main 时检查新增提交。手动运行只执行全量工程检查。
+[Checks 工作流](../../.github/workflows/checks.yml) 保留唯一必需门禁 `check`。`scope` 判定范围，`repository` 并行执行冻结安装、仓库与格式检查。范围确定后，`rust_format`、`rust` 矩阵的 `clippy` 与 `build-test` 两项、`typescript` 可并行执行。门禁始终核对范围、仓库、Rust 格式、Rust 矩阵汇总和 TypeScript 的结果，仅允许明确未选中的语言作业跳过。失败、取消、缺少范围或意外跳过均不放行。PR 新建、更新提交、重开、编辑及转为待审时验证新增提交、PR 标题和模板正文。五个二级标题下均须填入内容，HTML 注释不算正文。可用 `pnpm check:pr --pr event.json` 在本地读取含 pull_request.title 和 pull_request.body 的事件文件。推送到 main 时检查新增提交。手动运行只执行全量工程检查。
 
 [路径分流](../../scripts/checks/ci-scope.mjs) 对 PR 使用目标提交与测试合并结果的差异，重命名同时考虑旧路径和新路径。多路径按模块取并集，沿依赖关系覆盖下游。新增模块或改变依赖时同步更新分流映射。
 
 | 变更范围 | Rust | TypeScript |
 | --- | --- | --- |
 | 仅文档、AGENTS、PR 模板、仓库技能 Markdown 和 agents/openai.yaml | 跳过 | 跳过 |
-| macaron-core | Core、App Server、Web Server、CLI | 启动器、Desktop、Web |
-| macaron-cli | CLI | 启动器 |
-| macaron-app-server | App Server、Web Server、CLI | 启动器、Desktop、Web |
-| macaron-web-server | Web Server、CLI | 启动器、Web |
+| macaron-core | 全部七个 Rust 包 | 启动器、Desktop、Web |
+| macaron-adapters | Adapters、Runtime、App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| macaron-runtime | Runtime、App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| crates/macaron | macaron | 启动器 |
+| macaron-cli | CLI、macaron | 启动器 |
+| macaron-app-server | App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| macaron-web-server | Web Server、macaron | 启动器、Web |
 | packages 下已登记包的源码或测试 | 跳过 | 对应包及 pnpm 工作区下游 |
 | 模块清单、共享配置、插件、交付、CI、未知或空差异、首次推送、手动运行 | 全量 | 全量 |
 
-Rust 作业检查工作区格式，对选中包执行 Cargo 检查、Clippy、构建和测试。缓存 Cargo 依赖与编译产物，按工具链和依赖配置区分，命中后仍执行检查。TypeScript 作业冻结安装后按范围执行类型检查、构建和测试。跨语言分流覆盖各包独立回归，不代表真实进程联调。
+Rust 格式检查覆盖整个工作区。矩阵对相同的选中包分别执行 Cargo 检查与 Clippy、构建与默认回归。一项失败时另一项继续运行。缓存 Cargo 依赖与编译产物，按矩阵任务、工具链和依赖配置区分，命中后仍执行检查。TypeScript 作业冻结安装后按范围执行类型检查、构建和测试。跨语言分流覆盖各包独立回归，不代表真实进程联调。
 
 本地运行 `pnpm run ci` 复现全量工程检查。工作流不授予写权限，不自动请求审阅或合并。标题和正文校验不能证明验收证据有效。将 `check` 设为必需检查须另外配置 GitHub 保护规则。
 

@@ -6,41 +6,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-typed-path = "0.13.0"
-hmac = "0.12"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-quick-xml = { version = "0.38", features = ["serialize"] }
-zeroize = "1"
-getrandom = "0.4"
-caseless = "0.2.2"
-chrono = "0.4.46"
-serde_json = { version = "1", features = ["raw_value"] }
-semver = "1"
+url="2"
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
-
-base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-hostname = "0.4"
-
-[target.'cfg(any(target_os = "macos",target_os = "linux"))'.dependencies]
-libc = "0.2"
-
-[target."cfg(windows)".dependencies]
-dunce = "1.0.5"
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Foundation", "Win32_System_IO"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.3", features = ["apple-native"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
-dbus = { version = "0.9", features = ["vendored"] }
-
-[target.'cfg(windows)'.dependencies.keyring]
-version = "3.6.3"
-features = ["windows-native"]
-
-[dev-dependencies]
-flate2 = "1"
+uuid = { version = "1", features = ["serde"] }

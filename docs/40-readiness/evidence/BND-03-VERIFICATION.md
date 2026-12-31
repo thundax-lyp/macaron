@@ -26,7 +26,7 @@ cargo test --locked -p macaron-cli --test projects -- --ignored --test-threads=1
 
 #### 逐项实测与写入读回
 
-[正式入口样本](../../../crates/macaron-cli/tests/restore/trust.rs) 中 root_mapping_clones 用同一合成 Git origin 的三个同名克隆，root_mapping 用 A 的外根和内根、B 的两个独立根和 C 的同库项目。以下为 TEST-04 开发断言。Linux、Windows 均未执行，预期与 Mac 相同，Windows 另补目录联接。
+[正式入口样本](../../../crates/macaron/tests/restore/trust.rs) 中 root_mapping_clones 用同一合成 Git origin 的三个同名克隆，root_mapping 用 A 的外根和内根、B 的两个独立根和 C 的同库项目。以下为 TEST-04 开发断言。Linux、Windows 均未执行，预期与 Mac 相同，Windows 另补目录联接。
 
 | 场景 | 预期、实际读回与本轮判断 | 未验证项 |
 |---|---|---|
@@ -42,7 +42,7 @@ cargo test --locked -p macaron-cli --test projects -- --ignored --test-threads=1
 
 A 从内根的 leaf 发出一轮并正式备份。B 反序提交两对路径，确认前核对两对及目标 cwd。重新启动 App Server，仅传 threadId 执行 thread/resume。返回完整两根及内根对应的 leaf。回环请求中出现源输入和仅存在于该 leaf 的相对文件标记，工具实际读取命中。续写一轮后重开 thread/read，核对目标 cwd 和新增输入。B 正式原文备份后再次备份直接复用相同快照。独立读取两份清单的 original.cwd，A 仍为嵌套来源路径，B 为映射后子目录。A 原生线程路径和源库逐文件内容未改。C 项目恢复再确认读回同一目标 ID 和子目录。未将两端不同线程认定为同一业务版本。
 
-[Core 路径用例](../../../crates/macaron-core/src/restore/mod.rs) 覆盖根外、相似前缀、Unix 大小写、盘符、UNC、扩展路径、父目录、控制语义和同深度歧义。真实工具测试用相对读，尚未验证相对写文件。跨入口复用沿用 [单包对照](../../../crates/macaron-cli/tests/backup/package.rs) 的创建和注入次数及前后状态比对。
+[Core 路径用例](../../../crates/macaron-runtime/src/restore/mod.rs) 覆盖根外、相似前缀、Unix 大小写、盘符、UNC、扩展路径、父目录、控制语义和同深度歧义。真实工具测试用相对读，尚未验证相对写文件。跨入口复用沿用 [单包对照](../../../crates/macaron/tests/backup/package.rs) 的创建和注入次数及前后状态比对。
 
 #### 调试与复验
 
@@ -78,7 +78,7 @@ A 从内根的 leaf 发出一轮并正式备份。B 反序提交两对路径，�
 
 #### 版本与验证条件
 
-复核 P2，关联 改绑、保持工作目录 和 TEST-04。原候选 `99c7563c319598ade8bd20a653832c3b6e7b7df9`。修复后 crates 树 `e2d91579388b8638fecdc1b77be003ea8b91a4b3`，debug macaron SHA-256 为 `1df982f3879c9c1b72449b4efbdc18f9e978f4cfa067f2668a9a78717c22ab51`。环境与「macOS 逐根映射」一致，单独创建本轮临时 CODEX_HOME。新增 [root_mapping_nonfirst](../../../crates/macaron-cli/tests/restore/mapping.rs)，macOS、Linux 和 Windows 预期相同，本轮仅执行 macOS。
+复核 P2，关联 改绑、保持工作目录 和 TEST-04。原候选 `99c7563c319598ade8bd20a653832c3b6e7b7df9`。修复后 crates 树 `e2d91579388b8638fecdc1b77be003ea8b91a4b3`，debug macaron SHA-256 为 `1df982f3879c9c1b72449b4efbdc18f9e978f4cfa067f2668a9a78717c22ab51`。环境与「macOS 逐根映射」一致，单独创建本轮临时 CODEX_HOME。新增 [root_mapping_nonfirst](../../../crates/macaron/tests/restore/mapping.rs)，macOS、Linux 和 Windows 预期相同，本轮仅执行 macOS。
 
 A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项目以 right、left 顺序创建，两根下都建有 nested。先确认完整本机根，再单独确认 src → right。保留源库逐文件对照。进入 crates 运行 `cargo test --locked -p macaron-cli --test projects root_mapping_nonfirst -- --ignored`。
 
@@ -108,7 +108,7 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 
 [原失败](CROSS-PLATFORM-VERIFICATION.md#检查与失败保留)发生在恢复后原生配置字节对照。独立合成对照中，workspace-write 下普通目录未新增信任，Git 子目录与自定义 MARK 根在直接 thread/start 时均新增根信任。强制 read-only 创建后，注入、重启省略 cwd 重开及显式 cwd 重开均保持 readOnly，不能满足原目标写策略。产品未覆盖宿主策略，也未修写信任。
 
-[用例 native_trust](../../../crates/macaron-cli/tests/restore/trust.rs) 从一个来源项目的 nested 备份一条会话，向三个独立目标分别确认同一快照。按以下不变量核对。
+[用例 native_trust](../../../crates/macaron/tests/restore/trust.rs) 从一个来源项目的 nested 备份一条会话，向三个独立目标分别确认同一快照。按以下不变量核对。
 
 | 目标 | 预期与实测 | 写入、重启与重试 |
 |---|---|---|
@@ -135,8 +135,8 @@ A 的单根会话位于 src/nested。B 加入 A 的正式 Local 库，原生项�
 
 #### 逐项实测与独立读回
 
-- [default_trust_retry](../../../crates/macaron-cli/tests/project/default_project.rs) 使用一个未归属会话和一个具名项目会话，两个已绑定候选根。首次确认 default 指向带 .git 标记的未信任根，CLI 退出 1，单项 prepared=false 并提示核对信任。无 restore-* 记录，宿主配置字节不变。重新预览确认第二根后退出 0，重启 thread/read 返回第二项目及其根。再省略映射，目标 ID 相同，宿主配置和源归档不变。首轮 debug 只有未归属会话，空具名项目令 backup 退出 1，未进入恢复。补齐具名样本后定向 1 项通过。
-- [retry_pinned_version_after_publication](../../../crates/macaron-cli/tests/restore/trust.rs) 在原有 V1 注入、关联写入前中断、V2 发布后重试的流程中，给目标根新增 .git 标记。读取宿主配置字节、config/read 信任映射及本地回执做基准。RetryGuard 拦截任何 start、inject_items、resume 或 attachment/add，实际均未触发。重试返回 frozen=true 和信任提示，原 ID 独立 thread/read 为 0 个新增轮次，关联列表空，回执、配置、信任映射及归档均未变化。移除合成标记后沿用原确认重试，复用同一 ID，独立读回关联数 1。debug 定向 1 项通过。
+- [default_trust_retry](../../../crates/macaron/tests/project/default_project.rs) 使用一个未归属会话和一个具名项目会话，两个已绑定候选根。首次确认 default 指向带 .git 标记的未信任根，CLI 退出 1，单项 prepared=false 并提示核对信任。无 restore-* 记录，宿主配置字节不变。重新预览确认第二根后退出 0，重启 thread/read 返回第二项目及其根。再省略映射，目标 ID 相同，宿主配置和源归档不变。首轮 debug 只有未归属会话，空具名项目令 backup 退出 1，未进入恢复。补齐具名样本后定向 1 项通过。
+- [retry_pinned_version_after_publication](../../../crates/macaron/tests/restore/trust.rs) 在原有 V1 注入、关联写入前中断、V2 发布后重试的流程中，给目标根新增 .git 标记。读取宿主配置字节、config/read 信任映射及本地回执做基准。RetryGuard 拦截任何 start、inject_items、resume 或 attachment/add，实际均未触发。重试返回 frozen=true 和信任提示，原 ID 独立 thread/read 为 0 个新增轮次，关联列表空，回执、配置、信任映射及归档均未变化。移除合成标记后沿用原确认重试，复用同一 ID，独立读回关联数 1。debug 定向 1 项通过。
 
 #### 构建与复验
 
@@ -183,7 +183,7 @@ git ls-tree "$candidate" crates/macaron-core/src/provider.rs crates/macaron-core
 
 #### 已信任 Git 正向对照
 
-保持工作目录、恢复与重开 开发层。沿用「原生信任与工具落点」平台、Codex 0.180.0 stdio、回环模型和隔离条件。在 dbc2778 上仅变更测试 [restore.rs](../../../crates/macaron-cli/tests/restore/trust.rs)，被测 blob 为 `99dd3d344059795759e9eb242289207d5deefd37`，生产代码与「整合恢复预览」相同。
+保持工作目录、恢复与重开 开发层。沿用「原生信任与工具落点」平台、Codex 0.180.0 stdio、回环模型和隔离条件。在 dbc2778 上仅变更测试 [restore.rs](../../../crates/macaron/tests/restore/trust.rs)，被测 blob 为 `99dd3d344059795759e9eb242289207d5deefd37`，生产代码与「整合恢复预览」相同。
 
 原 restore_chain 和新增 trusted_git_restore_chain 共用 run_restore_chain，保留全部原断言。正向对照在包围三台合成设备的临时目录执行 git init，三个独立宿主通过 config/read 分别确认无该根信任。仅在准备样本时，各在映射项目之外的 Git 根启动独立原生会话，显式请求 workspace-write 并完成一轮。重新连接各宿主，三份 projects 均确认该根为 trusted 后记录基准。没有向配置写入信任值。正式恢复沿用各机自己的策略。
 

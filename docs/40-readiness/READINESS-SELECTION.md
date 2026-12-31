@@ -15,8 +15,8 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="sel-01-01"></a>[SEL-01-01](../10-requirements/REQ-SELECTION.md#sel-01-01) 确认采集边界 | 正常 | 已确认部分路径 | 已有实测 | RPC | [本机候选范围提示](../../crates/macaron-app-server/src/in_process/projects.rs) | [TEST-01](READINESS-ENTRY.md#test-01) | [确认采集边界](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-01) | — |
-| <a id="sel-01-02"></a>[SEL-01-02](../10-requirements/REQ-SELECTION.md#sel-01-02) 固定项目集合 | 正常 | 已确认部分路径 | 已有实测 | RPC | [固定项目选择与去重](../../crates/macaron-core/src/backup/formal.rs) | [TEST-17](READINESS-SYNC.md#test-17) | [固定项目集合](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-02) | — |
-| <a id="sel-01-03"></a>[SEL-01-03](../10-requirements/REQ-SELECTION.md#sel-01-03) 动态全部项目 | 正常 | 已确认部分路径 | 已有实测 | RPC | [任务开始时重新枚举](../../crates/macaron-core/src/backup/formal.rs) | [TEST-17](READINESS-SYNC.md#test-17) | [动态全部项目](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-03) | — |
+| <a id="sel-01-02"></a>[SEL-01-02](../10-requirements/REQ-SELECTION.md#sel-01-02) 固定项目集合 | 正常 | 已确认部分路径 | 已有实测 | RPC | [固定项目选择与去重](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-17](READINESS-SYNC.md#test-17) | [固定项目集合](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-02) | — |
+| <a id="sel-01-03"></a>[SEL-01-03](../10-requirements/REQ-SELECTION.md#sel-01-03) 动态全部项目 | 正常 | 已确认部分路径 | 已有实测 | RPC | [任务开始时重新枚举](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-17](READINESS-SYNC.md#test-17) | [动态全部项目](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-03) | — |
 | <a id="sel-01-04"></a>[SEL-01-04](../10-requirements/REQ-SELECTION.md#sel-01-04) 拒绝范围扩大 | 底线 | 已确认部分路径 | 已有实测 | RPC | [空值预检，混选另核对批次入口](../../crates/macaron-cli/src/args.rs) | [TEST-17](READINESS-SYNC.md#test-17) | [拒绝范围扩大](evidence/SEL-01-VERIFICATION.md#evidence-sel-01-04) | — |
 
 ## SEL-02
@@ -27,9 +27,9 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="sel-02-01"></a>[SEL-02-01](../10-requirements/REQ-SELECTION.md#sel-02-01) 单会话副本 | 正常 | 已确认部分路径 | 已有实测 | Core | [单会话依赖闭包](../../crates/macaron-core/src/restore/single.rs) | [TEST-09](#test-09) | [单会话副本](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-01) | — |
+| <a id="sel-02-01"></a>[SEL-02-01](../10-requirements/REQ-SELECTION.md#sel-02-01) 单会话副本 | 正常 | 已确认部分路径 | 已有实测 | Core | [单会话依赖闭包](../../crates/macaron-runtime/src/restore/single.rs) | [TEST-09](#test-09) | [单会话副本](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-01) | — |
 | <a id="sel-02-02"></a>[SEL-02-02](../10-requirements/REQ-SELECTION.md#sel-02-02) 独立导出 | 正常 | 已确认部分路径 | 已有实测 | Core | [导出、读取与独立校验](../../crates/macaron-app-server/src/in_process/portable.rs) | [TEST-09](#test-09) | [独立导出](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-02) | — |
-| <a id="sel-02-03"></a>[SEL-02-03](../10-requirements/REQ-SELECTION.md#sel-02-03) 隔离失败 | 异常 | 已确认部分路径 | 已有实测 | Core | [校验依赖范围与完整性](../../crates/macaron-core/src/restore/single.rs) | [TEST-09](#test-09) | [隔离失败](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-03) | — |
+| <a id="sel-02-03"></a>[SEL-02-03](../10-requirements/REQ-SELECTION.md#sel-02-03) 隔离失败 | 异常 | 已确认部分路径 | 已有实测 | Core | [校验依赖范围与完整性](../../crates/macaron-runtime/src/restore/single.rs) | [TEST-09](#test-09) | [隔离失败](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-03) | — |
 | <a id="sel-02-04"></a>[SEL-02-04](../10-requirements/REQ-SELECTION.md#sel-02-04) 拒绝单会话同步 | 异常 | 已确认部分路径 | 已有实测 | Core | [同步参数表拒绝 thread，recover-thread 仅处理缺项](../../crates/macaron-cli/src/args.rs) | [TEST-09](#test-09) | [拒绝单会话同步](evidence/SEL-02-VERIFICATION.md#evidence-sel-02-04) | — |
 
 ## SEL-03
@@ -40,18 +40,18 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="sel-03-01"></a>[SEL-03-01](../10-requirements/REQ-SELECTION.md#sel-03-01) 选择来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [指定设备与默认集合解析](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [选择来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-01) | — |
-| <a id="sel-03-02"></a>[SEL-03-02](../10-requirements/REQ-SELECTION.md#sel-03-02) 排除协调来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [分开判断阅读与协调资格](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [排除协调来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-02) | — |
-| <a id="sel-03-03"></a>[SEL-03-03](../10-requirements/REQ-SELECTION.md#sel-03-03) 临时读取 | 正常 | 已确认部分路径 | 已有实测 | RPC | [只读副本路径，跨数据集待验](../../crates/macaron-core/src/restore/replica.rs) | [TEST-37](#test-37) | [临时读取](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-03) | — |
-| <a id="sel-03-04"></a>[SEL-03-04](../10-requirements/REQ-SELECTION.md#sel-03-04) 指定已发布快照 | 正常 | 已确认部分路径 | 已有实测 | RPC | [按快照限定来源与覆盖](../../crates/macaron-core/src/restore/project/discovery.rs) | [TEST-37](#test-37) | [指定已发布快照](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-04) | — |
-| <a id="sel-03-05"></a>[SEL-03-05](../10-requirements/REQ-SELECTION.md#sel-03-05) 撤销来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [撤权与许可代次更新](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [撤销来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-05) | — |
-| <a id="sel-03-06"></a>[SEL-03-06](../10-requirements/REQ-SELECTION.md#sel-03-06) 首次授权来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [设备授权确认与持久化](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [首次授权来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-06) | — |
-| <a id="sel-03-07"></a>[SEL-03-07](../10-requirements/REQ-SELECTION.md#sel-03-07) 取消排除 | 正常 | 已确认部分路径 | 已有实测 | RPC | [恢复协调资格后重新枚举](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [取消排除](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-07) | — |
-| <a id="sel-03-08"></a>[SEL-03-08](../10-requirements/REQ-SELECTION.md#sel-03-08) 重新授权 | 正常 | 已实现 | 已有实测 | RPC | [重授后复核项目和来源](../../crates/macaron-core/src/query/offline/mod.rs) | [TEST-03](#test-03) | [重新授权](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-08) | — |
-| <a id="sel-03-09"></a>[SEL-03-09](../10-requirements/REQ-SELECTION.md#sel-03-09) 拒绝非法来源 | 异常 | 已确认部分路径 | 已有实测 | RPC | [校验指定集合，拒绝无效设备](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [拒绝非法来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-09) | — |
-| <a id="sel-03-10"></a>[SEL-03-10](../10-requirements/REQ-SELECTION.md#sel-03-10) 来源不可达 | 异常 | 已确认部分路径 | 已有实测 | RPC | [区分来源读取失败与空分支](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [来源不可达](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-10) | — |
-| <a id="sel-03-11"></a>[SEL-03-11](../10-requirements/REQ-SELECTION.md#sel-03-11) 新设备准入 | 底线 | 已确认部分路径 | 已有实测 | RPC | [未获批设备不在默认参与集合](../../crates/macaron-core/src/sync/sources.rs) | [TEST-03](#test-03) | [新设备准入](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-11) | — |
-| <a id="sel-03-12"></a>[SEL-03-12](../10-requirements/REQ-SELECTION.md#sel-03-12) 拦截撤权前引用 | 底线 | 已确认部分路径 | 已有实测 | RPC | [输出前复核版本与来源许可](../../crates/macaron-core/src/query/offline/query.rs) | [TEST-27](READINESS-QUERY.md#test-27) | [拦截撤权前引用](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-12) | — |
+| <a id="sel-03-01"></a>[SEL-03-01](../10-requirements/REQ-SELECTION.md#sel-03-01) 选择来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [指定设备与默认集合解析](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [选择来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-01) | — |
+| <a id="sel-03-02"></a>[SEL-03-02](../10-requirements/REQ-SELECTION.md#sel-03-02) 排除协调来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [分开判断阅读与协调资格](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [排除协调来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-02) | — |
+| <a id="sel-03-03"></a>[SEL-03-03](../10-requirements/REQ-SELECTION.md#sel-03-03) 临时读取 | 正常 | 已确认部分路径 | 已有实测 | RPC | [只读副本路径，跨数据集待验](../../crates/macaron-runtime/src/restore/replica.rs) | [TEST-37](#test-37) | [临时读取](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-03) | — |
+| <a id="sel-03-04"></a>[SEL-03-04](../10-requirements/REQ-SELECTION.md#sel-03-04) 指定已发布快照 | 正常 | 已确认部分路径 | 已有实测 | RPC | [按快照限定来源与覆盖](../../crates/macaron-runtime/src/restore/project/discovery.rs) | [TEST-37](#test-37) | [指定已发布快照](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-04) | — |
+| <a id="sel-03-05"></a>[SEL-03-05](../10-requirements/REQ-SELECTION.md#sel-03-05) 撤销来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [撤权与许可代次更新](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [撤销来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-05) | — |
+| <a id="sel-03-06"></a>[SEL-03-06](../10-requirements/REQ-SELECTION.md#sel-03-06) 首次授权来源 | 正常 | 已确认部分路径 | 已有实测 | RPC | [设备授权确认与持久化](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [首次授权来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-06) | — |
+| <a id="sel-03-07"></a>[SEL-03-07](../10-requirements/REQ-SELECTION.md#sel-03-07) 取消排除 | 正常 | 已确认部分路径 | 已有实测 | RPC | [恢复协调资格后重新枚举](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [取消排除](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-07) | — |
+| <a id="sel-03-08"></a>[SEL-03-08](../10-requirements/REQ-SELECTION.md#sel-03-08) 重新授权 | 正常 | 已实现 | 已有实测 | RPC | [重授后复核项目和来源](../../crates/macaron-runtime/src/query/offline/mod.rs) | [TEST-03](#test-03) | [重新授权](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-08) | — |
+| <a id="sel-03-09"></a>[SEL-03-09](../10-requirements/REQ-SELECTION.md#sel-03-09) 拒绝非法来源 | 异常 | 已确认部分路径 | 已有实测 | RPC | [校验指定集合，拒绝无效设备](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [拒绝非法来源](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-09) | — |
+| <a id="sel-03-10"></a>[SEL-03-10](../10-requirements/REQ-SELECTION.md#sel-03-10) 来源不可达 | 异常 | 已确认部分路径 | 已有实测 | RPC | [区分来源读取失败与空分支](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [来源不可达](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-10) | — |
+| <a id="sel-03-11"></a>[SEL-03-11](../10-requirements/REQ-SELECTION.md#sel-03-11) 新设备准入 | 底线 | 已确认部分路径 | 已有实测 | RPC | [未获批设备不在默认参与集合](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-03](#test-03) | [新设备准入](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-11) | — |
+| <a id="sel-03-12"></a>[SEL-03-12](../10-requirements/REQ-SELECTION.md#sel-03-12) 拦截撤权前引用 | 底线 | 已确认部分路径 | 已有实测 | RPC | [输出前复核版本与来源许可](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-27](READINESS-QUERY.md#test-27) | [拦截撤权前引用](evidence/SEL-03-VERIFICATION.md#evidence-sel-03-12) | — |
 
 ## 取证场景
 

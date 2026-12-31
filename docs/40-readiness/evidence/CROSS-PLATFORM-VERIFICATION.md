@@ -16,7 +16,7 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 
 - 双端快照 SHA-256 为 `0c2d236568da35ae5cb72a62c21649eebd90377f5519b16cc5b3925ef6c3b6f3`。与 f44083b3a64c4a78dbfeb9d3c7bce478fa7d24bd 对比，仅 CURRENT-READINESS.md 和 scripts/tests/extended.mjs 不同。后者增加 Git/S3 驱动关联。双端默认清单各自前后相同，Local 产品及 Rust 用例相同。
 - release CLI 的 SHA-256 为 M `d65ad497c138d9089af32bbb526f6d94416e263e69ee83482aa821a7eed37f94`、L `fadaa6c157ce4d88a9fc5e4132cbfb532ffdae305ef82ae05fe2ba515ae78bb3`。
-- 逐格实测使用 [encrypted.rs](../../../crates/macaron-cli/tests/backup/representations.rs) 与 [restore.rs](../../../crates/macaron-cli/tests/restore/restart.rs) 的隔离测试副本，在 crates 下用 rustc --edition=2021 --test 链接本端 release 依赖。扩展夹具和原始日志未随文档提交。以下为实测摘要，仓库默认套件不能单独复现跨端矩阵。重建时每格单独发布，销毁来源临时环境，每次读回另建目标。命令形如 `CELL=<绝对目录> MODE=plain ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture`，目标改为 ROLE=read。
+- 逐格实测使用 [encrypted.rs](../../../crates/macaron/tests/backup/representations.rs) 与 [restore.rs](../../../crates/macaron/tests/restore/restart.rs) 的隔离测试副本，在 crates 下用 rustc --edition=2021 --test 链接本端 release 依赖。扩展夹具和原始日志未随文档提交。以下为实测摘要，仓库默认套件不能单独复现跨端矩阵。重建时每格单独发布，销毁来源临时环境，每次读回另建目标。命令形如 `CELL=<绝对目录> MODE=plain ROLE=publish ./lane --exact offline::restore::encrypted::lane --nocapture`，目标改为 ROLE=read。
 
 ### 逐格核对
 
@@ -98,7 +98,7 @@ macOS ARM64 普通用户，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.1
 取证目录 `cfg03.XZ1bcpOW`。仓库外使用 Rust 测试框架，复用候选 projects 的 Machine、官方 RPC、合成模型和 CLI dispatch，链接「M5 Mac 基线」 release 依赖。未更改产品。临时编译入口 `sh build.sh`、`sh build-risk.sh`、`sh build-copy.sh` 以取证目录中的脚本绝对路径从仓库根执行，分别构建主用例、正文拒写和完整副本用例。D 指向取证目录，沿用「M5 Mac 基线」环境。每次只选 `--exact offline::restore::s3::m5`，1 通过、65 过滤。
 
 - `ORDER=<mask|original> sh run.sh <local|git|s3> <0|1>` 共 12 次，0 明文、1 加密。每次生成全新来源、存储及独立目标。Local 对照有序文件内容，Git 在回环随机端口用 Bearer 和 git http-backend 读写独立空裸库，直接读 main 与树中 blob。S3 使用独立 RustFS 1.0.7、随机桶与 dev/a 前缀，经 curl SigV4 直读 HEAD、索引及各对象并比对内容摘要。未使用项目 origin。
-- Git 首次对合成目标 setup 无确认，系统库报“系统凭证库不可用，未使用明文回退。”[Git 访问路径](../../../crates/macaron-core/src/storage/git.rs)直接调用 System.read。后续仅在测试子进程注入匹配目标的 keyring 内存适配器。S3 用既有 Sample 适配器，密码与恢复密钥由合成输入提供。此处验证实际存储服务，不能证明系统库跨重启。试跑还修正了把宿主摘要重复计入轮次、把可执行预览预期为退出 1、远端默认选择缺少 --from 的取证错误。正式运行按 turns 计数，正常预览退出 0，远端默认选择指定来源设备，固定版本只传快照 ID。
+- Git 首次对合成目标 setup 无确认，系统库报“系统凭证库不可用，未使用明文回退。”[Git 访问路径](../../../crates/macaron-adapters/src/storage/git.rs)直接调用 System.read。后续仅在测试子进程注入匹配目标的 keyring 内存适配器。S3 用既有 Sample 适配器，密码与恢复密钥由合成输入提供。此处验证实际存储服务，不能证明系统库跨重启。试跑还修正了把宿主摘要重复计入轮次、把可执行预览预期为退出 1、远端默认选择缺少 --from 的取证错误。正式运行按 turns 计数，正常预览退出 0，远端默认选择指定来源设备，固定版本只传快照 ID。
 
 ### 逐格读回
 
@@ -155,7 +155,7 @@ Mac 同端六格只记录上述实测。仍缺真实系统库自动解锁跨重�
 `node republish.mjs 来源 后端 模式 republish mask`。空目标从同库恢复，完成一次新增轮，重启 thread/read 确认后首次执行 `backup --project <目标绑定> --redaction original`，加密时追加 --unlock。预期取得原文风险确认并能继续验证继承历史。**12/12 未取得确认，无法验证后续发布。** 退出 1，确认数与结果行数均为 0。独立对照引用无变化，thread/list 仍为 1 个目标，thread/read 新增轮内容不变。没有替换仓库。取证程序的 verified 表示反例及读回可重复，不计业务通过。
 
 - Local 四格返回“备份未完成，请核对本机项目范围、授权、归属与历史完整性。结果不明时先核对仓库。”见 [App Server 错误分支](../../../crates/macaron-app-server/src/in_process/archive.rs)。未定位更具体的拒绝条件。
-- Git、S3 八格返回“无法验证续聊来源、唯一关联或阅读权限，请核对原归档及授权。”[来源核对](../../../crates/macaron-core/src/restore/chain.rs)在已恢复线程且配置含 git 或 s3 时返回 None，[正式发布](../../../crates/macaron-core/src/backup/formal.rs)据此暂停。未修改产品。
+- Git、S3 八格返回“无法验证续聊来源、唯一关联或阅读权限，请核对原归档及授权。”[来源核对](../../../crates/macaron-runtime/src/restore/chain.rs)在已恢复线程且配置含 git 或 s3 时返回 None，[正式发布](../../../crates/macaron-runtime/src/backup/formal.rs)据此暂停。未修改产品。
 - grid、corrupt、republication 分别保留来源轮次、快照 ID、引用和目标摘要及结果。跨端启动曾有两次转发器提前退出，均在来源调用前停止，改用新端口重新执行。与 Local 加入预期错误一并保留在 failures。MLSUMS 91 项，SHA-256 `4efaa275ae31498fe76845569aeaf06ca4b84ee983e0ccd35cadc7c5da05e51e`。上述结论不包含 Windows、真实模型、原生旧轮重建、Sync 及「M5 Mac 同端恢复」未关闭项。
 
 ## B 线重建与凭证库 2026-12-27
@@ -204,7 +204,7 @@ Worker B 在 Mac、macaron-linux-b、macaron-windows-b 各自新目录展开源�
 **更正第 7、9 轮的归因。** 旧夹具未在恢复后单独授予来源阅读权限，记录的零确认只证明权限未继承，不能单凭该结果判定同库发布缺陷。授权后仍失败的旧版反例见[同库首次原文发布](RST-04-VERIFICATION.md#同库首次原文发布-2026-12-28)。本次保留拒绝断言，在同一目标上用原版本和来源线程执行 restore，选择 grant 后才申请原文发布。按原授权边界未切换到异库。
 
 - 重装、发布与读回、SEC-03、存储保护。用 `node granted.mjs 来源 local 模式 republish mask` 及 `node wingrant.mjs 来源 local 模式 republish mask 目标`，M、L、W 六个不同端方向各明文、加密一次。after80/grants 下 12/12 通过。断源恢复、重启续聊并独立读回后，首次请求均无确认项，单独授权仅准阅读，再请求均有 1 个确认项。确认后每库文件由 19 增至 35，全部原文件逐字节保持不变，重试返回相同快照且未发布，文件集不变。RPC 再查目标仍唯一且轮次未变。
-- Git 和 S3 各对 M → L 明文、加密执行一次相同授权对照。4 次均能完成原始恢复及续聊，另授阅读许可后仍无继承续存确认，远端引用未变。[来源复核](../../../crates/macaron-core/src/restore/chain.rs)拒绝 Git、S3 继承，[正式发布](../../../crates/macaron-core/src/backup/formal.rs)明确连续换机仅支持 Local。这是当前范围限制，不计为远端再发布通过。未修改产品或放宽权限校验。
+- Git 和 S3 各对 M → L 明文、加密执行一次相同授权对照。4 次均能完成原始恢复及续聊，另授阅读许可后仍无继承续存确认，远端引用未变。[来源复核](../../../crates/macaron-runtime/src/restore/chain.rs)拒绝 Git、S3 继承，[正式发布](../../../crates/macaron-runtime/src/backup/formal.rs)明确连续换机仅支持 Local。这是当前范围限制，不计为远端再发布通过。未修改产品或放宽权限校验。
 - 首批不含单独授权的对照见 after80/g80。M → L Git 加密一次在来源 offline.rs:32 清理临时目录失败，后续单独授权对照已重新生成样本。Windows 临时夹具首次链接选到缺 UI 特性的 windows-sys，改选同批含对应特性的依赖后编译通过。环境准备不计产品断言。
 
 ### 同库专项与缺口
@@ -221,7 +221,7 @@ Worker B 在 Mac、macaron-linux-b、macaron-windows-b 各自新目录展开源�
 
 首跑未设置 MACARON_REL02_READER，M、L 各 2 项 remote_proofs 在 proofs.rs:295 失败。W 在 Git 第 1 项失败后中止，其后 3 项未执行。三端分别用 `-p macaron-core --lib --no-run` 取得本端同版本读取程序，指定变量后 M、L 各补跑 2 项，W 补跑 4 项，均通过。physical_reader 由证明用例调用，不另计通过。
 
-**系统库边界。** Linux 和 Windows 使用「合入 #80 后同库优先」产物重新执行「B 线重建与凭证库」系统库流程，各 3 阶段通过，见 linux/keys80.txt、win/keycheck80.txt。Windows 初次任务缺调用模块导入，写入前中止。Mac 独立 HOME 首次读取即拒绝，1 失败，见 mac/keys80.txt。只读核对 [System](../../../crates/macaron-core/src/credential/mod.rs) 和 keyring 3.6.3 的 macos.rs，Entry::new 未设目标域，默认 User，get_keychain 经 security-framework 调用 SecKeychainCopyDomainDefault，不能传入临时库。单独用原生引用读写自选库无法核验产品路径。B 线未登记独立 Mac 测试登录会话，未变更默认库、搜索列表或权限。需独立非个人 macOS 会话及预置可无交互读写的测试默认钥匙串。缺库拒绝和适配器测试不能替代真实系统库成功路径。
+**系统库边界。** Linux 和 Windows 使用「合入 #80 后同库优先」产物重新执行「B 线重建与凭证库」系统库流程，各 3 阶段通过，见 linux/keys80.txt、win/keycheck80.txt。Windows 初次任务缺调用模块导入，写入前中止。Mac 独立 HOME 首次读取即拒绝，1 失败，见 mac/keys80.txt。只读核对 [System](../../../crates/macaron-adapters/src/credential.rs) 和 keyring 3.6.3 的 macos.rs，Entry::new 未设目标域，默认 User，get_keychain 经 security-framework 调用 SecKeychainCopyDomainDefault，不能传入临时库。单独用原生引用读写自选库无法核验产品路径。B 线未登记独立 Mac 测试登录会话，未变更默认库、搜索列表或权限。需独立非个人 macOS 会话及预置可无交互读写的测试默认钥匙串。缺库拒绝和适配器测试不能替代真实系统库成功路径。
 
 ### 暂停时矩阵
 

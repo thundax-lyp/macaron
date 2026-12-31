@@ -14,7 +14,7 @@
 
 - 基线 `fdd2bed892b875b070f664ef63356fb3dd58cf0a`，含本轮实现和测试的 Git 树 `c88a23cc9dca4a3a0e256c6d557476d5faee4d5a`（未含本轮文档）。构建后 debug macaron SHA-256 为 `741504b162c83163c78e251147bc0a55c2c59c054b42244f389e25470c822d76`。
 - macOS 26.5.1 arm64，Rust/Cargo 1.99.1，Node 24.24.0，pnpm 12.15.0。关联 TEST-27～30 与 TEST-02。主测为本机业务 RPC，CLI 和加密分派补证。每例独立临时 HOME、CODEX_HOME、项目与 Local 仓库，结束后删除样本。
-- A 为[归档 CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，受控 stdio 应答固定两轮、时间乱序，另有两会话无时间样本。B 为[官方宿主与数据连接](../../../crates/macaron-cli/tests/projects/data_rpc.rs)，官方原生 Codex 0.180.0 App Server stdio，回环模型、两个项目、真实工具调用。C 为[加密重开](../../../crates/macaron-cli/tests/backup/representations.rs)，官方宿主及隔离内存凭证后端，子进程调用 CLI dispatch。
+- A 为[归档 CLI 样本](../../../crates/macaron/tests/archive.rs)，受控 stdio 应答固定两轮、时间乱序，另有两会话无时间样本。B 为[官方宿主与数据连接](../../../crates/macaron/tests/projects/data_rpc.rs)，官方原生 Codex 0.180.0 App Server stdio，回环模型、两个项目、真实工具调用。C 为[加密重开](../../../crates/macaron/tests/backup/representations.rs)，官方宿主及隔离内存凭证后端，子进程调用 CLI dispatch。
 - A 以预设原问答、时间、UTF-8 位置为基准。B 先用官方 thread/read 查原始轮次、条目、工具输出，再对照备份。停源后移走来源目录，CLI 由 sandbox-exec 禁止网络、读原来源路径与写目标。数据连接独立检查令牌、项目和阅读许可。
 
 #### 执行与复跑
@@ -52,7 +52,7 @@ pnpm check:repo
 
 A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件逐字节相同。B 以 Batch 重新确认发布版本，校验旧版和新版、撤权后目标文件不变、历史命令未执行。C 分别用新进程读取同一加密版本。本轮查询不触发恢复或源端写入。
 
-[Core](../../../crates/macaron-core/src/query/search.rs) 在许可内重建与段验证一致的消息投影。只按问答做忽略大小写的字面子串匹配。结果覆盖本次授权快照，不证明宿主枚举完整。未实现流式直读索引，分页仍复核并扫描历史，大库性能未验证。非空新增或修改行按 Git 差异计，生产 429、测试 298，合计 727。
+[Core](../../../crates/macaron-runtime/src/query/search.rs) 在许可内重建与段验证一致的消息投影。只按问答做忽略大小写的字面子串匹配。结果覆盖本次授权快照，不证明宿主枚举完整。未实现流式直读索引，分页仍复核并扫描历史，大库性能未验证。非空新增或修改行按 Git 差异计，生产 429、测试 298，合计 727。
 
 ### 固定快照的受限检索 2026-12-28
 
@@ -64,7 +64,7 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 | 场景 | 对照与实测 |
 |---|---|
-| 查询入口、时间范围 | [Core 测试](../../../crates/macaron-core/tests/backup.rs)中 search_crosses_100_once_per_page_and_rechecks_grant 独立发布 t000～t100 并经计数存储重开，limit=100。首查依次返回 t000～t099，清单读取一次，发布引用读取两次。续页仅 t100，游标为空，两页各自读取对象总数相同。分页仍逐页核验全部授权成员 |
+| 查询入口、时间范围 | [Core 测试](../../../crates/macaron-runtime/tests/backup.rs)中 search_crosses_100_once_per_page_and_rechecks_grant 独立发布 t000～t100 并经计数存储重开，limit=100。首查依次返回 t000～t099，清单读取一次，发布引用读取两次。续页仅 t100，游标为空，两页各自读取对象总数相同。分页仍逐页核验全部授权成员 |
 | 阅读范围 | 同例分别在续页读取前、对象读取中途和末次发布引用读回时撤权，三次均无结果。第一种情形对象与引用读取数均为零。B 在两次授权之间复核旧游标失效 |
 | 查询入口、命令结果 | A 的 snapshot_search_unknown_and_paging 用分隔符后的 --json 作正文词，两会话均命中，未传输出选项时仍显示文本导航。protection 的部分发布覆盖一个可读、一个跳过，匹配和空集均退出 1，只报 unreadableHistory 缺口，单独查可读会话成功。完整范围仍按首轮空结果断言退出 0 |
 | 阅读授权 | C 在两个新进程分别解锁，实际捕获 search 和 occurrences 的人类可读输出。下一条命令依次为 occurrences 和 turns，均保留同一快照和 --unlock，未包含合成恢复材料。另核对锁库拒读 |
@@ -80,7 +80,7 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 - 被测 Git 树 `bc454b528e0532c80a2c44fd706722ef5cfcbfbc`（本轮源码和测试，沿用上轮文档），debug macaron SHA-256 为 `179f7e3be8b2db7a7575b436987cafa6dcc8824a13e65177bd22af6c23f94ba6`。环境、隔离方式、存储与未测范围同[版本与验证条件](#版本与验证条件)。
 - 在 crates 运行 `cargo info caseless`，核对下载包 LICENSE、CaseFolding.txt 和依赖清单。直接依赖 caseless 0.2.2 为 MIT，折叠表 Unicode 16.0，未声明最低 Rust 版本。间接依赖 unicode-normalization 0.1.26 为 (MIT OR Apache-2.0) AND Unicode-3.0，声明 Rust 1.36。锁文件仅新增两包及 Core 依赖边，19 行新增、0 删除，复用已有 tinyvec，未升级其他依赖。使用项目 Rust 1.99.1 锁定构建。分发时须保留适用许可及版权声明。
-- [A 的新增断言](../../../crates/macaron-cli/tests/archive.rs)先以 `cargo test --locked -p macaron-cli --test archive -- folded_terms copy_search` 运行，2 通过、23 过滤。再补充单个 f 不拆分连字的反例，按[执行与复跑](#执行与复跑)复验。
+- [A 的新增断言](../../../crates/macaron/tests/archive.rs)先以 `cargo test --locked -p macaron-cli --test archive -- folded_terms copy_search` 运行，2 通过、23 过滤。再补充单个 f 不拆分连字的反例，按[执行与复跑](#执行与复跑)复验。
 - 合成回答包含表情、两次 ΟΣ、连字 ﬀ 和 Straße。按原文独立计算字节位置。ος 与 οσ 均命中 4、21，FF 命中 9，STRASSE 命中 13，片段保持原文，逐次跳转读回条目 v 所属轮次 t。
 - 合成关键词分别含制表符、内部换行、方向控制符 U+202E 和末尾连续两个换行。停源删除目录后取搜索输出的逐次定位命令，限定 PATH 为本次构建目录，通过 macOS /bin/sh 执行，三次输出均与直接传入原关键词的 occurrences 一致，保留条目 v 和展开导航，无原始制表符或方向控制符。仅验证受控样本的 POSIX 命令。
 - 相对派发基线的非空新增或修改行数为生产 504、测试 509，合计 1013，不计锁文件与文档。
@@ -94,7 +94,7 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 `3acd741acda9e8076ad3c74a632a7d4a1543379b` 的完整静态复审核实字符处理修复，另发现单条超长标题可能超过页预算。结束复审后将搜索结果中的标题限制为至多 512 个 UTF-8 字节，按字符边界截断并返回 titleTruncated，完整内容由 thread read 读取。
 
 - 本轮 Git 树 `18f6762a1055ab10a8a4f6c6fd8a51420f71b702`，debug macaron SHA-256 为 `2d13acaf5fe0d4e4f25e83214693adfa55bcd2ecdc0382ccade39f84359e8c57`。沿用[版本与验证条件](#版本与验证条件)和[命令](#执行与复跑)，未扩大正式验收范围。合计 1075 行，生产 509、测试 566。
-- 查询入口、时间范围 在[B 的独立数据连接](../../../crates/macaron-cli/tests/projects/data_rpc.rs)中通过官方 thread/name/set 给两个较新的合成会话分别设置 17000 个汉字，连同较早的普通会话共同命中。先单跑 data_rpc::independent，1 通过、66 过滤，再补充独立读回并重跑。
+- 查询入口、时间范围 在[B 的独立数据连接](../../../crates/macaron/tests/projects/data_rpc.rs)中通过官方 thread/name/set 给两个较新的合成会话分别设置 17000 个汉字，连同较早的普通会话共同命中。先单跑 data_rpc::independent，1 通过、66 过滤，再补充独立读回并重跑。
 - 在有跳过项的快照上按 page 检索，limit=2。CLI 和数据 RPC 的两页 data 分别一致，CLI 按已知缺口退出 1。首页两条不同会话的标题各显示 170 个汉字即 510 字节，titleTruncated 为真。续页返回原普通会话，标记为假，游标为空。独立 CLI thread read 核对两条原始标题均为 51000 字节。
 
 本轮新增断言及回归通过。Rust 检查和构建成功，常规 264 通过、0 失败、81 忽略，首轮所列 5 个目标仍为零测试。B、C 专项 2 通过、0 失败、65 过滤。TypeScript 检查和构建成功，31 通过、0 失败、1 跳过。
@@ -114,7 +114,7 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 整合版本 `cde2deadb826998712e94926fdc37c3f67da79b9` 相对 `34406468c0d8b576b6e52933c318bf438200a451` 的完整静态复审核实标题分页修复，另发现不可截断的定位标识也可能超过单页预算。结束复审后为片段和游标预留空间。搜索会话 ID 或逐次命中的轮次与条目 ID 合计按 JSON 编码超过 40000 字节时，跳过该命中并标记 locatorTooLarge，不计入续页偏移，不对 ID 截断。搜索游标版本随之更新。
 
 - Git 树 `df90a21ec5944ff03490643d2d3cdf7fe36b61e9`，debug macaron SHA-256 为 `3f6191e39ec3179ed2c6e47260de75a9b361e19b8c43b6b94e8ba1ab6ff8f54a`。沿用[版本与验证条件](#版本与验证条件)和[复跑命令](#执行与复跑)。总计 1188 行，生产 533、测试 655。
-- 查询入口、时间范围 在 [B 的 Wide 适配器](../../../crates/macaron-cli/tests/projects/data_rpc.rs)中仅修改合成来源的 RPC 应答副本，将问题的条目 ID 扩到 51000 字节，后续正常回答含两次同词。首次注入未同步各视图，未取得发布确认，专项 1 失败。统一模拟视图后单跑 data_rpc::independent，1 通过、69 过滤。该极值是故障注入，不表示官方宿主自然产生这类 ID。
+- 查询入口、时间范围 在 [B 的 Wide 适配器](../../../crates/macaron/tests/projects/data_rpc.rs)中仅修改合成来源的 RPC 应答副本，将问题的条目 ID 扩到 51000 字节，后续正常回答含两次同词。首次注入未同步各视图，未取得发布确认，专项 1 失败。统一模拟视图后单跑 data_rpc::independent，1 通过、69 过滤。该极值是故障注入，不表示官方宿主自然产生这类 ID。
 - 使用确认后的固定版本独立调用 CLI 与数据 RPC 的 occurrences，limit=1。首查和续页均为不完整结果，CLI 退出 1，RPC success=false，data 一致，缺口只有 locatorTooLarge。两页依次返回后续有效条目的第 0、1 次命中，两次 turnCursor 通过 Turns 回到各自 turnId，末页游标为空。未单独构造超长轮次 ID，两者共用编码长度判断。
 
 本轮全部上述开发断言通过。Rust 检查和构建成功，常规 264 通过、0 失败、84 忽略，首轮 5 个目标零测试。另跑 B、C 两项专项，2 通过、0 失败、68 过滤。TypeScript 检查和构建成功，31 通过、0 失败、1 跳过。未扩大正式验收范围。
@@ -123,7 +123,7 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 #### 组合页预算复验
 
-查询入口、时间范围 在 `3060f34f8ca36adda0d615531974940b687aa675` 上增加 [B 的组合样本](../../../crates/macaron-cli/tests/projects/data_rpc.rs)。前两次专项分别因替换已归档 ID 后未获得确认、样本数组缺第四项失败。改用未归档的第四个合成会话后，旧 Core 专项 1 失败，RPC 首页无 success 字段，复现整页拒读。Core 现从 64999 字节扣除序列化 coverage、重复项目 ID 和 1024 字节固定开销预留，逐行计入分隔符。单条定位另预留 1600 字节，超预算报告缺口。游标升级为 search-v5。
+查询入口、时间范围 在 `3060f34f8ca36adda0d615531974940b687aa675` 上增加 [B 的组合样本](../../../crates/macaron/tests/projects/data_rpc.rs)。前两次专项分别因替换已归档 ID 后未获得确认、样本数组缺第四项失败。改用未归档的第四个合成会话后，旧 Core 专项 1 失败，RPC 首页无 success 字段，复现整页拒读。Core 现从 64999 字节扣除序列化 coverage、重复项目 ID 和 1024 字节固定开销预留，逐行计入分隔符。单条定位另预留 1600 字节，超预算报告缺口。游标升级为 search-v5。
 
 - 沿用[环境](#版本与验证条件)与[命令](#执行与复跑)。被测 Git 树 `8f57565516122753c45ea8f377a54618cfab4c12`，debug macaron SHA-256 为 `c0627387871ec57524881e340e284f9dcca06b2855050ddd160cf97d8b1b6df4`。相对 main `34406468c0d8b576b6e52933c318bf438200a451` 生产 547 行、测试 653 行，共 1200 行。
 - 在官方 RPC 合成来源应答副本中注入 32000 字节会话 ID、51000 字节问题 ID、18000 字节回答 ID。确认发布后以快照 ID 分别经真实 CLI 和业务 RPC 读回。预期 limit=2 时自动缩页，两个有效命中各出现一次。仅匹配回答的 `page!` 两页退出 0、success=true、无缺口。同时匹配问题的 `page` 两页退出 1、success=false，只有 locatorTooLarge 缺口。
@@ -188,11 +188,11 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 ##### 漏采与补采对照
 
-[搜索专项](../../../crates/macaron-cli/tests/query/cross_project.rs) 的 `cross_project::capture_gap` 在同一项目两条会话中仅给第二条放入唯一词，旧版用无效标题触发跳过，新版修正标题。另建未授权设备发布漏采快照。分别读回三份清单，成员数和 skipped 依次为旧版 1/1、未授权版 1/1、新版 2/0。预期和实测一致。
+[搜索专项](../../../crates/macaron/tests/query/cross_project.rs) 的 `cross_project::capture_gap` 在同一项目两条会话中仅给第二条放入唯一词，旧版用无效标题触发跳过，新版修正标题。另建未授权设备发布漏采快照。分别读回三份清单，成员数和 skipped 依次为旧版 1/1、未授权版 1/1、新版 2/0。预期和实测一致。
 
 - 旧版固定及聚合 CLI 搜索退出 1，items 为空，coverage 标出 captureIncomplete，gaps 仅有 incompleteCapture。终端注明尚未采集及本次可查范围内无匹配。聚合只含本机旧版，响应不含跳过的会话 ID、未授权设备及其快照 ID。单独授予 RPC 阅读许可后，thread/search 的 data 与 CLI 一致。加时间下限时同时保留 unknownTime。
 - 补采后聚合仍报旧版缺口且命中新版，指定新版退出 0 并命中第二条。重查旧版响应不变。新版查不存在的词退出 0，items 和 gaps 均空。指定未授权快照退出 1 且无 data。固定版查询前后存储逐文件一致。
-- [默认回归](../../../crates/macaron-cli/tests/archive/saving.rs) 的 `saving::protection` 对照被拒成员，命中和未命中均报采集缺口，已采会话的 occurrences 仍成功。读取失败沿用 unreadableHistory，该样本未单独注入读取失败与漏采同时发生的组合。
+- [默认回归](../../../crates/macaron/tests/archive/saving.rs) 的 `saving::protection` 对照被拒成员，命中和未命中均报采集缺口，已采会话的 occurrences 仍成功。读取失败沿用 unreadableHistory，该样本未单独注入读取失败与漏采同时发生的组合。
 
 ##### 验证过程
 

@@ -11,7 +11,7 @@
 #### 版本与验证条件
 
 - 基线 31d1c61286d0b36642879589d1f104a4099a3f93，暂存 crates 树 c18685282964da9acbf74488d0b42e98e06e11f9。macOS 26.5.1 arm64，Rust 1.99.1，Node 24.19.0，pnpm 12.15.0。官方 Codex CLI 0.180.0，App Server stdio，合成会话、回环 Responses，不访问真实账户。
-- [TEST-09](../READINESS-SELECTION.md#test-09)、TEST-07、TEST-08。主测 [Core 单会话依赖隔离](../../../crates/macaron-core/src/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron-cli/tests/backup/package.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [Git 发布整合](MED-01-VERIFICATION.md#git-发布整合-2026-12-27)核对图片位置与授权。沿用 [阅读权限复验](RST-04-VERIFICATION.md#阅读权限复验-2026-12-26)的隔离驱动，未把 Local 撤权证据算作包内许可。
+- [TEST-09](../READINESS-SELECTION.md#test-09)、TEST-07、TEST-08。主测 [Core 单会话依赖隔离](../../../crates/macaron-runtime/src/restore/single_tests.rs)，[CLI 专项](../../../crates/macaron/tests/backup/package.rs)使用调试二进制及独立临时 HOME、CODEX_HOME、项目根和仓库。A 为发布者，B、C 各预置一条本机历史，遮盖反例另建空白目标。按 [Git 发布整合](MED-01-VERIFICATION.md#git-发布整合-2026-12-27)核对图片位置与授权。沿用 [阅读权限复验](RST-04-VERIFICATION.md#阅读权限复验-2026-12-26)的隔离驱动，未把 Local 撤权证据算作包内许可。
 
 #### 执行与复跑
 
@@ -24,7 +24,7 @@ cargo test --locked -p macaron-cli --test projects offline::restore::restart -- 
 cargo test --locked -p macaron-cli --test projects offline::restore::media_roundtrip -- --ignored --exact
 ```
 
-四次分别 2、3、1、1 通过，0 失败，过滤 22、20、22、22。后两项为 [Local 回归](../../../crates/macaron-cli/tests/restore/restart.rs)，包括原文拒写、重启、旧包及媒体位置和缺图处理。专项与全量重叠，不累加。
+四次分别 2、3、1、1 通过，0 失败，过滤 22、20、22、22。后两项为 [Local 回归](../../../crates/macaron/tests/restore/restart.rs)，包括原文拒写、重启、旧包及媒体位置和缺图处理。专项与全量重叠，不累加。
 
 根目录两轮 `pnpm check:repo` 和 `pnpm run ci` 均退出 0，末轮覆盖帮助修改。Rust 按 test result 汇总 257 通过、0 失败、25 忽略。App Server lib、CLI main 和三个 crate 的 doc-tests 共 5 组零测试。TypeScript App 9、Web 17、启动器 6 通过，0 失败。调试 macaron SHA-256 为 6fea8d9ca0faca4e64f53834026b2312a4a21e3858554b4bdee6b4f66e29ba16。
 
@@ -49,7 +49,7 @@ cargo test --locked -p macaron-cli --test projects offline::restore::media_round
 
 ### 跨入口去重 2026-12-27
 
-首轮独审 P1 成立。73c904e0c9f270a6338be2f2da47cc261804b790 的正式与独立包回执键不同，切换入口时可能重复创建。返修后 crates 树 8453181c9fe1fa5f32d336121bf75a9c150190e4。相对 31d1c612 生产 768 行、测试 777 行，合计 1545。保持第 2 节隔离环境、版本及验收边界。单会话副本、TEST-09 新增[双向样本 both](../../../crates/macaron-cli/tests/restore/import.rs)。
+首轮独审 P1 成立。73c904e0c9f270a6338be2f2da47cc261804b790 的正式与独立包回执键不同，切换入口时可能重复创建。返修后 crates 树 8453181c9fe1fa5f32d336121bf75a9c150190e4。相对 31d1c612 生产 768 行、测试 777 行，合计 1545。保持第 2 节隔离环境、版本及验收边界。单会话副本、TEST-09 新增[双向样本 both](../../../crates/macaron/tests/restore/import.rs)。
 
 - 首次交叉测试在续写 resume 收到 -32600，重复一次仍失败。补齐隔离目标的回环模型配置后通过。先单跑第 3 节的 single_pack_versions，再按第 2 节四条命令和 `cargo test --locked -p macaron-cli --test projects offline::restore::project_plan -- --ignored --exact` 复验。最终五条命令分别 2、3、1、1、1 通过，0 失败，过滤 22、20、22、22、22。
 - 同一发布者、同一早版共享图线程。两组目标分别预置一条无关会话。正式路径为 restore --thread T --snapshot V --replica A，包路径为 restore --source FILE，均映射 S OLD NEW。CLI 各次请求确认退出 1。将 CLI 确认交给相同 Core 执行入口，通过包装官方 stdio Transport 计数，不保存帧内容。确认阶段核对 Core 结果，未用进程退出码替代 RPC 计数。
@@ -77,7 +77,7 @@ cargo test --locked -p macaron-core --lib s3:: -- --include-ignored --test-threa
 cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip publication::reopen --skip ::driver --skip project_hundred --test-threads=1
 ```
 
-分别 2、3、21 通过，0 失败，过滤 25、24、4。reopen 子进程另两次各 1 通过，driver 由父用例驱动；未跑百线程容量。复验 单会话副本、版本复用、仅供查询，逐项预期与读回同第 2～4 节。两个跨入口顺序仍各创建及注入一次，续写后拒绝再次引入，成员、回执和基线对照一致。S3 条件发布、命名空间、故障样本与 [s3_restore](../../../crates/macaron-cli/tests/projects/s3.rs) 通过，另覆盖 Local、加密、Git 与媒体回归。未测真实云服务或三端正式验收。
+分别 2、3、21 通过，0 失败，过滤 25、24、4。reopen 子进程另两次各 1 通过，driver 由父用例驱动；未跑百线程容量。复验 单会话副本、版本复用、仅供查询，逐项预期与读回同第 2～4 节。两个跨入口顺序仍各创建及注入一次，续写后拒绝再次引入，成员、回执和基线对照一致。S3 条件发布、命名空间、故障样本与 [s3_restore](../../../crates/macaron/tests/projects/s3.rs) 通过，另覆盖 Local、加密、Git 与媒体回归。未测真实云服务或三端正式验收。
 
 <a id="evidence-sel-02-02"></a>
 
@@ -93,7 +93,7 @@ cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip p
 
 #### 版本与验证条件
 
-基线 31d1c61286d0b36642879589d1f104a4099a3f93 到 2b99b34e5863b4ecc1aa962dba9d0e59ea6682ae 的首次静态自审核对 16 个文件，未发现代码问题。局部版本 缺少先恢复部分项目快照再拒绝 Sync 的组合，首轮自审未通过。结束审查后补充 [single_pack_versions](../../../crates/macaron-cli/tests/backup/package.rs) 和 [partial_project](../../../crates/macaron-cli/tests/restore/import.rs)。本轮 crates 树 46b308e9242e6d0bcd75a781d4530e4517f532e4，测试增加 78 行，累计生产 628 行、测试 668 行。Core 和 CLI 生产树与第 2 节完全一致，沿用其环境及 Local 既有两项回归。
+基线 31d1c61286d0b36642879589d1f104a4099a3f93 到 2b99b34e5863b4ecc1aa962dba9d0e59ea6682ae 的首次静态自审核对 16 个文件，未发现代码问题。局部版本 缺少先恢复部分项目快照再拒绝 Sync 的组合，首轮自审未通过。结束审查后补充 [single_pack_versions](../../../crates/macaron/tests/backup/package.rs) 和 [partial_project](../../../crates/macaron/tests/restore/import.rs)。本轮 crates 树 46b308e9242e6d0bcd75a781d4530e4517f532e4，测试增加 78 行，累计生产 628 行、测试 668 行。Core 和 CLI 生产树与第 2 节完全一致，沿用其环境及 Local 既有两项回归。
 
 #### 执行与读回
 

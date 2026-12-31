@@ -14,11 +14,11 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rst-01-01"></a>[RST-01-01](../10-requirements/REQ-RESTORE.md#rst-01-01) 预览恢复 | 正常 | 已确认部分路径 | 已有实测 | RPC | [恢复预览分页](../../crates/macaron-core/src/restore/project/pagination.rs) | [TEST-11](#test-11) | [预览恢复](evidence/RST-01-VERIFICATION.md#evidence-rst-01-01) | — |
-| <a id="rst-01-02"></a>[RST-01-02](../10-requirements/REQ-RESTORE.md#rst-01-02) 默认选版 | 正常 | 已确认部分路径 | 已有实测 | RPC | [发现可用项目版本](../../crates/macaron-core/src/restore/project/discovery.rs) | [TEST-06](READINESS-BACKUP.md#test-06) | [默认选版](evidence/RST-01-VERIFICATION.md#evidence-rst-01-02) | — |
-| <a id="rst-01-03"></a>[RST-01-03](../10-requirements/REQ-RESTORE.md#rst-01-03) 指定选版 | 正常 | 已确认部分路径 | 已有实测 | RPC | [按快照与批次限定成员](../../crates/macaron-core/src/restore/project.rs) | [TEST-11](#test-11) | [指定选版](evidence/RST-01-VERIFICATION.md#evidence-rst-01-03) | — |
-| <a id="rst-01-04"></a>[RST-01-04](../10-requirements/REQ-RESTORE.md#rst-01-04) 固定来源 | 异常 | 已确认部分路径 | 已有实测 | RPC | [核验固定来源许可](../../crates/macaron-core/src/restore/replica.rs) | [TEST-11](#test-11) | [固定来源](evidence/RST-01-VERIFICATION.md#evidence-rst-01-04) | — |
-| <a id="rst-01-05"></a>[RST-01-05](../10-requirements/REQ-RESTORE.md#rst-01-05) 跨数据集同号 | 底线 | 部分实现 | 待补证 | RPC | [目标与来源绑定，未接跨库删除修订隔离](../../crates/macaron-core/src/restore/planning.rs) | [TEST-37](READINESS-SELECTION.md#test-37) | 待在两数据集复用同一标识，核对一侧删除不阻止另一侧恢复 | — |
+| <a id="rst-01-01"></a>[RST-01-01](../10-requirements/REQ-RESTORE.md#rst-01-01) 预览恢复 | 正常 | 已确认部分路径 | 已有实测 | RPC | [恢复预览分页](../../crates/macaron-runtime/src/restore/project/pagination.rs) | [TEST-11](#test-11) | [预览恢复](evidence/RST-01-VERIFICATION.md#evidence-rst-01-01) | — |
+| <a id="rst-01-02"></a>[RST-01-02](../10-requirements/REQ-RESTORE.md#rst-01-02) 默认选版 | 正常 | 已确认部分路径 | 已有实测 | RPC | [发现可用项目版本](../../crates/macaron-runtime/src/restore/project/discovery.rs) | [TEST-06](READINESS-BACKUP.md#test-06) | [默认选版](evidence/RST-01-VERIFICATION.md#evidence-rst-01-02) | — |
+| <a id="rst-01-03"></a>[RST-01-03](../10-requirements/REQ-RESTORE.md#rst-01-03) 指定选版 | 正常 | 已确认部分路径 | 已有实测 | RPC | [按快照与批次限定成员](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-11](#test-11) | [指定选版](evidence/RST-01-VERIFICATION.md#evidence-rst-01-03) | — |
+| <a id="rst-01-04"></a>[RST-01-04](../10-requirements/REQ-RESTORE.md#rst-01-04) 固定来源 | 异常 | 已确认部分路径 | 已有实测 | RPC | [核验固定来源许可](../../crates/macaron-runtime/src/restore/replica.rs) | [TEST-11](#test-11) | [固定来源](evidence/RST-01-VERIFICATION.md#evidence-rst-01-04) | — |
+| <a id="rst-01-05"></a>[RST-01-05](../10-requirements/REQ-RESTORE.md#rst-01-05) 跨数据集同号 | 底线 | 部分实现 | 待补证 | RPC | [目标与来源绑定，未接跨库删除修订隔离](../../crates/macaron-runtime/src/restore/planning.rs) | [TEST-37](READINESS-SELECTION.md#test-37) | 待在两数据集复用同一标识，核对一侧删除不阻止另一侧恢复 | — |
 
 ## RST-02
 
@@ -28,13 +28,13 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rst-02-01"></a>[RST-02-01](../10-requirements/REQ-RESTORE.md#rst-02-01) 补入缺失会话 | 正常 | 已确认部分路径 | 已有实测 | Core | [本机成员清单与缺项计划](../../crates/macaron-core/src/restore/project.rs) | [TEST-10](#test-10) | [百条项目重启读回](evidence/RST-04-VERIFICATION.md#正式恢复与独立读回)中 M → M、L → L、M → L 依次新增 99、1、0 条，重启后 100 个目标与 21 条额外会话均保留。 | — |
-| <a id="rst-02-02"></a>[RST-02-02](../10-requirements/REQ-RESTORE.md#rst-02-02) 复用恢复目标 | 正常 | 已确认部分路径 | 已有实测 | Core | [复用前核对已有目标](../../crates/macaron-core/src/restore/single.rs) | [TEST-13](#test-13) | [目标复用](evidence/CROSS-PLATFORM-VERIFICATION.md#逐格核对) | — |
-| <a id="rst-02-03"></a>[RST-02-03](../10-requirements/REQ-RESTORE.md#rst-02-03) 保住后续工作 | 底线 | 已确认部分路径 | 已有实测 | Core | [写前检查目标变化](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
-| <a id="rst-02-04"></a>[RST-02-04](../10-requirements/REQ-RESTORE.md#rst-02-04) 隔离恢复与同步 | 底线 | 已确认部分路径 | 已有实测 | Core | [区分普通恢复与同步接收](../../crates/macaron-core/src/restore/project.rs) | [TEST-11](#test-11) | [侧支恢复后基线仍缺失](evidence/SYN-04-VERIFICATION.md#local-双端分叉-2026-12-28) | — |
-| <a id="rst-02-05"></a>[RST-02-05](../10-requirements/REQ-RESTORE.md#rst-02-05) 恢复不发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [本机接收归档](../../crates/macaron-core/src/restore/succession/received.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
-| <a id="rst-02-06"></a>[RST-02-06](../10-requirements/REQ-RESTORE.md#rst-02-06) 恢复不改来源 | 底线 | 已确认部分路径 | 已有实测 | Core | [来源读取与授权复核](../../crates/macaron-core/src/restore/replica.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
-| <a id="rst-02-07"></a>[RST-02-07](../10-requirements/REQ-RESTORE.md#rst-02-07) 项目文件隔离 | 底线 | 已实现 | 已有实测 | Core | [恢复历史和附件，排除项目文件](../../crates/macaron-core/src/restore/content.rs) | [TEST-10](#test-10) | [恢复及重试均未带入未附加的源码](evidence/RST-04-VERIFICATION.md#local-restore-isolation) | — |
+| <a id="rst-02-01"></a>[RST-02-01](../10-requirements/REQ-RESTORE.md#rst-02-01) 补入缺失会话 | 正常 | 已确认部分路径 | 已有实测 | Core | [本机成员清单与缺项计划](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-10](#test-10) | [百条项目重启读回](evidence/RST-04-VERIFICATION.md#正式恢复与独立读回)中 M → M、L → L、M → L 依次新增 99、1、0 条，重启后 100 个目标与 21 条额外会话均保留。 | — |
+| <a id="rst-02-02"></a>[RST-02-02](../10-requirements/REQ-RESTORE.md#rst-02-02) 复用恢复目标 | 正常 | 已确认部分路径 | 已有实测 | Core | [复用前核对已有目标](../../crates/macaron-runtime/src/restore/single.rs) | [TEST-13](#test-13) | [目标复用](evidence/CROSS-PLATFORM-VERIFICATION.md#逐格核对) | — |
+| <a id="rst-02-03"></a>[RST-02-03](../10-requirements/REQ-RESTORE.md#rst-02-03) 保住后续工作 | 底线 | 已确认部分路径 | 已有实测 | Core | [写前检查目标变化](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
+| <a id="rst-02-04"></a>[RST-02-04](../10-requirements/REQ-RESTORE.md#rst-02-04) 隔离恢复与同步 | 底线 | 已确认部分路径 | 已有实测 | Core | [区分普通恢复与同步接收](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-11](#test-11) | [侧支恢复后基线仍缺失](evidence/SYN-04-VERIFICATION.md#local-双端分叉-2026-12-28) | — |
+| <a id="rst-02-05"></a>[RST-02-05](../10-requirements/REQ-RESTORE.md#rst-02-05) 恢复不发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [本机接收归档](../../crates/macaron-runtime/src/restore/succession/received.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
+| <a id="rst-02-06"></a>[RST-02-06](../10-requirements/REQ-RESTORE.md#rst-02-06) 恢复不改来源 | 底线 | 已确认部分路径 | 已有实测 | Core | [来源读取与授权复核](../../crates/macaron-runtime/src/restore/replica.rs) | [TEST-11](#test-11) | [同库三版、目标续写与登记缺失](evidence/RST-03-VERIFICATION.md#配置内-local-连续登记-2026-12-28) | — |
+| <a id="rst-02-07"></a>[RST-02-07](../10-requirements/REQ-RESTORE.md#rst-02-07) 项目文件隔离 | 底线 | 已实现 | 已有实测 | Core | [恢复历史和附件，排除项目文件](../../crates/macaron-runtime/src/restore/content.rs) | [TEST-10](#test-10) | [恢复及重试均未带入未附加的源码](evidence/RST-04-VERIFICATION.md#local-restore-isolation) | — |
 
 ## RST-03
 
@@ -44,10 +44,10 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rst-03-01"></a>[RST-03-01](../10-requirements/REQ-RESTORE.md#rst-03-01) 增量归档 | 正常 | 已确认部分路径 | 已有实测 | Core | [识别严格追加与已接收历史](../../crates/macaron-core/src/restore/succession.rs) | [TEST-11](#test-11) | [增量归档](evidence/RST-03-VERIFICATION.md#evidence-rst-03-01) | — |
-| <a id="rst-03-02"></a>[RST-03-02](../10-requirements/REQ-RESTORE.md#rst-03-02) 回退后的有效历史 | 正常 | 已确认部分路径 | 已有实测 | Core | [按有效历史构造恢复上下文](../../crates/macaron-core/src/provider/capture.rs) | [TEST-12](#test-12) | [回退轮次未继承，旧快照独立访问待验](evidence/RST-03-VERIFICATION.md#evidence-rst-03-02) | — |
-| <a id="rst-03-03"></a>[RST-03-03](../10-requirements/REQ-RESTORE.md#rst-03-03) 活动目标保护 | 底线 | 已确认部分路径 | 已有实测 | Core | [写入权与目标归属复查](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-13](#test-13) | [活动目标保护](evidence/RST-03-VERIFICATION.md#evidence-rst-03-03) | — |
-| <a id="rst-03-04"></a>[RST-03-04](../10-requirements/REQ-RESTORE.md#rst-03-04) 目标已变 | 异常 | 已确认部分路径 | 已有实测 | Core | [回执与当前线程比对](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-13](#test-13) | [目标已变](evidence/RST-03-VERIFICATION.md#evidence-rst-03-04) | — |
+| <a id="rst-03-01"></a>[RST-03-01](../10-requirements/REQ-RESTORE.md#rst-03-01) 增量归档 | 正常 | 已确认部分路径 | 已有实测 | Core | [识别严格追加与已接收历史](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-11](#test-11) | [增量归档](evidence/RST-03-VERIFICATION.md#evidence-rst-03-01) | — |
+| <a id="rst-03-02"></a>[RST-03-02](../10-requirements/REQ-RESTORE.md#rst-03-02) 回退后的有效历史 | 正常 | 已确认部分路径 | 已有实测 | Core | [按有效历史构造恢复上下文](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-12](#test-12) | [回退轮次未继承，旧快照独立访问待验](evidence/RST-03-VERIFICATION.md#evidence-rst-03-02) | — |
+| <a id="rst-03-03"></a>[RST-03-03](../10-requirements/REQ-RESTORE.md#rst-03-03) 活动目标保护 | 底线 | 已确认部分路径 | 已有实测 | Core | [写入权与目标归属复查](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-13](#test-13) | [活动目标保护](evidence/RST-03-VERIFICATION.md#evidence-rst-03-03) | — |
+| <a id="rst-03-04"></a>[RST-03-04](../10-requirements/REQ-RESTORE.md#rst-03-04) 目标已变 | 异常 | 已确认部分路径 | 已有实测 | Core | [回执与当前线程比对](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-13](#test-13) | [目标已变](evidence/RST-03-VERIFICATION.md#evidence-rst-03-04) | — |
 
 ## RST-04
 
@@ -57,15 +57,15 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rst-04-01"></a>[RST-04-01](../10-requirements/REQ-RESTORE.md#rst-04-01) 建立原生目标 | 正常 | 已确认部分路径 | 已有实测 | Codex | [按项目创建原生线程](../../crates/macaron-core/src/provider/mod.rs) | [TEST-10](#test-10) | [建立原生目标](evidence/RST-04-VERIFICATION.md#evidence-rst-04-01) | — |
-| <a id="rst-04-02"></a>[RST-04-02](../10-requirements/REQ-RESTORE.md#rst-04-02) 定位当前入口 | 正常 | 已确认部分路径 | 已有实测 | Codex | [核对唯一目标](../../crates/macaron-core/src/restore/dependencies.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [定位当前入口](evidence/RST-04-VERIFICATION.md#evidence-rst-04-02) | — |
-| <a id="rst-04-03"></a>[RST-04-03](../10-requirements/REQ-RESTORE.md#rst-04-03) 重启定位 | 正常 | 已确认部分路径 | 已有实测 | Codex | [依据既有交接重新定位目标](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [重启定位](evidence/RST-04-VERIFICATION.md#evidence-rst-04-03) | — |
-| <a id="rst-04-04"></a>[RST-04-04](../10-requirements/REQ-RESTORE.md#rst-04-04) 继承上下文 | 正常 | 已确认部分路径 | 已有实测 | Codex | [组装继承历史，模型效果见实测](../../crates/macaron-core/src/restore/chain.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [继承上下文](evidence/RST-04-VERIFICATION.md#evidence-rst-04-04) | — |
-| <a id="rst-04-05"></a>[RST-04-05](../10-requirements/REQ-RESTORE.md#rst-04-05) 连续迁移 | 正常 | 已确认部分路径 | 已有实测 | Codex | [合并先前接收段和本机增量](../../crates/macaron-core/src/restore/chain.rs) | [TEST-12](#test-12) | [连续迁移](evidence/RST-04-VERIFICATION.md#evidence-rst-04-05) | — |
-| <a id="rst-04-06"></a>[RST-04-06](../10-requirements/REQ-RESTORE.md#rst-04-06) 上下文超限 | 底线 | 已确认部分路径 | 已有实测 | Codex | [创建前核对上下文预算](../../crates/macaron-core/src/restore/chain.rs) | [TEST-12](#test-12) | [上下文超限](evidence/RST-04-VERIFICATION.md#evidence-rst-04-06) | — |
-| <a id="rst-04-07"></a>[RST-04-07](../10-requirements/REQ-RESTORE.md#rst-04-07) 禁止自动发送 | 底线 | 已确认部分路径 | 已有实测 | Codex | [注入与用户首轮分开](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [禁止自动发送](evidence/RST-04-VERIFICATION.md#evidence-rst-04-07) | — |
-| <a id="rst-04-08"></a>[RST-04-08](../10-requirements/REQ-RESTORE.md#rst-04-08) 续聊失败 | 异常 | 部分实现 | 已有实测 | Codex | [能报告准备结果，未接用户提问后模型拒绝的单独反馈](../../crates/macaron-core/src/restore/native.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [上下文失败保留归档结论，模型拒绝待接入](evidence/RST-04-VERIFICATION.md#evidence-rst-04-08) | — |
-| <a id="rst-04-09"></a>[RST-04-09](../10-requirements/REQ-RESTORE.md#rst-04-09) 继承依据不足 | 底线 | 已确认部分路径 | 已有实测 | Codex | [检查继承依据](../../crates/macaron-core/src/restore/dependencies.rs) | [TEST-12](#test-12) | [继承依据不足](evidence/RST-04-VERIFICATION.md#evidence-rst-04-09) | — |
+| <a id="rst-04-01"></a>[RST-04-01](../10-requirements/REQ-RESTORE.md#rst-04-01) 建立原生目标 | 正常 | 已确认部分路径 | 已有实测 | Codex | [按项目创建原生线程](../../crates/macaron-adapters/src/provider/mod.rs) | [TEST-10](#test-10) | [建立原生目标](evidence/RST-04-VERIFICATION.md#evidence-rst-04-01) | — |
+| <a id="rst-04-02"></a>[RST-04-02](../10-requirements/REQ-RESTORE.md#rst-04-02) 定位当前入口 | 正常 | 已确认部分路径 | 已有实测 | Codex | [核对唯一目标](../../crates/macaron-runtime/src/restore/dependencies.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [定位当前入口](evidence/RST-04-VERIFICATION.md#evidence-rst-04-02) | — |
+| <a id="rst-04-03"></a>[RST-04-03](../10-requirements/REQ-RESTORE.md#rst-04-03) 重启定位 | 正常 | 已确认部分路径 | 已有实测 | Codex | [依据既有交接重新定位目标](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [重启定位](evidence/RST-04-VERIFICATION.md#evidence-rst-04-03) | — |
+| <a id="rst-04-04"></a>[RST-04-04](../10-requirements/REQ-RESTORE.md#rst-04-04) 继承上下文 | 正常 | 已确认部分路径 | 已有实测 | Codex | [组装继承历史，模型效果见实测](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [继承上下文](evidence/RST-04-VERIFICATION.md#evidence-rst-04-04) | — |
+| <a id="rst-04-05"></a>[RST-04-05](../10-requirements/REQ-RESTORE.md#rst-04-05) 连续迁移 | 正常 | 已确认部分路径 | 已有实测 | Codex | [合并先前接收段和本机增量](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-12](#test-12) | [连续迁移](evidence/RST-04-VERIFICATION.md#evidence-rst-04-05) | — |
+| <a id="rst-04-06"></a>[RST-04-06](../10-requirements/REQ-RESTORE.md#rst-04-06) 上下文超限 | 底线 | 已确认部分路径 | 已有实测 | Codex | [创建前核对上下文预算](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-12](#test-12) | [上下文超限](evidence/RST-04-VERIFICATION.md#evidence-rst-04-06) | — |
+| <a id="rst-04-07"></a>[RST-04-07](../10-requirements/REQ-RESTORE.md#rst-04-07) 禁止自动发送 | 底线 | 已确认部分路径 | 已有实测 | Codex | [注入与用户首轮分开](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [禁止自动发送](evidence/RST-04-VERIFICATION.md#evidence-rst-04-07) | — |
+| <a id="rst-04-08"></a>[RST-04-08](../10-requirements/REQ-RESTORE.md#rst-04-08) 续聊失败 | 异常 | 部分实现 | 已有实测 | Codex | [能报告准备结果，未接用户提问后模型拒绝的单独反馈](../../crates/macaron-runtime/src/restore/native.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [上下文失败保留归档结论，模型拒绝待接入](evidence/RST-04-VERIFICATION.md#evidence-rst-04-08) | — |
+| <a id="rst-04-09"></a>[RST-04-09](../10-requirements/REQ-RESTORE.md#rst-04-09) 继承依据不足 | 底线 | 已确认部分路径 | 已有实测 | Codex | [检查继承依据](../../crates/macaron-runtime/src/restore/dependencies.rs) | [TEST-12](#test-12) | [继承依据不足](evidence/RST-04-VERIFICATION.md#evidence-rst-04-09) | — |
 
 RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](evidence/CROSS-PLATFORM-VERIFICATION.md#逐格核对)，[原生 Git 根信任不变断言失败](evidence/CROSS-PLATFORM-VERIFICATION.md#检查与失败保留)，专项结果不改变整项受阻结论。
 
@@ -77,8 +77,8 @@ RST-04 的 Local 合成样本通过[四向恢复与第三客户端续聊](eviden
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rst-05-01"></a>[RST-05-01](../10-requirements/REQ-RESTORE.md#rst-05-01) 恢复资格 | 正常 | 已确认部分路径 | 已有实测 | RPC | [逐成员判断原文、归档和依赖](../../crates/macaron-core/src/restore/project.rs) | [TEST-07](READINESS-SECURITY.md#test-07) | [恢复资格](evidence/RST-05-VERIFICATION.md#evidence-rst-05-01) | — |
-| <a id="rst-05-02"></a>[RST-05-02](../10-requirements/REQ-RESTORE.md#rst-05-02) 防止已删版本复活 | 底线 | 部分实现 | 已有实测 | RPC | [blocked 有删除分支，正式调用固定传 Some(false)，未核对删除修订](../../crates/macaron-core/src/restore/project.rs) | [TEST-22](READINESS-DELETION.md#test-22) | [删除判定分支已测，正式输入缺失](evidence/RST-05-VERIFICATION.md#evidence-rst-05-02) | — |
+| <a id="rst-05-01"></a>[RST-05-01](../10-requirements/REQ-RESTORE.md#rst-05-01) 恢复资格 | 正常 | 已确认部分路径 | 已有实测 | RPC | [逐成员判断原文、归档和依赖](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-07](READINESS-SECURITY.md#test-07) | [恢复资格](evidence/RST-05-VERIFICATION.md#evidence-rst-05-01) | — |
+| <a id="rst-05-02"></a>[RST-05-02](../10-requirements/REQ-RESTORE.md#rst-05-02) 防止已删版本复活 | 底线 | 部分实现 | 已有实测 | RPC | [blocked 有删除分支，正式调用固定传 Some(false)，未核对删除修订](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-22](READINESS-DELETION.md#test-22) | [删除判定分支已测，正式输入缺失](evidence/RST-05-VERIFICATION.md#evidence-rst-05-02) | — |
 
 ## 取证场景
 

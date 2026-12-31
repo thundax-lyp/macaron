@@ -103,7 +103,7 @@ pub fn encode(source: Source, records: &[Record], target_bytes: usize) -> Result
 
 // serde_json accepts duplicate keys with last-value wins. Count structural
 // colons outside strings against all parsed members to reject hidden values.
-pub(crate) fn matches_entry(raw: &str, event: &Value) -> bool {
+pub fn matches_entry(raw: &str, event: &Value) -> bool {
     fn members(v: &Value) -> usize {
         match v {
             Value::Object(m) => m.len() + m.values().map(members).sum::<usize>(),
@@ -146,7 +146,7 @@ struct WireRecord<'a, A> {
     event: &'a serde_json::value::RawValue,
 }
 
-pub(crate) fn encode_entries(
+pub fn encode_entries(
     source: Source,
     records: &[Record],
     target_bytes: usize,

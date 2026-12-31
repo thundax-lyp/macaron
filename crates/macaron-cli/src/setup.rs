@@ -1,10 +1,22 @@
-#[path = "setup/credentials.rs"]
-pub(crate) mod credentials;
 use macaron_app_server::in_process::setup::{configure, Outcome};
 use serde_json::json;
-pub fn run(req: macaron_cli::Request) -> Result<u8, &'static str> {
+pub fn run(
+    req: crate::Request,
+    credentials: impl FnOnce(&crate::Request) -> Result<bool, &'static str>,
+) -> Result<u8, &'static str> {
     if req.options.contains_key("credentials") {
-        return credentials::run(req);
+        let ready = credentials(&req)?;
+        if req.options.contains_key("json") {
+            println!(
+                "{}",
+                serde_json::json!({"schemaVersion":1,"success":true,"data":{"credentialsReady":ready}})
+            )
+        } else if ready {
+            println!("凭证已验证。")
+        } else {
+            println!("本机授权已撤销。")
+        }
+        return Ok(0);
     }
     let output = req.options.contains_key("json");
     let dry = req.options.contains_key("dry-run");

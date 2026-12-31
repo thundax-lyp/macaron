@@ -9,7 +9,7 @@
 <a id="join-probe"></a>
 ### 首次发布路径对照 2026-12-29
 
-在 f4141f2ea2501ac15821fb49730060a971bc574e 上加入设备引用及目录归属复用和[诊断用例](../../../crates/macaron-cli/tests/sync/initial.rs)。对照构建的 crates 差异 SHA-256 为 c28ea3598fd5b67a4e382138c46165fd2296abdc69ff91dacf8ac9d7a872c92d，debug/macaron 为 b33f50803a1222cb2e0dd3fafb97eadb32b21048817bc351ed022105ef19e931。macOS 26.5.1 arm64，官方 Codex 0.180.0 stdio RPC。每次在 crates 使用临时 CODEX_HOME，LA03_CODEX 指向官方原生程序。夹具单独建临时宿主、项目、Local 库和合成会话，用后清理。
+在 f4141f2ea2501ac15821fb49730060a971bc574e 上加入设备引用及目录归属复用和[诊断用例](../../../crates/macaron/tests/sync/initial.rs)。对照构建的 crates 差异 SHA-256 为 c28ea3598fd5b67a4e382138c46165fd2296abdc69ff91dacf8ac9d7a872c92d，debug/macaron 为 b33f50803a1222cb2e0dd3fafb97eadb32b21048817bc351ed022105ef19e931。macOS 26.5.1 arm64，官方 Codex 0.180.0 stdio RPC。每次在 crates 使用临时 CODEX_HOME，LA03_CODEX 指向官方原生程序。夹具单独建临时宿主、项目、Local 库和合成会话，用后清理。
 
 - 先运行 `cargo test --locked -p macaron-cli --test projects sel03::single_device -- --ignored`，1 通过，0 失败，87 过滤。单设备空库、首次发布计划、Backup 后无变化和续写预演符合原断言。
 - 加入对照后运行 `cargo test --locked -p macaron-cli --test projects sel03::syn01_join_publication_probe -- --ignored --nocapture`，1 通过，0 失败，88 过滤。两组 A、B 各有一条独立历史。A 用原文策略分别按单项目和全范围批次首次发布。B 加入、绑定并授权 A，独立预演两组均读到 A 的一条会话。B 对自身项目请求原文 Backup 确认，两组退出 1，前者有确认项，后者无确认项。逐文件比较请求前后仓库均未变。只核对确认资格，未执行 B 发布。
@@ -22,7 +22,7 @@
 
 基线 f4141f2ea2501ac15821fb49730060a971bc574e，候选 Rust 差异摘要见本轮检查记录。macOS 26.5.1 arm64，pnpm 12.15.0，Cargo 1.99.1，官方 Codex 0.180.0 stdio。仅开发层。每个测试用临时 HOME、CODEX_HOME、合成项目、回环模型、独立 Macaron 配置和测试库。明文走真实 CLI，加密用现有 CLI dispatch 驱动，凭证输入与系统存储由测试夹具代替。业务 RPC 用独立环回连接。官方命令 `codex app-server generate-ts` 在隔离临时目录确认 thread/delete 参数。用例结束清理临时样本。未访问原生内部文件。
 
-在 crates 设置隔离 CODEX_HOME 和指向原生可执行文件的 LA03_CODEX。运行 `cargo test --locked -p macaron-cli --test projects -- --ignored sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。入口见[合成样本](../../../crates/macaron-cli/tests/sync/initial.rs)、[加密驱动](../../../crates/macaron-cli/tests/backup/representations.rs)、[既有加入和项目恢复](../../../crates/macaron-cli/tests/restore/restart.rs)。两平台使用相同断言，本轮只执行 macOS。
+在 crates 设置隔离 CODEX_HOME 和指向原生可执行文件的 LA03_CODEX。运行 `cargo test --locked -p macaron-cli --test projects -- --ignored sel03:: syn01_risk joined_first_original project_plan --test-threads=4`。入口见[合成样本](../../../crates/macaron/tests/sync/initial.rs)、[加密驱动](../../../crates/macaron/tests/backup/representations.rs)、[既有加入和项目恢复](../../../crates/macaron/tests/restore/restart.rs)。两平台使用相同断言，本轮只执行 macOS。
 
 #### 对照、写入和独立读回
 
@@ -106,7 +106,7 @@ syn01_roundtrip、syn01_pairs、syn01_partial_retry 首次定向 1 通过、2 �
 <a id="receive-retry"></a>
 ### 接收前核实与部分重试 2026-12-29
 
-首次静态自审覆盖 f4141f2ea2501ac15821fb49730060a971bc574e 到 7f525fa8b97105d94837398677187798a0afc148 的全部 24 个文件。发现两个 P1，结束审查后回到开发验证。沿用[第 3 节的环境和命令](#first-local)，测试入口为 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs)。本轮 `git diff origin/main -- crates | shasum -a 256` 为 a4da5f60314f265e809c8dffb7c6f0c733eb9d5adbe89e0aaf984be3e5911ec8。
+首次静态自审覆盖 f4141f2ea2501ac15821fb49730060a971bc574e 到 7f525fa8b97105d94837398677187798a0afc148 的全部 24 个文件。发现两个 P1，结束审查后回到开发验证。沿用[第 3 节的环境和命令](#first-local)，测试入口为 [initial.rs](../../../crates/macaron/tests/sync/initial.rs)。本轮 `git diff origin/main -- crates | shasum -a 256` 为 a4da5f60314f265e809c8dffb7c6f0c733eb9d5adbe89e0aaf984be3e5911ec8。
 
 | 场景、问题 | 修正与预期 | 实测和独立对照 |
 |---|---|---|
@@ -150,7 +150,7 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测
 
 #### 执行与复跑
 
-在 crates 设置 LA03_CODEX 为上述原生程序绝对路径。运行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored`，1 通过、0 失败、107 过滤。每次运行[用例](../../../crates/macaron-cli/tests/sync/initial.rs)重建临时样本，结束由 Temp 清理。A 首轮纯文本，第二轮带 1 张已授权本地 PNG，原文发布后移除原文件。空白 B 加入并授权 A，分别确认恢复与本机原文发布。
+在 crates 设置 LA03_CODEX 为上述原生程序绝对路径。运行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored`，1 通过、0 失败、107 过滤。每次运行[用例](../../../crates/macaron/tests/sync/initial.rs)重建临时样本，结束由 Temp 清理。A 首轮纯文本，第二轮带 1 张已授权本地 PNG，原文发布后移除原文件。空白 B 加入并授权 A，分别确认恢复与本机原文发布。
 
 #### 逐项实测与独立读回
 
@@ -186,7 +186,7 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。常规 Rust 测
 <a id="receive-pre-resume"></a>
 ### SYN-01-02 接收前读回 2026-12-30
 
-基线及环境同[](#receive-images)，对 `1a7f3bf9beecb83190176d0c5098acc2f9921be7` 静态自审提出两个 P2 读回缺口。仅修改[定向测试](../../../crates/macaron-cli/tests/sync/initial.rs)与记录，生产未变。`git diff d2e0a107539c023d99d674d8a7a0d9f15e5ab22f -- crates` SHA-256 为 `4eafd2473284ebb0c3e8fd9b534a053fe972ce9d14cb1a44c9d4b990f835632b`，projects 测试程序为 `dd264342303899f56869f79cbfa0e97b8d5d370d9c1eec38664cbf5569c6d317`。
+基线及环境同[](#receive-images)，对 `1a7f3bf9beecb83190176d0c5098acc2f9921be7` 静态自审提出两个 P2 读回缺口。仅修改[定向测试](../../../crates/macaron/tests/sync/initial.rs)与记录，生产未变。`git diff d2e0a107539c023d99d674d8a7a0d9f15e5ab22f -- crates` SHA-256 为 `4eafd2473284ebb0c3e8fd9b534a053fe972ce9d14cb1a44c9d4b990f835632b`，projects 测试程序为 `dd264342303899f56869f79cbfa0e97b8d5d370d9c1eec38664cbf5569c6d317`。
 
 在 crates 执行 `cargo test --locked -p macaron-cli --test projects initial_images -- --ignored --nocapture`，1 通过、0 失败、107 过滤，包含「空白设备首次接收授权图片」正反例及断源首轮请求。另核对以下两项。
 
@@ -217,7 +217,7 @@ syn01_lost_receipt 中 A 仅自身续写后产生不同快照，再次预演 cha
 
 ##### 复现与修复
 
-在 crates/ 设置 LA03_CODEX 指向原生程序，运行 `cargo test --locked -p macaron-cli --test projects initial_union -- --ignored`。见 [initial_union](../../../crates/macaron-cli/tests/sync/initial.rs)。基线探针六次各执行 1 项、失败 1 项。前四次依次纠正原生零轮与继承历史、事件整对象比较、本机会话无目标 ID、列表漏列零轮目标的读回假设。后两次定位 A 回程无法取得发布确认，B 已发布四条，A 将自己的两条判为未覆盖，随后报 noCommonVersion。
+在 crates/ 设置 LA03_CODEX 指向原生程序，运行 `cargo test --locked -p macaron-cli --test projects initial_union -- --ignored`。见 [initial_union](../../../crates/macaron/tests/sync/initial.rs)。基线探针六次各执行 1 项、失败 1 项。前四次依次纠正原生零轮与继承历史、事件整对象比较、本机会话无目标 ID、列表漏列零轮目标的读回假设。后两次定位 A 回程无法取得发布确认，B 已发布四条，A 将自己的两条判为未覆盖，随后报 noCommonVersion。
 
 中间实现三次各 1 项失败。匹配回流后两次停在接收后的 dependencyReview，查到映射未保存。将核实的本机成员计为 unchanged 后，在重试发现发布版本推进使原生交接依据失配。现逐轮核对继承来源、发布目录中的原版、当前发布与本机内容。对已有交接只在同版成员可核实且无新增接收或缺失时复用原依据。首次双端重试通过 1 项，加入续写拒绝后再通过 1 项。
 

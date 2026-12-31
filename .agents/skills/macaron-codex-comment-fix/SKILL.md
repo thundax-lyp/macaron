@@ -3,7 +3,7 @@ name: macaron-codex-comment-fix
 description: 仅在用户显式调用 $macaron-codex-comment-fix 时，核实并处理 macaron 指定 PR 中未解决的 Codex 审阅线程和摘要意见，验证最小修复并回读处置结果。
 ---
 
-# macaron Codex Comment Fix
+# macaron-codex-comment-fix
 
 ## 调用与授权
 

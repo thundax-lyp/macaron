@@ -1,11 +1,17 @@
 pub use macaron_app_server::in_process::doctor::{report, Service, Storage};
 use std::env;
-pub fn print_report(json: bool, program: Option<&str>) -> u8 {
+pub fn print_report(
+    host: &macaron_app_server::in_process::Host,
+    json: bool,
+    program: Option<&str>,
+) -> u8 {
     let cwd = env::current_dir().ok();
     let result = match program {
-        Some(p) => {
-            macaron_app_server::in_process::doctor::trusted_report(cwd.as_deref(), p.as_ref())
-        }
+        Some(p) => macaron_app_server::in_process::doctor::trusted_report(
+            host.diagnose,
+            cwd.as_deref(),
+            p.as_ref(),
+        ),
         None => report(cwd.as_deref(), Service::Unprobed, Storage::Unconfigured),
     };
     if json {

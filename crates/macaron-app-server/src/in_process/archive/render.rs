@@ -21,7 +21,7 @@ pub(super) fn render(
         return None;
     }
     if matches!(req.command, "thread search" | "thread occurrences") {
-        return macaron_core::query::search(&history::query(req), view, c, device, epoch);
+        return macaron_runtime::query::search(&history::query(req), view, c, device, epoch);
     }
     let dataset = c["dataset"].as_str()?;
     let matches = |key, expected: &str| req.options.get(key).is_none_or(|ids| ids == &[expected]);
@@ -34,7 +34,7 @@ pub(super) fn render(
         return None;
     }
     let mut report = if let Some(ids) = req.options.get("compare") {
-        let (common, histories) = macaron_core::query::compare(view, thread, snapshot, ids)?;
+        let (common, histories) = macaron_runtime::query::compare(view, thread, snapshot, ids)?;
         let versions = histories
             .into_iter()
             .zip(std::iter::once(snapshot).chain(ids.iter().copied()))
@@ -54,7 +54,7 @@ pub(super) fn render(
     Some(report)
 }
 pub(super) fn detail(
-    opened: macaron_core::repository::published::History,
+    opened: macaron_runtime::repository::published::History,
     thread: &str,
     snapshot: &str,
     sync: &str,
@@ -69,7 +69,7 @@ pub(super) fn detail(
     }}))
 }
 fn version(
-    opened: macaron_core::repository::published::History,
+    opened: macaron_runtime::repository::published::History,
     snapshot: &str,
     device: Uuid,
 ) -> Value {

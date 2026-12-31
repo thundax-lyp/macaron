@@ -2,10 +2,16 @@
 //! Parsed local options retain the CLI authorization channel. Never dispatch
 //! untrusted browser or socket input through these entry points.
 use chrono::{DateTime, Utc};
+use macaron_core::storage::local::Platform;
 use std::collections::BTreeMap;
 
+pub use macaron_runtime::journal::Journal;
 #[derive(Default)]
 pub struct Request<'a> {
+    pub platform: Option<Platform>,
+    pub log: Option<macaron_runtime::journal::Journal>,
+    pub connection: Option<macaron_runtime::remote::Connection>,
+    pub connect: Option<macaron_core::provider::Connect>,
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub command: &'static str,
@@ -27,6 +33,15 @@ pub mod projects;
 
 #[cfg(any(unix, windows))]
 mod history;
+
+impl Request<'_> {
+    fn setup_access(&self) -> Result<macaron_runtime::setup::Access<'_>, &'static str> {
+        Ok(macaron_runtime::setup::Access {
+            platform: self.platform.ok_or("缺少本机服务。")?,
+            connection: self.connection.as_ref(),
+        })
+    }
+}
 
 /// Prefer an explicit HOME (including isolated test homes). A native Windows
 /// shell commonly supplies only USERPROFILE.
@@ -115,12 +130,22 @@ pub fn external_source(value: &str) -> Option<bool> {
 }
 
 pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
-    macaron_core::query::search_time(value)
+    macaron_runtime::query::search_time(value)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub fn status() -> Result<serde_json::Value, &'static str> {
+pub fn status(platform: Platform) -> Result<serde_json::Value, &'static str> {
     home_dir()
-        .and_then(|home| macaron_core::config::recent::status(&home))
+        .and_then(|home| macaron_runtime::config::recent::status(platform, &home))
         .ok_or("无法核实本机最近任务，请核对配置和记录。")
 }
+
+pub struct Host {
+    pub platform: Platform,
+    pub log: macaron_runtime::journal::Journal,
+    pub connection: Option<macaron_runtime::remote::Connection>,
+    pub connect: macaron_core::provider::Connect,
+    pub diagnose: macaron_core::provider::Diagnose,
+}
+
+pub use macaron_runtime::remote::Connection;

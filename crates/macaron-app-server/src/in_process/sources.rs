@@ -1,11 +1,12 @@
 use crate::in_process::Request;
-use macaron_core::{
-    local::{try_directory_lock, LockMode},
+use macaron_runtime::{
+    local::LockMode,
     sync::sources::{self, Changes},
 };
 use serde_json::Value;
 
 pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'static str> {
+    let platform = req.platform.ok_or("缺少本机服务。")?;
     let opts = &req.options;
     let dry = opts.contains_key("dry-run");
 
@@ -25,7 +26,9 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             .collect::<Option<Vec<_>>>()
             .ok_or("确认无效。")?;
         let source = crate::in_process::codex_home(&home);
-        let mut r = macaron_core::sync::Sync {
+        let mut r = macaron_runtime::sync::Sync {
+            log: req.log.ok_or("缺少发布日志服务。")?,
+            connection: req.connection.clone(),
             home: &home,
             source: &source,
             project,
@@ -35,19 +38,24 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             binding: None,
         }
         .execute_selected(
+            platform,
             opts.get("project").and_then(|v| v.get(1)).copied(),
             &answers,
             |write| {
-                let (path, server) = crate::in_process::projects::host()?;
+                let path = crate::in_process::projects::host()?;
                 if path != source {
                     return None;
                 }
-                use macaron_core::provider::Client;
-                if write {
-                    Client::connect_restore(server).ok()
-                } else {
-                    Client::connect_capture(server).ok()
-                }
+                use macaron_core::provider::Access;
+                super::projects::launch(
+                    req,
+                    &path,
+                    if write {
+                        Access::Restore
+                    } else {
+                        Access::Capture
+                    },
+                )
             },
         )
         .ok_or("未核实首次同步，请检查授权、来源和本机状态，结果未知时先查批次。")?;
@@ -59,9 +67,10 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
     } else {
         LockMode::Shared
     };
-    let _lock = try_directory_lock(&dir, mode).ok_or("无法锁定本机配置。")?;
+    let _lock = (platform.files.try_directory_lock)(&dir, mode).ok_or("无法锁定本机配置。")?;
     let mut result = match req.command {
         "restore" if dry => sources::candidates::preview(
+            platform,
             &dir,
             &crate::in_process::codex_home(&home),
             opts.get("project").map(Vec::as_slice),
@@ -73,25 +82,29 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 return Err("请指定一个项目。");
             };
             sources::diff(
+                platform,
                 &dir,
                 &crate::in_process::codex_home(&home),
                 project,
                 opts.get("from").map(Vec::as_slice),
-                opts.get("limit").map_or(20, |v| v[0].parse().unwrap_or(0)),
-                opts.get("cursor").map(|v| v[0]),
-                || crate::in_process::projects::connect().map(|(_, c)| c),
+                (
+                    opts.get("limit").map_or(20, |v| v[0].parse().unwrap_or(0)),
+                    opts.get("cursor").map(|v| v[0]),
+                ),
+                || crate::in_process::projects::connect(req).map(|(_, c)| c),
             )
         }
         "sync" if dry => sources::preview(
+            platform,
             &dir,
             &crate::in_process::codex_home(&home),
             opts.get("project").map(Vec::as_slice),
             opts.get("from").map(Vec::as_slice),
-            || crate::in_process::projects::connect().map(|(_, c)| c),
+            || crate::in_process::projects::connect(req).map(|(_, c)| c),
         ),
 
         "device list" => {
-            let mut result = sources::manage(&dir, None, &Changes::default(), true, None)
+            let mut result = sources::manage(platform, &dir, None, &Changes::default(), true, None)
                 .ok_or("无法核对来源。")?;
             let data = &mut result["data"];
             let rows = data["items"].as_array_mut().ok_or("设备列表不可用。")?;
@@ -132,7 +145,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 Some([a]) => Some(a.split_once('=').ok_or("确认无效。")?),
                 _ => return Err("请只提交一项来源确认。"),
             };
-            sources::manage(&dir, None, &changes, dry, answer)
+            sources::manage(platform, &dir, None, &changes, dry, answer)
         }
         _ => None,
     }

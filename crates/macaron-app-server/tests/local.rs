@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "linux", windows))]
+use macaron_adapters::provider::{StdioServer, Transport};
 use macaron_app_server::local::{Local, Server};
-use macaron_core::provider::{StdioServer, Transport};
 use serde_json::{json, Value};
 use std::{
     env, fs,
@@ -41,6 +41,13 @@ impl Site {
     fn server(&self, target: &str) -> (Server, String, String) {
         let (s, addr, key) = Server::bind(
             Local {
+                host: macaron_app_server::in_process::Host {
+                    platform: macaron_adapters::PLATFORM,
+                    log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                    connection: None,
+                    connect: macaron_adapters::provider::connect,
+                    diagnose: macaron_adapters::provider::diagnose,
+                },
                 home: self.0.join("home"),
                 source: self.0.join("source"),
                 target: self.0.join(target),
@@ -296,9 +303,9 @@ fn capacity_separates_received_archive_and_repository() {
     let mut report = || w.call("Capacity", json!({}))["result"].take();
     assert_eq!(report()["local"]["bytes"], 0);
     assert!(!local.exists());
-    macaron_core::local::create_dir(&local).unwrap();
+    macaron_adapters::storage::local::create_dir(&local).unwrap();
     let put = |path: PathBuf, bytes: &[u8]| {
-        macaron_core::local::create_file(&path)
+        macaron_adapters::storage::local::create_file(&path)
             .unwrap()
             .write_all(bytes)
             .unwrap();
@@ -337,7 +344,8 @@ fn capacity_separates_received_archive_and_repository() {
     }
     // A writer can keep all sync locks throughout a query and still publish.
     {
-        use macaron_core::local::{try_directory_lock, LockMode};
+        use macaron_adapters::storage::local::try_directory_lock;
+        use macaron_runtime::local::LockMode;
         let exclusive = |p: &std::path::Path| try_directory_lock(p, LockMode::Exclusive).unwrap();
         let home = site.0.join("home");
         let _home = exclusive(&home);
@@ -378,10 +386,15 @@ fn capacity_separates_received_archive_and_repository() {
     fs::remove_file(local.join("alias")).unwrap();
     let home = site.0.join("home");
     let source = site.0.join("source");
-    assert!(macaron_core::setup::capacity(&home, &source, &local).is_none());
-    assert!(macaron_core::setup::capacity(&home, &repo, &repo).is_none());
+    assert!(
+        macaron_runtime::setup::capacity(macaron_adapters::PLATFORM, &home, &source, &local)
+            .is_none()
+    );
+    assert!(
+        macaron_runtime::setup::capacity(macaron_adapters::PLATFORM, &home, &repo, &repo).is_none()
+    );
     fs::rename(&repo, site.0.join("old")).unwrap();
-    macaron_core::local::create_dir(&repo).unwrap();
+    macaron_adapters::storage::local::create_dir(&repo).unwrap();
     let replaced = report();
     assert_eq!(replaced["repository"]["kind"], "unknown");
     assert_eq!(replaced["local"], third["local"]);
@@ -392,6 +405,13 @@ fn capacity_separates_received_archive_and_repository() {
 fn doctor_session(site: &Site, program: PathBuf) -> Value {
     let (server, addr, key) = Server::bind(
         Local {
+            host: macaron_app_server::in_process::Host {
+                platform: macaron_adapters::PLATFORM,
+                log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                connection: None,
+                connect: macaron_adapters::provider::connect,
+                diagnose: macaron_adapters::provider::diagnose,
+            },
             home: site.0.join("home"),
             source: site.0.join("source"),
             target: site.0.join("absent"),

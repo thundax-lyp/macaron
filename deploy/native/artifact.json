@@ -1,6 +1,6 @@
 {
     "manifestPath": "crates/Cargo.toml",
-    "package": "macaron-cli",
+    "package": "macaron",
     "binary": "macaron",
     "profile": "release",
     "locked": true

@@ -25,7 +25,7 @@
 
 1. 仓库根目录设置空临时 CODEX_HOME。运行 `(cd crates && cargo test --locked -p macaron-core --test redaction --test risk --test segments)`，分别通过 4、6、5 项。
 2. 根目录运行 `pnpm test:rust`，71 项通过，App Server 库、CLI 库和二进制单测及三个包的文档测试均为零项。运行 `pnpm check:repo`，结构、链接、格式及 12 项检查通过。均退出 0。
-3. [取证场景](../../../crates/macaron-core/tests/domain/protection/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-core/src/protection/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
+3. [取证场景](../../../crates/macaron-runtime/tests/domain/protection/redaction.rs)分别注入残缺私钥块、缺失预期消息对象，另保留独立项和未选项。[定位器单测](../../../crates/macaron-runtime/src/protection/redaction.rs)随工作区运行。进程结束释放 Memory，用 rmdir 清理空临时目录，复跑重新创建。
 
 #### 逐项实测
 
@@ -60,7 +60,7 @@
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| 遮盖副本 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-core/tests/domain/protection/redaction.rs) |
+| 遮盖副本 | 正反向 | 原件保护与失败隔离不变 | 8 组各两次，A 每次 9 处，B 共 2 处。跨片与重叠越界均跳过，批次码 1，独立项成功 | 局部通过 | [副本测试](../../../crates/macaron-runtime/tests/domain/protection/redaction.rs) |
 | 仅供查询 | 反向 | 遮盖历史仅查询 | 缺段阻断，缺索引报告 3 段降级，模拟恢复两次均拒绝 | 模拟通过 | reopen_and_retry_never_inject |
 
 #### 写入与恢复读回

@@ -1,5 +1,5 @@
 [workspace]
-members = ["macaron-core", "macaron-app-server", "macaron-web-server", "macaron-cli"]
+members = ["macaron", "macaron-core", "macaron-adapters", "macaron-runtime", "macaron-app-server", "macaron-web-server", "macaron-cli"]
 resolver = "2"
 
 [workspace.package]

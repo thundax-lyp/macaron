@@ -55,7 +55,7 @@ Local 固定快照的 `thread read`、`thread turns` 和 `thread items` 均在 J
 
 同一配置下，`thread read` 保留整版输出并提示逐轮阅读命令。三个读取命令都要求 `--snapshot`，可选的 `--revision` 必须与快照 ID 一致。每页重新核验授权和完整版本，游标仅定位。命令条目在展示和计算分段字节前移除 `cwd`、`scriptPath` 和操作的 `path`。旧归档可省略 `commandActions`。有该数组时逐项核对 read、listFiles、search、unknown 的原生字段，保留类型、命令、read 的非路径文件名和 search 的查询。历史指令只作数据，控制字符和方向控制符转义显示。终端导航命令对含这类字符的 ID 使用 POSIX shell 的 `printf` 和八进制字节转义还原参数，避免与字面转义文本混淆。普通文本中的 `;base64,` 可读，拼接消息、展示元数据或投影后的条目中残留的带载荷 Base64 数据 URL 会使读取失败。双引号参数内，反斜杠只转义紧随的一个字符，包括制表符、回车和换行。未加引号的参数值中，普通空格与 Unicode 空白均不结束参数值。独立的 `data:` 后即使省略媒体名、只有不含斜杠的名称或名称中有空白，也检查后续参数与载荷。检查混合文本中的相邻 JSON 字符串时允许共用边界引号。嵌套解码累计超过该文本 UTF-8 字节数的 32 倍时拒读。内嵌图片替换为 `assetRef`，`slot` 从 0 起指向该记录的 `assets`。不输出附件原文或来源键，不支持 `--asset`。无法安全投影的条目（含未识别的非空字段或不匹配的附件位置）使整次读取失败。撤权、版本不符、游标与查询不匹配及未接通的合法请求退出 1。
 
-说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-core/src/media/assets.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
+说明文字的识别限于[本地采集支持的图片类型](../../crates/macaron-adapters/src/images.rs)。连续的 `image/png`、`image/jpeg` 或 `image/webp` 前为冒号或普通空格，后跟普通空格、一个或多个单词，再接分号、可选 ASCII 空白和连续的 `base64,` 时，按说明处理。每词由至少两个 ASCII 字母组成，词间用 ASCII 空白分隔，末词与分号间可留空白。大小写不限。例如 `data:image/png followed by ;base64,QUJD` 可读。分散媒体名、单字母片段、额外参数和未知类型均不享受此例外，避免将载荷片段当成说明。`data: or ;base64,QUJD` 与不透明媒体名无法区分，拒读。此规则只用于展示检查，不增加允许采集的类型。
 
 Local 默认遮盖路径以 Codex 0.180.0 的有效轮次为准。分页 Fork 的列表父 ID 可为空，按同一线程的稳定读回核对，非空冲突中止。回退后不从父线程或旧快照补轮次。`thread items` 展示 `contextCompaction` 标记和可验证的纯文本 `functionCallOutput`（字符串或仅含 `input_text` 的非空数组）。标记不含压缩正文。工具输出缺少配对依据时单列，不推断调用。二者均不进入问答消息索引。未识别依赖、混合媒体或无法安全遮盖时跳过相关线程。归档保留的扩展字段仍受展示检查限制，展示片段偏移仅适用于投影后的 JSON。
 
@@ -87,7 +87,7 @@ CLI 使用相同参数加入已有明文数据集或切换默认目标。对另�
 
 五分钟内在原命令追加 `--confirm <确认项ID>=bind`，暂缓可选 cancel，即使来源离线也可在本机配置锁可用时废止匹配的确认项。本机配置只保留一个五分钟有效的待确认项，发起新绑定选择（即使枚举失败）或提交匹配答复（包括暂缓）即废止旧项。确认前不保存绑定，目录缺失、替换或改用其他项目须重新核对。成功返回 data.syncId，可用作 backup 的 --project 参数。重开 `setup --json` 查看 bound 和 bindings（syncId、nativeProject、roots）。清单仅表示已保存的映射。
 
-绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Core 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式 CLI 支持[项目范围](#正式-local-项目范围)，普通单项目沿用预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#la08-双平台复验-2026-12-25)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
+绑定仅选择默认遮盖的单项目范围，collectionAuthorized 固定为 false。Runtime 的 setup::select 接受新枚举的项目及 Some(syncId) 复核本机范围。调用者须在采集和发布前重新核验，并另行取得采集许可。正式 CLI 支持[项目范围](#正式-local-项目范围)，普通单项目沿用预览和经确认的 [Local 发布](../40-readiness/evidence/BKP-01-VERIFICATION.md#la08-双平台复验-2026-12-25)。setup、绑定和发布均不直接授予 CLI 离线读取权限，预置授权路径另计。
 
 macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源选版。分组与叶命令帮助按操作给出下一步。终端备份待确认提示写 stderr，发布结果区分新快照、沿用、部分完成和全部跳过。机器调用按 JSON 字段和退出码判定，见[候选包复验](../40-readiness/evidence/ENT-02-VERIFICATION.md#原生候选包-2026-12-25)。
 
@@ -146,7 +146,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 - `macaron diff --project <同步ID> [--from <设备UUID>] [--limit 20] [--cursor <游标>] --json` 查询一个 Local 项目，来源选择同预演。每次重新观察，按会话 ID 排序，页大小 1 至 100，默认 20。续页保留原条件，观察结果变化时从首页重查。data.items 逐条给出 projectId、threadId、direction（outgoing、incoming、none、blocked）、change（added、modified、unchanged、missing、moved、conflict、unknown）和预演 action、reason。localObserved 标明本机是否观察到，versions 按设备列出参与比较的 snapshotId。缺失不代表删除。noCommonVersion 仅说明未核实共同版本，返回 blocked 和 unknown，不推断分叉。项目级说明见 notices，计数覆盖整次观察。查询不写入，也不授予执行权限。
 - `macaron sync --dry-run --project <同步ID> --from <设备UUID> --json` 可重复指定项目或来源。省略项目时选择已绑定项目、default 和所选分支的项目。省略来源时仅选择已授权且未排除的其他设备。指定名称时须在可选范围唯一，建议用 ID。显式选择只收窄本次范围。发现设备、项目绑定、快照 ID 和本机离线阅读许可均不授予跨设备同步读取权。
 - data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason 和 projects 说明本次范围。设备发现失败时 sourceReason 为 discoveryIncomplete，待授权列表不可用，仍逐一核对本次已选 UUID，所选分支损坏时返回 sourceUnavailable 并退出 1。actions 逐项列出拟发布 publish、拟引入 restore、观察一致 unchanged、无内容 none 或暂停 pause。未绑定的来源项目即使成员为空也提示 mappingRequired，同名不自动合并。普通项目只改名称或标题时，另列 projectMetadataChanged，changed 统计拟发布和拟引入动作数，threads 只统计会话项。固定选择时，未选项目清单损坏不阻断已确证归属的独立会话。本轮实时归属重复、复核变化或无法排除移动时，对同一会话仅提示一次 ownershipUnknown，不输出未经确认的目标，选中损坏项目仍报读取失败。已绑定和未绑定项目均核对本机恢复关联，兼容旧版数组与 v2 对象，按会话核对同库与独立包的归属文件、连续登记、接收清单身份和回执。记录损坏或准备回执不一致时读取失败。可核实归属的故障不阻断独立会话。无本机共同版本时，关联或无法确认均暂停。不重建版本链、判定恢复资格、修复登记或打开外部副本。仅有恢复记录的来源逻辑会话与新原生目标均提示 dependencyReview，不沿关联自动读取副本。附件列表不完整时也暂停。跨项目移动只生成一个暂停项，仅选任意一端且确认移动时提示 moveNeedsBoth，两端都选时提示 moveReview。独立项目继续比较。同项目某一来源已归档或采集不完整时仍核实其他所选来源，保留各自的暂停和读取失败原因。缺共同版本、仅供查询、附件待复核、分支分歧或仅有备份而本机缺失时暂停，不推断删除。已有本机批次的采集来源指纹不匹配时返回 sourceMismatch，拒绝采集并退出 1。读取失败退出 1，不按空分支处理。退出 0 仅表示预演完成，需核对 skipped 和暂停原因。complete=false、enumeration=unknown，不保证枚举完整。预演不保存授权、发布或推进基线，正式执行重新核实范围和差异。
-- [Policy](../../crates/macaron-core/src/sync/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
+- [Policy](../../crates/macaron-runtime/src/sync/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
 - `restore --candidates --dry-run [--project <同步ID>]... [--from <设备UUID>]... [--json]` 只读汇总明文 Local 的恢复候选。未限定时含本机已有发布和已授权未排除的设备。可用唯一名称，重复设备按 UUID 合并。用 `--snapshot <项目快照或批次ID>` 替代来源列表时只查指定范围，允许已授权但已排除的来源。撤权后拒绝。无映射、确认或写入。
 - data.snapshots 标明项目、来源和快照。data.projects 按 projectId 列出 threads，各 threadId 的 versions 逐版列出 locations，多个版本标记 choiceRequired。不返回标题、正文或内容摘要哈希。略过归档项目和已归档会话。部分采集时继续列出已独立核实的完整原文，不披露缺失成员身份。data.skipped 仅列获准清单内的跳过项，含 threadId、location 和 reason。maskedOnly 表示该处只有遮盖版，unreadable 表示成员无法读回，unverifiedOriginal 表示原文证明不足。跳过项不参与判同或选主。有采集缺口或上述跳过项时 complete=false，CLI 退出 1。来源不可核实则拒绝整次请求。默认预览仅在业务版本相同且相邻原文成员已读回核实时采用该成员，其他成员逐项检查当前快照。固定批次保留批次级采集缺口，即使已覆盖项目均可读也返回 complete=false。单独固定项目快照时只核对该版本。complete 仅指所选已发布清单，不保证原生枚举完整。预览不选主或推进基线。
 
@@ -214,8 +214,8 @@ RestorePreview 按 results 分页，data 中的计数覆盖整个计划。沿用
 | Desktop 主进程服务 | Sync App Server | 经私有连接调用 JSON-RPC |
 | Web 页面 | Web Server | 同源加载页面，通过 Web API 提交请求并接收任务通知 |
 | Web Server | Sync App Server | 校验浏览器访问后在进程内转交请求，保留调用方和授权范围 |
-| Sync App Server | Sync Core | 调用 [Core 用例](../00-governance/ARCHITECTURE.md#core-内部布局)，由 Core 复核操作权限与数据边界，返回业务结果 |
-| Core 的 Codex Provider | 仅官方 Codex App Server JSON-RPC | 连接已授权宿主或自启官方服务，与 Macaron Sync App Server 区分，接口按版本协商 |
+| Sync App Server | Runtime | 调用 [Runtime 用例](../00-governance/ARCHITECTURE.md#rust-模块布局)，由 Runtime 复核操作权限与数据边界，返回业务结果 |
+| Adapters 的 Codex Provider | 仅官方 Codex App Server JSON-RPC | 连接已授权宿主或自启官方服务，与 Macaron Sync App Server 区分，接口按版本协商 |
 
 ### Sync App Server 业务契约
 
@@ -240,7 +240,7 @@ Web Server 定义浏览器可用的 API 和授权范围，不向浏览器透传�
 
 - CLI 使用调用者选定的程序，Plugin 校验宿主命令，App 使用配套服务，Web 校验所连服务。各入口独立校验版本，不替换其他安装。
 - 自动开页失败时提供不含秘密的环回地址，一次性授权另行验证。无法安全输入则停止。切换默认数据集须验证并确认，临时读取不改默认值。
-- CLI 和 JSON-RPC 返回待选对象、范围、候选版本和可选操作。四入口均可提交选择或暂缓，Core 复核当前候选后执行。绑定确认不含建目录授权，创建前单独确认本机路径并检查挂载与权限。
+- CLI 和 JSON-RPC 返回待选对象、范围、候选版本和可选操作。四入口均可提交选择或暂缓，Runtime 复核当前候选后执行。绑定确认不含建目录授权，创建前单独确认本机路径并检查挂载与权限。
 
 ### 存储连接输入
 
@@ -390,7 +390,7 @@ macaron thread read "$ID" --snapshot "$SNAP" --replica "$COPY" --json
 
 SYNC 为来源同步 ID，OLD、NEW 是来源和目标根。单根支持简写。首次跨设备恢复须对同一 SYNC 逐根重复 `--map SYNC OLD NEW`。预览核对 data.previousMappings、data.mappings、cwd 和 runtimeWorkspaceRoots。已有映射时可只改一对，其余按来源根保留。正式单线程、完整项目和已发布原文独立包首次交接成功后保存映射。独立包可用 `restore --source <文件> --map SYNC OLD NEW`，多根重复参数。后续相同数据集、来源设备和来源项目可省略映射，仍需确认恢复。核对另一入口已有的关联仅作只读复用，不更新映射。项目绑定与恢复授权分开，改绑不会移动已有线程。来源根外、嵌套根失效、越界及链接路径均暂停。目标子目录必须存在且私有。预览退出 0，不启动宿主。去掉 dry-run 后退出 1 并给出确认项。核对后分别回答 restore、offlineRead。只答恢复不开放副本阅读。只答 grant 时保存该会话版本的阅读许可，恢复未完成，退出 1。再次取问题后可单独答 revoke 撤销该许可。副本许可独立于本机项目的 --offline-read。读取本机正式库中的指定原文时，同样用上述单会话流程，COPY 指向本机正式库，单独答 grant 后用 thread read 加 --replica 查阅。授权仅覆盖该线程和快照的 CLI 详情，不开放项目列表或 RPC。即使恢复结果未知，仍可重跑原命令，单独回答 offlineRead 项的 revoke。撤权只使该许可和旧答复失效，保留原生写入冻结和关联。
 
-**Local 项目预览**　restore --dry-run 与 RestorePreview 共用 Core。data.preview=true，data.projects 为项目数，多项目时逐项查看 results。每个项目以 projectId、sourceDevice、snapshotId 和 threads 标明所选项目、设备、实际版本和快照成员数。mappingRequired=true 时按 sourceRoots 补齐或修正映射，暂不计算动作。映射核实后查看 mappings 和 targetRoots，actions 统计准备或复核的成员数，逐项决定见 results。跳过和受限成员不计为可执行动作。预览不生成恢复确认。
+**Local 项目预览**　restore --dry-run 与 RestorePreview 共用 Runtime 的恢复计划。data.preview=true，data.projects 为项目数，多项目时逐项查看 results。每个项目以 projectId、sourceDevice、snapshotId 和 threads 标明所选项目、设备、实际版本和快照成员数。mappingRequired=true 时按 sourceRoots 补齐或修正映射，暂不计算动作。映射核实后查看 mappings 和 targetRoots，actions 统计准备或复核的成员数，逐项决定见 results。跳过和受限成员不计为可执行动作。预览不生成恢复确认。
 
 **Local 项目恢复**　省略 --thread 和 --source 时，restore 从当前正式 Local 仓库选唯一来源。--replica 可改用同数据集的绝对目录，--from 选一个来源设备，--snapshot 固定历史版本，与 --from 互斥。--project 按来源同步 ID 限定，逐根 --map 也能指定同一项目。只给项目、设备或副本均可预览来源。锁定或凭证错误时整次拒绝，不回退其他来源。其他设备未映射时退出 1，按 data.sourceRoots 核对全部来源根，单根另有 data.recommendedRoot，再补充已绑定目标。项目恢复的 data.targetRoots 列出完整本机授权根集合。单来源根时 data.targetRoot 取 data.mappings 中该来源根对应的目标，即使目标项目另有排序更靠前的根。多源歧义、跨库、来源不可用、未完成的最新发布或冲突范围均停止。默认跳过归档项目和归档成员，显式纳入见[项目范围](#正式-local-项目范围)。
 
@@ -474,7 +474,7 @@ macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 
 ## 任务参数
 
-以下为命令到 Core 参数的映射。各入口共享参数语义。CLI 示例不代表已实现。来源权限和选择规则见[需求 §4](../10-requirements/REQUIREMENTS.md#4-来源与保存范围)。
+以下为命令到 Runtime 用例参数的映射。各入口共享参数语义。CLI 示例不代表已实现。来源权限和选择规则见[需求 §4](../10-requirements/REQUIREMENTS.md#4-来源与保存范围)。
 
 | 参数 | 业务含义 | 校验规则 |
 |---|---|---|
@@ -524,7 +524,7 @@ macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 
 ## 历史查询
 
-**输出授权。** Core 在序列化之前区分可信本机交互与模型输出。Skill、重定向及身份不明的接收方按模型限制处理。普通参数、JSON 模式、游标和引用都不授予权限。宿主须提供能核验的用户授权，限定本次调用会话、数据集、来源、项目、会话或查询范围及用途。无可信授权时拒绝输出历史、标题、统计或附件，只返回脱敏原因。宿主授权传递待验证。
+**输出授权。** App Server 在序列化之前区分可信本机交互与模型输出。Skill、重定向及身份不明的接收方按模型限制处理。普通参数、JSON 模式、游标和引用都不授予权限。宿主须提供能核验的用户授权，限定本次调用会话、数据集、来源、项目、会话或查询范围及用途。无可信授权时拒绝输出历史、标题、统计或附件，只返回脱敏原因。宿主授权传递待验证。
 
 在搜索、聚合和分页前过滤越权记录，返回前遮盖标题、摘要、正文和工具结果中的高置信敏感值。每次取页或命中缓存都复核授权、锁定状态与固定版本。查询输出过滤不改变封存内容或同步状态。
 
@@ -576,7 +576,7 @@ CLI 将 `--since`、`--until` 解析为 UTC 区间 [since, until)。纯日期使
 
 按[任务完成规则](../10-requirements/REQUIREMENTS.md#任务完成与仅供查询的副本)分别报告发布、接收和仅供查询的限制。仅需发布且已验证遮盖副本时成功。必要接收被跳过时整次未完成，保留逐项成果。相同目标、版本和策略去重告警，仍返回限制。最近结果按设备与数据集隔离，和成功时间分别读取。
 
-Sync Core 经 Sync App Server 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Core 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
+Runtime 经 Sync App Server 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Runtime 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
 
 ```json
 {
@@ -665,7 +665,7 @@ macaron restore --project bento --confirm c01=v2 --json
 ```
 
 普通重发命令是新任务。携带 --confirm 只续办指定事项，须重新推导并验证原冻结范围；无法复核时旧 ID 失效，不得执行扩大后的计划。未决批次按本机 Journal 独立核实，不靠命令文本判断任务身份。
-- ID 是不透明的事项标识，不是凭证或授权令牌。Core 按操作、执行设备、数据集、目标、实际范围、候选版本、风险和选项生成可复核的标识，不包含秘密。预览到执行仅去掉 --dry-run，其他业务参数不变。无需独立审批库或常驻进程。
+- ID 是不透明的事项标识，不是凭证或授权令牌。Runtime 按操作、执行设备、数据集、目标、实际范围、候选版本、风险和选项生成可复核的标识，不包含秘密。预览到执行仅去掉 --dry-run，其他业务参数不变。无需独立审批库或常驻进程。
 - 再次调用时重新 Inspect 和 Plan。已完成项跳过，不重复执行。拒绝未知选项、冲突答复、跨目标使用和已失效选择。候选变化返回新问题，不能沿用旧答复。多个独立事项可重复传 --confirm，未回答的项保持未完成。拒绝或暂缓绝不默认同意。
 - 此机制只传递用户选择，不能替代宿主执行权限、数据访问授权和原生写入保护。普通分叉自动收纳，删除冲突、原文风险授权和修复确认沿用各自业务规则。无人值守不得代选或重放人工确认。
 

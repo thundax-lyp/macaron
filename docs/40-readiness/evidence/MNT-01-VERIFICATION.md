@@ -45,7 +45,7 @@
 
 按 1e9d78c 的 TEST-14 验证 检查环境、禁止试写探测 的 doctor 子集。被测工作区与代码提交 [61cdd42](https://github.com/thundax-lyp/macaron/commit/61cdd42ba0c2a757c9e510d798cfc59effaf864a) 一致。使用 macOS arm64、Rust 1.99.1、pnpm 12.15.0、debug CLI。「F04」仅保留为 Provider 历史补证。
 
-[四组回归样本](../../../crates/macaron-cli/tests/doctor.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
+[四组回归样本](../../../crates/macaron/tests/doctor.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
 
 #### 执行与复跑
 
@@ -68,7 +68,7 @@ CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配�
 
 #### 版本与验证条件
 
-[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[MNT01a](#mnt01a-2026-12-24)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-core/tests/integration/provider.rs)和[协议回归](../../../crates/macaron-core/tests/domain/provider/protocol.rs)。
+[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[MNT01a](#mnt01a-2026-12-24)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-runtime/tests/integration/provider.rs)和[协议回归](../../../crates/macaron-runtime/tests/domain/provider/protocol.rs)。
 
 #### 执行与复跑
 
@@ -115,7 +115,7 @@ CLI 与 stdio RPC 未覆盖 Linux 和项目绑定权限。未配置存储时未�
 | /usr/bin/false 断连 | unknown | failed | 未取得回执 |
 | 默认静态 | unknown | unknown | 不启动候选 |
 
-**B　请求清单。** [doctor 回归](../../../crates/macaron-cli/tests/doctor.rs) 6/6，含新增 2 项。diagnostic_rpc_only_negotiates 逐帧比对正常、断连、空能力、错 ID、错误帧五组。仅正常和空能力在 initialize 后发送 initialized，五组均关闭，业务请求 0。explicit_host_isolated_from_path_and_project 对照相对路径拒绝、PATH 干扰、断连、低版本、达标版本与脱敏。A 和合成握手均未据客户端开关推定方法，thread/read、thread/inject_items、实验开关、绑定及三项存储权限均 unknown。
+**B　请求清单。** [doctor 回归](../../../crates/macaron/tests/doctor.rs) 6/6，含新增 2 项。diagnostic_rpc_only_negotiates 逐帧比对正常、断连、空能力、错 ID、错误帧五组。仅正常和空能力在 initialize 后发送 initialized，五组均关闭，业务请求 0。explicit_host_isolated_from_path_and_project 对照相对路径拒绝、PATH 干扰、断连、低版本、达标版本与脱敏。A 和合成握手均未据客户端开关推定方法，thread/read、thread/inject_items、实验开关、绑定及三项存储权限均 unknown。
 
 **C　独立读回。** A 使用隔离 HOME、CODEX_HOME、临时目录和含一个 baseline 对象的合成仓库。首轮前和每次后重新启动官方 0.180.0-alpha.5.1，经 initialize、initialized 和 thread/list 分别查询归档及未归档清单。5 次均为 0/0，无下一页，仓库均仅 object 且内容为 baseline，诊断临时目录剩余 0。B 五组另逐次比对合成仓库名称及字节一致。只证明空原生清单与合成仓库范围，未读取宿主内部文件。诊断程序在独立临时目录启动，宿主自身初始化文件不属于目标试写。
 
@@ -133,7 +133,7 @@ CLI 与 Doctor RPC 未覆盖 Linux 及非空原生样本。隔离诊断未覆盖
 
 **B　正式入口。** [local.rs](../../../crates/macaron-app-server/tests/local.rs) 使用 Server::bind、Initialize v1 和 Doctor。错误令牌及传入 program 均断开，初始化前报错，空参数握手 unknown。probe=true 时相对程序路径和断连均 failed。合成程序握手成功，方法不存在、拒绝、正常空页依次为 failed、unknown、confirmed。doctor_official 用受信绝对路径验证版本、握手及 thread/list 均 confirmed。各次真实会话访问权、绑定、实验开关、读写及条件发布、thread/read、thread/inject_items 均 unknown，未把客户端开关当作宿主证据。
 
-**C　无试写。** 官方专项在独立原生连接前后各调用 thread/list 两次，活动及归档均 0，无下一页。目标前后不存在，配置 HOME 保持为空。[逐帧回归](../../../crates/macaron-cli/tests/doctor.rs) 对照正常、断连、空能力、错 ID 和错误帧。仅握手成功才追加三个固定列表请求，畸形页不确认。五次均核对合成仓库唯一对象名称和字节未变。无原生内容读取、注入、绑定或存储写请求。隔离宿主可以在自己的临时目录初始化。无法安全核实的权限按需求保留未知。
+**C　无试写。** 官方专项在独立原生连接前后各调用 thread/list 两次，活动及归档均 0，无下一页。目标前后不存在，配置 HOME 保持为空。[逐帧回归](../../../crates/macaron/tests/doctor.rs) 对照正常、断连、空能力、错 ID 和错误帧。仅握手成功才追加三个固定列表请求，畸形页不确认。五次均核对合成仓库唯一对象名称和字节未变。无原生内容读取、注入、绑定或存储写请求。隔离宿主可以在自己的临时目录初始化。无法安全核实的权限按需求保留未知。
 
 **执行记录。** `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均通过，默认 284 通过、0 失败、130 忽略，CLI main、Web Server lib 及四包文档共 6 个目标零测试。提交前专项 1/1。LA03_CODEX 指定受信原生程序，在 crates 执行 `cargo test -p macaron-app-server --locked --test local -- doctor_official --ignored --exact` 和根目录 `pnpm test:extended doctor_official` 均 1/1，同一用例 Debug 与 Release 分别核对。未跑其余扩展、Linux 或正式验收。需求数和分类不变。
 

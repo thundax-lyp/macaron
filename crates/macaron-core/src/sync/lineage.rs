@@ -146,7 +146,7 @@ pub fn decide(store: &dyn ObjectStore, c: &Comparison) -> Result<Decision, Pause
     classify(n, l, r, from)
 }
 
-pub(crate) fn classify(n: usize, l: usize, r: usize, from: usize) -> Result<Decision, Pause> {
+pub fn classify(n: usize, l: usize, r: usize, from: usize) -> Result<Decision, Pause> {
     if from < l.min(r) {
         return Ok(Decision::KeepLocalAndRemoteSide);
     }
@@ -156,4 +156,47 @@ pub(crate) fn classify(n: usize, l: usize, r: usize, from: usize) -> Result<Deci
         Ordering::Equal if l == n => Decision::AtBase,
         Ordering::Equal => Decision::SameContinuation,
     })
+}
+
+use crate::session::TurnInfo;
+use serde_json::Value;
+pub fn extension(
+    old: &[TurnInfo],
+    new: &[TurnInfo],
+    base: &[Value],
+    events: &[Value],
+) -> Option<bool> {
+    let n = old.len();
+    if n == 0 || !events.starts_with(base) || new.len() < n {
+        return None;
+    }
+    let shared = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| {
+            let mut t = (*b).clone();
+            t.inherited = a.inherited.clone();
+            **a == t
+        })
+        .count();
+    match classify(n, n, new.len(), shared).ok()? {
+        Decision::AtBase if events.len() == base.len() => Some(false),
+        Decision::ExtendLocal { from } if from == n => {
+            let mut rest = &events[base.len()..];
+            for t in &new[n..] {
+                let count = rest.iter().take_while(|e| e["turnId"] == t.id).count();
+                if t.status != "completed"
+                    || t.inherited.is_some()
+                    || count < 2
+                    || rest[0]["item"]["type"] != "userMessage"
+                    || rest[count - 1]["item"]["type"] != "agentMessage"
+                {
+                    return None;
+                }
+                rest = &rest[count..];
+            }
+            rest.is_empty().then_some(true)
+        }
+        _ => None,
+    }
 }

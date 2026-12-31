@@ -5,6 +5,7 @@ pub(super) fn execute(
     decide: impl FnOnce(&Notice) -> Decision,
     warn: impl Fn(&str),
 ) -> Option<Value> {
+    let platform = req.platform?;
     let publish = matches!(
         req.command,
         "backup" | "project archive" | "project unarchive"
@@ -28,11 +29,11 @@ pub(super) fn execute(
         }
     }
     let home = crate::in_process::home_dir()?;
-    let owner = macaron_core::local::effective_uid();
-    private(&home, owner, true)?;
+    let owner = (platform.files.effective_uid)();
+    (platform.files.private_path)(&home, owner, true)?;
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
-    private(&dir, owner, true)?;
+    (platform.files.private_path)(&dir, owner, true)?;
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if publish && dir.join("setup.json").symlink_metadata().is_ok() {
         return configured(req, &home);
@@ -55,20 +56,26 @@ pub(super) fn execute(
     } else {
         LockMode::Shared
     };
-    let lock = try_directory_lock(&dir, mode)?;
+    let lock = (platform.files.try_directory_lock)(&dir, mode)?;
     if !publish {
         *guard = Some(lock);
     }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
         if req.command == "thread search" && !req.options.contains_key("snapshot") {
-            return macaron_core::query::offline::search(&dir, None, &history::query(req));
+            return macaron_runtime::query::offline::search(
+                platform,
+                &dir,
+                None,
+                &history::query(req),
+            );
         }
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
         }
         if let Some(root) = req.options.get("replica") {
-            let source = macaron_core::restore::Replica {
+            let source = macaron_runtime::restore::Replica {
+                connection: req.connection.clone(),
                 root: Path::new(root[0]),
                 snapshot: req.options.get("snapshot")?[0],
                 thread: req.positional[0],
@@ -80,7 +87,7 @@ pub(super) fn execute(
             {
                 return None;
             }
-            let (history, sync, device, media) = source.read_media(&dir)?;
+            let (history, sync, device, media) = source.read_media(platform, &dir)?;
             let mut value = detail(history, source.thread, source.snapshot, &sync, device)?;
             if req.options.contains_key("json") && media != json!([]) {
                 value["data"]["versions"][0]["resources"] = media;
@@ -88,13 +95,15 @@ pub(super) fn execute(
             return Some(value);
         }
         if !list {
-            return macaron_core::query::offline::fixed(
+            return macaron_runtime::query::offline::fixed(
+                platform,
                 &dir,
                 &history::query(req),
                 |view, c, device, epoch| render(req, view, c, device, Some(epoch)),
             );
         }
-        return macaron_core::query::offline::read_project(
+        return macaron_runtime::query::offline::read_project(
+            platform,
             &dir,
             req.options.get("project").map(|p| p[0]),
             |view, c, device, epoch| {
@@ -120,7 +129,7 @@ pub(super) fn execute(
         return None;
     }
     legacy_only(&dir)?;
-    private(&path, owner, false)?;
+    (platform.files.private_path)(&path, owner, false)?;
     let raw = fs::read(&path).ok()?;
     let c: Value = serde_json::from_slice(&raw).ok()?;
     validate_config(&c, &raw)?;
@@ -143,24 +152,29 @@ pub(super) fn execute(
     }
     let root = Path::new(target);
     let state = dir.join("identity");
-    let separate = |a: &Path, b: &Path| !macaron_core::local::overlap(a, b);
+    let separate = |a: &Path, b: &Path| !(platform.files.overlap)(a, b);
     if !separate(root, &dir) {
         return None;
     }
-    private(root, owner, true)?;
-    private(&state, owner, true)?;
+    (platform.files.private_path)(root, owner, true)?;
+    (platform.files.private_path)(&state, owner, true)?;
     let source = crate::in_process::codex_home(&home);
     if !source.is_absolute() || !separate(root, &source) || !separate(&dir, &source) {
         return None;
     }
     if publish {
-        private(&source, owner, true)?;
+        (platform.files.private_path)(&source, owner, true)?;
     }
-    let current =
-        || private(&path, owner, false).is_some() && fs::read(&path).ok().as_ref() == Some(&raw);
+    let current = || {
+        (platform.files.private_path)(&path, owner, false).is_some()
+            && fs::read(&path).ok().as_ref() == Some(&raw)
+    };
     let collect = || {
-        let server = crate::in_process::projects::launch(&source)?;
-        let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
+        let client = crate::in_process::projects::launch(
+            req,
+            &source,
+            macaron_core::provider::Access::Restricted(&threads),
+        )?;
         let capture = match client.capture(&[capture::Scope {
             project,
             known: &threads,
@@ -200,10 +214,10 @@ pub(super) fn execute(
 
         Some(Ok(capture))
     };
-    let blank = empty(root, owner)?;
-    let new = empty(&state, owner)?;
-    let identity = Local::open(&state).ok()?;
-    let mut store = Local::open(root).ok()?;
+    let blank = empty(platform, root, owner)?;
+    let new = empty(platform, &state, owner)?;
+    let identity = platform.open(&state).ok()?;
+    let mut store = platform.open(root).ok()?;
     let mut initial = None;
     let device = if new {
         if !publish || !blank || dir.join("comparison").symlink_metadata().is_ok() {
@@ -232,12 +246,13 @@ pub(super) fn execute(
     }
 
     let comparison = key(
+        platform,
         &dir,
         owner,
         new,
         &json!([scope.device, dataset, target, sync, project]),
     )?;
-    let expected = match macaron_core::repository::versions(&store, &scope) {
+    let expected = match macaron_runtime::repository::versions(&store, &scope) {
         Ok(v) => Some(v.len() as u64),
         Err(backup::Error::Storage(storage::Error::Missing)) => None,
         _ => return None,
@@ -251,6 +266,7 @@ pub(super) fn execute(
     };
     let mut cancelled = false;
     let result = backup::publish(
+        platform,
         &mut store,
         backup::Request {
             scope: bound(),
@@ -296,11 +312,11 @@ pub(super) fn execute(
             if !current() {
                 return None;
             }
-            let grant = macaron_core::repository::locate(&store, &scope, v, t).ok()?;
+            let grant = macaron_runtime::repository::locate(&store, &scope, v, t).ok()?;
             let reader::Pin::Receipt(pin) = grant.pin else {
                 return None;
             };
-            let copy = macaron_core::redaction::reopen(&store, &pin, &grant.source).ok()?;
+            let copy = macaron_runtime::redaction::reopen(&store, &pin, &grant.source).ok()?;
             let count = copy.masked_count();
             total = total.checked_add(count)?;
             results.push(json!({"threadId":t,"projectId":sync,"success":true,"published":true,

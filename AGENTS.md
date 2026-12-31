@@ -15,7 +15,7 @@
 - [评审规则](docs/00-governance/REVIEW-RULES.md) · 判断问题等级和覆盖范围。
 - [PR 规则](docs/00-governance/PR-RULES.md) · 交付和合并前核对分支、验证与审阅要求。
 - [任务编排规则](docs/00-governance/TODO-RULES.md) · 需求映射、任务格式、Worker 注册与环境匹配。
-- [Macaron Task Master](.agents/skills/macaron-task-master/SKILL.md) · 仅人类显式调用 `$macaron-task-master`。检查、状态与正式启动的权限分开。
+- [macaron-task-master](.agents/skills/macaron-task-master/SKILL.md) · 仅人类显式调用 `$macaron-task-master`。检查、状态与正式启动的权限分开。
 
 ### 分类索引
 

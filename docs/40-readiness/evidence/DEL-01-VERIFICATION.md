@@ -18,7 +18,7 @@
 
 #### 执行与复跑
 
-[initial_missing_and_restore](../../../crates/macaron-cli/tests/sync/initial.rs) 每次重建隔离环境。A 原文备份 a、b、c 后通过 thread/delete 移除 a，B 在本机 d 之外接收三项并发布，A 授权 B。分别以 Sync 和项目 Restore 引入 d，核对 a 仍缺失。LA03_CODEX 指向固定版本原生程序，在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects initial_missing_and_restore -- --ignored`。
+[initial_missing_and_restore](../../../crates/macaron/tests/sync/initial.rs) 每次重建隔离环境。A 原文备份 a、b、c 后通过 thread/delete 移除 a，B 在本机 d 之外接收三项并发布，A 授权 B。分别以 Sync 和项目 Restore 引入 d，核对 a 仍缺失。LA03_CODEX 指向固定版本原生程序，在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects initial_missing_and_restore -- --ignored`。
 
 #### 逐项实测
 
@@ -70,7 +70,7 @@
 
 17:15:20 起 pnpm check:rust、pnpm build:rust 通过。17:15:33–17:17:50 以 MACARON_ARCHIVE_TIMING=1 和 RUST_TEST_THREADS=1 执行 pnpm test:rust，退出 101，74 通过、1 失败、115 忽略，含 1 个零测试目标，后续目标未执行。archive 29 通过、0 失败，21.89 秒。49 份计时文件，87 次启动、87 个首帧、0 次观测超时。首启 cli 至 start 6089.074 ms，start 至 frame 1.003 ms，总计 6090.077 ms。第二次分别 10.546、0.067、10.613 ms，首启后最大总耗时 133.669 ms。
 
-失败项 publication::synthetic_local 在 [publication.rs](../../../crates/macaron-cli/tests/projects/publication.rs) 第 171 行未取到 Backup 确认 ID。于 crates/ 单线程执行 `cargo test --locked -p macaron-cli --test projects publication::synthetic_local -- --exact`。17:18:03–17:18:48、17:19:04–17:19:59（RUST_BACKTRACE=1 和 --nocapture）、17:20:11–17:20:50、17:21:21–17:21:59（子进程使用 Node 22.23.2 对照）、17:22:08–17:22:54（克隆内独立临时目录）每轮 1 失败、0 通过、110 过滤。回溯定位到第 175 行首次 prompt。常规 Node 24.24.0。该合成宿主无 archive 计时标记，首帧、启动总数与超时原因均未知。第二次失败后在其隔离样本单独调用相同 CLI 的 backup 预览，0.18 秒返回两个问题，不能替代回归。17:21:59 起单独 pnpm test:extended --precommit 通过 1 项。补证回归至停止 7 分 21 秒，首轮定向至停止共 41 分 8 秒。未改该公共测试、宿主、超时或断言。补证版回归受阻，未静态复审。
+失败项 publication::synthetic_local 在 [publication.rs](../../../crates/macaron/tests/projects/publication.rs) 第 171 行未取到 Backup 确认 ID。于 crates/ 单线程执行 `cargo test --locked -p macaron-cli --test projects publication::synthetic_local -- --exact`。17:18:03–17:18:48、17:19:04–17:19:59（RUST_BACKTRACE=1 和 --nocapture）、17:20:11–17:20:50、17:21:21–17:21:59（子进程使用 Node 22.23.2 对照）、17:22:08–17:22:54（克隆内独立临时目录）每轮 1 失败、0 通过、110 过滤。回溯定位到第 175 行首次 prompt。常规 Node 24.24.0。该合成宿主无 archive 计时标记，首帧、启动总数与超时原因均未知。第二次失败后在其隔离样本单独调用相同 CLI 的 backup 预览，0.18 秒返回两个问题，不能替代回归。17:21:59 起单独 pnpm test:extended --precommit 通过 1 项。补证回归至停止 7 分 21 秒，首轮定向至停止共 41 分 8 秒。未改该公共测试、宿主、超时或断言。补证版回归受阻，未静态复审。
 
 ### 2026-12-30 公共回归隔离诊断与分项补跑
 
@@ -83,7 +83,7 @@
 | 候选 17:29:18 复查 | 354.403 | 98.321 | 6.346 | 122.974 | 2 |
 | main 17:29:18–17:29:20 复查 | 1647.213 | 1455.231 | 3.989 | 136.523 | 2 |
 
-两次冷启动各 1 项失败，均退出 1、success=false、无结构化 code 和 reason，返回“备份未完成”通用提示。两次复查均为预期的待确认退出 1。未观测入口的两次没有 PID 标记，不能计为两个已证实的超时。单独用相同环境运行临时宿主，不经过 Macaron，发送 initialize、initialized、project/list、thread/list。17:26:17–17:26:44 首次约 27.42 秒，前 10 秒进程仍为 /bin/sh，JS 入口到首帧 15.194 ms。原样复跑约 0.10 秒，入口到首帧 6.604 ms。均输出 3 帧。对照 [Provider](../../../crates/macaron-core/src/provider/mod.rs) 的 15 秒接收时限，入口前等待足以导致失败。基线也复现，且未进入扫描，可排除本项首次同步补回逻辑造成该差异。未定位操作系统等待原因，也不追溯认定旧轮错误码。
+两次冷启动各 1 项失败，均退出 1、success=false、无结构化 code 和 reason，返回“备份未完成”通用提示。两次复查均为预期的待确认退出 1。未观测入口的两次没有 PID 标记，不能计为两个已证实的超时。单独用相同环境运行临时宿主，不经过 Macaron，发送 initialize、initialized、project/list、thread/list。17:26:17–17:26:44 首次约 27.42 秒，前 10 秒进程仍为 /bin/sh，JS 入口到首帧 15.194 ms。原样复跑约 0.10 秒，入口到首帧 6.604 ms。均输出 3 帧。对照 [Provider](../../../crates/macaron-adapters/src/provider/mod.rs) 的 15 秒接收时限，入口前等待足以导致失败。基线也复现，且未进入扫描，可排除本项首次同步补回逻辑造成该差异。未定位操作系统等待原因，也不追溯认定旧轮错误码。
 
 17:29:24–17:29:47 从 crates/ 执行未修改的 target/debug/deps/projects-ad2a7f185b6df90a publication::synthetic_local --exact，1 失败、110 过滤，仍在第 171 行，首帧未知。原始测试程序 SHA-256 为 b97a84c323b6fc4606eabd8c8a63819d8123053d8929b8c2567edcecfcd3a31c，候选 CLI 为 e8843d7c4e91c86b51e09ecc601686f871f40eaf2571be73478b491785ec9172，main CLI 为 0da657257aac4de3db2d99415b591b74d408baed8572778c3ef650ce903c63ce。按续办授权保留此基线失败，交独审复核。
 
@@ -107,7 +107,7 @@
 
 基线 90452da8634ee9d982955998b7bd240a6e5085fa。三轮生产差异相同，`git diff -- crates ':!crates/macaron-cli/tests' | shasum -a 256` 为 4df73c66f4adc32016651325c36ff8511d0bd9c130089fdc89481e24c032df7a。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0，LA03_CODEX 指向官方 Codex 0.180.0。每轮使用隔离 HOME、CODEX_HOME，A、B 独立项目，共享临时 Local 库，合成回复，原生读写走 App Server stdio。开发验证只覆盖本机 CLI。
 
-在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects initial_missing_and_restore -- --ignored`。每轮运行 [initial_missing_and_restore](../../../crates/macaron-cli/tests/sync/initial.rs) 1 项，过滤 117 项。
+在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects initial_missing_and_restore -- --ignored`。每轮运行 [initial_missing_and_restore](../../../crates/macaron/tests/sync/initial.rs) 1 项，过滤 117 项。
 
 1. 第一轮 1 失败。正常项已准备，预期列表从 1 增至 2，重启后 thread/list 仅列出 1。空目标不能只靠列表判定。
 2. 第二轮改为核对列表差集并按目标 ID 调 thread/read，读回空目标和零轮次，1 通过。Rust 差异 SHA-256 为 90610218917d2b99177d4700dbb8c7ff2e3bb721620a90f5514c53167250e29d。

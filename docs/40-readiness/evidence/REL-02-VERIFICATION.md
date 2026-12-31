@@ -60,7 +60,7 @@ ccc4b15 复审发现明确失败时确认 ID 不变，日志拒绝再次发布�
 
 发布与重试，macOS 官方隔离项目与合成 stdio 沿用[列表整合轮次](#la08-列表整合-2026-12-25)输入与断言。首发暂存重试通过，缺引用的未决批次仍停止。恢复引用后凭原确认取回原清单，日志一致。 本层预期与实测一致，Linux 新版待复验，正式验收受阻。
 
-[PR #46 意见 5052576448](https://github.com/thundax-lyp/macaron/pull/46#discussion_r5052576448)指出设备引用缺失时，非空目标在日志核实前被拒。修复后以[实机及合成测试](../../../crates/macaron-cli/tests/projects/publication.rs)首次成功写入的标记和一段正文，在隔离目标重建 CAS 前的残留状态。无日志时拒绝。注入明确 Failed 后，分别放入封闭标记或外来命名对象，均退出 1、无确认、文件不变。移除故障对象，旧确认仍退出 1，新预览确认后首发成功。此处为重建暂存状态，另有 Core retry_first_publication 注入 Storage::Denied 通过，未模拟真实断电。
+[PR #46 意见 5052576448](https://github.com/thundax-lyp/macaron/pull/46#discussion_r5052576448)指出设备引用缺失时，非空目标在日志核实前被拒。修复后以[实机及合成测试](../../../crates/macaron/tests/projects/publication.rs)首次成功写入的标记和一段正文，在隔离目标重建 CAS 前的残留状态。无日志时拒绝。注入明确 Failed 后，分别放入封闭标记或外来命名对象，均退出 1、无确认、文件不变。移除故障对象，旧确认仍退出 1，新预览确认后首发成功。此处为重建暂存状态，另有 Core retry_first_publication 注入 Storage::Denied 通过，未模拟真实断电。
 
 [环境及命令](BKP-01-VERIFICATION.md#la08-列表整合-2026-12-25)不变，归档前代码所在 Git 树 cd7fb954b238170b8dd4d328c49359d21b663f1c。相对 7caed97 生产 704、测试 505 个非空新增行（含迁移），较预算多 259、170 行。pnpm check:rust、pnpm build:rust、pnpm run test:rust 通过，主测试 186 通过、0 失败、5 忽略、6 个零测试目标，另有合成读回 1 通过。官方 bind_local 和读回子进程各 1 通过。两来源分别离线列出两个快照、每版一条遮盖会话，时间与按引用打开一致。旧、新、旧每次读回 2 条记录。
 
@@ -85,8 +85,8 @@ ccc4b15 复审发现明确失败时确认 ID 不变，日志拒绝再次发布�
 
 代码提交 e17da5369fa85f37bc1148670c98efee990d194e，Git 树 07d8bccaac59714059493a08728c0430c966ef35，crates 树 4f3da5b9cf9065c11ccbd1c00b7cb48b75764480，合成脚本 Git blob 775e024fe10978aa16875ec6a63d4db2a3b72e07。以远端可达的代码提交复核，证据单独提交。对照 eced720 旧实现仅加入新断言，在 crates/ 运行 cargo test -p macaron-cli --test projects synthetic_local -- --nocapture 两次分别复现 offline receipt 返回 1 和 retry after CLOSED 缺少确认。
 
-- P1。按[共同测试](../../../crates/macaron-cli/tests/projects/publication.rs)截去末条 129 字节 Published 日志。分别清空 PATH 和提供缺少游标的 project/list 来源。原确认均退出 0，未触发分页，快照 ID、清单、日志与目标字节匹配，changed=false。再次截帧后普通调用先修复日志，再因无法采集退出 1，分页故障组另核对请求标记。未核实批次无对应引用时停止。没有从归档推导当前线程授权。
-- P2。运行 cargo test -p macaron-core --test backup denied_after_first_seal -- --nocapture，1 通过。[Core 注入](../../../crates/macaron-core/tests/backup.rs)在 CLOSED 已持久化时令 CAS 返回 Denied，核对目录摘要、快照 ID、设备引用缺失，普通无日志写入仍被拒。CLI 另用真实暂存文件重建该边界，分别对照 Published 丢引用、未决、明确 Failed。前两者拒绝。Failed 组损坏分段拒绝，恢复后旧确认仍拒绝，新确认成功，保留全部原暂存字节及封闭标记。新槽位按上次明确失败快照标识派生。未模拟整机断电。
+- P1。按[共同测试](../../../crates/macaron/tests/projects/publication.rs)截去末条 129 字节 Published 日志。分别清空 PATH 和提供缺少游标的 project/list 来源。原确认均退出 0，未触发分页，快照 ID、清单、日志与目标字节匹配，changed=false。再次截帧后普通调用先修复日志，再因无法采集退出 1，分页故障组另核对请求标记。未核实批次无对应引用时停止。没有从归档推导当前线程授权。
+- P2。运行 cargo test -p macaron-core --test backup denied_after_first_seal -- --nocapture，1 通过。[Core 注入](../../../crates/macaron-runtime/tests/backup.rs)在 CLOSED 已持久化时令 CAS 返回 Denied，核对目录摘要、快照 ID、设备引用缺失，普通无日志写入仍被拒。CLI 另用真实暂存文件重建该边界，分别对照 Published 丢引用、未决、明确 Failed。前两者拒绝。Failed 组损坏分段拒绝，恢复后旧确认仍拒绝，新确认成功，保留全部原暂存字节及封闭标记。新槽位按上次明确失败快照标识派生。未模拟整机断电。
 
 #### macOS 读回
 
@@ -187,13 +187,13 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 
 初跑夹具把 Published 标记误写为 2，3 项失败。按日志定义改为 4 后，修复前 3 项均复现 publicationStatus 为 null。修复后 3 项通过，扩展固定范围后 4 项通过，最终范围集 27 通过、0 失败、36 过滤。
 
-[共用断言](../../../crates/macaron-cli/tests/project/scope.rs)在确认发布后截去最后 129 字节，连续两次提交原确认。每次读回 verified、published=true、changed=false，batchId、versions、success、skipped 与首次一致，complete=false、enumeration=unknown。按项目、快照、会话和 queryOnly 逐项比对，核对成员数与发布标记。首次日志逐字节恢复到完整对照，第二次仍相同。两次独立读回仓库全部文件包括设备引用，差异均为 0。
+[共用断言](../../../crates/macaron/tests/project/scope.rs)在确认发布后截去最后 129 字节，连续两次提交原确认。每次读回 verified、published=true、changed=false，batchId、versions、success、skipped 与首次一致，complete=false、enumeration=unknown。按项目、快照、会话和 queryOnly 逐项比对，核对成员数与发布标记。首次日志逐字节恢复到完整对照，第二次仍相同。两次独立读回仓库全部文件包括设备引用，差异均为 0。
 
 - 固定两项目仅新增一个版本，另一个复用先前单项目快照，回执覆盖两项。固定项目与 Default 的遮盖样本逐项区分可恢复成员和仅查询成员。
 - 动态部分发布注入读取不可用、格式错误、身份不符和成员缺失。仅返回已保存的独立更新及 Default，保留 success=false 和首次 gaps 条数。skipped 按缺口计，不推算受影响会话总数。
-- [加密动态批次](../../../crates/macaron-cli/tests/restore/batch_recovery.rs)包含命名项目及 Default 各一条，补帧后另一客户端仍可单独恢复 Default 并复用同一目标。
+- [加密动态批次](../../../crates/macaron/tests/restore/batch_recovery.rs)包含命名项目及 Default 各一条，补帧后另一客户端仍可单独恢复 Default 并复用同一目标。
 
-[旧部分批次序列化回归](../../../crates/macaron-core/src/repository/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
+[旧部分批次序列化回归](../../../crates/macaron-runtime/src/repository/directory.rs)核对缺字段样本解码后重新编码字节不变。旧部分记录缺口数未知，回执为 null。新部分批次保存正数 skipped，旧版严格读取器会拒绝未知字段，未跑跨版本实机。完整批次不增加字段。远端实现未变，沿用第 20、21 轮证据。正式三端 54 格、真实云和整机断电仍未验证。
 
 #### 文档版本复核
 
@@ -203,7 +203,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 
 发布与重试、候选隔离，[PR #75 意见 5062705226](https://github.com/thundax-lyp/macaron/pull/75#discussion_r5062705226)。从 ba55db340bce33c343d543179684983ceea6e151 返修，被测代码 e6473b874f49c9acbc7e40f3043652ee314acef9。三端预期相同，沿用[三种存储批次复验](#三种存储批次复验-2026-12-27)的 macOS arm64、隔离 Codex 0.180.0 官方 RPC、Git 和回环 RustFS 1.0.7。
 
-[单项目反例](../../../crates/macaron-cli/tests/project/selection.rs)仅在项目根路径放合成敏感样本，使用普通消息。首次遮盖发布后删除末尾 129 字节 Published 帧。修复前单跑 root_only_receipt 失败 1 次，首次仅查询、查证汇总 1 条仅查询，逐项却为 false。改为同一次打开脱敏回执计算汇总及逐项限制。首次修复后补帧断言通过，但再次在线执行返回 results，夹具仍读取补帧汇总，实际 null 导致 1 次失败。分开核对两种返回结构后通过。
+[单项目反例](../../../crates/macaron/tests/project/selection.rs)仅在项目根路径放合成敏感样本，使用普通消息。首次遮盖发布后删除末尾 129 字节 Published 帧。修复前单跑 root_only_receipt 失败 1 次，首次仅查询、查证汇总 1 条仅查询，逐项却为 false。改为同一次打开脱敏回执计算汇总及逐项限制。首次修复后补帧断言通过，但再次在线执行返回 results，夹具仍读取补帧汇总，实际 null 导致 1 次失败。分开核对两种返回结构后通过。
 
 在 crates 执行以下命令，最终 5 通过、0 失败、59 过滤。Local 补帧返回 verified、原快照及原线程，汇总 1、逐项 queryOnly=true，再次在线读取仍仅查询。两次日志与原完整对照逐字节一致，设备引用及仓库文件无变化。加密 Git 和 S3 普通成员补回执均为 queryOnly=false，另覆盖加密 Default 和双表示顺序。按[加密远端完成记录补证](#加密远端完成记录补证-2026-12-27)重新构建读回程序并执行 remote_proofs，2 通过、0 失败、62 过滤。
 
@@ -283,7 +283,7 @@ cargo test -p macaron-cli --test projects -- --ignored root_only_receipt sealed_
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 发布与重试，TEST-34，按 dae6899 的验收矩阵做 Core 领域补证 |
-| 被测交付物 | d0cfec6，按路径加载 [journal.rs](../../../crates/macaron-core/src/journal/mod.rs)，尚未注册公开模块 |
+| 被测交付物 | d0cfec6，按路径加载 [journal.rs](../../../crates/macaron-runtime/src/journal/mod.rs)，尚未注册公开模块 |
 | 环境 | macOS arm64，Rust 1.99.1，pnpm 12.15.0，本机临时文件 |
 | 原生接入 | 未调用宿主或 RPC |
 | 隔离与样本 | 临时 CODEX_HOME，独立临时目录，Backup、Sync 各一个合成批次，内存模拟发布端 |
@@ -293,7 +293,7 @@ cargo test -p macaron-cli --test projects -- --ignored root_only_receipt sealed_
 
 1. 仓库根目录设置空临时 CODEX_HOME，进入 crates，运行 `cargo test --locked -p macaron-core --test journal`。加强新版保护和中断断言后连续两次各 4 通过、0 失败。此前初跑 4 通过。
 2. 同目录运行 `cargo clippy --locked -p macaron-core --test journal -- -D warnings`，回根目录运行 `pnpm check:repo`，均退出 0，仓库测试 12 通过、0 失败。
-3. [测试](../../../crates/macaron-core/tests/integration/journal.rs)每次新建日志，用例结束自动删除样本目录，Shell 退出时删除临时 CODEX_HOME。
+3. [测试](../../../crates/macaron-runtime/tests/integration/journal.rs)每次新建日志，用例结束自动删除样本目录，Shell 退出时删除临时 CODEX_HOME。
 
 #### 逐项实测
 
@@ -341,7 +341,7 @@ cargo test -p macaron-cli --test projects -- --ignored root_only_receipt sealed_
 
 #### 写入与恢复读回
 
-[公开接口测试](../../../crates/macaron-core/tests/integration/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
+[公开接口测试](../../../crates/macaron-runtime/tests/integration/journal.rs)逐次重开核对 Unknown 和 Published，独立检查发布次数、受保护版本与故障样本字节，均符合预期。
 
 #### 限制与复验
 
@@ -387,24 +387,24 @@ cargo test -p macaron-cli --test projects -- --ignored two_versions representati
 
 pnpm check:repo 和 pnpm run ci 均退出 0。Rust 262 通过（含 publication::reopen 子进程 1），39 忽略，0 失败。零测试为 macaron-app-server lib、macaron main 和三个 crate 的 doc-tests。TS 三包分别 6、9、17 通过。下列专项单独统计，未列出的忽略项不作通过结论。
 
-[适配器](../../../crates/macaron-core/src/storage/s3_tests.rs) 2 通过，项目首组 14 通过、20 过滤，Chromium 3 通过、7 过滤，仓库配置 25 通过（含 24 项常规用例），项目次组 5 通过、29 过滤。均退出 0，不与常规测试重复累计。配置测试修复只改 setup 测试目录，原项目专项和适配器结果仍适用。
+[适配器](../../../crates/macaron-adapters/src/storage/s3_tests.rs) 2 通过，项目首组 14 通过、20 过滤，Chromium 3 通过、7 过滤，仓库配置 25 通过（含 24 项常规用例），项目次组 5 通过、29 过滤。均退出 0，不与常规测试重复累计。配置测试修复只改 setup 测试目录，原项目专项和适配器结果仍适用。
 
 #### 场景及独立读回
 
 | 场景与入口 | 预期与实测 | 判定 |
 |---|---|---|
-| 发布与重试、候选隔离，TEST-07、TEST-34，[Local](../../../crates/macaron-cli/tests/projects/publication.rs) | 目录已发布但缺日志尾帧时，完成记录代次 1 改为 2 后重试退出 1，状态 unknown，仓库与未决日志不变。移除损坏的合成记录模拟完成前中断，原确认查证退出 0，batchItems 返回原线程，补回后全仓字节及日志与完整样本一致。再次丢回执仍复用原快照 | 本层通过 |
-| 发布与重试、候选隔离，[Git](../../../crates/macaron-cli/tests/projects/git.rs)、[RustFS](../../../crates/macaron-cli/tests/projects/s3.rs) 明文 | Git 准备中断可重新预览，可能在途时无新确认，迟到提交后日志只增一帧 129 字节。Git 竞争用独立适配器拒绝旧提交。RustFS 拒绝竞争写入 412，胜者 200 响应被丢弃仍可查证。HEAD 写入共 3 次，含初始化。独立解析目录和完成记录共两版，设备引用从 1 到 2。两端第二版后重放首个确认均取回首版，物理分支或 HEAD 不变 | 本层通过 |
-| 发布与重试、候选隔离，TEST-07、TEST-11、TEST-34，[远端加密双样本](../../../crates/macaron-cli/tests/projects/s3.rs) | 每后端发布端 A 保存一个线程，去掉末帧 129 字节后用恢复密钥核对原 ID，补齐日志逐字节相同。B 按 ID 恢复，移除交接回执后重新确认，目标 ID 不变。独立 RPC 核对关联 1、所有者 1。续写 1 轮后再次确认退出 1，frozen 为真，prepared 为假，轮次不变，活动与归档合计 1 个目标。C 按设备预览相同快照和线程，目标 0 个。补原文后再请求两种表示及旧确认，均 changed=false，物理版本不移动 | 本层通过 |
-| 恢复中断，[项目及单项](../../../crates/macaron-cli/tests/restore/restart.rs) | Local 明密文项目、多根、原版本重试及来源推进复验通过。已交接项复用原目标，受阻项单列，已续写目标不重复注入 | 本层通过 |
+| 发布与重试、候选隔离，TEST-07、TEST-34，[Local](../../../crates/macaron/tests/projects/publication.rs) | 目录已发布但缺日志尾帧时，完成记录代次 1 改为 2 后重试退出 1，状态 unknown，仓库与未决日志不变。移除损坏的合成记录模拟完成前中断，原确认查证退出 0，batchItems 返回原线程，补回后全仓字节及日志与完整样本一致。再次丢回执仍复用原快照 | 本层通过 |
+| 发布与重试、候选隔离，[Git](../../../crates/macaron/tests/projects/git.rs)、[RustFS](../../../crates/macaron/tests/projects/s3.rs) 明文 | Git 准备中断可重新预览，可能在途时无新确认，迟到提交后日志只增一帧 129 字节。Git 竞争用独立适配器拒绝旧提交。RustFS 拒绝竞争写入 412，胜者 200 响应被丢弃仍可查证。HEAD 写入共 3 次，含初始化。独立解析目录和完成记录共两版，设备引用从 1 到 2。两端第二版后重放首个确认均取回首版，物理分支或 HEAD 不变 | 本层通过 |
+| 发布与重试、候选隔离，TEST-07、TEST-11、TEST-34，[远端加密双样本](../../../crates/macaron/tests/projects/s3.rs) | 每后端发布端 A 保存一个线程，去掉末帧 129 字节后用恢复密钥核对原 ID，补齐日志逐字节相同。B 按 ID 恢复，移除交接回执后重新确认，目标 ID 不变。独立 RPC 核对关联 1、所有者 1。续写 1 轮后再次确认退出 1，frozen 为真，prepared 为假，轮次不变，活动与归档合计 1 个目标。C 按设备预览相同快照和线程，目标 0 个。补原文后再请求两种表示及旧确认，均 changed=false，物理版本不移动 | 本层通过 |
+| 恢复中断，[项目及单项](../../../crates/macaron/tests/restore/restart.rs) | Local 明密文项目、多根、原版本重试及来源推进复验通过。已交接项复用原目标，受阻项单列，已续写目标不重复注入 | 本层通过 |
 | 操作结果，TEST-15、TEST-35 | 三后端无变化不再次发布。denied_only_keeps_previous_snapshot、missing_or_truncated_segment_with_intact_index 与损坏完成记录反例通过。读取失败保留原快照，不推断删除 | 本层通过 |
 | 说明版本能力，TEST-38 | legacy_list_and_unchanged_retry、legacy_replay_keeps_project_access、legacy_is_read_only_and_never_replaced 和 unknown_nonempty_or_unsafe_target_is_not_empty 通过。旧记录可读，未知内容拒绝覆盖 | 本层通过，未做跨 Codex 版本验收 |
-| 存储保护，TEST-02 | 两远端均拒绝明文加入加密库和错误改密。B 在旧版本等待，A 改密后 B 退出 1。旧密码无法新加入，C 用新密码加入并读取原快照。B 用最新密码更新本机锚点，原目标只创建一次。Local 自动解锁撤销由 encrypted_restart 复验。[Git HTTP](../../../crates/macaron-core/src/storage/git_tests.rs) 在公布引用后撤权，同一合成授权后续抓取和重新打开均 403，分支不变。S3 回环代理撤权后原确认退出 1，无新确认，独立直读 HEAD 不变 | 本层通过，撤权不控制已下载内容 |
+| 存储保护，TEST-02 | 两远端均拒绝明文加入加密库和错误改密。B 在旧版本等待，A 改密后 B 退出 1。旧密码无法新加入，C 用新密码加入并读取原快照。B 用最新密码更新本机锚点，原目标只创建一次。Local 自动解锁撤销由 encrypted_restart 复验。[Git HTTP](../../../crates/macaron-adapters/src/storage/git_tests.rs) 在公布引用后撤权，同一合成授权后续抓取和重新打开均 403，分支不变。S3 回环代理撤权后原确认退出 1，无新确认，独立直读 HEAD 不变 | 本层通过，撤权不控制已下载内容 |
 
 #### 失败与复验
 
 1. 两个加密样本初次均误以为零轮目标必然出现在列表。改按唯一关联和 owner 读回，续写后再核对列表。第二次目标缺少合成模型配置，thread/resume 返回 -32600。第三次将已续写项预期成成功，实测退出 1。对照 M1 冻结规则后明确断言暂停、历史未变、关联唯一。两例随后通过，并在加入同版复用断言后的 14 项中复验。
-2. 额外执行 storage_config 的独立仓库切换用例首次 1 失败。旧 ask 递归比较整个夹具，纳入正在运行的临时宿主目录，失败可能打印字节，已删除该次失败日志。未读取内部文件定位差异。[修改后](../../../crates/macaron-cli/tests/setup/switch.rs)只比较 Macaron 配置及隔离仓库路径、权限和内容，失败只显示计数。[真实宿主复跑](../../../crates/macaron-cli/tests/setup/host.rs)核对两库各自快照、独立日志、切回后首库不变，25 项全部通过。
+2. 额外执行 storage_config 的独立仓库切换用例首次 1 失败。旧 ask 递归比较整个夹具，纳入正在运行的临时宿主目录，失败可能打印字节，已删除该次失败日志。未读取内部文件定位差异。[修改后](../../../crates/macaron/tests/setup/switch.rs)只比较 Macaron 配置及隔离仓库路径、权限和内容，失败只显示计数。[真实宿主复跑](../../../crates/macaron/tests/setup/host.rs)核对两库各自快照、独立日志、切回后首库不变，25 项全部通过。
 
 本轮只作 macOS CLI 开发验证。各故障按上表分层取证，未逐一排列所有故障和保护模式。未验证正式三端 54 格、真实云账号、整机断电、双向同步、原生旧轮重建或远程收回离线副本。历史表示首次补齐仍按现有目录生成一代，复用时不再推进引用。未新增第二个 HEAD。
 
@@ -428,9 +428,9 @@ cargo test -p macaron-cli --test projects remote_proofs -- --ignored --nocapture
 
 #### 独立读回和异常对照
 
-[CLI 夹具](../../../crates/macaron-cli/tests/projects/proofs.rs)为每个后端新建隔离项目、发布端 A、第三客户端 C 和独立物理读回进程。A 的一个合成线程分两轮发布，两个不同快照依次记为 V1、V2。C 独立加入并绑定目标，在故障前取得 V2 恢复确认。各宿主只经官方 stdio RPC 操作。Git 直接从固定分支提交列树和读取 blob，S3 从 HEAD 经签名 GET 取索引和对象，逐项重算摘要。
+[CLI 夹具](../../../crates/macaron/tests/projects/proofs.rs)为每个后端新建隔离项目、发布端 A、第三客户端 C 和独立物理读回进程。A 的一个合成线程分两轮发布，两个不同快照依次记为 V1、V2。C 独立加入并绑定目标，在故障前取得 V2 恢复确认。各宿主只经官方 stdio RPC 操作。Git 直接从固定分支提交列树和读取 blob，S3 从 HEAD 经签名 GET 取索引和对象，逐项重算摘要。
 
-[独立读回进程](../../../crates/macaron-core/src/wire_tests.rs)不调用发布、批次查证或恢复逻辑，只复用仓库头解锁与文件编解码。按设备及数据集计算引用地址，核对唯一设备引用、版本、目录摘要。逐代比对快照 ID、清单摘要、设备、数据集、项目及完成记录。读取各记录指向的目录对象，核对长度和摘要，并与当前目录截到该代的完整前缀比较。异常样本保留正确目录、设备引用和其他全部文件。错代样本仅把 V2 完成记录中的代次从 2 改为 3，在原地址重新认证加密，独立解密成功。
+[独立读回进程](../../../crates/macaron-runtime/src/wire_tests.rs)不调用发布、批次查证或恢复逻辑，只复用仓库头解锁与文件编解码。按设备及数据集计算引用地址，核对唯一设备引用、版本、目录摘要。逐代比对快照 ID、清单摘要、设备、数据集、项目及完成记录。读取各记录指向的目录对象，核对长度和摘要，并与当前目录截到该代的完整前缀比较。异常样本保留正确目录、设备引用和其他全部文件。错代样本仅把 V2 完成记录中的代次从 2 改为 3，在原地址重新认证加密，独立解密成功。
 
 | 读回点 | Git 和 S3 实测 | 业务结果 |
 |---|---|---|
@@ -461,6 +461,6 @@ cargo test -p macaron-cli --test projects -- --ignored sealed_default_batch seal
 ```
 
 - scope 首跑及最终各 26 通过，最终 37 过滤。覆盖首批中断、结果未明、切换范围、移动、多根、同机 Default、归档和独立包。第二组 16 通过、47 过滤，含 Git/S3 明密文、来源推进、同版表示和加密项目恢复。两组最终均 0 失败。
-- [加密 Local](../../../crates/macaron-cli/tests/restore/restart.rs) 的命名项目及 Default 各一条，发布两项。重放确认返回原 batchId、changed=false。另一客户端仅选 Default，错误恢复材料下活动和归档列表均空。正确解锁后来源 ID 一致、关联 verified。单独初跑 sealed_default_batch 失败 1 次，准备后 thread/list 实际 0，原断言预期 1。改用 thread/read 按返回 ID 直接核实原生项目，并重新确认，目标 ID 不变、reused=true、恢复意图文件不变。仓库文件与首次发布后逐字节相同。未据此断言未续写目标的列表可见性。
-- [Git 和 S3 加密批次](../../../crates/macaron-cli/tests/projects/s3.rs) 均先尝试 Default 和命名项目加 Default，退出 1、无 results、物理 HEAD 不变。随后单项目改密竞争、旧密码拒绝、新客户端读取、补关联和续写冻结均通过。remote_proofs 2 通过、61 过滤，缺失及错代时两端停写，修复后只补一帧，引用代次及前缀核对同「加密远端完成记录补证」。
+- [加密 Local](../../../crates/macaron/tests/restore/restart.rs) 的命名项目及 Default 各一条，发布两项。重放确认返回原 batchId、changed=false。另一客户端仅选 Default，错误恢复材料下活动和归档列表均空。正确解锁后来源 ID 一致、关联 verified。单独初跑 sealed_default_batch 失败 1 次，准备后 thread/list 实际 0，原断言预期 1。改用 thread/read 按返回 ID 直接核实原生项目，并重新确认，目标 ID 不变、reused=true、恢复意图文件不变。仓库文件与首次发布后逐字节相同。未据此断言未续写目标的列表可见性。
+- [Git 和 S3 加密批次](../../../crates/macaron/tests/projects/s3.rs) 均先尝试 Default 和命名项目加 Default，退出 1、无 results、物理 HEAD 不变。随后单项目改密竞争、旧密码拒绝、新客户端读取、补关联和续写冻结均通过。remote_proofs 2 通过、61 过滤，缺失及错代时两端停写，修复后只补一帧，引用代次及前缀核对同「加密远端完成记录补证」。
 - 按「三种存储批次」命令另跑 s3::tests、credential_handoff、storage_config、五项媒体及版本专项，分别通过 2、3、25、5，过滤 30、7、0、58，均 0 失败。Git revoked_http_read 在 CI 复核服务拒绝对象读取，S3 恢复专项中撤权后原发布确认失败、无新确认、HEAD 不变。未验证撤回离线副本。未扩展远端多项目发布，未覆盖真实云、整机断电、跨版本实机和正式三端 54 格。

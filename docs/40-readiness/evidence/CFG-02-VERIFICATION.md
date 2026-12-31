@@ -24,7 +24,7 @@ Mac 开发补证，关联 存储配置、凭证交付 和 TEST-01、TEST-02、TE
 - `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1` 5/5，另有独立读回子进程 1/1。
 - `cargo test --locked -p macaron-app-server --test local -- --ignored --exact official` 1/1。
 
-[新增用例](../../../crates/macaron-cli/tests/credential_handoff.rs)中 6 项非浏览器用例三端预期相同，Linux、Windows 未执行。Chromium 仅 Mac 适用。三端仍需隔离真实系统库与原生桌面、无浏览器宿主及异常退出实测。Git、S3 分别补真实数据集校验、授权更新和重新打开复用、拒绝及上传边界。未完成 Skill、RPC 主测及三端正式验收，状态仍受阻。
+[新增用例](../../../crates/macaron/tests/credential_handoff.rs)中 6 项非浏览器用例三端预期相同，Linux、Windows 未执行。Chromium 仅 Mac 适用。三端仍需隔离真实系统库与原生桌面、无浏览器宿主及异常退出实测。Git、S3 分别补真实数据集校验、授权更新和重新打开复用、拒绝及上传边界。未完成 Skill、RPC 主测及三端正式验收，状态仍受阻。
 
 ### 整合主线复验 2026-12-26
 
@@ -36,7 +36,7 @@ Mac 开发补证，关联 存储配置、凭证交付 和 TEST-01、TEST-02、TE
 
 ### 默认绑定独立读回 2026-12-26
 
-取消和超时，关联 存储配置、TEST-01。第 4、5 轮的 binding 对照文件只能说明该文件未变，不能证明默认配置保持原样。本轮删除该对照，补测正式 Local 配置与设备身份。基于 42ffb70e3d4c53c4bb39ce02d0bd9d897e0f36a8，限定 crates 的 git diff --binary 摘要 SHA-256 为 52b280b58a8e609248204633b1385b02ea50f8a47048ddce5cef8d85d2fb54d0。本轮仅调整[凭证测试](../../../crates/macaron-cli/tests/credential_handoff.rs)与文档，测试相对主线共 582 行，生产代码未变。
+取消和超时，关联 存储配置、TEST-01。第 4、5 轮的 binding 对照文件只能说明该文件未变，不能证明默认配置保持原样。本轮删除该对照，补测正式 Local 配置与设备身份。基于 42ffb70e3d4c53c4bb39ce02d0bd9d897e0f36a8，限定 crates 的 git diff --binary 摘要 SHA-256 为 52b280b58a8e609248204633b1385b02ea50f8a47048ddce5cef8d85d2fb54d0。本轮仅调整[凭证测试](../../../crates/macaron/tests/credential_handoff.rs)与文档，测试相对主线共 582 行，生产代码未变。
 
 沿用「CLI 与临时页」环境和命令。3 个独立样本各用私有 HOME、CODEX_HOME 和空 Local 目录，以正式二进制执行 `setup --json --storage local --encrypted false --path <目标>`，退出 1 后取本次确认 ID，追加 `--confirm <ID>=save`，退出 0。另起进程读 `setup --json`，完整结果与保存结果一致。凭证操作在继承同组 HOME 和 CODEX_HOME 的独立测试进程执行，启动时核对两个目录。浏览器只接收合成数据，凭证仍使用内存库。
 

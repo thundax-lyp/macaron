@@ -24,7 +24,7 @@
 
 1. 根目录设置临时空 CODEX_HOME。在 crates 执行 `cargo test --locked -p macaron-core --test identity`，5 通过。首次 `pnpm check:rust` 因导入排序退出 1，按工作区格式修正，重跑专项 5 通过。
 2. 根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm test:rust`、`pnpm check:repo` 均退出 0。Rust 27 组共 75 通过，7 组零测试。仓库检查 12 通过。
-3. [测试样本](../../../crates/macaron-core/tests/integration/identity.rs) 每次创建新目录，断言失败由 Cargo 非零退出。Temp 析构清理存储，命令结束用 rmdir 清理临时主目录。
+3. [测试样本](../../../crates/macaron-runtime/tests/integration/identity.rs) 每次创建新目录，断言失败由 Cargo 非零退出。Temp 析构清理存储，命令结束用 rmdir 清理临时主目录。
 
 #### 逐项实测
 
@@ -94,6 +94,6 @@
 
 ## DEV-01-05 未知来源
 
-[备份准备](../../../crates/macaron-core/src/backup/preparation.rs) 将本次设备写入快照 origin，[仓库校验](../../../crates/macaron-core/src/repository/mod.rs) 要求其匹配发布设备。[恢复链](../../../crates/macaron-core/src/restore/chain.rs) 从 inherited 或所选来源版本建立逐轮定位。[查询投影](../../../crates/macaron-core/src/query/search.rs) 的 sources 表示命中版本所在设备。以上字段均不能独立证明原始设备。未找到在原始来源证据缺失时明确显示未知并与中转设备区分的正式路径。未以可选字段解码作为展示证据。
+[备份准备](../../../crates/macaron-runtime/src/backup/preparation.rs) 将本次设备写入快照 origin，[仓库校验](../../../crates/macaron-runtime/src/repository/mod.rs) 要求其匹配发布设备。[恢复链](../../../crates/macaron-runtime/src/restore/chain.rs) 从 inherited 或所选来源版本建立逐轮定位。[查询投影](../../../crates/macaron-runtime/src/query/search.rs) 的 sources 表示命中版本所在设备。以上字段均不能独立证明原始设备。未找到在原始来源证据缺失时明确显示未知并与中转设备区分的正式路径。未以可选字段解码作为展示证据。
 
 [实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。

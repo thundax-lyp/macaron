@@ -1061,13 +1061,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "macaron"
+version = "0.1.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "libc",
+ "macaron-adapters",
+ "macaron-app-server",
+ "macaron-cli",
+ "macaron-core",
+ "macaron-runtime",
+ "macaron-web-server",
+ "serde_json",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "macaron-adapters"
+version = "0.1.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "dbus",
+ "dunce",
+ "hmac",
+ "image",
+ "keyring",
+ "libc",
+ "macaron-core",
+ "quick-xml",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "macaron-app-server"
 version = "0.1.0-dev"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "libc",
+ "macaron-adapters",
  "macaron-core",
+ "macaron-runtime",
  "serde",
  "serde_json",
  "uuid",
@@ -1077,37 +1123,36 @@ dependencies = [
 name = "macaron-cli"
 version = "0.1.0-dev"
 dependencies = [
- "base64 0.22.1",
- "chrono",
- "core-foundation 0.10.1",
- "core-foundation-sys",
- "libc",
  "macaron-app-server",
- "macaron-core",
- "macaron-web-server",
  "serde_json",
- "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "macaron-core"
 version = "0.1.0-dev"
 dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "macaron-runtime"
+version = "0.1.0-dev"
+dependencies = [
  "base64 0.22.1",
  "caseless",
  "chrono",
- "dbus",
  "dunce",
  "flate2",
  "getrandom 0.4.4",
- "hmac",
  "hostname",
  "image",
- "keyring",
  "libc",
- "quick-xml",
- "reqwest",
+ "macaron-adapters",
+ "macaron-core",
  "semver",
  "serde",
  "serde_json",
@@ -1115,7 +1160,6 @@ dependencies = [
  "typed-path",
  "uuid",
  "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]

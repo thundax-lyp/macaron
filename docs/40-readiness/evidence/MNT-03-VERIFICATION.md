@@ -20,7 +20,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 #### 执行与复跑
 
-[CLI 用例](../../../crates/macaron-cli/tests/projects/repair.rs) 以 LA03_CODEX 指定官方原生程序绝对路径。进入 crates 执行 `cargo test -p macaron-cli --test projects repair::local_rebind -- --ignored`。初轮登记和重绑通过。增加真实 Fork 后一次失败，列表未能可靠标识分叉，旧确认被接受。增加相同预览拒绝后复跑通过，随后补测归档、确认范围及改名，最终 Debug 1 通过、0 失败。每次运行使用新建 UUID 目录，成功后删除本次实验目录。
+[CLI 用例](../../../crates/macaron/tests/projects/repair.rs) 以 LA03_CODEX 指定官方原生程序绝对路径。进入 crates 执行 `cargo test -p macaron-cli --test projects repair::local_rebind -- --ignored`。初轮登记和重绑通过。增加真实 Fork 后一次失败，列表未能可靠标识分叉，旧确认被接受。增加相同预览拒绝后复跑通过，随后补测归档、确认范围及改名，最终 Debug 1 通过、0 失败。每次运行使用新建 UUID 目录，成功后删除本次实验目录。
 
 #### 逐项实测与独立读回
 
@@ -45,7 +45,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 第一轮自审覆盖 42912c97df96ad2747a01d121fb05c120030e528 至 06ad9d29d5d7b01d8fab1ff22ff46839844e1f9a 全部差异、调用方和证据。隔离 CLI 自审返回 401，按授权使用只读子代理。两项 P2 均返修。生产 369、测试 275 非空新增或修改行，按登记和复验授权将总预算从 620 调至 644 行。与第一轮相同的基线加本轮全部 crates 差异，SHA-256 为 f550fdfe7f6ac1dacf9f012296795c5e06630e3d53ef0f7f422dfdd8a26fd99f。
 
-沿用[首轮](#local-repair)环境、样本、命令和限制。凭据也改用同目录暂存和原子发布。仅在发布后本地读回且重新查询宿主、核实候选和版本时返回 saved。新增两项断言，见[同一专项](../../../crates/macaron-cli/tests/projects/repair.rs)。
+沿用[首轮](#local-repair)环境、样本、命令和限制。凭据也改用同目录暂存和原子发布。仅在发布后本地读回且重新查询宿主、核实候选和版本时返回 saved。新增两项断言，见[同一专项](../../../crates/macaron/tests/projects/repair.rs)。
 
 | 断言 | 故障位置与预期 | 实测和独立对照 |
 |---|---|---|
@@ -68,19 +68,19 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 #### 按需求核对
 
-- MNT-03-01 的[本机登记](../../../crates/macaron-core/src/restore/repair.rs)校验活动或归档目标、原生 ID、项目、宿主、目录、有效轮次和依赖。已有[正式或独立包交接](../../../crates/macaron-core/src/restore/repair/handoff.rs)直接使用逻辑 ID，要求登记链、独立回执、版本和唯一原生 owner 一致。先预览再逐项确认，重新计算并只发布缺失的定位文件。原 Restore 可直接消费结果。
-- MNT-03-02 拒绝多代候选、归属冲突、重复标记、权限不足、活动状态、目标换版或依赖不可核实。无可信原目标不代选。正式来源按 Restore 的逐版可见性复核，后续版本成员消失即停止。原生无目标、列表缺项或 RPC 失败不推断删除。现行 [Local 格式](../../../crates/macaron-core/src/restore/project.rs)没有独立逻辑删除记录，该样本未模拟未来格式。
+- MNT-03-01 的[本机登记](../../../crates/macaron-runtime/src/restore/repair.rs)校验活动或归档目标、原生 ID、项目、宿主、目录、有效轮次和依赖。已有[正式或独立包交接](../../../crates/macaron-runtime/src/restore/repair/handoff.rs)直接使用逻辑 ID，要求登记链、独立回执、版本和唯一原生 owner 一致。先预览再逐项确认，重新计算并只发布缺失的定位文件。原 Restore 可直接消费结果。
+- MNT-03-02 拒绝多代候选、归属冲突、重复标记、权限不足、活动状态、目标换版或依赖不可核实。无可信原目标不代选。正式来源按 Restore 的逐版可见性复核，后续版本成员消失即停止。原生无目标、列表缺项或 RPC 失败不推断删除。现行 [Local 格式](../../../crates/macaron-runtime/src/restore/project.rs)没有独立逻辑删除记录，该样本未模拟未来格式。
 - 平台并集及完整正式验收未执行。测试注入的 active 响应不证明独立客户端的实时活动一定可观测，写后变化仍须重新 inspect。
 
 #### 逐项实测与写后独立读回
 
 | TEST-14 断言 | 预期 | 实测与证据 |
 |---|---|---|
-| G 本机归档和内嵌资源 | 预览后归档使旧答复失效，明确登记归档目标后允许原状态重绑 | [archived_image](../../../crates/macaron-cli/tests/projects/repair.rs) 实测资源 1，旧确认退出 1、无登记目录。重新登记后删除 map，预览 archived=true，确认退出 0。重启 thread/list 归档视图仍为原 ID，thread/turns/list 含原 PNG |
-| H 活动与外部变化 | 预览后出现活动写入、换项目或换目标时停止 | [local_rebind](../../../crates/macaron-cli/tests/projects/repair.rs) 对官方 RPC 读回分别注入 active、不同 projectId、不同 id，均确认故障到达，旧答复未执行。每组新进程读回活动 1 条、原文不变、无 map。另复跑 A–F |
-| I 正式 Local | 缺少媒体、跨项目或取消时不重绑。唯一可信目标修复后被原入口复用 | [media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 源宿主断开，读取授权后核实 PNG 1 个。删除 created，inspect 退出 1。错误项目退出 1，取消退出 0，依赖移走后确认退出 1，定位文件均缺失。放回依赖重新确认退出 0，created 与原件字节相同。再次 restore 返回同一目标、reused=true。源库逐文件不变 |
+| G 本机归档和内嵌资源 | 预览后归档使旧答复失效，明确登记归档目标后允许原状态重绑 | [archived_image](../../../crates/macaron/tests/projects/repair.rs) 实测资源 1，旧确认退出 1、无登记目录。重新登记后删除 map，预览 archived=true，确认退出 0。重启 thread/list 归档视图仍为原 ID，thread/turns/list 含原 PNG |
+| H 活动与外部变化 | 预览后出现活动写入、换项目或换目标时停止 | [local_rebind](../../../crates/macaron/tests/projects/repair.rs) 对官方 RPC 读回分别注入 active、不同 projectId、不同 id，均确认故障到达，旧答复未执行。每组新进程读回活动 1 条、原文不变、无 map。另复跑 A–F |
+| I 正式 Local | 缺少媒体、跨项目或取消时不重绑。唯一可信目标修复后被原入口复用 | [media_after_source_disconnect](../../../crates/macaron/tests/restore/media.rs) 源宿主断开，读取授权后核实 PNG 1 个。删除 created，inspect 退出 1。错误项目退出 1，取消退出 0，依赖移走后确认退出 1，定位文件均缺失。放回依赖重新确认退出 0，created 与原件字节相同。再次 restore 返回同一目标、reused=true。源库逐文件不变 |
 | J 重复 owner | 预览后在项目外复制同一关联，拒绝旧答复和新预览 | 同一专项经 RPC 构造第二归属，反查由 1 变 2。确认退出 1，actions 为空，意图及回执集合不变，created 仍缺失。按 ID 核对附件、两个 owner 与零可见轮次不变 |
-| K 独立包 | 核验完整接收归档并恢复丢失 ID，正式入口重开同一目标 | [single_pack_versions 的 both](../../../crates/macaron-cli/tests/restore/import.rs) 独立包先引入时删除 created，repair 确认后 ID、定位文件字节和最近任务结果复核一致。交叉入口 reused=true、association=verified，计数仍为 1 次创建、1 次注入，已有线程及未选对照不变 |
+| K 独立包 | 核验完整接收归档并恢复丢失 ID，正式入口重开同一目标 | [single_pack_versions 的 both](../../../crates/macaron/tests/restore/import.rs) 独立包先引入时删除 created，repair 确认后 ID、定位文件字节和最近任务结果复核一致。交叉入口 reused=true、association=verified，计数仍为 1 次创建、1 次注入，已有线程及未选对照不变 |
 
 #### 执行与复跑
 
@@ -96,7 +96,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 沿用[](#local-repair-3)的基线、隔离环境、命令和限制。全部 crates 差异 SHA-256 为 7e300bab3d5e113775f27ee2b7e97539441f30cd99682993d9d1d220155026d9。累计生产 658、测试 624 非空新增或修改行，共 1282 行，按授权补足列表复核和响应故障注入。
 
-TEST-14 L 在 [media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 用正式 CLI 生成确认。经 Core 在加锁提交前的第二次活动列表响应中，分别将先前成功读回的目标改为 active、不同项目、不同工作目录。三组均命中注入点、success=false、状态 unverified。created 保持缺失，重新启动官方服务按 ID 读取的完整线程和附件与原件相同，Macaron 意图和其余回执逐字节不变。未注入故障时按 I 继续重绑和原入口复用。Debug 定向 1 通过、0 失败。此处模拟列表冲突，未制造真实外部进程竞写。
+TEST-14 L 在 [media_after_source_disconnect](../../../crates/macaron/tests/restore/media.rs) 用正式 CLI 生成确认。经 Core 在加锁提交前的第二次活动列表响应中，分别将先前成功读回的目标改为 active、不同项目、不同工作目录。三组均命中注入点、success=false、状态 unverified。created 保持缺失，重新启动官方服务按 ID 读取的完整线程和附件与原件相同，Macaron 意图和其余回执逐字节不变。未注入故障时按 I 继续重绑和原入口复用。Debug 定向 1 通过、0 失败。此处模拟列表冲突，未制造真实外部进程竞写。
 
 最终 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 主测试 281 通过、0 失败、129 忽略，另有子进程和预提交专项各 1 通过，六个零测试目标同第三轮。按第三轮原命令复跑四项 Release 专项均通过，覆盖 A 至 L，CLI SHA-256 为 c1bb95f53ad6df9904ddfad92526b06e3c7ace92e628d1758866c84e8aa4399d。未开展跨平台或正式验收。
 

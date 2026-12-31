@@ -17,7 +17,7 @@
 | 范围 | 同名候选，TEST-04，Core 补证，RPC 主测未接入 |
 | 被测交付物 | `3f59f215f07ca29962d6c66eb0360c165943c58c`，基于 `4510578` 的需求与矩阵 |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0 |
-| 隔离与对照 | 临时 CODEX_HOME，每例新建 UUID 目录和 Local 设备。按[合成用例](../../../crates/macaron-core/tests/integration/config/binding.rs)固定输入与期望，重新打开 Device 与 Settings 读回 |
+| 隔离与对照 | 临时 CODEX_HOME，每例新建 UUID 目录和 Local 设备。按[合成用例](../../../crates/macaron-runtime/tests/integration/config/binding.rs)固定输入与期望，重新打开 Device 与 Settings 读回 |
 
 #### 执行与复跑
 
@@ -77,8 +77,8 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 #### 执行与独立读回
 
-1. 在 crates/ 设置 LA03_CODEX 为上述官方程序绝对路径，运行 `cargo test -p macaron-cli --test projects -- --ignored`，2 通过、0 失败。每次新建临时树，结束删除。[bind_local](../../../crates/macaron-cli/tests/projects.rs) 首次 setup 确认后按列表输出绑定，另起进程 setup --json 仅一条，原生 ID、根、Sync ID 一致，collectionAuthorized=false，未生成 local.json。两项目文件及仓库所有对象、引用按文件名和字节与绑定前完全一致。
-2. 移走项目根后答复退出 1，路径仍不存在。原位新建目录后旧答复拒绝。[绑定失效回归](../../../crates/macaron-cli/tests/setup.rs) 分别移走、链接、替换来源或项目根，Core 六次拒绝，恢复原目录后复核成功，前后树一致。该回归只使用合成空目录，不启动原生服务。
+1. 在 crates/ 设置 LA03_CODEX 为上述官方程序绝对路径，运行 `cargo test -p macaron-cli --test projects -- --ignored`，2 通过、0 失败。每次新建临时树，结束删除。[bind_local](../../../crates/macaron/tests/projects.rs) 首次 setup 确认后按列表输出绑定，另起进程 setup --json 仅一条，原生 ID、根、Sync ID 一致，collectionAuthorized=false，未生成 local.json。两项目文件及仓库所有对象、引用按文件名和字节与绑定前完全一致。
+2. 移走项目根后答复退出 1，路径仍不存在。原位新建目录后旧答复拒绝。[绑定失效回归](../../../crates/macaron/tests/setup.rs) 分别移走、链接、替换来源或项目根，Core 六次拒绝，恢复原目录后复核成功，前后树一致。该回归只使用合成空目录，不启动原生服务。
 3. 根目录 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均退出 0。工作区 164 通过，0 失败，3 忽略（上述两项已单跑，owned_service 未运行），6 个零用例目标。未做真实挂载故障、采集、发布或 RPC 主测。
 
 ### LA04 复验 2026-12-25

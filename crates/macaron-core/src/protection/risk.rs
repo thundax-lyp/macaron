@@ -209,7 +209,7 @@ impl Summary {
         locate("", s, |kind, _| self.hit(kind));
     }
 }
-pub(crate) fn locate<'a>(name: &str, mut s: &'a str, mut hit: impl FnMut(Category, &'a str)) {
+pub fn locate<'a>(name: &str, mut s: &'a str, mut hit: impl FnMut(Category, &'a str)) {
     if let Some(kind) = label(name).filter(|k| plausible(s, *k)) {
         hit(kind, s);
         return;

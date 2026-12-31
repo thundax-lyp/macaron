@@ -1,7 +1,7 @@
 //! In-process and local JSON-RPC service boundary for Macaron Session Sync.
 
 pub fn version_line() -> String {
-    macaron_core::version_line("macaron-app-server").expect("valid server name")
+    macaron_runtime::version_line("macaron-app-server").expect("valid server name")
 }
 
 pub mod in_process;

@@ -39,10 +39,10 @@ cargo test --locked -p macaron-cli --test credential_handoff encrypted_page -- -
 
 | 场景 | 操作与预期 | 实测与定位 |
 |---|---|---|
-| 风险提示、遮盖副本、序列化区间 | 问答、命令和工具结果共 4 条，解码后只替换命中区间 | [representation_wire_offsets](../../../crates/macaron-core/src/wire_tests.rs) 两种 Local 分别读取原文和遮盖，命中 0 和 5。ASCII、中文、转义各替换 3、6、6 字节，段长、序号 0～3、逐字节对照及消息来源摘要相符，降级 0。原文可进入候选检查，遮盖不可进入 |
-| 依赖不明 | 未知依赖隔离，修改内容后确认失效 | [Core 复核](../../../crates/macaron-core/tests/backup.rs) 命中密码类 6、令牌类 1，未知项 1 跳过，独立项 1 保留。[有效历史](../../../crates/macaron-core/tests/backup/effective.rs) 校验继承前缀、损坏与原始片段。CLI 增加一轮后旧确认退出 1，仓库文件不变 |
-| 仅供查询、遮盖版接收 | 遮盖版可查但不得注入 | [single_pack_mask](../../../crates/macaron-cli/tests/backup/package.rs) 本机追加前后拒写，空白目标保持空，配置及回执对照未变。加密包仅查询，风险串缺失，遮盖数 1，恢复无确认 |
-| 默认遮盖、指定版本 | 无授权、取消、变更输出路径均不发布 | [representation_orders 与 representation_sealed](../../../crates/macaron-cli/tests/backup/representations.rs) 取消及重放后文件逐字节一致。解锁只得到预览，原值未出现在确认中。更换目标后两条路径均无文件，原路径重新按已确认内容导出，仓库不变 |
+| 风险提示、遮盖副本、序列化区间 | 问答、命令和工具结果共 4 条，解码后只替换命中区间 | [representation_wire_offsets](../../../crates/macaron-runtime/src/wire_tests.rs) 两种 Local 分别读取原文和遮盖，命中 0 和 5。ASCII、中文、转义各替换 3、6、6 字节，段长、序号 0～3、逐字节对照及消息来源摘要相符，降级 0。原文可进入候选检查，遮盖不可进入 |
+| 依赖不明 | 未知依赖隔离，修改内容后确认失效 | [Core 复核](../../../crates/macaron-runtime/tests/backup.rs) 命中密码类 6、令牌类 1，未知项 1 跳过，独立项 1 保留。[有效历史](../../../crates/macaron-runtime/tests/backup/effective.rs) 校验继承前缀、损坏与原始片段。CLI 增加一轮后旧确认退出 1，仓库文件不变 |
+| 仅供查询、遮盖版接收 | 遮盖版可查但不得注入 | [single_pack_mask](../../../crates/macaron/tests/backup/package.rs) 本机追加前后拒写，空白目标保持空，配置及回执对照未变。加密包仅查询，风险串缺失，遮盖数 1，恢复无确认 |
+| 默认遮盖、指定版本 | 无授权、取消、变更输出路径均不发布 | [representation_orders 与 representation_sealed](../../../crates/macaron/tests/backup/representations.rs) 取消及重放后文件逐字节一致。解锁只得到预览，原值未出现在确认中。更换目标后两条路径均无文件，原路径重新按已确认内容导出，仓库不变 |
 | 原文复用 | 两种顺序各交替两轮，不往返移动引用 | 明文每组 2 个不同 snapshotId，之后共 8 次复用均返回请求的原 ID，published=false，逐次比对整个仓库一致。加密库补齐原文后再请求 mask，取回先前同版 ID，文件不变 |
 | 发布顺序 | 默认、指定遮盖和追加后仅有遮盖分别判断 | 两组默认均选原文且 decision=risk，指定遮盖均为 queryOnly，新版只有遮盖时选新版且 queryOnly。目标列表与恢复意图均为空。没有用阅读许可推断模型权限 |
 
@@ -56,8 +56,8 @@ cargo test --locked -p macaron-cli --test credential_handoff encrypted_page -- -
 
 macOS arm64、官方宿主 0.180.0，基线 9be8300，crates 树 0918996b33c417cea34ea60563a310bc2e313365。隔离 CODEX_HOME、临时目录和合成会话。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --test-threads=1 default_batch_replay syn01_risk representation_orders single_pack_mask offline::two_versions`。
 
-- 原文确认、默认遮盖 的 [首次同步风险确认](../../../crates/macaron-cli/tests/sync/initial.rs) 未向响应暴露合成敏感值。取消后重放旧确认被拒，仓库文件不变。重新确认原文后核对原文和共同版本证明。
-- 指定来源 的[批次双序](../../../crates/macaron-cli/tests/project/batch_retry.rs)首跑预期 relationshipUnknown，实际 queryOnly，另五项通过。恢复母版针对缺原文的断言后六项通过。核对线程身份、未准备写入、无确认、宿主线程和回执不变。另覆盖默认批次重试、两种表示顺序、独立包遮盖、离线双版本。
+- 原文确认、默认遮盖 的 [首次同步风险确认](../../../crates/macaron/tests/sync/initial.rs) 未向响应暴露合成敏感值。取消后重放旧确认被拒，仓库文件不变。重新确认原文后核对原文和共同版本证明。
+- 指定来源 的[批次双序](../../../crates/macaron/tests/project/batch_retry.rs)首跑预期 relationshipUnknown，实际 queryOnly，另五项通过。恢复母版针对缺原文的断言后六项通过。核对线程身份、未准备写入、无确认、宿主线程和回执不变。另覆盖默认批次重试、两种表示顺序、独立包遮盖、离线双版本。
 
 仅计本机开发验证，不覆盖真实远端、其他系统或跨机验收。
 
@@ -83,14 +83,14 @@ macOS arm64、官方宿主 0.180.0，基线 9be8300，crates 树 0918996b33c417c
 
 按 A 线经 MASTER 回报的 发布顺序 专项结果，冻结版 4a3c87110976e3384fca648884cd69d4704d6907 在 macOS、Linux 合计 14/16。两端各失败 1 项，均为先发原文、后发遮盖时默认项目恢复选中末次遮盖，返回 queryOnly。反向顺序、显式指定和新版不回退通过。14/16 是该专项断言数，不是 M1 组合数。B 未复跑冻结版。
 
-修正版本 8ecf488929e3a37ca16204cf9a37a1fd08e7d4d1 基于 #71，修改 [Local 项目选版](../../../crates/macaron-core/src/restore/project.rs) 以核验相邻同版的完整原文，保留指定版本及模型资格检查。下列证据仅为 B 的 Mac 开发验证。M1 仍受阻，待 A 独立复验。多项目目录及批次发布需在后续整合版本分别核对选版、复用和引用，不计入此次结果。
+修正版本 8ecf488929e3a37ca16204cf9a37a1fd08e7d4d1 基于 #71，修改 [Local 项目选版](../../../crates/macaron-runtime/src/restore/project.rs) 以核验相邻同版的完整原文，保留指定版本及模型资格检查。下列证据仅为 B 的 Mac 开发验证。M1 仍受阻，待 A 独立复验。多项目目录及批次发布需在后续整合版本分别核对选版、复用和引用，不计入此次结果。
 
 #### 逐项实测与写入读回
 
-- 发布顺序。[标题对照](../../../crates/macaron-cli/tests/backup/package.rs) 使用 thread/name/set 只在标题放合成风险值。按 original → mask 和 mask → original 各建一组来源与空白目标。独立解析两份清单，业务摘要相等，原文证明只在 original，mask 实际遮盖 1 处、15 字节。指定 mask 均为 queryOnly，无确认、无目标、无恢复意图。默认两次均选对应 original 的 snapshotId，decision 为 prepare。显式确认后两组均 prepared 且 association 为 verified。核对操作回执、创建和交接文件、唯一原生关联与 owner。重启按 ID 续聊，回环模型请求各含安全正文 1 次、原始标题及星号串 0 次。再开宿主各读出 1 个有新增轮次的目标和 1 个关联。来源追加后仅发 mask，两组均选新版、无确认，目标轮次、关联、回执和基线保持不变。[正文风险对照](../../../crates/macaron-cli/tests/backup/representations.rs)两序仍为 risk，禁止写模型。补足 [M1 正式验收](RST-04-VERIFICATION.md#m1-正式验收-2026-12-26) 的 Mac 开发正例，不追改该轮正式结论。
-- 遮盖副本、序列化区间。[压缩分支](../../../crates/macaron-core/tests/backup/effective.rs) 按原始合成 JSONL 生成 gzip，解压后送入模拟 RPC，非宿主内部压缩格式。发布 5 条前缀、再加分支 1 条，重开两版。前 5 段索引完全相同。按压缩前原文构造预期，逐条比较完整原始 JSON，重复命中、中文及转义分别按 3、6、6 字节替换，未命中区不变。核对 ordinal、first、消息来源及对象摘要、用户和分支消息索引，降级 0。第 2 节未知依赖隔离和两种存储检查在 CI 中重跑。
-- 仅供查询、遮盖版接收。[继承包](../../../crates/macaron-cli/tests/backup/package.rs) 通过官方 thread/fork 建立继承，父子分别续写。移走源库后读取默认遮盖包，4 条记录含前缀和分支，两个命中各 8 星，无原值和父线程后续。空白目标及新增 1 条本机历史后各拒绝一次，无确认。拒绝前后分别比较活动和归档线程集合、项目轮次和关联、Macaron 状态及恢复意图，全部不变，基线仍缺失。原有同机续写重试也通过。
-- 存储保护。[独立包](../../../crates/macaron-cli/tests/backup/representations.rs) 移走来源 HOME、仓库及宿主，在独立传输目录复制 3 包，逐包核对摘要一致并删除原文件。目标另建 HOME、项目、配置、仓库和宿主，凭证库每次重新创建。包密码和包恢复密钥不能解源仓库，仓库两种凭证均不能解包。包恢复密钥通过 verify，包密码可读取三份内容。错误密码、损坏密文、遮盖包及正文风险原文均无新增目标。干净原文确认后按 ID 读取目标和项目归属，重连续聊正文仅 1 次，重启后列出该 ID。真实物理传输、跨端与系统凭证库不计通过。
+- 发布顺序。[标题对照](../../../crates/macaron/tests/backup/package.rs) 使用 thread/name/set 只在标题放合成风险值。按 original → mask 和 mask → original 各建一组来源与空白目标。独立解析两份清单，业务摘要相等，原文证明只在 original，mask 实际遮盖 1 处、15 字节。指定 mask 均为 queryOnly，无确认、无目标、无恢复意图。默认两次均选对应 original 的 snapshotId，decision 为 prepare。显式确认后两组均 prepared 且 association 为 verified。核对操作回执、创建和交接文件、唯一原生关联与 owner。重启按 ID 续聊，回环模型请求各含安全正文 1 次、原始标题及星号串 0 次。再开宿主各读出 1 个有新增轮次的目标和 1 个关联。来源追加后仅发 mask，两组均选新版、无确认，目标轮次、关联、回执和基线保持不变。[正文风险对照](../../../crates/macaron/tests/backup/representations.rs)两序仍为 risk，禁止写模型。补足 [M1 正式验收](RST-04-VERIFICATION.md#m1-正式验收-2026-12-26) 的 Mac 开发正例，不追改该轮正式结论。
+- 遮盖副本、序列化区间。[压缩分支](../../../crates/macaron-runtime/tests/backup/effective.rs) 按原始合成 JSONL 生成 gzip，解压后送入模拟 RPC，非宿主内部压缩格式。发布 5 条前缀、再加分支 1 条，重开两版。前 5 段索引完全相同。按压缩前原文构造预期，逐条比较完整原始 JSON，重复命中、中文及转义分别按 3、6、6 字节替换，未命中区不变。核对 ordinal、first、消息来源及对象摘要、用户和分支消息索引，降级 0。第 2 节未知依赖隔离和两种存储检查在 CI 中重跑。
+- 仅供查询、遮盖版接收。[继承包](../../../crates/macaron/tests/backup/package.rs) 通过官方 thread/fork 建立继承，父子分别续写。移走源库后读取默认遮盖包，4 条记录含前缀和分支，两个命中各 8 星，无原值和父线程后续。空白目标及新增 1 条本机历史后各拒绝一次，无确认。拒绝前后分别比较活动和归档线程集合、项目轮次和关联、Macaron 状态及恢复意图，全部不变，基线仍缺失。原有同机续写重试也通过。
+- 存储保护。[独立包](../../../crates/macaron/tests/backup/representations.rs) 移走来源 HOME、仓库及宿主，在独立传输目录复制 3 包，逐包核对摘要一致并删除原文件。目标另建 HOME、项目、配置、仓库和宿主，凭证库每次重新创建。包密码和包恢复密钥不能解源仓库，仓库两种凭证均不能解包。包恢复密钥通过 verify，包密码可读取三份内容。错误密码、损坏密文、遮盖包及正文风险原文均无新增目标。干净原文确认后按 ID 读取目标和项目归属，重连续聊正文仅 1 次，重启后列出该 ID。真实物理传输、跨端与系统凭证库不计通过。
 
 <a id="plain-storage"></a>
 

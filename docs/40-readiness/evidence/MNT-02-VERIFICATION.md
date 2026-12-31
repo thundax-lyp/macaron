@@ -24,7 +24,7 @@
 
 #### 执行与复跑
 
-[定向用例](../../../crates/macaron-cli/tests/projects/recent.rs) 将 LA03_CODEX 指向原生程序，在 crates/ 下执行 `cargo test --locked -p macaron-cli --test projects -- recent::latest_formal_result_survives_restart --ignored --exact`。每轮一项。首次 cargo check 因 chrono 无 serde 支持失败，改为存毫秒、读回 RFC3339。17:45:12–17:46:24 通过。增加同操作、隔离错置、确认和同步断言后 17:47:03–17:47:52 失败，无变化备份直接成功。新增合成轮次触发真实待确认，17:48:00–17:48:36 通过，首测至通过 204 秒。最终构建 18:14:06–18:14:30 通过 1，过滤 111。
+[定向用例](../../../crates/macaron/tests/projects/recent.rs) 将 LA03_CODEX 指向原生程序，在 crates/ 下执行 `cargo test --locked -p macaron-cli --test projects -- recent::latest_formal_result_survives_restart --ignored --exact`。每轮一项。首次 cargo check 因 chrono 无 serde 支持失败，改为存毫秒、读回 RFC3339。17:45:12–17:46:24 通过。增加同操作、隔离错置、确认和同步断言后 17:47:03–17:47:52 失败，无变化备份直接成功。新增合成轮次触发真实待确认，17:48:00–17:48:36 通过，首测至通过 204 秒。最终构建 18:14:06–18:14:30 通过 1，过滤 111。
 
 #### 实测与独立读回
 
@@ -56,10 +56,10 @@ TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d
 
 #### 预期、实测及独立读回
 
-- [最近结果](../../../crates/macaron-cli/tests/projects/recent.rs)以无变化 Sync 和原文 Backup 成功回执对照两次离线状态。无关项目失败后再次连读，两类操作对应成功时间保持。逐项替换 device、dataset 不见原摘要，错置文件拒读，复原后结果一致。真实与无关 UUID 的恢复失败分别读到单成员和 null。文件与输出未见合成正文、路径、快照和无关标识。
-- [恢复](../../../crates/macaron-cli/tests/restore/restart.rs)在第二台合成设备加入副本后同时确认恢复和授权。成功及无效确认失败均重启 CLI 连读两次，与各自回执一致，失败保留 lastRestoreAt。
-- [部分发布](../../../crates/macaron-cli/tests/projects/publication.rs)核对两条会话一条失败、全部失败。两次离线查询均只列回执失败成员，正式宿主对应 1、2 个 UUID，合成 stdio 的非 UUID 不进入摘要。
-- 摘要文件位置被目录占用时，正式备份仍退出 0，保留发布状态、成员及 summaryWarning。独立核对 Local 发布标记与回执 snapshotId 相同，移回旧摘要后原状态未变。[Core 故障注入](../../../crates/macaron-core/src/config/recent.rs)在加载后占用目标令 rename 失败，验证告警之外的失败回执逐字段不变，临时文件已清理。未单测文本告警、断电或磁盘耗尽。
+- [最近结果](../../../crates/macaron/tests/projects/recent.rs)以无变化 Sync 和原文 Backup 成功回执对照两次离线状态。无关项目失败后再次连读，两类操作对应成功时间保持。逐项替换 device、dataset 不见原摘要，错置文件拒读，复原后结果一致。真实与无关 UUID 的恢复失败分别读到单成员和 null。文件与输出未见合成正文、路径、快照和无关标识。
+- [恢复](../../../crates/macaron/tests/restore/restart.rs)在第二台合成设备加入副本后同时确认恢复和授权。成功及无效确认失败均重启 CLI 连读两次，与各自回执一致，失败保留 lastRestoreAt。
+- [部分发布](../../../crates/macaron/tests/projects/publication.rs)核对两条会话一条失败、全部失败。两次离线查询均只列回执失败成员，正式宿主对应 1、2 个 UUID，合成 stdio 的非 UUID 不进入摘要。
+- 摘要文件位置被目录占用时，正式备份仍退出 0，保留发布状态、成员及 summaryWarning。独立核对 Local 发布标记与回执 snapshotId 相同，移回旧摘要后原状态未变。[Core 故障注入](../../../crates/macaron-runtime/src/config/recent.rs)在加载后占用目标令 rename 失败，验证告警之外的失败回执逐字段不变，临时文件已清理。未单测文本告警、断电或磁盘耗尽。
 
 <a id="mnt-02-02-project-20261230"></a>
 
@@ -75,9 +75,9 @@ TEST-30，macOS 26.5.1 arm64 Local CLI 开发验证。以 6a7fd46cc45587c15ebf8d
 
 #### 预期与独立读回
 
-[项目恢复专项](../../../crates/macaron-cli/tests/projects/recent.rs)按官方 thread/start 回执预先登记两个项目共三条源会话。先在目标设备成功恢复两项目，记录 lastRestoreAt。按来源 ID 找到合成 Macaron 交接标记，依次破坏两个项目各一个标记，不修改宿主数据。单项目确认恢复后，正式回执一条 prepared=true、一条 paused。再确认两项目恢复，嵌套回执一条成功、两条 paused。两次失败后各启动两个独立 CLI 进程，核对最近操作为 restore、失败与正式回执一致、原成功时间未变。pending 排序后分别等于预先指定的 1 个和 2 个失败 UUID，未混入准备成功成员。
+[项目恢复专项](../../../crates/macaron/tests/projects/recent.rs)按官方 thread/start 回执预先登记两个项目共三条源会话。先在目标设备成功恢复两项目，记录 lastRestoreAt。按来源 ID 找到合成 Macaron 交接标记，依次破坏两个项目各一个标记，不修改宿主数据。单项目确认恢复后，正式回执一条 prepared=true、一条 paused。再确认两项目恢复，嵌套回执一条成功、两条 paused。两次失败后各启动两个独立 CLI 进程，核对最近操作为 restore、失败与正式回执一致、原成功时间未变。pending 排序后分别等于预先指定的 1 个和 2 个失败 UUID，未混入准备成功成员。
 
-[Core 回归](../../../crates/macaron-core/src/config/recent.rs)另以构造的回执验证 unchanged、unverified 和无效 UUID 不进入 pending，只有未知项时为 null，改为 targetOrSourceChanged 后返回对应 UUID。该分支只在成员提取层验证，未在宿主制造并发变化。
+[Core 回归](../../../crates/macaron-runtime/src/config/recent.rs)另以构造的回执验证 unchanged、unverified 和无效 UUID 不进入 pending，只有未知项时为 null，改为 targetOrSourceChanged 后返回对应 UUID。该分支只在成员提取层验证，未在宿主制造并发变化。
 
 22:27:54–22:29:24 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 和 RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 279 通过，0 失败，127 忽略，零测试目标仍为 CLI main、Web 库和四个 doc 目标。precommit 另通过 1。22:29:24–22:31:06 CST，按默认线程设置运行 `pnpm test:extended recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，4 通过，0 失败，0 受阻。Debug CLI SHA-256 为 a7c794d240df30e335eb10331bc284e808705b04dbd2b45d6716aeada5cae791，Release 为 f456038a67c78839bd122f1423a3b5a91ebcb4842a8f711006693d222fbcc50d。仍限 macOS Local CLI 开发验证，未执行其他平台、全量专项或正式验收。
 
@@ -99,11 +99,11 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 #### 预期与独立读回
 
-[正式同步](../../../crates/macaron-cli/tests/sync/initial.rs)先在同设备和数据集执行无变化 Sync，对照成功回执记录 lastSyncAt。以下每次正式失败后均启动两个独立 CLI 进程执行 status --offline --json，核对 operation、success、pending 和原成功时间。
+[正式同步](../../../crates/macaron/tests/sync/initial.rs)先在同设备和数据集执行无变化 Sync，对照成功回执记录 lastSyncAt。以下每次正式失败后均启动两个独立 CLI 进程执行 status --offline --json，核对 operation、success、pending 和原成功时间。
 
 - 长短两条源会话以 thread/start 的 ID 为独立清单。收紧合成目标的上下文预算后，正式回执短会话准备成功，长会话暂停。重启只见长会话 ID。恢复预算后核实短会话复用、长会话准备成功，仍需后续发布，摘要保留最近失败，pending 为 null。
 - 三条本机会话原文备份后通过 RPC 删除一条，独立枚举确认缺失。仅有 data.paused 且无 results 时读回该 ID。接收另一设备会话后，摘要仍只列原缺失项。正式补回成功后排除回执中执行前的缺失项，pending 为 null。各次 lastSyncAt 未变。
-- [Core 成员提取](../../../crates/macaron-core/src/config/recent.rs)用构造回执组合发布失败、接收时目标或来源变化与已核实缺失，去除重复、已补回、未核实、无效及全零 UUID。组合场景仅验证提取逻辑，未在真实宿主同时触发多类故障。
+- [Core 成员提取](../../../crates/macaron-runtime/src/config/recent.rs)用构造回执组合发布失败、接收时目标或来源变化与已核实缺失，去除重复、已补回、未核实、无效及全零 UUID。组合场景仅验证提取逻辑，未在真实宿主同时触发多类故障。
 
 #### 最终构建与回归
 
@@ -123,7 +123,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 - 基线 `0f8b660a567ac033c48918b7a8094240a7209efa`。四例复验的 Rust 差异 `git diff 0f8b660a567ac033c48918b7a8094240a7209efa -- crates | shasum -a 256` 为 `ef9f0c4475ff9478978d64fc42630907c7fb05122832c02fe1bbd2ff72d04c71`。
 - [TEST-30](../READINESS-MAINTENANCE.md#test-30) 的单项目差异断言。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 App Server stdio，临时 HOME、CODEX_HOME、独立项目根与 Local 库。两个合成设备，测试响应只用于生成历史，无模型交付断言。
-- [project_sync_diff](../../../crates/macaron-cli/tests/sources/selection.rs) 先保存三条原文的 ID 和发布快照，再移走一条、续写一条、新增一条。另设其他项目和未授权设备各一条。用预置 ID 对照，独立读取存储文件、本机状态和宿主清单。
+- [project_sync_diff](../../../crates/macaron/tests/sources/selection.rs) 先保存三条原文的 ID 和发布快照，再移走一条、续写一条、新增一条。另设其他项目和未授权设备各一条。用预置 ID 对照，独立读取存储文件、本机状态和宿主清单。
 
 #### 执行与复跑
 
@@ -145,7 +145,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 #### 写入与恢复读回
 
-正式 diff 与 SyncDiff 的 data 一致，RPC 首页与 CLI 续页各两项，对照整页无遗漏。四项 action 和 reason 与 SyncPreview 逐条一致，三条既有成员的设备和快照对应原发布。查询前后 Local 全库文件字节、本机 .macaron 全文件摘要和宿主清单相同，设备引用未变化，未新建共同版本。另在 [initial_roundtrip](../../../crates/macaron-cli/tests/sync/initial.rs) 已建立两端共同版本后，接收端 diff 返回原逻辑 ID。通过 Local 对象存储独立重开两端设备引用、第 1 版基线和关联版本，核对两端基线内容与查询前相同，共享库字节及接收端配置目录摘要未变。
+正式 diff 与 SyncDiff 的 data 一致，RPC 首页与 CLI 续页各两项，对照整页无遗漏。四项 action 和 reason 与 SyncPreview 逐条一致，三条既有成员的设备和快照对应原发布。查询前后 Local 全库文件字节、本机 .macaron 全文件摘要和宿主清单相同，设备引用未变化，未新建共同版本。另在 [initial_roundtrip](../../../crates/macaron/tests/sync/initial.rs) 已建立两端共同版本后，接收端 diff 返回原逻辑 ID。通过 Local 对象存储独立重开两端设备引用、第 1 版基线和关联版本，核对两端基线内容与查询前相同，共享库字节及接收端配置目录摘要未变。
 
 #### 限制与复验
 
@@ -172,7 +172,7 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 ### 2026-12-30 双端汇合后单端续写
 
-[TEST-30](../READINESS-MAINTENANCE.md#test-30) · [initial_union](../../../crates/macaron-cli/tests/sync/initial.rs)。基线 `52ce3f4860fb0b5bf3f07a6c64f4308ff5713478`，返修前 `e3160e09a3b018939d2317adaf1ff0c8486c0eb6`，返修后 Rust 差异按上式计算 SHA-256 为 `987e32fdc76d5ddb234ee940e76e34dd64057b008e1ded69f8a8e26fa117b6ed`。沿用上述 macOS Local 隔离环境、Codex 0.180.0 和串行设置。
+[TEST-30](../READINESS-MAINTENANCE.md#test-30) · [initial_union](../../../crates/macaron/tests/sync/initial.rs)。基线 `52ce3f4860fb0b5bf3f07a6c64f4308ff5713478`，返修前 `e3160e09a3b018939d2317adaf1ff0c8486c0eb6`，返修后 Rust 差异按上式计算 SHA-256 为 `987e32fdc76d5ddb234ee940e76e34dd64057b008e1ded69f8a8e26fa117b6ed`。沿用上述 macOS Local 隔离环境、Codex 0.180.0 和串行设置。
 
 - 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_union`。两端各两条合成会话，完成汇合后仅 A 的第一条从两轮续写至三轮。CST 17:10:46–17:12:19 原实现 0 过 1 败。两端项目 ID 不同，预演遗漏 B 回传的版本，实际方向为 outgoing。另据独审，noCommonVersion 不能证明分叉。
 - 在已授权、已核实的项目交接内，复用 returned_digest 核对回传原文，只补入本机已发布且完全匹配的成员依据。noCommonVersion 保持阻断并显示未知。17:12:38–17:14:17 单例 1/1。再补逐设备快照断言，17:14:29–17:15:50 同命令追加 `initial::initial_roundtrip authorization::selection::source_switch authorization::selection::project_sync_diff authorization::service_boundaries`，5 过 0 败。首测至定向通过 304 秒，含失败等待。官方宿主首帧及启动次数未采集。
@@ -189,7 +189,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 首次定向至回归通过 1630 秒，含等待及失败。无同版并发对照。下列计时仅解释测试环境，与会话差异产品结论分开。
 
-- 首轮失败在 [provider.rs 第 60 行](../../../crates/macaron-core/tests/integration/provider.rs)，等待 wrapper.sh 子进程号返回 Kind(TimedOut)，未进入后续回收断言。crates/ 单跑 `cargo test --locked -p macaron-core --test integration provider::only_owned_process_is_reaped`，17:31:48 起和 17:32:28–17:32:46 各 0 过 1 败，均 15.02 秒。后者的合成路径仅匹配到 17:32:48.935 清理后文件不存在，未确认超时原因。三次失败的实际启动总数未知。
+- 首轮失败在 [provider.rs 第 60 行](../../../crates/macaron-runtime/tests/integration/provider.rs)，等待 wrapper.sh 子进程号返回 Kind(TimedOut)，未进入后续回收断言。crates/ 单跑 `cargo test --locked -p macaron-core --test integration provider::only_owned_process_is_reaped`，17:31:48 起和 17:32:28–17:32:46 各 0 过 1 败，均 15.02 秒。后者的合成路径仅匹配到 17:32:48.935 清理后文件不存在，未确认超时原因。三次失败的实际启动总数未知。
 - 17:32:56–17:33:14 独立临时目录原用例 1/1，14.78 秒。仅按本轮合成脚本完整路径及对应摘要核对 syspolicyd，17:32:57.913 排队，17:33:12.244–17:33:12.416 工作。随后上述第二轮覆盖原先未进入的目标，未修改超时或公共用例。
 - 对照 [QRY-04 ](QRY-04-VERIFICATION.md#locator-process)，从其基线 9bdbe69 至本候选，Core provider 及该测试文件无差异。临时测试副本沿用原进程锁、脚本、15 秒接收超时和全部断言，仅在 spawn 前至首次 receive 计时。crates/ 执行 `cargo test --locked --no-run -p macaron-core --test mnt0204prov` 后移除临时源码。程序 SHA-256 为 `3408d64a508bacaa6bd43c94bd1c1441a0f2348b65aeafa09e949331c3587d1f`，隔离 HOME、CODEX_HOME、TMPDIR，参数 `--nocapture --exact provider::only_owned_process_is_reaped --test-threads=1`。
 - 17:38:45–17:39:05 单例 1/1，两个 wrapper 启动均收到首帧，超时 0/2。17:39:00.926 首次 4391.101 ms，17:39:05.504 复用同一脚本 19.944 ms。系统日志匹配一次排队 17:39:00.897、工作 17:39:04.720–17:39:05.270。不同计时来源分别记录。两次前置重复 close 检查通过。显式 close 后 drop 与仅 drop 均核实所属宿主 1 秒内退出、4 MiB 发送后 1 秒内完成清理，kill -0 和 try_wait 分别核实非所属子进程和外部 sleep 仍存活。首次定向至补证结束 1699 秒。
@@ -201,7 +201,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 静态自审发现 `8c8e0d5` 依赖反向恢复记录，单向接收时 A 缺少该记录。整合 [#125](https://github.com/thundax-lyp/macaron/pull/125) 基线 `63208ea34c6341c19b237daf2206b0d4f7469cd3`。沿用其 returned_digest 签名及校验，逐个核对参与预演的授权设备。仅对本机原有成员补入可证明为同版回传的原文依据，不依赖另一条会话。保留 [缺项补回](DEL-01-VERIFICATION.md#evidence-del-01-02) 的确认、取消和重新核对语义，diff 不申请确认或补回。保留双方契约、分册和汇总索引。相对新基线 Rust 差异 SHA-256 为 `20dfe38e12fe259c6ddaa86ad83d34e498b83e45e2bbce748a00e5720dc479cf`，生产 +211/-11、测试 +257。
 
 - 复用上述 macOS Local 合成设备、官方 0.180.0、独立 CODEX_HOME 及 RUST_TEST_THREADS=1。CST 17:42:34–17:47:53 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_roundtrip initial::initial_union initial::initial_missing_and_restore authorization::selection::project_sync_diff authorization::selection::source_switch authorization::service_boundaries`，319 秒含构建，6 过 0 败。官方宿主启动总数及首帧不可观测。
-- [check_continuation](../../../crates/macaron-cli/tests/sync/initial.rs) 对照两组。单向接收并发布后，A 授权 B，A 续写至两轮。双向汇合后仅 A 续写至三轮。B 目标均保留零原生轮。两个入口 data 一致，目标均为 blocked / unknown / noCommonVersion。每次独立从设备引用重开已发布快照，逐一对应 versions 两项。查询前后两端原生 thread/read 轮次及 ID、identity 全目录含共同基线和全库文件含设备引用均一致。
+- [check_continuation](../../../crates/macaron/tests/sync/initial.rs) 对照两组。单向接收并发布后，A 授权 B，A 续写至两轮。双向汇合后仅 A 续写至三轮。B 目标均保留零原生轮。两个入口 data 一致，目标均为 blocked / unknown / noCommonVersion。每次独立从设备引用重开已发布快照，逐一对应 versions 两项。查询前后两端原生 thread/read 轮次及 ID、identity 全目录含共同基线和全库文件含设备引用均一致。
 - 同轮核对 #125 缺项补回、原四类清单和来源切换、授权边界。正式验收未执行。主线和返修均未改动 provider 及回收用例，沿用上一轮计时补证，无法由通过轮次倒推旧超时原因。
 
 #### 整合后回归与分段复验
@@ -217,7 +217,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 静态复审核对 `63208ea..9c72311` 发现接收端备份无关项目后会跳过整台设备。现复用已核验的目录成员归属，只对所选设备下含候选成员的项目核对回传原文，保留项目、移动和归档检查。相对 `63208ea34c6341c19b237daf2206b0d4f7469cd3` 的 Rust 差异 SHA-256 为 `0ccf0e46f8e89b2ea3f95f55c96d579b4357e6eae7e1c0cf92cdaf1f4c52c80a`，生产 +220/-11，测试 +250。
 
-沿用[整合复验](#diff-echo)的环境、隔离及六例串行命令。CST 18:16:40–18:18:50 含构建 130 秒，6 过 0 败，官方宿主启动总数和首帧不可观测。[check_diff](../../../crates/macaron-cli/tests/sync/initial.rs) 在 B 仅有接收项目时检查一次，再新增一条未分配会话并备份 default 后重查。两次 items 相同，CLI 与 RPC 一致，A 的目标仍为 blocked / unknown / noCommonVersion。两端设备和快照逐项对应，A 两轮、B 目标零原生轮，各次查询前后均核实双方轮次、基线和库文件不变。双向汇合、缺项补回、四类差异、来源切换和服务权限回归通过。
+沿用[整合复验](#diff-echo)的环境、隔离及六例串行命令。CST 18:16:40–18:18:50 含构建 130 秒，6 过 0 败，官方宿主启动总数和首帧不可观测。[check_diff](../../../crates/macaron/tests/sync/initial.rs) 在 B 仅有接收项目时检查一次，再新增一条未分配会话并备份 default 后重查。两次 items 相同，CLI 与 RPC 一致，A 的目标仍为 blocked / unknown / noCommonVersion。两端设备和快照逐项对应，A 两轮、B 目标零原生轮，各次查询前后均核实双方轮次、基线和库文件不变。双向汇合、缺项补回、四类差异、来源切换和服务权限回归通过。
 
 下班交接。pnpm check:rust、pnpm build:rust 通过。CST 18:19:49–18:28:14 独立临时目录 MACARON_ARCHIVE_TIMING=1 RUST_TEST_THREADS=1 pnpm test:rust 退出 101，266 过 1 败 126 忽略 1 组零测试。provider.rs:60 等待测试宿主 PID 超时，未验证本次回收，未进入后续目标和提交前专项。与此前相同行号，原因未确定，旧轮通过不能替代本轮。archive 超时 0/87，首次 cli 至 start 2438.076 ms、start 至 frame 0.116 ms，后 86 次 cli 至 frame 中位数 10.974 ms、最长 22.784 ms。定向首测至停止 694 秒。未再复跑，待续办时补齐未通过及未执行项。
 
@@ -245,8 +245,8 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 [TEST-30](../READINESS-MAINTENANCE.md#test-30) 补足相反方向。沿用本节 macOS Local、官方 0.180.0 stdio、合成 A/B、独立 TMPDIR、CODEX_HOME 和临时库。原先只核对 B 新增项目后 A 的续写，不能证明 A 新增项目后 B 的恢复关联仍生效。
 
 - 在 `bacc1ebce48a0777d14a4007aee1f6e8b728584b` 先加入反向样本，在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_roundtrip`，0 过 1 败。initial.rs:414 实得 dependencyReview，预期 sameObservedHistory。来源设备有两个项目时，以设备仅含一个项目为条件的映射直接跳过。
-- [projected](../../../crates/macaron-core/src/sync/sources/first.rs) 在所选授权来源按目录中唯一的逻辑会话归属找项目，仍比对完整 peer 版本和恢复目标身份。归属缺失、无法排除重复归属、项目有待核移动或版本不符时不认定已映射。修复后原命令 1 过。进一步增加快照读回后，`5bcd8ef73f56d9220419492150ef53719765931e` 生产 +8/-3、测试 +59/-10。
-- [initial_roundtrip](../../../crates/macaron-cli/tests/sync/initial.rs) 中 B 已接收并发布，A 增加未分配会话并单独备份 default。A 的设备引用版本从 1 到 2，目录从一个项目变为两个，原项目只有原版本，B 的设备引用版本仍为 1。按项目重开两端目录和清单，核对对象摘要、快照 ID 与两端共同版本记录，B 的 peer 仍指向 A 原版和已恢复目标。两次 B CLI diff 与 RPC SyncDiff 的 data 相同，前后 items 和 SyncPreview actions 分别全等。均只有原逻辑 ID 一行，none / unchanged / sameObservedHistory，预演动作 unchanged。无重复目标或 dependencyReview。
+- [projected](../../../crates/macaron-runtime/src/sync/sources/first.rs) 在所选授权来源按目录中唯一的逻辑会话归属找项目，仍比对完整 peer 版本和恢复目标身份。归属缺失、无法排除重复归属、项目有待核移动或版本不符时不认定已映射。修复后原命令 1 过。进一步增加快照读回后，`5bcd8ef73f56d9220419492150ef53719765931e` 生产 +8/-3、测试 +59/-10。
+- [initial_roundtrip](../../../crates/macaron/tests/sync/initial.rs) 中 B 已接收并发布，A 增加未分配会话并单独备份 default。A 的设备引用版本从 1 到 2，目录从一个项目变为两个，原项目只有原版本，B 的设备引用版本仍为 1。按项目重开两端目录和清单，核对对象摘要、快照 ID 与两端共同版本记录，B 的 peer 仍指向 A 原版和已恢复目标。两次 B CLI diff 与 RPC SyncDiff 的 data 相同，前后 items 和 SyncPreview actions 分别全等。均只有原逻辑 ID 一行，none / unchanged / sameObservedHistory，预演动作 unchanged。无重复目标或 dependencyReview。
 - 两轮查询各自前后经 thread/read 核对双方原生 ID、项目、A 一轮及 B 目标零轮，复核恢复关联、库内所有文件和双方身份目录。整合 #128 后扩大为双方 Macaron 配置目录全部文件摘要，含共同版本及最近任务摘要。查询前后均不变。另保留排除来源时阻断、单端续写、B 新增项目与双向汇合断言。
 - 5bcd8ef 在 CST 22:45:44–22:47:17 复跑[六例命令](#diff-echo) 6 过，pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过，277 过 0 败 126 忽略，提交前专项另 1 过。22:45:55–22:55:10 pnpm test:extended 以整合前 release 构建运行，112 过，Linux 专用 1 不适用。
 - 整合 main `014298cb2252a6cac14327893cbb39e89f68fc37`，相对该基线 git diff -- crates 的 SHA-256 为 `405539e2e0aea6c2c3328459d95155ec5752542fc761ecc67277764582f13e38`。22:48:08–22:49:52 同命令六例 6 过，仓库、Rust 检查及构建通过，串行 280 过 0 败 128 忽略，含 provider 回收，提交前专项另 1 过。两轮零测试均为 CLI main、web-server lib 和四组 doc-tests。
@@ -309,7 +309,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 两项共用基线 a9c119ab4133a484bdd94c533615859e57472643 加本轮变更，`git diff a9c119a -- crates` SHA-256 为 e0a5cd98834041134433dae1a65e6a149a1ab4644eb030b523adde65308a33a1。按非空新增行计生产 186、测试 197，含独立授权和拒绝路径。macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，LA03_CODEX 指向官方 0.180.0，stdio RPC、临时 CODEX_HOME、两套合成设备、私有目录、Local 仓库及独立环回端口。未使用真实会话。
 
-[initial::offline_status](../../../crates/macaron-cli/tests/sync/initial.rs) 在无记录和有旧观察两种状态下移走仓库目录。预期只用本机记录，配置和观察均不改变。分别执行以下核对。
+[initial::offline_status](../../../crates/macaron/tests/sync/initial.rs) 在无记录和有旧观察两种状态下移走仓库目录。预期只用本机记录，配置和观察均不改变。分别执行以下核对。
 
 - macOS sandbox-exec 同时禁止 network* 和 file-write*，两次新进程执行 `status --offline --json`，均成功且版本符合预期。重启指 CLI 进程重启。
 - 另起两个 CLI 进程配置六个大小写代理变量，独立环回监听器统计连接为 0。各次新建 [Status RPC](../../20-interfaces/INTERFACE.md#离线状态) 并读回相同观察。递归比较 .macaron 全部文件路径及内容摘要，无增删或变化。代理计数覆盖经过代理的请求，禁网沙箱单独约束直接连接。未抓取主机全网流量，RPC 本身使用环回传输。
@@ -325,7 +325,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 ### 2026-12-31 核对观察版本、范围与时效
 
-沿用[断源重启](#mnt-offline-20261231)版本、样本和用例。用正式备份生成 A 的项目快照，在 B 授权 A 后运行 [Sync](../../../crates/macaron-core/src/sync/sources/first.rs)。独立读取 A 的设备引用及目录，核对对象摘要和最新版本，再经 [Core](../../../crates/macaron-core/src/config/recent.rs) 的 CLI 与 RPC 入口读回。
+沿用[断源重启](#mnt-offline-20261231)版本、样本和用例。用正式备份生成 A 的项目快照，在 B 授权 A 后运行 [Sync](../../../crates/macaron-runtime/src/sync/sources/first.rs)。独立读取 A 的设备引用及目录，核对对象摘要和最新版本，再经 [Core](../../../crates/macaron-runtime/src/config/recent.rs) 的 CLI 与 RPC 入口读回。
 
 - 未观察时 remoteStatus 为 unknown，版本、观察时间和八项会话数均为 null。首次同步待确认即有观察，设备、项目及快照与来源相符，lastSyncAt 仍为 null。确认接收后再次核实相同版本，观察时间更新。
 - 断源后均为 stale，原时间和版本不变，checkedAt 与观察时间不同，total 为 1，synced 未知。A 新增第二条会话并发布后，B 再次正式同步，返回新快照和不同观察时间，total 更新为 2。破坏缓存后读到 unknown 和 null。切换及撤权结果见上节。
@@ -343,7 +343,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 ### 2026-12-31 TEST-30 独立核对 RPC 服务端出站访问
 
-**版本与范围。** 首轮 e893df60bcc347f4cb419c4b709eec6ac95b964a 的代理计数和禁网沙箱只覆盖 CLI，缺少对 RPC 服务进程的独立约束。第二轮沿用首轮环境和正式入口，只修改[测试](../../../crates/macaron-cli/tests/sync/initial.rs)与文档。相对首轮的 `git diff e893df6 -- crates` SHA-256 为 f5ed59065eedbb81128585c69f50cb38bde1aa0a01e38373eec8825ca41a0253，相对 a9c119ab4133a484bdd94c533615859e57472643 为 d1ee53a6363a4a2e17487983676d21403d83ced2d86a1df8c468cb3575480e5b。独立服务进程、私有通道和出站对照使累计非空新增行变为生产 186、测试 284，按独立授权与补证范围调整。
+**版本与范围。** 首轮 e893df60bcc347f4cb419c4b709eec6ac95b964a 的代理计数和禁网沙箱只覆盖 CLI，缺少对 RPC 服务进程的独立约束。第二轮沿用首轮环境和正式入口，只修改[测试](../../../crates/macaron/tests/sync/initial.rs)与文档。相对首轮的 `git diff e893df6 -- crates` SHA-256 为 f5ed59065eedbb81128585c69f50cb38bde1aa0a01e38373eec8825ca41a0253，相对 a9c119ab4133a484bdd94c533615859e57472643 为 d1ee53a6363a4a2e17487983676d21403d83ced2d86a1df8c468cb3575480e5b。独立服务进程、私有通道和出站对照使累计非空新增行变为生产 186、测试 284，按独立授权与补证范围调整。
 
 **MNT-02-05。** 移走共享仓库后，父进程对每次查询创建独立的计数端口和禁止端口。在 macOS 用 sandbox-exec 启动当前测试程序的 `--exact initial::offline_status --ignored` 子进程。只向子进程传入 MNT_STATUS_CONTROL 作为禁止端口，六个代理变量指向计数端口。沙箱拒绝文件写入及主动出站，唯一出站例外为本轮环回计数端口。子进程先验证连接禁止端口得到 PermissionDenied，再成功连接计数端口一次。父进程消费这一次正对照。受信子进程通过私有 Unix 套接字交付动态地址和令牌。父进程主动连接，执行 Initialize 和 Status，断开后等待服务进程成功退出，再检查计数端口没有新连接，并独立读回 .macaron 全部文件路径及内容摘要。
 

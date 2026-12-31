@@ -9,10 +9,10 @@ fn server_uses_shared_version_format() {
 #[test]
 fn invalid_names_do_not_affect_later_calls() {
     for invalid in ["", "two words", "server\n"] {
-        assert_eq!(macaron_core::version_line(invalid), None);
+        assert_eq!(macaron_runtime::version_line(invalid), None);
     }
     assert_eq!(
-        macaron_core::version_line("sample").unwrap(),
+        macaron_runtime::version_line("sample").unwrap(),
         concat!("sample ", env!("CARGO_PKG_VERSION"))
     );
 }
