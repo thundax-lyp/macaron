@@ -178,6 +178,11 @@ impl Local {
         read(path)
     }
 
+    fn is_valid_object_file(&self, path: &Path) -> Result<bool> {
+        let object = crate::objects::ObjectRef::seal(&self.load(path)?);
+        Ok(self.object(&object.key())? == path)
+    }
+
     fn object(&self, key: &Key) -> Result<PathBuf> {
         if let (Some(branch), Key::Named(slot)) = (&self.branch, key) {
             if slot == "backup:first" || slot.starts_with("backup:first:") {
@@ -293,11 +298,7 @@ impl ObjectStore for Local {
                     continue;
                 }
                 if &path != object && path != reference && !self.committed.contains(&path) {
-                    if !self.committed.is_empty()
-                        && self
-                            .object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())?
-                            == path
-                    {
+                    if !self.committed.is_empty() && self.is_valid_object_file(&path)? {
                         continue;
                     }
                     return Ok(false);
@@ -591,7 +592,7 @@ impl Archive for Local {
             {
                 continue;
             }
-            if self.object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())? != path {
+            if !self.is_valid_object_file(&path)? {
                 return Err(Error::Conflict);
             }
         }
