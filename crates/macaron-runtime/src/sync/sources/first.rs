@@ -3,6 +3,7 @@ use super::*;
 use macaron_core::storage::local::Platform;
 use macaron_core::sync::fields::{self, title_key};
 
+mod classification;
 mod handoff;
 mod increment;
 mod metadata;
@@ -343,6 +344,7 @@ impl Sync<'_> {
         let mut unverified = BTreeSet::new();
         let mut receive = vec![];
         let mut recover = None;
+        let mut counts = None;
         let mut tip = None;
         let peer = if let Some(&id) = selected.first() {
             let d = branch(&store, &policy, id)?;
@@ -401,8 +403,31 @@ impl Sync<'_> {
                 }
                 return Some(pause("sourceUnavailable"));
             };
+            counts = classification::observe_members(
+                platform,
+                &dir,
+                (self.source, root),
+                &store,
+                &client,
+                &data,
+                &deps,
+                old.zip(published.as_ref()),
+                (&v, &s),
+                &entries,
+            );
             for (thread, seen) in entries {
                 if seen.masked {
+                    if answers.is_empty() {
+                        let _ = crate::config::recent::observe(
+                            platform,
+                            &dir,
+                            id,
+                            &s.sync_id,
+                            &v.snapshot,
+                            s.members.len(),
+                            counts,
+                        );
+                    }
                     return Some(pause("queryOnly"));
                 }
                 if seen.digest.is_none()
@@ -693,7 +718,9 @@ impl Sync<'_> {
         }
         // Rejected confirmations and unverified handoffs must leave local state intact.
         let observe = || {
-            if let (Some(&source), Some((v, s))) = (selected.first(), &check.peer) {
+            if let (Some(&source), Some((_, s)), Some(v)) =
+                (selected.first(), &check.peer, &check.tip)
+            {
                 let _ = crate::config::recent::observe(
                     platform,
                     &dir,
@@ -701,16 +728,12 @@ impl Sync<'_> {
                     &s.sync_id,
                     &v.snapshot,
                     s.members.len(),
+                    counts,
                 );
             }
         };
-        // A fallback original behind a masked tip is not the latest observation.
-        if answers.is_empty()
-            && check
-                .peer
-                .as_ref()
-                .is_some_and(|(v, _)| Some(v) == check.tip.as_ref())
-        {
+        // Report the observed tip even when a verified same-version pair supplies the original.
+        if answers.is_empty() {
             observe();
         }
         let mut map = vec![];

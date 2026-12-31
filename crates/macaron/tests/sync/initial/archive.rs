@@ -183,6 +183,15 @@ pub(super) fn archive_direction(
             let store = files(&a.store);
             let prompt = dst.run(&recv, 1);
             assert_eq!(prompt["data"]["reason"], "archiveConfirmation");
+            if left_receives {
+                let counts = dst.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+                assert_eq!(counts["total"], 1);
+                assert_eq!(counts["synced"], 0, "{counts}");
+                assert_eq!(counts["unverified"], 0);
+                assert_eq!(counts["localChanged"], 0);
+                assert_eq!(counts["remoteChanged"], 1);
+                assert_eq!(baseline(dst), before);
+            }
             let permit = answer(&prompt, 0, "archive");
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
@@ -274,11 +283,30 @@ pub(super) fn archive_direction(
                 );
                 src.confirm(&send, "original");
             }
-            let permit = answer(&dst.run(&recv, 1), 0, choice);
+            let prompt = dst.run(&recv, 1);
+            if archived && left_receives {
+                assert_eq!(prompt["data"]["reason"], "archiveConfirmation");
+                let status = dst.run(&["status", "--offline"], 0);
+                let counts = &status["data"]["threads"];
+                assert_eq!(counts["total"], 1);
+                assert_eq!(counts["synced"], 0);
+                assert_eq!(counts["localChanged"], 1);
+                assert_eq!(counts["remoteChanged"], 1);
+                assert_eq!(baseline(dst), before);
+            }
+            let permit = answer(&prompt, 0, choice);
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
             let after = baseline(dst);
             assert_eq!(after[5][1], archived);
+            if archived && left_receives {
+                dst.run(&recv, 1);
+                let counts = dst.run(&["status", "--offline"], 0)["data"]["threads"].clone();
+                assert_eq!(counts["localChanged"], 1, "{counts}");
+                assert_eq!(counts["remoteChanged"], 0);
+                assert_eq!(counts["synced"], 0);
+                assert_eq!(baseline(dst), after);
+            }
             assert_eq!(before[2], after[2]);
             assert!(dst
                 .host_threads()

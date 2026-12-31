@@ -57,12 +57,12 @@ pub fn dispatch(
             } else {
                 let d = &result["data"];
                 println!(
-                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，本机检查时间 {}。来源状态 {}，上次观察时间 {}，版本 {}，范围 {}，观察会话数 {}（非实时）",
+                    "最近任务 {}，上次成功 备份 {} 恢复 {} 同步 {}，本机检查时间 {}。来源状态 {}，上次观察时间 {}，版本 {}，范围 {}，观察会话数 {}，已协调 {}，仅供查询 {}，未核实 {}（非实时）",
                     d["lastResult"],
                     d["lastBackupAt"],
                     d["lastRestoreAt"],
                     d["lastSyncAt"],
-                    d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"]
+                    d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"],d["threads"]["synced"],d["threads"]["queryOnly"],d["threads"]["unverified"]
                 );
             }
             return Ok(());
