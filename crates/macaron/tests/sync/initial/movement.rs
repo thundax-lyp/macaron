@@ -67,6 +67,16 @@ fn moved_append_two() {
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_republish() {
+    exchange(false, "republish")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_republish_changed() {
+    exchange(false, "republish_changed")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
 fn moved_append_partial() {
     exchange(false, "partial")
 }
@@ -110,7 +120,8 @@ fn exchange(reverse: bool, case: &str) {
         (ap, x)
     };
     let t = scope::add(&mut s, 10, &a.root.join("nested"), &ap);
-    let multi = matches!(case, "two" | "partial");
+    let partial_case = case == "partial" || case.starts_with("republish");
+    let multi = case == "two" || partial_case;
     let sibling = case == "sibling" || multi;
     let uroot = if sibling {
         a.root.join("nested")
@@ -269,7 +280,7 @@ fn exchange(reverse: bool, case: &str) {
     }
     drop(s);
     append(n, np, nt, "REMOTE_ONE");
-    let second = if case == "partial" {
+    let second = if partial_case {
         "another turn ".repeat(350)
     } else {
         "REMOTE_TWO".into()
@@ -383,7 +394,7 @@ fn exchange(reverse: bool, case: &str) {
                 .unwrap()["targetThreadId"]
                 .clone()
         };
-        let r = if case == "partial" {
+        let r = if partial_case {
             let budget = config(m).join("context-budget.json");
             let saved = fs::read(&budget).unwrap();
             let mut limit: Value = serde_json::from_slice(&saved).unwrap();
@@ -397,6 +408,23 @@ fn exchange(reverse: bool, case: &str) {
             fs::write(&budget, saved).unwrap();
             assert_ne!(apply(&q, 1)["success"], true);
             assert!(intermediate == files_for_intent(&m.home));
+            if case.starts_with("republish") {
+                let old_plan = m.run(&pair, 1);
+                if case == "republish_changed" {
+                    append(n, np, nt, "CHANGED");
+                } else {
+                    let mut host = n.start();
+                    scope::add(&mut host, 101, &n.root, np);
+                }
+                n.confirm(&cmd, "original");
+                assert_ne!(apply(&old_plan, 1)["success"], true);
+                assert!(intermediate == files_for_intent(&m.home));
+                if case == "republish_changed" {
+                    assert!(m.run(&pair, 1).get("confirmations").is_none());
+                    assert!(intermediate == files_for_intent(&m.home));
+                    return;
+                }
+            }
             let retry = m.run(&pair, 1);
             assert_eq!(find(&retry, &t), done);
             let completed = apply(&retry, 0);
@@ -449,7 +477,10 @@ fn exchange(reverse: bool, case: &str) {
         }
         assert!(state == files_for_intent(&m.home));
         assert!(mappings() == original_maps);
-        let unknown = created[0];
+        let unknown = created
+            .iter()
+            .find(|p| serde_json::from_slice::<Value>(&state[**p]).unwrap() == find(&r, &t))
+            .unwrap();
         for ext in ["handed", "ready"] {
             fs::remove_file(unknown.with_extension(ext)).unwrap();
         }

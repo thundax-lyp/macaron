@@ -115,8 +115,60 @@ impl Sync<'_> {
                     continue;
                 }
                 inc.prune_retired(&client, &mut src)?;
-                if plans.contains_key(id) || inc.recovery || inc.consumed.is_some() {
+                if plans.contains_key(id) || inc.recovery {
                     return None;
+                }
+                // A previous attempt may belong to another revision of this
+                // project. Never issue a new permit for an unresolved attempt.
+                let mut sealed = false;
+                for v in foreign
+                    .versions
+                    .iter()
+                    .rev()
+                    .skip_while(|v| **v != incoming.0)
+                    .skip(1)
+                {
+                    if inc.row[4][0] == json!(v) {
+                        break;
+                    }
+                    let key = restore::association_key(v, id);
+                    let path = dir.join(format!("restore-{key}"));
+                    if !(platform.files.absent)(&path).ok()? {
+                        if inc.consumed.as_ref()?.0 != *v || sealed {
+                            return None;
+                        }
+                        sealed = true;
+                    }
+                }
+                if let Some((prior, _)) = &inc.consumed {
+                    if !sealed {
+                        return None;
+                    }
+                    let current = &incoming.1;
+                    let member = current.members.iter().find(|m| m.thread == id)?;
+                    let events = increment::original(&store, current, id)?;
+                    for v in foreign
+                        .versions
+                        .iter()
+                        .rev()
+                        .skip_while(|v| **v != incoming.0)
+                        .skip(1)
+                    {
+                        let s = load(&store, &foreign.scope(policy.dataset(), peer), v).ok()?;
+                        let m = s.members.iter().find(|m| m.thread == id)?;
+                        if s.skipped != 0
+                            || s.native_project != current.native_project
+                            || s.project != current.project
+                            || m.info != member.info
+                            || m.business != member.business
+                            || increment::original(&store, &s, id)? != events
+                        {
+                            return None;
+                        }
+                        if v == prior {
+                            break;
+                        }
+                    }
                 }
                 let pin = json!([local.receipts.last()?, inc.row, inc.stamp]);
                 // Only this member is needed again for post-handoff tail
@@ -151,6 +203,12 @@ impl Sync<'_> {
         }
         let mut run = |id: &str, check: &Check, answer: &[(&str, &str)]| -> Option<Value> {
             let (version, snapshot) = check.peer.as_ref()?;
+            let version = check
+                .increments
+                .get(id)?
+                .consumed
+                .as_ref()
+                .map_or(version, |(v, _)| v);
             let targets = check.moved_from.as_ref()?["project"]["roots"].as_array()?;
             let sources = snapshot.project.roots.as_ref()?;
             // Multi-root correspondence must come from the saved mapping.
