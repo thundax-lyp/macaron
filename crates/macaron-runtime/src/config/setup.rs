@@ -196,7 +196,7 @@ fn begin(
         if action == "cancel" {
             return Err("已暂缓绑定，原确认项已失效。");
         }
-        if action != "bind" {
+        if !matches!(action, "bind" | "create") {
             return Err(STALE);
         }
     } else if !(platform.files.absent)(&pending)? {

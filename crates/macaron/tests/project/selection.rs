@@ -535,3 +535,133 @@ fn verify_with_adjacent_reuse() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn missing_target_requires_separate_consent() {
+    fn tree(root: &Path) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            paths.push(entry.path());
+            if entry.file_type().unwrap().is_dir() {
+                paths.extend(tree(&entry.path()));
+            }
+        }
+        paths.sort();
+        paths
+    }
+    let tmp = temp();
+    let (m, mut s, _, _) = Machine::new(&tmp.0);
+    let target = m.root.join("new-project");
+    private_dir(&target);
+    let p = rpc(
+        &mut s,
+        2,
+        "project/create",
+        json!({"name":"child","roots":[{"path":target}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    fs::remove_dir(&target).unwrap();
+    let args = ["project", "bind", text(&p), target.to_str().unwrap()];
+    let ask = || m.run(&args, 1);
+    let reply = |v: &Value, action: &str, code| {
+        m.run(
+            &[args.as_slice(), &["--confirm", &answer(v, 0, action)]].concat(),
+            code,
+        )
+    };
+    let before = tree(&m.root);
+    let parked = m.root.with_file_name("parked");
+    fs::rename(&m.root, &parked).unwrap();
+    assert!(ask()["confirmations"][0].is_null());
+    assert!(!m.root.exists());
+    fs::rename(&parked, &m.root).unwrap();
+    let q = ask();
+    assert_eq!(
+        q["confirmations"][0]["options"][0]["value"], "create",
+        "{:?}",
+        q["error"]
+    );
+    assert!(text(&q["confirmations"][0]["question"]).contains("new-project"));
+    assert_eq!(tree(&m.root), before);
+    reply(&q, "cancel", 1);
+    reply(&q, "create", 1);
+    reply(&ask(), "bind", 1);
+    assert_eq!(tree(&m.root), before);
+    for replace in [false, true] {
+        let q = ask();
+        fs::rename(&m.root, &parked).unwrap();
+        let old = tree(&parked);
+        if replace {
+            private_dir(&m.root);
+            assert!(ask()["confirmations"][0].is_null());
+            fs::remove_dir(&m.root).unwrap();
+            fs::rename(&parked, &m.root).unwrap();
+            let q = ask();
+            fs::rename(&m.root, &parked).unwrap();
+            private_dir(&m.root);
+            reply(&q, "create", 1);
+            assert!(tree(&m.root).is_empty());
+            fs::remove_dir(&m.root).unwrap();
+        } else {
+            reply(&q, "create", 1);
+            assert!(!m.root.exists());
+        }
+        assert_eq!(tree(&parked), old);
+        fs::rename(&parked, &m.root).unwrap();
+    }
+    let q = ask();
+    fs::write(&target, b"keep").unwrap();
+    reply(&q, "create", 1);
+    assert_eq!(fs::read(&target).unwrap(), b"keep");
+    fs::remove_file(&target).unwrap();
+    let q = ask();
+    let bind = reply(&q, "create", 1);
+    assert_eq!(bind["confirmations"][0]["options"][0]["value"], "bind");
+    let mut expected = before.clone();
+    expected.push(target.clone());
+    expected.sort();
+    assert_eq!(tree(&m.root), expected);
+    assert!(target.is_dir());
+    assert_eq!(
+        m.run(&["setup"], 0)["data"]["bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    reply(&q, "create", 1);
+    assert_eq!(tree(&m.root), expected);
+    reply(&bind, "bind", 0);
+    fs::remove_dir(&target).unwrap();
+    assert!(ask()["confirmations"][0].is_null());
+    assert_eq!(tree(&m.root), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn target_creation_uses_one_component_and_never_overwrites() {
+    let tmp = temp();
+    let parent = tmp.0.join("parent");
+    private_dir(&parent);
+    let handle = fs::File::open(&parent).unwrap();
+    let create = macaron_adapters::storage::local::FILES.create_child;
+    for invalid in ["", ".", "..", "../outside", "child/other", "/"] {
+        assert_eq!(
+            create(&handle, Path::new(invalid)).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    let leaf = Path::new("child");
+    create(&handle, leaf).unwrap();
+    let marker = parent.join(leaf).join("marker");
+    fs::write(&marker, b"keep").unwrap();
+    assert_eq!(
+        create(&handle, leaf).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(marker).unwrap(), b"keep");
+}

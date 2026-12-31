@@ -109,6 +109,35 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
 
+<a id="evidence-bnd-01-02"></a>
+
+## BND-01-02 创建目录
+
+[需求断言](../../10-requirements/REQ-BINDING.md#bnd-01-02) · [TEST-04](../READINESS-BINDING.md#test-04) · [分册状态](../READINESS-BINDING.md#bnd-01-02)
+
+### 开发验证条件
+
+- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff -- crates` 的 SHA-256 为 `884b8bd47412a1c02029312fe3f522aec3cd29c84d54cdb3c31d4d5d897cad28`。
+- [隔离用例](../../../crates/macaron/tests/project/selection.rs)通过官方 RPC 注册合成项目，用独立 HOME、CODEX_HOME 和测试仓库运行正式 CLI。父项目已绑定，子项目未绑定。移除空的子根，以父目录递归清单为对照。
+- 在 crates/ 设置 LA03_CODEX 为官方原生程序绝对路径，执行 `cargo test -p macaron --test projects missing_target -- --ignored`。早期两轮使用 Node 启动脚本各执行 1 项，均在 RPC 初始化报 `Kind(TimedOut)`，退出 101。改用原生程序后 1 项通过。既有 projects 测试程序执行 `--ignored --exact bind_local` 通过 1 项，内含 publication::reopen 1 项通过。
+
+### TEST-04 实测与独立读回
+
+| 场景 | 预期 | CLI 与文件系统读回 | 判定 |
+|---|---|---|---|
+| 首次创建 | 仅创建指定目录，绑定另行确认 | project bind 返回 create。答复后退出 1，返回新 bind。目录树只增加 new-project 空目录，setup 仍仅有父绑定。重放 create 无新增，另答 bind 退出 0 | 符合 |
+| 拒绝与无人值守 | 无独立同意不创建 | 无答复、cancel、重放取消项及将 create 改答 bind 后目录清单不变 | 符合 |
+| 首次或确认后父目录失联、同名替换 | 不回退创建 | 移走父根后原路径仍不存在。替换根为空，移走的原树不变。子根绑定后再移除也不再提供创建 | 符合 |
+| 目标已出现 | 不覆盖 | 确认前放入同名文件，答复后原内容仍为 keep | 符合 |
+
+### 复核记录
+
+- 最终构建在 crates/ 执行 `cargo test -p macaron --test projects target_ -- --include-ignored scope::selection::missing_target_requires_separate_consent scope::selection::target_creation_uses_one_component_and_never_overwrites --exact`，2 通过、0 失败、165 过滤。适配器拒绝越界及多层名称，已有目录返回 AlreadyExists，标记内容不变。
+- 根目录 pnpm 12.15.0 执行 check:rust、build:rust、check:repo 均通过。test:rust 首轮与本克隆其他 Cargo 任务重叠，archive 1 通过、29 失败，启动 CLI 报 Malformed Mach-o file，另有 1 个零测试目标，退出 101。未确认根因。构建结束后核对 arm64 可执行文件及版本，保留原断言和默认并发复跑 test:rust，退出 0。默认 301 通过、0 失败、181 忽略，8 个目标零测试，archive 30 项均通过。提交前专项另 1 项通过。
+- 本轮 Rust 新增生产 177 行、测试 130 行。main 保护要求 check，审批人数为 0。未建 PR，未执行 GitHub CI。
+
+失联使用目录移走和同路径替换模拟。未实卸载卷，未验证其他平台、跨机流程或正式验收。
+
 <a id="evidence-bnd-01-03"></a>
 
 ## BND-01-03 拒绝猜测关联

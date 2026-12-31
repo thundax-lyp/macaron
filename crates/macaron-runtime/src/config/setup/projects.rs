@@ -57,6 +57,8 @@ pub(crate) fn project_id(
     };
     Ok(format!("{:x}", Sha256::digest(scope.to_string())))
 }
+#[cfg(unix)]
+const UNAVAILABLE: &str = "无法确认目标目录缺失，请检查挂载、已有映射和直接父目录的绑定。";
 impl Context<'_> {
     pub(super) fn apply(
         &self,
@@ -90,7 +92,7 @@ impl Context<'_> {
                 &roots,
             )
         };
-        let sync = scope()?;
+
         let grants: Vec<_> = roots
             .iter()
             .map(|path| Candidate {
@@ -101,6 +103,148 @@ impl Context<'_> {
             .collect();
         let open = || Settings::open(platform, &identity, self.dataset, &grants).map_err(|_| STATE);
         let mut settings = open()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| STALE)?
+            .as_secs();
+
+        let persist = |id: &str| -> Result<()> {
+            let mut file = (platform.files.create_file)(&pending).map_err(|_| STATE)?;
+            file.write_all(id.as_bytes()).map_err(|_| STATE)?;
+            file.sync_all().map_err(|_| STATE)?;
+            #[cfg(unix)]
+            File::open(&dir)
+                .and_then(|d| d.sync_all())
+                .map_err(|_| STATE)?;
+            Ok(())
+        };
+        let answer = selection.answer;
+        #[cfg(unix)]
+        let mut answer = answer;
+        #[cfg(unix)]
+        if let (Some(prompt), None) = (review, selection.sync) {
+            let mut missing = None;
+            let mut existing = Vec::new();
+            for path in &roots {
+                let root = Path::new(path);
+                if (platform.files.absent)(root)? {
+                    if missing.replace(root).is_some() {
+                        return Err(UNAVAILABLE);
+                    }
+                } else {
+                    existing.push((platform.files.fingerprint)(root).map_err(|_| UNAVAILABLE)?);
+                }
+            }
+            if let Some(path) = missing {
+                if !pairs.is_empty()
+                    && (sorted(pairs.iter().map(|p| p.1.to_owned()).collect()).as_ref()
+                        != Some(&roots)
+                        || pairs.iter().any(|p| !crate::restore::source_valid(p.0)))
+                {
+                    return Err(STALE);
+                }
+                let parent = path.parent().ok_or(UNAVAILABLE)?;
+                let leaf = path.file_name().ok_or(UNAVAILABLE)?;
+                if parent.join(leaf).as_os_str() != path.as_os_str() {
+                    return Err(UNSAFE);
+                }
+                let files = platform.files;
+                let stamp = (files.fingerprint)(parent).map_err(|_| UNAVAILABLE)?;
+                let handle = File::open(parent).map_err(|_| UNAVAILABLE)?;
+                let check = || -> Result<Value> {
+                    let fingerprint = (files.fingerprint)(parent).map_err(|_| UNAVAILABLE)?;
+                    if (files.directory_id)(parent)? != (files.handle_id)(&handle)?
+                        || !(files.absent)(path)?
+                    {
+                        return Err(STALE);
+                    }
+                    (files.writable_local)(&handle, parent)?;
+                    Ok(fingerprint)
+                };
+                if check()? != stamp {
+                    return Err(STALE);
+                }
+                let bindings = settings.bindings();
+                let mut trusted = false;
+                for row in &bindings {
+                    let native = row["nativeProject"].as_str().ok_or(STATE)?;
+                    let saved = sorted(
+                        row["roots"]
+                            .as_array()
+                            .ok_or(STATE)?
+                            .iter()
+                            .map(|v| v.as_str().map(str::to_owned))
+                            .collect::<Option<_>>()
+                            .ok_or(STATE)?,
+                    )
+                    .ok_or(STATE)?;
+                    if native == p.id || saved.iter().any(|r| Path::new(r).starts_with(path)) {
+                        return Err(UNAVAILABLE);
+                    }
+                    if saved.iter().any(|r| Path::new(r) == parent)
+                        && row["syncId"]
+                            == project_id(
+                                platform,
+                                self.dataset,
+                                self.device,
+                                native,
+                                self.source,
+                                &saved,
+                            )?
+                    {
+                        trusted = true;
+                    }
+                }
+                if !trusted {
+                    return Err(UNAVAILABLE);
+                }
+                let token = |time: u64, nonce: &str| -> Result<String> {
+                    let hash = digest(json!([
+                        "create-root-v1",
+                        time,
+                        nonce,
+                        self.dataset,
+                        self.device,
+                        p.id,
+                        p.name,
+                        roots,
+                        pairs,
+                        path,
+                        stamp,
+                        existing,
+                        settings.revision(),
+                        (files.fingerprint)(self.source)?,
+                        (files.fingerprint)(self.target)?,
+                        (files.fingerprint)(&identity)?
+                    ]));
+                    Ok(format!("{time}-{nonce}-{hash}"))
+                };
+                let Some(reply) = answer else {
+                    let id = token(now, &Uuid::new_v4().simple().to_string())?;
+                    persist(&id)?;
+                    prompt.set(json!({"create":path}));
+                    return Ok(Outcome::Candidate(id));
+                };
+                let id = reply.strip_suffix("=create").ok_or(STALE)?;
+                let mut parts = id.split('-');
+                let time = parts.next().ok_or(STALE)?.parse().map_err(|_| STALE)?;
+                if !(now.saturating_sub(300)..=now).contains(&time)
+                    || token(time, parts.next().ok_or(STALE)?)? != id
+                    || check()? != stamp
+                {
+                    return Err(STALE);
+                }
+                (files.create_child)(&handle, Path::new(leaf))
+                    .map_err(|_| "未能创建目标目录，请重新核对。")?;
+                if (files.fingerprint)(parent)? != stamp
+                    || (files.directory_id)(parent)? != (files.handle_id)(&handle)?
+                {
+                    return Err(STALE);
+                }
+                answer = None;
+            }
+        }
+        let sync = scope()?;
         let previous = settings.aliases(&sync);
         let mut aliases = previous.clone();
         for &(from, to) in pairs {
@@ -156,10 +300,6 @@ impl Context<'_> {
         {
             return Err(STALE);
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| STALE)?
-            .as_secs();
         let token = |time: u64, nonce: &str| -> Result<String> {
             let hash = digest(json!([
                 "bind-mask-v1",
@@ -173,15 +313,9 @@ impl Context<'_> {
             ]));
             Ok(format!("{time}-{nonce}-{hash}"))
         };
-        let Some(answer) = selection.answer else {
+        let Some(answer) = answer else {
             let id = token(now, &Uuid::new_v4().simple().to_string())?;
-            let mut file = (platform.files.create_file)(&pending).map_err(|_| STATE)?;
-            file.write_all(id.as_bytes()).map_err(|_| STATE)?;
-            file.sync_all().map_err(|_| STATE)?;
-            #[cfg(unix)]
-            File::open(&dir)
-                .and_then(|d| d.sync_all())
-                .map_err(|_| STATE)?;
+            persist(&id)?;
             return Ok(Outcome::Candidate(id));
         };
         let id = answer.strip_suffix("=bind").ok_or(STALE)?;

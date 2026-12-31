@@ -432,6 +432,20 @@ pub fn create_file(path: &Path) -> io::Result<File> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.write(true).create_new(true).open(path)
 }
+#[cfg(unix)]
+fn create_child(parent: &File, name: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    if name.file_name() != Some(name.as_os_str()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let leaf = std::ffi::CString::new(name.as_os_str().as_encoded_bytes())?;
+    // SAFETY: a live directory descriptor and one NUL-terminated component.
+    if unsafe { libc::mkdirat(parent.as_raw_fd(), leaf.as_ptr(), 0o700) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub fn create_dir(path: &Path) -> io::Result<()> {
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
@@ -689,6 +703,8 @@ pub const FILES: Files = Files {
     owner_field: checks::owner_field,
     resource_stamp: checks::resource_stamp,
     rename_exclusive: checks::rename_exclusive,
+    #[cfg(unix)]
+    create_child,
     create_dir,
     create_file,
     effective_uid,
