@@ -50,9 +50,23 @@ jobs:
                   pnpm install --frozen-lockfile --ignore-scripts
             - run: pnpm check:repo
 
+    rust_format:
+        needs: scope
+        if: needs.scope.outputs.rust != 'none'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - *checkout
+            - working-directory: crates
+              run: cargo fmt --all -- --check
+
     rust:
         needs: scope
         if: needs.scope.outputs.rust != 'none'
+        strategy:
+            fail-fast: false
+            matrix:
+                task: [clippy, build-test]
         runs-on: ubuntu-24.04
         timeout-minutes: 20
         steps:
@@ -64,24 +78,31 @@ jobs:
               with:
                   workspaces: crates
                   cache-bin: 'false'
-                  key: ${{ hashFiles('crates/rust-toolchain.toml') }}
-            - name: Check, build and run default regression tests for affected crates
+                  key: ${{ matrix.task }}-${{ hashFiles('crates/rust-toolchain.toml') }}
+            - name: Run ${{ matrix.task }} for affected crates
               working-directory: crates
               shell: bash
               env:
                   MODULES: ${{ needs.scope.outputs.rust }}
+                  TASK: ${{ matrix.task }}
               run: |
-                  cargo fmt --all -- --check
                   args=(--workspace)
                   if [[ "$MODULES" != all ]]; then
                       read -ra modules <<< "$MODULES"
                       args=()
                       for module in "${modules[@]}"; do args+=(-p "$module"); done
                   fi
-                  cargo check --locked "${args[@]}"
-                  cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
-                  cargo build --locked "${args[@]}"
-                  cargo test --locked "${args[@]}"
+                  case "$TASK" in
+                      clippy)
+                          cargo check --locked "${args[@]}"
+                          cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+                          ;;
+                      build-test)
+                          cargo build --locked "${args[@]}"
+                          cargo test --locked "${args[@]}"
+                          ;;
+                      *) exit 1 ;;
+                  esac
 
     typescript:
         needs: scope
@@ -109,7 +130,7 @@ jobs:
 
     check:
         if: always()
-        needs: [scope, repository, rust, typescript]
+        needs: [scope, repository, rust_format, rust, typescript]
         runs-on: ubuntu-24.04
         timeout-minutes: 2
         steps:
@@ -120,6 +141,7 @@ jobs:
                   REPOSITORY: ${{ needs.repository.result }}
                   RUST: ${{ needs.scope.outputs.rust }}
                   TS: ${{ needs.scope.outputs.ts }}
+                  FORMAT_RESULT: ${{ needs.rust_format.result }}
                   RUST_RESULT: ${{ needs.rust.result }}
                   TS_RESULT: ${{ needs.typescript.result }}
               run: |
@@ -131,5 +153,6 @@ jobs:
                   }
                   require_result scope "$SCOPE"
                   require_result repository "$REPOSITORY"
+                  require_result "$RUST" "$FORMAT_RESULT"
                   require_result "$RUST" "$RUST_RESULT"
                   require_result "$TS" "$TS_RESULT"

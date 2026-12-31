@@ -13,6 +13,8 @@ REQ=NONE。基线 `c9edd7804684dedf1943783b15d3ccef8ab24fa6`，被测 crates Git
 
 ### 构建与测试结果
 
+PR #145 的增量复核覆盖 610c048 到 524cb58。前一版本的 [Ubuntu Clippy](https://github.com/thundax-lyp/macaron/actions/runs/52900884529/job/163775177297) 因恢复批次的 platform 参数未使用而失败。修复只在非 macOS 分支显式忽略两个监听参数，保留目录扫描。macOS 复跑 pnpm check:rust、pnpm build:rust、pnpm test:rust 均通过，默认 297 通过、173 忽略、8 个零测试目标，搜索专项通过。下列全量与发布产物证据对应上方原始被测树。并发调整后以当前 HEAD 的 Actions 结果核对 Linux 和汇总门禁。
+
 - `pnpm run ci` 退出 0，含仓库检查、Rust 格式与 Clippy、构建、默认回归和提交前搜索边界。迁移前 467 个测试全名含重名逐项匹配，新增标题、归档和修复后待同步判定三例。默认 Rust 297 通过、173 忽略，macaron 二进制单元目标、Web Server 库单元目标及六个文档测试目标各 0 项。计数排除发布测试启动的嵌套子进程。TypeScript 32 通过、0 跳过，含隔离 Chromium 下的 Web 包 17 项。进程内读取夹具补齐平台能力后，交付期间排斥写锁、交付后释放的断言单测及全量回归均通过。
 - `cargo build --locked --release -p macaron --bin macaron` 退出 0。产物 SHA-256 为 `a4bb406b2213d74ec7c4991885f224dcfef2d176f1a2c09d7feceb28e66188fa`。临时目录按启动器约定放置 darwin-arm64 产物，经 dist/index.js 运行版本、帮助和离线状态均退出 0，版本 0.1.0-dev、schemaVersion 1，空 HOME 返回 configured=false。空配置下 `restore --json` 暂停并退出 1，`restore --thread` 与 `restore --source --json` 缺少参数值，均退出 2。Plugin Skill 仍是开发占位，未验证 Skill 端到端执行。
 - Codex 0.180.0 下用 `pnpm test:extended` 运行 initial 模块的 initial_archive_verified_backup、archived_target_on_uncertain_change、sync_increment_stale、sync_title_archive_named，以及 restart::restart、single::single_pack_versions、git_anonymous_probe、storage::git::tests::{competing_push_and_lost_reply, revoked_http_read} 和 storage::s3::tests::namespace，以及 cross_project::both_devices、chromium 和 unattended，13 项全部通过，退出 0。此前 cross_project::both_devices 在 macaron/tests/fixtures/machine.rs 第 71 行启动进程失败，整组退出 1。单独复测四次和本轮整组均通过，首次失败原因未确认。未配置 RustFS，未验证真实 S3 存取及 S3 页面交接。
