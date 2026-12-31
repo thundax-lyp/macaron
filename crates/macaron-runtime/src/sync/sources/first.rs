@@ -303,7 +303,11 @@ impl Sync<'_> {
                     }
                     drop((store, repo, config, home));
                     return g.dispatch(answers, |part, replies| {
-                        self.run_sync(platform, replies, connect, record, Some(part))
+                        let mut started = false;
+                        let planning = part.planning;
+                        let r = self.run_sync(platform, replies, connect, &mut started, Some(part));
+                        *record |= started && !planning;
+                        r
                     });
                 }
                 Some(Ok(g)) => Some(g.select(platform, &dir, answers)?),
@@ -455,7 +459,7 @@ impl Sync<'_> {
             }
             for (thread, seen) in entries {
                 if seen.masked {
-                    if answers.is_empty() {
+                    if answers.is_empty() && !group.as_ref().is_some_and(|g| g.planning) {
                         let _ = crate::config::recent::observe(
                             platform,
                             &dir,
@@ -756,6 +760,9 @@ impl Sync<'_> {
         }
         // Rejected confirmations and unverified handoffs must leave local state intact.
         let observe = || {
+            if check.group.as_ref().is_some_and(|g| g.planning) {
+                return;
+            }
             if let (Some(source), Some((_, s)), Some(v)) = (representative, &check.peer, &check.tip)
             {
                 let _ = crate::config::recent::observe(
@@ -823,8 +830,14 @@ impl Sync<'_> {
                 group.current(platform, &dir)?;
                 if let Some(c) = &group.choice {
                     group.bound(self.source, &check.binding["project"])?;
-                    c.saved.as_ref()?;
-                    c.save(platform, &group.version, &json!(links.values().next()?))?;
+                    let target = json!(links.values().next()?);
+                    if c.saved.as_ref()?["target"] != target {
+                        return None;
+                    }
+                    if c.pending && group.planning {
+                        return Some(pause("pendingAdoption"));
+                    }
+                    c.save(platform, &group.version, &target)?;
                     if c.pending {
                         observe();
                     }

@@ -640,7 +640,13 @@ fn together_shorthand_restore() {
         same_version(false, Scenario::Short(order))
     }
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn pending_adoption_sync() {
+    same_version(true, Scenario::Pending)
+}
 enum Scenario {
+    Pending,
     Short(bool),
     Together(bool),
     TwoChoices,
@@ -652,7 +658,8 @@ enum Scenario {
     Occupied,
 }
 fn same_version(sync: bool, scenario: Scenario) {
-    let dual = matches!(scenario, Scenario::TwoChoices);
+    let pending = matches!(scenario, Scenario::Pending);
+    let dual = pending || matches!(scenario, Scenario::TwoChoices);
     let together = matches!(scenario, Scenario::Together(_) | Scenario::Short(_));
     let independent = together || dual || matches!(scenario, Scenario::Independent);
     let mut common = Uuid::new_v4().to_string();
@@ -704,6 +711,8 @@ fn same_version(sync: bool, scenario: Scenario) {
         } else {
             &a.root
         };
+        // The alternate must not coalesce with the selected A1 during recovery.
+        let word = if mixed && i == 3 { "ALT" } else { word };
         let mut members = vec![thread.as_str()];
         let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
         let reply =
@@ -944,6 +953,98 @@ fn same_version(sync: bool, scenario: Scenario) {
                 .concat(),
                 i32::from(sync),
             )
+        } else if pending {
+            let picked = choose_source(primary, 2);
+            let first = run(&["--confirm", &picked]);
+            let dir = config(&a);
+            let find = |ext: &str| {
+                fs::read_dir(&dir)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.extension().is_some_and(|v| v == ext))
+                    .unwrap()
+            };
+            let adopted = find("intent").with_extension("");
+            let receipt = fs::read(&adopted).unwrap();
+            let id = serde_json::from_slice::<Value>(&receipt).unwrap()["target"].clone();
+            assert!(
+                id.is_string() && first.to_string().contains(text(&id)) && find("ready").is_file()
+            );
+            // Reopen exactly the ready-without-adoption state.
+            fs::rename(&adopted, tmp.0.join("held-adoption")).unwrap();
+            let inspect = || {
+                let mut host = a.start();
+                let page = rpc(
+                    &mut host,
+                    41,
+                    "thread/list",
+                    json!({"projectId":p,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+                );
+                assert!(page["nextCursor"].is_null());
+                // The server omits prepared zero-turn targets from thread/list.
+                assert_eq!(page["data"], json!([]));
+                assert_eq!(
+                    fs::read_dir(&dir)
+                        .unwrap()
+                        .flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&fs::read(find("created")).unwrap()).unwrap(),
+                    id
+                );
+                let t = rpc(
+                    &mut host,
+                    42,
+                    "thread/read",
+                    json!({"threadId":id,"includeTurns":true}),
+                );
+                assert_eq!(t["thread"]["turns"], json!([]));
+            };
+            inspect();
+            let state = macaron_state(dir.clone(), false);
+            let store = files(&a.store);
+            let observation = || {
+                let mut data = a.run(&["status", "--offline"], 0)["data"].clone();
+                data.as_object_mut().unwrap().remove("checkedAt");
+                data
+            };
+            let observed = observation();
+            let unknown = format!("{}=restore", "0".repeat(64));
+            for stale in [&unknown, &picked] {
+                run(&["--confirm", &receive, "--confirm", stale]);
+                assert!(!adopted.exists());
+                assert_eq!(macaron_state(dir.clone(), false), state);
+                assert!(files(&a.store) == store);
+                assert_eq!(observation(), observed);
+                inspect();
+            }
+            let mut written = None;
+            for _ in 0..2 {
+                let recovered = run(&[]);
+                assert!(
+                    recovered["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["threadId"] == thread
+                            && r["targetThreadId"] == id
+                            && r["decision"] == "unchangedVerified"),
+                    "{recovered}"
+                );
+                assert_eq!(recovered["confirmations"].as_array().unwrap().len(), 1);
+                assert_eq!(recovered["confirmations"][0]["threadId"], common);
+                assert_eq!(fs::read(&adopted).unwrap(), receipt);
+                let stamp = fs::metadata(&adopted).unwrap().modified().unwrap();
+                assert_eq!(*written.get_or_insert(stamp), stamp);
+                inspect();
+            }
+            let r = run(&["--confirm", &receive]);
+            assert_eq!(fs::read(&adopted).unwrap(), receipt);
+            r
         } else if dual {
             let picked = choose_source(primary, 2);
             let wrong = answer(&preview, unique, picked.split_once('=').unwrap().1);
@@ -1585,7 +1686,7 @@ fn same_version(sync: bool, scenario: Scenario) {
     turn(&mut host, 44, id, "CONTINUE");
     drop(host);
     let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
-    for word in ["A1", "D1", "B1"] {
+    for word in ["A1", "D1", "B1", "ALT"] {
         assert_eq!(
             input.matches(&format!("\"{word}\"")).count(),
             usize::from(word == expected)

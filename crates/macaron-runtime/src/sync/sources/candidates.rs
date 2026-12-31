@@ -234,6 +234,7 @@ pub fn preview(
 // same complete set of members. Keep all heads, including non-representatives.
 #[derive(Clone)]
 pub(crate) struct Group {
+    pub(super) planning: bool,
     pub(crate) parts: Vec<Self>,
     pub(crate) paused: Vec<String>,
     pub(crate) thread: Option<String>,
@@ -334,6 +335,7 @@ impl Group {
         }
         let mut group = Self {
             choice: None,
+            planning: false,
             parts: vec![],
             paused: vec![],
             thread: None,

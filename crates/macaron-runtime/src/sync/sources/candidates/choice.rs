@@ -291,7 +291,9 @@ impl Group {
         let mut matched = BTreeSet::new();
         for part in self.parts {
             let thread = part.thread.as_ref()?;
-            let report = run(part.clone(), &[]).unwrap_or(Value::Null);
+            let mut plan = part.clone();
+            plan.planning = true;
+            let report = run(plan, &[]).unwrap_or(Value::Null);
             let mut answer = None;
             if let Some(q) = report["confirmations"].get(0) {
                 let id = q["id"].as_str()?;
@@ -329,6 +331,8 @@ impl Group {
                     continue;
                 }
                 report = run(part, &[pair]).unwrap_or(Value::Null);
+            } else if report["data"]["reason"] == "pendingAdoption" {
+                report = run(part, &[]).unwrap_or(Value::Null);
             }
             ok &= report["success"] == true;
             let mut row = report["results"]

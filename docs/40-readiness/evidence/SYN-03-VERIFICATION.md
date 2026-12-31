@@ -218,6 +218,16 @@ ffa85d0 静态自审后整合 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130。`g
 
 按上节同一组回归命令复验，专项 29 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、195 忽略，预提交专项 1 通过，零测试仍为 macaron 主程序、macaron_web_server 库及六组文档测试。
 
+#### 多项 Sync 校验后补记
+
+独审复审指出 c986a8c 的分项计划可能提前写入。以 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130 为基线，`git diff e3d75f54 HEAD -- crates | git hash-object --stdin` 为 310708afbf98017943fec74810b10dd59fa9f7ea。累计生产新增 793 行、测试新增 928 行，合计 1721 行，比原估算多 731 行，本轮增加分项只读隔离及组合场景读回。
+
+沿用本节 macOS CLI 隔离环境，crates 下执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates::pending_adoption_sync`。T1 已有 ready，移走采用回执，T2 待选。将 T2 答复分别与未知 ID、已消费的 T1 答复合并提交。两次均退出 1，未补记。前后递归比对配置文件摘要及测试存储文件字节，离线状态除查询时间 checkedAt 外一致，含来源观察时间、版本及范围。逐次核对唯一 created、RPC thread/read 的目标 ID 对应零轮内容。无参数 Sync 重试两次，只补记一次，采用回执字节和修改时间稳定，T1 返回 unchangedVerified 且仅 T2 待定。确认 T2 后逐项复核，分别续聊核对 A1 与 COMMON，thread/list 读回两项。
+
+前两轮各 1 失败。零轮目标未出现在 thread/list，改用创建回执与直接 RPC 读回并保留续聊后枚举。第二轮离线查询时间自然变化，排除该字段后 1 通过、0 失败、181 过滤。
+
+上节原命令并发 2 回归首轮 29 通过、1 失败、152 过滤。interrupted_primary_sync 中换版样本和 A1 合并，随机设备顺序导致固定来源不一定为首个位置。中断样本的换版内容改用独立 ALT，续聊增加排除 ALT 的断言。原并发复跑 30 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、196 忽略，预提交专项 1 通过，零测试目标同上。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
