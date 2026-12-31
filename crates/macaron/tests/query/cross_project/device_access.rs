@@ -32,8 +32,23 @@ fn check_third_device_access(a: &Machine, x: &str, cid: &str, third: &str, peer:
 }
 
 pub(super) fn verify_device_isolation() {
+    exercise(false)
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn verify_device_batch() {
+    exercise(true)
+}
+
+fn exercise(batch: bool) {
     let tmp = Temp(rpc_temp());
-    let (a, s, p, x) = Machine::new(&tmp.0.join("a"));
+    let (a, mut s, p, x) = Machine::new(&tmp.0.join("a"));
+    let saved = batch.then(|| {
+        scope::add(&mut s, 10, &a.root, &p);
+        scope::add(&mut s, 12, &a.root, &Value::Null);
+        a.confirm(&["backup"], "mask")
+    });
     drop(s);
     let (b, s, q, _) = Machine::new(&tmp.0.join("b"));
     drop(s);
@@ -123,6 +138,36 @@ pub(super) fn verify_device_isolation() {
         "grant",
     );
     consent(&a, &a.store, &x, &peer);
+    if let Some(saved) = saved {
+        let local = &saved["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["projectId"] == x)
+            .unwrap()["snapshotId"];
+        let verify = |id: &str, code| a.run(&["verify", "--snapshot", id], code);
+        let expected = verify(&remote, 0);
+        assert_eq!(expected["data"]["snapshotId"], remote);
+        assert_eq!(expected["data"]["complete"], true);
+        let own = verify(text(local), 0);
+        let before = files(&a.store);
+        let (path, raw) = before
+            .iter()
+            .find(|(_, v)| {
+                serde_json::from_slice::<Value>(v)
+                    .is_ok_and(|r| r["id"] == saved["data"]["batchId"] && r["changed"].is_array())
+            })
+            .unwrap();
+        fs::write(path, b"broken").unwrap();
+        let bad = files(&a.store);
+        assert!(verify(text(local), 1).get("data").is_none());
+        assert_eq!(verify(&remote, 0), expected);
+        assert_eq!(bad, files(&a.store));
+        fs::write(path, raw).unwrap();
+        assert_eq!(verify(text(local), 0), own);
+        assert_eq!(before, files(&a.store));
+        return;
+    }
     let mut w = wire(&a, &a.store, std::slice::from_ref(&x), true);
     let all = ["thread", "search", "duo", "--limit", "1"];
     let params = json!({"searchTerm":"duo","limit":1});

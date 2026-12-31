@@ -94,7 +94,7 @@ pub(crate) fn verification_project(
         Err(Error::Storage(Storage::Missing) | Error::Invalid) => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let d = check_bytes(store, dataset, device, head, &raw, true, |s| {
+    let d = check_bytes(store, dataset, device, head, &raw, Check::Verify(id), |s| {
         tips.insert(s.sync_id.clone(), s);
     })?;
     d.projects
@@ -161,9 +161,19 @@ fn checked_directory(
         device,
         head,
         &directory_bytes(store, head)?,
-        preview,
+        if preview {
+            Check::Preview
+        } else {
+            Check::Strict
+        },
         verified,
     )
+}
+
+enum Check<'a> {
+    Strict,
+    Preview,
+    Verify(&'a str),
 }
 
 fn check_bytes(
@@ -172,9 +182,10 @@ fn check_bytes(
     device: Uuid,
     head: &Reference,
     raw: &[u8],
-    preview: bool,
+    check: Check<'_>,
     mut verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
+    let preview = !matches!(check, Check::Strict);
     if head.version == 0 {
         return Err(Error::Invalid);
     }
@@ -311,11 +322,17 @@ fn check_bytes(
                 }
             }
         }
+        // Every embedded receipt and its position remain mandatory. Only
+        // the publishing batch supplies an external proof for this version.
+        let require_object = match check {
+            Check::Verify(id) => b.changed.iter().any(|v| v.snapshot == id),
+            _ => true,
+        };
         if b.skipped.is_some_and(|n| !b.partial || n == 0)
             || b.id != v.snapshot
             || b.changed.is_empty()
             || ObjectRef::seal(&bytes(b)?) != v.manifest
-            || store.get(&v.manifest.key())? != bytes(b)?
+            || (require_object && store.get(&v.manifest.key())? != bytes(b)?)
             || v.dataset != dataset
             || v.device != device.to_string()
             || b.changed.iter().any(|p| ids.remove(&p.snapshot) != Some(p))

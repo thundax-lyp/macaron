@@ -450,4 +450,26 @@ fn verify_ignores_unrelated_broken_manifest() {
     fs::write(file, raw).unwrap();
     assert_eq!(m.run(&args, 0), expected);
     assert_eq!(files(&m.store), intact);
+
+    let (batch_file, batch_bytes) = intact
+        .iter()
+        .find(|(_, v)| {
+            serde_json::from_slice::<Value>(v)
+                .is_ok_and(|r| r["id"] == batch["data"]["batchId"] && r["changed"].is_array())
+        })
+        .unwrap();
+    let latest = manifests(&m, &batch)
+        .into_iter()
+        .find(|v| v["sync_id"] == x)
+        .unwrap();
+    let latest_args = ["verify", "--snapshot", text(&latest["snapshot"])];
+    let latest_ok = m.run(&latest_args, 0);
+    fs::write(batch_file, b"broken").unwrap();
+    let broken = files(&m.store);
+    assert!(m.run(&latest_args, 1).get("data").is_none());
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(broken, files(&m.store));
+    fs::write(batch_file, batch_bytes).unwrap();
+    assert_eq!(m.run(&latest_args, 0), latest_ok);
+    assert_eq!(files(&m.store), intact);
 }
