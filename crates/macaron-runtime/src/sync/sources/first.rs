@@ -289,7 +289,7 @@ impl Sync<'_> {
         };
         let group = if selected.len() > 1 {
             match candidates::Group::observe(&store, &policy, &selected, None) {
-                Some(Ok(g)) => Some(g),
+                Some(Ok(g)) => Some(g.select(platform, &dir, answers)?),
                 Some(Err(mut r)) => {
                     describe(&mut r);
                     return Some(r);
@@ -299,6 +299,9 @@ impl Sync<'_> {
         } else {
             None
         };
+        if group.as_ref().is_some_and(|g| g.choice.is_some()) && self.channel != "cli" {
+            return Some(pause("ambiguousSources"));
+        }
         let prior = own(platform, &store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
@@ -344,7 +347,11 @@ impl Sync<'_> {
         let mut receive = vec![];
         let mut recover = None;
         let mut tip = None;
-        let peer = if let Some(&id) = selected.first() {
+        let representative = match &group {
+            Some(g) => Some(g.version.device.parse::<Uuid>().ok()?),
+            None => selected.first().copied(),
+        };
+        let peer = if let Some(id) = representative {
             let d = branch(&store, &policy, id)?;
             let [c] = d.projects.as_slice() else {
                 return Some(pause("mappingRequired"));
@@ -693,7 +700,7 @@ impl Sync<'_> {
         }
         // Rejected confirmations and unverified handoffs must leave local state intact.
         let observe = || {
-            if let (Some(&source), Some((v, s))) = (selected.first(), &check.peer) {
+            if let (Some(source), Some((v, s))) = (representative, &check.peer) {
                 let _ = crate::config::recent::observe(
                     platform,
                     &dir,
@@ -706,6 +713,7 @@ impl Sync<'_> {
         };
         // A fallback original behind a masked tip is not the latest observation.
         if answers.is_empty()
+            && check.group.as_ref().is_none_or(|g| g.choice.is_none())
             && check
                 .peer
                 .as_ref()
@@ -761,6 +769,11 @@ impl Sync<'_> {
                     return None;
                 }
                 group.current(platform, &dir)?;
+                if let Some(c) = &group.choice {
+                    if links.values().next()? != c.saved.as_ref()?["target"].as_str()? {
+                        return None;
+                    }
+                }
                 let mut r = pause("received");
                 r["error"] = json!("已核实接收目标，多来源共同版本尚未建立。");
                 r["data"]["changed"] = json!(0);

@@ -1,3 +1,4 @@
+mod choice;
 use super::*;
 use crate::local::LockMode;
 use macaron_core::storage::local::Platform;
@@ -41,7 +42,7 @@ impl Candidates {
     fn add(
         &mut self,
         store: &Local,
-        (pin, prior): (Pin, Option<Pin>),
+        (pin, prior): (&Pin, Option<Pin>),
         current: &dyn Fn() -> bool,
     ) -> Option<()> {
         let s = &pin.1;
@@ -74,7 +75,7 @@ impl Candidates {
         };
         let mut proven = BTreeSet::new();
         // Prefer a matching original only for members that actually reopen.
-        for candidate in prior.iter().chain([&pin]) {
+        for candidate in prior.iter().chain([pin]) {
             let preferred = candidate.0 != pin.0;
             let mut place = location.clone();
             place["snapshotId"] = json!(candidate.0.snapshot);
@@ -214,7 +215,7 @@ pub fn preview(
                 c.versions.len().checked_sub(1)?
             };
             let pin = selected(&store, &policy, id, c, index, snapshot.is_some())?;
-            plan.add(&store, pin, &current)?;
+            plan.add(&store, (&pin.0, pin.1), &current)?;
         }
         heads.push((name, head));
     }
@@ -232,6 +233,7 @@ pub fn preview(
 // A representative is usable only when every participating copy proves the
 // same complete set of members. Keep all heads, including non-representatives.
 pub(crate) struct Group {
+    pub(crate) choice: Option<choice::Choice>,
     policy: Policy,
     ids: Devices,
     project: Option<String>,
@@ -275,6 +277,7 @@ impl Group {
         let mut plan = Candidates::default();
         let mut heads = vec![];
         let mut versions = vec![];
+        let mut pins = vec![];
         let mut observed = vec![];
         for &id in ids {
             if !policy.participates(id) {
@@ -313,7 +316,8 @@ impl Group {
                 return None;
             }
             versions.push((v.clone(), c.versions.last()?.clone()));
-            plan.add(store, ((v, s), None), &|| {
+            pins.push((v, s));
+            plan.add(store, (pins.last()?, None), &|| {
                 store.read_ref(&name).ok().as_ref() == Some(&head)
             })?;
             heads.push((name, head));
@@ -324,6 +328,7 @@ impl Group {
         {
             return None;
         }
+        let mut choice = None;
         if versions.len() < 2
             || plan.incomplete
             || plan.projects.len() != 1
@@ -336,12 +341,18 @@ impl Group {
                     })
             })
         {
+            choice = choice::Choice::build(store, &plan, &pins);
             let mut report = plan.report();
             report["success"] = json!(false);
             report["data"]["reason"] = json!("ambiguousSources");
-            return Some(Err(report));
+            if let Some(c) = &mut choice {
+                c.report = report;
+            } else {
+                return Some(Err(report));
+            }
         }
         Some(Ok(Self {
+            choice,
             policy: policy.clone(),
             ids: ids.clone(),
             project: project.map(str::to_owned),

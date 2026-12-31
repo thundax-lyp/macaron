@@ -557,19 +557,29 @@ fn missing_companion() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_restore() {
-    same_version(false, false)
+    same_version(false, false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_sync() {
-    same_version(true, false)
+    same_version(true, false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn single_source_with_unrelated_project() {
-    same_version(false, true)
+    same_version(false, true, false)
 }
-fn same_version(sync: bool, single: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn primary_restore() {
+    same_version(false, false, true)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn primary_sync() {
+    same_version(true, false, true)
+}
+fn same_version(sync: bool, single: bool, choose: bool) {
     let tmp = Temp(rpc_temp());
     let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
     drop(s);
@@ -578,7 +588,7 @@ fn same_version(sync: bool, single: bool) {
     let thread = Uuid::new_v4().to_string();
     let turn_id = Uuid::new_v4().to_string();
     let mut ids = vec![];
-    for (i, word) in ["B1", "B1", "A1", "A1", "unrelated"]
+    for (i, word) in ["B1", "B1", "A1", "A1", "unrelated", "D1", "B1", "B1", "Z1"]
         .into_iter()
         .enumerate()
     {
@@ -607,7 +617,7 @@ fn same_version(sync: bool, single: bool) {
         let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
         let reply =
             json!({"type":"agentMessage","id":"a","text":"fixture reply","phase":"final_answer"});
-        let sample = Project {
+        let mut sample = Project {
             metadata: json!({"id":native,"name":"fixture","roots":[root]}),
             requested_sources: SOURCES,
             threads: vec![History {
@@ -622,6 +632,22 @@ fn same_version(sync: bool, single: bool) {
                 ]],
             }],
         };
+        if i == 6 {
+            sample.metadata["name"] = json!("different");
+        }
+        if i == 7 {
+            let h = &mut sample.threads[0];
+            let next = Uuid::new_v4().to_string();
+            h.turns
+                .push(json!({"id":next,"status":"completed","items":[item,reply]}));
+            h.entries.push(vec![
+                json!({"turnId":next,"item":item}),
+                json!({"turnId":next,"item":reply}),
+            ]);
+        }
+        if i == 8 {
+            sample.threads[0].turns[0]["status"] = json!("interrupted");
+        }
         let req = backup::Request {
             scope: backup::Scope {
                 dataset: policy.dataset(),
@@ -767,57 +793,111 @@ fn same_version(sync: bool, single: bool) {
         assert_eq!(read(), None);
     };
     let old = permit();
-    fs::write(&path, alternate.1).unwrap();
+    fs::write(&path, &alternate.1).unwrap();
     let refused = apply(&old, 1);
-    assert_eq!(refused["data"]["reason"], "ambiguousSources");
+    assert_eq!(refused["data"]["reason"], "primaryRequired");
     no_write();
-    fs::write(&path, original).unwrap();
-    let old = permit();
-    authorize(2);
-    apply(&old, 1);
-    for order in [[0, 1, 2], [2, 1, 0]] {
-        let mut args = vec![];
-        for i in order {
-            args.extend(["--from", ids[i].as_str()])
+    fs::write(&path, &original).unwrap();
+    let token = if choose {
+        for i in [6, 7, 8] {
+            authorize(i);
+            let r = a.run(&cmd, 1);
+            assert_eq!(r["data"]["reason"], "ambiguousSources", "{i} {r}");
+            assert!(r.get("confirmations").is_none());
+            no_write();
+            revoke(i);
         }
-        let data = candidates(&a, &args, 0);
-        assert_eq!(
-            data["projects"][0]["threads"][0]["versions"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        let r = if sync {
-            a.run(&[cmd.as_slice(), &args].concat(), 1)
-        } else {
-            a.run(&cmd, 1)
+        authorize(2);
+        authorize(5);
+        let ask = || {
+            let r = a.run(&cmd, 1);
+            assert_eq!(r["confirmations"].as_array().map(Vec::len), Some(1), "{r}");
+            let q = &r["confirmations"][0];
+            assert_eq!(q["subject"], "primary");
+            let options = q["options"].as_array().unwrap();
+            assert_eq!(options.len(), 4);
+            let b = options
+                .iter()
+                .find(|o| {
+                    o["locations"].as_array().is_some_and(|l| {
+                        l.len() == 2
+                            && l.iter()
+                                .all(|p| p["source"] == ids[0] || p["source"] == ids[1])
+                    })
+                })
+                .unwrap();
+            answer(&r, 0, text(&b["value"]))
         };
-        assert_eq!(r["data"]["projects"], data["projects"]);
-        assert_eq!(r["data"]["reason"], "ambiguousSources");
+        let before = macaron_state(config(&a), false);
+        let objects = files(&a.store);
+        let old = ask();
+        let key = old.split_once('=').unwrap().0;
+        apply(&format!("{key}=defer"), 1);
+        assert_eq!(macaron_state(config(&a), false), before);
+        assert!(files(&a.store) == objects);
+        apply(&format!("{key}=1"), 1);
         no_write();
-    }
-    revoke(2);
-    let old = permit();
-    revoke(usize::from(ids[1] > ids[0]));
-    apply(&old, 1);
-    no_write();
-    authorize(usize::from(ids[1] > ids[0]));
-    if !sync {
-        authorize(4);
-        let preview = candidates(&a, &["--project", &x], 0);
-        assert_eq!(
-            preview["projects"][0]["threads"][0]["versions"][0]["locations"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert!(!preview.to_string().contains(&ids[4]));
-    }
-    let result = apply(&permit(), if sync { 1 } else { 0 });
+        fs::write(&path, &alternate.1).unwrap();
+        apply(&old, 1);
+        no_write();
+        fs::write(&path, &original).unwrap();
+        let old = ask();
+        revoke(5);
+        let revoked = macaron_state(config(&a), false);
+        apply(&old, 1);
+        assert_eq!(macaron_state(config(&a), false), revoked);
+        no_write();
+        authorize(5);
+        ask()
+    } else {
+        let old = permit();
+        authorize(2);
+        apply(&old, 1);
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            let mut args = vec![];
+            for i in order {
+                args.extend(["--from", ids[i].as_str()])
+            }
+            let data = candidates(&a, &args, 0);
+            assert_eq!(
+                data["projects"][0]["threads"][0]["versions"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            let r = if sync {
+                a.run(&[cmd.as_slice(), &args].concat(), 1)
+            } else {
+                a.run(&cmd, 1)
+            };
+            assert_eq!(r["data"]["projects"], data["projects"]);
+            assert_eq!(r["data"]["reason"], "primaryRequired");
+            no_write();
+        }
+        revoke(2);
+        let old = permit();
+        revoke(usize::from(ids[1] > ids[0]));
+        apply(&old, 1);
+        no_write();
+        authorize(usize::from(ids[1] > ids[0]));
+        if !sync {
+            authorize(4);
+            let preview = candidates(&a, &["--project", &x], 0);
+            assert_eq!(
+                preview["projects"][0]["threads"][0]["versions"][0]["locations"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert!(!preview.to_string().contains(&ids[4]));
+        }
+        permit()
+    };
+    let result = apply(&token, if sync { 1 } else { 0 });
     let id = &result["results"][0]["targetThreadId"];
-    assert!(id.is_string());
+    assert!(id.is_string(), "{result}");
     let verify = || {
         let files = fs::read_dir(config(&a))
             .unwrap()
@@ -840,7 +920,25 @@ fn same_version(sync: bool, single: bool) {
         assert_eq!(thread["thread"]["turns"], json!([]));
     };
     verify();
-    let retry = a.run(&cmd, 1);
+    let mut reverse = cmd.clone();
+    if choose && sync {
+        for i in [5, 2, 1, 0] {
+            reverse.extend(["--from", ids[i].as_str()]);
+        }
+    }
+    let retry = a.run(&reverse, 1);
+    if choose {
+        assert_eq!(
+            fs::read_dir(config(&a))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("primary-"))
+                .count(),
+            1
+        );
+        assert!(!retry.to_string().contains("\"primary\""));
+        apply(&token, 1);
+    }
     if sync {
         assert_eq!(retry["results"][0]["targetThreadId"], *id);
         assert_eq!(retry["data"]["changed"], 0);
@@ -863,6 +961,6 @@ fn same_version(sync: bool, single: bool) {
     drop(host);
     let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
     assert_eq!(input.matches("\"B1\"").count(), 1);
-    assert!(!input.contains("\"A1\""));
+    assert!(!input.contains("\"A1\"") && !input.contains("\"D1\""));
     assert_eq!(read().as_ref(), Some(id));
 }

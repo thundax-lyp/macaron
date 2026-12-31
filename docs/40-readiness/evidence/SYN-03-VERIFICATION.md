@@ -89,7 +89,33 @@
 
 ## SYN-03-02 首次选主
 
-每条分歧会话都有 choiceRequired，未执行用户选主后的写入。见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
+<a id="primary-choice"></a>
+
+### TEST-20 空白目标首次选主 2026-12-31
+
+[需求断言](../../10-requirements/REQ-SYNC.md#syn-03-02) · [分册状态](../READINESS-SYNC.md#syn-03-02) · [CLI 样本](../../../crates/macaron/tests/sync/candidates.rs) · [分叉核对](../../../crates/macaron-runtime/src/sync/sources/candidates/choice.rs) · [提交与读回](../../../crates/macaron-runtime/src/restore/project.rs)
+
+#### 被测版本和入口
+
+基线 a6a88c3d6162b057398e7e3fccfd55b4772ff23c。以 `git diff a6a88c3d HEAD -- crates | git hash-object --stdin` 定位 Rust 差异，摘要 930f01092e3af7c98390d0f72b4b23af2fb57037。生产新增 266 行，测试新增 151 行。macOS 26.5.1 arm64，pnpm 12.15.0，LA03_CODEX 指向官方 Codex 0.180.0 原生程序。临时 CODEX_HOME，每例独立宿主、配置和 Local 库。以项目绑定和相同逻辑会话构造四台设备的 A1、B1、D1、B1，使用不同设备密钥和快照。通过项目 Restore 加逐根映射、项目 Sync 的正式 CLI JSON 入口分别执行 primary_restore 和 primary_sync。
+
+| 断言 | 预期与独立读回 |
+| --- | --- |
+| 仅元数据不同、严格前缀、证据不足 | 逐一加入改项目名称的 B1、追加完整轮次的 B1、轮次中断的 Z1。两入口均暂停，无确认项，无目标创建回执，thread/list 无活动目标。 |
+| 选项身份与暂缓 | 每次待选响应恰有一个 primary，提供三版和 defer。通过两台 B 设备的 locations 识别 B1。暂缓前后递归核对配置与存储对象未变。序号 1 无效。 |
+| 复核 | 仅替换一份 B1 的设备引用为另一有效版本，或撤销 D1 授权，原 B1 决定均退出 1，无目标创建回执，thread/list 为空。撤权后的提交未改配置。 |
+| 采用与重试 | 重新授权后以新确认 ID 和固定选项值选择 B1。Restore 退出 0，Sync 已接收但未发布共同版本，退出 1。重启 CLI 后未再出现 primary，重放旧决定退出 1。Restore 经 verifyExisting 复核同一目标且 reused=true。Sync 逆序指定四台来源，目标 ID 相同且 changed=0。 |
+| 内容与数量 | 单个 primary 记录、单个 created 回执。thread/read 核实目标项目和续聊前空原生轮次。thread/resume 后追加 CONTINUE，通过合成模型请求读回 B1 恰好一次，无 A1 或 D1。thread/list 仅一条活动目标，thread/read 读回新增轮次。 |
+
+#### 开发过程与限制
+
+首轮 2 项中 Sync 通过，Restore 错拒重试复核。修正已采用目标与 created 回执比对，保留 verifyExisting。新增配置对照时误用只读平面目录的辅助函数，2 项均报 IsADirectory，改用递归 macaron_state 后 2 项通过。仅验证 Local 单项目、单逻辑会话。多会话分别选主、侧支发布、跨平台与正式验收未验证。
+
+在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default`。首次 13 通过、2 失败，same_version_sync 与 single_source_with_unrelated_project 在 fixtures/machine.rs:71 启动 CLI 时遇到 Malformed Mach-o file。同目录仍有构建，未确认因果。构建结束后未改代码，原命令单独复跑退出 0，15 通过、0 失败、148 过滤，含本机及单来源回归。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 通过。默认回归 298 通过、0 失败、178 忽略，提交前搜索专项 1 通过。零测试目标为 macaron 主程序、macaron_web_server 库和六个文档测试目标。未运行 GitHub CI。
+
+历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。
 
 <a id="evidence-syn-03-03"></a>
 

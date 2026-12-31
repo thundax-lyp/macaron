@@ -204,7 +204,8 @@ impl ProjectRestore<'_> {
         {
             let project = self.project.or(self.map.first().map(|m| m.0))?;
             match sources::candidates::Group::restore(platform, &dir, project)? {
-                Ok(group) => group,
+                Ok(Some(g)) => Some(g.select(platform, &dir, answers)?),
+                Ok(None) => None,
                 Err(report) => return Some(report),
             }
         } else {
@@ -450,6 +451,15 @@ impl ProjectRestore<'_> {
                         },
                     );
                 };
+                if let Some(saved) = candidates
+                    .and_then(|g| g.choice.as_ref())
+                    .and_then(|c| c.saved.as_ref())
+                {
+                    let path = dir.join(format!("restore-{}.created", plan.key));
+                    if (platform.files.read_setup)(&path).ok()? != saved["target"] {
+                        return None;
+                    }
+                }
                 if plan.project != project
                     || plan.binding != binding
                     || plan.pin != json!([plan.identity, expected_head])
@@ -516,6 +526,7 @@ impl ProjectRestore<'_> {
                 json!({"success":false,"data":data,"results":results,"error":"候选未全部核实，未写入。"}),
             );
         }
+        let choice = candidates.and_then(|g| g.choice.as_ref());
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,
@@ -556,6 +567,50 @@ impl ProjectRestore<'_> {
             );
             return Some(report);
         }
+        let mut selected_main = false;
+        if let Some(c) = choice {
+            let [_] = actions.as_slice() else {
+                return None;
+            };
+            if let Some(saved) = &c.saved {
+                if results[0]["decision"] != "verifyExisting" {
+                    return None;
+                }
+                report["data"]["adoptedTarget"] = saved["target"].clone();
+            } else {
+                if results[0]["decision"] != "prepare" {
+                    return None;
+                }
+                let g = candidates?;
+                g.current(platform, &dir)?;
+                let id = digest(json!([
+                    "primary",
+                    g.pin,
+                    binding,
+                    self.map,
+                    include,
+                    check.is_some(),
+                    self.project,
+                    self.host
+                ]));
+                let mut prompt = c.report.clone();
+                prompt["data"]["reason"] = json!("primaryRequired");
+                if answers.is_empty() {
+                    prompt["confirmations"] = json!([{"id":id,"subject":"primary","question":"选择一个版本建立主会话，或稍后处理。","options":c.options}]);
+                    return Some(prompt);
+                }
+                let [(answer, value)] = answers else {
+                    return None;
+                };
+                if *answer != id
+                    || *value == "defer"
+                    || !c.options.iter().any(|o| o["value"] == *value)
+                {
+                    return Some(prompt);
+                }
+                selected_main = true;
+            }
+        }
         if answers.is_empty() {
             report["confirmations"] = json!([{"id":token,"subject":"restoreProject","question":"确认准备合格缺项并复核原目标？续写版须独占核验旧线程、接收归档并另建目标。必要时独占未交接线程并补关联，已有回执不重复注入。跳过项不写入，不授权阅读。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]);
             if let Some(id) = recover {
@@ -569,7 +624,7 @@ impl ProjectRestore<'_> {
         let [(answer, choice)] = answers else {
             return None;
         };
-        if *answer != token {
+        if !selected_main && *answer != token {
             return None;
         }
         if let (Some(id), "defer") = (recover, *choice) {
@@ -583,7 +638,7 @@ impl ProjectRestore<'_> {
             report["error"] = json!("已暂缓该缺项，重新同步时将再次核实。");
             return Some(report);
         }
-        if !matches!(*choice, "cancel" | "restore") {
+        if !selected_main && !matches!(*choice, "cancel" | "restore") {
             return None;
         }
         advance(platform, &dir, &key)?;
@@ -655,6 +710,13 @@ impl ProjectRestore<'_> {
         }
         if ok && s.sync_id != directory::DEFAULT && !self.map.is_empty() {
             mapping.save(platform, &dir)?;
+        }
+        if ok && selected_main {
+            let g = candidates?;
+            g.current(platform, &dir)?;
+            g.choice
+                .as_ref()?
+                .save(platform, v, &report["results"][0]["targetThreadId"])?;
         }
         report["success"] = json!(ok);
         Some(report)
