@@ -183,6 +183,13 @@ changed_target_restore 与 changed_target_sync 在收到 primary 后，通过官
 
 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
 
+#### 项目预览和多来源状态读回
+
+静态复审 c5138113 至 d7fd3815cbb871900cdc28c28408f33571978346，简写映射已有补证，项目预览字段丢失且缺多来源状态读回。修复后同基线差异 aa0d9f7dd0abfd1f48d5ec56298bfee69d8e4e3e。首次编译因 paused 可见性不足报 E0616，未执行测试。修正后 independent 两例通过，过滤 176 项。沿用整合复验命令去掉 initial::status_mixed_coordination，29 通过、0 失败、149 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
+- Restore 缺映射时 dry-run 返回 mappingRequired=true。补齐后核实 preview=true、一个项目、两条会话、来源设备及快照、映射及目标根。仅有一个可执行动作，另一项明确列出两个候选和 choiceRequired，无确认项且配置不变。
+- Sync 预览及仅暂缓后 status --offline 无来源范围和版本。T2 接收后读回默认代表设备及其快照，T1 选择另一来源后读回实际设备及快照，重启重试后保持。每次观察总数均为 2、待核实 2、已同步未知。独立读回共同版本记录始终为空。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

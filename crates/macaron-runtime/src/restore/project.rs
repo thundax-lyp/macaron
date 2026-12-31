@@ -212,6 +212,41 @@ impl ProjectRestore<'_> {
         };
         if group.as_ref().is_some_and(|g| !g.parts.is_empty()) {
             let g = group?;
+            if dry {
+                if !answers.is_empty() {
+                    return None;
+                }
+                let mut data = Value::Null;
+                let mut rows: Vec<_> = g
+                    .paused
+                    .iter()
+                    .map(|t| json!({"threadId":t,"decision":"paused"}))
+                    .collect();
+                let mut actions = 0;
+                let mut complete = rows.is_empty();
+                for part in g.parts {
+                    let mut plan = self.apply_one(
+                        &[],
+                        (true, include),
+                        &mut connect,
+                        (check, other),
+                        started,
+                        Some(part),
+                    )?;
+                    if plan["data"]["mappingRequired"] == true {
+                        return Some(plan);
+                    }
+                    let detail = &plan["data"];
+                    if data.is_null() || detail["actions"].as_u64().unwrap_or(0) > 0 {
+                        data = detail.clone();
+                    }
+                    actions += detail["actions"].as_u64().unwrap_or(0);
+                    complete &= plan["success"] == true;
+                    rows.extend(std::mem::take(plan["results"].as_array_mut()?));
+                }
+                data["actions"] = json!(actions);
+                return Some(json!({"success":complete,"data":data,"results":rows}));
+            }
             return g.dispatch(answers, |part, replies| {
                 self.apply_one(
                     replies,
@@ -397,6 +432,14 @@ impl ProjectRestore<'_> {
             data["targetRoot"] = json!(mapping.pairs.get(source)?);
         }
         data["localCount"] = json!(existing.len());
+        if dry {
+            if let Some(c) = choice.filter(|c| c.saved.is_none()) {
+                data["actions"] = json!(0);
+                let mut row = c.report["data"]["projects"][0]["threads"][0].clone();
+                row["decision"] = json!("choiceRequired");
+                return Some(json!({"success":true,"data":data,"results":[row]}));
+            }
+        }
         let mut results = Vec::new();
         let mut actions = Vec::new();
         let expected_head = json!(ObjectRef::seal(&bytes(&selected.catalog).ok()?));

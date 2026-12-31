@@ -671,6 +671,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         }
     }
     let turn_id = Uuid::new_v4().to_string();
+    let mut snapshots = vec![];
     let mut ids = vec![];
     for (i, word) in ["B1", "B1", "A1", "A1", "unrelated", "D1", "B1", "B1", "Z1"]
         .into_iter()
@@ -797,6 +798,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         let head = store.read_ref(&name).unwrap();
         let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
         let snap = version.snapshot.clone();
+        snapshots.push(snap.clone());
         let marker =
             json!({"version":version,"generation":1,"catalog":catalog,"sync":x,"native":native});
         store
@@ -828,7 +830,49 @@ fn same_version(sync: bool, scenario: Scenario) {
     if independent {
         authorize(0);
         authorize(2);
+        let status = |source: Option<usize>| {
+            if !sync || dual || together {
+                return;
+            }
+            let r = a.run(&["status", "--offline"], 0);
+            let data = &r["data"];
+            if let Some(i) = source {
+                assert_eq!(data["remoteScope"], json!({"device":ids[i],"project":x}));
+                assert_eq!(data["remoteVersion"], snapshots[i]);
+                assert_eq!(data["threads"]["total"], 2);
+                assert!(data["threads"]["synced"].is_null());
+                assert_eq!(data["threads"]["unverified"], 2);
+            } else {
+                assert!(data["remoteScope"].is_null() && data["remoteVersion"].is_null())
+            }
+            assert!(super::initial::common_rows(&a).is_empty());
+        };
+        if !sync && !dual {
+            let before = macaron_state(config(&a), false);
+            let missing = a.run(&["restore", "--project", &x, "--dry-run"], 1);
+            assert_eq!(missing["data"]["mappingRequired"], true, "{missing}");
+            let dry = a.run(&[cmd.as_slice(), &["--dry-run"]].concat(), 0);
+            let data = &dry["data"];
+            assert_eq!(data["preview"], true);
+            assert_eq!(data["projects"], 1);
+            assert_eq!(data["threads"], 2);
+            assert_eq!(data["projectId"], x);
+            assert!(data["sourceDevice"].is_string() && data["snapshotId"].is_string());
+            assert_eq!(data["mappings"][root], root);
+            assert_eq!(data["targetRoots"], json!([root]));
+            assert_eq!(data["actions"], 1);
+            assert!(dry.get("confirmations").is_none());
+            assert!(dry["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["threadId"] == thread
+                    && r["decision"] == "choiceRequired"
+                    && r["versions"].as_array().unwrap().len() == 2));
+            assert_eq!(before, macaron_state(config(&a), false));
+        }
         let preview = a.run(&cmd, 1);
+        status(None);
         let prompts = preview["confirmations"]
             .as_array()
             .unwrap_or_else(|| panic!("{preview}"));
@@ -858,6 +902,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         };
         let before = macaron_state(config(&a), false);
         run(&["--confirm", &defer]);
+        status(None);
         assert_eq!(before, macaron_state(config(&a), false));
         let representative = if ids[0] < ids[2] { 0 } else { 2 };
         let r = if together {
@@ -938,6 +983,7 @@ fn same_version(sync: bool, scenario: Scenario) {
             r
         } else {
             assert_eq!(created(), 1);
+            status(Some(representative));
             let r = a.run(&cmd, 1);
             let qs = r["confirmations"].as_array().unwrap();
             let pos = qs
@@ -957,7 +1003,9 @@ fn same_version(sync: bool, scenario: Scenario) {
         let chosen = target(&adopted, &thread);
         assert!(chosen.is_string() && chosen != shared, "{adopted}");
         assert_eq!(created(), 2);
+        status(Some(selected));
         let retry = a.run(&cmd, 1);
+        status(Some(selected));
         assert!(!retry.to_string().contains("\"primary\""));
         let verified = if sync {
             retry

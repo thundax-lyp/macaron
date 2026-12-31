@@ -235,7 +235,7 @@ pub fn preview(
 #[derive(Clone)]
 pub(crate) struct Group {
     pub(crate) parts: Vec<Self>,
-    paused: Vec<String>,
+    pub(crate) paused: Vec<String>,
     pub(crate) thread: Option<String>,
     pub(crate) choice: Option<choice::Choice>,
     policy: Policy,
