@@ -156,7 +156,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 - [归档续写](../../../crates/macaron/tests/sync/initial/archive.rs)在原文端与对端建立共同版本后，对端归档并发布，本机续写。原实现加断言后运行 `cargo test --locked -p macaron --test projects initial::initial_archive_append -- --ignored --exact`，1 项失败，remoteChanged 为 0，预期 1。
 - 修正后按同一逻辑 ID 分别判断两端变化。旧确认被拒绝，再次提示 archiveConfirmation 时尚未确认。独立进程读取 status --offline --json 得到 total 1、localChanged 1、remoteChanged 1、synced 0。重新打开身份库核对完整共同版本记录，与续写后首次确认前一致。随后确认归档和取消归档，续写内容仍在。
 - 初次九项回归 8 通过、1 失败。并行构建期间 sync_increment_before_publish 在启动 CLI 时返回 `Malformed Mach-o file`，未据此判定业务结果。构建结束后在干净的 7855aeb 上从 crates 执行下列命令，退出 0，10 通过、0 失败、149 过滤，692.80 秒。混合样本仍为 100/80/20，补原文后为 100/80/0、未核实 20。
-- 相同源码在提交前执行根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust，均退出 0。默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 通过。测试期间 main 推进至 a6a88c3，未对拟合并版本执行测试。
+- 相同源码在提交前执行根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust，均退出 0。默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 通过。该轮十项未在拟合并树上执行。
 
 ```sh
 cargo test --locked -p macaron --test projects -- --ignored --exact initial::initial_masked_and_revoked initial::initial_roundtrip initial::initial_pairs initial::offline_status --test-threads=2 initial::initial_archive_append initial::initial_archive initial::sync_increment_before_publish initial::sync_title_left initial::sync_title_right initial::status_mixed_coordination
@@ -170,6 +170,15 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 
 - 初次归档确认前总数 1，本机与远端变化各 1，已协调 0。确认后再次观察，本机续写仍计 1，远端归档变化降至 0，已协调仍为 0。观察前后重新读取共同版本记录相等，归档确认只推进归档字段，原发布版本未变。
 - 本机新增另一会话并备份后，对端归档等待确认。观察范围仍为 1，未核实 0、本机变化 0、远端变化 1、已协调 0。共同版本记录不变。原十项断言及 100 条样本结果均与上节一致。
+
+<a id="mnt-02-03-multi"></a>
+
+#### TEST-30 多来源接收不计为协调
+
+2026-12-31，沿用本节 macOS Local CLI 隔离环境。PR #149 拟合并提交 `1db4b57896712a54b4f1d3045ad6569db44b02c9`（main a6a88c3 含 #147，分支 19117f8），crates 树 `4bf965ee960b41defc832df09410a5fc68c89e20`。在本克隆 local-env 下导出该树，保持生产源码不变。仅在导出副本的 crates/macaron/tests/sync/candidates.rs 中为 same_version_sync 增加以下读回。由 crates 执行 `cargo test --locked -p macaron --test projects candidates::same_version_sync -- --ignored --exact --nocapture`，退出 0，1 通过、0 失败、161 过滤。
+
+- 两个获准来源提供同一逻辑会话同版原文。预期只建立一个接收目标，未建立共同版本时不能计入 synced。执行接收前保存本地 identity 目录逐文件内容，接收后及重试后分别用独立 CLI 进程执行 `status --offline --json`，两次 threads 均为 total 1、queryOnly 0、synced null、unverified 1，identity 均与接收前相同。
+- 重试复用原目标，reason 为 received、changed 为 0、baselineAdvanced 为 false。原用例另以创建记录及 thread/read 核对唯一目标。只补证本项与 #147 交叉的多来源分支，不替代单来源专项或正式验收。
 
 ### 限制与未覆盖范围
 
