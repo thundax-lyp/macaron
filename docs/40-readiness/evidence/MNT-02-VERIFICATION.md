@@ -180,6 +180,62 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 - 两个获准来源提供同一逻辑会话同版原文。预期只建立一个接收目标，未建立共同版本时不能计入 synced。执行接收前保存本地 identity 目录逐文件内容，接收后及重试后分别用独立 CLI 进程执行 `status --offline --json`，两次 threads 均为 total 1、queryOnly 0、synced null、unverified 1，identity 均与接收前相同。
 - 重试复用原目标，reason 为 received、changed 为 0、baselineAdvanced 为 false。原用例另以创建记录及 thread/read 核对唯一目标。只补证本项与 #147 交叉的多来源分支，不替代单来源专项或正式验收。
 
+##### 多来源测试增量与脱敏读回
+
+上方 crates 树是追加断言前的输入。基于同一导出副本，仅修改测试，复跑上方命令，退出 0。可从 [#147 合入后的原始用例](https://github.com/thundax-lyp/macaron/blob/a6a88c3d6162b057398e7e3fccfd55b4772ff23c/crates/macaron/tests/sync/candidates.rs#L818-L854) 核对两次 verify 和目标 ID 相等断言。原用例两次检查唯一 created 记录及 thread/read 目标，新增断言分别将接收后、重试后的 [identity 文件名和字节映射](https://github.com/thundax-lyp/macaron/blob/a6a88c3d6162b057398e7e3fccfd55b4772ff23c/crates/macaron/tests/fixtures/offline.rs#L12-L21) 与接收前非空映射比较。只输出对照结果与分类，未记录身份文件内容。
+
+以下为相对 1db4b57 的完整测试增量。在导出根目录应用后以 git hash-object crates/macaron/tests/sync/candidates.rs 对照 index 行右侧的 Git blob SHA。生产代码与其余测试文件均未修改。
+
+```diff
+diff --git a/crates/macaron/tests/sync/candidates.rs b/crates/macaron/tests/sync/candidates.rs
+index 585269cee984fb5edd8b3e3cd2b43f2447d7f2fc..f344891d594bda3d7e9fa306dbc999ad9d08974a 100644
+--- a/crates/macaron/tests/sync/candidates.rs
++++ b/crates/macaron/tests/sync/candidates.rs
+@@ -816,5 +816,19 @@ fn same_version(sync: bool, single: bool) {
+         assert!(!preview.to_string().contains(&ids[4]));
+     }
++    let identity = config(&a).join("identity");
++    let before = files(&identity);
++    assert!(!before.is_empty());
++    let check_counts = |phase: &str| {
++        let status = a.run(&["status","--offline"],0);
++        let counts = &status["data"]["threads"];
++        assert_eq!(counts["total"],1);
++        assert_eq!(counts.get("synced"), Some(&Value::Null));
++        assert_eq!(counts["queryOnly"],0);
++        assert_eq!(counts["unverified"],1);
++        assert!(before == files(&identity));
++        eprintln!("{phase} identity_equal=true counts={counts}");
++    };
+     let result = apply(&permit(), if sync { 1 } else { 0 });
++    if sync { check_counts("receive"); }
+     let id = &result["results"][0]["targetThreadId"];
+     assert!(id.is_string());
+@@ -845,4 +859,7 @@ fn same_version(sync: bool, single: bool) {
+         assert_eq!(retry["results"][0]["targetThreadId"], *id);
+         assert_eq!(retry["data"]["changed"], 0);
++        assert_eq!(retry["data"]["reason"],"received");
++        assert_eq!(retry["data"]["baselineAdvanced"],false);
++        check_counts("retry");
+     } else {
+         assert_eq!(retry["results"][0]["decision"], "verifyExisting");
+@@ -852,4 +869,5 @@ fn same_version(sync: bool, single: bool) {
+     }
+     verify();
++    if sync { eprintln!("unique_target=true same_target=true"); }
+     let mut host = a.start();
+     let (tx, rx) = std::sync::mpsc::channel();
+```
+
+```text
+receive identity_equal=true counts={"conflicts":null,"localChanged":null,"pendingDeletion":null,"queryOnly":0,"remoteChanged":null,"synced":null,"total":1,"unverified":1}
+retry identity_equal=true counts={"conflicts":null,"localChanged":null,"pendingDeletion":null,"queryOnly":0,"remoteChanged":null,"synced":null,"total":1,"unverified":1}
+unique_target=true same_target=true
+test candidates::same_version_sync ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 161 filtered out; finished in 3.26s
+```
+
 ### 限制与未覆盖范围
 
 只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
