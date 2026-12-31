@@ -236,6 +236,8 @@ test candidates::same_version_sync ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 161 filtered out; finished in 3.26s
 ```
 
+2026-12-31，main 合入 #148 后按同一环境复验。以 ab965c77ecb5a8b0740f36d347b03ef830028e65 与 63a404cc5af461aa62bb1dd1e3b560f0573b964a 的拟合并树 091c3701af49505576815497b1e36b819d0b2bd4 为输入，crates 树 2804086e3bac34311d82fdf28d599e8ffdfab6a1。另行导出并应用上述测试增量，核对修改后 blob 仍为 f344891d594bda3d7e9fa306dbc999ad9d08974a。由 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --exact candidates::same_version_sync initial::initial_pairs initial::initial_masked_and_revoked --test-threads=1 --nocapture`，退出 0，3 通过、0 失败、162 过滤。两次身份对照、各项计数和唯一目标均与上方输出一致。同版原文两种顺序及遮盖、撤权回归通过。未在此组合重跑其余专项。
+
 ### 限制与未覆盖范围
 
 只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
