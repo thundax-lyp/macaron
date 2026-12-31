@@ -152,7 +152,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 
 ### Local 双项目移动
 
-CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选择两个不同项目，不能同时指定 --recover-thread。只支持明文 Local。单项目数据会话的权限不扩展到此入口。预演仍按[来源管理与同步预演](#local-来源管理与同步预演)报告待核事项。
+CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选择两个不同项目，不能同时指定 --recover-thread。该选项只接受去重后一个项目，未指定项目、指定多个项目或同时预演均在分派前退出 2。只支持明文 Local。单项目数据会话的权限不扩展到此入口。预演仍按[来源管理与同步预演](#local-来源管理与同步预演)报告待核事项。
 
 - 没有参与协调的来源设备时，A、B 为本机绑定 ID 或 default。先保存原归属。原生端完成移动后核对 data.moves、projectVersions 和原文风险，追加本轮 --confirm ID=original。移动与两个项目内已确认的独立变化一并提交。缺侧、归属不明或仅可查询时暂停。没有移动的新增或修改须走常规发布。重试仅接受同一操作的已发布回执，普通 Backup 与移动 Sync 的回执不可互用。已发布时只返回原批次，未提交且前代可核实时重新确认。
 - 有一个已授权且参与协调的来源时，A、B 为该设备的来源同步 ID。只读复核已完成的移动和已确认的目录映射。多个来源须用 --from 消除歧义。首次确认新映射用 `restore --project A --project B --from DEVICE --map B OLD NEW --json`，按提示核对两侧和本机目标，追加 --confirm ID=restore。多根逐根给出。不得用旧项目的授权代替新映射。

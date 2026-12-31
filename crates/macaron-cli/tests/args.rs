@@ -291,3 +291,27 @@ fn fixed_read_constraints_are_single_use() {
         check(&format!("{cmd} --snapshot s --dataset="), false);
     }
 }
+
+#[test]
+fn sync_recovery_requires_one_project_before_dispatch() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    for (args, expected) in [
+        ("--project p --recover-thread", true),
+        ("--project p --project p --recover-thread", true),
+        ("--project p --project q --recover-thread", false),
+        ("--project p --dry-run --recover-thread", false),
+        ("--recover-thread", false),
+    ] {
+        let line = format!("sync {args} {id}");
+        let mut calls = 0;
+        let code = run(&line.split_whitespace().collect::<Vec<_>>(), |_| {
+            calls += 1;
+            Ok(())
+        });
+        assert_eq!(
+            (code, calls),
+            if expected { (0, 1) } else { (2, 0) },
+            "{line}"
+        );
+    }
+}
