@@ -252,6 +252,15 @@ impl History {
 #[derive(Clone, Copy)]
 pub struct Journal(pub &'static dyn Storage);
 impl Journal {
+    fn open_complete_history(self, path: &Path) -> Result<(Box<dyn Log>, History), Error> {
+        let mut file = (self.0).open(path, true)?;
+        let h = History::read(&mut *file)?;
+        if h.incomplete {
+            return Err(Error::Truncated);
+        }
+        Ok((file, h))
+    }
+
     pub fn create(self, path: &Path) -> Result<(), Error> {
         self.0.create(path, HEADER)
     }
@@ -280,11 +289,7 @@ impl Journal {
         lookup: impl FnOnce(&str) -> Option<Receipt>,
         publish: impl FnOnce(&Intent, &mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
-        let mut file = (self.0).open(path, true)?;
-        let mut h = History::read(&mut *file)?;
-        if h.incomplete {
-            return Err(Error::Truncated);
-        }
+        let (mut file, mut h) = self.open_complete_history(path)?;
         match h.point(i)? {
             Some(Point::GitPrepared(_) | Point::LocalPrepared) => return Err(Error::Unknown),
             Some(Point::Rejected) => return Err(Error::Rejected),
@@ -368,11 +373,7 @@ impl Journal {
         path: &Path,
         verify: impl FnOnce(&[Hash]) -> bool,
     ) -> Result<(), Error> {
-        let mut file = (self.0).open(path, true)?;
-        let mut h = History::read(&mut *file)?;
-        if h.incomplete {
-            return Err(Error::Truncated);
-        }
+        let (mut file, mut h) = self.open_complete_history(path)?;
         let mut attempts = vec![];
         let mut pending = None;
         for (&key, &(identity, point)) in &h.entries {
@@ -404,11 +405,7 @@ impl Journal {
         i: &Intent,
         publish: impl FnOnce(&mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
     ) -> Result<(), Error> {
-        let mut file = (self.0).open(path, true)?;
-        let mut h = History::read(&mut *file)?;
-        if h.incomplete {
-            return Err(Error::Truncated);
-        }
+        let (mut file, mut h) = self.open_complete_history(path)?;
         if h.point(i)?.is_some() || h.entries.values().any(|(_, p)| *p != Point::Failed) {
             return Err(Error::Unknown);
         }
@@ -440,11 +437,7 @@ impl Journal {
         base: Hash,
         publish: impl FnOnce() -> Result<Hash, Failure>,
     ) -> Result<(), Error> {
-        let mut file = (self.0).open(path, true)?;
-        let mut h = History::read(&mut *file)?;
-        if h.incomplete {
-            return Err(Error::Truncated);
-        }
+        let (mut file, mut h) = self.open_complete_history(path)?;
         if h.point(i)?.is_some() {
             return Err(Error::Unknown);
         }
@@ -486,11 +479,7 @@ impl Journal {
     ) -> Result<Recovery, Error> {
         let mut recovery = Recovery::default();
         let ticket = answer.map(|s| Hash::from(Sha256::digest(s.as_bytes())));
-        let mut file = (self.0).open(path, true)?;
-        let mut h = History::read(&mut *file)?;
-        if h.incomplete {
-            return Err(Error::Truncated);
-        }
+        let (mut file, mut h) = self.open_complete_history(path)?;
         let mut seen = std::collections::HashSet::new();
         let mut resolved = vec![];
         for (&key, &(identity, point)) in &h.entries {

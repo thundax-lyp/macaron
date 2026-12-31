@@ -96,6 +96,52 @@ fn through(store: &Local, scope: &Scope<'_>, tip: &VersionRef) -> Option<Vec<Ver
     Some(versions)
 }
 
+fn canonical_events(h: &History, active: &str, id: &str) -> Option<Vec<Value>> {
+    let mut events = h.entries.iter().flatten().cloned().collect::<Vec<_>>();
+    for e in &mut events {
+        if let Some(key) = e.get_mut("threadId") {
+            if *key != active {
+                return None;
+            }
+            *key = json!(id);
+        }
+    }
+    Some(events)
+}
+
+fn verify_local_extension(
+    previous: &[TurnInfo],
+    base: &[Value],
+    turns: &[TurnInfo],
+    events: Vec<Value>,
+    offset: usize,
+    receive: bool,
+) -> Option<()> {
+    let start = if offset == previous.len() {
+        base.len()
+    } else {
+        base.iter()
+            .position(|e| e["turnId"] == previous[offset].id)?
+    };
+    if !turns.starts_with(&previous[offset..])
+        || !events.starts_with(&base[start..])
+        || (receive
+            && (turns.len() != previous.len() - offset || events.len() != base.len() - start))
+    {
+        return None;
+    }
+    if turns.len() > previous.len() - offset {
+        let mut all = previous[..offset].to_vec();
+        all.extend_from_slice(turns);
+        let mut records = base[..start].to_vec();
+        records.extend(events);
+        if !extension(previous, &all, base, &records)? {
+            return None;
+        }
+    }
+    Some(())
+}
+
 impl Increment {
     pub(super) fn plan<T: Native>(
         platform: Platform,
@@ -313,38 +359,8 @@ impl Increment {
         if offset > previous.len() {
             return None;
         }
-        let mut events = h.entries.iter().flatten().cloned().collect::<Vec<_>>();
-        for e in &mut events {
-            if let Some(key) = e.get_mut("threadId") {
-                if *key != active {
-                    return None;
-                }
-                *key = json!(id);
-            }
-        }
-
-        let start = if offset == previous.len() {
-            base.len()
-        } else {
-            base.iter()
-                .position(|e| e["turnId"] == previous[offset].id)?
-        };
-        if !turns.starts_with(&previous[offset..])
-            || !events.starts_with(&base[start..])
-            || (receive
-                && (turns.len() != previous.len() - offset || events.len() != base.len() - start))
-        {
-            return None;
-        }
-        if turns.len() > previous.len() - offset {
-            let mut all = previous[..offset].to_vec();
-            all.extend_from_slice(turns);
-            let mut records = base[..start].to_vec();
-            records.extend(events);
-            if !extension(&previous, &all, &base, &records)? {
-                return None;
-            }
-        }
+        let events = canonical_events(h, &active, id)?;
+        verify_local_extension(&previous, &base, turns, events, offset, receive)?;
         if same_parent && (!base.starts_with(&other) || incoming.len() > previous.len()) {
             return None;
         }

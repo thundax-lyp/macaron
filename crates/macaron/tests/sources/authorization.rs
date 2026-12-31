@@ -2,6 +2,19 @@
 //! Identical assertions on macOS and Linux.
 use super::*;
 use macaron_runtime::sync::sources::Policy;
+fn device_ref<'a>(
+    files: &'a std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    device: &str,
+) -> (&'a PathBuf, &'a Vec<u8>) {
+    files
+        .iter()
+        .find(|(p, v)| {
+            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
+                && String::from_utf8_lossy(v).contains(device)
+        })
+        .unwrap()
+}
+
 pub(super) fn by_thread<'a>(rows: &'a Value, id: &Value) -> &'a Value {
     rows.as_array()
         .unwrap()
@@ -334,13 +347,7 @@ fn multiple_peers() {
     );
     assert!(before == files(&b.store));
     // Failure of a selected branch must not be interpreted as an empty peer.
-    let (path, data) = before
-        .iter()
-        .find(|(p, v)| {
-            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
-                && String::from_utf8_lossy(v).contains(bi)
-        })
-        .unwrap();
+    let (path, data) = device_ref(&before, bi);
     fs::remove_file(path).unwrap();
     let failed = preview(&a, &[], 1);
     assert!(failed["actions"]

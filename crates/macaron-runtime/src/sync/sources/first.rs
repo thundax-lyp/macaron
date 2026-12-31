@@ -1,13 +1,19 @@
-use macaron_core::storage::local::Platform;
-mod metadata;
-// Local project coordination. Every write reopens the authorized Local pair.
+//! Local project coordination. Every write reopens the authorized Local pair.
 use super::*;
-mod increment;
-
-use increment::Increment;
-
-mod readback;
+use macaron_core::storage::local::Platform;
 use macaron_core::sync::fields::{self, title_key};
+
+mod handoff;
+mod increment;
+mod metadata;
+mod projection;
+mod readback;
+mod revalidation;
+
+use handoff::{
+    confirmed_title, handoff_history, returned_digest, same_member, verified_history, ReusedImages,
+};
+use increment::Increment;
 
 pub struct Sync<'a> {
     pub log: crate::journal::Journal,
@@ -80,228 +86,62 @@ fn settled(
     log.reconcile(&journal, &d.receipts, None).ok()?;
     Some(())
 }
-impl Check<'_> {
-    pub(crate) fn existing_image(
-        &self,
-        p: &crate::assets::Position,
-        path: &str,
-    ) -> Option<&ObjectRef> {
-        let (name, blob) = self.images.get(p)?;
-        (name == path).then_some(blob)
-    }
-    pub(crate) fn read_image(
-        &self,
-        platform: Platform,
-        dir: &Path,
-        blob: &ObjectRef,
-        limit: usize,
-    ) -> Option<Vec<u8>> {
-        if blob.length > limit as u64 {
-            return None;
-        }
-        // Selected::read has just checked the live binding and source tip.
-        let bytes = platform
-            .repository(self.policy.root()?, dir)?
-            .get(&blob.key())
-            .ok()?;
-        (ObjectRef::seal(&bytes) == *blob).then_some(bytes)
-    }
-    pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
-        if !self.policy.current(platform, dir)
-            || offline::scope(platform, dir, self.binding["project"]["syncId"].as_str()?)?
-                != self.binding
-        {
-            return None;
-        }
-        let store = platform.repository(self.policy.root()?, dir)?;
-        if let Some((v, s)) = &self.peer {
-            let id = v.device.parse().ok()?;
-            let d = branch(&store, &self.policy, id)?;
-            let c = d.projects.iter().find(|c| c.sync_id == s.sync_id)?;
-            if d.projects.len() != 1
-                || !d.pending_moves.is_empty()
-                || c.versions.last() != self.tip.as_ref()
-                || archived(&store, &self.policy, id, c)?.0 != *v
-                || !self.policy.participates(id)
-            {
-                return None;
-            }
-        }
-        Some(())
-    }
-    pub(crate) fn verify_images(&self, platform: Platform, dir: &Path) -> Option<()> {
-        self.current(platform, dir)?;
-        if self.images.is_empty() {
-            return Some(());
-        }
-        let store = platform.repository(self.policy.root()?, dir)?;
-        let mut verified = BTreeSet::new();
-        for (_, blob) in self.images.values() {
-            if verified.insert((blob.sha256, blob.length))
-                && ObjectRef::seal(&store.get(&blob.key()).ok()?) != *blob
-            {
-                return None;
-            }
-        }
-        Some(())
-    }
-    pub(crate) fn before_receive(&self, platform: Platform, dir: &Path, id: &str) -> Option<()> {
-        self.current(platform, dir)?;
-        let plan = self.increments.get(id)?;
-        plan.unchanged(platform, dir, self.policy.dataset())?;
-        let store = platform.repository(self.policy.root()?, dir)?;
-        let d = own(platform, &store, &self.policy, dir, self.source)??;
-        let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
-        let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
-        (plan.receive && plan.row[2] == json!(v)).then_some(())
-    }
-    pub(crate) fn project<T: Native>(
-        &self,
-        platform: Platform,
-        dir: &Path,
-        client: &T,
-        p: &mut Project,
-    ) -> Option<BTreeMap<String, String>> {
-        self.project_with_map(platform, dir, client, p, &[])
-    }
-    fn project_with_map<T: Native>(
-        &self,
-        platform: Platform,
-        dir: &Path,
-        client: &T,
-        p: &mut Project,
-        map: &[(&str, Option<&str>, &str)],
-    ) -> Option<BTreeMap<String, String>> {
-        self.verify_images(platform, dir)?;
-        let deps = restore::dependencies::Index::load(platform, dir)?;
-        let mut linked = BTreeMap::new();
-        if !self.returned.is_empty() {
-            let current = observed(p)?;
-            for (id, digest) in &self.returned {
-                if current.get(id) != Some(digest) {
-                    return None;
-                }
-            }
-        }
-        if let Some((v, s)) = &self.peer {
-            for m in &s.members {
-                if self.returned.contains_key(&m.thread) || self.deferred.contains(&m.thread) {
-                    continue;
-                }
-                let inc = self.increments.get(&m.thread);
-                if let Some(i) = inc {
-                    i.unchanged(platform, dir, self.policy.dataset())?;
-                    i.prune(client, p)?;
-                    if !i.receive && i.row[4].is_null() {
-                        continue;
-                    }
-                    if i.receive && i.consumed.is_none() && !map.is_empty() {
-                        continue;
-                    }
-                }
-                if !map.is_empty() && !deps.check(self.policy.dataset(), &m.thread)? {
-                    continue;
-                }
-                if p.threads.iter().any(|h| h.metadata["id"] == m.thread) {
-                    return None;
-                }
-                let v = inc
-                    .and_then(|i| i.consumed.as_ref())
-                    .map(|x| &x.0)
-                    .or_else(|| self.prepared.get(&m.thread))
-                    .unwrap_or(v);
-                // A peer may echo our latest publication. Reopen the specific
-                // handoff that created this native target, never the echo.
-                let parent = inc.filter(|i| !i.receive).and_then(Increment::parent);
-                let v = parent.as_ref().unwrap_or(v);
-                let item = restore::Restore {
-                    home: dir.parent()?,
-                    host: self.source,
-                    from_default: true,
-                    map,
-                    replica: restore::Replica {
-                        connection: None,
-                        root: self.policy.root()?,
-                        snapshot: &v.snapshot,
-                        thread: &m.thread,
-                    },
-                };
-                let confirmed = if let Some(row) = self.named.get(&m.thread) {
-                    if increment::read_row(
-                        platform,
-                        dir,
-                        self.policy.dataset(),
-                        row[0].as_str()?,
-                        &m.thread,
-                    )? != *row
-                    {
-                        return None;
-                    }
-                    Some((row[4][1].as_str()?, m.info.name.as_deref()?))
-                } else {
-                    None
-                };
-                let target = restore::chain::project_sync(
-                    platform,
-                    &item,
-                    client,
-                    v,
-                    p,
-                    self.field_targets.get(&m.thread).map(String::as_str),
-                    (inc.is_some(), confirmed),
-                )?;
-                if let Some(i) = inc {
-                    if !i.receive && i.row[4][1] != target {
-                        return None;
-                    }
-                    let incoming = m.info.turns.as_ref()?.len();
-                    let consumed = i.consumed.as_ref().map_or(incoming, |x| x.1);
-                    let projected = p.threads.last_mut()?;
-                    // A later peer append and a local append from the same
-                    // handed prefix form a fork, even before local publication.
-                    if !i.recovery && consumed < incoming && projected.turns.len() > consumed {
-                        return None;
-                    }
-                    i.normalize(projected, consumed)?;
-                }
-                if !deps.check(self.policy.dataset(), &m.thread)?
-                    || !deps.check(self.policy.dataset(), &target)?
-                    || linked.values().any(|t| t == &target)
-                {
-                    return None;
-                }
-                linked.insert(m.thread.clone(), target);
-            }
-        }
-        let mut independent = Project {
-            metadata: p.metadata.clone(),
-            requested_sources: p.requested_sources,
-            threads: vec![],
-        };
-        for mut h in std::mem::take(&mut p.threads) {
-            let id = h.metadata["id"].as_str()?;
-            if linked.contains_key(id) {
-                p.threads.push(h);
-                continue;
-            }
-            if deps.check(self.policy.dataset(), id)? {
-                return None;
-            }
-            for t in &mut h.turns {
-                t.as_object_mut()?.remove("macaronInherited");
-            }
-            independent.threads.push(h)
-        }
-        if !attachments(client, &independent)?.is_empty() {
-            return None;
-        }
-        p.threads.extend(independent.threads);
-        Some(linked)
-    }
+
+fn matches_inherited_prefix(
+    tip: &VersionRef,
+    id: &str,
+    turns: &[crate::session::TurnInfo],
+    incoming: &[crate::session::TurnInfo],
+    local: &[Value],
+    remote: &[Value],
+) -> bool {
+    // An unchanged prefix is valid here. Only an indeterminate extension fails.
+    increment::extension(turns, incoming, local, remote).is_some()
+        && turns.iter().zip(incoming).all(|(t, u)| {
+            u.inherited.as_ref().is_some_and(|o| {
+                o.dataset == tip.dataset
+                    && o.device == tip.device
+                    && o.snapshot == tip.snapshot
+                    && o.thread == id
+                    && o.turn == t.id
+            })
+        })
 }
+
+fn absent_from_prior_versions(
+    store: &Local,
+    catalog: &Catalog,
+    policy: &Policy,
+    first_local: &BTreeSet<String>,
+) -> Option<bool> {
+    let scope = catalog.scope(policy.dataset(), policy.own);
+    for version in catalog.versions.iter().rev().skip(1) {
+        let prior = load(store, &scope, version).ok()?;
+        if prior.skipped != 0
+            || prior
+                .members
+                .iter()
+                .any(|m| first_local.contains(&m.thread))
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 fn pause(reason: &str) -> Value {
     json!({"success":false,"error":"首次同步暂停，请逐项核对来源、映射和历史。","data":{"reason":reason,"baselineAdvanced":false,"published":false}})
 }
+impl Policy {
+    fn checked_sync_root(&self, platform: Platform, dir: &Path, source: &Path) -> Option<&Path> {
+        let root = self.root()?;
+        if (platform.files.overlap)(root, source) || (platform.files.overlap)(dir, source) {
+            return None;
+        }
+        Some(root)
+    }
+}
+
 impl Sync<'_> {
     pub fn execute<T: Native>(
         &self,
@@ -333,12 +173,7 @@ impl Sync<'_> {
             }
             let guard = (platform.files.lock)(&dir).ok()?;
             let policy = Policy::load(platform, &dir)?;
-            let root = policy.root()?;
-            if (platform.files.overlap)(root, self.source)
-                || (platform.files.overlap)(&dir, self.source)
-            {
-                return None;
-            }
+            let root = policy.checked_sync_root(platform, &dir, self.source)?;
             let repo = (platform.files.lock)(root).ok()?;
             let store = platform.repository(root, &dir)?;
             let selected = resolve(&policy, &store, self.from)?;
@@ -419,12 +254,7 @@ impl Sync<'_> {
         let home = (platform.files.lock)(self.home).ok()?;
         let config = (platform.files.lock)(&dir).ok()?;
         let policy = Policy::load(platform, &dir)?;
-        let root = policy.root()?;
-        if (platform.files.overlap)(root, self.source)
-            || (platform.files.overlap)(&dir, self.source)
-        {
-            return None;
-        }
+        let root = policy.checked_sync_root(platform, &dir, self.source)?;
         let repo = (platform.files.lock)(root).ok()?;
         let store = platform.repository(root, &dir)?;
         let bindings = Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
@@ -756,42 +586,23 @@ impl Sync<'_> {
                 }
                 if remote.members.iter().any(|x| x.thread == *id) {
                     let incoming = increment::member_turns(remote, id)?;
-                    if increment::extension(
+                    if !matches_inherited_prefix(
+                        tip,
+                        id,
                         turns,
                         incoming,
                         &increment::original(&store, local, id)?,
                         &increment::original(&store, remote, id)?,
-                    )
-                    .is_none()
-                        || turns.iter().zip(incoming).any(|(t, u)| {
-                            !u.inherited.as_ref().is_some_and(|o| {
-                                o.dataset == tip.dataset
-                                    && o.device == tip.device
-                                    && o.snapshot == tip.snapshot
-                                    && o.thread == *id
-                                    && o.turn == t.id
-                            })
-                        })
-                    {
+                    ) {
                         return Some(pause("noCommonVersion"));
                     }
                 }
                 first_local.insert(id.clone());
             }
-            if !first_local.is_empty() {
-                let catalog = old?;
-                let scope = catalog.scope(policy.dataset(), policy.own);
-                for version in catalog.versions.iter().rev().skip(1) {
-                    let prior = load(&store, &scope, version).ok()?;
-                    if prior.skipped != 0
-                        || prior
-                            .members
-                            .iter()
-                            .any(|m| first_local.contains(&m.thread))
-                    {
-                        return Some(pause("noCommonVersion"));
-                    }
-                }
+            if !first_local.is_empty()
+                && !absent_from_prior_versions(&store, old?, &policy, &first_local)?
+            {
+                return Some(pause("noCommonVersion"));
             }
         }
         if !unverified.is_subset(&first_local) {
@@ -1090,152 +901,6 @@ impl Sync<'_> {
     }
 }
 
-// The peer may already have acknowledged our pending title before we next sync.
-fn confirmed_title(row: &Value, local: &Snapshot, peer: &Member, version: &VersionRef) -> bool {
-    peer.info.name.is_some()
-        && (row[8] == json!([title_key(&peer.info.name), null])
-            || row[8][1]["device"] == version.device)
-        && local.members.iter().any(|m| {
-            m.thread == peer.thread && m.info.name == peer.info.name && row[3] == json!(m.business)
-        })
-}
-// Only the checked name may differ from the handoff. Preserve every other
-// field and compare both original and inline renditions as before.
-fn handoff_history(
-    platform: Platform,
-    store: &Local,
-    snap: &Snapshot,
-    peer: &Member,
-    confirmed: bool,
-) -> Option<VerifiedHistory> {
-    let mut info = snap
-        .members
-        .iter()
-        .find(|m| m.thread == peer.thread)?
-        .info
-        .clone();
-    if confirmed {
-        info.name = peer.info.name.clone();
-    }
-    verified_history(platform, store, snap, &peer.thread, Some(&info))
-}
-// A peer may have republished our exact original alongside its own sessions.
-fn returned_digest(
-    platform: Platform,
-    store: &Local,
-    catalog: &Catalog,
-    peer: &Member,
-    remote: &Snapshot,
-    prior: &Snapshot,
-    confirmed: bool,
-) -> Option<VerifiedHistory> {
-    let thread = &peer.thread;
-    let mut info = peer.info.clone();
-    let turns = info.turns.as_mut()?;
-    if turns.is_empty() {
-        return None;
-    }
-    let snapshot = &turns.first()?.inherited.as_ref()?.snapshot;
-
-    let version = catalog.versions.iter().find(|v| &v.snapshot == snapshot)?;
-    for t in turns {
-        let origin = t.inherited.take()?;
-        if origin.dataset != version.dataset
-            || origin.device != version.device
-            || origin.snapshot != version.snapshot
-            || origin.thread != *thread
-            || origin.turn != t.id
-        {
-            return None;
-        }
-    }
-
-    let echoed = verified_history(platform, store, remote, thread, Some(&info))?;
-    let local = verified_history(platform, store, prior, thread, None)?;
-    if !echoed.images.is_empty() || local.inline != echoed.inline {
-        return None;
-    }
-    let original = load(
-        store,
-        &catalog.scope(&version.dataset, version.device.parse().ok()?),
-        version,
-    )
-    .ok()?;
-    let source = handoff_history(platform, store, &original, peer, confirmed)?;
-    (source.native == local.native && source.inline == local.inline).then_some(local)
-}
-
-type ReusedImages = std::collections::HashMap<crate::assets::Position, (String, ObjectRef)>;
-struct VerifiedHistory {
-    native: [u8; 32],
-    inline: [u8; 32],
-    images: ReusedImages,
-}
-
-// Compare the same rendition that restore prepends. A local locator is only
-// an occurrence identifier. It must never be opened as a new upload.
-fn verified_history(
-    platform: Platform,
-    store: &Local,
-    snap: &Snapshot,
-    thread: &str,
-    info: Option<&ThreadInfo>,
-) -> Option<VerifiedHistory> {
-    let member = snap.members.iter().find(|m| m.thread == thread)?;
-    let mut normalized = info.unwrap_or(&member.info).clone();
-    normalized.archived?;
-    normalized.archived = None;
-    let info = &normalized;
-    let copy =
-        crate::redaction::reopen(store, &member.receipt, &source(thread, &snap.snapshot)).ok()?;
-    let records = copy.native_candidate().ok()?;
-    let native = signature(info, records.iter().map(|r| &r.event).collect())?;
-    let mut grants = match member.original.as_ref()?.verified_media(records)? {
-        MediaIndex::Absent => [].iter(),
-        MediaIndex::V1(index) => index.iter(),
-    };
-    let mut images = ReusedImages::new();
-    let mut events = Vec::new();
-    for record in records {
-        let mut event = record.event.clone();
-        for slot in 0..record.assets.len() {
-            let grant = &grants.next()?.0;
-            let expected = grant.expected();
-            let pos = &expected.position;
-            if expected.missing || pos.thread != thread {
-                return None;
-            }
-            let bytes = crate::media::read(platform, store, record, slot, grant).ok()?;
-            let url = crate::media_restore::convert(platform, &bytes, false).ok()?;
-            match pos.kind {
-                crate::assets::Kind::LocalImage => {
-                    let name = record.event["item"].pointer(&pos.pointer)?.as_str()?;
-                    if images
-                        .insert(pos.clone(), (name.into(), expected.blob.clone()))
-                        .is_some()
-                    {
-                        return None;
-                    }
-                    *event["item"].pointer_mut(pos.pointer.strip_suffix("/path")?)? =
-                        json!({"type":"image","url":url});
-                }
-                crate::assets::Kind::Inline
-                    if event["item"].pointer(&pos.pointer)?.as_str()? == url => {}
-                _ => return None,
-            }
-        }
-        events.push(event);
-    }
-    if grants.next().is_some() {
-        return None;
-    }
-    Some(VerifiedHistory {
-        native,
-        inline: signature(info, events.iter().collect())?,
-        images,
-    })
-}
-
 fn baseline(platform: Platform, dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
     let key = crate::identity::Device::open(platform.open(dir.join("identity")).ok()?)
         .ok()?
@@ -1246,150 +911,6 @@ fn baseline(platform: Platform, dir: &Path, dataset: &str, sync: &str, id: &str)
         "{key}:{:x}",
         Sha256::digest(bytes(&(sync, id)).ok()?)
     ))
-}
-
-impl Plan<'_> {
-    // A preview may explain a prepared zero-turn target only after checking
-    // both published versions, our own baseline, and the native handoff.
-    pub(super) fn projected<T: Native>(
-        &self,
-        dir: &Path,
-        host: &Path,
-        sync: &str,
-        client: &T,
-        p: &mut Project,
-        versions: &mut BTreeMap<String, Vec<Seen>>,
-    ) -> Option<BTreeSet<String>> {
-        let platform = self.platform;
-        let mut mapped = BTreeSet::new();
-        let Some(c) = self
-            .branches
-            .get(&self.policy.own)
-            .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync))
-        else {
-            return Some(mapped);
-        };
-        let identity = platform.open(dir.join("identity")).ok()?;
-        let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
-        for (id, owner) in &self.prior {
-            if owner != sync
-                || !self
-                    .dependencies
-                    .as_ref()?
-                    .check(self.policy.dataset(), id)
-                    .unwrap_or(false)
-            {
-                continue;
-            }
-            let name = baseline(platform, dir, self.policy.dataset(), sync, id)?;
-            let head = match identity.read_ref(&name) {
-                Err(Storage::Missing) => continue,
-                r => r.ok()?,
-            };
-            let raw = identity.get(&head.object).ok()?;
-            let row: Value = decode(&raw).ok()?;
-            if ObjectRef::seal(&raw).key() != head.object || row[0] != sync || row[1] != *id {
-                return None;
-            }
-            if row[2] != json!(version) || row[4].is_null() {
-                continue;
-            }
-            let peer: VersionRef = serde_json::from_value(row[4][0].clone()).ok()?;
-            let device = peer.device.parse().ok()?;
-            let Some(d) = self.branches.get(&device) else {
-                continue;
-            };
-            let Some(owner) = d.owners.get(id) else {
-                continue;
-            };
-            if d.unknown_owner || d.pending_moves.values().any(|old| old.contains(owner)) {
-                continue;
-            }
-            let source = d.projects.iter().find(|c| c.sync_id == *owner)?;
-            if archived(self.store, self.policy, device, source)?.0 != peer {
-                continue;
-            }
-            let item = restore::Restore {
-                home: dir.parent()?,
-                host,
-                from_default: true,
-                map: &[],
-                replica: restore::Replica {
-                    connection: None,
-                    root: self.policy.root()?,
-                    snapshot: &peer.snapshot,
-                    thread: id,
-                },
-            };
-            if p.threads.iter().any(|h| h.metadata["id"] == *id) {
-                return None;
-            }
-            let target = restore::chain::project_member(platform, &item, client, &peer, p, None)?;
-            if row[4][1] != target {
-                return None;
-            }
-            mapped.insert(id.clone());
-        }
-        // The source may never have restored from the receiver. Require
-        // proof of the exact local publication for each returned member.
-        for (&device, d) in &self.branches {
-            if device == self.policy.own {
-                continue;
-            }
-            for source in &d.projects {
-                if source.sync_id == sync
-                    || d.pending_moves
-                        .values()
-                        .any(|old| old.contains(&source.sync_id))
-                    || !versions
-                        .keys()
-                        .any(|id| d.owners.get(id) == Some(&source.sync_id))
-                {
-                    continue;
-                }
-                let Some((_, remote)) = archived(self.store, self.policy, device, source) else {
-                    continue;
-                };
-                if remote.skipped != 0 || remote.project.archived == Some(true) {
-                    continue;
-                }
-                for member in &remote.members {
-                    let Some(seen) = versions.get_mut(&member.thread) else {
-                        continue;
-                    };
-                    if returned_digest(platform, self.store, c, member, &remote, &prior, false)
-                        .is_some()
-                    {
-                        // Preview compares the original rendition with the peer's actual archive flag.
-                        let original = prior.members.iter().find(|m| m.thread == member.thread)?;
-                        let mut info = original.info.clone();
-                        info.archived = member.info.archived;
-                        let copy = crate::redaction::reopen(
-                            self.store,
-                            &original.receipt,
-                            &self::source(&original.thread, &prior.snapshot),
-                        )
-                        .ok()?;
-                        let digest = signature(
-                            &info,
-                            copy.native_candidate()
-                                .ok()?
-                                .iter()
-                                .map(|r| &r.event)
-                                .collect(),
-                        )?;
-                        seen.push(Seen {
-                            id: device,
-                            masked: false,
-                            digest: Some(digest),
-                            snapshot: remote.snapshot.clone(),
-                        });
-                    }
-                }
-            }
-        }
-        Some(mapped)
-    }
 }
 
 fn archive_signature(data: &Project, id: &str) -> Option<[u8; 32]> {
@@ -1422,60 +943,6 @@ fn archive_only(before: &Project, after: &Project, id: &str, value: bool) -> boo
                 }
             })
         })
-}
-
-// Backup includes project coverage in the business tag. A sibling addition
-// can change that tag without changing this thread. Verify the entire span.
-fn same_member(
-    platform: Platform,
-    store: &Local,
-    c: &Catalog,
-    row: &Value,
-    v: &VersionRef,
-    s: &Snapshot,
-) -> Option<()> {
-    let id = row[1].as_str()?;
-    let member = s.members.iter().find(|m| m.thread == id)?;
-    let from = c.versions.iter().position(|prev| row[2] == json!(prev))?;
-    let to = c.versions.iter().position(|last| last == v)?;
-    let scope = c.scope(&v.dataset, v.device.parse().ok()?);
-    let latest = verified_history(platform, store, s, id, None)?;
-    // A field-only save pins the last local publication checked before the
-    // native write. Its prefix was verified on that write. Every later backup
-    // must carry the confirmed value, including all intermediate versions.
-    let checked = if row[5][3].is_null() {
-        None
-    } else {
-        let at = c
-            .versions
-            .iter()
-            .position(|entry| json!(entry) == row[5][3])?;
-        if !(from..=to).contains(&at)
-            || !row[5][2].is_null()
-            || (at < to && member.info.archived? != row[5][1].as_bool()?)
-        {
-            return None;
-        }
-        Some(at)
-    };
-    for (index, previous) in c.versions.get(from..to)?.iter().enumerate() {
-        let snap = load(store, &scope, previous).ok()?;
-        let old = snap.members.iter().find(|m| m.thread == id)?;
-        if checked.is_none_or(|at| from + index > at) && old.info.archived != member.info.archived {
-            return None;
-        }
-        let history = verified_history(platform, store, &snap, id, None)?;
-        if snap.skipped != 0
-            || snap.project.archived == Some(true)
-            || (row[2] == json!(previous) && row[3] != json!(old.business))
-            || history.native != latest.native
-            || history.inline != latest.inline
-            || old.original.as_ref()?.cwd != member.original.as_ref()?.cwd
-        {
-            return None;
-        }
-    }
-    Some(())
 }
 
 struct Field {

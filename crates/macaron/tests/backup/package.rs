@@ -53,12 +53,7 @@ fn members(m: &Machine, p: &Value) -> std::collections::BTreeMap<String, Value> 
 #[ignore = "isolated Codex 0.180.0 and loopback Responses"]
 fn single_pack_versions() {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
     let parent = start(&a, &mut s, &project);
     let image = a.root.join("shared.png");
@@ -71,13 +66,7 @@ fn single_pack_versions() {
         "turn/start",
         json!({"threadId":parent,"input":[{"type":"text","text":"PREFIX_SEL"},{"type":"localImage","path":image}]}),
     );
-    loop {
-        let e = s.receive().unwrap();
-        if e["method"] == "turn/completed" {
-            assert_eq!(e["params"]["turn"]["status"], "completed");
-            break;
-        }
-    }
+    wait_turn(&mut s, &parent);
     let id = rpc(
         &mut s,
         22,
@@ -397,12 +386,7 @@ fn single_pack_versions() {
 #[test]
 #[ignore = "isolated Codex 0.180.0 and loopback Responses"]
 fn single_pack_mask() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
     let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
     drop(other);
@@ -467,12 +451,7 @@ fn single_pack_mask() {
 #[test]
 fn single_pack_legacy() {
     use macaron_runtime::{portable::Context, restore::single::inspect};
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let home = tmp.0.join("home");
     let host = tmp.0.join("host");
     private_dir(&home);
@@ -518,12 +497,7 @@ fn single_pack_legacy() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn representation_title() {
     for first in [true, false] {
-        let tmp = Temp(
-            env::temp_dir()
-                .canonicalize()
-                .unwrap()
-                .join(Uuid::new_v4().to_string()),
-        );
+        let tmp = Temp::canonical();
         let (a, mut s, p, sync) = Machine::new(&tmp.0.join("a"));
         let (b, t, dest, _) = Machine::new(&tmp.0.join("b"));
         drop(t);
@@ -672,12 +646,7 @@ fn representation_title() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn representation_inherited_mask() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, p, sync) = Machine::new(&tmp.0.join("a"));
     let parent = start(&a, &mut s, &p);
     turn(&mut s, 21, &parent, "INHERITED password=REPEATED");

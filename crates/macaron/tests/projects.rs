@@ -59,6 +59,16 @@ use std::path::PathBuf;
 mod official;
 use official::*;
 
+fn initialize_probe(s: &mut StdioServer) {
+    rpc(
+        s,
+        0,
+        "initialize",
+        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
+    );
+    s.send(json!({"method":"initialized"})).unwrap();
+}
+
 #[test]
 #[ignore = "set LA03_CODEX to an absolute official binary >= 0.179"]
 fn official_projects() {
@@ -78,13 +88,7 @@ fn verify_path(mode: u32) {
     let home = base.join("home");
     private_dir(&home);
     let mut s = StdioServer::spawn(&program, &home).unwrap();
-    rpc(
-        &mut s,
-        0,
-        "initialize",
-        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
-    );
-    s.send(json!({"method":"initialized"})).unwrap();
+    initialize_probe(&mut s);
     // A non-executable file must not shadow the usable Codex later in PATH.
     fs::write(base.join("codex"), b"not executable").unwrap();
     #[cfg(windows)]
@@ -249,13 +253,7 @@ fn binding_sample() -> BindingSample {
         private_dir(path);
     }
     let mut s = StdioServer::spawn(&program, &source).unwrap();
-    rpc(
-        &mut s,
-        0,
-        "initialize",
-        json!({"clientInfo":{"name":"probe","version":"1.0.0"},"capabilities":{"experimentalApi":true}}),
-    );
-    s.send(json!({"method":"initialized"})).unwrap();
+    initialize_probe(&mut s);
     for (n, path) in roots.iter().enumerate() {
         fs::write(path.join("marker"), [n as u8]).unwrap();
         rpc(
@@ -444,13 +442,7 @@ fn bind_local() {
             "turn/start",
             json!({"threadId":tid,"input":[{"type":"text","text":"LA05_CANARY password=SYNTHETIC"}]}),
         );
-        loop {
-            let event = s.receive().unwrap();
-            if event["method"] == "turn/completed" && event["params"]["threadId"] == *tid {
-                assert_eq!(event["params"]["turn"]["status"], "completed");
-                break;
-            }
-        }
+        wait_turn(&mut s, tid);
         let check = rpc(
             &mut s,
             102 + n as u64 * 10,
@@ -604,13 +596,7 @@ fn bind_local() {
                 "turn/start",
                 json!({"threadId":tid,"input":[{"type":"text","text":"media"},{"type":"localImage","path":picture}]}),
             );
-            loop {
-                let event = s.receive().unwrap();
-                if event["method"] == "turn/completed" && event["params"]["threadId"] == tid {
-                    assert_eq!(event["params"]["turn"]["status"], "completed");
-                    break;
-                }
-            }
+            wait_turn(&mut s, &tid);
         },
     );
     drop(s);

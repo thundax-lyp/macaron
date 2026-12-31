@@ -267,3 +267,177 @@ impl Restore<'_> {
         }))
     }
 }
+
+// Independently reopen inputs including the ancestor. OriginTurn is only a locator.
+fn comparable(v: &Verified) -> Option<Vec<String>> {
+    let records = v.data.native_candidate().ok()?;
+    v.member.original.as_ref()?.verified_media(records)?;
+    if v.member.masked != 0 || !v.data.degraded().is_empty() {
+        return None;
+    }
+    // The original seal was checked above. Only normalize the native ID and
+    // the inheritance locator, which Fork validates independently.
+    let mut result = vec![];
+    groups(v, |turn, records| {
+        let mut t = turn.clone();
+        t.inherited = None;
+        let mut group = json!(records);
+        for record in group.as_array_mut()? {
+            if let Some(id) = record["event"].get_mut("threadId") {
+                if *id != v.member.thread {
+                    return None;
+                }
+                *id = Value::Null;
+            }
+        }
+        result.push(digest(json!([t, group])));
+        Some(())
+    })?;
+    (!result.is_empty()).then_some(result)
+}
+
+pub(in crate::restore) struct Fork<'a> {
+    pub ancestor: &'a Verified,
+    pub main: &'a Verified,
+    pub incoming: &'a Verified,
+}
+
+impl Fork<'_> {
+    fn proof(&self) -> Option<Value> {
+        let base = self.ancestor;
+        let version = &base.proof.version;
+        let prefix = comparable(base)?;
+        let turns = base.member.info.turns.as_ref()?;
+        let check = |v: &Verified| {
+            let src = &v.proof.version;
+            let same = src.device == version.device
+                && src.dataset == version.dataset
+                && v.member.thread == base.member.thread;
+            if same
+                && (v.proof.generation <= base.proof.generation
+                    || v.proof.sync != base.proof.sync
+                    || v.proof.native != base.proof.native)
+            {
+                return None;
+            }
+            let hashes = comparable(v)?;
+            if !hashes.starts_with(&prefix) || hashes.len() <= prefix.len() {
+                return None;
+            }
+            let all = v.member.info.turns.as_ref()?;
+            for (t, old) in all.iter().zip(turns) {
+                let expected = if same {
+                    old.inherited.clone()
+                } else {
+                    Some(old.inherited.clone().unwrap_or_else(|| OriginTurn {
+                        dataset: version.dataset.clone(),
+                        device: version.device.clone(),
+                        snapshot: version.snapshot.clone(),
+                        thread: base.member.thread.clone(),
+                        turn: old.id.clone(),
+                    }))
+                };
+                if t.inherited != expected {
+                    return None;
+                }
+            }
+            if all[prefix.len()..].iter().any(|t| t.inherited.is_some()) {
+                return None;
+            }
+            Some(hashes)
+        };
+        let left = check(self.main)?;
+        let right = check(self.incoming)?;
+        if self.main.member.thread == self.incoming.member.thread
+            && self.main.proof.version.device == self.incoming.proof.version.device
+            && self.main.proof.version.dataset == self.incoming.proof.version.dataset
+        {
+            return None;
+        }
+        if relation(prefix.len(), &left, &right)? != Decision::KeepLocalAndRemoteSide {
+            return None;
+        }
+        // A transitive locator alone cannot authenticate an earlier logical owner.
+        if turns.iter().any(|t| t.inherited.is_some()) {
+            return None;
+        }
+        let logical = &base.member.thread;
+        Some(json!({"logical":logical,"main":self.main.member.thread,
+            "ancestor":digest(json!([base.proof,base.member.thread,prefix]))}))
+    }
+}
+
+impl Route {
+    // Caller holds the Restore locks and rechecks both selection and main
+    // before and after this operation. Never create a native attachment here.
+    pub(in crate::restore) fn preserve(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        fork: &Fork<'_>,
+        association: &Value,
+        cross: &str,
+        (source, root): (&Local, &Path),
+    ) -> Option<Value> {
+        let v = fork.incoming;
+        let ver = &v.proof.version;
+        let thread = &v.member.thread;
+        if association[0] != json!(v.proof)
+            || association[4] != *thread
+            || self.base != series(&ver.dataset, thread)
+        {
+            return None;
+        }
+        if !self.peer.is_null() || self.reverse {
+            return None;
+        }
+        let mut side = fork.proof()?;
+        let hashes = history(v)?;
+        for prior in &self.sides {
+            let old = &prior["side"];
+            if old["logical"] != side["logical"]
+                || old["main"] != side["main"]
+                || old["ancestor"] != side["ancestor"]
+            {
+                return None;
+            }
+            if prior["association"] != *association {
+                let before = prior["turnHashes"].as_array()?;
+                let after = hashes.as_array()?;
+                let generation = prior["association"][0]["generation"].as_u64()?;
+                let order = generation.cmp(&(v.proof.generation as u64));
+                if order.is_eq() || before != after {
+                    strict(before, after, order)?;
+                }
+            } else {
+                return (prior["cross"] == cross
+                    && prior["turnHashes"] == hashes
+                    && prior["replica"] == json!(root)
+                    && prior["selection"] == v.selection)
+                    .then(|| prior.clone());
+            }
+        }
+        let objects = single::closure(source, &v.project, &v.member, &v.data)?;
+        let manifest = receive(platform, dir, v, &objects)?;
+        side["slot"] = json!(self.received);
+        side["manifest"] = json!(ObjectRef::seal(&manifest));
+        let saved = json!({"selection":v.selection,"replica":root,"v":2,"registered":true,"received":true,"side":side,
+            "turnHashes":hashes,"association":association,"cross":cross});
+        let key = association_key(ver, thread);
+        let path = dir.join(format!("restore-{key}"));
+        (platform.files.absent)(&path).ok()?.then_some(())?;
+        persist(
+            platform,
+            &path.with_extension("scope"),
+            &json!([ver, thread]),
+        )?;
+        self.reserve(platform, &path, &saved, Some(manifest))?;
+        verify_received(
+            &archive(platform, dir, false)?,
+            &self.slot(self.received),
+            association,
+            &hashes,
+        )?;
+        Some(saved)
+    }
+}

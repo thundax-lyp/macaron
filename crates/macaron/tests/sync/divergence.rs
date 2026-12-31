@@ -7,13 +7,7 @@ fn exchange_preserves_local_main() {
     let (a, mut host, ap, sa) = Machine::new(&temp.0.join("a"));
     let ta = scope::add(&mut host, 10, &a.root, &ap);
     drop(host);
-    let publish = |m: &Machine, sync: &str| {
-        m.confirm(
-            &["backup", "--project", sync, "--redaction", "original"],
-            "original",
-        )["data"]["snapshotId"]
-            .clone()
-    };
+
     let base = publish(&a, &sa);
     let (b, host, bp, _) = Machine::new(&temp.0.join("b"));
     drop(host);
@@ -23,10 +17,7 @@ fn exchange_preserves_local_main() {
         "bind",
     )["data"]["syncId"]
         .clone();
-    let authorize = |m: &Machine, other: &Machine| {
-        let device = other.run(&["device", "list"], 0)["data"]["device"].clone();
-        m.confirm(&["setup", "--authorize-device", text(&device)], "save");
-    };
+
     authorize(&b, &a);
     let external = temp.0.join("external");
     private_dir(&external);
@@ -87,17 +78,7 @@ fn exchange_preserves_local_main() {
     };
     let initial = restore(&b, &a, &sa, &base, &ta);
     let tb = initial["targetThreadId"].clone();
-    let append = |m: &Machine, p: &Value, t: &Value, msg: &str| {
-        let mut s = m.start();
-        let r = rpc(
-            &mut s,
-            2,
-            "thread/resume",
-            json!({"threadId":t,"cwd":m.root,"projectId":p,"modelProvider":"fixture"}),
-        );
-        assert_eq!(r["thread"]["id"], *t);
-        turn(&mut s, 3, t, msg);
-    };
+
     append(&b, &bp, &tb, "SIDE_B1");
     let b1 = publish(&b, text(&sb));
 
@@ -651,11 +632,40 @@ fn exchange_preserves_local_main() {
         let turns = read["thread"]["turns"].to_string();
         assert!(turns.contains(expected) && !turns.contains(other));
     }
-    let (a, mut host, ap, sa) = Machine::new(&temp.0.join("archived"));
+    check_archived_side(&temp.0, &external);
+}
+
+fn publish(m: &Machine, sync: &str) -> Value {
+    m.confirm(
+        &["backup", "--project", sync, "--redaction", "original"],
+        "original",
+    )["data"]["snapshotId"]
+        .clone()
+}
+
+fn authorize(m: &Machine, other: &Machine) {
+    let device = other.run(&["device", "list"], 0)["data"]["device"].clone();
+    m.confirm(&["setup", "--authorize-device", text(&device)], "save");
+}
+
+fn append(m: &Machine, p: &Value, t: &Value, msg: &str) {
+    let mut s = m.start();
+    let r = rpc(
+        &mut s,
+        2,
+        "thread/resume",
+        json!({"threadId":t,"cwd":m.root,"projectId":p,"modelProvider":"fixture"}),
+    );
+    assert_eq!(r["thread"]["id"], *t);
+    turn(&mut s, 3, t, msg);
+}
+
+fn check_archived_side(root: &Path, external: &Path) {
+    let (a, mut host, ap, sa) = Machine::new(&root.join("archived"));
     let ta = scope::add(&mut host, 10, &a.root, &ap);
     drop(host);
     let a1 = publish(&a, &sa);
-    let (d, host, dp, _) = Machine::new(&temp.0.join("d"));
+    let (d, host, dp, _) = Machine::new(&root.join("d"));
     drop(host);
     d.configure(&a.store);
     d.confirm(
@@ -663,7 +673,7 @@ fn exchange_preserves_local_main() {
         "bind",
     );
     authorize(&d, &a);
-    let (e, host, ep, _) = Machine::new(&temp.0.join("e"));
+    let (e, host, ep, _) = Machine::new(&root.join("e"));
     drop(host);
     e.configure(&a.store);
     let se = e.confirm(
@@ -749,7 +759,7 @@ fn exchange_preserves_local_main() {
     assert_eq!(t["thread"]["id"], *target);
     assert_eq!(t["thread"]["projectId"], dp);
     assert_eq!(t["thread"]["turns"], json!([]));
-    private_dir(&external);
+    private_dir(external);
     for (path, bytes) in files(&a.store) {
         let copy = external.join(path.file_name().unwrap());
         fs::write(&copy, bytes).unwrap();
@@ -763,7 +773,7 @@ fn exchange_preserves_local_main() {
             macaron_state(e.home.join(".macaron"), false),
             e.host_threads(),
             files(&a.store),
-            files(&external),
+            files(external),
         )
     };
     let before = state();
@@ -778,7 +788,7 @@ fn exchange_preserves_local_main() {
     let done = e.run(&[included.as_slice(), &answers].concat(), 0);
     assert_eq!(done["data"]["targetThreadId"], te);
     assert_eq!(done["data"]["logicalThreadId"], ta);
-    fs::remove_dir_all(&external).unwrap();
+    fs::remove_dir_all(external).unwrap();
     let side = e
         .run(
             &[

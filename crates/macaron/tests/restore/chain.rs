@@ -12,13 +12,76 @@ fn trusted_git_restore_chain() {
     run_restore_chain(true);
 }
 
-fn run_restore_chain(git: bool) {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
+fn check_budget_rejections(
+    to: &Machine,
+    args: &[&str],
+    yes: &str,
+    model: &str,
+) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let budget = to.home.join(".macaron/context-budget.json");
+    let raw = fs::read(&budget).unwrap();
+    let old = files_for_intent(&to.home);
+    to.budget_gate(|| to.run(&[args, &["--confirm", yes]].concat(), 1));
+    let cfg = to.host.join("config.toml");
+    let initial = fs::read_to_string(&cfg).unwrap();
+    for missing in [
+        initial.replace("model_context_window = 1000000\n", ""),
+        initial.replace("fixture-model", "other-model"),
+    ] {
+        fs::write(&cfg, missing).unwrap();
+        let denied = to.run(&[args, &["--confirm", yes]].concat(), 1);
+        assert!(text(&denied["error"]).contains("容量"));
+        assert!(old == files_for_intent(&to.home));
+    }
+    fs::write(&cfg, initial).unwrap();
+    for value in [
+        json!({}),
+        json!({"model":model,"provider":"fixture","window":1000000,"reserve":1000000,"tokensPerByte":1,"tokensPerImage":4096}),
+    ] {
+        fs::write(&budget, value.to_string()).unwrap();
+        let denied = to.run(&[args, &["--confirm", yes]].concat(), 1);
+        assert!(text(&denied["error"]).contains("容量"));
+        assert!(old == files_for_intent(&to.home));
+    }
+    fs::write(&budget, raw).unwrap();
+    old
+}
+
+fn check_chain_request(request: &Value, image: &str, marker: &Value) {
+    let input = request["input"].as_array().unwrap();
+    let joined = request["input"].to_string();
+    for marker in [
+        "CHAIN_A_FIRST",
+        "CHAIN_TOOL_OK",
+        "CHAIN_A_LAST",
+        "CHAIN_B_NEW",
+        image,
+    ] {
+        assert_eq!(joined.matches(marker).count(), 1, "{marker}");
+    }
+    assert!(!joined.contains("CHAIN_REVERT"));
+    let pos = |marker: &str| {
+        input
+            .iter()
+            .position(|i| i.to_string().contains(marker))
             .unwrap()
-            .join(Uuid::new_v4().to_string()),
+    };
+    let first_input = &input[pos("CHAIN_A_FIRST")]["content"];
+    assert_eq!(first_input[1]["image_url"], image);
+    assert_eq!(first_input[2]["image_url"], marker["url"]);
+    let tool = pos("CHAIN_TOOL_OK");
+    assert!(
+        pos("CHAIN_A_FIRST") < tool
+            && tool < pos("CHAIN_A_LAST")
+            && pos("CHAIN_A_LAST") < pos("CHAIN_B_NEW")
     );
+    assert_eq!(input[tool - 1]["type"], "function_call");
+    assert_eq!(input[tool]["type"], "function_call_output");
+    assert_eq!(input[tool - 1]["call_id"], input[tool]["call_id"]);
+}
+
+fn run_restore_chain(git: bool) {
+    let tmp = Temp::canonical();
     let (a, mut s, ap, asyn) = Machine::with_config(&tmp.0.join("a"), SHELL_BACKEND);
     let (b, bs, bp, bsyn) = Machine::with_config(&tmp.0.join("b"), SHELL_BACKEND);
     let (c, cs, cp, _) = Machine::with_config(&tmp.0.join("c"), SHELL_BACKEND);
@@ -127,13 +190,7 @@ fn run_restore_chain(git: bool) {
         "turn/start",
         json!({"threadId":id,"input":[{"type":"text","text":"CHAIN_A_FIRST"},{"type":"image","url":image},{"type":"localImage","path":missing}]}),
     );
-    loop {
-        let e = s.receive().unwrap();
-        if e["method"] == "turn/completed" {
-            assert_eq!(e["params"]["turn"]["status"], "completed");
-            break;
-        }
-    }
+    wait_turn(&mut s, &id);
     turn(&mut s, 4, &id, "CHAIN_REVERT");
     let before = rpc(
         &mut s,
@@ -209,32 +266,7 @@ fn run_restore_chain(git: bool) {
         let yes = answer(&q, 0, "restore");
         let grant = answer(&q, 1, "grant");
         let apply = [&args[..], &["--confirm", &yes, "--confirm", &grant]].concat();
-        let budget = to.home.join(".macaron/context-budget.json");
-        let raw = fs::read(&budget).unwrap();
-        let old = files_for_intent(&to.home);
-        to.budget_gate(|| to.run(&[&args[..], &["--confirm", &yes]].concat(), 1));
-        let cfg = to.host.join("config.toml");
-        let initial = fs::read_to_string(&cfg).unwrap();
-        for missing in [
-            initial.replace("model_context_window = 1000000\n", ""),
-            initial.replace("fixture-model", "other-model"),
-        ] {
-            fs::write(&cfg, missing).unwrap();
-            let denied = to.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
-            assert!(text(&denied["error"]).contains("容量"));
-            assert!(old == files_for_intent(&to.home));
-        }
-        fs::write(&cfg, initial).unwrap();
-        for value in [
-            json!({}),
-            json!({"model":model,"provider":"fixture","window":1000000,"reserve":1000000,"tokensPerByte":1,"tokensPerImage":4096}),
-        ] {
-            fs::write(&budget, value.to_string()).unwrap();
-            let denied = to.run(&[&args[..], &["--confirm", &yes]].concat(), 1);
-            assert!(text(&denied["error"]).contains("容量"));
-            assert!(old == files_for_intent(&to.home));
-        }
-        fs::write(&budget, raw).unwrap();
+        let old = check_budget_rejections(to, &args, &yes, model);
         if let Some(saved) = placeholder.borrow().as_ref() {
             let encoded = text(&saved["url"]).split_once(',').unwrap().1;
             let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
@@ -310,36 +342,7 @@ fn run_restore_chain(git: bool) {
         turn(&mut host, 3, &target, msg);
         drop(host);
         let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let input = request["input"].as_array().unwrap();
-        let joined = request["input"].to_string();
-        for marker in [
-            "CHAIN_A_FIRST",
-            "CHAIN_TOOL_OK",
-            "CHAIN_A_LAST",
-            "CHAIN_B_NEW",
-            image,
-        ] {
-            assert_eq!(joined.matches(marker).count(), 1, "{marker}");
-        }
-        assert!(!joined.contains("CHAIN_REVERT"));
-        let pos = |marker: &str| {
-            input
-                .iter()
-                .position(|i| i.to_string().contains(marker))
-                .unwrap()
-        };
-        let first_input = &input[pos("CHAIN_A_FIRST")]["content"];
-        assert_eq!(first_input[1]["image_url"], image);
-        assert_eq!(first_input[2]["image_url"], marker["url"]);
-        let tool = pos("CHAIN_TOOL_OK");
-        assert!(
-            pos("CHAIN_A_FIRST") < tool
-                && tool < pos("CHAIN_A_LAST")
-                && pos("CHAIN_A_LAST") < pos("CHAIN_B_NEW")
-        );
-        assert_eq!(input[tool - 1]["type"], "function_call");
-        assert_eq!(input[tool]["type"], "function_call_output");
-        assert_eq!(input[tool - 1]["call_id"], input[tool]["call_id"]);
+        check_chain_request(&request, image, marker);
         let mut restart = to.start();
         let native = rpc(
             &mut restart,

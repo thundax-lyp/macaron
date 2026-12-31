@@ -1,5 +1,35 @@
 use super::*;
 use macaron_core::storage::local::Platform;
+fn parse_restore_answers(
+    answers: &[(&str, &str)],
+    token: &str,
+    read: &str,
+    granted: bool,
+    side: bool,
+    items: &Value,
+) -> Option<(bool, bool)> {
+    let mut apply = false;
+    let mut allow = false;
+    let mut read_answered = false;
+    for &(id, choice) in answers {
+        if id == token && !apply && choice == "restore" && *items != json!([]) {
+            apply = true
+        } else if id == read && !granted && !read_answered && matches!(choice, "grant" | "cancel") {
+            read_answered = true;
+            allow = choice == "grant"
+        } else {
+            return None;
+        }
+    }
+    if side && !granted && !allow {
+        return None;
+    }
+    if !apply && !allow {
+        return None;
+    }
+    Some((apply, allow))
+}
+
 impl Restore<'_> {
     pub(super) fn native<T: Native>(
         &self,
@@ -231,29 +261,8 @@ impl Restore<'_> {
             advance(platform, dir, &p.key)?;
             return Some(json!({"success":false,"error":"已取消恢复。","data":data}));
         }
-        let mut apply = false;
-        let mut allow = false;
-        let mut read_answered = false;
-        for &(id, choice) in answers {
-            if id == token && !apply && choice == "restore" && p.items != json!([]) {
-                apply = true
-            } else if id == read
-                && !granted
-                && !read_answered
-                && matches!(choice, "grant" | "cancel")
-            {
-                read_answered = true;
-                allow = choice == "grant"
-            } else {
-                return None;
-            }
-        }
-        if side.is_some() && !granted && !allow {
-            return None;
-        }
-        if !apply && !allow {
-            return None;
-        }
+        let (apply, allow) =
+            parse_restore_answers(answers, &token, &read, granted, side.is_some(), &p.items)?;
         if allow {
             current()?;
             if existing {

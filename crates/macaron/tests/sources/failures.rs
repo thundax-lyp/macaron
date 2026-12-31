@@ -327,13 +327,7 @@ fn revoke_with_broken_ref() {
     let cid = list(&c)["device"].clone();
     let (bi, ci) = (text(&bid), text(&cid));
     let original = files(&b.store);
-    let (path, bytes) = original
-        .iter()
-        .find(|(p, v)| {
-            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
-                && String::from_utf8_lossy(v).contains(bi)
-        })
-        .unwrap();
+    let (path, bytes) = device_ref(&original, bi);
     let unknown = Uuid::new_v4().to_string();
     let grant = ["setup", "--authorize-device", bi];
     let revoke = ["setup", "--revoke-device", bi];
@@ -439,13 +433,7 @@ fn source_switch_with_unavailable_peer() {
     let second = scope::add(&mut host, 10, &alternate.root, &Value::Null);
     drop(host);
     let before = files(&a.store);
-    let (head, bytes) = before
-        .iter()
-        .find(|(p, v)| {
-            p.file_name().unwrap().to_str().unwrap().starts_with("ref-")
-                && String::from_utf8_lossy(v).contains(bi)
-        })
-        .unwrap();
+    let (head, bytes) = device_ref(&before, bi);
     let dir = config(&a);
     let state = macaron_state(dir.clone(), false);
     let threads = (a.host_threads(), alternate.host_threads(), b.host_threads());
