@@ -80,7 +80,12 @@ pub struct Restore<'a> {
 enum NativeMode<'a> {
     Single(&'a std::cell::Cell<bool>),
 
-    ProjectPreview(&'a Plan, Option<&'a Batch>, Option<&'a sources::Check<'a>>),
+    ProjectPreview(
+        &'a Plan,
+        Option<&'a Batch>,
+        Option<&'a sources::Check<'a>>,
+        bool,
+    ),
     ProjectWrite(
         Option<&'a Batch>,
         Option<&'a sources::Check<'a>>,

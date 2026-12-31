@@ -49,7 +49,7 @@ impl Restore<'_> {
         // both locks below. A confirmed write always starts with a fresh plan.
         let owned;
         let (p, batch, sync) = match mode {
-            NativeMode::ProjectPreview(plan, batch, sync) if answers.is_empty() => {
+            NativeMode::ProjectPreview(plan, batch, sync, _) if answers.is_empty() => {
                 (plan, batch, sync)
             }
             NativeMode::ProjectPreview(..) => return None,
@@ -216,6 +216,8 @@ impl Restore<'_> {
             false
         };
         data["readGranted"] = json!(granted);
+        let independent = matches!(mode, NativeMode::ProjectPreview(_, _, _, true))
+            || matches!(mode,NativeMode::ProjectWrite(_,_,Some(g)) if g.thread.is_some());
         let token = digest(json!([
             "restore-v2",
             side_pin,
@@ -226,7 +228,7 @@ impl Restore<'_> {
             p.pin,
             granted,
             fresh,
-            p.mapping.previous,
+            p.mapping.consent_prior(independent),
             epoch(platform, dir, &p.key)?
         ]));
         let read = digest(json!(["read-v1", token, source_epoch]));

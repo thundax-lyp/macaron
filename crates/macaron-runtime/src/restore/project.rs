@@ -322,7 +322,8 @@ impl ProjectRestore<'_> {
             data["mappingRequired"] = json!(false);
         }
         data["mappings"] = json!(mapping.pairs);
-        data["previousMappings"] = mapping.previous["pairs"].clone();
+        let focus = candidates.and_then(|g| g.thread.as_deref());
+        data["previousMappings"] = mapping.consent_prior(focus.is_some())["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(platform, &dir, row["syncId"].as_str()?)?;
         let recover = check.and_then(|g| g.recover.as_ref());
@@ -400,7 +401,7 @@ impl ProjectRestore<'_> {
         let mut unchanged = 0;
         let mut verified_moves = 0;
         let mut verified_unchanged = 0;
-        let focus = candidates.and_then(|g| g.thread.as_deref());
+
         let members = s
             .members
             .iter()
@@ -544,13 +545,16 @@ impl ProjectRestore<'_> {
                     if recover == Some(id) {
                         NativeMode::Recover(Some(&plan), v)
                     } else {
-                        NativeMode::ProjectPreview(&plan, batch, increment)
+                        NativeMode::ProjectPreview(&plan, batch, increment, focus.is_some())
                     },
                 )?;
                 if report["data"]["frozen"] == true {
                     return Some("frozen");
                 }
                 result["preview"] = report["data"].clone();
+                if focus.is_some() {
+                    result["preview"]["previousMappings"] = data["previousMappings"].clone();
+                }
                 let mut permits = report["confirmations"]
                     .as_array()?
                     .iter()

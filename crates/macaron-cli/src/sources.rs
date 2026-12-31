@@ -38,6 +38,9 @@ fn render(req: &Request, result: Value) -> u8 {
                 r["error"].as_str().unwrap_or("同步完成"),
                 r["data"]
             );
+            for row in r["results"].as_array().into_iter().flatten() {
+                println!("{}", crate::history::safe(&row.to_string()));
+            }
             for q in r["confirmations"].as_array().into_iter().flatten() {
                 if primary(q) {
                     continue;

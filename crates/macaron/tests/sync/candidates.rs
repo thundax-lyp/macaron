@@ -619,7 +619,22 @@ fn two_choices_restore() {
 fn two_choices_sync() {
     same_version(true, Scenario::TwoChoices)
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_restore() {
+    for order in [true, false] {
+        same_version(false, Scenario::Together(order))
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_sync() {
+    for order in [true, false] {
+        same_version(true, Scenario::Together(order))
+    }
+}
 enum Scenario {
+    Together(bool),
     TwoChoices,
     Independent,
     Same,
@@ -630,8 +645,9 @@ enum Scenario {
 }
 fn same_version(sync: bool, scenario: Scenario) {
     let dual = matches!(scenario, Scenario::TwoChoices);
-    let independent = dual || matches!(scenario, Scenario::Independent);
-    let common = Uuid::new_v4().to_string();
+    let together = matches!(scenario, Scenario::Together(_));
+    let independent = together || dual || matches!(scenario, Scenario::Independent);
+    let mut common = Uuid::new_v4().to_string();
     let single = matches!(scenario, Scenario::Single);
     let mixed = matches!(scenario, Scenario::Interrupted);
     let choose = !matches!(scenario, Scenario::Same | Scenario::Single);
@@ -640,7 +656,12 @@ fn same_version(sync: bool, scenario: Scenario) {
     drop(s);
     let policy = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let x = Uuid::new_v4().to_string();
-    let thread = Uuid::new_v4().to_string();
+    let mut thread = Uuid::new_v4().to_string();
+    if let Scenario::Together(first) = scenario {
+        if (thread < common) != first {
+            std::mem::swap(&mut thread, &mut common)
+        }
+    }
     let turn_id = Uuid::new_v4().to_string();
     let mut ids = vec![];
     for (i, word) in ["B1", "B1", "A1", "A1", "unrelated", "D1", "B1", "B1", "Z1"]
@@ -827,7 +848,18 @@ fn same_version(sync: bool, scenario: Scenario) {
         let before = macaron_state(config(&a), false);
         run(&["--confirm", &defer]);
         assert_eq!(before, macaron_state(config(&a), false));
-        let r = if dual {
+        let representative = if ids[0] < ids[2] { 0 } else { 2 };
+        let r = if together {
+            let picked = choose_source(primary, representative);
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &picked, "--confirm", &receive],
+                ]
+                .concat(),
+                i32::from(sync),
+            )
+        } else if dual {
             let picked = choose_source(primary, 2);
             let wrong = answer(&preview, unique, picked.split_once('=').unwrap().1);
             run(&["--confirm", &picked, "--confirm", &wrong]);
@@ -841,7 +873,27 @@ fn same_version(sync: bool, scenario: Scenario) {
                 i32::from(sync),
             )
         } else {
-            run(&["--confirm", &defer, "--confirm", &receive])
+            let args = ["--confirm", defer.as_str(), "--confirm", receive.as_str()];
+            if sync {
+                let out = a.command(binary()).args(&cmd).args(args).output().unwrap();
+                assert_eq!(out.status.code(), Some(1));
+                let rows = String::from_utf8(out.stdout)
+                    .unwrap()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|r| r["threadId"].is_string())
+                    .collect::<Vec<_>>();
+                assert_eq!(rows.len(), 2);
+                assert!(rows
+                    .iter()
+                    .any(|r| r["threadId"] == thread && r["decision"] == "deferred"));
+                assert!(rows.iter().any(|r| r["threadId"] == common
+                    && r["prepared"] == true
+                    && r["targetThreadId"].is_string()));
+                json!({"results":rows})
+            } else {
+                run(&args)
+            }
         };
         let target = |r: &Value, t: &str| {
             r["results"]
@@ -854,7 +906,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         };
         let shared = target(&r, &common);
         assert!(shared.is_string(), "{r}");
-        if !dual {
+        if !dual && !together {
             assert!(target(&r, &thread).is_null());
         }
         let created = || {
@@ -864,8 +916,14 @@ fn same_version(sync: bool, scenario: Scenario) {
                 .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
                 .count()
         };
-        let selected = if dual || ids[0] < ids[2] { 2 } else { 0 };
-        let adopted = if dual {
+        let selected = if together {
+            representative
+        } else if dual || ids[0] < ids[2] {
+            2
+        } else {
+            0
+        };
+        let adopted = if dual || together {
             r
         } else {
             assert_eq!(created(), 1);

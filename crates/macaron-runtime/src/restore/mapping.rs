@@ -17,8 +17,20 @@ impl Mapping {
         }
         ((platform.files.read_setup)(&self.path).ok()? == self.row).then_some(())
     }
+    fn record(&self) -> Value {
+        json!({"target":self.row["syncId"],"pairs":self.pairs,"pin":self.pin})
+    }
+    // Independent items may have just installed exactly this mapping.
+    // Keep an overwrite of any different mapping bound to its prior value.
+    pub(super) fn consent_prior(&self, independent: bool) -> &Value {
+        if independent && self.previous == self.record() {
+            &Value::Null
+        } else {
+            &self.previous
+        }
+    }
     pub(super) fn save(&self, platform: Platform, dir: &Path) -> Option<()> {
-        let value = json!({"target":self.row["syncId"],"pairs":self.pairs,"pin":self.pin});
+        let value = self.record();
         if self.previous == value {
             return Some(());
         }
