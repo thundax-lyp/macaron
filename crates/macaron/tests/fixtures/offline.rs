@@ -27,6 +27,17 @@ pub(crate) fn answer(v: &Value, i: usize, action: &str) -> String {
     format!("{}={action}", text(&v["confirmations"][i]["id"]))
 }
 pub(crate) struct Temp(pub(crate) PathBuf);
+impl Temp {
+    pub(crate) fn canonical() -> Self {
+        Self(
+            env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(Uuid::new_v4().to_string()),
+        )
+    }
+}
+
 impl Drop for Temp {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap()
@@ -57,12 +68,7 @@ pub(crate) struct Sandbox {
 impl Sandbox {
     pub(crate) fn new() -> Self {
         let program = PathBuf::from(env::var_os("LA03_CODEX").unwrap());
-        let temp = Temp(
-            env::temp_dir()
-                .canonicalize()
-                .unwrap()
-                .join(Uuid::new_v4().to_string()),
-        );
+        let temp = Temp::canonical();
         let base = &temp.0;
         let home = base.join("home");
         let source = base.join("source");

@@ -6,12 +6,7 @@ use super::*;
 fn media_roundtrip() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
     let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
     drop(other);
@@ -36,13 +31,7 @@ fn media_roundtrip() {
         "turn/start",
         json!({"threadId":id,"input":[{"type":"text","text":body},{"type":"localImage","path":one},{"type":"image","url":inline},{"type":"localImage","path":gone}]}),
     );
-    loop {
-        let e = s.receive().unwrap();
-        if e["method"] == "turn/completed" {
-            assert_eq!(e["params"]["turn"]["status"], "completed");
-            break;
-        }
-    }
+    wait_turn(&mut s, &id);
     turn(&mut s, 4, &id, "DISCARD_MED");
     let before = rpc(
         &mut s,
@@ -214,12 +203,7 @@ fn media_roundtrip() {
 #[ignore = "isolated Codex 0.180.0"]
 fn media_after_source_disconnect() {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
     let (b, other, dest, _) = Machine::new(&tmp.0.join("target"));
     drop(other);
@@ -237,13 +221,7 @@ fn media_after_source_disconnect() {
         "turn/start",
         json!({"threadId":id,"input":[{"type":"text","text":"MEDIA_PRIVATE"},{"type":"localImage","path":image}]}),
     );
-    loop {
-        let e = s.receive().unwrap();
-        if e["method"] == "turn/completed" {
-            assert_eq!(e["params"]["turn"]["status"], "completed");
-            break;
-        }
-    }
+    wait_turn(&mut s, &id);
     drop(s);
     let backup = [
         "backup",
@@ -458,12 +436,7 @@ fn media_after_source_disconnect() {
 #[ignore = "isolated Codex 0.180.0 and loopback Responses fixture"]
 fn media_positions() {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0);
     let endpoint = responder();
     let mut start = |n| {
@@ -482,13 +455,7 @@ fn media_positions() {
             "turn/start",
             json!({"threadId":mixed,"input":[{"type":"text","text":"FIXTURE"},{"type":"localImage","path":path}]}),
         );
-        loop {
-            let e = s.receive().unwrap();
-            if e["method"] == "turn/completed" && e["params"]["threadId"] == mixed {
-                assert_eq!(e["params"]["turn"]["status"], "completed");
-                break;
-            }
-        }
+        wait_turn(&mut s, &mixed);
     }
     turn(&mut s, 7, &good, "KEEP");
     drop(s);
@@ -553,12 +520,7 @@ fn media_versions(include_git: bool) {
 }
 
 fn media_pair(previous: Option<String>, include_git: bool) {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::with_config(&tmp.0.join("a"), SHELL_BACKEND);
     let (b, t, target, _) = Machine::new(&tmp.0.join("b"));
     drop(t);
@@ -581,13 +543,7 @@ fn media_pair(previous: Option<String>, include_git: bool) {
             "turn/start",
             json!({"threadId":id,"input":[{"type":"text","text":"MEDIA_PROJECT"},{"type":"image","url":format!("data:image/png;base64,{png}")}]}),
         );
-        loop {
-            let e = s.receive().unwrap();
-            if e["method"] == "turn/completed" && e["params"]["threadId"] == id {
-                assert_eq!(e["params"]["turn"]["status"], "completed");
-                break;
-            }
-        }
+        wait_turn(&mut s, &id);
         id
     };
     if let Some(old) = previous {

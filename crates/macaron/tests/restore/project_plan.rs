@@ -4,12 +4,7 @@ use super::*;
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn project_plan() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
     let (b, t, target, _) = Machine::new(&tmp.0.join("destination"));
     drop(t);
@@ -526,12 +521,7 @@ pub(crate) fn expect_restore(
 #[test]
 #[ignore = "set LA03_CODEX to Codex 0.180.0"]
 fn project_hundred() {
-    let tmp = Temp(
-        env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(Uuid::new_v4().to_string()),
-    );
+    let tmp = Temp::canonical();
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("source"));
     let (b, t, target, _) = Machine::new(&tmp.0.join("destination"));
     drop(t);
