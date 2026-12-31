@@ -27,7 +27,7 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="ent-02-01"></a>[ENT-02-01](../10-requirements/REQ-ENTRY.md#ent-02-01) 表达任务结果 | 正常 | 已确认部分路径 | 已有实测 | CLI | [按命令分派退出状态](../../crates/macaron-cli/src/main.rs) | [TEST-01](#test-01) | [表达任务结果](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-01) | — |
+| <a id="ent-02-01"></a>[ENT-02-01](../10-requirements/REQ-ENTRY.md#ent-02-01) 表达任务结果 | 正常 | 已确认部分路径 | 已有实测 | CLI | [按命令分派退出状态](../../crates/macaron/src/main.rs) | [TEST-01](#test-01) | [表达任务结果](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-01) | — |
 | <a id="ent-02-02"></a>[ENT-02-02](../10-requirements/REQ-ENTRY.md#ent-02-02) 关闭入口 | 正常 | 已确认部分路径 | 已有实测 | 入口 | [跟踪子进程与窗口关闭](../../packages/macaron-desktop/src/lifecycle.ts) | [TEST-31](#test-31) | [关闭入口](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-02) | — |
 | <a id="ent-02-03"></a>[ENT-02-03](../10-requirements/REQ-ENTRY.md#ent-02-03) 拒绝非法调用 | 异常 | 已确认部分路径 | 已有实测 | CLI | [参数解析与互斥检查](../../crates/macaron-cli/src/args.rs) | [TEST-01](#test-01) | [拒绝非法调用](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-03) | — |
 
@@ -39,9 +39,9 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="ent-03-01"></a>[ENT-03-01](../10-requirements/REQ-ENTRY.md#ent-03-01) 采用明确决定 | 正常 | 已确认部分路径 | 已有实测 | RPC | [原文决定绑定预览，其他决定分入口核对](../../crates/macaron-core/src/backup/confirmation.rs) | [TEST-20](READINESS-SYNC.md#test-20) | [采用明确决定](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-01) | — |
-| <a id="ent-03-02"></a>[ENT-03-02](../10-requirements/REQ-ENTRY.md#ent-03-02) 废止过期决定 | 底线 | 已确认部分路径 | 已有实测 | RPC | [确认前复查绑定和目标](../../crates/macaron-core/src/config/setup.rs) | [TEST-20](READINESS-SYNC.md#test-20) | [废止过期决定](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-02) | — |
-| <a id="ent-03-03"></a>[ENT-03-03](../10-requirements/REQ-ENTRY.md#ent-03-03) 暂缓决定 | 异常 | 部分实现 | 已有实测 | RPC | [缺项可暂缓，未覆盖所有冲突](../../crates/macaron-core/src/sync/sources/first.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [缺项暂缓不代选，其他冲突待验](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-03) | — |
+| <a id="ent-03-01"></a>[ENT-03-01](../10-requirements/REQ-ENTRY.md#ent-03-01) 采用明确决定 | 正常 | 已确认部分路径 | 已有实测 | RPC | [原文决定绑定预览，其他决定分入口核对](../../crates/macaron-runtime/src/backup/confirmation.rs) | [TEST-20](READINESS-SYNC.md#test-20) | [采用明确决定](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-01) | — |
+| <a id="ent-03-02"></a>[ENT-03-02](../10-requirements/REQ-ENTRY.md#ent-03-02) 废止过期决定 | 底线 | 已确认部分路径 | 已有实测 | RPC | [确认前复查绑定和目标](../../crates/macaron-runtime/src/config/setup.rs) | [TEST-20](READINESS-SYNC.md#test-20) | [废止过期决定](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-02) | — |
+| <a id="ent-03-03"></a>[ENT-03-03](../10-requirements/REQ-ENTRY.md#ent-03-03) 暂缓决定 | 异常 | 部分实现 | 已有实测 | RPC | [缺项可暂缓，未覆盖所有冲突](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [缺项暂缓不代选，其他冲突待验](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-03) | — |
 
 ## 取证场景
 

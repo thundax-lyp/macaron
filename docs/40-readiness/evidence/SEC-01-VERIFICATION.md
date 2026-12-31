@@ -22,7 +22,7 @@
 
 #### 执行与复跑
 
-从仓库根目录用 mktemp -d 创建空目录并导出为 CODEX_HOME，退出后用 rmdir 清理。执行以下命令，均退出 0。[合成用例](../../../crates/macaron-core/tests/domain/protection/risk.rs)及[取消写入验证](../../../crates/macaron-core/tests/integration/protection/risk.rs)每次重建输入，断言失败使测试非零退出，模拟存储用后删除。
+从仓库根目录用 mktemp -d 创建空目录并导出为 CODEX_HOME，退出后用 rmdir 清理。执行以下命令，均退出 0。[合成用例](../../../crates/macaron-runtime/tests/domain/protection/risk.rs)及[取消写入验证](../../../crates/macaron-runtime/tests/integration/protection/risk.rs)每次重建输入，断言失败使测试非零退出，模拟存储用后删除。
 
 ```sh
 (cd crates && cargo test --locked -p macaron-core --test risk)
@@ -123,7 +123,7 @@ Partial 表示部分可发布，未证明持久化成功。遮盖及依赖证明
 | 场景 | 实测与独立读回 |
 |---|---|
 | 风险提示 | 两种目标和模式均四类各 1，调试输出无样本标志，取消、暂停后仅有原基线 |
-| 依赖不明 | [invalid_scope](../../../crates/macaron-core/tests/integration/protection/review.rs) 断言空清单返回 EmptyScope、重复标识返回 InvalidIdentity。重开目标目录仅 1 项，基线字节等于预设值 |
+| 依赖不明 | [invalid_scope](../../../crates/macaron-runtime/tests/integration/protection/review.rs) 断言空清单返回 EmptyScope、重复标识返回 InvalidIdentity。重开目标目录仅 1 项，基线字节等于预设值 |
 | 依赖不明 | 五种计划变化均拒绝旧确认，重新确认后读回第二版。遮盖组两次均跳过 7 项，独立位置 3 读回八个星号，全阻断时暂停 |
 
 临时目录已清理。模拟存储只验证领域输出与测试调用方的行为。实际转换、加密、业务发布、RPC、日志和 Skill 仍待联调，正式验收受阻。
@@ -146,8 +146,8 @@ review_a 定向两轮各 4 项通过、0 失败、0 忽略。工作区 Clippy、
 #### 版本与验证条件
 
 - [确认契约](../../20-interfaces/INTERFACE.md#确认与再次调用)与矩阵按基线 `e647eaf0435e97170602aeff7afb29651783a428`。被测构建为该基线加 `crates/macaron-core` Git 子树 `c8ba4aab0cf57b94f9db7ce404fbed0f78f648e7`。SEC-01、ENT-03 为 RPC 前的 Core 补证，SEC-02、MED-01 为 Core 子集，涉及 TEST-01、02、07、12。
-- Linux x86_64，rustc/Cargo 1.99.1、Node 22.23.2、pnpm 12.15.0，并行度 2。临时 CODEX_HOME，独立临时设备目录与空 Local 目标。每例重新生成设备及操作 ID，使用 M1 结构合成一个项目、1～2 条会话。内嵌 PNG 沿用 [CLI 样本](../../../crates/macaron-cli/tests/archive.rs)，外置图片以受控 Uploads 返回。未访问宿主。
-- [复跑用例](../../../crates/macaron-core/tests/backup.rs) 以下省略 `local_review_` 前缀。每次运行自动创建并释放临时测试目录。测试先固定预期类别、星号个数、候选位置及目标文件对照，再核对预览、写入参数和独立打开的存储。
+- Linux x86_64，rustc/Cargo 1.99.1、Node 22.23.2、pnpm 12.15.0，并行度 2。临时 CODEX_HOME，独立临时设备目录与空 Local 目标。每例重新生成设备及操作 ID，使用 M1 结构合成一个项目、1～2 条会话。内嵌 PNG 沿用 [CLI 样本](../../../crates/macaron/tests/archive.rs)，外置图片以受控 Uploads 返回。未访问宿主。
+- [复跑用例](../../../crates/macaron-runtime/tests/backup.rs) 以下省略 `local_review_` 前缀。每次运行自动创建并释放临时测试目录。测试先固定预期类别、星号个数、候选位置及目标文件对照，再核对预览、写入参数和独立打开的存储。
 
 #### 执行与复跑
 
@@ -163,7 +163,7 @@ review_a 定向两轮各 4 项通过、0 失败、0 忽略。工作区 Clippy、
 | 风险提示 | 反向 | 取消、暂缓、无效答复及原文请求不写入 | 取消和暂缓分别返回 Cancelled、Paused，空答复、重复、冲突、未知值和原文策略均拒绝，目标为空 | 本层通过 | requires_exactly_one_supported_choice |
 | 依赖不明 | 反向 | 未知依赖不回退原文，独立项继续 | 位置 1 跳过，仅位置 0 为候选且仅查询，部分完成码 1 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
 | 遮盖副本 | 正向 | 问答正文、派生索引、工具记录一致遮盖 | 两条问答的预期遮盖字符串各出现两次，命令参数 7 星，工具输出 15 星，读回无索引降级 | 本层通过 | checks_bytes_and_skips_unknown_dependency |
-| 序列化区间 | 正向 | 按 JSON 序列化区间替换 | ASCII 3 星、双汉字 6 星、反斜杠样本 4 星，独立原始 JSON 单个 Unicode 转义 6 星 | 本层通过 | 同上与 [complete_escapes](../../../crates/macaron-core/src/protection/redaction.rs) |
+| 序列化区间 | 正向 | 按 JSON 序列化区间替换 | ASCII 3 星、双汉字 6 星、反斜杠样本 4 星，独立原始 JSON 单个 Unicode 转义 6 星 | 本层通过 | 同上与 [complete_escapes](../../../crates/macaron-runtime/src/protection/redaction.rs) |
 | 缺图与拒绝 | 反向 | 越权附件不得进入候选，同路径换图失效 | 拒绝源读取时读次数 0。拒绝外置或内嵌许可时无候选、无 ID。2×3 改 3×2 后须新确认 | 本层通过 | rechecks_each_image_grant_and_digest、inline_and_catalog_change |
 | 答复处理、依赖不明 | 反向 | 旧答复不得批准变化的内容或范围 | 等长敏感值、项目根、目标、数据集、同步 ID、显式策略、已有版本变化均返回新问题，目标无额外写入 | 本层通过 | recomputes_masked_input_and_target、inline_and_catalog_change |
 
@@ -179,7 +179,7 @@ review_a 定向两轮各 4 项通过、0 失败、0 忽略。工作区 Clippy、
 
 ### LA07 版本复用复验 2026-12-25
 
-基于 `27a21f0927931f72ad6dee2731b1c355591f4969`，被测 macaron-core 子树 `038418d02bc37d2648447d5e7f874ed3cb4e0362`。沿用[LA07 本地遮盖复核](#la07-本地遮盖复核-2026-12-25)的契约、Linux 环境、隔离方式、六个场景和独立预期。仅调整 Core 复用判断与预览，新增 [roots_are_snapshot_only](../../../crates/macaron-core/tests/backup.rs) 双向对照。
+基于 `27a21f0927931f72ad6dee2731b1c355591f4969`，被测 macaron-core 子树 `038418d02bc37d2648447d5e7f874ed3cb4e0362`。沿用[LA07 本地遮盖复核](#la07-本地遮盖复核-2026-12-25)的契约、Linux 环境、隔离方式、六个场景和独立预期。仅调整 Core 复用判断与预览，新增 [roots_are_snapshot_only](../../../crates/macaron-runtime/tests/backup.rs) 双向对照。
 
 在 crates 运行 `cargo test --locked -p macaron-core --test backup roots_are_snapshot_only`，修复前 1 项失败（复用时仍有确认 ID 和选项，退出 101）。修复后去掉用例过滤，18 项通过。根目录 `pnpm check:rust`、`pnpm build:rust`、`pnpm run test:rust` 均退出 0。38 组 142 项通过、0 失败、1 忽略，6 组零测试，忽略项和空目标同「LA07 本地遮盖复核」。测试标准输出及错误输出中 4 个合成标记均为 0 次。
 
@@ -201,10 +201,10 @@ Linux x86_64、rustc 1.99.1、pnpm 12.15.0。新建临时 CODEX_HOME，CARGO_BUI
 |---|---|---|
 | 风险提示、依赖不明 | 告警并跳过未知依赖，取消不写入 | 密码 6、令牌 1、未知 1，跳过位置 1，独立项可继续，取消后目标为空 |
 | 遮盖副本、序列化区间 | 正文、索引和工具记录按序列化字节遮盖 | 命令参数 7 星、输出 15 星，转义对照 3、6、6 星。写前和落盘检查 7 个标记均未命中，重开 Local 读回遮盖回执和工具输出 |
-| 缺图与拒绝 | 按图片逐项复核授权与内容 | 内嵌和外置越权均无候选，换图使旧确认失效。[媒体预览](../../../crates/macaron-core/tests/domain/media/media_preview.rs)另有 4 项通过 |
+| 缺图与拒绝 | 按图片逐项复核授权与内容 | 内嵌和外置越权均无候选，换图使旧确认失效。[媒体预览](../../../crates/macaron-runtime/tests/domain/media/media_preview.rs)另有 4 项通过 |
 | 答复处理 | 变化须重确认，复用不改写 | 等长换值返回新问题，复用无确认 ID，文件逐字节不变，重开两版回执依次为未遮盖、已遮盖 |
 
-[备份测试](../../../crates/macaron-core/tests/backup.rs)的五项 local_review 及 roots_are_snapshot_only、[转义测试](../../../crates/macaron-core/src/protection/redaction.rs)均通过。仅验证 Linux 明文单项目 Core，未串联正式 CLI 和真实宿主，未重启进程。「LA07 本地遮盖复核」其余缺口仍在，正式验收受阻。
+[备份测试](../../../crates/macaron-runtime/tests/backup.rs)的五项 local_review 及 roots_are_snapshot_only、[转义测试](../../../crates/macaron-runtime/src/protection/redaction.rs)均通过。仅验证 Linux 明文单项目 Core，未串联正式 CLI 和真实宿主，未重启进程。「LA07 本地遮盖复核」其余缺口仍在，正式验收受阻。
 
 ### LV01 macOS 2026-12-25
 
@@ -216,4 +216,4 @@ Linux x86_64、rustc 1.99.1、pnpm 12.15.0。新建临时 CODEX_HOME，CARGO_BUI
 
 ## SEC-01-03 保护秘密
 
-[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[manual_url_is_public_but_cannot_authorize](../../../crates/macaron-web-server/tests/credential.rs)核实手动 URL 不能授权，实例授权不同，首页与 credential.js 响应为 no-store。[no_channel_and_expiry](../../../crates/macaron-cli/tests/credential_handoff.rs) 核对 URL 无授权值及原绑定保留。未覆盖全部日志、持久化与模型请求。
+[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[manual_url_is_public_but_cannot_authorize](../../../crates/macaron-web-server/tests/credential.rs)核实手动 URL 不能授权，实例授权不同，首页与 credential.js 响应为 no-store。[no_channel_and_expiry](../../../crates/macaron/tests/credential_handoff.rs) 核对 URL 无授权值及原绑定保留。未覆盖全部日志、持久化与模型请求。

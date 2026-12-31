@@ -47,7 +47,7 @@ head 返回未知后经 read_ref 读回 v3，get 分别读回 protected 和 next
 
 #### 执行与复跑
 
-根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均成功。工作区 141 通过、0 失败，owned_service 由生命周期套件另行驱动，本次忽略。App Server 库、CLI 库与主程序及三个文档测试目标均为零测试。[进程测试](../../../crates/macaron-cli/tests/setup.rs) 4/4 通过。初编译的 Request 引用错误已修复。
+根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均成功。工作区 141 通过、0 失败，owned_service 由生命周期套件另行驱动，本次忽略。App Server 库、CLI 库与主程序及三个文档测试目标均为零测试。[进程测试](../../../crates/macaron/tests/setup.rs) 4/4 通过。初编译的 Request 引用错误已修复。
 
 #### 逐项实测
 
@@ -73,7 +73,7 @@ head 返回未知后经 read_ref 读回 v3，get 分别读回 protected 和 next
 
 #### 逐项实测与独立读回
 
-[setup 进程测试](../../../crates/macaron-cli/tests/setup.rs) 5/5 通过。chflags uappnd 后期望拒绝，实测退出 1 并提示条件发布能力不足。chflags nouappnd 后同一目录文本与 JSON 预览均恢复退出 0。前后目录树对照无变化，首轮摘要比较及六种非法调用退出 2 均复验通过。仅验证本机 CLI，首轮正式验收缺口不变。
+[setup 进程测试](../../../crates/macaron/tests/setup.rs) 5/5 通过。chflags uappnd 后期望拒绝，实测退出 1 并提示条件发布能力不足。chflags nouappnd 后同一目录文本与 JSON 预览均恢复退出 0。前后目录树对照无变化，首轮摘要比较及六种非法调用退出 2 均复验通过。仅验证本机 CLI，首轮正式验收缺口不变。
 
 ### LA01 ACL 复验 2026-12-25
 
@@ -87,7 +87,7 @@ head 返回未知后经 read_ref 读回 v3，get 分别读回 protected 和 next
 
 #### 逐项实测与独立读回
 
-[进程测试](../../../crates/macaron-cli/tests/setup.rs) 6/6 通过。chmod +a "everyone deny delete_child" 后按预期退出 1，提示条件发布能力不足。chmod -N 后同目录文本与 JSON 预览退出 0。目录树、摘要对照和非法调用退出 2 均通过。未区分允许发布的 ACL，含扩展 ACL 的目标统一拒绝。仅本机 CLI，正式验收缺口不变。
+[进程测试](../../../crates/macaron/tests/setup.rs) 6/6 通过。chmod +a "everyone deny delete_child" 后按预期退出 1，提示条件发布能力不足。chmod -N 后同目录文本与 JSON 预览退出 0。目录树、摘要对照和非法调用退出 2 均通过。未区分允许发布的 ACL，含扩展 ACL 的目标统一拒绝。仅本机 CLI，正式验收缺口不变。
 
 ### LA02 2026-12-25
 
@@ -97,7 +97,7 @@ macOS 26.5.1 arm64，Rust 1.99.1，pnpm 12.15.0。e9592f3 加本轮 Rust 差异�
 
 #### 执行与独立读回
 
-根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均退出 0。150 通过，0 失败，owned_service 忽略，6 个目标零测试。[setup 进程与故障用例](../../../crates/macaron-cli/tests/setup.rs) 13/13 通过。
+根目录执行 pnpm check:rust、pnpm build:rust、pnpm run test:rust 均退出 0。150 通过，0 失败，owned_service 忽略，6 个目标零测试。[setup 进程与故障用例](../../../crates/macaron/tests/setup.rs) 13/13 通过。
 
 | 场景 | 操作和预期 | 实测 |
 |---|---|---|
@@ -116,7 +116,7 @@ macOS 26.5.1 arm64，Rust 1.99.1，pnpm 12.15.0。e9592f3 加本轮 Rust 差异�
 
 #### 验证与独立读回
 
-d9b2b15 加本轮 setup 差异的 debug macaron SHA-256 为 `cccb18b254b73548fe0b116486cefb764436dc6715774e2fc9c0d85219b87b65`。另将 git merge-tree 生成的 875bec1 与 d9b2b15 拟合并树导出，覆盖同两份 Rust 改动，组合构建 SHA-256 为 `102d3c5df032845f0a061e862dece6fdab07286e6241c77faa0fefdccbf696d5`。分别在两份工程根运行 pnpm check:rust、pnpm build:rust、pnpm run test:rust，均退出 0。分支 152 通过，组合 156 通过，均 0 失败、1 忽略（owned_service）、6 个零测试目标。[setup](../../../crates/macaron-cli/tests/setup.rs) 均 15/15 通过。
+d9b2b15 加本轮 setup 差异的 debug macaron SHA-256 为 `cccb18b254b73548fe0b116486cefb764436dc6715774e2fc9c0d85219b87b65`。另将 git merge-tree 生成的 875bec1 与 d9b2b15 拟合并树导出，覆盖同两份 Rust 改动，组合构建 SHA-256 为 `102d3c5df032845f0a061e862dece6fdab07286e6241c77faa0fefdccbf696d5`。分别在两份工程根运行 pnpm check:rust、pnpm build:rust、pnpm run test:rust，均退出 0。分支 152 通过，组合 156 通过，均 0 失败、1 忽略（owned_service）、6 个零测试目标。[setup](../../../crates/macaron/tests/setup.rs) 均 15/15 通过。
 
 - 初始化保护 同一大小写别名在请求、预览、携带其他来源的确认时均退出 1，无确认项。来源仍不存在，独立对比 HOME 与目标树无变化。保守拒绝 HOME 下不存在且名称含非 ASCII 字符的直接子目录。
 - 答复处理 同名换空目录后退出 1、success=false，返回不同 ID、明文提示和保存选项。旧答复不写入，取消与非法目标均无新问题。用新 ID 明确保存才成功，新进程摘要已配置，旧目录保持空。
@@ -160,7 +160,7 @@ d9b2b15 加本轮 setup 差异的 debug macaron SHA-256 为 `cccb18b254b73548fe0
 
 初始化保护，基线 27ea938 加工作区修复。Ubuntu 24.04.5 ARM64 Docker，OverlayFS，独立 HOME、CODEX_HOME、空 Local 目标。修复前只读目标预览误报成功，确认保存后留下 comparison、identity 和 pending。此次仅验证新初始化，不清理历史残留。
 
-- 在 crates 运行 `cargo test --offline --locked -p macaron-cli --test setup -- --include-ignored`，16 项通过。[只读挂载回归](../../../crates/macaron-cli/tests/setup.rs)需 bwrap，普通 CI 默认忽略。分别只读绑定 HOME 或目标，测试预览、请求确认和提交此前在可写环境获取的有效确认。六次均退出 1，提示只读，不返回确认，目录树不变。恢复可写后初始化及重开成功。HOME、.macaron、目标各设 0750 均指出对应目录及 0700 要求，不回显路径。
+- 在 crates 运行 `cargo test --offline --locked -p macaron-cli --test setup -- --include-ignored`，16 项通过。[只读挂载回归](../../../crates/macaron/tests/setup.rs)需 bwrap，普通 CI 默认忽略。分别只读绑定 HOME 或目标，测试预览、请求确认和提交此前在可写环境获取的有效确认。六次均退出 1，提示只读，不返回确认，目录树不变。恢复可写后初始化及重开成功。HOME、.macaron、目标各设 0750 均指出对应目录及 0700 要求，不回显路径。
 - 运行 pnpm build:native，Linux ARM64 包 SHA-256 为 `3eda22bfd92cd79cf8855ad95cd841c847d4aaae2dca21888e6634591d3e3bb6`。独立校验并解包，版本 JSON 一致。用解包 CLI 重做六次只读拒绝、0750 HOME 拒绝和可写重开。按[解包运行方法](QRY-01-VERIFICATION.md#解包运行与回归范围)复跑官方 Codex 0.180.0 合成会话，配置服务 1 项、项目组 5 项通过，数据 RPC 86 帧。
 - Docker 根目录 pnpm run ci 通过。Rust 209 通过、9 忽略、5 个零测试目标。TypeScript 31 通过，隔离 Chromium 1 项跳过。macOS setup 17 项通过。未模拟校验后并发重新挂载，未验 Linux x86_64，不改变 LV01 状态。
 
@@ -176,7 +176,7 @@ d9b2b15 加本轮 setup 差异的 debug macaron SHA-256 为 `cccb18b254b73548fe0
 
 根目录 pnpm install --frozen-lockfile、pnpm check:repo 和 pnpm run ci 通过。Rust 按结果行含子进程统计 222 通过、0 失败、9 忽略，另有 5 个零测试目标。TypeScript 32/32，含 Chromium，无跳过。宿主补测单独列示，不与 CI 相加。LA03_CODEX 指定 /Volumes/storage/utm-data/setup/macaron-ci/bin/codex，PATH 优先使用该目录，MACARON_HEADLESS_SHELL 指向本机 Google Chrome 可执行文件。宿主补测从 crates 执行以下命令。
 
-- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25/25，含 [切换与身份](../../../crates/macaron-cli/tests/setup/switch.rs) 及[真实发布读回](../../../crates/macaron-cli/tests/setup/host.rs)。
+- `cargo test --locked -p macaron-cli --test storage_config -- --include-ignored --test-threads=1` 25/25，含 [切换与身份](../../../crates/macaron/tests/setup/switch.rs) 及[真实发布读回](../../../crates/macaron/tests/setup/host.rs)。
 - `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1` 主用例 5/5，父用例另启独立读回 1/1。
 - LA12_CLI 指向本轮 target/debug/macaron，执行 `cargo test --locked -p macaron-app-server --test local -- --ignored --exact official` 通过 1/1。
 - 初次指定不存在的 setup 测试目标，未执行。改用 storage_config 后原 18 项通过。新增用例首跑 22 通过、1 失败，通用无路径断言误拒合法绑定根，改为对照受支持的绑定摘要。首次 projects 直接运行全部忽略项时 5 通过、1 失败，单独启动的子进程缺 LA08_SAMPLE。按上述父用例入口复跑通过。
@@ -195,9 +195,9 @@ d9b2b15 加本轮 setup 差异的 debug macaron SHA-256 为 `cccb18b254b73548fe0
 
 ## CFG-01-03 双机共用存储
 
-CLI setup 经 [configure_inner](../../../crates/macaron-core/src/config/setup/configuration.rs) 调用 [checked_target → lock → writable_local](../../../crates/macaron-core/src/storage/local/checks.rs)。读回按[数据集、设备与发布引用](../../../crates/macaron-core/src/repository/directory.rs)打开项目目录。macOS 要求本地可写 APFS 或 HFS，Linux 也限制可写文件系统类型。常规 SMB/NFS 挂载无法通过这些平台的写入检查。未核实 Windows 共享路径。
+CLI setup 经 [configure_inner](../../../crates/macaron-runtime/src/config/setup/configuration.rs) 调用 [checked_target → lock → writable_local](../../../crates/macaron-adapters/src/storage/local/checks.rs)。读回按[数据集、设备与发布引用](../../../crates/macaron-runtime/src/repository/directory.rs)打开项目目录。macOS 要求本地可写 APFS 或 HFS，Linux 也限制可写文件系统类型。常规 SMB/NFS 挂载无法通过这些平台的写入检查。未核实 Windows 共享路径。
 
-[initial_join_publication_probe](../../../crates/macaron-cli/tests/sync/initial.rs) 在同机两个隔离环境分别首发、加入同一目录和授权，B 预览到一个线程。仅作单机对照，缺两台真实 PC 的数据集身份和首发版本读回。
+[initial_join_publication_probe](../../../crates/macaron/tests/sync/initial.rs) 在同机两个隔离环境分别首发、加入同一目录和授权，B 预览到一个线程。仅作单机对照，缺两台真实 PC 的数据集身份和首发版本读回。
 
 [实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
 
@@ -256,10 +256,10 @@ cargo test --locked -p macaron-cli --test credential_handoff -- --include-ignore
 
 | 场景 | 样本及预期 | 本轮实测 |
 |---|---|---|
-| 存储配置、TEST-01 | [参数](../../../crates/macaron-cli/tests/args.rs)与[正式 CLI](../../../crates/macaron-cli/tests/projects/git.rs)仅接受明确的私有本机仓库，预览不写入，已有数据集加入不继承设备 | file 本机绝对路径通过，网络主机、UNC、父级穿越、用户信息、查询和片段拒绝。预览及 dry-run 后 for-each-ref 为空。确认前改为 0500 或插入陌生提交均退出 1，无本机配置，前者仍无引用，后者保留原唯一提交。成功初始化和两次加入由新进程 setup 读回同一数据集、不同于来源的设备 ID |
-| 存储配置、非交互保护 | [临时页及非交互](../../../crates/macaron-cli/tests/credential_handoff.rs)在端口关闭后调用 Git 验证器，凭证维护不发布 | 隔离 Chromium 向临时页提交合成值。回环 git http-backend 仅对正确 Bearer 授权开放空仓读取，错误或匿名被拒绝。更新、取消、复用、撤销后分别读到新值、新值、新值和空。服务端零引用，默认 Local 绑定不变。无授权非交互 HTTP setup 退出 1，组合凭证页退出 2，目标无连接且目录树不变 |
-| 发布与读回、TEST-08 | [两版恢复](../../../crates/macaron-cli/tests/projects/git.rs)每批一次提交，重复确认复用，断开来源后指定版本续聊 | 首次初始化后连续备份两次，每次重放同一确认返回原快照且 changed 为 false。独立 rev-list 计数 2、3，ls-tree 与 show 读回设备引用版本 1、2。移走来源目录，两台目标各用新克隆，缺映射拒绝，映射后分别恢复 2、4 条消息。重启后 thread/read 属于目标项目，旧轮为空。thread/resume 和新增轮次的模型请求分别包含第一轮或前两轮问答，随后是新输入。恢复前后分支尖端不变 |
-| 发布与重试、候选隔离、TEST-07、TEST-34 | [Core 竞争与回执](../../../crates/macaron-core/src/storage/git_tests.rs)同一父提交准备两批，第二批过期拒绝，丢弃成功响应后只查证 | A 推送后 B 的旧候选被拒绝，裸库尖端未变，树仅含 A 设备。B 重读重算后推送并丢弃进程响应，按提交独立查证成功。新客户端读回 A、B 引用均为 1，内容各自匹配，分支仅 3 个提交，父提交为 A。查证过期候选返回未知，不增加提交。分支被删后旧计划无法重建，LFS 指针拒绝且保留初始化提交 |
+| 存储配置、TEST-01 | [参数](../../../crates/macaron/tests/args.rs)与[正式 CLI](../../../crates/macaron/tests/projects/git.rs)仅接受明确的私有本机仓库，预览不写入，已有数据集加入不继承设备 | file 本机绝对路径通过，网络主机、UNC、父级穿越、用户信息、查询和片段拒绝。预览及 dry-run 后 for-each-ref 为空。确认前改为 0500 或插入陌生提交均退出 1，无本机配置，前者仍无引用，后者保留原唯一提交。成功初始化和两次加入由新进程 setup 读回同一数据集、不同于来源的设备 ID |
+| 存储配置、非交互保护 | [临时页及非交互](../../../crates/macaron/tests/credential_handoff.rs)在端口关闭后调用 Git 验证器，凭证维护不发布 | 隔离 Chromium 向临时页提交合成值。回环 git http-backend 仅对正确 Bearer 授权开放空仓读取，错误或匿名被拒绝。更新、取消、复用、撤销后分别读到新值、新值、新值和空。服务端零引用，默认 Local 绑定不变。无授权非交互 HTTP setup 退出 1，组合凭证页退出 2，目标无连接且目录树不变 |
+| 发布与读回、TEST-08 | [两版恢复](../../../crates/macaron/tests/projects/git.rs)每批一次提交，重复确认复用，断开来源后指定版本续聊 | 首次初始化后连续备份两次，每次重放同一确认返回原快照且 changed 为 false。独立 rev-list 计数 2、3，ls-tree 与 show 读回设备引用版本 1、2。移走来源目录，两台目标各用新克隆，缺映射拒绝，映射后分别恢复 2、4 条消息。重启后 thread/read 属于目标项目，旧轮为空。thread/resume 和新增轮次的模型请求分别包含第一轮或前两轮问答，随后是新输入。恢复前后分支尖端不变 |
+| 发布与重试、候选隔离、TEST-07、TEST-34 | [Core 竞争与回执](../../../crates/macaron-adapters/src/storage/git_tests.rs)同一父提交准备两批，第二批过期拒绝，丢弃成功响应后只查证 | A 推送后 B 的旧候选被拒绝，裸库尖端未变，树仅含 A 设备。B 重读重算后推送并丢弃进程响应，按提交独立查证成功。新客户端读回 A、B 引用均为 1，内容各自匹配，分支仅 3 个提交，父提交为 A。查证过期候选返回未知，不增加提交。分支被删后旧计划无法重建，LFS 指针拒绝且保留初始化提交 |
 
 #### 调试与边界
 
@@ -281,8 +281,8 @@ Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 
 
 #### 逐项实测和独立读回
 
-- 存储配置、非交互保护、TEST-01。新建五个隔离 [Git HTTP 探测](../../../crates/macaron-cli/tests/credential_handoff.rs)样本，内存凭证库各有旧值。带新凭证读取成功后匿名请求分别返回 503、连接中断、200、401、403。预期仅后两种允许更新。实测前三种拒绝且读回旧值，后两种读回新值，每个裸库独立列举均为零引用。错误、无授权、临时页关闭及撤销继续沿用前轮对照。
-- 发布与重试、候选隔离、TEST-07、TEST-34。[正式 CLI](../../../crates/macaron-cli/tests/projects/git.rs) 首批持久记录写入后移走专用 bare 仓库，预期无法确认不得重发。实测原确认退出 1 并报告回执未确认。离线重试没有新确认项，日志字节不变。另用独立 bare 仓库在同一路径提供完全相同的树和不同的提交，重试仍暂停，日志和该分支不变。恢复原端点后读回初始树及提交，旧确认只返回新计划，日志追加拒绝，独立计数仍为 1，无设备引用。使用新确认只发布一批。第二批成功后去掉本机最后一个完成记录模拟进程中断。重跑同一确认复用快照，changed 为 false，无重复提交。故障注入点分别位于推送前和本机回执写入边界，不模拟真实网络拥塞。
+- 存储配置、非交互保护、TEST-01。新建五个隔离 [Git HTTP 探测](../../../crates/macaron/tests/credential_handoff.rs)样本，内存凭证库各有旧值。带新凭证读取成功后匿名请求分别返回 503、连接中断、200、401、403。预期仅后两种允许更新。实测前三种拒绝且读回旧值，后两种读回新值，每个裸库独立列举均为零引用。错误、无授权、临时页关闭及撤销继续沿用前轮对照。
+- 发布与重试、候选隔离、TEST-07、TEST-34。[正式 CLI](../../../crates/macaron/tests/projects/git.rs) 首批持久记录写入后移走专用 bare 仓库，预期无法确认不得重发。实测原确认退出 1 并报告回执未确认。离线重试没有新确认项，日志字节不变。另用独立 bare 仓库在同一路径提供完全相同的树和不同的提交，重试仍暂停，日志和该分支不变。恢复原端点后读回初始树及提交，旧确认只返回新计划，日志追加拒绝，独立计数仍为 1，无设备引用。使用新确认只发布一批。第二批成功后去掉本机最后一个完成记录模拟进程中断。重跑同一确认复用快照，changed 为 false，无重复提交。故障注入点分别位于推送前和本机回执写入边界，不模拟真实网络拥塞。
 - 初始化保护、发布与读回、TEST-08。沿用前轮独立设备加入、断源、按两个版本恢复及 RPC 续聊断言。#66 的 [项目恢复](RST-01-VERIFICATION.md#加密-local-整合复验-2026-12-26)仍走 Local，Git 目标按快照和单线程恢复。没有扩展 Git 项目批量恢复契约。
 
 #### 执行与限制
@@ -316,7 +316,7 @@ Core 最初两次各 2 通过、1 失败。客户端钩子拒绝时可能没有 
 
 #### 预期、实测与独立读回
 
-[git_restore](../../../crates/macaron-cli/tests/projects/git.rs) 使用两个私有 bare 仓库。一库暂存真实 CLI 产生的单父候选，另一库保留原父提交。去掉测试日志的末条成功帧模拟中断，切回仅含父提交的目标。隔离推送进程用临时 pre-receive 钩子暂停真实 receive-pack。只对测试接收进程指定钩子，产品仍拒绝带自定义钩子的本机目标。没有强推或重置分支。
+[git_restore](../../../crates/macaron/tests/projects/git.rs) 使用两个私有 bare 仓库。一库暂存真实 CLI 产生的单父候选，另一库保留原父提交。去掉测试日志的末条成功帧模拟中断，切回仅含父提交的目标。隔离推送进程用临时 pre-receive 钩子暂停真实 receive-pack。只对测试接收进程指定钩子，产品仍拒绝带自定义钩子的本机目标。没有强推或重置分支。
 
 - 推送前断开端点仅留准备帧 6。原父提交与定位记录复核后旧确认不能重发，新确认生成新批次。同树异提交保持停写。
 - 推送启动前已同步帧 5。接收端读到候选提交、尚未更新引用时，新进程用原确认重试，预期暂停且不记拒绝。实测退出 1，无新确认项，日志字节不变。独立 rev-parse 和 rev-list 仍见原父提交、仅 1 个提交，ls-tree 仅有 repository 目录。
@@ -346,9 +346,9 @@ macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.81
 
 | 断言 | 操作与预期 | 实测 |
 |---|---|---|
-| 存储配置 | [Core](../../../crates/macaron-core/src/storage/s3_tests.rs) 区分缺桶、无权、空桶、未知内容，拒绝穿越及不支持条件写的目标 | 缺桶和错误授权分别返回不存在与拒绝。空前缀下加入未知文件后拒绝，HEAD 仍为 404。移走合成文件后初始化。回环转发器对条件探测返回 501，未进入提交回调，直连服务列桶仍为空。不同前缀 dev/a、dev/ab 的相邻哨兵在两版恢复后仍为原状态及字节 |
-| 非交互保护、存储配置 | [凭证交接](../../../crates/macaron-cli/tests/credential_handoff.rs) 先保存 Local 默认配置，独立进程和 Chromium 页面交接合成凭证 | 错误凭证验证失败。更新、取消、复用、撤销分别核对内存库，页面关闭后才验证。每次经新 CLI 进程及本机配置、身份文件复核默认绑定不变。列桶为零。另在 CLI dispatch 子进程用缺凭证和错误凭证执行非交互 setup，均退出 1，分别报告缺少授权与拒绝 |
-| 发布与读回 | [官方宿主](../../../crates/macaron-cli/tests/projects/s3.rs) 在同一线程追加两轮并依次备份，断开来源后各用新设备加入并恢复一版 | 两个不同快照。curl 独立取 HEAD、清单和设备引用，版本依次为 1、2。来源目录改名后，两组新 HOME 读回相同数据集、不同设备。未映射时拒绝，映射后预览分别为 2、4 条消息，确认恢复成功。重启后 thread/read 核对目标项目及新线程，原生旧轮为空。resume 后新增一轮，合成服务收到的上下文分别只有首轮和前两轮，顺序和新输入均匹配。两次恢复未移动 HEAD |
+| 存储配置 | [Core](../../../crates/macaron-adapters/src/storage/s3_tests.rs) 区分缺桶、无权、空桶、未知内容，拒绝穿越及不支持条件写的目标 | 缺桶和错误授权分别返回不存在与拒绝。空前缀下加入未知文件后拒绝，HEAD 仍为 404。移走合成文件后初始化。回环转发器对条件探测返回 501，未进入提交回调，直连服务列桶仍为空。不同前缀 dev/a、dev/ab 的相邻哨兵在两版恢复后仍为原状态及字节 |
+| 非交互保护、存储配置 | [凭证交接](../../../crates/macaron/tests/credential_handoff.rs) 先保存 Local 默认配置，独立进程和 Chromium 页面交接合成凭证 | 错误凭证验证失败。更新、取消、复用、撤销分别核对内存库，页面关闭后才验证。每次经新 CLI 进程及本机配置、身份文件复核默认绑定不变。列桶为零。另在 CLI dispatch 子进程用缺凭证和错误凭证执行非交互 setup，均退出 1，分别报告缺少授权与拒绝 |
+| 发布与读回 | [官方宿主](../../../crates/macaron/tests/projects/s3.rs) 在同一线程追加两轮并依次备份，断开来源后各用新设备加入并恢复一版 | 两个不同快照。curl 独立取 HEAD、清单和设备引用，版本依次为 1、2。来源目录改名后，两组新 HOME 读回相同数据集、不同设备。未映射时拒绝，映射后预览分别为 2、4 条消息，确认恢复成功。重启后 thread/read 核对目标项目及新线程，原生旧轮为空。resume 后新增一轮，合成服务收到的上下文分别只有首轮和前两轮，顺序和新输入均匹配。两次恢复未移动 HEAD |
 | 发布与重试、候选隔离 | 对真实服务转发请求并断开第二次对象上传，另在清单上传完毕、提交前中止，竞争更新同一设备引用 | 两次中断均未改变原 HEAD，新视图无候选引用。两客户端从同一父版本开始，胜者先提交，落后者条件写拒绝。独立 GET 与胜者 HEAD 相同，重新打开引用只读到胜者对象 |
 | 发布与重试、候选隔离 | 服务接受 HEAD 后抛弃 HTTP 200 响应。另模拟本地最终回执未落盘 | 回环转发器观察到初始化与发布各一次 HEAD PUT。直连服务查到版本 1 和预期对象。CLI 两版均重放原确认，第二版先移除合成 Macaron 日志末尾成功帧。新子进程复用原快照，changed 为 false，HEAD 不变。预览和重放附加 Local 专属图片路径均拒绝，published 为 false |
 
@@ -380,9 +380,9 @@ macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.81
 
 | 场景与预期 | 操作与实测 |
 |---|---|
-| 初始化保护 首次写成功但响应丢失，清理仅限本次探测 | [wire_faults](../../../crates/macaron-core/src/storage/s3_tests.rs) 丢弃首个探测 PUT 的 HTTP 200。本次未发布，独立 GET HEAD 返回 404，直连 LIST 的桶、前缀和零条目检查通过。同一前缀再次连接并初始化成功，HEAD 可读。相邻前缀的哨兵状态与字节不变。探测 DELETE 均携带 If-Match |
+| 初始化保护 首次写成功但响应丢失，清理仅限本次探测 | [wire_faults](../../../crates/macaron-adapters/src/storage/s3_tests.rs) 丢弃首个探测 PUT 的 HTTP 200。本次未发布，独立 GET HEAD 返回 404，直连 LIST 的桶、前缀和零条目检查通过。同一前缀再次连接并初始化成功，HEAD 可读。相邻前缀的哨兵状态与字节不变。探测 DELETE 均携带 If-Match |
 | 初始化保护 不能确认归属时保留现场 | 另一次丢弃首次 200，并在回读时返回异于本次随机内容的对象。返回可能残留错误，未发 DELETE。直连 LIST 探测子前缀为 1 项，原 HEAD 和相邻哨兵不变。测试结束随隔离实例销毁 |
-| 候选隔离 上传中断及候选不可见 | [正式 CLI 样本](../../../crates/macaron-cli/tests/projects/s3.rs) 在 A1 后加入 B。B1 第二个对象 PUT 在转发前断开。CLI 退出 1，日志失败帧导出 B1，HEAD 仍指向 A1。B 重新预览并单独确认生成 B2，B2 与 B1 不同。B2 清单已写、HEAD PUT 尚未转发时，独立读取候选清单，发现 B2 对应设备的第 1 代完成记录，已发布 HEAD 仍未变 |
+| 候选隔离 上传中断及候选不可见 | [正式 CLI 样本](../../../crates/macaron/tests/projects/s3.rs) 在 A1 后加入 B。B1 第二个对象 PUT 在转发前断开。CLI 退出 1，日志失败帧导出 B1，HEAD 仍指向 A1。B 重新预览并单独确认生成 B2，B2 与 B1 不同。B2 清单已写、HEAD PUT 尚未转发时，独立读取候选清单，发现 B2 对应设备的第 1 代完成记录，已发布 HEAD 仍未变 |
 | 发布与重试、候选隔离 竞争与响应丢失 | 暂停 B2 时发布 A2。RustFS 返回 200，代理丢弃该响应。A 读回核实成功，CLI 退出 0。放行 B2 后实收 412，CLI 退出 1，日志拒绝帧的 ID 等于此前待发帧的 B2。HEAD 与 A2 胜出时逐字节相同，独立读取发布清单只有 A1、A2 两条完成记录，代次、设备、快照及清单摘要与各次回执一致，设备引用版本从 1 前进到 2 |
 | 发布与读回、候选隔离 恢复边界 | 独立观察端在 B1 中断后、B2 暂停时分别请求对应 ID，竞争结束后再次请求两个 ID。四次映射恢复均退出 1，无确认和目标线程。每次另起宿主枚举活动及归档线程，两者均为空。断开来源后分别从两个新设备恢复 A1、A2，重启和合成请求的上下文顺序断言与首轮一致 |
 | 发布与重试、候选隔离 已有新版时查证旧批次 | 按首轮方式移除 A2 最后成功帧后重放 A2，返回同一 ID。随后重放 A1，退出 0，返回 A1 且 changed 为 false。前后日志、HEAD 和设备引用字节不变。代理在 A 端累计只见 3 次 HEAD PUT，分别为初始化、A1 和 A2 |
@@ -399,8 +399,8 @@ macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.81
 
 ## CFG-01-07 拒绝不安全同步
 
-CLI 的 [sources::run](../../../crates/macaron-app-server/src/in_process/sources.rs) 和 [Sync RPC](../../../crates/macaron-app-server/src/local/data.rs) 均进入 [Sync 的执行路径](../../../crates/macaron-core/src/sync/sources/first.rs)。单项目 run_sync 在访问发布目标前要求 [lock → writable_local](../../../crates/macaron-core/src/storage/local/checks.rs) 成功。无法独占或不能确认安全写入即退出。查询经 [offline::fixed](../../../crates/macaron-core/src/query/offline/query.rs) 单独复核授权及固定版本。
+CLI 的 [sources::run](../../../crates/macaron-app-server/src/in_process/sources.rs) 和 [Sync RPC](../../../crates/macaron-app-server/src/local/data.rs) 均进入 [Sync 的执行路径](../../../crates/macaron-runtime/src/sync/sources/first.rs)。单项目 run_sync 在访问发布目标前要求 [lock → writable_local](../../../crates/macaron-adapters/src/storage/local/checks.rs) 成功。无法独占或不能确认安全写入即退出。查询经 [offline::fixed](../../../crates/macaron-runtime/src/query/offline/query.rs) 单独复核授权及固定版本。
 
-[initial::initial_archive_verified_backup](../../../crates/macaron-cli/tests/sync/initial.rs) 在两端互相授权且已同步的 Local 仓库中，经 Consent 授权离线读取，确认同步原文版不返回数据，默认遮盖发布版返回指定线程。持有共享锁使独占条件不成立，Sync RPC 返回 -32000 且无 result，CLI sync 退出 1、无确认，锁内 thread read 与锁前 data 一致。释放后逐文件比对仓库，发布引用和其他文件均不变，本机协调基线不变。重开 RPC 后 Sync 返回 success=true，CLI 再次同步退出 0。覆盖 macOS 本机锁冲突，未实测只读挂载或跨机文件锁。
+[initial::initial_archive_verified_backup](../../../crates/macaron/tests/sync/initial.rs) 在两端互相授权且已同步的 Local 仓库中，经 Consent 授权离线读取，确认同步原文版不返回数据，默认遮盖发布版返回指定线程。持有共享锁使独占条件不成立，Sync RPC 返回 -32000 且无 result，CLI sync 退出 1、无确认，锁内 thread read 与锁前 data 一致。释放后逐文件比对仓库，发布引用和其他文件均不变，本机协调基线不变。重开 RPC 后 Sync 返回 success=true，CLI 再次同步退出 0。覆盖 macOS 本机锁冲突，未实测只读挂载或跨机文件锁。
 
 [实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。

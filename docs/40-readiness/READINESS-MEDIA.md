@@ -14,9 +14,9 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="med-01-01"></a>[MED-01-01](../10-requirements/REQ-MEDIA.md#med-01-01) 保存关联资源 | 正常 | 已确认部分路径 | 已有实测 | Core | [资源位置与内容保存](../../crates/macaron-core/src/media/assets.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [保存关联资源](evidence/MED-01-VERIFICATION.md#evidence-med-01-01) | — |
-| <a id="med-01-02"></a>[MED-01-02](../10-requirements/REQ-MEDIA.md#med-01-02) 标明原图缺失 | 异常 | 已确认部分路径 | 已有实测 | Core | [缺失标记与原图区分](../../crates/macaron-core/src/media/mod.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [标明原图缺失](evidence/MED-01-VERIFICATION.md#evidence-med-01-02) | — |
-| <a id="med-01-03"></a>[MED-01-03](../10-requirements/REQ-MEDIA.md#med-01-03) 限制资源采集 | 底线 | 已确认部分路径 | 已有实测 | Core | [仅核实上传引用后采集](../../crates/macaron-core/src/backup/formal/uploads.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [正文和命令输出零读取，上传图为正对照](evidence/MED-01-VERIFICATION.md#evidence-med-01-03) | — |
+| <a id="med-01-01"></a>[MED-01-01](../10-requirements/REQ-MEDIA.md#med-01-01) 保存关联资源 | 正常 | 已确认部分路径 | 已有实测 | Core | [资源位置与内容保存](../../crates/macaron-runtime/src/media/assets.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [保存关联资源](evidence/MED-01-VERIFICATION.md#evidence-med-01-01) | — |
+| <a id="med-01-02"></a>[MED-01-02](../10-requirements/REQ-MEDIA.md#med-01-02) 标明原图缺失 | 异常 | 已确认部分路径 | 已有实测 | Core | [缺失标记与原图区分](../../crates/macaron-runtime/src/media/mod.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [标明原图缺失](evidence/MED-01-VERIFICATION.md#evidence-med-01-02) | — |
+| <a id="med-01-03"></a>[MED-01-03](../10-requirements/REQ-MEDIA.md#med-01-03) 限制资源采集 | 底线 | 已确认部分路径 | 已有实测 | Core | [仅核实上传引用后采集](../../crates/macaron-runtime/src/backup/formal/uploads.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [正文和命令输出零读取，上传图为正对照](evidence/MED-01-VERIFICATION.md#evidence-med-01-03) | — |
 
 ## MED-02
 
@@ -26,8 +26,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="med-02-01"></a>[MED-02-01](../10-requirements/REQ-MEDIA.md#med-02-01) 还原附件 | 正常 | 已确认部分路径 | 已有实测 | Codex | [依原位置转换并读回图像](../../crates/macaron-core/src/media/restore.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [还原附件](evidence/MED-02-VERIFICATION.md#evidence-med-02-01) | — |
-| <a id="med-02-02"></a>[MED-02-02](../10-requirements/REQ-MEDIA.md#med-02-02) 防止伪造恢复 | 底线 | 已确认部分路径 | 已有实测 | Codex | [完整性不足时阻断上下文准备](../../crates/macaron-core/src/restore/chain.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [防止伪造恢复](evidence/MED-02-VERIFICATION.md#evidence-med-02-02) | — |
+| <a id="med-02-01"></a>[MED-02-01](../10-requirements/REQ-MEDIA.md#med-02-01) 还原附件 | 正常 | 已确认部分路径 | 已有实测 | Codex | [依原位置转换并读回图像](../../crates/macaron-runtime/src/media/restore.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [还原附件](evidence/MED-02-VERIFICATION.md#evidence-med-02-01) | — |
+| <a id="med-02-02"></a>[MED-02-02](../10-requirements/REQ-MEDIA.md#med-02-02) 防止伪造恢复 | 底线 | 已确认部分路径 | 已有实测 | Codex | [完整性不足时阻断上下文准备](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [防止伪造恢复](evidence/MED-02-VERIFICATION.md#evidence-med-02-02) | — |
 
 ## 复测条件与适用需求
 

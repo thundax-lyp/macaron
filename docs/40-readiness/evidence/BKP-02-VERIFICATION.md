@@ -34,13 +34,13 @@
 
 #### 版本与验证条件
 
-开发断言限 macOS 26.5.1 arm64、Local 明文、默认 mask。基线 `d858d52cd8c74834e0f3687a81af74b3b9de9132` 加本轮 crates 差异，debug macaron SHA-256 `086ad2ff2201007f42c28ef34bbf402823b87da306425c1c84000cae7002dde4`。Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113。指定 codex-cli 0.180.0，经 stdio initialize 协商 experimentalApi。仅使用临时 HOME、CODEX_HOME、独立项目和存储，模型由回环 Responses 合成服务提供。Core 样本与[断言](../../../crates/macaron-core/tests/backup/effective.rs)同版。源码新增 273 行、Rust 测试新增 339 行，另启用 serde_json raw_value，无锁文件变化。
+开发断言限 macOS 26.5.1 arm64、Local 明文、默认 mask。基线 `d858d52cd8c74834e0f3687a81af74b3b9de9132` 加本轮 crates 差异，debug macaron SHA-256 `086ad2ff2201007f42c28ef34bbf402823b87da306425c1c84000cae7002dde4`。Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.8154.113。指定 codex-cli 0.180.0，经 stdio initialize 协商 experimentalApi。仅使用临时 HOME、CODEX_HOME、独立项目和存储，模型由回环 Responses 合成服务提供。Core 样本与[断言](../../../crates/macaron-runtime/tests/backup/effective.rs)同版。源码新增 273 行、Rust 测试新增 339 行，另启用 serde_json raw_value，无锁文件变化。
 
 #### 执行与独立读回
 
 1. 根目录 `pnpm install --frozen-lockfile`。指定宿主执行 `codex app-server generate-json-schema --experimental --out "$OUT"`。核对 v2 ThreadItemsListResponse、ThreadTurnsListResponse 和 ThreadRevertParams。ThreadItem 的 contextCompaction 只声明类型和 ID，分页实测还带 startedAtMs、completedAtMs。functionCallOutput.output 可为字符串或内容数组，纯文本数组元素为 input_text。未观察到可解压的二进制来源，不推断其格式。
 2. 隔离 RPC 先 project/create、thread/start（paginated），两次 turn/start，分别等 turn/completed。thread/fork 后，原线程 thread/revert 指向第二轮 beforeTurnId。按 thread/turns/list、thread/items/list 正序核对，原线程 2 轮变 1 轮，第二轮标记消失，Fork 保留 2 轮。再执行 thread/compact/start 等完成，原线程增加一轮，唯一条目为 contextCompaction。关闭宿主并重新启动独立 App Server 核对条目类型和归属。
-3. 首次探针源目录权限不符合绑定要求，改用 0700。随后备份因 Fork 的列表父字段为 null、读回有值而误判变化。限定兼容分页列表这一差异并识别时间字段后复跑，非空冲突仍由 [capture 回归](../../../crates/macaron-core/tests/domain/provider/capture.rs)拒绝。正式 CLI setup --storage local --path TARGET --encrypted false、project bind、backup --project 分别预览再确认 save、bind、mask 和 grant。预览退出 1，确认均退出 0，发布 2 条、跳过 0。移走隔离源目录并将 PATH 设为无宿主目录，按发布快照调用 thread turns 和 thread items 共 6 次均退出 0。原线程逆序为压缩标记、保留问答，未读到已撤销内容。Fork 仍为两轮问答。
+3. 首次探针源目录权限不符合绑定要求，改用 0700。随后备份因 Fork 的列表父字段为 null、读回有值而误判变化。限定兼容分页列表这一差异并识别时间字段后复跑，非空冲突仍由 [capture 回归](../../../crates/macaron-runtime/tests/domain/provider/capture.rs)拒绝。正式 CLI setup --storage local --path TARGET --encrypted false、project bind、backup --project 分别预览再确认 save、bind、mask 和 grant。预览退出 1，确认均退出 0，发布 2 条、跳过 0。移走隔离源目录并将 PATH 设为无宿主目录，按发布快照调用 thread turns 和 thread items 共 6 次均退出 0。原线程逆序为压缩标记、保留问答，未读到已撤销内容。Fork 仍为两轮问答。
 4. 在 crates 执行 `cargo test -p macaron-core --test backup --test capture`，26 + 12 通过。下表列新增 5 项测试覆盖的开发断言。正式宿主与 Core 合成记录分开判定。
 
 | 场景 | 对照与实测 | 限制 |
@@ -55,17 +55,17 @@
 
 #### 检查与缺口
 
-根目录 `pnpm run ci` 含 check:repo、check:rust、build:rust、test:rust，退出 0。按 Rust 结果行含子进程合计 221 通过、0 失败、8 忽略，5 个零测试目标。初跑未指定浏览器跳过 1 项，设置 MACARON_HEADLESS_SHELL 后复跑 Web 17、App 9、启动器 6 全通过。LA03_CODEX 指定上述二进制，首次直接运行 projects 全部 ignored，5 通过，独立执行子进程 publication::reopen 因缺 LA08_SAMPLE 失败。由 bind_local 传参启动该子进程成功。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`，5 通过，另有读回子进程 1 通过。LA12_CLI 指向本轮 debug 构建，`cargo test --locked -p macaron-app-server --test local -- --ignored` 1 通过。未单独启动生命周期子进程。Linux、Windows 预期同 [Local 组合用例](../../../crates/macaron-core/tests/backup/effective.rs)的历史复用、消息定位、完整性与遮盖对照，该样本未运行。
+根目录 `pnpm run ci` 含 check:repo、check:rust、build:rust、test:rust，退出 0。按 Rust 结果行含子进程合计 221 通过、0 失败、8 忽略，5 个零测试目标。初跑未指定浏览器跳过 1 项，设置 MACARON_HEADLESS_SHELL 后复跑 Web 17、App 9、启动器 6 全通过。LA03_CODEX 指定上述二进制，首次直接运行 projects 全部 ignored，5 通过，独立执行子进程 publication::reopen 因缺 LA08_SAMPLE 失败。由 bind_local 传参启动该子进程成功。在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored --skip publication::reopen --test-threads=1`，5 通过，另有读回子进程 1 通过。LA12_CLI 指向本轮 debug 构建，`cargo test --locked -p macaron-app-server --test local -- --ignored` 1 通过。未单独启动生命周期子进程。Linux、Windows 预期同 [Local 组合用例](../../../crates/macaron-runtime/tests/backup/effective.rs)的历史复用、消息定位、完整性与遮盖对照，该样本未运行。
 
 ### 压缩归档样本 2026-12-26
 
-[TEST-12 第 1 步](../READINESS-RESTORE.md#test-12)的独立归档样本，限 采集与关联 和 完整性检查 的 Core 开发断言。「有效历史」未做压缩归档对照。本轮以 `575a6b2fb68af65cb329ead33afa0fe66423eb05` 加 [effective.rs](../../../crates/macaron-core/tests/backup/effective.rs) 新用例及测试依赖复验，测试文件 SHA-256 `62a19dafade86f662ec0f3bac1511ea875c769a95f30071e5462fb1068f78dab`。环境、隔离和 CLI 构建摘要同「有效历史」。仅增加 flate2 开发依赖，沿用锁定的 1.1.11，无生产代码变化。
+[TEST-12 第 1 步](../READINESS-RESTORE.md#test-12)的独立归档样本，限 采集与关联 和 完整性检查 的 Core 开发断言。「有效历史」未做压缩归档对照。本轮以 `575a6b2fb68af65cb329ead33afa0fe66423eb05` 加 [effective.rs](../../../crates/macaron-runtime/tests/backup/effective.rs) 新用例及测试依赖复验，测试文件 SHA-256 `62a19dafade86f662ec0f3bac1511ea875c769a95f30071e5462fb1068f78dab`。环境、隔离和 CLI 构建摘要同「有效历史」。仅增加 flate2 开发依赖，沿用锁定的 1.1.11，无生产代码变化。
 
 #### 样本与边界
 
 用 Node.js 24.19.0 的 zlib.gzipSync 压缩固定 UTF-8 JSONL 原文 SOURCE，含末尾换行。三条合成记录含未知嵌套字段、转义、非规范数值写法、命令输出和两个重复引用。用 Node crypto 独立计算摘要。gzip 为 269 字节，SHA-256 `fd50792c6bc9a8222a499aa4e08744f21de9c5dc6f1607516a2668a554c0f571`。原文为 460 字节，SHA-256 `215ac80d1e6660efb5c00978fc918966c3568bbc4298eaa94c20d4b08e505f35`。
 
-测试端解压固定样本并核对原文，按已有合成 Transport 提供条目。测试预置继承前缀和新增一轮，未从父线程取回历史。生产路径从 Client 采集开始，经 Local 默认 mask 发布，样本无风险命中。复制快照到独立目录，释放源存储与输入，再从版本、回执和索引读取段。此处 [segments::read](../../../crates/macaron-core/src/snapshot/segments.rs) 只解析未压缩 JSONL，[redaction](../../../crates/macaron-core/src/protection/redaction.rs) 没有压缩来源解码入口。未增加 RPC 字段或生产编解码器。此样本验证解压后内容的保存和重建，不能证明产品能直接导入压缩包、识别损坏的 gzip 容器或取回官方压缩正文。
+测试端解压固定样本并核对原文，按已有合成 Transport 提供条目。测试预置继承前缀和新增一轮，未从父线程取回历史。生产路径从 Client 采集开始，经 Local 默认 mask 发布，样本无风险命中。复制快照到独立目录，释放源存储与输入，再从版本、回执和索引读取段。此处 [segments::read](../../../crates/macaron-core/src/snapshot/segments.rs) 只解析未压缩 JSONL，[redaction](../../../crates/macaron-runtime/src/protection/redaction.rs) 没有压缩来源解码入口。未增加 RPC 字段或生产编解码器。此样本验证解压后内容的保存和重建，不能证明产品能直接导入压缩包、识别损坏的 gzip 容器或取回官方压缩正文。
 
 #### 断言与结果
 
@@ -98,19 +98,19 @@
 
 ## BKP-02-03 保留来源时间
 
-[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[search::snapshot_search_timeline](../../../crates/macaron-cli/tests/archive/search.rs)移除宿主和来源后从合成备份依次查询搜索结果、命中位置与轮次，读回来源时间 2026-12-19T23:59:58+00:00 和次日消息时间 2026-12-20T00:00:00Z。尚未在不同保存日重复备份同一来源。
+[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[search::snapshot_search_timeline](../../../crates/macaron/tests/archive/search.rs)移除宿主和来源后从合成备份依次查询搜索结果、命中位置与轮次，读回来源时间 2026-12-19T23:59:58+00:00 和次日消息时间 2026-12-20T00:00:00Z。尚未在不同保存日重复备份同一来源。
 
 <a id="evidence-bkp-02-04"></a>
 
 ## BKP-02-04 保留原始身份
 
-[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[effective_history_and_wire_scope](../../../crates/macaron-core/tests/domain/provider/capture.rs)连续两次采集名称均为 same name 的会话，按项目和线程 ID 核对 p 的 after-revert、second、zero 与 q 的 fork，未按名称合并。未核对最终归档的跨项目身份。
+[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[effective_history_and_wire_scope](../../../crates/macaron-runtime/tests/domain/provider/capture.rs)连续两次采集名称均为 same name 的会话，按项目和线程 ID 核对 p 的 after-revert、second、zero 与 q 的 fork，未按名称合并。未核对最终归档的跨项目身份。
 
 <a id="evidence-bkp-02-05"></a>
 
 ## BKP-02-05 会话覆盖
 
-[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[effective_history_and_wire_scope](../../../crates/macaron-core/tests/domain/provider/capture.rs)对照合成宿主清单，逐项核对 p 的活动项 after-revert、second、预授权状态不明项 zero 和 q 的归档项 fork，两次集合一致。未模拟宿主稳定漏项，未比对完整发布清单。
+[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[effective_history_and_wire_scope](../../../crates/macaron-runtime/tests/domain/provider/capture.rs)对照合成宿主清单，逐项核对 p 的活动项 after-revert、second、预授权状态不明项 zero 和 q 的归档项 fork，两次集合一致。未模拟宿主稳定漏项，未比对完整发布清单。
 
 <a id="evidence-bkp-02-06"></a>
 
@@ -120,7 +120,7 @@
 
 #### 版本与验证条件
 
-- 采集与关联（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-core/src/provider/capture.rs)、[合成样本及断言](../../../crates/macaron-core/tests/domain/provider/capture.rs)与锁文件。F03 引用层结论沿用「F03 空附件」。
+- 采集与关联（TEST-09、TEST-12、TEST-38）仅验证 Core 采集前置层。基线 `5391184`，被测提交 `eabe263c90677f535a8969ed6416ae8de9babe2a`，提交前相同[源码](../../../crates/macaron-adapters/src/provider/capture.rs)、[合成样本及断言](../../../crates/macaron-runtime/tests/domain/provider/capture.rs)与锁文件。F03 引用层结论沿用「F03 空附件」。
 - Darwin arm64，rustc 1.99.1，Node.js 22.23.2，pnpm 12.15.0。独立临时 CODEX_HOME，Scripted 传输与 Memory，无真实项目或会话。
 - 本机默认 codex-cli 0.161.0 低于 Provider 最低 0.179.0。以应用附带 codex-cli 0.180.0-alpha.5.1 的 `codex app-server generate-json-schema --experimental --out "$OUT"` 为依据，核对 v2 下 ProjectList、ThreadList、ThreadRead、ThreadTurnsList、ThreadItemsList 的 Params 和 Response。确认 projectId、10 个来源枚举、historyMode、itemsView 和带 turnId、item 的 ThreadListEntry。schema 只说明协议形状。
 - 另以空临时目录同时设置 HOME 和 CODEX_HOME，清空其余环境，经该版本 app-server stdio 发送 initialize（experimentalApi 为 true）、initialized 和 project/list（limit 50）。响应 ID 0、1 无错误，项目 0 条，存在 nextCursor 字段。仅验证隔离空项目列表，未用真实线程验证采集或覆盖范围。Provider 自启仅适用于 Unix。
@@ -348,7 +348,7 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 #### 版本与验证条件
 
-完整性检查 / TEST-35，Linux x86_64，Rust 1.99.1，pnpm 12.15.0。原 [LA09 组合故障](QRY-01-VERIFICATION.md#la09-完整性检查)先损坏消息索引。本轮在 31e7893 合入 875bec1 后的 f94f075 上仅修改 [CLI 测试](../../../crates/macaron-cli/tests/archive.rs)，最终 crates Git 树为 `54602a6aa8565221461ab29a708574150c40595a`。沿用[合成样本与预置许可](QRY-01-VERIFICATION.md#la09-linux-离线读取-2026-12-25)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖。
+完整性检查 / TEST-35，Linux x86_64，Rust 1.99.1，pnpm 12.15.0。原 [LA09 组合故障](QRY-01-VERIFICATION.md#la09-完整性检查)先损坏消息索引。本轮在 31e7893 合入 875bec1 后的 f94f075 上仅修改 [CLI 测试](../../../crates/macaron/tests/archive.rs)，最终 crates Git 树为 `54602a6aa8565221461ab29a708574150c40595a`。沿用[合成样本与预置许可](QRY-01-VERIFICATION.md#la09-linux-离线读取-2026-12-25)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖。
 
 #### 执行与复跑
 
@@ -375,4 +375,4 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 ## BKP-02-16 校验只读
 
-[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[single::single_pack_versions](../../../crates/macaron-cli/tests/backup/package.rs)以两种顺序校验早晚两版。每次报告只覆盖预期 ID 和一个资源，摘要与独立计算一致。包字节、原生列表、读回内容与附件、目标状态和存储均未改变。仅覆盖独立包。
+[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[single::single_pack_versions](../../../crates/macaron/tests/backup/package.rs)以两种顺序校验早晚两版。每次报告只覆盖预期 ID 和一个资源，摘要与独立计算一致。包字节、原生列表、读回内容与附件、目标状态和存储均未改变。仅覆盖独立包。

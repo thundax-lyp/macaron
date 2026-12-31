@@ -14,11 +14,11 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="dev-01-01"></a>[DEV-01-01](../10-requirements/REQ-DEVICE.md#dev-01-01) 保持设备身份 | 正常 | 已确认部分路径 | 已有实测 | Core | [重开与改名沿用设备标识](../../crates/macaron-core/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [保持设备身份](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-01) | — |
-| <a id="dev-01-02"></a>[DEV-01-02](../10-requirements/REQ-DEVICE.md#dev-01-02) 标明来源 | 正常 | 已确认部分路径 | 已有实测 | Core | [保留轮次来源，Web 中转待验](../../crates/macaron-core/src/session/mod.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [标明来源](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-02) | — |
-| <a id="dev-01-03"></a>[DEV-01-03](../10-requirements/REQ-DEVICE.md#dev-01-03) 重装身份 | 正常 | 已确认部分路径 | 已有实测 | Core | [初始化生成设备身份](../../crates/macaron-core/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [重装身份](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-03) | — |
-| <a id="dev-01-04"></a>[DEV-01-04](../10-requirements/REQ-DEVICE.md#dev-01-04) 防止身份接管 | 异常 | 已确认部分路径 | 已有实测 | Core | [设备引用按 UUID 隔离](../../crates/macaron-core/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [防止身份接管](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-04) | — |
-| <a id="dev-01-05"></a>[DEV-01-05](../10-requirements/REQ-DEVICE.md#dev-01-05) 未知来源 | 异常 | 待实现 | 待补证 | Core | [保存设备与继承定位可用，缺原始来源未知标记](../../crates/macaron-core/src/restore/chain.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [缺可信来源时尚无独立未知展示，不能以保存设备代替](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05) | — |
+| <a id="dev-01-01"></a>[DEV-01-01](../10-requirements/REQ-DEVICE.md#dev-01-01) 保持设备身份 | 正常 | 已确认部分路径 | 已有实测 | Core | [重开与改名沿用设备标识](../../crates/macaron-runtime/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [保持设备身份](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-01) | — |
+| <a id="dev-01-02"></a>[DEV-01-02](../10-requirements/REQ-DEVICE.md#dev-01-02) 标明来源 | 正常 | 已确认部分路径 | 已有实测 | Core | [保留轮次来源，Web 中转待验](../../crates/macaron-core/src/session.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [标明来源](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-02) | — |
+| <a id="dev-01-03"></a>[DEV-01-03](../10-requirements/REQ-DEVICE.md#dev-01-03) 重装身份 | 正常 | 已确认部分路径 | 已有实测 | Core | [初始化生成设备身份](../../crates/macaron-runtime/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [重装身份](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-03) | — |
+| <a id="dev-01-04"></a>[DEV-01-04](../10-requirements/REQ-DEVICE.md#dev-01-04) 防止身份接管 | 异常 | 已确认部分路径 | 已有实测 | Core | [设备引用按 UUID 隔离](../../crates/macaron-runtime/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [防止身份接管](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-04) | — |
+| <a id="dev-01-05"></a>[DEV-01-05](../10-requirements/REQ-DEVICE.md#dev-01-05) 未知来源 | 异常 | 待实现 | 待补证 | Core | [保存设备与继承定位可用，缺原始来源未知标记](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [缺可信来源时尚无独立未知展示，不能以保存设备代替](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05) | — |
 
 ## DEV-02
 
@@ -28,9 +28,9 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="dev-02-01"></a>[DEV-02-01](../10-requirements/REQ-DEVICE.md#dev-02-01) 记录完整成功 | 正常 | 已确认部分路径 | 已有实测 | Core | [分设备与数据集保存各操作时间](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](READINESS-MAINTENANCE.md#test-30) | [CLI 重启、身份隔离与成员核实](evidence/MNT-02-VERIFICATION.md#mnt-02-02-repair-20261230) | — |
-| <a id="dev-02-02"></a>[DEV-02-02](../10-requirements/REQ-DEVICE.md#dev-02-02) 保留上次成功时间 | 底线 | 已确认部分路径 | 已有实测 | Core | [失败仅更新最近结果](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](READINESS-MAINTENANCE.md#test-30) | [部分接收后保留成功时间](evidence/MNT-02-VERIFICATION.md#mnt-02-02-sync-20261230) | — |
-| <a id="dev-02-03"></a>[DEV-02-03](../10-requirements/REQ-DEVICE.md#dev-02-03) 保留本机环境 | 底线 | 已确认部分路径 | 已有实测 | Core | [使用目标宿主配置创建会话](../../crates/macaron-core/src/provider/mod.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [目标配置不变，账号、权限和插件待验](evidence/RST-04-VERIFICATION.md#local-restore-isolation) | — |
+| <a id="dev-02-01"></a>[DEV-02-01](../10-requirements/REQ-DEVICE.md#dev-02-01) 记录完整成功 | 正常 | 已确认部分路径 | 已有实测 | Core | [分设备与数据集保存各操作时间](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](READINESS-MAINTENANCE.md#test-30) | [CLI 重启、身份隔离与成员核实](evidence/MNT-02-VERIFICATION.md#mnt-02-02-repair-20261230) | — |
+| <a id="dev-02-02"></a>[DEV-02-02](../10-requirements/REQ-DEVICE.md#dev-02-02) 保留上次成功时间 | 底线 | 已确认部分路径 | 已有实测 | Core | [失败仅更新最近结果](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](READINESS-MAINTENANCE.md#test-30) | [部分接收后保留成功时间](evidence/MNT-02-VERIFICATION.md#mnt-02-02-sync-20261230) | — |
+| <a id="dev-02-03"></a>[DEV-02-03](../10-requirements/REQ-DEVICE.md#dev-02-03) 保留本机环境 | 底线 | 已确认部分路径 | 已有实测 | Core | [使用目标宿主配置创建会话](../../crates/macaron-adapters/src/provider/mod.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [目标配置不变，账号、权限和插件待验](evidence/RST-04-VERIFICATION.md#local-restore-isolation) | — |
 
 ## 复测条件与适用需求
 

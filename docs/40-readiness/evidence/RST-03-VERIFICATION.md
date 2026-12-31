@@ -24,12 +24,12 @@ cargo test -p macaron-app-server --test local official -- --ignored
 cargo test -p macaron-cli --test storage_config -- --include-ignored --test-threads=1
 ```
 
-projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 通过，storage_config 25 通过，均无失败。[真实入口测试](../../../crates/macaron-cli/tests/restore/restart.rs)的 restart 为一个用例，以下为内部断言，按 TEST-10～13、TEST-34 复核。
+projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 通过，storage_config 25 通过，均无失败。[真实入口测试](../../../crates/macaron/tests/restore/restart.rs)的 restart 为一个用例，以下为内部断言，按 TEST-10～13、TEST-34 复核。
 
 - 创建、注入、关联分别在发送前阻断及实际成功后丢响应，共六个隔离目标。创建和注入四组均冻结，重试工厂禁止重连，撤权后阅读失败，意图文件集合和字节不变。嵌套同项请求均未取得锁。断点是传输故障模拟，未模拟磁盘掉电。
 - 两组关联中断独立查询分别为零条和一条，目标均无可见轮。另一实例 resume 持有写权时观察端显示 notLoaded，补关联被拒，文件与空关联不变。释放后补齐并阻断交接后重连，下一次 CLI 复用原 ID。丢成功响应组保留原关联 ID，两个样本均只增交接记录，反查唯一非归档 owner，列表未列出但按 ID 可读。再次执行文件及关联不变。另一线程添加同键后读回两个 owner，重试冻结。
 - 复用已准备目标，重启续聊首轮回环请求中两轮历史各一份。用户新增后在线及重启重试均暂停，独立读回用户轮次一致。副本文件逐字节对照。按 #62 结构构造旧回执，匹配时复用且文件不变，错配时冻结。未运行旧版二进制升级。
-- [Core 判定](../../../crates/macaron-core/src/restore/recovery.rs)补充跨页多归属、载荷冲突、重复游标、活动与 interrupted 状态。独占仅按本轮官方宿主竞争结果判断，未证明任意外部进程的全局空闲。
+- [Core 判定](../../../crates/macaron-runtime/src/restore/recovery.rs)补充跨页多归属、载荷冲突、重复游标、活动与 interrupted 状态。独占仅按本轮官方宿主竞争结果判断，未证明任意外部进程的全局空闲。
 
 #### 工程检查
 
@@ -39,7 +39,7 @@ projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 �
 
 关联中断、创建与注入、恢复中断，TEST-13、TEST-34。环境、隔离、命令与「Mac 开发验证」一致。首轮只读自审未发现问题，独审指出持久化意图误含当前目录头。基于 8bf8f62308bc458b781f8e8906e16a201bceb41c 返修，debug macaron SHA-256 为 2cb8869a10f9b37db712ffb0e43712801831928152677db5d2e31ec904ef3dc1。跨次身份保留选定版本及完成证明、来源目录身份、目标绑定、宿主、工作目录和映射。本次确认与执行另核对实时目录头。
 
-在 crates 目录沿用 LA03_CODEX，执行 `cargo test -p macaron-cli --test projects retry_pinned_version -- --ignored`。[新用例](../../../crates/macaron-cli/tests/restore/restart.rs)初次复现 1 失败，V2 发布后 V1 无确认项。修复后负例准备阶段两次和一次诊断均遇正式备份拒绝发布缺失成员，改用下述独立夹具，最终 1 通过。
+在 crates 目录沿用 LA03_CODEX，执行 `cargo test -p macaron-cli --test projects retry_pinned_version -- --ignored`。[新用例](../../../crates/macaron/tests/restore/restart.rs)初次复现 1 失败，V2 发布后 V1 无确认项。修复后负例准备阶段两次和一次诊断均遇正式备份拒绝发布缺失成员，改用下述独立夹具，最终 1 通过。
 
 - 两个独立宿主及 Local 库，来源正式发布 V1，目标注入成功并在发送关联前断开。来源增加一轮并发布 V2，旧确认退出 1，回执不变，按 ID 查关联为空。重新确认 V1 后仍为原 ID，只增交接记录。独立读取关联一条、唯一非归档 owner、来源库字节不变。重试传输层禁止创建和注入。
 - 再追加用户轮发布 V3。已交接的 V1 在禁止接管和写关联的连接上复用，CLI 重试返回同一 ID，回执与关联未变。
@@ -51,13 +51,13 @@ projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 �
 
 [PR #89 的 P1](https://github.com/thundax-lyp/macaron/pull/89#discussion_r5071614263) 指出「双重丢失与接收清单」的双重丢失验证只覆盖复制归档的路径。同库恢复没有 received 副本，可能漏过丢失交接与独立登记的 V2。本轮沿用「双重丢失与接收清单」基线、环境及隔离条件，在 `30fe4b611bb2876e7ecd5ab2d8ce66a97e8c49c3` 上返修，被测 crates 树为 `69c236ad4e20201fb012f3d93d421dbb35fbf878`。累计生产 643、测试 763 行，较原估算分别增加 33、73，较返修预计 660、760 分别少 17、多 3。
 
-[版本路由](../../../crates/macaron-core/src/restore/succession.rs)对无需复制的交接，在创建原生线程前按来源会话和连续序号另存意图摘要并读回。每次按代次核对全部序号和摘要，错位或缺失即暂停。仍需复制时沿用「双重丢失与接收清单」的接收清单。未修改原生信任、业务 RPC 权限或主归档。
+[版本路由](../../../crates/macaron-runtime/src/restore/succession.rs)对无需复制的交接，在创建原生线程前按来源会话和连续序号另存意图摘要并读回。每次按代次核对全部序号和摘要，错位或缺失即暂停。仍需复制时沿用「双重丢失与接收清单」的接收清单。未修改原生信任、业务 RPC 权限或主归档。
 
 | 场景 | 预期与独立读回 |
 |---|---|
-| 目标保护/03、单会话副本 | [三版样本](../../../crates/macaron-cli/tests/restore/import.rs)增加两组 B 配置 A 的 Local 仓库、绑定目标项目、不传 --replica 接收 V1、V2。确认主库逐文件相同且没有 received 副本。分别保持 V2 官方实例占用或完成一轮续写。仅移走 V2 整组 restore 文件，再移走 V2 的 confirmation-series 登记。两阶段同库与包的 V3 预览均无确认、旧确认退出 1，Core 的禁止连接回调均未触发。V2 重试同样拒绝。官方列表及按 ID 读回的 V1、V2 轮次、附件不变，核对本机文件、基线和主库，无新建、注入和关联 |
+| 目标保护/03、单会话副本 | [三版样本](../../../crates/macaron/tests/restore/import.rs)增加两组 B 配置 A 的 Local 仓库、绑定目标项目、不传 --replica 接收 V1、V2。确认主库逐文件相同且没有 received 副本。分别保持 V2 官方实例占用或完成一轮续写。仅移走 V2 整组 restore 文件，再移走 V2 的 confirmation-series 登记。两阶段同库与包的 V3 预览均无确认、旧确认退出 1，Core 的禁止连接回调均未触发。V2 重试同样拒绝。官方列表及按 ID 读回的 V1、V2 轮次、附件不变，核对本机文件、基线和主库，无新建、注入和关联 |
 | 历史变化、局部版本 | 用户续写组仍可恢复独立成员，补回证据后继续拒绝 V3。占用组释放并补回证据后同库接收 V3，第三个 ID 独立，包和同库重试复用。断源后重开新旧目标读回图片与原消息。外部副本和独立包对照仍通过 |
-| 关联中断 | [旧版布局对照](../../../crates/macaron-cli/tests/restore/restart.rs)移走新登记及 scope 后仍有连续摘要，拒绝误认旧版。再移走 #62 不具备的摘要，原只读重开、同 ID、损坏拒绝断言通过 |
+| 关联中断 | [旧版布局对照](../../../crates/macaron/tests/restore/restart.rs)移走新登记及 scope 后仍有连续摘要，拒绝误认旧版。再移走 #62 不具备的摘要，原只读重开、同 ID、损坏拒绝断言通过 |
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，265 通过、0 失败、84 默认忽略，5 个零测试目标同「双重丢失与接收清单」。「双重丢失与接收清单」同一 debug 命令首次与 debug 构建重叠，启动 CLI 报 Malformed Mach-o file，1 失败，退出 101。构建结束后同一代码重跑 1 通过、69 过滤。「双重丢失与接收清单」修正后的 pnpm test:extended 命令退出 0，12 个直接用例通过、0 失败，另有 1 个加密 driver 通过。未验证同时删除连续摘要、独立登记和交接后找回目标。其余开发及正式验收限制同「双重丢失与接收清单」。
 
@@ -77,11 +77,11 @@ projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 �
 
 在 main `34406468c0d8b576b6e52933c318bf438200a451` 的隔离开发分支上验证。被测 crates 树为 `78b335fd10accd9b41eb269261de0f9a09899da4`，可用 `git rev-parse HEAD:crates` 核对。macOS 26.5.1 arm64、Rust 1.99.1、Node 24.24.0、pnpm 12.15.0。LA03_CODEX 指向官方 Codex 0.180.0 原生程序。临时 HOME、CODEX_HOME、项目和 Local 库逐机隔离，App Server 走 stdio，模型使用回环 Responses。仅合成样本。按非空新增行计生产 482、测试 419。
 
-[接收和独占核验](../../../crates/macaron-core/src/restore/succession.rs)比较数据集、来源设备、项目、原生线程、目标绑定和目录身份。按发布代次核对整轮有序前缀，摘要包含轮次元数据、记录和资源引用。用户仍需核对独立包来源。导出摘要只能校验内容完整性。外部 Local 单会话与明文包确认后在本机私有 received 归档按内容复用段与资源，读回索引、资源和版本清单。接收不推进设备引用、同步基线或阅读许可。新原生目标单独注入完整上下文，旧线程不注入。已交接同版只读核验。项目和业务 RestorePreview 复用 Core，业务 RPC 无新增写入口。
+[接收和独占核验](../../../crates/macaron-runtime/src/restore/succession.rs)比较数据集、来源设备、项目、原生线程、目标绑定和目录身份。按发布代次核对整轮有序前缀，摘要包含轮次元数据、记录和资源引用。用户仍需核对独立包来源。导出摘要只能校验内容完整性。外部 Local 单会话与明文包确认后在本机私有 received 归档按内容复用段与资源，读回索引、资源和版本清单。接收不推进设备引用、同步基线或阅读许可。新原生目标单独注入完整上下文，旧线程不注入。已交接同版只读核验。项目和业务 RestorePreview 复用 Core，业务 RPC 无新增写入口。
 
 #### 按场景读回
 
-[单会话命令与官方宿主断言](../../../crates/macaron-cli/tests/backup/package.rs)以 single_pack_versions 为主。使用 backup --project、backup --thread --snapshot --output、verify --source、thread read、restore --source 或 restore --thread --snapshot --replica。映射同一源根至各机私有根。预览与确认分次运行，未确认退出 1，正常确认退出 0。指定故障和竞争点由同版 CLI 取得确认，Core 包装官方传输核对写入，不记录帧。
+[单会话命令与官方宿主断言](../../../crates/macaron/tests/backup/package.rs)以 single_pack_versions 为主。使用 backup --project、backup --thread --snapshot --output、verify --source、thread read、restore --source 或 restore --thread --snapshot --replica。映射同一源根至各机私有根。预览与确认分次运行，未确认退出 1，正常确认退出 0。指定故障和竞争点由同版 CLI 取得确认，Core 包装官方传输核对写入，不记录帧。
 
 | 场景 | 样本与预期 | 观察和独立对照 |
 |---|---|---|
@@ -94,7 +94,7 @@ projects 7 通过，另两次 reopen 子进程各 1 通过。local official 1 �
 
 #### 命令、限制与缺口
 
-初次 debug 试跑省略 restore 模块名，精确过滤得到 0 项，未计为通过。改用 `cd crates && cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`。开发中逐轮扩展断言，单项通过。另一次同命令追加 retry_pinned_version_after_publication 和 native_trust，3 项通过。接收归档复核后与 data_rpc::independent、offline::restore::project_plan、offline::restore::restart 合跑，4 项通过。三处竞争探针和回退包加入后 debug 定向 1 项通过。以下最终候选另含预览后用户续写和 [Core 分叉对照](../../../crates/macaron-core/src/restore/single_tests.rs)。
+初次 debug 试跑省略 restore 模块名，精确过滤得到 0 项，未计为通过。改用 `cd crates && cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`。开发中逐轮扩展断言，单项通过。另一次同命令追加 retry_pinned_version_after_publication 和 native_trust，3 项通过。接收归档复核后与 data_rpc::independent、offline::restore::project_plan、offline::restore::restart 合跑，4 项通过。三处竞争探针和回退包加入后 debug 定向 1 项通过。以下最终候选另含预览后用户续写和 [Core 分叉对照](../../../crates/macaron-runtime/src/restore/single_tests.rs)。
 
 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 最终重跑均退出 0，260 通过、0 失败、84 默认忽略。零测试目标为 macaron_app_server 库、macaron 二进制和三个 Doc-tests。Core 分叉对照覆盖前缀缩短、相等、独立改写、乱序、代次冲突、设备与宿主身份变化及缺回执。前次默认测试执行至 provider 时 only_owned_process_is_reaped 在 provider.rs:192 的一秒等待发生 Timeout，累计 231 通过、1 失败、84 忽略，退出 101。未修改该测试，原因未定。早期采集退出码的外层命令使用 zsh 只读变量 status 报错，测试日志与外层状态分开，已改用其他变量重新取证。
 
@@ -126,7 +126,7 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 在「较新会话版本与旧目标」 pnpm test:extended 命令末尾追加 offline::restore::encrypted::encrypted_restart 和 offline::restore::encrypted::representation_sealed。13 个直接用例中 11 通过、2 失败，另有父用例启动的 encrypted::driver 通过。release projects SHA-256 为 fcc3398089d7ed602b4b2ff97b594916fac1c8453411262a95a240b223cdea8b。直接以该测试程序 --ignored --exact offline::restore::media_project offline::restore::project_plan 复现 2 失败，退出 101。restore.rs:2492、1623 原预期 4 份文件，实际为 5。新增的 scope 归属记录使原数量断言失效。
 
-仅调整 [项目恢复断言](../../../crates/macaron-cli/tests/restore/restart.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。「较新会话版本与旧目标」业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
+仅调整 [项目恢复断言](../../../crates/macaron/tests/restore/restart.rs)，分别核对原意图、创建 ID、成功回执、交接摘要和归属文件中的版本及线程。最终 crates 树为 4779c45a6c2ac51e488479829e51bfdcafa4c899，生产 549 行、测试 568 行。重跑上述三项 Rust 基础检查均退出 0，260 通过、0 失败、84 忽略，零测试目标同前。根目录执行 `pnpm test:extended offline::restore::media_project offline::restore::project_plan offline::restore::single::single_pack_versions`，3 通过、0 失败。两次 release CLI SHA-256 均为 fb41bff89196025c31514be164942c86055c986936a3c78538ecda07d8253c05，最终 projects 为 8141cd286d78a4ad8258eaead992ce3dc4f18b3d82d7d5facdd0f9b56b648271。其余直接用例沿用本轮同一生产构建的结果。「较新会话版本与旧目标」业务断言及本轮表内对照均通过，移走整组回执后两入口执行均退出 1，列表和旧目标读回不变，未新增意图。加密晚版包对照未触发宿主连接。
 
 限制沿用「较新会话版本与旧目标」。归属和意图同时不可辨或旧格式无法证明归属时仍保守暂停。新建 Local 目标采用按版本可重算的关联键，历史随机键仍靠原回执复核。未证明历史随机键和本机全部旁证同时丢失时的恢复能力。
 
@@ -134,7 +134,7 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 [回执缺失与会话隔离](#回执缺失与会话隔离-2026-12-28)返修提交 `483873fec1460c45d6f1f5b64aca54c52cce1c6f` 相对 `778762697b8ba225e22d94c77ee6661a078f85bf` 的静态复审确认整组回执缺失和加密降级拒绝已修复。归属文件能解析但无法重算文件名时仍影响其他会话，结束审查后修复。沿用「较新会话版本与旧目标」平台、隔离和合成样本。被测 crates 树为 `7d74c53f0d306f5306b6df6d3a3b970b57a6062c`。
 
-目标保护、历史变化，TEST-11、TEST-12。在[两版交叉恢复样本](../../../crates/macaron-cli/tests/restore/import.rs)中，先导入早版包和晚版 Local。把晚版归属文件里的线程 ID 换成同快照的另一成员。保留原意图。确认受损项在 Local 和包入口均无确认项，独立成员能首次恢复，按 ID 读回 1 条附件。将独立成员真实生成的归属文件与错放的内容逐字节核对，二者相同。再次确认独立成员时 reused=true 且 ID 未变。还原归属文件后再用官方 RPC 比较原会话新旧 ID、轮次和附件，均与变更前相同。仍覆盖意图损坏、意图缺失和归属文件无法解析三组对照。无法从任一记录证明归属时仍暂停。
+目标保护、历史变化，TEST-11、TEST-12。在[两版交叉恢复样本](../../../crates/macaron/tests/restore/import.rs)中，先导入早版包和晚版 Local。把晚版归属文件里的线程 ID 换成同快照的另一成员。保留原意图。确认受损项在 Local 和包入口均无确认项，独立成员能首次恢复，按 ID 读回 1 条附件。将独立成员真实生成的归属文件与错放的内容逐字节核对，二者相同。再次确认独立成员时 reused=true 且 ID 未变。还原归属文件后再用官方 RPC 比较原会话新旧 ID、轮次和附件，均与变更前相同。仍覆盖意图损坏、意图缺失和归属文件无法解析三组对照。无法从任一记录证明归属时仍暂停。
 
 在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored single_pack_versions`，debug 1 通过、0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0，260 通过、0 失败、84 忽略，零测试目标同「较新会话版本与旧目标」。仅变更本机回执身份核验及相关测试，其余平台和产品验收缺口同第 4、5 轮。
 
@@ -146,11 +146,11 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 首轮独审基线 `34406468c0d8b576b6e52933c318bf438200a451`，已审 HEAD `6190c145c69c9421a948c1b131805db4a9415aa5`。第 5、6 轮对丢失回执的同版重试有保护。继续导入第三个版本时，仅凭现存交接文件无法枚举已接收的中间版本，可能漏查其中的占用和用户续写。前两轮同版结果不能外推到第三版。本轮被测 crates 树为 `d8ec2decbdb8e9a560993ca4fcaedcf234fb10d3`，累计非空新增生产 582 行、测试 672 行。环境与「较新会话版本与旧目标」相同，限 macOS Local 开发验证。
 
-[Core 版本核对](../../../crates/macaron-core/src/restore/succession.rs)在创建原生目标前为每个新增交接单独持久化意图摘要，以数据集与线程标识分组。登记独立于 restore-* 和 single-* 文件，内容不含会话正文。Local 和包共用的计划逐项核对登记与意图集合，任一侧缺失、摘要不符或内容不可读时暂停该会话。原先的版本前缀、原生关联唯一性、独占和 #87 信任检查保留。只读预览不补写登记。
+[Core 版本核对](../../../crates/macaron-runtime/src/restore/succession.rs)在创建原生目标前为每个新增交接单独持久化意图摘要，以数据集与线程标识分组。登记独立于 restore-* 和 single-* 文件，内容不含会话正文。Local 和包共用的计划逐项核对登记与意图集合，任一侧缺失、摘要不符或内容不可读时暂停该会话。原先的版本前缀、原生关联唯一性、独占和 #87 信任检查保留。只读预览不补写登记。
 
 #### 三版本对照
 
-[单会话样本](../../../crates/macaron-cli/tests/restore/import.rs)在「较新会话版本与旧目标」共享图 V1、仅改名对照和追加两轮 V2 后再追加一轮，发布 V3 并单独导出原文包。V1 包接 V2 Local 和 V1 Local 接 V2 包各有占用、续写两组独立目标。先取得两入口 V3 确认，再移走 V2 入口的整组交接文件，保留原生关联、接收库及独立登记。
+[单会话样本](../../../crates/macaron/tests/restore/import.rs)在「较新会话版本与旧目标」共享图 V1、仅改名对照和追加两轮 V2 后再追加一轮，发布 V3 并单独导出原文包。V1 包接 V2 Local 和 V1 Local 接 V2 包各有占用、续写两组独立目标。先取得两入口 V3 确认，再移走 V2 入口的整组交接文件，保留原生关联、接收库及独立登记。
 
 | 场景 | 操作与读回 |
 |---|---|
@@ -166,7 +166,7 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 「较新会话版本与旧目标」同一条 pnpm test:extended 命令在 d8ec2de 的 release 构建上 10 通过、1 失败。single_pack_versions 三版本对照通过，Local 和包 Core 均带故障前确认重试，禁止连接宿主的回调未触发，故无 start、inject_items、attachment/add。restart 在 restore.rs:229 期望 0 实得 1，直接运行该 release projects --ignored --exact offline::restore::restart 复现 1 失败，报告 frozen。原夹具将当前意图改为 #62 格式但仍留下新登记。首次 projects SHA-256 为 375130b9eed18eae2faef357e970ff3e99b871939136c1d1a4d8803eeb8736fa。
 
-只改[旧版对照](../../../crates/macaron-cli/tests/restore/restart.rs)，先确认意图与登记不匹配时冻结，再移除 #62 不具备的登记和归属文件，保留原 legacyReadOnly、同 ID、回执不变和损坏后拒绝的断言。最终 crates 树为 `77ad67a3abaee709fb9e25efad7af34b2bb5307f`，累计生产 582 行、测试 687 行。重新执行上述三项 Rust 基础检查，均退出 0，260 通过、84 忽略、0 失败、5 个零测试目标同前。根目录 `pnpm test:extended offline::restore::restart offline::restore::single::single_pack_versions` 退出 0，2 通过、0 失败。两次 release CLI SHA-256 均为 a9a5571d91cd48b9922eff27783acaf09bf78fc1f5b4ff8739ce5c5bf93511b8，最终 projects 为 6eff4c8f1fad87f2bbe1df86ca455c22314cccbbe9729ec8d109c34290d87369。其余 9 项沿用同轮相同生产构建。
+只改[旧版对照](../../../crates/macaron/tests/restore/restart.rs)，先确认意图与登记不匹配时冻结，再移除 #62 不具备的登记和归属文件，保留原 legacyReadOnly、同 ID、回执不变和损坏后拒绝的断言。最终 crates 树为 `77ad67a3abaee709fb9e25efad7af34b2bb5307f`，累计生产 582 行、测试 687 行。重新执行上述三项 Rust 基础检查，均退出 0，260 通过、84 忽略、0 失败、5 个零测试目标同前。根目录 `pnpm test:extended offline::restore::restart offline::restore::single::single_pack_versions` 退出 0，2 通过、0 失败。两次 release CLI SHA-256 均为 a9a5571d91cd48b9922eff27783acaf09bf78fc1f5b4ff8739ce5c5bf93511b8，最终 projects 为 6eff4c8f1fad87f2bbe1df86ca455c22314cccbbe9729ec8d109c34290d87369。其余 9 项沿用同轮相同生产构建。
 
 ### 双重丢失与接收清单 2026-12-28
 
@@ -174,11 +174,11 @@ release 定向 11 项通过，0 失败、0 阻塞，重跑退出 0。首次采�
 
 在「中间版本回执缺失」候选 `5d1712785205474f7add8960870e54ec7c8f9fdb` 整合 #88 主线 `a7c8cb5a0145a7b80991de0b3d8cc891ecb1818c`，保留 [QRY-02 证据](QRY-02-VERIFICATION.md)和索引。被测 crates 树为 `7b65856186688599c8bc09cab055687e2e83f0e9`。相对该主线按非空新增及修改行统计，原估算生产 610、测试 690，返修预计 660、760，实计 611、719，比原估算分别多 1、29，合计 1330。增加会话级清单核对及双重丢失对照。
 
-「中间版本回执缺失」登记和交接同时消失时，独立包没有之前的快照 ID，原先按快照寻址的接收清单不能证明已覆盖全部已接收版本。[版本路由](../../../crates/macaron-core/src/restore/succession.rs)改用来源数据集、会话和连续接收序号定位同一份不可变清单。在原生创建前写入并读回。按代次复核各清单、内容与轮次摘要，并要求下一位置明确不存在。缺项、错位、多出清单或读取异常均暂停。无需枚举其他会话的内容。
+「中间版本回执缺失」登记和交接同时消失时，独立包没有之前的快照 ID，原先按快照寻址的接收清单不能证明已覆盖全部已接收版本。[版本路由](../../../crates/macaron-runtime/src/restore/succession.rs)改用来源数据集、会话和连续接收序号定位同一份不可变清单。在原生创建前写入并读回。按代次复核各清单、内容与轮次摘要，并要求下一位置明确不存在。缺项、错位、多出清单或读取异常均暂停。无需枚举其他会话的内容。
 
 #### 样本与独立读回
 
-沿用「较新会话版本与旧目标」 macOS、隔离 CODEX_HOME、临时 Local、官方 Codex 0.180.0 RPC 和回环模型。[三版样本](../../../crates/macaron-cli/tests/restore/import.rs)分别用 Local 和独立包接收 V2，另一入口接收 V1。故障前取得两入口的 V3 确认。先移走 V2 整组交接，再按 V1 前后登记集合差异仅移走 V2 的独立登记，断言登记集合回到 V1、received 文件与接收 V2 后逐字节相同。
+沿用「较新会话版本与旧目标」 macOS、隔离 CODEX_HOME、临时 Local、官方 Codex 0.180.0 RPC 和回环模型。[三版样本](../../../crates/macaron/tests/restore/import.rs)分别用 Local 和独立包接收 V2，另一入口接收 V1。故障前取得两入口的 V3 确认。先移走 V2 整组交接，再按 V1 前后登记集合差异仅移走 V2 的独立登记，断言登记集合回到 V1、received 文件与接收 V2 后逐字节相同。
 
 | 场景 | 预期和 debug 实测 |
 |---|---|

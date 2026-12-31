@@ -25,15 +25,15 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-02-01"></a>[MNT-02-01](../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) 核对同版计数 | 正常 | 部分实现 | 待补证 | RPC | [缓存仅给总数，缺同版分类计数对照](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | 待同版对照总数和分项，缓存总数不能证明分类 | — |
-| <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | 已实现 | 已有实测 | RPC | [最近任务脱敏与持久化](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | [查看最近任务](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02) | — |
-| <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | 部分实现 | 待补证 | RPC | [synced、queryOnly 等分类固定为空，尚无分类统计](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | 分类字段为空，待混合样本逐项复算 | — |
-| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | 已实现 | 通过 | RPC | [按观察版本判定会话差异](../../crates/macaron-core/src/sync/sources/observation.rs) | [TEST-30](#test-30) | [同步差异](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-04) | — |
-| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | 已实现 | 已有实测 | CLI | [本机离线读取](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | [离线查看](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) | — |
-| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | 已实现 | 已有实测 | RPC | [区分过期观察和未知](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | [离线不冒充实时](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) | — |
-| <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | 已确认部分路径 | 已有实测 | RPC | [只读差异与观察缓存，基线不变待验](../../crates/macaron-core/src/sync/sources.rs) | [TEST-30](#test-30) | [只读查询](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-07) | — |
-| <a id="mnt-02-08"></a>[MNT-02-08](../10-requirements/REQ-MAINTENANCE.md#mnt-02-08) 最近结果隔离 | 异常 | 已确认部分路径 | 已有实测 | RPC | [校验设备及数据集范围](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | [最近结果隔离](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-08) | — |
-| <a id="mnt-02-09"></a>[MNT-02-09](../10-requirements/REQ-MAINTENANCE.md#mnt-02-09) 未确认对象 | 异常 | 已确认部分路径 | 已有实测 | RPC | [仅收录有可靠依据的未完成成员](../../crates/macaron-core/src/config/recent.rs) | [TEST-30](#test-30) | [未确认对象](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-09) | — |
+| <a id="mnt-02-01"></a>[MNT-02-01](../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) 核对同版计数 | 正常 | 部分实现 | 待补证 | RPC | [缓存仅给总数，缺同版分类计数对照](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | 待同版对照总数和分项，缓存总数不能证明分类 | — |
+| <a id="mnt-02-02"></a>[MNT-02-02](../10-requirements/REQ-MAINTENANCE.md#mnt-02-02) 查看最近任务 | 正常 | 已实现 | 已有实测 | RPC | [最近任务脱敏与持久化](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | [查看最近任务](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02) | — |
+| <a id="mnt-02-03"></a>[MNT-02-03](../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) 分类准确 | 正常 | 部分实现 | 待补证 | RPC | [synced、queryOnly 等分类固定为空，尚无分类统计](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | 分类字段为空，待混合样本逐项复算 | — |
+| <a id="mnt-02-04"></a>[MNT-02-04](../10-requirements/REQ-MAINTENANCE.md#mnt-02-04) 同步差异 | 正常 | 已实现 | 通过 | RPC | [按观察版本判定会话差异](../../crates/macaron-runtime/src/sync/sources/observation.rs) | [TEST-30](#test-30) | [同步差异](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-04) | — |
+| <a id="mnt-02-05"></a>[MNT-02-05](../10-requirements/REQ-MAINTENANCE.md#mnt-02-05) 离线查看 | 正常 | 已实现 | 已有实测 | CLI | [本机离线读取](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | [离线查看](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) | — |
+| <a id="mnt-02-06"></a>[MNT-02-06](../10-requirements/REQ-MAINTENANCE.md#mnt-02-06) 离线不冒充实时 | 异常 | 已实现 | 已有实测 | RPC | [区分过期观察和未知](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | [离线不冒充实时](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) | — |
+| <a id="mnt-02-07"></a>[MNT-02-07](../10-requirements/REQ-MAINTENANCE.md#mnt-02-07) 只读查询 | 底线 | 已确认部分路径 | 已有实测 | RPC | [只读差异与观察缓存，基线不变待验](../../crates/macaron-runtime/src/sync/sources.rs) | [TEST-30](#test-30) | [只读查询](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-07) | — |
+| <a id="mnt-02-08"></a>[MNT-02-08](../10-requirements/REQ-MAINTENANCE.md#mnt-02-08) 最近结果隔离 | 异常 | 已确认部分路径 | 已有实测 | RPC | [校验设备及数据集范围](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | [最近结果隔离](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-08) | — |
+| <a id="mnt-02-09"></a>[MNT-02-09](../10-requirements/REQ-MAINTENANCE.md#mnt-02-09) 未确认对象 | 异常 | 已确认部分路径 | 已有实测 | RPC | [仅收录有可靠依据的未完成成员](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-30](#test-30) | [未确认对象](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-09) | — |
 
 ## MNT-03
 
@@ -43,8 +43,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | 已实现 | 已有实测 | Codex | [核对候选后重绑](../../crates/macaron-core/src/restore/repair.rs) | [TEST-14](#test-14) | [修复映射](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-01) | — |
-| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | 已实现 | 已有实测 | Codex | [交接目标消歧](../../crates/macaron-core/src/restore/repair/handoff.rs) | [TEST-14](#test-14) | [候选不唯一](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-02) | — |
+| <a id="mnt-03-01"></a>[MNT-03-01](../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) 修复映射 | 正常 | 已实现 | 已有实测 | Codex | [核对候选后重绑](../../crates/macaron-runtime/src/restore/repair.rs) | [TEST-14](#test-14) | [修复映射](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-01) | — |
+| <a id="mnt-03-02"></a>[MNT-03-02](../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) 候选不唯一 | 异常 | 已实现 | 已有实测 | Codex | [交接目标消歧](../../crates/macaron-runtime/src/restore/repair/handoff.rs) | [TEST-14](#test-14) | [候选不唯一](evidence/MNT-03-VERIFICATION.md#evidence-mnt-03-02) | — |
 
 **当前范围**　本机显式登记、归档和内嵌资源，以及既有 Local 和独立包交接。缺少可信凭据、目标变化和关联冲突均暂停。
 
@@ -56,8 +56,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 已实现 | 已有实测 | RPC | [区分本机与仓库范围](../../crates/macaron-core/src/config/setup/capacity.rs) | [TEST-36](#test-36) | [说明容量](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) | — |
-| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 已实现 | 已有实测 | RPC | [受限写入和上限检查](../../crates/macaron-core/src/storage/local/limits.rs) | [TEST-36](#test-36) | [超限保护](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-02) | — |
+| <a id="mnt-04-01"></a>[MNT-04-01](../10-requirements/REQ-MAINTENANCE.md#mnt-04-01) 说明容量 | 正常 | 已实现 | 已有实测 | RPC | [区分本机与仓库范围](../../crates/macaron-runtime/src/config/setup/capacity.rs) | [TEST-36](#test-36) | [说明容量](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01) | — |
+| <a id="mnt-04-02"></a>[MNT-04-02](../10-requirements/REQ-MAINTENANCE.md#mnt-04-02) 超限保护 | 异常 | 已实现 | 已有实测 | RPC | [受限写入和上限检查](../../crates/macaron-adapters/src/storage/local/limits.rs) | [TEST-36](#test-36) | [超限保护](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-02) | — |
 
 **判定依据**　已验证 macOS Local 用量与写入限额。可用空间未知时不作保证，Linux 和正式验收待补。
 

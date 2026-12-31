@@ -14,11 +14,11 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rel-01-01"></a>[REL-01-01](../10-requirements/REQ-RELIABILITY.md#rel-01-01) 核实实际完成 | 正常 | 已确认部分路径 | 已有实测 | RPC | [发布凭据，原生目标另验](../../crates/macaron-core/src/repository/publication.rs) | [TEST-15](READINESS-SYNC.md#test-15) | [核实实际完成](evidence/REL-01-VERIFICATION.md#evidence-rel-01-01) | — |
-| <a id="rel-01-02"></a>[REL-01-02](../10-requirements/REQ-RELIABILITY.md#rel-01-02) 隔离部分失败 | 异常 | 已确认部分路径 | 已有实测 | RPC | [按成员汇总准备结果](../../crates/macaron-core/src/restore/project.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [隔离部分失败](evidence/REL-01-VERIFICATION.md#evidence-rel-01-02) | — |
-| <a id="rel-01-03"></a>[REL-01-03](../10-requirements/REQ-RELIABILITY.md#rel-01-03) 判断未完成 | 底线 | 已确认部分路径 | 已有实测 | RPC | [返回各入口业务退出状态](../../crates/macaron-cli/src/main.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [判断未完成](evidence/REL-01-VERIFICATION.md#evidence-rel-01-03) | — |
-| <a id="rel-01-04"></a>[REL-01-04](../10-requirements/REQ-RELIABILITY.md#rel-01-04) 不用模型试写验证 | 底线 | 已确认部分路径 | 已有实测 | RPC | [经官方接口核实恢复目标](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [恢复及重试零请求，其他任务待验](evidence/REL-01-VERIFICATION.md#evidence-rel-01-04) | — |
-| <a id="rel-01-05"></a>[REL-01-05](../10-requirements/REQ-RELIABILITY.md#rel-01-05) 说明未完成项 | 异常 | 已确认部分路径 | 已有实测 | RPC | [记录可核实的失败成员](../../crates/macaron-core/src/config/recent.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [说明未完成项](evidence/REL-01-VERIFICATION.md#evidence-rel-01-05) | — |
+| <a id="rel-01-01"></a>[REL-01-01](../10-requirements/REQ-RELIABILITY.md#rel-01-01) 核实实际完成 | 正常 | 已确认部分路径 | 已有实测 | RPC | [发布凭据，原生目标另验](../../crates/macaron-runtime/src/repository/publication.rs) | [TEST-15](READINESS-SYNC.md#test-15) | [核实实际完成](evidence/REL-01-VERIFICATION.md#evidence-rel-01-01) | — |
+| <a id="rel-01-02"></a>[REL-01-02](../10-requirements/REQ-RELIABILITY.md#rel-01-02) 隔离部分失败 | 异常 | 已确认部分路径 | 已有实测 | RPC | [按成员汇总准备结果](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [隔离部分失败](evidence/REL-01-VERIFICATION.md#evidence-rel-01-02) | — |
+| <a id="rel-01-03"></a>[REL-01-03](../10-requirements/REQ-RELIABILITY.md#rel-01-03) 判断未完成 | 底线 | 已确认部分路径 | 已有实测 | RPC | [返回各入口业务退出状态](../../crates/macaron/src/main.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [判断未完成](evidence/REL-01-VERIFICATION.md#evidence-rel-01-03) | — |
+| <a id="rel-01-04"></a>[REL-01-04](../10-requirements/REQ-RELIABILITY.md#rel-01-04) 不用模型试写验证 | 底线 | 已确认部分路径 | 已有实测 | RPC | [经官方接口核实恢复目标](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-16](READINESS-SYNC.md#test-16) | [恢复及重试零请求，其他任务待验](evidence/REL-01-VERIFICATION.md#evidence-rel-01-04) | — |
+| <a id="rel-01-05"></a>[REL-01-05](../10-requirements/REQ-RELIABILITY.md#rel-01-05) 说明未完成项 | 异常 | 已确认部分路径 | 已有实测 | RPC | [记录可核实的失败成员](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-35](READINESS-BACKUP.md#test-35) | [说明未完成项](evidence/REL-01-VERIFICATION.md#evidence-rel-01-05) | — |
 
 ## REL-02
 
@@ -28,13 +28,13 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="rel-02-01"></a>[REL-02-01](../10-requirements/REQ-RELIABILITY.md#rel-02-01) 主动重试 | 正常 | 已确认部分路径 | 已有实测 | Core | [识别可复用目标与未尽操作](../../crates/macaron-core/src/restore/succession.rs) | [TEST-34](#test-34) | [主动重试](evidence/REL-02-VERIFICATION.md#evidence-rel-02-01) | — |
-| <a id="rel-02-02"></a>[REL-02-02](../10-requirements/REQ-RELIABILITY.md#rel-02-02) 关联写入中断 | 底线 | 已确认部分路径 | 已有实测 | Core | [核对关联状态和已注入目标](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-13](READINESS-RESTORE.md#test-13) | [关联写入中断](evidence/REL-02-VERIFICATION.md#evidence-rel-02-02) | — |
-| <a id="rel-02-03"></a>[REL-02-03](../10-requirements/REQ-RELIABILITY.md#rel-02-03) 防止重复注入 | 底线 | 已确认部分路径 | 已有实测 | Core | [依据意图与现场复核，回执不明时暂停](../../crates/macaron-core/src/restore/recovery.rs) | [TEST-13](READINESS-RESTORE.md#test-13) | [防止重复注入](evidence/REL-02-VERIFICATION.md#evidence-rel-02-03) | — |
-| <a id="rel-02-04"></a>[REL-02-04](../10-requirements/REQ-RELIABILITY.md#rel-02-04) 防止重复发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [原批次对账后决定是否重试](../../crates/macaron-core/src/journal/mod.rs) | [TEST-34](#test-34) | [防止重复发布](evidence/REL-02-VERIFICATION.md#evidence-rel-02-04) | — |
-| <a id="rel-02-05"></a>[REL-02-05](../10-requirements/REQ-RELIABILITY.md#rel-02-05) 保留中断期间的工作 | 底线 | 已确认部分路径 | 已有实测 | Core | [重验输入和目标](../../crates/macaron-core/src/restore/planning.rs) | [TEST-34](#test-34) | [保留中断期间的工作](evidence/REL-02-VERIFICATION.md#evidence-rel-02-05) | — |
-| <a id="rel-02-06"></a>[REL-02-06](../10-requirements/REQ-RELIABILITY.md#rel-02-06) 保存中断 | 底线 | 已确认部分路径 | 已有实测 | Core | [发布完成点与原版本](../../crates/macaron-core/src/repository/publication.rs) | [TEST-34](#test-34) | [保存中断](evidence/REL-02-VERIFICATION.md#evidence-rel-02-06) | — |
-| <a id="rel-02-07"></a>[REL-02-07](../10-requirements/REQ-RELIABILITY.md#rel-02-07) 未决发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [未决发布与恢复](../../crates/macaron-core/src/journal/mod.rs) | [TEST-34](#test-34) | [未决发布](evidence/REL-02-VERIFICATION.md#evidence-rel-02-07) | — |
+| <a id="rel-02-01"></a>[REL-02-01](../10-requirements/REQ-RELIABILITY.md#rel-02-01) 主动重试 | 正常 | 已确认部分路径 | 已有实测 | Core | [识别可复用目标与未尽操作](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-34](#test-34) | [主动重试](evidence/REL-02-VERIFICATION.md#evidence-rel-02-01) | — |
+| <a id="rel-02-02"></a>[REL-02-02](../10-requirements/REQ-RELIABILITY.md#rel-02-02) 关联写入中断 | 底线 | 已确认部分路径 | 已有实测 | Core | [核对关联状态和已注入目标](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-13](READINESS-RESTORE.md#test-13) | [关联写入中断](evidence/REL-02-VERIFICATION.md#evidence-rel-02-02) | — |
+| <a id="rel-02-03"></a>[REL-02-03](../10-requirements/REQ-RELIABILITY.md#rel-02-03) 防止重复注入 | 底线 | 已确认部分路径 | 已有实测 | Core | [依据意图与现场复核，回执不明时暂停](../../crates/macaron-runtime/src/restore/recovery.rs) | [TEST-13](READINESS-RESTORE.md#test-13) | [防止重复注入](evidence/REL-02-VERIFICATION.md#evidence-rel-02-03) | — |
+| <a id="rel-02-04"></a>[REL-02-04](../10-requirements/REQ-RELIABILITY.md#rel-02-04) 防止重复发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [原批次对账后决定是否重试](../../crates/macaron-runtime/src/journal/mod.rs) | [TEST-34](#test-34) | [防止重复发布](evidence/REL-02-VERIFICATION.md#evidence-rel-02-04) | — |
+| <a id="rel-02-05"></a>[REL-02-05](../10-requirements/REQ-RELIABILITY.md#rel-02-05) 保留中断期间的工作 | 底线 | 已确认部分路径 | 已有实测 | Core | [重验输入和目标](../../crates/macaron-runtime/src/restore/planning.rs) | [TEST-34](#test-34) | [保留中断期间的工作](evidence/REL-02-VERIFICATION.md#evidence-rel-02-05) | — |
+| <a id="rel-02-06"></a>[REL-02-06](../10-requirements/REQ-RELIABILITY.md#rel-02-06) 保存中断 | 底线 | 已确认部分路径 | 已有实测 | Core | [发布完成点与原版本](../../crates/macaron-runtime/src/repository/publication.rs) | [TEST-34](#test-34) | [保存中断](evidence/REL-02-VERIFICATION.md#evidence-rel-02-06) | — |
+| <a id="rel-02-07"></a>[REL-02-07](../10-requirements/REQ-RELIABILITY.md#rel-02-07) 未决发布 | 底线 | 已确认部分路径 | 已有实测 | Core | [未决发布与恢复](../../crates/macaron-runtime/src/journal/mod.rs) | [TEST-34](#test-34) | [未决发布](evidence/REL-02-VERIFICATION.md#evidence-rel-02-07) | — |
 
 ## REL-03
 
@@ -45,7 +45,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="rel-03-01"></a>[REL-03-01](../10-requirements/REQ-RELIABILITY.md#rel-03-01) 说明版本能力 | 正常 | 已确认部分路径 | 已有实测 | Core | [区分拒绝、只读和恢复候选，续聊能力展示待核](../../crates/macaron-core/src/snapshot/versions.rs) | [TEST-38](#test-38) | [说明版本能力](evidence/REL-03-VERIFICATION.md#evidence-rel-03-01) | — |
-| <a id="rel-03-02"></a>[REL-03-02](../10-requirements/REQ-RELIABILITY.md#rel-03-02) 拒绝不兼容写入 | 底线 | 已确认部分路径 | 已有实测 | Core | [非空目标与格式核实](../../crates/macaron-core/src/config/setup/configuration.rs) | [TEST-38](#test-38) | [拒绝不兼容写入](evidence/REL-03-VERIFICATION.md#evidence-rel-03-02) | — |
+| <a id="rel-03-02"></a>[REL-03-02](../10-requirements/REQ-RELIABILITY.md#rel-03-02) 拒绝不兼容写入 | 底线 | 已确认部分路径 | 已有实测 | Core | [非空目标与格式核实](../../crates/macaron-runtime/src/config/setup/configuration.rs) | [TEST-38](#test-38) | [拒绝不兼容写入](evidence/REL-03-VERIFICATION.md#evidence-rel-03-02) | — |
 
 ## 取证场景
 

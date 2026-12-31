@@ -13,7 +13,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 离线读取、TEST-26，主测 RPC，本轮仅 Core |
-| 被测交付物 | 主线 3b0622a 合入 d232eba 所在分支后的 2073b10，[reader](../../../crates/macaron-core/src/query/reader.rs) |
+| 被测交付物 | 主线 3b0622a 合入 d232eba 所在分支后的 2073b10，[reader](../../../crates/macaron-runtime/src/query/reader.rs) |
 | 环境 | macOS 26.5.1 arm64，rustc 1.99.1，pnpm 12.15.0，Local |
 | 原生接入 | 无宿主、RPC 或网络调用，未关闭系统网络 |
 | 隔离与样本 | 临时 CODEX_HOME 与独立随机目录，合成 old、new 各 9 条，另有缺段、缺索引和遮盖样本 |
@@ -25,7 +25,7 @@
 
 #### 逐项实测
 
-下表均为 离线读取。[独立用例](../../../crates/macaron-core/tests/integration/query/reader.rs)中位置从 0 开始。
+下表均为 离线读取。[独立用例](../../../crates/macaron-runtime/tests/integration/query/reader.rs)中位置从 0 开始。
 
 | 断言 | 方向 | 预期 | 实测 | 判定 | 用例 |
 |---|---|---|---|---|---|
@@ -55,7 +55,7 @@
 
 #### 逐项实测
 
-| 离线读取 断言 | 方向 | 预期 | 实测 | 判定 | [用例](../../../crates/macaron-core/tests/integration/query/reader.rs) |
+| 离线读取 断言 | 方向 | 预期 | 实测 | 判定 | [用例](../../../crates/macaron-runtime/tests/integration/query/reader.rs) |
 |---|---|---|---|---|---|
 | 同值别名和轮次 | 正向 | 保持交错配对 | 1→4、2→3、5→5 | 本层通过 | offline_versions |
 | 别名冲突、内外轮次冲突 | 反向 | 不采信任一冲突身份 | 9、11 缺结果，10、12 缺调用，7、8 仍跨轮分离 | 本层通过 | offline_versions |
@@ -76,7 +76,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 离线读取 / TEST-26 终端补证，程序入口 / TEST-01、TEST-31 CLI 层，发布与读回 / TEST-08 同机补证 |
-| 被测交付物 | main `af8e747008bb314ff5abf94e696a606ede17b059` 加 B16 代码，文档更新前 Git tree `77eeccbc6aec3990c62d8c3a419b18cb473e8c6d`。CLI [处理器](../../../crates/macaron-cli/src/archive.rs) blob `ce07be38f94580502b700d326dad0e0f448cf562`，[测试](../../../crates/macaron-cli/tests/archive.rs) blob `7458eeeffe5c4c355e534e39b35ad663b8907a89` |
+| 被测交付物 | main `af8e747008bb314ff5abf94e696a606ede17b059` 加 B16 代码，文档更新前 Git tree `77eeccbc6aec3990c62d8c3a419b18cb473e8c6d`。CLI [处理器](../../../crates/macaron-cli/src/archive.rs) blob `ce07be38f94580502b700d326dad0e0f448cf562`，[测试](../../../crates/macaron/tests/archive.rs) blob `7458eeeffe5c4c355e534e39b35ad663b8907a89` |
 | 环境 | Darwin arm64，Rust 1.99.1，Node 22.23.2，pnpm 12.15.0，原生 macaron 0.1.0-dev，私有 Local |
 | 原生接入 | 合成 stdio 模拟 0.180.0-alpha.5.1，initialize、initialized 后两轮 project/list、thread/list、thread/read、thread/turns/list、thread/items/list。未使用真实 Codex |
 | 隔离与样本 | 每个测试新建临时 HOME，清空子进程环境，PATH 只提供合成 codex。CODEX_HOME、Local 与 .macaron 分目录。单项目 p，线程 a 或 a、b，每线程一轮三条记录，内嵌 PNG 68 字节 |
@@ -122,7 +122,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 #### 版本与验证条件
 
-基于 PR #33 `0dff395151b2716953eb21e56248c8c2dd89f36b`，替换 CLI archive.rs（Git blob `8018fcc4a7cc58dd9b51d12eaa1034825f9e43f4`）与[专项测试](../../../crates/macaron-cli/tests/archive.rs)（`ca14b2d46913bcec2260a410e4e22e80b3f9b9a8`）。沿用[B16 本地命令](#b16-本地命令-2026-12-24)的 Darwin arm64、依赖、合成 stdio、私有配置和隔离清理方式。修正[派生索引拒绝](https://github.com/thundax-lyp/macaron/pull/33#discussion_r5043144743)、取消被误报结果不明，以及[开发版入口说明](../../20-interfaces/INTERFACE.md)。
+基于 PR #33 `0dff395151b2716953eb21e56248c8c2dd89f36b`，替换 CLI archive.rs（Git blob `8018fcc4a7cc58dd9b51d12eaa1034825f9e43f4`）与[专项测试](../../../crates/macaron/tests/archive.rs)（`ca14b2d46913bcec2260a410e4e22e80b3f9b9a8`）。沿用[B16 本地命令](#b16-本地命令-2026-12-24)的 Darwin arm64、依赖、合成 stdio、私有配置和隔离清理方式。修正[派生索引拒绝](https://github.com/thundax-lyp/macaron/pull/33#discussion_r5043144743)、取消被误报结果不明，以及[开发版入口说明](../../20-interfaces/INTERFACE.md)。
 
 #### 执行与复跑
 
@@ -148,7 +148,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 |---|---|
 | 范围 | 离线读取 TEST-26、阅读范围 TEST-27、TEST-28 的 Core 与 CLI 补证，完整性检查 TEST-35 的 Core 与 CLI 读取子集 |
 | 构建 | 基线 e647eaf，含本轮变更的 crates Git 树 b30c95ef89a6599b8ce76f589e560de86ea1ac1d，Linux x86_64，Rust 1.99.1，pnpm 12.15.0，锁定依赖 |
-| 样本 | [CLI 用例](../../../crates/macaron-cli/tests/archive.rs)独立临时 HOME、来源、设备与单项目明文 Local。合成 stdio RPC 两遍采集，预置线程 a 和内嵌图许可，默认遮盖。无真实宿主。[Core 用例](../../../crates/macaron-core/tests/backup.rs)独立设备与 Local，合成两轮和同一 PNG |
+| 样本 | [CLI 用例](../../../crates/macaron/tests/archive.rs)独立临时 HOME、来源、设备与单项目明文 Local。合成 stdio RPC 两遍采集，预置线程 a 和内嵌图许可，默认遮盖。无真实宿主。[Core 用例](../../../crates/macaron-runtime/tests/backup.rs)独立设备与 Local，合成两轮和同一 PNG |
 | 对照 | 预置答案 first、second，操作位置 1，CLI 图片 68 字节，Core 以输入 PNG 独立计算引用。比较访问前后文件名和字节，包含发布引用与身份 |
 
 #### 执行与复跑
@@ -189,7 +189,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 ### LA09 终端回答复验 2026-12-25
 
-离线读取 / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron-cli/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。「LA09 Linux 离线读取」标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
+离线读取 / TEST-26，Linux x86_64 CLI 补证。基于 26a4d7abcfd5cff862e9c52b75313990a7dec433，仅改 [archive.rs](../../../crates/macaron/tests/archive.rs) 测试，最终 Git blob 为 ed5dc273a27b6c2cb6ea93812f2def4c262d5e5e。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)的工具链、临时 CODEX_HOME、合成来源、Local 隔离和并行度 2。「LA09 Linux 离线读取」标题包含答案，单凭旧断言无法确认终端回答正文，改以本轮为准。
 
 | 方向 | 预期 | 实测 | 判定 |
 |---|---|---|---|
@@ -202,7 +202,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 ### LA09 目录读取复验 2026-12-25
 
-基于 3aaa9be，最终 crates Git 树 `696b5bff793c2accf0438ceb46687cd848bc7997`。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)的 Linux x86_64、工具链、隔离和并行度 2，CLI 样本沿用[LA09 终端回答复验](#la09-终端回答复验-2026-12-25)。新增 [published_list_reads_catalog_once_and_rechecks_head](../../../crates/macaron-core/tests/backup.rs)，在 Local 适配器外记录 get 的键和 read_ref 的结果，按发布引用所指的键统计完整目录读取次数。
+基于 3aaa9be，最终 crates Git 树 `696b5bff793c2accf0438ceb46687cd848bc7997`。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)的 Linux x86_64、工具链、隔离和并行度 2，CLI 样本沿用[LA09 终端回答复验](#la09-终端回答复验-2026-12-25)。新增 [published_list_reads_catalog_once_and_rechecks_head](../../../crates/macaron-runtime/tests/backup.rs)，在 Local 适配器外记录 get 的键和 read_ref 的结果，按发布引用所指的键统计完整目录读取次数。
 
 | 场景 | 预期 | 实测与判定 |
 |---|---|---|
@@ -214,7 +214,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 ### LA09 终端字段复验 2026-12-25
 
-离线读取 / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron-cli/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)隔离与工具链、[LA09 终端回答复验](#la09-终端回答复验-2026-12-25)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
+离线读取 / TEST-26，Linux x86_64 CLI 补证。基于 ce355bc4e2112fc34b69e03e87533317188507a8，仅调整 [offline_versions](../../../crates/macaron/tests/archive.rs)，最终测试文件 Git blob 为 `2085cdf2f476bb1cc569c28fa66f77e8b4e51110`。沿用[LA09 Linux 离线读取](#la09-linux-离线读取-2026-12-25)隔离与工具链、[LA09 终端回答复验](#la09-终端回答复验-2026-12-25)两版标题和回答。第 6 至 8 轮终端仅检查轮次、配对和附件标签，这些字段与操作结果的终端值以本轮为准。
 
 | 方向 | 预期 | 实测与判定 |
 |---|---|---|
@@ -232,7 +232,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 #### 版本与验证条件
 
-离线读取 / TEST-26，Linux x86_64 CLI 补证。基线 481e836ce48a87ce1667caf85dd866e38cb9011b，被测 crates 树 f8492cd7c9e31dea981b5df89429cc9978db236d。rustc 1.99.1、pnpm 12.15.0。生产 280、测试 221 行非空新增或修改。复用[归档样本](../../../crates/macaron-cli/tests/archive.rs)，每例重建并回收私有 HOME、隔离 CODEX_HOME 和真实明文 Local，单项目 sync。合成 stdio App Server 两轮扫描，默认遮盖、授权内嵌 PNG。回执 ID 和预置回答组成独立对照表，查询只用列表返回值。
+离线读取 / TEST-26，Linux x86_64 CLI 补证。基线 481e836ce48a87ce1667caf85dd866e38cb9011b，被测 crates 树 f8492cd7c9e31dea981b5df89429cc9978db236d。rustc 1.99.1、pnpm 12.15.0。生产 280、测试 221 行非空新增或修改。复用[归档样本](../../../crates/macaron/tests/archive.rs)，每例重建并回收私有 HOME、隔离 CODEX_HOME 和真实明文 Local，单项目 sync。合成 stdio App Server 两轮扫描，默认遮盖、授权内嵌 PNG。回执 ID 和预置回答组成独立对照表，查询只用列表返回值。
 
 #### 执行与复跑
 
@@ -256,9 +256,9 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 | 断言 | 预期与实测 | 判定 |
 |---|---|---|
-| [navigate_offline_by_lists_only](../../../crates/macaron-cli/tests/archive.rs) | 发布两版后移除合成来源，独立进程只用列表引用按 second、first 各读一次，回答一致，查询前后文件不变 | 本层通过 |
-| [open_dash_prefixed_ids](../../../crates/macaron-cli/tests/archive/listing.rs) | 备份退出 0，断源后按预置顺序列出 `--`、`--json`、`-a`。逐条执行终端给出的读取命令，显示对应会话。用 JSON 三个标识另起进程读取，ID 及 reply- 加原 ID 的回答全部匹配 | 本层通过 |
-| [thread_read_separator](../../../crates/macaron-cli/tests/args.rs) | 分隔符后单个 ID 可用，缺 ID、多余参数、缺选项值等六种非法形式均拒绝 | 本层通过 |
+| [navigate_offline_by_lists_only](../../../crates/macaron/tests/archive.rs) | 发布两版后移除合成来源，独立进程只用列表引用按 second、first 各读一次，回答一致，查询前后文件不变 | 本层通过 |
+| [open_dash_prefixed_ids](../../../crates/macaron/tests/archive/listing.rs) | 备份退出 0，断源后按预置顺序列出 `--`、`--json`、`-a`。逐条执行终端给出的读取命令，显示对应会话。用 JSON 三个标识另起进程读取，ID 及 reply- 加原 ID 的回答全部匹配 | 本层通过 |
+| [thread_read_separator](../../../crates/macaron/tests/args.rs) | 分隔符后单个 ID 可用，缺 ID、多余参数、缺选项值等六种非法形式均拒绝 | 本层通过 |
 
 旧版未知时间与未变内容复用回归通过。仅 Linux CLI 补证，正式配置、真实宿主、授权解锁、RPC 主测及旧程序读新清单未验。
 
@@ -272,7 +272,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 | 断言 | 预期与独立读回 | 判定 |
 |---|---|---|
-| 离线读取 列表导航 | [两版样本](../../../crates/macaron-cli/tests/archive.rs)发布和重试成功，删除来源和合成程序后，仅用列表返回值按 second、first 各打开一次，回答与预置相符，查询前后文件字节一致。短横线开头的三个 ID 按「LA10 导航与时间范围」逐条通过终端和 JSON 读回 | 本层通过 |
+| 离线读取 列表导航 | [两版样本](../../../crates/macaron/tests/archive.rs)发布和重试成功，删除来源和合成程序后，仅用列表返回值按 second、first 各打开一次，回答与预置相符，查询前后文件字节一致。短横线开头的三个 ID 按「LA10 导航与时间范围」逐条通过终端和 JSON 读回 | 本层通过 |
 | 离线读取 兼容及复用 | 旧清单时间为 null，仍能打开。带时间条件时仅返回已知命中并报告 unknownTime。旧版未改内容重试及仅来源更新时间由 7 改为 8 均复用原 ID，文件不变 | 本层通过 |
 
 未验旧程序读新清单、真实宿主、正式配置、授权解锁及查询 RPC，产品验收受阻。相对上述基线，按 Git 差异的 Rust 非空新增行统计，生产 394/365、测试 313/235，合计 707/600，超 107 行。
@@ -287,7 +287,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 | 断言 | 独立预期与实测 | 判定 |
 |---|---|---|
-| 离线读取 离线导航 | [合成两版](../../../crates/macaron-cli/tests/archive.rs)发布后移除来源和程序，仅用列表引用分别打开 second、first，回答及顺序与预置一致，文件字节不变。以短横线开头的三个 ID 均可从终端及 JSON 打开 | 本层通过 |
+| 离线读取 离线导航 | [合成两版](../../../crates/macaron/tests/archive.rs)发布后移除来源和程序，仅用列表引用分别打开 second、first，回答及顺序与预置一致，文件字节不变。以短横线开头的三个 ID 均可从终端及 JSON 打开 | 本层通过 |
 | 离线读取 兼容和复用 | 旧清单时间为 null，按时间筛选报告 unknownTime，原版仍可打开。旧版未改内容或仅来源时间 7 变 8 时重试，快照 ID 与文件均不变 | 本层通过 |
 
 [分页排序和授权复核](QRY-03-VERIFICATION.md#la10-整合与排序-2026-12-25)、[空仓库与损坏对照](ENT-02-VERIFICATION.md#la10-整合与排序-2026-12-25)共用本轮构建。未验 macOS 预览、真实宿主、旧程序读取新清单、正式授权解锁和查询 RPC，产品验收仍受阻。
@@ -304,8 +304,8 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 | 断言 | 预期与实测 | 判定 |
 |---|---|---|
-| [越界快照读取](../../../crates/macaron-core/tests/backup.rs) | 两次发布，按回执预取两份清单键作对照。下界为 9999-01-01 UTC，空页无续页。存储记录两次读取发布引用，get 依次仅为目录和两份清单，正文读取 0 次 | Core 通过 |
-| [断源导航与兼容](../../../crates/macaron-cli/tests/archive.rs) | 删除来源和程序后按列表引用逐项打开 second、first，回答与预置一致。旧清单 a、b 去掉创建和更新时间，时间显示未知，重试复用原 ID，单读 a 成功，文件字节不变。仅来源时间变化也复用原版 | CLI 补证通过 |
+| [越界快照读取](../../../crates/macaron-runtime/tests/backup.rs) | 两次发布，按回执预取两份清单键作对照。下界为 9999-01-01 UTC，空页无续页。存储记录两次读取发布引用，get 依次仅为目录和两份清单，正文读取 0 次 | Core 通过 |
+| [断源导航与兼容](../../../crates/macaron/tests/archive.rs) | 删除来源和程序后按列表引用逐项打开 second、first，回答与预置一致。旧清单 a、b 去掉创建和更新时间，时间显示未知，重试复用原 ID，单读 a 成功，文件字节不变。仅来源时间变化也复用原版 | CLI 补证通过 |
 
 共用[固定页与缺口](QRY-03-VERIFICATION.md#la10-时间过滤与分页-2026-12-25)和[退出状态](ENT-02-VERIFICATION.md#la10-时间过滤与分页-2026-12-25)。未验真实宿主、正式授权解锁、旧程序读新清单与查询 RPC，产品验收仍受阻。相对 `866f4078`，Git 差异 Rust 非空新增行生产 431/365、测试 472/235，合计 903/600，超 303 行。
 
@@ -317,7 +317,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 - 修复后根目录 `pnpm run check:rust`、`pnpm run build:rust`、`pnpm run test:rust` 均退出 0。补充创建时间毫秒边界后再次执行，结果一致。最终工作区 168 通过、0 失败，忽略 owned_service 和 official_projects，零执行目标 9 个，同「LA10 时间过滤与分页」。
 - 两次均以 `unshare -Urn pnpm run test:rust --test archive --test backup --test args --test capture --test projects` 断网复跑，退出 0。archive 18、backup 21、args 4、capture 9 通过，projects 忽略 1 项、零执行。合计 52 通过、0 失败，不重复计数。
 
-[CLI 独立读回](../../../crates/macaron-cli/tests/archive.rs)符合预期。按发布回执逆序核对，断源后从列表打开 second、first，终端设备与 JSON device、版本 sources 一致，两版均为已遮盖、完整性未知，complete 为 null，干净样本显示未遮盖。逐版回答一致，查询前后文件字节不变。旧清单缺时间、创建时间为 -62167219200001 或 253402300800000 毫秒三组均显示时间未知，重试复用原 ID，固定读取成功。仅来源更新时间变化仍复用原版。
+[CLI 独立读回](../../../crates/macaron/tests/archive.rs)符合预期。按发布回执逆序核对，断源后从列表打开 second、first，终端设备与 JSON device、版本 sources 一致，两版均为已遮盖、完整性未知，complete 为 null，干净样本显示未遮盖。逐版回答一致，查询前后文件字节不变。旧清单缺时间、创建时间为 -62167219200001 或 253402300800000 毫秒三组均显示时间未知，重试复用原 ID，固定读取成功。仅来源更新时间变化仍复用原版。
 
 共用[分页](QRY-03-VERIFICATION.md#la10-终端状态与年份边界-2026-12-25)和[退出状态](ENT-02-VERIFICATION.md#la10-终端状态与年份边界-2026-12-25)。仅调整读侧，未变更清单格式、比较输入和 LA09 逐次授权。未验真实宿主、旧程序读取新清单、正式授权解锁和查询 RPC，产品验收受阻。相对 `866f4078`，Git 差异 Rust 非空新增行生产 444/365、测试 510/235，合计 954/600，超 354 行。
 
@@ -329,7 +329,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 被测提交 `fde35c49e17b6b74d4bc5f15c303c3475e7a5d3c`，契约 1162b6f。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0、官方 Codex CLI 0.180.0 原生程序。使用实验接口和 stdio。测试使用独立临时 HOME、CODEX_HOME、两个项目根和明文目标。官方宿主负责建立与采集会话，模型响应由本机回环服务模拟，无真实用户会话或外部模型请求。
 
-1. 从根目录导出 `CARGO_TARGET_DIR="$PWD/crates/target/qry01"` 和指向官方原生程序的 LA03_CODEX，在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- bind_local offline::two_versions --ignored --nocapture --test-threads=1`。两项通过，失败 0，另有独立 Core 读回子测试 1 项通过。复跑见[正式双版本用例](../../../crates/macaron-cli/tests/projects/offline.rs)和[仅备份及重放](../../../crates/macaron-cli/tests/projects/publication.rs)。
+1. 从根目录导出 `CARGO_TARGET_DIR="$PWD/crates/target/qry01"` 和指向官方原生程序的 LA03_CODEX，在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- bind_local offline::two_versions --ignored --nocapture --test-threads=1`。两项通过，失败 0，另有独立 Core 读回子测试 1 项通过。复跑见[正式双版本用例](../../../crates/macaron/tests/projects/offline.rs)和[仅备份及重放](../../../crates/macaron/tests/projects/publication.rs)。
 2. project/create、thread/start、turn/start 创建同名项目与不同内容。预定两个问题标记、固定回答、无副作用命令、内嵌 PNG 和合成敏感字段。备份前用 thread/read 取得命令与结果对照，独立解码 PNG 计算长度和 SHA-256。setup、project bind 后通过 backup 的两个问题分别确认。第一次发布后用 snapshot list、thread list、thread turns 和 thread items 取首段，追加第二轮后再发布。
 3. 关闭宿主，移走来源和 A 根目录，清空子进程 PATH，以 sandbox-exec 禁网、禁读来源和禁写目标。逐个新进程续页和整读。快照共 2 个，每版 1 条会话，工具配对位置和输出、附件引用摘要相符。无 B 标记、原始图片或合成敏感值。来源目录未重建，目标全量文件名、字节及发布引用与断源前一致。来源不可达且无可用宿主命令，未单独捕获系统调用计数。
 4. 仅操作隔离样本。设备负例修改配置中的设备标识，过期负例仅回拨未授权待答复时间并重算校验摘要。冲突文件复制自正式配置，不预置读取权。还原目录及必需段后新进程读回成功。测试退出删除临时样本。其余断言与限制见[分页与续读](QRY-03-VERIFICATION.md#正式配置断源读回-2026-12-25)、[阅读范围](QRY-04-VERIFICATION.md#正式配置断源读回-2026-12-25)、[发布与读回](BKP-01-VERIFICATION.md#正式配置断源读回-2026-12-25)、[完整性检查](BKP-02-VERIFICATION.md#正式配置断源读回-2026-12-25)、[参数校验](ENT-02-VERIFICATION.md#正式配置断源读回-2026-12-25)、[答复处理](ENT-03-VERIFICATION.md#正式配置断源读回-2026-12-25)。
@@ -372,8 +372,8 @@ macOS 26.5.1 arm64，pnpm 12.15.0，rustc 1.99.1。用 shasum -a 256 核对 maca
 
 在 crates/ 设置隔离 CODEX_HOME，执行以下专项，均退出 0。产品使用单独的临时 HOME、CODEX_HOME、根目录和 Local。来源由官方 stdio project/create、thread/start、turn/start 创建，模型使用回环合成响应。两同名项目不同根，预设两轮问题标记、固定答复、工具输出、风险字段和内嵌 PNG。发布前以 thread/read 对照工具和答案，独立解码图片核摘要。
 
-- `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent --ignored --nocapture --test-threads=1`，1 通过，6 过滤。[独立 TCP 客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs) 发出 86 帧，含拒绝和丢回执，不含 CLI 与宿主流量。旧版 155799ea-9048-4d5f-851b-e4a510318ef4，新版 385555bc-437e-4252-8e97-57525908f22e。
-- `cargo test --locked -p macaron-cli --test projects -- offline:: official_projects --ignored --nocapture --test-threads=1`，3 通过，4 过滤。[断源验证](../../../crates/macaron-cli/tests/projects/offline.rs)和[项目入口](../../../crates/macaron-cli/tests/projects.rs)。
+- `cargo test --locked -p macaron-cli --test projects -- data_rpc::independent --ignored --nocapture --test-threads=1`，1 通过，6 过滤。[独立 TCP 客户端](../../../crates/macaron/tests/projects/data_rpc.rs) 发出 86 帧，含拒绝和丢回执，不含 CLI 与宿主流量。旧版 155799ea-9048-4d5f-851b-e4a510318ef4，新版 385555bc-437e-4252-8e97-57525908f22e。
+- `cargo test --locked -p macaron-cli --test projects -- offline:: official_projects --ignored --nocapture --test-threads=1`，3 通过，4 过滤。[断源验证](../../../crates/macaron/tests/projects/offline.rs)和[项目入口](../../../crates/macaron/tests/projects.rs)。
 - `cargo test --locked -p macaron-app-server --test local -- official --ignored`，1 通过，1 过滤。[配置 RPC 与 CLI 读回](../../../crates/macaron-app-server/tests/local.rs)。
 - `cargo test --locked -p macaron-core --test capture --test versions_a`，11 加 1 通过，均为 Core 补证。
 - 仓库外 LV01 临时 Rust 用例 tests/projects/offline.rs，摘要 `21e21b7f1ab451666cc2f556d95cbade0e0c33bd5b8ad0f2b4784c25aa6131fe`。沿用上述断源用例，把首次联合确认改为仅提交 mask，断言 published=true、拒读，再用独立 --offline-read grant 预览并确认，继续原两版全程。执行 `cargo test --offline --manifest-path <临时目录>/Cargo.toml --test check -- offline::two_versions --ignored`，1 通过、1 过滤。
@@ -436,8 +436,8 @@ macOS 26.5.1 arm64，pnpm 12.15.0，rustc 1.99.1。用 shasum -a 256 核对 maca
 
 #### LV01 macOS 许可与发布锁
 
-- 原轮 [offline::two_versions](../../../crates/macaron-cli/tests/projects/offline.rs) 在授权后单独把 offline.json 放宽到 0644，snapshot list 退出 1，未检查该状态下的正文。恢复 0600 后，分别把 setup.json 的 device 换为另一 UUID、还原后将正式配置复制为并存的 local.json、清除冲突后用同路径同内容的新目录替换目标。三种情况下 snapshot list 与 thread read 均退出 1，无 data 或 results。恢复原目录后正文读取成功，最终目标文件名和字节与断源前一致。仅此负例复制配置制造冲突，未据此建立身份或阅读权。
-- 原轮 macOS CLI 断源专项未持锁发布。CI 中 [setup 测试](../../../crates/macaron-cli/tests/setup.rs) 的锁覆盖初始化。下方 Linux 锁结果仅限其预置样本。
+- 原轮 [offline::two_versions](../../../crates/macaron/tests/projects/offline.rs) 在授权后单独把 offline.json 放宽到 0644，snapshot list 退出 1，未检查该状态下的正文。恢复 0600 后，分别把 setup.json 的 device 换为另一 UUID、还原后将正式配置复制为并存的 local.json、清除冲突后用同路径同内容的新目录替换目标。三种情况下 snapshot list 与 thread read 均退出 1，无 data 或 results。恢复原目录后正文读取成功，最终目标文件名和字节与断源前一致。仅此负例复制配置制造冲突，未据此建立身份或阅读权。
+- 原轮 macOS CLI 断源专项未持锁发布。CI 中 [setup 测试](../../../crates/macaron/tests/setup.rs) 的锁覆盖初始化。下方 Linux 锁结果仅限其预置样本。
 - 本次追加 macOS CLI 发布锁实测。复核 ENT_BIN 摘要与原包解出程序一致，原临时 offline.rs 摘要仍为上文的 21e21b7f 开头值，冻结提交到归档 HEAD 的 crates 无差异。沿用仅备份后另行授权用例，在首次提交 mask 前分别打开配置目录和 Local 目标目录并调用 File::try_lock。每次持锁用同一确认执行 backup --project <A> --confirm <发布答复>，均退出 1，published 不为 true，目标文件集合和字节仍等于初始值。逐次释放锁后列版均被拒，退出 1 且无 data 或 results。两次释放后原答复发布成功，仍无阅读权，独立授权后新进程继续完成两版断源读回。未测试两把锁同时占用、服务 RPC 锁竞争或系统崩溃。
 - 仓库外 tests/locks.rs 引用 tests/projects/locks.rs，后者 SHA256 为 da82ac9d086112aaf7aaabc42687f804086e315783964c158098b184cd2cb387。沿用本轮隔离变量，在 crates/ 执行 `cargo test --locked --offline --manifest-path <临时目录>/Cargo.toml --test locks -- offline::two_versions --ignored --nocapture`，退出 0，1 通过、0 失败、2 过滤。该结果只补 macOS，Linux 业务 RPC 仍为 0 帧，LV01 受阻。
 
@@ -451,7 +451,7 @@ CLI 断源用 sandbox-exec 禁网、禁读来源和禁写目标，PATH 清空，
 
 Ubuntu 24.04.5 x86_64，Node 24.14.1，Rust 1.99.1。执行 `git archive 3fd05e59595016537ce5b7090a44e6a397356085 >src.tar`，两端 SHA256 为 a948be685d9ec15a36352278ccc38dcd65513cb0f69e7464b0f9176a3eb757b8。解包后在 crates/ 执行 `cargo build --locked --offline`。debug/macaron 摘要 b8eab1467da677d1adcb7b1f60581e18f98b4d2fe18e3ff15804ec0429b3269d，libmacaron_app_server.rlib 为 ea9487d55819f53e01cfcb57cb1f9de7a4aa7efddfb36b7535513e89469de5fb，libmacaron_core.rlib 为 3c71400f14145087924d82734223191dbb1cc6651e068e8f11f211a2b8ecc789。
 
-空 HOME、CODEX_HOME 与私有目标下运行 macaron setup、setup --storage local --path <目标> --encrypted false、project bind p <目标>（各加 --json），均退出 1，Command unavailable in this build. Check for updates. 目标仍空。复核[命令分派](../../../crates/macaron-cli/src/main.rs)、[服务模块](../../../crates/macaron-app-server/src/lib.rs)与[配置模块](../../../crates/macaron-core/src/lib.rs)。用以下命令复现探针，probe.rs 仅导入 macaron_app_server::local::{Server,data::DataServer} 与 macaron_core::setup，main 为空。实测退出 1，E0433 一处、E0432 两处。
+空 HOME、CODEX_HOME 与私有目标下运行 macaron setup、setup --storage local --path <目标> --encrypted false、project bind p <目标>（各加 --json），均退出 1，Command unavailable in this build. Check for updates. 目标仍空。复核[命令分派](../../../crates/macaron/src/main.rs)、[服务模块](../../../crates/macaron-app-server/src/lib.rs)与[配置模块](../../../crates/macaron-core/src/lib.rs)。用以下命令复现探针，probe.rs 仅导入 macaron_app_server::local::{Server,data::DataServer} 与 macaron_core::setup，main 为空。实测退出 1，E0433 一处、E0432 两处。
 
 ```sh
 rustc --edition=2021 -L dependency=target/debug/deps \
@@ -459,7 +459,7 @@ rustc --edition=2021 -L dependency=target/debug/deps \
   --extern macaron_core=target/debug/libmacaron_core.rlib ../probe.rs
 ```
 
-交接材料复跑入口为隔离目录中 `bash build.sh && bash run.sh`，需要同清单的外部样本和离线工具链。初试缺 createdAt 导致列表失败，修正合成来源后第一轮正常确认，第二轮丢弃第二次确认输出。沿用 [publication 样本](../../../crates/macaron-cli/tests/projects/publication.rs)预置合成身份、仓库和绑定，未授阅读。第二轮 45 次常规 CLI 加 1 次丢回执，合成 stdio 启动 11 次、373 请求、11 initialized 通知。未跑 Linux Cargo 测试，未测官方宿主、系统断网、加密或图片读回。
+交接材料复跑入口为隔离目录中 `bash build.sh && bash run.sh`，需要同清单的外部样本和离线工具链。初试缺 createdAt 导致列表失败，修正合成来源后第一轮正常确认，第二轮丢弃第二次确认输出。沿用 [publication 样本](../../../crates/macaron/tests/projects/publication.rs)预置合成身份、仓库和绑定，未授阅读。第二轮 45 次常规 CLI 加 1 次丢回执，合成 stdio 启动 11 次、373 请求、11 initialized 通知。未跑 Linux Cargo 测试，未测官方宿主、系统断网、加密或图片读回。
 
 - 发布与读回 两次发布分别为 57199549-bd37-41a7-8c65-72a2ab99ef4d 和 e6c0b5d0-78df-4217-9f6e-36e69a93dc41。各自无变化重试均 changed=false，版本、manifest 和受检状态不变。
 - 操作结果、发布与重试 取消及图片全跳过均退出 1，无快照，状态不变。丢输出后新进程先以原确认 ID 调 Core Binding::batch，published=true、skipped=0，来源请求增量 0。未模拟进程中断或 RPC 断线。
@@ -473,7 +473,7 @@ rustc --edition=2021 -L dependency=target/debug/deps \
 开发复验通过，保留 LV01 原判定。基线 `27ea938` 加工作区改动，Ubuntu 24.04.5 ARM64 Docker、OverlayFS、Rust 1.99.1、Codex CLI 0.180.0。原生 debug CLI SHA256 `327dadd12d3cde141063e4dc902fafb5d2a93c312f37994c80432f2c32d00b11`。独立临时 HOME、CODEX_HOME、0700 目标，官方 stdio 宿主经 RPC 建合成项目和会话，模型响应由本地样本提供。
 
 - 初始化保护、项目身份。空环境 setup 未配置，确认后重新打开同一仓库，两个同名项目只绑定所选根。并发确认只提交一次，锁冲突、错误权限、已有配置、异常中断均拒绝破坏性重建。覆盖测试验证目标和待提交文件原文不变。另在确认保存时用 strace 分别注入 renameat2 的 ENOSYS、EOPNOTSUPP，各命中一次，退出 1，保留 pending，无 setup.json。
-- 离线读取、分页与续读。[独立客户端](../../../crates/macaron-cli/tests/projects/data_rpc.rs)与本机数据服务交互 86 帧，授权发布两版，无变化重试不增版，丢弃确认响应后按批次查询。拒绝错误令牌、跨项目请求与撤权旧游标，核对取消、部分跳过与全跳过。移走来源后按页与原生 CLI 交叉读回。[断源测试](../../../crates/macaron-cli/tests/projects/offline.rs)在 bwrap 独立网络命名空间中只读挂载目标，核对旧、新、旧版本和来源启动探针。RPC 服务保留回环连接。
+- 离线读取、分页与续读。[独立客户端](../../../crates/macaron/tests/projects/data_rpc.rs)与本机数据服务交互 86 帧，授权发布两版，无变化重试不增版，丢弃确认响应后按批次查询。拒绝错误令牌、跨项目请求与撤权旧游标，核对取消、部分跳过与全跳过。移走来源后按页与原生 CLI 交叉读回。[断源测试](../../../crates/macaron/tests/projects/offline.rs)在 bwrap 独立网络命名空间中只读挂载目标，核对旧、新、旧版本和来源启动探针。RPC 服务保留回环连接。
 - 根目录运行 `pnpm run ci`。进入 crates，设置 LA03_CODEX 为官方 codex 绝对路径，LA12_CLI 为 target/debug/macaron 绝对路径，PATH 提供 bwrap。执行 `cargo build --workspace --locked --offline` 和 `cargo test --locked --offline --test local --test projects -- --ignored --skip publication::reopen --test-threads=1`，配置服务 1 项及项目组 5 项通过。reopen 由父测试携样本启动。仅覆盖同机明文 Local，未复验 Linux x86_64 和同一冻结版本的 macOS。
 
 #### 解包运行与回归范围
@@ -589,8 +589,8 @@ Windows 11 ARM64，Codex 0.180.0。Mac 通过 utmctl exec 直接调度 Guest Age
 
 ## QRY-01-04 保留原生归档状态
 
-正式 sync 由 [CLI 适配层](../../../crates/macaron-app-server/src/in_process/sources.rs) 区分 connect_capture 与 connect_restore。[run_sync](../../../crates/macaron-core/src/sync/sources/first.rs) 在 archive_fields 无法判明时直接返回 archiveUnknown，早于生成确认、connect(true) 与 writer.set_archived。此处不临时解档的判断来自调用顺序，未采集逐帧 RPC 日志。
+正式 sync 由 [CLI 适配层](../../../crates/macaron-app-server/src/in_process/sources.rs) 区分 connect_capture 与 connect_restore。[run_sync](../../../crates/macaron-runtime/src/sync/sources/first.rs) 在 archive_fields 无法判明时直接返回 archiveUnknown，早于生成确认、connect(true) 与 writer.set_archived。此处不临时解档的判断来自调用顺序，未采集逐帧 RPC 日志。
 
-[initial::archived_target_on_uncertain_change](../../../crates/macaron-cli/tests/sync/initial.rs) 先使 A、B 的会话均归档。A 解档又重新归档，每次单独备份而不推进协调基线。B 独立解档并发布，A 正式同步返回 archiveUnknown，无确认。仓库文件和 A 基线不变。经官方接口核对 A 仍归档、B 的附件归属记录为未归档，双方历史、项目归档标记与元数据保持。反向 initial::initial_archive_verified_backup 核对活动目标在来源归档时仍活动。
+[initial::archived_target_on_uncertain_change](../../../crates/macaron/tests/sync/initial.rs) 先使 A、B 的会话均归档。A 解档又重新归档，每次单独备份而不推进协调基线。B 独立解档并发布，A 正式同步返回 archiveUnknown，无确认。仓库文件和 A 基线不变。经官方接口核对 A 仍归档、B 的附件归属记录为未归档，双方历史、项目归档标记与元数据保持。反向 initial::initial_archive_verified_backup 核对活动目标在来源归档时仍活动。
 
 [实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。

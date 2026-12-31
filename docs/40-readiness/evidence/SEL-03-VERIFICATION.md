@@ -13,7 +13,7 @@
 #### 版本与验证条件
 
 - 基线 `ba30a074ff8e6c522f39241ef9063297f651be03` 加本轮 Rust 修改，crates Git 树为 `948f2ed0a8d675fcfcd01ab7ab3c74367f993023`。macOS 26.5.1 arm64，Cargo 1.99.1，pnpm 12.15.0，官方 Codex 0.180.0 原生程序。TEST-03、TEST-15、TEST-17、TEST-37 的局部断言。
-- [专项用例](../../../crates/macaron-cli/tests/sources/authorization.rs) 经真实 CLI 配置、绑定和发布，独立 HOME、CODEX_HOME、项目根与身份。最多四台合成设备共享同一 Local 库，另有独立空库。官方 App Server stdio 开启 experimentalApi，模型使用回环合成响应。项目、线程和轮次仅经 RPC 产生和读取。业务 RPC 走受信签发的 DataServer 环回 TCP。
+- [专项用例](../../../crates/macaron/tests/sources/authorization.rs) 经真实 CLI 配置、绑定和发布，独立 HOME、CODEX_HOME、项目根与身份。最多四台合成设备共享同一 Local 库，另有独立空库。官方 App Server stdio 开启 experimentalApi，模型使用回环合成响应。项目、线程和轮次仅经 RPC 产生和读取。业务 RPC 走受信签发的 DataServer 环回 TCP。
 - 操作前后对照整个 .macaron 的路径、长度和内容摘要及 Local 仓库字节。来源管理写入另起 CLI 进程用 device list 读回，撤权另用 Policy 重开。线程集合通过 thread/list 读回。对照不读取 Codex 内部文件。
 
 #### 执行与复跑
@@ -200,7 +200,7 @@ Rust、TS 检查、构建和测试均退出 0。Rust 264 通过（含子进程 1
 
 #### 2026-12-29 加入后来源授权
 
-在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron-cli/tests/restore/restart.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
+在 d969df8 的未提交工作区，使用隔离 CODEX_HOME、合成会话和官方宿主 0.180.0。摘要算法见 [REL-03-02](REL-03-VERIFICATION.md#legacy-refusal)。[重启用例](../../../crates/macaron/tests/restore/restart.rs) 在全量专项首次执行失败，调试版复现。加入同一数据集后已有副本阅读许可，未授权发布设备，读取退出 1，原测试预期 0。
 
 保留加入前的独立外部副本读取、旧答复失效、切换与重开断言。加入后先确认仅有阅读许可时拒读，再对预演返回的来源设备显式执行 `setup --authorize-device` 并确认保存。新进程读回所选副本，重新加入后仍能读取，重复恢复复用同一目标。工作区摘要 `277feeadc043c29e9c3c724bac00b08081804bf487ead1c5c99f03e7857e2bad`，调试版和 `pnpm test:extended restart::restart` 对应用例均通过。另见[媒体读取对照](MED-01-VERIFICATION.md#evidence-med-01-01)。
 
@@ -210,7 +210,7 @@ Rust、TS 检查、构建和测试均退出 0。Rust 264 通过（含子进程 1
 
 工程验证（REQ=NONE），不改变需求判定。基线 7bbb7d38389886c31f627db223e2424f415e47f7，提交前 `git diff --cached --binary -- crates` 的 SHA-256 为 `a4ce9a0504393eaa05a854fc2578b3022f3bced48253bc98b90554e6360e445f`。macOS arm64，临时 CODEX_HOME，LA03_CODEX 指向官方 0.180.0 原生程序，合成会话与临时 Local 库。
 
-`pnpm test:extended --list` 发现全部 38 项。用 `pnpm test:extended` 传入 `offline::restore::` 下四个模块的完整用例名，覆盖 [authorization](../../../crates/macaron-cli/tests/sources/authorization.rs) 及其[故障](../../../crates/macaron-cli/tests/sources/failures.rs)和[选择](../../../crates/macaron-cli/tests/sources/selection.rs)子模块共 18 项、[initial](../../../crates/macaron-cli/tests/sync/initial.rs) 11 项、[candidates](../../../crates/macaron-cli/tests/sync/candidates.rs) 4 项、[cross_project](../../../crates/macaron-cli/tests/query/cross_project.rs) 5 项。追加同前缀 restart 和 media_project，两项均验证先拒读、授权后可读。历史命令保留当时名称。
+`pnpm test:extended --list` 发现全部 38 项。用 `pnpm test:extended` 传入 `offline::restore::` 下四个模块的完整用例名，覆盖 [authorization](../../../crates/macaron/tests/sources/authorization.rs) 及其[故障](../../../crates/macaron/tests/sources/failures.rs)和[选择](../../../crates/macaron/tests/sources/selection.rs)子模块共 18 项、[initial](../../../crates/macaron/tests/sync/initial.rs) 11 项、[candidates](../../../crates/macaron/tests/sync/candidates.rs) 4 项、[cross_project](../../../crates/macaron/tests/query/cross_project.rs) 5 项。追加同前缀 restart 和 media_project，两项均验证先拒读、授权后可读。历史命令保留当时名称。
 
 首轮 39 通过、1 失败。final_owner_disconnect 在 failures.rs 的 changed 等于 0 断言失败，两次单项重试同样失败。未改代码，直接执行同一 release 测试程序单项通过，随后用 `pnpm test:extended offline::restore::authorization::failures::final_owner_disconnect` 通过（5223 ms），命中 ownershipUnknown 暂停且状态和存储未变。临时空 Shell 脚本两次启动分别耗时 8.921 秒和 0.005 秒，未证实延迟与失败的因果关系。
 
@@ -268,10 +268,10 @@ cargo test --locked -p macaron-cli --test archive -- --exact \
 
 | TEST-03 断言及用例 | 预期 | 写入和独立读回 |
 |---|---|---|
-| [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 两项目缩至一个 | CLI 与数据 RPC 只读 X，Y 不可见 | A 发布 X、Y 各一条，B 经 setup、项目 grant 和 Consent 授权。两端检索各取一条并留游标，补发 X 新版，断开宿主。撤权再授权 A，旧项目答复与取消均未开放读取。只确认 X 的 CLI 许可时，RPC 检索及 Threads 仍拒绝。再经 Consent 确认 X，新进程与新连接的 items、coverage 与只选 X 的清单相同，共一条。CLI thread read 和 RPC Threads 对 X 返回预定线程，对 Y 分别退出 1 且无 data、返回 false。两端旧游标均拒绝，库文件未变。 |
-| [both_devices](../../../crates/macaron-cli/tests/query/cross_project.rs) 同名及未撤权来源 | 不按名称继承，保留另一 UUID 的许可 | 同名 C 独立发布，setup 后未批准项目时直读失败。分别确认 B、C，再撤销 B 并重授设备。C 在撤销前后仍能读取，RPC 直读 C 返回两条，B 返回 false。 |
-| [restart](../../../crates/macaron-cli/tests/restore/restart.rs) 单快照 | 仅设备重授仍拒绝，不增加原生目标 | 同库已交接版本撤权和重授后分别退出 1。新预览 readGranted=false，单答 grant 退出 1，另起进程按原副本和快照读取成功。宿主线程集合、交接记录和副本未变，重复恢复复用原目标。 |
-| [exchange_preserves_local_main](../../../crates/macaron-cli/tests/sync/divergence.rs) 侧支 | 排除保留阅读，重授逐版生效 | 排除后旧版本可读。两轮撤销后同设备重授仍拒读，逐版只答 grant 后恢复。断开外部副本后重新读取三版，旧版不含后续内容，本机主线独立。 |
+| [archived_sources](../../../crates/macaron/tests/query/cross_project.rs) 两项目缩至一个 | CLI 与数据 RPC 只读 X，Y 不可见 | A 发布 X、Y 各一条，B 经 setup、项目 grant 和 Consent 授权。两端检索各取一条并留游标，补发 X 新版，断开宿主。撤权再授权 A，旧项目答复与取消均未开放读取。只确认 X 的 CLI 许可时，RPC 检索及 Threads 仍拒绝。再经 Consent 确认 X，新进程与新连接的 items、coverage 与只选 X 的清单相同，共一条。CLI thread read 和 RPC Threads 对 X 返回预定线程，对 Y 分别退出 1 且无 data、返回 false。两端旧游标均拒绝，库文件未变。 |
+| [both_devices](../../../crates/macaron/tests/query/cross_project.rs) 同名及未撤权来源 | 不按名称继承，保留另一 UUID 的许可 | 同名 C 独立发布，setup 后未批准项目时直读失败。分别确认 B、C，再撤销 B 并重授设备。C 在撤销前后仍能读取，RPC 直读 C 返回两条，B 返回 false。 |
+| [restart](../../../crates/macaron/tests/restore/restart.rs) 单快照 | 仅设备重授仍拒绝，不增加原生目标 | 同库已交接版本撤权和重授后分别退出 1。新预览 readGranted=false，单答 grant 退出 1，另起进程按原副本和快照读取成功。宿主线程集合、交接记录和副本未变，重复恢复复用原目标。 |
+| [exchange_preserves_local_main](../../../crates/macaron/tests/sync/divergence.rs) 侧支 | 排除保留阅读，重授逐版生效 | 排除后旧版本可读。两轮撤销后同设备重授仍拒读，逐版只答 grant 后恢复。断开外部副本后重新读取三版，旧版不含后续内容，本机主线独立。 |
 
 **复跑与结果。** 根目录使用隔离 CODEX_HOME、LA03_CODEX 及 RUST_TEST_THREADS=1。每次专项由 fixture 新建数据后释放临时目录，无须接触实际会话。先用 `pnpm test:extended --list` 枚举（执行 0 项）。开发中从 crates 运行 `cargo test -p macaron-cli --test projects -- --ignored archived_sources both_devices exchange_preserves_local_main --test-threads=2`，初版 3/3。补充重授时换代、独立来源与普通快照断言后，以相同入口选取 `restart::restart archived_sources both_devices`，3/3。以下最终构建结果单独计数。
 
@@ -299,7 +299,7 @@ pnpm test:extended authorization::policy_and_preview authorization::service_boun
 
 首轮 `e51934b05e15c03b224ddcfd5a4212c577d2f1d1` 静态自审发现 P2。副本目录迁移后，新路径指纹与旧许可不符，原路径也无法再生成撤销问题。返修保留旧路径的独立撤销入口，过期状态显示 readGranted=false。未改变恢复意图、原生确认或授权代次的计算。沿用第一轮基线与环境，`git diff --binary 9d71276 -- crates` SHA-256 为 `2f770d389d8ab576de2fa074db376cfa6a2ec4809e550af2fefce95e67f9105b`。
 
-[restart::restart](../../../crates/macaron-cli/tests/restore/restart.rs) 增加独立设备 D，绑定同库项目，只对外部副本答 grant，另起进程读取成功。撤权、迁移目录并重授设备后，新路径拒读。移走宿主目录，原路径预览 readGranted=false，单答 revoke 退出 0。恢复宿主后新路径仍拒读，另行 grant 后读回成功。宿主线程集合不变，无恢复意图文件。预期与实际一致。其余项目和 RPC 授权逻辑未变，沿用第一轮证据，并复跑双项目、同名、单快照、媒体和侧支对照。
+[restart::restart](../../../crates/macaron/tests/restore/restart.rs) 增加独立设备 D，绑定同库项目，只对外部副本答 grant，另起进程读取成功。撤权、迁移目录并重授设备后，新路径拒读。移走宿主目录，原路径预览 readGranted=false，单答 revoke 退出 0。恢复宿主后新路径仍拒读，另行 grant 后读回成功。宿主线程集合不变，无恢复意图文件。预期与实际一致。其余项目和 RPC 授权逻辑未变，沿用第一轮证据，并复跑双项目、同名、单快照、媒体和侧支对照。
 
 从 crates 运行 `cargo test -p macaron-cli --test projects -- --ignored restart::restart exchange_preserves_local_main --test-threads=2`，2/2。
 

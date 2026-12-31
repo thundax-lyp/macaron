@@ -84,7 +84,7 @@
 
 在 d969df8 的未提交工作区运行 `pnpm run ci`。Rust 输入清单 SHA-256 为 `ea583dd11013d4a331eccd17710bd0d5099da9e9b59ac41b26cb2cade97b54c5`。按仓库根目录相对路径、C 排序，对 crates 下当前 Git 跟踪及未忽略的 200 个 Rust 源文件、Cargo.toml、Cargo.lock、rust-toolchain.toml 逐文件运行 `shasum -a 256`，再对清单求同一摘要。使用临时 CODEX_HOME 和合成文件，无需真实账户或历史数据。
 
-- [仓库识别](../../../crates/macaron-cli/tests/setup/switch.rs) `switch::incomplete_capabilities_and_locked_header_are_not_empty` 通过。用匹配数据集的旧加密标记和有效引用模拟非空库。探测得到 Locked，配置预演退出 1，提示旧加密仓库。对照预演前后的配置、目标及备选目录，路径、权限和文件字节一致。
-- [独立包](../../../crates/macaron-cli/tests/archive.rs) `damage::legacy_sealed_package_is_never_imported_or_rewritten` 通过。向旧包标识附加合成字节。验证、恢复、读取会话都退出 1。每次递归比对样本目录中的文件路径和字节，原件未变，未新增明文文件。
+- [仓库识别](../../../crates/macaron/tests/setup/switch.rs) `switch::incomplete_capabilities_and_locked_header_are_not_empty` 通过。用匹配数据集的旧加密标记和有效引用模拟非空库。探测得到 Locked，配置预演退出 1，提示旧加密仓库。对照预演前后的配置、目标及备选目录，路径、权限和文件字节一致。
+- [独立包](../../../crates/macaron/tests/archive.rs) `damage::legacy_sealed_package_is_never_imported_or_rewritten` 通过。向旧包标识附加合成字节。验证、恢复、读取会话都退出 1。每次递归比对样本目录中的文件路径和字节，原件未变，未新增明文文件。
 
 此次只验证旧格式标识的拒绝路径。未尝试迁移或解密，未据此判断完整旧库可读、可迁移或其他后端通过。

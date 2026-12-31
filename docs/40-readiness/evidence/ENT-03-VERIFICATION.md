@@ -106,7 +106,7 @@ CLI 传错根或不存在 ID 后用原参数重放均退出 1。Core 在原目�
 
 ### 双答复复验 2026-12-25
 
-答复处理。发布取消或暂缓优先，两种顺序共 12 组通过。[实机用例](../../../crates/macaron-cli/tests/projects/offline.rs)沿用[正式配置双版本样本、环境及复跑命令](QRY-01-VERIFICATION.md#正式配置断源读回-2026-12-25)。本轮 macOS 同机明文 Local CLI 补证不代替 RPC 或四入口验收。
+答复处理。发布取消或暂缓优先，两种顺序共 12 组通过。[实机用例](../../../crates/macaron/tests/projects/offline.rs)沿用[正式配置双版本样本、环境及复跑命令](QRY-01-VERIFICATION.md#正式配置断源读回-2026-12-25)。本轮 macOS 同机明文 Local CLI 补证不代替 RPC 或四入口验收。
 
 在 993c03d526563ba4b42ca95ca23ba07df7e9096e 增加回归断言，首轮 1 项失败，双取消时 published 缺失。修复构建在该提交上替换三个文件，Git blob 分别为 formal.rs `d44724fa50cc5da4b1d0a8c888e89d829ef93cb6`、Core offline.rs `acc7afb025e00343355254e26b305c65b19dbd80`、测试 offline.rs `09de6451d6ba5e85f4ddc58e0850a241eabe9b68`。
 
@@ -136,4 +136,4 @@ CLI 传错根或不存在 ID 后用原参数重放均退出 1。Core 在原目�
 
 ## ENT-03-03 暂缓决定
 
-[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[initial::initial_missing_and_restore](../../../crates/macaron-cli/tests/sync/initial.rs)在来源变化的缺项场景答复 defer，返回 deferred，再次预览仍指向同一 recoverThreadId。未覆盖其他冲突的暂缓决定。
+[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[initial::initial_missing_and_restore](../../../crates/macaron/tests/sync/initial.rs)在来源变化的缺项场景答复 defer，返回 deferred，再次预览仍指向同一 recoverThreadId。未覆盖其他冲突的暂缓决定。

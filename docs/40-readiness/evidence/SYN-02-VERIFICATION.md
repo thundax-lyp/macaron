@@ -38,7 +38,7 @@
 
 #### 逐项实测与独立读回
 
-[正式 Sync 入口](../../../crates/macaron-core/src/sync/sources/first.rs)与[专项断言](../../../crates/macaron-cli/tests/sync/initial.rs)使用同一 CLI 路径。存储侧独立重开 Local 最新成员，核对清单摘要、逻辑 ID、原文事件完整前缀及逐条用户消息。宿主侧重开 RPC 并核对目标，另读本机共同记录；对比重试前后存储文件、身份引用与宿主线程集合。
+[正式 Sync 入口](../../../crates/macaron-runtime/src/sync/sources/first.rs)与[专项断言](../../../crates/macaron/tests/sync/initial.rs)使用同一 CLI 路径。存储侧独立重开 Local 最新成员，核对清单摘要、逻辑 ID、原文事件完整前缀及逐条用户消息。宿主侧重开 RPC 并核对目标，另读本机共同记录；对比重试前后存储文件、身份引用与宿主线程集合。
 
 | TEST-16 开发样本 | 预期与读回内容 |
 |---|---|
@@ -47,7 +47,7 @@
 | sync_increment_behind、continuous | A 先行发布后 B 接收，A 再核对回流。反向连续发布两次，接收的两轮均指向实际使用的来源快照。移走 handed 和 ready 后拒绝新建，归还 ready 后只复用原 ID，重建 handed，再发布及回传。 |
 | sync_increment_stale、fork | 来源变化、移走共同引用、本机另写后拒绝旧确认，存储、配置及目标集合不变。交接后双方均有新增，连续两次拒绝，不增加目标、不推进共同记录。 |
 | initial_missing_and_restore、initial_union | 普通同版缺项仍走指定补回。原文可证的追加需重新确认发布，缺共同记录时不提供确认。图片路径沿用专门保护。 |
-| [原文判定](../../../crates/macaron-core/src/sync/sources/first/increment.rs) | 正向追加成立，旧事件被改写、遮盖结果相同而原文不同、缺业务事件或轮次未完成均拒绝。 |
+| [原文判定](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs) | 正向追加成立，旧事件被改写、遮盖结果相同而原文不同、缺业务事件或轮次未完成均拒绝。 |
 
 #### 本轮构建与范围
 
@@ -98,13 +98,13 @@
 
 #### 版本与验证条件
 
-基线 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 已含 [#140](https://github.com/thundax-lyp/macaron/pull/140)。本轮 crates 树 `73aa06bc29abb716fd0c76b7ad7f82830c3f911d`。从 `63bd668` 选取恢复逻辑和样例，保留主线归档检查点、指定补回、正式任务摘要和交接后先续聊的检查。入口为 [sync --project](../../20-interfaces/INTERFACE.md)，[成员计划](../../../crates/macaron-core/src/sync/sources/first/increment.rs)核对版本、来源、继承前缀和目标，[同步写回](../../../crates/macaron-core/src/sync/sources/first.rs)区分可核实的本机成员、缺项和已交接目标。
+基线 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 已含 [#140](https://github.com/thundax-lyp/macaron/pull/140)。本轮 crates 树 `73aa06bc29abb716fd0c76b7ad7f82830c3f911d`。从 `63bd668` 选取恢复逻辑和样例，保留主线归档检查点、指定补回、正式任务摘要和交接后先续聊的检查。入口为 [sync --project](../../20-interfaces/INTERFACE.md)，[成员计划](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs)核对版本、来源、继承前缀和目标，[同步写回](../../../crates/macaron-runtime/src/sync/sources/first.rs)区分可核实的本机成员、缺项和已交接目标。
 
 macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时目录中按发布包 SHA-512 校验的官方 Darwin arm64 0.180.0。沿用[首项隔离条件](#increment-handoff)，两套合成身份、临时 CODEX_HOME、Local 和环回响应服务。用官方 RPC 删除合成会话及改名，写回故障仅在合成 Macaron 共同引用上模拟。各命令设 `RUST_TEST_THREADS=1`。
 
 #### 开发中间轮次
 
-在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored` 并追加下表过滤条件。简写均加 `initial::sync_increment_` 前缀。[用例及读回](../../../crates/macaron-cli/tests/sync/initial.rs)与生产代码同批交付。
+在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored` 并追加下表过滤条件。简写均加 `initial::sync_increment_` 前缀。[用例及读回](../../../crates/macaron/tests/sync/initial.rs)与生产代码同批交付。
 
 | 过滤条件 | 通过 / 失败 / 过滤 | 观察及调整 |
 |---|---|---|
@@ -182,7 +182,7 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时�
 
 #### 版本与验证条件
 
-基线 `09fe5159ecf21b0a3908a07334cc1edbf8fd0f03`，被测 crates 树 `a43e171322f933e9b64cf4441b1af594bc884982`。macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0、LA03_CODEX 为官方 0.180.0。每例在独立临时目录建立 A、B 两套 HOME、CODEX_HOME、项目及测试 Local，使用合成文本和独立环回模型端口。宿主只经 App Server stdio RPC 操作。入口为 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs) 的 incremental，CLI sync --project 配合原文确认。故障注入直接驱动 Core Sync。
+基线 `09fe5159ecf21b0a3908a07334cc1edbf8fd0f03`，被测 crates 树 `a43e171322f933e9b64cf4441b1af594bc884982`。macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0、LA03_CODEX 为官方 0.180.0。每例在独立临时目录建立 A、B 两套 HOME、CODEX_HOME、项目及测试 Local，使用合成文本和独立环回模型端口。宿主只经 App Server stdio RPC 操作。入口为 [initial.rs](../../../crates/macaron/tests/sync/initial.rs) 的 incremental，CLI sync --project 配合原文确认。故障注入直接驱动 Core Sync。
 
 #### 开发轮次
 
@@ -255,7 +255,7 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时�
 
 #### 版本与验证条件
 
-- 基线 `0e25183cfa1dfdb340cd872860f0b9752edfdf70`，本轮 Rust 差异 `git diff crates | shasum -a 256` 为 `01b3535d06bedb86c4c77a655d5c3515ad78904d46f89aedebb4bccf3b8225da`。入口为 [Sync](../../../crates/macaron-core/src/sync/sources/first.rs) 和 [CLI 样本](../../../crates/macaron-cli/tests/sync/initial.rs)。
+- 基线 `0e25183cfa1dfdb340cd872860f0b9752edfdf70`，本轮 Rust 差异 `git diff crates | shasum -a 256` 为 `01b3535d06bedb86c4c77a655d5c3515ad78904d46f89aedebb4bccf3b8225da`。入口为 [Sync](../../../crates/macaron-runtime/src/sync/sources/first.rs) 和 [CLI 样本](../../../crates/macaron/tests/sync/initial.rs)。
 - macOS 26.5.1 arm64，pnpm 12.15.0，Debug CLI，LA03_CODEX 指向官方 Codex 0.180.0。每套 A、B 分开临时 HOME、CODEX_HOME、项目根和本机配置。只共享本套 Local 测试仓库。stdio 使用实验能力查询项目及交接，合成模型使用回环临时端口。无真实账户、用户会话或实际模型。
 - A 创建一轮合成对话，B 接收为不同原生 ID 的零轮目标。双方互相授权。按逻辑 ID 重开 identity 引用，校验对象摘要、映射、共同版本及独立归档记录。按原生 ID 读取 thread/read、双列表和 B 的关联。对照初始轮次、内容、项目 ID、项目归档字段及 metadata。
 
@@ -268,13 +268,13 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时�
 | 隔离宿主探查 | 先用 thread/start、thread/inject_items 和 thread/attachment/add 构造零轮关联。thread/read 未给出归档字段。普通与归档列表按 ID 查询先为 0/0，归档后 0/1，解档后 0/0。thread/attachmentOwner/list 在相同 ID 上依次读回 false、true、false。先前一轮进程未退出时收到 active writer，等待退出后重新隔离执行。 | 不用缺席推断解档 |
 | initial_archive 双向切换 | 两端轮流发起归档、解档，接收端确认后重新连接读回。A 双列表命中预期状态，B 唯一 owner 与逻辑映射匹配。原生轮次始终为 1、0，消息及项目标记与初始值一致。字段写后基线前五项不变，独立布尔值随状态切换。 | 符合预期 |
 | 重试及保护 | 重放确认未再次返回 archiveVerified，重复 Sync 的 baselineAdvanced=false，仓库逐文件相同，基线和原生状态不变。B 在 A 再次观察前连续接收归档又解档，A 依据中间版本核实解档。取消后旧确认被拒，改名后原确认返回 dependencyReview，基线不动。 | 符合预期 |
-| 回执不明 | [Provider](../../../crates/macaron-core/src/provider/mod.rs) 的 archive_requires_a_bound_receipt_without_replay 分别模拟断流、解档返回其他 ID 和空值，均未确认成功。每例初始化后仅一条写请求。 | 模拟 RPC，未在真实进程注入断流 |
+| 回执不明 | [Provider](../../../crates/macaron-adapters/src/provider/mod.rs) 的 archive_requires_a_bound_receipt_without_replay 分别模拟断流、解档返回其他 ID 和空值，均未确认成功。每例初始化后仅一条写请求。 | 模拟 RPC，未在真实进程注入断流 |
 | initial_archive_append 同步时对端续写 | 两端交换角色。在目标收到归档问题后用本机合成模型追加一轮，旧确认返回 archiveChanged，基线不变。重新确认归档、解档各一次，宿主列表按原生 ID 命中相应状态，thread/read 仍含新增文本，字段记录更新，消息版本引用不动。 | 符合预期 |
 
 #### 归档字段与重试
 
 - 初版归档正向各轮为单例。首次在交接来源换版时被 dependencyReview 阻断。保留经核实的原始交接版本后，写后核对因项目 recencyAt 更新而失败。诊断复跑确认只有 recencyAt 变化，消息摘要一致。改为独立核对状态和项目其他字段。期间一次诊断插入位置错误导致编译失败，修复后双向切换和补充读取各复跑 1 项通过。加入单独写入确认、取消和旧确认失效后再跑 1 项通过。
-- 首次扩大至 initial:: 为 11 通过、6 失败、99 过滤。三项 initial_union 系列在未变重试时错误新增基线，改为复用未变化的活动原文依据。复跑 14 通过、3 失败、99 过滤。另三项 initial_join_publication_probe、initial_masked_and_revoked、initial_unknown_before_receive 在 [initial.rs](../../../crates/macaron-cli/tests/sync/initial.rs) 第 52、974、1109 行的本机目录与存储联合不变断言失败。单独在干净派发基线运行同一命令并将过滤器改为这三个名称，0 通过、3 失败、112 过滤，均在相同行失败。基线也会写最近任务摘要，联合断言未区分具体差异，根因未定。未改这些断言，不能据此判整个首次同步通过。
+- 首次扩大至 initial:: 为 11 通过、6 失败、99 过滤。三项 initial_union 系列在未变重试时错误新增基线，改为复用未变化的活动原文依据。复跑 14 通过、3 失败、99 过滤。另三项 initial_join_publication_probe、initial_masked_and_revoked、initial_unknown_before_receive 在 [initial.rs](../../../crates/macaron/tests/sync/initial.rs) 第 52、974、1109 行的本机目录与存储联合不变断言失败。单独在干净派发基线运行同一命令并将过滤器改为这三个名称，0 通过、3 失败、112 过滤，均在相同行失败。基线也会写最近任务摘要，联合断言未区分具体差异，根因未定。未改这些断言，不能据此判整个首次同步通过。
 - 追加样本首轮 1 失败，交接目标已有轮次时按未列出的零轮目标复核，被 dependencyReview 拒绝。改为只在归档字段路径使用项目双向分页已核实的目标。归档两例复跑 2 通过、115 过滤。补解档后追加单例 1 通过、116 过滤。普通 Restore 仍要求零轮、未归档且关联唯一。
 包含校验唯一 owner 与载荷、绑定明确写入确认、独立条件更新字段、追溯错过的中间状态，以及双向续写时的确认失效和消息保护。未增加消息接收或项目选择逻辑。
 
@@ -356,7 +356,7 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 
 ## SYN-02-07 保住并发发布
 
-[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[independent_publications_keep_both_device_heads](../../../crates/macaron-core/tests/integration/storage/local.rs)用两个 Local 句柄分别建立 a1、b1。A 观察 b1，B 提交 b2，随后 A 提交 a2。双方重开后各自读回两个第二版引用及对应字节。仅验证存储条件提交，未经过同步最后复核或协调记录。
+[Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[independent_publications_keep_both_device_heads](../../../crates/macaron-runtime/tests/integration/storage/local.rs)用两个 Local 句柄分别建立 a1、b1。A 观察 b1，B 提交 b2，随后 A 提交 a2。双方重开后各自读回两个第二版引用及对应字节。仅验证存储条件提交，未经过同步最后复核或协调记录。
 
 <a id="evidence-syn-02-08"></a>
 
@@ -386,7 +386,7 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 
 ## SYN-02-13 来源已变化
 
-[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[initial::sync_increment_stale](../../../crates/macaron-cli/tests/sync/initial.rs)让 B 追加 SOURCE_CHANGED 并发布，A 的原确认被拒，存储、本机状态、目标及回执不变，刷新令牌改变。同期 initial::sync_increment_source_changed 在 B 增加 B_ONE 后也拒绝原确认，基线、目标与存储不变。未覆盖删除前重算。
+[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[initial::sync_increment_stale](../../../crates/macaron/tests/sync/initial.rs)让 B 追加 SOURCE_CHANGED 并发布，A 的原确认被拒，存储、本机状态、目标及回执不变，刷新令牌改变。同期 initial::sync_increment_source_changed 在 B 增加 B_ONE 后也拒绝原确认，基线、目标与存储不变。未覆盖删除前重算。
 
 <a id="evidence-syn-02-14"></a>
 

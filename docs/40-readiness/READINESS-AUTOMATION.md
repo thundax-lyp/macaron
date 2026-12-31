@@ -28,8 +28,8 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="aut-02-01"></a>[AUT-02-01](../10-requirements/REQ-AUTOMATION.md#aut-02-01) 独立执行 | 正常 | 待实现 | 待补证 | 宿主 | [Skill 尚不能执行宿主任务](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-32](#test-32) | 宿主尚不能独立触发，手工 CLI 不计入 | — |
 | <a id="aut-02-02"></a>[AUT-02-02](../10-requirements/REQ-AUTOMATION.md#aut-02-02) 无人值守待确认 | 底线 | 待实现 | 待补证 | CLI | [已限制非交互确认，缺宿主暂缓回报](../../crates/macaron-cli/src/args.rs) | [TEST-33](#test-33) | 待接入无人值守任务，核对暂缓结果且无代选 | — |
-| <a id="aut-02-03"></a>[AUT-02-03](../10-requirements/REQ-AUTOMATION.md#aut-02-03) 互斥写入 | 底线 | 待实现 | 待补证 | CLI | [有本机锁，缺调度冲突结果联验](../../crates/macaron-core/src/config/setup.rs) | [TEST-31](READINESS-ENTRY.md#test-31) | 待接入调度冲突回报，核对冲突方零写入 | — |
-| <a id="aut-02-04"></a>[AUT-02-04](../10-requirements/REQ-AUTOMATION.md#aut-02-04) 无人值守访问受阻 | 底线 | 待实现 | 待补证 | CLI | [有非交互保护，缺执行账户联验](../../crates/macaron-cli/src/setup/credentials.rs) | [TEST-33](#test-33) | 待以实际执行账户验证拒绝访问且不索取交互凭证 | — |
+| <a id="aut-02-03"></a>[AUT-02-03](../10-requirements/REQ-AUTOMATION.md#aut-02-03) 互斥写入 | 底线 | 待实现 | 待补证 | CLI | [有本机锁，缺调度冲突结果联验](../../crates/macaron-runtime/src/config/setup.rs) | [TEST-31](READINESS-ENTRY.md#test-31) | 待接入调度冲突回报，核对冲突方零写入 | — |
+| <a id="aut-02-04"></a>[AUT-02-04](../10-requirements/REQ-AUTOMATION.md#aut-02-04) 无人值守访问受阻 | 底线 | 待实现 | 待补证 | CLI | [有非交互保护，缺执行账户联验](../../crates/macaron/src/bootstrap.rs) | [TEST-33](#test-33) | 待以实际执行账户验证拒绝访问且不索取交互凭证 | — |
 | <a id="aut-02-05"></a>[AUT-02-05](../10-requirements/REQ-AUTOMATION.md#aut-02-05) 通知缺失 | 异常 | 待实现 | 待补证 | 宿主 | [缺通知丢失后的结果复核](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-33](#test-33) | 待在通知丢失后独立查回宿主结果 | — |
 
 ## AUT-03
@@ -40,8 +40,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="aut-03-01"></a>[AUT-03-01](../10-requirements/REQ-AUTOMATION.md#aut-03-01) 保存稳定历史 | 正常 | 待实现 | 待补证 | Core | [有稳定历史检查，缺自动任务截止位置交付](../../crates/macaron-core/src/provider/capture.rs) | [TEST-32](#test-32) | 待从任务结果读回稳定历史截止点 | — |
-| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | 待实现 | 待补证 | Core | [有遮盖发布策略，缺自动任务结果回传](../../crates/macaron-core/src/protection/review.rs) | [TEST-32](#test-32) | 待核对自动任务只交付遮盖版及其回报 | — |
+| <a id="aut-03-01"></a>[AUT-03-01](../10-requirements/REQ-AUTOMATION.md#aut-03-01) 保存稳定历史 | 正常 | 待实现 | 待补证 | Core | [有稳定历史检查，缺自动任务截止位置交付](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-32](#test-32) | 待从任务结果读回稳定历史截止点 | — |
+| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | 待实现 | 待补证 | Core | [有遮盖发布策略，缺自动任务结果回传](../../crates/macaron-runtime/src/protection/review.rs) | [TEST-32](#test-32) | 待核对自动任务只交付遮盖版及其回报 | — |
 | <a id="aut-03-03"></a>[AUT-03-03](../10-requirements/REQ-AUTOMATION.md#aut-03-03) 防止重复告警 | 异常 | 待实现 | 待补证 | Core | [缺跨次任务告警去重](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-33](#test-33) | 待连续触发同一风险并核对通知次数 | — |
 
 ## 取证场景
