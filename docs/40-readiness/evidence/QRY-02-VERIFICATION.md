@@ -169,6 +169,8 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 通过。pnpm test:rust 两轮通过，每轮默认 301 通过、181 忽略、8 个目标零测试，提交前专项另 1 通过。中间一次与本克隆构建重叠，archive 23 通过、8 失败（archive.rs:89 启动 CLI 报 Malformed Mach-o file 6 次，:100 解析 JSON EOF 2 次），此前一个目标零测试。未确认因果，构建结束后原并发、原断言全量复跑通过。
 
+首轮静态自审覆盖基线至 `4cb08db138e3777fc3c0889b8546752b27481cf9`，发现 project list 的 archive 枚举受当前目录同名路径影响。返修树 `5c6a2bacf966bc7e2ecce1029e3aa5696c4efd0c`（含首轮文档），累计生产新增 140 行、测试新增 52 行。仅对此命令按枚举解析。B 工作目录创建 archive 子目录后，全来源返回的两项与逐页读回完全相等。按上述命令复跑两个专项均通过，pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，301 通过、181 忽略、8 个目标零测试，提交前专项另 1 通过，无失败。
+
 仅覆盖 macOS Local 开发验证。未验证新机 CLI 建立映射、其他平台或正式验收。二级需求仍受阻，分册项目数量不变。
 
 <a id="evidence-qry-02-04"></a>

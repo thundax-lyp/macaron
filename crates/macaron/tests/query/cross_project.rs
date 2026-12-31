@@ -223,6 +223,7 @@ fn archived_sources() {
     );
     let list = ["project", "list", "--from", uuid, "--limit", "1"];
     let first = b.run(&list, 0);
+    private_dir(&b.home.join("archive"));
     let all = b.run(&["project", "list", "--source", "archive"], 0);
     assert_eq!(all["data"]["total"], 2);
     let cursor = text(&first["data"]["nextCursor"]);
@@ -230,6 +231,10 @@ fn archived_sources() {
     let last = b.run(&project_more, 0);
     let mut expected = [&x, &y];
     expected.sort();
+    assert_eq!(
+        all["data"]["items"],
+        json!([first["data"]["items"][0], last["data"]["items"][0]])
+    );
     for (page, id) in [(&first, expected[0]), (&last, expected[1])] {
         assert_eq!(page["data"]["total"], 2);
         assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
