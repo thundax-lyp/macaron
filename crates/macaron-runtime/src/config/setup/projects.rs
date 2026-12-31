@@ -178,12 +178,14 @@ impl Context<'_> {
                             .ok_or(STATE)?,
                     )
                     .ok_or(STATE)?;
-                    if native == p.id || saved.iter().any(|r| Path::new(r).starts_with(path)) {
+                    if native == p.id {
                         return Err(UNAVAILABLE);
                     }
-                    if saved.iter().any(|r| Path::new(r) == parent)
-                        && row["syncId"]
-                            == project_id(
+                    // A missing component has no file ID. Revalidate saved descendants
+                    // instead of assuming distinct spellings denote distinct entries.
+                    if saved.iter().any(|r| Path::new(r).starts_with(parent)) {
+                        if row["syncId"]
+                            != project_id(
                                 platform,
                                 self.dataset,
                                 self.device,
@@ -191,8 +193,10 @@ impl Context<'_> {
                                 self.source,
                                 &saved,
                             )?
-                    {
-                        trusted = true;
+                        {
+                            return Err(UNAVAILABLE);
+                        }
+                        trusted |= saved.iter().any(|r| Path::new(r) == parent);
                     }
                 }
                 if !trusted {

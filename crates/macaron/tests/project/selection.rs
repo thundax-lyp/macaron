@@ -635,7 +635,27 @@ fn missing_target_requires_separate_consent() {
     reply(&q, "create", 1);
     assert_eq!(tree(&m.root), expected);
     reply(&bind, "bind", 0);
+    let saved = m.run(&["setup"], 0)["data"]["bindings"].clone();
+    assert_eq!(saved.as_array().unwrap().len(), 2);
     fs::remove_dir(&target).unwrap();
+    let alternate = m.root.join("NEW-PROJECT");
+    private_dir(&alternate);
+    let other = rpc(
+        &mut s,
+        3,
+        "project/create",
+        json!({"name":"other","roots":[{"path":alternate}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    assert_ne!(other, p);
+    fs::remove_dir(&alternate).unwrap();
+    let denied = m.run(
+        &["project", "bind", text(&other), alternate.to_str().unwrap()],
+        1,
+    );
+    assert!(denied["confirmations"][0].is_null());
+    assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+    assert_eq!(tree(&m.root), before);
     assert!(ask()["confirmations"][0].is_null());
     assert_eq!(tree(&m.root), before);
 }

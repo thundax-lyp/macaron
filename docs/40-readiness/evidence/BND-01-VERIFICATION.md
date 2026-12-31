@@ -117,7 +117,7 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 ### 开发验证条件
 
-- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff -- crates` 的 SHA-256 为 `884b8bd47412a1c02029312fe3f522aec3cd29c84d54cdb3c31d4d5d897cad28`。
+- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f HEAD -- crates` 的 SHA-256 为 `52730a31aa8f2917483eb50f5836327f14b46682605eb3374a59b7ecb0a08437`。
 - [隔离用例](../../../crates/macaron/tests/project/selection.rs)通过官方 RPC 注册合成项目，用独立 HOME、CODEX_HOME 和测试仓库运行正式 CLI。父项目已绑定，子项目未绑定。移除空的子根，以父目录递归清单为对照。
 - 在 crates/ 设置 LA03_CODEX 为官方原生程序绝对路径，执行 `cargo test -p macaron --test projects missing_target -- --ignored`。早期两轮使用 Node 启动脚本各执行 1 项，均在 RPC 初始化报 `Kind(TimedOut)`，退出 101。改用原生程序后 1 项通过。既有 projects 测试程序执行 `--ignored --exact bind_local` 通过 1 项，内含 publication::reopen 1 项通过。
 
@@ -134,7 +134,9 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 - 最终构建在 crates/ 执行 `cargo test -p macaron --test projects target_ -- --include-ignored scope::selection::missing_target_requires_separate_consent scope::selection::target_creation_uses_one_component_and_never_overwrites --exact`，2 通过、0 失败、165 过滤。适配器拒绝越界及多层名称，已有目录返回 AlreadyExists，标记内容不变。
 - 根目录 pnpm 12.15.0 执行 check:rust、build:rust、check:repo 均通过。test:rust 首轮与本克隆其他 Cargo 任务重叠，archive 1 通过、29 失败，启动 CLI 报 Malformed Mach-o file，另有 1 个零测试目标，退出 101。未确认根因。构建结束后核对 arm64 可执行文件及版本，保留原断言和默认并发复跑 test:rust，退出 0。默认 301 通过、0 失败、181 忽略，8 个目标零测试，archive 30 项均通过。提交前专项另 1 项通过。
-- 本轮 Rust 新增生产 177 行、测试 130 行。main 保护要求 check，审批人数为 0。未建 PR，未执行 GitHub CI。
+- 本轮 Rust 新增生产 181 行、测试 150 行。main 保护要求 check，审批人数为 0。未建 PR，未执行 GitHub CI。
+
+首轮静态自审覆盖基线至 03e075a，发现按路径拼写可能漏掉失联根的大小写变体。返修改为复核父目录及已绑定后代所属项目的身份，无法核验时停止，即使失联的是同一父目录下的其他绑定。正式 CLI 复测中，移除已绑定 new-project 后，用另一原生项目登记 NEW-PROJECT 并移除目录。请求绑定退出 1，无创建确认项，setup 两条绑定逐项不变，递归清单与创建前相同。返修后定向 2 项与 bind_local 及其内层回归均通过。按顺序复跑 check:rust、build:rust 和 test:rust，均退出 0，默认与专项计数同上。
 
 失联使用目录移走和同路径替换模拟。未实卸载卷，未验证其他平台、跨机流程或正式验收。
 
