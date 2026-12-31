@@ -87,7 +87,14 @@ pub(crate) fn verification_project(
     id: &str,
 ) -> Result<Vec<CheckedProject>> {
     let mut tips = std::collections::BTreeMap::new();
-    let d = checked_directory(store, dataset, device, head, true, |s| {
+    // A missing or unsealed directory supplies no candidate. Once sealed,
+    // never suppress a conflicting ID, invalid batch or missing target tip.
+    let raw = match directory_bytes(store, head) {
+        Ok(raw) => raw,
+        Err(Error::Storage(Storage::Missing) | Error::Invalid) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let d = check_bytes(store, dataset, device, head, &raw, true, |s| {
         tips.insert(s.sync_id.clone(), s);
     })?;
     d.projects
@@ -132,19 +139,46 @@ pub(crate) fn read_prior(
         tips,
     })
 }
+fn directory_bytes(store: &dyn ObjectStore, head: &Reference) -> Result<Vec<u8>> {
+    let raw = store.get(&head.object)?;
+    if ObjectRef::seal(&raw).key() != head.object {
+        return Err(Error::Invalid);
+    }
+    Ok(raw)
+}
+
 fn checked_directory(
     store: &dyn ObjectStore,
     dataset: &str,
     device: Uuid,
     head: &Reference,
     preview: bool,
+    verified: impl FnMut(Snapshot),
+) -> Result<Directory> {
+    check_bytes(
+        store,
+        dataset,
+        device,
+        head,
+        &directory_bytes(store, head)?,
+        preview,
+        verified,
+    )
+}
+
+fn check_bytes(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+    raw: &[u8],
+    preview: bool,
     mut verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
-    let raw = store.get(&head.object)?;
-    if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
+    if head.version == 0 {
         return Err(Error::Invalid);
     }
-    let mut d = if let Ok(c) = decode::<Catalog>(&raw) {
+    let mut d = if let Ok(c) = decode::<Catalog>(raw) {
         Directory {
             owners: Default::default(),
             unknown_owner: false,
@@ -156,7 +190,7 @@ fn checked_directory(
             batches: vec![],
         }
     } else {
-        decode::<Directory>(&raw).map_err(|_| Error::Invalid)?
+        decode::<Directory>(raw).map_err(|_| Error::Invalid)?
     };
     if d.source_tag.is_some() == d.batches.is_empty()
         || d.projects.is_empty()

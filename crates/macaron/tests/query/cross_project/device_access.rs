@@ -56,7 +56,13 @@ pub(super) fn verify_device_isolation() {
     .unwrap();
     let one="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let two="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP49R8AAvYB+iHKH5cAAAAASUVORK5CYII=";
-    let publish = |d: &Device, native: &Value, root: &Path, prior, word: &str, png: &str| {
+    let publish = |d: &Device,
+                   native: &Value,
+                   root: &Path,
+                   prior,
+                   word: &str,
+                   png: &str,
+                   snapshot: Uuid| {
         let branch = tmp.0.join(d.source().id().to_string());
         if !branch.exists() {
             private_dir(&branch)
@@ -77,7 +83,7 @@ pub(super) fn verify_device_isolation() {
             device: d,
             destination: "synthetic",
             comparison_key: &[if native == &p { 17 } else { 19 }; 32],
-            snapshot: Uuid::new_v4(),
+            snapshot,
             expected: prior,
         };
         let snap = backup::publish(
@@ -109,8 +115,8 @@ pub(super) fn verify_device_isolation() {
         }
         snap
     };
-    let remote = publish(&db, &q, &b.root, None, "duo same", one);
-    let fork = publish(&db, &q, &b.root, Some(1), "duo fork", two);
+    let remote = publish(&db, &q, &b.root, None, "duo same", one, Uuid::new_v4());
+    let fork = publish(&db, &q, &b.root, Some(1), "duo fork", two, Uuid::new_v4());
     a.confirm(&["setup", "--authorize-device", &peer], "save");
     a.confirm(
         &["backup", "--project", &x, "--offline-read", "grant"],
@@ -156,7 +162,38 @@ pub(super) fn verify_device_isolation() {
         );
     };
     incomplete(&mut w);
-    let local = publish(&da, &p, &a.root, None, "duo same", one);
+    let local = publish(&da, &p, &a.root, None, "duo same", one, Uuid::new_v4());
+    let verify = ["verify", "--snapshot", &local];
+    let other_verify = ["verify", "--snapshot", &fork];
+    let good = a.run(&verify, 0);
+    assert_eq!(good["data"]["snapshotId"], local);
+    assert_eq!(good["data"]["complete"], true);
+    assert_eq!(text(&good["results"][0]["sha256"]).len(), 64);
+    let peer_good = a.run(&other_verify, 0);
+    let original = files(&a.store);
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
+    let head = macaron_runtime::storage::ObjectStore::read_ref(
+        &store,
+        &db.namespace(policy.dataset()).unwrap().device_ref(),
+    )
+    .unwrap();
+    let (dir, raw) = original
+        .iter()
+        .find(|(_, v)| ObjectRef::seal(v).key() == head.object)
+        .unwrap();
+    fs::write(dir, b"broken").unwrap();
+    let broken = files(&a.store);
+    assert!(a.run(&other_verify, 1).get("data").is_none());
+    assert_eq!(a.run(&verify, 0), good);
+    assert_eq!(
+        a.run(&["thread", "read", "a", "--snapshot", &local], 0)["data"]["threadId"],
+        "a"
+    );
+    assert!(a.run(&all, 1).get("data").is_none());
+    assert_eq!(files(&a.store), broken);
+    fs::write(dir, raw).unwrap();
+    assert_eq!(a.run(&other_verify, 0), peer_good);
+    assert_eq!(files(&a.store), original);
     let page = a.run(&all, 0);
     let other = w.call("thread/search", params.clone());
     assert_eq!(page["data"]["items"], other["data"]["items"]);
@@ -218,6 +255,8 @@ pub(super) fn verify_device_isolation() {
         ),
         false
     );
+    assert!(a.run(&other_verify, 1).get("data").is_none());
+    assert_eq!(a.run(&verify, 0), good);
     let now = a.run(&all, 0);
     let r = w.call("thread/search", params);
     assert_eq!(now["data"]["items"], r["data"]["items"]);
@@ -244,6 +283,18 @@ pub(super) fn verify_device_isolation() {
     assert_eq!(dc.source().name(), db.source().name());
     let cid = dc.source().id().to_string();
     assert_ne!(cid, peer);
-    let third = publish(&dc, &q, &b.root, None, "duo third", one);
+    let third = publish(&dc, &q, &b.root, None, "duo third", one, Uuid::new_v4());
     check_third_device_access(&a, &x, &cid, &third, &peer, &fork);
+    publish(
+        &dc,
+        &q,
+        &b.root,
+        Some(1),
+        "different owner",
+        two,
+        Uuid::parse_str(&local).unwrap(),
+    );
+    let conflict = files(&a.store);
+    assert!(a.run(&verify, 1).get("data").is_none());
+    assert_eq!(files(&a.store), conflict);
 }
