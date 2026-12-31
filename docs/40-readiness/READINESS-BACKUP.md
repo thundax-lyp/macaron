@@ -44,7 +44,7 @@
 | <a id="bkp-02-13"></a>[BKP-02-13](../10-requirements/REQ-BACKUP.md#bkp-02-13) 单项读取失败 | 异常 | 已确认部分路径 | 已有实测 | Core | [成员跳过与批次结果](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-35](#test-35) | [单项读取失败](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-13) | — |
 | <a id="bkp-02-14"></a>[BKP-02-14](../10-requirements/REQ-BACKUP.md#bkp-02-14) 缺失字段 | 异常 | 已确认部分路径 | 已有实测 | Core | [可选来源字段，工具缺值待核](../../crates/macaron-core/src/session.rs) | [TEST-12](READINESS-RESTORE.md#test-12) | [缺失字段](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-14) | — |
 | <a id="bkp-02-15"></a>[BKP-02-15](../10-requirements/REQ-BACKUP.md#bkp-02-15) 定位损坏 | 异常 | 部分实现 | 已有实测 | Core | [对象问题报告未接通仓库选版诊断](../../crates/macaron-core/src/snapshot/objects.rs) | [TEST-35](#test-35) | [定位损坏](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-15) | — |
-| <a id="bkp-02-16"></a>[BKP-02-16](../10-requirements/REQ-BACKUP.md#bkp-02-16) 校验只读 | 底线 | 部分实现 | 已有实测 | Core | [独立包只读校验，仓库 Verify 未接入](../../crates/macaron-runtime/src/restore/single.rs) | [TEST-35](#test-35) | [独立包只读，仓库校验未接入](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-16) | — |
+| <a id="bkp-02-16"></a>[BKP-02-16](../10-requirements/REQ-BACKUP.md#bkp-02-16) 校验只读 | 底线 | 部分实现 | 已有实测 | Core | [独立包校验](../../crates/macaron-runtime/src/restore/single.rs)与[仓库选版校验](../../crates/macaron-runtime/src/repository/published.rs) | [TEST-35](#test-35) | [独立包只读](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-16)与[仓库文件及合成线程对照](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-10) | — |
 
 ## 取证场景
 

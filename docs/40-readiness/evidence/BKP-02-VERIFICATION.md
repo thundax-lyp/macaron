@@ -412,3 +412,5 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 ## BKP-02-16 校验只读
 
 [Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[single::single_pack_versions](../../../crates/macaron/tests/backup/package.rs)以两种顺序校验早晚两版。每次报告只覆盖预期 ID 和一个资源，摘要与独立计算一致。包字节、原生列表、读回内容与附件、目标状态和存储均未改变。仅覆盖独立包。
+
+仓库选版的只读证据见 [BKP-02-10 TEST-35](#evidence-bkp-02-10)。2026-12-31 在 `6756434ccbc1fa74b97cc9c8f0726750af65943a` 上沿用该节 macOS Local 隔离条件，从 `crates/` 复跑 `cargo test -p macaron --test archive offline::verify_pinned_snapshot_without_restore -- --exact`，退出 0，1 通过、0 失败、0 忽略、29 过滤。完好与损坏场景每次 Verify 前后，仓库对象、分支引用及合成线程所在隔离目录的文件路径与字节均一致。仓库入口尚未逐次通过官方 RPC 对照原生线程集合，BKP-02-16 保留部分实现、已有实测，正式验收未判定。
