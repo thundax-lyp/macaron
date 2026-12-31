@@ -4,8 +4,7 @@ use crate::config::recent::Counts;
 enum State {
     Query,
     Synced,
-    Local,
-    Remote,
+    Changed { local: bool, remote: bool },
     Unverified,
 }
 
@@ -28,8 +27,10 @@ fn summarize<'a>(rows: impl Iterator<Item = (&'a str, Option<State>)>) -> Option
                 counts.remote_changed = None;
             }
             Some(State::Synced) => counts.synced = counts.synced.map(|n| n + 1),
-            Some(State::Local) => counts.local_changed = counts.local_changed.map(|n| n + 1),
-            Some(State::Remote) => counts.remote_changed = counts.remote_changed.map(|n| n + 1),
+            Some(State::Changed { local, remote }) => {
+                counts.local_changed = counts.local_changed.map(|n| n + usize::from(local));
+                counts.remote_changed = counts.remote_changed.map(|n| n + usize::from(remote));
+            }
             unknown => {
                 counts.unverified += 1;
                 if unknown.is_none() {
@@ -84,17 +85,15 @@ pub(super) fn observe_members<T: Native>(
             }
             returned_digest(platform, store, catalog, peer, remote, prior, confirmed)?;
             let h = data.threads.iter().find(|h| h.metadata["id"] == id)?;
-            if live.get(id)?
+            let local = live.get(id)?
                 != &signature(
                     &member.info,
                     increment::original(store, prior, id)?.iter().collect(),
                 )?
-                || h.metadata["cwd"] != member.original.as_ref()?.cwd
-            {
-                return Some(State::Local);
-            }
-            if peer.info.archived != member.info.archived {
-                return Some(State::Remote);
+                || h.metadata["cwd"] != member.original.as_ref()?.cwd;
+            let remote = peer.info.archived != member.info.archived;
+            if local || remote {
+                return Some(State::Changed { local, remote });
             }
         } else {
             // A physical target UUID is not a second logical session. Reopen
@@ -212,7 +211,10 @@ pub(super) fn observe_members<T: Native>(
                 let previous = handoff_history(platform, store, &old, peer, confirmed)?;
                 let latest = verified_history(platform, store, remote, id, None)?;
                 if previous.native != latest.native || previous.inline != latest.inline {
-                    return Some(State::Remote);
+                    return Some(State::Changed {
+                        local: false,
+                        remote: true,
+                    });
                 }
             }
         }
