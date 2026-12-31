@@ -73,7 +73,9 @@ pub(super) fn observe_members<T: Native>(
         }
         let row = increment::read_row(platform, dir, &v.dataset, &catalog.sync_id, id)?;
         let member = prior.members.iter().find(|m| m.thread == id)?;
-        if row[2] != json!(v) || row[3] != json!(member.business) {
+        if row[2] != json!(v) {
+            same_member(platform, store, catalog, &row, v, prior)?;
+        } else if row[3] != json!(member.business) {
             return None;
         }
         verified_history(platform, store, prior, id, None)?;
@@ -85,13 +87,22 @@ pub(super) fn observe_members<T: Native>(
             }
             returned_digest(platform, store, catalog, peer, remote, prior, confirmed)?;
             let h = data.threads.iter().find(|h| h.metadata["id"] == id)?;
+            // A verified field-only write advances the archive checkpoint
+            // without replacing the common history publication.
+            let mut base = member.info.clone();
+            if !row[5].is_null() {
+                if row[5][0] != version.device || !row[5][2].is_null() {
+                    return None;
+                }
+                base.archived = Some(row[5][1].as_bool()?);
+            }
             let local = live.get(id)?
                 != &signature(
-                    &member.info,
+                    &base,
                     increment::original(store, prior, id)?.iter().collect(),
                 )?
                 || h.metadata["cwd"] != member.original.as_ref()?.cwd;
-            let remote = peer.info.archived != member.info.archived;
+            let remote = peer.info.archived? != base.archived?;
             if local || remote {
                 return Some(State::Changed { local, remote });
             }
