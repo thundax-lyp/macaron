@@ -117,8 +117,8 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 ### 开发验证条件
 
-- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f HEAD -- crates` 的 SHA-256 为 `52730a31aa8f2917483eb50f5836327f14b46682605eb3374a59b7ecb0a08437`。
-- [隔离用例](../../../crates/macaron/tests/project/selection.rs)通过官方 RPC 注册合成项目，用独立 HOME、CODEX_HOME 和测试仓库运行正式 CLI。父项目已绑定，子项目未绑定。移除空的子根，以父目录递归清单为对照。
+- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f HEAD -- crates` 的 SHA-256 为 `7c98b777bfe8446a21c53ae410b0a067a42a1e0126083152949f05293bdb92e4`。
+- [隔离用例](../../../crates/macaron/tests/project/selection.rs)通过官方 RPC 注册合成项目，用独立 HOME、CODEX_HOME 和测试仓库运行正式 CLI。父项目已绑定，子项目未绑定。正常创建先用 project bind 预览在线子根，确认与直接父目录同卷后移除空的子根，重新发起预览。以父目录递归清单为对照。
 - 在 crates/ 设置 LA03_CODEX 为官方原生程序绝对路径，执行 `cargo test -p macaron --test projects missing_target -- --ignored`。早期两轮使用 Node 启动脚本各执行 1 项，均在 RPC 初始化报 `Kind(TimedOut)`，退出 101。改用原生程序后 1 项通过。既有 projects 测试程序执行 `--ignored --exact bind_local` 通过 1 项，内含 publication::reopen 1 项通过。
 
 ### TEST-04 实测与独立读回
@@ -134,11 +134,25 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 - 最终构建在 crates/ 执行 `cargo test -p macaron --test projects target_ -- --include-ignored scope::selection::missing_target_requires_separate_consent scope::selection::target_creation_uses_one_component_and_never_overwrites --exact`，2 通过、0 失败、165 过滤。适配器拒绝越界及多层名称，已有目录返回 AlreadyExists，标记内容不变。
 - 根目录 pnpm 12.15.0 执行 check:rust、build:rust、check:repo 均通过。test:rust 首轮与本克隆其他 Cargo 任务重叠，archive 1 通过、29 失败，启动 CLI 报 Malformed Mach-o file，另有 1 个零测试目标，退出 101。未确认根因。构建结束后核对 arm64 可执行文件及版本，保留原断言和默认并发复跑 test:rust，退出 0。默认 301 通过、0 失败、181 忽略，8 个目标零测试，archive 30 项均通过。提交前专项另 1 项通过。
-- 本轮 Rust 新增生产 181 行、测试 150 行。main 保护要求 check，审批人数为 0。未建 PR，未执行 GitHub CI。
+- 本轮 Rust 新增生产 255 行、测试 235 行。main 保护要求 check，审批人数为 0。未建 PR，未执行 GitHub CI。
 
 首轮静态自审覆盖基线至 03e075a，发现按路径拼写可能漏掉失联根的大小写变体。返修改为复核父目录及已绑定后代所属项目的身份，无法核验时停止，即使失联的是同一父目录下的其他绑定。正式 CLI 复测中，移除已绑定 new-project 后，用另一原生项目登记 NEW-PROJECT 并移除目录。请求绑定退出 1，无创建确认项，setup 两条绑定逐项不变，递归清单与创建前相同。返修后定向 2 项与 bind_local 及其内层回归均通过。按顺序复跑 check:rust、build:rust 和 test:rust，均退出 0，默认与专项计数同上。
 
-失联使用目录移走和同路径替换模拟。未实卸载卷，未验证其他平台、跨机流程或正式验收。
+### 首次独审返修 · TEST-04 目标卷卸载
+
+独审在 84dc861 静态指出仅凭父根身份无法排除目标本身为失联挂载点。未在旧版执行故障复现。返修复用 bind.pending，在线预览核实各根与各自父目录同卷，后续缺失时核对五分钟内的上一次预览、项目、各根及父目录身份。没有依据时不提供创建，确认时再次核对父目录变更时间。
+
+macOS 定向用例 missing_target_requires_separate_consent 通过 hdiutil 创建隔离的 32 MiB HFS+ 镜像。各轮核对目标与父目录设备号不同，卸载后移除挂载点。预期三种时序均不在父卷补建目录。
+
+| 时序 | 确认项及独立读回 |
+|---|---|
+| 在挂载卷登记新项目，首次绑定前卸载 | 首次请求无创建项 |
+| 挂载时预览，重新请求前卸载 | 在线返回 bind，卸载后无创建项 |
+| 先获得同卷缺失目录的 create 项，再在该位置挂载并卸载独立卷 | 原 create 答复退出 1，父卷未新增目录 |
+
+三轮分别比较父目录设备号和 inode、递归目录清单和 setup 绑定，均与初始值相同。每轮重挂镜像，标记文件仍为 original，再卸载。父目录自身失联另用移走和同路径替换模拟。未验证其他平台、跨机流程或正式验收。
+
+本轮 check:rust、build:rust、check:repo 通过，上述定向命令 2 项通过，bind_local 与内层回归各 1 项通过。首次 test:rust 在 macaron-app-server/tests/local.rs:144 的 restricted 初始化预览未读到字符串确认项，退出 101，已执行 108 通过、1 失败、178 忽略，1 个零测试目标。未确认失败根因。保持断言与默认并发，在 crates/ 执行 `cargo test -p macaron-app-server --test local`，4 通过、2 忽略。根目录复跑 pnpm test:rust 退出 0，301 通过、181 忽略、8 个零测试目标，提交前专项 1 通过。
 
 <a id="evidence-bnd-01-03"></a>
 

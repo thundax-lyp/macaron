@@ -65,7 +65,7 @@ impl Context<'_> {
         platform: Platform,
         selection: &Selection<'_>,
         pairs: &[(&str, &str)],
-        review: Option<&std::cell::Cell<Value>>,
+        review: Option<BindingReview<'_>>,
     ) -> Result<Outcome> {
         use crate::binding::{Candidate, Choice, Policy, Root, Settings};
         let p = selection.project;
@@ -122,7 +122,26 @@ impl Context<'_> {
         #[cfg(unix)]
         let mut answer = answer;
         #[cfg(unix)]
-        if let (Some(prompt), None) = (review, selection.sync) {
+        let volume_proof = |time: u64, nonce: &str| -> Result<String> {
+            let parents = roots
+                .iter()
+                .map(|r| (platform.files.fingerprint)(Path::new(r).parent().ok_or(STALE)?))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(digest(json!([
+                "local-root-volume-v1",
+                time,
+                nonce,
+                self.dataset,
+                self.device,
+                p.id,
+                roots,
+                parents,
+                (platform.files.fingerprint)(self.source)?,
+                settings.revision()
+            ])))
+        };
+        #[cfg(unix)]
+        if let (Some((prompt, previous)), None) = (review, selection.sync) {
             let mut missing = None;
             let mut existing = Vec::new();
             for path in &roots {
@@ -202,6 +221,12 @@ impl Context<'_> {
                 if !trusted {
                     return Err(UNAVAILABLE);
                 }
+                let change = || {
+                    Ok::<_, &'static str>((files.change_stamp)(
+                        &handle.metadata().map_err(|_| STALE)?,
+                    ))
+                };
+                let observed = change()?;
                 let token = |time: u64, nonce: &str| -> Result<String> {
                     let hash = digest(json!([
                         "create-root-v1",
@@ -215,6 +240,7 @@ impl Context<'_> {
                         pairs,
                         path,
                         stamp,
+                        observed,
                         existing,
                         settings.revision(),
                         (files.fingerprint)(self.source)?,
@@ -224,6 +250,22 @@ impl Context<'_> {
                     Ok(format!("{time}-{nonce}-{hash}"))
                 };
                 let Some(reply) = answer else {
+                    // Only the preceding live bind preview can establish the lost
+                    // root's expected volume. A trusted parent alone cannot.
+                    let mut fields = previous.ok_or(UNAVAILABLE)?.split('-');
+                    let issued = fields
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or(UNAVAILABLE)?;
+                    let (nonce, proof) = fields
+                        .next()
+                        .and_then(|v| v.split_once('.'))
+                        .ok_or(UNAVAILABLE)?;
+                    if !(now.saturating_sub(300)..=now).contains(&issued)
+                        || volume_proof(issued, nonce)? != proof
+                    {
+                        return Err(UNAVAILABLE);
+                    }
                     let id = token(now, &Uuid::new_v4().simple().to_string())?;
                     persist(&id)?;
                     prompt.set(json!({"create":path}));
@@ -235,6 +277,7 @@ impl Context<'_> {
                 if !(now.saturating_sub(300)..=now).contains(&time)
                     || token(time, parts.next().ok_or(STALE)?)? != id
                     || check()? != stamp
+                    || change()? != observed
                 {
                     return Err(STALE);
                 }
@@ -263,7 +306,7 @@ impl Context<'_> {
         {
             return Err(STALE);
         }
-        if let Some(review) = review {
+        if let Some((review, _)) = review {
             review.set(json!({"previous":previous,"mappings":aliases,"roots":roots}));
         }
         let bound = |s: &Settings<'_>| -> Result<bool> {
@@ -318,7 +361,27 @@ impl Context<'_> {
             Ok(format!("{time}-{nonce}-{hash}"))
         };
         let Some(answer) = answer else {
-            let id = token(now, &Uuid::new_v4().simple().to_string())?;
+            let nonce = Uuid::new_v4().simple().to_string();
+            #[cfg(unix)]
+            let nonce = {
+                let on_parent_volume = |r: &String| {
+                    let root = Path::new(r);
+                    let Some(parent) = root.parent() else {
+                        return false;
+                    };
+                    let id = platform.files.directory_id;
+                    matches!((id(root), id(parent)), (Ok(child), Ok(base)) if child[0] == base[0])
+                };
+                if review.is_some() && roots.iter().all(on_parent_volume) && scope()? == sync {
+                    match volume_proof(now, &nonce) {
+                        Ok(proof) => format!("{nonce}.{proof}"),
+                        Err(_) => nonce,
+                    }
+                } else {
+                    nonce
+                }
+            };
+            let id = token(now, &nonce)?;
             persist(&id)?;
             return Ok(Outcome::Candidate(id));
         };

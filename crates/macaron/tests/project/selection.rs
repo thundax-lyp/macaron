@@ -572,13 +572,98 @@ fn missing_target_requires_separate_consent() {
             code,
         )
     };
+    let preview = || {
+        private_dir(&target);
+        assert_eq!(ask()["confirmations"][0]["options"][0]["value"], "bind");
+        fs::remove_dir(&target).unwrap();
+        ask()
+    };
+    assert!(ask()["confirmations"][0].is_null());
     let before = tree(&m.root);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let image = tmp.0.join("volume.dmg");
+        let disk = |args: &[&str]| {
+            let out = std::process::Command::new("/usr/bin/hdiutil")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let file = image.to_str().unwrap();
+        disk(&[
+            "create", "-size", "32m", "-fs", "HFS+", "-volname", "BNDTest", file,
+        ]);
+        let parent = || {
+            let md = fs::metadata(&m.root).unwrap();
+            (md.dev(), md.ino())
+        };
+        let identity = parent();
+        let saved = m.run(&["setup"], 0)["data"]["bindings"].clone();
+        let mount = || {
+            private_dir(&target);
+            disk(&[
+                "attach",
+                "-nobrowse",
+                "-mountpoint",
+                target.to_str().unwrap(),
+                file,
+            ]);
+        };
+        let offline = || {
+            disk(&["detach", target.to_str().unwrap()]);
+            if target.exists() {
+                fs::remove_dir(&target).unwrap();
+            }
+        };
+        for phase in 0..3 {
+            let pending = if phase == 2 { Some(preview()) } else { None };
+            mount();
+            let dev = fs::metadata(&target).unwrap().dev();
+            let marker = target.join("marker");
+            fs::write(&marker, b"original").unwrap();
+            let mounted_project = if phase == 0 {
+                Some(rpc(&mut s, 4, "project/create", json!({"name":"mounted","roots":[{"path":target}],"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone())
+            } else {
+                None
+            };
+            let live = if phase == 1 { Some(ask()) } else { None };
+            offline();
+            assert_ne!(dev, identity.0);
+            if let Some(q) = pending {
+                assert_eq!(q["confirmations"][0]["options"][0]["value"], "create");
+                reply(&q, "create", 1);
+            } else {
+                if let Some(q) = live {
+                    assert_eq!(q["confirmations"][0]["options"][0]["value"], "bind");
+                }
+                let denied = if let Some(id) = mounted_project {
+                    m.run(&["project", "bind", text(&id), target.to_str().unwrap()], 1)
+                } else {
+                    ask()
+                };
+                assert!(denied["confirmations"][0].is_null());
+            }
+            assert_eq!(parent(), identity);
+            assert_eq!(tree(&m.root), before);
+            assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+            mount();
+            let content = fs::read(&marker);
+            offline();
+            assert_eq!(content.unwrap(), b"original");
+        }
+    }
     let parked = m.root.with_file_name("parked");
     fs::rename(&m.root, &parked).unwrap();
     assert!(ask()["confirmations"][0].is_null());
     assert!(!m.root.exists());
     fs::rename(&parked, &m.root).unwrap();
-    let q = ask();
+    let q = preview();
     assert_eq!(
         q["confirmations"][0]["options"][0]["value"], "create",
         "{:?}",
@@ -588,10 +673,10 @@ fn missing_target_requires_separate_consent() {
     assert_eq!(tree(&m.root), before);
     reply(&q, "cancel", 1);
     reply(&q, "create", 1);
-    reply(&ask(), "bind", 1);
+    reply(&preview(), "bind", 1);
     assert_eq!(tree(&m.root), before);
     for replace in [false, true] {
-        let q = ask();
+        let q = preview();
         fs::rename(&m.root, &parked).unwrap();
         let old = tree(&parked);
         if replace {
@@ -599,7 +684,7 @@ fn missing_target_requires_separate_consent() {
             assert!(ask()["confirmations"][0].is_null());
             fs::remove_dir(&m.root).unwrap();
             fs::rename(&parked, &m.root).unwrap();
-            let q = ask();
+            let q = preview();
             fs::rename(&m.root, &parked).unwrap();
             private_dir(&m.root);
             reply(&q, "create", 1);
@@ -612,12 +697,12 @@ fn missing_target_requires_separate_consent() {
         assert_eq!(tree(&parked), old);
         fs::rename(&parked, &m.root).unwrap();
     }
-    let q = ask();
+    let q = preview();
     fs::write(&target, b"keep").unwrap();
     reply(&q, "create", 1);
     assert_eq!(fs::read(&target).unwrap(), b"keep");
     fs::remove_file(&target).unwrap();
-    let q = ask();
+    let q = preview();
     let bind = reply(&q, "create", 1);
     assert_eq!(bind["confirmations"][0]["options"][0]["value"], "bind");
     let mut expected = before.clone();

@@ -176,7 +176,8 @@ fn begin(
     home: &Path,
     answer: Option<&str>,
     requested: Option<&Path>,
-) -> Result<File> {
+) -> Result<(File, Option<String>)> {
+    let mut previous = None;
     let dir = home.join(".macaron");
     let guard = lock_config(platform, &dir)?;
     // Never invalidate another launcher's prompt before checking its target.
@@ -201,10 +202,11 @@ fn begin(
         }
     } else if !(platform.files.absent)(&pending)? {
         (platform.files.ensure_file)(&pending)?;
+        previous = Some(fs::read_to_string(&pending).map_err(|_| STATE)?);
         fs::remove_file(pending).map_err(|_| STATE)?;
         sync(&guard)?;
     }
-    Ok(guard)
+    Ok((guard, previous))
 }
 
 pub fn bind_project(
@@ -237,7 +239,7 @@ pub fn bind_pairs(
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<(Outcome, Value)> {
     let review = std::cell::Cell::new(Value::Null);
-    let guard = begin(access.platform, home, answer, requested)?;
+    let (guard, previous) = begin(access.platform, home, answer, requested)?;
     let (source, project) = enumerate()?;
     let choice = Selection {
         project: &project,
@@ -250,7 +252,7 @@ pub fn bind_pairs(
         None,
         None,
         key,
-        Some((choice, guard, pairs, Some(&review))),
+        Some((choice, guard, pairs, Some((&review, previous.as_deref())))),
         None,
     )? {
         Outcome::Empty | Outcome::Legacy => Err("请先用 setup 初始化本机 Local 仓库。"),
@@ -280,7 +282,7 @@ pub fn select(
     let guard = if choice.sync.is_some() {
         lock_config(platform, &home.join(".macaron"))?
     } else {
-        begin(platform, home, choice.answer, None)?
+        begin(platform, home, choice.answer, None)?.0
     };
     selected(access, home, source, key, choice, guard)
 }
@@ -307,11 +309,12 @@ fn selected(
     }
 }
 
+type BindingReview<'a> = (&'a std::cell::Cell<Value>, Option<&'a str>);
 type LockedSelection<'a> = (
     Selection<'a>,
     File,
     &'a [(&'a str, &'a str)],
-    Option<&'a std::cell::Cell<Value>>,
+    Option<BindingReview<'a>>,
 );
 mod capacity;
 pub use capacity::capacity;
