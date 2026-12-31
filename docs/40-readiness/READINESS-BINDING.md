@@ -15,7 +15,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="bnd-01-01"></a>[BND-01-01](../10-requirements/REQ-BINDING.md#bnd-01-01) 确认项目身份 | 正常 | 已确认部分路径 | 已有实测 | RPC | [本机项目与路径确认](../../crates/macaron-runtime/src/config/setup/projects.rs) | [TEST-04](#test-04) | [确认项目身份](evidence/BND-01-VERIFICATION.md#evidence-bnd-01-01) | — |
-| <a id="bnd-01-02"></a>[BND-01-02](../10-requirements/REQ-BINDING.md#bnd-01-02) 创建目录 | 正常 | 待实现 | 待补证 | RPC | [仅核对已有根，缺单独授权创建目标目录](../../crates/macaron-runtime/src/config/setup/projects.rs) | [TEST-04](#test-04) | 待对照授权创建和拒绝创建后的目录树 | — |
+| <a id="bnd-01-02"></a>[BND-01-02](../10-requirements/REQ-BINDING.md#bnd-01-02) 创建目录 | 正常 | 已实现 | 已有实测 | RPC | [核验同卷预览，单独确认在原父卷创建](../../crates/macaron-runtime/src/config/setup/projects.rs) | [TEST-04](#test-04) | [原父卷授权、目标卷失联与临时覆盖对照](evidence/BND-01-VERIFICATION.md#evidence-bnd-01-02) | — |
 | <a id="bnd-01-03"></a>[BND-01-03](../10-requirements/REQ-BINDING.md#bnd-01-03) 拒绝猜测关联 | 底线 | 已确认部分路径 | 已有实测 | RPC | [候选与确认分开，推荐排序待核](../../crates/macaron-runtime/src/project/binding.rs) | [TEST-04](#test-04) | [拒绝猜测关联](evidence/BND-01-VERIFICATION.md#evidence-bnd-01-03) | — |
 
 ## BND-02

@@ -58,14 +58,24 @@ pub fn bind(req: Request) -> Result<u8, &'static str> {
 
     match result {
         Outcome::Candidate(token) => {
-            let question=format!("确认绑定项目 {id:?} 的根目录 {}？原映射 {}，确认后映射 {}。仅设为默认遮盖备份范围，本次不授权采集。",review["roots"],review["previous"],review["mappings"]);
+            let (action, label, question) = if let Some(path) = review.get("create") {
+                let parent = review["parent"].as_str().ok_or(INVALID)?;
+                let volume = review["volume"].as_u64().ok_or(INVALID)?;
+                (
+                    "create",
+                    "创建",
+                    format!("确认在原父目录 {parent:?} 所在卷（设备号 {volume}）上为项目 {id:?} 创建缺失目录 {path}？此操作不会恢复覆盖挂载。若要使用挂载卷，请暂缓并恢复挂载。绑定需要另行确认。"),
+                )
+            } else {
+                ("bind","绑定",format!("确认绑定项目 {id:?} 的根目录 {}？原映射 {}，确认后映射 {}。仅设为默认遮盖备份范围，本次不授权采集。",review["roots"],review["previous"],review["mappings"]))
+            };
             if json {
                 println!(
                     "{}",
-                    json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":token,"subject":id,"question":question,"options":[{"value":"bind","label":"绑定"},{"value":"cancel","label":"暂缓"}]}]})
+                    json!({"schemaVersion":1,"success":false,"error":"需要确认。","confirmations":[{"id":token,"subject":id,"question":question,"options":[{"value":action,"label":label},{"value":"cancel","label":"暂缓"}]}]})
                 )
             } else {
-                println!("{question} 五分钟内追加 --confirm {token}=bind，暂缓请追加 --confirm {token}=cancel。")
+                println!("{question} 五分钟内追加 --confirm {token}={action}，暂缓请追加 --confirm {token}=cancel。")
             }
             Ok(1)
         }

@@ -180,6 +180,11 @@ fn archived_sources() {
     }
     let grant = ["backup", "--project", &x, "--offline-read", "grant"];
     b.confirm(&grant, "grant");
+    // Only the unpublished local device is readable so far.
+    let empty = b.run(&["project", "list", "--source", "archive"], 0);
+    assert_eq!(empty["data"]["items"], json!([]));
+    assert_eq!(empty["data"]["total"], 0);
+    assert_eq!(empty["data"]["nextCursor"], Value::Null);
     let allow = ["setup", "--authorize-device", uuid];
     b.confirm(&allow, "save");
     let search = ["thread", "search", "CROSS_", "--from", uuid];
@@ -519,6 +524,24 @@ fn archived_sources() {
     );
     assert_eq!(w.call("thread/search",json!({"searchTerm":"CROSS_","sourceDeviceIds":[uuid],"limit":1,"cursor":active["data"]["nextCursor"]})),false);
     assert!(b.run(&project_more, 1).get("data").is_none());
+    let denied_snapshot = |id: &str| b.run(&["project", "list", "--snapshot", id], 1);
+    let revoked = denied_snapshot(text(&second));
+    let missing = denied_snapshot(&Uuid::new_v4().to_string());
+    assert_eq!(revoked, missing);
+    assert_eq!(revoked["success"], false);
+    assert!(revoked.get("data").is_none());
+    for secret in [
+        x.as_str(),
+        y.as_str(),
+        z.as_str(),
+        "fixture",
+        "Default",
+        text(&second),
+        text(&p2),
+        path.to_str().unwrap(),
+    ] {
+        assert!(!revoked.to_string().contains(secret));
+    }
     let reduced = b.run(&list, 0);
     assert_eq!(reduced["data"]["total"], 1);
     assert_eq!(reduced["data"]["items"][0]["id"], x);

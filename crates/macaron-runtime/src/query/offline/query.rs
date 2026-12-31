@@ -319,6 +319,9 @@ fn selected(
     }
     let checks = head_checks(&heads, |name| store.read_ref(name).ok());
     if matches!(mode, Mode::Projects) {
+        if fixed.is_some_and(|id| !found.contains(id)) {
+            return None;
+        }
         let result = project_page(req, &entries, query_epoch)?;
         if unpublished.is_some_and(|name| !matches!(store.read_ref(&name), Err(Storage::Missing))) {
             return None;

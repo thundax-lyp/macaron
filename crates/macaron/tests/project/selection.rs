@@ -535,3 +535,288 @@ fn verify_with_adjacent_reuse() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn missing_target_requires_separate_consent() {
+    fn tree(root: &Path) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            paths.push(entry.path());
+            if entry.file_type().unwrap().is_dir() {
+                paths.extend(tree(&entry.path()));
+            }
+        }
+        paths.sort();
+        paths
+    }
+    let tmp = temp();
+    let (m, mut s, _, _) = Machine::new(&tmp.0);
+    let target = m.root.join("new-project");
+    private_dir(&target);
+    let p = rpc(
+        &mut s,
+        2,
+        "project/create",
+        json!({"name":"child","roots":[{"path":target}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    fs::remove_dir(&target).unwrap();
+    let args = ["project", "bind", text(&p), target.to_str().unwrap()];
+    let ask = || m.run(&args, 1);
+    let reply = |v: &Value, action: &str, code| {
+        m.run(
+            &[args.as_slice(), &["--confirm", &answer(v, 0, action)]].concat(),
+            code,
+        )
+    };
+    let preview = || {
+        private_dir(&target);
+        assert_eq!(ask()["confirmations"][0]["options"][0]["value"], "bind");
+        fs::remove_dir(&target).unwrap();
+        ask()
+    };
+    assert!(ask()["confirmations"][0].is_null());
+    let before = tree(&m.root);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let image = tmp.0.join("volume.dmg");
+        let disk = |args: &[&str]| {
+            let out = std::process::Command::new("/usr/bin/hdiutil")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let file = image.to_str().unwrap();
+        disk(&[
+            "create", "-size", "32m", "-fs", "HFS+", "-volname", "BNDTest", file,
+        ]);
+        let parent = || {
+            let md = fs::metadata(&m.root).unwrap();
+            (md.dev(), md.ino())
+        };
+        let identity = parent();
+        let saved = m.run(&["setup"], 0)["data"]["bindings"].clone();
+        let mount = || {
+            private_dir(&target);
+            disk(&[
+                "attach",
+                "-nobrowse",
+                "-mountpoint",
+                target.to_str().unwrap(),
+                file,
+            ]);
+        };
+        let offline = || {
+            disk(&["detach", target.to_str().unwrap()]);
+            if target.exists() {
+                fs::remove_dir(&target).unwrap();
+            }
+        };
+        // An unrelated volume temporarily covers a live, same-volume root.
+        for remove in [false, true] {
+            private_dir(&target);
+            let original = fs::metadata(&target).unwrap();
+            assert_eq!(original.dev(), identity.0);
+            assert_eq!(ask()["confirmations"][0]["options"][0]["value"], "bind");
+            mount();
+            let overlay = fs::metadata(&target).unwrap().dev();
+            let marker = target.join("overlay");
+            fs::write(&marker, b"overlay").unwrap();
+            disk(&["detach", target.to_str().unwrap()]);
+            assert_ne!(overlay, identity.0);
+            assert_eq!(fs::metadata(&target).unwrap().ino(), original.ino());
+            if remove {
+                fs::remove_dir(&target).unwrap();
+            }
+            let q = ask();
+            let action = &q["confirmations"][0]["options"][0]["value"];
+
+            if remove {
+                assert_eq!(action, "create");
+                let question = text(&q["confirmations"][0]["question"]);
+                assert!(question.contains(&format!(
+                    "原父目录 {:?} 所在卷（设备号 {}）",
+                    m.root, identity.0
+                )));
+                assert!(question.contains("不会恢复覆盖挂载"));
+                assert!(question.contains(target.to_str().unwrap()));
+                assert!(!question.contains(&format!("设备号 {overlay}）")));
+                assert_eq!(tree(&m.root), before);
+                let next = reply(&q, "create", 1);
+                assert_eq!(next["confirmations"][0]["options"][0]["value"], "bind");
+                let mut expected = before.clone();
+                expected.push(target.clone());
+                expected.sort();
+                assert_eq!(tree(&m.root), expected);
+            } else {
+                assert_eq!(action, "bind");
+                assert_eq!(fs::metadata(&target).unwrap().ino(), original.ino());
+            }
+            assert_eq!(fs::metadata(&target).unwrap().dev(), identity.0);
+            assert_eq!(parent(), identity);
+            assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+            fs::remove_dir(&target).unwrap();
+            assert_eq!(tree(&m.root), before);
+            mount();
+            let content = fs::read(&marker);
+            offline();
+            assert_eq!(content.unwrap(), b"overlay");
+        }
+        for phase in 0..3 {
+            let pending = if phase == 2 { Some(preview()) } else { None };
+            mount();
+            let dev = fs::metadata(&target).unwrap().dev();
+            let marker = target.join("marker");
+            fs::write(&marker, b"original").unwrap();
+            let mounted_project = if phase == 0 {
+                Some(rpc(&mut s, 4, "project/create", json!({"name":"mounted","roots":[{"path":target}],"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone())
+            } else {
+                None
+            };
+            let live = if phase == 1 { Some(ask()) } else { None };
+            offline();
+            assert_ne!(dev, identity.0);
+            if let Some(q) = pending {
+                assert_eq!(q["confirmations"][0]["options"][0]["value"], "create");
+                reply(&q, "create", 1);
+            } else {
+                if let Some(q) = live {
+                    assert_eq!(q["confirmations"][0]["options"][0]["value"], "bind");
+                }
+                let denied = if let Some(id) = mounted_project {
+                    m.run(&["project", "bind", text(&id), target.to_str().unwrap()], 1)
+                } else {
+                    ask()
+                };
+                assert!(denied["confirmations"][0].is_null());
+            }
+            assert_eq!(parent(), identity);
+            assert_eq!(tree(&m.root), before);
+            assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+            mount();
+            let content = fs::read(&marker);
+            offline();
+            assert_eq!(content.unwrap(), b"original");
+        }
+    }
+    let parked = m.root.with_file_name("parked");
+    fs::rename(&m.root, &parked).unwrap();
+    assert!(ask()["confirmations"][0].is_null());
+    assert!(!m.root.exists());
+    fs::rename(&parked, &m.root).unwrap();
+    let q = preview();
+    assert_eq!(
+        q["confirmations"][0]["options"][0]["value"], "create",
+        "{:?}",
+        q["error"]
+    );
+    assert!(text(&q["confirmations"][0]["question"]).contains("new-project"));
+    assert_eq!(tree(&m.root), before);
+    reply(&q, "cancel", 1);
+    reply(&q, "create", 1);
+    reply(&preview(), "bind", 1);
+    assert_eq!(tree(&m.root), before);
+    for replace in [false, true] {
+        let q = preview();
+        fs::rename(&m.root, &parked).unwrap();
+        let old = tree(&parked);
+        if replace {
+            private_dir(&m.root);
+            assert!(ask()["confirmations"][0].is_null());
+            fs::remove_dir(&m.root).unwrap();
+            fs::rename(&parked, &m.root).unwrap();
+            let q = preview();
+            fs::rename(&m.root, &parked).unwrap();
+            private_dir(&m.root);
+            reply(&q, "create", 1);
+            assert!(tree(&m.root).is_empty());
+            fs::remove_dir(&m.root).unwrap();
+        } else {
+            reply(&q, "create", 1);
+            assert!(!m.root.exists());
+        }
+        assert_eq!(tree(&parked), old);
+        fs::rename(&parked, &m.root).unwrap();
+    }
+    let q = preview();
+    fs::write(&target, b"keep").unwrap();
+    reply(&q, "create", 1);
+    assert_eq!(fs::read(&target).unwrap(), b"keep");
+    fs::remove_file(&target).unwrap();
+    let q = preview();
+    let bind = reply(&q, "create", 1);
+    assert_eq!(bind["confirmations"][0]["options"][0]["value"], "bind");
+    let mut expected = before.clone();
+    expected.push(target.clone());
+    expected.sort();
+    assert_eq!(tree(&m.root), expected);
+    assert!(target.is_dir());
+    assert_eq!(
+        m.run(&["setup"], 0)["data"]["bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    reply(&q, "create", 1);
+    assert_eq!(tree(&m.root), expected);
+    reply(&bind, "bind", 0);
+    let saved = m.run(&["setup"], 0)["data"]["bindings"].clone();
+    assert_eq!(saved.as_array().unwrap().len(), 2);
+    fs::remove_dir(&target).unwrap();
+    let alternate = m.root.join("NEW-PROJECT");
+    private_dir(&alternate);
+    let other = rpc(
+        &mut s,
+        3,
+        "project/create",
+        json!({"name":"other","roots":[{"path":alternate}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    assert_ne!(other, p);
+    fs::remove_dir(&alternate).unwrap();
+    let denied = m.run(
+        &["project", "bind", text(&other), alternate.to_str().unwrap()],
+        1,
+    );
+    assert!(denied["confirmations"][0].is_null());
+    assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+    assert_eq!(tree(&m.root), before);
+    assert!(ask()["confirmations"][0].is_null());
+    assert_eq!(tree(&m.root), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn target_creation_uses_one_component_and_never_overwrites() {
+    let tmp = temp();
+    let parent = tmp.0.join("parent");
+    private_dir(&parent);
+    let handle = fs::File::open(&parent).unwrap();
+    let create = macaron_adapters::storage::local::FILES.create_child;
+    for invalid in ["", ".", "..", "../outside", "child/other", "/"] {
+        assert_eq!(
+            create(&handle, Path::new(invalid)).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    let leaf = Path::new("child");
+    create(&handle, leaf).unwrap();
+    let marker = parent.join(leaf).join("marker");
+    fs::write(&marker, b"keep").unwrap();
+    assert_eq!(
+        create(&handle, leaf).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(marker).unwrap(), b"keep");
+}
