@@ -45,7 +45,7 @@ Unix 开发版的 `macaron project list` 默认枚举本机候选，不读取会
 
 在 macOS Local 上，`project list --from <设备UUID>` 枚举该来源获准读取的历史项目，`--snapshot <快照ID>` 限定快照，`--source archive` 取许可覆盖的来源。三种选择互斥。无需恢复会话，仍须预先绑定并授权。按同步 ID 去重排序后分页，JSON 的 `data.total` 只计可见项目。历史项的 `id` 是同步 ID，`name`、`roots`、`archived` 和 `threadCount` 取自可读快照中创建时间最新的一版，同时间取快照 ID 较大者。续页保留来源和页大小，授权变更后从首页重查。
 
-指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
+历史来源或阅读权限核验失败时，拒绝查询，不回退到本机候选。只有本机候选查询依赖 App Server 实验接口 `project/list`。来源核验失败、权限不足、本机缺少所需实验能力、响应结构异常、列表漂移或游标失效时均不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
 
 macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，普通单项目计数仅接受默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
 
