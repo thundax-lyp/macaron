@@ -139,4 +139,4 @@ Worker 的 ENV 取实际执行平台 `MACOS`、`LINUX` 或 `WINDOWS`（预留）
 
 ## 需求追溯
 
-TODO.md 仅维护剩余任务的 REQ 映射。核销前按[PR 规则](PR-RULES.md#描述与验证)核对派工 PR 正文中的完整任务标题和需求映射。历史交付通过 Git、PR 和 Readiness 按 PR 号和提交追溯被测版本与[证据轮次](../40-readiness/evidence/INDEX.md)。任务通过不代表整项需求验收通过。结果归档按[验证规则](VERIFICATION-RULES.md)执行。
+TODO.md 仅维护剩余任务的 REQ 映射。核销前按[PR 规则](PR-RULES.md#描述与验证)核对派工 PR 正文中的完整任务标题和需求映射。历史交付按 PR 号和提交从 Git 追溯当时的 Readiness、被测版本与验证证据。任务通过不代表整项需求验收通过。结果归档按[验证规则](VERIFICATION-RULES.md)执行。
