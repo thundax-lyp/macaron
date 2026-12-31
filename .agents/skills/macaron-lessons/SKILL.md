@@ -3,7 +3,7 @@ name: macaron-lessons
 description: 仅供人类显式调用，从指定项目中筛选可复用的 AI 软件工程方法，按证据提出或执行经验库更新。
 ---
 
-# Macaron 实践经验提炼
+# macaron-lessons
 
 ## 调用边界
 

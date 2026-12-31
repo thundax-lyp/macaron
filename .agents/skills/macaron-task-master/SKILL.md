@@ -3,7 +3,7 @@ name: macaron-task-master
 description: 仅供人类用户显式调用。检查 Macaron 任务与资源，接管当前里程碑，调度 Worker、独立审核和交付核销。
 ---
 
-# Macaron Task Master
+# macaron-task-master
 
 ## 调用与授权
 

@@ -1,5 +1,5 @@
 interface:
-    display_name: 'macaron PR Review'
+    display_name: 'macaron-pr-review'
     short_description: '只读审阅 macaron 分支差异，核对契约、验证证据和逐文件覆盖情况'
     default_prompt: '使用 $macaron-pr-review 只读审阅当前分支相对 main 的完整变更。'
 policy:
