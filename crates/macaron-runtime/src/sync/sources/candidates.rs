@@ -228,3 +228,105 @@ pub fn preview(
     }
     Some(plan.report())
 }
+
+// A representative is usable only when every participating copy proves the
+// same complete set of members. Keep all heads, including non-representatives.
+pub(crate) struct Group {
+    policy: Policy,
+    ids: Devices,
+    project: Option<String>,
+    pub(crate) version: VersionRef,
+    pub(crate) pin: Value,
+}
+
+impl Group {
+    pub(crate) fn restore(
+        platform: Platform,
+        dir: &Path,
+        project: &str,
+    ) -> Option<std::result::Result<Option<Self>, Value>> {
+        let policy = Policy::load(platform, dir)?;
+        let store = platform.repository(policy.root()?, dir)?;
+        let ids = resolve(&policy, &store, None)?;
+        if ids.len() < 2 {
+            return Some(Ok(None));
+        }
+        Some(Self::observe(&store, &policy, &ids, Some(project))?.map(Some))
+    }
+
+    pub(crate) fn observe(
+        store: &Local,
+        policy: &Policy,
+        ids: &Devices,
+        project: Option<&str>,
+    ) -> Option<std::result::Result<Self, Value>> {
+        let mut plan = Candidates::default();
+        let mut heads = vec![];
+        let mut versions = vec![];
+        for &id in ids {
+            if !policy.participates(id) {
+                return None;
+            }
+            let name = reference(policy.dataset(), id);
+            let head = store.read_ref(&name).ok()?;
+            let d = directory::preview(store, policy.dataset(), id, &head).ok()?;
+            if !d.pending_moves.is_empty() {
+                return None;
+            }
+            let c = if let Some(p) = project {
+                d.projects.iter().find(|c| c.sync_id == p)?
+            } else {
+                let [c] = d.projects.as_slice() else {
+                    return None;
+                };
+                c
+            };
+            let (v, s) = archived(store, policy, id, c)?;
+            if s.skipped != 0
+                || s.project.archived == Some(true)
+                || s.members.is_empty()
+                || s.members.iter().any(|m| m.info.archived == Some(true))
+            {
+                return None;
+            }
+            versions.push((v.clone(), c.versions.last()?.clone(), head.version));
+            plan.add(store, ((v, s), None), &|| {
+                store.read_ref(&name).ok().as_ref() == Some(&head)
+            })?;
+            heads.push((name, head));
+        }
+        if heads
+            .iter()
+            .any(|(n, h)| store.read_ref(n).ok().as_ref() != Some(h))
+        {
+            return None;
+        }
+        if plan.incomplete
+            || plan.projects.len() != 1
+            || plan.projects.values().any(|rows| {
+                rows.is_empty()
+                    || rows.values().any(|v| {
+                        v.len() != 1 || v.values().any(|locations| locations.len() != ids.len())
+                    })
+            })
+        {
+            let mut report = plan.report();
+            report["success"] = json!(false);
+            report["data"]["reason"] = json!("ambiguousSources");
+            return Some(Err(report));
+        }
+        Some(Ok(Self {
+            policy: policy.clone(),
+            ids: ids.clone(),
+            project: project.map(str::to_owned),
+            version: versions.first()?.0.clone(),
+            pin: json!([policy.version, versions, project]),
+        }))
+    }
+
+    pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
+        let store = platform.repository(self.policy.root()?, dir)?;
+        let now = Self::observe(&store, &self.policy, &self.ids, self.project.as_deref())?.ok()?;
+        (now.pin == self.pin && self.policy.current(platform, dir)).then_some(())
+    }
+}

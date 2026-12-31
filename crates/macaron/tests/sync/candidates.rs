@@ -553,3 +553,264 @@ fn missing_companion() {
         mode(missing, 0o600);
     }
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn same_version_restore() {
+    same_version(false)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn same_version_sync() {
+    same_version(true)
+}
+fn same_version(sync: bool) {
+    let tmp = Temp(rpc_temp());
+    let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
+    drop(s);
+    let policy = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
+    let x = Uuid::new_v4().to_string();
+    let thread = Uuid::new_v4().to_string();
+    let turn_id = Uuid::new_v4().to_string();
+    let mut ids = vec![];
+    for (i, word) in ["B1", "B1", "A1", "A1"].into_iter().enumerate() {
+        let branch = tmp.0.join(format!("b{i}"));
+        private_dir(&branch);
+        let device = if i == 3 {
+            usize::from(ids[1] > ids[0])
+        } else {
+            i
+        };
+        let identity = tmp.0.join(format!("d{device}"));
+        let d = if i == 3 {
+            Device::open(macaron_adapters::PLATFORM.open(identity).unwrap()).unwrap()
+        } else {
+            private_dir(&identity);
+            Device::initialize(macaron_adapters::PLATFORM.open(identity).unwrap()).unwrap()
+        };
+        let native = &p;
+        let root = &a.root;
+        let members = [thread.as_str()];
+        let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
+        let reply =
+            json!({"type":"agentMessage","id":"a","text":"fixture reply","phase":"final_answer"});
+        let sample = Project {
+            metadata: json!({"id":native,"name":"fixture","roots":[root]}),
+            requested_sources: SOURCES,
+            threads: vec![History {
+                raw_entries: None,
+                verification: Verification::BidirectionalPages,
+                archived: Some(false),
+                metadata: json!({"id":thread,"projectId":native,"cwd":root}),
+                turns: vec![json!({"id":turn_id,"status":"completed","items":[item,reply]})],
+                entries: vec![vec![
+                    json!({"turnId":turn_id,"item":item}),
+                    json!({"turnId":turn_id,"item":reply}),
+                ]],
+            }],
+        };
+        let req = backup::Request {
+            scope: backup::Scope {
+                dataset: policy.dataset(),
+                device: d.source().id(),
+                sync_id: &x,
+                native_project: text(native),
+                threads: &members,
+            },
+            device: &d,
+            destination: "synthetic",
+            comparison_key: &[17 + i as u8; 32],
+            snapshot: Uuid::new_v4(),
+            expected: None,
+        };
+        let version = backup::publish(
+            macaron_adapters::PLATFORM,
+            &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
+            req,
+            &sample,
+            &mut Empty,
+            |_| true,
+            |_| Decision::Confirm,
+        )
+        .unwrap()
+        .version
+        .unwrap();
+        // Low-level synthetic publications need the formal completion record.
+        use macaron_runtime::{
+            objects::ObjectRef,
+            storage::{Key, ObjectStore},
+        };
+        let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
+        let hash = ObjectRef::seal(policy.dataset().as_bytes())
+            .sha256
+            .map(|b| format!("{b:02x}"))
+            .concat();
+        let name = format!("device:{}:{hash}", d.source().id());
+        let head = store.read_ref(&name).unwrap();
+        let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
+        let snap = version.snapshot.clone();
+        let marker =
+            json!({"version":version,"generation":1,"catalog":catalog,"sync":x,"native":native});
+        store
+            .put(
+                &Key::Named(format!("published-v1:{snap}")),
+                &serde_json::to_vec(&marker).unwrap(),
+            )
+            .unwrap();
+        copy_objects(&branch, &a.store);
+        ids.push(d.source().id().to_string());
+    }
+    let authorize = |i: usize| {
+        a.confirm(&["setup", "--authorize-device", &ids[i]], "save");
+    };
+    let revoke = |i: usize| {
+        a.confirm(&["setup", "--revoke-device", &ids[i]], "save");
+    };
+    let root = a.root.to_str().unwrap();
+    let cmd = if sync {
+        vec!["sync", "--project", &local]
+    } else {
+        vec!["restore", "--project", &x, "--map", &x, root, root]
+    };
+    let read = || {
+        let mut host = a.start();
+        let page = rpc(
+            &mut host,
+            350,
+            "thread/list",
+            json!({"projectId":p,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+        );
+        assert!(page["nextCursor"].is_null());
+        let rows = page["data"].as_array().unwrap();
+        if rows.is_empty() {
+            return None;
+        }
+        assert_eq!(rows.len(), 1);
+        let id = &rows[0]["id"];
+        let history = rpc(
+            &mut host,
+            351,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert!(history["thread"]["turns"].to_string().contains("CONTINUE"));
+        Some(id.clone())
+    };
+    authorize(0);
+    authorize(1);
+    let permit = || {
+        let q = a.run(&cmd, 1);
+        assert_eq!(q["results"][0]["decision"], "prepare");
+        answer(&q, 0, "restore")
+    };
+    let apply = |token: &str, code| a.run(&[cmd.as_slice(), &["--confirm", token]].concat(), code);
+    // Replace only the non-representative ref with a valid alternate head.
+    // The policy and the chosen B1 snapshot stay unchanged.
+    let alternate = files(&tmp.0.join("b3"))
+        .into_iter()
+        .find(|(path, _)| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("ref-")
+        })
+        .unwrap();
+    let path = a.store.join(alternate.0.file_name().unwrap());
+    let original = fs::read(&path).unwrap();
+    let no_write = || {
+        assert!(!fs::read_dir(config(&a)).unwrap().any(|e| e
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|s| s == "created")));
+        assert_eq!(read(), None);
+    };
+    let old = permit();
+    fs::write(&path, alternate.1).unwrap();
+    let refused = apply(&old, 1);
+    assert_eq!(refused["data"]["reason"], "ambiguousSources");
+    no_write();
+    fs::write(&path, original).unwrap();
+    let old = permit();
+    authorize(2);
+    apply(&old, 1);
+    for order in [[0, 1, 2], [2, 1, 0]] {
+        let mut args = vec![];
+        for i in order {
+            args.extend(["--from", ids[i].as_str()])
+        }
+        let data = candidates(&a, &args, 0);
+        assert_eq!(
+            data["projects"][0]["threads"][0]["versions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let r = if sync {
+            a.run(&[cmd.as_slice(), &args].concat(), 1)
+        } else {
+            a.run(&cmd, 1)
+        };
+        assert_eq!(r["data"]["projects"], data["projects"]);
+        assert_eq!(r["data"]["reason"], "ambiguousSources");
+        no_write();
+    }
+    revoke(2);
+    let old = permit();
+    revoke(usize::from(ids[1] > ids[0]));
+    apply(&old, 1);
+    no_write();
+    authorize(usize::from(ids[1] > ids[0]));
+    let result = apply(&permit(), if sync { 1 } else { 0 });
+    let id = &result["results"][0]["targetThreadId"];
+    assert!(id.is_string());
+    let verify = || {
+        let files = fs::read_dir(config(&a))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|s| s == "created"))
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&files[0]).unwrap()).unwrap(),
+            *id
+        );
+        let mut host = a.start();
+        let thread = rpc(
+            &mut host,
+            42,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        );
+        assert_eq!(thread["thread"]["projectId"], p);
+        assert_eq!(thread["thread"]["turns"], json!([]));
+    };
+    verify();
+    let retry = a.run(&cmd, 1);
+    if sync {
+        assert_eq!(retry["results"][0]["targetThreadId"], *id);
+        assert_eq!(retry["data"]["changed"], 0);
+    } else {
+        assert_eq!(retry["results"][0]["decision"], "verifyExisting");
+        let repeated = apply(&answer(&retry, 0, "restore"), 0);
+        assert_eq!(repeated["results"][0]["targetThreadId"], *id);
+        assert_eq!(repeated["results"][0]["reused"], true);
+    }
+    verify();
+    let mut host = a.start();
+    let (tx, rx) = std::sync::mpsc::channel();
+    rpc(
+        &mut host,
+        43,
+        "thread/resume",
+        json!({"threadId":id,"cwd":a.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
+    );
+    turn(&mut host, 44, id, "CONTINUE");
+    drop(host);
+    let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
+    assert_eq!(input.matches("\"B1\"").count(), 1);
+    assert!(!input.contains("\"A1\""));
+    assert_eq!(read().as_ref(), Some(id));
+}

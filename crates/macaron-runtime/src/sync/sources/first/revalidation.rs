@@ -27,6 +27,9 @@ impl Check<'_> {
         (ObjectRef::seal(&bytes) == *blob).then_some(bytes)
     }
     pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
+        if let Some(group) = &self.group {
+            group.current(platform, dir)?;
+        }
         if !self.policy.current(platform, dir)
             || offline::scope(platform, dir, self.binding["project"]["syncId"].as_str()?)?
                 != self.binding

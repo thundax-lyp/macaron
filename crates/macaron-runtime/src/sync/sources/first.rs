@@ -28,6 +28,7 @@ pub struct Sync<'a> {
 }
 
 pub(crate) struct Check<'a> {
+    pub(crate) group: Option<candidates::Group>,
     deferred: BTreeSet<String>,
     increments: BTreeMap<String, Increment>,
     policy: Policy,
@@ -286,15 +287,29 @@ impl Sync<'_> {
             describe(&mut r);
             r
         };
-        if selected.len() > 1 {
-            return Some(pause("ambiguousSources"));
-        }
+        let group = if selected.len() > 1 {
+            match candidates::Group::observe(&store, &policy, &selected, None) {
+                Some(Ok(g)) => Some(g),
+                Some(Err(mut r)) => {
+                    describe(&mut r);
+                    return Some(r);
+                }
+                None => return Some(pause("ambiguousSources")),
+            }
+        } else {
+            None
+        };
         let prior = own(platform, &store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
             .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync));
         let mut client = connect(false)?;
         let mut data = live(platform, &client, &dir, self.source, &policy, b)?;
+        if group.is_some()
+            && (old.is_some() || !data.threads.is_empty() || self.recover_thread.is_some())
+        {
+            return Some(pause("ambiguousSources"));
+        }
         let mut missing = BTreeSet::new();
         let mut published = None;
         if let Some(c) = old {
@@ -336,6 +351,12 @@ impl Sync<'_> {
             };
             tip = c.versions.last().cloned();
             let (v, s) = archived(&store, &policy, id, c)?;
+            if let Some(g) = &group {
+                if g.version != v {
+                    return None;
+                }
+                g.current(platform, &dir)?;
+            }
             if !d.pending_moves.is_empty() || s.skipped != 0 || s.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
@@ -636,6 +657,7 @@ impl Sync<'_> {
         }
         let pin = json!([
             "sync-v1",
+            group.as_ref().map(|g| &g.pin),
             increments,
             self.channel,
             recover
@@ -648,6 +670,7 @@ impl Sync<'_> {
             (platform.files.fingerprint)(self.source).ok()?
         ]);
         let mut check = Check {
+            group,
             deferred,
             increments,
             policy: policy.clone(),
@@ -730,6 +753,22 @@ impl Sync<'_> {
             return Some(pause("dependencyReview"));
         };
         client.close();
+        // Reopened handoffs prove receipt, not a common publication. Do not
+        // publish on behalf of multiple peers or choose one as the baseline.
+        if let Some(group) = &check.group {
+            if receive.is_empty() {
+                if !answers.is_empty() || links.len() != check.peer.as_ref()?.1.members.len() {
+                    return None;
+                }
+                group.current(platform, &dir)?;
+                let mut r = pause("received");
+                r["error"] = json!("已核实接收目标，多来源共同版本尚未建立。");
+                r["data"]["changed"] = json!(0);
+                r["results"]=Value::Array(links.iter().map(|(id,target)|json!({"threadId":id,"targetThreadId":target,"decision":"unchangedVerified"})).collect());
+                describe(&mut r);
+                return Some(r);
+            }
+        }
         let fields = if recovering || self.recover_thread.is_some() {
             BTreeMap::new()
         } else if let Some(fields) =

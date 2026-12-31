@@ -6,6 +6,34 @@
 
 ## SYN-03-01 合并同版候选
 
+<a id="unique-receive"></a>
+
+### TEST-20 空白目标接收同版候选 2026-12-31
+
+[需求](../../10-requirements/REQ-SYNC.md#syn-03-01) · [分册](../READINESS-SYNC.md#syn-03-01) · [测试](../../../crates/macaron/tests/sync/candidates.rs) · [聚合与复核](../../../crates/macaron-runtime/src/sync/sources/candidates.rs)
+
+#### 版本与验证条件
+
+- 基线 `d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28`，被测差异 `git diff d4d8e2f4 HEAD -- crates | git hash-object --stdin` 为 `09c0f6f78202fd01350d0a15736ed2d082872919`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序设置为 LA03_CODEX。临时 CODEX_HOME，每例单独的合成宿主、配置和 Local 库。
+- 通过 project/create 绑定空项目。使用不同设备和比较键发布相同逻辑会话的两份 B1 和一份 A1，原文各含一轮用户和助手消息。另为非代表设备生成可独立核实的 A1 引用。复用预览判同依据，逐成员核实原文、媒体、项目业务字段、会话信息及记录引用，检查每个来源都覆盖同一组成员。只在判同之后选取稳定位置执行原有恢复确认。
+- 生产新增 207/290 行，测试新增 261/320 行，合计 468/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
+
+#### 断言与独立读回
+
+| 场景 | 预期与实测 |
+| --- | --- |
+| Restore 与 Sync 各自接收 B1、B1 | CLI 对唯一版本只给出一次恢复确认。Restore 确认退出 0，再确认 verifyExisting 后复用原目标。Sync 确认退出 1 提示尚未发布，重试复核原目标且 changed=0，未推进共同版本。 |
+| 重试后仅一个主项 | 两次重开唯一 created 回执，分别启动官方 App Server，通过 thread/read 核对同一目标及项目。注入内容不生成原生历史轮次，此时 turns 为空。通过 thread/resume 和 turn/start 续聊后，独立回环模型请求中 B1 恰好一次且无 A1。再次启动宿主，thread/list 无下一页，仅该目标，thread/read 含续聊消息。 |
+| A1、B1、B1 | Restore 候选预览与 Sync 执行分别按正反序传入来源。Restore 写入口使用默认授权集合。三者均列两支，执行退出 1。thread/list 为空，未产生 created 回执。 |
+| 确认失效 | 发出确认提示后仅替换非代表设备引用为 A1，另测新增授权 A1、撤销非代表设备授权。两条路径提交旧确认均退出 1，独立列表和创建回执均为空。 |
+
+#### 执行与复跑
+
+初次用 Node 包装入口导致初始化超时，改用原生程序。初版合成单条消息不满足恢复条件，补全助手回复。初次以原生列表和历史轮次直接检查注入内容失败，改为上述重启、续聊及模型请求对照。Sync 重试初次仅得通用错误，现由已验证的交接关联逐项返回原目标。
+
+- 在 crates 运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan`。10 项中 8 通过，含两个新增用例和 project_hundred。project_plan_replay 与 missing_companion 在 fixtures/machine.rs:71 启动 CLI 时分别报 No such file or directory 和 Malformed Mach-o file。当时另有同目录构建，可能与产物替换有关，未确认原因。直接运行同一测试程序加 `--ignored --exact candidates::missing_companion batch_recovery::project_plan_replay --test-threads=1`，2 项通过。原 Cargo 命令追加 `--skip project_hundred` 复跑 9 通过、0 失败、151 过滤。无零测试专项。
+- 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 通过。Workspace 按结果行统计 298 通过、0 失败、175 忽略，另有提交前搜索专项 1 通过。零测试目标为 macaron 主程序、macaron_web_server 库及六个文档测试目标。分支保护要求 check，审批数 0。未运行 GitHub CI。
+
 <a id="开发验证"></a>
 ### 开发验证 2026-12-29
 
