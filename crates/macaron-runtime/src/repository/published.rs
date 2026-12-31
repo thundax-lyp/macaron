@@ -198,16 +198,13 @@ impl<'a> Published<'a> {
                 self.store,
                 self.scope.sync_id,
                 member,
+                images,
                 &mut diagnosis,
-            ) else {
-                if !images {
-                    return None;
-                }
+            )
+            .ok()?
+            else {
                 continue;
             };
-            if !images && records.iter().any(|r| !r.assets.is_empty()) {
-                return None;
-            }
             let bytes = serde_json::to_vec(&records).ok()?;
             results.push(serde_json::json!({
                 "threadId":member.thread,"records":records.len(),

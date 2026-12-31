@@ -37,7 +37,7 @@ fn verify_shared_dependency_and_unknown_impact() {
     };
     let h = Home::new();
     let ids = ["a", "b", "c"];
-    h.configure(&ids, &ids);
+    h.configure(&ids, &["a", "b"]);
     h.host("shared-asset", &ids);
     let saved = h.run(BACKUP, 0);
     let id = saved["data"]["snapshotId"].as_str().unwrap();
@@ -54,6 +54,7 @@ fn verify_shared_dependency_and_unknown_impact() {
     let digest = |r: &ObjectRef| r.sha256.map(|b| format!("{b:02x}")).concat();
     // Build the reference table independently before removing any objects.
     let mut refs = vec![];
+    let mut plain = vec![];
     for (_, bytes) in &all {
         let Ok(index) = serde_json::from_slice::<Index>(bytes) else {
             continue;
@@ -68,6 +69,10 @@ fn verify_shared_dependency_and_unknown_impact() {
             let r: Record = serde_json::from_value(line["record"].clone()).unwrap();
             if index.source.thread == "c" {
                 assert!(r.assets.is_empty());
+                plain.extend([
+                    (p.segment, "body"),
+                    (ObjectRef::seal(bytes), "historyIndex"),
+                ]);
                 continue;
             }
             refs.push((
@@ -84,6 +89,7 @@ fn verify_shared_dependency_and_unknown_impact() {
         refs.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         ["a", "b"]
     );
+    assert_eq!(plain.len(), 2);
     let blob = &refs[0].1;
     assert!(refs.iter().all(|r| r.1 == *blob));
     let (path, bytes) = find(blob);
@@ -103,6 +109,15 @@ fn verify_shared_dependency_and_unknown_impact() {
         json!([expected[1]])
     );
     assert_eq!(verify("--thread c", 0)["data"]["complete"], true);
+    let (c, good) = find(&plain[0].0);
+    fs::write(c, b"bad").unwrap();
+    let combined = verify("", 1);
+    let issues = combined["data"]["impact"]["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 3);
+    assert!(expected.iter().all(|issue| issues.contains(issue)));
+    assert!(issues.contains(&json!({"kind":"body","threadId":"c","sha256":digest(&plain[0].0)})));
+    fs::write(c, good).unwrap();
+    assert_eq!(verify("", 1), failed);
     let (first, body) = find(&refs[0].2);
     fs::write(first, b"broken").unwrap();
     let mixed = verify("", 1);
@@ -121,9 +136,12 @@ fn verify_shared_dependency_and_unknown_impact() {
     assert_eq!(verify("", 1), denied);
     h.configure(&ids, &[]);
     assert_eq!(verify("", 1), denied);
-    h.configure(&ids, &ids);
+    h.configure(&ids, &["a", "b"]);
     fs::write(path, bytes).unwrap();
     mode(path, 0o600);
+    h.configure(&ids, &[]);
+    assert_eq!(verify("", 1), denied);
+    h.configure(&ids, &["a", "b"]);
     assert_eq!(verify("", 0), ok);
     for (object, kind) in [
         (&refs[0].2, "body"),
@@ -148,6 +166,26 @@ fn verify_shared_dependency_and_unknown_impact() {
         })
         .unwrap();
     let metadata: Value = serde_json::from_slice(raw).unwrap();
+    let c = metadata["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["thread"] == "c")
+        .unwrap();
+    plain.push((
+        serde_json::from_value(c["receipt"].clone()).unwrap(),
+        "receipt",
+    ));
+    for (object, kind) in plain {
+        let (file, good) = find(&object);
+        fs::write(file, b"broken").unwrap();
+        assert_eq!(
+            verify("", 1)["data"]["impact"],
+            json!({"unknown":true,"issues":[{"threadId":"c","kind":kind,"sha256":digest(&object)}]})
+        );
+        fs::write(file, good).unwrap();
+        assert_eq!(verify("", 0), ok);
+    }
     let member = metadata["members"]
         .as_array()
         .unwrap()

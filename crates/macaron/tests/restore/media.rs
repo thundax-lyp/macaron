@@ -863,6 +863,8 @@ fn verify_repaired_media_then_restore() {
         "original",
     );
     let snap = text(&saved["data"]["snapshotId"]);
+    assert_eq!(intact["data"]["snapshotId"], verify[2]);
+    assert_ne!(snap, verify[2]);
     let sealed = files(&a.store);
     let blob = sealed
         .iter()

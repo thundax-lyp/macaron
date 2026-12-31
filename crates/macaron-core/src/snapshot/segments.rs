@@ -269,7 +269,7 @@ pub fn read(
     root: &ObjectRef,
     expected: &Source,
 ) -> Result<History, Fault> {
-    read_reporting(store, root, expected, |_, _, _| false)
+    read_reporting(store, root, expected, true, |_, _, _| false)
 }
 
 /// Returning true permits inspecting independent parts after a fault.
@@ -278,6 +278,7 @@ pub fn read_reporting(
     store: &dyn ObjectStore,
     root: &ObjectRef,
     expected: &Source,
+    allow_assets: bool,
     mut issue: impl FnMut(Object, &ObjectRef, Problem) -> bool,
 ) -> Result<History, Fault> {
     let bytes = checked(store, root).ok_or(Fault::Index)?;
@@ -326,6 +327,10 @@ pub fn read_reporting(
             let r = parse(bytes, n).inspect_err(|_| {
                 issue(Object::Segment(i), &p.segment, Problem::Structure);
             })?;
+            // Refuse before probing an unauthorized dependency, even after a prior fault.
+            if !allow_assets && !r.assets.is_empty() {
+                return Err(Fault::Asset(n, 0));
+            }
             for (slot, a) in r.assets.iter().enumerate() {
                 if let Err(problem) = objects::read(store, &a.blob) {
                     if !issue(Object::Asset { record: n, slot }, &a.blob, problem) {

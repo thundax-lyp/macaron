@@ -59,7 +59,7 @@ fn fixed_vector_and_independent_read() {
         put(&mut s, bytes);
     }
     let mut problems = vec![];
-    let history = read_reporting(&s, &root, &source(), |_, _, problem| {
+    let history = read_reporting(&s, &root, &source(), true, |_, _, problem| {
         problems.push(problem);
         true
     })

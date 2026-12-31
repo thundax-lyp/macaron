@@ -46,8 +46,9 @@ pub(super) fn inspect(
     store: &dyn ObjectStore,
     project: &str,
     member: &Member,
+    images: bool,
     report: &mut Report,
-) -> Option<Vec<crate::objects::Record>> {
+) -> super::Result<Option<Vec<crate::objects::Record>>> {
     let source = source(&member.thread, &report.version.snapshot);
     let mut issue = |object, expected: &crate::objects::ObjectRef, problem| {
         report.issues.push(Issue {
@@ -62,10 +63,11 @@ pub(super) fn inspect(
     };
     let Ok(receipt) = crate::redaction::read_receipt(store, &member.receipt) else {
         issue(Object::Receipt, &member.receipt, Problem::Structure);
-        return None;
+        return Ok(None);
     };
-    let result = segments::read_reporting(store, &receipt.index, &source, &mut issue);
-    match result {
+    let result = segments::read_reporting(store, &receipt.index, &source, images, &mut issue);
+    Ok(match result {
+        Err(segments::Fault::Asset(..)) if !images => return Err(super::Error::Denied),
         Ok(history) if !history.records.is_empty() => Some(history.records),
         Err(
             segments::Fault::Asset(..) | segments::Fault::Segment(..) | segments::Fault::Record(_),
@@ -74,7 +76,7 @@ pub(super) fn inspect(
             issue(Object::History, &receipt.index, Problem::Structure);
             None
         }
-    }
+    })
 }
 
 pub(super) fn impact(report: Report, partial: bool) -> Value {
