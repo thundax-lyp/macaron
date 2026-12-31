@@ -728,7 +728,7 @@ impl Sync<'_> {
                     &s.sync_id,
                     &v.snapshot,
                     s.members.len(),
-                    counts,
+                    counts.clone(),
                 );
             }
         };
