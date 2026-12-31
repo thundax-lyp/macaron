@@ -11,6 +11,12 @@ fn restart() {
     let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
     let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
     drop(other);
+    let source_only = "not-an-attachment.rs";
+    fs::write(
+        a.root.join("nested").join(source_only),
+        b"fn source_only() {}",
+    )
+    .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let url = observed_fixture(false, Some(tx));
     fs::write(b.host.join("config.toml"), format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
@@ -445,6 +451,8 @@ fn restart() {
     let q = b.run(&args, 1);
     let yes = answer(&q, 0, "restore");
     let grant = answer(&q, 1, "grant");
+    let local_config = fs::read(b.host.join("config.toml")).unwrap();
+    let local_files = files(&nested);
     let applied = b.run(
         &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
         0,
@@ -462,6 +470,9 @@ fn restart() {
     let retry = b.confirm(&args, "restore");
     assert_eq!(retry["data"]["targetThreadId"], *target);
     assert!(archive == files(&replica));
+    assert!(local_files == files(&nested));
+    assert!(!nested.join(source_only).exists());
+    assert!(local_config == fs::read(b.host.join("config.toml")).unwrap());
     assert!(rx.try_recv().is_err());
     let mut restarted = b.start();
     let r = rpc(
