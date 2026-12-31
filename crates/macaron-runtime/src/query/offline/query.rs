@@ -89,15 +89,82 @@ fn head_checks<'a>(
         .collect()
 }
 
+enum Mode {
+    History,
+    Verify,
+    Projects,
+}
+
+pub fn projects(platform: Platform, dir: &Path, req: &Request) -> Option<Value> {
+    let fixed = req.options.get("snapshot").map(|v| v[0]);
+    selected(platform, dir, None, req, fixed, Mode::Projects, |_| None)
+}
+
+fn project_page(req: &Request, entries: &[(Readable, Uuid)], epoch: Uuid) -> Option<Value> {
+    let limit = req
+        .options
+        .get("limit")
+        .map_or(Some(20usize), |v| v[0].parse().ok())?;
+    if !(1..=100).contains(&limit) {
+        return None;
+    }
+    // Select a single display version per sync ID, breaking timestamp ties by snapshot.
+    let mut rows = BTreeMap::new();
+    for (group, _) in entries {
+        for (_, snapshot) in &group.versions {
+            let row = rows.entry(&snapshot.sync_id).or_insert(snapshot);
+            if (snapshot.created_at_ms, &snapshot.snapshot) > (row.created_at_ms, &row.snapshot) {
+                *row = snapshot;
+            }
+        }
+    }
+    let ids: Vec<_> = rows.values().map(|s| (&s.sync_id, &s.snapshot)).collect();
+    let cursor = |offset: usize| -> Option<String> {
+        let key = serde_json::to_vec(&(
+            epoch,
+            &ids,
+            limit,
+            offset,
+            req.options.get("snapshot"),
+            req.options.get("source"),
+        ))
+        .ok()?;
+        Some(format!("{offset}:{:x}", Sha256::digest(key)))
+    };
+    let start = match req.options.get("cursor") {
+        None => 0,
+        Some(v) => {
+            let n = v[0].split_once(':')?.0.parse::<usize>().ok()?;
+            if n == 0 || n >= rows.len() || !n.is_multiple_of(limit) || cursor(n)? != v[0] {
+                return None;
+            }
+            n
+        }
+    };
+    let items:Vec<_> = rows.values().skip(start).take(limit).map(|s|json!({
+        "id":s.sync_id,"name":s.project.name,"roots":s.project.roots,"archived":s.project.archived,
+        "threadCount":s.members.len()
+    })).collect();
+    let next = if start + items.len() < rows.len() {
+        Some(cursor(start + limit)?)
+    } else {
+        None
+    };
+    Some(
+        json!({"schemaVersion":1,"success":true,"data":{"items":items,"total":rows.len(),"nextCursor":next}}),
+    )
+}
+
 fn selected(
     platform: Platform,
     dir: &Path,
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
     fixed: Option<&str>,
-    verify: bool,
+    mode: Mode,
     render: impl FnOnce(&[SearchSnapshot]) -> Option<Value>,
 ) -> Option<Value> {
+    let verify = matches!(mode, Mode::Verify);
     let rpc = issued.map(|set| set.keys().map(String::as_str).collect::<Vec<_>>());
     let rpc = rpc.as_deref();
     let projects = req.options.get("project");
@@ -168,7 +235,12 @@ fn selected(
     {
         return None;
     }
-    let wanted = match (fixed, req.options.get("cursor")) {
+    let wanted = match (
+        fixed,
+        req.options
+            .get("cursor")
+            .filter(|_| !matches!(mode, Mode::Projects)),
+    ) {
         (None, Some(values)) => Some(
             values
                 .first()?
@@ -180,6 +252,7 @@ fn selected(
         _ => None,
     };
     let authorized = || access().as_ref() == Some(&initial);
+    let mut unpublished = None;
     let mut heads = BTreeMap::new();
     let mut entries = vec![];
     let mut found = BTreeSet::new();
@@ -199,7 +272,12 @@ fn selected(
         } else {
             match branch(&store, dataset, device) {
             Ok(value) => value,
-            Err(_) if fixed.is_some() => continue,
+            // A reader may have joined without ever publishing a local branch.
+            Err(Storage::Missing) if matches!(mode, Mode::Projects) && device == own => {
+                unpublished = Some(crate::repository::reference(dataset, device));
+                continue;
+            }
+            Err(_) if fixed.is_some() && !matches!(mode,Mode::Projects) => continue,
             Err(_) => return authorized().then(|| json!({"success":false,"error":"无法核实所选来源的发布记录，检索范围不完整。请指定可用来源。"})),
         }
         };
@@ -240,6 +318,16 @@ fn selected(
         }
     }
     let checks = head_checks(&heads, |name| store.read_ref(name).ok());
+    if matches!(mode, Mode::Projects) {
+        if fixed.is_some_and(|id| !found.contains(id)) {
+            return None;
+        }
+        let result = project_page(req, &entries, query_epoch)?;
+        if unpublished.is_some_and(|name| !matches!(store.read_ref(&name), Err(Storage::Missing))) {
+            return None;
+        }
+        return (checks.values().all(|check| check()) && authorized()).then_some(result);
+    }
     let threads: Vec<_> = entries.iter().map(|(g, _)| g.threads()).collect();
     let mut views = Vec::new();
     for ((g, epoch), ids) in entries.iter().zip(&threads) {
@@ -281,7 +369,7 @@ pub fn search(
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
 ) -> Option<Value> {
-    selected(platform, dir, issued, req, None, false, |pins| {
+    selected(platform, dir, issued, req, None, Mode::History, |pins| {
         let mut options = req.options.clone();
         options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
         history::search_snapshots(
@@ -298,7 +386,7 @@ impl published::Published<'_> {
     /// Do not expose the less restrictive directory view to query callbacks.
     pub fn verify_fixed(platform: Platform, dir: &Path, req: &Request) -> Option<Value> {
         let id = req.options.get("snapshot")?[0];
-        selected(platform, dir, None, req, Some(id), true, |pins| {
+        selected(platform, dir, None, req, Some(id), Mode::Verify, |pins| {
             let [pin] = pins else { return None };
             pin.view.verify(
                 id,
@@ -330,7 +418,7 @@ pub fn fixed_for(
         issued,
         req,
         Some(req.options.get("snapshot")?[0]),
-        false,
+        Mode::History,
         |pins| {
             let [pin] = pins else { return None };
             let (dataset, sync, device) = pin.view.search_source();

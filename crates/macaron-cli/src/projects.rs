@@ -4,6 +4,27 @@ use serde_json::json;
 pub(crate) const SCOPE_NOTICE:&str="执行宿主为本机，仅连接本机 Codex App Server。正式 Local 省略 --project 动态选择全部已绑定项目及确证无归属的 default，重复指定可固定范围。SSH 挂载和跨主机项目请在项目所在宿主备份。附属持久线程不支持，普通分叉独立核验，附件另核授权。过滤、失联或权限不足可能漏采，缺口数量未知，不能据此判断删除。";
 
 pub fn run(req: Request) -> Result<(), &'static str> {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if ["source", "from", "snapshot"]
+        .iter()
+        .any(|k| req.options.contains_key(k))
+    {
+        let (_lock, report) =
+            projects::historical(&req).ok_or("无法核实历史项目来源、阅读权限或分页游标。")?;
+        if req.options.contains_key("json") {
+            println!("{report}");
+        } else {
+            let data = &report["data"];
+            println!("获准读取的历史项目（共 {} 项）", data["total"]);
+            for item in data["items"].as_array().ok_or("项目列表受限。")? {
+                println!("{}  ID {}  {}", item["name"], item["id"], item["roots"]);
+            }
+            if let Some(next) = data["nextCursor"].as_str() {
+                println!("下一页请保留来源和页大小并加 --cursor {next}");
+            }
+        }
+        return Ok(());
+    }
     let page = projects::list_projects(&req)?;
     if req.options.contains_key("json") {
         let items: Vec<_> = page

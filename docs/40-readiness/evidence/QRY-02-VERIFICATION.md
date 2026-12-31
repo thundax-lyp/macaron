@@ -146,6 +146,45 @@ A 备份后删除模拟宿主和来源，独立 CLI 读回，检索前后文件�
 
 按消息发生时间核对命中，限 CLI 时间线。见[CLI 消息时间与搜索边界](ENT-02-VERIFICATION.md#checks-search)。
 
+<a id="evidence-qry-02-03"></a>
+
+## QRY-02-03 枚举获准读取的历史项目
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-02-03) · [分册状态](../READINESS-QUERY.md#qry-02-03) · [TEST-27](../READINESS-QUERY.md#test-27)
+
+### 开发验证 2026-12-31
+
+基线 `cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85`，代码与测试树 `4d6457826aee16e2e3f7048528b5d33e3bbd7f78`，不含文档。生产新增 137 行，测试新增 47 行。macOS 26.5.1 arm64、Local、Cargo 1.99.1、Node 24.24.0、pnpm 12.15.0。根目录设置 LA03_CODEX 为官方 0.180.0 原生程序，运行 `pnpm test:extended cross_project::archived_sources official_projects`，退出 0，2 通过。每台设备独立临时 HOME 与 CODEX_HOME，官方 App Server、回环模型和合成会话。
+
+[跨项目用例](../../../crates/macaron/tests/query/cross_project.rs)以 A 绑定回执的同步 ID 和归档快照为独立清单。B 通过 Settings::confirm 准备两个绑定并授权来源，无恢复、无本机发布。用 CLI JSON 独立读回。
+
+| 操作 | 预期及实测 |
+| --- | --- |
+| A 保存并归档 fixture、Default 和另一个未授权的 Default | B 用 project list --from 指定 A，每页 1 项，两页按同步 ID 逐项匹配授权清单，名称匹配，两页 total 均为 2，末页游标为空。未授权项的同步 ID、原生 ID、根和快照均未出现 |
+| 全来源与固定快照 | --source archive 总数 2，--snapshot 指定第二项返回该同步 ID，总数 1 |
+| 撤销第二项离线阅读 | 旧游标失败且无 data。首页仅余第一项，total 为 1，无续页，无 Default、两项被排除的同步 ID 或快照 ID |
+| 本机回归 | [official_projects](../../../crates/macaron/tests/projects.rs) 通过，默认候选仍由宿主提供 |
+
+初次沿用旧专项名报 `未知专项用例`，0 测试。改名后 Node 启动器在隔离 PATH 下于 official.rs:7 失败 1 项，换原生程序后通过。补测全来源时 machine.rs:76 失败 1 项，修正读取设备尚未发布本机分支的处理，保留断言并复跑通过。
+
+根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust 通过。pnpm test:rust 两轮通过，每轮默认 301 通过、181 忽略、8 个目标零测试，提交前专项另 1 通过。中间一次与本克隆构建重叠，archive 23 通过、8 失败（archive.rs:89 启动 CLI 报 Malformed Mach-o file 6 次，:100 解析 JSON EOF 2 次），此前一个目标零测试。未确认因果，构建结束后原并发、原断言全量复跑通过。
+
+首轮静态自审覆盖基线至 `4cb08db138e3777fc3c0889b8546752b27481cf9`，发现 project list 的 archive 枚举受当前目录同名路径影响。返修树 `5c6a2bacf966bc7e2ecce1029e3aa5696c4efd0c`（含首轮文档），累计生产新增 140 行、测试新增 52 行。仅对此命令按枚举解析。B 工作目录创建 archive 子目录后，全来源返回的两项与逐页读回完全相等。按上述命令复跑两个专项均通过，pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，301 通过、181 忽略、8 个目标零测试，提交前专项另 1 通过，无失败。
+
+### 整合 #152 后复验 2026-12-31
+
+基线 `e3d75f5467a0527c10c8e8493f4cafe63f2a1130`，被测树 `27c26e86c1f6f5ba99349de54d2d76887486b24f`（不含本段）。沿用上方环境。独审 P3 修正[接口说明](../../20-interfaces/INTERFACE.md)，明确历史核验失败不回退本机、不返回部分列表。静态自审发现固定快照未命中会成功返回空列表，现仅在指定快照时要求命中可读版本。相对该基线生产新增 143 行，测试新增 75 行。
+
+根目录运行 `pnpm test:extended cross_project::archived_sources official_projects bind_local scope::selection::missing_target_requires_separate_consent`，退出 0，4 通过。CLI 独立读回结果如下。
+
+- B 仅获本机许可且尚未发布时，全来源查询退出 0，items 为空，total 为 0，nextCursor 为空。授权 A 后固定快照返回对应同步 ID。
+- 保留第一项许可，撤销第二项后分别指定其原快照和随机不存在的 UUID。两次均退出 1，JSON 完全相同，success 为 false，无 data，不含样本项目名称、同步 ID、撤权项目原生 ID、根路径或快照 ID。普通列表仍只返回第一项。
+- 本机候选、绑定及缺失目标单独确认均通过。与 #152 的绑定实现和证据一致。分册逐行复算 226 项已有实测、38 项待补证（29 项待实现、9 项部分实现）、3 项通过、1 项受阻。
+
+根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认 302 通过、0 失败、182 忽略、8 个目标零测试，含目录创建不覆盖回归，提交前专项另 1 通过。
+
+仅覆盖 macOS Local 开发验证。未验证新机 CLI 建立映射、其他平台或正式验收。二级需求仍受阻，分册项目数量不变。
+
 <a id="evidence-qry-02-04"></a>
 
 ## QRY-02-04 枚举会话
