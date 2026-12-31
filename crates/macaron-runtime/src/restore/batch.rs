@@ -26,7 +26,7 @@ impl Manifest {
 impl Batch {
     pub(super) fn new(platform: Platform, root: &Path) -> Self {
         #[cfg(not(target_os = "macos"))]
-        let _ = root;
+        let _ = (platform, root);
         Self {
             #[cfg(target_os = "macos")]
             guard: (platform.files.watch)(root),
