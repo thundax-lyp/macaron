@@ -215,7 +215,7 @@ impl<'a> Published<'a> {
                 "success":true
             }));
         }
-        if results.is_empty() {
+        if thread.is_some() && results.is_empty() {
             return None;
         }
         report(true, results)

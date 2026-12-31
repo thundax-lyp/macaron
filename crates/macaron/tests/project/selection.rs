@@ -421,14 +421,10 @@ fn verify_ignores_unrelated_broken_manifest() {
     add(&mut s, 6, &path, &b);
     add(&mut s, 8, &m.root, &a);
     let batch = m.confirm(&["backup", "--project", &x, "--project", &y], "mask");
-    let other = manifests(&m, &batch)
-        .into_iter()
-        .find(|v| v["sync_id"] == y)
-        .unwrap();
-    m.confirm(
-        &["backup", "--project", &x, "--offline-read", "grant"],
-        "grant",
-    );
+    let rows = manifests(&m, &batch);
+    let other = rows.iter().find(|v| v["sync_id"] == y).unwrap();
+    let grant = &["backup", "--project", &x, "--offline-read", "grant"];
+    m.confirm(grant, "grant");
     let args = ["verify", "--snapshot", id, "--project", &x];
     let expected = m.run(&args, 0);
     assert_eq!(expected["data"]["snapshotId"], id);
@@ -438,7 +434,7 @@ fn verify_ignores_unrelated_broken_manifest() {
     let intact = files(&m.store);
     let (file, raw) = intact
         .iter()
-        .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|row| row == other))
+        .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|row| row == *other))
         .unwrap();
     fs::write(file, b"broken").unwrap();
     let damaged = files(&m.store);
@@ -458,10 +454,7 @@ fn verify_ignores_unrelated_broken_manifest() {
                 .is_ok_and(|r| r["id"] == batch["data"]["batchId"] && r["changed"].is_array())
         })
         .unwrap();
-    let latest = manifests(&m, &batch)
-        .into_iter()
-        .find(|v| v["sync_id"] == x)
-        .unwrap();
+    let latest = rows.iter().find(|v| v["sync_id"] == x).unwrap();
     let latest_args = ["verify", "--snapshot", text(&latest["snapshot"])];
     let latest_ok = m.run(&latest_args, 0);
     fs::write(batch_file, b"broken").unwrap();
@@ -514,10 +507,8 @@ fn verify_with_adjacent_reuse() {
         (other, &free, &pair, &newest),
     ] {
         let project = text(&target["sync_id"]);
-        m.confirm(
-            &["backup", "--project", project, "--offline-read", "grant"],
-            "grant",
-        );
+        let grant = &["backup", "--project", project, "--offline-read", "grant"];
+        m.confirm(grant, "grant");
         let id = text(&target["snapshot"]);
         let args = ["verify", "--snapshot", id];
         let good = m.run(&args, 0);

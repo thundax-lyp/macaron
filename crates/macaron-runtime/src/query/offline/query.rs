@@ -254,7 +254,7 @@ fn selected(
             continue;
         }
         for pair @ (v, s) in &g.versions {
-            if !s.members.is_empty() || s.skipped != 0 {
+            if verify || !s.members.is_empty() || s.skipped != 0 {
                 let view = g
                     .view(&store, dataset, ids, checks.get(&g.device)?)
                     .restricted(std::slice::from_ref(pair));
