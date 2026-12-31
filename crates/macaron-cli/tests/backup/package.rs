@@ -259,7 +259,14 @@ fn single_pack_versions() {
         let mut old_target = Value::Null;
         for (i, path) in paths.iter().enumerate() {
             let name = path.to_str().unwrap();
+            let package = fs::read(path).unwrap();
+            let threads = members(&b, &dest);
+            let prior = state(&b);
             let verify = b.run(&["verify", "--source", name], 0);
+            assert!(package == fs::read(path).unwrap());
+            assert!(threads == members(&b, &dest));
+            assert!(prior == state(&b));
+            assert!(store == files(&b.store));
             assert_eq!(verify["data"]["coverage"], json!([id]));
             assert_eq!(verify["data"]["resources"], 1);
             assert_eq!(verify["data"]["original"], true);

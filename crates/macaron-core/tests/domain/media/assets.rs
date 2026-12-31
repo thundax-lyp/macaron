@@ -7,6 +7,35 @@ use macaron_core::{
 };
 use serde_json::json;
 #[test]
+fn paths_in_text_and_command_output_are_not_uploads() {
+    let mut store = Memory::default();
+    let mut library = Library(Ok(png(3)), 0);
+    let plain = history(
+        "A",
+        vec![json!([
+            {"type":"userMessage","id":"u","content":[{"type":"text","text":"ok.png private.png"}]},
+            {"type":"commandExecution","id":"x","command":"cat private.png","aggregatedOutput":"ok.png"}
+        ])],
+    );
+    assert!(collect(&plain, &mut library, &mut store)
+        .unwrap()
+        .is_empty());
+    assert_eq!(library.1, 0);
+    assert_eq!(store.object_count(), Ok(0));
+    let upload = history(
+        "A",
+        vec![
+            json!([{"type":"userMessage","id":"u","content":[{"type":"localImage","path":"ok.png"}]}]),
+        ],
+    );
+    let slots = collect(&upload, &mut library, &mut store).unwrap();
+    assert_eq!(slots.len(), 1);
+    assert!(slots[0].result.is_ok());
+    assert_eq!(library.1, 1);
+    assert_eq!(store.object_count(), Ok(1));
+}
+
+#[test]
 fn repeat_and_separate_threads() {
     let mut store = Memory::default();
     for _ in 0..2 {
