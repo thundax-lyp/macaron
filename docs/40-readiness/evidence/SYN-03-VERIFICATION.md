@@ -208,6 +208,8 @@ dd08a0d2 自审指出项目级快照换版会阻断已采用项，登记前中�
 
 最终按上节原命令专项 29 通过、0 失败、149 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 300 通过、0 失败、193 忽略，预提交专项 1 通过，零测试仍为 macaron 主程序、macaron_web_server 库及六组文档测试。累计生产新增 749 行、测试新增 794 行，对照 540 和 450 的估算分别增加 209 和 344 行，总计 1543 行，增加 553 行。偏差来自按会话独立决定、恢复链路、主线整合及正反例。
 
+40c375b 整合 main cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85 后，以 `git diff cd9c3abf HEAD -- crates | git hash-object --stdin` 核对差异仍为 71a31d81dcd6e3d30b1b8016042a3384f24b3887。相同命令复验专项 29 通过、0 失败、150 过滤，默认 301 通过、0 失败、194 忽略，零测试目标同上，预提交专项 1 通过，check:rust、build:rust、test:rust、check:repo 通过。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

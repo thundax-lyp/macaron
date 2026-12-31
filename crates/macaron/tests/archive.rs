@@ -159,12 +159,12 @@ impl Home {
                     Some(message) => json!({"type":"text","text":message}),
                     None => text,
                 }];
-                if image {
+                if image && !(answer == "shared-asset" && row["id"] == "c") {
                     content
                         .push(json!({"type":"image","url":format!("data:image/png;base64,{PNG}")}));
                 }
                 let reply = match answer {
-                    "by-id" => format!("reply-{}", row["id"].as_str().unwrap()),
+                    "by-id" | "shared-asset" => format!("reply-{}", row["id"].as_str().unwrap()),
                     _ => answer.to_owned(),
                 };
                 let items = [
@@ -281,7 +281,12 @@ fn check_damage(corrupt: bool, intact_index: bool) {
 
 fn check_degraded(h: &Home, read: &str, id: &str) {
     let before = files(&h.0);
-    h.run(&format!("verify --snapshot {id}"), 1);
+    let failure = h.run(&format!("verify --snapshot {id}"), 1);
+    let impact = &failure["data"]["impact"];
+    assert_eq!(impact["unknown"], false);
+    assert_eq!(impact["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(impact["issues"][0]["kind"], "messageIndex");
+    assert_eq!(impact["issues"][0]["threadId"], "a");
     let search = h.run(&format!("thread search FIRST --snapshot {id}"), 0);
     assert_eq!(search["data"]["messageIndexDegraded"], true);
     assert_eq!(search["data"]["items"][0]["snippet"], "first");
