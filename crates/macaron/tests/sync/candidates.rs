@@ -671,6 +671,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         }
     }
     let turn_id = Uuid::new_v4().to_string();
+    let mut updates = std::collections::BTreeMap::new();
     let mut snapshots = vec![];
     let mut ids = vec![];
     for (i, word) in ["B1", "B1", "A1", "A1", "unrelated", "D1", "B1", "B1", "Z1"]
@@ -758,57 +759,80 @@ fn same_version(sync: bool, scenario: Scenario) {
         if i == 8 {
             sample.threads[0].turns[0]["status"] = json!("interrupted");
         }
-        let req = backup::Request {
-            scope: backup::Scope {
-                dataset: policy.dataset(),
-                device: d.source().id(),
-                sync_id: &x,
-                native_project: text(native),
-                threads: &members,
-            },
-            device: &d,
-            destination: "synthetic",
-            comparison_key: &[17 + i as u8; 32],
-            snapshot: Uuid::new_v4(),
-            expected: None,
-        };
-        let version = backup::publish(
-            macaron_adapters::PLATFORM,
-            &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
-            req,
-            &sample,
-            &mut Empty,
-            |_| true,
-            |_| Decision::Confirm,
-        )
-        .unwrap()
-        .version
-        .unwrap();
-        // Low-level synthetic publications need the formal completion record.
-        use macaron_runtime::{
-            objects::ObjectRef,
-            storage::{Key, ObjectStore},
-        };
-        let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
-        let hash = ObjectRef::seal(policy.dataset().as_bytes())
-            .sha256
-            .map(|b| format!("{b:02x}"))
-            .concat();
-        let name = format!("device:{}:{hash}", d.source().id());
-        let head = store.read_ref(&name).unwrap();
-        let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
-        let snap = version.snapshot.clone();
-        snapshots.push(snap.clone());
-        let marker =
-            json!({"version":version,"generation":1,"catalog":catalog,"sync":x,"native":native});
-        store
-            .put(
-                &Key::Named(format!("published-v1:{snap}")),
-                &serde_json::to_vec(&marker).unwrap(),
+        let change = matches!(scenario, Scenario::Independent) && matches!(i, 0 | 2);
+        let mut prior = files(&branch);
+        for generation in 1..=if change { 3 } else { 1 } {
+            if generation > 1 {
+                let h = &mut sample.threads[3 - generation as usize];
+                h.entries[0][0]["item"]["content"][0]["text"] = json!("NEW");
+                h.turns[0]["items"][0] = h.entries[0][0]["item"].clone();
+            }
+            let req = backup::Request {
+                scope: backup::Scope {
+                    dataset: policy.dataset(),
+                    device: d.source().id(),
+                    sync_id: &x,
+                    native_project: text(native),
+                    threads: &members,
+                },
+                device: &d,
+                destination: "synthetic",
+                comparison_key: &[17 + i as u8; 32],
+                snapshot: Uuid::new_v4(),
+                expected: (generation > 1).then_some(generation - 1),
+            };
+            let version = backup::publish(
+                macaron_adapters::PLATFORM,
+                &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
+                req,
+                &sample,
+                &mut Empty,
+                |_| true,
+                |_| Decision::Confirm,
             )
+            .unwrap()
+            .version
             .unwrap();
-        if !single || i == 0 || i == 4 {
-            copy_objects(&branch, &a.store);
+            // Low-level synthetic publications need the formal completion record.
+            use macaron_runtime::{
+                objects::ObjectRef,
+                storage::{Key, ObjectStore},
+            };
+            let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
+            let hash = ObjectRef::seal(policy.dataset().as_bytes())
+                .sha256
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            let name = format!("device:{}:{hash}", d.source().id());
+            let head = store.read_ref(&name).unwrap();
+            let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
+            let snap = version.snapshot.clone();
+            if generation == 1 {
+                snapshots.push(snap.clone());
+            }
+            let marker = json!({"version":version,"generation":generation,"catalog":catalog,"sync":x,"native":native});
+            store
+                .put(
+                    &Key::Named(format!("published-v1:{snap}")),
+                    &serde_json::to_vec(&marker).unwrap(),
+                )
+                .unwrap();
+            if !single || i == 0 || i == 4 {
+                copy_objects(&branch, &a.store);
+            }
+            if change {
+                let next = files(&branch);
+                if generation > 1 {
+                    let changed = next
+                        .iter()
+                        .filter(|(p, b)| prior.get(*p).is_some_and(|v| v != *b))
+                        .map(|(p, b)| (a.store.join(p.file_name().unwrap()), b.clone()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(changed.len(), 1);
+                    updates.insert((i, generation), changed);
+                }
+                prior = next;
+            }
         }
         ids.push(d.source().id().to_string());
     }
@@ -1028,6 +1052,33 @@ fn same_version(sync: bool, scenario: Scenario) {
         assert_eq!(target(&verified, &thread), chosen);
         assert_eq!(target(&verified, &common), shared);
         assert_eq!(created(), 2);
+        if !updates.is_empty() {
+            for generation in [2, 3] {
+                for (path, data) in &updates[&(selected, generation)] {
+                    fs::write(path, data).unwrap();
+                }
+                let mut r = run(&[]);
+                if generation == 2 {
+                    if !sync {
+                        let qs = r["confirmations"]
+                            .as_array()
+                            .unwrap_or_else(|| panic!("{r}"));
+                        let pos = qs
+                            .iter()
+                            .position(|q| q["threadId"] == thread && q["subject"] != "primary")
+                            .unwrap_or_else(|| panic!("{r}"));
+                        r = run(&["--confirm", &answer(&r, pos, "restore")]);
+                    }
+                    assert_eq!(target(&r, &thread), chosen, "{r}");
+                } else {
+                    assert!(target(&r, &thread).is_null(), "{r}");
+                    assert!(!r["confirmations"]
+                        .as_array()
+                        .is_some_and(|qs| qs.iter().any(|q| q["threadId"] == thread)));
+                }
+                assert_eq!(created(), 2);
+            }
+        }
         for (id, word) in [
             (&shared, "COMMON"),
             (&chosen, if selected == 2 { "A1" } else { "B1" }),
@@ -1270,7 +1321,34 @@ fn same_version(sync: bool, scenario: Scenario) {
                 .find(|o| o["locations"][0]["source"] == ids[picked])
                 .unwrap();
             assert!(text(&option["label"]).contains(&format!("remote-{picked}")));
-            answer(&r, 0, text(&option["value"]))
+
+            let scope = json!([policy.dataset(), ids[picked], snapshots[picked], thread]);
+            let key = macaron_runtime::objects::ObjectRef::seal(scope.to_string().as_bytes())
+                .sha256
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            let blocker = config(&a).join(format!("primary-{key}.scope"));
+            fs::write(&blocker, b"{}").unwrap();
+            mode(&blocker, 0o600);
+            let original = answer(&r, 0, text(&option["value"]));
+            let failed = apply(&original, 1);
+            assert!(
+                fs::read_dir(config(&a))
+                    .unwrap()
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|x| x == "intent")),
+                "{failed}"
+            );
+            fs::remove_file(&blocker).unwrap();
+            no_write();
+            let retry = a.run(&cmd, 1);
+            assert_eq!(
+                retry["confirmations"].as_array().map(Vec::len),
+                Some(1),
+                "{retry}"
+            );
+            assert_ne!(retry["confirmations"][0]["subject"], "primary");
+            answer(&retry, 0, "restore")
         } else {
             ask()
         }
@@ -1337,7 +1415,7 @@ fn same_version(sync: bool, scenario: Scenario) {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        while record("intent").is_none() {
+        while record("scope").is_none() {
             assert!(child.try_wait().unwrap().is_none());
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -1353,7 +1431,12 @@ fn same_version(sync: bool, scenario: Scenario) {
                 .unwrap()
         );
         fs::write(stage, b"{").unwrap();
-        assert!(record("ready").is_some());
+        let ready = record("ready").unwrap();
+        let proof = tmp.0.join("held-ready");
+        fs::rename(&ready, &proof).unwrap();
+        let unknown = a.run(&cmd, 1);
+        assert!(unknown.get("confirmations").is_none() && !primary().exists());
+        fs::rename(proof, ready).unwrap();
         let created = record("created").unwrap();
         let target = fs::read(&created).unwrap();
         fs::write(&created, json!(Uuid::new_v4()).to_string()).unwrap();
@@ -1403,13 +1486,13 @@ fn same_version(sync: bool, scenario: Scenario) {
         apply(&token, 1);
     }
     if sync {
-        assert_eq!(retry["results"][0]["targetThreadId"], *id);
+        assert_eq!(retry["results"][0]["targetThreadId"], *id, "{retry}");
         assert_eq!(retry["data"]["changed"], 0);
         let rows = super::initial::recount(&a);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[&thread]["unverified"], true);
     } else {
-        assert_eq!(retry["results"][0]["decision"], "verifyExisting");
+        assert_eq!(retry["results"][0]["decision"], "verifyExisting", "{retry}");
         let repeated = apply(&answer(&retry, 0, "restore"), 0);
         assert_eq!(repeated["results"][0]["targetThreadId"], *id);
         assert_eq!(repeated["results"][0]["reused"], true);

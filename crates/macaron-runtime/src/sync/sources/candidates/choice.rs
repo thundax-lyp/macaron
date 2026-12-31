@@ -53,6 +53,9 @@ pub(crate) struct Choice {
     pub(crate) report: Value,
     pub(crate) options: Vec<Value>,
     versions: BTreeMap<String, VersionRef>,
+    proof: String,
+    pub(crate) original: Option<VersionRef>,
+    pub(crate) resume: bool,
     key: String,
     pub(crate) saved: Option<Value>,
     pub(crate) roots: BTreeSet<String>,
@@ -126,6 +129,15 @@ impl Choice {
             report: Value::Null,
             options,
             versions: choices,
+            proof: restore::digest(json!(versions
+                .iter()
+                .map(|(hash, locations)| (
+                    hash,
+                    locations.iter().map(|l| &l["source"]).collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>())),
+            original: None,
+            resume: false,
             key: restore::digest(json!([project, thread])),
             saved: None,
             roots,
@@ -142,7 +154,7 @@ impl Choice {
         target: &Value,
     ) -> Option<()> {
         target.as_str()?;
-        if let Some(saved) = &self.saved {
+        if let Some(saved) = self.saved.as_ref().filter(|_| !self.resume) {
             if saved["target"] != *target {
                 return None;
             }
@@ -163,7 +175,10 @@ impl Group {
         let Some(c) = &self.choice else {
             return Some(());
         };
-        let intent = json!({"version":self.version,"scope":restore::digest(self.pin.clone()),"binding":restore::digest(json!([host,project]))});
+        let intent = json!({"version":self.version,"proof":restore::digest(json!([self.pin[0],self.ids,c.proof])),"scope":restore::digest(self.pin.clone()),"binding":restore::digest(json!([host,project]))});
+        if c.resume {
+            return (c.saved.as_ref()? == &intent).then_some(());
+        }
         publish(platform, &c.path.with_extension("intent"), &intent)
     }
     pub(crate) fn bound(&self, host: &Path, project: &Value) -> Option<()> {
@@ -188,32 +203,48 @@ impl Group {
         let path = c.path.with_extension("intent");
         if !(platform.files.absent)(&path).ok()? {
             let mut intent = (platform.files.read_setup)(&path).ok()?;
-            if intent["scope"] != restore::digest(self.pin.clone()) {
-                return None;
-            }
+            c.pending = (platform.files.absent)(&c.path).ok()?;
+            let original: VersionRef = serde_json::from_value(intent["version"].clone()).ok()?;
             self.version = c
                 .versions
                 .values()
-                .find(|v| intent["version"] == json!(v))?
+                .find(|v| v.device == original.device)?
                 .clone();
-            let key = restore::association_key(&self.version, &c.thread);
+            if intent["proof"] != restore::digest(json!([self.pin[0], self.ids, c.proof]))
+                || (c.pending
+                    && (intent["scope"] != restore::digest(self.pin.clone())
+                        || original != self.version))
+            {
+                return None;
+            }
+            let key = restore::association_key(&original, &c.thread);
             let reservation = dir.join(format!("restore-{key}"));
             let read = |ext| (platform.files.read_setup)(&reservation.with_extension(ext)).ok();
+            if c.pending && (platform.files.absent)(&reservation).ok()? {
+                for ext in ["created", "ready", "handed"] {
+                    (platform.files.absent)(&reservation.with_extension(ext))
+                        .ok()?
+                        .then_some(())?;
+                }
+                c.resume = true;
+                c.saved = Some(intent);
+                return Some(self);
+            }
             let target = read("created")?;
             target.as_str()?;
-            if read("scope")? != json!([self.version, c.thread])
+            if read("scope")? != json!([original, c.thread])
                 || read("ready")?
                     != json!([(platform.files.read_setup)(&reservation).ok()?, target])
             {
                 return None;
             }
-            c.pending = (platform.files.absent)(&c.path).ok()?;
             if !c.pending
                 && (platform.files.read_setup)(&c.path).ok()?
-                    != json!({"version":self.version,"target":target})
+                    != json!({"version":original,"target":target})
             {
                 return None;
             }
+            c.original = Some(original);
             intent["target"] = target;
             c.saved = Some(intent);
         } else if !(platform.files.absent)(&c.path).ok()? {

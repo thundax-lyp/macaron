@@ -378,6 +378,12 @@ impl Sync<'_> {
             tip = c.versions.last().cloned();
             let (v, mut s) = archived(&store, &policy, id, c)?;
             if let Some(g) = &group {
+                if let Some(choice) = &g.choice {
+                    if let Some(prev) = &choice.original {
+                        c.versions.contains(prev).then_some(())?;
+                        prepared.insert(g.thread.clone()?, prev.clone());
+                    }
+                }
                 if g.version != v {
                     return None;
                 }

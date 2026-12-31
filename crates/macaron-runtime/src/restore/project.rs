@@ -286,6 +286,11 @@ impl ProjectRestore<'_> {
         };
         let mut request = ProjectRestore {
             connection: self.connection.clone(),
+            snapshot: group
+                .as_ref()
+                .and_then(|g| g.choice.as_ref()?.original.as_ref())
+                .map(|v| v.snapshot.as_str())
+                .or(self.snapshot),
             device: group
                 .as_ref()
                 .map(|g| g.version.device.as_str())
@@ -296,7 +301,13 @@ impl ProjectRestore<'_> {
         let s = &selected.snapshot;
         let versions = &selected.catalog.versions;
         let v = &versions[selected.index];
-        if group.as_ref().is_some_and(|g| g.version != *v) {
+        if group.as_ref().is_some_and(|g| {
+            g.choice
+                .as_ref()
+                .and_then(|c| c.original.as_ref())
+                .unwrap_or(&g.version)
+                != v
+        }) {
             return None;
         }
         if self.source_scope.is_some_and(|scope| {
@@ -562,6 +573,7 @@ impl ProjectRestore<'_> {
                 };
                 if let Some(saved) = candidates
                     .and_then(|g| g.choice.as_ref())
+                    .filter(|c| !c.resume)
                     .and_then(|c| c.saved.as_ref())
                 {
                     let path = dir.join(format!("restore-{}.created", plan.key));
@@ -690,7 +702,9 @@ impl ProjectRestore<'_> {
             let [_] = actions.as_slice() else {
                 return None;
             };
-            if let Some(saved) = &c.saved {
+            if c.resume {
+                (results[0]["decision"] == "prepare").then_some(())?;
+            } else if let Some(saved) = &c.saved {
                 if results[0]["decision"] != "verifyExisting" {
                     return None;
                 }
