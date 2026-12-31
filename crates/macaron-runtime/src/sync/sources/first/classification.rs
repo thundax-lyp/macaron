@@ -76,12 +76,13 @@ pub(super) fn observe_members<T: Native>(
             return None;
         }
         verified_history(platform, store, prior, id, None)?;
+        let confirmed = confirmed_title(&row, prior, peer, version);
         if row[4].is_null() {
             // The peer must actually echo our original, including turn lineage.
             if linked {
                 return None;
             }
-            returned_digest(platform, store, catalog, peer, remote, prior, false)?;
+            returned_digest(platform, store, catalog, peer, remote, prior, confirmed)?;
             let h = data.threads.iter().find(|h| h.metadata["id"] == id)?;
             if live.get(id)?
                 != &signature(
@@ -98,7 +99,8 @@ pub(super) fn observe_members<T: Native>(
         } else {
             // A physical target UUID is not a second logical session. Reopen
             // the exact handed source and validate its native attachment.
-            if !linked || live.contains_key(id) || live.contains_key(row[4][1].as_str()?) {
+            let active = row[4][1].as_str()?;
+            if !linked || !deps.check(&v.dataset, active)? {
                 return None;
             }
             let parent: VersionRef = serde_json::from_value(row[4][0].clone()).ok()?;
@@ -122,18 +124,75 @@ pub(super) fn observe_members<T: Native>(
                 requested_sources: data.requested_sources,
                 threads: vec![],
             };
-            let target = restore::chain::project_member(
+            let continued = live.contains_key(active) || !row[6].as_object()?.is_empty();
+            let plan = if continued {
+                let plan = Increment::plan(
+                    platform,
+                    client,
+                    dir,
+                    store,
+                    (v, prior),
+                    (version, remote),
+                    (id, data),
+                )?;
+                if plan.receive
+                    || plan.recovery
+                    || plan.row != row
+                    || member.info.name != peer.info.name
+                    || member.info.title != peer.info.title
+                    || member.info.turns.as_ref()?.len() != peer.info.turns.as_ref()?.len()
+                {
+                    return None;
+                }
+                for h in &data.threads {
+                    let key = h.metadata["id"].as_str()?;
+                    if key == active || row[6].get(key).is_some() {
+                        let copy = client
+                            .history(
+                                &prior.native_project,
+                                key,
+                                false,
+                                Some((h.archived?, &h.metadata)),
+                                None,
+                            )
+                            .ok()?;
+                        if increment::stamp(&copy)? != increment::stamp(h)? {
+                            return None;
+                        }
+                        projected.threads.push(copy);
+                    } else if key == id {
+                        return None;
+                    }
+                }
+                plan.prune(client, &mut projected)?;
+                Some(plan)
+            } else {
+                if live.contains_key(id) {
+                    return None;
+                }
+                None
+            };
+            let name = if confirmed {
+                Some((active, peer.info.name.as_deref()?))
+            } else {
+                None
+            };
+            let target = restore::chain::project_sync(
                 platform,
                 &item,
                 client,
                 &parent,
                 &mut projected,
                 None,
+                (continued, name),
             )?;
             if row[4][1] != target || peer.info.archived != member.info.archived {
                 return None;
             }
-            let h = projected.threads.first()?;
+            let h = projected.threads.last_mut()?;
+            if let Some(plan) = &plan {
+                plan.normalize(h, peer.info.turns.as_ref()?.len())?;
+            }
             if thread_info(h).ok()? != member.info
                 || !increment::original(store, prior, id)?
                     .iter()
@@ -141,7 +200,7 @@ pub(super) fn observe_members<T: Native>(
             {
                 return None;
             }
-            if parent != *version {
+            if parent != *version && !continued {
                 let scope = Scope {
                     dataset: &version.dataset,
                     device: version.device.parse().ok()?,
@@ -150,7 +209,7 @@ pub(super) fn observe_members<T: Native>(
                     threads: &[id],
                 };
                 let old = load(store, &scope, &parent).ok()?;
-                let previous = verified_history(platform, store, &old, id, None)?;
+                let previous = handoff_history(platform, store, &old, peer, confirmed)?;
                 let latest = verified_history(platform, store, remote, id, None)?;
                 if previous.native != latest.native || previous.inline != latest.inline {
                     return Some(State::Remote);

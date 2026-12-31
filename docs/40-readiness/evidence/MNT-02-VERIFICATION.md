@@ -137,6 +137,16 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 
 混合专项首次 1 项通过，619.94 秒。初次 check:rust 在 clippy::question_mark 失败，改用等价的 ? 后补充重复身份、证据不足及协调后立即读回断言。最终构建在 crates 直接运行 `target/debug/deps/projects-c5c39cbaf9253a99 --ignored --exact initial::status_mixed_coordination`，1 项通过、0 失败，516.35 秒。四项 CLI 回归通过，0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认 299 通过、0 失败、174 忽略，8 个目标零项，另有提交前专项 1 项通过。
 
+### TEST-30 续写和标题协调复验
+
+首轮静态自审覆盖 d4d8e2f..83725a2 全部差异。P1 指出续写目标在项目列表中出现时被拒绝，P2 指出已确认的改名未参与交接原文比对。结束自审后在 [增量场景](../../../crates/macaron/tests/sync/initial/incremental.rs) 添加独立离线读回，83725a2 加断言后 3 项均复现 synced 为 null、unverified 为 1。首次修正通过 2 项改名，续写仍失败。按已列出目标的元数据重读历史后通过。
+
+沿用本节环境和基线，修正后 Rust 差异摘要 2daea0e055e864f7a6eba758bc5d38e7e886abdb。累计新增生产 314 行、测试 130 行。以下均退出 0。
+
+- crates 下执行 `cargo test --locked -p macaron --test projects -- --ignored --exact initial::sync_increment_before_publish initial::sync_title_left initial::sync_title_right --test-threads=1`。3 项通过，0 失败。续写四轮汇合后在双方读回，两个改名方向分别在接受改名端读回，均为 synced 1、unverified 0。重试前后仓库、身份引用、目标与回执不变。
+- 同一测试程序 target/debug/deps/projects-c5c39cbaf9253a99 按上节 --ignored --exact 名单运行混合专项和四项串行回归，1 + 4 项通过，0 失败。100 条样本复跑 510.46 秒，暂停、补原文和共同版本对照结果同上。
+- 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 复验。默认 299 通过、0 失败、174 忽略，8 个目标零项。提交前专项另 1 项通过。
+
 ### 限制与未覆盖范围
 
 只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
