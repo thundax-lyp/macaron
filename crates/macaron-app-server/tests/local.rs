@@ -11,6 +11,16 @@ use std::{
     thread,
     time::Duration,
 };
+fn local_host() -> macaron_app_server::in_process::Host {
+    macaron_app_server::in_process::Host {
+        platform: macaron_adapters::PLATFORM,
+        log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+        connection: None,
+        connect: macaron_adapters::provider::connect,
+        diagnose: macaron_adapters::provider::diagnose,
+    }
+}
+
 struct Site(PathBuf);
 impl Drop for Site {
     fn drop(&mut self) {
@@ -41,13 +51,7 @@ impl Site {
     fn server(&self, target: &str) -> (Server, String, String) {
         let (s, addr, key) = Server::bind(
             Local {
-                host: macaron_app_server::in_process::Host {
-                    platform: macaron_adapters::PLATFORM,
-                    log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
-                    connection: None,
-                    connect: macaron_adapters::provider::connect,
-                    diagnose: macaron_adapters::provider::diagnose,
-                },
+                host: local_host(),
                 home: self.0.join("home"),
                 source: self.0.join("source"),
                 target: self.0.join(target),
@@ -405,13 +409,7 @@ fn capacity_separates_received_archive_and_repository() {
 fn doctor_session(site: &Site, program: PathBuf) -> Value {
     let (server, addr, key) = Server::bind(
         Local {
-            host: macaron_app_server::in_process::Host {
-                platform: macaron_adapters::PLATFORM,
-                log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
-                connection: None,
-                connect: macaron_adapters::provider::connect,
-                diagnose: macaron_adapters::provider::diagnose,
-            },
+            host: local_host(),
             home: site.0.join("home"),
             source: site.0.join("source"),
             target: site.0.join("absent"),
