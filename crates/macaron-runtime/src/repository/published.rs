@@ -178,12 +178,6 @@ impl<'a> Published<'a> {
                 })
             })
         };
-        let failure = || {
-            report(
-                false,
-                vec![serde_json::json!({"snapshotId":id,"success":false})],
-            )
-        };
         let snapshot = load(self.store, &self.scope, v).ok()?;
         let selected = snapshot
             .members
@@ -192,28 +186,39 @@ impl<'a> Published<'a> {
         for member in selected.clone() {
             self.check(&member.thread).ok()?;
         }
-        if thread.is_none() && snapshot.skipped != 0 {
-            return failure();
-        }
+        let partial = thread.is_none() && snapshot.skipped != 0;
+        let mut diagnosis = crate::objects::Report {
+            version: v.clone(),
+            issues: vec![],
+        };
         let mut results = Vec::new();
         for member in selected {
-            let Some(copy) = super::verification::reopen_member(self.store, v, member) else {
-                return failure();
+            let images = self.images.contains(&member.thread.as_str());
+            let Some(records) = super::verification::inspect(
+                self.store,
+                self.scope.sync_id,
+                member,
+                images,
+                &mut diagnosis,
+            )
+            .ok()?
+            else {
+                continue;
             };
-            if !self.images.contains(&member.thread.as_str())
-                && copy.query().iter().any(|r| !r.assets.is_empty())
-            {
-                return None;
-            }
-            if !copy.degraded().is_empty() || copy.query().is_empty() {
-                return failure();
-            }
-            let bytes = serde_json::to_vec(copy.query()).ok()?;
+            let bytes = serde_json::to_vec(&records).ok()?;
             results.push(serde_json::json!({
-                "threadId":member.thread,"records":copy.query().len(),
+                "threadId":member.thread,"records":records.len(),
                 "bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes)),
                 "success":true
             }));
+        }
+        if partial || !diagnosis.issues.is_empty() {
+            let mut failure = report(
+                false,
+                vec![serde_json::json!({"snapshotId":id,"success":false})],
+            )?;
+            failure["data"]["impact"] = super::verification::impact(diagnosis, partial);
+            return Some(failure);
         }
         if thread.is_some() && results.is_empty() {
             return None;
