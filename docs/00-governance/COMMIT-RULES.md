@@ -49,6 +49,9 @@ PR 检查 base 到来源 HEAD 的新增提交，排除 GitHub 临时合并结果
 
 | Scope      | Module                 | 适用范围                                                   |
 | ---------- | ---------------------- | ---------------------------------------------------------- |
+| `crates`   | `macaron`              | 原生程序与装配 |
+| `crates`   | `macaron-runtime`      | 用例与执行复核 |
+| `crates`   | `macaron-adapters`     | 外部能力实现 |
 | `crates`   | `macaron-core`         | 核心业务、存储与原生适配                                   |
 | `crates`   | `macaron-cli`          | 原生 CLI 与命令测试                                        |
 | `crates`   | `macaron-app-server`   | 本机服务与 JSON-RPC                                        |
