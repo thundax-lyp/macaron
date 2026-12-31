@@ -229,7 +229,7 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 #### 版本与验证条件
 
-- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，七个 Rust 文件的 git diff -- crates 输出 SHA-256 为 8863b9ca791de36dc49dede08056a847cb4a50c9045322f89680c1a4bf7f417d。生产新增 89 行，删除 3 行，测试新增 98 行。
+- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，七个 Rust 文件的 git diff d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28 HEAD -- crates 输出 SHA-256 为 95f0797b691c9a0e1f954fcb4e93deb109f57fb379036a0dd015af82a87118ae。生产新增 102 行，删除 3 行，测试新增 135 行。
 - 临时 CODEX_HOME、合成会话与独立存储。于 crates/ 运行以下 cargo test -p macaron 参数，后两条将 LA03_CODEX 指向官方原生程序。各 1 通过，0 失败，0 忽略。
   - --test archive verify_pinned_snapshot_without_restore
   - --test projects offline::two_versions -- --ignored --exact
@@ -240,8 +240,11 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 | 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
 | 旧版完整 | CLI | 不恢复即可验证选版 | 发布新版前留存旧版完好段。移除合成宿主，独立解析 3 条记录并核对序号、原段字节、阅读顺序。verify --snapshot 返回旧版 ID，重建记录数组的 JSON 字节数与 SHA-256 均吻合。项目和单线程限定成功，错选失败 | 通过 | [固定版本对照](../../../crates/macaron/tests/archive/offline.rs) |
-| 单项损坏 | CLI | 旧版失败且新版仍完整 | 分别同长改字节、截尾、交换首末行、删除旧段，旧版退出 1，新版退出 0。补回后原回执一致。每次 Verify 前后隔离目录内文件路径及字节相同，覆盖仓库和合成线程 | 通过 | [故障注入](../../../crates/macaron/tests/archive/offline.rs) |
+| 单项损坏 | CLI | 旧版失败且新版仍完整 | 分别同长改字节、截尾、交换首末行、删除旧段，旧版退出 1 并返回指定 ID 和 complete=false，新版退出 0。补回后原回执一致。每次 Verify 前后隔离目录内文件路径及字节相同，覆盖仓库和合成线程 | 通过 | [故障注入](../../../crates/macaron/tests/archive/offline.rs) |
+| 共享资源与清单 | CLI | 仅依赖损坏对象的版本失败 | 破坏共享图片，两版均带各自 ID 返回 complete=false，无图第三版通过。单独破坏旧清单，无法确认成员授权，退出 1 且不返回 data，新版仍通过。各次前后文件不变，分别补回后原回执一致 | 通过 | [逐项破坏](../../../crates/macaron/tests/archive/offline.rs) |
 | 授权和分派 | CLI | 只读且撤权后拒绝，独立包行为不变 | 正式配置依次选旧、新、旧，版本和线程吻合，仓库不变。撤权后退出 1 且无结果。verify --source 通过完好包并拒绝损坏包 | 通过 | [授权](../../../crates/macaron/tests/projects/offline.rs) · [独立包](../../../crates/macaron/tests/backup/package.rs) |
+
+首轮静态自审 fdd6ce6 指出通用错误无法表达已授权版本的失败结论，缺共享图片和清单证据。本轮已补回执和断言并复验。独立包用例复验时在 sync --thread 预期 2 实得 126，单独原命令复跑 1 通过，原因未定位。
 
 初次直接比较阅读输出与归档字节失败。阅读会隐藏命令路径，改用完好段作为完整字节对照，阅读仅核对顺序。限当前授权视图，未执行本项正式验收，不据此判定恢复资格、其他平台或相邻损坏定位需求。
 

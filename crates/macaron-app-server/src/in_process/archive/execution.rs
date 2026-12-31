@@ -359,7 +359,11 @@ fn verify_report(req: &Request, view: &Published<'_>) -> Option<Value> {
     let thread = req.options.get("thread").map(|v| v[0]);
     let project = req.options.get("project").map(|v| v[0]);
     let results = view.verify(snapshot, project, thread)?;
-    Some(
-        json!({"success":true,"data":{"scope":if thread.is_some(){"thread"}else{"snapshot"},"snapshotId":snapshot,"complete":true,"checks":results.len()},"results":results}),
-    )
+    let complete = results.iter().all(|r| r["success"] == true);
+    Some(json!({
+        "success":complete,
+        "data":{"scope":if thread.is_some(){"thread"}else{"snapshot"},
+            "snapshotId":snapshot,"complete":complete,"checks":results.len()},
+        "results":results
+    }))
 }

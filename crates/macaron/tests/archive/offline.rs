@@ -723,6 +723,11 @@ fn verify_pinned_snapshot_without_restore() {
         .unwrap();
     let new = save("gold-second");
     assert_ne!(old, new);
+    h.host_sample("no-image", "third", &["a"], false);
+    let third = h.run(BACKUP, 0)["data"]["snapshotId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     remove_host(&h.0);
     let check = |args: &str, code| {
         let before = files(&h.0);
@@ -773,6 +778,12 @@ fn verify_pinned_snapshot_without_restore() {
     check(&format!("{old} --project wrong"), 1);
     check(&format!("{old} --thread b"), 1);
     check("unknown", 1);
+    let failed = |id: &str| {
+        let r = check(id, 1);
+        assert_eq!(r["data"]["complete"], false);
+        assert_eq!(r["data"]["snapshotId"], id);
+        assert_eq!(r["results"][0]["success"], false);
+    };
     let mut changed = good.clone();
     let at = changed
         .windows(10)
@@ -782,13 +793,39 @@ fn verify_pinned_snapshot_without_restore() {
     lines.swap(0, 2);
     for bad in [changed, good[..good.len() - 1].to_vec(), lines.concat()] {
         fs::write(&path, bad).unwrap();
-        check(&old, 1);
+        failed(&old);
         assert_ne!(check(&new, 0)["results"][0]["sha256"], digest);
     }
     fs::remove_file(&path).unwrap();
-    check(&old, 1);
+    failed(&old);
     check(&new, 0);
     fs::write(&path, &good).unwrap();
     mode(&path, 0o600);
+    assert_eq!(check(&old, 0), report);
+
+    let all = files(&h.0.join("local"));
+    let (blob, image) = all
+        .iter()
+        .find(|(_, b)| ObjectRef::seal(b) == records[0].assets[0].blob)
+        .unwrap();
+    fs::write(blob, b"broken").unwrap();
+    failed(&old);
+    failed(&new);
+    check(&third, 0);
+    fs::write(blob, image).unwrap();
+    assert_eq!(check(&old, 0), report);
+    check(&new, 0);
+    let (manifest, raw) = all
+        .iter()
+        .find(|(_, b)| {
+            serde_json::from_slice::<Value>(b)
+                .is_ok_and(|m| m["snapshot"] == old && m["members"].is_array())
+        })
+        .unwrap();
+    fs::write(manifest, b"broken").unwrap();
+    // Without the manifest, membership cannot be authorized.
+    assert!(check(&old, 1).get("data").is_none());
+    check(&new, 0);
+    fs::write(manifest, raw).unwrap();
     assert_eq!(check(&old, 0), report);
 }

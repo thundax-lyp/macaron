@@ -167,24 +167,33 @@ impl<'a> Published<'a> {
         {
             return None;
         }
+        let failure = || {
+            (self.store.read_ref(&name).ok()? == head && (self.current)())
+                .then(|| vec![serde_json::json!({"snapshotId":id,"success":false})])
+        };
         let snapshot = load(self.store, &self.scope, v).ok()?;
-        if thread.is_none() && snapshot.skipped != 0 {
-            return None;
-        }
-        let mut results = Vec::new();
-        for member in snapshot
+        let selected = snapshot
             .members
             .iter()
-            .filter(|m| thread.is_none_or(|t| t == m.thread))
-        {
+            .filter(|m| thread.is_none_or(|t| t == m.thread));
+        for member in selected.clone() {
             self.check(&member.thread).ok()?;
-            let copy = super::verification::reopen_member(self.store, v, member)?;
-            if !copy.degraded().is_empty()
-                || copy.query().is_empty()
-                || (!self.images.contains(&member.thread.as_str())
-                    && copy.query().iter().any(|r| !r.assets.is_empty()))
+        }
+        if thread.is_none() && snapshot.skipped != 0 {
+            return failure();
+        }
+        let mut results = Vec::new();
+        for member in selected {
+            let Some(copy) = super::verification::reopen_member(self.store, v, member) else {
+                return failure();
+            };
+            if !self.images.contains(&member.thread.as_str())
+                && copy.query().iter().any(|r| !r.assets.is_empty())
             {
                 return None;
+            }
+            if !copy.degraded().is_empty() || copy.query().is_empty() {
+                return failure();
             }
             let bytes = serde_json::to_vec(copy.query()).ok()?;
             results.push(serde_json::json!({
