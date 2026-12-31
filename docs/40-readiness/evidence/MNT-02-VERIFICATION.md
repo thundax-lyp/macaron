@@ -109,6 +109,38 @@ TEST-30，延续第三轮的 macOS Local CLI、官方 0.180.0 stdio RPC、临时
 
 22:36:50–22:38:30 CST，根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过。默认 280 通过，0 失败，127 忽略，CLI main、Web 库和四个 doc 目标零测试，precommit 另通过 1。22:38:30–22:39:47 CST，按默认线程设置执行 `pnpm test:extended initial::initial_missing_and_restore initial::initial_partial_retry recent::project_restore_pending recent::latest_formal_result_survives_restart restart::restart bind_local`，6 通过，0 失败，0 受阻。Debug CLI SHA-256 为 6ec5199b2971df274b9338293777b339a7cbe37065826ddad40fdc5e7a7d9295，Release 为 1db1aee3fa568de9c91fb2c0a4b366af115130a3f95f54f7e776a9a9c9a35414。仅 macOS Local CLI 开发验证，未做其他平台、全量专项及正式验收。
 
+<a id="evidence-mnt-02-03"></a>
+
+## MNT-02-03 分类准确
+
+[需求断言](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-03) · [TEST-30](../READINESS-MAINTENANCE.md#test-30) · [分册状态](../READINESS-MAINTENANCE.md#mnt-02-03)
+
+### 验证条件
+
+2026-12-31，macOS 26.5.1 arm64，Local 单项目 CLI。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，本轮 Rust 差异摘要 d10c02d359b173c027b588d6f42ac20146de2fc6（对基线执行 git diff，仅取 crates，再用 git hash-object --stdin）。生产新增 255 行，测试新增 119 行。pnpm 12.15.0，Rust 1.99.1。临时 CODEX_HOME，LA03_CODEX 指向官方 0.180.0 原生程序，两套隔离设备及合成会话，stdio RPC 和本地模拟模型。
+
+从 crates 执行以下命令，专项入口为 [projects 的 initial 模块](../../../crates/macaron/tests/sync/initial.rs)。每次 status --offline --json 均由独立进程读取本机观察记录。样本表来自 thread/start 返回的逻辑 ID，接收目标 UUID 不另计。
+
+```sh
+cargo test --locked -p macaron --test projects initial::status_mixed_coordination -- --ignored --exact
+cargo test --locked -p macaron --test projects -- --ignored --exact initial::initial_masked_and_revoked initial::initial_roundtrip initial::initial_pairs initial::offline_status --test-threads=1
+```
+
+### 验证结果
+
+| TEST-30 场景 | 预期 | 实测与独立读回 |
+| --- | --- | --- |
+| 无观察、仅发布、接收待确认 | 未知不填零，未协调不计成功 | 无缓存时八项均为 null。来源发布后首次观察 synced 为 null。接收后重开目标身份库，共同版本仍为空 |
+| 同一项目 80 条原文完成协调，再新增 20 条敏感会话并遮盖发布 | total 100、synced 80、queryOnly 20 | 重开共同版本引用及对象，逐 ID 核对 80 条。发布成功后按 queryOnly 分组与两个不相交 ID 集逐一比对。同步退出 1，原因为 queryOnly、baselineAdvanced 为 false。身份目录逐文件内容不变，离线连读两次均为 100、80、20 |
+| 对同一批次补发合格原文，尚未确认新增会话 | 保持总数和协调数，仅供查询归零 | 同步退出 1，离线读回 total 100、synced 80、queryOnly 0、unverified 20。身份目录及 80 条共同版本 ID 不变 |
+| 同版顺序、旧原文、撤权与离线回归 | 仅同版合格表示有效，协调完成才计入 | 旧原文不能解除新遮盖暂停。同版配对可进入风险确认。正式同步后立即读回 total 1、synced 1、queryOnly 0，独立核对目标及共同版本。撤权和断源回归通过 |
+
+混合专项首次 1 项通过，619.94 秒。初次 check:rust 在 clippy::question_mark 失败，改用等价的 ? 后补充重复身份、证据不足及协调后立即读回断言。最终构建在 crates 直接运行 `target/debug/deps/projects-c5c39cbaf9253a99 --ignored --exact initial::status_mixed_coordination`，1 项通过、0 失败，516.35 秒。四项 CLI 回归通过，0 失败。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认 299 通过、0 失败、174 忽略，8 个目标零项，另有提交前专项 1 项通过。
+
+### 限制与未覆盖范围
+
+只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
+
 <a id="evidence-mnt-02-04"></a>
 
 ## MNT-02-04 同步差异

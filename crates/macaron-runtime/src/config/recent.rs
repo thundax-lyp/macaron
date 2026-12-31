@@ -243,11 +243,22 @@ impl StatusGrant {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
+    counts: Option<Counts>,
     source: Uuid,
     project: String,
     version: String,
     total: usize,
     at: i64,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Counts {
+    pub synced: Option<usize>,
+    pub query_only: usize,
+    pub unverified: usize,
+    pub local_changed: Option<usize>,
+    pub remote_changed: Option<usize>,
 }
 
 fn cache(platform: Platform, dir: &Path) -> Option<std::path::PathBuf> {
@@ -263,11 +274,13 @@ pub(crate) fn observe(
     project: &str,
     version: &str,
     total: usize,
+    counts: Option<Counts>,
 ) -> Option<()> {
     let at = Utc::now().timestamp_micros();
     let (grant, policy) = StatusGrant::local(platform, dir)?;
     policy.participates(source).then_some(())?;
     let row = Observation {
+        counts,
         source,
         project: project.into(),
         version: version.into(),
@@ -341,6 +354,14 @@ fn read_status(
                     data["remoteScope"] = json!({"device":row.source,"project":row.project});
                     data["remoteStatus"] = json!("stale");
                     data["threads"]["total"] = json!(row.total);
+                    if let Some(c) = row.counts {
+                        let t = &mut data["threads"];
+                        t["synced"] = json!(c.synced);
+                        t["queryOnly"] = json!(c.query_only);
+                        t["unverified"] = json!(c.unverified);
+                        t["localChanged"] = json!(c.local_changed);
+                        t["remoteChanged"] = json!(c.remote_changed);
+                    }
                 }
             }
             data["configured"] = json!(true);
