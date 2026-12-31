@@ -321,7 +321,7 @@ fn root_mapping() {
     assert_eq!(old["thread"]["cwd"], json!(original));
 }
 
-// BND-01-01..03 and BND-02-01..04. All three platforms require local Git.
+// BND-01-01, BND-01-03 and BND-02-01..03. All three platforms require local Git.
 #[test]
 #[ignore = "LA03_CODEX 0.180.0, git"]
 fn root_mapping_clones() {

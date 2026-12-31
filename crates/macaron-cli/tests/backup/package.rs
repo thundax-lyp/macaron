@@ -513,7 +513,7 @@ fn single_pack_legacy() {
     assert!(!home.join(".macaron-imports").exists());
 }
 
-// SEC-03-05: the title is in the archive but never in the injected messages.
+// SEC-03-04: the title is in the archive but never in the injected messages.
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn representation_title() {

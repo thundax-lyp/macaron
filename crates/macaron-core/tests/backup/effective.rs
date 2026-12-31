@@ -1,4 +1,4 @@
-// BKP-01-02, BKP-02-01/02, SEC-01/02. Same assertions on all three hosts.
+// BKP-01-02, BKP-02-01, BKP-02-06, SEC-01/02. Same assertions on all three hosts.
 use super::*;
 use macaron_core::{
     capture,

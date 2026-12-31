@@ -1,22 +1,12 @@
 # MNT-03 修复后的会话映射
 
-[需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-03) · [分册](../READINESS-MAINTENANCE.md#mnt-03) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-03) · [分册](../READINESS-MAINTENANCE.md#mnt-03) · [判定口径](../CURRENT-READINESS.md#判定口径)
 
 <a id="evidence-mnt-03-01"></a>
 
-## MNT-03-01 确认唯一目标
+## MNT-03-01 修复映射
 
-| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|---|---|---|
-| [MNT-03-01](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-01) | [旧 MNT-03-01](../READINESS-MAINTENANCE.md#old-mnt-03-01) | macOS 本机无备份及已有交接 | 已实现 | 已有实测 | — | [TEST-14 A、B](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) · [第四轮](#local-repair-4) | Linux、Windows 和更多资源格式未验 |
-
-<a id="evidence-mnt-03-02"></a>
-
-## MNT-03-02 无法消歧
-
-| 现行需求号 | 旧样本号 | 适用条件 | 开发状态 | 验证状态 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|---|---|---|
-| [MNT-03-02](../../10-requirements/REQ-MAINTENANCE.md#mnt-03-02) | [旧 MNT-03-02](../READINESS-MAINTENANCE.md#old-mnt-03-02)、[旧 MNT-03-03](../READINESS-MAINTENANCE.md#old-mnt-03-03) | 同宿主分叉与映射冲突 | 已实现 | 已有实测 | — | [TEST-14 C、D](#local-repair) · [复验](#local-repair-2) · [第三轮](#local-repair-3) · [第四轮](#local-repair-4) | 真实并发、只读卷和逻辑删除记录待验 |
+样本限于 macOS 本机无备份及已有交接。Linux、Windows 和更多资源格式未验。
 
 <a id="local-repair"></a>
 
@@ -24,7 +14,7 @@
 
 #### 版本与验证条件
 
-[TEST-14](../READINESS-MAINTENANCE.md#test-14) 开发验证。基线 42912c97df96ad2747a01d121fb05c120030e528 加本轮 crates 差异，git diff 摘要 SHA-256 为 10b79f02982ac5622aec733eb6def0be01bb3f5e8d04fe4a4165bdce1ea361cf。Debug CLI SHA-256 为 a4fcf22cde922987610b970362528f22e9dd962c523326633db0e8c55ade665e。显式登记增加生产预算 20 行，实际生产 360、测试 224 非空新增或修改行，共 584 行。
+[TEST-14](../READINESS-MAINTENANCE.md#test-14) 开发验证。基线 42912c97df96ad2747a01d121fb05c120030e528 加本轮 crates 差异，git diff 摘要 SHA-256 为 10b79f02982ac5622aec733eb6def0be01bb3f5e8d04fe4a4165bdce1ea361cf。Debug CLI SHA-256 为 a4fcf22cde922987610b970362528f22e9dd962c523326633db0e8c55ade665e。
 
 macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，experimentalApi。临时私有 HOME、CODEX_HOME 和工作目录相互独立，无 Macaron setup、远端、备份和恢复回执。通过 project/create、thread/start、turn/start 与回环模型建立一个项目、一条纯文本会话，等待 turn/completed。只通过 RPC 读取原生数据。
 
@@ -51,7 +41,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 <a id="local-repair-2"></a>
 
-### 2026-12-30 第二轮 暂存隔离和写后复验
+### 2026-12-30 暂存隔离和写后复验
 
 第一轮自审覆盖 42912c97df96ad2747a01d121fb05c120030e528 至 06ad9d29d5d7b01d8fab1ff22ff46839844e1f9a 全部差异、调用方和证据。隔离 CLI 自审返回 401，按授权使用只读子代理。两项 P2 均返修。生产 369、测试 275 非空新增或修改行，按登记和复验授权将总预算从 620 调至 644 行。与第一轮相同的基线加本轮全部 crates 差异，SHA-256 为 f550fdfe7f6ac1dacf9f012296795c5e06630e3d53ef0f7f422dfdd8a26fd99f。
 
@@ -68,7 +58,7 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 <a id="local-repair-3"></a>
 
-### 2026-12-30 第三轮 既有交接与依赖核验
+### 2026-12-30 既有交接与依赖核验
 
 #### 版本与验证条件
 
@@ -79,8 +69,8 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 #### 按需求核对
 
 - MNT-03-01 的[本机登记](../../../crates/macaron-core/src/restore/repair.rs)校验活动或归档目标、原生 ID、项目、宿主、目录、有效轮次和依赖。已有[正式或独立包交接](../../../crates/macaron-core/src/restore/repair/handoff.rs)直接使用逻辑 ID，要求登记链、独立回执、版本和唯一原生 owner 一致。先预览再逐项确认，重新计算并只发布缺失的定位文件。原 Restore 可直接消费结果。
-- MNT-03-02 拒绝多代候选、归属冲突、重复标记、权限不足、活动状态、目标换版或依赖不可核实。无可信原目标不代选。正式来源按 Restore 的逐版可见性复核，后续版本成员消失即停止。原生无目标、列表缺项或 RPC 失败不推断删除。现行 [Local 格式](../../../crates/macaron-core/src/restore/project.rs)没有独立逻辑删除记录，本轮未模拟未来格式。
-- 两项开发状态按正常入口与关键保护落地判为已实现。平台并集及完整正式验收未执行。测试注入的 active 响应不证明独立客户端的实时活动一定可观测，写后变化仍须重新 inspect。
+- MNT-03-02 拒绝多代候选、归属冲突、重复标记、权限不足、活动状态、目标换版或依赖不可核实。无可信原目标不代选。正式来源按 Restore 的逐版可见性复核，后续版本成员消失即停止。原生无目标、列表缺项或 RPC 失败不推断删除。现行 [Local 格式](../../../crates/macaron-core/src/restore/project.rs)没有独立逻辑删除记录，该样本未模拟未来格式。
+- 平台并集及完整正式验收未执行。测试注入的 active 响应不证明独立客户端的实时活动一定可观测，写后变化仍须重新 inspect。
 
 #### 逐项实测与写后独立读回
 
@@ -100,12 +90,18 @@ macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0，stdio App Server，ex
 
 <a id="local-repair-4"></a>
 
-### 2026-12-30 第四轮 交接候选的列表冲突
+### 2026-12-30 交接候选的列表冲突
 
 对 42912c97df96ad2747a01d121fb05c120030e528 至 360b5bd2cd166f00ef4676f581406441f211d877 的静态复审发现一项 P2。交接目标按 ID 读回后，活动列表若返回冲突元数据，原先仅核对 ID。返修后在列表前后两次按 ID 读回，要求目标保持一致。存在列表行时复核归属、活动状态、目录、来源和版本。无列表行仍要求独立完整回执和唯一原生 owner。其余 Restore 调用沿用原列表判断。
 
-沿用[第三轮](#local-repair-3)的基线、隔离环境、命令和限制。全部 crates 差异 SHA-256 为 7e300bab3d5e113775f27ee2b7e97539441f30cd99682993d9d1d220155026d9。累计生产 658、测试 624 非空新增或修改行，共 1282 行，按授权补足列表复核和响应故障注入。
+沿用[](#local-repair-3)的基线、隔离环境、命令和限制。全部 crates 差异 SHA-256 为 7e300bab3d5e113775f27ee2b7e97539441f30cd99682993d9d1d220155026d9。累计生产 658、测试 624 非空新增或修改行，共 1282 行，按授权补足列表复核和响应故障注入。
 
 TEST-14 L 在 [media_after_source_disconnect](../../../crates/macaron-cli/tests/restore/media.rs) 用正式 CLI 生成确认。经 Core 在加锁提交前的第二次活动列表响应中，分别将先前成功读回的目标改为 active、不同项目、不同工作目录。三组均命中注入点、success=false、状态 unverified。created 保持缺失，重新启动官方服务按 ID 读取的完整线程和附件与原件相同，Macaron 意图和其余回执逐字节不变。未注入故障时按 I 继续重绑和原入口复用。Debug 定向 1 通过、0 失败。此处模拟列表冲突，未制造真实外部进程竞写。
 
 最终 pnpm check:repo、pnpm check:rust、pnpm build:rust 均通过。RUST_TEST_THREADS=1 pnpm test:rust 主测试 281 通过、0 失败、129 忽略，另有子进程和预提交专项各 1 通过，六个零测试目标同第三轮。按第三轮原命令复跑四项 Release 专项均通过，覆盖 A 至 L，CLI SHA-256 为 c1bb95f53ad6df9904ddfad92526b06e3c7ace92e628d1758866c84e8aa4399d。未开展跨平台或正式验收。
+
+<a id="evidence-mnt-03-02"></a>
+
+## MNT-03-02 候选不唯一
+
+同宿主分叉与映射冲突中，多个候选无法唯一确定时暂停。真实并发、只读卷和逻辑删除记录待验。见[本机映射对照](#evidence-mnt-03-01)。

@@ -1,34 +1,26 @@
-# QRY-04 获准返回的历史内容验收证据
+# QRY-04 获准返回的历史内容验证证据
 
-[需求](../../10-requirements/REQUIREMENTS.md#req-qry-04) · [验收分册](../READINESS-QUERY.md#qry-04) · [当前状态](../CURRENT-READINESS.md#逐项需求状态)
+[需求](../../10-requirements/REQ-QUERY.md#req-qry-04) · [分册](../READINESS-QUERY.md#qry-04) · [判定口径](../CURRENT-READINESS.md#判定口径)
 
-## 1. 当前结论
+<a id="evidence-qry-04-01"></a>
 
-[QRY-04-04 来源定位](#locator-process)和 [QRY-04-05 共同记录](#comparison-delivery)开发验证仅覆盖 Local CLI。历史 [LV01 实测](#lv01-macos-2026-12-25)，双平台验收受阻。
+## QRY-04-01 授予本机阅读
 
-| 场景编号 | 适用条件 | 验收状态 | 判定依据与轮次链接 | 剩余缺口与下一步 |
-|---|---|---|---|---|
-| [QRY-04-05](../READINESS-QUERY.md#qry-04-05) | macOS Local CLI 同一设备及项目 | 受阻 | [第 22 轮](#comparison-delivery)开发验证通过，比较响应保留每版记录，无法证明时标未知并分列。 | 工具真实交付与模型首个请求未验 |
-| <a id="sample-qry-04-01"></a>QRY-04-01 | macOS 正式 Local 数据 RPC v1 子集 | 通过 | [续页范围复验](#14-2026-12-25-续页范围复验)、[许可隔离复验](#13-2026-12-25-rpc-许可隔离)、[独立客户端](#12-2026-12-25-local-rpc-v1) 配置令牌、跨项目、撤权及重新授权后的旧游标均拒绝。 | 异设备、共享附件、独立模型授权和模型实际输入检查 |
-| QRY-04-01 | macOS 正式 Local CLI 同机子集 | 通过 | [跨项目单答复复验](#11-2026-12-25-跨项目单答复复验) B 取消或暂缓不改变 A 的待答复。[双答复复验](#10-2026-12-25-双答复复验) 旧答复重放未取得许可，列表拒读。[联合确认与断源复验](#9-2026-12-25-联合确认与断源复验) 撤权和旧游标拒绝复验通过。[正式配置断源读回](#8-2026-12-25-正式配置断源读回) | 补独立模型授权和模型实际输入检查 |
-| QRY-04-01 | macOS 配置 RPC 历史轮次 | 受阻 | [目标复验](#7-2026-12-25-la12-目标复验) 逐帧授权与方法拒绝复验通过。[LA12](#6-2026-12-25-la12) 错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。 | 补历史内容、模型授权与撤权缓存 |
-| QRY-04-01 | Linux 单项目 Local | 受阻 | [LA09](#2-2026-12-25-la09) 本机读取子集及[拒绝响应复验](QRY-01-VERIFICATION.md#7-2026-12-25-la09-终端回答复验)通过，[列举中撤权](QRY-01-VERIFICATION.md#8-2026-12-25-la09-目录读取复验)拒绝返回。[主线复验通过](#3-2026-12-25-la09-主线复验)。[无附件线程单独撤权后拒读，另一线程仍可读](#4-2026-12-25-la09-独立撤销线程授权)。[新旧配置并存时拒读旧快照](#5-2026-12-25-la09-配置隔离) | 正式配置、RPC 跨项目及共享附件 |
-| QRY-04-02 | 锁定仓库 | 受阻 | 未执行 | 补加密、缓存与索引验证 |
-| <a id="sample-qry-04-03"></a>QRY-04-03 | 模型授权 | 受阻 | 未执行 | 核对模型输入和独立用户权限 |
+相关对照见[项目阅读许可](QRY-03-VERIFICATION.md#双项目断源与撤权-2026-12-28)。
 
-## 2. 2026-12-25 LA09
+### LA09 2026-12-25
 
-[构建、隔离样本、命令与计数](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)和[QRY-04-01 正反断言](QRY-01-VERIFICATION.md#la09-qry-04-01)共用同一轮。仅预置授权和合成来源。跨项目、撤权与未知版本不返回数据，旧句柄、附件和续页复查失败，未验证 RPC 和模型入口。
+[构建、隔离样本、命令与计数](QRY-01-VERIFICATION.md#la09-linux-离线读取-2026-12-25)和[QRY-04-01 正反断言](QRY-01-VERIFICATION.md#la09-阅读范围)共用同一轮。仅预置授权和合成来源。跨项目、撤权与未知版本不返回数据，旧句柄、附件和续页复查失败，未验证 RPC 和模型入口。
 
-## 3. 2026-12-25 LA09 主线复验
+### LA09 主线复验 2026-12-25
 
-QRY-04-01，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-qry-04-01)复跑，授权内旧版续页保持 first，跨项目与撤权后 CLI 退出 1，无 data，stderr 为空。Core 旧句柄、附件、续页及列举中撤权均拒绝，Linux 本层通过。[构建与执行记录](BKP-02-VERIFICATION.md#12-2026-12-25-la09-必需段独立故障)共用同一轮。正式配置、RPC 和模型独立授权仍待验证。
+阅读范围，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-阅读范围)复跑，授权内旧版续页保持 first，跨项目与撤权后 CLI 退出 1，无 data，stderr 为空。Core 旧句柄、附件、续页及列举中撤权均拒绝，Linux 本层通过。[构建与执行记录](BKP-02-VERIFICATION.md#la09-必需段独立故障-2026-12-25)共用同一轮。正式配置、RPC 和模型独立授权仍待验证。
 
-## 4. 2026-12-25 LA09 独立撤销线程授权
+### LA09 独立撤销线程授权 2026-12-25
 
-[QRY-04-01](../READINESS-QUERY.md#old-qry-04-01) / TEST-27、TEST-28，Linux x86_64 Core 与 CLI 补证。[第 3 轮](#3-2026-12-25-la09-主线复验)的 CLI 样本撤销线程时同时清空图片许可，无法单独证明线程撤权。本轮在 3a0d4d9 与主线 3534608 的整合提交 0e20834 上仅调整测试，最终 crates Git 树为 `62a06c711a237053ebef9d2ea3dc4312455b4b5e`。Rust 1.99.1、pnpm 12.15.0。沿用[合成 stdio 与预置许可](QRY-01-VERIFICATION.md#6-2026-12-25-la09-linux-离线读取)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖，退出时回收样本。
+阅读范围 / TEST-27、TEST-28，Linux x86_64 Core 与 CLI 补证。[LA09 主线复验](#la09-主线复验-2026-12-25)的 CLI 样本撤销线程时同时清空图片许可，无法单独证明线程撤权。本轮在 3a0d4d9 与主线 3534608 的整合提交 0e20834 上仅调整测试，最终 crates Git 树为 `62a06c711a237053ebef9d2ea3dc4312455b4b5e`。Rust 1.99.1、pnpm 12.15.0。沿用[合成 stdio 与预置许可](QRY-01-VERIFICATION.md#la09-linux-离线读取-2026-12-25)，每例独立临时 HOME、CODEX_HOME、设备和明文 Local，默认遮盖，退出时回收样本。
 
-### 逐项实测
+#### 逐项实测
 
 | 方向 | 预期与操作 | 实测及判定 |
 |---|---|---|
@@ -37,7 +29,7 @@ QRY-04-01，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-q
 | 反向 | 恢复线程许可后置空身份目录。带图片样本在 protection 中断源并确认可读，再分别更改 nativeProject、syncId 或图片许可 | 各次拒绝与相应未知版本一致，文件不变，未新增身份，通过 |
 | 反向 | [Core](../../../crates/macaron-core/tests/backup.rs) 重查目录、旧句柄、附件及续页 | published_handles_recheck_policy_and_shared_assets 复用两版样本，保留原 published_rechecks_during_read_and_on_resume 的读取中撤权及损坏附件断言。撤权后均拒绝，读取中第四次复查拒绝，目录并发变化仍拒绝，通过 |
 
-### 执行与限制
+#### 执行与限制
 
 根目录设置独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。执行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`。首轮配置列出 a、b，来源仅提供 a，备份提示断言失败 1 项，退出 101。来源补齐 b 后及复用配置函数后各通过 1 项。
 
@@ -45,65 +37,75 @@ QRY-04-01，合入 875bec1 后按[原授权对照](QRY-01-VERIFICATION.md#la09-q
 
 #36 入口与 thread read 分开分派。本线未配置 LA03_CODEX，断网 `unshare -Urn codex --version` 返回 Mac VPN tunnel unavailable，退出 1，未运行真实宿主。配置复用后用本轮相同生产构建，在隔离 HOME、CODEX_HOME 和断网环境下执行 `crates/target/debug/macaron project list --json --limit 1`，PATH 前置不可执行文件，后置合成 stdio，连续两次 project/list 返回同一个项目。普通及加 --non-interactive 均退出 0，仅返回 p、same、根 /a/same 和空计数，无私有字段。加 --source archive 退出 1，无 data。仅验证 CLI 分派。正式配置、RPC 主测、真实宿主、跨用户和模型独立授权仍待验证，正式验收受阻。
 
-## 5. 2026-12-25 LA09 配置隔离
+### LA09 配置隔离 2026-12-25
 
-QRY-04-01，Linux x86_64 单项目明文 Local。54ef57f 整合 988ea7a 后，最终 crates 树为 a4cf94b1d8d4b72640b63eabf52d9c7b3698cdb6。rustc 1.99.1、pnpm 12.15.0。根目录设独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。复跑由[归档用例](../../../crates/macaron-cli/tests/archive.rs)新建和回收私有 HOME、合成来源和存储。
+阅读范围，Linux x86_64 单项目明文 Local。54ef57f 整合 988ea7a 后，最终 crates 树为 a4cf94b1d8d4b72640b63eabf52d9c7b3698cdb6。rustc 1.99.1、pnpm 12.15.0。根目录设独立临时 CODEX_HOME、CARGO_NET_OFFLINE=true、CARGO_BUILD_JOBS=2、RUST_TEST_THREADS=2。复跑由[归档用例](../../../crates/macaron-cli/tests/archive.rs)新建和回收私有 HOME、合成来源和存储。
 
-沿用第 4 轮无附件双线程。备份退出 0，移走来源、替换合成程序，独立进程按回执读取 a 得 first。保留有效 local.json，新增权限 0600 的 setup.json，仅含 version=2 和 bound=false。预期拒绝该已知版本。仅拼接入口时运行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`，标题或正文保护断言失败 1 项，退出 101。改为持锁确认 setup.json 不存在后才允许旧授权，同命令 1 项通过。最终专项中该请求退出 1，完整 JSON 与未知版本一致，无 data，stderr 为空，目录文件名和字节不变。移除新配置后只撤销 a，a 仍拒读，b 可读。空身份目录未创建身份，启动标记未出现。跨项目、图片撤权、旧句柄和续页拒绝均通过。
+沿用「LA09 独立撤销线程授权」无附件双线程。备份退出 0，移走来源、替换合成程序，独立进程按回执读取 a 得 first。保留有效 local.json，新增权限 0600 的 setup.json，仅含 version=2 和 bound=false。预期拒绝该已知版本。仅拼接入口时运行 `unshare -Urn pnpm run test:rust --test archive offline_denials_are_indistinguishable`，标题或正文保护断言失败 1 项，退出 101。改为持锁确认 setup.json 不存在后才允许旧授权，同命令 1 项通过。最终专项中该请求退出 1，完整 JSON 与未知版本一致，无 data，stderr 为空，目录文件名和字节不变。移除新配置后只撤销 a，a 仍拒读，b 可读。空身份目录未创建身份，启动标记未出现。跨项目、图片撤权、旧句柄和续页拒绝均通过。
 
 `pnpm check:rust`、`pnpm build:rust`、`unshare -Urn pnpm run test:rust --test archive --test backup --test setup` 均退出 0。断网 archive 9、backup 20 项通过，setup 0 项。两次 `pnpm run test:rust` 各通过 153 项（含专项），0 失败，忽略 owned_service 和 official_projects。App Server 库、CLI 库与二进制、setup 和三个文档测试目标均为零测试，projects 仅有忽略项。Linux 验证配置文件冲突时的拒读。macOS 初始化和 legacy_summary 未执行，正式授权、RPC、真实宿主和模型隔离仍待验证，验收受阻。
 
-## 6. 2026-12-25 LA12
+### LA12 2026-12-25
 
-QRY-04-01 本层按预期通过。错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。正式验收仍缺历史内容、模型授权与撤权缓存。
+阅读范围 本层按预期通过。错误令牌请求列表无响应数据。握手后改令牌、Host 或 Origin 均断开，历史方法和原文参数拒绝，授权列表未返回合成元数据标记。正式验收仍缺历史内容、模型授权与撤权缓存。
 
-[共用版本、隔离样本、命令、首轮失败及复验](CFG-01-VERIFICATION.md#9-2026-12-25-la12)。
+[共用版本、隔离样本、命令、首轮失败及复验](CFG-01-VERIFICATION.md#la12-2026-12-25)。
 
-## 7. 2026-12-25 LA12 目标复验
+### LA12 目标复验 2026-12-25
 
-QRY-04-01 逐帧授权与方法拒绝复验通过。本层通过，前轮正式验收缺口保留。
+阅读范围 逐帧授权与方法拒绝复验通过。本层通过，前轮正式验收缺口保留。
 
-[共用复现、构建、断言与计数](BND-01-VERIFICATION.md#16-2026-12-25-la12-目标复验)。
+[共用复现、构建、断言与计数](BND-01-VERIFICATION.md#la12-目标复验-2026-12-25)。
 
-## 8. 2026-12-25 正式配置断源读回
+### 正式配置断源读回 2026-12-25
 
-QRY-04-01 / TEST-27、TEST-28。跨项目 Thread、项目过滤、原始附件、设备字段不符、配置冲突及许可权限过宽均拒读。跨进程撤权后列表、正文和续页拒绝，重新授权后正文恢复，旧列表及内容游标仍拒绝。拒绝响应无 data、results。 本轮限 macOS 明文 Local 单项目 CLI，整项仍受阻。补历史 RPC、独立模型授权和模型实际输入检查。
+阅读范围 / TEST-27、TEST-28。跨项目 Thread、项目过滤、原始附件、设备字段不符、配置冲突及许可权限过宽均拒读。跨进程撤权后列表、正文和续页拒绝，重新授权后正文恢复，旧列表及内容游标仍拒绝。拒绝响应无 data、results。 本轮限 macOS 明文 Local 单项目 CLI，整项仍受阻。补历史 RPC、独立模型授权和模型实际输入检查。
 
-沿用[本轮构建、隔离样本、命令、独立对照、失败及复验计数](QRY-01-VERIFICATION.md#34-2026-12-25-正式配置断源读回)。不重复计数。
+沿用[正式配置断源读回](QRY-01-VERIFICATION.md#正式配置断源读回-2026-12-25)。不重复计数。
 
-## 9. 2026-12-25 联合确认与断源复验
+### 联合确认与断源复验 2026-12-25
 
-QRY-04-01。撤权和旧游标拒绝复验通过。[复验版本、命令、样本和计数](QRY-01-VERIFICATION.md#35-2026-12-25-联合确认与断源复验)与 QRY-01 共用，上一轮其余适用范围和缺口不变。
+阅读范围。撤权和旧游标拒绝复验通过。[复验版本、命令、样本和计数](QRY-01-VERIFICATION.md#联合确认与断源复验-2026-12-25)与 QRY-01 共用，上一轮其余适用范围和缺口不变。
 
-## 10. 2026-12-25 双答复复验
+### 双答复复验 2026-12-25
 
-QRY-04-01。旧答复重放未取得许可，列表拒读。[本轮版本、命令、样本与复验结果](ENT-03-VERIFICATION.md#20-2026-12-25-双答复复验)共用，其他缺口不变。
+阅读范围。旧答复重放未取得许可，列表拒读。[双答复复验](ENT-03-VERIFICATION.md#双答复复验-2026-12-25)共用，其他缺口不变。
 
-## 11. 2026-12-25 跨项目单答复复验
+### 跨项目单答复复验 2026-12-25
 
-QRY-04-01。B 单独取消和暂缓得到明确结果，A 的待答复保持不变。复用[跨项目样本、命令及结果](ENT-03-VERIFICATION.md#21-2026-12-25-跨项目单答复复验)。
+阅读范围。B 单独取消和暂缓得到明确结果，A 的待答复保持不变。复用[跨项目样本、命令及结果](ENT-03-VERIFICATION.md#跨项目单答复复验-2026-12-25)。
 
-## 12. 2026-12-25 Local RPC v1
+### Local RPC v1 2026-12-25
 
-QRY-04-01 / TEST-27、TEST-28。配置令牌、跨项目、撤权及重新授权后的旧游标均拒绝。 [同轮构建、复跑、失败与独立读回](BKP-01-VERIFICATION.md#31-2026-12-25-local-rpc-v1)，见[逐项断言](BKP-01-VERIFICATION.md#rpc-逐项断言)中的 QRY-04-01。仅限 macOS 明文单项目，整项仍缺异设备、共享附件、独立模型授权和模型实际输入检查。
+阅读范围 / TEST-27、TEST-28。配置令牌、跨项目、撤权及重新授权后的旧游标均拒绝。 [同轮构建、复跑、失败与独立读回](BKP-01-VERIFICATION.md#local-rpc-v1-2026-12-25)，见[逐项断言](BKP-01-VERIFICATION.md#rpc-逐项断言)中的 阅读范围。仅限 macOS 明文单项目，整项仍缺异设备、共享附件、独立模型授权和模型实际输入检查。
 
-## 13. 2026-12-25 RPC 许可隔离
+### RPC 许可隔离 2026-12-25
 
-QRY-04-01。按[许可隔离复验](BKP-01-VERIFICATION.md#32-2026-12-25-rpc-许可隔离)重跑本机数据会话，覆盖[本场景原断言](BKP-01-VERIFICATION.md#rpc-逐项断言)。macOS 正式 Local 子集通过，沿用前轮范围限制。
+阅读范围。按[许可隔离复验](BKP-01-VERIFICATION.md#rpc-许可隔离-2026-12-25)重跑本机数据会话，覆盖[本场景原断言](BKP-01-VERIFICATION.md#rpc-逐项断言)。macOS 正式 Local 子集通过，沿用前轮范围限制。
 
-## 14. 2026-12-25 续页范围复验
+### 续页范围复验 2026-12-25
 
-QRY-04-01。[续页范围复验](QRY-03-VERIFICATION.md#27-2026-12-25-续页范围复验)同轮重跑本场景，含[原断言](BKP-01-VERIFICATION.md#rpc-逐项断言)及[许可隔离](BKP-01-VERIFICATION.md#32-2026-12-25-rpc-许可隔离)。同机子集通过，整项范围与缺口不变。
+阅读范围。[续页范围复验](QRY-03-VERIFICATION.md#续页范围复验-2026-12-25)同轮重跑本场景，含[原断言](BKP-01-VERIFICATION.md#rpc-逐项断言)及[许可隔离](BKP-01-VERIFICATION.md#rpc-许可隔离-2026-12-25)。同机子集通过，整项范围与缺口不变。
 
-## LV01 macOS 2026-12-25
+### LV01 macOS 2026-12-25
 
-QRY-04-01 配置连接、错误令牌、跨项目和撤权旧游标拒绝，检查断连或统一错误无 result，未见 B 标记或越权发布。
+阅读范围 配置连接、错误令牌、跨项目和撤权旧游标拒绝，检查断连或统一错误无 result，未见 B 标记或越权发布。
 
 [同轮候选、主测入口、反例和限制](QRY-01-VERIFICATION.md#lv01-macos-2026-12-25)。仅限上述子集，[Linux 正式入口受阻](QRY-01-VERIFICATION.md#lv01-linux-2026-12-25)。
 
 <a id="record-locator"></a>
 
-## 15. 2026-12-30 来源与记录位置回查
+<a id="evidence-qry-04-03"></a>
+
+## QRY-04-03 解析交付记录
+
+见[JSON 版本分组与记录对照](#comparison-delivery)。
+
+<a id="evidence-qry-04-04"></a>
+
+## QRY-04-04 定位原记录
+
+### 来源与记录位置回查 2026-12-30
 
 [QRY-04-04](../../10-requirements/REQ-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28) · macOS 26.5.1 arm64，明文 Local CLI 开发验证。基线 d2e0a107539c023d99d674d8a7a0d9f15e5ab22f，文档前代码树 41240f80761555c2619435e7d237d48e08c858ad，pnpm 12.15.0。隔离临时 HOME、CODEX_HOME 和存储。以下 Cargo 命令在 crates 运行。
 
@@ -114,13 +116,13 @@ QRY-04-01 配置连接、错误令牌、跨项目和撤权旧游标拒绝，检�
 
 初次定向 record_locator 共四次在备份提示断言失败，既有 offline_versions 单跑同样失败一次。一次抽样见合成宿主停在 _dyld_start，另测空 Shell 首启 45.936 秒、再启 0.005 秒，超过 RPC 15 秒等待的原因未确定。未调整超时，原命令重跑恢复。首次 pnpm check:rust 报 unused_unit，删除冗余表达式。首轮 pnpm test:rust 默认回归 38 通过、1 失败、2 忽略、1 个零测试目标，后续未执行。offline_versions 发现记录编号前缀导致终端独立 JSON 行从 3 降到 0，改为编号单列一行，补断言。
 
-生产新增 84 行，测试新增 124 行，未超预算。未测真实模型交付、其他平台、远程后端、独立包或副本读取。没有执行正式验收，整体状态不变。
+未测真实模型交付、其他平台、远程后端、独立包或副本读取。没有执行正式验收，整体状态不变。
 
 最终代码 pnpm check:rust、pnpm build:rust 退出 0。定向 `cargo test -p macaron-cli --test archive record_locator` 和设置 LA03_CODEX 为官方二进制后的 `cargo test -p macaron-cli --test projects cross_project::archived_sources -- --ignored --exact` 各 1 通过、0 失败。第二轮 pnpm test:rust 两项 offline 用例恢复，合计 31 通过、8 失败、2 忽略、1 个零测试目标，后续未执行。archive 的 damage 3 项和 listing 5 项在备份阶段失败，其中 7 项提示断言失败，1 项跳过数不符。未改产品代码或测试断言，降低测试并发后复跑。
 
 首次 pnpm check:repo 报「请登记模块 packages/macaron-app」。本地遗留目录仅有 Git 忽略的 dist 和 node_modules，检查时在原父目录临时改名，退出即原样恢复。复查通过，未修改模块登记。
 
-### 同构建复跑与并发对照
+#### 同构建复跑与并发对照
 
 `RUST_TEST_THREADS=2 pnpm test:rust` 的 archive 28 项全部通过，至 projects 累计 72 通过、1 失败、111 忽略、1 个零执行目标。publication::synthetic_local 在 publication.rs:171 未取得备份确认 ID。`RUST_TEST_THREADS=1 pnpm test:rust` 至 archive 累计 12 通过、27 失败、2 忽略、1 个零执行目标。24 项在 archive.rs:107 失败（含 record_locator），其余在 listing.rs:145、offline.rs:430、saving.rs:78。两轮均提前退出。单线程后段并行执行的 `pnpm test:extended --precommit` 实际 1 通过，`cargo test --workspace --locked --exclude macaron-cli --no-fail-fast` 186 通过、0 失败、11 忽略、4 个零执行目标。各轮有重叠用例，不相加。
 
@@ -144,47 +146,47 @@ B 的进程名为 sync，C 未采集该名称，不能用 archive 计数推断 B
 
 <a id="locator-arguments"></a>
 
-## 16. 2026-12-30 来源参数复验
+### 来源参数复验 2026-12-30
 
-[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28) · 沿用[第 15 轮](#record-locator)开发环境、隔离、断源读回和验收缺口。基线 d2e0a107 至 415b3742 完整静态自审发现合法数据集 -set 无法回传、重复同值项目或设备参数被去重。结束审查后修复。文档更新前树 e1ea850edb10bf39472b6ba384a3928e132aa8e8。三命令允许用等号传入数据集与项目，并在去重前拒绝重复来源参数。其他命令仍按原选择规则处理。
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28) · 沿用[](#record-locator)开发环境、隔离、断源读回和验收缺口。基线 d2e0a107 至 415b3742 完整静态自审发现合法数据集 -set 无法回传、重复同值项目或设备参数被去重。结束审查后修复。文档更新前树 e1ea850edb10bf39472b6ba384a3928e132aa8e8。三命令允许用等号传入数据集与项目，并在去重前拒绝重复来源参数。其他命令仍按原选择规则处理。
 
 - `cargo test -p macaron-cli --test args fixed_read_constraints_are_single_use` 1 通过。三个入口均接受连字符开头的项目和数据集，重复同值数据集、项目、设备和空数据集均在分派前拒绝。
-- 第 15 轮 record_locator 和 archived_sources 原命令各 1 通过。beta 改用 -set，从 turns 读到该标识后用等号传回，四版 12 条位置与内容逐条比对通过，错库、错项目、错设备、错版和撤权仍拒读。正式配置保留分开传值的跨项目分页、撤权和存储不变检查。
-- 相对 main 生产新增 95 行，测试新增 146 行。未超过原预算。第 15 轮并发对照只对应当时的二进制。
+- 「来源与记录位置回查」 record_locator 和 archived_sources 原命令各 1 通过。beta 改用 -set，从 turns 读到该标识后用等号传回，四版 12 条位置与内容逐条比对通过，错库、错项目、错设备、错版和撤权仍拒读。正式配置保留分开传值的跨项目分页、撤权和存储不变检查。
+未超过原预算。「来源与记录位置回查」并发对照只对应当时的二进制。
 
-pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 退出 0，276 通过、0 失败、121 忽略，零执行目标同第 15 轮末次回归。提交前专项另 1 通过。pnpm check:repo 按第 15 轮隔离遗留目录后复查。
+pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 退出 0，276 通过、0 失败、121 忽略，零执行目标同「来源与记录位置回查」末次回归。提交前专项另 1 通过。pnpm check:repo 按「来源与记录位置回查」隔离遗留目录后复查。
 
 <a id="locator-fragments"></a>
 
-## 17. 2026-12-30 跨轮与分段回查
+### 跨轮与分段回查 2026-12-30
 
-[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。对 5c52642 的静态复审确认[第 16 轮](#locator-arguments)的两项修复，指出分页读回缺少跨轮位置比对。本轮仅补 [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 测试及证据，文档前树 c07692619d8cb4897e9058565ea81018be48eb05。生产代码不变，沿用第 16 轮参数和双项目逐条比对结果。
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。对 5c52642 的静态复审确认[](#locator-arguments)的两项修复，指出分页读回缺少跨轮位置比对。本轮仅补 [archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs) 测试及证据，文档前树 c07692619d8cb4897e9058565ea81018be48eb05。生产代码不变，沿用「来源参数」参数和双项目逐条比对结果。
 
-[第 15 轮](#record-locator)同一 macOS Local 隔离条件和官方 App Server 版本，原命令 `cargo test -p macaron-cli --test projects cross_project::archived_sources -- --ignored --exact`，1 通过、0 失败。断源后分别按完整来源调用 read 和 turns，旧版 1 轮、新版 2 轮，摘要消息的索引均指向对应轮次。每次 items 只取一段，首轮长工具内容确实发生分段。各段的 recordIndex 与独立整版数组的当前位置一致，byteStart、byteEnd 与累计 UTF-8 字节数一致。仅末段推进记录序号，切换轮次不归零。重组后的每个 Item 与原事件相同，各轮无残段，逐版最终序号均等于 records 长度。继续保留错项目及撤权拒读。相对 main 生产新增 95 行、测试新增 180 行。模型交付、其他平台和正式验收缺口不变。
+[](#record-locator)同一 macOS Local 隔离条件和官方 App Server 版本，原命令 `cargo test -p macaron-cli --test projects cross_project::archived_sources -- --ignored --exact`，1 通过、0 失败。断源后分别按完整来源调用 read 和 turns，旧版 1 轮、新版 2 轮，摘要消息的索引均指向对应轮次。每次 items 只取一段，首轮长工具内容确实发生分段。各段的 recordIndex 与独立整版数组的当前位置一致，byteStart、byteEnd 与累计 UTF-8 字节数一致。仅末段推进记录序号，切换轮次不归零。重组后的每个 Item 与原事件相同，各轮无残段，逐版最终序号均等于 records 长度。继续保留错项目及撤权拒读。模型交付、其他平台和正式验收缺口不变。
 
-pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，276 通过、0 失败、121 忽略，零执行目标同第 15 轮末次回归，提交前专项另 1 通过。pnpm check:repo 沿用第 15 轮遗留目录隔离。
+pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，276 通过、0 失败、121 忽略，零执行目标同「来源与记录位置回查」末次回归，提交前专项另 1 通过。pnpm check:repo 沿用「来源与记录位置回查」遗留目录隔离。
 
 <a id="locator-device"></a>
 
-## 18. 2026-12-30 设备 UUID 大小写复验
+### 设备 UUID 大小写复验 2026-12-30
 
-[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。独审第 1 轮指出 5575fae 按设备文本逐字比较。先只增加用例，按[第 15 轮](#record-locator)隔离条件运行 `cargo test -p macaron-cli --test archive record_locator`，0 通过、1 失败。预期授权读取退出 0，实测退出 1，未返回记录。修复后文档前树 e82e4d660caaccc190e6490bc90d7d4f8df3fb5d，只有设备按 UUID 解析比较，数据集和项目仍逐字匹配。
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。复核指出 5575fae 按设备文本逐字比较。先只增加用例，按[](#record-locator)隔离条件运行 `cargo test -p macaron-cli --test archive record_locator`，0 通过、1 失败。预期授权读取退出 0，实测退出 1，未返回记录。修复后文档前树 e82e4d660caaccc190e6490bc90d7d4f8df3fb5d，只有设备按 UUID 解析比较，数据集和项目仍逐字匹配。
 
-沿用[第 17 轮](#locator-fragments)跨轮分段断言和正式验收缺口。相对 main 生产新增 97 行、测试 184 行，总计 281 行。测试超原分项估算 4 行，用于比对三命令大小写响应和正式配置分页读回，按已授权预算调整保留。
+沿用[](#locator-fragments)跨轮分段断言和正式验收缺口。测试超原分项估算 4 行，用于比对三命令大小写响应和正式配置分页读回，按已授权预算调整保留。
 
-修复后 record_locator 和 archived_sources 按第 15 轮原命令各 1 通过。预置两项目四版的 read、turns、items 将设备参数转为大写后完整 JSON 与原值相同，换成其他大写 UUID 三命令均退出 1 且无 data。正式配置用大写来源跨轮、跨页按索引重组并与整版比对，撤权后仍拒读。
+修复后 record_locator 和 archived_sources 按「来源与记录位置回查」原命令各 1 通过。预置两项目四版的 read、turns、items 将设备参数转为大写后完整 JSON 与原值相同，换成其他大写 UUID 三命令均退出 1 且无 data。正式配置用大写来源跨轮、跨页按索引重组并与整版比对，撤权后仍拒读。
 
 整合 #120 前 pnpm check:rust、pnpm build:rust 通过。三次默认 pnpm test:rust 在 archive 提前结束，各 2 忽略、1 个零执行目标，专项未执行。分别为 38 通过 1 失败（offline_media_boundaries）、23 通过 16 失败、30 通过 9 失败。除第二次 listing.rs:145 和 offline.rs:430 外均在 archive.rs:107 的备份提示断言失败。保留失败记录，按整合后代码重新验证。
 
-### 整合 #120 后复验
+#### 整合 #120 后复验
 
-原分支返修 2e2088a 合入 main 9bdbe691a907fdce2e0868de07d7e32bf638cf2f，补记本段前树 351f67611b3028c697047e3734cc4a1dac72ad28。保留 SYN-01-02 与 QRY-04-04 两方状态和证据索引。沿用本轮隔离条件及断言，pnpm check:rust、pnpm build:rust 通过，record_locator 和 archived_sources 原命令各 1 通过、0 失败。未修改超时、线程数或断言。
+原分支返修 2e2088a 合入 main 9bdbe691a907fdce2e0868de07d7e32bf638cf2f，补记本段前树 351f67611b3028c697047e3734cc4a1dac72ad28。保留 本机移除 与 定位原记录 两方状态和证据索引。沿用本轮隔离条件及断言，pnpm check:rust、pnpm build:rust 通过，record_locator 和 archived_sources 原命令各 1 通过、0 失败。未修改超时、线程数或断言。
 
 整合后默认 pnpm test:rust 前三次均提前退出，按测试进程汇总（含子进程，各轮不累加），各有 1 个零执行目标。第一次 34 通过、5 失败、2 忽略，均在 archive.rs:107（含 record_locator）。第二次 archive 全部恢复，累计 265 通过、1 失败、122 忽略，integration 的 provider::only_owned_process_is_reaped 在 provider.rs:60 返回 Kind(TimedOut)。第三次 15 通过、24 失败、2 忽略，22 项在 archive.rs:107，另两项在 listing.rs:145、offline.rs:430。延迟原因仍未确定。
 
 第四次默认回归前，两份新建空脚本的启动按整秒计分别为 17 秒和不足 1 秒。该轮与第二次相同（265 通过、1 失败、122 忽略），单跑 `cargo test -p macaron-core --test integration provider::only_owned_process_is_reaped -- --exact` 也在同一位置超时，0 通过、1 失败。第五次默认回归 19 通过、20 失败、2 忽略，18 项在 archive.rs:107，另两项在 listing.rs:145、offline.rs:430。两次默认回归各 1 个零执行目标，均未到专项。
 
-### 合成宿主启动对照
+#### 合成宿主启动对照
 
 仅限此次排障。macOS 26.5.1 arm64，12 月 30 日 CST 14:27:32–14:28:43。使用同一 Debug macaron（SHA-256 6aab642e5be94e5108e1af27b840c1d2ead8d7e9f5f1e3df15cbca63d4c10374），单并发顺序运行两轮，每轮 3 对，先新建后固定，第二轮反序。两组每例分别新建 HOME、CODEX_HOME、存储、输入帧、CLI 和合成宿主进程。每个宿主均从自己的 CODEX_HOME 读取独立数据。新建组每例新建相同内容的可执行文件，固定组只复用同一路径同一文件。脚本 SHA-256 6ebe8c36878563cd1836baacfbcc393582af6af8804240127bdd39c55e2dd130，本机启动器 8ded1f8dcfbd87d120d0aa776fb7541e651389770fb6eaa8317cb447e4d911eb。未改变产品、系统设置或 15 秒接收等待。前一次准备时配置键未按规范排序，12 次在宿主执行前拒绝，未取得首帧，修正配置后才开始有效对照。
 
@@ -203,7 +205,7 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 
 两组各 5 成功、1 失败。两次失败均未观测到宿主入口，关联扫描工作在 CLI 退出后才开始。首次固定宿主也有长等待，随后五次首帧为 12–79 毫秒。无法排除缓存、排队期间其他负载和调度影响，不能将这两次时间关联推定为所有历史超时的原因，也不能从本样本推定固定宿主降低了失败率。
 
-### 第六轮与最小失败样本
+#### 最小失败样本
 
 相同构建第六次默认 pnpm test:rust 为 18 通过、21 失败、2 忽略、1 个零执行目标，20 项在 archive.rs:107（含 record_locator），1 项在 listing.rs:145。至此六轮默认回归均失败，未判通过。未进入的 `pnpm test:extended --precommit` 单独执行一次，access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过、0 失败。专项不覆盖上述失败。
 
@@ -212,13 +214,13 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 - archive-04d5edfc1a31b839（SHA-256 1c8de7b5950a75fb9edf7ffd53fb24532fabb11269534d7d1ead76c443a036f7）的 offline::record_locator 第六轮失败在备份提示断言，早于读取。14:30:47–14:30:49 CST 单跑 1 通过、0 失败，2.38 秒。两个合成宿主路径分别匹配到约 547 和 401 毫秒的扫描工作，未观察到长排队。历史失败时没有同路径日志可供关联，不能断定均由扫描引起。
 - integration-54d46ad471aca976（SHA-256 c0d5e7b926a109454f2813eb1b69c9dee4ffadc378f0a8fb5fac69d2fa5146a0）的 provider::only_owned_process_is_reaped 在 14:30:49–14:31:04 CST 单跑 0 通过、1 失败，15.01 秒。provider.rs:60 等待 wrapper.sh 输出子进程编号时返回 Kind(TimedOut)，未到退出回收断言。14:31:31 对应路径有文件不存在记录，发生于测试退出清理后，未取得可归属该路径的扫描起止，不能证明超时原因。该进程回收用例仍未验证通过。
 
-整合后本项设备大小写、错设备、跨版逐条定位及撤权断言均在独立定向读回中通过。默认回归失败及其环境因素保留为未决项，不替代独审、CI 或验收。pnpm check:repo 按第 15 轮临时隔离本机遗留目录并恢复。
+整合后本项设备大小写、错设备、跨版逐条定位及撤权断言均在独立定向读回中通过。默认回归失败及其环境因素保留为未决项，不替代独审、CI 或验收。pnpm check:repo 按「来源与记录位置回查」临时隔离本机遗留目录并恢复。
 
 <a id="locator-process"></a>
 
-## 19. 2026-12-30 独审第二轮进程与备份补证
+### 进程隔离与备份对照 2026-12-30
 
-[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。基线 9bdbe691a907fdce2e0868de07d7e32bf638cf2f，候选 332389af455e679961a78b755974e3432eee9ee9。沿用[第 18 轮](#locator-device)隔离条件及 CLI 摘要，原产品和原测试未修改。macOS 26.5.1 arm64，每个定向用例独立临时 HOME、CODEX_HOME 和 TMPDIR。先核对同构建的原诊断失败记录，再用临时测试副本记录计时、退出码及脱敏响应字段。保留原断言、样本、宿主和超时。副本只在本机使用，编译后移除源码，未纳入完整对照和提交。
+[QRY-04-04](../READINESS-QUERY.md#qry-04-04) · [TEST-28](../READINESS-QUERY.md#test-28)。基线 9bdbe691a907fdce2e0868de07d7e32bf638cf2f，候选 332389af455e679961a78b755974e3432eee9ee9。沿用[](#locator-device)隔离条件及 CLI 摘要，原产品和原测试未修改。macOS 26.5.1 arm64，每个定向用例独立临时 HOME、CODEX_HOME 和 TMPDIR。先核对同构建的原诊断失败记录，再用临时测试副本记录计时、退出码及脱敏响应字段。保留原断言、样本、宿主和超时。副本只在本机使用，编译后移除源码，未纳入完整对照和提交。
 
 在 crates 运行 `cargo test --locked --no-run -p macaron-core --test qry04prov -p macaron-cli --test qry04arc`。qry04prov 复用 integration/provider.rs 的用例和进程创建锁，在生成宿主前取单调时间，收到首帧时记录差值。qry04arc 复用 archive.rs 及其子模块，在 CLI 调用前后记录时间并提取备份结果字段。测试程序 SHA-256 分别为 1cdc37e3f4be8ac4fae6fdcbcbf0954523fe992778bf0ab94cbbaac3c35b9727、fd1f0669b2660fd86390988d950cd03777c18aad81f77751a9b3f204a9ed22eb。按下列用例全名分别执行 `--nocapture --exact <用例> --test-threads=1`，4 项通过、0 失败。只按本次合成宿主完整路径和对应路径摘要读取 syspolicyd 扫描时间，均为 CST。
 
@@ -229,7 +231,7 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 
 第 18 轮失败时未保存的响应字段及首帧时间无法事后还原。以上为本次独立实测，不回填历史，仍不能断定此前失败均由并发或扫描造成。
 
-14:37:35–14:40:03 CST，仅运行一次 `RUST_TEST_THREADS=1 pnpm test:rust`，退出 0。使用第 18 轮原始 CLI、archive、integration 二进制，三者 SHA-256 复核一致。原测试程序中上述四个用例全部通过。按进程结果汇总 276 通过（含 publication::reopen 子进程 1 项）、0 失败、122 忽略。6 个零执行目标为 CLI main、Web Server lib 和四个 crate 的 Doc-tests。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过，0 失败。第 18 轮默认并发六轮失败及原因未决保持原判，单线程通过仅说明本次对照已恢复。其余业务验证复用相同构建第 18 轮，未执行正式验收。本轮仅交付文档，pnpm check:repo 沿用第 15 轮隔离遗留目录方式。
+14:37:35–14:40:03 CST，仅运行一次 `RUST_TEST_THREADS=1 pnpm test:rust`，退出 0。使用「设备 UUID 大小写」原始 CLI、archive、integration 二进制，三者 SHA-256 复核一致。原测试程序中上述四个用例全部通过。按进程结果汇总 276 通过（含 publication::reopen 子进程 1 项）、0 失败、122 忽略。6 个零执行目标为 CLI main、Web Server lib 和四个 crate 的 Doc-tests。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过，0 失败。「设备 UUID 大小写」默认并发六轮失败及原因未决保持原判，单线程通过仅说明本次对照已恢复。其余业务验证复用相同构建第 18 轮，未执行正式验收。本轮仅交付文档，pnpm check:repo 沿用「来源与记录位置回查」隔离遗留目录方式。
 
 <a id="evidence-qry-04-05"></a>
 
@@ -237,9 +239,9 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 
 <a id="shared-process"></a>
 
-### 20. 2026-12-30 合成宿主启动对照
+#### 2026-12-30 合成宿主启动对照
 
-[第 19 轮](#locator-process)后，在 0e0e66eda467151554d2f0bb197a128548630587 的临时源码副本运行。macOS 26.5.1 arm64，未改系统安全设置。仅副本在 StdioServer 生成进程前至首次 receive 返回计时，保留 15 秒超时、默认并发、原断言、进程锁和回收逻辑。每个样本使用独立临时目录和新进程。固定组在各例目录用符号链接指向同一只读使用的脚本，codex 从各自 HOME 的上级加载本例合成应答，wrapper.sh 沿用原文，仍按本例 HOME 下链接的存续结束。
+[](#locator-process)后，在 0e0e66eda467151554d2f0bb197a128548630587 的临时源码副本运行。macOS 26.5.1 arm64，未改系统安全设置。仅副本在 StdioServer 生成进程前至首次 receive 返回计时，保留 15 秒超时、默认并发、原断言、进程锁和回收逻辑。每个样本使用独立临时目录和新进程。固定组在各例目录用符号链接指向同一只读使用的脚本，codex 从各自 HOME 的上级加载本例合成应答，wrapper.sh 沿用原文，仍按本例 HOME 下链接的存续结束。
 
 在 crates 执行 `cargo test --locked --no-run -p macaron-core --test integration -p macaron-cli --test archive`。archive 和 integration 测试程序 SHA-256 分别为 9faeeb40f96ee1896eeaf598269b0c2b5299659a29ce807abd9cbd084eb0d244、86191cf290e4703065e34e650f24d7bb2c63a4094e21c6b0c97d8959f7d9c0b5。每轮 archive 同进程用 `--exact offline::record_locator listing::snapshot_list_after_skipped_first_backup offline::empty_lists_preserve_count_and_prior_version`，随后 integration 用 `--exact provider::only_owned_process_is_reaped`。
 
@@ -250,38 +252,38 @@ pnpm check:rust、pnpm build:rust、默认并发 pnpm test:rust 均退出 0，27
 | 固定复跑 | 4–13，两条并发日志交错，仍可辨 4、5 | 11、13 | 4 / 0 / 0 |
 | 新建复跑 | 5–995 | 272、9 | 4 / 0 / 0 |
 
-核对本轮路径及路径摘要的 syspolicyd 日志（CST）。新建 codex 一次扫描完成于 14:49:35.010，固定 codex 于 14:49:38.017。固定 wrapper 于 14:49:39.357 排队、14:49:52.276 开扫、14:49:52.467 完成，新建复跑 wrapper 于 14:49:58.400 返回扫描结果。固定组首次接近超时，排队占 12.919 秒。四轮备份、跳过、空列表保护、定位和回收断言结果一致。未复现第 19 轮前的超时，无法归因历史失败或保证固定脚本首启成功。探针和脚本试改不进入交付。
+核对本轮路径及路径摘要的 syspolicyd 日志（CST）。新建 codex 一次扫描完成于 14:49:35.010，固定 codex 于 14:49:38.017。固定 wrapper 于 14:49:39.357 排队、14:49:52.276 开扫、14:49:52.467 完成，新建复跑 wrapper 于 14:49:58.400 返回扫描结果。固定组首次接近超时，排队占 12.919 秒。四轮备份、跳过、空列表保护、定位和回收断言结果一致。未复现「独审第二轮进程与备份补证」前的超时，无法归因历史失败或保证固定脚本首启成功。探针和脚本试改不进入交付。
 
 <a id="shared-history"></a>
 
-### 21. 2026-12-30 同来源共同记录开发验证
+#### 2026-12-30 同来源共同记录开发验证
 
-[QRY-04-05](../../10-requirements/REQ-QUERY.md#qry-04-05) · [TEST-28](../READINESS-QUERY.md#test-28) · [BKP-02-14](../../10-requirements/REQ-BACKUP.md#bkp-02-14)。沿用第 20 轮平台及基线，文档前代码树 90d8394374f5c3f25b378f1d1efae4ac03940e21，pnpm 12.15.0。临时 HOME、CODEX_HOME 和明文 Local 存储，Cargo 从 crates 执行。每次重新生成合成会话和独立目录，用例退出回收。生产新增 112 行，测试新增 136 行。
+[QRY-04-05](../../10-requirements/REQ-QUERY.md#qry-04-05) · [TEST-28](../READINESS-QUERY.md#test-28) · [BKP-02-14](../../10-requirements/REQ-BACKUP.md#bkp-02-14)。沿用第 20 轮平台及基线，文档前代码树 90d8394374f5c3f25b378f1d1efae4ac03940e21，pnpm 12.15.0。临时 HOME、CODEX_HOME 和明文 Local 存储，Cargo 从 crates 执行。每次重新生成合成会话和独立目录，用例退出回收。
 
 基线 thread read 仅有单版定位。先运行 `cargo test --locked -p macaron-cli --test archive offline::common_history -- --exact`，1 失败，比较参数被拒，退出 2。实现后首次同命令 1 通过。新增 `thread read a --snapshot A --compare B`，可重复指定其他同来源版本，复用固定来源授权、整版原文校验和记录下标。共同范围按显示投影前完整记录的连续前缀判定，缺原文证明返回 unknown，缺访问权不返回数据。
 
-#### 独立读回和反例
+##### 独立读回和反例
 
 - [archive 定向用例](../../../crates/macaron-cli/tests/archive/offline.rs)使用合成 stdio 宿主。每版独立执行 backup，断源后用新 CLI 进程以数据集、项目、设备、会话、快照和版本定位，分别查 thread read、turns 和 items。两版第 0 条为 M1，第 1 条为工具记录 M2（echo sample），第 2 条分别为 M3、M4。JSON 和终端仅标两版 [0, 2)，逐版三条内容及下标与轮次 t 对上，存储前后不变。加入首条不同、后续相同的第三版，前缀为 0。首条相同但缺 cwd 原文依据、不同密码遮盖后记录相同、三版中一版被遮盖均只报 unknown，无位置。重复基准版、缺版、错项目或撤权均无 data。
 - [正式配置双版本](../../../crates/macaron-cli/tests/projects/offline.rs)用 LA03_CODEX 指向官方 0.180.0 原生程序，执行 `cargo test --locked -p macaron-cli --test projects offline::two_versions -- --ignored --exact`，1 通过、0 失败。官方 App Server stdio RPC 及回环合成响应生成两版，备份确认后移走源目录，sandbox-exec 禁网、禁止写存储。两版均有遮盖，比较返回 unknown，不存在的版本及撤销许可后的比较均拒绝。此路径未核验未遮盖正例，未执行正式验收、跨设备比较或实际模型交付。
 - 先误将两个过滤词传给 Cargo，参数解析失败，0 测试。修正为 `cargo test --locked -p macaron-cli --test archive -- --exact offline::common_history offline::record_locator`，默认并发与直接执行同一二进制加 `--test-threads=1` 分别 0 通过、2 失败。均在 archive.rs 第 107 行未见备份提示「仅供查询」，未进入共同记录断言。串行耗时 30.08 秒，15:00:32 开始、15:01:02 结束，隔离 TMPDIR 两个脚本路径在 15:00:54.182、15:01:14.689 被 syspolicyd 记录为已不存在，符合首启等待风险。原二进制无首帧探针，不能据此确认失败原因。
 - 将本轮代码差异应用到第 20 轮临时副本，重编 archive（SHA-256 29e72aacc6d58f23b063532556e8cf9457cb963bf47c0f82d928b6e94679d5f9）。同两例默认并发，固定和新建各 2 通过、0 失败，各 10 次首帧均无超时。固定组首对日志交错，其余 3–6 毫秒。新建组 3–3768 毫秒，三个宿主扫描结果时间为 15:01:54.224、15:01:54.472、15:01:59.259。随后原候选 archive（SHA-256 b0c176a3c725368ac7fc5dc41f7ec16fee45c2f2e3792f970e5a49296b997e2d）默认并发原命令复跑 2 通过、0 失败，4.59 秒。保留早先失败，未证明已消除冷启动波动。
 
-#### 回归及限制
+##### 回归及限制
 
-根目录 pnpm check:rust 和 pnpm build:rust 退出 0。按[第 19 轮](#locator-process)运行一次 `RUST_TEST_THREADS=1 pnpm test:rust`，退出 101。中断前 38 通过、2 失败、2 忽略，CLI main 零测试。archive 的 29 项中 27 通过（含本项及 record_locator），search::copy_search_navigation_preserves_control_characters、search::snapshot_search_timeline 同在第 107 行备份提示断言失败。其余未执行目标留给 GitHub CI，未判本地全量通过。
+根目录 pnpm check:rust 和 pnpm build:rust 退出 0。按[](#locator-process)运行一次 `RUST_TEST_THREADS=1 pnpm test:rust`，退出 101。中断前 38 通过、2 失败、2 忽略，CLI main 零测试。archive 的 29 项中 27 通过（含本项及 record_locator），search::copy_search_navigation_preserves_control_characters、search::snapshot_search_timeline 同在第 107 行备份提示断言失败。其余未执行目标留给 GitHub CI，未判本地全量通过。
 
 用原 archive 二进制加 `--exact search::copy_search_navigation_preserves_control_characters search::snapshot_search_timeline` 默认并发复跑，首次 0 通过、2 失败。第 21 轮隔离探针原样执行两例，固定组 2 通过、0 失败（0.52 秒），新建组 0 通过、2 失败（15.02 秒）。两条并发日志交错，均记录首帧 Timeout 和 15005 毫秒。15:04:39.757 超时后，syspolicyd 于 15:04:42.417、15:04:42.418 分别记录两例脚本已不存在。15:04:52 原候选同参数复跑 2 通过、0 失败（2.86 秒）。该对照确认新建组有首帧超时，不能把未插桩的每次失败都归为同一原因。
 
-`cargo test --locked -p macaron-core --test backup access::` 4 通过、1 忽略，`cargo test --locked -p macaron-cli --test args` 6 通过，根目录 `pnpm test:extended --precommit` 单独执行忽略的 100 条分页和许可复核专项，1 通过，三项均 0 失败。pnpm check:repo 首次提示「请登记模块 packages/macaron-app」，沿用第 15 轮方式临时改名隔离仅含忽略产物的目录，退出恢复。
+`cargo test --locked -p macaron-core --test backup access::` 4 通过、1 忽略，`cargo test --locked -p macaron-cli --test args` 6 通过，根目录 `pnpm test:extended --precommit` 单独执行忽略的 100 条分页和许可复核专项，1 通过，三项均 0 失败。pnpm check:repo 首次提示「请登记模块 packages/macaron-app」，沿用「来源与记录位置回查」方式临时改名隔离仅含忽略产物的目录，退出恢复。
 
 <a id="comparison-delivery"></a>
 
-### 22. 2026-12-30 独审 1 返修，比较响应逐版交付
+#### 2026-12-30 比较响应逐版交付
 
-[QRY-04-05](../../10-requirements/REQ-QUERY.md#qry-04-05) · [TEST-28](../READINESS-QUERY.md#test-28) · [第 21 轮](#shared-history)。独审 P2 成立。bf17f855096b5d8e575bb9363ef257885af9a3a8 的单版回查只验证了位置，比较响应本身漏掉其余版本。[共同历史要求](../../10-requirements/REQ-QUERY.md#qry-04-05)还要求分别保留后续记录。现由 Core 校验同一组原文后逐版生成显示内容，响应和终端按请求顺序保留全部获准记录，不再只显示基准版。
+[QRY-04-05](../../10-requirements/REQ-QUERY.md#qry-04-05) · [TEST-28](../READINESS-QUERY.md#test-28) · [](#shared-history)。独审 P2 成立。bf17f855096b5d8e575bb9363ef257885af9a3a8 的单版回查只验证了位置，比较响应本身漏掉其余版本。[共同历史要求](../../10-requirements/REQ-QUERY.md#qry-04-05)还要求分别保留后续记录。现由 Core 校验同一组原文后逐版生成显示内容，响应和终端按请求顺序保留全部获准记录，不再只显示基准版。
 
-#### 版本、隔离和结果
+##### 版本、隔离和结果
 
 macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef70ab132d5b099525，CLI SHA-256 1ba30b3068917f5875b0a312a06f6d838fcd8dbbdabc74ad859a1a51a80d67b1。相对 0e0e66e 生产新增 192 行，测试新增 220 行。临时 HOME、CODEX_HOME、合成会话和独立存储。以下时间为 CST，Rust 全程 RUST_TEST_THREADS=1，同线逐组执行，Cargo 从 crates 运行。
 
@@ -291,7 +293,7 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 - 15:13:33–15:13:58 [正式配置双版本](../../../crates/macaron-cli/tests/projects/offline.rs)沿用第 21 轮官方 0.180.0 和隔离条件，执行 `cargo test --locked -p macaron-cli --test projects offline::two_versions -- --ignored --exact`，1 通过、0 失败。断源后同一比较响应标 unknown，JSON 与终端旧版和新版均有 QRY_ONE，只有新版包含 QRY_TWO，撤权拒绝。未执行正式验收和模型交付。
 - 根目录 pnpm check:rust（15:13:58–15:14:10）、pnpm build:rust（15:14:10–15:14:13）、`RUST_TEST_THREADS=1 pnpm test:rust`（15:14:13–15:19:40，327 秒）均退出 0。回归按进程汇总 277 通过、0 失败、122 忽略，含 publication::reopen 子进程，archive 29 通过，提交前专项另 1 通过。CLI main、Web Server lib、四个 Doc-tests 零执行。产品未插桩，原用例宿主启动总数、首帧及超时次数不可观测。无同版并发基线。pnpm check:repo 延用第 21 轮遗留目录隔离方式。
 
-#### 两个搜索用例的隔离启动对照
+##### 两个搜索用例的隔离启动对照
 
 仅临时副本复用 [search](../../../crates/macaron-cli/tests/archive/search.rs) 的 copy_search_navigation_preserves_control_characters 和 snapshot_search_timeline 原断言，依次简称复制和时间线。沿用上述 CLI，生产代码、进程回收和 15 秒超时不变。在 crates 用 rustc --edition=2021 编译一次固定 Rust 宿主（15:25:30–15:25:31），再用 rustc --test 编译临时 archive 测试程序（15:25:41–15:25:45），执行时用 --test-threads=1 --exact 逐例启动。每次独立 TMPDIR、HOME、CODEX_HOME、存储与进程。Rust 组只共享可执行文件，各自读取本例方法及响应序列，检查请求顺序并逐帧输出。脚本组逐例生成。两组在首个响应写出后创建本例时间标记，用例读取后移除，结束核对八个样本目录均空。
 
@@ -303,3 +305,47 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 | 15:26:35–15:26:36 | 新建脚本复跑 | 280.8 / 289.7 | 0 / 2 | 0 / 2 |
 
 首次至结束约 6 秒，未重试。计时从备份 CLI 调用前到首帧标记，包含 CLI 开销，未测接收时刻。固定 Rust 仅首例为冷启。syspolicyd 的 XProtect 返回时间分别为固定程序 15:26:33.541、四份脚本 15:26:31.293、32.347、35.873、36.487。复制和时间线的输入序列摘要各自一致，八次备份均退出 0，原检索、定位和复制断言一致。第 20、21 轮固定脚本对照版本、并发及计时方式不同，仅供参考。未复现超时，不推断长期改善。探针不入仓。
+
+<a id="evidence-qry-04-06"></a>
+
+## QRY-04-06 集合交付完整
+
+逐版核对同一来源返回的集合，不包含跨项目集合。见[同来源多版逐条对照，未覆盖跨项目](#comparison-delivery)。
+
+<a id="evidence-qry-04-07"></a>
+
+## QRY-04-07 隔离历史指令
+
+[Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[cross_project::archived_sources](../../../crates/macaron-cli/tests/query/cross_project.rs)先运行 command_probe 确认能写入标记，再清除标记。将探针文本与 CROSS_ONE 放入历史，CLI 和 RPC 检索后均无标记。未监测无关文件的打开动作或模型外部工具。
+
+<a id="evidence-qry-04-10"></a>
+
+## QRY-04-10 阻断旧续页
+
+见[撤权对照](QRY-03-VERIFICATION.md#双项目断源与撤权-2026-12-28)。
+
+<a id="evidence-qry-04-11"></a>
+
+## QRY-04-11 隔离未授权项目
+
+见[重授后仅获准项目可见](SEL-03-VERIFICATION.md#sel-03-08-b1)。
+
+<a id="evidence-qry-04-15"></a>
+
+## QRY-04-15 跨版本附件隔离
+
+[数据 RPC](../../../crates/macaron-app-server/src/local/data.rs) 的 Items 使用 Page 接收项目、快照、线程、轮次及分页参数，经 [read_page](../../../crates/macaron-core/src/query/offline/mod.rs) 固定版本，再由 [history::page](../../../crates/macaron-core/src/query/mod.rs) 返回该页资源元数据。Page 拒绝未知字段，没有独立模型附件授权引用的入参。参数拒绝不能证明按版本核对了已签发的附件许可。
+
+[cross_project::both_devices](../../../crates/macaron-cli/tests/query/cross_project.rs) 对照不同版本图片摘要，正确位置未混入另一摘要。未实现将已获准引用带到另一版本时在模型序列化前拒绝交付的路径。
+
+[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
+
+<a id="evidence-qry-04-16"></a>
+
+## QRY-04-16 集合交付不全
+
+CLI search 与 [数据 RPC 的 thread/search](../../../crates/macaron-app-server/src/local/data.rs) 经[离线查询](../../../crates/macaron-core/src/query/offline/query.rs)复核选定来源。无法核实发布记录时按授权返回范围不完整错误，未生成模型工具交付回执。
+
+[cross_project::both_devices](../../../crates/macaron-cli/tests/query/cross_project.rs) 缺少指定引用时 CLI 退出 1、无 data，RPC 只返回 success=false 与相同错误。单独查询健康来源仍可读。此处发生在交付之前，未实现中途失败后区分已交付、未交付与未知范围，也未验证失权后隐藏标识和数量。
+
+[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
