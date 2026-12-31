@@ -492,7 +492,11 @@ fn verify_with_adjacent_reuse() {
     let rows = manifests(&m, &initial);
     let old = rows.iter().find(|r| r["sync_id"] == x).unwrap();
     let other = rows.iter().find(|r| r["sync_id"] == "default").unwrap();
-    m.confirm(&["backup", "--redaction", "original"], "original");
+    let original = m.confirm(&["backup", "--redaction", "original"], "original");
+    let pair = manifests(&m, &original)
+        .into_iter()
+        .find(|r| r["sync_id"] == "default")
+        .unwrap();
     turn(&mut s, 7, &ordinary, "ONLY_OTHER");
     let mixed = m.confirm(&mask, "mask");
     let head = current(&m);
@@ -501,32 +505,42 @@ fn verify_with_adjacent_reuse() {
         other["snapshot"]
     );
     let latest = manifests(&m, &mixed).remove(0);
-    m.confirm(
-        &["backup", "--project", &x, "--offline-read", "grant"],
-        "grant",
-    );
-    let id = text(&old["snapshot"]);
-    let args = ["verify", "--snapshot", id];
-    let good = m.run(&args, 0);
-    assert_eq!(good["data"]["snapshotId"], id);
-    assert_eq!(good["data"]["complete"], true);
-    let intact = files(&m.store);
-    for row in [other, &latest] {
-        let (path, raw) = intact
-            .iter()
-            .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|r| r == *row))
-            .unwrap();
-        fs::write(path, b"broken").unwrap();
-        let before = files(&m.store);
-        m.run(&["thread", "read", text(&ordinary), "--snapshot", id], 1);
-        if row == other {
+    turn(&mut s, 8, &free, "NEW_DEFAULT");
+    let next = m.confirm(&mask, "mask");
+    let newest = manifests(&m, &next).remove(0);
+    assert_eq!(newest["sync_id"], "default");
+    for (target, thread, unrelated, tip) in [
+        (old, &ordinary, other, &latest),
+        (other, &free, &pair, &newest),
+    ] {
+        let project = text(&target["sync_id"]);
+        m.confirm(
+            &["backup", "--project", project, "--offline-read", "grant"],
+            "grant",
+        );
+        let id = text(&target["snapshot"]);
+        let args = ["verify", "--snapshot", id];
+        let good = m.run(&args, 0);
+        assert_eq!(good["data"]["snapshotId"], id);
+        assert_eq!(good["data"]["complete"], true);
+        let intact = files(&m.store);
+        for row in [unrelated, tip] {
+            let (path, raw) = intact
+                .iter()
+                .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|r| r == *row))
+                .unwrap();
+            fs::write(path, b"broken").unwrap();
+            let before = files(&m.store);
+            m.run(&["thread", "read", text(thread), "--snapshot", id], 1);
+            if row == unrelated {
+                assert_eq!(m.run(&args, 0), good);
+            } else {
+                assert!(m.run(&args, 1).get("data").is_none());
+            }
+            assert_eq!(files(&m.store), before);
+            fs::write(path, raw).unwrap();
             assert_eq!(m.run(&args, 0), good);
-        } else {
-            assert!(m.run(&args, 1).get("data").is_none());
+            assert_eq!(files(&m.store), intact);
         }
-        assert_eq!(files(&m.store), before);
-        fs::write(path, raw).unwrap();
-        assert_eq!(m.run(&args, 0), good);
-        assert_eq!(files(&m.store), intact);
     }
 }

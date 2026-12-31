@@ -229,7 +229,7 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 #### 版本与验证条件
 
-- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，十一个 Rust 文件的 git diff d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28 HEAD -- crates 输出 SHA-256 为 365e5bd72c28c9a319c24f4ac8e4b31646af8e4b171f49f5eab1b1302090191a。生产新增 217 行，删除 10 行，测试新增 360 行，删除 7 行。
+- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，十一个 Rust 文件的 git diff d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28 HEAD -- crates 输出 SHA-256 为 1d52a47fb40b247b9b9c1c867edc11462397fe12cbb96512065b18b00cb55249。生产新增 217 行，删除 10 行，测试新增 374 行，删除 7 行。
 - 临时 CODEX_HOME、合成会话与独立存储。于 crates/ 运行以下 cargo test -p macaron 参数，后六条将 LA03_CODEX 指向官方原生程序。各 1 通过，0 失败，0 忽略。
   - --test archive verify_pinned_snapshot_without_restore
   - --test projects offline::two_versions -- --ignored --exact
@@ -250,6 +250,7 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 | 设备目录隔离与唯一归属 | CLI | 无关设备坏目录不阻断唯一可验证版本，拒绝无归属或多归属版本 | macOS 隔离设备身份 A、B 均授权，保留 B 引用并破坏目录对象。0e5ccd6 两次在校验 A 时退出 1。修复后 A 的 ID、摘要与完整回执均与注入前一致，B 退出 1 且无 data。普通固定阅读 A 成功，全源检索拒绝。补回后 B 回执一致，撤权后 B 拒绝、A 仍通过。授权 C 发布与 A 同 ID 的版本，Verify 拒绝且无 data。故障、补回、冲突三处均比对仓库文件字节不变 | 通过 | [设备隔离](../../../crates/macaron/tests/query/cross_project/device_access.rs) |
 | 批次对象隔离 | CLI | 保留所选版本的发布证明校验 | 7b900c2 下仅损坏本机批次对象，另一授权设备的版本退出 1，同机早于该批次的旧版也在独立反例中退出 1。修复后两个对照均返回与故障前相同的完整回执，本批次发布的目标退出 1 且无 data。补回后原回执一致，故障前后及补回后分别核实仓库字节不变 | 通过 | [跨设备](../../../crates/macaron/tests/query/cross_project/device_access.rs) · [同设备](../../../crates/macaron/tests/project/selection.rs) |
 | 相邻表示复用 | CLI | 无关历史清单损坏不影响目标旧版，目标归属不明拒绝 | 先发布 mask 再发布 original，仅更新具名项目，下一批复用 Default 的 mask。2102ba1 下损坏 Default 旧清单使具名项目旧版退出 1。修复后返回与完好时相同的完整回执。单独损坏具名项目最新清单则退出 1 且无 data。两次普通阅读均拒绝，分别补回后复验成功，各次仓库路径和字节不变 | 通过 | [相邻表示对照](../../../crates/macaron/tests/project/selection.rs) |
+| 后续批次复用所选版本 | CLI | 已过时的相邻原文版不影响旧遮盖版，缺最新归属证据则拒绝 | 在前述复用后再更新 Default，生成新遮盖版 N。11195c9 下仅损坏 Default 旧原文清单 O，校验其旧遮盖版 M 退出 1。修复后返回 M 原完整回执。仅损坏 N 则拒绝且无 data。两种情况下普通阅读仍拒绝，每次核对仓库字节不变，分别补回后回执一致 | 通过 | [复用与最新归属](../../../crates/macaron/tests/project/selection.rs) |
 | 授权和分派 | CLI | 只读且撤权后拒绝，独立包行为不变 | 正式配置依次选旧、新、旧，版本和线程吻合，仓库不变。撤权后退出 1 且无结果。verify --source 通过完好包并拒绝损坏包 | 通过 | [授权](../../../crates/macaron/tests/projects/offline.rs) · [独立包](../../../crates/macaron/tests/backup/package.rs) |
 
 首轮静态自审 fdd6ce6 指出通用错误无法表达已授权版本的失败结论，缺共享图片和清单证据。本轮已补回执和断言并复验。独立包用例复验时在 sync --thread 预期 2 实得 126，单独原命令复跑 1 通过，原因未定位。跨项目和跨设备修复后分别重跑通过。批次反例初版两端重复配置后无法取得备份确认，未进入故障断言，改用正式 CLI 批次与独立合成设备发布的对照版本。Verify 继续校验目录内所有批次记录、发布指定版本的外部批次对象、可读清单间的归属冲突、目标项目最新清单与指定版本，未放宽普通查询。

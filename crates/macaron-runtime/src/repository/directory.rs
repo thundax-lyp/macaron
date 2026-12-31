@@ -311,10 +311,10 @@ fn check_bytes(
                 if *n < 2 || c.versions[n - 2].snapshot != *snapshot {
                     return Err(Error::Invalid);
                 }
-                // The directory must prove adjacency even when neither
-                // representation supplies content for the selected snapshot.
-                if matches!(check,Check::Verify(target) if target != snapshot && target != c.versions[n-1].snapshot)
-                {
+                // Reuse never publishes a version. Verify checks the sealed
+                // adjacency above, the actual publishing batch below and
+                // current ownership independently of this later reuse.
+                if matches!(check, Check::Verify(_)) {
                     continue;
                 }
                 let scope = c.scope(dataset, device);
