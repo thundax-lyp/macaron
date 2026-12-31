@@ -143,6 +143,60 @@ impl<'a> Published<'a> {
         self.allowed = Some(versions);
         self
     }
+
+    /// Only the requested publication may supply members. Keep the same
+    /// authorization and device reference through the last object read.
+    pub fn verify(
+        &self,
+        id: &str,
+        project: Option<&str>,
+        thread: Option<&str>,
+    ) -> Option<Vec<serde_json::Value>> {
+        if !(self.current)() || project.is_some_and(|p| p != self.scope.sync_id) {
+            return None;
+        }
+        let name = super::reference(self.scope.dataset, self.scope.device);
+        let head = self.store.read_ref(&name).ok()?;
+        let catalog = catalog_at(self.store, &self.scope, &head).ok()?;
+        let mut matches = catalog.versions.iter().filter(|v| v.snapshot == id);
+        let v = matches.next()?;
+        if matches.next().is_some()
+            || self
+                .allowed
+                .is_some_and(|pins| !pins.iter().any(|(p, _)| p == v))
+        {
+            return None;
+        }
+        let snapshot = load(self.store, &self.scope, v).ok()?;
+        if thread.is_none() && snapshot.skipped != 0 {
+            return None;
+        }
+        let mut results = Vec::new();
+        for member in snapshot
+            .members
+            .iter()
+            .filter(|m| thread.is_none_or(|t| t == m.thread))
+        {
+            self.check(&member.thread).ok()?;
+            let copy = super::verification::reopen_member(self.store, v, member)?;
+            if !copy.degraded().is_empty()
+                || copy.query().is_empty()
+                || (!self.images.contains(&member.thread.as_str())
+                    && copy.query().iter().any(|r| !r.assets.is_empty()))
+            {
+                return None;
+            }
+            let bytes = serde_json::to_vec(copy.query()).ok()?;
+            results.push(serde_json::json!({
+                "threadId":member.thread,"records":copy.query().len(),
+                "bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes)),
+                "success":true
+            }));
+        }
+        (!results.is_empty() && self.store.read_ref(&name).ok()? == head && (self.current)())
+            .then_some(results)
+    }
+
     fn check(&self, thread: &str) -> Result<(), Access> {
         if (self.current)() && self.scope.threads.contains(&thread) {
             Ok(())

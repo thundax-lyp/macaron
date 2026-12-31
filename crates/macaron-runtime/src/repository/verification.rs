@@ -19,13 +19,19 @@ pub(crate) fn verify_members(
     let mut total = 0usize;
     for member in members {
         // Business comparison omits root redactions. The receipt includes them.
-        let copy =
-            crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot))
-                .ok()?;
+        let copy = reopen_member(store, v, member)?;
         let query_only = copy.masked_count() > 0;
         visit(member, copy.masked_count());
         restricted += usize::from(query_only);
         total = total.checked_add(copy.masked_count())?;
     }
     Some((total, restricted))
+}
+
+pub(super) fn reopen_member(
+    store: &dyn ObjectStore,
+    v: &VersionRef,
+    member: &Member,
+) -> Option<crate::redaction::Opened> {
+    crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot)).ok()
 }

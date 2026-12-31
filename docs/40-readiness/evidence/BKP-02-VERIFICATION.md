@@ -221,7 +221,31 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 ## BKP-02-10 独立校验
 
-核对固定摘要、解码重编码及损坏报告，限 Core 对照，未覆盖仓库选版 Verify。
+[需求断言](../../10-requirements/REQ-BACKUP.md#bkp-02-10) · [TEST-35](../READINESS-BACKUP.md#test-35)
+
+### 仓库选版开发验证 2026-12-31
+
+根目录 pnpm 12.15.0 执行 check:rust、build:rust、test:rust 和 check:repo 均退出 0。Rust 默认汇总 299 通过、0 失败、173 忽略，8 组零测试。另有提交前搜索授权专项 1 通过。消息索引缺失或损坏时，[降级阅读对照](../../../crates/macaron/tests/archive.rs)要求 Verify 退出 1。
+
+#### 版本与验证条件
+
+- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，七个 Rust 文件的 git diff -- crates 输出 SHA-256 为 8863b9ca791de36dc49dede08056a847cb4a50c9045322f89680c1a4bf7f417d。生产新增 89 行，删除 3 行，测试新增 98 行。
+- 临时 CODEX_HOME、合成会话与独立存储。于 crates/ 运行以下 cargo test -p macaron 参数，后两条将 LA03_CODEX 指向官方原生程序。各 1 通过，0 失败，0 忽略。
+  - --test archive verify_pinned_snapshot_without_restore
+  - --test projects offline::two_versions -- --ignored --exact
+  - --test projects single::single_pack_versions -- --ignored --exact
+
+#### 验证结果
+
+| 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| 旧版完整 | CLI | 不恢复即可验证选版 | 发布新版前留存旧版完好段。移除合成宿主，独立解析 3 条记录并核对序号、原段字节、阅读顺序。verify --snapshot 返回旧版 ID，重建记录数组的 JSON 字节数与 SHA-256 均吻合。项目和单线程限定成功，错选失败 | 通过 | [固定版本对照](../../../crates/macaron/tests/archive/offline.rs) |
+| 单项损坏 | CLI | 旧版失败且新版仍完整 | 分别同长改字节、截尾、交换首末行、删除旧段，旧版退出 1，新版退出 0。补回后原回执一致。每次 Verify 前后隔离目录内文件路径及字节相同，覆盖仓库和合成线程 | 通过 | [故障注入](../../../crates/macaron/tests/archive/offline.rs) |
+| 授权和分派 | CLI | 只读且撤权后拒绝，独立包行为不变 | 正式配置依次选旧、新、旧，版本和线程吻合，仓库不变。撤权后退出 1 且无结果。verify --source 通过完好包并拒绝损坏包 | 通过 | [授权](../../../crates/macaron/tests/projects/offline.rs) · [独立包](../../../crates/macaron/tests/backup/package.rs) |
+
+初次直接比较阅读输出与归档字节失败。阅读会隐藏命令路径，改用完好段作为完整字节对照，阅读仅核对顺序。限当前授权视图，未执行本项正式验收，不据此判定恢复资格、其他平台或相邻损坏定位需求。
+
+以下 F03 限 Core 对照，保留历史证据。
 
 ### F03 2026-12-24
 

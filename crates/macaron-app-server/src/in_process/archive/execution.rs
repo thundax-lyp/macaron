@@ -10,11 +10,14 @@ pub(super) fn execute(
         req.command,
         "backup" | "project archive" | "project unarchive"
     );
+    let verify = req.command == "verify";
     let list = matches!(req.command, "snapshot list" | "thread list");
     for (name, values) in &req.options {
         match *name {
             "json" | "non-interactive" => (),
             "confirm" | "offline-read" | "allow-image" | "dry-run" if publish => (),
+            "project" | "thread" | "snapshot" if verify && values.len() == 1 => (),
+            _ if verify => return None,
             "project" | "limit" | "cursor" | "title" | "since" | "until" if list => (),
             "dataset" | "project" | "from"
                 if matches!(req.command, "thread read" | "thread turns" | "thread items")
@@ -94,6 +97,14 @@ pub(super) fn execute(
             }
             return Some(value);
         }
+        if verify {
+            return macaron_runtime::query::offline::fixed(
+                platform,
+                &dir,
+                &history::query(req),
+                |view, _, _, _| verify_report(req, view),
+            );
+        }
         if !list {
             return macaron_runtime::query::offline::fixed(
                 platform,
@@ -144,6 +155,7 @@ pub(super) fn execute(
             return None;
         }
     } else if (!list
+        && !verify
         && req.command != "thread search"
         && !threads.contains(req.positional.first()?))
         || (req.command != "snapshot list" && req.options.get("snapshot")?.len() != 1)
@@ -241,6 +253,9 @@ pub(super) fn execute(
     let scope = bound();
     if !publish {
         let view = Published::new(&store, scope, &images, &current);
+        if verify {
+            return verify_report(req, &view);
+        }
         let report = render(req, &view, &c, device.source().id(), None)?;
         return current().then_some(report);
     }
@@ -337,4 +352,14 @@ pub(super) fn execute(
         report["error"] = json!("有会话未备份，请检查授权、历史完整性和媒体支持。");
     }
     Some(report)
+}
+
+fn verify_report(req: &Request, view: &Published<'_>) -> Option<Value> {
+    let snapshot = req.options.get("snapshot")?[0];
+    let thread = req.options.get("thread").map(|v| v[0]);
+    let project = req.options.get("project").map(|v| v[0]);
+    let results = view.verify(snapshot, project, thread)?;
+    Some(
+        json!({"success":true,"data":{"scope":if thread.is_some(){"thread"}else{"snapshot"},"snapshotId":snapshot,"complete":true,"checks":results.len()},"results":results}),
+    )
 }
