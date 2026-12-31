@@ -188,6 +188,8 @@ pub fn run<T>(
     let report = execute(req, &mut guard, decide, warn).ok_or(
         if req.command.ends_with(" list") && req.options.contains_key("cursor") {
             "游标失效或列表不可读，请核对授权与查询条件并从首页重试。"
+        } else if req.command == "verify" {
+            "影响范围未知，请核对授权、来源及指定版本完整性。"
         } else if req.command == "backup" {
             "备份未完成，请核对本机项目范围、授权、归属与历史完整性。结果不明时先核对仓库。"
         } else {

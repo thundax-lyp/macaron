@@ -380,7 +380,28 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 ## BKP-02-15 定位损坏
 
-缺段、段长和摘要异常可定位到段，缺资源可定位到记录和槽位。未覆盖仓库选版诊断。见[共用对照](#evidence-bkp-02-10)。
+[需求断言](../../10-requirements/REQ-BACKUP.md#bkp-02-15) · [分册状态](../READINESS-BACKUP.md#bkp-02-15) · [TEST-35](../READINESS-BACKUP.md#test-35)
+
+### 仓库损坏定位开发验证 2026-12-31
+
+#### 验证条件
+
+- macOS arm64，Local，pnpm 12.15.0，Rust 1.99.1。基线 ab965c77ecb5a8b0740f36d347b03ef830028e65，`git diff ab965c77ecb5a8b0740f36d347b03ef830028e65 HEAD -- crates | shasum -a 256` 为 223f7c25535bf4fd4c93d23d00a97a3192c6acec68f893bfa8734054ff6ab318。生产 +173/-38，测试 +149/-3。
+- 临时 CODEX_HOME、独立目录及合成 RPC 会话。先发布 a、b、c，移除宿主，从格式 2 索引按摘要读取段并解析首条记录，独立确认 a、b 引用同一图片，c 无附件。以 `macaron verify --snapshot <id> --json` 检查。每次调用前后对照目录内文件路径与字节。
+- 在 crates/ 运行 `cargo test --locked -p macaron --test archive damage::`，5 项通过。按[仓库选版命令](#evidence-bkp-02-10)逐条加 `--locked` 复跑 8 项，LA03_CODEX 指向 Codex 0.180.0 原生程序。8 项通过，两组均 0 失败、0 忽略。早期两次构建重叠时 4 项在启动 CLI 时报 `Malformed Mach-o file`，后续串行复跑通过。
+- 根目录 pnpm check:rust、build:rust、test:rust、check:repo 均退出 0。Rust 工作区 300 通过、0 失败、179 忽略，8 组零测试。另有提交前搜索授权专项 1 项通过。
+
+#### 验证结果
+
+| 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| 删除共享图片 | CLI | 只列可信引用 | 退出 1，data.impact.issues 两条 dependency，摘要和 a、b 与预置表逐项一致，unknown=false。限定 b 只报 b，限定 c 退出 0。补回图片后完整回执与故障前相同 | 通过 | [引用对照](../../../crates/macaron/tests/archive/damage.rs) |
+| 正文、历史索引与回执 | CLI | 只报受损分支，子引用未知 | 分别破坏 a 的段、历史索引、回执，依次只报 a 的 body、historyIndex、receipt 和对应摘要，unknown=true。共享图片缺失时再损坏 a 段，仍报告 b 的依赖，未推断 a 的依赖。逐项还原后重验与对应初态一致 | 通过 | [组合与单损](../../../crates/macaron/tests/archive/damage.rs) |
+| 消息索引 | CLI | 不误报正文丢失 | 单损仅报 a 的 messageIndex，unknown=false，补回后重验一致。另测删除和截短，降级阅读仍可读回原答复 | 通过 | [单损与补回](../../../crates/macaron/tests/archive/damage.rs)及[降级对照](../../../crates/macaron/tests/archive.rs) |
+| 坏清单和授权拒绝 | CLI | 不泄露成员或存在性 | 破坏清单后整版及指定 a 均退出 1，仅提示影响范围未知，无 data，响应与错选项目、会话授权不全、缺图许可一致。还原后回执一致 | 通过 | [拒绝对照](../../../crates/macaron/tests/archive/damage.rs) |
+| 选版回归 | CLI | 只读并保留隔离 | 旧版、合法零成员、跨项目、设备归属和批次对照均保持原断言 | 通过 | [八项对照](#evidence-bkp-02-10) |
+
+仅判定 macOS Local 仓库选版开发验证。未做跨平台、其他存储或正式验收。格式 1 的记录和槽位校验见[共用对照](#evidence-bkp-02-10)。
 
 ### LA09 必需段独立故障 2026-12-25
 

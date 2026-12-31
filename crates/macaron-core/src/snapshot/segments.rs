@@ -1,7 +1,7 @@
 //! Full histories only. Caller pins the index digest and scope in trusted metadata.
 //! No parent links (even acyclic ones), implicit prefixes or directory discovery.
 use crate::{
-    objects::{decode, ObjectRef, Record, Segment},
+    objects::{self, decode, Object, ObjectRef, Problem, Record, Segment},
     storage::ObjectStore,
     versions::{ENCODING, FORMAT},
 };
@@ -269,6 +269,17 @@ pub fn read(
     root: &ObjectRef,
     expected: &Source,
 ) -> Result<History, Fault> {
+    read_reporting(store, root, expected, |_, _, _| false)
+}
+
+/// Returning true permits inspecting independent parts after a fault.
+/// Never return a partial history as readable.
+pub fn read_reporting(
+    store: &dyn ObjectStore,
+    root: &ObjectRef,
+    expected: &Source,
+    mut issue: impl FnMut(Object, &ObjectRef, Problem) -> bool,
+) -> Result<History, Fault> {
     let bytes = checked(store, root).ok_or(Fault::Index)?;
     let index: Index = decode(&bytes).map_err(|_| Fault::Index)?;
     if (index.format, index.encoding) != (FORMAT, ENCODING) {
@@ -282,31 +293,69 @@ pub fn read(
     }
     let mut records = Vec::new();
     let mut degraded = Vec::new();
+    let mut next = 0;
+    let mut failure = None;
     for (i, p) in index.parts.iter().enumerate() {
-        if p.first != records.len() as u64 || p.count == 0 {
+        if p.first != next || p.count == 0 {
             return Err(Fault::Range(i));
         }
-        let data = checked(store, &p.segment).ok_or(Fault::Segment(i))?;
-        let body = data.strip_suffix(b"\n").ok_or(Fault::Segment(i))?;
+        next = next
+            .checked_add(p.count)
+            .filter(|end| *end <= index.records)
+            .ok_or(Fault::Range(i))?;
+        let data = match objects::read(store, &p.segment) {
+            Ok(data) => data,
+            Err(problem) => {
+                if !issue(Object::Segment(i), &p.segment, problem) {
+                    return Err(Fault::Segment(i));
+                }
+                failure.get_or_insert(Fault::Segment(i));
+                continue;
+            }
+        };
+        let begin = records.len();
+        let body = data.strip_suffix(b"\n").ok_or_else(|| {
+            issue(Object::Segment(i), &p.segment, Problem::Encoding);
+            Fault::Segment(i)
+        })?;
         for bytes in body.split(|b| *b == b'\n') {
-            let n = records.len() as u64;
-            let r = parse(bytes, n)?;
-            assets(store, &r, n)?;
+            let n = p
+                .first
+                .checked_add((records.len() - begin) as u64)
+                .ok_or(Fault::Range(i))?;
+            let r = parse(bytes, n).inspect_err(|_| {
+                issue(Object::Segment(i), &p.segment, Problem::Structure);
+            })?;
+            for (slot, a) in r.assets.iter().enumerate() {
+                if let Err(problem) = objects::read(store, &a.blob) {
+                    if !issue(Object::Asset { record: n, slot }, &a.blob, problem) {
+                        return Err(Fault::Asset(n, slot));
+                    }
+                    failure.get_or_insert(Fault::Asset(n, slot));
+                }
+            }
             records.push(r);
         }
-        if records.len() as u64 - p.first != p.count {
+        if (records.len() - begin) as u64 != p.count {
             return Err(Fault::Range(i));
         }
-        let projection = project(&expected.thread, &records[p.first as usize..]);
-        if !projection.complete
-            || p.messages != projection.descriptor(&p.segment)
-            || checked(store, &ObjectRef::seal(&projection.bytes)).is_none()
-        {
-            degraded.push(i)
+        let projection = project(&expected.thread, &records[begin..]);
+        let reference = ObjectRef::seal(&projection.bytes);
+        let problem = if !projection.complete || p.messages != projection.descriptor(&p.segment) {
+            Some(Problem::Structure)
+        } else {
+            objects::read(store, &reference).err()
+        };
+        if let Some(problem) = problem {
+            issue(Object::Messages(i), &reference, problem);
+            degraded.push(i);
         }
     }
-    if records.len() as u64 != index.records {
+    if next != index.records {
         return Err(Fault::Index);
+    }
+    if let Some(fault) = failure {
+        return Err(fault);
     }
     Ok(History { records, degraded })
 }
