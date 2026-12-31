@@ -1328,10 +1328,9 @@ fn same_version(sync: bool, scenario: Scenario) {
                 .map(|b| format!("{b:02x}"))
                 .concat();
             let blocker = config(&a).join(format!("primary-{key}.scope"));
-            fs::write(&blocker, b"{}").unwrap();
-            mode(&blocker, 0o600);
-            let original = answer(&r, 0, text(&option["value"]));
-            let failed = apply(&original, 1);
+            fs::create_dir(&blocker).unwrap();
+            let first_token = answer(&r, 0, text(&option["value"]));
+            let failed = apply(&first_token, 1);
             assert!(
                 fs::read_dir(config(&a))
                     .unwrap()
@@ -1339,7 +1338,30 @@ fn same_version(sync: bool, scenario: Scenario) {
                     .any(|e| e.path().extension().is_some_and(|x| x == "intent")),
                 "{failed}"
             );
-            fs::remove_file(&blocker).unwrap();
+            no_write();
+            let unchanged = a.run(&cmd, 1);
+            assert_ne!(unchanged["confirmations"][0]["subject"], "primary");
+            let resume = answer(&unchanged, 0, "restore");
+            fs::write(&path, &alternate.1).unwrap();
+            apply(&resume, 1);
+            apply(&first_token, 1);
+            no_write();
+            let changed = a.run(&cmd, 1);
+            assert_eq!(
+                changed["confirmations"][0]["subject"], "primary",
+                "{changed}"
+            );
+            let chosen = changed["confirmations"][0]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[picked])
+                .unwrap();
+            apply(&answer(&changed, 0, text(&chosen["value"])), 1);
+            no_write();
+            fs::remove_dir(&blocker).unwrap();
+            fs::write(&blocker, b"{").unwrap();
+            mode(&blocker, 0o600);
             no_write();
             let retry = a.run(&cmd, 1);
             assert_eq!(
@@ -1415,7 +1437,12 @@ fn same_version(sync: bool, scenario: Scenario) {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        while record("scope").is_none() {
+        while record("scope").is_none_or(|p| {
+            !p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("restore-")
+        }) {
             assert!(child.try_wait().unwrap().is_none());
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -1423,7 +1450,15 @@ fn same_version(sync: bool, scenario: Scenario) {
         fs::create_dir(&path).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(1));
         fs::remove_dir(path).unwrap();
-        let stage = record("stage").unwrap();
+        let stage = fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.extension().is_some_and(|x| x == "stage")
+                    && p.with_extension("").with_extension("") == primary()
+            })
+            .unwrap();
         let staged: Value = serde_json::from_slice(&fs::read(&stage).unwrap()).unwrap();
         assert_eq!(
             staged["target"],

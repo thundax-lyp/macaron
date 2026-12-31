@@ -123,6 +123,8 @@ pub struct Files {
     pub owner_field: fn(meta: &Metadata) -> u32,
     pub resource_stamp: fn(path: &Path, m: &Metadata) -> Option<Value>,
     pub rename_exclusive: fn(from: &Path, to: &Path) -> io::Result<()>,
+    #[cfg(unix)]
+    pub create_child: fn(&File, &Path) -> io::Result<()>,
     pub create_dir: fn(path: &Path) -> io::Result<()>,
     pub create_file: fn(path: &Path) -> io::Result<File>,
     pub effective_uid: fn() -> u32,

@@ -53,6 +53,7 @@ pub(crate) struct Choice {
     pub(crate) report: Value,
     pub(crate) options: Vec<Value>,
     versions: BTreeMap<String, VersionRef>,
+    superseded: Option<Value>,
     proof: String,
     pub(crate) original: Option<VersionRef>,
     pub(crate) resume: bool,
@@ -66,10 +67,14 @@ pub(crate) struct Choice {
 
 // Both entry points hold the configuration directory lock. Only publish
 // fully synced JSON, never replace a receipt encountered under the lock.
-fn publish(platform: Platform, path: &Path, value: &Value) -> Option<()> {
+fn publish(platform: Platform, path: &Path, value: &Value, previous: Option<&Value>) -> Option<()> {
     let stage = path.with_extension(format!("{}.stage", Uuid::new_v4()));
     restore::persist(platform, &stage, value)?;
-    (platform.files.absent)(path).ok()?.then_some(())?;
+    if let Some(old) = previous {
+        ((platform.files.read_setup)(path).ok()? == *old).then_some(())?;
+    } else {
+        (platform.files.absent)(path).ok()?.then_some(())?;
+    }
     (platform.files.publish_record)(&stage, path).ok()?;
     ((platform.files.read_setup)(path).ok()?.eq(value)).then_some(())
 }
@@ -129,6 +134,7 @@ impl Choice {
             report: Value::Null,
             options,
             versions: choices,
+            superseded: None,
             proof: restore::digest(json!(versions
                 .iter()
                 .map(|(hash, locations)| (
@@ -166,6 +172,7 @@ impl Choice {
             platform,
             &self.path,
             &json!({"version":version,"target":target}),
+            None,
         )
     }
 }
@@ -179,7 +186,12 @@ impl Group {
         if c.resume {
             return (c.saved.as_ref()? == &intent).then_some(());
         }
-        publish(platform, &c.path.with_extension("intent"), &intent)
+        publish(
+            platform,
+            &c.path.with_extension("intent"),
+            &intent,
+            c.superseded.as_ref(),
+        )
     }
     pub(crate) fn bound(&self, host: &Path, project: &Value) -> Option<()> {
         if let Some(saved) = self.choice.as_ref().and_then(|c| c.saved.as_ref()) {
@@ -205,31 +217,39 @@ impl Group {
             let mut intent = (platform.files.read_setup)(&path).ok()?;
             c.pending = (platform.files.absent)(&c.path).ok()?;
             let original: VersionRef = serde_json::from_value(intent["version"].clone()).ok()?;
-            self.version = c
-                .versions
-                .values()
-                .find(|v| v.device == original.device)?
-                .clone();
-            if intent["proof"] != restore::digest(json!([self.pin[0], self.ids, c.proof]))
-                || (c.pending
-                    && (intent["scope"] != restore::digest(self.pin.clone())
-                        || original != self.version))
-            {
-                return None;
-            }
+            let proof = restore::digest(json!([self.pin[0], self.ids, c.proof]));
+            let current = c.versions.values().find(|v| v.device == original.device);
+            let exact = intent["proof"] == proof
+                && intent["scope"] == restore::digest(self.pin.clone())
+                && current == Some(&original);
             let key = restore::association_key(&original, &c.thread);
             let reservation = dir.join(format!("restore-{key}"));
             let read = |ext| (platform.files.read_setup)(&reservation.with_extension(ext)).ok();
             if c.pending && (platform.files.absent)(&reservation).ok()? {
-                for ext in ["created", "ready", "handed"] {
+                for ext in ["scope", "created", "ready", "handed"] {
                     (platform.files.absent)(&reservation.with_extension(ext))
                         .ok()?
                         .then_some(())?;
                 }
+                if !exact {
+                    // Only a fresh primary confirmation may supersede an unregistered intent.
+                    c.superseded = Some(intent);
+                    if let [(_, value)] = answers {
+                        if let Some(v) = c.versions.get(*value) {
+                            self.version = v.clone();
+                        }
+                    }
+                    return Some(self);
+                }
+                self.version = original;
                 c.resume = true;
                 c.saved = Some(intent);
                 return Some(self);
             }
+            if intent["proof"] != proof || (c.pending && !exact) {
+                return None;
+            }
+            self.version = current?.clone();
             let target = read("created")?;
             target.as_str()?;
             if read("scope")? != json!([original, c.thread])

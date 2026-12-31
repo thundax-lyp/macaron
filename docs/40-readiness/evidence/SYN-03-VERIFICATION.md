@@ -210,6 +210,14 @@ dd08a0d2 自审指出项目级快照换版会阻断已采用项，登记前中�
 
 40c375b 整合 main cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85 后，以 `git diff cd9c3abf HEAD -- crates | git hash-object --stdin` 核对差异仍为 71a31d81dcd6e3d30b1b8016042a3384f24b3887。相同命令复验专项 29 通过、0 失败、150 过滤，默认 301 通过、0 失败、194 忽略，零测试目标同上，预提交专项 1 通过，check:rust、build:rust、test:rust、check:repo 通过。
 
+#### 登记前换版与截断恢复
+
+ffa85d0 静态自审后整合 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130。`git diff e3d75f54 HEAD -- crates | git hash-object --stdin` 为 fccc32b7314eb332139456ded58a500691ea644b。累计生产新增 773 行、测试新增 827 行，较估算分别多 233 和 377 行，共 1600 行，偏差 610 行。本轮增量限登记前意图与私有范围的原子发布、双入口反例。
+
+沿用上节环境，在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates::interrupted_primary`。两入口均先阻断私有范围记录，保留意图。替换非代表来源为有效异版，原恢复确认与原选主确认均不能创建，RPC 列表为空。重新预览要求选主，显式重选后在登记前保留截断的私有范围记录。重启仅需确认恢复。缺 ready 时不再次创建，恢复后核对唯一 created、原生目标、续聊内容及跨入口重放。首轮误读范围暂存文件，0 通过、2 失败。按采用回执路径定位暂存文件并提前检查私有路径后，2 通过、0 失败、179 过滤。未开放对登记损坏或原生创建结果未知的自动重试。
+
+按上节同一组回归命令复验，专项 29 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、195 忽略，预提交专项 1 通过，零测试仍为 macaron 主程序、macaron_web_server 库及六组文档测试。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

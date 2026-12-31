@@ -530,24 +530,28 @@ impl Restore<'_> {
             } else {
                 None
             };
-            let mut resume = false;
+
             let mut staged = None;
             if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
                 group.remember(platform, self.host, &p.binding["project"])?;
-                if let Some(c) = &group.choice {
-                    resume = c.resume;
+                if group.choice.is_some() {
                     staged = Some(dir.join(format!("primary-{}.scope", p.key)));
                 }
             }
             // A standalone restore scope is treated as a broken registration.
             // Keep the choice scope private until the registration exists.
             let scope_path = reservation.with_extension("scope");
-            let path = staged.as_ref().unwrap_or(&scope_path);
             let scope = json!([p.proof.version, self.replica.thread]);
-            if resume && !(platform.files.absent)(path).ok()? {
+            if let Some(path) = &staged {
+                let tmp = path.with_extension(format!("{}.stage", Uuid::new_v4()));
+                if !(platform.files.absent)(path).ok()? {
+                    (platform.files.ensure_file)(path).ok()?;
+                }
+                persist(platform, &tmp, &scope)?;
+                (platform.files.publish_record)(&tmp, path).ok()?;
                 ((platform.files.read_setup)(path).ok()? == scope).then_some(())?;
             } else {
-                persist(platform, path, &scope)?;
+                persist(platform, &scope_path, &scope)?;
             }
             route.reserve(platform, &reservation, &intent, manifest)?;
             if let Some(path) = staged {
