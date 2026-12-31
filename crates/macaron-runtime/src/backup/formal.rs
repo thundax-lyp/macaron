@@ -76,6 +76,50 @@ pub struct Selection<'a> {
     pub sync: &'a str,
 }
 
+fn review_media_locations(
+    threads: &[crate::capture::History],
+    media: &media_preview::Preview,
+) -> Option<(Vec<Value>, Vec<Value>)> {
+    // Resolve ordinals independently of gaps or deduplicated resources.
+    // Only expose thread-local record numbers and typed relative pointers.
+    let mut ordinals = std::collections::HashMap::new();
+    for history in threads {
+        let thread = history.metadata["id"].as_str()?;
+        for (n, event) in history.entries.iter().flatten().enumerate() {
+            let key = (
+                thread,
+                event["turnId"].as_str()?,
+                event["item"]["id"].as_str()?,
+            );
+            if ordinals.insert(key, n).is_some() {
+                return None;
+            }
+        }
+    }
+    let locate_issue = |pos: &crate::assets::Position| {
+        let key = (pos.thread.as_str(), pos.turn.as_str(), pos.item.as_str());
+        let record = ordinals.get(&key)?;
+        Some(json!({"thread":pos.thread,"record":record,"pointer":pos.pointer}))
+    };
+    let issues = media
+        .gaps()
+        .iter()
+        .enumerate()
+        .map(|(n, (pos, g))| {
+            let mut issue = locate_issue(pos)?;
+            issue["index"] = json!(n);
+            issue["reason"] = json!(format!("{g:?}"));
+            Some(issue)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let missing_media = media
+        .missing
+        .iter()
+        .map(locate_issue)
+        .collect::<Option<Vec<_>>>()?;
+    Some((issues, missing_media))
+}
+
 impl Selection<'_> {
     pub fn backup<T: Native>(
         &self,
@@ -824,43 +868,7 @@ impl Selection<'_> {
         };
         let media =
             media_preview::with_uploads(self.platform, &captured.threads, &mut uploads).ok()?;
-        // Resolve ordinals independently of gaps or deduplicated resources.
-        // Only expose thread-local record numbers and typed relative pointers.
-        let mut ordinals = std::collections::HashMap::new();
-        for history in &captured.threads {
-            let thread = history.metadata["id"].as_str()?;
-            for (n, event) in history.entries.iter().flatten().enumerate() {
-                let key = (
-                    thread,
-                    event["turnId"].as_str()?,
-                    event["item"]["id"].as_str()?,
-                );
-                if ordinals.insert(key, n).is_some() {
-                    return None;
-                }
-            }
-        }
-        let locate_issue = |pos: &crate::assets::Position| {
-            let key = (pos.thread.as_str(), pos.turn.as_str(), pos.item.as_str());
-            let record = ordinals.get(&key)?;
-            Some(json!({"thread":pos.thread,"record":record,"pointer":pos.pointer}))
-        };
-        let issues = media
-            .gaps()
-            .iter()
-            .enumerate()
-            .map(|(n, (pos, g))| {
-                let mut issue = locate_issue(pos)?;
-                issue["index"] = json!(n);
-                issue["reason"] = json!(format!("{g:?}"));
-                Some(issue)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let missing_media = media
-            .missing
-            .iter()
-            .map(locate_issue)
-            .collect::<Option<Vec<_>>>()?;
+        let (issues, missing_media) = review_media_locations(&captured.threads, &media)?;
         let inventory: std::collections::HashSet<_> = media
             .resources()
             .iter()
