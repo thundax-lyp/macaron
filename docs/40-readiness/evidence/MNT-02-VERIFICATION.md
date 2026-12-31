@@ -2,6 +2,31 @@
 
 [需求](../../10-requirements/REQ-MAINTENANCE.md#req-mnt-02) · [分册](../READINESS-MAINTENANCE.md#mnt-02) · [判定口径](../CURRENT-READINESS.md#判定口径)
 
+<a id="evidence-mnt-02-01"></a>
+
+## MNT-02-01 核对同版计数
+
+[需求](../../10-requirements/REQ-MAINTENANCE.md#mnt-02-01) · [TEST-30](../READINESS-MAINTENANCE.md#test-30) · [CLI 分页](../../20-interfaces/INTERFACE.md#离线状态)
+
+2026-12-31，macOS 26.5.1 arm64，Local CLI，基线 `c5138113ce1acb02dd9a37d1a7534f20754fea95`，`git diff c5138113 -- crates` 的 SHA-256 为 `933f4c7b089550b5e864928c50c4d004be9bcdb41bd9c325a5a500140299cd78`。生产新增 104 行，测试新增 120 行。pnpm 12.15.0，LA03_CODEX 指向官方原生 Codex 0.180.0。独立 TMPDIR、临时 CODEX_HOME、合成设备与会话、隔离存储，宿主经 App Server RPC 访问。在 crates/ 执行
+
+```sh
+cargo test --locked -p macaron --test projects -- --ignored --exact initial::status_mixed_coordination candidates::same_version_sync initial::sync_increment_fork initial::initial_archive_append initial::initial_union_images initial::offline_status --test-threads=2
+```
+
+[独立复算](../../../crates/macaron/tests/sync/initial.rs)每页重启 CLI，核对 observationId、版本、时间、范围和汇总。按 threadId 建表，重复即失败。总数比对键数，每类单独计 true，有未知项则该类汇总应为 null。conflicts 和 pendingDeletion 均无可靠依据，逐项和总计均未知。
+
+| 样本 | 预期与独立读回 |
+| --- | --- |
+| [重复来源](../../../crates/macaron/tests/sync/candidates.rs) | 两个来源同版，接收重试后仅原逻辑 ID 一条，unverified 为真 |
+| [两端变化](../../../crates/macaron/tests/sync/initial/archive.rs) | 归档确认前一条同时命中 localChanged 和 remoteChanged，总数仍为 1 |
+| [分叉](../../../crates/macaron/tests/sync/initial/incremental.rs) | 两次拒绝均复算到原逻辑 ID 一条，未把目标 ID 另计，未推断冲突数 |
+| [缺媒体](../../../crates/macaron/tests/sync/initial/union.rs) | 损坏和移除图片均触发 mediaReview。旧观察仍标 stale，标识、时间、版本、范围、计数和首批明细与故障前一致 |
+| [失效](../../../crates/macaron/tests/sync/initial/offline_status.rs) | 两条取一条后损坏记录、恢复后撤权，原游标均退出 1，无 data |
+| 混合与换版 | 100 条每页 17 条，两次各读 6 页。初次 80 已协调、20 仅查询，逐 ID 对照宿主样本。另取 1 条后发布原文并刷新，版本和观察标识均变化，旧游标退出 1 提示重新查询且不返回 data。新观察仍为相同 100 个 ID，80 已协调、0 仅查询、20 未核实 |
+
+定向退出 0，6 通过、0 失败、159 过滤，693.05 秒。根目录 pnpm check:rust、pnpm build:rust 退出 0。pnpm test:rust 首轮退出 101，107 通过、1 失败、177 忽略、1 个零测试目标。macaron-app-server/tests/local.rs:304 的 capacity_separates_received_archive_and_repository 在保存配置时未取得 result 对象。当时混合专项并行执行，未确认原因。在 crates 执行 `cargo test --locked -p macaron-app-server --test local`，分别用系统临时目录下独立目录和 /private/tmp 下独立短目录，各 4 通过、0 失败、2 忽略。短目录重跑 pnpm test:rust 退出 0，300 通过、0 失败、180 忽略、8 个零测试目标，提交前搜索专项另 1 通过。未改断言或调低默认并发。未做正式验收、其他平台或全部扩展专项。
+
 <a id="evidence-mnt-02-02"></a>
 
 ## MNT-02-02 查看最近任务

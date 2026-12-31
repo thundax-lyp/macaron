@@ -251,9 +251,33 @@ struct Observation {
     at: i64,
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum State {
+    Query,
+    Synced,
+    Changed { local: bool, remote: bool },
+    Unverified,
+}
+
+impl State {
+    fn detail(id: &str, state: Option<Self>) -> Value {
+        let changed = match state {
+            Some(Self::Changed { local, remote }) => Some((local, remote)),
+            Some(Self::Synced) => Some((false, false)),
+            _ => None,
+        };
+        json!({"threadId":id,"queryOnly":matches!(state,Some(Self::Query)),
+          "synced":state.map(|s| matches!(s,Self::Synced)),
+          "localChanged":changed.map(|p|p.0),"remoteChanged":changed.map(|p|p.1),
+          "unverified":matches!(state,None|Some(Self::Unverified)),
+          "conflicts":null,"pendingDeletion":null})
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Counts {
+    pub members: Vec<(String, Option<State>)>,
     pub synced: Option<usize>,
     pub query_only: usize,
     pub unverified: usize,
@@ -296,17 +320,29 @@ fn cached(
     dir: &Path,
     grant: &StatusGrant,
     policy: &Policy,
-) -> Option<Observation> {
+) -> Option<([u8; 32], Observation)> {
     let (seal, row): ([u8; 32], Observation) =
         serde_json::from_value((platform.files.read_setup)(&cache(platform, dir)?).ok()?).ok()?;
     (policy.participates(row.source)
         && row.at <= Utc::now().timestamp_micros()
         && digest(&(grant.0, &row))? == seal)
-        .then_some(row)
+        .then_some((seal, row))
 }
 
-pub fn status(platform: Platform, home: &Path) -> Option<Value> {
-    read_status(platform, home, None, &mut None)
+pub fn status(
+    platform: Platform,
+    home: &Path,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> Option<Value> {
+    let mut guard = None;
+    let result = read_status(platform, home, None, &mut guard, limit, cursor)?;
+    if cursor.is_some() && result["data"]["members"].is_null() {
+        return Some(
+            json!({"schemaVersion":1,"success":false,"error":"观察已失效或游标无效，请重新查询状态。"}),
+        );
+    }
+    Some(result)
 }
 
 impl StatusGrant {
@@ -317,7 +353,7 @@ impl StatusGrant {
         home: &Path,
         guard: &mut Option<std::fs::File>,
     ) -> Option<Value> {
-        read_status(platform, home, Some(self), guard)
+        read_status(platform, home, Some(self), guard, None, None)
     }
 }
 
@@ -326,6 +362,8 @@ fn read_status(
     home: &Path,
     issued: Option<&StatusGrant>,
     guard: &mut Option<std::fs::File>,
+    limit: Option<usize>,
+    cursor: Option<&str>,
 ) -> Option<Value> {
     let dir = home.join(".macaron");
     let mut data = json!({"configured":false,"checkedAt":Utc::now().to_rfc3339()});
@@ -347,7 +385,7 @@ fn read_status(
             data["remoteStatus"] = json!("unknown");
             if let Some((grant, policy)) = StatusGrant::local(platform, &dir) {
                 authorized = issued == Some(&grant);
-                if let Some(row) = cached(platform, &dir, &grant, &policy) {
+                if let Some((seal, row)) = cached(platform, &dir, &grant, &policy) {
                     data["remoteObservedAt"] =
                         json!(DateTime::from_timestamp_micros(row.at)?.to_rfc3339());
                     data["remoteVersion"] = json!(row.version);
@@ -355,6 +393,34 @@ fn read_status(
                     data["remoteStatus"] = json!("stale");
                     data["threads"]["total"] = json!(row.total);
                     if let Some(c) = row.counts {
+                        (c.members.len() == row.total).then_some(())?;
+                        if issued.is_none() {
+                            let observation = format!("{:x}", Sha256::digest(seal));
+                            data["observationId"] = json!(observation);
+                            if limit.is_some() || cursor.is_some() {
+                                let offset = match cursor {
+                                    None => Some(0),
+                                    Some(token) => token
+                                        .split_once('.')
+                                        .filter(|(id, _)| *id == observation)
+                                        .and_then(|(_, n)| n.parse::<usize>().ok())
+                                        .filter(|n| *n < row.total),
+                                };
+                                if let Some(start) = offset {
+                                    let end = start
+                                        + limit.unwrap_or(50).clamp(1, 100).min(row.total - start);
+                                    data["members"] = Value::Array(
+                                        c.members[start..end]
+                                            .iter()
+                                            .map(|(id, state)| State::detail(id, *state))
+                                            .collect(),
+                                    );
+                                    data["nextCursor"] =
+                                        json!((end < row.total)
+                                            .then(|| format!("{observation}.{end}")));
+                                }
+                            }
+                        }
                         let t = &mut data["threads"];
                         t["synced"] = json!(c.synced);
                         t["queryOnly"] = json!(c.query_only);

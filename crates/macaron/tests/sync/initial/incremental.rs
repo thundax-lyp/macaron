@@ -900,6 +900,9 @@ pub(super) fn incremental(case: &str) {
             let denied = b.run(&bc, 1);
             assert!(denied["confirmations"].is_null());
             refused(&denied);
+            let rows = recount(&b);
+            assert_eq!(rows.len(), 1);
+            assert!(rows.contains_key(text(&first)));
             assert!(
                 refs == files(&a.store)
                     && common == files(&config(&b).join("identity"))

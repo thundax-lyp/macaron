@@ -844,6 +844,9 @@ fn same_version(sync: bool, single: bool) {
     if sync {
         assert_eq!(retry["results"][0]["targetThreadId"], *id);
         assert_eq!(retry["data"]["changed"], 0);
+        let rows = super::initial::recount(&a);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[&thread]["unverified"], true);
     } else {
         assert_eq!(retry["results"][0]["decision"], "verifyExisting");
         let repeated = apply(&answer(&retry, 0, "restore"), 0);

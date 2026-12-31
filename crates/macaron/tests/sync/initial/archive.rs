@@ -191,6 +191,10 @@ pub(super) fn archive_direction(
                 assert_eq!(counts["localChanged"], 0);
                 assert_eq!(counts["remoteChanged"], 1);
                 assert_eq!(baseline(dst), before);
+                let rows = recount(dst);
+                let row = rows.values().next().unwrap();
+                assert_eq!(row["localChanged"], true);
+                assert_eq!(row["remoteChanged"], true);
             }
             let permit = answer(&prompt, 0, "archive");
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);

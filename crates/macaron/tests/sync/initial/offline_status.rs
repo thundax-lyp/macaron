@@ -301,13 +301,22 @@ pub(super) fn verify_disconnected_status() {
     assert_eq!(new["remoteVersion"], next);
     assert_ne!(old["remoteObservedAt"], new["remoteObservedAt"]);
     assert_eq!(new["threads"]["total"], 2);
+    let page = b.run(&["status", "--offline", "--limit", "1"], 0);
+    let cursor = text(&page["data"]["nextCursor"]);
+    let reject = || {
+        let failure = b.run(&["status", "--offline", "--cursor", cursor], 1);
+        assert_eq!(failure["success"], false);
+        assert!(failure.get("data").is_none());
+    };
     let path = observation;
     let saved = fs::read(&path).unwrap();
     fs::write(&path, b"{}").unwrap();
+    reject();
     unknown(read());
     fs::write(path, saved).unwrap();
     let mut w = status_wire(&b, true);
     b.confirm(&["setup", "--revoke-device", text(&device)], "save");
+    reject();
     assert_eq!(request(&mut w, "Status")["error"]["code"], -32000);
     w.finish();
     unknown(read());
