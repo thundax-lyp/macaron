@@ -324,6 +324,9 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
         }
         if let Some(qs) = report["confirmations"].as_array() {
             for q in qs {
+                if crate::sources::primary(q) {
+                    continue;
+                }
                 eprintln!(
                     "{} 追加 --confirm {}={}",
                     q["question"],

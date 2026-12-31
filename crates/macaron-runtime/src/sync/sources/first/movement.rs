@@ -41,15 +41,12 @@ impl Sync<'_> {
             let Some(old) = local.projects.iter().find(|c| c.sync_id == from) else {
                 continue;
             };
-            let (previous, published) = move_base(&store, policy, &local, old, to)?;
+
             let Some(binding) = offline::scope(platform, &dir, to) else {
                 continue;
             };
             let original = offline::scope(platform, &dir, from)?;
-            if previous.1.skipped != 0
-                || previous.1.project.archived == Some(true)
-                || original["project"]["nativeProject"] != old.native_project
-            {
+            if original["project"]["nativeProject"] != old.native_project {
                 return None;
             }
             let mut dest = live(
@@ -68,25 +65,14 @@ impl Sync<'_> {
                 policy,
                 &original["project"],
             )?;
-            for member in &previous.1.members {
-                let id = member.thread.as_str();
-                let Some(source_id) = remote.owners.get(id) else {
+            for (logical, source_id) in &remote.owners {
+                let id = logical.as_str();
+                if !local
+                    .owners
+                    .get(id)
+                    .is_some_and(|owner| ids.contains(&owner.as_str()))
+                {
                     continue;
-                };
-                let owner = local.owners.get(id)?.as_str();
-                if let Some(current) = &published {
-                    if owner != to {
-                        continue;
-                    }
-                    if increment::member_turns(current, id)?
-                        != increment::member_turns(&previous.1, id)?
-                        || increment::original(&store, current, id)?
-                            != increment::original(&store, &previous.1, id)?
-                    {
-                        return None;
-                    }
-                } else if owner != from {
-                    return None;
                 }
                 let Some(row) = increment::read_row(platform, &dir, policy.dataset(), from, id)
                 else {
@@ -110,12 +96,10 @@ impl Sync<'_> {
                     h.archived = Some(false);
                     dest.threads.push(h);
                 }
+                let previous = move_base(&store, policy, &local, old, to, id, &row[2])?;
                 let foreign = remote.projects.iter().find(|c| c.sync_id == *source_id)?;
                 let incoming = archived(&store, policy, peer, foreign)?;
-                if incoming.1.skipped != 0
-                    || incoming.1.project.archived == Some(true)
-                    || row[2] != json!(previous.0)
-                {
+                if incoming.1.skipped != 0 || incoming.1.project.archived == Some(true) {
                     return None;
                 }
                 let inc = Increment::plan(
@@ -167,20 +151,27 @@ impl Sync<'_> {
         }
         let mut run = |id: &str, check: &Check, answer: &[(&str, &str)]| -> Option<Value> {
             let (version, snapshot) = check.peer.as_ref()?;
-            let [target] = check.moved_from.as_ref()?["project"]["roots"]
-                .as_array()?
-                .as_slice()
-            else {
-                return None;
-            };
-            let [source] = snapshot.project.roots.as_ref()?.as_slice() else {
-                return None;
+            let targets = check.moved_from.as_ref()?["project"]["roots"].as_array()?;
+            let sources = snapshot.project.roots.as_ref()?;
+            // Multi-root correspondence must come from the saved mapping.
+            // Never pair paths by order, name, or prefix.
+            let single;
+            let map = match (sources.as_slice(), targets.as_slice()) {
+                ([source], [target]) => {
+                    single = [(
+                        snapshot.sync_id.as_str(),
+                        Some(source.as_str()),
+                        target.as_str()?,
+                    )];
+                    single.as_slice()
+                }
+                _ => &[],
             };
             let item = restore::Restore {
                 home: self.home,
                 host: self.source,
                 from_default: true,
-                map: &[(&snapshot.sync_id, Some(source), target.as_str()?)],
+                map,
                 replica: restore::Replica {
                     root,
                     thread: id,
@@ -248,44 +239,62 @@ impl Sync<'_> {
         Some(Some(report))
     }
 }
-// A published move must have removed and inserted the member atomically.
-// Otherwise only the live native change against the current base is eligible.
+
+// Trace the exact common version through one atomic move. Later batches
+// may change other members, but may not replace this history or move it back.
 fn move_base(
     store: &Local,
     policy: &Policy,
     local: &directory::Directory,
     old: &Catalog,
     to: &str,
-) -> Option<((VersionRef, Snapshot), Option<Snapshot>)> {
-    let current = archived(store, policy, policy.own, old)?;
-    let Some(target) = local.projects.iter().find(|c| c.sync_id == to) else {
-        return Some((current, None));
+    id: &str,
+    common: &Value,
+) -> Option<(VersionRef, Snapshot)> {
+    let version: VersionRef = serde_json::from_value(common.clone()).ok()?;
+    let index = old.versions.iter().position(|v| v == &version)?;
+    let open = |c: &Catalog, v: &VersionRef| {
+        let s = load(store, &c.scope(policy.dataset(), policy.own), v).ok()?;
+        (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
     };
-    let [.., base, left] = old.versions.as_slice() else {
-        return Some((current, None));
+    let base = open(old, &version)?;
+    let turns = increment::member_turns(&base, id)?;
+    let events = increment::original(store, &base, id)?;
+    let unchanged = |s: &Snapshot| {
+        (increment::member_turns(s, id)? == turns && increment::original(store, s, id)? == events)
+            .then_some(())
     };
-    let entered = target.versions.last()?;
-    if !local.batches.last().is_some_and(|b| {
-        b.move_sync && !b.partial && b.changed.contains(left) && b.changed.contains(entered)
-    }) {
-        return Some((current, None));
+    let mut left = None;
+    for v in &old.versions[index + 1..] {
+        let s = open(old, v)?;
+        if s.members.iter().any(|m| m.thread == id) {
+            if left.is_some() {
+                return None;
+            }
+            unchanged(&s)?;
+        } else {
+            left.get_or_insert(v);
+        }
     }
-    let before = load(store, &old.scope(policy.dataset(), policy.own), base).ok()?;
-    if !before
-        .members
-        .iter()
-        .any(|m| local.owners.get(&m.thread).is_some_and(|owner| owner == to))
-    {
-        return Some((current, None));
-    }
-    let (tip, dest) = archived(store, policy, policy.own, target)?;
-    if &current.0 != left
-        || &tip != entered
-        || [&current.1, &dest]
+    let owner = local.owners.get(id)?;
+    if let Some(exit) = left {
+        if owner != to {
+            return None;
+        }
+        let batch = local.batches.iter().find(|b| b.changed.contains(exit))?;
+        if !batch.move_sync || batch.partial {
+            return None;
+        }
+        let target = local.projects.iter().find(|c| c.sync_id == to)?;
+        let entered = target
+            .versions
             .iter()
-            .any(|s| s.skipped != 0 || s.project.archived == Some(true))
-    {
+            .position(|v| batch.changed.contains(v))?;
+        for v in &target.versions[entered..] {
+            unchanged(&open(target, v)?)?;
+        }
+    } else if owner != &old.sync_id {
         return None;
     }
-    Some(((base.clone(), before), Some(dest)))
+    Some((version, base))
 }

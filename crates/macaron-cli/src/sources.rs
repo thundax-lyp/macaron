@@ -8,6 +8,21 @@ pub(crate) fn summary_warning(report: &Value) {
         eprintln!("{warning}");
     }
 }
+pub(crate) fn primary(q: &Value) -> bool {
+    if q["subject"] != "primary" {
+        return false;
+    }
+    eprintln!("{}", q["question"]);
+    for option in q["options"].as_array().into_iter().flatten() {
+        eprintln!(
+            "{} 追加 --confirm {}={}",
+            option["label"],
+            q["id"].as_str().unwrap_or_default(),
+            option["value"].as_str().unwrap_or_default()
+        );
+    }
+    true
+}
 fn render(req: &Request, result: Value) -> u8 {
     let json = req.options.contains_key("json");
     if req.command == "sync" && !req.options.contains_key("dry-run") {
@@ -23,7 +38,13 @@ fn render(req: &Request, result: Value) -> u8 {
                 r["error"].as_str().unwrap_or("同步完成"),
                 r["data"]
             );
-            if let Some(q) = r["confirmations"].get(0) {
+            for row in r["results"].as_array().into_iter().flatten() {
+                println!("{}", crate::history::safe(&row.to_string()));
+            }
+            for q in r["confirmations"].as_array().into_iter().flatten() {
+                if primary(q) {
+                    continue;
+                }
                 if r["data"]["recoverThreadId"].is_string() {
                     println!("稍后处理用 =defer。可另用 --recover-thread <paused 中的会话ID> 重新预览指定缺项。");
                 }

@@ -49,7 +49,7 @@ impl Restore<'_> {
         // both locks below. A confirmed write always starts with a fresh plan.
         let owned;
         let (p, batch, sync) = match mode {
-            NativeMode::ProjectPreview(plan, batch, sync) if answers.is_empty() => {
+            NativeMode::ProjectPreview(plan, batch, sync, _) if answers.is_empty() => {
                 (plan, batch, sync)
             }
             NativeMode::ProjectPreview(..) => return None,
@@ -233,6 +233,8 @@ impl Restore<'_> {
             false
         };
         data["readGranted"] = json!(granted);
+        let independent = matches!(mode, NativeMode::ProjectPreview(_, _, _, true))
+            || matches!(mode,NativeMode::ProjectWrite(_,_,Some(g)) if g.thread.is_some());
         let token = digest(json!([
             "restore-v2",
             side_pin,
@@ -243,7 +245,7 @@ impl Restore<'_> {
             p.pin,
             granted,
             fresh,
-            p.mapping.previous,
+            p.mapping.consent_prior(independent),
             epoch(platform, dir, &p.key)?
         ]));
         let read = digest(json!(["read-v1", token, source_epoch]));
@@ -545,12 +547,35 @@ impl Restore<'_> {
             } else {
                 None
             };
-            persist(
-                platform,
-                &reservation.with_extension("scope"),
-                &json!([p.proof.version, self.replica.thread]),
-            )?;
+
+            let mut staged = None;
+            if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
+                group.remember(platform, self.host, &p.binding["project"])?;
+                if group.choice.is_some() {
+                    staged = Some(dir.join(format!("primary-{}.scope", p.key)));
+                }
+            }
+            // A standalone restore scope is treated as a broken registration.
+            // Keep the choice scope private until the registration exists.
+            let scope_path = reservation.with_extension("scope");
+            let scope = json!([p.proof.version, self.replica.thread]);
+            if let Some(path) = &staged {
+                let tmp = path.with_extension(format!("{}.stage", Uuid::new_v4()));
+                if !(platform.files.absent)(path).ok()? {
+                    (platform.files.ensure_file)(path).ok()?;
+                }
+                persist(platform, &tmp, &scope)?;
+                (platform.files.publish_record)(&tmp, path).ok()?;
+                ((platform.files.read_setup)(path).ok()? == scope).then_some(())?;
+            } else {
+                persist(platform, &scope_path, &scope)?;
+            }
             route.reserve(platform, &reservation, &intent, manifest)?;
+            if let Some(path) = staged {
+                (platform.files.absent)(&scope_path).ok()?.then_some(())?;
+                (platform.files.publish_record)(&path, &scope_path).ok()?;
+                ((platform.files.read_setup)(&scope_path).ok()? == scope).then_some(())?;
+            }
             let mut write = || {
                 current()?;
                 let (id, policy) = client

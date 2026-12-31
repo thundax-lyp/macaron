@@ -80,7 +80,12 @@ pub struct Restore<'a> {
 enum NativeMode<'a> {
     Single(&'a std::cell::Cell<bool>),
 
-    ProjectPreview(&'a Plan, Option<&'a Batch>, Option<&'a sources::Check<'a>>),
+    ProjectPreview(
+        &'a Plan,
+        Option<&'a Batch>,
+        Option<&'a sources::Check<'a>>,
+        bool,
+    ),
     ProjectWrite(
         Option<&'a Batch>,
         Option<&'a sources::Check<'a>>,
@@ -153,7 +158,7 @@ fn project_matches(
     }
 }
 
-fn association_key(version: &VersionRef, thread: &str) -> String {
+pub(crate) fn association_key(version: &VersionRef, thread: &str) -> String {
     digest(json!([
         version.dataset,
         version.device,
@@ -164,7 +169,7 @@ fn association_key(version: &VersionRef, thread: &str) -> String {
 
 pub(super) mod dependencies;
 
-fn digest(value: Value) -> String {
+pub(crate) fn digest(value: Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string()))
 }
 
@@ -181,7 +186,7 @@ fn default_target(platform: Platform, dir: &Path, c: &Value, sync: &str) -> Opti
     (live["project"] == saved).then_some(Some(saved["roots"][0].as_str()?.to_owned()))
 }
 
-fn persist(platform: Platform, path: &Path, value: &Value) -> Option<()> {
+pub(crate) fn persist(platform: Platform, path: &Path, value: &Value) -> Option<()> {
     let mut f = (platform.files.create_file)(path).ok()?;
     (platform.files.ensure_file)(path).ok()?;
     f.write_all(value.to_string().as_bytes()).ok()?;

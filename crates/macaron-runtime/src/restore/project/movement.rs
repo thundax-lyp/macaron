@@ -238,7 +238,7 @@ impl Restore<'_> {
             &[],
             (false, false),
             || None,
-            NativeMode::ProjectPreview(&p, None, Some(check)),
+            NativeMode::ProjectPreview(&p, None, Some(check), false),
         )?;
         let ticket = q["confirmations"][0]["id"].as_str()?;
         let retry = chain::prepared(platform, dir, &p.proof.version, id)?;

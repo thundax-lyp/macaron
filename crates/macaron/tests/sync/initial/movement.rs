@@ -71,9 +71,44 @@ fn moved_append_partial() {
     exchange(false, "partial")
 }
 
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_multi_root() {
+    exchange(true, "roots")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_later_batch() {
+    exchange(false, "later")
+}
+
 fn exchange(reverse: bool, case: &str) {
     let tmp = Temp(rpc_temp());
-    let (a, mut s, ap, x) = Machine::new(&tmp.0.join("a"));
+    let (mut a, mut s, ap, x) = Machine::new(&tmp.0.join("a"));
+    let roots = case == "roots";
+    let multi_project = |m: &mut Machine, s: &mut StdioServer| {
+        m.root = m.home.join("mapped");
+        private_dir(&m.root.join("nested"));
+        let extra = m.home.join("extra");
+        private_dir(&extra);
+        rpc(s,89,"project/create",json!({"name":"multiroot","roots":[{"path":extra},{"path":m.root}],"idempotencyKey":Uuid::new_v4()}))["project"]["id"].clone()
+    };
+    let (ap, x) = if roots {
+        let id = multi_project(&mut a, &mut s);
+        let bound = a.confirm(
+            &[
+                "project",
+                "bind",
+                text(&id),
+                a.home.join("extra").to_str().unwrap(),
+                a.root.to_str().unwrap(),
+            ],
+            "bind",
+        );
+        (id, text(&bound["data"]["syncId"]).to_owned())
+    } else {
+        (ap, x)
+    };
     let t = scope::add(&mut s, 10, &a.root.join("nested"), &ap);
     let multi = matches!(case, "two" | "partial");
     let sibling = case == "sibling" || multi;
@@ -86,9 +121,33 @@ fn exchange(reverse: bool, case: &str) {
     drop(s);
     let ac = ["sync", "--project", &x];
     a.confirm(&ac, "original");
-    let (b, s, bp, _) = Machine::new(&tmp.0.join("b"));
+    let (mut b, mut s, bp, _) = Machine::new(&tmp.0.join("b"));
+    let bp = if roots {
+        multi_project(&mut b, &mut s)
+    } else {
+        bp
+    };
     drop(s);
-    let y = join(&b, &a.store, &bp);
+    let ax = a.home.join("extra");
+    let bx = b.home.join("extra");
+    let pairs = [
+        "--map",
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+        "--map",
+        ax.to_str().unwrap(),
+        bx.to_str().unwrap(),
+    ];
+    let y = if roots {
+        b.configure(&a.store);
+        let bound = b.confirm(
+            &[&["project", "bind", text(&bp)][..], &pairs].concat(),
+            "bind",
+        );
+        text(&bound["data"]["syncId"]).to_owned()
+    } else {
+        join(&b, &a.store, &bp)
+    };
     let bc = ["sync", "--project", &y];
     let allow = |m: &Machine, n: &Machine| {
         m.confirm(
@@ -97,8 +156,27 @@ fn exchange(reverse: bool, case: &str) {
         );
     };
     allow(&b, &a);
-    let token = answer(&b.run(&bc, 1), 0, "restore");
-    let r = b.run(&[bc.as_slice(), &["--confirm", &token]].concat(), 1);
+    let r = if roots {
+        b.confirm(
+            &[
+                "restore",
+                "--project",
+                &x,
+                "--map",
+                &x,
+                pairs[1],
+                pairs[2],
+                "--map",
+                &x,
+                pairs[4],
+                pairs[5],
+            ],
+            "restore",
+        )
+    } else {
+        let token = answer(&b.run(&bc, 1), 0, "restore");
+        b.run(&[bc.as_slice(), &["--confirm", &token]].concat(), 1)
+    };
     let target = |id: &Value| {
         r["results"]
             .as_array()
@@ -221,10 +299,21 @@ fn exchange(reverse: bool, case: &str) {
         "--from",
         text(&peer["device"]),
     ];
-    if case == "published" {
+    if matches!(case, "published" | "later") {
         m.confirm(&["setup", "--revoke-device", text(&peer["device"])], "save");
         let saved = m.confirm(&pair[..5], "original");
         assert_eq!(saved["data"]["moves"][0]["threadId"], t);
+        if case == "later" {
+            let mut h = m.start();
+            let (project, extra, path) = scope::bind(m, &mut h, 90);
+            let other_id = scope::add(&mut h, 94, &path, &project);
+            drop(h);
+            m.confirm(
+                &["backup", "--project", &extra, "--redaction", "original"],
+                "original",
+            );
+            assert_eq!(read(m, &other_id)["projectId"], project);
+        }
         allow(m, n);
     }
     if matches!(case, "fork" | "rewrite") {
@@ -429,6 +518,7 @@ fn exchange(reverse: bool, case: &str) {
     }
     let next = read(m, successor);
     assert_eq!(next["projectId"], new);
+    assert_eq!(next["cwd"], json!(nested));
     assert_eq!(next["turns"], json!([]));
     assert_eq!(read(m, id)["projectId"], new);
     let after = read(m, other);

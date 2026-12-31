@@ -557,28 +557,131 @@ fn missing_companion() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_restore() {
-    same_version(false, false)
+    same_version(false, Scenario::Same)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_sync() {
-    same_version(true, false)
+    same_version(true, Scenario::Same)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn single_source_with_unrelated_project() {
-    same_version(false, true)
+    same_version(false, Scenario::Single)
 }
-fn same_version(sync: bool, single: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn primary_restore() {
+    same_version(false, Scenario::Primary)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn primary_sync() {
+    same_version(true, Scenario::Primary)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn interrupted_primary_restore() {
+    same_version(false, Scenario::Interrupted)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn interrupted_primary_sync() {
+    same_version(true, Scenario::Interrupted)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn changed_target_restore() {
+    same_version(false, Scenario::Occupied)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn changed_target_sync() {
+    same_version(true, Scenario::Occupied)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn independent_restore() {
+    same_version(false, Scenario::Independent)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn independent_sync() {
+    same_version(true, Scenario::Independent)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn two_choices_restore() {
+    same_version(false, Scenario::TwoChoices)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn two_choices_sync() {
+    same_version(true, Scenario::TwoChoices)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_restore() {
+    for order in [true, false] {
+        same_version(false, Scenario::Together(order))
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_sync() {
+    for order in [true, false] {
+        same_version(true, Scenario::Together(order))
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_shorthand_restore() {
+    for order in [true, false] {
+        same_version(false, Scenario::Short(order))
+    }
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn pending_adoption_sync() {
+    same_version(true, Scenario::Pending)
+}
+enum Scenario {
+    Pending,
+    Short(bool),
+    Together(bool),
+    TwoChoices,
+    Independent,
+    Same,
+    Single,
+    Primary,
+    Interrupted,
+    Occupied,
+}
+fn same_version(sync: bool, scenario: Scenario) {
+    let pending = matches!(scenario, Scenario::Pending);
+    let dual = pending || matches!(scenario, Scenario::TwoChoices);
+    let together = matches!(scenario, Scenario::Together(_) | Scenario::Short(_));
+    let independent = together || dual || matches!(scenario, Scenario::Independent);
+    let mut common = Uuid::new_v4().to_string();
+    let single = matches!(scenario, Scenario::Single);
+    let mixed = matches!(scenario, Scenario::Interrupted);
+    let choose = !matches!(scenario, Scenario::Same | Scenario::Single);
     let tmp = Temp(rpc_temp());
     let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
     drop(s);
     let policy = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let x = Uuid::new_v4().to_string();
-    let thread = Uuid::new_v4().to_string();
+    let mut thread = Uuid::new_v4().to_string();
+    if let Scenario::Together(first) | Scenario::Short(first) = scenario {
+        if (thread < common) != first {
+            std::mem::swap(&mut thread, &mut common)
+        }
+    }
     let turn_id = Uuid::new_v4().to_string();
+    let mut updates = std::collections::BTreeMap::new();
+    let mut snapshots = vec![];
     let mut ids = vec![];
-    for (i, word) in ["B1", "B1", "A1", "A1", "unrelated"]
+    for (i, word) in ["B1", "B1", "A1", "A1", "unrelated", "D1", "B1", "B1", "Z1"]
         .into_iter()
         .enumerate()
     {
@@ -602,12 +705,19 @@ fn same_version(sync: bool, single: bool) {
             Device::initialize(macaron_adapters::PLATFORM.open(identity).unwrap()).unwrap()
         };
         let native = &p;
-        let root = &a.root;
-        let members = [thread.as_str()];
+        let remote = tmp.0.join(format!("remote-{i}"));
+        let root = if mixed && matches!(i, 2 | 5) {
+            &remote
+        } else {
+            &a.root
+        };
+        // The alternate must not coalesce with the selected A1 during recovery.
+        let word = if mixed && i == 3 { "ALT" } else { word };
+        let mut members = vec![thread.as_str()];
         let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
         let reply =
             json!({"type":"agentMessage","id":"a","text":"fixture reply","phase":"final_answer"});
-        let sample = Project {
+        let mut sample = Project {
             metadata: json!({"id":native,"name":"fixture","roots":[root]}),
             requested_sources: SOURCES,
             threads: vec![History {
@@ -622,56 +732,116 @@ fn same_version(sync: bool, single: bool) {
                 ]],
             }],
         };
-        let req = backup::Request {
-            scope: backup::Scope {
-                dataset: policy.dataset(),
-                device: d.source().id(),
-                sync_id: &x,
-                native_project: text(native),
-                threads: &members,
-            },
-            device: &d,
-            destination: "synthetic",
-            comparison_key: &[17 + i as u8; 32],
-            snapshot: Uuid::new_v4(),
-            expected: None,
-        };
-        let version = backup::publish(
-            macaron_adapters::PLATFORM,
-            &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
-            req,
-            &sample,
-            &mut Empty,
-            |_| true,
-            |_| Decision::Confirm,
-        )
-        .unwrap()
-        .version
-        .unwrap();
-        // Low-level synthetic publications need the formal completion record.
-        use macaron_runtime::{
-            objects::ObjectRef,
-            storage::{Key, ObjectStore},
-        };
-        let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
-        let hash = ObjectRef::seal(policy.dataset().as_bytes())
-            .sha256
-            .map(|b| format!("{b:02x}"))
-            .concat();
-        let name = format!("device:{}:{hash}", d.source().id());
-        let head = store.read_ref(&name).unwrap();
-        let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
-        let snap = version.snapshot.clone();
-        let marker =
-            json!({"version":version,"generation":1,"catalog":catalog,"sync":x,"native":native});
-        store
-            .put(
-                &Key::Named(format!("published-v1:{snap}")),
-                &serde_json::to_vec(&marker).unwrap(),
+        if independent {
+            members.push(&common);
+            let mut shared = item.clone();
+            shared["content"][0]["text"] = if dual && i == 2 {
+                json!("OTHER")
+            } else {
+                json!("COMMON")
+            };
+            sample.threads.push(History {
+                raw_entries: None,
+                verification: Verification::BidirectionalPages,
+                archived: Some(false),
+                metadata: json!({"id":common,"projectId":native,"cwd":root}),
+                turns: vec![json!({"id":turn_id,"status":"completed","items":[shared,reply]})],
+                entries: vec![vec![
+                    json!({"turnId":turn_id,"item":shared}),
+                    json!({"turnId":turn_id,"item":reply}),
+                ]],
+            });
+        }
+        if i == 6 {
+            sample.metadata["name"] = json!("different");
+        }
+        if i == 7 {
+            let h = &mut sample.threads[0];
+            let next = Uuid::new_v4().to_string();
+            h.turns
+                .push(json!({"id":next,"status":"completed","items":[item,reply]}));
+            h.entries.push(vec![
+                json!({"turnId":next,"item":item}),
+                json!({"turnId":next,"item":reply}),
+            ]);
+        }
+        if i == 8 {
+            sample.threads[0].turns[0]["status"] = json!("interrupted");
+        }
+        let change = matches!(scenario, Scenario::Independent) && matches!(i, 0 | 2);
+        let mut prior = files(&branch);
+        for generation in 1..=if change { 3 } else { 1 } {
+            if generation > 1 {
+                let h = &mut sample.threads[3 - generation as usize];
+                h.entries[0][0]["item"]["content"][0]["text"] = json!("NEW");
+                h.turns[0]["items"][0] = h.entries[0][0]["item"].clone();
+            }
+            let req = backup::Request {
+                scope: backup::Scope {
+                    dataset: policy.dataset(),
+                    device: d.source().id(),
+                    sync_id: &x,
+                    native_project: text(native),
+                    threads: &members,
+                },
+                device: &d,
+                destination: "synthetic",
+                comparison_key: &[17 + i as u8; 32],
+                snapshot: Uuid::new_v4(),
+                expected: (generation > 1).then_some(generation - 1),
+            };
+            let version = backup::publish(
+                macaron_adapters::PLATFORM,
+                &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
+                req,
+                &sample,
+                &mut Empty,
+                |_| true,
+                |_| Decision::Confirm,
             )
+            .unwrap()
+            .version
             .unwrap();
-        if !single || i == 0 || i == 4 {
-            copy_objects(&branch, &a.store);
+            // Low-level synthetic publications need the formal completion record.
+            use macaron_runtime::{
+                objects::ObjectRef,
+                storage::{Key, ObjectStore},
+            };
+            let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
+            let hash = ObjectRef::seal(policy.dataset().as_bytes())
+                .sha256
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            let name = format!("device:{}:{hash}", d.source().id());
+            let head = store.read_ref(&name).unwrap();
+            let catalog = ObjectRef::seal(&store.get(&head.object).unwrap());
+            let snap = version.snapshot.clone();
+            if generation == 1 {
+                snapshots.push(snap.clone());
+            }
+            let marker = json!({"version":version,"generation":generation,"catalog":catalog,"sync":x,"native":native});
+            store
+                .put(
+                    &Key::Named(format!("published-v1:{snap}")),
+                    &serde_json::to_vec(&marker).unwrap(),
+                )
+                .unwrap();
+            if !single || i == 0 || i == 4 {
+                copy_objects(&branch, &a.store);
+            }
+            if change {
+                let next = files(&branch);
+                if generation > 1 {
+                    let changed = next
+                        .iter()
+                        .filter(|(p, b)| prior.get(*p).is_some_and(|v| v != *b))
+                        .map(|(p, b)| (a.store.join(p.file_name().unwrap()), b.clone()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(changed.len(), 1);
+                    updates.insert((i, generation), changed);
+                }
+                prior = next;
+            }
         }
         ids.push(d.source().id().to_string());
     }
@@ -682,11 +852,375 @@ fn same_version(sync: bool, single: bool) {
         a.confirm(&["setup", "--revoke-device", &ids[i]], "save");
     };
     let root = a.root.to_str().unwrap();
+    let short = format!("{x}={root}");
     let cmd = if sync {
         vec!["sync", "--project", &local]
+    } else if matches!(scenario, Scenario::Short(_)) {
+        vec!["restore", "--project", &x, "--map", &short]
     } else {
         vec!["restore", "--project", &x, "--map", &x, root, root]
     };
+    if independent {
+        authorize(0);
+        authorize(2);
+        let status = |source: Option<usize>| {
+            if !sync || dual || together {
+                return;
+            }
+            let r = a.run(&["status", "--offline"], 0);
+            let data = &r["data"];
+            if let Some(i) = source {
+                assert_eq!(data["remoteScope"], json!({"device":ids[i],"project":x}));
+                assert_eq!(data["remoteVersion"], snapshots[i]);
+                assert_eq!(data["threads"]["total"], 2);
+                assert!(data["threads"]["synced"].is_null());
+                assert_eq!(data["threads"]["unverified"], 2);
+                let rows = super::initial::recount(&a);
+                assert_eq!(rows.len(), 2);
+                for t in [&thread, &common] {
+                    assert_eq!(rows[t]["unverified"], true);
+                }
+            } else {
+                assert!(data["remoteScope"].is_null() && data["remoteVersion"].is_null())
+            }
+            assert!(super::initial::common_rows(&a).is_empty());
+        };
+        if !sync && !dual {
+            let before = macaron_state(config(&a), false);
+            let missing = a.run(&["restore", "--project", &x, "--dry-run"], 1);
+            assert_eq!(missing["data"]["mappingRequired"], true, "{missing}");
+            let dry = a.run(&[cmd.as_slice(), &["--dry-run"]].concat(), 0);
+            let data = &dry["data"];
+            assert_eq!(data["preview"], true);
+            assert_eq!(data["projects"], 1);
+            assert_eq!(data["threads"], 2);
+            assert_eq!(data["projectId"], x);
+            assert!(data["sourceDevice"].is_string() && data["snapshotId"].is_string());
+            assert_eq!(data["mappings"][root], root);
+            assert_eq!(data["targetRoots"], json!([root]));
+            assert_eq!(data["actions"], 1);
+            assert!(dry.get("confirmations").is_none());
+            assert!(dry["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["threadId"] == thread
+                    && r["decision"] == "choiceRequired"
+                    && r["versions"].as_array().unwrap().len() == 2));
+            assert_eq!(before, macaron_state(config(&a), false));
+        }
+        let preview = a.run(&cmd, 1);
+        status(None);
+        let prompts = preview["confirmations"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{preview}"));
+        assert_eq!(prompts.len(), 2);
+        let primary = prompts
+            .iter()
+            .position(|q| q["threadId"] == thread && q["subject"] == "primary")
+            .unwrap();
+        let unique = 1 - primary;
+        assert_eq!(prompts[unique]["threadId"], common);
+        let run = |args: &[&str]| a.run(&[cmd.as_slice(), args].concat(), 1);
+        let defer = answer(&preview, primary, "defer");
+        let choose_source = |i: usize, source: usize| {
+            let opt = prompts[i]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[source])
+                .unwrap();
+            answer(&preview, i, text(&opt["value"]))
+        };
+        let receive = if dual {
+            assert_eq!(prompts[unique]["subject"], "primary");
+            choose_source(unique, 0)
+        } else {
+            answer(&preview, unique, "restore")
+        };
+        let before = macaron_state(config(&a), false);
+        run(&["--confirm", &defer]);
+        status(None);
+        assert_eq!(before, macaron_state(config(&a), false));
+        let representative = if ids[0] < ids[2] { 0 } else { 2 };
+        let r = if together {
+            let picked = choose_source(primary, representative);
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &picked, "--confirm", &receive],
+                ]
+                .concat(),
+                i32::from(sync),
+            )
+        } else if pending {
+            let picked = choose_source(primary, 2);
+            let first = run(&["--confirm", &picked]);
+            let dir = config(&a);
+            let find = |ext: &str| {
+                fs::read_dir(&dir)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.extension().is_some_and(|v| v == ext))
+                    .unwrap()
+            };
+            let adopted = find("intent").with_extension("");
+            let receipt = fs::read(&adopted).unwrap();
+            let id = serde_json::from_slice::<Value>(&receipt).unwrap()["target"].clone();
+            assert!(
+                id.is_string() && first.to_string().contains(text(&id)) && find("ready").is_file()
+            );
+            // Reopen exactly the ready-without-adoption state.
+            fs::rename(&adopted, tmp.0.join("held-adoption")).unwrap();
+            let inspect = || {
+                let mut host = a.start();
+                let page = rpc(
+                    &mut host,
+                    41,
+                    "thread/list",
+                    json!({"projectId":p,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+                );
+                assert!(page["nextCursor"].is_null());
+                // The server omits prepared zero-turn targets from thread/list.
+                assert_eq!(page["data"], json!([]));
+                assert_eq!(
+                    fs::read_dir(&dir)
+                        .unwrap()
+                        .flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&fs::read(find("created")).unwrap()).unwrap(),
+                    id
+                );
+                let t = rpc(
+                    &mut host,
+                    42,
+                    "thread/read",
+                    json!({"threadId":id,"includeTurns":true}),
+                );
+                assert_eq!(t["thread"]["turns"], json!([]));
+            };
+            inspect();
+            let state = macaron_state(dir.clone(), false);
+            let store = files(&a.store);
+            let observation = || {
+                let mut data = a.run(&["status", "--offline"], 0)["data"].clone();
+                data.as_object_mut().unwrap().remove("checkedAt");
+                data
+            };
+            let observed = observation();
+            let unknown = format!("{}=restore", "0".repeat(64));
+            for stale in [&unknown, &picked] {
+                run(&["--confirm", &receive, "--confirm", stale]);
+                assert!(!adopted.exists());
+                assert_eq!(macaron_state(dir.clone(), false), state);
+                assert!(files(&a.store) == store);
+                assert_eq!(observation(), observed);
+                inspect();
+            }
+            let mut written = None;
+            for _ in 0..2 {
+                let recovered = run(&[]);
+                assert!(
+                    recovered["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["threadId"] == thread
+                            && r["targetThreadId"] == id
+                            && r["decision"] == "unchangedVerified"),
+                    "{recovered}"
+                );
+                assert_eq!(recovered["confirmations"].as_array().unwrap().len(), 1);
+                assert_eq!(recovered["confirmations"][0]["threadId"], common);
+                assert_eq!(fs::read(&adopted).unwrap(), receipt);
+                let stamp = fs::metadata(&adopted).unwrap().modified().unwrap();
+                assert_eq!(*written.get_or_insert(stamp), stamp);
+                inspect();
+            }
+            let r = run(&["--confirm", &receive]);
+            assert_eq!(fs::read(&adopted).unwrap(), receipt);
+            r
+        } else if dual {
+            let picked = choose_source(primary, 2);
+            let wrong = answer(&preview, unique, picked.split_once('=').unwrap().1);
+            run(&["--confirm", &picked, "--confirm", &wrong]);
+            assert_eq!(before, macaron_state(config(&a), false));
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &receive, "--confirm", &picked],
+                ]
+                .concat(),
+                i32::from(sync),
+            )
+        } else {
+            let args = ["--confirm", defer.as_str(), "--confirm", receive.as_str()];
+            if sync {
+                let out = a.command(binary()).args(&cmd).args(args).output().unwrap();
+                assert_eq!(out.status.code(), Some(1));
+                let rows = String::from_utf8(out.stdout)
+                    .unwrap()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|r| r["threadId"].is_string())
+                    .collect::<Vec<_>>();
+                assert_eq!(rows.len(), 2);
+                assert!(rows
+                    .iter()
+                    .any(|r| r["threadId"] == thread && r["decision"] == "deferred"));
+                assert!(rows.iter().any(|r| r["threadId"] == common
+                    && r["prepared"] == true
+                    && r["targetThreadId"].is_string()));
+                json!({"results":rows})
+            } else {
+                run(&args)
+            }
+        };
+        let target = |r: &Value, t: &str| {
+            r["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["threadId"] == t)
+                .unwrap()["targetThreadId"]
+                .clone()
+        };
+        let shared = target(&r, &common);
+        assert!(shared.is_string(), "{r}");
+        if !dual && !together {
+            assert!(target(&r, &thread).is_null());
+        }
+        let created = || {
+            fs::read_dir(config(&a))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
+                .count()
+        };
+        let selected = if together {
+            representative
+        } else if dual || ids[0] < ids[2] {
+            2
+        } else {
+            0
+        };
+        let adopted = if dual || together {
+            r
+        } else {
+            assert_eq!(created(), 1);
+            status(Some(representative));
+            let r = a.run(&cmd, 1);
+            let qs = r["confirmations"].as_array().unwrap();
+            let pos = qs
+                .iter()
+                .position(|q| q["subject"] == "primary" && q["threadId"] == thread)
+                .unwrap();
+
+            let option = qs[pos]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[selected])
+                .unwrap();
+            let token = answer(&r, pos, text(&option["value"]));
+            a.run(&[cmd.as_slice(), &["--confirm", &token]].concat(), 1)
+        };
+        let chosen = target(&adopted, &thread);
+        assert!(chosen.is_string() && chosen != shared, "{adopted}");
+        assert_eq!(created(), 2);
+        status(Some(selected));
+        let retry = a.run(&cmd, 1);
+        status(Some(selected));
+        assert!(!retry.to_string().contains("\"primary\""));
+        let verified = if sync {
+            retry
+        } else {
+            let answers = [answer(&retry, 0, "restore"), answer(&retry, 1, "restore")];
+            a.run(
+                &[
+                    cmd.as_slice(),
+                    &["--confirm", &answers[0], "--confirm", &answers[1]],
+                ]
+                .concat(),
+                0,
+            )
+        };
+        assert_eq!(target(&verified, &thread), chosen);
+        assert_eq!(target(&verified, &common), shared);
+        assert_eq!(created(), 2);
+        if !updates.is_empty() {
+            for generation in [2, 3] {
+                for (path, data) in &updates[&(selected, generation)] {
+                    fs::write(path, data).unwrap();
+                }
+                let mut r = run(&[]);
+                if generation == 2 {
+                    if !sync {
+                        let qs = r["confirmations"]
+                            .as_array()
+                            .unwrap_or_else(|| panic!("{r}"));
+                        let pos = qs
+                            .iter()
+                            .position(|q| q["threadId"] == thread && q["subject"] != "primary")
+                            .unwrap_or_else(|| panic!("{r}"));
+                        r = run(&["--confirm", &answer(&r, pos, "restore")]);
+                    }
+                    assert_eq!(target(&r, &thread), chosen, "{r}");
+                } else {
+                    assert!(target(&r, &thread).is_null(), "{r}");
+                    assert!(!r["confirmations"]
+                        .as_array()
+                        .is_some_and(|qs| qs.iter().any(|q| q["threadId"] == thread)));
+                }
+                assert_eq!(created(), 2);
+            }
+        }
+        for (id, word) in [
+            (&shared, "COMMON"),
+            (&chosen, if selected == 2 { "A1" } else { "B1" }),
+        ] {
+            let mut host = a.start();
+            let row = rpc(
+                &mut host,
+                42,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            assert_eq!(row["thread"]["projectId"], p);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rpc(
+                &mut host,
+                43,
+                "thread/resume",
+                json!({"threadId":id,"cwd":a.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":observed_fixture(false,Some(tx)),"wire_api":"responses","request_max_retries":0}}}}),
+            );
+            turn(&mut host, 44, id, "CONTINUE");
+            drop(host);
+            let input =
+                rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
+            for w in ["A1", "B1", "COMMON", "OTHER"] {
+                assert_eq!(
+                    input.matches(&format!("\"{w}\"")).count(),
+                    usize::from(w == word)
+                );
+            }
+        }
+        let mut host = a.start();
+        let page = rpc(
+            &mut host,
+            350,
+            "thread/list",
+            json!({"projectId":p,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+        );
+        assert!(page["nextCursor"].is_null());
+        assert_eq!(page["data"].as_array().unwrap().len(), 2);
+        return;
+    }
     if single {
         let mut host = a.start();
         let existing = scope::add(&mut host, 10, &a.root, &p);
@@ -767,56 +1301,289 @@ fn same_version(sync: bool, single: bool) {
         assert_eq!(read(), None);
     };
     let old = permit();
-    fs::write(&path, alternate.1).unwrap();
+    fs::write(&path, &alternate.1).unwrap();
     let refused = apply(&old, 1);
-    assert_eq!(refused["data"]["reason"], "ambiguousSources");
+    assert_eq!(refused["data"]["reason"], "primaryRequired");
     no_write();
-    fs::write(&path, original).unwrap();
-    let old = permit();
-    authorize(2);
-    apply(&old, 1);
-    for order in [[0, 1, 2], [2, 1, 0]] {
-        let mut args = vec![];
-        for i in order {
-            args.extend(["--from", ids[i].as_str()])
+    fs::write(&path, &original).unwrap();
+    let mut expected = "B1";
+    let token = if choose {
+        for i in [6, 7, 8] {
+            authorize(i);
+            let r = a.run(&cmd, 1);
+            assert_eq!(r["data"]["reason"], "ambiguousSources", "{i} {r}");
+            assert!(r.get("confirmations").is_none());
+            no_write();
+            revoke(i);
         }
-        let data = candidates(&a, &args, 0);
-        assert_eq!(
-            data["projects"][0]["threads"][0]["versions"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        let r = if sync {
-            a.run(&[cmd.as_slice(), &args].concat(), 1)
-        } else {
-            a.run(&cmd, 1)
+        authorize(2);
+        authorize(5);
+        let ask = || {
+            let r = a.run(&cmd, 1);
+            assert_eq!(r["confirmations"].as_array().map(Vec::len), Some(1), "{r}");
+            let q = &r["confirmations"][0];
+            assert_eq!(q["subject"], "primary");
+            let options = q["options"].as_array().unwrap();
+            assert_eq!(options.len(), 4);
+            let b = options
+                .iter()
+                .find(|o| {
+                    o["locations"].as_array().is_some_and(|l| {
+                        l.len() == 2
+                            && l.iter()
+                                .all(|p| p["source"] == ids[0] || p["source"] == ids[1])
+                    })
+                })
+                .unwrap();
+            answer(&r, 0, text(&b["value"]))
         };
-        assert_eq!(r["data"]["projects"], data["projects"]);
-        assert_eq!(r["data"]["reason"], "ambiguousSources");
+        let before = macaron_state(config(&a), false);
+        let objects = files(&a.store);
+        let old = ask();
+        if matches!(scenario, Scenario::Occupied) {
+            let existing = scope::add(&mut a.start(), 10, &a.root, &p);
+            let inspect = || {
+                let mut host = a.start();
+                for archived in [false, true] {
+                    let page = rpc(
+                        &mut host,
+                        30 + u64::from(archived),
+                        "thread/list",
+                        json!({"projectId":p,"archived":archived,"modelProviders":[],"sourceKinds":SOURCES,"limit":40}),
+                    );
+                    assert!(page["nextCursor"].is_null());
+                    let rows = page["data"].as_array().unwrap();
+                    assert_eq!(rows.len(), usize::from(!archived));
+                    if !archived {
+                        assert_eq!(rows[0]["id"], existing)
+                    }
+                }
+                let turns = rpc(
+                    &mut host,
+                    32,
+                    "thread/read",
+                    json!({"threadId":existing,"includeTurns":true}),
+                )["thread"]["turns"]
+                    .clone();
+                assert!(turns.to_string().contains("SCOPE_TEST"));
+                turns
+            };
+            let initial = inspect();
+            let rejected = apply(&old, 1);
+            assert_eq!(rejected["success"], false);
+            assert!(rejected.get("confirmations").is_none());
+            assert_eq!(inspect(), initial);
+            assert_eq!(macaron_state(config(&a), false), before);
+            assert!(files(&a.store) == objects);
+            assert!(!fs::read_dir(config(&a)).unwrap().flatten().any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("primary-")
+                || e.path()
+                    .extension()
+                    .is_some_and(|x| x == "created" || x == "ready" || x == "intent")));
+            return;
+        }
+        let key = old.split_once('=').unwrap().0;
+        apply(&format!("{key}=defer"), 1);
+        assert_eq!(macaron_state(config(&a), false), before);
+        assert!(files(&a.store) == objects);
+        apply(&format!("{key}=1"), 1);
         no_write();
-    }
-    revoke(2);
-    let old = permit();
-    revoke(usize::from(ids[1] > ids[0]));
-    apply(&old, 1);
-    no_write();
-    authorize(usize::from(ids[1] > ids[0]));
-    if !sync {
-        authorize(4);
-        let preview = candidates(&a, &["--project", &x], 0);
-        assert_eq!(
-            preview["projects"][0]["threads"][0]["versions"][0]["locations"]
+        fs::write(&path, &alternate.1).unwrap();
+        apply(&old, 1);
+        no_write();
+        fs::write(&path, &original).unwrap();
+        let old = ask();
+        revoke(5);
+        let revoked = macaron_state(config(&a), false);
+        apply(&old, 1);
+        assert_eq!(macaron_state(config(&a), false), revoked);
+        no_write();
+        authorize(5);
+        if mixed {
+            authorize(7);
+            let r = a.run(&cmd, 1);
+            let options = r["confirmations"][0]["options"].as_array().unwrap();
+            assert_eq!(options.len(), 4);
+            assert!(options
+                .iter()
+                .all(|o| o["locations"].as_array().is_none_or(|l| l.len() == 1
+                    && l[0]["source"] != ids[0]
+                    && l[0]["source"] != ids[1])));
+            let first = [0, 1, 2, 5, 7]
+                .into_iter()
+                .min_by_key(|i| &ids[*i])
+                .unwrap();
+            let picked = if first == 2 { 5 } else { 2 };
+            expected = if picked == 2 { "A1" } else { "D1" };
+            let option = options
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[picked])
+                .unwrap();
+            assert!(text(&option["label"]).contains(&format!("remote-{picked}")));
+
+            let scope = json!([policy.dataset(), ids[picked], snapshots[picked], thread]);
+            let key = macaron_runtime::objects::ObjectRef::seal(scope.to_string().as_bytes())
+                .sha256
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            let blocker = config(&a).join(format!("primary-{key}.scope"));
+            fs::create_dir(&blocker).unwrap();
+            let first_token = answer(&r, 0, text(&option["value"]));
+            let failed = apply(&first_token, 1);
+            assert!(
+                fs::read_dir(config(&a))
+                    .unwrap()
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|x| x == "intent")),
+                "{failed}"
+            );
+            no_write();
+            let unchanged = a.run(&cmd, 1);
+            assert_ne!(unchanged["confirmations"][0]["subject"], "primary");
+            let resume = answer(&unchanged, 0, "restore");
+            fs::write(&path, &alternate.1).unwrap();
+            apply(&resume, 1);
+            apply(&first_token, 1);
+            no_write();
+            let changed = a.run(&cmd, 1);
+            assert_eq!(
+                changed["confirmations"][0]["subject"], "primary",
+                "{changed}"
+            );
+            let chosen = changed["confirmations"][0]["options"]
                 .as_array()
                 .unwrap()
-                .len(),
-            2
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[picked])
+                .unwrap();
+            apply(&answer(&changed, 0, text(&chosen["value"])), 1);
+            no_write();
+            fs::remove_dir(&blocker).unwrap();
+            fs::write(&blocker, b"{").unwrap();
+            mode(&blocker, 0o600);
+            no_write();
+            let retry = a.run(&cmd, 1);
+            assert_eq!(
+                retry["confirmations"].as_array().map(Vec::len),
+                Some(1),
+                "{retry}"
+            );
+            assert_ne!(retry["confirmations"][0]["subject"], "primary");
+            answer(&retry, 0, "restore")
+        } else {
+            ask()
+        }
+    } else {
+        let old = permit();
+        authorize(2);
+        apply(&old, 1);
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            let mut args = vec![];
+            for i in order {
+                args.extend(["--from", ids[i].as_str()])
+            }
+            let data = candidates(&a, &args, 0);
+            assert_eq!(
+                data["projects"][0]["threads"][0]["versions"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            let r = if sync {
+                a.run(&[cmd.as_slice(), &args].concat(), 1)
+            } else {
+                a.run(&cmd, 1)
+            };
+            assert_eq!(r["data"]["projects"], data["projects"]);
+            assert_eq!(r["data"]["reason"], "primaryRequired");
+            no_write();
+        }
+        revoke(2);
+        let old = permit();
+        revoke(usize::from(ids[1] > ids[0]));
+        apply(&old, 1);
+        no_write();
+        authorize(usize::from(ids[1] > ids[0]));
+        if !sync {
+            authorize(4);
+            let preview = candidates(&a, &["--project", &x], 0);
+            assert_eq!(
+                preview["projects"][0]["threads"][0]["versions"][0]["locations"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert!(!preview.to_string().contains(&ids[4]));
+        }
+        permit()
+    };
+    let record = |ext: &str| {
+        fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|s| s == ext))
+    };
+    let primary = || record("intent").unwrap().with_extension("");
+    let id = &if mixed {
+        // Fail the final adoption write only, after the decision has been pinned.
+        let mut child = a
+            .command(binary())
+            .args(&cmd)
+            .args(["--json", "--confirm", &token])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while record("scope").is_none_or(|p| {
+            !p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("restore-")
+        }) {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let path = primary();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        fs::remove_dir(path).unwrap();
+        let stage = fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.extension().is_some_and(|x| x == "stage")
+                    && p.with_extension("").with_extension("") == primary()
+            })
+            .unwrap();
+        let staged: Value = serde_json::from_slice(&fs::read(&stage).unwrap()).unwrap();
+        assert_eq!(
+            staged["target"],
+            serde_json::from_slice::<Value>(&fs::read(record("created").unwrap()).unwrap())
+                .unwrap()
         );
-        assert!(!preview.to_string().contains(&ids[4]));
-    }
-    let result = apply(&permit(), if sync { 1 } else { 0 });
-    let id = &result["results"][0]["targetThreadId"];
+        fs::write(stage, b"{").unwrap();
+        let ready = record("ready").unwrap();
+        let proof = tmp.0.join("held-ready");
+        fs::rename(&ready, &proof).unwrap();
+        let unknown = a.run(&cmd, 1);
+        assert!(unknown.get("confirmations").is_none() && !primary().exists());
+        fs::rename(proof, ready).unwrap();
+        let created = record("created").unwrap();
+        let target = fs::read(&created).unwrap();
+        fs::write(&created, json!(Uuid::new_v4()).to_string()).unwrap();
+        let rejected = a.run(&cmd, 1);
+        assert!(rejected.get("confirmations").is_none() && !primary().exists());
+        fs::write(created, &target).unwrap();
+        serde_json::from_slice::<Value>(&target).unwrap()
+    } else {
+        let result = apply(&token, if sync { 1 } else { 0 });
+        result["results"][0]["targetThreadId"].clone()
+    };
     assert!(id.is_string());
     let verify = || {
         let files = fs::read_dir(config(&a))
@@ -840,20 +1607,74 @@ fn same_version(sync: bool, single: bool) {
         assert_eq!(thread["thread"]["turns"], json!([]));
     };
     verify();
-    let retry = a.run(&cmd, 1);
+    let mut reverse = cmd.clone();
+    if choose && sync {
+        if mixed {
+            reverse.extend(["--from", ids[7].as_str()]);
+        }
+        for i in [5, 2, 1, 0] {
+            reverse.extend(["--from", ids[i].as_str()]);
+        }
+    }
+    let retry = a.run(&reverse, 1);
+    if choose {
+        assert!(!retry.to_string().contains("\"primary\""));
+        apply(&token, 1);
+    }
     if sync {
-        assert_eq!(retry["results"][0]["targetThreadId"], *id);
+        assert_eq!(retry["results"][0]["targetThreadId"], *id, "{retry}");
         assert_eq!(retry["data"]["changed"], 0);
         let rows = super::initial::recount(&a);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[&thread]["unverified"], true);
     } else {
-        assert_eq!(retry["results"][0]["decision"], "verifyExisting");
+        assert_eq!(retry["results"][0]["decision"], "verifyExisting", "{retry}");
         let repeated = apply(&answer(&retry, 0, "restore"), 0);
         assert_eq!(repeated["results"][0]["targetThreadId"], *id);
         assert_eq!(repeated["results"][0]["reused"], true);
     }
     verify();
+    if choose {
+        let saved: Value = serde_json::from_slice(&fs::read(primary()).unwrap()).unwrap();
+        assert_eq!(saved["target"], *id);
+        let other = if sync {
+            vec!["restore", "--project", &x, "--map", &x, root, root]
+        } else {
+            vec!["sync", "--project", &local]
+        };
+        let cross = a.run(&other, 1);
+        assert!(!cross.to_string().contains("\"primary\""));
+        let checked = if sync {
+            assert_eq!(cross["results"][0]["decision"], "verifyExisting", "{cross}");
+            let result = a.run(
+                &[
+                    other.as_slice(),
+                    &["--confirm", &answer(&cross, 0, "restore")],
+                ]
+                .concat(),
+                0,
+            );
+            assert_eq!(result["results"][0]["reused"], true);
+            result
+        } else {
+            assert_eq!(cross["data"]["changed"], 0, "{cross}");
+            cross
+        };
+        assert_eq!(checked["results"][0]["targetThreadId"], *id);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(primary()).unwrap()).unwrap(),
+            saved
+        );
+        verify();
+        if mixed {
+            let again = a.run(&cmd, 1);
+            assert!(!again.to_string().contains("\"primary\""));
+            revoke(7);
+            let r = a.run(&cmd, 1);
+            assert!(r.get("confirmations").is_none() && r["results"].is_null());
+            verify();
+        }
+    }
     let mut host = a.start();
     let (tx, rx) = std::sync::mpsc::channel();
     rpc(
@@ -865,7 +1686,11 @@ fn same_version(sync: bool, single: bool) {
     turn(&mut host, 44, id, "CONTINUE");
     drop(host);
     let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
-    assert_eq!(input.matches("\"B1\"").count(), 1);
-    assert!(!input.contains("\"A1\""));
+    for word in ["A1", "D1", "B1", "ALT"] {
+        assert_eq!(
+            input.matches(&format!("\"{word}\"")).count(),
+            usize::from(word == expected)
+        );
+    }
     assert_eq!(read().as_ref(), Some(id));
 }

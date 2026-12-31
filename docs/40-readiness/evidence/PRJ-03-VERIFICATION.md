@@ -76,6 +76,19 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 [需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-02) · [分册状态](../READINESS-PROJECT.md#prj-03-02)
 
+### 整合逐会话选主后复核移动历史与多根映射
+
+第三轮静态自审在 ee915a5054f5db127289ef393147090bc96dbf08 指出移动后插入无关批次、已绑定多根项目仍可能阻断接收。整合 #154 基线 c2a4cc2ca67bcc197d2391956090a4b44af59572，返修 crates 树 fd8bee99763cef45a8b696e0b1b97c35e0cba135。沿用下文 macOS Local CLI 隔离环境、TEST-24 和 TEST-17 合成样本。相对该基线累计生产 +558/−10，测试 +581，新增 1,139 行，较原估算分别多 128、161 行。
+
+在 crates 执行 `cargo test -p macaron --test projects -- --ignored moved_append_multi_root moved_append_later_batch`，修复前两例失败，修复后 2 通过、0 失败、195 过滤，11.95 秒。按共同版本定位移出批次，核对原轮次与事件、移入后历史及唯一归属。多根项目复用已确认的映射。
+
+| 场景 | 预期 | 实测与独立读回 |
+| --- | --- | --- |
+| moved_append_later_batch | 发布移动后再备份无关项目仍能接收 | 官方 RPC 读回 A、B，目标在 B，重试后续聊请求中的新增内容仅一次 |
+| moved_append_multi_root | 原映射不变，目标落在新项目对应根下 | 读回映射和原生工作目录，核对嵌套路径、未移动成员和续聊内容，重试无重复交接 |
+
+沿用下文固定二进制方法，projects 测试入口参数 `--ignored initial::movement:: scope::movement:: initial::sync_increment candidates:: mapping::root_mapping`。CLI 前后 SHA-256 均为 18315ed78d80c634b6b76cfc73f0f9473fbb437536d1c30e24189b687735b043。67 通过、0 失败、130 过滤，202.42 秒，包含按会话选主、只读计划、目标变化和中断恢复。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认回归 302 通过、0 失败、211 忽略，8 个目标零执行，另有 precommit 搜索跨页专项 1 通过。正式交接仍为原生零轮，未开展双机正式验收。
+
 ### 逐会话核验来源和部分成功重试
 
 第二轮静态自审在 182be81ca334e192b5343e2446520e058ace3495 核实上一轮三项修复，另指出单项目来源和单个待接收成员两个限制。沿用下节 #153 基线、TEST-24 与 TEST-17 的隔离环境及入口。返修 crates 树 97fcd2831cb6156a78637cf47f143e487985f551。相对主线累计生产 +549/−10，测试 +491，合计新增 1,040 行。相对原估算生产多 119 行、测试多 71 行，已核定按必要场景补测。
