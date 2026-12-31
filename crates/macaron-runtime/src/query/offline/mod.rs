@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 mod query;
-pub use query::{fixed, search};
+pub use query::{fixed, projects, search};
 type Peers = std::collections::BTreeMap<Uuid, Uuid>;
 use crate::{
     binding::Settings,

@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，226 项已有实测，38 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
+268 项中，227 项已有实测，37 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
 
-38 项待补证中，29 项待实现，9 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+37 项待补证中，29 项待实现，8 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -148,7 +148,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [PRJ-01](READINESS-PROJECT.md#prj-01) | 项目当前版本 | 部分实现 | 受阻 | 比较部分保存的实际成员与继承视图，验证项目移除后的重新选择和漏列保护。 |
 | [PRJ-02](READINESS-PROJECT.md#prj-02) | Default 会话集合 | 部分实现 | 受阻 | 从活动、归档和无归属独立清单核实 Default，冲突与无读取权限不得归入。 |
-| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[复验失败清理及新设备加入](evidence/PRJ-03-VERIFICATION.md#move-join)。[PRJ-03-02 移动伴随续写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) 已在 TEST-24、TEST-17 开发验证双向交接、重试和改写拒绝。仍缺归属裁决及双机验收。 |
+| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[复验失败清理及新设备加入](evidence/PRJ-03-VERIFICATION.md#move-join)。[PRJ-03-02 移动伴随续写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) 已在 TEST-24、TEST-17 开发验证双向交接、退役目标复核、同批移动、续聊后重试和改写拒绝。仍缺归属裁决及双机验收。 |
 | [PRJ-04](READINESS-PROJECT.md#prj-04) | 本机组织偏好 | 部分实现 | 受阻 | 四种开关组合重启后按字段分别判定，单端持久化不能代替对端写回。 |
 
 ### BND 项目绑定与路径映射
@@ -208,7 +208,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [QRY-01](READINESS-QUERY.md#qry-01) | 离线归档项目 | 部分实现 | 受阻 | 断源读取后交叉核对项目归档、解除归档和原生线程标记，不能用恢复线程代替查阅。[归档不明](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-04)时已核对两种原生状态均保持。 |
-| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | [QRY-02-09](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-09) 已实现，macOS Local 实测漏采、补采与未授权来源隔离，正式验收待定。对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
+| [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | [QRY-02-03](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-03) 已实现，macOS Local CLI 实测未恢复设备分页、同名隔离与撤权。[QRY-02-09](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-09) 已实现，macOS Local 实测漏采、补采与未授权来源隔离，正式验收待定。对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
 | [QRY-03](READINESS-QUERY.md#qry-03) | 固定版本的历史页 | 部分实现 | 受阻 | [双来源分组](evidence/QRY-03-VERIFICATION.md#evidence-qry-03-05)已核对 CLI 与 RPC 首页的位置和版本。选主前后查询隔离待验。[QRY-03-07](evidence/QRY-03-VERIFICATION.md#evidence-qry-03-07) 追加后可续读，授权变化使旧游标失效。 |
 | [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process)覆盖 macOS Local CLI 固定版读回。[QRY-04-05 共同记录](evidence/QRY-04-VERIFICATION.md#comparison-delivery)已开发验证同来源多版逐版交付、共同范围、未知时分列及单版失权整体拒绝。仍缺[错版附件拒绝](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15)与[中断交付范围](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16)，需对照授权清单、实际工具输入、模型首个请求和中途撤权结果。[QRY-04-07](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-07) 检索未执行历史命令。 |
 

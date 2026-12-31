@@ -67,7 +67,7 @@ impl Sync<'_> {
                 policy,
                 &binding["project"],
             )?;
-            let src = live(
+            let mut src = live(
                 platform,
                 &client,
                 &dir,
@@ -117,8 +117,7 @@ impl Sync<'_> {
                     h.archived = Some(false);
                     dest.threads.push(h);
                 }
-                if found.is_some()
-                    || remote.owners.get(id).map(String::as_str) != Some(foreign.sync_id.as_str())
+                if remote.owners.get(id).map(String::as_str) != Some(foreign.sync_id.as_str())
                     || row[2] != json!(previous.0)
                 {
                     return None;
@@ -132,7 +131,11 @@ impl Sync<'_> {
                     (&incoming.0, &incoming.1),
                     (id, &dest),
                 )?;
-                if !inc.receive || inc.recovery || inc.consumed.is_some() || inc.targets_retired() {
+                if !inc.receive {
+                    continue;
+                }
+                inc.prune_retired(&client, &mut src)?;
+                if found.is_some() || inc.recovery || inc.consumed.is_some() {
                     return None;
                 }
                 found = Some((id.to_owned(), inc, original.clone(), binding.clone()));

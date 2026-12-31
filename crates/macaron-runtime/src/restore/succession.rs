@@ -527,9 +527,13 @@ impl Route {
         if !c.restore_trust_safe(&p.cwd) {
             return None;
         }
-        let roots = &p.binding["project"]["roots"];
         for id in check.targets(thread)? {
-            let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
+            let binding = check
+                .moved_origin(thread, id)
+                .unwrap_or(&p.binding["project"]);
+            let roots = &binding["roots"];
+            let project = binding["nativeProject"].as_str()?;
+            let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
             if resumed["runtimeWorkspaceRoots"] != *roots || resumed["thread"]["id"] != id {
                 return None;
             }
@@ -562,15 +566,19 @@ impl Route {
             }
         }
         for id in targets {
+            let project = check
+                .moved_origin(thread, id)
+                .unwrap_or(&p.binding["project"])["nativeProject"]
+                .as_str()?;
             let rows = recovery::pages(|cursor| {
                 c.inspect("thread/list",json!({"includedThreadIds":[id],"archived":false,"cursor":cursor,"limit":100,"modelProviders":[],"sourceKinds":crate::capture::SOURCES})).ok()
             })?;
             let listed = match rows.as_slice() {
-                [row] if row["id"] == id && row["projectId"] == p.project => Some((false, row)),
+                [row] if row["id"] == id && row["projectId"] == project => Some((false, row)),
                 [] => None,
                 _ => return None,
             };
-            let mut h = c.history(&p.project, id, true, listed, None).ok()?;
+            let mut h = c.history(project, id, true, listed, None).ok()?;
             h.archived = Some(false);
             if h.metadata["status"]["type"] != "idle"
                 || h.metadata["cwd"] != json!(p.cwd)

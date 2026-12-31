@@ -253,7 +253,35 @@ impl Restore<'_> {
             project_matches(&p.project, &p.binding["project"]["roots"], |cursor| {
                 client.projects(self.host.to_str()?, 100, cursor).ok()
             })?;
-            let result = single::reuse(&client, &link, &p.project, &p.cwd, p.preview)?;
+            let target = NativeThreadId(link[0].as_str()?.into());
+            let t = client.read(&target).ok()?;
+            let result = if t["thread"]["turns"] == json!([]) {
+                single::reuse(&client, &link, &p.project, &p.cwd, p.preview)?
+            } else {
+                let attached = recovery::Link {
+                    id: &target,
+                    key: link[1].as_str()?,
+                    payload: link[2].as_str()?.into(),
+                };
+                if !recovery::same_target(&t["thread"], &target, &p.project, &p.cwd, false)
+                    || !attached.inspect(&client).ok()?
+                {
+                    return None;
+                }
+                let n = check.moved_tail(platform, dir, &client, id, &target.0, &p.cwd)?;
+                if t["thread"]["turns"].as_array()?.len() != n
+                    || client.read(&target).ok()?["thread"]["turns"] != t["thread"]["turns"]
+                    || !attached.inspect(&client).ok()?
+                {
+                    return None;
+                }
+                let mut data = p.preview;
+                data["targetThreadId"] = json!(target.0);
+                data["prepared"] = json!(true);
+                data["reused"] = json!(true);
+                data["localTurns"] = json!(n);
+                json!({"success":true,"data":data})
+            };
             check.before_receive(platform, dir, id)?;
             result
         } else if answers.is_empty() {

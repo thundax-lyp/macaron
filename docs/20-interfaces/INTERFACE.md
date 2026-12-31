@@ -41,9 +41,11 @@ Local 多项目和 Default 补回执保留 batchId 和 versions。versions 只�
 
 开发版 Git、S3 的 `setup --credentials` 须明确指定 Git 仓库及可选分支，或 S3 桶、区域及可选端点和前缀。Git HTTP 验证器在页面关闭后检查实际目标和已绑定的数据集，仅在带凭证读取成功且匿名探测明确返回 HTTP 401 或 403 时允许保存或复用。匿名可读、服务错误、断连或无法判断状态时保留原凭证。S3 在临时页输入 `访问键ID:密钥`，只读核对完整目标、已有数据集与匿名读取拒绝后才能更新或复用。按本机提示核对地址与目标，输入一次性授权并在页面单独确认。撤销后读回为空（含原已为空）返回 `success=true`、`data.credentialsReady=false`。页面提交不代表执行成功。无安全交接、取消、超时或系统库失败退出 1。非交互与凭证页互斥，参数冲突退出 2。非交互 Git、S3 setup 缺已验证授权退出 1。以上均不替换默认绑定。
 
-Unix 开发版的 `macaron project list` 仅枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
+Unix 开发版的 `macaron project list` 默认枚举本机候选，不读取会话正文或更改选择。需当前用户的私有 `CODEX_HOME`（默认 `$HOME/.codex`）、Codex CLI 0.179.0 及以上版本和 App Server 实验接口 `project/list`。支持 `--limit`、`--cursor`、`--json` 和 `--non-interactive`。按原生项目 ID 和有序根路径区分同名项目。JSON 返回 `data.items` 和 `data.nextCursor`，末页游标为 `null`。每项仅含 `id`、`name`、`roots`（路径字符串数组）和 `threadCount`（未知，固定为 `null`），不返回归档、绑定或逐根可用性状态。
 
-指定 `--source`、`--snapshot` 或 `--from` 时拒绝查询，不回退到本机。权限不足、缺少实验能力、响应结构异常、列表漂移或游标失效时不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
+在 macOS Local 上，`project list --from <设备UUID>` 枚举该来源获准读取的历史项目，`--snapshot <快照ID>` 限定快照，`--source archive` 取许可覆盖的来源。三种选择互斥。无需恢复会话，仍须预先绑定并授权。按同步 ID 去重排序后分页，JSON 的 `data.total` 只计可见项目。历史项的 `id` 是同步 ID，`name`、`roots`、`archived` 和 `threadCount` 取自可读快照中创建时间最新的一版，同时间取快照 ID 较大者。续页保留来源和页大小，授权变更后从首页重查。
+
+历史来源或阅读权限核验失败时，拒绝查询，不回退到本机候选。只有本机候选查询依赖 App Server 实验接口 `project/list`。来源核验失败、权限不足、本机缺少所需实验能力、响应结构异常、列表漂移或游标失效时均不返回部分列表。上述运行错误退出 1，JSON 返回 `success=false`。翻页须保持来源和页大小，列表变化后从首页重新查询。
 
 macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，使用绑定返回的 syncId 执行 `backup --project <sync-id> --dry-run [--json]`，普通单项目计数仅接受默认 mask。退出 0 表示两轮已发现历史一致。data.observed 给出 active、archived、turns、users、answers、tools、other 和 items 计数。枚举可能稳定漏项，始终返回 complete=false、enumeration=unknown、published=false。授权、归属或分页复核失败退出 1，不返回部分计数。预览不提供写入授权，不推断删除。单次 RPC 之间没有原子快照，写前仍须重新复核。
 

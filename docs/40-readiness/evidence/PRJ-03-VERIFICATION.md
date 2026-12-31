@@ -76,6 +76,22 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 [需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-02) · [分册状态](../READINESS-PROJECT.md#prj-03-02)
 
+### 整合 #153 后的移动与续聊复验
+
+自审退回 207946a8648e700feb7dab372f485054acbb102b。合入 main 122e4e90ecfb910a384a86881b1fbe0f20f36fb5 后，沿用下节 TEST-24、TEST-17 的 macOS 隔离环境、入口及官方宿主。被测 crates 树 9a6bb0b69f333ad17e876b6e94405cdb416fb836。相对 #153 生产 +483/−9，测试 +363，合计新增 846 行。生产超过原估算 53 行，在已核定调整内。#153 修改查询入口，复核两个分册后重计 268 项中已有实测 227 项，待补证 37 项。
+
+[定向样本](../../../crates/macaron/tests/sync/initial/movement.rs) 在 crates 运行 `cargo test -p macaron --test projects moved_append -- --ignored`。先扩充断言，7 例中 2 通过、5 失败，退出 101。两个 P1 样本均未获得目标项目，三个正例在 PROBE 后再次同步退出 1。修复后 7 通过，再补风险样本后 10 通过、0 失败、168 过滤，退出 0。
+
+| 自审问题 | 修复与预期 | 实测和独立读回 |
+| --- | --- | --- |
+| P1 历史退役目标 | [按旧项目复核退役目标](../../../crates/macaron-runtime/src/restore/succession.rs)，保留唯一活动目标 | moved_append_retired 先接收 PRIOR 并发布，再移动活动目标。RPC 读回退役线程仍属旧项目，交接含三轮。moved_append_changed_retired 在确认前续写退役线程，旧确认和新预览均拒绝，交接文件未变。 |
+| P1 同批移动 | [仅对需要接收的成员判定歧义](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) | moved_append_sibling 同时移动 T、U，对端只追加 T。新项目中 U 的原 ID 与轮次不变，仅新增 T 的一份交接。 |
+| P2 先续聊再同步 | [复核已交接线程的严格新增轮次](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs)，原生零轮保护仍用于首次写入 | moved_append_original_continue_first 和 moved_append_received_continue_first 在首次重试前先发 PROBE。再次同步读回原逻辑 T 和同一后继 ID，原生一轮，归属新项目。再发 READBACK，模型请求按序包含 SCOPE_TEST、REMOTE_ONE、PROBE、READBACK，各一次。退役样本另含一次 PRIOR，位于首轮之后。 |
+
+关联回归沿用下节固定二进制方法及三个过滤条件。CLI 前后 SHA-256 均为 e2ebbb8e1aa1985325993621bc4e6c77477588d6661f47a6703698829574e1be，38 通过、0 失败、140 过滤，160.14 秒，退出 0。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均退出 0。默认回归 302 通过、0 失败、192 忽略，8 个目标零执行，另有 precommit 搜索跨页专项 1 通过。
+
+续聊后再次同步只核验本次交接。独立比对共享存储文件、共同记录、交接回执和项目映射均未改变，published 与 baselineAdvanced 均为 false。未将本地续聊发布回对端，后续跨端往返不计入本项。未修改发布入口、首次选主或正式验收结论。
+
 ### 2026-12-31 移动后接收严格续写
 
 [TEST-24](../READINESS-PROJECT.md#test-24)、[TEST-17](../READINESS-SYNC.md#test-17) 开发验证。基线 e3d75f5467a0527c10c8e8493f4cafe63f2a1130，含本轮差异的 crates 树 2be53fca3ade770a97251b6b289c9f09f9cf4ef8。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0，LA03_CODEX 指向官方 0.180.0 原生程序。每例使用两个独立临时 HOME、CODEX_HOME、项目根和共享的合成 Local 存储，官方 App Server stdio 与本机环回模型夹具。

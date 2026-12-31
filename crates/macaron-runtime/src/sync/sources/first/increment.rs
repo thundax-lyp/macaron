@@ -143,9 +143,6 @@ fn verify_local_extension(
 }
 
 impl Increment {
-    pub(super) fn targets_retired(&self) -> bool {
-        !self.retired.is_empty()
-    }
     pub(super) fn plan<T: Native>(
         platform: Platform,
         client: &T,
@@ -436,7 +433,7 @@ impl Increment {
     pub(super) fn check(&self, h: &History) -> Option<()> {
         (stamp(h)? == self.stamp && h.metadata["id"] == self.active).then_some(())
     }
-    pub(super) fn prune<T: Native>(&self, client: &T, p: &mut Project) -> Option<()> {
+    pub(super) fn prune_retired<T: Native>(&self, client: &T, p: &mut Project) -> Option<()> {
         let absent = |id: &str| {
             let mut h = client
                 .history(p.metadata["id"].as_str()?, id, false, None, None)
@@ -453,12 +450,20 @@ impl Increment {
                 return None;
             }
         }
+        Some(())
+    }
+    pub(super) fn prune<T: Native>(&self, client: &T, p: &mut Project) -> Option<()> {
+        self.prune_retired(client, p)?;
         let Some(i) = p
             .threads
             .iter()
             .position(|h| h.metadata["id"] == self.active)
         else {
-            return (absent(&self.active)? == self.stamp).then_some(());
+            let mut h = client
+                .history(p.metadata["id"].as_str()?, &self.active, false, None, None)
+                .ok()?;
+            h.archived = Some(false);
+            return self.check(&h);
         };
         self.check(&p.threads[i])?;
         if self.receive {
@@ -501,6 +506,59 @@ impl Increment {
 }
 
 impl Check<'_> {
+    pub(crate) fn moved_origin(&self, thread: &str, id: &str) -> Option<&Value> {
+        let previous = self.moved_from.as_ref()?;
+        self.increments
+            .get(thread)?
+            .retired
+            .contains_key(id)
+            .then_some(&previous["project"])
+    }
+    // A handed target may already have been used. Its native turns must form
+    // a strict tail of the exact snapshot delivered by the sealed receipt.
+    pub(crate) fn moved_tail<T: Native>(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        client: &T,
+        id: &str,
+        target: &str,
+        cwd: &Path,
+    ) -> Option<usize> {
+        self.moved_from.as_ref()?;
+        let (_, s) = self.peer.as_ref()?;
+        let store = platform.repository(self.policy.root()?, dir)?;
+        let p = live(
+            platform,
+            client,
+            dir,
+            self.source,
+            &self.policy,
+            &self.binding["project"],
+        )?;
+        let h = p.threads.iter().find(|h| h.metadata["id"] == target)?;
+        let prefix = member_turns(s, id)?;
+        let info = thread_info(h).ok()?;
+        let turns = info.turns.as_deref()?;
+        if turns.is_empty()
+            || h.archived != Some(false)
+            || h.metadata["cwd"] != json!(cwd)
+            || turns
+                .iter()
+                .any(|t| prefix.iter().any(|old| old.id == t.id))
+        {
+            return None;
+        }
+        verify_local_extension(
+            prefix,
+            &original(&store, s, id)?,
+            turns,
+            canonical_events(h, target, id)?,
+            prefix.len(),
+            false,
+        )?;
+        Some(turns.len())
+    }
     pub(crate) fn advancing(&self, id: &str) -> bool {
         self.increments.get(id).is_some_and(|i| i.receive)
     }

@@ -28,11 +28,44 @@ fn moved_append_published() {
     exchange(false, "published")
 }
 
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_retired() {
+    exchange(false, "retired")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_sibling() {
+    exchange(false, "sibling")
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_original_continue_first() {
+    exchange(false, "continue")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_received_continue_first() {
+    exchange(true, "continue")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_changed_retired() {
+    exchange(false, "changed_retired")
+}
+
 fn exchange(reverse: bool, case: &str) {
     let tmp = Temp(rpc_temp());
     let (a, mut s, ap, x) = Machine::new(&tmp.0.join("a"));
     let t = scope::add(&mut s, 10, &a.root.join("nested"), &ap);
-    let u = scope::add(&mut s, 20, &a.root, &ap);
+    let sibling = case == "sibling";
+    let uroot = if sibling {
+        a.root.join("nested")
+    } else {
+        a.root.clone()
+    };
+    let u = scope::add(&mut s, 20, &uroot, &ap);
     drop(s);
     let ac = ["sync", "--project", &x];
     a.confirm(&ac, "original");
@@ -62,10 +95,42 @@ fn exchange(reverse: bool, case: &str) {
     let bu = target(&u);
     b.confirm(&bc, "original");
     allow(&a, &b);
+    let append = |m: &Machine, project: &Value, id: &Value, msg: &str| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let endpoint = observed_fixture(false, Some(tx));
+        let mut s = m.start();
+        rpc(
+            &mut s,
+            25,
+            "thread/resume",
+            json!({"threadId":id,"cwd":m.root.join("nested"),"projectId":project,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}),
+        );
+        turn(&mut s, 26, id, msg);
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+    };
+    let retired = matches!(case, "retired" | "changed_retired");
+    let current = if retired {
+        append(&b, &bp, &bt, "PRIOR");
+        b.confirm(&bc, "original");
+        let token = answer(&a.run(&ac, 1), 0, "restore");
+        let r = a.run(&[ac.as_slice(), &["--confirm", &token]].concat(), 1);
+        let next = r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["threadId"] == t)
+            .unwrap()["targetThreadId"]
+            .clone();
+        assert_ne!(next, t);
+        a.confirm(&ac, "original");
+        next
+    } else {
+        t.clone()
+    };
     let (m, old, p, id, other, n, np, nt, cmd) = if reverse {
         (&b, &y, &bp, &bt, &bu, &a, &ap, &t, ac)
     } else {
-        (&a, &x, &ap, &t, &u, &b, &bp, &bt, bc)
+        (&a, &x, &ap, &current, &u, &b, &bp, &bt, bc)
     };
     let read = |m: &Machine, id: &Value| {
         rpc(
@@ -99,20 +164,15 @@ fn exchange(reverse: bool, case: &str) {
         "thread/metadata/update",
         json!({"threadId":id,"projectId":new}),
     );
-    drop(s);
-    let append = |m: &Machine, project: &Value, id: &Value, msg: &str| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let endpoint = observed_fixture(false, Some(tx));
-        let mut s = m.start();
+    if sibling {
         rpc(
             &mut s,
-            25,
-            "thread/resume",
-            json!({"threadId":id,"cwd":m.root.join("nested"),"projectId":project,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0}}}}),
+            27,
+            "thread/metadata/update",
+            json!({"threadId":other,"projectId":new}),
         );
-        turn(&mut s, 26, id, msg);
-        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
-    };
+    }
+    drop(s);
     append(n, np, nt, "REMOTE_ONE");
     n.confirm(&cmd, "original");
     let peer = list(n);
@@ -200,6 +260,14 @@ fn exchange(reverse: bool, case: &str) {
             }
         }
     }
+    if case == "changed_retired" {
+        append(&a, &ap, &t, "RETIRED_EDIT");
+        let denied = m.run(&[pair.as_slice(), &["--confirm", &token]].concat(), 1);
+        assert_ne!(denied["success"], true);
+        assert!(prior == files_for_intent(&m.home));
+        assert!(m.run(&pair, 1).get("confirmations").is_none());
+        return;
+    }
     let r = m.run(&[pair.as_slice(), &["--confirm", &token]].concat(), 0);
     let row = &r["results"][0];
     assert_eq!(row["threadId"], t);
@@ -218,20 +286,28 @@ fn exchange(reverse: bool, case: &str) {
     let intent = load("");
     assert_eq!(intent["association"][4], t);
     assert_eq!(intent["association"][1]["project"]["nativeProject"], new);
-    assert_eq!(intent["turnHashes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        intent["turnHashes"].as_array().unwrap().len(),
+        if retired { 3 } else { 2 }
+    );
     assert_eq!(load("ready"), json!([intent, successor]));
     assert!(load("handed").is_string());
-    let again = m.run(&pair, 0);
-    assert_eq!(again["results"][0]["reused"], true);
-    assert!(original_maps == mappings());
-    assert_eq!(again["results"][0]["targetThreadId"], *successor);
-    assert!(state == files_for_intent(&m.home));
+    if case != "continue" {
+        let again = m.run(&pair, 0);
+        assert_eq!(again["results"][0]["reused"], true);
+        assert!(original_maps == mappings());
+        assert_eq!(again["results"][0]["targetThreadId"], *successor);
+        assert!(state == files_for_intent(&m.home));
+    }
     let next = read(m, successor);
     assert_eq!(next["projectId"], new);
     assert_eq!(next["turns"], json!([]));
     assert_eq!(read(m, id)["projectId"], new);
     let after = read(m, other);
-    assert_eq!(after["projectId"], *p);
+    assert_eq!(
+        after["projectId"],
+        if sibling { new.clone() } else { p.clone() }
+    );
     assert_eq!(after["turns"], before["turns"]);
     let request = append(m, &new, successor, "PROBE");
     let users = request["input"]
@@ -241,6 +317,44 @@ fn exchange(reverse: bool, case: &str) {
         .filter(|i| i["role"] == "user")
         .map(|i| text(&i["content"][0]["text"]))
         .collect::<Vec<_>>();
-    assert!(users.ends_with(&["SCOPE_TEST", "REMOTE_ONE", "PROBE"]));
+    let expected = if retired {
+        vec!["SCOPE_TEST", "PRIOR", "REMOTE_ONE", "PROBE"]
+    } else {
+        vec!["SCOPE_TEST", "REMOTE_ONE", "PROBE"]
+    };
+    assert!(users.ends_with(&expected));
     assert_eq!(users.iter().filter(|v| **v == "REMOTE_ONE").count(), 1);
+
+    let common = common_rows(m);
+    let shared = files(&a.store);
+    let synced = m.run(&pair, 0);
+    assert_eq!(synced["data"]["localTurns"], 1);
+    assert_eq!(synced["data"]["published"], false);
+    assert!(shared == files(&a.store));
+    assert!(common == common_rows(m));
+    assert!(original_maps == mappings());
+    assert_eq!(synced["results"][0]["threadId"], t);
+    assert_eq!(synced["results"][0]["targetThreadId"], *successor);
+    assert_eq!(synced["data"]["baselineAdvanced"], false);
+    assert!(state == files_for_intent(&m.home));
+    let continued = read(m, successor);
+    assert_eq!(continued["projectId"], new);
+    assert_eq!(continued["turns"].as_array().unwrap().len(), 1);
+    let next = append(m, &new, successor, "READBACK");
+    let messages = next["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["role"] == "user")
+        .map(|v| text(&v["content"][0]["text"]))
+        .collect::<Vec<_>>();
+    let mut expected = expected;
+    expected.push("READBACK");
+    assert!(messages.ends_with(&expected));
+    for msg in &expected {
+        assert_eq!(messages.iter().filter(|v| *v == msg).count(), 1);
+    }
+    if retired {
+        assert_eq!(read(m, &t)["projectId"], ap);
+    }
 }
