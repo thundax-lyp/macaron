@@ -162,6 +162,15 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 cargo test --locked -p macaron --test projects -- --ignored --exact initial::initial_masked_and_revoked initial::initial_roundtrip initial::initial_pairs initial::offline_status --test-threads=2 initial::initial_archive_append initial::initial_archive initial::sync_increment_before_publish initial::sync_title_left initial::sync_title_right initial::status_mixed_coordination
 ```
 
+#### 归档确认后与同项目重新备份
+
+对 d4d8e2f..0c79db1 完整自审后，补测归档字段已确认、历史尚未协调，以及同项目其他会话新增后重新备份的情形。原版加断言时前者仍报远端变化 1。后者初次把正常同步预期为退出 1，实际退出 0，改在已有归档确认前只读对照，复现未变成员被计为未核实、synced 为 null。修正后沿用本节环境，按已确认归档值和逐版成员证明判断，两个用例均通过。
+
+2026-12-31 最终被测代码及测试提交 [227542e01b205f6a968f310d3c1aa610fe59b2dd](https://github.com/thundax-lyp/macaron/commit/227542e01b205f6a968f310d3c1aa610fe59b2dd)，crates 树 `5e28431990a73ffccc2ceb86695dd22ad784275e`，生产新增 327 行、测试新增 159 行。根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0，默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 项通过。在该提交干净目录下从 crates 运行上方十项命令，末尾追加 `initial::initial_archive_new_local_backup`。11 通过、0 失败、148 过滤，578.22 秒，退出 0。
+
+- 初次归档确认前总数 1，本机与远端变化各 1，已协调 0。确认后再次观察，本机续写仍计 1，远端归档变化降至 0，已协调仍为 0。观察前后重新读取共同版本记录相等，归档确认只推进归档字段，原发布版本未变。
+- 本机新增另一会话并备份后，对端归档等待确认。观察范围仍为 1，未核实 0、本机变化 0、远端变化 1、已协调 0。共同版本记录不变。原十项断言及 100 条样本结果均与上节一致。
+
 ### 限制与未覆盖范围
 
 只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
