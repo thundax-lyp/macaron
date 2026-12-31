@@ -3,6 +3,7 @@ use super::*;
 use macaron_core::storage::local::Platform;
 use macaron_core::sync::fields::{self, title_key};
 
+mod classification;
 mod handoff;
 mod increment;
 mod metadata;
@@ -362,6 +363,8 @@ impl Sync<'_> {
         let mut unverified = BTreeSet::new();
         let mut receive = vec![];
         let mut recover = None;
+        let mut member_count = 0;
+        let mut counts = None;
         let mut tip = None;
         let representative = match &group {
             Some(g) => Some(g.version.device.parse::<Uuid>().ok()?),
@@ -375,12 +378,6 @@ impl Sync<'_> {
             tip = c.versions.last().cloned();
             let (v, mut s) = archived(&store, &policy, id, c)?;
             if let Some(g) = &group {
-                if let Some(thread) = &g.thread {
-                    s.members.retain(|m| m.thread == *thread);
-                    if s.members.len() != 1 {
-                        return None;
-                    }
-                }
                 if g.version != v {
                     return None;
                 }
@@ -390,7 +387,7 @@ impl Sync<'_> {
                 return Some(pause("incompleteOrArchived"));
             }
             let current = observed(&data)?;
-            let Some(entries) = index(&store, &s) else {
+            let Some(mut entries) = index(&store, &s) else {
                 // Segment verification can fail on a missing blob before sync_images.
                 for m in &s.members {
                     if let Some(MediaIndex::V1(grants)) = m.original.as_ref().map(|o| &o.media) {
@@ -430,8 +427,39 @@ impl Sync<'_> {
                 }
                 return Some(pause("sourceUnavailable"));
             };
+            counts = classification::observe_members(
+                platform,
+                &dir,
+                (self.source, root),
+                &store,
+                &client,
+                &data,
+                &deps,
+                old.zip(published.as_ref()),
+                (&v, &s),
+                &entries,
+            );
+            member_count = s.members.len();
+            if let Some(thread) = group.as_ref().and_then(|g| g.thread.as_ref()) {
+                s.members.retain(|m| m.thread == *thread);
+                entries.retain(|(id, _)| id == thread);
+                if s.members.len() != 1 || entries.len() != 1 {
+                    return None;
+                }
+            }
             for (thread, seen) in entries {
                 if seen.masked {
+                    if answers.is_empty() {
+                        let _ = crate::config::recent::observe(
+                            platform,
+                            &dir,
+                            id,
+                            &s.sync_id,
+                            &v.snapshot,
+                            s.members.len(),
+                            counts,
+                        );
+                    }
                     return Some(pause("queryOnly"));
                 }
                 if seen.digest.is_none()
@@ -722,25 +750,21 @@ impl Sync<'_> {
         }
         // Rejected confirmations and unverified handoffs must leave local state intact.
         let observe = || {
-            if let (Some(source), Some((v, s))) = (representative, &check.peer) {
+            if let (Some(source), Some((_, s)), Some(v)) = (representative, &check.peer, &check.tip)
+            {
                 let _ = crate::config::recent::observe(
                     platform,
                     &dir,
                     source,
                     &s.sync_id,
                     &v.snapshot,
-                    s.members.len(),
+                    member_count,
+                    counts,
                 );
             }
         };
-        // A fallback original behind a masked tip is not the latest observation.
-        if answers.is_empty()
-            && check.group.as_ref().is_none_or(|g| g.thread.is_none())
-            && check
-                .peer
-                .as_ref()
-                .is_some_and(|(v, _)| Some(v) == check.tip.as_ref())
-        {
+        // A pending choice must not record its preview representative.
+        if answers.is_empty() && check.group.as_ref().is_none_or(|g| g.thread.is_none()) {
             observe();
         }
         let mut map = vec![];

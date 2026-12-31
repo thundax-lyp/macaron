@@ -7,6 +7,7 @@ pub fn handles(command: &str) -> bool {
             | "thread read"
             | "thread turns"
             | "thread items"
+            | "verify"
             | "snapshot list"
             | "thread list"
             | "thread search"

@@ -299,6 +299,10 @@ fn empty_archive() {
         add(&mut s, 6, &path, &other);
         let saved = m.confirm(&both, policy);
         let first = manifests(&m, &saved);
+        if !default {
+            let grant = ["backup", "--project", sync, "--offline-read", "grant"];
+            m.confirm(&grant, "grant");
+        }
         rpc(
             &mut s,
             8,
@@ -313,8 +317,21 @@ fn empty_archive() {
         assert_eq!(owners(&rows, &t), [y.as_str()]);
         let empty = rows.iter().find(|r| r["sync_id"] == sync).unwrap();
         assert_eq!(empty["members"], json!([]));
+        let verify_empty = |row: &Value| {
+            if default {
+                return;
+            }
+            let id = text(&row["snapshot"]);
+            let report = m.run(&["verify", "--snapshot", id], 0);
+            assert_eq!(report["data"]["snapshotId"], id);
+            assert_eq!(report["data"]["complete"], true);
+            assert_eq!(report["results"], json!([]));
+            m.run(&["verify", "--snapshot", id, "--thread", text(&t)], 1);
+        };
         let journal = m.home.join(".macaron/publication.journal");
         let stable = files(&m.store);
+        verify_empty(empty);
+        assert_eq!(files(&m.store), stable);
         let (file, _) = stable
             .iter()
             .find(|(_, b)| serde_json::from_slice::<Value>(b).is_ok_and(|v| v == *empty))
@@ -389,6 +406,7 @@ fn empty_archive() {
                 now.1["receipts"].as_array().unwrap().last().unwrap()["snapshot"]
             );
             let frozen = files(&m.store);
+            verify_empty(&versions[0]);
             let log = fs::read(&journal).unwrap();
             assert_eq!(m.run(&confirm, 0)["data"]["batchId"], batch["id"]);
             assert_eq!(m.run(&base, 0)["data"]["changed"], false);

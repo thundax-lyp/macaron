@@ -175,6 +175,14 @@ changed_target_restore 与 changed_target_sync 在收到 primary 后，通过官
 
 静态复审 c6e60222 至 1eae707895ae899fba10a7d29a6810a6e7b0f95b，发现单根简写映射仅在分叉项补全来源根，同批同版项仍可能确认失效。返修后逐项根据唯一源根补全简写，显式映射仍检查来源。沿用本节环境、命令和基线，Rust 差异 4dd707405879796cd0e1e8aeb026677ad25674fb。新增 together_shorthand_restore 使用 --map 项目ID=目标目录，在两种排序下均接收两项并重试读回相同目标，续聊内容与列表检查同上。专项 26 通过、0 失败、148 过滤。pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 298 通过、0 失败、189 忽略，零测试目标同上，提交前搜索专项另 1 通过。
 
+#### 整合 main 后复验
+
+分支 6b03e8906e039e03c7b94a3b12c8e6f76860cf00 整合 main c5138113ce1acb02dd9a37d1a7534f20754fea95。解决 Sync 来源观察冲突时保留实际选中的设备和最新快照，先按完整清单统计，再按逻辑会话限定接收。等待选主时不记录默认代表。按 `git diff c5138113 HEAD -- crates | git hash-object --stdin` 定位整合后的 Rust 差异，摘要 e7e308781537c2fd66eb007e54cc0231b84cda1d。生产新增 630 行、测试新增 607 行，分别比派单估算多 90 和 157 行，总计 1237 行，偏差 247 行。新增覆盖多会话独立决定、映射顺序、终端读回和基线统计整合。
+
+沿用隔离环境，在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default initial::status_mixed_coordination initial::initial_masked_and_revoked initial::initial_pairs initial::offline_status`，30 通过、0 失败、148 过滤。前述 26 项均复验，另含单来源混合状态、遮盖和撤权、相邻版本及离线状态。100 会话样本读回 80 已同步、20 仅查询，补原文后 80 已同步、20 待核实，未推进基线。该状态对照不代表多来源已经发布共同版本。
+
+pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

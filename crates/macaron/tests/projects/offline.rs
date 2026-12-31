@@ -200,6 +200,12 @@ fn exercise(other_project: bool) {
         "absent",
     ]);
     for id in [old, new, old] {
+        let saved = files(target);
+        let verified = run(&["verify", "--snapshot", id, "--project", sync], 0);
+        assert_eq!(verified["data"]["snapshotId"], id);
+        assert_eq!(verified["data"]["complete"], true);
+        assert_eq!(verified["results"][0]["threadId"], thread);
+        assert_eq!(files(target), saved);
         let result = run(&["thread", "list", "--snapshot", id], 0);
         let rows = result["data"]["items"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
@@ -294,6 +300,7 @@ fn exercise(other_project: bool) {
     let old_reply = manage("grant", "grant", 0);
     manage("revoke", "revoke", 0);
     denied(&compare);
+    denied(&["verify", "--snapshot", old]);
     for args in [&list[..], &read, &resume, &more] {
         denied(args)
     }

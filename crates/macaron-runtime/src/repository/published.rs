@@ -143,6 +143,84 @@ impl<'a> Published<'a> {
         self.allowed = Some(versions);
         self
     }
+
+    /// Only the requested publication may supply members. Keep the same
+    /// authorization and device reference through the last object read.
+    pub fn verify(
+        &self,
+        id: &str,
+        project: Option<&str>,
+        thread: Option<&str>,
+    ) -> Option<serde_json::Value> {
+        if !(self.current)() || project.is_some_and(|p| p != self.scope.sync_id) {
+            return None;
+        }
+        let name = super::reference(self.scope.dataset, self.scope.device);
+        let head = self.store.read_ref(&name).ok()?;
+        let catalog;
+        let v = if let Some(pins) = self.allowed {
+            let [(v, _)] = pins else { return None };
+            if v.snapshot != id {
+                return None;
+            }
+            v
+        } else {
+            catalog = catalog_at(self.store, &self.scope, &head).ok()?;
+            catalog.versions.iter().find(|v| v.snapshot == id)?
+        };
+        let report = |complete: bool, results: Vec<serde_json::Value>| {
+            (self.store.read_ref(&name).ok()? == head && (self.current)()).then(|| {
+                serde_json::json!({
+                    "success":complete,
+                    "data":{"scope":if thread.is_some(){"thread"}else{"snapshot"},
+                        "snapshotId":id,"complete":complete,"checks":results.len()},
+                    "results":results
+                })
+            })
+        };
+        let failure = || {
+            report(
+                false,
+                vec![serde_json::json!({"snapshotId":id,"success":false})],
+            )
+        };
+        let snapshot = load(self.store, &self.scope, v).ok()?;
+        let selected = snapshot
+            .members
+            .iter()
+            .filter(|m| thread.is_none_or(|t| t == m.thread));
+        for member in selected.clone() {
+            self.check(&member.thread).ok()?;
+        }
+        if thread.is_none() && snapshot.skipped != 0 {
+            return failure();
+        }
+        let mut results = Vec::new();
+        for member in selected {
+            let Some(copy) = super::verification::reopen_member(self.store, v, member) else {
+                return failure();
+            };
+            if !self.images.contains(&member.thread.as_str())
+                && copy.query().iter().any(|r| !r.assets.is_empty())
+            {
+                return None;
+            }
+            if !copy.degraded().is_empty() || copy.query().is_empty() {
+                return failure();
+            }
+            let bytes = serde_json::to_vec(copy.query()).ok()?;
+            results.push(serde_json::json!({
+                "threadId":member.thread,"records":copy.query().len(),
+                "bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes)),
+                "success":true
+            }));
+        }
+        if thread.is_some() && results.is_empty() {
+            return None;
+        }
+        report(true, results)
+    }
+
     fn check(&self, thread: &str) -> Result<(), Access> {
         if (self.current)() && self.scope.threads.contains(&thread) {
             Ok(())

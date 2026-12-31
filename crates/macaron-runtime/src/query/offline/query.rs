@@ -95,6 +95,7 @@ fn selected(
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
     fixed: Option<&str>,
+    verify: bool,
     render: impl FnOnce(&[SearchSnapshot]) -> Option<Value>,
 ) -> Option<Value> {
     let rpc = issued.map(|set| set.keys().map(String::as_str).collect::<Vec<_>>());
@@ -187,10 +188,20 @@ fn selected(
     let key = serde_json::to_vec(&(&scope_key, policy.reading_sources().1, &from, rpc)).ok()?;
     let query_epoch = Uuid::from_bytes(Sha256::digest(key)[..16].try_into().ok()?);
     for device in grants.keys().map(|k| k.0).collect::<BTreeSet<Uuid>>() {
-        let (name, head, catalogs) = match branch(&store, dataset, device) {
+        let (name, head, catalogs) = if verify {
+            let name = crate::repository::reference(dataset, device);
+            let Ok(head) = store.read_ref(&name) else {
+                continue;
+            };
+            let catalogs =
+                directory::verification_project(&store, dataset, device, &head, fixed?).ok()?;
+            (name, head, catalogs)
+        } else {
+            match branch(&store, dataset, device) {
             Ok(value) => value,
             Err(_) if fixed.is_some() => continue,
             Err(_) => return authorized().then(|| json!({"success":false,"error":"无法核实所选来源的发布记录，检索范围不完整。请指定可用来源。"})),
+        }
         };
         let start = entries.len();
         for (catalog, tip) in catalogs {
@@ -243,7 +254,7 @@ fn selected(
             continue;
         }
         for pair @ (v, s) in &g.versions {
-            if !s.members.is_empty() || s.skipped != 0 {
+            if verify || !s.members.is_empty() || s.skipped != 0 {
                 let view = g
                     .view(&store, dataset, ids, checks.get(&g.device)?)
                     .restricted(std::slice::from_ref(pair));
@@ -270,7 +281,7 @@ pub fn search(
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
 ) -> Option<Value> {
-    selected(platform, dir, issued, req, None, |pins| {
+    selected(platform, dir, issued, req, None, false, |pins| {
         let mut options = req.options.clone();
         options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
         history::search_snapshots(
@@ -281,6 +292,21 @@ pub fn search(
             pins,
         )
     })
+}
+
+impl published::Published<'_> {
+    /// Do not expose the less restrictive directory view to query callbacks.
+    pub fn verify_fixed(platform: Platform, dir: &Path, req: &Request) -> Option<Value> {
+        let id = req.options.get("snapshot")?[0];
+        selected(platform, dir, None, req, Some(id), true, |pins| {
+            let [pin] = pins else { return None };
+            pin.view.verify(
+                id,
+                req.options.get("project").map(|v| v[0]),
+                req.options.get("thread").map(|v| v[0]),
+            )
+        })
+    }
 }
 
 pub fn fixed(
@@ -304,6 +330,7 @@ pub fn fixed_for(
         issued,
         req,
         Some(req.options.get("snapshot")?[0]),
+        false,
         |pins| {
             let [pin] = pins else { return None };
             let (dataset, sync, device) = pin.view.search_source();
