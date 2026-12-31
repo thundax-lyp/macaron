@@ -147,6 +147,21 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 - 同一测试程序 target/debug/deps/projects-c5c39cbaf9253a99 按上节 --ignored --exact 名单运行混合专项和四项串行回归，1 + 4 项通过，0 失败。100 条样本复跑 510.46 秒，暂停、补原文和共同版本对照结果同上。
 - 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 复验。默认 299 通过、0 失败、174 忽略，8 个目标零项。提交前专项另 1 项通过。
 
+<a id="mnt-02-03-overlap"></a>
+
+### TEST-30 独审返修与重叠变化读回
+
+2026-12-31，沿用本节 macOS Local CLI 环境。首轮自审修复版 [6f4c8d05ea855d18dfe6d84f46d8c058bd492881](https://github.com/thundax-lyp/macaron/commit/6f4c8d05ea855d18dfe6d84f46d8c058bd492881) 的 crates 树为 `4fa4867f7713f2a40cd2b9943aa692be8f34e05d`。独审返修后实际复测 [7855aeb4a6309a70138029e8b65abc89363dce5c](https://github.com/thundax-lyp/macaron/commit/7855aeb4a6309a70138029e8b65abc89363dce5c)，`git rev-parse 7855aeb4a6309a70138029e8b65abc89363dce5c:crates` 为 `cc9c464f9209e9b9c1c29092a3f8890328251fa2`。用提交及目录树核对代码与用例，无需从远端补丁还原本地差异摘要。相对共同祖先 d4d8e2f 累计新增生产 316 行、测试 142 行。
+
+- [归档续写](../../../crates/macaron/tests/sync/initial/archive.rs)在原文端与对端建立共同版本后，对端归档并发布，本机续写。原实现加断言后运行 `cargo test --locked -p macaron --test projects initial::initial_archive_append -- --ignored --exact`，1 项失败，remoteChanged 为 0，预期 1。
+- 修正后按同一逻辑 ID 分别判断两端变化。旧确认被拒绝，再次提示 archiveConfirmation 时尚未确认。独立进程读取 status --offline --json 得到 total 1、localChanged 1、remoteChanged 1、synced 0。重新打开身份库核对完整共同版本记录，与续写后首次确认前一致。随后确认归档和取消归档，续写内容仍在。
+- 初次九项回归 8 通过、1 失败。并行构建期间 sync_increment_before_publish 在启动 CLI 时返回 `Malformed Mach-o file`，未据此判定业务结果。构建结束后在干净的 7855aeb 上从 crates 执行下列命令，退出 0，10 通过、0 失败、149 过滤，692.80 秒。混合样本仍为 100/80/20，补原文后为 100/80/0、未核实 20。
+- 相同源码在提交前执行根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust，均退出 0。默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 通过。测试期间 main 推进至 a6a88c3，未对拟合并版本执行测试。
+
+```sh
+cargo test --locked -p macaron --test projects -- --ignored --exact initial::initial_masked_and_revoked initial::initial_roundtrip initial::initial_pairs initial::offline_status --test-threads=2 initial::initial_archive_append initial::initial_archive initial::sync_increment_before_publish initial::sync_title_left initial::sync_title_right initial::status_mixed_coordination
+```
+
 ### 限制与未覆盖范围
 
 只覆盖已授权的 Local 来源观察。无法核实共同版本或依赖时不推断协调成功，缺少冲突和待删除证据时相应字段保留 null。此处未执行跨平台、正式验收或相邻需求的同版明细验收。
