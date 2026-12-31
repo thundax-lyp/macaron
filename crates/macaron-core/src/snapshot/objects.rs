@@ -123,6 +123,7 @@ pub struct AssetRef {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Problem {
+    IncompleteProjection,
     Storage(Error),
     Length,
     Digest,

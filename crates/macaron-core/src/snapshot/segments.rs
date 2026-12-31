@@ -341,10 +341,12 @@ pub fn read_reporting(
         }
         let projection = project(&expected.thread, &records[begin..]);
         let reference = ObjectRef::seal(&projection.bytes);
-        let problem = if !projection.complete || p.messages != projection.descriptor(&p.segment) {
+        let problem = if p.messages != projection.descriptor(&p.segment) {
             Some(Problem::Structure)
         } else {
-            objects::read(store, &reference).err()
+            objects::read(store, &reference)
+                .err()
+                .or_else(|| (!projection.complete).then_some(Problem::IncompleteProjection))
         };
         if let Some(problem) = problem {
             issue(Object::Messages(i), &reference, problem);

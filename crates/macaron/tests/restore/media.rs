@@ -821,3 +821,118 @@ impl Transport for ListChange<'_> {
         self.server.close()
     }
 }
+
+#[test]
+#[ignore = "isolated Codex 0.180.0 and loopback Responses fixture"]
+fn verify_repaired_media_then_restore() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let tmp = Temp::canonical();
+    let (a, mut s, project, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, other, dest, _) = Machine::new(&tmp.0.join("b"));
+    drop(other);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = observed_fixture(false, Some(tx));
+    fs::write(b.host.join("config.toml"), format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {url:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let endpoint = responder();
+
+    let inline = format!("data:image/png;base64,{PNG}");
+    let raw = STANDARD.decode(PNG).unwrap();
+    let mut ids = vec![];
+    for (n, label) in [(2, "FIRST_MEDIA"), (4, "SECOND_MEDIA")] {
+        let id=rpc(&mut s,n,"thread/start",json!({"cwd":a.root,"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
+        rpc(
+            &mut s,
+            n + 1,
+            "turn/start",
+            json!({"threadId":id,"input":[{"type":"text","text":label},{"type":"image","url":inline}]}),
+        );
+        wait_turn(&mut s, &id);
+        ids.push(id);
+    }
+    drop(s);
+    let mask = a.confirm(&["backup", "--project", &sync], "mask");
+    a.confirm(
+        &["backup", "--project", &sync, "--offline-read", "grant"],
+        "grant",
+    );
+    let verify = ["verify", "--snapshot", text(&mask["data"]["snapshotId"])];
+    let intact = a.run(&verify, 0);
+    let saved = a.confirm(
+        &["backup", "--project", &sync, "--redaction", "original"],
+        "original",
+    );
+    let snap = text(&saved["data"]["snapshotId"]);
+    let sealed = files(&a.store);
+    let blob = sealed
+        .iter()
+        .find(|(_, bytes)| bytes.as_slice() == raw)
+        .unwrap()
+        .0;
+    fs::write(blob, b"damaged").unwrap();
+    let bad = files(&a.store);
+    let failed = a.run(&verify, 1);
+    assert!(bad == files(&a.store));
+    let issues = failed["data"]["impact"]["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 2);
+    for source in &ids {
+        assert!(issues
+            .iter()
+            .any(|i| i["kind"] == "dependency" && i["threadId"] == *source));
+    }
+    fs::write(blob, &raw).unwrap();
+    assert_eq!(a.run(&verify, 0), intact);
+    assert!(sealed == files(&a.store));
+
+    fs::rename(&a.host, tmp.0.join("offline")).unwrap();
+    let copy = a.store.to_str().unwrap();
+    let mut targets = std::collections::HashSet::new();
+    for (source, label) in ids.iter().zip(["FIRST_MEDIA", "SECOND_MEDIA"]) {
+        let args = [
+            "restore",
+            "--snapshot",
+            snap,
+            "--thread",
+            text(source),
+            "--replica",
+            copy,
+            "--map",
+            &sync,
+            a.root.to_str().unwrap(),
+            b.root.to_str().unwrap(),
+        ];
+        let q = b.run(&args, 1);
+        let yes = answer(&q, 0, "restore");
+        let grant = answer(&q, 1, "grant");
+
+        let applied = b.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            0,
+        );
+        let target = &applied["data"]["targetThreadId"];
+        assert!(targets.insert(text(target).to_owned()));
+        let mut restarted = b.start();
+        rpc(
+            &mut restarted,
+            10,
+            "thread/resume",
+            json!({"threadId":target,"projectId":dest,"cwd":b.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
+        );
+        turn(&mut restarted, 11, target, "NEW_MED");
+        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+
+        let rows = request["input"].as_array().unwrap();
+        let pos = |v: &str| {
+            rows.iter()
+                .position(|r| r["content"][0]["text"] == v)
+                .unwrap()
+        };
+        assert!(pos(label) < pos("LA05_CANARY") && pos("LA05_CANARY") < pos("NEW_MED"));
+        assert!(rows[pos(label)]["content"][1]["image_url"] == inline);
+        assert!(!request.to_string().contains(if label == "FIRST_MEDIA" {
+            "SECOND_MEDIA"
+        } else {
+            "FIRST_MEDIA"
+        }));
+    }
+}

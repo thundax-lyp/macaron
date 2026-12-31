@@ -82,6 +82,10 @@ pub(super) fn impact(report: Report, partial: bool) -> Value {
     let mut issues = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for i in report.issues {
+        if i.problem == Problem::IncompleteProjection {
+            issues.push(json!({"threadId":i.thread,"kind":"incompleteProjection"}));
+            continue;
+        }
         let kind = match i.object {
             Object::Messages(_) => "messageIndex",
             Object::Asset { .. } => "dependency",
