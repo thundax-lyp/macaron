@@ -143,6 +143,9 @@ fn verify_local_extension(
 }
 
 impl Increment {
+    pub(super) fn targets_retired(&self) -> bool {
+        !self.retired.is_empty()
+    }
     pub(super) fn plan<T: Native>(
         platform: Platform,
         client: &T,

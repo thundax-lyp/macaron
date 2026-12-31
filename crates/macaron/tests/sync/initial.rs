@@ -1470,3 +1470,6 @@ pub(super) fn recount(m: &Machine) -> std::collections::BTreeMap<String, Value> 
     }
     members
 }
+
+#[path = "initial/movement.rs"]
+mod movement;

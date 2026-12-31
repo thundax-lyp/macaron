@@ -74,6 +74,12 @@ impl Check<'_> {
         plan.unchanged(platform, dir, self.policy.dataset())?;
         let store = platform.repository(self.policy.root()?, dir)?;
         let d = own(platform, &store, &self.policy, dir, self.source)??;
+        if let Some(previous) = &self.moved_from {
+            return (plan.receive
+                && self.pin == json!([d.receipts.last()?, plan.row, plan.stamp])
+                && offline::scope(platform, dir, plan.row[0].as_str()?)? == *previous)
+                .then_some(());
+        }
         let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
         let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
         (plan.receive && plan.row[2] == json!(v)).then_some(())

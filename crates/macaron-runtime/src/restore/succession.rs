@@ -166,6 +166,17 @@ impl Restore<'_> {
         cross: &str,
         package: bool,
     ) -> Option<Route> {
+        self.route_with_move(platform, dir, association, history, cross, (package, None))
+    }
+    pub(super) fn route_with_move(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        association: &Value,
+        history: &Value,
+        cross: &str,
+        (package, moved): (bool, Option<&Value>),
+    ) -> Option<Route> {
         let proof: Completion = serde_json::from_value(association[0].clone()).ok()?;
         let v = &proof.version;
         let base = series(&v.dataset, self.replica.thread);
@@ -335,7 +346,9 @@ impl Restore<'_> {
             if old.version.device != v.device
                 || old.sync != proof.sync
                 || old.native != proof.native
-                || a.as_array()?[1..] != association.as_array()?[1..]
+                || a.as_array()?[2..] != association.as_array()?[2..]
+                || (a[1] != association[1]
+                    && !(formal && saved["registered"] == true && moved == Some(&a[1])))
             {
                 return None;
             }

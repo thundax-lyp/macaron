@@ -298,3 +298,34 @@ impl Restore<'_> {
         })
     }
 }
+
+impl Restore<'_> {
+    pub(super) fn move_plan(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        check: &sources::Check,
+    ) -> Option<Plan> {
+        let old = check.moved_from.as_ref()?;
+        check.before_receive(platform, dir, self.replica.thread)?;
+        let mut p = self.plan(platform, dir, false)?;
+        let b = &check.binding;
+        if p.binding != *old
+            || old["setup"] != b["setup"]
+            || old["project"]["nativeProject"] == b["project"]["nativeProject"]
+            || !b["project"]["roots"].as_array()?.iter().any(|root| {
+                root.as_str()
+                    .is_some_and(|s| Path::new(s).is_absolute() && p.cwd.starts_with(s))
+            })
+        {
+            return None;
+        }
+        p.project = b["project"]["nativeProject"].as_str()?.into();
+        p.binding = b.clone();
+        p.identity = digest(json!(["move-v1", p.identity, b, check.pin]));
+        p.pin[0] = json!(p.identity);
+        p.preview["targetProject"] = json!(p.project);
+        p.preview["runtimeWorkspaceRoots"] = b["project"]["roots"].clone();
+        Some(p)
+    }
+}

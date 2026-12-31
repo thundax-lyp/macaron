@@ -7,6 +7,7 @@ mod classification;
 mod handoff;
 mod increment;
 mod metadata;
+mod movement;
 mod projection;
 mod readback;
 mod revalidation;
@@ -29,6 +30,7 @@ pub struct Sync<'a> {
 }
 
 pub(crate) struct Check<'a> {
+    pub(crate) moved_from: Option<Value>,
     pub(crate) group: Option<candidates::Group>,
     deferred: BTreeSet<String>,
     increments: BTreeMap<String, Increment>,
@@ -199,6 +201,17 @@ impl Sync<'_> {
             } else {
                 if selected.len() != 1 {
                     return Some(pause("ambiguousSources"));
+                }
+                if let Some(mut result) = self.receive_move(
+                    platform,
+                    &policy,
+                    [sync, other],
+                    *selected.first()?,
+                    answers,
+                    &mut connect,
+                )? {
+                    describe_sources(&mut result["data"], &policy, &selected, Some(&known));
+                    return Some(result);
                 }
                 let device = selected.first()?.to_string();
                 let plan = restore::ProjectRestore {
@@ -695,6 +708,7 @@ impl Sync<'_> {
             (platform.files.fingerprint)(self.source).ok()?
         ]);
         let mut check = Check {
+            moved_from: None,
             group,
             deferred,
             increments,
