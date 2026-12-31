@@ -14,9 +14,9 @@
 
 #### 版本与验证条件
 
-- 基线 `d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28`，被测差异 `git diff d4d8e2f4 HEAD -- crates | git hash-object --stdin` 为 `09c0f6f78202fd01350d0a15736ed2d082872919`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序设置为 LA03_CODEX。临时 CODEX_HOME，每例单独的合成宿主、配置和 Local 库。
+- 基线 `d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28`，首轮被测差异 `git diff d4d8e2f4 HEAD -- crates | git hash-object --stdin` 为 `09c0f6f78202fd01350d0a15736ed2d082872919`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序设置为 LA03_CODEX。临时 CODEX_HOME，每例单独的合成宿主、配置和 Local 库。
 - 通过 project/create 绑定空项目。使用不同设备和比较键发布相同逻辑会话的两份 B1 和一份 A1，原文各含一轮用户和助手消息。另为非代表设备生成可独立核实的 A1 引用。复用预览判同依据，逐成员核实原文、媒体、项目业务字段、会话信息及记录引用，检查每个来源都覆盖同一组成员。只在判同之后选取稳定位置执行原有恢复确认。
-- 生产新增 207/290 行，测试新增 261/320 行，合计 468/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
+- 返修后生产新增 220/290 行，测试新增 281/320 行，合计 501/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
 
 #### 断言与独立读回
 
@@ -33,6 +33,12 @@
 
 - 在 crates 运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan`。10 项中 8 通过，含两个新增用例和 project_hundred。project_plan_replay 与 missing_companion 在 fixtures/machine.rs:71 启动 CLI 时分别报 No such file or directory 和 Malformed Mach-o file。当时另有同目录构建，可能与产物替换有关，未确认原因。直接运行同一测试程序加 `--ignored --exact candidates::missing_companion batch_recovery::project_plan_replay --test-threads=1`，2 项通过。原 Cargo 命令追加 `--skip project_hundred` 复跑 9 通过、0 失败、151 过滤。无零测试专项。
 - 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 通过。Workspace 按结果行统计 298 通过、0 失败、175 忽略，另有提交前搜索专项 1 通过。零测试目标为 macaron 主程序、macaron_web_server 库及六个文档测试目标。分支保护要求 check，审批数 0。未运行 GitHub CI。
+
+#### 自审返修与最终复验
+
+- 首轮静态自审范围为上述基线到 `1d1bb0d82f228094d30ce266ee36306e3e3ebba6` 全部差异。发现 P1，获准设备仅持有其他项目时会阻断单项目 Restore。现仍固定全部参与设备的引用版本与目录摘要，仅将实际持有目标项目的设备计入覆盖数。缺失或无法核实的设备引用仍停止。
+- 最终被测差异按同一命令计算为 `4e533837c5d1cd06fb646d23cdb27e4cc4e0fdc0`。同一环境运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred`，9 通过、0 失败、151 过滤。复验上表全部断言，Restore 正例增加一台仅持有其他项目的获准设备，目标预览仍为两处来源且无第三台标识，首次引入、重试及续聊均只读回同一个目标。百会话单来源仅计首轮结果。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 复跑均通过，298 通过、0 失败、175 忽略、8 个零测试目标及提交前专项 1 通过。未执行正式验收。
 
 <a id="开发验证"></a>
 ### 开发验证 2026-12-29

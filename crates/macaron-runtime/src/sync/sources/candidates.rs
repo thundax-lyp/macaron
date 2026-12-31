@@ -263,6 +263,7 @@ impl Group {
         let mut plan = Candidates::default();
         let mut heads = vec![];
         let mut versions = vec![];
+        let mut observed = vec![];
         for &id in ids {
             if !policy.participates(id) {
                 return None;
@@ -270,11 +271,21 @@ impl Group {
             let name = reference(policy.dataset(), id);
             let head = store.read_ref(&name).ok()?;
             let d = directory::preview(store, policy.dataset(), id, &head).ok()?;
+            observed.push((
+                id,
+                head.version,
+                ObjectRef::seal(&store.get(&head.object).ok()?),
+            ));
             if !d.pending_moves.is_empty() {
                 return None;
             }
             let c = if let Some(p) = project {
-                d.projects.iter().find(|c| c.sync_id == p)?
+                let Some(c) = d.projects.iter().find(|c| c.sync_id == p) else {
+                    // Still recheck devices proven to have no selected project.
+                    heads.push((name, head));
+                    continue;
+                };
+                c
             } else {
                 let [c] = d.projects.as_slice() else {
                     return None;
@@ -289,7 +300,7 @@ impl Group {
             {
                 return None;
             }
-            versions.push((v.clone(), c.versions.last()?.clone(), head.version));
+            versions.push((v.clone(), c.versions.last()?.clone()));
             plan.add(store, ((v, s), None), &|| {
                 store.read_ref(&name).ok().as_ref() == Some(&head)
             })?;
@@ -306,7 +317,9 @@ impl Group {
             || plan.projects.values().any(|rows| {
                 rows.is_empty()
                     || rows.values().any(|v| {
-                        v.len() != 1 || v.values().any(|locations| locations.len() != ids.len())
+                        v.len() != 1
+                            || v.values()
+                                .any(|locations| locations.len() != versions.len())
                     })
             })
         {
@@ -320,7 +333,7 @@ impl Group {
             ids: ids.clone(),
             project: project.map(str::to_owned),
             version: versions.first()?.0.clone(),
-            pin: json!([policy.version, versions, project]),
+            pin: json!([policy.version, observed, versions, project]),
         }))
     }
 

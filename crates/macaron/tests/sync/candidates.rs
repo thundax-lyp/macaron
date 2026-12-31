@@ -573,9 +573,17 @@ fn same_version(sync: bool) {
     let thread = Uuid::new_v4().to_string();
     let turn_id = Uuid::new_v4().to_string();
     let mut ids = vec![];
-    for (i, word) in ["B1", "B1", "A1", "A1"].into_iter().enumerate() {
+    for (i, word) in ["B1", "B1", "A1", "A1", "unrelated"]
+        .into_iter()
+        .enumerate()
+    {
         let branch = tmp.0.join(format!("b{i}"));
         private_dir(&branch);
+        let x = if i == 4 {
+            Uuid::new_v4().to_string()
+        } else {
+            x.clone()
+        };
         let device = if i == 3 {
             usize::from(ids[1] > ids[0])
         } else {
@@ -763,6 +771,18 @@ fn same_version(sync: bool) {
     apply(&old, 1);
     no_write();
     authorize(usize::from(ids[1] > ids[0]));
+    if !sync {
+        authorize(4);
+        let preview = candidates(&a, &["--project", &x], 0);
+        assert_eq!(
+            preview["projects"][0]["threads"][0]["versions"][0]["locations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(!preview.to_string().contains(&ids[4]));
+    }
     let result = apply(&permit(), if sync { 1 } else { 0 });
     let id = &result["results"][0]["targetThreadId"];
     assert!(id.is_string());
