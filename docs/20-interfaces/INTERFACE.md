@@ -334,7 +334,7 @@ macaron
 | `setup --storage local` | `--path <directory>` |
 | `setup --storage git` | `--repository <url>`，可选 `--branch <name>` |
 | `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
-| `setup` 设置偏好 | 独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。 |
+| `setup` 设置偏好 | 目标契约，开发版仅解析参数，配置服务尚未接通。独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。 |
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
 | `setup --credentials` | 仅开启存储服务凭证页面。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |

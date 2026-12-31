@@ -51,7 +51,7 @@ Sync Core
 | 配置自动同步 | `codex://new?prompt=<encoded-prompt>` | 对完整提示词做 URI 参数编码，仅预填，用户发送后由 Codex 处理 |
 | 管理计划 | `codex://automations` | 打开 Automations 创建入口，已有计划在 Codex 内查看与管理 |
 
-只允许预定义路由和可信发布标识。链接不可用、过长或目标设备不同时提供纯文本复制。计划执行链为 Codex Automations → Plugin Skill → CLI → Sync App Server → Sync Core，沿用非交互保护。Skill 仅在 CLI 退出码为 0 且有效 JSON 明确返回 `success=true` 时报告完整成功。部分完成按 `results` 转述待处理项。成功时间由 Core 根据业务结果写入。Skill 收不到有效结果或发现矛盾时报告未知，可查询 status，不改写时间，禁止根据调度结束或 Turn 完成推断业务成功。Sync App Server 和 Core 均不维护调度状态。按 AUT-01-01～03 验证客户端版本、本机 Web 拒绝跨主机直连及宿主独立执行。
+只允许预定义路由和可信发布标识。链接不可用、过长或目标设备不同时提供纯文本复制。计划执行链为 Codex Automations → Plugin Skill → CLI → Sync App Server → Sync Core，沿用非交互保护。Skill 仅在 CLI 退出码为 0 且有效 JSON 明确返回 `success=true` 时报告完整成功。部分完成按 `results` 转述待处理项。成功时间由 Core 根据业务结果写入。Skill 收不到有效结果或发现矛盾时报告未知，可查询 status，不改写时间，禁止根据调度结束或 Turn 完成推断业务成功。Sync App Server 和 Core 均不维护调度状态。[部署入口](../10-requirements/REQ-AUTOMATION.md#req-aut-01)只报告唤起或复制结果。[无人值守执行](../10-requirements/REQ-AUTOMATION.md#req-aut-02)沿用执行账户的授权与目标写锁，忙碌、缺权限或待决定时返回未完成，不打开交互页面。[自动保存](../10-requirements/REQ-AUTOMATION.md#req-aut-03)按可核实的稳定边界截取，分别记录保存结果与原文协调状态。重复限制仍随结果返回，宿主按相同限制抑制重复告警。
 
 **入口与打包。** CLI、Sync App Server 和 Web Server 随同一原生程序交付。`macaron server` 启动前台 Web Server，在同一进程内加载 Sync App Server。使用原生程序无需安装 Node.js。以上为目标交付方式。开发版已拆分 [Web Server](../../crates/macaron-web-server/src/lib.rs)，前台命令与正式页面尚未接通。
 
@@ -195,7 +195,7 @@ Electron 主进程按需启动随包交付的 Sync App Server 子进程，渲染
 1. Skill 按[调用流程](../20-interfaces/INTERFACE.md#skill-调用流程)收集非敏感参数。普通 setup 请求由 CLI 经进程内 Sync App Server 调用 Core，业务确认通过 Codex 问答返回。仅显式 setup --credentials 在本机环回动态端口启动临时凭证页面，接口限于该目标的凭证及验证。直接在终端运行无参数 setup 可打开完整配置向导。两者均不开放业务读写，非交互禁止启动。
 2. 沿用 Host、Origin、会话及写请求校验。随机一次性授权仅用于建立短期配置会话，使用后失效，退出时撤销。授权秘密不得经模型、命令参数、日志或 CLI 输出传递。用户在页面直接提供存储服务凭证，前端不得持久化。普通配置只持有本机凭证引用。
 3. 凭证页面只交付目标限定的凭证引用，不自动提交业务配置。Core 复核目标、测试后端，识别空目标和已有仓库，未知非空或不可读时停止。确认摘要后验证并替换本机绑定，失败保留旧配置。凭证与配置授权均不包含上传授权。
-4. 返回完成页后结束临时服务，页面可独立显示返回 Codex 的提示。CLI 只向 Skill 返回脱敏 JSON。取消、闲置超时或 CLI 终止时回收本次实例，不依赖关页事件，不停止独立 Web 或 App 实例。闲置 15 分钟为建议值。按 CFG-01-01～02、CFG-02-01～04 验证，重点实测自动开页、一次性授权交接、Skill 等待 CLI 及父进程异常退出后的回收。
+4. 返回完成页后结束临时服务，页面可独立显示返回 Codex 的提示。CLI 只向 Skill 返回脱敏 JSON。取消、闲置超时或 CLI 终止时回收本次实例，不依赖关页事件，不停止独立 Web 或 App 实例。闲置 15 分钟为建议值。按[配置与凭证分册](../40-readiness/READINESS-CONFIGURATION.md#cfg-02)验证，重点实测自动开页、一次性授权交接、Skill 等待 CLI 及父进程异常退出后的回收。
 
 本机文件容量展示由 Sync App Server 在界面请求时读取已授权目录的普通文件长度并求和，不跟随符号链接，不解压、不调用 Git 或访问远端。读取不全时标明统计不完整。无需常驻扫描、持久化索引或 CLI 参与。
 
@@ -250,13 +250,15 @@ Thread、Turn、Item 索引按查询范围惰性构建。命中后复用，未�
 
 建议首版优先进程内缓存，是否跨 CLI 调用持久化由性能实测决定。缓存不参与发布、同步和恢复。
 
-Core 按[查询输出授权](../20-interfaces/INTERFACE.md#历史查询)裁剪结果，附件引用仅供定位。缓存键不代替当前授权。各入口不得先接收完整明文再委托模型过滤。
+Core 按[查询输出授权](../20-interfaces/INTERFACE.md#历史查询)裁剪结果，附件引用仅供定位。模型交付按[本次用途](../10-requirements/REQ-QUERY.md#qry-04-02)固定版本和材料清单，在首次提交、续页与重试前复核会话许可及附件授权，按记录位置核对已交付集合。中断时区分缺项与无法确认的范围。许可随本次使用结束失效。缓存键不代替当前授权。各入口不得先接收完整明文再委托模型过滤。
 
 Snapshot Reader 自行实现授权范围内的检索与分页，不依赖本机 Codex 索引或官方游标。
 
 ### 2.5 任务结果与错误反馈
 
-Core 返回逐项结果，Sync App Server 统一返回结果，各入口按[任务结果契约](../20-interfaces/INTERFACE.md#任务结果与错误反馈)适配各入口。
+Core 分别核实必要动作，按对象保留成功、失败和未确认结果。Sync App Server 按[任务结果契约](../20-interfaces/INTERFACE.md#任务结果与错误反馈)向各入口交付。CLI 将用法错误与业务未完成分开，非法参数在任务分派前拒绝。
+
+最近一次正式结果按设备和数据集隔离。仅完整成功更新对应操作时间，包括已核实无变化的同步。预演不写入成功时间，部分完成或失败保留原值。待办只列有对象依据的成员，无法核实时报告未知。原生准备成功后，用户实际提问被模型拒绝时单独报告续聊失败，保留已核实的归档和目标，不自动重发。
 
 ## 3. 快照与本机状态
 
@@ -397,7 +399,7 @@ Local 首批在[发布日志](../../crates/macaron-core/src/journal/mod.rs)持�
 
 **Local 项目归档与取消归档。** 本地图片须当次逐路径授权。只从该项目当前完整原文的已核验媒体索引取得位置、路径和内容摘要，逐项匹配后才允许通过源宿主 fs/readFile 读取。确认与提交前复核成员和图片，缺失占位、拒绝、内容变化或不确定均不推进设备引用。授权不持久化，不把遮盖版提升为原文。
 
-**Default Project 适配。** Provider 分开返回已归属、确认无归属、无法确认。Core 仅将第二类映射到保留 Sync ID，第三类暂停并报告。Backup 不创建原生项目。同设备恢复 Default 时，按源会话 ID 和无归属条件复核活动及归档列表，唯一命中后再用 thread/read 复核明确空归属，缺证或已移动均暂停。同设备项目恢复在生成确认前按源归属筛选 Default 成员，确认写入前再次复核。目标项目中已存在同 ID 或其他版已有恢复记录时仍阻断。普通项目保留本机缺失保护。Restore 或 Sync 首次应用时复用本机绑定，按授权创建或选择目录，再通过官方能力尝试关联。禁止按名称合并或改写历史路径。无法可靠关联时保留已有版本和离线阅读，不标记已恢复。按 PRJ-02-01～03 验证目标 ID、映射、目标工作目录与重试。
+**Default Project 适配。** Provider 分开返回已归属、确认无归属、无法确认。Core 仅将第二类映射到保留 Sync ID，第三类暂停并报告。Backup 不创建原生项目。同设备恢复 Default 时，按源会话 ID 和无归属条件复核活动及归档列表，唯一命中后再用 thread/read 复核明确空归属，缺证或已移动均暂停。同设备项目恢复在生成确认前按源归属筛选 Default 成员，确认写入前再次复核。目标项目中已存在同 ID 或其他版已有恢复记录时仍阻断。普通项目保留本机缺失保护。Restore 或 Sync 首次应用时复用本机绑定，按授权创建或选择目录，再通过官方能力尝试关联。禁止按名称合并或改写历史路径。无法可靠关联时保留已有版本和离线阅读，不标记已恢复。按 [PRJ-02](../10-requirements/REQ-PROJECT.md#req-prj-02) 区分归属，按 [BND-02](../10-requirements/REQ-BINDING.md#req-bnd-02)、[BND-03](../10-requirements/REQ-BINDING.md#req-bnd-03) 和 [RST-02-02](../10-requirements/REQ-RESTORE.md#rst-02-02) 验证映射、工作目录和目标复用。
 
 绑定与建目录分别授权，重绑使相关计划失效。Restore 与 Sync 共用新线程准备流程，绝不覆盖用户线程。
 
