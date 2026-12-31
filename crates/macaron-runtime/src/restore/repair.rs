@@ -1,5 +1,6 @@
 //! Local-only identity receipts. Never consumed as restore or publication grants.
 use super::*;
+use macaron_core::storage::local::Platform;
 mod handoff;
 
 pub struct Repair<'a> {
@@ -18,7 +19,13 @@ fn uuid(s: &str) -> Option<&str> {
 }
 
 impl Repair<'_> {
-    fn observe<T: Native>(&self, c: &T, id: &str, reverse: bool) -> Option<Value> {
+    fn observe<T: Native>(
+        &self,
+        platform: Platform,
+        c: &T,
+        id: &str,
+        reverse: bool,
+    ) -> Option<Value> {
         let mut cursor = None;
         let mut roots = None;
         let mut seen = HashSet::new();
@@ -78,7 +85,7 @@ impl Repair<'_> {
         let h = c
             .history(self.project, id, reverse, Some((archived, &row)), None)
             .ok()?;
-        let media = media::preview::preview(std::slice::from_ref(&h)).ok()?;
+        let media = media::preview::preview(platform, std::slice::from_ref(&h)).ok()?;
         if !media.gaps().is_empty() || !media.missing.is_empty() {
             return None;
         }
@@ -94,17 +101,17 @@ impl Repair<'_> {
             return None;
         }
         Some(
-            json!({"archived":archived,"resources":media.resources().len(),"host":fingerprint(self.host).ok()?,"project":self.project,"roots":roots,
-            "cwd":fingerprint(Path::new(cwd)).ok()?,"target":id,
+            json!({"archived":archived,"resources":media.resources().len(),"host":(platform.files.fingerprint)(self.host).ok()?,"project":self.project,"roots":roots,
+            "cwd":(platform.files.fingerprint)(Path::new(cwd)).ok()?,"target":id,
             "revision":digest(json!([m["createdAt"],m["updatedAt"],m["sessionId"],m["name"],h.turns,h.entries]))}),
         )
     }
 
-    fn records(&self, dir: &Path) -> Option<Vec<Value>> {
-        if absent(dir).ok()? {
+    fn records(&self, platform: Platform, dir: &Path) -> Option<Vec<Value>> {
+        if (platform.files.absent)(dir).ok()? {
             return Some(vec![]);
         }
-        private(dir).ok()?;
+        (platform.files.private)(dir).ok()?;
         let mut records = vec![];
         let mut targets = HashSet::new();
         for entry in std::fs::read_dir(dir).ok()? {
@@ -112,7 +119,7 @@ impl Repair<'_> {
             if path.extension().is_none_or(|e| e != "proof") {
                 continue;
             }
-            let record = read_setup(&path).ok()?;
+            let record = (platform.files.read_setup)(&path).ok()?;
             let key = uuid(path.file_stem()?.to_str()?)?;
             let target = uuid(record["target"].as_str()?)?;
             if record.get("handoff").is_some()
@@ -127,18 +134,18 @@ impl Repair<'_> {
         Some(records)
     }
 
-    pub fn run<T: Native>(&self, c: &T) -> Option<Value> {
+    pub fn run<T: Native>(&self, platform: Platform, c: &T) -> Option<Value> {
         let dir = self.home.join(".macaron-repair");
-        fingerprint(self.home).ok()?;
-        if overlap(&dir, self.host)
-            || overlap(&self.home.join(".macaron"), self.host)
+        (platform.files.fingerprint)(self.home).ok()?;
+        if (platform.files.overlap)(&dir, self.host)
+            || (platform.files.overlap)(&self.home.join(".macaron"), self.host)
             || self.project.is_empty()
         {
             return None;
         }
-        let _host = lock(self.host).ok()?;
-        let host = fingerprint(self.host).ok()?;
-        let mut records = self.records(&dir)?;
+        let _host = (platform.files.lock)(self.host).ok()?;
+        let host = (platform.files.fingerprint)(self.host).ok()?;
+        let mut records = self.records(platform, &dir)?;
         if self.register {
             let id = uuid(self.thread?)?;
             if records
@@ -157,7 +164,7 @@ impl Repair<'_> {
         }
         let config = self.home.join(".macaron");
         if !self.register {
-            records.extend(self.handoffs(&config)?);
+            records.extend(self.handoffs(platform, &config)?);
             records.sort_by(|a, b| a["logical"].as_str().cmp(&b["logical"].as_str()));
         }
         let mut results = vec![];
@@ -187,9 +194,9 @@ impl Repair<'_> {
             }
             let mut item = json!({"logicalThreadId":record["logical"],"status":"unverified","reason":"缺少可信映射、候选不唯一、目标忙，或无法复核归属、版本及必要依赖。"});
             let plan = if record.get("handoff").is_some() {
-                self.handoff_plan(c, &config, &record)
+                self.handoff_plan(platform, c, &config, &record)
             } else {
-                self.plan(c, &dir, &record)
+                self.plan(platform, c, &dir, &record)
             };
             if let Some((result, action)) = plan {
                 item = result;
@@ -213,9 +220,9 @@ impl Repair<'_> {
         }
         for (index, record, action) in pending {
             let saved = if record.get("handoff").is_some() {
-                self.repair_handoff(c, &config, &record, &action)
+                self.repair_handoff(platform, c, &config, &record, &action)
             } else {
-                self.apply(c, &dir, &record, &action)
+                self.apply(platform, c, &dir, &record, &action)
             };
             if let Some(saved) = saved {
                 ok &= saved["status"] == "saved";
@@ -237,9 +244,15 @@ impl Repair<'_> {
         )
     }
 
-    fn plan<T: Native>(&self, c: &T, dir: &Path, r: &Value) -> Option<(Value, Option<Value>)> {
+    fn plan<T: Native>(
+        &self,
+        platform: Platform,
+        c: &T,
+        dir: &Path,
+        r: &Value,
+    ) -> Option<(Value, Option<Value>)> {
         let id = uuid(r["target"].as_str()?)?;
-        let mut observed = self.observe(c, id, false)?;
+        let mut observed = self.observe(platform, c, id, false)?;
         let mut previous = Value::Null;
         if !self.register {
             observed["logical"] = r["logical"].clone();
@@ -247,8 +260,8 @@ impl Repair<'_> {
                 return None;
             }
             let path = dir.join(format!("{}.map", r["logical"].as_str()?));
-            if !absent(&path).ok()? {
-                previous = read_setup(&path).ok()?;
+            if !(platform.files.absent)(&path).ok()? {
+                previous = (platform.files.read_setup)(&path).ok()?;
                 if previous == json!({"target":id,"proof":digest(r.clone())}) {
                     return Some((
                         json!({"logicalThreadId":r["logical"],"targetThreadId":previous["target"],"status":"verified"}),
@@ -265,7 +278,7 @@ impl Repair<'_> {
         }
         let op = if self.register { "register" } else { "rebind" };
         let token = digest(json!([
-            fingerprint(self.home).ok()?,
+            (platform.files.fingerprint)(self.home).ok()?,
             self.thread,
             op,
             observed,
@@ -279,52 +292,59 @@ impl Repair<'_> {
         ))
     }
 
-    fn apply<T: Native>(&self, c: &T, dir: &Path, r: &Value, a: &Value) -> Option<Value> {
-        if absent(dir).ok()? && self.register {
-            crate::local::create_dir(dir).ok()?
+    fn apply<T: Native>(
+        &self,
+        platform: Platform,
+        c: &T,
+        dir: &Path,
+        r: &Value,
+        a: &Value,
+    ) -> Option<Value> {
+        if (platform.files.absent)(dir).ok()? && self.register {
+            (platform.files.create_dir)(dir).ok()?
         }
-        let _guard = lock(dir).ok()?;
-        let records = self.records(dir)?;
+        let _guard = (platform.files.lock)(dir).ok()?;
+        let records = self.records(platform, dir)?;
         let id = r["target"].as_str()?;
         let mut proof = if self.register {
-            let host = fingerprint(self.host).ok()?;
+            let host = (platform.files.fingerprint)(self.host).ok()?;
             if records
                 .iter()
                 .any(|e| e["host"] == host && e["target"] == id)
             {
                 return None;
             }
-            self.observe(c, id, true)?
+            self.observe(platform, c, id, true)?
         } else {
             if !records.contains(r) {
                 return None;
             }
-            let mut checked = self.observe(c, id, true)?;
+            let mut checked = self.observe(platform, c, id, true)?;
             checked["logical"] = r["logical"].clone();
             if checked != *r {
                 return None;
             }
             checked
         };
-        if self.plan(c, dir, r)?.1.as_ref() != Some(a)
+        if self.plan(platform, c, dir, r)?.1.as_ref() != Some(a)
             || proof["revision"] != a["revision"]
-            || (self.register && self.observe(c, id, false)? != proof)
+            || (self.register && self.observe(platform, c, id, false)? != proof)
         {
             return None;
         }
         if self.register {
             proof["logical"] = json!(Uuid::new_v4());
             let path = dir.join(format!("{}.proof", proof["logical"].as_str()?));
-            absent(&path).ok()?.then_some(())?;
-            publish(dir, &path, &proof)?;
+            (platform.files.absent)(&path).ok()?.then_some(())?;
+            publish(platform, dir, &path, &proof)?;
         }
         let path = dir.join(format!("{}.map", proof["logical"].as_str()?));
         let value = json!({"target":id,"proof":digest(proof.clone())});
-        publish(dir, &path, &value)?;
+        publish(platform, dir, &path, &value)?;
         let mut result =
             json!({"status":"saved","logicalThreadId":proof["logical"],"targetThreadId":id});
         let logical = proof.as_object_mut()?.remove("logical")?;
-        if self.observe(c, id, false).as_ref() != Some(&proof) {
+        if self.observe(platform, c, id, false).as_ref() != Some(&proof) {
             result = json!({"status":"savedUnverified","logicalThreadId":logical,
             "reason":"映射已写入，但宿主复验失败。请先 inspect 核对，不要重放确认。"});
         }
@@ -332,15 +352,9 @@ impl Repair<'_> {
     }
 }
 
-fn publish(dir: &Path, path: &Path, value: &Value) -> Option<()> {
+fn publish(platform: Platform, dir: &Path, path: &Path, value: &Value) -> Option<()> {
     let tmp = dir.join(format!(".repair-{}", Uuid::new_v4()));
-    persist(&tmp, value)?;
-    #[cfg(windows)]
-    crate::local::ntfs::replace(&tmp, path).ok()?;
-    #[cfg(unix)]
-    {
-        std::fs::rename(tmp, path).ok()?;
-        File::open(dir).ok()?.sync_all().ok()?;
-    }
-    (read_setup(path).ok()? == *value).then_some(())
+    persist(platform, &tmp, value)?;
+    (platform.files.publish_record)(&tmp, path).ok()?;
+    ((platform.files.read_setup)(path).ok()? == *value).then_some(())
 }

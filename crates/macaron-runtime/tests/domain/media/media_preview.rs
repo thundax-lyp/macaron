@@ -52,7 +52,7 @@ fn repeated_content_preserves_every_owner_and_matches_independent_hashes() {
         ),
         history("b", vec![message()]),
     ];
-    let result = preview(&input).unwrap();
+    let result = preview(macaron_adapters::PLATFORM, &input).unwrap();
     assert!(result.gaps().is_empty());
     let resources = result.resources();
     assert_eq!(resources.len(), 3);
@@ -127,7 +127,7 @@ fn external_and_invalid_slots_remain_gaps_alongside_valid_content() {
             json!({"type":"Compacted","id":"c","references":["z"]}),
         ],
     );
-    let out = preview(&[input]).unwrap();
+    let out = preview(macaron_adapters::PLATFORM, &[input]).unwrap();
     assert_eq!(out.resources().len(), 1);
     assert_eq!(out.resources()[0].owners.len(), 1);
     let gaps: Vec<_> = out
@@ -152,7 +152,7 @@ fn external_and_invalid_slots_remain_gaps_alongside_valid_content() {
 
 #[test]
 fn a_shared_digest_does_not_authorize_other_positions_or_broken_references() {
-    let out = preview(&[history("a", vec![message()])]).unwrap();
+    let out = preview(macaron_adapters::PLATFORM, &[history("a", vec![message()])]).unwrap();
     let resource = &out.resources()[0];
     let owner = &resource.owners[0];
     let mut candidate = AssetRef {
@@ -180,10 +180,13 @@ fn a_shared_digest_does_not_authorize_other_positions_or_broken_references() {
 fn duplicate_identity_and_inconsistent_envelopes_reject_selection() {
     let thread = || history("a", vec![message()]);
     assert_eq!(
-        preview(&[thread(), thread()]).unwrap_err(),
+        preview(macaron_adapters::PLATFORM, &[thread(), thread()]).unwrap_err(),
         Gap::UnknownSource
     );
     let mut changed = thread();
     changed.entries[0][0]["item"]["id"] = json!("other");
-    assert_eq!(preview(&[changed]).unwrap_err(), Gap::UnknownSource);
+    assert_eq!(
+        preview(macaron_adapters::PLATFORM, &[changed]).unwrap_err(),
+        Gap::UnknownSource
+    );
 }

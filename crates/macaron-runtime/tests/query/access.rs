@@ -201,6 +201,7 @@ fn search_across_pages(limit: usize) {
     let mut r = request(&device, None);
     r.scope = selected();
     let v = publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         r,
         &sample,

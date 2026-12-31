@@ -62,7 +62,7 @@ fn recommendations_never_bind() {
         read.resolve(other, "same", ExplicitOnly),
         Ok(ExplicitRequired)
     );
-    let separate = Settings::open(&t.0, "other", &grants).unwrap();
+    let separate = Settings::open(macaron_adapters::PLATFORM, &t.0, "other", &grants).unwrap();
     assert_eq!(
         separate.resolve(r, "same", ExplicitOnly),
         Ok(ExplicitRequired)

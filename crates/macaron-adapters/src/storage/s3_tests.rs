@@ -1,9 +1,9 @@
 use super::*;
 use crate::credential::Access;
-use crate::{
-    credential::{Result, Vault},
-    storage::{Key, ObjectStore},
-};
+use crate::credential::{Result, Vault};
+use crate::local::{checks::metadata, Local};
+use macaron_core::storage::local::Archive as _;
+use macaron_core::storage::{Key, ObjectStore};
 #[path = "../../../tests/s3_proxy.rs"]
 mod proxy;
 #[path = "../../../tests/s3_service.rs"]
@@ -25,7 +25,7 @@ fn init(vault: &Access, e: &Endpoint) {
     let (k, b) = metadata(Uuid::new_v4());
     Local::open(&s.view)
         .unwrap()
-        .initialize_empty(&lock(&s.view).unwrap(), &k, &b)
+        .initialize_empty(&checks::lock(&s.view).unwrap(), &k, &b)
         .unwrap();
     s.publish_with("repository", || Ok(())).unwrap();
 }
@@ -68,8 +68,7 @@ fn namespace() {
 fn isolated_cas() {
     let service = service::Service::start();
     let e = Endpoint::new(&service.bucket, "us-east-1", &service.url, "").unwrap();
-    let mut missing = e.clone();
-    missing.bucket = "absent-bucket".into();
+    let missing = Endpoint::new("absent-bucket", "us-east-1", &service.url, "").unwrap();
     assert_eq!(
         Store::open(&missing, service.secret.as_bytes()).err(),
         Some(ABSENT)
@@ -139,8 +138,13 @@ fn wire_faults() {
     let direct = Endpoint::new(&server.bucket, "us-east-1", &server.url, "suite/c").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut e = direct.clone();
-    e.endpoint = format!("http://{addr}");
+    let e = Endpoint::new(
+        &server.bucket,
+        "us-east-1",
+        &format!("http://{addr}"),
+        "suite/c",
+    )
+    .unwrap();
     let upstream = server.url.trim_start_matches("http://").to_owned();
     let mode = Arc::new(AtomicUsize::new(0));
     let state = mode.clone();
@@ -207,7 +211,7 @@ fn wire_faults() {
         let (key, bytes) = metadata(id);
         Local::open(&s.view)
             .unwrap()
-            .initialize_empty(&lock(&s.view).unwrap(), &key, &bytes)
+            .initialize_empty(&checks::lock(&s.view).unwrap(), &key, &bytes)
             .unwrap();
         assert!(matches!(
             s.publish_with("repository", || panic!()),

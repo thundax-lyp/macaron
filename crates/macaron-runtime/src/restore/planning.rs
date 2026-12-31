@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 
 struct Inputs {
     scan: Option<RepositoryScan>,
@@ -11,7 +12,7 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn pin(&self, from_default: bool) -> Option<(String, Value)> {
+    fn pin(&self, platform: Platform, from_default: bool) -> Option<(String, Value)> {
         let Self {
             v,
             cwd,
@@ -27,7 +28,7 @@ impl Inputs {
             v.selection,
             binding,
             host,
-            fingerprint(cwd).ok()?,
+            (platform.files.fingerprint)(cwd).ok()?,
             mapping.pin
         ]));
         let pin = json!([identity, v.head]);
@@ -38,14 +39,16 @@ impl Inputs {
 impl Restore<'_> {
     pub(super) fn target(
         &self,
+        platform: Platform,
         dir: &Path,
         c: &Value,
         v: &Verified,
     ) -> Option<(PathBuf, String, Value, Value, Mapping)> {
-        self.target_with_scan(dir, c, v, None)
+        self.target_with_scan(platform, dir, c, v, None)
     }
     fn target_with_scan(
         &self,
+        platform: Platform,
         dir: &Path,
         c: &Value,
         v: &Verified,
@@ -54,6 +57,7 @@ impl Restore<'_> {
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
         let mapping = mapping(
+            platform,
             dir,
             c,
             &v.proof.version,
@@ -66,13 +70,18 @@ impl Restore<'_> {
         } else {
             let cwd = &v.member.original.as_ref()?.cwd;
             let (source_root, target) = deepest(&mapping.pairs, cwd)?;
-            mapped(Path::new(source_root), Path::new(cwd), Path::new(target))?
+            mapped(
+                platform,
+                Path::new(source_root),
+                Path::new(cwd),
+                Path::new(target),
+            )?
         };
         let dataset = c["dataset"].as_str()?;
         let row = &mapping.row;
         let project = row["nativeProject"].as_str()?.to_owned();
         let sync = row["syncId"].as_str()?;
-        let binding = offline::restore_scope(dir, sync, scan)?;
+        let binding = offline::restore_scope(platform, dir, sync, scan)?;
         let roots: Vec<String> = serde_json::from_value(row["roots"].clone()).ok()?;
         let grants: Vec<_> = roots
             .iter()
@@ -82,7 +91,7 @@ impl Restore<'_> {
                 target: path.into(),
             })
             .collect();
-        let current = Settings::open(&dir.join("identity"), dataset, &grants).ok()?;
+        let current = Settings::open(platform, &dir.join("identity"), dataset, &grants).ok()?;
         let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
         for path in &roots {
             let root = Path::new(path);
@@ -93,29 +102,36 @@ impl Restore<'_> {
             };
             if [dir, self.host, replica, local]
                 .iter()
-                .any(|p| overlap(root, p))
+                .any(|p| (platform.files.overlap)(root, p))
                 || !matches!(current.resolve(assigned,"",Policy::ExplicitOnly).ok()?,Choice::Bound(c) if c.target==root)
             {
                 return None;
             }
         }
-        let host = fingerprint(self.host).ok()?;
-        if crate::setup::project_id(dataset, device, &project, self.host, &roots).ok()? != sync
+        let host = (platform.files.fingerprint)(self.host).ok()?;
+        if crate::setup::project_id(platform, dataset, device, &project, self.host, &roots).ok()?
+            != sync
             || binding["project"] != *row
         {
             return None;
         }
         Some((cwd, project, binding, host, mapping))
     }
-    fn inputs(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Inputs> {
-        private(self.host).ok()?;
-        let c = read_setup(&dir.join("setup.json")).ok()?;
+    fn inputs(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        include: bool,
+        batch: Option<&Batch>,
+    ) -> Option<Inputs> {
+        (platform.files.private)(self.host).ok()?;
+        let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let local = Path::new(c["target"].as_str()?);
         let replica = self.replica.root;
         if [dir, self.host]
             .iter()
-            .any(|p| overlap(p, replica) || overlap(p, local))
-            || replica != local && overlap(local, replica)
+            .any(|p| (platform.files.overlap)(p, replica) || (platform.files.overlap)(p, local))
+            || replica != local && (platform.files.overlap)(local, replica)
         {
             return None;
         }
@@ -124,8 +140,8 @@ impl Restore<'_> {
         // into a different store or remote view after a setup change.
         let scan = if replica == local && c.get("git").is_none() && c.get("s3").is_none() {
             Some(match batch {
-                Some(b) => b.scan(replica)?,
-                None => RepositoryScan::new(replica).ok()?,
+                Some(b) => b.scan(platform, replica)?,
+                None => (platform.files.scan)(replica).ok()?,
             })
         } else if batch.is_some() {
             return None;
@@ -134,12 +150,12 @@ impl Restore<'_> {
         };
         let v = self
             .replica
-            .verify_with_scan(dir, purpose, scan.as_ref(), batch)?;
+            .verify_with_scan(platform, dir, purpose, scan.as_ref(), batch)?;
         if !include && v.member.info.archived == Some(true) {
             return None;
         }
         let (cwd, project, binding, host, mapping) =
-            self.target_with_scan(dir, &c, &v, scan.as_ref())?;
+            self.target_with_scan(platform, dir, &c, &v, scan.as_ref())?;
         let dataset = c["dataset"].as_str()?;
         let sync = binding["project"]["syncId"].as_str()?;
         if replica == local {
@@ -163,6 +179,7 @@ impl Restore<'_> {
 
     pub(super) fn current(
         &self,
+        platform: Platform,
         dir: &Path,
         include: bool,
         plan: &Plan,
@@ -171,16 +188,17 @@ impl Restore<'_> {
         // Only reuse derived text for the configured Local repository. Media and
         // remote objects have separate dependencies outside the pinned receipt.
         if !plan.local_text {
-            let live = self.plan_in(dir, include, batch)?;
+            let live = self.plan_in(platform, dir, include, batch)?;
             return (live.pin == plan.pin && live.mapping == plan.mapping).then_some(());
         }
-        let live = self.inputs(dir, include, batch)?;
+        let live = self.inputs(platform, dir, include, batch)?;
         if !live.v.data.degraded().is_empty() || live.mapping != plan.mapping {
             return None;
         }
         // Reopen the receipt after checking the target. Never carry a grant
         // across RPCs, even if the host and working directory are locked.
         let end = self.replica.verify_with_scan(
+            platform,
             dir,
             restore_purpose(include),
             live.scan.as_ref(),
@@ -189,20 +207,26 @@ impl Restore<'_> {
         (end.data.degraded().is_empty()
             && end.selection == live.v.selection
             && end.head == live.v.head
-            && live.pin(self.from_default)?.1 == plan.pin)
+            && live.pin(platform, self.from_default)?.1 == plan.pin)
             .then_some(())
     }
 
-    pub(super) fn plan(&self, dir: &Path, include: bool) -> Option<Plan> {
-        self.plan_in(dir, include, None)
+    pub(super) fn plan(&self, platform: Platform, dir: &Path, include: bool) -> Option<Plan> {
+        self.plan_in(platform, dir, include, None)
     }
-    pub(super) fn plan_in(&self, dir: &Path, include: bool, batch: Option<&Batch>) -> Option<Plan> {
-        let inputs = self.inputs(dir, include, batch)?;
+    pub(super) fn plan_in(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        include: bool,
+        batch: Option<&Batch>,
+    ) -> Option<Plan> {
+        let inputs = self.inputs(platform, dir, include, batch)?;
         let v = &inputs.v;
         let purpose = restore_purpose(include);
-        let (store, git) = self.replica.open(dir)?;
+        let (store, git) = self.replica.open(platform, dir)?;
         let store = store.check_restore_reads(inputs.scan.as_ref())?;
-        let (media, unindexed) = resources(v, &store)?;
+        let (media, unindexed) = resources(platform, v, &store)?;
         let resources = media.as_array()?;
         let missing = resources.iter().filter(|r| r["missing"] == true).count();
         // Unsupported mixtures (including compaction markers) can still be
@@ -224,7 +248,7 @@ impl Restore<'_> {
         };
         let authorized = || {
             self.replica
-                .verify_with_scan(dir, purpose, inputs.scan.as_ref(), batch)
+                .verify_with_scan(platform, dir, purpose, inputs.scan.as_ref(), batch)
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
@@ -234,7 +258,7 @@ impl Restore<'_> {
             display: false,
             source: risk::Source::Text(&ObjectRef::seal(payload.as_bytes()), payload.as_bytes()),
         }]);
-        let (identity, pin) = inputs.pin(self.from_default)?;
+        let (identity, pin) = inputs.pin(platform, self.from_default)?;
         let Inputs {
             v,
             cwd,

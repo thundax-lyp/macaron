@@ -12,7 +12,7 @@ use crate::{
 };
 pub use checks::rename_exclusive;
 pub use limits::full;
-pub(crate) use limits::Notice;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -168,26 +168,6 @@ impl Local {
         })
     }
 
-    /// Test fault: abandon the next staged write before publication.
-    #[doc(hidden)]
-    pub fn interrupt_next_write(&mut self) {
-        self.interrupt = Some(io::ErrorKind::Other);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fill_next_write(&mut self) {
-        self.interrupt = Some(io::ErrorKind::StorageFull);
-    }
-
-    #[doc(hidden)]
-    pub fn lose_next_ack(&mut self) {
-        self.lose_ack = true;
-    }
-
-    pub(crate) fn repository(root: &Path, dir: &Path) -> Option<Self> {
-        checks::read_setup(&dir.join("setup.json")).ok()?;
-        Local::open(root).ok()
-    }
     fn address(&self, name: String) -> PathBuf {
         self.root.join(name)
     }
@@ -197,17 +177,7 @@ impl Local {
         }
         read(path)
     }
-    /// A shared directory scan does not grant access to individual files.
-    pub(crate) fn check_restore_reads(
-        mut self,
-        scan: Option<&checks::RepositoryScan>,
-    ) -> Option<Self> {
-        if let Some(checked) = scan {
-            checked.check(&self.root).ok()?;
-            self.check_reads = true;
-        }
-        Some(self)
-    }
+
     fn object(&self, key: &Key) -> Result<PathBuf> {
         if let (Some(branch), Key::Named(slot)) = (&self.branch, key) {
             if slot == "backup:first" || slot.starts_with("backup:first:") {
@@ -225,128 +195,6 @@ impl Local {
         } else {
             self.address(file)
         })
-    }
-
-    // Each operation owns its own descriptor. Drop releases the lock on all exits.
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    pub(crate) fn initialize_empty(&mut self, dir: &File, key: &Key, bytes: &[u8]) -> Result<()> {
-        if !self.is_empty()? {
-            return Err(Error::Conflict);
-        }
-        let record = Record {
-            name: "repository".into(),
-            version: 1,
-            target: Target::from_key(key)?,
-        };
-        self.publish_file(dir, &self.object(key)?, bytes)?;
-        self.publish_file(
-            dir,
-            &self.reference("repository")?,
-            &serde_json::to_vec(&record).map_err(|_| Error::Unknown)?,
-        )
-    }
-
-    // Only the checked setup pair is outside the publication namespace.
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    pub(crate) fn configured(&mut self, dir: File, key: &Key, bytes: &[u8]) -> Result<()> {
-        let r = self.read_ref("repository")?;
-        if r.version != 1 || &r.object != key || self.get(key)? != bytes {
-            return Err(Error::Denied);
-        }
-        self.configured = Some((dir, self.object(key)?));
-        Ok(())
-    }
-
-    pub(crate) fn device_refs(&self) -> Result<Vec<String>> {
-        let mut names = Vec::new();
-        for entry in fs::read_dir(&self.root).map_err(failure)? {
-            let path = entry.map_err(failure)?.path();
-            if !path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("ref-"))
-                || path == self.reference("repository")?
-            {
-                continue;
-            }
-            let record: Record =
-                serde_json::from_slice(&self.load(&path)?).map_err(|_| Error::Denied)?;
-            if self.reference(&record.name)? != path {
-                return Err(Error::Denied);
-            }
-            names.push(record.name);
-        }
-        Ok(names)
-    }
-
-    pub(crate) fn select_branch(
-        &mut self,
-        name: String,
-        refs: &[String],
-        markers: &[Key],
-    ) -> Result<()> {
-        if self.configured.is_none() || !name.starts_with("device:") {
-            return Err(Error::Denied);
-        }
-        for reference in refs {
-            self.committed.insert(self.reference(reference)?);
-        }
-        for marker in markers {
-            self.committed.insert(self.object(marker)?);
-        }
-        self.branch = Some(name);
-        Ok(())
-    }
-
-    /// Before a first publication only the setup pair, the bootstrap marker
-    /// and intact immutable staged objects may coexist. Reject foreign refs.
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    pub(crate) fn check_staging(&self, markers: &[Key]) -> Result<()> {
-        let (_, object) = self.configured.as_ref().ok_or(Error::Denied)?;
-        let reference = self.reference("repository")?;
-        let allowed = markers
-            .iter()
-            .map(|k| self.object(k))
-            .collect::<Result<std::collections::HashSet<_>>>()?;
-        for entry in fs::read_dir(&self.root).map_err(failure)? {
-            let path = entry.map_err(failure)?.path();
-            #[cfg(windows)]
-            if windows::is_lock(&path)? {
-                continue;
-            }
-            if &path == object
-                || path == reference
-                || allowed.contains(&path)
-                || self.committed.contains(&path)
-            {
-                continue;
-            }
-            if self.object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())? != path {
-                return Err(Error::Conflict);
-            }
-        }
-        Ok(())
-    }
-
-    // Only record files created by this attempt under the configured writer lock.
-    pub(crate) fn track_marker(&mut self, key: &Key) -> Result<()> {
-        self.configured.as_ref().ok_or(Error::Denied)?;
-        self.pending_markers.insert(self.object(key)?, None);
-        Ok(())
-    }
-
-    pub(crate) fn discard_markers(&mut self) -> Result<()> {
-        let (_dir, _pin) = self.writer()?;
-        for (path, seal) in std::mem::take(&mut self.pending_markers) {
-            let Some(expected) = seal else { continue };
-            if crate::objects::ObjectRef::seal(&self.load(&path)?) != expected {
-                return Err(Error::Conflict);
-            }
-            fs::remove_file(path).map_err(failure)?;
-        }
-        #[cfg(unix)]
-        _dir.sync_all().map_err(failure)?;
-        Ok(())
     }
 
     fn writer(&self) -> Result<(File, Option<File>)> {
@@ -590,12 +438,6 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-#[derive(Clone, Copy)]
-pub enum LockMode {
-    Shared,
-    Exclusive,
-}
-
 /// The file is the guard. Windows deliberately serializes readers as well.
 pub fn try_directory_lock(path: &Path, mode: LockMode) -> Option<File> {
     #[cfg(windows)]
@@ -630,3 +472,227 @@ pub(crate) fn object_name(key: &Key) -> Result<String> {
     let encoded = serde_json::to_vec(&Target::from_key(key)?).map_err(|_| Error::Unknown)?;
     Ok(format!("obj-{:x}", Sha256::digest(encoded)))
 }
+
+use macaron_core::storage::local::{self as contract, Files, LockMode, Notice, RepositoryScan};
+impl contract::Scan for checks::Stamp {
+    fn check(&self, p: &Path) -> checks::Result<()> {
+        self.check(p)
+    }
+}
+#[cfg(target_os = "macos")]
+impl contract::Watch for scan_guard::Guard {
+    fn current(&self, root: &Path) -> Option<RepositoryScan> {
+        Some(std::rc::Rc::new(self.current(root)?))
+    }
+}
+use contract::Archive;
+impl Archive for Local {
+    /// Test fault: abandon the next staged write before publication.
+    #[doc(hidden)]
+    fn interrupt_next_write(&mut self) {
+        self.interrupt = Some(io::ErrorKind::Other);
+    }
+
+    fn fill_next_write(&mut self) {
+        self.interrupt = Some(io::ErrorKind::StorageFull);
+    }
+
+    #[doc(hidden)]
+    fn lose_next_ack(&mut self) {
+        self.lose_ack = true;
+    }
+
+    // Each operation owns its own descriptor. Drop releases the lock on all exits.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn initialize_empty(&mut self, dir: &File, key: &Key, bytes: &[u8]) -> Result<()> {
+        if !self.is_empty()? {
+            return Err(Error::Conflict);
+        }
+        let record = Record {
+            name: "repository".into(),
+            version: 1,
+            target: Target::from_key(key)?,
+        };
+        self.publish_file(dir, &self.object(key)?, bytes)?;
+        self.publish_file(
+            dir,
+            &self.reference("repository")?,
+            &serde_json::to_vec(&record).map_err(|_| Error::Unknown)?,
+        )
+    }
+
+    // Only the checked setup pair is outside the publication namespace.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn configured(&mut self, dir: File, key: &Key, bytes: &[u8]) -> Result<()> {
+        let r = self.read_ref("repository")?;
+        if r.version != 1 || &r.object != key || self.get(key)? != bytes {
+            return Err(Error::Denied);
+        }
+        self.configured = Some((dir, self.object(key)?));
+        Ok(())
+    }
+
+    fn device_refs(&self) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(failure)? {
+            let path = entry.map_err(failure)?.path();
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("ref-"))
+                || path == self.reference("repository")?
+            {
+                continue;
+            }
+            let record: Record =
+                serde_json::from_slice(&self.load(&path)?).map_err(|_| Error::Denied)?;
+            if self.reference(&record.name)? != path {
+                return Err(Error::Denied);
+            }
+            names.push(record.name);
+        }
+        Ok(names)
+    }
+
+    fn select_branch(&mut self, name: String, refs: &[String], markers: &[Key]) -> Result<()> {
+        if self.configured.is_none() || !name.starts_with("device:") {
+            return Err(Error::Denied);
+        }
+        for reference in refs {
+            self.committed.insert(self.reference(reference)?);
+        }
+        for marker in markers {
+            self.committed.insert(self.object(marker)?);
+        }
+        self.branch = Some(name);
+        Ok(())
+    }
+
+    /// Before a first publication only the setup pair, the bootstrap marker
+    /// and intact immutable staged objects may coexist. Reject foreign refs.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn check_staging(&self, markers: &[Key]) -> Result<()> {
+        let (_, object) = self.configured.as_ref().ok_or(Error::Denied)?;
+        let reference = self.reference("repository")?;
+        let allowed = markers
+            .iter()
+            .map(|k| self.object(k))
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        for entry in fs::read_dir(&self.root).map_err(failure)? {
+            let path = entry.map_err(failure)?.path();
+            #[cfg(windows)]
+            if windows::is_lock(&path)? {
+                continue;
+            }
+            if &path == object
+                || path == reference
+                || allowed.contains(&path)
+                || self.committed.contains(&path)
+            {
+                continue;
+            }
+            if self.object(&crate::objects::ObjectRef::seal(&self.load(&path)?).key())? != path {
+                return Err(Error::Conflict);
+            }
+        }
+        Ok(())
+    }
+
+    // Only record files created by this attempt under the configured writer lock.
+    fn track_marker(&mut self, key: &Key) -> Result<()> {
+        self.configured.as_ref().ok_or(Error::Denied)?;
+        self.pending_markers.insert(self.object(key)?, None);
+        Ok(())
+    }
+
+    fn discard_markers(&mut self) -> Result<()> {
+        let (_dir, _pin) = self.writer()?;
+        for (path, seal) in std::mem::take(&mut self.pending_markers) {
+            let Some(expected) = seal else { continue };
+            if crate::objects::ObjectRef::seal(&self.load(&path)?) != expected {
+                return Err(Error::Conflict);
+            }
+            fs::remove_file(path).map_err(failure)?;
+        }
+        #[cfg(unix)]
+        _dir.sync_all().map_err(failure)?;
+        Ok(())
+    }
+
+    fn set_limits(&mut self, dir: &Path, dataset: uuid::Uuid, notice: Notice) -> Option<()> {
+        self.set_limits(dir, dataset, notice)
+    }
+    fn capacity_failed(&self) -> bool {
+        self.capacity_failed()
+    }
+    fn check_stage(&self, key: &Key, size: u64) -> Result<()> {
+        self.check_stage(key, size)
+    }
+    fn check_first(&self, name: &str, root: &Key, seal: u64) -> Result<()> {
+        self.check_first(name, root, seal)
+    }
+
+    fn check_restore_reads(
+        mut self: Box<Self>,
+        scan: Option<&RepositoryScan>,
+    ) -> Option<contract::Local> {
+        if let Some(checked) = scan {
+            checked.check(&self.root).ok()?;
+            self.check_reads = true;
+        }
+        Some(self)
+    }
+}
+#[cfg(windows)]
+use ntfs::replace;
+#[cfg(unix)]
+fn replace(stage: &Path, target: &Path) -> Result<()> {
+    fs::rename(stage, target).map_err(failure)
+}
+
+fn publish_record(stage: &Path, target: &Path) -> Result<()> {
+    replace(stage, target)?;
+    #[cfg(unix)]
+    File::open(target.parent().ok_or(Error::Denied)?)
+        .and_then(|dir| dir.sync_all())
+        .map_err(failure)?;
+    Ok(())
+}
+
+pub const FILES: Files = Files {
+    open: |p| Ok(Box::new(Local::open(p)?)),
+    checked_target: |h, s, t| {
+        let (store, lock) = checks::checked_target(h, s, t)?;
+        Ok((Box::new(store), lock))
+    },
+    scan: |p| Ok(std::rc::Rc::new(checks::Stamp::new(p)?)),
+    #[cfg(target_os = "macos")]
+    watch: |p| Some(Box::new(scan_guard::Guard::new(p)?)),
+    #[cfg(unix)]
+    change_stamp: checks::change_stamp,
+    publish_record,
+    replace,
+    #[cfg(unix)]
+    no_extended_acl: checks::no_extended_acl,
+    private: checks::private,
+    absent: checks::absent,
+    writable_local: checks::writable_local,
+    lock: checks::lock,
+    ensure_files: checks::ensure_files,
+    ensure_file: checks::ensure_file,
+    read_setup: checks::read_setup,
+    fingerprint: checks::fingerprint,
+    directory_id: checks::directory_id,
+    handle_id: checks::handle_id,
+    private_path: checks::private_path,
+    owner_field: checks::owner_field,
+    resource_stamp: checks::resource_stamp,
+    rename_exclusive: checks::rename_exclusive,
+    create_dir,
+    create_file,
+    effective_uid,
+    try_directory_lock,
+    same_root,
+    overlap,
+    full,
+};

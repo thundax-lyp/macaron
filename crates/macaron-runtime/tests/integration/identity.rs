@@ -19,7 +19,7 @@ impl Temp {
         Self(p)
     }
     fn store(&self) -> Local {
-        Local::open(&self.0).unwrap()
+        macaron_adapters::PLATFORM.open(&self.0).unwrap()
     }
     fn init(&self) -> Device {
         Device::initialize_with(self.store(), || Some("same".into())).unwrap()

@@ -575,7 +575,7 @@ fn restart() {
             home: &m.home,
             host: &m.host,
             replica: Replica {
-                vault: None,
+                connection: None,
                 root: &replica,
                 snapshot: snap,
                 thread: text(&id),
@@ -585,25 +585,31 @@ fn restart() {
         let lost = std::rc::Rc::new(std::cell::Cell::new(false));
         let read_id = text(&prompt["confirmations"][1]["id"]);
         let outcome = restore
-            .execute(&[(token, "restore"), (read_id, "grant")], false, || {
-                let concurrent = restore
-                    .execute::<macaron_adapters::provider::Client<Lost>>(
-                        &[(token, "restore")],
-                        false,
-                        || panic!("locked operation must not connect"),
-                    )
-                    .unwrap();
-                assert_eq!(concurrent["data"]["frozen"], true);
-                let host = StdioServer::spawn(&m.program, &m.host).ok()?;
-                Client::connect_restore(Lost {
-                    host,
-                    method,
-                    before: case,
-                    drop_id: None,
-                    observed: lost.clone(),
-                })
-                .ok()
-            })
+            .execute(
+                macaron_adapters::PLATFORM,
+                &[(token, "restore"), (read_id, "grant")],
+                false,
+                || {
+                    let concurrent = restore
+                        .execute::<macaron_adapters::provider::Client<Lost>>(
+                            macaron_adapters::PLATFORM,
+                            &[(token, "restore")],
+                            false,
+                            || panic!("locked operation must not connect"),
+                        )
+                        .unwrap();
+                    assert_eq!(concurrent["data"]["frozen"], true);
+                    let host = StdioServer::spawn(&m.program, &m.host).ok()?;
+                    Client::connect_restore(Lost {
+                        host,
+                        method,
+                        before: case,
+                        drop_id: None,
+                        observed: lost.clone(),
+                    })
+                    .ok()
+                },
+            )
             .unwrap();
         assert!(lost.get());
         assert_eq!(outcome["data"]["frozen"], true);
@@ -651,6 +657,7 @@ fn restart() {
                 let mut connections = 0;
                 let interrupted = restore
                     .execute(
+                        macaron_adapters::PLATFORM,
                         &[(text(&q["confirmations"][0]["id"]), "restore")],
                         false,
                         || {
@@ -766,6 +773,7 @@ fn restart() {
         } else {
             restore
                 .execute::<macaron_adapters::provider::Client<Lost>>(
+                    macaron_adapters::PLATFORM,
                     &[(revoke, "revoke")],
                     false,
                     || panic!("revoke must not connect"),
@@ -778,6 +786,7 @@ fn restart() {
         assert_eq!(before(), intent);
         let replay = restore
             .execute::<macaron_adapters::provider::Client<Lost>>(
+                macaron_adapters::PLATFORM,
                 &[(token, "restore"), (read_id, "grant")],
                 false,
                 || panic!("no replay"),
@@ -787,6 +796,7 @@ fn restart() {
         m.run(&read, 1);
         let retry = restore
             .execute::<macaron_adapters::provider::Client<Lost>>(
+                macaron_adapters::PLATFORM,
                 &[(token, "restore")],
                 false,
                 || panic!("must not reconnect"),
@@ -901,7 +911,7 @@ fn retry_pinned_version_after_publication() {
         host: &b.host,
         from_default: false,
         replica: Replica {
-            vault: None,
+            connection: None,
             root: &a.store,
             thread: text(&thread),
             snapshot: text(&v1),
@@ -913,6 +923,7 @@ fn retry_pinned_version_after_publication() {
     let q = ask();
     let pending = op
         .execute(
+            macaron_adapters::PLATFORM,
             &[(text(&q["confirmations"][0]["id"]), "restore")],
             false,
             || {
@@ -957,6 +968,7 @@ fn retry_pinned_version_after_publication() {
     assert_ne!(answer(&fresh, 0, "restore"), stale);
     let retry = |q: &Value, readonly: bool| {
         op.execute(
+            macaron_adapters::PLATFORM,
             &[(text(&q["confirmations"][0]["id"]), "restore")],
             false,
             || {
@@ -1091,8 +1103,8 @@ pub(crate) fn append_without_member(
     removed: &str,
     other: &str,
 ) {
-    use macaron_runtime::{local::Local, repository::Scope, storage::ObjectStore};
-    let mut store = Local::open(root).unwrap();
+    use macaron_runtime::{repository::Scope, storage::ObjectStore};
+    let mut store = macaron_adapters::PLATFORM.open(root).unwrap();
     let scope = Scope {
         dataset: text(&preview["dataset"]),
         device: Uuid::parse_str(text(&preview["sourceDevice"])).unwrap(),

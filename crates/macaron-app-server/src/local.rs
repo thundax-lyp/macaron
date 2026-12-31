@@ -3,7 +3,7 @@ use crate::{
     parent::Parent,
     session::{Operation, Request, Scope, Session},
 };
-use macaron_runtime::local::{try_directory_lock, LockMode};
+use macaron_runtime::local::LockMode;
 use macaron_runtime::{
     provider::{Access as NativeAccess, Session as NativeSession},
     setup::{self, Outcome},
@@ -17,7 +17,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use macaron_runtime::local::private_path as private;
 pub(crate) use macaron_runtime::setup::comparison_key as key;
 
 pub struct Local {
@@ -105,7 +104,8 @@ impl Server {
         Self::listen(local, parent, None)
     }
     pub fn bind_status(local: Local, parent: Parent) -> io::Result<(Self, SocketAddr, String)> {
-        let grant = StatusGrant::issue(&local.home).ok_or(io::ErrorKind::PermissionDenied)?;
+        let grant = StatusGrant::issue(local.host.platform, &local.home)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
         Self::listen(local, parent, Some((grant, Instant::now())))
     }
     fn listen(
@@ -187,9 +187,13 @@ impl Server {
                         return Err(INVALID);
                     }
                     if matches!(frame.rpc.call, Call::Status { offline: true }) && context.ready {
-                        return grant.read(&self.local.home, &mut guard).ok_or(INVALID);
+                        return grant
+                            .read(self.local.host.platform, &self.local.home, &mut guard)
+                            .ok_or(INVALID);
                     }
-                    if StatusGrant::issue(&self.local.home).as_ref() != Some(grant) {
+                    if StatusGrant::issue(self.local.host.platform, &self.local.home).as_ref()
+                        != Some(grant)
+                    {
                         return Err(INVALID);
                     }
                 }
@@ -210,7 +214,12 @@ impl Server {
 type ResultOf<T> = Result<T, &'static str>;
 impl Local {
     fn client(&self) -> ResultOf<NativeSession> {
-        private(&self.source, macaron_runtime::local::effective_uid(), true).ok_or(INVALID)?;
+        (self.host.platform.files.private_path)(
+            &self.source,
+            (self.host.platform.files.effective_uid)(),
+            true,
+        )
+        .ok_or(INVALID)?;
         if !self.program.is_absolute() {
             return Err(INVALID);
         }
@@ -221,11 +230,21 @@ impl Local {
     }
     fn apply(&self, plan: &Plan, answer: Option<&str>) -> ResultOf<Outcome> {
         match plan {
-            Plan::Save => {
-                setup::configure(&self.home, &self.source, Some(&self.target), answer, key)
-            }
-            Plan::Bind(project, root) => {
-                setup::bind_project_at(&self.home, Some(&self.target), key, answer, || {
+            Plan::Save => setup::configure(
+                self.host.platform,
+                &self.home,
+                &self.source,
+                Some(&self.target),
+                answer,
+                key,
+            ),
+            Plan::Bind(project, root) => setup::bind_project_at(
+                self.host.platform,
+                &self.home,
+                Some(&self.target),
+                key,
+                answer,
+                || {
                     let client = self.client()?;
                     let mut cursor = None;
                     loop {
@@ -233,15 +252,15 @@ impl Local {
                             .projects(self.source.to_str().ok_or(INVALID)?, 100, cursor.as_deref())
                             .map_err(|_| INVALID)?;
                         if let Some(p) = page.items.into_iter().find(|p| &p.id == project) {
-                            if !setup::matches_root(&p.roots, root) {
+                            if !setup::matches_root(self.host.platform, &p.roots, root) {
                                 return Err(INVALID);
                             }
                             return Ok((self.source.clone(), p));
                         }
                         cursor = Some(page.next.ok_or(INVALID)?);
                     }
-                })
-            }
+                },
+            ),
         }
     }
     fn run(&self, ctx: &mut Context, call: Call, ttl: Duration) -> ResultOf<Value> {
@@ -276,8 +295,13 @@ impl Local {
                 return Ok(json!({"items":items,"nextCursor":page.next}));
             }
             Call::Capacity {} => {
-                return macaron_runtime::setup::capacity(&self.home, &self.source, &self.target)
-                    .ok_or(INVALID)
+                return macaron_runtime::setup::capacity(
+                    self.host.platform,
+                    &self.home,
+                    &self.source,
+                    &self.target,
+                )
+                .ok_or(INVALID)
             }
             Call::Preview {} => Plan::Save,
             Call::Bind { project, root } => Plan::Bind(project, root),

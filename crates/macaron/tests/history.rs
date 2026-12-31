@@ -29,7 +29,7 @@ impl Dir {
         Self(path)
     }
     fn open(&self) -> Local {
-        Local::open(&self.0).unwrap()
+        macaron_adapters::PLATFORM.open(&self.0).unwrap()
     }
     fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
         let mut files: Vec<_> = fs::read_dir(&self.0)
@@ -106,6 +106,7 @@ fn publish(dir: &Dir, device: &Device, history: History, expected: Option<u64>) 
         expected,
     };
     backup::publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         request,
         &project,
@@ -335,10 +336,15 @@ fn tool_attachments() {
         {"type":"text","text":"答".repeat(2000)},{"type":"image","data":PNG},
         {"type":"resource","resource":{"blob":blob}}]}})]);
     let collect = || {
-        media::collect(&fixture, &mut NoFiles, &mut Memory::default())
-            .unwrap()
-            .records
-            .remove(0)
+        media::collect(
+            macaron_adapters::PLATFORM,
+            &fixture,
+            &mut NoFiles,
+            &mut Memory::default(),
+        )
+        .unwrap()
+        .records
+        .remove(0)
     };
     let mut r = collect();
     assert_eq!(r.assets.len(), 2);

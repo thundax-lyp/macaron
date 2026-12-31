@@ -89,25 +89,25 @@ fn specimen() -> Package {
 #[test]
 fn single_pack_exact_closure() {
     let p = specimen();
-    let opened = inspect(&p.encode().unwrap()).unwrap();
+    let opened = inspect(macaron_adapters::PLATFORM, &p.encode().unwrap()).unwrap();
     assert_eq!(opened.report()["coverage"], json!([p.member.thread]));
     assert_eq!(opened.items.as_array().unwrap().len(), 2);
     for key in p.objects.keys() {
         let (_, mut broken): (String, Package) = decode(&p.encode().unwrap()).unwrap();
         broken.objects.remove(key);
-        assert!(inspect(&broken.encode().unwrap()).is_none());
+        assert!(inspect(macaron_adapters::PLATFORM, &broken.encode().unwrap()).is_none());
     }
     let mut p = p;
     p.objects
         .insert(hash(b"source tail"), STANDARD.encode(b"source tail"));
-    assert!(inspect(&p.encode().unwrap()).is_none());
+    assert!(inspect(macaron_adapters::PLATFORM, &p.encode().unwrap()).is_none());
 }
 #[test]
 fn single_pack_binding_and_eligibility() {
     let reject = |change: fn(&mut Package)| {
         let mut p = specimen();
         change(&mut p);
-        assert!(inspect(&p.encode().unwrap()).is_none());
+        assert!(inspect(macaron_adapters::PLATFORM, &p.encode().unwrap()).is_none());
     };
     reject(|p| p.proof.version.snapshot = Uuid::new_v4().to_string());
     reject(|p| p.member.thread = Uuid::new_v4().to_string());
@@ -120,7 +120,7 @@ fn single_pack_binding_and_eligibility() {
     let mut p = specimen();
     p.member.original = None;
     p.publication = Publication::Mask;
-    let checked = inspect(&p.encode().unwrap()).unwrap();
+    let checked = inspect(macaron_adapters::PLATFORM, &p.encode().unwrap()).unwrap();
     assert_eq!(checked.report()["queryOnly"], true);
     assert_eq!(checked.items, json!([]));
 }
@@ -132,8 +132,9 @@ fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
         .canonicalize()
         .unwrap()
         .join(Uuid::new_v4().to_string());
-    crate::local::create_dir(&dir).unwrap();
+    (macaron_adapters::PLATFORM.files.create_dir)(&dir).unwrap();
     persist(
+        macaron_adapters::PLATFORM,
         &dir.join("setup.json"),
         &json!({"version":2,"dataset":Uuid::new_v4()}),
     )
@@ -145,10 +146,21 @@ fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
     let intent = json!({"association":old,"turnHashes":["A","B"],"sha256":"package"});
     let id = Uuid::new_v4().to_string();
     let ready = json!({"target":id,"payload":digest(json!([intent,id]))});
-    persist(&path, &intent).unwrap();
-    persist(&path.with_extension("created"), &json!(id)).unwrap();
-    persist(&path.with_extension("ready"), &ready).unwrap();
+    persist(macaron_adapters::PLATFORM, &path, &intent).unwrap();
     persist(
+        macaron_adapters::PLATFORM,
+        &path.with_extension("created"),
+        &json!(id),
+    )
+    .unwrap();
+    persist(
+        macaron_adapters::PLATFORM,
+        &path.with_extension("ready"),
+        &ready,
+    )
+    .unwrap();
+    persist(
+        macaron_adapters::PLATFORM,
         &path.with_extension(&p.proof.version.snapshot),
         &json!([ready, "package"]),
     )
@@ -161,14 +173,15 @@ fn newer_requires_a_complete_strict_prefix_and_matching_identity() {
         from_default: false,
         map: &[],
         replica: Replica {
-            vault: None,
+            connection: None,
             root: &dir,
             snapshot: &p.proof.version.snapshot,
             thread,
         },
     };
     let a = json!([p.proof, {}, 1, 2, thread]);
-    let check = |a: &Value, h: Value| restore.route(&dir, a, &h, "new", true);
+    let check =
+        |a: &Value, h: Value| restore.route(macaron_adapters::PLATFORM, &dir, a, &h, "new", true);
     let good = json!(["A", "B", "C"]);
     let route = check(&a, good.clone()).unwrap();
     assert_eq!(route.prior[0][0], id);
@@ -212,8 +225,9 @@ mod syn04 {
                 .canonicalize()
                 .unwrap()
                 .join(Uuid::new_v4().to_string());
-            crate::local::create_dir(&path).unwrap();
+            (macaron_adapters::PLATFORM.files.create_dir)(&path).unwrap();
             persist(
+                macaron_adapters::PLATFORM,
                 &path.join("setup.json"),
                 &json!({"version":2,"dataset":Uuid::new_v4()}),
             )
@@ -308,13 +322,14 @@ mod syn04 {
             from_default: false,
             map: &[],
             replica: Replica {
-                vault: None,
+                connection: None,
                 root: dir,
                 thread: &v.member.thread,
                 snapshot: &v.proof.version.snapshot,
             },
         };
         restore.route(
+            macaron_adapters::PLATFORM,
             dir,
             &association(v),
             &succession::history(v)?,
@@ -330,6 +345,7 @@ mod syn04 {
         incoming: &Verified,
     ) -> Option<Value> {
         lookup(dir, incoming)?.preserve(
+            macaron_adapters::PLATFORM,
             dir,
             &Fork {
                 ancestor,
@@ -338,8 +354,7 @@ mod syn04 {
             },
             &association(incoming),
             "cross",
-            store,
-            dir,
+            (store, dir),
         )
     }
 
@@ -347,7 +362,7 @@ mod syn04 {
     fn exchange_and_reopen_without_source() {
         for reverse in [false, true] {
             let source = Sandbox::new();
-            let mut store = Local::open(&source.0).unwrap();
+            let mut store = macaron_adapters::PLATFORM.open(&source.0).unwrap();
             let a = Sandbox::new();
             let b = Sandbox::new();
             let base = sample(&mut store, None, "A", &["root"], 0);
@@ -374,8 +389,11 @@ mod syn04 {
                 let r = lookup(dir, v).unwrap();
                 assert_eq!(r.sides.len(), count);
                 let a = association(v);
-                assert!(succession::read_side(dir, &a, || false).is_none());
-                let (h, _) = succession::read_side(dir, &a, || true).unwrap();
+                assert!(
+                    succession::read_side(macaron_adapters::PLATFORM, dir, &a, || false).is_none()
+                );
+                let (h, _) =
+                    succession::read_side(macaron_adapters::PLATFORM, dir, &a, || true).unwrap();
                 assert_eq!(h.reading.records.len(), v.proof.generation);
                 assert_eq!(
                     h.reading.records.last().unwrap().event["item"]["text"],
@@ -389,7 +407,7 @@ mod syn04 {
     #[test]
     fn insufficient_evidence_and_failed_save() {
         let src = Sandbox::new();
-        let mut store = Local::open(&src.0).unwrap();
+        let mut store = macaron_adapters::PLATFORM.open(&src.0).unwrap();
         let a = Sandbox::new();
         let base = sample(&mut store, None, "A", &["root"], 0);
         let a1 = sample(&mut store, Some(&base), "A", &["root", "A1"], 0);
@@ -409,7 +427,12 @@ mod syn04 {
         assert!(attempt(&v, &store).is_none());
         v.member.info.turns.as_mut().unwrap()[0].inherited = origin;
         assert_eq!(std::fs::read_dir(&a.0).unwrap().count(), 1);
-        persist(&a.0.join("received"), &json!("blocked")).unwrap();
+        persist(
+            macaron_adapters::PLATFORM,
+            &a.0.join("received"),
+            &json!("blocked"),
+        )
+        .unwrap();
         let route = lookup(&a.0, &v);
         assert!(route.is_none());
         assert!(attempt(&v, &store).is_none());
@@ -418,7 +441,7 @@ mod syn04 {
     #[test]
     fn prior_side_remains_after_changed_prefix_or_store_failure() {
         let src = Sandbox::new();
-        let mut store = Local::open(&src.0).unwrap();
+        let mut store = macaron_adapters::PLATFORM.open(&src.0).unwrap();
         let target = Sandbox::new();
         let dir = &target.0;
         let base = sample(&mut store, None, "A", &["root"], 0);
@@ -432,9 +455,10 @@ mod syn04 {
         let received = dir.join("received");
         let held = dir.join("held");
         std::fs::rename(&received, &held).unwrap();
-        persist(&received, &json!("fail")).unwrap();
+        persist(macaron_adapters::PLATFORM, &received, &json!("fail")).unwrap();
         assert!(before
             .preserve(
+                macaron_adapters::PLATFORM,
                 dir,
                 &Fork {
                     ancestor: &base,
@@ -443,19 +467,23 @@ mod syn04 {
                 },
                 &association(&b2),
                 "cross",
-                &store,
-                dir
+                (&store, dir)
             )
             .is_none());
         std::fs::remove_file(&received).unwrap();
         std::fs::rename(held, received).unwrap();
         assert!(lookup(dir, &b2).unwrap() == before);
         assert_eq!(before.sides.len(), 1);
-        let (h, _) = succession::read_side(dir, &association(&b1), || true).unwrap();
+        let (h, _) =
+            succession::read_side(macaron_adapters::PLATFORM, dir, &association(&b1), || true)
+                .unwrap();
         assert_eq!(h.reading.records[1].event["item"]["text"], "B1");
-        assert!(succession::read_side(dir, &association(&b2), || true).is_none());
+        assert!(
+            succession::read_side(macaron_adapters::PLATFORM, dir, &association(&b2), || true)
+                .is_none()
+        );
         let key = Replica {
-            vault: None,
+            connection: None,
             root: dir,
             thread: &b1.member.thread,
             snapshot: &b1.proof.version.snapshot,

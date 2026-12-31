@@ -7,8 +7,8 @@ use crate::{
     objects::{ObjectRef, Record},
     storage::ObjectStore,
 };
+use macaron_core::storage::local::Platform;
 use serde_json::Value;
-use std::io::Cursor;
 
 // Public callers cannot deserialize arbitrary JSON into a read capability.
 #[derive(Clone, PartialEq)]
@@ -48,34 +48,6 @@ pub struct Report {
 // Expected binds the missing flag to both the position and marker digest.
 fn location(p: &Position) -> Result<String, Gap> {
     serde_json::to_string(p).map_err(|_| Gap::Corrupt)
-}
-
-fn marker() -> Result<Vec<u8>, Gap> {
-    let mut png = image::GrayImage::from_pixel(52, 28, image::Luma([255]));
-    for (i, rows) in [[5, 5, 7, 1, 1], [7, 5, 5, 5, 7], [5, 5, 7, 1, 1]]
-        .iter()
-        .enumerate()
-    {
-        for (y, row) in rows.iter().enumerate() {
-            for x in 0..3 {
-                if row & (4 >> x) != 0 {
-                    for dy in 0..4 {
-                        for dx in 0..4 {
-                            png.put_pixel(
-                                4 + i as u32 * 16 + x * 4 + dx,
-                                4 + y as u32 * 4 + dy,
-                                image::Luma([0]),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut buf = Cursor::new(Vec::new());
-    png.write_to(&mut buf, image::ImageFormat::Png)
-        .map_err(|_| Gap::Corrupt)?;
-    Ok(buf.into_inner())
 }
 
 fn bound(entry: &Value, p: &Position) -> Result<(), Gap> {
@@ -157,6 +129,7 @@ fn bound(entry: &Value, p: &Position) -> Result<(), Gap> {
 /// Caller supplies a trusted grant from the authorized snapshot, never from
 /// the submitted record. The grant includes the digest AND exact position.
 pub fn read(
+    platform: Platform,
     store: &dyn ObjectStore,
     record: &Record,
     slot: usize,
@@ -176,7 +149,7 @@ pub fn read(
         return Err(Gap::DigestMismatch);
     }
     let bytes = assets::read(store, a)?;
-    if (bytes == marker()?) != grant.missing {
+    if (bytes == platform.images.marker()?) != grant.missing {
         return Err(Gap::Corrupt);
     }
     Ok(bytes)
@@ -228,6 +201,7 @@ impl Uploads for Checked<'_> {
 }
 
 pub fn collect(
+    platform: Platform,
     history: &History,
     uploads: &mut dyn Uploads,
     store: &mut dyn ObjectStore,
@@ -255,6 +229,7 @@ pub fn collect(
     let mut writes = assets::Writes::new(store);
     let mut slots = writes
         .collect(
+            platform,
             history,
             &mut Checked {
                 entries,
@@ -263,7 +238,7 @@ pub fn collect(
         )?
         .into_iter()
         .peekable();
-    let placeholder = ObjectRef::seal(&marker()?);
+    let placeholder = ObjectRef::seal(&platform.images.marker()?);
     for i in 0..report.records.len() {
         let record = &mut report.records[i];
         let entry = &record.event;
@@ -276,9 +251,8 @@ pub fn collect(
             let result = match slot.result {
                 Ok(a) if a.blob == placeholder => Err(Gap::Corrupt),
                 Ok(a) => bound(entry, &p).map(|_| a),
-                Err(Gap::Eligible404) if p.kind == Kind::LocalImage => {
-                    bound(entry, &p).and_then(|_| writes.save(location(&p)?, &marker()?))
-                }
+                Err(Gap::Eligible404) if p.kind == Kind::LocalImage => bound(entry, &p)
+                    .and_then(|_| writes.save(location(&p)?, &platform.images.marker()?)),
                 Err(Gap::Denied) => bound(entry, &p).and(Err(Gap::Denied)),
                 Err(g) => Err(g),
             };
@@ -326,6 +300,7 @@ fn digest(records: &[Record]) -> Result<ObjectRef, Gap> {
 }
 
 pub(crate) fn safe_copy(
+    platform: Platform,
     store: &dyn ObjectStore,
     thread: &str,
     records: &[Record],
@@ -374,7 +349,7 @@ pub(crate) fn safe_copy(
             {
                 return Err(Gap::Unsupported);
             }
-            let bytes = read(store, r, i, g)?;
+            let bytes = read(platform, store, r, i, g)?;
             if seen.insert(g.expected.blob.key()) {
                 images.push(bytes);
             }

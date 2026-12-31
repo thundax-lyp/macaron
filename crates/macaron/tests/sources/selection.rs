@@ -393,7 +393,7 @@ fn source_switch() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn project_moves() {
-    use macaron_runtime::{local::Local, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let tmp = Temp(rpc_temp());
     let (m, mut host, p, old) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &m.root, &p);
@@ -449,7 +449,7 @@ fn project_moves() {
         .as_str()
         .unwrap()
         .to_string();
-    let mut store = Local::open(&m.store).unwrap();
+    let mut store = macaron_adapters::PLATFORM.open(&m.store).unwrap();
     let head = store.read_ref(&name).unwrap();
     let mut directory: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
     directory["pending_moves"] = json!({("a".repeat(64)):[old,new]});
@@ -518,10 +518,7 @@ fn project_rename() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn first_move() {
-    use macaron_runtime::{
-        local::{try_directory_lock, LockMode},
-        sync::sources,
-    };
+    use macaron_runtime::{local::LockMode, sync::sources};
     let tmp = Temp(rpc_temp());
     for outside in [false, true] {
         let (m, mut host, p, sync) = Machine::new(&tmp.0.join(outside.to_string()));
@@ -548,10 +545,17 @@ fn first_move() {
         };
         let dir = config(&m);
         let report = {
-            let _lock = try_directory_lock(&dir, LockMode::Shared).unwrap();
-            sources::preview(&dir, &m.host, Some(&[&old, &new]), None, || {
-                Client::connect_capture(adapter).ok()
-            })
+            let _lock =
+                (macaron_adapters::PLATFORM.files.try_directory_lock)(&dir, LockMode::Shared)
+                    .unwrap();
+            sources::preview(
+                macaron_adapters::PLATFORM,
+                &dir,
+                &m.host,
+                Some(&[&old, &new]),
+                None,
+                || Client::connect_capture(adapter).ok(),
+            )
             .unwrap()
         };
         assert_eq!(captures.get(), if outside { 1 } else { 2 });

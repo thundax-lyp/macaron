@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) struct Seen {
     pub(super) id: Uuid,
     pub(super) snapshot: String,
@@ -56,6 +57,7 @@ pub(super) fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> 
     Some(out)
 }
 pub(super) fn live<T: Native>(
+    platform: Platform,
     client: &T,
     dir: &Path,
     source: &Path,
@@ -71,11 +73,19 @@ pub(super) fn live<T: Native>(
         if roots.iter().any(|p| {
             [dir, source, policy.root().unwrap_or(dir)]
                 .iter()
-                .any(|other| crate::local::overlap(other, Path::new(p)))
+                .any(|other| (platform.files.overlap)(other, Path::new(p)))
         }) {
             return None;
         }
-        if crate::setup::project_id(policy.dataset(), policy.own, native, source, &roots).ok()?
+        if crate::setup::project_id(
+            platform,
+            policy.dataset(),
+            policy.own,
+            native,
+            source,
+            &roots,
+        )
+        .ok()?
             != sync
         {
             return None;

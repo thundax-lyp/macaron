@@ -164,7 +164,7 @@ fn project_plan() {
             home: &b.home,
             host: &b.host,
             replica: Replica {
-                vault: None,
+                connection: None,
                 root: &a.store,
                 snapshot: v2,
                 thread: text(&damaged),
@@ -202,23 +202,31 @@ fn project_plan() {
             .0;
         for path in [unrelated, projection, object] {
             let question = restore
-                .execute::<macaron_adapters::provider::Client<StdioServer>>(&[], false, || {
-                    panic!("unexpected preview RPC")
-                })
+                .execute::<macaron_adapters::provider::Client<StdioServer>>(
+                    macaron_adapters::PLATFORM,
+                    &[],
+                    false,
+                    || panic!("unexpected preview RPC"),
+                )
                 .unwrap();
             let token = text(&question["confirmations"][0]["id"]);
             let mut connected = false;
-            let result = restore.execute(&[(token, "restore")], false, || {
-                let host = StdioServer::spawn(&b.program, &b.host).unwrap();
-                let client = Client::connect_restore(host).unwrap();
-                if path == unrelated {
-                    fs::hard_link(unrelated, &alias).unwrap();
-                } else if !connected {
-                    fs::remove_file(path).unwrap();
-                }
-                connected = true;
-                Some(client)
-            });
+            let result = restore.execute(
+                macaron_adapters::PLATFORM,
+                &[(token, "restore")],
+                false,
+                || {
+                    let host = StdioServer::spawn(&b.program, &b.host).unwrap();
+                    let client = Client::connect_restore(host).unwrap();
+                    if path == unrelated {
+                        fs::hard_link(unrelated, &alias).unwrap();
+                    } else if !connected {
+                        fs::remove_file(path).unwrap();
+                    }
+                    connected = true;
+                    Some(client)
+                },
+            );
             assert!(connected && result.is_none());
             assert_eq!(files_for_intent(&b.home), intents);
             if path == unrelated {
@@ -356,7 +364,8 @@ fn project_plan() {
         threads: &[text(&independent), text(&masked)],
     };
     let mut request = ProjectRestore {
-        vault: None,
+        platform: macaron_adapters::PLATFORM,
+        connection: None,
         source_scope: None,
         home: &c.home,
         host: &c.host,
@@ -442,14 +451,13 @@ pub(crate) fn target_state(
 ) -> std::collections::BTreeMap<PathBuf, ObjectRef> {
     use macaron_runtime::{
         identity::Device,
-        local::Local,
         storage::{Error, ObjectStore},
     };
     let dir = machine.home.join(".macaron");
     let identity = dir.join("identity");
-    let device = Device::open(Local::open(&identity).unwrap()).unwrap();
+    let device = Device::open(macaron_adapters::PLATFORM.open(&identity).unwrap()).unwrap();
     let ns = device.namespace(dataset).unwrap();
-    let store = Local::open(&identity).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&identity).unwrap();
     assert_eq!(store.read_ref(&ns.baseline()), Err(Error::Missing));
     macaron_state(dir, true)
 }

@@ -1,7 +1,8 @@
 #![cfg(any(unix, windows))]
+use macaron_adapters::storage::local::Local;
+use macaron_core::storage::local::Archive as _;
 use macaron_runtime::{
     contracts::{Failure, LogicalThreadId, Revision, Storage, WriteAttempt},
-    local::Local,
     objects::ObjectRef,
     storage::{Error::*, Key, ObjectStore},
 };
@@ -349,7 +350,7 @@ fn preview_excludes_plain_writers_without_creating_a_lock_file() {
         guard
     };
     #[cfg(windows)]
-    let guard = macaron_runtime::local::ntfs::lock(&d.0).unwrap();
+    let guard = macaron_adapters::storage::local::ntfs::lock(&d.0).unwrap();
     #[cfg(windows)]
     assert!(store.put(&key(b"pending"), b"pending").is_err());
     assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
@@ -362,12 +363,9 @@ fn preview_excludes_plain_writers_without_creating_a_lock_file() {
 fn directory_lock_excludes_writers_until_last_reader_drops() {
     #[cfg(unix)]
     let _no_spawn = crate::PROCESS_CREATION.write().unwrap();
-    use macaron_runtime::local::{
-        try_directory_lock,
-        LockMode::{Exclusive, Shared},
-    };
+    use macaron_runtime::local::LockMode::{Exclusive, Shared};
     let temp = Temp::new();
-    let acquire = |mode| try_directory_lock(&temp.0, mode);
+    let acquire = |mode| (macaron_adapters::PLATFORM.files.try_directory_lock)(&temp.0, mode);
     let reader = acquire(Shared).unwrap();
     assert!(acquire(Exclusive).is_none());
     let second = acquire(Shared);

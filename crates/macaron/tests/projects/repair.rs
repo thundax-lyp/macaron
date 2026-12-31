@@ -139,7 +139,7 @@ fn local_rebind() {
     let original = fs::read(&map).unwrap();
     // A truncated stage from another registration is never an authoritative proof.
     let stage = dir.join(format!(".repair-{}", Uuid::new_v4()));
-    macaron_runtime::local::create_file(&stage).unwrap();
+    macaron_adapters::storage::local::create_file(&stage).unwrap();
     assert_eq!(cli("inspect", &["--thread", logical])["success"], true);
     assert!(!fs::read_to_string(dir.join(format!("{logical}.proof")))
         .unwrap()
@@ -200,7 +200,7 @@ fn local_rebind() {
             dry: false,
             answers: &[&answer],
         }
-        .run(&client);
+        .run(macaron_adapters::PLATFORM, &client);
         drop(client);
 
         assert!(hit.get());
@@ -221,7 +221,7 @@ fn local_rebind() {
     let wrong = json!({"target":Uuid::new_v4(),"proof":"wrong"}).to_string();
     let write = |value: &str| {
         use std::io::Write;
-        macaron_runtime::local::create_file(&map)
+        macaron_adapters::storage::local::create_file(&map)
             .unwrap()
             .write_all(value.as_bytes())
             .unwrap();

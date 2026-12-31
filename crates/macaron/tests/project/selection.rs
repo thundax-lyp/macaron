@@ -301,7 +301,9 @@ fn mixed_scan_failures() {
     let free = add(&mut s, 43, &root, &Value::Null);
     let run = |answers: &[(&str, &str)]| {
         Selection {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             home: &m.home,
             source: &m.host,
             sync: "",

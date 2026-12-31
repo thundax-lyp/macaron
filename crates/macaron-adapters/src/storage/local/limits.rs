@@ -1,12 +1,4 @@
 use super::*;
-use std::sync::{Arc, OnceLock};
-
-#[derive(Default)]
-pub(crate) struct WriteReport {
-    pub reason: OnceLock<String>,
-    pub limits: OnceLock<serde_json::Value>,
-}
-pub(crate) type Notice = Arc<WriteReport>;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

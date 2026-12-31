@@ -2,7 +2,7 @@ use super::*;
 #[cfg(windows)]
 use crate::windows::mode;
 use macaron_runtime::{
-    backup, local::Local, objects::ObjectRef, repository::published::Published, segments::Index,
+    backup, objects::ObjectRef, repository::published::Published, segments::Index,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -18,7 +18,7 @@ fn owner(dir: &Path) -> u32 {
     }
     #[cfg(windows)]
     {
-        macaron_runtime::local::ntfs::private(dir, true).unwrap();
+        macaron_adapters::storage::local::ntfs::private(dir, true).unwrap();
         0
     }
 }
@@ -31,7 +31,7 @@ fn directory(p: &Path) -> [u64; 2] {
     }
     #[cfg(windows)]
     {
-        macaron_runtime::local::ntfs::directory_id(p).unwrap()
+        macaron_adapters::storage::local::ntfs::directory_id(p).unwrap()
     }
 }
 
@@ -40,7 +40,7 @@ fn directory(p: &Path) -> [u64; 2] {
 fn reopen() {
     let sample: Value = serde_json::from_str(&env::var("LA08_SAMPLE").unwrap()).unwrap();
     let get = |k: &str| sample[k].as_str().unwrap();
-    let store = Local::open(get("target")).unwrap();
+    let store = macaron_adapters::PLATFORM.open(get("target")).unwrap();
     let t = get("thread");
     let scope = || backup::Scope {
         dataset: get("dataset"),
@@ -175,7 +175,7 @@ pub(super) fn exercise(
     let token = prompt();
     for path in [&dir, target] {
         #[cfg(windows)]
-        let _lock = macaron_runtime::local::ntfs::lock(path).unwrap();
+        let _lock = macaron_adapters::storage::local::ntfs::lock(path).unwrap();
         #[cfg(unix)]
         let lock = fs::File::open(path).unwrap();
         #[cfg(unix)]
@@ -209,7 +209,7 @@ pub(super) fn exercise(
         };
         let intent = Intent::new(failed, target.to_str().unwrap(), failed, &task).unwrap();
         assert_eq!(
-            Journal::run(
+            Journal(&macaron_adapters::journal::Disk).run(
                 &journal,
                 &intent,
                 |_| None,
@@ -222,7 +222,7 @@ pub(super) fn exercise(
     // Reconstruct a failure after staging a real segment but before CLOSED.
     use macaron_runtime::storage::{Key, ObjectStore};
     confirm(&token, 0);
-    let mut store = Local::open(target).unwrap();
+    let mut store = macaron_adapters::PLATFORM.open(target).unwrap();
     let marker = Key::Named("backup:first".into());
     let intent = store.get(&marker).unwrap();
     let closed = Key::Named("backup:first:closed".into());
@@ -242,7 +242,9 @@ pub(super) fn exercise(
     store.put(&part, &data).unwrap();
     let partial = snapshot();
     assert!(cli(&backup, 1).get("confirmations").is_none());
-    Journal::create(&journal).unwrap();
+    Journal(&macaron_adapters::journal::Disk)
+        .create(&journal)
+        .unwrap();
     mode(&journal, 0o600);
     fail(&token);
     for (key, bytes) in [(closed, seal), (Key::Named("foreign".into()), vec![1])] {
@@ -326,7 +328,8 @@ pub(super) fn exercise(
     let after = snapshot();
     let saved = fs::read(&key).unwrap();
     fs::remove_file(&key).unwrap();
-    macaron_runtime::setup::comparison_key(&dir, owner(&dir), true, &c).unwrap();
+    macaron_runtime::setup::comparison_key(macaron_adapters::PLATFORM, &dir, owner(&dir), true, &c)
+        .unwrap();
     assert!(cli(&backup, 1).get("confirmations").is_none());
     fs::write(&key, saved).unwrap();
 
@@ -649,12 +652,14 @@ fn synthetic_local() {
         fs::DirBuilder::new().mode(0o700).create(p).unwrap();
     }
     let device =
-        Device::initialize_with(Local::open(&identity).unwrap(), || Some("fixture".into()))
-            .unwrap()
-            .source()
-            .id();
+        Device::initialize_with(macaron_adapters::PLATFORM.open(&identity).unwrap(), || {
+            Some("fixture".into())
+        })
+        .unwrap()
+        .source()
+        .id();
     let dataset = Uuid::new_v4().to_string();
-    let mut local = Local::open(&target).unwrap();
+    let mut local = macaron_adapters::PLATFORM.open(&target).unwrap();
     let key = Key::Named(dataset.clone());
     local
         .put(
@@ -670,7 +675,14 @@ fn synthetic_local() {
     let setup = dir.join("setup.json");
     fs::write(&setup, config.to_string()).unwrap();
     mode(&setup, 0o600);
-    macaron_runtime::setup::comparison_key(&dir, owner(&dir), true, &config).unwrap();
+    macaron_runtime::setup::comparison_key(
+        macaron_adapters::PLATFORM,
+        &dir,
+        owner(&dir),
+        true,
+        &config,
+    )
+    .unwrap();
     let stamp = |p: &Path| {
         let m = p.metadata().unwrap();
         let [v, i] = directory(p);
@@ -693,7 +705,7 @@ fn synthetic_local() {
         name: "sample".into(),
         target: project.clone(),
     }];
-    Settings::open(&identity, &dataset, &grants)
+    Settings::open(macaron_adapters::PLATFORM, &identity, &dataset, &grants)
         .unwrap()
         .confirm(
             Root {

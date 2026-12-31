@@ -17,9 +17,11 @@ fn paths_in_text_and_command_output_are_not_uploads() {
             {"type":"commandExecution","id":"x","command":"cat private.png","aggregatedOutput":"ok.png"}
         ])],
     );
-    assert!(collect(&plain, &mut library, &mut store)
-        .unwrap()
-        .is_empty());
+    assert!(
+        collect(macaron_adapters::PLATFORM, &plain, &mut library, &mut store)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(library.1, 0);
     assert_eq!(store.object_count(), Ok(0));
     let upload = history(
@@ -28,7 +30,13 @@ fn paths_in_text_and_command_output_are_not_uploads() {
             json!([{"type":"userMessage","id":"u","content":[{"type":"localImage","path":"ok.png"}]}]),
         ],
     );
-    let slots = collect(&upload, &mut library, &mut store).unwrap();
+    let slots = collect(
+        macaron_adapters::PLATFORM,
+        &upload,
+        &mut library,
+        &mut store,
+    )
+    .unwrap();
     assert_eq!(slots.len(), 1);
     assert!(slots[0].result.is_ok());
     assert_eq!(library.1, 1);
@@ -44,7 +52,13 @@ fn repeat_and_separate_threads() {
         assert_eq!(store.object_count(), Ok(4));
     }
     let mut library = Library(Ok(png(3)), 0);
-    let slots = collect(&mixed("B"), &mut library, &mut store).unwrap();
+    let slots = collect(
+        macaron_adapters::PLATFORM,
+        &mixed("B"),
+        &mut library,
+        &mut store,
+    )
+    .unwrap();
     assert!(slots.iter().all(|s| s.position.thread == "B"));
     assert!(matches!(slots[0].result, Err(Gap::Denied)));
     assert_eq!(library.1, 0);
@@ -74,14 +88,20 @@ fn classify_and_protect() {
         (Ok(b"GIF89a".to_vec()), Gap::Unsupported),
         (Ok(png(2)[..20].to_vec()), Gap::Corrupt),
     ] {
-        let slots = collect(&h, &mut Library(response, 0), &mut store).unwrap();
+        let slots = collect(
+            macaron_adapters::PLATFORM,
+            &h,
+            &mut Library(response, 0),
+            &mut store,
+        )
+        .unwrap();
         assert_eq!(slots[0].result.as_ref().err(), Some(&gap));
     }
     let mut library = Library(Ok(png(2)), 0);
     let mut bad = mixed("A");
     bad.entries[1][0]["turnId"] = json!("t0");
     assert!(matches!(
-        collect(&bad, &mut library, &mut store),
+        collect(macaron_adapters::PLATFORM, &bad, &mut library, &mut store),
         Err(Gap::UnknownSource)
     ));
     let bad = history(
@@ -94,7 +114,7 @@ fn classify_and_protect() {
                 {"type":"resource","resource":{}}]}},
                 {"type":"dynamicToolCall","id":"d","contentItems":[{"type":"localImage","path":"ok.png"}]}])],
     );
-    let slots = collect(&bad, &mut library, &mut store).unwrap();
+    let slots = collect(macaron_adapters::PLATFORM, &bad, &mut library, &mut store).unwrap();
     let gaps: Vec<_> = slots.into_iter().filter_map(|s| s.result.err()).collect();
     assert_eq!(
         gaps,

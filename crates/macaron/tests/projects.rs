@@ -391,7 +391,7 @@ fn bind_local() {
     fs::rename(&moved, path).unwrap();
     let answer = format!("{}=bind", token(cli(&bind, 1)));
     #[cfg(windows)]
-    let lock = macaron_runtime::local::ntfs::lock(&home.join(".macaron")).unwrap();
+    let lock = macaron_adapters::storage::local::ntfs::lock(&home.join(".macaron")).unwrap();
     #[cfg(unix)]
     let lock = fs::File::open(home.join(".macaron")).unwrap();
     #[cfg(unix)]
@@ -526,6 +526,7 @@ fn bind_local() {
     };
     let check = |sync: &str| {
         select(
+            macaron_adapters::PLATFORM,
             &home,
             &source,
             macaron_runtime::setup::comparison_key,

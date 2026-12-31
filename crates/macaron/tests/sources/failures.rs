@@ -3,7 +3,8 @@ use super::*;
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn failed_reads_and_lock_contention() {
-    use macaron_runtime::local::{try_directory_lock, LockMode};
+    use macaron_adapters::storage::local::try_directory_lock;
+    use macaron_runtime::local::LockMode;
     let tmp = Temp(rpc_temp());
     let (b, _, id) = publish(&tmp.0.join("b"), None);
     let (a, host, p, _) = Machine::new(&tmp.0.join("a"));
@@ -367,7 +368,7 @@ fn revoke_with_broken_ref() {
         let ticket = &question["confirmations"][0]["id"];
         assert!(ticket.is_string());
         a.run(&["setup", "--revoke-device", bi, "--confirm", &stale], 1);
-        assert!(Policy::load(&config(&a))
+        assert!(Policy::load(macaron_adapters::PLATFORM, &config(&a))
             .unwrap()
             .allows(bi.parse().unwrap()));
         let result = if via_rpc {
@@ -388,7 +389,7 @@ fn revoke_with_broken_ref() {
         w.finish();
         assert_eq!(result["data"]["authorized"], json!([]));
         assert_eq!(result["data"]["localPolicyOnly"], true);
-        assert!(!Policy::load(&config(&a))
+        assert!(!Policy::load(macaron_adapters::PLATFORM, &config(&a))
             .unwrap()
             .allows(bi.parse().unwrap()));
         assert!(broken == files(&b.store));
@@ -408,10 +409,7 @@ fn revoke_with_broken_ref() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn source_switch_with_unavailable_peer() {
-    use macaron_runtime::{
-        local::{try_directory_lock, LockMode},
-        sync::sources,
-    };
+    use macaron_runtime::{local::LockMode, sync::sources};
     let tmp = Temp(rpc_temp());
     let (mut a, mut host, _, hidden) = Machine::new(&tmp.0.join("a"));
     let first = scope::add(&mut host, 10, &a.root, &Value::Null);
@@ -505,8 +503,11 @@ fn source_switch_with_unavailable_peer() {
             ] {
                 assert!(!output.contains(private) && !data.to_string().contains(private));
             }
-            let _lock = try_directory_lock(&dir, LockMode::Shared).unwrap();
+            let _lock =
+                (macaron_adapters::PLATFORM.files.try_directory_lock)(&dir, LockMode::Shared)
+                    .unwrap();
             let denied = sources::preview::<macaron_adapters::provider::Client<StdioServer>>(
+                macaron_adapters::PLATFORM,
                 &dir,
                 &a.host,
                 Some(&fixed),

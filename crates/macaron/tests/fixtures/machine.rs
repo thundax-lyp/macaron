@@ -153,7 +153,7 @@ impl Machine {
         // Use the exact root returned by the host when constructing --map.
         // The original source may no longer exist by the time we restore.
         let bound = PathBuf::from(text(&row["data"]["roots"][0]));
-        assert!(macaron_runtime::local::same_root(&m.root, &bound));
+        assert!(macaron_adapters::storage::local::same_root(&m.root, &bound));
         m.root = bound;
         let budget = m.home.join(".macaron/context-budget.json");
         fs::write(&budget,json!({"model":"fixture-model","provider":"fixture","window":1000000,"reserve":65536,"tokensPerByte":1,"tokensPerImage":4096}).to_string()).unwrap();
@@ -177,7 +177,7 @@ pub(crate) fn rpc_temp() -> PathBuf {
     #[cfg(windows)]
     let dir = {
         let tmp = tmp.parent().unwrap().join(tmp.file_name().unwrap());
-        assert!(macaron_runtime::local::same_root(&tmp, &dir));
+        assert!(macaron_adapters::storage::local::same_root(&tmp, &dir));
         tmp
     };
     dir.join(Uuid::new_v4().to_string())

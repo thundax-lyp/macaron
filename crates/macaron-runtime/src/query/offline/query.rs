@@ -3,6 +3,7 @@
 use super::*;
 use crate::storage::Reference;
 use history::{Request, SearchSnapshot};
+use macaron_core::storage::local::Platform;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Device selection and project permission are checked by the caller.
@@ -89,6 +90,7 @@ fn head_checks<'a>(
 }
 
 fn selected(
+    platform: Platform,
     dir: &Path,
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
@@ -105,9 +107,9 @@ fn selected(
     };
     // One checked environment per phase. Rebuild it before releasing the response.
     let access = || {
-        let scope = checked_scopes(dir)?;
-        let state = State::load_with(dir, None, &scope)?;
-        let policy = sources::Policy::load_checked(dir, scope(directory::DEFAULT)?)?;
+        let scope = checked_scopes(platform, dir)?;
+        let state = State::load_with(platform, dir, None, &scope)?;
+        let policy = sources::Policy::load_checked(platform, dir, scope(directory::DEFAULT)?)?;
         if let Some(set) = issued {
             for (id, b) in set {
                 if scope(id)? != b.0 {
@@ -127,7 +129,7 @@ fn selected(
     let (state, policy) = &initial;
     let own = policy.device();
     let setup = &state.scope["setup"];
-    let store = Local::repository(Path::new(setup["target"].as_str()?), dir)?;
+    let store = platform.repository(Path::new(setup["target"].as_str()?), dir)?;
     let from = req
         .options
         .get("from")
@@ -263,11 +265,12 @@ fn selected(
 }
 
 pub fn search(
+    platform: Platform,
     dir: &Path,
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
 ) -> Option<Value> {
-    selected(dir, issued, req, None, |pins| {
+    selected(platform, dir, issued, req, None, |pins| {
         let mut options = req.options.clone();
         options.retain(|k, _| matches!(*k, "project" | "since" | "until" | "cursor" | "limit"));
         history::search_snapshots(
@@ -281,19 +284,22 @@ pub fn search(
 }
 
 pub fn fixed(
+    platform: Platform,
     dir: &Path,
     req: &Request,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
-    fixed_for(dir, None, req, render)
+    fixed_for(platform, dir, None, req, render)
 }
 pub fn fixed_for(
+    platform: Platform,
     dir: &Path,
     issued: Option<&BTreeMap<String, Binding>>,
     req: &Request,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
     selected(
+        platform,
         dir,
         issued,
         req,
@@ -301,7 +307,7 @@ pub fn fixed_for(
         |pins| {
             let [pin] = pins else { return None };
             let (dataset, sync, device) = pin.view.search_source();
-            let setup = read_setup(&dir.join("setup.json")).ok()?;
+            let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
             render(
                 pin.view,
                 &json!({"dataset":dataset,"syncId":sync,"target":format!("{}:{}",setup["target"],pin.epoch)}),

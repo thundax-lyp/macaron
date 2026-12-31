@@ -50,7 +50,15 @@ fn refusal_and_gaps() {
     let run = |r, available, allow, decision| {
         let mut s = dir.open();
         let mut lib = Library(available);
-        publish(&mut s, r, &project(""), &mut lib, |_| allow, |_| decision)
+        publish(
+            macaron_adapters::PLATFORM,
+            &mut s,
+            r,
+            &project(""),
+            &mut lib,
+            |_| allow,
+            |_| decision,
+        )
     };
     for (choice, err) in [
         (Decision::Cancel, Error::Cancelled),
@@ -80,6 +88,7 @@ fn refusal_and_gaps() {
         let mut r = request(&d, None);
         r.scope.threads = &["a", "b"];
         publish(
+            macaron_adapters::PLATFORM,
             &mut dir.open(),
             r,
             p,
@@ -96,7 +105,16 @@ fn refusal_and_gaps() {
     assert!(store.is_empty().unwrap());
     p.metadata["title"] = json!(null);
     p.threads[1].metadata["title"] = json!(null);
-    let partial = publish(&mut store, r, &p, &mut lib, |_| true, confirm).unwrap();
+    let partial = publish(
+        macaron_adapters::PLATFORM,
+        &mut store,
+        r,
+        &p,
+        &mut lib,
+        |_| true,
+        confirm,
+    )
+    .unwrap();
     assert_eq!(partial.exit_code(), 1);
     assert_eq!(partial.skipped[0].0, "b");
     let v = partial.version.unwrap();
@@ -204,6 +222,7 @@ fn sensitive_metadata_is_query_only() {
     p.threads[0].turns[0]["items"][0]["content"][0]["text"] = json!("safe");
     let run = |p: &Project, n, decision| {
         publish(
+            macaron_adapters::PLATFORM,
             &mut dir.open(),
             request(&d, n),
             p,
@@ -309,6 +328,7 @@ fn turn_only_mask() {
     p.threads[0].entries = vec![vec![]];
     let run = |p: &Project, n, decision| {
         publish(
+            macaron_adapters::PLATFORM,
             &mut dir.open(),
             request(&d, n),
             p,
@@ -374,6 +394,7 @@ fn roots_are_snapshot_only() {
     let before = dir.files();
     let run = |p: &Project, hits| {
         publish(
+            macaron_adapters::PLATFORM,
             &mut dir.open(),
             request(&d, Some(1)),
             p,
@@ -520,6 +541,7 @@ fn escaped_metadata_offline() {
         for (n, name) in [(None, "password=FIRST"), (Some(1), "password=OTHER\u{1}")] {
             p.threads[0].metadata["name"] = json!(name);
             let out = publish(
+                macaron_adapters::PLATFORM,
                 &mut dir.open(),
                 request(&d, n),
                 &p,

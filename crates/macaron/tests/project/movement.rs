@@ -348,7 +348,6 @@ fn interrupt_move_before_device_cas() {
     let prior = current(&m);
     use macaron_runtime::{
         identity::Device,
-        local::Local,
         storage::{Error, Key, ObjectStore},
         sync::sources::Policy,
     };
@@ -358,7 +357,13 @@ fn interrupt_move_before_device_cas() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| Local::open(&m.store).unwrap().get(&marker(v)).unwrap())
+            .map(|v| {
+                macaron_adapters::PLATFORM
+                    .open(&m.store)
+                    .unwrap()
+                    .get(&marker(v))
+                    .unwrap()
+            })
             .collect::<Vec<_>>()
     };
     let original = prior_markers();
@@ -387,7 +392,10 @@ fn interrupt_move_before_device_cas() {
     assert_eq!(candidates.len(), 2);
     for v in candidates {
         assert!(matches!(
-            Local::open(&m.store).unwrap().get(&marker(v)),
+            macaron_adapters::PLATFORM
+                .open(&m.store)
+                .unwrap()
+                .get(&marker(v)),
             Err(Error::Missing)
         ));
     }
@@ -429,12 +437,20 @@ fn interrupt_move_before_device_cas() {
     );
     let reopen = |machine: &Machine| {
         let dir = machine.home.join(".macaron");
-        let name = Device::open(Local::open(dir.join("identity")).unwrap())
-            .unwrap()
-            .namespace(Policy::load(&dir).unwrap().dataset())
-            .unwrap()
-            .device_ref();
-        let store = Local::open(&m.store).unwrap();
+        let name = Device::open(
+            macaron_adapters::PLATFORM
+                .open(dir.join("identity"))
+                .unwrap(),
+        )
+        .unwrap()
+        .namespace(
+            Policy::load(macaron_adapters::PLATFORM, &dir)
+                .unwrap()
+                .dataset(),
+        )
+        .unwrap()
+        .device_ref();
+        let store = macaron_adapters::PLATFORM.open(&m.store).unwrap();
         let r = store.read_ref(&name).unwrap();
         let raw = store.get(&r.object).unwrap();
         assert_eq!(ObjectRef::seal(&raw).key(), r.object);

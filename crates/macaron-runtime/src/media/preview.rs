@@ -7,6 +7,7 @@ use crate::{
     objects::{AssetRef, ObjectRef},
     storage::Memory,
 };
+use macaron_core::storage::local::Platform;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct EmbeddedOnly;
@@ -74,10 +75,11 @@ impl Preview {
 /// Supply distinct histories from one authorized project. Ambiguous identities
 /// reject the selection. Individual media failures do not hide other slots.
 /// Keep source identities inside Core, out of logs and untrusted responses.
-pub fn preview(histories: &[History]) -> Result<Preview, Gap> {
-    with_uploads(histories, &mut EmbeddedOnly)
+pub fn preview(platform: Platform, histories: &[History]) -> Result<Preview, Gap> {
+    with_uploads(platform, histories, &mut EmbeddedOnly)
 }
 pub(crate) fn with_uploads(
+    platform: Platform,
     histories: &[History],
     uploads: &mut dyn Uploads,
 ) -> Result<Preview, Gap> {
@@ -90,7 +92,7 @@ pub(crate) fn with_uploads(
             return Err(Gap::UnknownSource);
         }
         let mut scratch = Memory::default();
-        let report = media::collect(history, uploads, &mut scratch)?;
+        let report = media::collect(platform, history, uploads, &mut scratch)?;
         out.gaps.extend(report.gaps);
         let mut grants = report.grants.iter();
         for record in &report.records {
@@ -98,7 +100,7 @@ pub(crate) fn with_uploads(
                 let grant = grants.next().ok_or(Gap::Denied)?;
                 let expected = grant.expected();
                 let owner = expected.position.clone();
-                if let Err(gap) = media::read(&scratch, record, slot, grant) {
+                if let Err(gap) = media::read(platform, &scratch, record, slot, grant) {
                     out.gaps.push((owner, gap));
                     continue;
                 }

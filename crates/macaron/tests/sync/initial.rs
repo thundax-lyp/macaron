@@ -237,14 +237,18 @@ fn roundtrip(pair: Option<bool>) {
         received["results"][0]["targetThreadId"]
     );
     // Reopen both publications and local baselines independently of the CLI.
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
-    let store = Local::open(&a.store).unwrap();
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let inspect = |m: &Machine, project: &str| {
         let path = config(m).join("identity");
-        let identity = Local::open(&path).unwrap();
-        let ns = Device::open(Local::open(&path).unwrap())
+        let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
+        let ns = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
             .unwrap()
-            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .namespace(
+                Policy::load(macaron_adapters::PLATFORM, &config(m))
+                    .unwrap()
+                    .dataset(),
+            )
             .unwrap();
         let head = store.read_ref(&ns.device_ref()).unwrap();
         let paired = pair.is_some() && project == sync;
@@ -482,7 +486,7 @@ fn check_diff(a: &Machine, b: &Machine, sync: &str, id: &Value, peer: &Value, n:
     let versions = row["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 2);
     for m in [a, b] {
-        let v = latest_version(&macaron_runtime::local::Local::open(&a.store).unwrap(), m);
+        let v = latest_version(&macaron_adapters::PLATFORM.open(&a.store).unwrap(), m);
         assert!(versions.contains(&json!({"device":v["device"],"snapshotId":v["snapshot"]})));
     }
     assert!(read() == prior && stable == files(&a.store));
@@ -628,11 +632,19 @@ fn initial_missing_and_restore() {
 }
 
 fn latest_version(store: &macaron_runtime::local::Local, m: &Machine) -> Value {
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
-    let ns = Device::open(Local::open(config(m).join("identity")).unwrap())
-        .unwrap()
-        .namespace(Policy::load(&config(m)).unwrap().dataset())
-        .unwrap();
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    let ns = Device::open(
+        macaron_adapters::PLATFORM
+            .open(config(m).join("identity"))
+            .unwrap(),
+    )
+    .unwrap()
+    .namespace(
+        Policy::load(macaron_adapters::PLATFORM, &config(m))
+            .unwrap()
+            .dataset(),
+    )
+    .unwrap();
     let head = store.read_ref(&ns.device_ref()).unwrap();
     let raw = store.get(&head.object).unwrap();
     assert_eq!(ObjectRef::seal(&raw).key(), head.object);
@@ -749,8 +761,8 @@ fn changed_source() {
         1,
     );
     assert_eq!(changed["data"]["published"], true, "{changed}");
-    use macaron_runtime::{local::Local, storage::ObjectStore};
-    let store = Local::open(&a.store).unwrap();
+    use macaron_runtime::storage::ObjectStore;
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let v = latest_version(&store, &b);
     assert_ne!(v["snapshot"], plan["data"]["snapshotId"]);
     let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
@@ -1014,16 +1026,24 @@ fn missing(restore_only: bool, two: bool) {
     assert_eq!(published["data"]["baselineAdvanced"], true);
     assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
     // Reopen the two device heads and the coordination reference independently.
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
-    let store = Local::open(&a.store).unwrap();
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let ns = |m: &Machine| {
-        Device::open(Local::open(config(m).join("identity")).unwrap())
-            .unwrap()
-            .namespace(Policy::load(&config(m)).unwrap().dataset())
-            .unwrap()
+        Device::open(
+            macaron_adapters::PLATFORM
+                .open(config(m).join("identity"))
+                .unwrap(),
+        )
+        .unwrap()
+        .namespace(
+            Policy::load(macaron_adapters::PLATFORM, &config(m))
+                .unwrap()
+                .dataset(),
+        )
+        .unwrap()
     };
     let path = config(&a).join("identity");
-    let identity = Local::open(&path).unwrap();
+    let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
     let records: Vec<_> = files(&path)
         .values()
         .filter_map(|raw| {
@@ -1095,7 +1115,6 @@ fn initial_lost_receipt() {
         use macaron_runtime::{
             contracts::{Action, Item, LogicalThreadId, Revision, Task},
             journal::Intent,
-            local::Local,
             storage::{Key, ObjectStore},
         };
         let task = Task {
@@ -1113,7 +1132,7 @@ fn initial_lost_receipt() {
         let snap = uuid::Builder::from_random_bytes(intent.identity()[..16].try_into().unwrap())
             .into_uuid()
             .to_string();
-        let mut store = Local::open(&a.store).unwrap();
+        let mut store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
         assert_eq!(
             latest_version(&store, &a)["snapshot"],
             saved["data"]["snapshotId"]
@@ -1357,7 +1376,7 @@ fn initial_unknown_before_receive() {
     let i = Intent::new("pending", a.store.to_str().unwrap(), "test", &task).unwrap();
     let journal = config(&a).join("publication.journal");
     assert_eq!(
-        Journal::run(
+        Journal(&macaron_adapters::journal::Disk).run(
             &journal,
             &i,
             |_| None,
@@ -1414,7 +1433,7 @@ fn sensitive_input_requires_confirmation() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_images() {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
@@ -1470,12 +1489,20 @@ fn initial_images() {
             .collect::<Vec<_>>()
     };
     let path = config(&b).join("identity");
-    let identity = Local::open(&path).unwrap();
+    let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
     let namespace = |m: &Machine| {
-        Device::open(Local::open(config(m).join("identity")).unwrap())
-            .unwrap()
-            .namespace(Policy::load(&config(m)).unwrap().dataset())
-            .unwrap()
+        Device::open(
+            macaron_adapters::PLATFORM
+                .open(config(m).join("identity"))
+                .unwrap(),
+        )
+        .unwrap()
+        .namespace(
+            Policy::load(macaron_adapters::PLATFORM, &config(m))
+                .unwrap()
+                .dataset(),
+        )
+        .unwrap()
     };
     let ns = namespace(&b);
     let baselines = || {
@@ -1552,7 +1579,7 @@ fn initial_images() {
         publish["data"]["commonVersions"][0]["targetThreadId"],
         *target
     );
-    let store = Local::open(&a.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let version = |m: &Machine| {
         let head = store.read_ref(&namespace(m).device_ref()).unwrap();
         assert_eq!(head.version, 1);
@@ -1582,7 +1609,11 @@ fn initial_images() {
             ],
             "original",
         );
-        let package = macaron_runtime::restore::single::inspect(&fs::read(out).unwrap()).unwrap();
+        let package = macaron_runtime::restore::single::inspect(
+            macaron_adapters::PLATFORM,
+            &fs::read(out).unwrap(),
+        )
+        .unwrap();
         let history = package.query(text(&id)).unwrap();
         let records = history["records"].as_array().unwrap();
         let media = &history["resources"];
@@ -1943,8 +1974,11 @@ fn union_sample(images: bool, masked_project: bool) {
                 ],
                 "original",
             );
-            let package =
-                macaron_runtime::restore::single::inspect(&fs::read(out).unwrap()).unwrap();
+            let package = macaron_runtime::restore::single::inspect(
+                macaron_adapters::PLATFORM,
+                &fs::read(out).unwrap(),
+            )
+            .unwrap();
             let history = package.query(text(id)).unwrap();
             let records = history["records"].as_array().unwrap();
             assert_eq!(records.len(), 4);
@@ -2236,12 +2270,16 @@ fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, rev
         // Archive before the sender has synchronized the acknowledgement.
     }
     let baseline = |m: &Machine| {
-        use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
+        use macaron_runtime::{identity::Device, storage::ObjectStore};
         let path = config(m).join("identity");
-        let identity = Local::open(&path).unwrap();
-        let prefix = Device::open(Local::open(&path).unwrap())
+        let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
+        let prefix = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
             .unwrap()
-            .namespace(Policy::load(&config(m)).unwrap().dataset())
+            .namespace(
+                Policy::load(macaron_adapters::PLATFORM, &config(m))
+                    .unwrap()
+                    .dataset(),
+            )
             .unwrap()
             .baseline();
         let name = files(&path)
@@ -2388,7 +2426,7 @@ fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, rev
                 assert_eq!(prompt["data"]["recoverThreadId"], other, "{prompt}");
                 assert_eq!(
                     prompt["data"]["snapshotId"],
-                    latest_version(&macaron_runtime::local::Local::open(&a.store).unwrap(), &b)
+                    latest_version(&macaron_adapters::PLATFORM.open(&a.store).unwrap(), &b)
                         ["snapshot"]
                 );
                 let _ = answer(&prompt, 0, "restore");
@@ -2498,7 +2536,7 @@ fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, rev
             assert_eq!(r["data"]["commonVersions"][0]["threadId"], id);
         };
         let backup = ["backup", "--project", &sync, "--redaction", "original"];
-        let store = macaron_runtime::local::Local::open(&a.store).unwrap();
+        let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
         let preview = |same: bool| {
             let before = files(&a.store);
             let base = [baseline(&a), baseline(&b)];
@@ -2525,7 +2563,8 @@ fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, rev
         let original = baseline(&a);
         let mut saved = original[2].clone();
         if let Some(masked) = masked {
-            use macaron_runtime::local::{try_directory_lock, LockMode};
+            use macaron_adapters::storage::local::try_directory_lock;
+            use macaron_runtime::local::LockMode;
             let before = files(&a.store);
             let mut consent = wire(&a, &a.store, &sync, Access::Both);
             let request = consent.call("Consent", json!({}));
@@ -2584,8 +2623,9 @@ fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, rev
             assert_eq!(verified[5][3], saved);
             let parent: ObjectRef = serde_json::from_value(verified[5][4].clone()).unwrap();
             use macaron_runtime::storage::ObjectStore;
-            let identity =
-                macaron_runtime::local::Local::open(config(&a).join("identity")).unwrap();
+            let identity = macaron_adapters::PLATFORM
+                .open(config(&a).join("identity"))
+                .unwrap();
             let raw = identity.get(&parent.key()).unwrap();
             assert_eq!(ObjectRef::seal(&raw), parent);
             assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), prior);
@@ -2749,7 +2789,9 @@ fn status_wire(m: &Machine, status: bool) -> Wire {
     use macaron_app_server::local::{Local, Server};
     let local = Local {
         host: macaron_app_server::in_process::Host {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             connect: macaron_adapters::provider::connect,
             diagnose: macaron_adapters::provider::diagnose,
         },
@@ -2868,7 +2910,9 @@ fn offline_status() {
         );
         let local = Local {
             host: macaron_app_server::in_process::Host {
-                vault: None,
+                platform: macaron_adapters::PLATFORM,
+                log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                connection: None,
                 connect: macaron_adapters::provider::connect,
                 diagnose: macaron_adapters::provider::diagnose,
             },
@@ -2980,7 +3024,7 @@ fn offline_status() {
     let cmd = ["sync", "--project", &local];
     let q = b.run(&cmd, 1);
     let first = read();
-    let store = macaron_runtime::local::Local::open(&a.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let version = latest_version(&store, &a)["snapshot"].clone();
     assert!(version.is_string());
     assert_eq!(first["lastResult"], empty["lastResult"]);
@@ -3063,9 +3107,9 @@ fn deferred_pair(
     normal: &Value,
     saved: &Value,
 ) {
-    use macaron_runtime::{local::Local, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let evidence = || {
-        let store = Local::open(&a.store).unwrap();
+        let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
         let refs = [a, b].map(|m| {
             let v = latest_version(&store, m);
             let manifest: ObjectRef = serde_json::from_value(v["manifest"].clone()).unwrap();
@@ -3437,11 +3481,10 @@ fn incremental(case: &str) {
     let unchanged = std::cell::RefCell::new(None::<Vec<Value>>);
     let inspect = |m: &Machine, project: &Value, sync: &str, expected: &[&str]| {
         use macaron_runtime::{
-            backup::Scope, local::Local, redaction, repository, segments::Source,
-            storage::ObjectStore,
+            backup::Scope, redaction, repository, segments::Source, storage::ObjectStore,
         };
-        let store = Local::open(&a.store).unwrap();
-        let policy = Policy::load(&config(m)).unwrap();
+        let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
+        let policy = Policy::load(macaron_adapters::PLATFORM, &config(m)).unwrap();
         let scope = Scope {
             dataset: policy.dataset(),
             device: policy.device(),
@@ -3507,7 +3550,7 @@ fn incremental(case: &str) {
             let origin = &turns[1]["inherited"];
             assert_eq!(origin["device"], list(&b)["device"]);
             assert_eq!(origin["snapshot"], turns[2]["inherited"]["snapshot"]);
-            let b_policy = Policy::load(&config(&b)).unwrap();
+            let b_policy = Policy::load(macaron_adapters::PLATFORM, &config(&b)).unwrap();
             let bs = Scope {
                 dataset: b_policy.dataset(),
                 device: b_policy.device(),
@@ -3718,7 +3761,8 @@ fn incremental(case: &str) {
             }
             for race in [false, true] {
                 let result = macaron_runtime::sync::Sync {
-                    vault: None,
+                    log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                    connection: None,
                     home: &dst.home,
                     source: &dst.host,
                     project: Some(sync),
@@ -3727,7 +3771,7 @@ fn incremental(case: &str) {
                     channel: "cli",
                     binding: None,
                 }
-                .execute(&[], |write| {
+                .execute(macaron_adapters::PLATFORM, &[], |write| {
                     if write && race {
                         rename(dst, did, "RACE");
                     }
@@ -4384,12 +4428,16 @@ fn incremental(case: &str) {
 }
 
 fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
     let path = config(m).join("identity");
-    let identity = Local::open(&path).unwrap();
-    let prefix = Device::open(Local::open(&path).unwrap())
+    let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
+    let prefix = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
         .unwrap()
-        .namespace(Policy::load(&config(m)).unwrap().dataset())
+        .namespace(
+            Policy::load(macaron_adapters::PLATFORM, &config(m))
+                .unwrap()
+                .dataset(),
+        )
         .unwrap()
         .baseline();
     files(&path)

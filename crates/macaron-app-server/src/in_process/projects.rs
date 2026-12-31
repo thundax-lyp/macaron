@@ -15,7 +15,8 @@ pub(crate) fn host() -> Option<PathBuf> {
     }
 }
 pub(crate) fn launch(req: &Request, home: &std::path::Path, access: Access<'_>) -> Option<Session> {
-    super::archive::private(home, macaron_runtime::local::effective_uid(), true)?;
+    let platform = req.platform?;
+    (platform.files.private_path)(home, (platform.files.effective_uid)(), true)?;
     let path = env::var_os("PATH")?;
     let connect = req.connect?;
     let mut candidates = super::candidates(&path).flatten();
@@ -46,6 +47,7 @@ pub fn list_projects(req: &Request) -> Result<macaron_runtime::capture::Candidat
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn bind(req: &Request) -> Result<(macaron_runtime::setup::Outcome, Value), &'static str> {
+    let platform = req.platform.ok_or("缺少本机服务。")?;
     use macaron_runtime::setup::bind_pairs;
     const INVALID: &str =
         "请用 project list 查看本机项目，指定一个原生 ID 和该项目全部现有根目录。";
@@ -69,6 +71,7 @@ pub fn bind(req: &Request) -> Result<(macaron_runtime::setup::Outcome, Value), &
     };
     targets.sort();
     let (result, review) = bind_pairs(
+        platform,
         &home,
         None,
         crate::in_process::archive::key,
@@ -101,7 +104,8 @@ pub fn bind(req: &Request) -> Result<(macaron_runtime::setup::Outcome, Value), &
             roots.sort();
             if pairs.is_empty()
                 && roots != targets
-                && !(targets.len() == 1 && macaron_runtime::setup::matches_root(&roots, targets[0]))
+                && !(targets.len() == 1
+                    && macaron_runtime::setup::matches_root(platform, &roots, targets[0]))
             {
                 return Err(INVALID);
             }
@@ -132,5 +136,5 @@ pub fn maintenance(req: &Request) -> Option<Value> {
         dry: o.contains_key("dry-run"),
         answers: o.get("confirm").map_or(&[], Vec::as_slice),
     }
-    .run(&client)
+    .run(req.platform?, &client)
 }

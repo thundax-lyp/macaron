@@ -1,18 +1,19 @@
 //! Path-style S3, one atomic index per dedicated bucket/prefix. Only the
 //! conditional HEAD is mutable. A LIST never confers publication authority.
-use crate::{
-    contracts::Failure,
-    credential::Target,
-    local::{checks::*, Local},
-};
+use crate::local::{checks, Local};
+use crate::{contracts::Failure, credential::Target};
 use hmac::{Hmac, Mac};
+use macaron_core::remote::{
+    s3::{hash, Endpoint, IO, RESIDUAL, ROOT},
+    Result,
+};
 use reqwest::{
     blocking::{Client, Response},
-    Method, Url,
+    Method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     fs,
@@ -27,13 +28,7 @@ const BAD: &str = "无法确认 S3 专用桶、前缀或数据集，请核对目
 const DENIED: &str = "S3 拒绝访问，请检查授权和桶权限。";
 const ABSENT: &str = "S3 桶或已引用对象不存在。";
 pub(crate) const UNSUPPORTED: &str = "S3 条件写未通过或版本冲突，未降级覆盖。";
-pub(crate) const RESIDUAL: &str = "S3 探测对象状态不明，可能残留，请核对专用前缀，已停止写入。";
-pub(crate) const IO: &str = "S3 响应未确认，请重新读取。";
-const ROOT: &str = ".macaron-s3-v1";
 const LIMIT: u64 = 128 * 1024 * 1024;
-fn hash(data: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(data))
-}
 fn digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -44,132 +39,60 @@ fn mac(key: &[u8], msg: &str) -> Vec<u8> {
     h.update(msg.as_bytes());
     h.finalize().into_bytes().to_vec()
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Endpoint {
-    bucket: String,
-    region: String,
-    endpoint: String,
-    prefix: String,
-}
-impl Endpoint {
-    pub fn new(bucket: &str, region: &str, endpoint: &str, prefix: &str) -> Result<Self> {
-        let e = Self {
-            bucket: bucket.into(),
-            region: region.into(),
-            endpoint: endpoint.into(),
-            prefix: prefix.into(),
-        };
-        e.target()?;
-        let label = |s: &str| {
-            !s.is_empty()
-                && !s.starts_with('-')
-                && !s.ends_with('-')
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
-        if !(3..=63).contains(&bucket.len())
-            || !bucket.split('.').all(label)
-            || !label(region)
-            || !prefix.is_empty()
-                && prefix
-                    .split('/')
-                    .any(|p| matches!(p, "" | "." | ".." | ROOT) || p.contains(':'))
-        {
+pub fn verify(endpoint: &Endpoint, home: &Path, t: &Target, value: &[u8]) -> bool {
+    let check = || -> Result<bool> {
+        if endpoint.target()?.id() != t.id() {
             return Err(BAD);
         }
-        let origin = e.origin();
-        let url = Url::parse(&origin).map_err(|_| BAD)?;
-        if url.origin().ascii_serialization() != origin
-            || !(url.scheme() == "https"
-                || url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
-        {
-            return Err(BAD);
+        checks::private(home)?;
+        let dir = home.join(".macaron");
+        let mut expected = None;
+        if !checks::absent(&dir)? {
+            checks::private(&dir)?;
+            let path = dir.join("setup.json");
+            if !checks::absent(&path)? {
+                let c = checks::read_setup(&path)?;
+                if c["s3"] == json!(endpoint) {
+                    expected = Some(
+                        c["dataset"]
+                            .as_str()
+                            .ok_or(BAD)?
+                            .parse::<Uuid>()
+                            .map_err(|_| BAD)?,
+                    );
+                }
+            }
         }
-        Ok(e)
-    }
-    pub(crate) fn parse(v: &Value) -> Result<Self> {
-        let e: Self = serde_json::from_value(v.clone()).map_err(|_| BAD)?;
-        Self::new(&e.bucket, &e.region, &e.endpoint, &e.prefix)
-    }
-    fn origin(&self) -> String {
-        if self.endpoint.is_empty() {
-            format!("https://s3.{}.amazonaws.com", self.region)
-        } else {
-            self.endpoint.clone()
-        }
-    }
-    fn namespace(&self) -> String {
-        if self.prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{}/", self.prefix)
-        }
-    }
-    fn target(&self) -> Result<Target> {
-        Target::new(
-            "s3",
-            &[&self.bucket, &self.region, &self.endpoint, &self.prefix],
-        )
-    }
-    pub fn anchor(&self, home: &Path) -> PathBuf {
-        home.join(format!(".macaron-s3-{}", hash(json!(self).to_string())))
-    }
-    pub fn verify(&self, home: &Path, t: &Target, value: &[u8]) -> bool {
-        let check = || -> Result<bool> {
-            if self.target()?.id() != t.id() {
+
+        let anchor = endpoint.anchor(home);
+        if !checks::absent(&anchor)? {
+            checks::private(&anchor)?;
+            let local = Local::open(&anchor).map_err(|_| BAD)?;
+            let id = crate::remote::dataset(&local).ok_or(BAD)?;
+            if expected.is_some_and(|old| old != id) {
                 return Err(BAD);
             }
-            private(home)?;
-            let dir = home.join(".macaron");
-            let mut expected = None;
-            if !absent(&dir)? {
-                private(&dir)?;
-                let path = dir.join("setup.json");
-                if !absent(&path)? {
-                    let c = read_setup(&path)?;
-                    if c["s3"] == json!(self) {
-                        expected = Some(
-                            c["dataset"]
-                                .as_str()
-                                .ok_or(BAD)?
-                                .parse::<Uuid>()
-                                .map_err(|_| BAD)?,
-                        );
-                    }
-                }
-            }
+            expected = Some(id);
+        }
+        let s = Store::open(endpoint, value)?;
+        let public = s
+            .api
+            .client
+            .get(format!(
+                "{}/{}/{}{ROOT}/HEAD",
+                endpoint.origin(),
+                endpoint.bucket(),
+                endpoint.namespace()
+            ))
+            .send()
+            .map_err(|_| IO)?;
+        if !matches!(public.status().as_u16(), 401 | 403) {
+            return Err(DENIED);
+        }
 
-            let anchor = self.anchor(home);
-            if !absent(&anchor)? {
-                private(&anchor)?;
-                let local = Local::open(&anchor).map_err(|_| BAD)?;
-                let id = crate::remote::dataset(&local).ok_or(BAD)?;
-                if expected.is_some_and(|old| old != id) {
-                    return Err(BAD);
-                }
-                expected = Some(id);
-            }
-            let s = Store::open(self, value)?;
-            let public = s
-                .api
-                .client
-                .get(format!(
-                    "{}/{}/{}{ROOT}/HEAD",
-                    self.origin(),
-                    self.bucket,
-                    self.namespace()
-                ))
-                .send()
-                .map_err(|_| IO)?;
-            if !matches!(public.status().as_u16(), 401 | 403) {
-                return Err(DENIED);
-            }
-
-            Ok(expected.is_none() || expected == s.dataset)
-        };
-        check().unwrap_or(false)
-    }
+        Ok(expected.is_none() || expected == s.dataset)
+    };
+    check().unwrap_or(false)
 }
 
 struct Api {
@@ -205,7 +128,7 @@ impl Api {
         let host = origin.split_once("://").ok_or(BAD)?.1;
         let (path, query) = if key.is_empty() {
             (
-                format!("/{}", e.bucket),
+                format!("/{}", e.bucket()),
                 format!(
                     "list-type=2&max-keys=1&prefix={}",
                     e.namespace().replace('/', "%2F")
@@ -213,7 +136,7 @@ impl Api {
             )
         } else {
             (
-                format!("/{}/{}{ROOT}/{key}", e.bucket, e.namespace()),
+                format!("/{}/{}{ROOT}/{key}", e.bucket(), e.namespace()),
                 String::new(),
             )
         };
@@ -259,10 +182,10 @@ impl Api {
             .map(|(k, v)| format!("{k}:{v}\n"))
             .collect::<String>();
         let canonical = format!("{method}\n{path}\n{query}\n{fields}\n{names}\n{payload}");
-        let scope = format!("{date}/{}/s3/aws4_request", e.region);
+        let scope = format!("{date}/{}/s3/aws4_request", e.region());
         let sign = format!("AWS4-HMAC-SHA256\n{now}\n{scope}\n{}", hash(canonical));
         let key = mac(format!("AWS4{secret}").as_bytes(), date);
-        let key = mac(&mac(&mac(&key, &e.region), "s3"), "aws4_request");
+        let key = mac(&mac(&mac(&key, e.region()), "s3"), "aws4_request");
         let signature = mac(&key, &sign)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -337,7 +260,7 @@ impl Api {
         Ok(list.key_count == 0
             && !list.is_truncated
             && list.contents.is_none()
-            && list.name == self.e.bucket
+            && list.name == self.e.bucket()
             && list.prefix == self.e.namespace())
     }
     fn read(&self, id: &str) -> Result<Vec<u8>> {
@@ -512,7 +435,7 @@ impl Store {
             base,
             dataset: None,
         };
-        private(&s.view)?;
+        checks::private(&s.view)?;
         if !s.files.is_empty() {
             let local = s.extract("repository")?;
             let id = crate::remote::dataset(&local).ok_or(BAD)?;
@@ -533,7 +456,7 @@ impl Store {
         Local::open(&self.view).map_err(|_| BAD)
     }
     pub fn device(&self, id: Uuid) -> Result<(Local, fs::File)> {
-        Ok((self.extract(&id.to_string())?, lock(&self.view)?))
+        Ok((self.extract(&id.to_string())?, checks::lock(&self.view)?))
     }
     pub fn snapshot(&self, id: &str) -> Option<Local> {
         let (scope, key) = crate::remote::snapshot_location(self.files.keys(), id)?;
@@ -559,7 +482,7 @@ impl Store {
         Ok(value == self.api.auth)
     }
     fn stage(&self, scope: &str) -> Result<String> {
-        ensure_files(&self.view)?;
+        checks::ensure_files(&self.view)?;
         let mut files = self.files.clone();
         for entry in fs::read_dir(&self.view).map_err(|_| BAD)? {
             let name = entry

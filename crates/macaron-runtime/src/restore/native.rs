@@ -1,15 +1,16 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 impl Restore<'_> {
     pub(super) fn native<T: Native>(
         &self,
+        platform: Platform,
         dir: &Path,
         answers: &[(&str, &str)],
-        dry: bool,
-        include: bool,
+        (dry, include): (bool, bool),
         mut connect: impl FnMut() -> Option<T>,
         mode: NativeMode<'_>,
     ) -> Option<Value> {
-        let Ok(_host) = lock(self.host) else {
+        let Ok(_host) = (platform.files.lock)(self.host) else {
             return Some(
                 json!({"success":false,"error":"目标宿主被占用或不可用。","data":{"frozen":true}}),
             );
@@ -25,41 +26,45 @@ impl Restore<'_> {
             NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None, None),
             NativeMode::Recover(Some(_), _) => return None,
             NativeMode::Single(_) | NativeMode::Recover(None, _) => {
-                owned = self.plan(dir, include)?;
+                owned = self.plan(platform, dir, include)?;
                 (&owned, None, None)
             }
             NativeMode::ProjectWrite(batch, sync) => {
-                owned = self.plan_in(dir, include, batch)?;
+                owned = self.plan_in(platform, dir, include, batch)?;
                 (&owned, batch, sync)
             }
         };
-        let Ok(_cwd) = lock(&p.cwd) else {
+        let Ok(_cwd) = (platform.files.lock)(&p.cwd) else {
             return Some(
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let current = || self.current(dir, include, p, batch);
+        let current = || self.current(platform, dir, include, p, batch);
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");
         let receipt = reservation.with_extension("ready");
         let handed = reservation.with_extension("handed");
-        let fresh = absent(&reservation).ok()?;
+        let fresh = (platform.files.absent)(&reservation).ok()?;
         let mut data = p.preview.clone();
         data["newThread"] = json!(fresh && p.items != json!([]));
         let frozen = || json!({"success":false,"error":"结果未知或关联已变化，已冻结写入，请核对原目标。","data":{"operationId":p.key,"frozen":true}});
-        if fresh && (!absent(&handed).ok()? || !absent(&created).ok()? || !absent(&receipt).ok()?) {
+        if fresh
+            && (!(platform.files.absent)(&handed).ok()?
+                || !(platform.files.absent)(&created).ok()?
+                || !(platform.files.absent)(&receipt).ok()?)
+        {
             return Some(frozen());
         }
         let association = json!([
             p.proof,
             p.binding,
-            fingerprint(self.host).ok()?,
-            fingerprint(&p.cwd).ok()?,
+            (platform.files.fingerprint)(self.host).ok()?,
+            (platform.files.fingerprint)(&p.cwd).ok()?,
             self.replica.thread
         ]);
         let cross = digest(json!([association, p.items]));
-        let lookup = || self.route(dir, &association, &p.hashes, &cross, false);
+        let lookup = || self.route(platform, dir, &association, &p.hashes, &cross, false);
         let Some(route) = lookup() else {
             return Some(frozen());
         };
@@ -76,7 +81,7 @@ impl Restore<'_> {
             }
             None
         } else if let Some(check) = sync {
-            check.before_receive(dir, self.replica.thread)?;
+            check.before_receive(platform, dir, self.replica.thread)?;
             // An unconsumed earlier handoff must not authorize another target.
             let known = check.targets(self.replica.thread)?;
             if !p.local_text
@@ -91,7 +96,7 @@ impl Restore<'_> {
             }
             None
         } else {
-            self.branch(dir, p, &route, include)?
+            self.branch(platform, dir, p, &route, include)?
         };
         let side = branch.as_ref();
         let side_pin = side.map_or(Some(Value::Null), succession::Branch::pin)?;
@@ -119,7 +124,7 @@ impl Restore<'_> {
         let intent = if fresh || side.is_some() {
             json!({"registered":true,"received":receive,"turnHashes":p.hashes,"fromDefault":self.from_default,"replica":self.replica.root,"cross":cross,"v":2,"association":association,"pin":pin,"key":route.native})
         } else {
-            let Ok(saved) = read_setup(&reservation) else {
+            let Ok(saved) = (platform.files.read_setup)(&reservation) else {
                 return Some(frozen());
             };
             // Sync can only complete a proven injection. Unknown creation or
@@ -133,7 +138,7 @@ impl Restore<'_> {
             {
                 return Some(frozen());
             }
-            if read_setup(&receipt).is_err()
+            if (platform.files.read_setup)(&receipt).is_err()
                 || (saved != association
                     && (saved["v"] != 2
                         || saved["association"] != association
@@ -154,18 +159,18 @@ impl Restore<'_> {
                 && p.proof.sync != directory::DEFAULT
                 && !self.map.is_empty()
             {
-                p.mapping.save(dir)?;
+                p.mapping.save(platform, dir)?;
             }
             Some(())
         };
         let operation = &p.key;
         data["operationId"] = json!(operation);
-        let access = self.replica.read_key(dir)?;
-        let source_epoch = replica::generation(dir, &p.binding, &p.proof.version)?;
-        let grant = json!({"selection":p.selection,"binding":p.binding,"root":fingerprint(self.replica.root).ok()?,"sourceEpoch":source_epoch});
-        let existing = !absent(&access).ok()?;
+        let access = self.replica.read_key(platform, dir)?;
+        let source_epoch = replica::generation(platform, dir, &p.binding, &p.proof.version)?;
+        let grant = json!({"selection":p.selection,"binding":p.binding,"root":(platform.files.fingerprint)(self.replica.root).ok()?,"sourceEpoch":source_epoch});
+        let existing = !(platform.files.absent)(&access).ok()?;
         let granted = if existing {
-            let mut saved = read_setup(&access).ok()?;
+            let mut saved = (platform.files.read_setup)(&access).ok()?;
             let old = saved["sourceEpoch"].take();
             saved["sourceEpoch"] = json!(source_epoch);
             if saved != grant {
@@ -187,7 +192,7 @@ impl Restore<'_> {
             granted,
             fresh,
             p.mapping.previous,
-            epoch(dir, &p.key)?
+            epoch(platform, dir, &p.key)?
         ]));
         let read = digest(json!(["read-v1", token, source_epoch]));
         if dry {
@@ -223,7 +228,7 @@ impl Restore<'_> {
             );
         }
         if matches!(answers,[(id,"cancel")] if *id==token) {
-            advance(dir, &p.key)?;
+            advance(platform, dir, &p.key)?;
             return Some(json!({"success":false,"error":"已取消恢复。","data":data}));
         }
         let mut apply = false;
@@ -253,17 +258,11 @@ impl Restore<'_> {
             current()?;
             if existing {
                 let stage = dir.join(format!(".reading-{}", Uuid::new_v4()));
-                persist(&stage, &grant)?;
-                #[cfg(windows)]
-                crate::local::ntfs::replace(&stage, &access).ok()?;
-                #[cfg(unix)]
-                {
-                    std::fs::rename(stage, &access).ok()?;
-                    File::open(access.parent()?).ok()?.sync_all().ok()?;
-                }
-                (read_setup(&access).ok()? == grant).then_some(())?;
+                persist(platform, &stage, &grant)?;
+                (platform.files.publish_record)(&stage, &access).ok()?;
+                ((platform.files.read_setup)(&access).ok()? == grant).then_some(())?;
             } else {
-                persist(&access, &grant)?;
+                persist(platform, &access, &grant)?;
             }
             data["readGranted"] = json!(true);
         }
@@ -326,8 +325,8 @@ impl Restore<'_> {
                 if t["id"] != id.0
                     || t["projectId"] != p.project
                     || t["cwd"] != json!(p.cwd)
-                    || !b.policy.current(dir)
-                    || self.branch(dir, p, &route, include)??.pin()? != side_pin
+                    || !b.policy.current(platform, dir)
+                    || self.branch(platform, dir, p, &route, include)??.pin()? != side_pin
                 {
                     return None;
                 }
@@ -346,33 +345,33 @@ impl Restore<'_> {
                 Some(())
             };
             validate()?;
-            let (store, _) = self.replica.open(dir)?;
+            let (store, _) = self.replica.open(platform, dir)?;
             start();
             let saved = route.preserve(
+                platform,
                 dir,
                 &b.fork(),
                 &association,
                 &cross,
-                &store,
-                self.replica.root,
+                (&store, self.replica.root),
             )?;
             let after = lookup()?;
             if !after.sides.contains(&saved) {
                 return Some(frozen());
             }
             validate()?;
-            self.replica.read(dir)?;
+            self.replica.read(platform, dir)?;
             let readable = |s: &Value| {
                 let snap = s["association"][0]["version"]["snapshot"].as_str()?;
                 let read = Replica {
-                    vault: self.replica.vault.clone(),
+                    connection: self.replica.connection.clone(),
                     root: self.replica.root,
                     snapshot: snap,
                     thread: self.replica.thread,
                 }
-                .read_key(dir)?;
-                let permission = read_setup(&read).ok()?;
-                replica::current_grant(dir, &permission)?;
+                .read_key(platform, dir)?;
+                let permission = (platform.files.read_setup)(&read).ok()?;
+                replica::current_grant(platform, dir, &permission)?;
                 if permission["binding"] != p.binding
                     || permission["selection"] != s["selection"]
                     || permission["root"] != s["selection"][0]
@@ -392,7 +391,7 @@ impl Restore<'_> {
                 )
             };
             data["sideVersions"] = Value::Array(after.sides.iter().filter_map(readable).collect());
-            b.policy.current(dir).then_some(())?;
+            b.policy.current(platform, dir).then_some(())?;
             save_mapping()?;
             data["reused"] = json!(true);
             data["association"] = json!("verified");
@@ -420,7 +419,7 @@ impl Restore<'_> {
             None
         };
         let Some(guard) = route.hold(
-            held.is_none() && absent(&handed).ok()?,
+            held.is_none() && (platform.files.absent)(&handed).ok()?,
             &mut connect,
             &p.project,
             &p.cwd,
@@ -434,7 +433,7 @@ impl Restore<'_> {
         let current = || {
             if let (Some(c), Some(check)) = (&held, sync) {
                 route.check_sync(c, check, self.replica.thread, p)?;
-                check.before_receive(dir, self.replica.thread)?;
+                check.before_receive(platform, dir, self.replica.thread)?;
             }
             route.check(&guard, &p.project, &p.cwd)?;
             if guard.is_some() && lookup()?.prior != route.prior {
@@ -450,7 +449,7 @@ impl Restore<'_> {
                 data["prepared"] = json!(false);
                 return Some(json!({"success":false,"data":data,"error":trust_warning}));
             }
-            p.mapping.pin_default()?;
+            p.mapping.pin_default(platform)?;
             current()?;
         }
         let pause = |reason: &str| json!({"success":false,"error":reason,"data":{"operationId":operation,"frozen":true,"prepared":false}});
@@ -459,11 +458,16 @@ impl Restore<'_> {
             recovery::unchanged(thread, id, &p.project, &p.cwd, owned).then_some(())
         };
         let ready = || {
-            let id = NativeThreadId(read_setup(&created).ok()?.as_str()?.to_owned());
+            let id = NativeThreadId(
+                (platform.files.read_setup)(&created)
+                    .ok()?
+                    .as_str()?
+                    .to_owned(),
+            );
             Uuid::parse_str(&id.0).ok()?;
             if id.0 == self.replica.thread
-                || read_setup(&reservation).ok()? != intent
-                || read_setup(&receipt).ok()? != json!([intent, id.0])
+                || (platform.files.read_setup)(&reservation).ok()? != intent
+                || (platform.files.read_setup)(&receipt).ok()? != json!([intent, id.0])
             {
                 return None;
             }
@@ -471,7 +475,7 @@ impl Restore<'_> {
         };
         if fresh {
             current()?;
-            let Some(checked) = chain::budget(&client, dir, &p.cwd, &p.items) else {
+            let Some(checked) = chain::budget(platform, &client, dir, &p.cwd, &p.items) else {
                 return Some(
                     json!({"success":false,"data":data,"error":"容量未知，未创建线程。请核对 ~/.macaron/context-budget.json 与目标模型、提供方和显式 model_context_window，详见 restore --help。归档保留。"}),
                 );
@@ -489,15 +493,18 @@ impl Restore<'_> {
             }
             start();
             let manifest = if receive {
-                let v = self.replica.verify(dir, restore_purpose(include))?;
+                let v = self
+                    .replica
+                    .verify(platform, dir, restore_purpose(include))?;
                 if v.selection != p.selection {
                     return None;
                 }
-                let (store, remote) = self.replica.open(dir)?;
+                let (store, remote) = self.replica.open(platform, dir)?;
                 if remote.is_some() {
                     return None;
                 }
                 let bytes = succession::receive(
+                    platform,
                     dir,
                     &v,
                     &single::closure(&store, &v.project, &v.member, &v.data)?,
@@ -508,10 +515,11 @@ impl Restore<'_> {
                 None
             };
             persist(
+                platform,
                 &reservation.with_extension("scope"),
                 &json!([p.proof.version, self.replica.thread]),
             )?;
-            route.reserve(&reservation, &intent, manifest)?;
+            route.reserve(platform, &reservation, &intent, manifest)?;
             let mut write = || {
                 current()?;
                 let (id, policy) = client
@@ -524,23 +532,24 @@ impl Restore<'_> {
                     .ok()?;
                 recovery::check_new_target(&id, self.replica.thread, &route)?;
                 data["targetPolicy"] = policy;
-                persist(&created, &json!(id.0))?;
+                persist(platform, &created, &json!(id.0))?;
                 verify_project(&client)?;
                 current()?;
-                if read_setup(&reservation).ok()? != intent
-                    || read_setup(&created).ok()? != id.0
-                    || !absent(&receipt).ok()?
-                    || !absent(&handed).ok()?
+                if (platform.files.read_setup)(&reservation).ok()? != intent
+                    || (platform.files.read_setup)(&created).ok()? != id.0
+                    || !(platform.files.absent)(&receipt).ok()?
+                    || !(platform.files.absent)(&handed).ok()?
                 {
                     return None;
                 }
                 if !client.restore_trust_safe(&p.cwd)
-                    || chain::budget(&client, dir, &p.cwd, &p.items).as_ref() != Some(&checked)
+                    || chain::budget(platform, &client, dir, &p.cwd, &p.items).as_ref()
+                        != Some(&checked)
                     || recovery::inject(&client, &id, &p.items).is_none()
                 {
                     return None;
                 }
-                persist(&receipt, &json!([intent, id.0]))?;
+                persist(platform, &receipt, &json!([intent, id.0]))?;
                 Some(())
             };
             if write().is_none() {
@@ -564,7 +573,7 @@ impl Restore<'_> {
         }
         if !legacy {
             let link = recovery::Link::for_intent(&id, intent["key"].as_str()?, &intent);
-            let committed = !absent(&handed).ok()?;
+            let committed = !(platform.files.absent)(&handed).ok()?;
             let multiple = || pause("同一关联键对应多个目标，已冻结写入，请核对原目标。");
             let present = match link.inspect(&client) {
                 Ok(value) => value,
@@ -574,7 +583,9 @@ impl Restore<'_> {
                 }
             };
             if committed {
-                if !present || read_setup(&handed).ok() != Some(json!(link.payload)) {
+                if !present
+                    || (platform.files.read_setup)(&handed).ok() != Some(json!(link.payload))
+                {
                     return Some(frozen());
                 }
             } else {
@@ -608,7 +619,7 @@ impl Restore<'_> {
                 if let Some(error) = mismatch(&client, present) {
                     return Some(error);
                 }
-                if valid(&client, true).is_none() || !absent(&handed).ok()? {
+                if valid(&client, true).is_none() || !(platform.files.absent)(&handed).ok()? {
                     return Some(frozen());
                 }
                 if !present && link.add(&client).is_none() {
@@ -620,7 +631,7 @@ impl Restore<'_> {
                 if valid(&client, true).is_none() {
                     return Some(frozen());
                 }
-                persist(&handed, &json!(link.payload))?;
+                persist(platform, &handed, &json!(link.payload))?;
                 client.close();
                 let Some(reopened) = connect() else {
                     return Some(pause("关联已记录，独立重连失败，请重新核验。"));
@@ -630,12 +641,12 @@ impl Restore<'_> {
                     return Some(error);
                 }
                 if valid(&client, false).is_none()
-                    || read_setup(&handed).ok() != Some(json!(link.payload))
+                    || (platform.files.read_setup)(&handed).ok() != Some(json!(link.payload))
                 {
                     return Some(frozen());
                 }
             }
-        } else if !absent(&handed).ok()? {
+        } else if !(platform.files.absent)(&handed).ok()? {
             return Some(frozen());
         }
         let Some(listed) = recovery::listed(&client, &id) else {

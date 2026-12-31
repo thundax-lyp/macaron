@@ -1,5 +1,6 @@
 use super::*;
-use crate::local::{try_directory_lock, LockMode};
+use crate::local::LockMode;
+use macaron_core::storage::local::Platform;
 
 type Versions = BTreeMap<[u8; 32], Vec<Value>>;
 #[derive(Default)]
@@ -130,22 +131,23 @@ impl Candidates {
 
 // Caller holds the configuration lock through delivery. No consent or plan is saved.
 pub fn preview(
+    platform: Platform,
     dir: &Path,
     source: &Path,
     projects: Option<&[&str]>,
     from: Option<&[&str]>,
     snapshot: Option<&str>,
 ) -> Option<Value> {
-    let policy = Policy::load(dir)?;
+    let policy = Policy::load(platform, dir)?;
     let root = policy.root()?;
-    if crate::local::overlap(root, source)
-        || crate::local::overlap(dir, source)
+    if (platform.files.overlap)(root, source)
+        || (platform.files.overlap)(dir, source)
         || snapshot.is_some() && from.is_some()
     {
         return None;
     }
-    let _guard = try_directory_lock(root, LockMode::Shared)?;
-    let store = Local::repository(root, dir)?;
+    let _guard = (platform.files.try_directory_lock)(root, LockMode::Shared)?;
+    let store = platform.repository(root, dir)?;
     let (key, bytes) = crate::local::checks::metadata(policy.dataset().parse().ok()?);
     let repo = store.read_ref("repository").ok()?;
     if repo.version != 1 || repo.object != key || store.get(&key).ok()? != bytes {
@@ -217,7 +219,7 @@ pub fn preview(
         heads.push((name, head));
     }
     if snapshot.is_some() && matched.is_none()
-        || !policy.current(dir)
+        || !policy.current(platform, dir)
         || heads
             .iter()
             .any(|(name, h)| store.read_ref(name).ok().as_ref() != Some(h))

@@ -24,4 +24,6 @@ pub mod protection {
 pub use protection::risk;
 pub use snapshot::{objects, portable, segments, versions};
 pub use sync::{lineage, preferences};
+pub mod journal;
+pub mod remote;
 pub mod session;

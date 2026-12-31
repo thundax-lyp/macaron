@@ -27,7 +27,7 @@ fn driver() {
         serde_json::from_reader(std::io::stdin()).unwrap();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let mut host = crate::bootstrap::host();
-    host.vault = Some(std::sync::Arc::new(Sample(id, value)));
+    host.connection.as_mut().unwrap().vault = Some(std::sync::Arc::new(Sample(id, value)));
     let status_seen = macaron_cli::dispatch(&args, host, crate::bootstrap::credentials);
     assert_eq!(status_seen, std::process::ExitCode::from(status));
 }

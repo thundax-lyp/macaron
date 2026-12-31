@@ -1,3 +1,4 @@
+use macaron_core::storage::local::Platform;
 // Sync alone may supersede a continued handoff. Bind every retired native
 // thread to its exact observed history so a later edit cannot disappear.
 use super::*;
@@ -73,9 +74,17 @@ fn reopen(store: &Local, scope: &Scope<'_>, v: &VersionRef) -> Option<Snapshot> 
     (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
 }
 
-pub(super) fn read_row(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<Value> {
-    let identity = Local::open(dir.join("identity")).ok()?;
-    let head = identity.read_ref(&baseline(dir, dataset, sync, id)?).ok()?;
+pub(super) fn read_row(
+    platform: Platform,
+    dir: &Path,
+    dataset: &str,
+    sync: &str,
+    id: &str,
+) -> Option<Value> {
+    let identity = platform.open(dir.join("identity")).ok()?;
+    let head = identity
+        .read_ref(&baseline(platform, dir, dataset, sync, id)?)
+        .ok()?;
     let raw = identity.get(&head.object).ok()?;
     let row: Value = decode(&raw).ok()?;
     (ObjectRef::seal(&raw).key() == head.object && row[0] == sync && row[1] == id).then_some(row)
@@ -89,20 +98,20 @@ fn through(store: &Local, scope: &Scope<'_>, tip: &VersionRef) -> Option<Vec<Ver
 
 impl Increment {
     pub(super) fn plan<T: Native>(
+        platform: Platform,
         client: &T,
         dir: &Path,
         store: &Local,
         local: (&VersionRef, &Snapshot),
         peer: (&VersionRef, &Snapshot),
-        id: &str,
-        p: &Project,
+        (id, p): (&str, &Project),
     ) -> Option<Self> {
         let threads = &[id];
         let own = scope(local, threads)?;
         let foreign = scope(peer, threads)?;
         let (v, s) = local;
         let (remote, r) = peer;
-        let row = read_row(dir, &v.dataset, &s.sync_id, id)?;
+        let row = read_row(platform, dir, &v.dataset, &s.sync_id, id)?;
         // Replay only the immediately preceding plan. The caller verifies the
         // entire projected history against the published tip before selection.
         let recovery = row[2] != json!(v);
@@ -187,7 +196,7 @@ impl Increment {
             let v = versions.iter().find(|v| v.snapshot == origin.snapshot)?;
             historical = (v.clone(), reopen(store, &foreign, v)?);
             let source_turns = member_turns(&historical.1, id)?;
-            if !restore::chain::prepared(dir, v, id)?
+            if !restore::chain::prepared(platform, dir, v, id)?
                 || extension(
                     source_turns,
                     turns,
@@ -262,12 +271,12 @@ impl Increment {
 
         // A handed target can precede local publication. Finish the exact
         // source first, even if a later append is already visible.
-        if receive && !recovery && !restore::chain::prepared(dir, remote, id)? {
+        if receive && !recovery && !restore::chain::prepared(platform, dir, remote, id)? {
             for candidate in through(store, &foreign, remote)?.iter().rev().skip(1) {
                 if row[4][0] == json!(candidate) {
                     break;
                 }
-                if !restore::chain::prepared(dir, candidate, id)? {
+                if !restore::chain::prepared(platform, dir, candidate, id)? {
                     continue;
                 }
                 let snap = reopen(store, &foreign, candidate)?;
@@ -385,8 +394,14 @@ impl Increment {
         }
         Some(json!(base))
     }
-    pub(super) fn unchanged(&self, dir: &Path, dataset: &str) -> Option<()> {
-        (read_row(dir, dataset, self.row[0].as_str()?, self.row[1].as_str()?)? == self.row)
+    pub(super) fn unchanged(&self, platform: Platform, dir: &Path, dataset: &str) -> Option<()> {
+        (read_row(
+            platform,
+            dir,
+            dataset,
+            self.row[0].as_str()?,
+            self.row[1].as_str()?,
+        )? == self.row)
             .then_some(())
     }
     pub(super) fn parent(&self) -> Option<VersionRef> {
@@ -545,7 +560,9 @@ mod tests {
                 put(b);
             }
             let root = put(&a.index.bytes().unwrap());
-            let copy = redaction::stage(&store, &root, &src, None, false).unwrap();
+            let copy =
+                redaction::stage(macaron_adapters::PLATFORM, &store, &root, &src, None, false)
+                    .unwrap();
             assert!(copy.masked > 0);
             copy.archive.segments
         };

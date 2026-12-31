@@ -107,7 +107,7 @@ fn native_trust() {
                 home: &b.home,
                 host: &b.host,
                 replica: Replica {
-                    vault: None,
+                    connection: None,
                     root: &a.store,
                     snapshot: text(&snap),
                     thread: text(&thread),
@@ -116,6 +116,7 @@ fn native_trust() {
             };
             let guarded = op
                 .execute(
+                    macaron_adapters::PLATFORM,
                     &[(text(&q["confirmations"][0]["id"]), "restore")],
                     false,
                     || {

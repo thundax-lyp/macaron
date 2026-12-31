@@ -62,3 +62,10 @@ pub trait Uploads {
         limit: usize,
     ) -> Result<Vec<u8>, ReadFailure>;
 }
+
+/// Decoding is bounded by the host. A successful check returns the detected MIME.
+pub trait Images: Sync + Send {
+    fn check(&self, bytes: &[u8], mime: Option<&str>) -> Result<&'static str, Gap>;
+    fn marker(&self) -> Result<Vec<u8>, Gap>;
+}
+pub type Decoder = &'static dyn Images;

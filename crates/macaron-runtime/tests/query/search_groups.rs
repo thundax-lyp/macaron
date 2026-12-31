@@ -31,6 +31,7 @@ fn write(
     let mut r = request(d, expected);
     r.scope = s;
     publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         r,
         &p,
@@ -193,6 +194,7 @@ fn masked_inputs_and_different_media_stay_separate() {
         h.entries[0][0]["item"]["content"] = parts.clone();
         h.turns[0]["items"][0]["content"] = parts;
         publish(
+            macaron_adapters::PLATFORM,
             &mut dir.open(),
             request(d, Some(prior)),
             &p,

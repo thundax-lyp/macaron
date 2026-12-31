@@ -185,11 +185,11 @@ impl DataServer {
     ) -> io::Result<(Self, SocketAddr, String)> {
         let dir = local.home.join(".macaron");
         let binding = if matches!(access, Access::SyncPreview) && project == "default" {
-            Policy::pin_default_preview(&dir, &local.target)
+            Policy::pin_default_preview(local.host.platform, &dir, &local.target)
                 .map(Box::new)
                 .map(Issued::DefaultPreview)
         } else {
-            Binding::pin(&dir, &project, &local.target).map(Issued::Project)
+            Binding::pin(local.host.platform, &dir, &project, &local.target).map(Issued::Project)
         }
         .ok_or(io::ErrorKind::PermissionDenied)?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -232,6 +232,7 @@ impl DataServer {
             Self::bind(local, parent, primary.clone(), Access::Read, lifetime)?;
         for id in projects {
             let b = Binding::pin(
+                server.local.host.platform,
                 &server.local.home.join(".macaron"),
                 id,
                 &server.local.target,
@@ -285,11 +286,15 @@ impl DataServer {
                     } else {
                         LockMode::Shared
                     };
-                    lock = Some(try_directory_lock(&dir, mode)?);
+                    lock = Some((self.local.host.platform.files.try_directory_lock)(
+                        &dir, mode,
+                    )?);
                 }
                 match &self.binding {
-                    Issued::Project(b) => b.check(&dir, &self.project)?,
-                    Issued::DefaultPreview(p) => p.current(&dir).then_some(())?,
+                    Issued::Project(b) => b.check(self.local.host.platform, &dir, &self.project)?,
+                    Issued::DefaultPreview(p) => {
+                        p.current(self.local.host.platform, &dir).then_some(())?
+                    }
                 }
                 if method == "Initialize" {
                     let hello: Hello = serde_json::from_str(msg.params.get()).ok()?;
@@ -311,6 +316,7 @@ impl DataServer {
                         _ => return None,
                     };
                     return macaron_runtime::sync::sources::manage(
+                        self.local.host.platform,
                         &dir,
                         Some((&self.local.target, &channel)),
                         &c.changes,
@@ -340,7 +346,8 @@ impl DataServer {
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                     let l = &self.local;
                     return macaron_runtime::sync::Sync {
-                        vault: l.host.vault.clone(),
+                        log: l.host.log,
+                        connection: l.host.connection.clone(),
                         home: &l.home,
                         source: &l.source,
                         project: Some(&self.project),
@@ -349,7 +356,7 @@ impl DataServer {
                         channel: &channel,
                         binding: self.binding.project(),
                     }
-                    .execute(&answers, |write| {
+                    .execute(l.host.platform, &answers, |write| {
                         if !write {
                             return l.client().ok();
                         }
@@ -387,12 +394,12 @@ impl DataServer {
                             .as_ref()
                             .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                         let v = macaron_runtime::sync::sources::diff(
+                            self.local.host.platform,
                             &dir,
                             &self.local.source,
                             &self.project,
                             ids.as_deref(),
-                            p.limit.unwrap_or(20),
-                            p.cursor.as_deref(),
+                            (p.limit.unwrap_or(20), p.cursor.as_deref()),
                             || self.local.client().ok(),
                         )?;
                         let frame = json!({"jsonrpc":"2.0","id":msg.id,"result":v});
@@ -428,6 +435,7 @@ impl DataServer {
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                     if method == "RestoreCandidates" {
                         let v = macaron_runtime::sync::sources::candidates::preview(
+                            self.local.host.platform,
                             &dir,
                             &self.local.source,
                             Some(&[&self.project]),
@@ -438,6 +446,7 @@ impl DataServer {
                         return (serde_json::to_vec(&frame).ok()?.len() < 65536).then_some(v);
                     }
                     return macaron_runtime::sync::sources::preview(
+                        self.local.host.platform,
                         &dir,
                         &self.local.source,
                         Some(&[&self.project]),
@@ -460,7 +469,8 @@ impl DataServer {
                         .collect();
                     let local = &self.local;
                     return macaron_runtime::restore::ProjectRestore {
-                        vault: local.host.vault.clone(),
+                        platform: self.local.host.platform,
+                        connection: local.host.connection.clone(),
                         home: &local.home,
                         host: &local.source,
                         root: &local.target,
@@ -505,6 +515,7 @@ impl DataServer {
                     return match (c.confirmation, c.choice) {
                         (None, None) if consent.is_none() => {
                             let q = self.binding.project()?.consent_sources(
+                                self.local.host.platform,
                                 &dir,
                                 &self.project,
                                 None,
@@ -522,6 +533,7 @@ impl DataServer {
                         (Some(id), Some(choice)) if consent.as_ref() == Some(&id) => {
                             consent = None;
                             self.binding.project()?.consent(
+                                self.local.host.platform,
                                 &dir,
                                 &self.project,
                                 Some((&id, &choice)),
@@ -560,7 +572,13 @@ impl DataServer {
                 if b.project != self.project {
                     return None;
                 }
-                return self.binding.project()?.batch(dir, &self.project, &b.batch);
+                return self.binding.project()?.batch(
+                    self.local.host.platform,
+                    self.local.host.log,
+                    dir,
+                    &self.project,
+                    &b.batch,
+                );
             }
             "Backup" => {
                 let project: Project = serde_json::from_str(params).ok()?;
@@ -592,7 +610,9 @@ impl DataServer {
         }
         let local = &self.local;
         let selection = Selection {
-            vault: local.host.vault.clone(),
+            platform: self.local.host.platform,
+            log: local.host.log,
+            connection: local.host.connection.clone(),
             home: &local.home,
             source: &local.source,
             sync: &self.project,
@@ -676,8 +696,12 @@ impl DataServer {
             },
         };
         if !self.search_scope.is_empty() {
-            let report =
-                macaron_runtime::query::offline::search(dir, Some(&self.search_scope), &req)?;
+            let report = macaron_runtime::query::offline::search(
+                self.local.host.platform,
+                dir,
+                Some(&self.search_scope),
+                &req,
+            )?;
             if let Some(next) = report["data"]["nextCursor"].as_str() {
                 // Replace an old token, reserve the cursor field and up to 20 digits for the next RPC id.
                 let old = p.cursor.as_deref().map_or(0, |c| c.len() + 12);
@@ -689,15 +713,19 @@ impl DataServer {
             }
             return Some(report);
         }
-        self.binding
-            .project()?
-            .read_page(dir, &self.project, &req, |view, c, device, epoch| {
+        self.binding.project()?.read_page(
+            self.local.host.platform,
+            dir,
+            &self.project,
+            &req,
+            |view, c, device, epoch| {
                 if c["syncId"] != self.project {
                     return None;
                 }
                 let report = history::search(&req, view, c, device, Some(epoch))?;
                 (report.to_string().len() < 65000).then_some(report)
-            })
+            },
+        )
     }
     fn page(&self, dir: &Path, method: &str, p: Page) -> Option<Value> {
         let limit = p.limit.unwrap_or(20);
@@ -726,9 +754,12 @@ impl DataServer {
             since: None,
             until: None,
         };
-        self.binding
-            .project()?
-            .read_page(dir, &self.project, &req, |view, c, device, epoch| {
+        self.binding.project()?.read_page(
+            self.local.host.platform,
+            dir,
+            &self.project,
+            &req,
+            |view, c, device, epoch| {
                 if c["syncId"] != self.project {
                     return None;
                 }
@@ -738,7 +769,8 @@ impl DataServer {
                     history::page(&req, view, &self.project, &device.to_string(), Some(epoch))?
                 };
                 (report["success"] == true).then_some(report)
-            })
+            },
+        )
     }
 }
 

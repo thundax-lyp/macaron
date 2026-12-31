@@ -1085,17 +1085,23 @@ name = "macaron-adapters"
 version = "0.1.0-dev"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "dbus",
  "dunce",
+ "hmac",
+ "image",
  "keyring",
  "libc",
  "macaron-core",
+ "quick-xml",
+ "reqwest",
  "semver",
  "serde",
  "serde_json",
  "sha2",
  "uuid",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1128,6 +1134,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "url",
  "uuid",
 ]
 
@@ -1141,14 +1148,11 @@ dependencies = [
  "dunce",
  "flate2",
  "getrandom 0.4.4",
- "hmac",
  "hostname",
  "image",
  "libc",
  "macaron-adapters",
  "macaron-core",
- "quick-xml",
- "reqwest",
  "semver",
  "serde",
  "serde_json",
@@ -1156,7 +1160,6 @@ dependencies = [
  "typed-path",
  "uuid",
  "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]

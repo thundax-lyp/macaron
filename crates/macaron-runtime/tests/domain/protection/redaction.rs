@@ -64,7 +64,11 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
                 assert!(config.notice().contains("不可逆"));
                 assert!(config.notice().contains("仅供查询"));
                 for _ in 0..2 {
-                    let batch = config.prepare(&original, std::slice::from_ref(&selected));
+                    let batch = config.prepare(
+                        macaron_adapters::PLATFORM,
+                        &original,
+                        std::slice::from_ref(&selected),
+                    );
                     assert_eq!(batch.exit_code(), 0);
                     let copy = batch.items[0].as_ref().unwrap();
                     assert_eq!(copy.masked, 9);
@@ -104,7 +108,7 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
 fn reopen_and_retry_never_inject() {
     let mut src = Memory::default();
     let input = persist(&mut src, &fixture("password=ABC"));
-    let batch = defaults().prepare(&src, &[input]);
+    let batch = defaults().prepare(macaron_adapters::PLATFORM, &src, &[input]);
     let copy = batch.items[0].as_ref().unwrap();
     let mut dest = Memory::default();
     let (_, source) = persist(&mut dest, &copy.archive);
@@ -154,7 +158,11 @@ fn unsafe_and_corrupt_skip_only_selected_dependencies() {
     let clean = fixture("public");
     let independent = persist(&mut store, &clean);
     let untouched = persist(&mut store, &fixture("password=untouched"));
-    let batch = defaults().prepare(&store, &[unsafe_item, broken, independent]);
+    let batch = defaults().prepare(
+        macaron_adapters::PLATFORM,
+        &store,
+        &[unsafe_item, broken, independent],
+    );
     assert_eq!(batch.exit_code(), 1);
     assert_eq!(batch.items.len(), 3);
     assert!(matches!(batch.items[0], Err(Skip::UnsafeRange)));
@@ -189,7 +197,7 @@ fn packed_records_cover_structured_and_complete_block_values() {
     let archive = segments::encode(fixture("").index.source, &records, 4096).unwrap();
     let mut store = Memory::default();
     let selected = persist(&mut store, &archive);
-    let batch = defaults().prepare(&store, &[selected]);
+    let batch = defaults().prepare(macaron_adapters::PLATFORM, &store, &[selected]);
     let copy = batch.items[0].as_ref().unwrap();
     assert_eq!(copy.masked, 2);
     let bytes = &copy.archive.segments[0];
@@ -225,7 +233,7 @@ fn assert_isolated(input: &Archive) {
     let mut src = Memory::default();
     let partial = persist(&mut src, input);
     let independent = persist(&mut src, &fixture("password=ABCDEF"));
-    let batch = defaults().prepare(&src, &[partial, independent]);
+    let batch = defaults().prepare(macaron_adapters::PLATFORM, &src, &[partial, independent]);
     if let Ok(copy) = &batch.items[0] {
         assert!(!copy.archive.messages[0].windows(3).any(|w| w == b"DEF"));
     }

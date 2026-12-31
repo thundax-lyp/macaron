@@ -1,12 +1,14 @@
 //! Private receiving archive. Reuse immutable segments and media without importing the source head, configuration or reading grants.
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(in crate::restore) fn receive(
+    platform: Platform,
     dir: &Path,
     v: &Verified,
     objects: &std::collections::BTreeMap<String, String>,
 ) -> Option<Vec<u8>> {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let mut archive = archive(dir, true)?;
+    let mut archive = archive(platform, dir, true)?;
     for (digest, encoded) in objects {
         let raw = STANDARD.decode(encoded).ok()?;
         if &format!("{:x}", Sha256::digest(&raw)) != digest {
@@ -27,20 +29,25 @@ pub(in crate::restore) fn receive(
     }
     encode(&(&v.proof, &v.project, &v.member)).ok()
 }
-pub(in crate::restore) fn archive(dir: &Path, create: bool) -> Option<Local> {
-    let config = read_setup(&dir.join("setup.json")).ok()?;
+pub(in crate::restore) fn archive(platform: Platform, dir: &Path, create: bool) -> Option<Local> {
+    let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
     let root = crate::setup::state_path(dir, &config, "received")?;
-    if create && absent(&root).ok()? {
-        crate::local::create_dir(&root).ok()?;
+    if create && (platform.files.absent)(&root).ok()? {
+        (platform.files.create_dir)(&root).ok()?;
     }
-    private(&root).ok()?;
-    let archive = Local::open(&root).ok()?;
+    (platform.files.private)(&root).ok()?;
+    let archive = platform.open(&root).ok()?;
 
     Some(archive)
 }
 // Positive evidence only. Other versions in the series do not imply a handoff.
-pub(in crate::restore) fn received_version(dir: &Path, proof: &Completion, thread: &str) -> bool {
-    let Some(store) = archive(dir, false) else {
+pub(in crate::restore) fn received_version(
+    platform: Platform,
+    dir: &Path,
+    proof: &Completion,
+    thread: &str,
+) -> bool {
+    let Some(store) = archive(platform, dir, false) else {
         return false;
     };
     let base = series(&proof.version.dataset, thread);
@@ -60,7 +67,7 @@ pub(in crate::restore) fn received_version(dir: &Path, proof: &Completion, threa
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                && read_setup(&entry.path()).is_ok_and(|v| v == id)
+                && (platform.files.read_setup)(&entry.path()).is_ok_and(|v| v == id)
         })
         .count();
     for slot in 0..count {

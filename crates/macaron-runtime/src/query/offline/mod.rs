@@ -9,6 +9,7 @@ use crate::{
     storage::{Error as Storage, ObjectStore},
     sync::sources,
 };
+use macaron_core::storage::local::Platform;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -23,7 +24,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::fs::{self, File};
+use std::fs::File;
 use std::{
     io::Write,
     path::Path,
@@ -60,66 +61,77 @@ struct State {
 fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
-pub(crate) fn scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(dir)?(sync)
+pub(crate) fn scope(platform: Platform, dir: &Path, sync: &str) -> Option<Value> {
+    checked_scopes(platform, dir)?(sync)
 }
 pub(crate) fn restore_scope(
+    platform: Platform,
     dir: &Path,
     sync: &str,
     scan: Option<&RepositoryScan>,
 ) -> Option<Value> {
-    scopes_with_scan(dir, scan)?(sync)
+    scopes_with_scan(platform, dir, scan)?(sync)
 }
-pub(crate) fn revoke_scope(dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(dir)?(sync)
+pub(crate) fn revoke_scope(platform: Platform, dir: &Path, sync: &str) -> Option<Value> {
+    checked_scopes(platform, dir)?(sync)
 }
-fn checked_scopes(dir: &Path) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
-    scopes_with_scan(dir, None)
+fn checked_scopes(
+    platform: Platform,
+    dir: &Path,
+) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
+    scopes_with_scan(platform, dir, None)
 }
 fn scopes_with_scan(
+    platform: Platform,
     dir: &Path,
     scan: Option<&RepositoryScan>,
 ) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
     for path in [dir.parent()?, dir] {
-        private(path).ok()?;
+        (platform.files.private)(path).ok()?;
         #[cfg(unix)]
-        no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
+        (platform.files.no_extended_acl)(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?))
+            .ok()?;
     }
-    absent(&dir.join("local.json")).ok()?.then_some(())?;
-    let setup = read_setup(&dir.join("setup.json")).ok()?;
+    (platform.files.absent)(&dir.join("local.json"))
+        .ok()?
+        .then_some(())?;
+    let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
     let root = Path::new(setup["target"].as_str()?);
     let identity = dir.join("identity");
-    if crate::local::overlap(root, dir) {
+    if (platform.files.overlap)(root, dir) {
         return None;
     }
     for path in [root, identity.as_path()] {
-        private(path).ok()?;
+        (platform.files.private)(path).ok()?;
         #[cfg(unix)]
-        no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
+        (platform.files.no_extended_acl)(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?))
+            .ok()?;
         if let Some(checked) = scan.filter(|_| path == root) {
             checked.check(path).ok()?;
         } else {
-            ensure_files(path).ok()?;
+            (platform.files.ensure_files)(path).ok()?;
         }
     }
     let dataset = setup["dataset"].as_str()?;
     let uuid = Uuid::parse_str(dataset).ok()?;
-    let device = Device::open(Local::open(&identity).ok()?).ok()?;
+    let device = Device::open(platform.open(&identity).ok()?).ok()?;
     let id = device.source().id();
-    let root_id = directory_id(root).ok()?;
+    let root_id = (platform.files.directory_id)(root).ok()?;
     if setup != crate::setup::expected(&setup, root, root_id, uuid, id)? {
         return None;
     }
     let (key, data) = crate::local::checks::metadata(uuid);
-    let store = Local::open(root).ok()?.check_restore_reads(scan)?;
+    let store = platform.open(root).ok()?.check_restore_reads(scan)?;
     let r = store.read_ref("repository").ok()?;
     if r.version != 1 || r.object != key || store.get(&key).ok()? != data {
         return None;
     }
-    let bindings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
+    let bindings = Settings::open(platform, &identity, dataset, &[])
+        .ok()?
+        .bindings();
     let default = json!({"syncId":directory::DEFAULT,"nativeProject":crate::capture::UNASSIGNED,"roots":["default"]});
-    let owner = owner_field(&dir.metadata().ok()?);
-    let base = json!({"version":1,"uid":owner,"local":fingerprint(dir).ok()?,"identity":fingerprint(&identity).ok()?,"repository":fingerprint(root).ok()?,"setup":setup});
+    let owner = (platform.files.owner_field)(&dir.metadata().ok()?);
+    let base = json!({"version":1,"uid":owner,"local":(platform.files.fingerprint)(dir).ok()?,"identity":(platform.files.fingerprint)(&identity).ok()?,"repository":(platform.files.fingerprint)(root).ok()?,"setup":setup});
     Some(move |sync: &str| {
         let binding = if sync == directory::DEFAULT {
             &default
@@ -138,21 +150,22 @@ fn scopes_with_scan(
     })
 }
 
-fn offline_path(dir: &Path) -> Option<std::path::PathBuf> {
-    let c = read_setup(&dir.join("setup.json")).ok()?;
+fn offline_path(platform: Platform, dir: &Path) -> Option<std::path::PathBuf> {
+    let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
     crate::setup::state_path(dir, &c, "offline.json")
 }
 impl State {
-    fn load(dir: &Path, sync: Option<&str>) -> Option<Self> {
-        Self::load_with(dir, sync, |id| scope(dir, id))
+    fn load(platform: Platform, dir: &Path, sync: Option<&str>) -> Option<Self> {
+        Self::load_with(platform, dir, sync, |id| scope(platform, dir, id))
     }
     fn load_with(
+        platform: Platform,
         dir: &Path,
         sync: Option<&str>,
         project: impl Fn(&str) -> Option<Value>,
     ) -> Option<Self> {
-        let path = offline_path(dir)?;
-        if absent(&path).ok()? {
+        let path = offline_path(platform, dir)?;
+        if (platform.files.absent)(&path).ok()? {
             return Some(Self {
                 scope: project(sync?)?,
                 epoch: Uuid::new_v4(),
@@ -164,7 +177,7 @@ impl State {
                 others: vec![],
             });
         }
-        let raw = read_setup(&path).ok()?;
+        let raw = (platform.files.read_setup)(&path).ok()?;
         let mut state: Self = serde_json::from_value(raw["state"].clone()).ok()?;
         if state.encoded()? != raw {
             return None;
@@ -209,27 +222,26 @@ impl State {
         let data = serde_json::to_value(self).ok()?;
         Some(json!({"state":data,"checksum":format!("{:x}",Sha256::digest(data.to_string()))}))
     }
-    fn save(&self, dir: &Path) -> Option<()> {
+    fn save(&self, platform: Platform, dir: &Path) -> Option<()> {
         let setup = &self.scope["setup"];
-        if read_setup(&dir.join("setup.json")).ok()?.ne(setup) {
+        if (platform.files.read_setup)(&dir.join("setup.json"))
+            .ok()?
+            .ne(setup)
+        {
             return None;
         }
         let destination = crate::setup::state_path(dir, setup, "offline.json")?;
         let tmp = dir.join(format!(".offline-{}", Uuid::new_v4()));
-        let mut f = crate::local::create_file(&tmp).ok()?;
+        let mut f = (platform.files.create_file)(&tmp).ok()?;
         f.write_all(self.encoded()?.to_string().as_bytes()).ok()?;
         f.sync_all().ok()?;
-        ensure_file(&tmp).ok()?;
-        #[cfg(windows)]
-        crate::local::ntfs::replace(&tmp, &destination).ok()?;
-        #[cfg(unix)]
-        fs::rename(tmp, destination).ok()?;
-        #[cfg(unix)]
-        File::open(dir).ok()?.sync_all().ok()?;
-        (Self::load(dir, None)?.eq(self)).then_some(())
+        (platform.files.ensure_file)(&tmp).ok()?;
+        (platform.files.publish_record)(&tmp, &destination).ok()?;
+        (Self::load(platform, dir, None)?.eq(self)).then_some(())
     }
     fn ask(
         &mut self,
+        platform: Platform,
         dir: &Path,
         action: &str,
         publication: Option<&str>,
@@ -237,7 +249,7 @@ impl State {
     ) -> Option<Value> {
         let id = Uuid::new_v4();
         let peers = if publication.is_none() && action != "revoke" {
-            let policy = sources::Policy::load(dir)?;
+            let policy = sources::Policy::load(platform, dir)?;
             if action == "rpc" {
                 let mut selected = Peers::new();
                 for source in requested.unwrap_or_default() {
@@ -292,6 +304,7 @@ impl State {
     }
     fn consume(
         &mut self,
+        platform: Platform,
         dir: &Path,
         action: &str,
         publication: Option<&str>,
@@ -304,7 +317,7 @@ impl State {
         {
             return None;
         }
-        self.save(dir)?;
+        self.save(platform, dir)?;
         if now()?.checked_sub(p.issued)? >= 300 {
             return None;
         }
@@ -313,7 +326,7 @@ impl State {
             "cancel" | "defer" => Some(None),
             v if v == choice => {
                 if !p.peers.is_empty() {
-                    let policy = sources::Policy::load(dir)?;
+                    let policy = sources::Policy::load(platform, dir)?;
                     if p.peers
                         .iter()
                         .any(|(&id, &epoch)| !policy.allows(id) || policy.generation(id) != epoch)
@@ -326,8 +339,15 @@ impl State {
             _ => None,
         }
     }
-    fn set(&mut self, dir: &Path, grant: bool, rpc: bool, peers: Peers) -> Option<()> {
-        if Self::load(dir, None)? != *self {
+    fn set(
+        &mut self,
+        platform: Platform,
+        dir: &Path,
+        grant: bool,
+        rpc: bool,
+        peers: Peers,
+    ) -> Option<()> {
+        if Self::load(platform, dir, None)? != *self {
             return None;
         }
         self.epoch = Uuid::new_v4();
@@ -342,7 +362,7 @@ impl State {
             self.rpc_peers.clear();
             self.peers.clear();
         }
-        self.save(dir)
+        self.save(platform, dir)
     }
 }
 
@@ -350,24 +370,30 @@ fn result(status: &str) -> Value {
     json!({"success":matches!(status,"granted"|"revoked"),"data":{"published":false,"offlineRead":status}})
 }
 
-pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -> Option<Value> {
+pub fn manage(
+    platform: Platform,
+    home: &Path,
+    sync: &str,
+    action: &str,
+    answers: &[(&str, &str)],
+) -> Option<Value> {
     if !matches!(action, "grant" | "revoke") {
         return None;
     }
     let dir = home.join(".macaron");
-    let _home = lock(home).ok()?;
-    let _guard = lock(&dir).ok()?;
-    let mut s = State::load(&dir, Some(sync))?;
+    let _home = (platform.files.lock)(home).ok()?;
+    let _guard = (platform.files.lock)(&dir).ok()?;
+    let mut s = State::load(platform, &dir, Some(sync))?;
     let mut report = result("unchanged");
     match answers {
         [] => {
-            report["confirmations"] = json!([s.ask(&dir, action, None, None)?]);
-            s.save(&dir)?;
+            report["confirmations"] = json!([s.ask(platform, &dir, action, None, None)?]);
+            s.save(platform, &dir)?;
             report["error"] = json!("请确认本机阅读范围。");
         }
-        [answer] => match s.consume(&dir, action, None, *answer) {
+        [answer] => match s.consume(platform, &dir, action, None, *answer) {
             Some(Some(ref peers))
-                if s.set(&dir, action == "grant", false, peers.clone())
+                if s.set(platform, &dir, action == "grant", false, peers.clone())
                     .is_some() =>
             {
                 return Some(result(if action == "grant" {
@@ -387,16 +413,16 @@ pub fn manage(home: &Path, sync: &str, action: &str, answers: &[(&str, &str)]) -
     Some(report)
 }
 
-pub(crate) fn pending_ids(dir: &Path, sync: &str) -> Option<(String, String)> {
-    let pending = State::load(dir, Some(sync))?.pending?;
+pub(crate) fn pending_ids(platform: Platform, dir: &Path, sync: &str) -> Option<(String, String)> {
+    let pending = State::load(platform, dir, Some(sync))?.pending?;
     Some((pending.publication?, pending.id.to_string()))
 }
 
-pub(crate) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
-    if absent(&offline_path(dir)?).ok()? {
+pub(crate) fn discard(platform: Platform, dir: &Path, sync: &str, token: &str) -> Option<()> {
+    if (platform.files.absent)(&offline_path(platform, dir)?).ok()? {
         return Some(());
     }
-    let mut state = State::load(dir, Some(sync))?;
+    let mut state = State::load(platform, dir, Some(sync))?;
     if state
         .pending
         .as_ref()
@@ -404,52 +430,73 @@ pub(crate) fn discard(dir: &Path, sync: &str, token: &str) -> Option<()> {
         == Some(token)
     {
         state.pending = None;
-        state.save(dir)?;
+        state.save(platform, dir)?;
     }
     Some(())
 }
-pub(crate) fn offer(dir: &Path, sync: &str, token: &str, rpc: bool) -> Option<Value> {
-    let mut s = State::load(dir, Some(sync))?;
+pub(crate) fn offer(
+    platform: Platform,
+    dir: &Path,
+    sync: &str,
+    token: &str,
+    rpc: bool,
+) -> Option<Value> {
+    let mut s = State::load(platform, dir, Some(sync))?;
     if s.others.iter().any(|other| other.pending.is_some()) || s.granted && (!rpc || s.rpc) {
         return None;
     }
-    let question = s.ask(dir, if rpc { "rpc" } else { "grant" }, Some(token), None)?;
-    s.save(dir)?;
+    let question = s.ask(
+        platform,
+        dir,
+        if rpc { "rpc" } else { "grant" },
+        Some(token),
+        None,
+    )?;
+    s.save(platform, dir)?;
     Some(question)
 }
 pub(crate) fn approve(
+    platform: Platform,
     dir: &Path,
     sync: &str,
     token: &str,
     rpc: bool,
     answer: (&str, &str),
 ) -> Option<impl FnOnce() -> bool + use<>> {
-    let mut s = State::load(dir, Some(sync))?;
-    let peers = s.consume(dir, if rpc { "rpc" } else { "grant" }, Some(token), answer)??;
+    let mut s = State::load(platform, dir, Some(sync))?;
+    let peers = s.consume(
+        platform,
+        dir,
+        if rpc { "rpc" } else { "grant" },
+        Some(token),
+        answer,
+    )??;
     let path = dir.to_owned();
-    Some(move || s.set(&path, true, rpc, peers).is_some())
+    Some(move || s.set(platform, &path, true, rpc, peers).is_some())
 }
 
 /// Resolve an authorized project against the published catalog, never the live source.
 pub fn read(
+    platform: Platform,
     dir: &Path,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
-    read_project(dir, None, render)
+    read_project(platform, dir, None, render)
 }
 pub fn read_project(
+    platform: Platform,
     dir: &Path,
     project: Option<&str>,
     render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
 ) -> Option<Value> {
-    let mut s = State::load(dir, project)?;
+    let mut s = State::load(platform, dir, project)?;
     if project.is_none() && !s.others.is_empty() {
         let mut allowed = std::iter::once(&s).chain(&s.others).filter(|g| g.granted);
         let only = allowed.next()?.sync()?;
         if allowed.next().is_some() {
             return None;
         }
-        s = State::load(dir, Some(only))?;
+        s = State::load(platform, dir, Some(only))?;
     }
     if !s.granted {
         return None;
@@ -458,7 +505,7 @@ pub fn read_project(
     let project = &s.scope["project"];
     let sync = project["syncId"].as_str()?;
     let device = Uuid::parse_str(c["device"].as_str()?).ok()?;
-    let store = Local::repository(Path::new(c["target"].as_str()?), dir)?;
+    let store = platform.repository(Path::new(c["target"].as_str()?), dir)?;
     let dataset = c["dataset"].as_str()?;
     let (name, head, catalogs) = query::branch(&store, dataset, device).ok()?;
     let catalog = catalogs
@@ -467,7 +514,7 @@ pub fn read_project(
     let readable = query::Readable::open(&store, dataset, device, catalog, |_| true)?;
     let threads = readable.threads();
     let current = || {
-        State::load(dir, Some(sync)).as_ref() == Some(&s)
+        State::load(platform, dir, Some(sync)).as_ref() == Some(&s)
             && store.read_ref(&name).ok().as_ref() == Some(&head)
     };
     let view = readable.view(&store, dataset, &threads, &current);
@@ -481,72 +528,81 @@ pub fn read_project(
 #[derive(Clone)]
 pub struct Binding(Value);
 impl Binding {
-    pub fn pin(dir: &Path, sync: &str, target: &Path) -> Option<Self> {
+    pub fn pin(platform: Platform, dir: &Path, sync: &str, target: &Path) -> Option<Self> {
         if sync == directory::DEFAULT {
             return None;
         }
-        let value = scope(dir, sync)?;
+        let value = scope(platform, dir, sync)?;
         (value["setup"]["target"].as_str()? == target.to_str()?).then_some(Self(value))
     }
-    pub fn check(&self, dir: &Path, sync: &str) -> Option<()> {
-        (scope(dir, sync)? == self.0).then_some(())
+    pub fn check(&self, platform: Platform, dir: &Path, sync: &str) -> Option<()> {
+        (scope(platform, dir, sync)? == self.0).then_some(())
     }
-    pub fn consent(&self, dir: &Path, sync: &str, answer: Option<(&str, &str)>) -> Option<Value> {
-        self.consent_sources(dir, sync, answer, None, |_| true)
+    pub fn consent(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        sync: &str,
+        answer: Option<(&str, &str)>,
+    ) -> Option<Value> {
+        self.consent_sources(platform, dir, sync, answer, None, |_| true)
     }
     pub fn consent_sources(
         &self,
+        platform: Platform,
         dir: &Path,
         sync: &str,
         answer: Option<(&str, &str)>,
         requested: Option<&[String]>,
         fits: impl FnOnce(&Value) -> bool,
     ) -> Option<Value> {
-        let _home = lock(dir.parent()?).ok()?;
-        let _guard = lock(dir).ok()?;
-        self.check(dir, sync)?;
-        let mut state = State::load(dir, Some(sync))?;
+        let _home = (platform.files.lock)(dir.parent()?).ok()?;
+        let _guard = (platform.files.lock)(dir).ok()?;
+        self.check(platform, dir, sync)?;
+        let mut state = State::load(platform, dir, Some(sync))?;
         if let Some(a) = answer {
-            let Some(peers) = state.consume(dir, "rpc", None, a)? else {
+            let Some(peers) = state.consume(platform, dir, "rpc", None, a)? else {
                 return Some(result("unchanged"));
             };
-            state.set(dir, true, true, peers)?;
+            state.set(platform, dir, true, true, peers)?;
             return Some(result("granted"));
         }
         let mut report = result("unchanged");
-        report["confirmations"] = json!([state.ask(dir, "rpc", None, requested)?]);
+        report["confirmations"] = json!([state.ask(platform, dir, "rpc", None, requested)?]);
         if !fits(&report) {
             return Some(json!({"success":false,"error":"确认响应超出帧限制，请缩小来源范围。"}));
         }
-        state.save(dir)?;
+        state.save(platform, dir)?;
         Some(report)
     }
     pub fn read_page(
         &self,
+        platform: Platform,
         dir: &Path,
         sync: &str,
         req: &history::Request,
         render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
     ) -> Option<Value> {
         if !req.options.contains_key("snapshot") {
-            return self.read(dir, sync, render);
+            return self.read(platform, dir, sync, render);
         }
-        self.check(dir, sync)?;
+        self.check(platform, dir, sync)?;
         let issued = std::collections::BTreeMap::from([(sync.to_owned(), self.clone())]);
-        query::fixed_for(dir, Some(&issued), req, render)
+        query::fixed_for(platform, dir, Some(&issued), req, render)
     }
     pub fn read(
         &self,
+        platform: Platform,
         dir: &Path,
         sync: &str,
         render: impl FnOnce(&published::Published, &Value, Uuid, Uuid) -> Option<Value>,
     ) -> Option<Value> {
-        self.check(dir, sync)?;
-        let state = State::load(dir, Some(sync))?;
+        self.check(platform, dir, sync)?;
+        let state = State::load(platform, dir, Some(sync))?;
         if !state.granted || !state.rpc {
             return None;
         }
-        read_project(dir, Some(sync), |view, c, device, epoch| {
+        read_project(platform, dir, Some(sync), |view, c, device, epoch| {
             if epoch != state.epoch {
                 return None;
             }
@@ -554,11 +610,18 @@ impl Binding {
         })
     }
     /// Caller holds the directory lock. No source, task dispatch or confirmation.
-    pub fn batch(&self, dir: &Path, sync: &str, id: &str) -> Option<Value> {
-        self.check(dir, sync)?;
+    pub fn batch(
+        &self,
+        platform: Platform,
+        log: crate::journal::Journal,
+        dir: &Path,
+        sync: &str,
+        id: &str,
+    ) -> Option<Value> {
+        self.check(platform, dir, sync)?;
         let c = &self.0["setup"];
-        let device = Device::open(Local::open(dir.join("identity")).ok()?).ok()?;
-        let store = Local::repository(Path::new(c["target"].as_str()?), dir)?;
+        let device = Device::open(platform.open(dir.join("identity")).ok()?).ok()?;
+        let store = platform.repository(Path::new(c["target"].as_str()?), dir)?;
         let scope = Scope {
             dataset: c["dataset"].as_str()?,
             device: device.source().id(),
@@ -570,14 +633,12 @@ impl Binding {
         let head = store.read_ref(&name).ok()?;
         let versions = catalog_at(&store, &scope, &head).ok()?.versions;
         let journal = crate::setup::state_path(dir, c, "publication.journal")?;
-        ensure_file(&journal).ok()?;
-        let snapshot = crate::journal::Journal::reconcile(&journal, &versions, Some(id))
-            .ok()?
-            .receipt?;
+        (platform.files.ensure_file)(&journal).ok()?;
+        let snapshot = log.reconcile(&journal, &versions, Some(id)).ok()?.receipt?;
         let version = versions.iter().find(|v| v.snapshot == snapshot)?;
         verification::verify(&store, &scope, version)?;
         let skipped = load(&store, &scope, version).ok()?.skipped;
-        self.check(dir, sync)?;
+        self.check(platform, dir, sync)?;
         (store.read_ref(&name).ok()?==head).then(||json!({"success":skipped==0,"data":{"projectId":sync,"published":true,"snapshotId":snapshot,"manifest":version.manifest,"skipped":skipped}}))
     }
 }

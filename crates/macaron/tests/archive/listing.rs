@@ -242,7 +242,8 @@ fn threads_sort_by_update_before_id_across_pages() {
 // A subprocess gives this call a private HOME without changing other tests.
 #[test]
 fn in_process_delivery_holds_the_read_lock() {
-    use macaron_runtime::local::{try_directory_lock, LockMode};
+    use macaron_adapters::storage::local::try_directory_lock;
+    use macaron_runtime::local::LockMode;
     const CHILD: &str = "MACARON_TEST_DELIVERY_HOME";
     if let Some(home) = std::env::var_os(CHILD) {
         assert_eq!(std::env::var_os("HOME"), Some(home.clone()));
@@ -250,7 +251,8 @@ fn in_process_delivery_holds_the_read_lock() {
         let exclusive = || try_directory_lock(&dir, LockMode::Exclusive);
         assert!(exclusive().is_some());
         let mut delivered = false;
-        let status = macaron_cli::run(&["snapshot", "list", "--json"], |req| {
+        let status = macaron_cli::run(&["snapshot", "list", "--json"], |mut req| {
+            req.platform = Some(macaron_adapters::PLATFORM);
             macaron_app_server::in_process::archive::run(
                 &req,
                 |_| panic!("read requested a decision"),

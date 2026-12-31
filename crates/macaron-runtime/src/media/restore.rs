@@ -6,8 +6,8 @@ use crate::{
     storage::ObjectStore,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use image::{ImageFormat, ImageReader, Limits};
-use std::{collections::HashSet, io::Cursor};
+use macaron_core::storage::local::Platform;
+use std::collections::HashSet;
 
 /// Trusted archive manifest, independent of the available blob inventory.
 /// missing means a confirmed and already archived local-image 404 PNG.
@@ -88,32 +88,18 @@ fn valid_pointer(kind: Kind, pointer: &str) -> bool {
     })
 }
 
-pub(crate) fn convert(bytes: &[u8], missing: bool) -> Result<String, Error> {
-    let format = image::guess_format(bytes).map_err(|_| Error::Conversion)?;
-    if !matches!(
-        format,
-        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
-    ) || (missing && format != ImageFormat::Png)
-    {
-        return Err(Error::Conversion);
-    }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    reader.decode().map_err(|_| Error::Conversion)?;
-    Ok(format!(
-        "data:{};base64,{}",
-        format.to_mime_type(),
-        STANDARD.encode(bytes)
-    ))
+pub(crate) fn convert(platform: Platform, bytes: &[u8], missing: bool) -> Result<String, Error> {
+    let mime = platform
+        .images
+        .check(bytes, missing.then_some("image/png"))
+        .map_err(|_| Error::Conversion)?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
 /// Inventory may contain discarded branches. Resolve only exact effective
 /// slots, rejecting ambiguous positions even when their source keys differ.
 pub fn prepare(
+    platform: Platform,
     store: &dyn ObjectStore,
     effective: &[Turn],
     inventory: &[Slot],
@@ -167,7 +153,7 @@ pub fn prepare(
             images.push(InputImage {
                 origin: p.clone(),
                 missing: expected.missing,
-                image_url: convert(&bytes, expected.missing)?,
+                image_url: convert(platform, &bytes, expected.missing)?,
             });
         }
         batches.push(Batch {
@@ -181,12 +167,13 @@ pub fn prepare(
 
 /// Exact canonical bytes also enforce the verified archive digest on reopen.
 pub fn restore(
+    platform: Platform,
     store: &dyn ObjectStore,
     effective: &[Turn],
     inventory: &[Slot],
     mut target: impl Target,
 ) -> Result<(), Error> {
-    let batches = prepare(store, effective, inventory)?;
+    let batches = prepare(platform, store, effective, inventory)?;
     target.check(&batches)?;
     target.inject(&batches)?;
     if target.reopen()? != batches {

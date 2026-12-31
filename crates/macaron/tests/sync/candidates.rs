@@ -6,7 +6,6 @@ use macaron_runtime::{
     backup,
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
-    local::Local,
     review::Decision,
 };
 const METHOD: &str = "RestoreCandidates";
@@ -39,7 +38,7 @@ fn versions() {
     let tmp = Temp(rpc_temp());
     let (a, s, p, x) = Machine::new(&tmp.0.join("a"));
     drop(s);
-    let policy = Policy::load(&config(&a)).unwrap();
+    let policy = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let mut ids = vec![];
     let mut snaps = vec![];
     let mut receipt = vec![];
@@ -59,7 +58,7 @@ fn versions() {
         private_dir(&branch);
         let identity = tmp.0.join(format!("identity{i}"));
         private_dir(&identity);
-        let d = Device::initialize(Local::open(identity).unwrap()).unwrap();
+        let d = Device::initialize(macaron_adapters::PLATFORM.open(identity).unwrap()).unwrap();
         let native = &p;
         let root = &a.root;
         let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -94,7 +93,8 @@ fn versions() {
             expected: None,
         };
         let version = backup::publish(
-            &mut Local::open(&branch).unwrap(),
+            macaron_adapters::PLATFORM,
+            &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
             req,
             &sample,
             &mut Empty,
@@ -109,7 +109,7 @@ fn versions() {
             objects::ObjectRef,
             storage::{Key, ObjectStore},
         };
-        let mut store = Local::open(&branch).unwrap();
+        let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
         let hash = ObjectRef::seal(policy.dataset().as_bytes())
             .sha256
             .map(|b| format!("{b:02x}"))
@@ -270,7 +270,7 @@ fn versions() {
     assert!(objects == files(&a.store));
     // Same partial snapshot must not establish equivalence for #91.
     use macaron_runtime::query::{search_snapshots, SearchSnapshot};
-    let store = Local::open(&a.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let scope = backup::Scope {
         dataset: policy.dataset(),
         device: ids[5].parse().unwrap(),

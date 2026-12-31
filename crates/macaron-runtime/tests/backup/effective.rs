@@ -244,7 +244,7 @@ fn review_binds_exact_bytes_and_skips_only_unverifiable_thread() {
         &mut store,
         request(&d, None),
         &changed,
-        &mut Library(true),
+        (macaron_adapters::PLATFORM, &mut Library(true)),
         |_| true,
         None,
         Action::Answer(&[(&id, "mask")]),
@@ -255,6 +255,7 @@ fn review_binds_exact_bytes_and_skips_only_unverifiable_thread() {
     assert_ne!(next.id.as_ref(), Some(&id));
     assert!(matches!(
         publish(
+            macaron_adapters::PLATFORM,
             &mut store,
             request(&d, None),
             &p,

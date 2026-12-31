@@ -1,11 +1,12 @@
 //! Reuse parsed data only during one project apply. Neither membership nor
 //! read permission is granted by a cache hit. Always read the current bytes.
 use super::*;
+use macaron_core::storage::local::Platform;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) struct Batch {
     #[cfg(target_os = "macos")]
-    guard: Option<crate::local::scan_guard::Guard>,
+    guard: Option<Box<dyn macaron_core::storage::local::Watch>>,
     manifests: RefCell<Vec<Rc<Manifest>>>,
 }
 
@@ -23,22 +24,22 @@ impl Manifest {
 }
 
 impl Batch {
-    pub(super) fn new(root: &Path) -> Self {
+    pub(super) fn new(platform: Platform, root: &Path) -> Self {
         #[cfg(not(target_os = "macos"))]
         let _ = root;
         Self {
             #[cfg(target_os = "macos")]
-            guard: crate::local::scan_guard::Guard::new(root),
+            guard: (platform.files.watch)(root),
             manifests: RefCell::default(),
         }
     }
 
-    pub(super) fn scan(&self, root: &Path) -> Option<RepositoryScan> {
+    pub(super) fn scan(&self, platform: Platform, root: &Path) -> Option<RepositoryScan> {
         #[cfg(target_os = "macos")]
         if let Some(scan) = self.guard.as_ref().and_then(|guard| guard.current(root)) {
             return Some(scan);
         }
-        RepositoryScan::new(root).ok()
+        (platform.files.scan)(root).ok()
     }
 
     pub(super) fn manifest(

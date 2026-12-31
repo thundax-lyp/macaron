@@ -1,7 +1,7 @@
 // macOS, Linux and Windows: identical isolated bare repository and host expectations.
 use super::*;
 fn git_path(dir: &Path) -> &str {
-    macaron_runtime::git::command_directory(dir)
+    macaron_adapters::storage::git::command_directory(dir)
         .unwrap()
         .to_str()
         .unwrap()

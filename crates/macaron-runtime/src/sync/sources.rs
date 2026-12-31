@@ -1,5 +1,6 @@
 //! Local installation policy. Repository references are discovery hints only.
 //! Callers hold the configuration directory lock through result delivery.
+use macaron_core::storage::local::Platform;
 pub mod candidates;
 use crate::{
     backup::formal,
@@ -65,17 +66,21 @@ pub struct Policy {
 }
 impl Policy {
     /// dir is the private .macaron directory. Missing policy grants no peers.
-    pub fn load(dir: &Path) -> Option<Self> {
-        Self::load_checked(dir, offline::scope(dir, directory::DEFAULT)?)
+    pub fn load(platform: Platform, dir: &Path) -> Option<Self> {
+        Self::load_checked(
+            platform,
+            dir,
+            offline::scope(platform, dir, directory::DEFAULT)?,
+        )
     }
-    pub(crate) fn load_checked(dir: &Path, scope: Value) -> Option<Self> {
+    pub(crate) fn load_checked(platform: Platform, dir: &Path, scope: Value) -> Option<Self> {
         let setup = &scope["setup"];
         if setup.get("git").is_some() || setup.get("s3").is_some() {
             return None;
         }
         let own = Uuid::parse_str(setup["device"].as_str()?).ok()?;
         let name = format!("sources:v1:{own}:{}", setup["dataset"].as_str()?);
-        let store = Local::open(dir.join("identity")).ok()?;
+        let store = platform.open(dir.join("identity")).ok()?;
         let (version, state) = match store.read_ref(&name) {
             Err(Storage::Missing) => (
                 None,
@@ -122,8 +127,8 @@ impl Policy {
     pub fn participates(&self, id: Uuid) -> bool {
         self.allows(id) && !self.state.excluded.contains(&id)
     }
-    pub fn current(&self, dir: &Path) -> bool {
-        Self::load(dir).as_ref() == Some(self)
+    pub fn current(&self, platform: Platform, dir: &Path) -> bool {
+        Self::load(platform, dir).as_ref() == Some(self)
     }
     pub fn dataset(&self) -> &str {
         self.scope["setup"]["dataset"]
@@ -133,38 +138,45 @@ impl Policy {
     pub fn device(&self) -> Uuid {
         self.own
     }
-    pub fn pin_default_preview(dir: &Path, target: &Path) -> Option<Self> {
-        let policy = Self::load(dir)?;
+    pub fn pin_default_preview(platform: Platform, dir: &Path, target: &Path) -> Option<Self> {
+        let policy = Self::load(platform, dir)?;
         (policy.root()? == target).then_some(policy)
     }
     fn root(&self) -> Option<&Path> {
         Some(Path::new(self.scope["setup"]["target"].as_str()?))
     }
-    fn save(&self, dir: &Path, next: State) -> Option<Self> {
-        let mut identity = Local::open(dir.join("identity")).ok()?;
+    fn save(&self, platform: Platform, dir: &Path, next: State) -> Option<Self> {
+        let mut identity = platform.open(dir.join("identity")).ok()?;
         let raw = bytes(&next).ok()?;
         let key = ObjectRef::seal(&raw).key();
-        if !self.current(dir) {
+        if !self.current(platform, dir) {
             return None;
         }
         identity.put(&key, &raw).ok()?;
         identity
             .compare_exchange(&next.name, self.version, &key)
             .ok()?;
-        let after = Self::load(dir)?;
+        let after = Self::load(platform, dir)?;
         (after.state == next
             && after.scope == self.scope
             && after.version == self.version.unwrap_or(0).checked_add(1))
         .then_some(after)
     }
-    fn source_matches(&self, dir: &Path, source: &Path, saved: [u8; 32]) -> Option<bool> {
+    fn source_matches(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        source: &Path,
+        saved: [u8; 32],
+    ) -> Option<bool> {
         let key = crate::setup::comparison_key(
+            platform,
             dir,
-            crate::local::effective_uid(),
+            (platform.files.effective_uid)(),
             false,
             &self.scope["setup"],
         )?;
-        let stamp = crate::local::checks::fingerprint(source).ok()?;
+        let stamp = (platform.files.fingerprint)(source).ok()?;
         Some(saved == formal::source_tag(&key, self.dataset(), self.own, &stamp)?)
     }
     fn discovered(&self, store: &Local) -> Option<Devices> {
@@ -208,18 +220,19 @@ fn now() -> Option<u64> {
 /// Exclusive lock for changes, shared lock for listing and dry runs.
 /// A native issuer pins the repository and a private confirmation channel.
 pub fn manage(
+    platform: Platform,
     dir: &Path,
     target: Option<(&Path, &str)>,
     changes: &Changes,
     dry: bool,
     answer: Option<(&str, &str)>,
 ) -> Option<Value> {
-    let policy = Policy::load(dir)?;
+    let policy = Policy::load(platform, dir)?;
     if target.is_some_and(|(root, _)| Some(root) != policy.root()) {
         return None;
     }
     let channel = target.map_or("cli", |(_, c)| c);
-    let store = Local::repository(policy.root()?, dir)?;
+    let store = platform.repository(policy.root()?, dir)?;
     let mut next = policy.state.clone();
     if let Some((id, choice)) = answer {
         let pending = next.pending.take()?;
@@ -232,14 +245,15 @@ pub fn manage(
             return None;
         }
         if choice == "cancel" {
-            policy.save(dir, next)?;
+            policy.save(platform, dir, next)?;
             return Some(json!({"success":false,"data":{"cancelled":true,"saved":false}}));
         }
         if choice != "save" || now()?.checked_sub(pending.issued)? >= 300 {
             return None;
         }
     }
-    let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
+    let _guard =
+        (platform.files.try_directory_lock)(policy.root()?, crate::local::LockMode::Shared)?;
     // A damaged device reference must not prevent withdrawal of an
     // existing local grant. Mixed changes still require complete discovery.
     let local_only = !changes.revoke.is_empty()
@@ -272,7 +286,7 @@ pub fn manage(
         return None;
     }
     if changes == &Changes::default() {
-        return (answer.is_none() && policy.current(dir))
+        return (answer.is_none() && policy.current(platform, dir))
             .then(|| json!({"success":true,"data":data}));
     }
     if !changes.authorize.is_disjoint(&changes.revoke)
@@ -314,7 +328,7 @@ pub fn manage(
     next.excluded.extend(&changes.exclude);
     next.excluded.retain(|id| !changes.include.contains(id));
     if answer.is_some() {
-        let after = policy.save(dir, next)?;
+        let after = policy.save(platform, dir, next)?;
         let mut data = summary(&after)?;
         data["saved"] = json!(true);
         return Some(json!({"success":true,"data":data}));
@@ -324,7 +338,7 @@ pub fn manage(
     data["preview"] = json!(true);
     if dry {
         return policy
-            .current(dir)
+            .current(platform, dir)
             .then(|| json!({"success":true,"data":data}));
     }
     let id = Uuid::new_v4();
@@ -342,7 +356,7 @@ pub fn manage(
         scope: policy.scope.clone(),
         channel: channel.into(),
     });
-    policy.save(dir, pending)?;
+    policy.save(platform, dir, pending)?;
     Some(
         json!({"success":false,"data":data,"confirmations":[{"id":id,"subject":"sources","question":question,"options":[{"value":"save","label":"保存"},{"value":"cancel","label":"取消"}]}]}),
     )
@@ -416,6 +430,7 @@ fn resolve_devices(
 mod observation;
 use observation::*;
 struct Plan<'a> {
+    platform: Platform,
     store: &'a Local,
     policy: &'a Policy,
     branches: Branches,
@@ -499,6 +514,7 @@ impl Plan<'_> {
     }
     fn project<T: Native>(
         &mut self,
+        platform: Platform,
         sync: &str,
         client: &T,
         dir: &Path,
@@ -546,7 +562,7 @@ impl Plan<'_> {
         }
         let mut mapped = BTreeSet::new();
         let (local, blocked) = if let Some(b) = binding {
-            let mut p = live(client, dir, source, self.policy, b)?;
+            let mut p = live(platform, client, dir, source, self.policy, b)?;
             let blocked = attachments(client, &p)?;
             mapped = self.projected(dir, source, sync, client, &mut p, &mut versions)?;
             let rows = observed(&p)?;
@@ -574,8 +590,9 @@ impl Plan<'_> {
         };
         if let Some(d) = self.branches.get(&self.policy.own) {
             let key = crate::setup::comparison_key(
+                platform,
                 dir,
-                crate::local::effective_uid(),
+                (platform.files.effective_uid)(),
                 false,
                 &self.policy.scope["setup"],
             )?;
@@ -681,27 +698,29 @@ fn describe_sources(
 /// Pure preview. Both entry points pin the configuration through output.
 /// No receipt or identifier returned here can authorize a future write.
 pub fn preview<T: Native>(
+    platform: Platform,
     dir: &Path,
     source: &Path,
     projects: Option<&[&str]>,
     from: Option<&[&str]>,
     connect: impl FnOnce() -> Option<T>,
 ) -> Option<Value> {
-    observe(dir, source, projects, from, None, connect)
+    observe(platform, dir, source, projects, from, None, connect)
 }
 pub fn diff<T: Native>(
+    platform: Platform,
     dir: &Path,
     source: &Path,
     project: &str,
     from: Option<&[&str]>,
-    limit: usize,
-    cursor: Option<&str>,
+    (limit, cursor): (usize, Option<&str>),
     connect: impl FnOnce() -> Option<T>,
 ) -> Option<Value> {
     if !(1..=100).contains(&limit) {
         return None;
     }
     observe(
+        platform,
         dir,
         source,
         Some(&[project]),
@@ -711,6 +730,7 @@ pub fn diff<T: Native>(
     )
 }
 fn observe<T: Native>(
+    platform: Platform,
     dir: &Path,
     source: &Path,
     projects: Option<&[&str]>,
@@ -718,20 +738,22 @@ fn observe<T: Native>(
     page: Option<(usize, Option<&str>)>,
     connect: impl FnOnce() -> Option<T>,
 ) -> Option<Value> {
-    let policy = Policy::load(dir)?;
-    if crate::local::overlap(policy.root()?, source) || crate::local::overlap(dir, source) {
+    let policy = Policy::load(platform, dir)?;
+    if (platform.files.overlap)(policy.root()?, source) || (platform.files.overlap)(dir, source) {
         return None;
     }
-    let _guard = crate::local::try_directory_lock(policy.root()?, crate::local::LockMode::Shared)?;
-    let store = Local::repository(policy.root()?, dir)?;
+    let _guard =
+        (platform.files.try_directory_lock)(policy.root()?, crate::local::LockMode::Shared)?;
+    let store = platform.repository(policy.root()?, dir)?;
     // Discovery only populates pending candidates. Check every selected UUID independently.
     let known = policy.discovered(&store);
     let selected = resolve(&policy, &store, from)?;
     let mut plan = Plan {
+        platform,
         store: &store,
         policy: &policy,
         branches: BTreeMap::new(),
-        dependencies: restore::dependencies::Index::load(dir),
+        dependencies: restore::dependencies::Index::load(platform, dir),
         unknown_owner: false,
         ownership_failed: false,
         prior: BTreeMap::new(),
@@ -742,7 +764,7 @@ fn observe<T: Native>(
         actions: vec![],
         failures: vec![],
     };
-    let settings = Settings::open(&dir.join("identity"), policy.dataset(), &[])
+    let settings = Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
         .ok()?
         .bindings();
     for b in &settings {
@@ -768,7 +790,7 @@ fn observe<T: Native>(
         }
     }
     if let Some(saved) = plan.branches.get(&policy.own).and_then(|d| d.source_tag) {
-        if !policy.source_matches(dir, source, saved)? {
+        if !policy.source_matches(platform, dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
             let mut report = json!({"success":false,"data":{"preview":true,"published":false,"changed":0,"skipped":plan.failures.len(),"requiresRecheck":true,"complete":false,"enumeration":"unknown","actions":plan.failures}});
@@ -800,7 +822,7 @@ fn observe<T: Native>(
     }
     plan.owners();
     for id in &ids {
-        if plan.project(id, &client, dir, source).is_none() {
+        if plan.project(platform, id, &client, dir, source).is_none() {
             plan.failures
                 .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
         }
@@ -825,9 +847,9 @@ fn observe<T: Native>(
             unstable.insert(thread.clone());
         }
     }
-    if !policy.current(dir)
+    if !policy.current(platform, dir)
         || settings
-            != Settings::open(&dir.join("identity"), policy.dataset(), &[])
+            != Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
                 .ok()?
                 .bindings()
     {

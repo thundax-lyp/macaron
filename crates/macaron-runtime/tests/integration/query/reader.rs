@@ -21,7 +21,7 @@ impl Temp {
         Self(p)
     }
     fn open(&self) -> Local {
-        Local::open(&self.0).unwrap()
+        macaron_adapters::PLATFORM.open(&self.0).unwrap()
     }
 }
 impl Drop for Temp {
@@ -158,7 +158,7 @@ fn query_copy() {
         operation: Operation::Backup,
         interactive: false,
     };
-    let batch = defaults.prepare(&s, &[(root, g.source.clone())]);
+    let batch = defaults.prepare(macaron_adapters::PLATFORM, &s, &[(root, g.source.clone())]);
     let copy = batch.items[0].as_ref().unwrap();
     let target = Temp::new();
     let mut dest = target.open();

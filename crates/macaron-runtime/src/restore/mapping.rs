@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) type Pair<'a> = (&'a str, Option<&'a str>, &'a str);
 pub(super) type Pairs = std::collections::BTreeMap<String, String>;
 #[derive(PartialEq)]
@@ -10,30 +11,25 @@ pub(super) struct Mapping {
     pub(super) pin: Value,
 }
 impl Mapping {
-    pub(super) fn pin_default(&self) -> Option<()> {
-        if absent(&self.path).ok()? {
-            persist(&self.path, &self.row)?;
+    pub(super) fn pin_default(&self, platform: Platform) -> Option<()> {
+        if (platform.files.absent)(&self.path).ok()? {
+            persist(platform, &self.path, &self.row)?;
         }
-        (read_setup(&self.path).ok()? == self.row).then_some(())
+        ((platform.files.read_setup)(&self.path).ok()? == self.row).then_some(())
     }
-    pub(super) fn save(&self, dir: &Path) -> Option<()> {
+    pub(super) fn save(&self, platform: Platform, dir: &Path) -> Option<()> {
         let value = json!({"target":self.row["syncId"],"pairs":self.pairs,"pin":self.pin});
         if self.previous == value {
             return Some(());
         }
         let tmp = dir.join(format!(".mapping-{}", Uuid::new_v4()));
-        persist(&tmp, &value)?;
-        #[cfg(windows)]
-        crate::local::ntfs::replace(&tmp, &self.path).ok()?;
-        #[cfg(unix)]
-        {
-            std::fs::rename(tmp, &self.path).ok()?;
-            File::open(dir).ok()?.sync_all().ok()?;
-        }
-        (read_setup(&self.path).ok()? == value).then_some(())
+        persist(platform, &tmp, &value)?;
+        (platform.files.publish_record)(&tmp, &self.path).ok()?;
+        ((platform.files.read_setup)(&self.path).ok()? == value).then_some(())
     }
 }
 pub(super) fn mapping(
+    platform: Platform,
     dir: &Path,
     c: &Value,
     v: &VersionRef,
@@ -45,7 +41,7 @@ pub(super) fn mapping(
         if sources != [directory::DEFAULT] {
             return None;
         }
-        let saved = default_target(dir, c, sync)?;
+        let saved = default_target(platform, dir, c, sync)?;
         let to = match map {
             [] => saved.as_deref()?,
             [(id, from, to)] if *id == sync && from.is_none_or(|f| f == sync) => *to,
@@ -54,7 +50,7 @@ pub(super) fn mapping(
         if saved.as_deref().is_some_and(|s| s != to) {
             return None;
         }
-        let rows = Settings::open(&dir.join("identity"), c["dataset"].as_str()?, &[])
+        let rows = Settings::open(platform, &dir.join("identity"), c["dataset"].as_str()?, &[])
             .ok()?
             .bindings();
         let mut matches = rows.into_iter().filter(|b| b["roots"] == json!([to]));
@@ -74,10 +70,10 @@ pub(super) fn mapping(
     let dataset = c["dataset"].as_str()?;
     let key = digest(json!(["roots-v1", v.dataset, v.device, sync]));
     let path = crate::setup::state_path(dir, c, &format!("roots-{key}"))?;
-    let previous = if absent(&path).ok()? {
+    let previous = if (platform.files.absent)(&path).ok()? {
         Value::Null
     } else {
-        read_setup(&path).ok()?
+        (platform.files.read_setup)(&path).ok()?
     };
     let saved = !previous.is_null();
     let mut pairs: Pairs = if saved {
@@ -120,7 +116,7 @@ pub(super) fn mapping(
         return None;
     }
     let targets = crate::setup::sorted(pairs.values().cloned().collect())?;
-    let settings = Settings::open(&dir.join("identity"), dataset, &[]).ok()?;
+    let settings = Settings::open(platform, &dir.join("identity"), dataset, &[]).ok()?;
     let rows = settings.bindings();
     // A local binding may have extra roots. Never grant them by prefix or name.
     // Require explicit per-source authorization on that particular local project.
@@ -240,7 +236,12 @@ pub(super) fn deepest<'a>(pairs: &'a Pairs, cwd: &str) -> Option<(&'a str, &'a s
         found
     }
 }
-pub(super) fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> {
+pub(super) fn mapped(
+    platform: Platform,
+    root: &Path,
+    cwd: &Path,
+    target: &Path,
+) -> Option<PathBuf> {
     let (unix, base) = source_parts(root.to_str()?)?;
     let (cwd_unix, full) = source_parts(cwd.to_str()?)?;
     if unix != cwd_unix
@@ -252,7 +253,7 @@ pub(super) fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> 
         return None;
     }
     let mut path = target.to_owned();
-    fingerprint(&path).ok()?;
+    (platform.files.fingerprint)(&path).ok()?;
     let prefix = full.get(..base.len())?;
     if !base
         .iter()
@@ -266,7 +267,7 @@ pub(super) fn mapped(root: &Path, cwd: &Path, target: &Path) -> Option<PathBuf> 
             return None;
         }
         path.push(part);
-        fingerprint(&path).ok()?;
+        (platform.files.fingerprint)(&path).ok()?;
     }
     Some(path)
 }

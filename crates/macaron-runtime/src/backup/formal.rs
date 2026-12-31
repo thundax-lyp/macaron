@@ -11,6 +11,7 @@ use crate::{
     media_preview,
     provider::Native,
 };
+use macaron_core::storage::local::Platform;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -66,7 +67,9 @@ impl ProjectOptions<'_> {
     };
 }
 pub struct Selection<'a> {
-    pub vault: crate::credential::Access,
+    pub platform: Platform,
+    pub log: Journal,
+    pub connection: Option<crate::remote::Connection>,
     pub home: &'a Path,
     pub source: &'a Path,
     pub key: Comparison,
@@ -76,6 +79,7 @@ pub struct Selection<'a> {
 impl Selection<'_> {
     pub fn backup<T: Native>(
         &self,
+
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         redaction: Option<&str>,
@@ -84,6 +88,7 @@ impl Selection<'_> {
     }
     pub fn backup_with_images<T: Native>(
         &self,
+
         paths: &[&str],
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
@@ -106,6 +111,7 @@ impl Selection<'_> {
     }
     pub fn execute<T: Native>(
         &self,
+
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         redaction: Option<&str>,
@@ -123,6 +129,7 @@ impl Selection<'_> {
     }
     pub fn projects<T: Native>(
         &self,
+
         ids: &[&str],
         (archive, dry): (Option<bool>, bool),
         paths: &[&str],
@@ -161,6 +168,7 @@ impl Selection<'_> {
     }
     pub(crate) fn sync_move<T: Native>(
         &self,
+
         policy: &sources::Policy,
         other: &str,
         connect: impl FnOnce() -> Option<T>,
@@ -183,6 +191,7 @@ impl Selection<'_> {
     }
     pub(crate) fn sync<T: Native>(
         &self,
+
         check: &Check,
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
@@ -204,6 +213,7 @@ impl Selection<'_> {
     }
     fn run<T: Native>(
         &self,
+
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         redaction: Option<&str>,
@@ -211,9 +221,10 @@ impl Selection<'_> {
         allow_reading: bool,
         options: ProjectOptions,
     ) -> Option<Value> {
+        let platform = self.platform;
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let guard = lock(&dir).ok()?;
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let guard = (platform.files.lock)(&dir).ok()?;
         let formal = !options.dry
             && options.archive.is_none()
             && options.check.is_none()
@@ -253,6 +264,7 @@ impl Selection<'_> {
             return report;
         }
         crate::config::recent::finish(
+            platform,
             &dir,
             crate::config::recent::Operation::Backup,
             report,
@@ -261,6 +273,7 @@ impl Selection<'_> {
     }
     fn run_locked<T: Native>(
         &self,
+
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         redaction: Option<&str>,
@@ -276,6 +289,7 @@ impl Selection<'_> {
         }: ProjectOptions,
         (guard, started, notice): (&std::fs::File, &std::cell::Cell<bool>, crate::local::Notice),
     ) -> Option<Value> {
+        let platform = self.platform;
         // This question grants default-mask access only. Explicit original
         // reading is a separate, version-specific capability.
         let allow_reading = allow_reading && redaction != Some("original");
@@ -283,7 +297,9 @@ impl Selection<'_> {
             return None;
         }
         let Self {
-            vault: _,
+            platform: _,
+            log: _,
+            connection: _,
             home,
             source,
             key,
@@ -291,16 +307,16 @@ impl Selection<'_> {
         } = *self;
         let dir = home.join(".macaron");
         let identity = dir.join("identity");
-        let _identity = lock(&identity).ok()?;
+        let _identity = (platform.files.lock)(&identity).ok()?;
         if let Some(check) = check {
-            check.current(&dir)?;
+            check.current(platform, &dir)?;
         }
-        let owner = owner_field(&guard.metadata().ok()?);
+        let owner = (platform.files.owner_field)(&guard.metadata().ok()?);
         let config = dir.join("setup.json");
-        let c = read_setup(&config).ok()?;
+        let c = (platform.files.read_setup)(&config).ok()?;
         let target = c["target"].as_str()?;
         let root = Path::new(target);
-        let (anchor, guard_root) = checked_target(home, source, root).ok()?;
+        let (anchor, guard_root) = (platform.files.checked_target)(home, source, root).ok()?;
         let backend = if c.get("s3").is_some() {
             "s3"
         } else if c.get("git").is_some() {
@@ -313,7 +329,7 @@ impl Selection<'_> {
                 json!({"success":false,"error":"--allow-image 仅支持 Local 原文备份。","data":{"published":false,"storage":backend}}),
             );
         }
-        let git = match crate::remote::Store::configured(&c, self.vault.clone()) {
+        let git = match crate::remote::configured(&c, self.connection.as_ref()) {
             Ok(g) => g,
             Err(reason) => {
                 return Some(
@@ -327,14 +343,14 @@ impl Selection<'_> {
         }
         let dataset = c["dataset"].as_str()?;
         let uuid = Uuid::parse_str(dataset).ok()?;
-        let device = Device::open(Local::open(&identity).ok()?).ok()?;
+        let device = Device::open(platform.open(&identity).ok()?).ok()?;
         let id = device.source().id();
         let (object, data) = crate::local::checks::metadata(uuid);
-        ensure_files(root).ok()?;
+        (platform.files.ensure_files)(root).ok()?;
         let (mut store, writer) = if let Some(g) = &git {
             if !g.separate(source)
                 || !g.separate(&dir)
-                || !crate::remote::identical(&anchor, &Local::open(g.view()).ok()?)
+                || !crate::remote::identical(&anchor, &platform.open(g.view()).ok()?)
             {
                 return None;
             }
@@ -349,8 +365,10 @@ impl Selection<'_> {
                 json!({"success":false,"error":"无法核实 Local 仓库限额，请检查限额文件和权限。"}),
             );
         }
-        let comparison = key(&dir, owner, false, &c)?;
-        let settings = Settings::open(&identity, dataset, &[]).ok()?.bindings();
+        let comparison = key(platform, &dir, owner, false, &c)?;
+        let settings = Settings::open(platform, &identity, dataset, &[])
+            .ok()?
+            .bindings();
         if let Some(ids) = selection {
             let name = device.namespace(dataset).ok()?.device_ref();
             let multiple = dry || archive.is_some() || ids.len() != 1 || sync == directory::DEFAULT;
@@ -373,11 +391,11 @@ impl Selection<'_> {
                 // legacy single-project intent against the new selection.
                 let resume_batch = if prior.is_none() {
                     let journal = crate::setup::state_path(&dir, &c, "publication.journal")?;
-                    if absent(&journal).ok()? {
+                    if (platform.files.absent)(&journal).ok()? {
                         false
                     } else {
-                        ensure_file(&journal).ok()?;
-                        Journal::has_local_preparation(&journal).ok()?
+                        (platform.files.ensure_file)(&journal).ok()?;
+                        self.log.has_local_preparation(&journal).ok()?
                     }
                 } else {
                     false
@@ -399,34 +417,41 @@ impl Selection<'_> {
                         joined::published(&mut store, name)?;
                     }
                     let validate = || {
-                        if movement.is_some_and(|p| !p.current(&dir)) {
+                        if movement.is_some_and(|p| !p.current(platform, &dir)) {
                             return None;
                         }
                         if let Some(check) = check {
-                            check.current(&dir)?;
+                            check.current(platform, &dir)?;
                         }
-                        private(source).ok()?;
-                        ensure_files(&identity).ok()?;
-                        ensure_files(root).ok()?;
-                        ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
-                        (directory_id(&dir).ok()? == handle_id(guard).ok()?
-                            && absent(&dir.join("local.json")).ok()?
-                            && read_setup(&config).ok()? == c
+                        (platform.files.private)(source).ok()?;
+                        (platform.files.ensure_files)(&identity).ok()?;
+                        (platform.files.ensure_files)(root).ok()?;
+                        (platform.files.ensure_file)(&crate::setup::comparison_path(&dir, &c)?)
+                            .ok()?;
+                        ((platform.files.directory_id)(&dir).ok()?
+                            == (platform.files.handle_id)(guard).ok()?
+                            && (platform.files.absent)(&dir.join("local.json")).ok()?
+                            && (platform.files.read_setup)(&config).ok()? == c
                             && c == crate::setup::expected(
                                 &c,
                                 root,
-                                directory_id(root).ok()?,
+                                (platform.files.directory_id)(root).ok()?,
                                 uuid,
                                 id,
                             )?
-                            && key(&dir, owner, false, &c)? == comparison
-                            && Device::open(Local::open(&identity).ok()?).ok()?.source()
+                            && key(platform, &dir, owner, false, &c)? == comparison
+                            && Device::open(platform.open(&identity).ok()?).ok()?.source()
                                 == device.source()
-                            && Settings::open(&identity, dataset, &[]).ok()?.bindings() == settings)
+                            && Settings::open(platform, &identity, dataset, &[])
+                                .ok()?
+                                .bindings()
+                                == settings)
                             .then_some(())
                     };
                     validate()?;
                     let ctx = batch::Context {
+                        platform: self.platform,
+                        log: self.log,
                         started,
                         movement,
                         home,
@@ -453,36 +478,46 @@ impl Selection<'_> {
         let grants = root_grants(native, &roots);
         let current = || -> Option<()> {
             if let Some(check) = check {
-                check.current(&dir)?;
+                check.current(platform, &dir)?;
             }
             if let Some(b) = bound {
-                b.check(&dir, sync)?;
+                b.check(platform, &dir, sync)?;
             }
-            private(source).ok()?;
-            ensure_files(&identity).ok()?;
-            ensure_files(root).ok()?;
-            ensure_file(&crate::setup::comparison_path(&dir, &c)?).ok()?;
-            let root_id = directory_id(root).ok()?;
+            (platform.files.private)(source).ok()?;
+            (platform.files.ensure_files)(&identity).ok()?;
+            (platform.files.ensure_files)(root).ok()?;
+            (platform.files.ensure_file)(&crate::setup::comparison_path(&dir, &c)?).ok()?;
+            let root_id = (platform.files.directory_id)(root).ok()?;
             if grants
                 .iter()
                 .any(|c| git.as_ref().is_some_and(|g| !g.separate(&c.target)))
-                || directory_id(&dir).ok()? != handle_id(guard).ok()?
-                || !absent(&dir.join("local.json")).ok()?
-                || read_setup(&config).ok()? != c
+                || (platform.files.directory_id)(&dir).ok()?
+                    != (platform.files.handle_id)(guard).ok()?
+                || !(platform.files.absent)(&dir.join("local.json")).ok()?
+                || (platform.files.read_setup)(&config).ok()? != c
                 || c != crate::setup::expected(&c, root, root_id, uuid, id)?
-                || key(&dir, owner, false, &c)? != comparison
-                || Device::open(Local::open(&identity).ok()?).ok()?.source() != device.source()
+                || key(platform, &dir, owner, false, &c)? != comparison
+                || Device::open(platform.open(&identity).ok()?).ok()?.source() != device.source()
                 || binding["roots"] != json!(roots)
                 || grants.iter().any(|c| {
                     [dir.as_path(), source, root]
                         .iter()
-                        .any(|p| crate::local::overlap(&c.target, p))
+                        .any(|p| (platform.files.overlap)(&c.target, p))
                 })
-                || crate::setup::project_id(dataset, id, native, source, &roots).ok()? != sync
+                || crate::setup::project_id(platform, dataset, id, native, source, &roots).ok()?
+                    != sync
             {
                 return None;
             }
-            verify_binding(&identity, dataset, &grants, &roots, sync, id, binding)
+            verify_binding(
+                platform,
+                &identity,
+                dataset,
+                &grants,
+                &roots,
+                (sync, id),
+                binding,
+            )
         };
         current()?;
         // Only inspect the bound catalog here. No thread authority is inferred
@@ -534,7 +569,7 @@ impl Selection<'_> {
             // Both questions offer cancel/defer. Only the stored ID pair
             // distinguishes them; the live publication token is checked below.
             [first, second] => {
-                let (publish, read) = offline::pending_ids(&dir, sync)?;
+                let (publish, read) = offline::pending_ids(platform, &dir, sync)?;
                 let (publication, reading) = if first.0 == publish && second.0 == read {
                     (&answer[..1], *second)
                 } else if second.0 == publish && first.0 == read {
@@ -577,7 +612,7 @@ impl Selection<'_> {
             return None;
         }
         current()?;
-        let missing = absent(&journal).ok()?;
+        let missing = (platform.files.absent)(&journal).ok()?;
         // The journal already commits to the batch identity (and snapshot).
         // Retain the exact physical parent as independent negative evidence.
         let git_base = git.as_ref().map(|g| {
@@ -594,15 +629,17 @@ impl Selection<'_> {
             }
             crate::journal::Recovery::default()
         } else {
-            ensure_file(&journal).ok()?;
-            match Journal::reconcile_at(&journal, &versions, ticket, |parent, snapshot| {
-                git_base == Some(parent)
-                    && matches!(
-                        store.get(&publication::marker(snapshot)),
-                        Err(Storage::Missing)
-                    )
-                    && git.as_ref().is_some_and(|g| g.still_current())
-            }) {
+            (platform.files.ensure_file)(&journal).ok()?;
+            match self
+                .log
+                .reconcile_at(&journal, &versions, ticket, |parent, snapshot| {
+                    git_base == Some(parent)
+                        && matches!(
+                            store.get(&publication::marker(snapshot)),
+                            Err(Storage::Missing)
+                        )
+                        && git.as_ref().is_some_and(|g| g.still_current())
+                }) {
                 Ok(r) => r,
                 Err(crate::journal::Error::Unknown) => {
                     return Some(
@@ -695,8 +732,8 @@ impl Selection<'_> {
             Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
         };
         let extend = |p: &mut Project| match check {
-            Some(c) => c.project(&dir, &client, p).map(|_| true),
-            None => restore::extend(&client, &dir, source, sync, p),
+            Some(c) => c.project(self.platform, &dir, &client, p).map(|_| true),
+            None => restore::extend(self.platform, &client, &dir, source, sync, p),
         };
         let Some(inherited) = extend(&mut captured) else {
             return gap(
@@ -734,6 +771,8 @@ impl Selection<'_> {
                     let head = store.read_ref(&name).ok()?;
                     let prior = directory::read_prior(&store, dataset, id, &head).ok()?;
                     let ctx = batch::Context {
+                        platform: self.platform,
+                        log: self.log,
                         started,
                         movement,
                         home,
@@ -774,6 +813,7 @@ impl Selection<'_> {
             threads: &threads,
         };
         let mut uploads = uploads::Selected {
+            platform,
             sync: check.map(|guard| (guard, dir.as_path())),
             histories: &captured.threads,
             archived: None,
@@ -782,7 +822,8 @@ impl Selection<'_> {
             excluded: [source, root, &dir, &home.join(".codex")],
             live: &current,
         };
-        let media = media_preview::with_uploads(&captured.threads, &mut uploads).ok()?;
+        let media =
+            media_preview::with_uploads(self.platform, &captured.threads, &mut uploads).ok()?;
         // Resolve ordinals independently of gaps or deduplicated resources.
         // Only expose thread-local record numbers and typed relative pointers.
         let mut ordinals = std::collections::HashMap::new();
@@ -842,7 +883,7 @@ impl Selection<'_> {
             &mut store,
             request(Uuid::new_v4()),
             &captured,
-            &mut uploads,
+            (self.platform, &mut uploads),
             allow,
             (redaction, &closed, true),
             Action::Preview,
@@ -885,7 +926,7 @@ impl Selection<'_> {
             // Failed or rejected attempts advance the journal even when CAS
             // generation stays fixed. Require a fresh confirmation in that case.
             let policy_epoch = if policy == "original" {
-                restore::epoch(&dir, "original")?
+                restore::epoch(platform, &dir, "original")?
             } else {
                 Value::Null
             };
@@ -899,10 +940,10 @@ impl Selection<'_> {
             if answer != [(token, policy)] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
                     if allow_reading {
-                        offline::discard(&dir, sync, token)?;
+                        offline::discard(platform, &dir, sync, token)?;
                     }
                     if policy == "original" {
-                        restore::advance(&dir, "original")?;
+                        restore::advance(platform, &dir, "original")?;
                     }
                     let reason = if answer[0].1 == "cancel" {
                         "已取消，未发布。"
@@ -921,7 +962,7 @@ impl Selection<'_> {
                 let mut report = json!({"success":false,"error":"请核对当前范围和风险后确认。","confirmations":[{"id":token,"subject":sync,"question":p.question,"options":options}],
                     "data":{"published":false,"warning":p.warning,"risks":format!("{:?}",p.notice.risks.counts),"unchecked":format!("{:?}",p.notice.risks.unchecked),"resources":media.resources().len()-usize::from(!missing_media.is_empty()),"missing":missing_media.len(),"missingMedia":missing_media,"mediaIssues":issues,"gaps":media.gaps().len(),"selected":p.candidates.len(),"skipped":p.skipped.len(),"queryOnly":p.query_only.len()}});
                 if let Some(q) = allow_reading
-                    .then(|| offline::offer(&dir, sync, token, bound.is_some()))
+                    .then(|| offline::offer(platform, &dir, sync, token, bound.is_some()))
                     .flatten()
                 {
                     report["confirmations"].as_array_mut()?.push(q)
@@ -929,9 +970,9 @@ impl Selection<'_> {
                 return Some(report);
             }
             if let Some(second) = reading {
-                approval = offline::approve(&dir, sync, token, bound.is_some(), second);
+                approval = offline::approve(platform, &dir, sync, token, bound.is_some(), second);
             } else if allow_reading {
-                offline::discard(&dir, sync, token);
+                offline::discard(platform, &dir, sync, token);
             }
             let intent = batch(token)?;
             if git.is_none() && !versions.is_empty() {
@@ -943,7 +984,7 @@ impl Selection<'_> {
                 &mut store,
                 request(intent.snapshot()),
                 &captured,
-                &mut uploads,
+                (self.platform, &mut uploads),
                 allow,
                 (redaction, &closed, true),
                 Action::Answer(&[(review_id, policy)]),
@@ -955,11 +996,11 @@ impl Selection<'_> {
             current()?;
             started.set(true);
             if missing {
-                Journal::create(&journal).ok()?;
+                self.log.create(&journal).ok()?;
             }
-            ensure_file(&journal).ok()?;
+            (platform.files.ensure_file)(&journal).ok()?;
             let mut residual = false;
-            let publication = Journal::run_at(
+            let publication = self.log.run_at(
                 &journal,
                 &intent,
                 git_base,
@@ -984,7 +1025,7 @@ impl Selection<'_> {
                     changed = result.changed;
                     if let Some(g) = &git {
                         let failed = || Failure::Failed(String::new());
-                        let mut staged = Local::open(g.view()).map_err(|_| failed())?;
+                        let mut staged = platform.open(g.view()).map_err(|_| failed())?;
                         staged
                             .configured(marker_lock, &object, &data)
                             .map_err(|_| failed())?;
@@ -1176,15 +1217,15 @@ fn root_grants(native: &str, roots: &[String]) -> Vec<Candidate> {
         .collect()
 }
 fn verify_binding(
+    platform: Platform,
     identity: &Path,
     dataset: &str,
     grants: &[Candidate],
     roots: &[String],
-    sync: &str,
-    id: Uuid,
+    (sync, id): (&str, Uuid),
     binding: &Value,
 ) -> Option<()> {
-    let live = Settings::open(identity, dataset, grants).ok()?;
+    let live = Settings::open(platform, identity, dataset, grants).ok()?;
     for path in roots {
         let key = Root {
             sync_id: sync,
@@ -1202,18 +1243,19 @@ fn verify_binding(
 #[cfg(test)]
 #[test]
 fn quota_join_after_failed_cas() {
+    let platform = macaron_adapters::PLATFORM;
     use crate::journal::{Error, Point};
-    use crate::local::{create_dir, try_directory_lock, LockMode};
+    use crate::local::LockMode;
     use std::fs;
     let root = std::env::temp_dir()
         .canonicalize()
         .unwrap()
         .join(Uuid::new_v4().to_string());
-    create_dir(&root).unwrap();
+    (platform.files.create_dir)(&root).unwrap();
     let (meta, raw) = crate::local::checks::metadata(Uuid::new_v4());
     let open = || {
-        let mut store = Local::open(&root).unwrap();
-        let lock = try_directory_lock(&root, LockMode::Exclusive).unwrap();
+        let mut store = platform.open(&root).unwrap();
+        let lock = (platform.files.try_directory_lock)(&root, LockMode::Exclusive).unwrap();
         store.configured(lock, &meta, &raw).unwrap();
         store
     };
@@ -1225,7 +1267,9 @@ fn quota_join_after_failed_cas() {
     let next = ObjectRef::seal(b"next").key();
     let move_cas = |store: &mut Local, ticket: &str, expected: Storage| {
         let path = root.with_extension(ticket);
-        Journal::create(&path).unwrap();
+        Journal(&macaron_adapters::journal::Disk)
+            .create(&path)
+            .unwrap();
         let task = Task {
             action: contracts::Action::Backup,
             selected: vec![contracts::Item {
@@ -1238,15 +1282,18 @@ fn quota_join_after_failed_cas() {
             }],
         };
         let tx = Intent::new(ticket, device, ticket, &task).unwrap();
-        let error = Journal::run_move(&path, &tx, [1; 32], || {
-            let result = store.compare_exchange(device, Some(1), &next);
-            assert_eq!(result, Err(expected));
-            result?;
-            Ok([2; 32])
-        })
-        .unwrap_err();
+        let error = Journal(&macaron_adapters::journal::Disk)
+            .run_move(&path, &tx, [1; 32], || {
+                let result = store.compare_exchange(device, Some(1), &next);
+                assert_eq!(result, Err(expected));
+                result?;
+                Ok([2; 32])
+            })
+            .unwrap_err();
         assert_eq!(
-            Journal::inspect(&path, &tx).unwrap(),
+            Journal(&macaron_adapters::journal::Disk)
+                .inspect(&path, &tx)
+                .unwrap(),
             Some(Point::MoveIntent([1; 32]))
         );
         fs::remove_file(path).unwrap();
@@ -1254,7 +1301,7 @@ fn quota_join_after_failed_cas() {
         error
     };
     {
-        let mut store = Local::open(&root).unwrap();
+        let mut store = platform.open(&root).unwrap();
         store.put(&meta, &raw).unwrap();
         store.compare_exchange("repository", None, &meta).unwrap();
         store.put(&first, b"first").unwrap();

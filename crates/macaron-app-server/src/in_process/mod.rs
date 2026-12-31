@@ -2,11 +2,15 @@
 //! Parsed local options retain the CLI authorization channel. Never dispatch
 //! untrusted browser or socket input through these entry points.
 use chrono::{DateTime, Utc};
+use macaron_core::storage::local::Platform;
 use std::collections::BTreeMap;
 
+pub use macaron_runtime::journal::Journal;
 #[derive(Default)]
 pub struct Request<'a> {
-    pub vault: macaron_core::credential::Access,
+    pub platform: Option<Platform>,
+    pub log: Option<macaron_runtime::journal::Journal>,
+    pub connection: Option<macaron_runtime::remote::Connection>,
     pub connect: Option<macaron_core::provider::Connect>,
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
@@ -121,14 +125,18 @@ pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub fn status() -> Result<serde_json::Value, &'static str> {
+pub fn status(platform: Platform) -> Result<serde_json::Value, &'static str> {
     home_dir()
-        .and_then(|home| macaron_runtime::config::recent::status(&home))
+        .and_then(|home| macaron_runtime::config::recent::status(platform, &home))
         .ok_or("无法核实本机最近任务，请核对配置和记录。")
 }
 
 pub struct Host {
-    pub vault: macaron_core::credential::Access,
+    pub platform: Platform,
+    pub log: macaron_runtime::journal::Journal,
+    pub connection: Option<macaron_runtime::remote::Connection>,
     pub connect: macaron_core::provider::Connect,
     pub diagnose: macaron_core::provider::Diagnose,
 }
+
+pub use macaron_runtime::remote::Connection;

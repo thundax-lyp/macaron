@@ -23,6 +23,7 @@ fn failure_race_and_lost_ack() {
     assert_eq!(visible, std::slice::from_ref(&old));
     verify(&dir, &s, &old, "");
     let loser = publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         request(&d, Some(1)),
         &project("loser"),
@@ -129,6 +130,7 @@ fn first_race_and_unknown() {
         deny_cas: false,
     };
     let loser = publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         request(&d, None),
         &project("loser"),
@@ -208,7 +210,7 @@ fn quota_before_single_project_marker() {
             store,
             request(&d, expected),
             &p,
-            &mut Library(true),
+            (macaron_adapters::PLATFORM, &mut Library(true)),
             |_| true,
             None,
             Action::Answer(&[(&id, "mask")]),

@@ -1,6 +1,7 @@
 //! One local receipt per device and default dataset. Never persist raw reports.
-use crate::local::{checks::*, try_directory_lock, LockMode};
+use crate::local::LockMode;
 use chrono::{DateTime, Utc};
+use macaron_core::storage::local::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 #[cfg(unix)]
@@ -27,17 +28,22 @@ struct Record {
     latest: Option<(Operation, bool, Option<Vec<Uuid>>)>,
 }
 
-fn scope(dir: &Path) -> Option<(Uuid, Uuid)> {
-    let c = read_setup(&dir.join("setup.json")).ok()?;
+fn scope(platform: Platform, dir: &Path) -> Option<(Uuid, Uuid)> {
+    let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
     Some((
         super::setup::uuid(&c["device"])?,
         super::setup::uuid(&c["dataset"])?,
     ))
 }
 
-fn load(dir: &Path, device: Uuid, dataset: Uuid) -> Option<(std::path::PathBuf, Record)> {
+fn load(
+    platform: Platform,
+    dir: &Path,
+    device: Uuid,
+    dataset: Uuid,
+) -> Option<(std::path::PathBuf, Record)> {
     let path = dir.join(format!("recent-{device}-{dataset}.json"));
-    if absent(&path).ok()? {
+    if (platform.files.absent)(&path).ok()? {
         return Some((
             path,
             Record {
@@ -47,26 +53,20 @@ fn load(dir: &Path, device: Uuid, dataset: Uuid) -> Option<(std::path::PathBuf, 
             },
         ));
     }
-    let record: Record = serde_json::from_value(read_setup(&path).ok()?).ok()?;
+    let record: Record = serde_json::from_value((platform.files.read_setup)(&path).ok()?).ok()?;
     (record.device == device && record.dataset == dataset).then_some((path, record))
 }
 
-fn save(path: &Path, record: &impl Serialize) -> Option<()> {
+fn save(platform: Platform, path: &Path, record: &impl Serialize) -> Option<()> {
     let tmp = path.with_extension(Uuid::new_v4().to_string());
-    let mut file = crate::local::create_file(&tmp).ok()?;
+    let mut file = (platform.files.create_file)(&tmp).ok()?;
     let saved = (|| {
         let bytes = serde_json::to_vec(&serde_json::to_value(record).ok()?).ok()?;
         file.write_all(&bytes).ok()?;
         file.sync_all().ok()?;
         drop(file);
-        ensure_file(&tmp).ok()?;
-        #[cfg(windows)]
-        crate::local::ntfs::replace(&tmp, path).ok()?;
-        #[cfg(unix)]
-        {
-            fs::rename(&tmp, path).ok()?;
-            fs::File::open(path.parent()?).ok()?.sync_all().ok()?;
-        }
+        (platform.files.ensure_file)(&tmp).ok()?;
+        (platform.files.publish_record)(&tmp, path).ok()?;
         Some(())
     })();
     if saved.is_none() {
@@ -78,6 +78,7 @@ fn save(path: &Path, record: &impl Serialize) -> Option<()> {
 // Caller holds the configuration lock through completion, including failures
 // without a structured report. Sync releases it between phases and rechecks it.
 pub(crate) fn finish(
+    platform: Platform,
     dir: &Path,
     op: Operation,
     report: Option<Value>,
@@ -89,7 +90,7 @@ pub(crate) fn finish(
     {
         return report;
     }
-    let result = persist(dir, op, report.as_ref(), member);
+    let result = persist(platform, dir, op, report.as_ref(), member);
     if result.is_none() {
         return warn(report);
     }
@@ -103,13 +104,14 @@ pub(crate) fn warn(report: Option<Value>) -> Option<Value> {
 }
 
 fn persist(
+    platform: Platform,
     dir: &Path,
     op: Operation,
     report: Option<&Value>,
     member: impl FnOnce() -> Option<Uuid>,
 ) -> Option<()> {
-    let (device, dataset) = scope(dir)?;
-    let (path, mut record) = load(dir, device, dataset)?;
+    let (device, dataset) = scope(platform, dir)?;
+    let (path, mut record) = load(platform, dir, device, dataset)?;
     let success = report.is_some_and(|r| r["success"] == true);
     let pending = if success {
         let timestamp = match op {
@@ -125,7 +127,7 @@ fn persist(
             .or_else(|| report.and_then(|r| failed_members(op, r)))
     };
     record.latest = Some((op, success, pending));
-    save(&path, &record)
+    save(platform, &path, &record)
 }
 
 fn failed_members(op: Operation, report: &Value) -> Option<Vec<Uuid>> {
@@ -177,7 +179,7 @@ fn timestamp(value: Option<i64>) -> Value {
         .map(|t| t.to_rfc3339()))
 }
 
-use crate::{identity::Device, local::Local, sync::sources::Policy};
+use crate::{identity::Device, sync::sources::Policy};
 use sha2::{Digest, Sha256};
 
 #[derive(PartialEq)]
@@ -188,27 +190,30 @@ fn digest(v: &impl Serialize) -> Option<[u8; 32]> {
 }
 
 impl StatusGrant {
-    pub fn issue(home: &Path) -> Option<Self> {
+    pub fn issue(platform: Platform, home: &Path) -> Option<Self> {
         let dir = home.join(".macaron");
-        private(&dir).ok()?;
-        let _guard = try_directory_lock(&dir, LockMode::Shared)?;
-        Self::local(&dir).map(|p| p.0)
+        (platform.files.private)(&dir).ok()?;
+        let _guard = (platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+        Self::local(platform, &dir).map(|p| p.0)
     }
 
     // Deliberately avoid Policy::load: it scans the repository.
-    fn local(dir: &Path) -> Option<(Self, Policy)> {
+    fn local(platform: Platform, dir: &Path) -> Option<(Self, Policy)> {
         let identity = dir.join("identity");
         for path in [dir.parent()?, dir, identity.as_path()] {
-            private(path).ok()?;
+            (platform.files.private)(path).ok()?;
             #[cfg(unix)]
-            no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&fs::File::open(path).ok()?)).ok()?;
+            (platform.files.no_extended_acl)(std::os::fd::AsRawFd::as_raw_fd(
+                &fs::File::open(path).ok()?,
+            ))
+            .ok()?;
         }
-        ensure_files(&identity).ok()?;
-        let setup = read_setup(&dir.join("setup.json")).ok()?;
+        (platform.files.ensure_files)(&identity).ok()?;
+        let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         if setup.get("git").is_some() || setup.get("s3").is_some() {
             return None;
         }
-        let id = Device::open(Local::open(&identity).ok()?)
+        let id = Device::open(platform.open(&identity).ok()?)
             .ok()?
             .source()
             .id();
@@ -224,10 +229,10 @@ impl StatusGrant {
         {
             return None;
         }
-        let policy = Policy::load_checked(dir, json!({"setup":setup}))?;
+        let policy = Policy::load_checked(platform, dir, json!({"setup":setup}))?;
         let key = digest(&(
-            fingerprint(dir).ok()?,
-            fingerprint(&identity).ok()?,
+            (platform.files.fingerprint)(dir).ok()?,
+            (platform.files.fingerprint)(&identity).ok()?,
             setup,
             policy.reading_sources(),
         ))?;
@@ -245,13 +250,14 @@ struct Observation {
     at: i64,
 }
 
-fn cache(dir: &Path) -> Option<std::path::PathBuf> {
-    let (device, dataset) = scope(dir)?;
+fn cache(platform: Platform, dir: &Path) -> Option<std::path::PathBuf> {
+    let (device, dataset) = scope(platform, dir)?;
     Some(dir.join(format!("observation-{device}-{dataset}.json")))
 }
 
 // Only a verified selected source manifest, never a completion timestamp.
 pub(crate) fn observe(
+    platform: Platform,
     dir: &Path,
     source: Uuid,
     project: &str,
@@ -259,7 +265,7 @@ pub(crate) fn observe(
     total: usize,
 ) -> Option<()> {
     let at = Utc::now().timestamp_micros();
-    let (grant, policy) = StatusGrant::local(dir)?;
+    let (grant, policy) = StatusGrant::local(platform, dir)?;
     policy.participates(source).then_some(())?;
     let row = Observation {
         source,
@@ -269,30 +275,41 @@ pub(crate) fn observe(
         at,
     };
     let seal = digest(&(grant.0, &row))?;
-    save(&cache(dir)?, &(seal, row))
+    save(platform, &cache(platform, dir)?, &(seal, row))
 }
 
-fn cached(dir: &Path, grant: &StatusGrant, policy: &Policy) -> Option<Observation> {
+fn cached(
+    platform: Platform,
+    dir: &Path,
+    grant: &StatusGrant,
+    policy: &Policy,
+) -> Option<Observation> {
     let (seal, row): ([u8; 32], Observation) =
-        serde_json::from_value(read_setup(&cache(dir)?).ok()?).ok()?;
+        serde_json::from_value((platform.files.read_setup)(&cache(platform, dir)?).ok()?).ok()?;
     (policy.participates(row.source)
         && row.at <= Utc::now().timestamp_micros()
         && digest(&(grant.0, &row))? == seal)
         .then_some(row)
 }
 
-pub fn status(home: &Path) -> Option<Value> {
-    read_status(home, None, &mut None)
+pub fn status(platform: Platform, home: &Path) -> Option<Value> {
+    read_status(platform, home, None, &mut None)
 }
 
 impl StatusGrant {
     /// Keep the shared lock through RPC delivery so revocation cannot race the reply.
-    pub fn read(&self, home: &Path, guard: &mut Option<std::fs::File>) -> Option<Value> {
-        read_status(home, Some(self), guard)
+    pub fn read(
+        &self,
+        platform: Platform,
+        home: &Path,
+        guard: &mut Option<std::fs::File>,
+    ) -> Option<Value> {
+        read_status(platform, home, Some(self), guard)
     }
 }
 
 fn read_status(
+    platform: Platform,
     home: &Path,
     issued: Option<&StatusGrant>,
     guard: &mut Option<std::fs::File>,
@@ -300,12 +317,12 @@ fn read_status(
     let dir = home.join(".macaron");
     let mut data = json!({"configured":false,"checkedAt":Utc::now().to_rfc3339()});
     let mut authorized = false;
-    if !absent(&dir).ok()? {
-        private(&dir).ok()?;
-        *guard = Some(try_directory_lock(&dir, LockMode::Shared)?);
-        if !absent(&dir.join("setup.json")).ok()? {
-            let (device, dataset) = scope(&dir)?;
-            let (_, record) = load(&dir, device, dataset)?;
+    if !(platform.files.absent)(&dir).ok()? {
+        (platform.files.private)(&dir).ok()?;
+        *guard = Some((platform.files.try_directory_lock)(&dir, LockMode::Shared)?);
+        if !(platform.files.absent)(&dir.join("setup.json")).ok()? {
+            let (device, dataset) = scope(platform, &dir)?;
+            let (_, record) = load(platform, &dir, device, dataset)?;
             data["checkedAt"] = json!(Utc::now().to_rfc3339());
             data["storage"] = json!("unchecked");
             data["unlocked"] = Value::Null;
@@ -315,9 +332,9 @@ fn read_status(
             data["remoteVersion"] = Value::Null;
             data["remoteScope"] = Value::Null;
             data["remoteStatus"] = json!("unknown");
-            if let Some((grant, policy)) = StatusGrant::local(&dir) {
+            if let Some((grant, policy)) = StatusGrant::local(platform, &dir) {
                 authorized = issued == Some(&grant);
-                if let Some(row) = cached(&dir, &grant, &policy) {
+                if let Some(row) = cached(platform, &dir, &grant, &policy) {
                     data["remoteObservedAt"] =
                         json!(DateTime::from_timestamp_micros(row.at)?.to_rfc3339());
                     data["remoteVersion"] = json!(row.version);
@@ -350,6 +367,7 @@ fn read_status(
 #[cfg(unix)]
 #[test]
 fn replacement_failure_keeps_formal_failure() {
+    let platform = macaron_adapters::PLATFORM;
     use std::os::unix::fs::DirBuilderExt;
     let dir = std::env::temp_dir()
         .canonicalize()
@@ -360,16 +378,22 @@ fn replacement_failure_keeps_formal_failure() {
     let dataset = Uuid::new_v4();
     let path = dir.join(format!("recent-{device}-{dataset}.json"));
     let config = json!({"device":device,"dataset":dataset});
-    crate::local::create_file(&dir.join("setup.json"))
+    (platform.files.create_file)(&dir.join("setup.json"))
         .unwrap()
         .write_all(config.to_string().as_bytes())
         .unwrap();
     let original = json!({"success":false,"error":"fixture","data":{"published":true}});
-    let mut report = finish(&dir, Operation::Restore, Some(original.clone()), || {
-        // Occupy the destination after loading but before the atomic rename.
-        fs::create_dir(&path).unwrap();
-        None
-    })
+    let mut report = finish(
+        platform,
+        &dir,
+        Operation::Restore,
+        Some(original.clone()),
+        || {
+            // Occupy the destination after loading but before the atomic rename.
+            fs::create_dir(&path).unwrap();
+            None
+        },
+    )
     .unwrap();
     assert!(report
         .as_object_mut()

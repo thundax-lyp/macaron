@@ -35,10 +35,25 @@ fn original_tool_attachments() {
         {"type":"dynamicToolCall","id":"dyn","contentItems":[{"type":"inputText","text":"ok"},{"type":"inputImage","imageUrl":url}]},
         {"type":"mcpToolCall","id":"tool","result":{"content":[{"type":"image","data":data},{"type":"resource","resource":{"mimeType":"application/octet-stream","blob":"YWJj"}}]}}
     ]));
-    let (scratch, report) = collect(&h, &mut EmbeddedOnly, &|_| true, true).unwrap();
+    let (scratch, report) = collect(
+        macaron_adapters::PLATFORM,
+        &h,
+        &mut EmbeddedOnly,
+        &|_| true,
+        true,
+    )
+    .unwrap();
     let grants = report.grants.clone();
     let src = source("thread", "snapshot");
-    let copy = stage(src.clone(), scratch, report, true, None).unwrap();
+    let copy = stage(
+        macaron_adapters::PLATFORM,
+        src.clone(),
+        scratch,
+        report,
+        true,
+        None,
+    )
+    .unwrap();
     assert_eq!(copy.images.len(), 2);
     let mut store = Memory::default();
     for b in copy
@@ -83,7 +98,7 @@ fn original_tool_attachments() {
     for r in records {
         for slot in 0..r.assets.len() {
             let grant = &grants[n];
-            let bytes = media::read(&store, r, slot, grant).unwrap();
+            let bytes = media::read(macaron_adapters::PLATFORM, &store, r, slot, grant).unwrap();
             let expected = if grant.expected().position.kind == Kind::ToolBlob {
                 &b"abc"[..]
             } else {
@@ -91,7 +106,14 @@ fn original_tool_attachments() {
             };
             assert_eq!(bytes, expected);
             assert_eq!(grant.expected().blob, ObjectRef::seal(expected));
-            assert!(media::read(&store, r, slot, &grants[(n + 1) % 4]).is_err());
+            assert!(media::read(
+                macaron_adapters::PLATFORM,
+                &store,
+                r,
+                slot,
+                &grants[(n + 1) % 4]
+            )
+            .is_err());
             n += 1;
         }
         let mut projected: crate::objects::Record = decode(&bytes(r).unwrap()).unwrap();
@@ -102,18 +124,26 @@ fn original_tool_attachments() {
     let mut wrong: crate::objects::Record = decode(&bytes(&records[1]).unwrap()).unwrap();
     wrong.assets[0].location = wrong.assets[0].location.replace("/1/", "/0/");
     assert!(history::project_record("thread", &mut wrong).is_none());
-    assert!(media::read(&store, &wrong, 0, &grants[1]).is_err());
+    assert!(media::read(macaron_adapters::PLATFORM, &store, &wrong, 0, &grants[1]).is_err());
 }
 #[test]
 fn compressed_dependencies_block_original() {
     for ty in ["Compacted", "ReplaySource"] {
         let h = sample(json!([{"type":ty,"id":"ref","references":["a","b"]}]));
-        let p = crate::media_preview::preview(std::slice::from_ref(&h)).unwrap();
+        let p = crate::media_preview::preview(macaron_adapters::PLATFORM, std::slice::from_ref(&h))
+            .unwrap();
         assert_eq!(p.gaps().len(), 2);
         for (i, (pos, _)) in p.gaps().iter().enumerate() {
             assert_eq!(pos.pointer, format!("/references/{i}"));
         }
-        assert!(collect(&h, &mut EmbeddedOnly, &|_| true, true).is_err());
+        assert!(collect(
+            macaron_adapters::PLATFORM,
+            &h,
+            &mut EmbeddedOnly,
+            &|_| true,
+            true
+        )
+        .is_err());
     }
 }
 
@@ -176,12 +206,26 @@ fn text_and_unverified_sources_never_request_bytes() {
     let text = sample(
         json!([{"id":"u","type":"userMessage","content":[{"type":"text","text":"/fixture.png"}]}]),
     );
-    assert!(collect(&text, &mut Never, &|_| true, true).is_ok());
+    assert!(collect(
+        macaron_adapters::PLATFORM,
+        &text,
+        &mut Never,
+        &|_| true,
+        true
+    )
+    .is_ok());
     for key in ["fileId", "isPlaceholder", "sourceKey"] {
         let bad = sample(
             json!([{"id":"u","type":"userMessage","content":[{"type":"localImage","path":"/fixture.png",(key):"foreign"}]}]),
         );
-        assert!(collect(&bad, &mut Never, &|_| true, true).is_err());
+        assert!(collect(
+            macaron_adapters::PLATFORM,
+            &bad,
+            &mut Never,
+            &|_| true,
+            true
+        )
+        .is_err());
     }
 }
 

@@ -1,36 +1,41 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 // Only the selected slot can authorize a read. A torn later reservation
 // freezes further writes without hiding an earlier complete receipt.
 pub(in crate::restore) fn verified_side(
+    platform: Platform,
     dir: &Path,
     association: &Value,
 ) -> Option<(Local, Verified)> {
     let ver: VersionRef = serde_json::from_value(association[0]["version"].clone()).ok()?;
     let thread = association[4].as_str()?;
     let path = dir.join(format!("restore-{}", association_key(&ver, thread)));
-    let saved = read_setup(&path).ok()?;
-    let slot = side_slot(&path, true, &saved)?;
+    let saved = (platform.files.read_setup)(&path).ok()?;
+    let slot = side_slot(platform, &path, true, &saved)?;
     let base = series(&ver.dataset, thread);
     let id = digest(saved.clone());
     if saved["association"] != *association
-        || read_setup(&path.with_extension("scope")).ok()? != json!([ver, thread])
-        || read_setup(&dir.join(format!("confirmation-series-{base}-{id}"))).ok()? != id
+        || (platform.files.read_setup)(&path.with_extension("scope")).ok()? != json!([ver, thread])
+        || (platform.files.read_setup)(&dir.join(format!("confirmation-series-{base}-{id}")))
+            .ok()?
+            != id
     {
         return None;
     }
-    let store = archive(dir, false)?;
+    let store = archive(platform, dir, false)?;
     let key = received_key(&base, slot);
     let v = check_side(&store, &key, &saved)?;
     Some((store, v))
 }
 pub(in crate::restore) fn read_side(
+    platform: Platform,
     dir: &Path,
     association: &Value,
     live: impl Fn() -> bool,
 ) -> Option<(published::History, Value)> {
     live().then_some(())?;
-    let (store, v) = verified_side(dir, association)?;
-    let (media, unindexed) = resources(&v, &store)?;
+    let (store, v) = verified_side(platform, dir, association)?;
+    let (media, unindexed) = resources(platform, &v, &store)?;
     if unindexed {
         return None;
     }
@@ -98,6 +103,7 @@ impl Branch {
 impl Restore<'_> {
     pub(in crate::restore) fn branch(
         &self,
+        platform: Platform,
         dir: &Path,
         p: &Plan,
         route: &Route,
@@ -112,7 +118,9 @@ impl Restore<'_> {
         {
             return Some(None);
         }
-        let incoming = self.replica.verify(dir, restore_purpose(include))?;
+        let incoming = self
+            .replica
+            .verify(platform, dir, restore_purpose(include))?;
         if incoming.selection != p.selection || json!([p.identity, incoming.head]) != p.pin {
             return None;
         }
@@ -138,7 +146,7 @@ impl Restore<'_> {
             }
             return Some(None);
         }
-        let policy = sources::Policy::load(dir)?;
+        let policy = sources::Policy::load(platform, dir)?;
         if policy.dataset() != ver.dataset {
             return None;
         }
@@ -148,7 +156,7 @@ impl Restore<'_> {
         };
         let root = Path::new(cfg["target"].as_str()?);
         let sync = p.binding["project"]["syncId"].as_str()?;
-        let store = Local::repository(root, dir)?;
+        let store = platform.repository(root, dir)?;
         let scope = Scope {
             dataset: policy.dataset(),
             device: policy.device(),
@@ -186,13 +194,13 @@ impl Restore<'_> {
             return None;
         }
         let replica = Replica {
-            vault: None,
+            connection: None,
             root,
             thread,
             snapshot: &latest.snapshot,
         };
-        replica.read(dir)?;
-        let main = replica.verify(dir, Purpose::Restore)?;
+        replica.read(platform, dir)?;
+        let main = replica.verify(platform, dir, Purpose::Restore)?;
         if &main.proof.version != latest
             || main.proof.sync != sync
             || main.proof.native != p.project
@@ -202,21 +210,21 @@ impl Restore<'_> {
         }
         let o = back.cloned().or_else(|| origin(&main))?;
         let mut base = Replica {
-            vault: None,
+            connection: None,
             root,
             thread: &o.thread,
             snapshot: &o.snapshot,
         };
-        let auth = read_setup(&base.read_key(dir)?).ok()?;
-        crate::restore::replica::current_grant(dir, &auth)?;
+        let auth = (platform.files.read_setup)(&base.read_key(platform, dir)?).ok()?;
+        crate::restore::replica::current_grant(platform, dir, &auth)?;
         let intent;
         if back.is_none() {
             // Reopen only the native handoff that produced this published target.
             let proof: Completion = serde_json::from_value(auth["selection"][1].clone()).ok()?;
             let key = base.operation_key(&proof.version);
             let path = dir.join(format!("restore-{key}"));
-            intent = read_setup(&path).ok()?;
-            if receipt(&path, &intent, true, &key, &o.snapshot)? != *prior?
+            intent = (platform.files.read_setup)(&path).ok()?;
+            if receipt(platform, &path, &intent, true, &key, &o.snapshot)? != *prior?
                 || intent["association"][0] != json!(proof)
                 || intent["association"][1] != p.binding
                 || intent["association"][4] != o.thread
@@ -225,14 +233,16 @@ impl Restore<'_> {
             }
             base.root = Path::new(intent["replica"].as_str()?);
         }
-        if auth["binding"] != p.binding || auth["root"] != json!(fingerprint(base.root).ok()?) {
+        if auth["binding"] != p.binding
+            || auth["root"] != json!((platform.files.fingerprint)(base.root).ok()?)
+        {
             return None;
         }
         let same_source = back.is_none()
             && o.device == ver.device
             && o.dataset == ver.dataset
             && o.thread == self.replica.thread;
-        let ancestor = base.verify(dir, restore_purpose(include && same_source))?;
+        let ancestor = base.verify(platform, dir, restore_purpose(include && same_source))?;
         if ancestor.proof.version.device != o.device
             || ancestor.proof.version.dataset != policy.dataset()
             || ancestor.proof.version.dataset != o.dataset
@@ -243,8 +253,9 @@ impl Restore<'_> {
         if back.is_none() && !same_source {
             return None;
         }
-        base.read(dir)?;
-        if read_setup(&base.read_key(dir)?).ok()? != auth || ancestor.selection != auth["selection"]
+        base.read(platform, dir)?;
+        if (platform.files.read_setup)(&base.read_key(platform, dir)?).ok()? != auth
+            || ancestor.selection != auth["selection"]
         {
             return None;
         }

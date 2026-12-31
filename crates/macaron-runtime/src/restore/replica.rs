@@ -1,55 +1,77 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 // The binding scopes the decision to one installation and dataset. A
 // revocation rotates only that source, even if its UUID later returns.
-pub(super) fn generation(dir: &Path, binding: &Value, v: &VersionRef) -> Option<Uuid> {
+pub(super) fn generation(
+    platform: Platform,
+    dir: &Path,
+    binding: &Value,
+    v: &VersionRef,
+) -> Option<Uuid> {
     let setup = &binding["setup"];
     if setup["dataset"] != v.dataset || setup.get("git").is_some() || setup.get("s3").is_some() {
         return Some(Uuid::nil());
     }
-    let policy = sources::Policy::load(dir)?;
+    let policy = sources::Policy::load(platform, dir)?;
     (policy.dataset() == v.dataset).then_some(policy.generation(v.device.parse().ok()?))
 }
-pub(super) fn current_grant(dir: &Path, grant: &Value) -> Option<()> {
+pub(super) fn current_grant(platform: Platform, dir: &Path, grant: &Value) -> Option<()> {
     let proof: Completion = serde_json::from_value(grant["selection"][1].clone()).ok()?;
-    (grant["sourceEpoch"] == json!(generation(dir, &grant["binding"], &proof.version)?))
-        .then_some(())
+    (grant["sourceEpoch"]
+        == json!(generation(
+            platform,
+            dir,
+            &grant["binding"],
+            &proof.version
+        )?))
+    .then_some(())
 }
 impl Replica<'_> {
-    pub(super) fn open(&self, dir: &Path) -> Option<(Local, Option<crate::remote::Store>)> {
-        let c = read_setup(&dir.join("setup.json")).ok()?;
+    pub(super) fn open(
+        &self,
+        platform: Platform,
+        dir: &Path,
+    ) -> Option<(Local, Option<crate::remote::Store>)> {
+        let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         if c["target"].as_str().map(Path::new) == Some(self.root) {
-            if let Some(g) = crate::remote::Store::configured(&c, self.vault.clone()).ok()? {
+            if let Some(g) = crate::remote::configured(&c, self.connection.as_ref()).ok()? {
                 if !crate::remote::identical(
-                    &Local::open(self.root).ok()?,
-                    &Local::open(g.view()).ok()?,
+                    &platform.open(self.root).ok()?,
+                    &platform.open(g.view()).ok()?,
                 ) {
                     return None;
                 }
                 return Some((g.snapshot(self.snapshot)?, Some(g)));
             }
         }
-        Some((Local::repository(self.root, dir)?, None))
+        Some((platform.repository(self.root, dir)?, None))
     }
-    pub(super) fn verify(&self, dir: &Path, purpose: Purpose) -> Option<Verified> {
-        self.verify_with_scan(dir, purpose, None, None)
+    pub(super) fn verify(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        purpose: Purpose,
+    ) -> Option<Verified> {
+        self.verify_with_scan(platform, dir, purpose, None, None)
     }
     pub(super) fn verify_with_scan(
         &self,
+        platform: Platform,
         dir: &Path,
         purpose: Purpose,
         scan: Option<&RepositoryScan>,
         batch: Option<&Batch>,
     ) -> Option<Verified> {
         let root = self.root;
-        private(root).ok()?;
+        (platform.files.private)(root).ok()?;
         if let Some(checked) = scan {
             checked.check(root).ok()?;
         } else {
-            ensure_files(root).ok()?;
+            (platform.files.ensure_files)(root).ok()?;
         }
-        let stamp = fingerprint(root).ok()?;
+        let stamp = (platform.files.fingerprint)(root).ok()?;
         Uuid::parse_str(self.snapshot).ok()?;
-        let (store, _git) = self.open(dir)?;
+        let (store, _git) = self.open(platform, dir)?;
         let store = store.check_restore_reads(scan)?;
         let p: Completion = decode(&store.get(&marker(self.snapshot)).ok()?).ok()?;
         let v = &p.version;
@@ -76,8 +98,10 @@ impl Replica<'_> {
         if !matches!(purpose, Purpose::Read | Purpose::GrantedRead) {
             for other in directory.projects.iter().filter(|c| c.sync_id != p.sync) {
                 for version in &other.versions {
-                    if !absent(&dir.join(format!("restore-{}", self.operation_key(version))))
-                        .ok()?
+                    if !(platform.files.absent)(
+                        &dir.join(format!("restore-{}", self.operation_key(version))),
+                    )
+                    .ok()?
                     {
                         return None;
                     }
@@ -150,10 +174,10 @@ impl Replica<'_> {
     pub(super) fn operation_key(&self, version: &VersionRef) -> String {
         association_key(version, self.thread)
     }
-    pub(super) fn read_key(&self, dir: &Path) -> Option<PathBuf> {
+    pub(super) fn read_key(&self, platform: Platform, dir: &Path) -> Option<PathBuf> {
         crate::setup::state_path(
             dir,
-            &read_setup(&dir.join("setup.json")).ok()?,
+            &(platform.files.read_setup)(&dir.join("setup.json")).ok()?,
             &format!(
                 "reading-{:x}",
                 Sha256::digest(json!([self.snapshot, self.thread]).to_string())
@@ -161,13 +185,21 @@ impl Replica<'_> {
         )
     }
 
-    pub fn read(&self, dir: &Path) -> Option<(published::History, String, Uuid)> {
-        self.read_media(dir).map(|(h, s, d, _)| (h, s, d))
+    pub fn read(
+        &self,
+        platform: Platform,
+        dir: &Path,
+    ) -> Option<(published::History, String, Uuid)> {
+        self.read_media(platform, dir).map(|(h, s, d, _)| (h, s, d))
     }
-    pub fn read_media(&self, dir: &Path) -> Option<(published::History, String, Uuid, Value)> {
-        let path = self.read_key(dir)?;
-        let auth = read_setup(&path).ok()?;
-        current_grant(dir, &auth)?;
+    pub fn read_media(
+        &self,
+        platform: Platform,
+        dir: &Path,
+    ) -> Option<(published::History, String, Uuid, Value)> {
+        let path = self.read_key(platform, dir)?;
+        let auth = (platform.files.read_setup)(&path).ok()?;
+        current_grant(platform, dir, &auth)?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
         let selected = &auth["selection"];
         let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
@@ -179,7 +211,7 @@ impl Replica<'_> {
             && setup.get("git").is_none()
             && setup.get("s3").is_none()
         {
-            let current = sources::Policy::load(dir)?;
+            let current = sources::Policy::load(platform, dir)?;
             if current.dataset() != proof.version.dataset || !current.allows(device) {
                 return None;
             }
@@ -188,16 +220,16 @@ impl Replica<'_> {
             None
         };
         let live = || {
-            policy.as_ref().is_none_or(|p| p.current(dir))
-                && offline::scope(dir, sync).as_ref() == Some(&auth["binding"])
-                && read_setup(&path).ok().as_ref() == Some(&auth)
+            policy.as_ref().is_none_or(|p| p.current(platform, dir))
+                && offline::scope(platform, dir, sync).as_ref() == Some(&auth["binding"])
+                && (platform.files.read_setup)(&path).ok().as_ref() == Some(&auth)
         };
         if !live() {
             return None;
         }
         let path = dir.join(format!("restore-{}", self.operation_key(&proof.version)));
-        if !absent(&path).ok()? {
-            let intent = read_setup(&path).ok()?;
+        if !(platform.files.absent)(&path).ok()? {
+            let intent = (platform.files.read_setup)(&path).ok()?;
             if intent.get("side").is_some() {
                 let a = &intent["association"];
                 if policy.is_none()
@@ -214,21 +246,21 @@ impl Replica<'_> {
                 if a[4] != self.thread {
                     return None;
                 }
-                let (history, media) = succession::read_side(dir, a, || {
-                    live() && read_setup(&path).ok().as_ref() == Some(&intent)
+                let (history, media) = succession::read_side(platform, dir, a, || {
+                    live() && (platform.files.read_setup)(&path).ok().as_ref() == Some(&intent)
                 })?;
                 return Some((history, proof.sync, device, media));
             }
         }
-        if !live() || auth["root"] != json!(fingerprint(self.root).ok()?) {
+        if !live() || auth["root"] != json!((platform.files.fingerprint)(self.root).ok()?) {
             return None;
         }
-        let verified = self.verify(dir, Purpose::GrantedRead)?;
+        let verified = self.verify(platform, dir, Purpose::GrantedRead)?;
         if verified.selection != auth["selection"] {
             return None;
         }
-        let (store, git) = self.open(dir)?;
-        let (resources, _) = resources(&verified, &store)?;
+        let (store, git) = self.open(platform, dir)?;
+        let (resources, _) = resources(platform, &verified, &store)?;
         let resources = if git.is_some() { json!([]) } else { resources };
         let p = verified.proof;
         let device = Uuid::parse_str(&p.version.device).ok()?;
@@ -247,7 +279,8 @@ impl Replica<'_> {
             device,
             resources,
         );
-        (live() && self.verify(dir, Purpose::GrantedRead)?.selection == verified.selection)
+        (live()
+            && self.verify(platform, dir, Purpose::GrantedRead)?.selection == verified.selection)
             .then_some(report)
     }
 }

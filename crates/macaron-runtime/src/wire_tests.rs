@@ -39,7 +39,7 @@ fn representation_wire_offsets() {
             .unwrap()
             .join(Uuid::new_v4().to_string());
         fs::create_dir(&root).unwrap();
-        let local = || Local::open(&root).unwrap();
+        let local = || macaron_adapters::PLATFORM.open(&root).unwrap();
         let put = |s: &mut Local, b: &[u8]| {
             let r = ObjectRef::seal(b);
             s.put(&r.key(), b).unwrap();
@@ -51,7 +51,9 @@ fn representation_wire_offsets() {
         }
         let index = put(&mut s, &input.index.bytes().unwrap());
         for preserve in [false, true] {
-            let result = redaction::stage(&s, &index, &src, None, preserve).unwrap();
+            let result =
+                redaction::stage(macaron_adapters::PLATFORM, &s, &index, &src, None, preserve)
+                    .unwrap();
             assert_eq!(result.masked, if preserve { 0 } else { 5 });
             let a = &result.archive;
             for b in a.segments.iter().chain(&a.messages) {

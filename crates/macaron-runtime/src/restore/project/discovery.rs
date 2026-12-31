@@ -1,22 +1,23 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 impl ProjectRestore<'_> {
-    pub(super) fn select(&self, config: &Value) -> Option<Selection> {
-        let mut rows = self.discover(config)?;
+    pub(super) fn select(&self, platform: Platform, config: &Value) -> Option<Selection> {
+        let mut rows = self.discover(platform, config)?;
         (rows.len() == 1).then(|| rows.remove(0))
     }
-    pub(super) fn discover(&self, config: &Value) -> Option<Vec<Selection>> {
-        private(self.root).ok()?;
-        ensure_files(self.root).ok()?;
+    pub(super) fn discover(&self, platform: Platform, config: &Value) -> Option<Vec<Selection>> {
+        (platform.files.private)(self.root).ok()?;
+        (platform.files.ensure_files)(self.root).ok()?;
         let dir = self.home.join(".macaron");
         let remote = if config["target"].as_str().map(Path::new) == Some(self.root) {
-            crate::remote::Store::configured(config, self.vault.clone()).ok()?
+            crate::remote::configured(config, self.connection.as_ref()).ok()?
         } else {
             None
         };
         let (store, root) = if let Some(g) = &remote {
             if !crate::remote::identical(
-                &Local::open(self.root).ok()?,
-                &Local::open(g.view()).ok()?,
+                &platform.open(self.root).ok()?,
+                &platform.open(g.view()).ok()?,
             ) {
                 return None;
             }
@@ -28,7 +29,7 @@ impl ProjectRestore<'_> {
             };
             (store, g.view())
         } else {
-            (Local::repository(self.root, &dir)?, self.root)
+            (platform.repository(self.root, &dir)?, self.root)
         };
         let dataset = config["dataset"].as_str()?;
         let (key, bytes_expected) = metadata_key(dataset)?;
@@ -50,7 +51,7 @@ impl ProjectRestore<'_> {
             if !name.starts_with("ref-") {
                 continue;
             }
-            ensure_file(&entry.path()).ok()?;
+            (platform.files.ensure_file)(&entry.path()).ok()?;
             if name == format!("ref-{:x}", Sha256::digest("repository")) {
                 continue;
             }

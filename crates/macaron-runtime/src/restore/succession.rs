@@ -1,6 +1,7 @@
 //! Compare immutable handoffs under the existing home, binding and host locks.
 //! A package and a replica share the same source identity and record evidence.
 use super::*;
+use macaron_core::storage::local::Platform;
 
 use crate::lineage::{classify, Decision};
 use crate::objects::Record;
@@ -81,28 +82,30 @@ pub(super) fn matches_scope(formal: bool, key: &str, version: &VersionRef, threa
 }
 
 pub(super) fn receipt(
+    platform: Platform,
     path: &Path,
     intent: &Value,
     formal: bool,
     key: &str,
     snapshot: &str,
 ) -> Option<Value> {
-    let id = read_setup(&path.with_extension("created")).ok()?;
+    let id = (platform.files.read_setup)(&path.with_extension("created")).ok()?;
     Uuid::parse_str(id.as_str()?).ok()?;
     let pair = json!([intent, id]);
     let payload = digest(pair.clone());
-    let ready = read_setup(&path.with_extension("ready")).ok()?;
+    let ready = (platform.files.read_setup)(&path.with_extension("ready")).ok()?;
     let owner = if formal {
         if intent["v"] != 2
             || ready != pair
-            || read_setup(&path.with_extension("handed")).ok()? != payload
+            || (platform.files.read_setup)(&path.with_extension("handed")).ok()? != payload
         {
             return None;
         }
         Uuid::parse_str(intent["key"].as_str()?).ok()?.to_string()
     } else {
         if ready != json!({"target":id,"payload":payload})
-            || read_setup(&path.with_extension(snapshot)).ok()? != json!([ready, intent["sha256"]])
+            || (platform.files.read_setup)(&path.with_extension(snapshot)).ok()?
+                != json!([ready, intent["sha256"]])
         {
             return None;
         }
@@ -120,7 +123,12 @@ pub(super) fn check_registration(
     (registered == found && slots.into_iter().eq(in_place.into_values().enumerate())).then_some(())
 }
 
-pub(super) fn side_slot(path: &Path, formal: bool, saved: &Value) -> Option<usize> {
+pub(super) fn side_slot(
+    platform: Platform,
+    path: &Path,
+    formal: bool,
+    saved: &Value,
+) -> Option<usize> {
     let side = &saved["side"];
     if !formal
         || saved.as_object()?.len() != 9
@@ -137,7 +145,7 @@ pub(super) fn side_slot(path: &Path, formal: bool, saved: &Value) -> Option<usiz
         || saved["cross"].as_str()?.is_empty()
         || ["created", "ready", "handed"]
             .iter()
-            .any(|ext| absent(&path.with_extension(ext)).ok() != Some(true))
+            .any(|ext| (platform.files.absent)(&path.with_extension(ext)).ok() != Some(true))
     {
         return None;
     }
@@ -151,6 +159,7 @@ pub(super) fn check_side(store: &Local, key: &Key, saved: &Value) -> Option<Veri
 impl Restore<'_> {
     pub(super) fn route(
         &self,
+        platform: Platform,
         dir: &Path,
         association: &Value,
         history: &Value,
@@ -205,7 +214,7 @@ impl Restore<'_> {
                 .and_then(|n| n.strip_prefix(&local_prefix))
             {
                 let slot = registration_slot(index)?;
-                slots.insert(slot, read_setup(&path).ok()?);
+                slots.insert(slot, (platform.files.read_setup)(&path).ok()?);
                 continue;
             }
             if let Some(id) = path
@@ -213,7 +222,7 @@ impl Restore<'_> {
                 .to_str()
                 .and_then(|n| n.strip_prefix(&prefix))
             {
-                if read_setup(&path).ok()? != id {
+                if (platform.files.read_setup)(&path).ok()? != id {
                     return None;
                 }
                 registered.insert(id.to_owned());
@@ -231,23 +240,23 @@ impl Restore<'_> {
             }
             // A complete intent is visited once, independently of its sidecars.
             let root = path.with_extension("");
-            if path.extension().is_some() && !absent(&root).ok()? {
+            if path.extension().is_some() && !(platform.files.absent)(&root).ok()? {
                 continue;
             }
             // Only a scope whose identity recomputes the filename can isolate
             // a torn write from another session. Never trust a bare owner hint.
             let scope = path.with_extension("scope");
-            if !absent(&scope).ok()? {
+            if !(platform.files.absent)(&scope).ok()? {
                 let matches = |(version, thread): &(VersionRef, String)| {
                     matches_scope(formal, key, version, thread)
                 };
-                let hint = read_setup(&scope)
+                let hint = (platform.files.read_setup)(&scope)
                     .ok()
                     .and_then(|x| serde_json::from_value(x).ok())
                     .filter(matches);
                 let damaged = hint.is_none();
                 let (version, thread) = hint.or_else(|| {
-                    let record = read_setup(&root).ok()?;
+                    let record = (platform.files.read_setup)(&root).ok()?;
                     let a = &record["association"];
                     Some((
                         serde_json::from_value(a[0]["version"].clone()).ok()?,
@@ -258,20 +267,20 @@ impl Restore<'_> {
                 if version.dataset != v.dataset || thread != self.replica.thread {
                     continue;
                 }
-                if damaged || absent(&root).ok()? {
+                if damaged || (platform.files.absent)(&root).ok()? {
                     return None;
                 }
             }
             if let Some(ext) = path.extension() {
                 if (matches!(ext.to_str()?, "created" | "ready" | "handed")
                     || Uuid::parse_str(ext.to_str()?).is_ok())
-                    && absent(&path.with_extension("")).ok()?
+                    && (platform.files.absent)(&path.with_extension("")).ok()?
                 {
                     return None;
                 }
                 continue;
             }
-            let saved = read_setup(&path).ok()?;
+            let saved = (platform.files.read_setup)(&path).ok()?;
             let a = if saved.is_array() {
                 &saved
             } else {
@@ -285,7 +294,7 @@ impl Restore<'_> {
                     route.base_owned = true;
                     exact = true;
                     if !package {
-                        route.peer = receipt(&path, &saved, false, key, &v.snapshot)?;
+                        route.peer = receipt(platform, &path, &saved, false, key, &v.snapshot)?;
                     }
                 } else if formal {
                     return None;
@@ -293,7 +302,9 @@ impl Restore<'_> {
                 continue;
             }
             let old: Completion = serde_json::from_value(a[0].clone()).ok()?;
-            if !absent(&scope).ok()? && read_setup(&scope).ok()? != json!([old.version, a[4]]) {
+            if !(platform.files.absent)(&scope).ok()?
+                && (platform.files.read_setup)(&scope).ok()? != json!([old.version, a[4]])
+            {
                 return None;
             }
             if old.version.dataset != v.dataset || a[4] != self.replica.thread {
@@ -329,8 +340,8 @@ impl Restore<'_> {
                 return None;
             }
             if saved.get("side").is_some() {
-                let slot = side_slot(&path, formal, &saved)?;
-                if absent(&scope).ok()?
+                let slot = side_slot(platform, &path, formal, &saved)?;
+                if (platform.files.absent)(&scope).ok()?
                     || (snap == &v.snapshot
                         && (package
                             || a != association
@@ -360,10 +371,10 @@ impl Restore<'_> {
                     }
                     continue;
                 }
-                route.peer = receipt(&path, &saved, formal, key, snap)?;
+                route.peer = receipt(platform, &path, &saved, formal, key, snap)?;
                 continue;
             }
-            let link = receipt(&path, &saved, formal, key, snap)?;
+            let link = receipt(platform, &path, &saved, formal, key, snap)?;
             if link[0] == self.replica.thread
                 || chain
                     .insert(
@@ -381,10 +392,10 @@ impl Restore<'_> {
         // A surviving manifest beyond the handoffs blocks even an unknown
         // snapshot (a standalone package has no catalog of earlier IDs).
         route.received = received.len();
-        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let root = crate::setup::state_path(dir, &config, "received")?;
-        if !absent(&root).ok()? {
-            let store = archive(dir, false)?;
+        if !(platform.files.absent)(&root).ok()? {
+            let store = archive(platform, dir, false)?;
             for (slot, (a, hashes)) in received.into_values().enumerate() {
                 verify_received(&store, &route.slot(slot), &a, &hashes)?;
             }
@@ -448,24 +459,30 @@ impl Route {
         received_key(&self.base, index)
     }
 
-    pub fn reserve(&self, path: &Path, intent: &Value, manifest: Option<Vec<u8>>) -> Option<()> {
+    pub fn reserve(
+        &self,
+        platform: Platform,
+        path: &Path,
+        intent: &Value,
+        manifest: Option<Vec<u8>>,
+    ) -> Option<()> {
         if intent["received"] != manifest.is_some() {
             return None;
         }
         let id = digest(intent.clone());
         if let Some(bytes) = manifest {
-            let mut store = archive(path.parent()?, false)?;
+            let mut store = archive(platform, path.parent()?, false)?;
             put_checked(&mut store, self.slot(self.received), &bytes).ok()?;
         } else {
             let slot = path.with_file_name(format!(
                 "confirmation-local-{}-{}",
                 self.base, self.local_slots
             ));
-            persist(&slot, &json!(id))?;
+            persist(platform, &slot, &json!(id))?;
         }
         let register = path.with_file_name(format!("confirmation-series-{}-{id}", self.base));
-        persist(&register, &json!(id))?;
-        persist(path, intent)
+        persist(platform, &register, &json!(id))?;
+        persist(platform, path, intent)
     }
 
     pub fn available<T: Native>(&self, c: &T) -> bool {
@@ -690,12 +707,12 @@ impl Route {
     // before and after this operation. Never create a native attachment here.
     pub(super) fn preserve(
         &self,
+        platform: Platform,
         dir: &Path,
         fork: &Fork<'_>,
         association: &Value,
         cross: &str,
-        source: &Local,
-        root: &Path,
+        (source, root): (&Local, &Path),
     ) -> Option<Value> {
         let v = fork.incoming;
         let ver = &v.proof.version;
@@ -736,18 +753,22 @@ impl Route {
             }
         }
         let objects = single::closure(source, &v.project, &v.member, &v.data)?;
-        let manifest = receive(dir, v, &objects)?;
+        let manifest = receive(platform, dir, v, &objects)?;
         side["slot"] = json!(self.received);
         side["manifest"] = json!(ObjectRef::seal(&manifest));
         let saved = json!({"selection":v.selection,"replica":root,"v":2,"registered":true,"received":true,"side":side,
             "turnHashes":hashes,"association":association,"cross":cross});
         let key = association_key(ver, thread);
         let path = dir.join(format!("restore-{key}"));
-        absent(&path).ok()?.then_some(())?;
-        persist(&path.with_extension("scope"), &json!([ver, thread]))?;
-        self.reserve(&path, &saved, Some(manifest))?;
+        (platform.files.absent)(&path).ok()?.then_some(())?;
+        persist(
+            platform,
+            &path.with_extension("scope"),
+            &json!([ver, thread]),
+        )?;
+        self.reserve(platform, &path, &saved, Some(manifest))?;
         verify_received(
-            &archive(dir, false)?,
+            &archive(platform, dir, false)?,
             &self.slot(self.received),
             association,
             &hashes,

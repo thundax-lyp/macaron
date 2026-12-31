@@ -117,14 +117,14 @@ fn owners(rows: &[Value], id: &Value) -> Vec<String> {
 }
 
 pub(super) fn current(m: &Machine) -> (u64, Value) {
-    use macaron_runtime::{local::Local, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let data = files(&m.store);
     let hint = data
         .values()
         .filter_map(|b| serde_json::from_slice::<Value>(b).ok())
         .find(|v| v["name"].as_str().is_some_and(|n| n.starts_with("device:")))
         .unwrap();
-    let store = Local::open(&m.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&m.store).unwrap();
     let head = store.read_ref(text(&hint["name"])).unwrap();
     let raw = store.get(&head.object).unwrap();
     assert_eq!(ObjectRef::seal(&raw).key(), head.object);
@@ -232,7 +232,9 @@ fn fail_scan_for(m: &Machine, ids: &[&str], ticket: &str, archive: Option<bool>)
     use macaron_runtime::backup::formal::Selection;
     let hit = std::cell::Cell::new(false);
     let r = Selection {
-        vault: None,
+        platform: macaron_adapters::PLATFORM,
+        log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+        connection: None,
         home: &m.home,
         source: &m.host,
         key: macaron_runtime::setup::comparison_key,
@@ -257,10 +259,7 @@ fn fail_scan_for(m: &Machine, ids: &[&str], ticket: &str, archive: Option<bool>)
     assert!(hit.get() && r.is_none());
 }
 fn interrupted_first(window: &str) {
-    use macaron_runtime::{
-        local::Local,
-        storage::{Error, Key, ObjectStore},
-    };
+    use macaron_runtime::storage::{Error, Key, ObjectStore};
     let tmp = temp();
     let (m, mut s, a, x) = Machine::new(&tmp.0);
     let t = add(&mut s, 2, &m.root, &a);
@@ -308,7 +307,7 @@ fn interrupted_first(window: &str) {
         }
     }
     let staged = files(&m.store);
-    let local = Local::open(&m.store).unwrap();
+    let local = macaron_adapters::PLATFORM.open(&m.store).unwrap();
     assert_eq!(
         local.get(&Key::Named("backup:first:closed".into())),
         Err(Error::Missing)
@@ -499,11 +498,8 @@ fn changed_first(remove: bool) {
     assert_eq!(m.run(&args, code)["data"]["changed"], false);
     assert_eq!(current(&m), head);
     assert!(files(&m.store) == committed);
-    use macaron_runtime::{
-        local::Local,
-        storage::{Key, ObjectStore},
-    };
-    let local = Local::open(&m.store).unwrap();
+    use macaron_runtime::storage::{Key, ObjectStore};
+    let local = macaron_adapters::PLATFORM.open(&m.store).unwrap();
     let new = local
         .get(&Key::Named(format!(
             "backup:first:retry:{}",

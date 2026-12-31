@@ -1,9 +1,10 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) fn prepare(
     store: &dyn ObjectStore,
     request: &Request,
     project: &Project,
-    uploads: &mut dyn Uploads,
+    (platform, uploads): (Platform, &mut dyn Uploads),
     allow_image: impl Fn(&Expected) -> bool,
     (closed, preserve, protection): (&str, bool, Protection),
     batch: Option<(Catalog, &[Member])>,
@@ -142,7 +143,7 @@ pub(super) fn prepare(
                 continue;
             }
         };
-        let (scratch, report) = match collect(history, uploads, &allow_image, preserve) {
+        let (scratch, report) = match collect(platform, history, uploads, &allow_image, preserve) {
             Ok(collected) => collected,
             Err(reason) => {
                 outcome.skipped.push((id.into(), reason));
@@ -191,6 +192,7 @@ pub(super) fn prepare(
             hits = 0;
         }
         match stage(
+            platform,
             source(id, &snapshot),
             scratch,
             report,

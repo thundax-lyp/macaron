@@ -2,7 +2,6 @@
 use macaron_runtime::{
     binding::{Candidate, Settings},
     identity::Device,
-    local::Local,
 };
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
@@ -16,11 +15,14 @@ impl Temp {
             .unwrap()
             .join(Uuid::new_v4().to_string());
         fs::create_dir(&path).unwrap();
-        Device::initialize_with(Local::open(&path).unwrap(), || Some("local".into())).unwrap();
+        Device::initialize_with(macaron_adapters::PLATFORM.open(&path).unwrap(), || {
+            Some("local".into())
+        })
+        .unwrap();
         Self(path)
     }
     fn open<'a>(&self, grants: &'a [Candidate]) -> Settings<'a> {
-        Settings::open(&self.0, "dataset", grants).unwrap()
+        Settings::open(macaron_adapters::PLATFORM, &self.0, "dataset", grants).unwrap()
     }
 }
 impl Drop for Temp {

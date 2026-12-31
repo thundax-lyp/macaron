@@ -350,7 +350,9 @@ fn exchange_preserves_local_main() {
         let original = files(&a.store);
         let host = Local {
             host: macaron_app_server::in_process::Host {
-                vault: None,
+                platform: macaron_adapters::PLATFORM,
+                log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                connection: None,
                 connect: macaron_adapters::provider::connect,
                 diagnose: macaron_adapters::provider::diagnose,
             },

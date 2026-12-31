@@ -1,10 +1,16 @@
 use super::*;
 use crate::assets::{Kind, Position, ReadFailure};
+use macaron_core::storage::local::Platform;
 
 // A current path grant is necessary even when an authenticated copy exists.
 // Match the archived occurrence before inspecting the live path.
 pub(super) type Index = std::collections::HashMap<Position, (String, ObjectRef)>;
-pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) -> Option<Index> {
+pub(super) fn archive_index(
+    platform: Platform,
+    store: &Local,
+    snapshot: &Snapshot,
+    paths: &[&str],
+) -> Option<Index> {
     if snapshot.publication != Some(Publication::Original) || snapshot.skipped != 0 {
         return None;
     }
@@ -27,7 +33,7 @@ pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) 
                 if e.missing || e.position.thread != m.thread {
                     return None;
                 }
-                media::read(store, record, slot, grant).ok()?;
+                media::read(platform, store, record, slot, grant).ok()?;
                 if e.position.kind == Kind::LocalImage {
                     let path = record.event["item"]
                         .pointer(&e.position.pointer)?
@@ -53,6 +59,7 @@ pub(super) fn archive_index(store: &Local, snapshot: &Snapshot, paths: &[&str]) 
 }
 
 pub(super) struct Selected<'a, T> {
+    pub platform: Platform,
     pub sync: Option<(&'a Check<'a>, &'a Path)>,
     pub histories: &'a [History],
     pub archived: Option<&'a Index>,
@@ -94,14 +101,14 @@ impl<T: Native> Selected<'_, T> {
             || self
                 .excluded
                 .iter()
-                .any(|root| crate::local::overlap(root, path))
+                .any(|root| (self.platform.files.overlap)(root, path))
         {
             return None;
         }
         (self.live)()?;
         let parent = path.parent()?;
-        private(parent).ok()?;
-        let dir = fingerprint(parent).ok()?;
+        (self.platform.files.private)(parent).ok()?;
+        let dir = (self.platform.files.fingerprint)(parent).ok()?;
         if parent.join(path.file_name()?).as_os_str() != path.as_os_str() {
             return None;
         }
@@ -110,7 +117,7 @@ impl<T: Native> Selected<'_, T> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some((dir, None)),
             _ => return None,
         };
-        let id = resource_stamp(path, &m)?;
+        let id = (self.platform.files.resource_stamp)(path, &m)?;
         Some((dir, Some(json!([m.len(), id, m.modified().ok()?]))))
     }
 }
@@ -131,7 +138,9 @@ impl<T: Native> Uploads for Selected<'_, T> {
         if let Some((check, dir)) = self.sync {
             if let Some(blob) = check.existing_image(p, path) {
                 (self.live)().ok_or(Denied)?;
-                return check.read_image(dir, blob, limit).ok_or(Denied);
+                return check
+                    .read_image(self.platform, dir, blob, limit)
+                    .ok_or(Denied);
             }
         }
         if self.inherited_missing(p) {

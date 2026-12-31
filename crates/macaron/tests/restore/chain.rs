@@ -359,12 +359,16 @@ fn run_restore_chain(git: bool) {
     // independently of the publication receipt and the restore reader.
     use macaron_runtime::{
         identity::Device,
-        local::Local,
         storage::{Error, ObjectStore},
     };
     let dataset = text(&middle_config["dataset"]);
     let namespace = |m: &Machine, cfg: &Value| {
-        let device = Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+        let device = Device::open(
+            macaron_adapters::PLATFORM
+                .open(m.home.join(".macaron/identity"))
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(json!(device.source().id()), cfg["device"]);
         device.namespace(dataset).unwrap().device_ref()
     };
@@ -384,7 +388,7 @@ fn run_restore_chain(git: bool) {
     let initial = refs();
     assert_eq!(initial.len(), 1);
     assert_eq!(initial[0].0, "repository");
-    let store = Local::open(&b.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&b.store).unwrap();
     for name in [&own, &foreign] {
         assert_eq!(store.read_ref(name), Err(Error::Missing));
     }
@@ -399,7 +403,7 @@ fn run_restore_chain(git: bool) {
     let after = refs();
     assert_eq!(after.len(), 2);
     assert!(after.contains(&initial[0]) && after.iter().any(|(name, _)| *name == own));
-    let store = Local::open(&b.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&b.store).unwrap();
     assert_eq!(store.read_ref(&foreign), Err(Error::Missing));
     let head = store.read_ref(&own).unwrap();
     assert_eq!(head.version, 1);

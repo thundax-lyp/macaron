@@ -1,15 +1,17 @@
+use macaron_core::storage::local::Platform;
 mod metadata;
 // Local project coordination. Every write reopens the authorized Local pair.
 use super::*;
 mod increment;
-use crate::local::checks::{fingerprint, lock};
+
 use increment::Increment;
 
 mod readback;
 use macaron_core::sync::fields::{self, title_key};
 
 pub struct Sync<'a> {
-    pub vault: crate::credential::Access,
+    pub log: crate::journal::Journal,
+    pub connection: Option<crate::remote::Connection>,
     pub home: &'a Path,
     pub source: &'a Path,
     pub project: Option<&'a str>,
@@ -35,14 +37,20 @@ pub(crate) struct Check<'a> {
     tip: Option<VersionRef>,
     pub(crate) pin: Value,
 }
-fn own(store: &Local, p: &Policy, dir: &Path, host: &Path) -> Option<Option<directory::Directory>> {
+fn own(
+    platform: Platform,
+    store: &Local,
+    p: &Policy,
+    dir: &Path,
+    host: &Path,
+) -> Option<Option<directory::Directory>> {
     let head = match store.read_ref(&reference(p.dataset(), p.own)) {
         Err(Storage::Missing) => return Some(None),
         r => r.ok()?,
     };
     let d = directory::read(store, p.dataset(), p.own, &head).ok()?;
     if let Some(tag) = d.source_tag {
-        p.source_matches(dir, host, tag)?.then_some(())?;
+        p.source_matches(platform, dir, host, tag)?.then_some(())?;
     }
     if !d.pending_moves.is_empty() {
         return None;
@@ -50,6 +58,8 @@ fn own(store: &Local, p: &Policy, dir: &Path, host: &Path) -> Option<Option<dire
     Some(Some(d))
 }
 fn settled(
+    platform: Platform,
+    log: crate::journal::Journal,
     dir: &Path,
     policy: &Policy,
     store: &Local,
@@ -57,9 +67,9 @@ fn settled(
 ) -> Option<()> {
     let journal = crate::setup::state_path(dir, &policy.scope["setup"], "publication.journal")?;
     let Some(d) = prior else {
-        return crate::local::checks::absent(&journal).ok()?.then_some(());
+        return (platform.files.absent)(&journal).ok()?.then_some(());
     };
-    crate::local::checks::ensure_file(&journal).ok()?;
+    (platform.files.ensure_file)(&journal).ok()?;
     for c in &d.projects {
         let scope = c.scope(policy.dataset(), policy.own);
         for v in &c.versions {
@@ -67,7 +77,7 @@ fn settled(
         }
         publication::check_marker(store, c, c.versions.last()?)?;
     }
-    crate::journal::Journal::reconcile(&journal, &d.receipts, None).ok()?;
+    log.reconcile(&journal, &d.receipts, None).ok()?;
     Some(())
 }
 impl Check<'_> {
@@ -79,23 +89,31 @@ impl Check<'_> {
         let (name, blob) = self.images.get(p)?;
         (name == path).then_some(blob)
     }
-    pub(crate) fn read_image(&self, dir: &Path, blob: &ObjectRef, limit: usize) -> Option<Vec<u8>> {
+    pub(crate) fn read_image(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        blob: &ObjectRef,
+        limit: usize,
+    ) -> Option<Vec<u8>> {
         if blob.length > limit as u64 {
             return None;
         }
         // Selected::read has just checked the live binding and source tip.
-        let bytes = Local::repository(self.policy.root()?, dir)?
+        let bytes = platform
+            .repository(self.policy.root()?, dir)?
             .get(&blob.key())
             .ok()?;
         (ObjectRef::seal(&bytes) == *blob).then_some(bytes)
     }
-    pub(crate) fn current(&self, dir: &Path) -> Option<()> {
-        if !self.policy.current(dir)
-            || offline::scope(dir, self.binding["project"]["syncId"].as_str()?)? != self.binding
+    pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
+        if !self.policy.current(platform, dir)
+            || offline::scope(platform, dir, self.binding["project"]["syncId"].as_str()?)?
+                != self.binding
         {
             return None;
         }
-        let store = Local::repository(self.policy.root()?, dir)?;
+        let store = platform.repository(self.policy.root()?, dir)?;
         if let Some((v, s)) = &self.peer {
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
@@ -111,12 +129,12 @@ impl Check<'_> {
         }
         Some(())
     }
-    pub(crate) fn verify_images(&self, dir: &Path) -> Option<()> {
-        self.current(dir)?;
+    pub(crate) fn verify_images(&self, platform: Platform, dir: &Path) -> Option<()> {
+        self.current(platform, dir)?;
         if self.images.is_empty() {
             return Some(());
         }
-        let store = Local::repository(self.policy.root()?, dir)?;
+        let store = platform.repository(self.policy.root()?, dir)?;
         let mut verified = BTreeSet::new();
         for (_, blob) in self.images.values() {
             if verified.insert((blob.sha256, blob.length))
@@ -127,33 +145,35 @@ impl Check<'_> {
         }
         Some(())
     }
-    pub(crate) fn before_receive(&self, dir: &Path, id: &str) -> Option<()> {
-        self.current(dir)?;
+    pub(crate) fn before_receive(&self, platform: Platform, dir: &Path, id: &str) -> Option<()> {
+        self.current(platform, dir)?;
         let plan = self.increments.get(id)?;
-        plan.unchanged(dir, self.policy.dataset())?;
-        let store = Local::repository(self.policy.root()?, dir)?;
-        let d = own(&store, &self.policy, dir, self.source)??;
+        plan.unchanged(platform, dir, self.policy.dataset())?;
+        let store = platform.repository(self.policy.root()?, dir)?;
+        let d = own(platform, &store, &self.policy, dir, self.source)??;
         let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
         let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
         (plan.receive && plan.row[2] == json!(v)).then_some(())
     }
     pub(crate) fn project<T: Native>(
         &self,
+        platform: Platform,
         dir: &Path,
         client: &T,
         p: &mut Project,
     ) -> Option<BTreeMap<String, String>> {
-        self.project_with_map(dir, client, p, &[])
+        self.project_with_map(platform, dir, client, p, &[])
     }
     fn project_with_map<T: Native>(
         &self,
+        platform: Platform,
         dir: &Path,
         client: &T,
         p: &mut Project,
         map: &[(&str, Option<&str>, &str)],
     ) -> Option<BTreeMap<String, String>> {
-        self.verify_images(dir)?;
-        let deps = restore::dependencies::Index::load(dir)?;
+        self.verify_images(platform, dir)?;
+        let deps = restore::dependencies::Index::load(platform, dir)?;
         let mut linked = BTreeMap::new();
         if !self.returned.is_empty() {
             let current = observed(p)?;
@@ -170,7 +190,7 @@ impl Check<'_> {
                 }
                 let inc = self.increments.get(&m.thread);
                 if let Some(i) = inc {
-                    i.unchanged(dir, self.policy.dataset())?;
+                    i.unchanged(platform, dir, self.policy.dataset())?;
                     i.prune(client, p)?;
                     if !i.receive && i.row[4].is_null() {
                         continue;
@@ -200,15 +220,20 @@ impl Check<'_> {
                     from_default: true,
                     map,
                     replica: restore::Replica {
-                        vault: None,
+                        connection: None,
                         root: self.policy.root()?,
                         snapshot: &v.snapshot,
                         thread: &m.thread,
                     },
                 };
                 let confirmed = if let Some(row) = self.named.get(&m.thread) {
-                    if increment::read_row(dir, self.policy.dataset(), row[0].as_str()?, &m.thread)?
-                        != *row
+                    if increment::read_row(
+                        platform,
+                        dir,
+                        self.policy.dataset(),
+                        row[0].as_str()?,
+                        &m.thread,
+                    )? != *row
                     {
                         return None;
                     }
@@ -217,13 +242,13 @@ impl Check<'_> {
                     None
                 };
                 let target = restore::chain::project_sync(
+                    platform,
                     &item,
                     client,
                     v,
                     p,
                     self.field_targets.get(&m.thread).map(String::as_str),
-                    inc.is_some(),
-                    confirmed,
+                    (inc.is_some(), confirmed),
                 )?;
                 if let Some(i) = inc {
                     if !i.receive && i.row[4][1] != target {
@@ -280,20 +305,22 @@ fn pause(reason: &str) -> Value {
 impl Sync<'_> {
     pub fn execute<T: Native>(
         &self,
+        platform: Platform,
         answers: &[(&str, &str)],
         connect: impl FnMut(bool) -> Option<T>,
     ) -> Option<Value> {
-        self.execute_selected(None, answers, connect)
+        self.execute_selected(platform, None, answers, connect)
     }
     pub fn execute_selected<T: Native>(
         &self,
+        platform: Platform,
         second: Option<&str>,
         answers: &[(&str, &str)],
         mut connect: impl FnMut(bool) -> Option<T>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
         let setup = dir.join("setup.json");
-        let initial = crate::local::checks::read_setup(&setup).ok()?;
+        let initial = (platform.files.read_setup)(&setup).ok()?;
         let mut record = false;
         let report = if let Some(other) = second {
             let sync = self.project?;
@@ -304,21 +331,24 @@ impl Sync<'_> {
             {
                 return None;
             }
-            let guard = lock(&dir).ok()?;
-            let policy = Policy::load(&dir)?;
+            let guard = (platform.files.lock)(&dir).ok()?;
+            let policy = Policy::load(platform, &dir)?;
             let root = policy.root()?;
-            if crate::local::overlap(root, self.source) || crate::local::overlap(&dir, self.source)
+            if (platform.files.overlap)(root, self.source)
+                || (platform.files.overlap)(&dir, self.source)
             {
                 return None;
             }
-            let repo = lock(root).ok()?;
-            let store = Local::repository(root, &dir)?;
+            let repo = (platform.files.lock)(root).ok()?;
+            let store = platform.repository(root, &dir)?;
             let selected = resolve(&policy, &store, self.from)?;
             let known = policy.discovered(&store)?;
             drop((guard, store, repo));
             let mut r = if selected.is_empty() {
                 let selection = formal::Selection {
-                    vault: self.vault.clone(),
+                    platform,
+                    log: self.log,
+                    connection: self.connection.clone(),
                     home: self.home,
                     source: self.source,
                     key: crate::setup::comparison_key,
@@ -335,7 +365,8 @@ impl Sync<'_> {
                 }
                 let device = selected.first()?.to_string();
                 let plan = restore::ProjectRestore {
-                    vault: self.vault.clone(),
+                    platform,
+                    connection: self.connection.clone(),
                     source_scope: None,
                     home: self.home,
                     host: self.source,
@@ -346,13 +377,15 @@ impl Sync<'_> {
                     project: None,
                     device: Some(&device),
                 };
-                plan.verify_move(&policy, &[sync, other], answers, || connect(false))?
+                plan.verify_move(platform, &policy, &[sync, other], answers, || {
+                    connect(false)
+                })?
             };
             describe_sources(&mut r["data"], &policy, &selected, Some(&known));
             r["data"]["baselineAdvanced"] = json!(false);
             Some(r)
         } else {
-            self.run_sync(answers, connect, &mut record)
+            self.run_sync(platform, answers, connect, &mut record)
         };
         if !record
             || answers
@@ -361,33 +394,40 @@ impl Sync<'_> {
         {
             return report;
         }
-        let Ok(_guard) = lock(&dir) else {
+        let Ok(_guard) = (platform.files.lock)(&dir) else {
             return crate::config::recent::warn(report);
         };
-        if crate::local::checks::read_setup(&setup).ok().as_ref() != Some(&initial) {
+        if (platform.files.read_setup)(&setup).ok().as_ref() != Some(&initial) {
             return crate::config::recent::warn(report);
         }
-        crate::config::recent::finish(&dir, crate::config::recent::Operation::Sync, report, || {
-            None
-        })
+        crate::config::recent::finish(
+            platform,
+            &dir,
+            crate::config::recent::Operation::Sync,
+            report,
+            || None,
+        )
     }
     fn run_sync<T: Native>(
         &self,
+        platform: Platform,
         answers: &[(&str, &str)],
         mut connect: impl FnMut(bool) -> Option<T>,
         record: &mut bool,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
-        let home = lock(self.home).ok()?;
-        let config = lock(&dir).ok()?;
-        let policy = Policy::load(&dir)?;
+        let home = (platform.files.lock)(self.home).ok()?;
+        let config = (platform.files.lock)(&dir).ok()?;
+        let policy = Policy::load(platform, &dir)?;
         let root = policy.root()?;
-        if crate::local::overlap(root, self.source) || crate::local::overlap(&dir, self.source) {
+        if (platform.files.overlap)(root, self.source)
+            || (platform.files.overlap)(&dir, self.source)
+        {
             return None;
         }
-        let repo = lock(root).ok()?;
-        let store = Local::repository(root, &dir)?;
-        let bindings = Settings::open(&dir.join("identity"), policy.dataset(), &[])
+        let repo = (platform.files.lock)(root).ok()?;
+        let store = platform.repository(root, &dir)?;
+        let bindings = Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
             .ok()?
             .bindings();
         let b = match self.project {
@@ -404,9 +444,9 @@ impl Sync<'_> {
         };
         let sync = b["syncId"].as_str()?;
         if let Some(bound) = self.binding {
-            bound.check(&dir, sync)?;
+            bound.check(platform, &dir, sync)?;
         }
-        let binding = offline::scope(&dir, sync)?;
+        let binding = offline::scope(platform, &dir, sync)?;
         let selected = resolve(&policy, &store, self.from)?;
         let known = policy.discovered(&store)?;
         let describe =
@@ -419,12 +459,12 @@ impl Sync<'_> {
         if selected.len() > 1 {
             return Some(pause("ambiguousSources"));
         }
-        let prior = own(&store, &policy, &dir, self.source)?;
+        let prior = own(platform, &store, &policy, &dir, self.source)?;
         let old = prior
             .as_ref()
             .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync));
         let mut client = connect(false)?;
-        let mut data = live(&client, &dir, self.source, &policy, b)?;
+        let mut data = live(platform, &client, &dir, self.source, &policy, b)?;
         let mut missing = BTreeSet::new();
         let mut published = None;
         if let Some(c) = old {
@@ -449,7 +489,7 @@ impl Sync<'_> {
             }
         }
         let mut images = ReusedImages::new();
-        let deps = restore::dependencies::Index::load(&dir)?;
+        let deps = restore::dependencies::Index::load(platform, &dir)?;
         let mut returned = BTreeMap::new();
         let mut prepared = BTreeMap::new();
         let mut named = BTreeMap::new();
@@ -516,8 +556,9 @@ impl Sync<'_> {
                 }
                 if seen.digest.is_none()
                     && restore::chain::sync_images(
+                        platform,
                         &restore::Replica {
-                            vault: self.vault.clone(),
+                            connection: self.connection.clone(),
                             root,
                             snapshot: &v.snapshot,
                             thread: &thread,
@@ -532,13 +573,14 @@ impl Sync<'_> {
                 let echo = || {
                     let (lv, prior) = published.as_ref()?;
                     let peer = s.members.iter().find(|m| m.thread == thread)?;
-                    let confirmed = increment::read_row(&dir, policy.dataset(), sync, &thread)
-                        .is_some_and(|row| {
-                            row[2] == json!(lv)
-                                && row[4].is_null()
-                                && confirmed_title(&row, prior, peer, &v)
-                        });
-                    returned_digest(&store, old?, peer, &s, prior, confirmed)
+                    let confirmed =
+                        increment::read_row(platform, &dir, policy.dataset(), sync, &thread)
+                            .is_some_and(|row| {
+                                row[2] == json!(lv)
+                                    && row[4].is_null()
+                                    && confirmed_title(&row, prior, peer, &v)
+                            });
+                    returned_digest(platform, &store, old?, peer, &s, prior, confirmed)
                 };
 
                 if let Some((lv, ls)) = &published {
@@ -553,18 +595,18 @@ impl Sync<'_> {
                             && native.is_none_or(|h| h.archived == Some(false))
                         {
                             if let Some(i) = Increment::plan(
+                                platform,
                                 &client,
                                 &dir,
                                 &store,
                                 (lv, ls),
                                 (&v, &s),
-                                &thread,
-                                &data,
+                                (&thread, &data),
                             ) {
                                 missing.remove(&thread);
                                 if i.receive
                                     && i.consumed.is_none()
-                                    && !restore::chain::prepared(&dir, &v, &thread)?
+                                    && !restore::chain::prepared(platform, &dir, &v, &thread)?
                                 {
                                     if i.recovery {
                                         return Some(pause("dependencyReview"));
@@ -608,8 +650,8 @@ impl Sync<'_> {
                         .as_ref()
                         .is_some_and(|(_, p)| p.members.iter().any(|m| m.thread == thread))
                     {
-                        let identity = Local::open(dir.join("identity")).ok()?;
-                        let name = baseline(&dir, policy.dataset(), sync, &thread)?;
+                        let identity = platform.open(dir.join("identity")).ok()?;
+                        let name = baseline(platform, &dir, policy.dataset(), sync, &thread)?;
                         if let Ok(head) = identity.read_ref(&name) {
                             let raw = identity.get(&head.object).ok()?;
                             let row: Value = decode(&raw).ok()?;
@@ -622,7 +664,14 @@ impl Sync<'_> {
                             if !row[4].is_null() {
                                 let (local_version, local_snapshot) = published.as_ref()?;
                                 if row[2] != json!(local_version) {
-                                    same_member(&store, old?, &row, local_version, local_snapshot)?;
+                                    same_member(
+                                        platform,
+                                        &store,
+                                        old?,
+                                        &row,
+                                        local_version,
+                                        local_snapshot,
+                                    )?;
                                 }
                                 let target = row[4][1].as_str()?;
                                 if data.threads.iter().any(|h| {
@@ -644,12 +693,14 @@ impl Sync<'_> {
                                     let snap =
                                         load(&store, &c.scope(policy.dataset(), id), &prev).ok()?;
                                     let previous = handoff_history(
+                                        platform,
                                         &store,
                                         &snap,
                                         incoming,
                                         named.contains_key(&thread),
                                     )?;
-                                    let latest = verified_history(&store, &s, &thread, None)?;
+                                    let latest =
+                                        verified_history(platform, &store, &s, &thread, None)?;
                                     if previous.native == latest.native
                                         && previous.inline == latest.inline
                                         && snap.project.roots == s.project.roots
@@ -667,8 +718,8 @@ impl Sync<'_> {
                     && self.recover_thread.is_none_or(|id| id == thread)
                     && echo().is_some()
                 {
-                    let identity = Local::open(dir.join("identity")).ok()?;
-                    let name = baseline(&dir, policy.dataset(), sync, &thread)?;
+                    let identity = platform.open(dir.join("identity")).ok()?;
+                    let name = baseline(platform, &dir, policy.dataset(), sync, &thread)?;
                     if matches!(identity.read_ref(&name), Err(Storage::Missing)) {
                         recover = Some(thread);
                     }
@@ -685,7 +736,7 @@ impl Sync<'_> {
         if !increments.is_empty() && recover.is_none() && old?.versions.len() > 1 {
             let (tip, local) = published.as_ref()?;
             let remote = &peer.as_ref()?.1;
-            let identity = Local::open(dir.join("identity")).ok()?;
+            let identity = platform.open(dir.join("identity")).ok()?;
             for m in &local.members {
                 let id = &m.thread;
                 if increments.contains_key(id)
@@ -693,7 +744,7 @@ impl Sync<'_> {
                 {
                     continue;
                 }
-                let name = baseline(&dir, policy.dataset(), sync, id)?;
+                let name = baseline(platform, &dir, policy.dataset(), sync, id)?;
                 match identity.read_ref(&name) {
                     Ok(_) => continue,
                     Err(Storage::Missing) => (),
@@ -783,7 +834,7 @@ impl Sync<'_> {
             b,
             peer.as_ref().map(|p| &p.0),
             tip,
-            fingerprint(self.source).ok()?
+            (platform.files.fingerprint)(self.source).ok()?
         ]);
         let mut check = Check {
             deferred,
@@ -802,7 +853,7 @@ impl Sync<'_> {
             pin,
         };
         if (!receive.is_empty() || data.threads.is_empty())
-            && settled(&dir, &policy, &store, prior.as_ref()).is_none()
+            && settled(platform, self.log, &dir, &policy, &store, prior.as_ref()).is_none()
         {
             return Some(pause("verifyCurrentBatch"));
         }
@@ -810,6 +861,7 @@ impl Sync<'_> {
         let observe = || {
             if let (Some(&source), Some((v, s))) = (selected.first(), &check.peer) {
                 let _ = crate::config::recent::observe(
+                    platform,
                     &dir,
                     source,
                     &s.sync_id,
@@ -863,14 +915,14 @@ impl Sync<'_> {
         {
             return Some(pause("noCommonVersion"));
         }
-        let Some(links) = check.project_with_map(&dir, &client, &mut data, &map) else {
+        let Some(links) = check.project_with_map(platform, &dir, &client, &mut data, &map) else {
             return Some(pause("dependencyReview"));
         };
         client.close();
         let fields = if recovering || self.recover_thread.is_some() {
             BTreeMap::new()
         } else if let Some(fields) =
-            check.archive_fields(&dir, sync, &data, &links, published.as_ref())
+            check.archive_fields(platform, &dir, sync, &data, &links, published.as_ref())
         {
             fields
         } else {
@@ -888,7 +940,7 @@ impl Sync<'_> {
                 answers,
                 record,
             }
-            .archive(change, &map, connect);
+            .archive(platform, change, &map, connect);
         }
         if !check.field_targets.is_empty() {
             return Some(pause("noCommonVersion"));
@@ -907,7 +959,8 @@ impl Sync<'_> {
                 threads: &receive.iter().map(String::as_str).collect::<Vec<_>>(),
             };
             let request = restore::ProjectRestore {
-                vault: self.vault.clone(),
+                platform,
+                connection: self.connection.clone(),
                 home: self.home,
                 host: self.source,
                 root,
@@ -954,7 +1007,7 @@ impl Sync<'_> {
                 answers,
                 record,
             };
-            match update.titles(&store, &mut connect)? {
+            match update.titles(platform, &store, &mut connect)? {
                 Ok(t) => t,
                 Err(report) => return Some(report),
             }
@@ -962,7 +1015,9 @@ impl Sync<'_> {
             BTreeMap::new()
         };
         let selection = formal::Selection {
-            vault: self.vault.clone(),
+            platform,
+            log: self.log,
+            connection: self.connection.clone(),
             home: self.home,
             source: self.source,
             key: crate::setup::comparison_key,
@@ -970,32 +1025,26 @@ impl Sync<'_> {
         };
         let mut pending = BTreeSet::new();
         let repair = if recovering {
-            if !answers.is_empty() || settled(&dir, &policy, &store, prior.as_ref()).is_none() {
+            if !answers.is_empty()
+                || settled(platform, self.log, &dir, &policy, &store, prior.as_ref()).is_none()
+            {
                 return Some(pause("verifyCurrentBatch"));
             }
             let (v, local) = published.as_ref()?;
             // Deferred projection also contains newly repaired members. Only
             // count work left beyond the publication we are repairing.
             pending.extend(missing.iter().cloned());
-            fn fields(info: &ThreadInfo) -> Option<(bool, Option<&str>, Option<&str>)> {
-                Some((info.archived?, info.name.as_deref(), info.title.as_deref()))
-            }
+            use fields::PublishedFields;
             let published_members = local
                 .members
                 .iter()
-                .map(|m| {
-                    Some((
-                        m.thread.as_str(),
-                        (m.info.turns.as_ref()?.len(), fields(&m.info)?),
-                    ))
-                })
+                .map(|m| Some((m.thread.as_str(), PublishedFields::from_info(&m.info)?)))
                 .collect::<Option<BTreeMap<_, _>>>()?;
             for m in &check.peer.as_ref()?.1.members {
-                let count = m.info.turns.as_ref()?.len();
-                let remote = fields(&m.info)?;
+                let remote = PublishedFields::from_info(&m.info)?;
                 if published_members
                     .get(m.thread.as_str())
-                    .is_none_or(|&(n, metadata)| count > n || remote != metadata)
+                    .is_none_or(|p| !p.covers(&remote))
                 {
                     pending.insert(m.thread.clone());
                 }
@@ -1003,7 +1052,7 @@ impl Sync<'_> {
             for h in &data.threads {
                 let id = h.metadata["id"].as_str()?;
                 let info = thread_info(h).ok()?;
-                if published_members.get(id) != Some(&(h.turns.len(), fields(&info)?)) {
+                if published_members.get(id) != Some(&PublishedFields::from_info(&info)?) {
                     pending.insert(id.to_owned());
                 }
             }
@@ -1037,7 +1086,7 @@ impl Sync<'_> {
             missing,
             data,
         }
-        .verify(self, &check, b, report, connect)
+        .verify(platform, self, &check, b, report, connect)
     }
 }
 
@@ -1053,6 +1102,7 @@ fn confirmed_title(row: &Value, local: &Snapshot, peer: &Member, version: &Versi
 // Only the checked name may differ from the handoff. Preserve every other
 // field and compare both original and inline renditions as before.
 fn handoff_history(
+    platform: Platform,
     store: &Local,
     snap: &Snapshot,
     peer: &Member,
@@ -1067,10 +1117,11 @@ fn handoff_history(
     if confirmed {
         info.name = peer.info.name.clone();
     }
-    verified_history(store, snap, &peer.thread, Some(&info))
+    verified_history(platform, store, snap, &peer.thread, Some(&info))
 }
 // A peer may have republished our exact original alongside its own sessions.
 fn returned_digest(
+    platform: Platform,
     store: &Local,
     catalog: &Catalog,
     peer: &Member,
@@ -1099,8 +1150,8 @@ fn returned_digest(
         }
     }
 
-    let echoed = verified_history(store, remote, thread, Some(&info))?;
-    let local = verified_history(store, prior, thread, None)?;
+    let echoed = verified_history(platform, store, remote, thread, Some(&info))?;
+    let local = verified_history(platform, store, prior, thread, None)?;
     if !echoed.images.is_empty() || local.inline != echoed.inline {
         return None;
     }
@@ -1110,7 +1161,7 @@ fn returned_digest(
         version,
     )
     .ok()?;
-    let source = handoff_history(store, &original, peer, confirmed)?;
+    let source = handoff_history(platform, store, &original, peer, confirmed)?;
     (source.native == local.native && source.inline == local.inline).then_some(local)
 }
 
@@ -1124,6 +1175,7 @@ struct VerifiedHistory {
 // Compare the same rendition that restore prepends. A local locator is only
 // an occurrence identifier. It must never be opened as a new upload.
 fn verified_history(
+    platform: Platform,
     store: &Local,
     snap: &Snapshot,
     thread: &str,
@@ -1153,8 +1205,8 @@ fn verified_history(
             if expected.missing || pos.thread != thread {
                 return None;
             }
-            let bytes = crate::media::read(store, record, slot, grant).ok()?;
-            let url = crate::media_restore::convert(&bytes, false).ok()?;
+            let bytes = crate::media::read(platform, store, record, slot, grant).ok()?;
+            let url = crate::media_restore::convert(platform, &bytes, false).ok()?;
             match pos.kind {
                 crate::assets::Kind::LocalImage => {
                     let name = record.event["item"].pointer(&pos.pointer)?.as_str()?;
@@ -1184,8 +1236,8 @@ fn verified_history(
     })
 }
 
-fn baseline(dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
-    let key = crate::identity::Device::open(Local::open(dir.join("identity")).ok()?)
+fn baseline(platform: Platform, dir: &Path, dataset: &str, sync: &str, id: &str) -> Option<String> {
+    let key = crate::identity::Device::open(platform.open(dir.join("identity")).ok()?)
         .ok()?
         .namespace(dataset)
         .ok()?
@@ -1208,6 +1260,7 @@ impl Plan<'_> {
         p: &mut Project,
         versions: &mut BTreeMap<String, Vec<Seen>>,
     ) -> Option<BTreeSet<String>> {
+        let platform = self.platform;
         let mut mapped = BTreeSet::new();
         let Some(c) = self
             .branches
@@ -1216,7 +1269,7 @@ impl Plan<'_> {
         else {
             return Some(mapped);
         };
-        let identity = Local::open(dir.join("identity")).ok()?;
+        let identity = platform.open(dir.join("identity")).ok()?;
         let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
         for (id, owner) in &self.prior {
             if owner != sync
@@ -1228,7 +1281,7 @@ impl Plan<'_> {
             {
                 continue;
             }
-            let name = baseline(dir, self.policy.dataset(), sync, id)?;
+            let name = baseline(platform, dir, self.policy.dataset(), sync, id)?;
             let head = match identity.read_ref(&name) {
                 Err(Storage::Missing) => continue,
                 r => r.ok()?,
@@ -1262,7 +1315,7 @@ impl Plan<'_> {
                 from_default: true,
                 map: &[],
                 replica: restore::Replica {
-                    vault: None,
+                    connection: None,
                     root: self.policy.root()?,
                     snapshot: &peer.snapshot,
                     thread: id,
@@ -1271,7 +1324,7 @@ impl Plan<'_> {
             if p.threads.iter().any(|h| h.metadata["id"] == *id) {
                 return None;
             }
-            let target = restore::chain::project_member(&item, client, &peer, p, None)?;
+            let target = restore::chain::project_member(platform, &item, client, &peer, p, None)?;
             if row[4][1] != target {
                 return None;
             }
@@ -1304,7 +1357,9 @@ impl Plan<'_> {
                     let Some(seen) = versions.get_mut(&member.thread) else {
                         continue;
                     };
-                    if returned_digest(self.store, c, member, &remote, &prior, false).is_some() {
+                    if returned_digest(platform, self.store, c, member, &remote, &prior, false)
+                        .is_some()
+                    {
                         // Preview compares the original rendition with the peer's actual archive flag.
                         let original = prior.members.iter().find(|m| m.thread == member.thread)?;
                         let mut info = original.info.clone();
@@ -1372,6 +1427,7 @@ fn archive_only(before: &Project, after: &Project, id: &str, value: bool) -> boo
 // Backup includes project coverage in the business tag. A sibling addition
 // can change that tag without changing this thread. Verify the entire span.
 fn same_member(
+    platform: Platform,
     store: &Local,
     c: &Catalog,
     row: &Value,
@@ -1383,7 +1439,7 @@ fn same_member(
     let from = c.versions.iter().position(|prev| row[2] == json!(prev))?;
     let to = c.versions.iter().position(|last| last == v)?;
     let scope = c.scope(&v.dataset, v.device.parse().ok()?);
-    let latest = verified_history(store, s, id, None)?;
+    let latest = verified_history(platform, store, s, id, None)?;
     // A field-only save pins the last local publication checked before the
     // native write. Its prefix was verified on that write. Every later backup
     // must carry the confirmed value, including all intermediate versions.
@@ -1408,7 +1464,7 @@ fn same_member(
         if checked.is_none_or(|at| from + index > at) && old.info.archived != member.info.archived {
             return None;
         }
-        let history = verified_history(store, &snap, id, None)?;
+        let history = verified_history(platform, store, &snap, id, None)?;
         if snap.skipped != 0
             || snap.project.archived == Some(true)
             || (row[2] == json!(previous) && row[3] != json!(old.business))
@@ -1433,6 +1489,7 @@ impl Field {
     // Advance just the verified field. Local history may still await coordination.
     fn save(
         &self,
+        platform: Platform,
         dir: &Path,
         dataset: &str,
         sync: &str,
@@ -1444,6 +1501,7 @@ impl Field {
             return None;
         }
         save_field(
+            platform,
             dir,
             dataset,
             prior,
@@ -1454,6 +1512,7 @@ impl Field {
     }
 }
 fn save_field(
+    platform: Platform,
     dir: &Path,
     dataset: &str,
     mut row: Value,
@@ -1461,8 +1520,8 @@ fn save_field(
     mut checkpoint: Value,
     checked: Option<&VersionRef>,
 ) -> Option<()> {
-    let mut identity = Local::open(dir.join("identity")).ok()?;
-    let name = baseline(dir, dataset, row[0].as_str()?, row[1].as_str()?)?;
+    let mut identity = platform.open(dir.join("identity")).ok()?;
+    let name = baseline(platform, dir, dataset, row[0].as_str()?, row[1].as_str()?)?;
     let head = identity.read_ref(&name).ok()?;
     let previous = ObjectRef::seal(&bytes(&row).ok()?);
     if previous.key() != head.object {
@@ -1491,6 +1550,7 @@ fn save_field(
 impl Check<'_> {
     fn intervening_archive(
         &self,
+        platform: Platform,
         dir: &Path,
         id: &str,
         sent: bool,
@@ -1502,7 +1562,7 @@ impl Check<'_> {
             return Some(false);
         }
         let device = version.device.parse().ok()?;
-        let store = Local::repository(self.policy.root()?, dir)?;
+        let store = platform.repository(self.policy.root()?, dir)?;
         let d = branch(&store, &self.policy, device)?;
         let [catalog] = d.projects.as_slice() else {
             return None;
@@ -1528,8 +1588,8 @@ impl Check<'_> {
                 return None;
             }
             if entry.original.is_some() && entry.info.archived == Some(sent) {
-                let middle = verified_history(&store, &s, id, None)?;
-                let last = verified_history(&store, peer, id, None)?;
+                let middle = verified_history(platform, &store, &s, id, None)?;
+                let last = verified_history(platform, &store, peer, id, None)?;
                 if middle.native != last.native || middle.inline != last.inline {
                     return None;
                 }
@@ -1540,6 +1600,7 @@ impl Check<'_> {
     }
     fn archive_fields(
         &self,
+        platform: Platform,
         dir: &Path,
         sync: &str,
         data: &Project,
@@ -1550,7 +1611,7 @@ impl Check<'_> {
         let Some((version, peer)) = &self.peer else {
             return Some(fields);
         };
-        let identity = Local::open(dir.join("identity")).ok()?;
+        let identity = platform.open(dir.join("identity")).ok()?;
         for m in &peer.members {
             let id = &m.thread;
             // Pending imports have no common field. Their independent consent
@@ -1569,7 +1630,7 @@ impl Check<'_> {
                 .iter()
                 .find(|h| h.metadata["id"] == *id)?
                 .archived?;
-            let name = baseline(dir, self.policy.dataset(), sync, id)?;
+            let name = baseline(platform, dir, self.policy.dataset(), sync, id)?;
             let mut base = None;
             let mut prior = None;
             match identity.read_ref(&name) {
@@ -1587,10 +1648,10 @@ impl Check<'_> {
                             return None;
                         }
                         if row[2] != json!(v) {
-                            let store = Local::repository(self.policy.root()?, dir)?;
-                            let d = own(&store, &self.policy, dir, self.source)??;
+                            let store = platform.repository(self.policy.root()?, dir)?;
+                            let d = own(platform, &store, &self.policy, dir, self.source)??;
                             let c = d.projects.iter().find(|c| c.sync_id == sync)?;
-                            same_member(&store, c, &row, v, s)?;
+                            same_member(platform, &store, c, &row, v, s)?;
                         } else if row[3]
                             != json!(s.members.iter().find(|m| m.thread == *id)?.business)
                         {
@@ -1609,7 +1670,7 @@ impl Check<'_> {
                         base = Some(common);
                         if local != remote
                             && !row[5][2].is_null()
-                            && self.intervening_archive(dir, id, !common, &row[5][2])?
+                            && self.intervening_archive(platform, dir, id, !common, &row[5][2])?
                         {
                             base = Some(!common);
                         }

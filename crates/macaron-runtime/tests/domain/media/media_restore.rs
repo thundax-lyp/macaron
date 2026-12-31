@@ -108,7 +108,14 @@ fn fork_revert_and_move_again() {
     let (store, history, slots) = sample(&bytes);
     let mut host = Host::default();
     for n in [2, 1, 2, 3, 3] {
-        restore(&store, &history[..n], &slots, Stage(&mut host, vec![], 0)).unwrap();
+        restore(
+            macaron_adapters::PLATFORM,
+            &store,
+            &history[..n],
+            &slots,
+            Stage(&mut host, vec![], 0),
+        )
+        .unwrap();
         assert_eq!(host.live.len(), n);
         for (batch, turn) in host.live.iter().zip(&history) {
             assert_eq!(batch.thread, turn.thread);
@@ -134,7 +141,7 @@ fn fork_revert_and_move_again() {
 #[test]
 fn preflight_and_reopen_protect_existing_destination() {
     let (store, history, slots) = sample(&png(2));
-    let original = prepare(&store, &history[..1], &slots).unwrap();
+    let original = prepare(macaron_adapters::PLATFORM, &store, &history[..1], &slots).unwrap();
     let mut host = Host {
         live: original.clone(),
         ..Host::default()
@@ -147,7 +154,13 @@ fn preflight_and_reopen_protect_existing_destination() {
             _ => Error::Readback,
         };
         assert_eq!(
-            restore(&store, &history, &slots, Stage(&mut host, vec![], fault)),
+            restore(
+                macaron_adapters::PLATFORM,
+                &store,
+                &history,
+                &slots,
+                Stage(&mut host, vec![], fault)
+            ),
             Err(expected)
         );
         assert!(host.live == original);
@@ -177,7 +190,14 @@ fn archive_errors_never_inject_or_create_placeholders() {
         }
         let before = store.object_count().unwrap();
         let mut host = Host::default();
-        let err = restore(&store, &history, &slots, Stage(&mut host, vec![], 0)).unwrap_err();
+        let err = restore(
+            macaron_adapters::PLATFORM,
+            &store,
+            &history,
+            &slots,
+            Stage(&mut host, vec![], 0),
+        )
+        .unwrap_err();
         assert!(!format!("{err:?}").contains("private-item"));
         assert_eq!(host.writes, 0);
         assert!(host.live.is_empty());
@@ -190,9 +210,15 @@ fn uncertain_ack_is_not_replayed() {
     let (store, history, slots) = sample(&png(2));
     let mut host = Host::default();
     assert_eq!(
-        restore(&store, &history, &slots, Stage(&mut host, vec![], 9)),
+        restore(
+            macaron_adapters::PLATFORM,
+            &store,
+            &history,
+            &slots,
+            Stage(&mut host, vec![], 9)
+        ),
         Err(Error::PublishUnknown)
     );
     assert_eq!(host.writes, 1);
-    assert!(host.live == prepare(&store, &history, &slots).unwrap());
+    assert!(host.live == prepare(macaron_adapters::PLATFORM, &store, &history, &slots).unwrap());
 }

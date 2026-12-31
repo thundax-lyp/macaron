@@ -1,29 +1,30 @@
 use super::*;
-use crate::local::overlap;
+use macaron_core::storage::local::Platform;
 
-fn checked(path: &Path) -> Option<()> {
-    private(path).ok()?;
+fn checked(platform: Platform, path: &Path) -> Option<()> {
+    (platform.files.private)(path).ok()?;
     #[cfg(unix)]
-    no_extended_acl(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?)).ok()?;
+    (platform.files.no_extended_acl)(std::os::fd::AsRawFd::as_raw_fd(&File::open(path).ok()?))
+        .ok()?;
     Some(())
 }
 
 // Both stores are flat. Count each physical address once, never walk references.
-fn measure(path: &Path, expected_id: Option<[u64; 2]>) -> Option<u64> {
-    checked(path)?;
-    let id = directory_id(path).ok()?;
+fn measure(platform: Platform, path: &Path, expected_id: Option<[u64; 2]>) -> Option<u64> {
+    checked(platform, path)?;
+    let id = (platform.files.directory_id)(path).ok()?;
     if expected_id.is_some_and(|expected| expected != id) {
         return None;
     }
-    let stamp = fingerprint(path).ok()?;
-    let files = inventory(path)?;
-    if files != inventory(path)?
-        || fingerprint(path).ok()? != stamp
-        || directory_id(path).ok()? != id
+    let stamp = (platform.files.fingerprint)(path).ok()?;
+    let files = inventory(platform, path)?;
+    if files != inventory(platform, path)?
+        || (platform.files.fingerprint)(path).ok()? != stamp
+        || (platform.files.directory_id)(path).ok()? != id
     {
         return None;
     }
-    checked(path)?;
+    checked(platform, path)?;
     files
         .values()
         .try_fold(0u64, |n, (len, _)| n.checked_add(*len))
@@ -33,12 +34,12 @@ type Inventory = std::collections::BTreeMap<std::ffi::OsString, (u64, SystemTime
 
 // Avoid contending with sync's nonblocking writer locks. Do not return a
 // partial total if publication changes the visible set between observations.
-fn inventory(path: &Path) -> Option<Inventory> {
+fn inventory(platform: Platform, path: &Path) -> Option<Inventory> {
     let mut files = Inventory::new();
     for entry in fs::read_dir(path).ok()? {
         let entry = entry.ok()?;
         let file = entry.path();
-        ensure_file(&file).ok()?;
+        (platform.files.ensure_file)(&file).ok()?;
         let meta = file.symlink_metadata().ok()?;
         if !meta.is_file() {
             return None;
@@ -63,22 +64,25 @@ fn usage(scope: &str, bytes: Option<u64>, kind: &str, limits: &str) -> Value {
 }
 
 /// Only the native launcher supplies paths. No project or history content is returned.
-pub fn capacity(home: &Path, source: &Path, target: &Path) -> Option<Value> {
+pub fn capacity(platform: Platform, home: &Path, source: &Path, target: &Path) -> Option<Value> {
     let dir = home.join(".macaron");
-    if overlap(source, &dir) || overlap(target, &dir) || overlap(source, target) {
+    if (platform.files.overlap)(source, &dir)
+        || (platform.files.overlap)(target, &dir)
+        || (platform.files.overlap)(source, target)
+    {
         return None;
     }
     let config = || {
-        checked(home)?;
-        checked(&dir)?;
-        if !absent(&dir.join("local.json")).ok()? {
+        checked(platform, home)?;
+        checked(platform, &dir)?;
+        if !(platform.files.absent)(&dir.join("local.json")).ok()? {
             return None;
         }
-        let c = read_setup(&dir.join("setup.json")).ok()?;
+        let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let identity = dir.join("identity");
-        checked(&identity)?;
-        ensure_files(&identity).ok()?;
-        let device = Device::open(Local::open(&identity).ok()?)
+        checked(platform, &identity)?;
+        (platform.files.ensure_files)(&identity).ok()?;
+        let device = Device::open(platform.open(&identity).ok()?)
             .ok()?
             .source()
             .id();
@@ -89,17 +93,22 @@ pub fn capacity(home: &Path, source: &Path, target: &Path) -> Option<Value> {
         {
             return None;
         }
-        Some((c, id, fingerprint(&dir).ok()?, fingerprint(&identity).ok()?))
+        Some((
+            c,
+            id,
+            (platform.files.fingerprint)(&dir).ok()?,
+            (platform.files.fingerprint)(&identity).ok()?,
+        ))
     };
     let initial = config()?;
     let (ref c, id, ..) = initial;
     let archive = state_path(&dir, c, "received")?;
-    let local = match absent(&archive) {
+    let local = match (platform.files.absent)(&archive) {
         Ok(true) => Some(0),
-        Ok(false) => measure(&archive, None),
+        Ok(false) => measure(platform, &archive, None),
         Err(_) => None,
     };
-    let repo = measure(target, Some(id));
+    let repo = measure(platform, target, Some(id));
     if config()? != initial {
         return None;
     }

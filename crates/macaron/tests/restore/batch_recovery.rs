@@ -26,7 +26,9 @@ fn default_batch_replay() {
         a.run(&["backup", "--confirm", "invalid=mask"], 1);
         assert!(state == macaron_state(dir.clone(), false));
         let result = Selection {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             home: &a.home,
             source: &a.host,
             key: macaron_runtime::setup::comparison_key,

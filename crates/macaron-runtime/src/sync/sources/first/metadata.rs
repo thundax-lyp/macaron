@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) struct Update<'a, 's> {
     pub check: &'a mut Check<'s>,
     pub dir: &'a Path,
@@ -13,6 +14,7 @@ pub(super) struct Update<'a, 's> {
 impl Update<'_, '_> {
     pub(super) fn archive<T: Native>(
         self,
+        platform: Platform,
         (id, field): (&String, &Field),
         map: &[(&str, Option<&str>, &str)],
         mut connect: impl FnMut(bool) -> Option<T>,
@@ -37,8 +39,9 @@ impl Update<'_, '_> {
             ("unarchive", "解档")
         };
         let key = crate::setup::comparison_key(
+            platform,
             dir,
-            crate::local::effective_uid(),
+            (platform.files.effective_uid)(),
             false,
             &policy.scope["setup"],
         )?;
@@ -55,7 +58,7 @@ impl Update<'_, '_> {
                 &field.checkpoint,
                 &field.prior,
                 published.as_ref().map(|p| &p.0),
-                restore::epoch(dir, "sync-archive")?,
+                restore::epoch(platform, dir, "sync-archive")?,
             ))
             .ok()?,
         )
@@ -63,7 +66,7 @@ impl Update<'_, '_> {
         .concat();
         if answers != [(token.as_str(), action)] {
             if matches!(answers,[(given,"cancel")] if *given==token) {
-                restore::advance(dir, "sync-archive")?;
+                restore::advance(platform, dir, "sync-archive")?;
                 return Some(pause("archiveCancelled"));
             }
             if !answers.is_empty() {
@@ -73,13 +76,15 @@ impl Update<'_, '_> {
             r["confirmations"] = json!([{"id":token,"subject":id,"question":format!("是否{label}本机原生会话 {target}？"),"options":[{"value":action,"label":label},{"value":"cancel","label":"取消"}]}]);
             return Some(r);
         }
-        restore::advance(dir, "sync-archive")?;
+        restore::advance(platform, dir, "sync-archive")?;
         let mut writer = connect(true)?;
-        let mut fresh = live(&writer, dir, check.source, policy, b)?;
-        if check.project_with_map(dir, &writer, &mut fresh, map)? != *links || fresh != *data {
+        let mut fresh = live(platform, &writer, dir, check.source, policy, b)?;
+        if check.project_with_map(platform, dir, &writer, &mut fresh, map)? != *links
+            || fresh != *data
+        {
             return Some(pause("archiveChanged"));
         }
-        check.current(dir)?;
+        check.current(platform, dir)?;
         *record = true;
         let receipt = writer.set_archived(target, field.remote);
         writer.close();
@@ -87,20 +92,27 @@ impl Update<'_, '_> {
             return Some(pause("archiveReceiptUnknown"));
         }
         let mut reader = connect(false)?;
-        let mut after = live(&reader, dir, check.source, policy, b)?;
+        let mut after = live(platform, &reader, dir, check.source, policy, b)?;
         if check.returned.contains_key(id) {
             check
                 .returned
                 .insert(id.clone(), *observed(&after)?.get(id)?);
         }
-        if check.project_with_map(dir, &reader, &mut after, map)? != *links
+        if check.project_with_map(platform, dir, &reader, &mut after, map)? != *links
             || !archive_only(data, &after, id, field.remote)
         {
             return Some(pause("archiveVerificationFailed"));
         }
         reader.close();
-        check.current(dir)?;
-        field.save(dir, policy.dataset(), sync, id, &published.as_ref()?.0)?;
+        check.current(platform, dir)?;
+        field.save(
+            platform,
+            dir,
+            policy.dataset(),
+            sync,
+            id,
+            &published.as_ref()?.0,
+        )?;
         let mut r = pause("archiveVerified");
         r["data"]["archiveBaselineAdvanced"] = json!(true);
         r["error"] = json!("已核实本机归档状态，请重新运行同步核对发布。");
@@ -112,6 +124,7 @@ impl Update<'_, '_> {
 
     pub(super) fn titles<T: Native>(
         self,
+        platform: Platform,
         store: &Local,
         connect: &mut impl FnMut(bool) -> Option<T>,
     ) -> Option<std::result::Result<BTreeMap<String, Value>, Value>> {
@@ -197,17 +210,19 @@ impl Update<'_, '_> {
             }
             let verified = receipt(chosen);
             let mut writer = connect(true)?;
-            let mut fresh = live(&writer, dir, check.source, policy, b)?;
+            let mut fresh = live(platform, &writer, dir, check.source, policy, b)?;
             let listed = fresh
                 .threads
                 .iter()
                 .find(|h| h.metadata["id"] == *target)
                 .map(|h| h.metadata.clone());
-            if check.project(dir, &writer, &mut fresh).as_ref() != Some(links) || fresh != *data {
+            if check.project(platform, dir, &writer, &mut fresh).as_ref() != Some(links)
+                || fresh != *data
+            {
                 return Some(Err(pause("titleChanged")));
             }
-            check.current(dir)?;
-            plan.unchanged(dir, policy.dataset())?;
+            check.current(platform, dir)?;
+            plan.unchanged(platform, dir, policy.dataset())?;
             let native = b["nativeProject"].as_str()?;
             let mut before = writer
                 .history(
@@ -233,7 +248,7 @@ impl Update<'_, '_> {
                 return Some(Err(pause("titleReceiptUnknown")));
             }
             let mut reader = connect(false)?;
-            let mut live_after = live(&reader, dir, check.source, policy, b)?;
+            let mut live_after = live(platform, &reader, dir, check.source, policy, b)?;
             before.metadata["name"] = json!(name);
             let key = id.clone();
             let prior = plan.row.clone();
@@ -245,19 +260,30 @@ impl Update<'_, '_> {
                 .iter_mut()
                 .find(|h| h.metadata["id"] == key)?
                 .metadata["name"] = json!(name);
-            if check.project(dir, &reader, &mut live_after).as_ref() != Some(links)
+            if check
+                .project(platform, dir, &reader, &mut live_after)
+                .as_ref()
+                != Some(links)
                 || observed(&live_after)? != observed(data)?
             {
                 return Some(Err(pause("titleVerificationFailed")));
             }
             reader.close();
-            check.current(dir)?;
+            check.current(platform, dir)?;
             let mut r = pause("titleVerified");
             if apply {
-                save_field(dir, policy.dataset(), prior, 8, titles.remove(&key)?, None)?;
+                save_field(
+                    platform,
+                    dir,
+                    policy.dataset(),
+                    prior,
+                    8,
+                    titles.remove(&key)?,
+                    None,
+                )?;
                 r["data"]["titleBaselineAdvanced"] = json!(true);
             } else {
-                save_field(dir, policy.dataset(), prior, 9, verified, None)?;
+                save_field(platform, dir, policy.dataset(), prior, 9, verified, None)?;
             }
             r["error"] = json!("已核实本机标题，请重新运行同步核对发布。");
             r["data"]["next"] = json!("sync");

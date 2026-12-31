@@ -6,13 +6,10 @@ use crate::{
     storage::{Key, ObjectStore},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use image::{ImageError, ImageFormat, ImageReader, Limits};
+use macaron_core::storage::local::Platform;
 
 use serde_json::Value;
-use std::{
-    collections::{HashMap, HashSet},
-    io::Cursor,
-};
+use std::collections::{HashMap, HashSet};
 
 pub use macaron_core::assets::*;
 fn unpack(data: &str) -> Result<Vec<u8>, Gap> {
@@ -31,32 +28,8 @@ fn bounded(bytes: Vec<u8>) -> Result<Vec<u8>, Gap> {
     }
 }
 
-fn check_image(bytes: &[u8], mime: Option<&str>) -> Result<(), Gap> {
-    let format = image::guess_format(bytes).map_err(|_| Gap::Unsupported)?;
-    if !matches!(
-        format,
-        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
-    ) {
-        return Err(Gap::Unsupported);
-    }
-    if mime.is_some_and(|m| !m.eq_ignore_ascii_case(format.to_mime_type())) {
-        return Err(Gap::Corrupt);
-    }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    reader.decode().map_err(|e| match e {
-        ImageError::Limits(_) => Gap::TooLarge,
-        ImageError::Unsupported(_) => Gap::Unsupported,
-        _ => Gap::Corrupt,
-    })?;
-    Ok(())
-}
-
 fn payload(
+    platform: Platform,
     pos: &Position,
     value: &Value,
     declared: Option<&str>,
@@ -98,7 +71,7 @@ fn payload(
             }
         }
     };
-    check_image(&bytes, mime)?;
+    platform.images.check(&bytes, mime)?;
     Ok(bytes)
 }
 
@@ -253,11 +226,12 @@ fn candidates(history: &History) -> Result<Vec<Candidate<'_>>, Gap> {
 /// Structural ambiguity rejects the history before any I/O. Independent
 /// resource failures stay attached to their record. Never retry a lost write.
 pub fn collect(
+    platform: Platform,
     history: &History,
     uploads: &mut dyn Uploads,
     store: &mut dyn ObjectStore,
 ) -> Result<Vec<Slot>, Gap> {
-    Writes::new(store).collect(history, uploads)
+    Writes::new(store).collect(platform, history, uploads)
 }
 
 pub(crate) struct Writes<'a> {
@@ -285,6 +259,7 @@ impl<'a> Writes<'a> {
     }
     pub(crate) fn collect(
         &mut self,
+        platform: Platform,
         history: &History,
         uploads: &mut dyn Uploads,
     ) -> Result<Vec<Slot>, Gap> {
@@ -296,7 +271,7 @@ impl<'a> Writes<'a> {
         } in candidates(history)?
         {
             let result = value.and_then(|v| {
-                let bytes = payload(&position, v, mime.as_deref(), uploads)?;
+                let bytes = payload(platform, &position, v, mime.as_deref(), uploads)?;
                 let location = serde_json::to_string(&position).map_err(|_| Gap::UnknownSource)?;
                 self.save(location, &bytes)
             });

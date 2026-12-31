@@ -3,7 +3,6 @@ use macaron_runtime::{
     backup,
     capture::{History, Project, Verification, SOURCES},
     identity::Device,
-    local::Local,
     review::Decision,
 };
 
@@ -20,7 +19,9 @@ use std::time::Duration;
 fn wire(m: &Machine, root: &Path, projects: &[String], multi: bool) -> Wire {
     let local = Host {
         host: macaron_app_server::in_process::Host {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             connect: macaron_adapters::provider::connect,
             diagnose: macaron_adapters::provider::diagnose,
         },
@@ -116,7 +117,8 @@ fn archived_sources() {
     drop(bh);
     b.configure(&a.store);
     let dir = b.home.join(".macaron");
-    let policy = macaron_runtime::sync::sources::Policy::load(&dir).unwrap();
+    let policy =
+        macaron_runtime::sync::sources::Policy::load(macaron_adapters::PLATFORM, &dir).unwrap();
     // Explicit fixture bindings via the production Core, no Restore or native writes.
     for (sync, native, local, origin) in
         [(&x, &bp, &b.root, &a.root), (&y, &bp2, &second_path, &path)]
@@ -126,17 +128,22 @@ fn archived_sources() {
             name: "fixture".into(),
             target: local.clone(),
         }];
-        Settings::open(&dir.join("identity"), policy.dataset(), &grants)
-            .unwrap()
-            .confirm(
-                Root {
-                    sync_id: sync,
-                    source: uuid.parse().unwrap(),
-                    path: origin.to_str().unwrap(),
-                },
-                Some(&grants[0]),
-            )
-            .unwrap();
+        Settings::open(
+            macaron_adapters::PLATFORM,
+            &dir.join("identity"),
+            policy.dataset(),
+            &grants,
+        )
+        .unwrap()
+        .confirm(
+            Root {
+                sync_id: sync,
+                source: uuid.parse().unwrap(),
+                path: origin.to_str().unwrap(),
+            },
+            Some(&grants[0]),
+        )
+        .unwrap();
     }
     let grant = ["backup", "--project", &x, "--offline-read", "grant"];
     b.confirm(&grant, "grant");
@@ -552,11 +559,17 @@ fn long_page() {
     let (m, s, p, sync) = Machine::new(&tmp.0.join("reader"));
     drop(s);
     let dir = m.home.join(".macaron");
-    let d = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
-    let policy = macaron_runtime::sync::sources::Policy::load(&dir).unwrap();
+    let d = Device::open(
+        macaron_adapters::PLATFORM
+            .open(dir.join("identity"))
+            .unwrap(),
+    )
+    .unwrap();
+    let policy =
+        macaron_runtime::sync::sources::Policy::load(macaron_adapters::PLATFORM, &dir).unwrap();
     let branch = tmp.0.join("branch");
     private_dir(&branch);
-    let mut local = Local::open(&branch).unwrap();
+    let mut local = macaron_adapters::PLATFORM.open(&branch).unwrap();
     let names = ["a", "b", "c"].map(|prefix| format!("{prefix}{}", "z".repeat(30065)));
     let huge = "h".repeat(40100);
     let grouped = "g".repeat(39998);
@@ -610,6 +623,7 @@ fn long_page() {
         };
         assert!(
             backup::publish(
+                macaron_adapters::PLATFORM,
                 &mut local,
                 request,
                 &sample,
@@ -721,13 +735,23 @@ fn both_devices() {
     drop(s);
     let (b, s, q, _) = Machine::new(&tmp.0.join("b"));
     drop(s);
-    let device =
-        |m: &Machine| Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+    let device = |m: &Machine| {
+        Device::open(
+            macaron_adapters::PLATFORM
+                .open(m.home.join(".macaron/identity"))
+                .unwrap(),
+        )
+        .unwrap()
+    };
     let da = device(&a);
     let db = device(&b);
     let own = da.source().id().to_string();
     let peer = db.source().id().to_string();
-    let policy = macaron_runtime::sync::sources::Policy::load(&a.home.join(".macaron")).unwrap();
+    let policy = macaron_runtime::sync::sources::Policy::load(
+        macaron_adapters::PLATFORM,
+        &a.home.join(".macaron"),
+    )
+    .unwrap();
     let one="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let two="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP49R8AAvYB+iHKH5cAAAAASUVORK5CYII=";
     let publish = |d: &Device, native: &Value, root: &Path, prior, word: &str, png: &str| {
@@ -755,7 +779,8 @@ fn both_devices() {
             expected: prior,
         };
         let snap = backup::publish(
-            &mut Local::open(&branch).unwrap(),
+            macaron_adapters::PLATFORM,
+            &mut macaron_adapters::PLATFORM.open(&branch).unwrap(),
             req,
             &sample,
             &mut Empty,
@@ -956,12 +981,13 @@ fn oversized_consent() {
     let (m, s, _, sync) = Machine::new(&tmp.0.join("reader"));
     drop(s);
     let dir = m.home.join(".macaron");
-    let policy = macaron_runtime::sync::sources::Policy::load(&dir).unwrap();
+    let policy =
+        macaron_runtime::sync::sources::Policy::load(macaron_adapters::PLATFORM, &dir).unwrap();
     let hash = ObjectRef::seal(policy.dataset().as_bytes())
         .sha256
         .map(|b| format!("{b:02x}"))
         .concat();
-    let mut store = Local::open(&m.store).unwrap();
+    let mut store = macaron_adapters::PLATFORM.open(&m.store).unwrap();
     let key = ObjectRef::seal(b"fixture").key();
     store.put(&key, b"fixture").unwrap();
     let mut changes = macaron_runtime::sync::sources::Changes::default();
@@ -973,10 +999,25 @@ fn oversized_consent() {
         changes.authorize.insert(id);
     }
     drop(store);
-    let q = macaron_runtime::sync::sources::manage(&dir, None, &changes, false, None).unwrap();
+    let q = macaron_runtime::sync::sources::manage(
+        macaron_adapters::PLATFORM,
+        &dir,
+        None,
+        &changes,
+        false,
+        None,
+    )
+    .unwrap();
     let id = text(&q["confirmations"][0]["id"]);
-    macaron_runtime::sync::sources::manage(&dir, None, &changes, false, Some((id, "save")))
-        .unwrap();
+    macaron_runtime::sync::sources::manage(
+        macaron_adapters::PLATFORM,
+        &dir,
+        None,
+        &changes,
+        false,
+        Some((id, "save")),
+    )
+    .unwrap();
     let ids = changes
         .authorize
         .iter()
@@ -1013,12 +1054,18 @@ fn capture_gap() {
     let (m, host, native, sync) = Machine::new(&tmp.0.join("reader"));
     drop(host);
     let dir = m.home.join(".macaron");
-    let device = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
-    let policy = macaron_runtime::sync::sources::Policy::load(&dir).unwrap();
+    let device = Device::open(
+        macaron_adapters::PLATFORM
+            .open(dir.join("identity"))
+            .unwrap(),
+    )
+    .unwrap();
+    let policy =
+        macaron_runtime::sync::sources::Policy::load(macaron_adapters::PLATFORM, &dir).unwrap();
     let publish = |d: &Device, prior, partial: bool| {
         let branch = tmp.0.join(d.source().id().to_string());
         private_dir(&branch);
-        let mut store = Local::open(&branch).unwrap();
+        let mut store = macaron_adapters::PLATFORM.open(&branch).unwrap();
         let ids = ["visible", "omitted"];
         let threads = ids
             .iter()
@@ -1063,6 +1110,7 @@ fn capture_gap() {
             expected: prior,
         };
         let v = backup::publish(
+            macaron_adapters::PLATFORM,
             &mut store,
             request,
             &sample,
@@ -1094,8 +1142,10 @@ fn capture_gap() {
     let old = publish(&device, None, true);
     let foreign = tmp.0.join("foreign");
     private_dir(&foreign);
-    let peer =
-        Device::initialize_with(Local::open(&foreign).unwrap(), || Some("peer".into())).unwrap();
+    let peer = Device::initialize_with(macaron_adapters::PLATFORM.open(&foreign).unwrap(), || {
+        Some("peer".into())
+    })
+    .unwrap();
     let hidden = publish(&peer, None, true);
     m.confirm(
         &["backup", "--project", &sync, "--offline-read", "grant"],

@@ -187,7 +187,9 @@ fn archive_local_images() {
                 use macaron_runtime::backup::formal::Selection;
                 let hit = std::cell::Cell::new(false);
                 let result = Selection {
-                    vault: None,
+                    platform: macaron_adapters::PLATFORM,
+                    log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                    connection: None,
                     home: &m.home,
                     source: &m.host,
                     key: macaron_runtime::setup::comparison_key,

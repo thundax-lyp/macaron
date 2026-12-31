@@ -31,3 +31,29 @@ fn title_requires_an_active_target_and_a_verified_tip_for_changes() {
         ));
     }
 }
+
+#[test]
+fn repaired_publication_only_covers_shorter_peers_with_matching_metadata() {
+    use macaron_core::session::ThreadInfo;
+    let mut peer = ThreadInfo {
+        name: None,
+        title: None,
+        archived: Some(false),
+        turns: Some(vec![]),
+    };
+    let mut local = peer.clone();
+    local
+        .turns
+        .as_mut()
+        .unwrap()
+        .push(serde_json::from_str(r#"{"id":"t","status":"completed"}"#).unwrap());
+    let published = PublishedFields::from_info(&local).unwrap();
+    let shorter = PublishedFields::from_info(&peer).unwrap();
+    assert!(published.covers(&shorter));
+    assert!(!shorter.covers(&published));
+    assert!(published != shorter);
+    peer.title = Some("changed".into());
+    assert!(!published.covers(&PublishedFields::from_info(&peer).unwrap()));
+    peer.archived = None;
+    assert!(PublishedFields::from_info(&peer).is_none());
+}

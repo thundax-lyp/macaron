@@ -1,7 +1,9 @@
+use crate::local::{checks::metadata, Local};
+use macaron_core::storage::local::Archive as _;
 // Same outcomes required on macOS, Linux and Windows. Each endpoint owns an
 // isolated bare repository. No default Git environment or publisher identity.
 use super::*;
-use crate::storage::{Key, ObjectStore};
+use macaron_core::storage::{Key, ObjectStore};
 fn bare() -> (Temp, Endpoint) {
     let path = std::env::temp_dir()
         .canonicalize()
@@ -39,7 +41,7 @@ fn init(e: &Endpoint) {
     let (key, bytes) = metadata(Uuid::new_v4());
     let mut local = Local::open(&g.view).unwrap();
     local
-        .initialize_empty(&lock(&g.view).unwrap(), &key, &bytes)
+        .initialize_empty(&checks::lock(&g.view).unwrap(), &key, &bytes)
         .unwrap();
     g.publish("repository").unwrap();
 }
@@ -80,7 +82,7 @@ fn competing_push_and_lost_reply() {
         .cmd()
         .env("MACARON_BASE", &fresh.base)
         .env("MACARON_REF", e.reference())
-        .args(["push", &e.url, &format!("{commit}:{}", e.reference())])
+        .args(["push", e.url(), &format!("{commit}:{}", e.reference())])
         .output()
         .unwrap();
     assert_eq!(fresh.reconcile(&commit, false), Ok(()));
@@ -128,11 +130,11 @@ fn unknown_nonempty_or_unsafe_target_is_not_empty() {
     let commit = server(&dir, &["commit-tree", &tree, "-m", "foreign"]);
     server(&dir, &["update-ref", "refs/heads/main", &commit]);
     assert!(GitStore::connect(&e, None).is_err());
-    let other = Endpoint::new(&e.url, "other").unwrap();
+    let other = Endpoint::new(e.url(), "other").unwrap();
     assert!(GitStore::connect(&other, None).is_err());
     assert_eq!(server(&dir, &["rev-parse", "main"]), commit);
     assert!(Endpoint::new("https://user@example.org/test", "main").is_err());
-    assert!(Endpoint::new(&e.url, "../other").is_err());
+    assert!(Endpoint::new(e.url(), "../other").is_err());
     server(&dir, &["config", "core.hooksPath", "outside"]);
     assert!(GitStore::connect(&e, None).is_err());
     assert_eq!(server(&dir, &["rev-parse", "main"]), commit);

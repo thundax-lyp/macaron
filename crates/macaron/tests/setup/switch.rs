@@ -3,7 +3,6 @@ use super::*;
 use macaron_runtime::{
     capture::Candidate,
     identity::Device,
-    local::Local,
     query::offline,
     setup::{select, Outcome, Selection},
     storage::{probe, Error, Key, Memory, ObjectStore, Repository},
@@ -83,7 +82,12 @@ fn commit(site: &Site, target: &Path) -> Value {
     v["data"].clone()
 }
 fn device(site: &Site) -> Device {
-    Device::open(Local::open(site.0.join("home/.macaron/identity")).unwrap()).unwrap()
+    Device::open(
+        macaron_adapters::PLATFORM
+            .open(site.0.join("home/.macaron/identity"))
+            .unwrap(),
+    )
+    .unwrap()
 }
 #[test]
 fn join_reinstall_and_rename_never_take_a_source_ref() {
@@ -92,7 +96,7 @@ fn join_reinstall_and_rename_never_take_a_source_ref() {
     let first = a.save();
     let dataset = first["data"]["repository"].as_str().unwrap();
     let target = a.0.join("target");
-    let mut repo = Local::open(&target).unwrap();
+    let mut repo = macaron_adapters::PLATFORM.open(&target).unwrap();
     let old = device(&a);
     let name = old.namespace(dataset).unwrap().device_ref();
     let object = Key::Named("synthetic".into());
@@ -120,7 +124,12 @@ fn join_reinstall_and_rename_never_take_a_source_ref() {
     assert_ne!(third["device"], first["data"]["device"]);
     assert_eq!(Snapshot::capture(&target), original);
     assert_eq!(
-        Local::open(target).unwrap().read_ref(&name).unwrap().object,
+        macaron_adapters::PLATFORM
+            .open(target)
+            .unwrap()
+            .read_ref(&name)
+            .unwrap()
+            .object,
         object
     );
 }
@@ -137,6 +146,7 @@ fn bind(site: &Site) -> String {
     };
     let run = |answer: Option<&str>| {
         select(
+            macaron_adapters::PLATFORM,
             &site.0.join("home"),
             &site.0.join("source"),
             macaron_runtime::setup::comparison_key,
@@ -169,8 +179,8 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
     let target = a.0.join("target");
     let other = b.0.join("target");
     let sync = bind(&a);
-    let pin = offline::Binding::pin(&dir, &sync, &target).unwrap();
-    let _ = offline::manage(&home, &sync, "grant", &[]).unwrap();
+    let pin = offline::Binding::pin(macaron_adapters::PLATFORM, &dir, &sync, &target).unwrap();
+    let _ = offline::manage(macaron_adapters::PLATFORM, &home, &sync, "grant", &[]).unwrap();
     let original = status(&a);
     let state = fs::read(dir.join("offline.json")).unwrap();
     let key = fs::read(dir.join("comparison")).unwrap();
@@ -178,7 +188,7 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
     assert_eq!(data["device"], original["data"]["device"]);
     assert_ne!(data["repository"], original["data"]["repository"]);
     assert_eq!(data["bound"], false);
-    assert!(pin.check(&dir, &sync).is_none());
+    assert!(pin.check(macaron_adapters::PLATFORM, &dir, &sync).is_none());
     let second = bind(&a);
     #[cfg(unix)]
     {
@@ -187,11 +197,13 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
         let inherited = guard.try_clone().unwrap();
         drop(guard);
         let before = Snapshot::capture(&dir);
-        assert!(offline::manage(&home, &second, "grant", &[]).is_none());
+        assert!(
+            offline::manage(macaron_adapters::PLATFORM, &home, &second, "grant", &[]).is_none()
+        );
         assert_eq!(Snapshot::capture(&dir), before);
         drop(inherited);
     }
-    let _ = offline::manage(&home, &second, "grant", &[]).unwrap();
+    let _ = offline::manage(macaron_adapters::PLATFORM, &home, &second, "grant", &[]).unwrap();
     let suffix = data["repository"].as_str().unwrap();
     assert_ne!(
         fs::read(dir.join(format!("offline.json-{suffix}"))).unwrap(),
@@ -205,7 +217,7 @@ fn round_trip_isolates_grants_and_invalidates_reader() {
     let back = commit(&a, &target);
     assert_eq!(back, original["data"]);
     assert_eq!(fs::read(dir.join("comparison")).unwrap(), key);
-    pin.check(&dir, &sync).unwrap();
+    pin.check(macaron_adapters::PLATFORM, &dir, &sync).unwrap();
     assert_eq!(commit(&a, &other)["bindings"][0]["syncId"], second);
 }
 #[test]
@@ -262,7 +274,14 @@ fn two_switches_can_only_commit_once() {
     let status = children.map(|child| child.wait_with_output().unwrap().status.success());
     assert_ne!(status[0], status[1]);
     for (i, path) in targets.iter().enumerate() {
-        assert_eq!(Local::open(path).unwrap().is_empty().unwrap(), !status[i]);
+        assert_eq!(
+            macaron_adapters::PLATFORM
+                .open(path)
+                .unwrap()
+                .is_empty()
+                .unwrap(),
+            !status[i]
+        );
     }
     assert_eq!(a.json(&[], 0)["data"]["configured"], true);
 }
@@ -278,7 +297,7 @@ fn incomplete_capabilities_and_unknown_header_are_not_empty() {
         assert_eq!(store.object_count(), Ok(0));
     }
     let s = Site::new();
-    let mut store = Local::open(s.0.join("target")).unwrap();
+    let mut store = macaron_adapters::PLATFORM.open(s.0.join("target")).unwrap();
     let id = Uuid::new_v4();
     let key = Key::Named(id.to_string());
     store
@@ -316,12 +335,13 @@ fn late_failure_after_preparation_keeps_the_original_pointer() {
     let contents = Snapshot::capture(&other);
     let reply = ask(&a, &other);
     let result = configure_local(
+        macaron_adapters::PLATFORM,
         &home,
         &a.0.join("source"),
         &other,
         Some(&reply),
-        |dir, uid, new, c| {
-            let bytes = macaron_runtime::setup::comparison_key(dir, uid, new, c)?;
+        |platform, dir, uid, new, c| {
+            let bytes = macaron_runtime::setup::comparison_key(platform, dir, uid, new, c)?;
             // Simulate an unavailable prepared comparison at final verification.
             (new || c["version"] == 2).then_some(bytes)
         },

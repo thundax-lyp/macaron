@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) struct Readback {
     pub fields: BTreeMap<String, Field>,
     pub titles: BTreeMap<String, Value>,
@@ -11,6 +12,7 @@ pub(super) struct Readback {
 impl Readback {
     pub(super) fn verify<T: Native>(
         self,
+        platform: Platform,
         task: &Sync,
         check: &Check,
         b: &Value,
@@ -36,11 +38,11 @@ impl Readback {
             outcome["error"] = json!("发布结果已返回，共同版本未全部核实，请重新核对。");
             Some(outcome)
         };
-        let _home = lock(task.home).ok()?;
-        let _config = lock(&dir).ok()?;
-        let _repo = lock(root).ok()?;
-        let store = Local::repository(root, &dir)?;
-        let c = own(&store, policy, &dir, task.source)??
+        let _home = (platform.files.lock)(task.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        let _repo = (platform.files.lock)(root).ok()?;
+        let store = platform.repository(root, &dir)?;
+        let c = own(platform, &store, policy, &dir, task.source)??
             .projects
             .into_iter()
             .find(|c| c.sync_id == sync)?;
@@ -57,15 +59,15 @@ impl Readback {
             return incomplete(report, "verifyCurrentBatch");
         }
         let client = connect(false)?;
-        let mut after = live(&client, &dir, task.source, policy, b)?;
-        let links = check.project(&dir, &client, &mut after)?;
+        let mut after = live(platform, &client, &dir, task.source, policy, b)?;
+        let links = check.project(platform, &dir, &client, &mut after)?;
         if after != data
             || snapshot.skipped != 0
             || (!recovering && snapshot.members.len() != after.threads.len())
         {
             return incomplete(report, "historyChanged");
         }
-        let mut identity = Local::open(dir.join("identity")).ok()?;
+        let mut identity = platform.open(dir.join("identity")).ok()?;
 
         let mut rows = vec![];
         let mut writes = vec![];
@@ -99,14 +101,15 @@ impl Readback {
                     for slot in 0..record.assets.len() {
                         let grant = &grants.next()?.0;
                         let expected = grant.expected();
-                        let bytes = crate::media::read(&store, record, slot, grant).ok()?;
+                        let bytes =
+                            crate::media::read(platform, &store, record, slot, grant).ok()?;
                         if expected.missing
                             || expected.position.thread != *id
                             || expected.position.kind != crate::assets::Kind::Inline
                             || record.event["item"]
                                 .pointer(&expected.position.pointer)?
                                 .as_str()?
-                                != crate::media_restore::convert(&bytes, false).ok()?
+                                != crate::media_restore::convert(platform, &bytes, false).ok()?
                         {
                             return incomplete(report, "verificationFailed");
                         }
@@ -145,7 +148,7 @@ impl Readback {
             {
                 return incomplete(report, "verificationFailed");
             }
-            let name = baseline(&dir, policy.dataset(), sync, id)?;
+            let name = baseline(platform, &dir, policy.dataset(), sync, id)?;
             let plan = check.increments.get(id);
             let retired = plan.map(Increment::saved).unwrap_or(json!({}));
             let (peer, offset) = if let Some(i) = plan.filter(|i| !i.receive) {
@@ -208,7 +211,7 @@ impl Readback {
         }
         for (name, prior, object, raw) in writes {
             if prior.as_ref().is_none_or(|r| r.object != object) {
-                check.current(&dir)?;
+                check.current(platform, &dir)?;
                 identity.put(&object, &raw).ok()?;
                 identity
                     .compare_exchange(&name, prior.map(|r| r.version), &object)

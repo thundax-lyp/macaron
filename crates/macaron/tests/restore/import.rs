@@ -120,7 +120,7 @@ fn checked_state(
 }
 
 pub(super) fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path) {
-    let pack = inspect(&fs::read(file).unwrap()).unwrap();
+    let pack = inspect(macaron_adapters::PLATFORM, &fs::read(file).unwrap()).unwrap();
     for first in [true, false] {
         let (b, mut s, p, _) = Machine::new(&file.with_extension(first.to_string()));
         fs::write(b.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n",responder())).unwrap();
@@ -167,16 +167,22 @@ pub(super) fn both(a: &Machine, sync: &str, id: &Value, snap: &str, file: &Path)
                 from_default: false,
                 map: &[(sync, Some(old), new)],
                 replica: Replica {
-                    vault: None,
+                    connection: None,
                     thread: text(id),
                     snapshot: snap,
                     root: if formal { &a.store } else { file },
                 },
             };
             let report = if formal {
-                req.execute(&[token], false, connect)
+                req.execute(macaron_adapters::PLATFORM, &[token], false, connect)
             } else {
-                req.import(&pack, Some(token), false, connect)
+                req.import(
+                    macaron_adapters::PLATFORM,
+                    &pack,
+                    Some(token),
+                    false,
+                    connect,
+                )
             }
             .unwrap();
             assert_eq!(calls.get(), [1, 1]);
@@ -378,7 +384,7 @@ pub(super) fn newer(
             from_default: false,
             map: &[(sync, Some(map[2]), map[3])],
             replica: Replica {
-                vault: None,
+                connection: None,
                 root: &a.store,
                 thread: text(id),
                 snapshot: snaps[2],
@@ -388,6 +394,7 @@ pub(super) fn newer(
             let lost = std::rc::Rc::new(std::cell::Cell::new(false));
             let result = op
                 .execute(
+                    macaron_adapters::PLATFORM,
                     &[(text(&q["confirmations"][0]["id"]), "restore")],
                     false,
                     || {
@@ -436,6 +443,7 @@ pub(super) fn newer(
             let steps = std::cell::RefCell::new(Vec::new());
             let result = op
                 .execute(
+                    macaron_adapters::PLATFORM,
                     &[(text(&q["confirmations"][0]["id"]), "restore")],
                     false,
                     || {
@@ -568,13 +576,27 @@ pub(super) fn newer(
                 let stale_answer =
                     |i: usize| (permits[i].strip_suffix("=restore").unwrap(), "restore");
                 op.replica.snapshot = snaps[3];
-                let local_denied = op.execute(&[stale_answer(0)], false, no_host).unwrap();
+                let local_denied = op
+                    .execute(
+                        macaron_adapters::PLATFORM,
+                        &[stale_answer(0)],
+                        false,
+                        no_host,
+                    )
+                    .unwrap();
                 assert_eq!(local_denied["success"], false);
                 op.replica.root = packs[2];
-                let checked = inspect(&fs::read(packs[2]).unwrap()).unwrap();
+                let checked =
+                    inspect(macaron_adapters::PLATFORM, &fs::read(packs[2]).unwrap()).unwrap();
                 assert_eq!(
-                    op.import(&checked, Some(stale_answer(1)), false, no_host)
-                        .unwrap()["success"],
+                    op.import(
+                        macaron_adapters::PLATFORM,
+                        &checked,
+                        Some(stale_answer(1)),
+                        false,
+                        no_host
+                    )
+                    .unwrap()["success"],
                     false
                 );
                 for args in [local(2), package(1)] {

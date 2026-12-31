@@ -94,15 +94,20 @@ fn joined_first_original() {
     assert!(saved["data"]["snapshotId"].is_string());
     let after = files(&a.store);
     assert!(original.iter().all(|(p, data)| after.get(p) == Some(data)));
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
     let cfg: Value =
         serde_json::from_slice(&fs::read(b.home.join(".macaron/setup.json")).unwrap()).unwrap();
-    let device = Device::open(Local::open(b.home.join(".macaron/identity")).unwrap()).unwrap();
+    let device = Device::open(
+        macaron_adapters::PLATFORM
+            .open(b.home.join(".macaron/identity"))
+            .unwrap(),
+    )
+    .unwrap();
     let name = device
         .namespace(text(&cfg["dataset"]))
         .unwrap()
         .device_ref();
-    let store = Local::open(&a.store).unwrap();
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let head = store.read_ref(&name).unwrap();
     assert_eq!(head.version, 1);
     let catalog: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
@@ -191,11 +196,8 @@ fn joined_first_original() {
 // Reconstruct the persisted boundary after CAS and before the Published frame.
 // The negative cases are separate frozen images, never retries of unknown writes.
 fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snapshot: &Value) {
-    use macaron_runtime::{
-        local::Local,
-        storage::{Key, ObjectStore},
-    };
-    let store = Local::open(&a.store).unwrap();
+    use macaron_runtime::storage::{Key, ObjectStore};
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let head = store.read_ref(name).unwrap();
     let key = Key::Named(format!("{name}:backup:first:closed"));
     let seal = store.get(&key).unwrap();
@@ -317,7 +319,6 @@ fn joined_recovery(a: &Machine, b: &Machine, name: &str, confirm: &[&str], snaps
 fn joined_competition(base: &Path, root: &Path) {
     use macaron_runtime::{
         identity::Device,
-        local::Local,
         storage::{Error, Key, ObjectStore},
     };
     let prepare = |dir: &str| {
@@ -337,7 +338,12 @@ fn joined_competition(base: &Path, root: &Path) {
             1,
         );
         let token = answer(&preview, 0, "original");
-        let device = Device::open(Local::open(m.home.join(".macaron/identity")).unwrap()).unwrap();
+        let device = Device::open(
+            macaron_adapters::PLATFORM
+                .open(m.home.join(".macaron/identity"))
+                .unwrap(),
+        )
+        .unwrap();
         let name = device
             .namespace(text(&cfg["dataset"]))
             .unwrap()
@@ -370,7 +376,7 @@ fn joined_competition(base: &Path, root: &Path) {
         results.iter().filter(|r| r.status.success()).count()
     );
     assert!(results.iter().any(|o| o.status.success()));
-    let store = Local::open(root).unwrap();
+    let store = macaron_adapters::PLATFORM.open(root).unwrap();
     for ((m, sync, id, _, name, owner), out) in writers.iter().zip(results) {
         let args = ["backup", "--project", sync, "--redaction", "original"];
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -420,11 +426,8 @@ fn joined_journal(m: &Machine) -> PathBuf {
 }
 
 fn joined_batch(root: &Path, b: &Machine, sync: &str, name: &str, cfg: &Value) {
-    use macaron_runtime::{
-        local::Local,
-        storage::{Key, ObjectStore},
-    };
-    let store = Local::open(root).unwrap();
+    use macaron_runtime::storage::{Key, ObjectStore};
+    let store = macaron_adapters::PLATFORM.open(root).unwrap();
     let prior = files(root);
     let state = || macaron_state(b.home.join(".macaron"), false);
     let local = state();

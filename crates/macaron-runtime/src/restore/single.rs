@@ -2,6 +2,7 @@
 //! The envelope checks integrity; the recipient still confirms source trust.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use macaron_core::storage::local::Platform;
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +66,7 @@ pub fn oversized(size: usize) -> Option<Value> {
 impl Export<'_> {
     pub fn review(
         &self,
+        platform: Platform,
         key: impl Fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>,
         answer: Option<(&str, &str)>,
         dry: bool,
@@ -77,19 +79,19 @@ impl Export<'_> {
             representation,
         } = *self;
         let dir = home.join(".macaron");
-        let _guard = lock(&dir).ok()?;
-        let root = configured_root(home)?;
-        if overlap(&root, output) || overlap(&dir, output) {
+        let _guard = (platform.files.lock)(&dir).ok()?;
+        let root = configured_root(platform, home)?;
+        if (platform.files.overlap)(&root, output) || (platform.files.overlap)(&dir, output) {
             return None;
         }
         let r = Replica {
-            vault: None,
+            connection: None,
             root: &root,
             snapshot,
             thread,
         };
-        let v = r.verify(&dir, Purpose::Read)?;
-        let c = offline::scope(&dir, &v.proof.sync)?;
+        let v = r.verify(platform, &dir, Purpose::Read)?;
+        let c = offline::scope(platform, &dir, &v.proof.sync)?;
         let version = &v.proof.version;
         if c["setup"]["device"] != version.device
             || c["setup"]["dataset"] != version.dataset
@@ -97,7 +99,7 @@ impl Export<'_> {
         {
             return None;
         }
-        let (store, git) = r.open(&dir)?;
+        let (store, git) = r.open(platform, &dir)?;
         if git.is_some() {
             return None;
         }
@@ -134,9 +136,9 @@ impl Export<'_> {
         if let Some(error) = oversized(bytes.len()) {
             return Some((error, None));
         }
-        let mut data = inspect(&bytes)?.report;
+        let mut data = inspect(platform, &bytes)?.report;
         let parent = output.parent()?;
-        let identity = fingerprint(parent).ok()?;
+        let identity = (platform.files.fingerprint)(parent).ok()?;
         let secret = key(
             &dir,
             c["uid"].as_u64()?.try_into().ok()?,
@@ -176,9 +178,9 @@ impl Export<'_> {
         if action != choice || !(0..300).any(|i| token(stamp - i) == id) {
             return None;
         }
-        if fingerprint(parent).ok()? != identity
-            || offline::scope(&dir, &package.proof.sync)? != c
-            || r.verify(&dir, Purpose::Read)?.selection != v.selection
+        if (platform.files.fingerprint)(parent).ok()? != identity
+            || offline::scope(platform, &dir, &package.proof.sync)? != c
+            || r.verify(platform, &dir, Purpose::Read)?.selection != v.selection
         {
             return None;
         }
@@ -197,7 +199,7 @@ pub struct Checked {
     report: Value,
     media: Value,
 }
-pub fn inspect(raw: &[u8]) -> Option<Checked> {
+pub fn inspect(platform: Platform, raw: &[u8]) -> Option<Checked> {
     let (_, p): (String, Package) = decode(raw).ok()?;
     if p.format != "macaron.single.1"
         || p.encode()? != raw
@@ -257,7 +259,7 @@ pub fn inspect(raw: &[u8]) -> Option<Checked> {
         if v.member.masked != 0 {
             return None;
         }
-        resources(&v, &store)?
+        resources(platform, &v, &store)?
     } else {
         if v.member.original.is_some() || v.data.query().iter().any(|r| !r.assets.is_empty()) {
             return None;
@@ -319,6 +321,7 @@ impl Checked {
 impl Restore<'_> {
     pub fn import<T: Native>(
         &self,
+        platform: Platform,
         pack: &Checked,
         answer: Option<(&str, &str)>,
         dry: bool,
@@ -331,40 +334,47 @@ impl Restore<'_> {
             return pause("遮盖副本仅供查询，不建立关联。");
         }
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let _config = lock(&dir).ok()?;
-        let _host = lock(self.host).ok()?;
-        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        let _host = (platform.files.lock)(self.host).ok()?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let source = self.replica.root;
         let origin = &v.proof.version;
         if [self.host, &dir, Path::new(config["target"].as_str()?)]
             .iter()
-            .any(|p| overlap(p, source))
-            || overlap(self.host, &dir)
-            || overlap(self.host, Path::new(config["target"].as_str()?))
+            .any(|p| (platform.files.overlap)(p, source))
+            || (platform.files.overlap)(self.host, &dir)
+            || (platform.files.overlap)(self.host, Path::new(config["target"].as_str()?))
             || config["device"] == origin.device
             || self.replica.thread != v.member.thread
             || self.replica.snapshot != origin.snapshot
         {
             return None;
         }
-        let target = || self.target(&dir, &read_setup(&dir.join("setup.json")).ok()?, v);
+        let target = || {
+            self.target(
+                platform,
+                &dir,
+                &(platform.files.read_setup)(&dir.join("setup.json")).ok()?,
+                v,
+            )
+        };
         let selected = target()?;
         let (cwd, project, binding, host, mapping) = &selected;
-        let _cwd = lock(cwd).ok()?;
+        let _cwd = (platform.files.lock)(cwd).ok()?;
         let identity = json!([
             origin.device,
             v.proof.sync,
             v.proof.native,
             binding,
             host,
-            fingerprint(cwd).ok()?
+            (platform.files.fingerprint)(cwd).ok()?
         ]);
 
         let association = json!([v.proof, binding, host, identity[5], v.member.thread]);
         let cross = digest(json!([association, pack.items]));
         let hashes = succession::history(v)?;
-        let lookup = || self.route(&dir, &association, &hashes, &cross, true);
+        let lookup = || self.route(platform, &dir, &association, &hashes, &cross, true);
         let Some(route) = lookup() else {
             return pause("先前写入未决或无法证明追加，保留原线程。");
         };
@@ -373,7 +383,7 @@ impl Restore<'_> {
         let path = dir.join(format!("single-{key}"));
         let ready = path.with_extension("ready");
         let receipt = path.with_extension(&origin.snapshot);
-        let fresh = absent(&path).ok()?;
+        let fresh = (platform.files.absent)(&path).ok()?;
         let history = v
             .data
             .query()
@@ -381,16 +391,16 @@ impl Restore<'_> {
             .map(|r| encode(r).ok().map(|b| hash(&b)))
             .collect::<Option<Vec<_>>>()?;
         let intent = if fresh {
-            if !absent(&path.with_extension("created")).ok()?
-                || !absent(&ready).ok()?
-                || !absent(&receipt).ok()?
+            if !(platform.files.absent)(&path.with_extension("created")).ok()?
+                || !(platform.files.absent)(&ready).ok()?
+                || !(platform.files.absent)(&receipt).ok()?
             {
                 return None;
             }
             json!({"registered":true,"received":true,"turnHashes":hashes,"association":association,"cross":cross,"identity":identity,"history":history,"version":origin.snapshot,"sha256":report["sha256"]})
         } else {
-            let old = read_setup(&path).ok()?;
-            if old["identity"] != identity || absent(&ready).ok()? {
+            let old = (platform.files.read_setup)(&path).ok()?;
+            if old["identity"] != identity || (platform.files.absent)(&ready).ok()? {
                 return pause("来源或目标变化，或先前写入未决，暂停恢复。");
             }
             let records = serde_json::from_value::<Vec<String>>(old["history"].clone()).ok()?;
@@ -405,7 +415,7 @@ impl Restore<'_> {
         let previous = if fresh {
             Value::Null
         } else {
-            read_setup(&ready).ok()?
+            (platform.files.read_setup)(&ready).ok()?
         };
         let stamp = chrono::Utc::now().timestamp();
         let token = |time| {
@@ -462,11 +472,11 @@ impl Restore<'_> {
             if guard.is_some() && lookup()?.prior != route.prior {
                 return None;
             }
-            ensure_file(source).ok()?;
-            if (absent(&path).ok()? && lookup()? != route)
+            (platform.files.ensure_file)(source).ok()?;
+            if ((platform.files.absent)(&path).ok()? && lookup()? != route)
                 || target()? != selected
                 || ObjectRef::seal(&std::fs::read(source).ok()?) != v.head
-                || fingerprint(cwd).ok()? != identity[5]
+                || (platform.files.fingerprint)(cwd).ok()? != identity[5]
             {
                 return None;
             }
@@ -491,10 +501,10 @@ impl Restore<'_> {
                     .join(format!("single-{}", peer[1].as_str()?))
                     .with_extension(&origin.snapshot);
                 let row = json!([{"target":peer[0],"payload":peer[2]},pack.report["sha256"]]);
-                if absent(&p).ok()? {
-                    persist(&p, &row)?;
+                if (platform.files.absent)(&p).ok()? {
+                    persist(platform, &p, &row)?;
                 }
-                if read_setup(&p).ok()? != row {
+                if (platform.files.read_setup)(&p).ok()? != row {
                     return None;
                 }
             }
@@ -503,26 +513,29 @@ impl Restore<'_> {
         let check = |cli: &T, id: &NativeThreadId, owned| {
             current(cli)?;
             let t = cli.read(id).ok()?;
-            (read_setup(&path).ok()? == intent
-                && read_setup(&path.with_extension("created")).ok()? == id.0
+            ((platform.files.read_setup)(&path).ok()? == intent
+                && (platform.files.read_setup)(&path.with_extension("created")).ok()? == id.0
                 && recovery::unchanged(&t["thread"], id, project, cwd, owned))
             .then_some(())
         };
         let id = if fresh {
-            let manifest = Some(succession::receive(&dir, v, &pack.objects)?);
+            let manifest = Some(succession::receive(platform, &dir, v, &pack.objects)?);
             current(&client)?;
             persist(
+                platform,
                 &path.with_extension("scope"),
                 &json!([origin, v.member.thread]),
             )?;
-            route.reserve(&path, &intent, manifest)?;
+            route.reserve(platform, &path, &intent, manifest)?;
             let id = client
                 .start_in_project(cwd, Some(project), &binding["project"]["roots"])
                 .ok()?;
             recovery::check_new_target(&id, &v.member.thread, &route)?;
-            persist(&path.with_extension("created"), &json!(id.0))?;
+            persist(platform, &path.with_extension("created"), &json!(id.0))?;
             current(&client)?;
-            if read_setup(&path).ok()? != intent || !absent(&ready).ok()? {
+            if (platform.files.read_setup)(&path).ok()? != intent
+                || !(platform.files.absent)(&ready).ok()?
+            {
                 return None;
             }
             recovery::inject(&client, &id, &pack.items)?;
@@ -552,21 +565,21 @@ impl Restore<'_> {
         }
         report["listed"] = json!(recovery::listed(&client, &id)?);
         if fresh {
-            persist(&ready, &success)?;
+            persist(platform, &ready, &success)?;
         }
-        if read_setup(&ready).ok()? != success {
+        if (platform.files.read_setup)(&ready).ok()? != success {
             return None;
         }
         let result = json!([success, report["sha256"]]);
-        if absent(&receipt).ok()? {
-            persist(&receipt, &result)?;
+        if (platform.files.absent)(&receipt).ok()? {
+            persist(platform, &receipt, &result)?;
         }
-        if read_setup(&receipt).ok()? != result {
+        if (platform.files.read_setup)(&receipt).ok()? != result {
             return None;
         }
         if !self.map.is_empty() {
             current(&client)?;
-            mapping.save(&dir)?;
+            mapping.save(platform, &dir)?;
         }
         report["targetThreadId"] = json!(id.0);
         report["reused"] = json!(!fresh);

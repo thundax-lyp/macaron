@@ -238,3 +238,11 @@ pub fn marker(id: &str) -> Key {
     Key::Named(format!("published-v1:{id}"))
 }
 pub const CLOSED: &str = "backup:first:closed";
+
+pub mod local;
+pub fn dataset(local: &impl ObjectStore) -> Option<uuid::Uuid> {
+    match probe(local).ok()? {
+        Repository::Plain(id) => Some(id),
+        _ => None,
+    }
+}

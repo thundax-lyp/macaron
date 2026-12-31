@@ -1,7 +1,7 @@
 //! Short-lived invalidation for one Local project restore. Only the flat
 //! backup store is observed. A directory event alone cannot detect chmod
 //! or a hard link created elsewhere, so every existing file must be covered.
-use super::checks::{fingerprint, private, writable_local, RepositoryScan};
+use super::checks::{fingerprint, private, writable_local, Stamp};
 use std::{
     cell::Cell,
     fs::{self, File},
@@ -17,7 +17,7 @@ pub(crate) struct Guard {
     queue: OwnedFd,
     _files: Vec<File>,
     invalid: Cell<bool>,
-    scan: RepositoryScan,
+    scan: Stamp,
 }
 
 impl Guard {
@@ -62,7 +62,7 @@ impl Guard {
         }
         // Arm all watches before validating. A change during enumeration
         // or validation invalidates the whole guard, not just that entry.
-        let scan = RepositoryScan::new(root).ok()?;
+        let scan = Stamp::new(root).ok()?;
         let guard = Self {
             queue,
             _files: files,
@@ -102,7 +102,7 @@ impl Guard {
             .then_some(())
     }
 
-    pub(crate) fn current(&self, root: &Path) -> Option<RepositoryScan> {
+    pub(crate) fn current(&self, root: &Path) -> Option<Stamp> {
         if self.invalid.get() {
             return None;
         }

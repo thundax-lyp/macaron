@@ -88,7 +88,7 @@ impl Home {
         assert!(self.binding().0 == saved);
     }
     fn binding(&self) -> (serde_json::Value, HashMap<PathBuf, Vec<u8>>) {
-        use macaron_runtime::{identity::Device, local::Local};
+        use macaron_runtime::identity::Device;
         let dir = self.0.join("home/.macaron");
         let before = tree(&dir);
         let state = self.cli(&[], 0);
@@ -98,7 +98,12 @@ impl Home {
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("setup.json")).unwrap()).unwrap();
         assert!(config["dataset"] == data["repository"] && data["repository"].is_string());
-        let device = Device::open(Local::open(dir.join("identity")).unwrap()).unwrap();
+        let device = Device::open(
+            macaron_adapters::PLATFORM
+                .open(dir.join("identity"))
+                .unwrap(),
+        )
+        .unwrap();
         assert!(device.source().id().to_string() == data["device"]);
         assert!(before == tree(&dir));
         (state, before)
@@ -276,7 +281,7 @@ fn git_server(
     requests: usize,
 ) -> (String, std::thread::JoinHandle<()>) {
     use std::io::{BufRead, BufReader};
-    let dir = macaron_runtime::git::command_directory(&h.0)
+    let dir = macaron_adapters::storage::git::command_directory(&h.0)
         .unwrap()
         .join("store.git");
     assert!(h
@@ -362,9 +367,14 @@ fn chromium_case(h: &Home) {
     );
     let t = parsed.unwrap();
     let endpoint = macaron_runtime::git::Endpoint::new(&repository, "main").unwrap();
-    assert!(!endpoint.verify(&h.0.join("home"), &t, b"wrong"));
+    assert!(!macaron_adapters::storage::git::verify(
+        &endpoint,
+        &h.0.join("home"),
+        &t,
+        b"wrong"
+    ));
     exercise_browser(h, t, v, sample, |t, value| {
-        endpoint.verify(&h.0.join("home"), t, value)
+        macaron_adapters::storage::git::verify(&endpoint, &h.0.join("home"), t, value)
     });
     server.join().unwrap();
 }
@@ -479,7 +489,9 @@ fn git_anonymous_probe() {
         let m = Maintenance {
             target: &t,
             vault: &vault,
-            verify: Some(&|t, value| endpoint.verify(&h.0.join("home"), t, value)),
+            verify: Some(&|t, value| {
+                macaron_adapters::storage::git::verify(&endpoint, &h.0.join("home"), t, value)
+            }),
         };
         let result = m.apply(format!("update:{sample}").as_bytes());
         server.join().unwrap();
@@ -518,9 +530,14 @@ fn s3_handoff() {
             "private",
         )
         .unwrap();
-        assert!(!endpoint.verify(&h.0.join("home"), &t, b"wrong:invalid"));
+        assert!(!macaron_adapters::storage::s3::verify(
+            &endpoint,
+            &h.0.join("home"),
+            &t,
+            b"wrong:invalid"
+        ));
         exercise_browser(h, t, v, sample, |t, value| {
-            endpoint.verify(&h.0.join("home"), t, value)
+            macaron_adapters::storage::s3::verify(&endpoint, &h.0.join("home"), t, value)
         });
 
         let list = service.request("GET", "?list-type=2");

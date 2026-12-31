@@ -23,7 +23,7 @@ pub(super) fn fail_restore(
         from_default: true,
         map: &map,
         replica: Replica {
-            vault: None,
+            connection: None,
             root,
             snapshot: args[2],
             thread: args[4],
@@ -48,6 +48,7 @@ pub(super) fn fail_restore(
     let mut attempts = 0;
     let mut marker = None;
     let report = op.execute::<macaron_adapters::provider::Client<StdioServer>>(
+        macaron_adapters::PLATFORM,
         &[(token, "restore")],
         false,
         || {

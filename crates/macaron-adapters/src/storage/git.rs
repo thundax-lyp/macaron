@@ -1,12 +1,12 @@
 //! A disposable, no-checkout clone per operation. Only blobs selected from
 //! the observed commit enter the private ObjectStore. Never run tree filters.
+use crate::local::{checks, Local};
 use crate::{
     contracts::Failure,
     credential::{Target, MISSING},
-    local::{checks::*, Local},
 };
+use macaron_core::remote::{git::Endpoint, Result};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -66,203 +66,126 @@ fn oid(v: &str) -> bool {
     v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Endpoint {
-    url: String,
-    branch: String,
-}
-impl Endpoint {
-    pub fn new(url: &str, branch: &str) -> Result<Self> {
-        let e = Self {
-            url: url.into(),
-            branch: branch.into(),
-        };
-        let name = e.reference();
-        if branch.starts_with('-') || output(git().args(["check-ref-format", &name])).is_err() {
+pub fn verify(endpoint: &Endpoint, home: &Path, t: &Target, value: &[u8]) -> bool {
+    let check = || -> Result<bool> {
+        if endpoint.path().is_some() || endpoint.account()?.id() != t.id() {
             return Err(BAD);
         }
-        if let Some(p) = e.path() {
-            if !url.starts_with("file:///")
-                || url.starts_with("file:////")
-                || url.contains(['@', '?', '#', '%', '\\'])
-                || url.contains(char::is_control)
-                || !p.is_absolute()
-                || !p.to_string_lossy().ends_with(".git")
-            {
-                return Err(BAD);
-            }
+        checks::private(home)?;
+        let dir = home.join(".macaron");
+        let config = dir.join("setup.json");
+        let expected = if checks::absent(&dir)? {
+            None
         } else {
-            e.account()?;
-            let rest = url
-                .strip_prefix("https://")
-                .or_else(|| url.strip_prefix("http://127.0.0.1:"))
-                .ok_or(MISSING)?;
-            let (host, path) = rest.split_once('/').ok_or(BAD)?;
-            if host.is_empty()
-                || path.split('/').any(|p| matches!(p, "" | "." | ".."))
-                || url.starts_with("http:") && host.parse::<u16>().is_err()
-            {
+            checks::private(&dir)?;
+            if checks::absent(&config)? {
+                None
+            } else {
+                let c = checks::read_setup(&config)?;
+                (c["git"] == json!(endpoint)).then(|| c["dataset"].clone())
+            }
+        };
+        let observed = GitStore::open(endpoint, Some(value))?;
+        if expected.is_some_and(|id| observed.dataset.is_none() || json!(observed.dataset) != id) {
+            return Err(BAD);
+        }
+        // An anonymous listing cannot authenticate the submitted token.
+        observed.anonymous_denied()
+    };
+    check().unwrap_or(false)
+}
+fn access(endpoint: &Endpoint, vault: &crate::credential::Access) -> Result<Option<Vec<u8>>> {
+    if let Some(p) = endpoint.path() {
+        // file URLs use '/' even though NTFS canonical paths use '\\'.
+        #[cfg(windows)]
+        let native = PathBuf::from(p.to_str().ok_or(BAD)?.replace('/', "\\"));
+        #[cfg(windows)]
+        let p = native.as_path();
+        checks::private(p)?;
+        // Only dedicated, trusted local bare stores. Never accept local
+        // command settings, object alternates, or executable store hooks.
+        if !p
+            .join("config")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+            || !checks::absent(&p.join("objects/info/alternates"))?
+            || !checks::absent(&p.join("objects/info/http-alternates"))?
+            || !checks::absent(&p.join("commondir"))?
+            || !checks::absent(&p.join("info/attributes"))?
+            || !checks::absent(&p.join("shallow"))?
+        {
+            return Err(BAD);
+        }
+        for name in ["objects", "refs", "hooks", "objects/info", "refs/heads"] {
+            let path = p.join(name);
+            if !checks::absent(&path)? && !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 return Err(BAD);
             }
         }
-        Ok(e)
-    }
-    pub(crate) fn separate(&self, other: &Path) -> bool {
-        self.path().is_none_or(|p| !crate::local::overlap(p, other))
-    }
-    fn path(&self) -> Option<&Path> {
-        let p = self.url.strip_prefix("file://")?;
-        #[cfg(windows)]
-        let p = p.strip_prefix('/').unwrap_or(p);
-        Some(Path::new(p))
-    }
-    fn reference(&self) -> String {
-        format!(
-            "refs/heads/{}",
-            if self.branch.is_empty() {
-                "main"
-            } else {
-                &self.branch
-            }
-        )
-    }
-    fn account(&self) -> Result<Target> {
-        Target::new("git", &[&self.url, &self.branch])
-    }
-    pub fn verify(&self, home: &Path, t: &Target, value: &[u8]) -> bool {
-        let check = || -> Result<bool> {
-            if self.path().is_some() || self.account()?.id() != t.id() {
-                return Err(BAD);
-            }
-            private(home)?;
-            let dir = home.join(".macaron");
-            let config = dir.join("setup.json");
-            let expected = if absent(&dir)? {
-                None
-            } else {
-                private(&dir)?;
-                if absent(&config)? {
-                    None
-                } else {
-                    let c = read_setup(&config)?;
-                    (c["git"] == json!(self)).then(|| c["dataset"].clone())
-                }
-            };
-            let observed = GitStore::open(self, Some(value))?;
-            if expected
-                .is_some_and(|id| observed.dataset.is_none() || json!(observed.dataset) != id)
-            {
-                return Err(BAD);
-            }
-            // An anonymous listing cannot authenticate the submitted token.
-            observed.anonymous_denied()
-        };
-        check().unwrap_or(false)
-    }
-    pub fn anchor(&self, home: &Path) -> PathBuf {
-        home.join(format!(
-            ".macaron-git-{:x}",
-            Sha256::digest(json!(self).to_string())
-        ))
-    }
-    pub(crate) fn parse(v: &Value) -> Result<Self> {
-        let e: Self = serde_json::from_value(v.clone()).map_err(|_| BAD)?;
-        Self::new(&e.url, &e.branch)
-    }
-    fn access(&self, vault: &crate::credential::Access) -> Result<Option<Vec<u8>>> {
-        if let Some(p) = self.path() {
-            // file URLs use '/' even though NTFS canonical paths use '\\'.
-            #[cfg(windows)]
-            let native = PathBuf::from(p.to_str().ok_or(BAD)?.replace('/', "\\"));
-            #[cfg(windows)]
-            let p = native.as_path();
-            private(p)?;
-            // Only dedicated, trusted local bare stores. Never accept local
-            // command settings, object alternates, or executable store hooks.
-            if !p
-                .join("config")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-                || !absent(&p.join("objects/info/alternates"))?
-                || !absent(&p.join("objects/info/http-alternates"))?
-                || !absent(&p.join("commondir"))?
-                || !absent(&p.join("info/attributes"))?
-                || !absent(&p.join("shallow"))?
-            {
-                return Err(BAD);
-            }
-            for name in ["objects", "refs", "hooks", "objects/info", "refs/heads"] {
-                let path = p.join(name);
-                if !absent(&path)? && !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        if !checks::absent(&p.join("hooks"))? {
+            for hook in fs::read_dir(p.join("hooks")).map_err(|_| BAD)? {
+                if !hook
+                    .map_err(|_| BAD)?
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".sample")
+                {
                     return Err(BAD);
                 }
             }
-            if !absent(&p.join("hooks"))? {
-                for hook in fs::read_dir(p.join("hooks")).map_err(|_| BAD)? {
-                    if !hook
-                        .map_err(|_| BAD)?
-                        .file_name()
-                        .to_string_lossy()
-                        .ends_with(".sample")
-                    {
-                        return Err(BAD);
-                    }
-                }
-            }
-            let keys = output(git().current_dir(p).args([
-                "config",
-                "--file",
-                "config",
-                "--no-includes",
-                "--name-only",
-                "--list",
-            ]))?;
-            if keys.lines().any(|k| {
-                !matches!(
-                    k,
-                    "core.repositoryformatversion"
-                        | "core.filemode"
-                        | "core.bare"
-                        | "core.ignorecase"
-                        | "core.precomposeunicode"
-                        | "core.symlinks"
-                        | "core.logallrefupdates"
-                        | "core.protectntfs"
-                        | "receive.denynonfastforwards"
-                        | "receive.denydeletes"
-                        | "receive.fsckobjects"
-                )
-            }) {
-                return Err(BAD);
-            }
-            if output(
-                git()
-                    .current_dir(p)
-                    .args(["rev-parse", "--absolute-git-dir"]),
-            )?
-            .replace('\\', "/")
-                != p.to_string_lossy().replace('\\', "/")
-            {
-                return Err(BAD);
-            }
-            if output(
-                git()
-                    .current_dir(p)
-                    .args(["rev-parse", "--is-bare-repository"]),
-            )? != "true"
-            {
-                return Err(BAD);
-            }
-            Ok(None)
-        } else {
-            vault
-                .as_ref()
-                .ok_or(crate::credential::BLOCKED)?
-                .read(&self.account()?)?
-                .map(Some)
-                .ok_or(MISSING)
         }
+        let keys = output(git().current_dir(p).args([
+            "config",
+            "--file",
+            "config",
+            "--no-includes",
+            "--name-only",
+            "--list",
+        ]))?;
+        if keys.lines().any(|k| {
+            !matches!(
+                k,
+                "core.repositoryformatversion"
+                    | "core.filemode"
+                    | "core.bare"
+                    | "core.ignorecase"
+                    | "core.precomposeunicode"
+                    | "core.symlinks"
+                    | "core.logallrefupdates"
+                    | "core.protectntfs"
+                    | "receive.denynonfastforwards"
+                    | "receive.denydeletes"
+                    | "receive.fsckobjects"
+            )
+        }) {
+            return Err(BAD);
+        }
+        if output(
+            git()
+                .current_dir(p)
+                .args(["rev-parse", "--absolute-git-dir"]),
+        )?
+        .replace('\\', "/")
+            != p.to_string_lossy().replace('\\', "/")
+        {
+            return Err(BAD);
+        }
+        if output(
+            git()
+                .current_dir(p)
+                .args(["rev-parse", "--is-bare-repository"]),
+        )? != "true"
+        {
+            return Err(BAD);
+        }
+        Ok(None)
+    } else {
+        vault
+            .as_ref()
+            .ok_or(crate::credential::BLOCKED)?
+            .read(&endpoint.account()?)?
+            .map(Some)
+            .ok_or(MISSING)
     }
 }
 // Only for existing, private Git working directories. Keep the original
@@ -287,7 +210,7 @@ impl Drop for Temp {
 }
 fn mkdir(p: &Path) -> Result<()> {
     crate::local::create_dir(p).map_err(|_| BAD)?;
-    private(p)
+    checks::private(p)
 }
 pub(crate) struct GitStore {
     vault: crate::credential::Access,
@@ -326,7 +249,7 @@ impl GitStore {
             .env("HOME", &self.command_dir)
             .env("GIT_TRACE_CURL", "1")
             .env("GIT_TRACE_CURL_NO_DATA", "1")
-            .args(["ls-remote", "--refs", &self.endpoint.url])
+            .args(["ls-remote", "--refs", self.endpoint.url()])
             .output()
             .map_err(|_| BAD)?;
         if out.status.success() {
@@ -347,7 +270,7 @@ impl GitStore {
         self.head().is_ok_and(|tip| tip == self.base)
     }
     fn head(&self) -> Result<String> {
-        let s = self.run(&["ls-remote", "--refs", &self.endpoint.url])?;
+        let s = self.run(&["ls-remote", "--refs", self.endpoint.url()])?;
         if s.is_empty() {
             return Ok(EMPTY.into());
         }
@@ -358,7 +281,8 @@ impl GitStore {
         Ok(id.into())
     }
     pub(crate) fn connect(e: &Endpoint, vault: crate::credential::Access) -> Result<Self> {
-        let mut store = Self::open(e, e.access(&vault)?.as_deref())?;
+        output(git().args(["check-ref-format", &e.reference()]))?;
+        let mut store = Self::open(e, access(e, &vault)?.as_deref())?;
         store.vault = vault;
         Ok(store)
     }
@@ -394,7 +318,7 @@ impl GitStore {
                 "fetch",
                 "--no-tags",
                 "--no-recurse-submodules",
-                &e.url,
+                e.url(),
                 &e.reference(),
             ])?;
             if g.run(&["rev-parse", "FETCH_HEAD"])? != g.base {
@@ -494,11 +418,16 @@ impl GitStore {
         Ok(Some(g))
     }
     pub(crate) fn separate(&self, p: &Path) -> bool {
-        self.endpoint.separate(p)
+        self.endpoint
+            .path()
+            .is_none_or(|a| !crate::local::overlap(a, p))
     }
     pub(crate) fn device(&self, id: Uuid) -> Result<(Local, fs::File)> {
         self.extract(&id.to_string(), &self.view)?;
-        Ok((Local::open(&self.view).map_err(|_| BAD)?, lock(&self.view)?))
+        Ok((
+            Local::open(&self.view).map_err(|_| BAD)?,
+            checks::lock(&self.view)?,
+        ))
     }
     pub(crate) fn snapshot(&self, id: &str) -> Option<Local> {
         let (scope, key) = crate::remote::snapshot_location(self.files.keys(), id)?;
@@ -510,7 +439,7 @@ impl GitStore {
 
 impl GitStore {
     fn candidate(&self, scope: &str) -> Result<String> {
-        ensure_files(&self.view)?;
+        checks::ensure_files(&self.view)?;
         for entry in fs::read_dir(&self.view).map_err(|_| BAD)? {
             let name = entry
                 .map_err(|_| BAD)?
@@ -565,7 +494,7 @@ impl GitStore {
         // receive-pack advertisement too, then rely on its atomic old-id check.
         self.install_guard()?;
         let unavailable = |_: &str| Failure::Unknown("无法复核 Git 远端。".into());
-        if self.endpoint.access(&self.vault).map_err(unavailable)? != self.auth
+        if access(&self.endpoint, &self.vault).map_err(unavailable)? != self.auth
             || self.head().map_err(unavailable)? != self.base
         {
             return Err(denied());
@@ -603,7 +532,7 @@ exit 1
             .args([
                 "push",
                 "--porcelain",
-                &self.endpoint.url,
+                self.endpoint.url(),
                 &format!("{commit}:{branch}"),
             ])
             .output();
@@ -631,7 +560,7 @@ exit 1
                 "fetch",
                 "--no-tags",
                 "--no-recurse-submodules",
-                &self.endpoint.url,
+                self.endpoint.url(),
                 &self.endpoint.reference(),
             ])
             .map_err(|_| unknown())?;

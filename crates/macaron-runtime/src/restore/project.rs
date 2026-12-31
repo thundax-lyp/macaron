@@ -1,10 +1,12 @@
 //! Project selection is read-only. Each write consumes an existing single-item
 //! confirmation under the same home/config locks as the project preview.
 use super::*;
+use macaron_core::storage::local::Platform;
 use std::collections::BTreeMap;
 
 pub struct ProjectRestore<'a> {
-    pub vault: crate::credential::Access,
+    pub platform: Platform,
+    pub connection: Option<crate::remote::Connection>,
     /// Trusted caller's optional restriction on full-history access. Never
     /// derive this from the replica. Project metadata access is independent.
     pub source_scope: Option<&'a Scope<'a>>,
@@ -114,7 +116,7 @@ impl ProjectRestore<'_> {
             host: self.host,
             map: self.map,
             replica: Replica {
-                vault: self.vault.clone(),
+                connection: self.connection.clone(),
                 root: self.root,
                 snapshot,
                 thread,
@@ -123,6 +125,7 @@ impl ProjectRestore<'_> {
     }
     pub fn execute<T: Native>(
         &self,
+
         answers: &[(&str, &str)],
         dry: bool,
         connect: impl FnMut() -> Option<T>,
@@ -131,6 +134,7 @@ impl ProjectRestore<'_> {
     }
     pub fn projects<T: Native>(
         &self,
+
         ids: &[&str],
         maps: &[(&str, Option<&str>, &str)],
         answers: &[(&str, &str)],
@@ -138,16 +142,18 @@ impl ProjectRestore<'_> {
         include: bool,
         connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
+        let platform = self.platform;
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let _config = lock(&dir).ok()?;
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
 
         let mut started = false;
         let report = self.run_projects(ids, maps, answers, (dry, include), connect, &mut started);
-        if !started || configured_root(self.home).as_deref() != Some(self.root) {
+        if !started || configured_root(platform, self.home).as_deref() != Some(self.root) {
             return report;
         }
         crate::config::recent::finish(
+            platform,
             &dir,
             crate::config::recent::Operation::Restore,
             report,
@@ -156,6 +162,7 @@ impl ProjectRestore<'_> {
     }
     fn run_projects<T: Native>(
         &self,
+
         ids: &[&str],
         maps: &[(&str, Option<&str>, &str)],
         answers: &[(&str, &str)],
@@ -163,13 +170,14 @@ impl ProjectRestore<'_> {
         mut connect: impl FnMut() -> Option<T>,
         started: &mut bool,
     ) -> Option<Value> {
+        let platform = self.platform;
         let dir = self.home.join(".macaron");
-        let config = read_setup(&dir.join("setup.json")).ok()?;
-        let local = configured_root(self.home)?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
+        let local = configured_root(platform, self.home)?;
         if (self.from_default && local != self.root)
-            || (local != self.root && overlap(&local, self.root))
-            || overlap(self.host, self.root)
-            || overlap(&dir, self.root)
+            || (local != self.root && (platform.files.overlap)(&local, self.root))
+            || (platform.files.overlap)(self.host, self.root)
+            || (platform.files.overlap)(&dir, self.root)
         {
             return None;
         }
@@ -179,7 +187,7 @@ impl ProjectRestore<'_> {
         {
             return self.apply(answers, dry, include, &mut connect, (None, None), started);
         }
-        let list = self.discover(&config)?;
+        let list = self.discover(platform, &config)?;
         let mut selected = BTreeMap::new();
         let mut devices = HashSet::new();
         for row in list {
@@ -216,7 +224,7 @@ impl ProjectRestore<'_> {
             from.catalog.versions.iter().any(|v| {
                 to.snapshot.members.iter().any(|m| {
                     let key = association_key(v, &m.thread);
-                    absent(&dir.join(format!("restore-{key}"))).ok() == Some(false)
+                    (platform.files.absent)(&dir.join(format!("restore-{key}"))).ok() == Some(false)
                 })
             })
         };
@@ -241,7 +249,7 @@ impl ProjectRestore<'_> {
         };
         for (id, map) in selected.keys().zip(&groups) {
             let plan = ProjectRestore {
-                vault: self.vault.clone(),
+                connection: self.connection.clone(),
                 project: Some(id),
                 map,
                 ..*self
@@ -269,7 +277,7 @@ impl ProjectRestore<'_> {
         let scope_key = digest(json!(["restore-set", self.device, self.snapshot, ids]));
         let token = digest(json!([
             "restore-set",
-            epoch(&dir, &scope_key)?,
+            epoch(platform, &dir, &scope_key)?,
             ids.is_empty(),
             include,
             &previews
@@ -295,14 +303,14 @@ impl ProjectRestore<'_> {
             return Some(report);
         }
         if answers == [(token.as_str(), "cancel")] {
-            advance(&dir, &scope_key)?;
+            advance(platform, &dir, &scope_key)?;
             report["error"] = json!("已取消恢复");
             return Some(report);
         }
         if answers != [(token.as_str(), "restore")] {
             return None;
         }
-        advance(&dir, &scope_key)?;
+        advance(platform, &dir, &scope_key)?;
         *started = true;
         for (i, (plan, p)) in plans.iter().zip(&previews).enumerate() {
             if let Some(permit) = p["confirmations"][0]["id"].as_str() {
@@ -333,30 +341,32 @@ impl ProjectRestore<'_> {
     /// grant may be inspected. Pin the resolved version before host inventory.
     pub fn rpc_preview<T: Native>(
         &self,
+
         binding: &offline::Binding,
         limit: u8,
         cursor: Option<&str>,
         connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
+        let platform = self.platform;
         let sync = self.project?;
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let _config = lock(&dir).ok()?;
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
         if !self.from_default
-            || self.root != configured_root(self.home)?
-            || overlap(self.host, self.root)
-            || overlap(&dir, self.root)
+            || self.root != configured_root(platform, self.home)?
+            || (platform.files.overlap)(self.host, self.root)
+            || (platform.files.overlap)(&dir, self.root)
             || self.snapshot.is_some() && self.device.is_some()
             || self.source_scope.is_some()
         {
             return None;
         }
-        binding.read(&dir, sync, |_, c, device, epoch| {
+        binding.read(platform, &dir, sync, |_, c, device, epoch| {
             let device = device.to_string();
             if c["syncId"] != sync || self.device.is_some_and(|id| id != device) {
                 return None;
             }
-            let scope = offline::scope(&dir, sync)?;
+            let scope = offline::scope(platform, &dir, sync)?;
             let row = &scope["project"];
             let roots = row["roots"].as_array()?;
             if self
@@ -367,11 +377,11 @@ impl ProjectRestore<'_> {
                 return None;
             }
             let request = ProjectRestore {
-                vault: self.vault.clone(),
+                connection: self.connection.clone(),
                 device: Some(&device),
                 ..*self
             };
-            let selected = request.select(&scope["setup"])?;
+            let selected = request.select(platform, &scope["setup"])?;
             let snapshot = &selected.snapshot;
             let version = &selected.catalog.versions[selected.index];
             if snapshot.publication != Some(Publication::Mask)
@@ -389,7 +399,7 @@ impl ProjectRestore<'_> {
                 }
             }
             let pinned = ProjectRestore {
-                vault: self.vault.clone(),
+                connection: self.connection.clone(),
                 snapshot: Some(&version.snapshot),
                 ..request
             };
@@ -419,6 +429,7 @@ impl ProjectRestore<'_> {
 
     pub(crate) fn sync_locked<T: Native>(
         &self,
+
         check: &sources::Check,
         answers: &[(&str, &str)],
         connect: impl FnMut() -> Option<T>,
@@ -428,6 +439,7 @@ impl ProjectRestore<'_> {
     }
     fn locked<T: Native>(
         &self,
+
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
@@ -437,6 +449,7 @@ impl ProjectRestore<'_> {
     }
     fn apply<T: Native>(
         &self,
+
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
@@ -444,10 +457,11 @@ impl ProjectRestore<'_> {
         (check, other): (Option<&sources::Check>, Option<&Selection>),
         started: &mut bool,
     ) -> Option<Value> {
+        let platform = self.platform;
         let dir = self.home.join(".macaron");
-        let config = read_setup(&dir.join("setup.json")).ok()?;
-        let local = configured_root(self.home)?;
-        let selected = self.select(&config)?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
+        let local = configured_root(platform, self.home)?;
+        let selected = self.select(platform, &config)?;
         let s = &selected.snapshot;
         let versions = &selected.catalog.versions;
         let v = &versions[selected.index];
@@ -485,7 +499,8 @@ impl ProjectRestore<'_> {
             data["empty"] = json!(true);
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
-        let Some(mapping) = mapping(&dir, &config, v, &s.sync_id, sources, self.map) else {
+        let Some(mapping) = mapping(platform, &dir, &config, v, &s.sync_id, sources, self.map)
+        else {
             if dry {
                 data["mappingRequired"] = json!(true);
             }
@@ -500,10 +515,10 @@ impl ProjectRestore<'_> {
         data["mappings"] = json!(mapping.pairs);
         data["previousMappings"] = mapping.previous["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
-        let binding = offline::scope(&dir, row["syncId"].as_str()?)?;
+        let binding = offline::scope(platform, &dir, row["syncId"].as_str()?)?;
         let recover = check.and_then(|g| g.recover.as_ref());
         if let Some(guard) = check {
-            guard.verify_images(&dir)?;
+            guard.verify_images(platform, &dir)?;
             if binding != guard.binding {
                 return None;
             }
@@ -517,7 +532,7 @@ impl ProjectRestore<'_> {
         {
             return None;
         }
-        private(self.host).ok()?;
+        (platform.files.private)(self.host).ok()?;
         let scan = |mut client: T| {
             let list = inventory(&client, self.host, project, &row["roots"]);
             client.close();
@@ -533,7 +548,7 @@ impl ProjectRestore<'_> {
             && config.get("s3").is_none()
         {
             let device = config["device"].as_str()?.parse().ok()?;
-            let local_store = Local::repository(&local, &dir)?;
+            let local_store = platform.repository(&local, &dir)?;
             match local_store.read_ref(&reference(&v.dataset, device)) {
                 Err(Storage::Missing) => None,
                 head => {
@@ -555,7 +570,7 @@ impl ProjectRestore<'_> {
         let expected_head = json!(ObjectRef::seal(&bytes(&selected.catalog).ok()?));
         let batch =
             (self.root == local && config.get("git").is_none() && config.get("s3").is_none())
-                .then(|| Batch::new(self.root));
+                .then(|| Batch::new(platform, self.root));
         let batch = batch.as_ref();
         let mut unchanged = 0;
         let mut verified_moves = 0;
@@ -581,9 +596,14 @@ impl ProjectRestore<'_> {
                         .as_ref()
                         .is_none_or(|d| !d.unknown_owner && !d.owners.contains_key(id))
             }) {
-                if let Some(row) =
-                    item.moved_target(&dir, &client, old, &selected, &binding, &existing)?
-                {
+                if let Some(row) = item.moved_target(
+                    self.platform,
+                    &dir,
+                    &client,
+                    (old, &selected),
+                    &binding,
+                    &existing,
+                )? {
                     if row["decision"] == "moveVerified" {
                         unchanged += 1;
                         verified_moves += 1;
@@ -643,12 +663,18 @@ impl ProjectRestore<'_> {
                 if m.original.is_none() {
                     return Some("queryOnly");
                 }
-                let Some(plan) = item.plan_in(&dir, include, batch) else {
-                    return Some(if item.replica.verify(&dir, Purpose::Restore).is_none() {
-                        "missingOrUnverifiedSource"
-                    } else {
-                        "unsupportedContentOrMapping"
-                    });
+                let Some(plan) = item.plan_in(self.platform, &dir, include, batch) else {
+                    return Some(
+                        if item
+                            .replica
+                            .verify(platform, &dir, Purpose::Restore)
+                            .is_none()
+                        {
+                            "missingOrUnverifiedSource"
+                        } else {
+                            "unsupportedContentOrMapping"
+                        },
+                    );
                 };
                 if plan.project != project
                     || plan.binding != binding
@@ -667,10 +693,10 @@ impl ProjectRestore<'_> {
                     return Some("risk");
                 }
                 let report = item.native::<T>(
+                    self.platform,
                     &dir,
                     &[],
-                    false,
-                    include,
+                    (false, include),
                     || None,
                     if recover == Some(id) {
                         NativeMode::Recover(Some(&plan), v)
@@ -702,7 +728,8 @@ impl ProjectRestore<'_> {
         }
         client.close();
         if existing != scan(connect()?)?
-            || bytes(&self.select(&config)?.catalog).ok()? != bytes(&selected.catalog).ok()?
+            || bytes(&self.select(platform, &config)?.catalog).ok()?
+                != bytes(&selected.catalog).ok()?
         {
             return None;
         }
@@ -713,7 +740,7 @@ impl ProjectRestore<'_> {
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,
-            epoch(&dir, &key)?,
+            epoch(platform, &dir, &key)?,
             self.source_scope,
             include,
             self.snapshot,
@@ -738,7 +765,7 @@ impl ProjectRestore<'_> {
             && complete
             && !self.map.is_empty()
             && if s.sync_id == directory::DEFAULT {
-                default_target(&dir, &config, &s.sync_id)?.is_none()
+                default_target(platform, &dir, &config, &s.sync_id)?.is_none()
             } else {
                 mapping.previous["pairs"] != json!(mapping.pairs)
             };
@@ -772,7 +799,7 @@ impl ProjectRestore<'_> {
                 .iter_mut()
                 .find(|r| r["threadId"] == *id)?;
             row["decision"] = json!("deferred");
-            advance(&dir, &key)?;
+            advance(platform, &dir, &key)?;
             report["data"]["published"] = json!(false);
             report["error"] = json!("已暂缓该缺项，重新同步时将再次核实。");
             return Some(report);
@@ -780,7 +807,7 @@ impl ProjectRestore<'_> {
         if !matches!(*choice, "cancel" | "restore") {
             return None;
         }
-        advance(&dir, &key)?;
+        advance(platform, &dir, &key)?;
         if *choice == "cancel" {
             report["error"] = json!("已取消项目恢复。");
             return Some(report);
@@ -791,8 +818,8 @@ impl ProjectRestore<'_> {
         for (index, permit) in actions {
             let result = &mut report["results"][index];
             let member = &s.members[index];
-            let current = check.is_none_or(|guard| guard.verify_images(&dir).is_some())
-                && self.select(&config).is_some_and(|now| {
+            let current = check.is_none_or(|guard| guard.verify_images(platform, &dir).is_some())
+                && self.select(platform, &config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index
                 })
                 && connect().and_then(scan).is_some_and(|mut now| {
@@ -802,10 +829,10 @@ impl ProjectRestore<'_> {
             let response = current
                 .then(|| {
                     self.item(&local, &v.snapshot, &member.thread).native(
+                        self.platform,
                         &dir,
                         &[(&permit, "restore")],
-                        false,
-                        include,
+                        (false, include),
                         &mut connect,
                         if recover == Some(&member.thread) {
                             NativeMode::Recover(None, v)
@@ -844,10 +871,10 @@ impl ProjectRestore<'_> {
             }
         }
         if ok && save_move && s.sync_id == directory::DEFAULT {
-            mapping.pin_default()?;
+            mapping.pin_default(platform)?;
         }
         if ok && s.sync_id != directory::DEFAULT && !self.map.is_empty() {
-            mapping.save(&dir)?;
+            mapping.save(platform, &dir)?;
         }
         report["success"] = json!(ok);
         Some(report)

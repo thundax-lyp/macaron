@@ -1,48 +1,51 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) fn configure_inner(
-    home: &Path,
-    source: &Path,
+    platform: Platform,
+    (home, source): (&Path, &Path),
     requested: Option<&Path>,
     answer: Option<&str>,
     key: Comparison,
     selection: Option<LockedSelection<'_>>,
     preview: Option<&mut Preview>,
 ) -> Result<Outcome> {
-    let home_lock = lock(home).map_err(|error| match error {
+    let home_lock = (platform.files.lock)(home).map_err(|error| match error {
         UNSAFE => "HOME 须为当前用户所有的规范绝对目录，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。请使用独立的私有 HOME。",
         other => other,
     })?;
     let dir = home.join(".macaron");
-    if !source.is_absolute() || crate::local::overlap(source, &dir) || home.to_str().is_none() {
+    if !source.is_absolute() || (platform.files.overlap)(source, &dir) || home.to_str().is_none() {
         return Err(UNSAFE);
     }
     // A missing leaf cannot be canonicalized. Under HOME reserve all
     // ASCII case variants and fail closed on unknown Unicode equivalences.
     if source.parent() == Some(home) {
         let leaf = source.file_name().and_then(|n| n.to_str()).ok_or(UNSAFE)?;
-        if leaf.eq_ignore_ascii_case(".macaron") || (!leaf.is_ascii() && absent(source)?) {
+        if leaf.eq_ignore_ascii_case(".macaron")
+            || (!leaf.is_ascii() && (platform.files.absent)(source)?)
+        {
             return Err(UNSAFE);
         }
     }
     let mut config_lock = if let Some((_, guard, _, _)) = &selection {
         Some(guard.try_clone().map_err(|_| STATE)?)
-    } else if absent(&dir)? {
+    } else if (platform.files.absent)(&dir)? {
         None
     } else {
-        Some(lock_config(&dir)?)
+        Some(lock_config(platform, &dir)?)
     };
     let path = dir.join("setup.json");
     let identity = dir.join("identity");
-    let owner = owner_field(&home_lock.metadata().map_err(|_| ACCESS)?);
-    let open = |p: &Path| Local::open(p).map_err(|_| STATE);
-    if config_lock.is_some() && !absent(&dir.join("local.json"))? {
-        if requested.is_some() || !absent(&path)? {
+    let owner = (platform.files.owner_field)(&home_lock.metadata().map_err(|_| ACCESS)?);
+    let open = |p: &Path| platform.open(p).map_err(|_| STATE);
+    if config_lock.is_some() && !(platform.files.absent)(&dir.join("local.json"))? {
+        if requested.is_some() || !(platform.files.absent)(&path)? {
             return Err(STATE);
         }
         return Ok(Outcome::Legacy);
     }
-    let saved = if config_lock.is_some() && !absent(&path)? {
-        Some(read_setup(&path)?)
+    let saved = if config_lock.is_some() && !(platform.files.absent)(&path)? {
+        Some((platform.files.read_setup)(&path)?)
     } else {
         if config_lock.is_some() && !open(&dir)?.is_empty().map_err(|_| STATE)? {
             return Err(STATE);
@@ -69,7 +72,7 @@ pub(super) fn configure_inner(
     if switching && preview.is_none() {
         return Err(STALE);
     }
-    let vault = preview.as_ref().and_then(|p| p.vault.clone());
+    let connection = preview.as_ref().and_then(|p| p.connection.as_ref());
     let endpoint = preview.as_ref().and_then(|p| p.remote.as_ref()).cloned();
     if requested.is_some()
         && target.parent() == Some(home)
@@ -86,9 +89,9 @@ pub(super) fn configure_inner(
         return Err(STATE);
     }
     if let Some(e) = &endpoint {
-        if !e.separate(source)
-            || !e.separate(&dir)
-            || !e.separate(target)
+        if !e.separate(source, platform.files.overlap)
+            || !e.separate(&dir, platform.files.overlap)
+            || !e.separate(target, platform.files.overlap)
             || e.anchor(home) != target
         {
             return Err(STATE);
@@ -96,12 +99,15 @@ pub(super) fn configure_inner(
     }
     let incoming = endpoint.is_some() && (previous.is_none() || switching);
     let git = if incoming {
-        if crate::local::overlap(target, source) {
+        if (platform.files.overlap)(target, source) {
             return Err(STATE);
         }
-        let g = crate::remote::Store::connect(endpoint.as_ref().ok_or(STATE)?, vault.clone())?;
-        if !absent(target)? {
-            let (anchor, _) = checked_target(home, source, target)?;
+        let g = connection.ok_or(STATE)?.factory.connect(
+            endpoint.as_ref().ok_or(STATE)?,
+            connection.ok_or(STATE)?.vault.clone(),
+        )?;
+        if !(platform.files.absent)(target)? {
+            let (anchor, _) = (platform.files.checked_target)(home, source, target)?;
             if !crate::remote::identical(&anchor, &open(g.view())?) {
                 return Err(STATE);
             }
@@ -111,15 +117,15 @@ pub(super) fn configure_inner(
         None
     };
     let probe_root = git.as_ref().map_or(target, |g| g.view());
-    let (mut local, guard) = checked_target(home, source, probe_root)?;
+    let (mut local, guard) = (platform.files.checked_target)(home, source, probe_root)?;
 
     target.to_str().ok_or(UNSAFE)?;
-    let target_id = handle_id(&guard)?;
+    let target_id = (platform.files.handle_id)(&guard)?;
     let verify = |store: &Local, dataset: Uuid, id: Uuid, c: &Value| -> Result<Outcome> {
-        ensure_files(target)?;
-        let _identity_lock = lock(&identity)?;
-        ensure_file(&comparison_path(&dir, c).ok_or(STATE)?)?;
-        ensure_files(&identity)?;
+        (platform.files.ensure_files)(target)?;
+        let _identity_lock = (platform.files.lock)(&identity)?;
+        (platform.files.ensure_file)(&comparison_path(&dir, c).ok_or(STATE)?)?;
+        (platform.files.ensure_files)(&identity)?;
         let device = Device::open(open(&identity)?).map_err(|_| STATE)?;
         let (object, bytes) = metadata(dataset);
         let reference = store.read_ref("repository").map_err(|_| STATE)?;
@@ -130,7 +136,7 @@ pub(super) fn configure_inner(
         {
             return Err(STATE);
         }
-        key(&dir, owner, false, c).ok_or(STATE)?;
+        key(platform, &dir, owner, false, c).ok_or(STATE)?;
         drop(_identity_lock);
         let dataset_name = dataset.to_string();
         if let Some((choice, _, pairs, review)) = &selection {
@@ -141,9 +147,9 @@ pub(super) fn configure_inner(
                 dataset: &dataset_name,
                 device: id,
             };
-            return context.apply(choice, pairs, *review);
+            return context.apply(platform, choice, pairs, *review);
         }
-        let bindings = crate::binding::Settings::open(&identity, &dataset_name, &[])
+        let bindings = crate::binding::Settings::open(platform, &identity, &dataset_name, &[])
             .map_err(|_| STATE)?
             .bindings();
         Ok(Outcome::Saved(
@@ -159,17 +165,17 @@ pub(super) fn configure_inner(
                 return Err(STATE);
             }
             if c.get("git").is_some() || c.get("s3").is_some() {
-                crate::remote::Store::configured(c, vault)?;
+                crate::remote::configured(c, connection)?;
             }
             if answer.is_some() || c["directory"] != json!(target_id) {
                 return Err(STALE);
             }
             return verify(&local, dataset, id, c);
         }
-        ensure_file(&comparison_path(&dir, c).ok_or(STATE)?)?;
-        key(&dir, owner, false, c).ok_or(STATE)?;
-        let _lock = lock(&identity)?;
-        ensure_files(&identity)?;
+        (platform.files.ensure_file)(&comparison_path(&dir, c).ok_or(STATE)?)?;
+        key(platform, &dir, owner, false, c).ok_or(STATE)?;
+        let _lock = (platform.files.lock)(&identity)?;
+        (platform.files.ensure_files)(&identity)?;
         if Device::open(open(&identity)?)
             .map_err(|_| STATE)?
             .source()
@@ -183,7 +189,7 @@ pub(super) fn configure_inner(
     let existing = match probe(&local).map_err(|_| ACCESS)? {
         Repository::Empty => None,
         Repository::Plain(id) if preview.is_some() => {
-            ensure_files(probe_root)?;
+            (platform.files.ensure_files)(probe_root)?;
             if previous.is_some_and(|v| v.1 == id) {
                 return Err(STALE);
             }
@@ -207,12 +213,12 @@ pub(super) fn configure_inner(
             existing,
             time,
             home,
-            stamp(home)?,
-            stamp(&dir)?,
+            stamp(platform, home)?,
+            stamp(platform, &dir)?,
             source.to_str().ok_or(UNSAFE)?,
-            stamp(source)?,
+            stamp(platform, source)?,
             target,
-            stamp(target)?
+            stamp(platform, target)?
         ]);
         if let Some(g) = &git {
             plan = json!(["git-v1", plan, g.base(), endpoint]);
@@ -244,12 +250,12 @@ pub(super) fn configure_inner(
                 .map_err(|_| STATE)?;
             g.initialize()?;
         }
-        let new = absent(target)?;
+        let new = (platform.files.absent)(target)?;
         if new {
-            mkdir(target)?;
+            mkdir(platform, target)?;
         }
-        let (mut anchor, file) = checked_target(home, source, target)?;
-        let stamp = handle_id(&file)?;
+        let (mut anchor, file) = (platform.files.checked_target)(home, source, target)?;
+        let stamp = (platform.files.handle_id)(&file)?;
         if new {
             anchor
                 .initialize_empty(&file, &object, &bytes)
@@ -260,15 +266,15 @@ pub(super) fn configure_inner(
         (local, guard, target_id, existing)
     };
     if config_lock.is_none() {
-        mkdir(&dir)?;
-        config_lock = Some(lock_config(&dir)?);
+        mkdir(platform, &dir)?;
+        config_lock = Some(lock_config(platform, &dir)?);
         sync(&home_lock)?;
     }
     let config_lock = config_lock.ok_or(STATE)?;
     let (first, id) = if let Some(c) = &saved {
         (primary(c).ok_or(STATE)?, uuid(&c["device"]).ok_or(STATE)?)
     } else {
-        mkdir(&identity)?;
+        mkdir(platform, &identity)?;
         let device = Device::initialize(open(&identity)?).map_err(|_| STATE)?;
         (dataset, device.source().id())
     };
@@ -278,31 +284,33 @@ pub(super) fn configure_inner(
     }
     // Only the original dataset uses the unsuffixed v2 files.
     let comparison = comparison_path(&dir, &c).ok_or(STATE)?;
-    let new = absent(&comparison)?;
+    let new = (platform.files.absent)(&comparison)?;
     if new
         && switching
         && (dataset == first
-            || !absent(&state_path(&dir, &c, "publication.journal").ok_or(STATE)?)?
-            || !absent(&state_path(&dir, &c, "offline.json").ok_or(STATE)?)?)
+            || !(platform.files.absent)(
+                &state_path(&dir, &c, "publication.journal").ok_or(STATE)?,
+            )?
+            || !(platform.files.absent)(&state_path(&dir, &c, "offline.json").ok_or(STATE)?)?)
     {
         return Err(STATE);
     }
-    key(&dir, owner, new, &c).ok_or(STATE)?;
+    key(platform, &dir, owner, new, &c).ok_or(STATE)?;
     let pending = if switching {
         dir.join(format!("pending-{}", Uuid::new_v4()))
     } else {
         dir.join("pending")
     };
-    let mut file = crate::local::create_file(&pending).map_err(|_| STATE)?;
+    let mut file = (platform.files.create_file)(&pending).map_err(|_| STATE)?;
     file.write_all(c.to_string().as_bytes())
         .map_err(|_| STATE)?;
     sync(&file)?;
     sync(&config_lock)?;
-    if directory_id(target)? != target_id {
+    if (platform.files.directory_id)(target)? != target_id {
         return Err(STALE);
     }
-    private(target)?;
-    writable_local(&guard, target)?;
+    (platform.files.private)(target)?;
+    (platform.files.writable_local)(&guard, target)?;
     if existing.is_none() {
         local
             .initialize_empty(&guard, &object, &bytes)
@@ -310,20 +318,19 @@ pub(super) fn configure_inner(
     }
     let result = verify(&local, dataset, id, &c)?;
     drop(file);
-    if read_setup(&pending)? != c || directory_id(target)? != target_id {
+    if (platform.files.read_setup)(&pending)? != c
+        || (platform.files.directory_id)(target)? != target_id
+    {
         return Err(STALE);
     }
     // Readers hold the configuration lock and resolve all files through this pointer.
     if let Some(old) = saved {
-        if read_setup(&path)? != old {
+        if (platform.files.read_setup)(&path)? != old {
             return Err(STALE);
         }
-        #[cfg(unix)]
-        fs::rename(&pending, &path).map_err(|_| STATE)?;
-        #[cfg(windows)]
-        crate::local::ntfs::replace(&pending, &path).map_err(|_| STATE)?;
+        (platform.files.replace)(&pending, &path).map_err(|_| STATE)?;
     } else {
-        rename_exclusive(&pending, &path).map_err(|_| STATE)?;
+        (platform.files.rename_exclusive)(&pending, &path).map_err(|_| STATE)?;
     }
     sync(&config_lock).map_err(|_| "配置已提交，持久化未确认，请用 setup --json 核对。")?;
     Ok(result)

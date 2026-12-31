@@ -1,7 +1,6 @@
 use crate::media_fixture::*;
 use macaron_runtime::{
     assets::Gap,
-    local::Local,
     media::{collect, read},
     segments,
 };
@@ -21,12 +20,18 @@ fn offline() {
     std::fs::create_dir(&path).unwrap();
     let dir = Dir(path);
     for _ in 0..2 {
-        let mut s = Local::open(&dir.0).unwrap();
-        let a = collect(&mixed(), &mut Library(true), &mut s).unwrap();
+        let mut s = macaron_adapters::PLATFORM.open(&dir.0).unwrap();
+        let a = collect(
+            macaron_adapters::PLATFORM,
+            &mixed(),
+            &mut Library(true),
+            &mut s,
+        )
+        .unwrap();
         assert_eq!(a.grants.len(), 5);
         let root = save(&mut s, &segments::encode(source(), &a.records, 1).unwrap());
         drop(s);
-        let s = Local::open(&dir.0).unwrap();
+        let s = macaron_adapters::PLATFORM.open(&dir.0).unwrap();
         let mut h = segments::read(&s, &root, &source()).unwrap();
         assert!(h.degraded.is_empty());
         assert!(segments::project("A", &h.records[1..2]).bytes.is_empty());
@@ -34,13 +39,37 @@ fn offline() {
             .into_iter()
             .enumerate()
         {
-            assert_eq!(read(&s, &h.records[r], j, &a.grants[i]), Ok(png()));
+            assert_eq!(
+                read(
+                    macaron_adapters::PLATFORM,
+                    &s,
+                    &h.records[r],
+                    j,
+                    &a.grants[i]
+                ),
+                Ok(png())
+            );
         }
-        assert_eq!(read(&s, &h.records[0], 1, &a.grants[0]), Err(Gap::Denied));
+        assert_eq!(
+            read(
+                macaron_adapters::PLATFORM,
+                &s,
+                &h.records[0],
+                1,
+                &a.grants[0]
+            ),
+            Err(Gap::Denied)
+        );
         for url in ["invalid", "data:image/png;base64,AAAA"] {
             h.records[0].event["item"]["content"][2]["url"] = json!(url);
             assert_eq!(
-                read(&s, &h.records[0], 1, &a.grants[1]),
+                read(
+                    macaron_adapters::PLATFORM,
+                    &s,
+                    &h.records[0],
+                    1,
+                    &a.grants[1]
+                ),
                 Err(Gap::DigestMismatch)
             );
         }

@@ -1,5 +1,6 @@
 //! Published single-thread packages and legacy text-only contexts.
-use crate::in_process::{archive::private, projects, Request};
+use crate::in_process::{projects, Request};
+use macaron_core::storage::local::Platform;
 use macaron_runtime::restore::single::{oversized, PACKAGE_LIMIT as LIMIT};
 use macaron_runtime::{contracts::NativeThreadId, objects::ObjectRef, portable::Context, risk};
 use serde_json::{json, Value};
@@ -14,9 +15,9 @@ fn digest(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .concat()
 }
-fn create(path: &Path, uid: u32) -> Option<File> {
-    let f = macaron_runtime::local::create_file(path).ok()?;
-    private(path, uid, false)?;
+fn create(platform: Platform, path: &Path, uid: u32) -> Option<File> {
+    let f = (platform.files.create_file)(path).ok()?;
+    (platform.files.private_path)(path, uid, false)?;
     Some(f)
 }
 fn save(mut f: File, bytes: &[u8]) -> Option<()> {
@@ -24,43 +25,44 @@ fn save(mut f: File, bytes: &[u8]) -> Option<()> {
     f.sync_all().ok()
 }
 fn publish(
+    platform: Platform,
     path: &Path,
     uid: u32,
     bytes: &[u8],
     write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    use macaron_runtime::local;
     use std::io::{Error, ErrorKind};
     let stage = path.with_file_name(format!(".macaron-{}", uuid::Uuid::new_v4()));
-    let mut file = local::create_file(&stage)?;
+    let mut file = (platform.files.create_file)(&stage)?;
     let result = (|| {
-        private(&stage, uid, false).ok_or(ErrorKind::PermissionDenied)?;
+        (platform.files.private_path)(&stage, uid, false).ok_or(ErrorKind::PermissionDenied)?;
         write(&mut file, bytes)?;
         file.sync_all()?;
         drop(file);
-        if read(&stage, uid).as_deref() != Some(bytes) {
+        if read(platform, &stage, uid).as_deref() != Some(bytes) {
             return Err(Error::from(ErrorKind::InvalidData));
         }
-        local::rename_exclusive(&stage, path)
+        (platform.files.rename_exclusive)(&stage, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(stage);
     }
     result
 }
-fn export_package(path: &Path, uid: u32, bytes: &[u8]) -> Result<(), Value> {
-    publish(path, uid, bytes, |file, raw| file.write_all(raw)).map_err(export_error)
+fn export_package(platform: Platform, path: &Path, uid: u32, bytes: &[u8]) -> Result<(), Value> {
+    publish(platform, path, uid, bytes, |file, raw| file.write_all(raw))
+        .map_err(|e| export_error(platform, e))
 }
-fn export_error(e: std::io::Error) -> Value {
-    let reason = if macaron_runtime::local::full(&e) {
+fn export_error(platform: Platform, e: std::io::Error) -> Value {
+    let reason = if (platform.files.full)(&e) {
         "独立包 --output 目标卷空间不足或触及文件系统限制，可用额度未知，请释放空间或缩小范围后重试。"
     } else {
         "独立包不可用，请检查 --output 目录权限、文件完整性和同名文件。"
     };
     json!({"success":false,"error":reason})
 }
-fn read(path: &Path, uid: u32) -> Option<Vec<u8>> {
-    private(path, uid, false)?;
+fn read(platform: Platform, path: &Path, uid: u32) -> Option<Vec<u8>> {
+    (platform.files.private_path)(path, uid, false)?;
     let mut bytes = Vec::new();
     File::open(path)
         .ok()?
@@ -96,28 +98,29 @@ fn reservation_requires_both_directory_syncs() {
 }
 
 fn restore(req: &Request, ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
+    let platform = req.platform?;
     let dir = crate::in_process::home_dir()?.join(".macaron-imports");
     if crate::in_process::external_source(dir.join(key).to_str()?) != Some(true) {
         return None;
     }
     if !dir.try_exists().ok()? {
-        macaron_runtime::local::create_dir(&dir).ok()?;
+        (platform.files.create_dir)(&dir).ok()?;
     }
-    private(&dir, uid, true)?;
+    (platform.files.private_path)(&dir, uid, true)?;
     let receipt = dir.join(key);
     let (id, pending) = if receipt.try_exists().ok()? {
         (
-            NativeThreadId(String::from_utf8(read(&receipt, uid)?).ok()?),
+            NativeThreadId(String::from_utf8(read(platform, &receipt, uid)?).ok()?),
             None,
         )
     } else {
         let path = projects::host()?;
-        if !macaron_runtime::local::same_root(&path.canonicalize().ok()?, home) {
+        if !(platform.files.same_root)(&path.canonicalize().ok()?, home) {
             return None;
         }
         let mut client = projects::launch(req, &path, macaron_core::provider::Access::Restore)?;
         // An empty reservation after an ambiguous write blocks automatic replay.
-        let f = create(&receipt, uid)?;
+        let f = create(platform, &receipt, uid)?;
         f.sync_all().ok()?;
         #[cfg(unix)]
         sync_reservation(&dir, |path| File::open(path)?.sync_all())?;
@@ -138,6 +141,7 @@ fn restore(req: &Request, ctx: &Context, home: &Path, key: &str, uid: u32) -> Op
     Some(id.0)
 }
 fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<(Value, u8)> {
+    let platform = req.platform?;
     use macaron_runtime::restore::{single, Replica, Restore};
     let opts = &req.options;
     let get = |k: &str| opts.get(k)?.first().copied();
@@ -173,10 +177,15 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
             output: path,
             representation: get("redaction").unwrap_or("mask"),
         }
-        .review(crate::in_process::archive::key, answer, dry)?;
+        .review(
+            platform,
+            |p, u, n, v| crate::in_process::archive::key(platform, p, u, n, v),
+            answer,
+            dry,
+        )?;
         if let Some(bytes) = bytes {
-            private(path.parent()?, uid, true)?;
-            if let Err(error) = export_package(path, uid, &bytes) {
+            (platform.files.private_path)(path.parent()?, uid, true)?;
+            if let Err(error) = export_package(platform, path, uid, &bytes) {
                 return Some((error, 1));
             }
         }
@@ -193,7 +202,7 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
             ));
         }
     }
-    let pack = single::inspect(&bytes)?;
+    let pack = single::inspect(platform, &bytes)?;
     let data = pack.report();
     let result = match req.command {
         "verify" => json!({"success":true,"data":data}),
@@ -206,7 +215,7 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
                 home: &home,
                 host: &host,
                 replica: Replica {
-                    vault: req.vault.clone(),
+                    connection: req.connection.clone(),
                     root: path,
                     snapshot: data["snapshotId"].as_str()?,
                     thread: data["threadId"].as_str()?,
@@ -217,7 +226,7 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
                     .map(|(&(s, f), &t)| (s, f, t))
                     .collect::<Vec<_>>(),
             }
-            .import(&pack, answer, dry, || {
+            .import(platform, &pack, answer, dry, || {
                 let p = projects::host()?;
                 if p != host {
                     return None;
@@ -230,6 +239,7 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
     Some((result, code))
 }
 pub fn execute(req: Request) -> Option<(Value, u8)> {
+    let platform = req.platform?;
     let opts = &req.options;
     let export = req.command == "backup";
     let get = |k: &str| opts.get(k)?.first().copied();
@@ -241,9 +251,13 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
     if !path.is_absolute() {
         return None;
     }
-    let uid = macaron_runtime::local::effective_uid();
-    private(path.parent()?, uid, true)?;
-    let raw = if export { None } else { Some(read(path, uid)?) };
+    let uid = (platform.files.effective_uid)();
+    (platform.files.private_path)(path.parent()?, uid, true)?;
+    let raw = if export {
+        None
+    } else {
+        Some(read(platform, path, uid)?)
+    };
     if export && opts.contains_key("snapshot")
         || !export && (req.command != "restore" || Context::decode(raw.as_deref()?).is_none())
     {
@@ -276,7 +290,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
     };
     uuid::Uuid::parse_str(&ctx.thread).ok()?;
     let home = home.canonicalize().ok()?;
-    private(&home, uid, true)?;
+    (platform.files.private_path)(&home, uid, true)?;
     let bytes = ctx.encode();
     if let Some(error) = oversized(bytes.len()) {
         return Some((error, 1));
@@ -311,7 +325,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
         return None;
     }
     if export {
-        if let Err(error) = export_package(path, uid, &bytes) {
+        if let Err(error) = export_package(platform, path, uid, &bytes) {
             return Some((error, 1));
         }
     } else {
@@ -324,14 +338,15 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
 #[test]
 #[cfg(unix)]
 fn quota_package() {
-    use macaron_runtime::local;
+    let platform = macaron_adapters::PLATFORM;
+
     use std::{fs, io::ErrorKind};
     let dir = std::env::temp_dir()
         .canonicalize()
         .unwrap()
         .join(uuid::Uuid::new_v4().to_string());
-    local::create_dir(&dir).unwrap();
-    let uid = local::effective_uid();
+    (platform.files.create_dir)(&dir).unwrap();
+    let uid = (platform.files.effective_uid)();
     let old = dir.join("old");
     let new = dir.join("new");
     let package = |id| {
@@ -342,41 +357,43 @@ fn quota_package() {
     assert_eq!(oversized(LIMIT as usize + 1).unwrap()["success"], false);
     let first = package("first");
     let second = package("second");
-    export_package(&old, uid, &first).unwrap();
+    export_package(platform, &old, uid, &first).unwrap();
     for kind in [
         ErrorKind::StorageFull,
         ErrorKind::QuotaExceeded,
         ErrorKind::FileTooLarge,
     ] {
-        let error = publish(&new, uid, &second, |file, data| {
+        let error = publish(platform, &new, uid, &second, |file, data| {
             file.write_all(&data[..data.len() / 2])?;
             assert!(!new.exists());
             Err(kind.into())
         })
         .unwrap_err();
-        let report = export_error(error);
+        let report = export_error(platform, error);
         let message = report["error"].as_str().unwrap();
         assert!(
             message.contains("--output") && message.contains("未知") && message.contains("重试")
         );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        let saved = read(&old, uid).unwrap();
+        let saved = read(platform, &old, uid).unwrap();
         assert_eq!(digest(&saved), digest(&first));
         assert_eq!(Context::decode(&saved).unwrap().thread, "first");
     }
-    assert!(publish(&new, uid, &second, |file, _| file.write_all(b"short")).is_err());
+    assert!(publish(platform, &new, uid, &second, |file, _| file
+        .write_all(b"short"))
+    .is_err());
     assert!(!new.exists());
-    assert!(publish(&new, uid, &second, |file, data| {
+    assert!(publish(platform, &new, uid, &second, |file, data| {
         file.write_all(data)?;
-        local::create_file(&new)?.write_all(&first)
+        (platform.files.create_file)(&new)?.write_all(&first)
     })
     .is_err());
-    assert_eq!(read(&new, uid).unwrap(), first);
+    assert_eq!(read(platform, &new, uid).unwrap(), first);
     fs::remove_file(&new).unwrap();
-    export_package(&new, uid, &second).unwrap();
-    let saved = read(&new, uid).unwrap();
+    export_package(platform, &new, uid, &second).unwrap();
+    let saved = read(platform, &new, uid).unwrap();
     assert_eq!(digest(&saved), digest(&second));
     assert_eq!(Context::decode(&saved).unwrap().thread, "second");
-    assert_eq!(read(&old, uid).unwrap(), first);
+    assert_eq!(read(platform, &old, uid).unwrap(), first);
     fs::remove_dir_all(dir).unwrap();
 }

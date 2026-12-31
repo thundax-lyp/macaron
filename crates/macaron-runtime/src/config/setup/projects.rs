@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 pub(super) struct Context<'a> {
     pub(super) home: &'a Path,
     pub(super) source: &'a Path,
@@ -21,6 +22,7 @@ pub(crate) fn live_roots(row: &Value) -> Option<Vec<String>> {
     )
 }
 pub(crate) fn project_id(
+    platform: Platform,
     dataset: &str,
     device: Uuid,
     id: &str,
@@ -29,7 +31,10 @@ pub(crate) fn project_id(
 ) -> Result<String> {
     let mut ids = roots
         .iter()
-        .map(|p| fingerprint(Path::new(p)).map_err(|_| "项目目录不可用，请核对挂载和路径。"))
+        .map(|p| {
+            (platform.files.fingerprint)(Path::new(p))
+                .map_err(|_| "项目目录不可用，请核对挂载和路径。")
+        })
         .collect::<Result<Vec<_>>>()?;
     let scope = if ids.len() == 1 {
         json!([
@@ -37,7 +42,7 @@ pub(crate) fn project_id(
             dataset,
             device,
             id,
-            fingerprint(host)?,
+            (platform.files.fingerprint)(host)?,
             ids.remove(0)
         ])
     } else {
@@ -46,7 +51,7 @@ pub(crate) fn project_id(
             dataset,
             device,
             id,
-            fingerprint(host)?,
+            (platform.files.fingerprint)(host)?,
             ids
         ])
     };
@@ -55,6 +60,7 @@ pub(crate) fn project_id(
 impl Context<'_> {
     pub(super) fn apply(
         &self,
+        platform: Platform,
         selection: &Selection<'_>,
         pairs: &[(&str, &str)],
         review: Option<&std::cell::Cell<Value>>,
@@ -63,18 +69,27 @@ impl Context<'_> {
         let p = selection.project;
         let roots = sorted(p.roots.clone()).ok_or(STALE)?;
         let dir = self.home.join(".macaron");
-        private(self.source)?;
+        (platform.files.private)(self.source)?;
         let identity = dir.join("identity");
         let pending = dir.join("bind.pending");
         if roots.iter().any(|root| {
             [&dir, self.source, self.target]
                 .iter()
-                .any(|other| crate::local::overlap(Path::new(root), other))
+                .any(|other| (platform.files.overlap)(Path::new(root), other))
         }) {
             return Err(UNSAFE);
         }
         let digest = |v: Value| format!("{:x}", Sha256::digest(v.to_string()));
-        let scope = || project_id(self.dataset, self.device, &p.id, self.source, &roots);
+        let scope = || {
+            project_id(
+                platform,
+                self.dataset,
+                self.device,
+                &p.id,
+                self.source,
+                &roots,
+            )
+        };
         let sync = scope()?;
         let grants: Vec<_> = roots
             .iter()
@@ -84,7 +99,7 @@ impl Context<'_> {
                 target: path.into(),
             })
             .collect();
-        let open = || Settings::open(&identity, self.dataset, &grants).map_err(|_| STATE);
+        let open = || Settings::open(platform, &identity, self.dataset, &grants).map_err(|_| STATE);
         let mut settings = open()?;
         let previous = settings.aliases(&sync);
         let mut aliases = previous.clone();
@@ -153,14 +168,14 @@ impl Context<'_> {
                 data,
                 p.name,
                 settings.revision(),
-                fingerprint(self.target)?,
-                fingerprint(&identity)?
+                (platform.files.fingerprint)(self.target)?,
+                (platform.files.fingerprint)(&identity)?
             ]));
             Ok(format!("{time}-{nonce}-{hash}"))
         };
         let Some(answer) = selection.answer else {
             let id = token(now, &Uuid::new_v4().simple().to_string())?;
-            let mut file = crate::local::create_file(&pending).map_err(|_| STATE)?;
+            let mut file = (platform.files.create_file)(&pending).map_err(|_| STATE)?;
             file.write_all(id.as_bytes()).map_err(|_| STATE)?;
             file.sync_all().map_err(|_| STATE)?;
             #[cfg(unix)]

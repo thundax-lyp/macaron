@@ -2,7 +2,6 @@ use crate::asset_fixture::*;
 #[cfg(any(unix, windows))]
 #[test]
 fn reopen_without_library() {
-    use macaron_runtime::local::Local;
     use std::fs;
     struct Temp(std::path::PathBuf);
     impl Drop for Temp {
@@ -16,6 +15,6 @@ fn reopen_without_library() {
         .join(format!("assets-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let root = Temp(path);
-    let refs = archive(&mut Local::open(&root.0).unwrap());
-    verify(&Local::open(&root.0).unwrap(), &refs);
+    let refs = archive(&mut macaron_adapters::PLATFORM.open(&root.0).unwrap());
+    verify(&macaron_adapters::PLATFORM.open(&root.0).unwrap(), &refs);
 }

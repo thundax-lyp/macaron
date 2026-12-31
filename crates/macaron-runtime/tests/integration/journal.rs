@@ -13,7 +13,9 @@ impl Sample {
         ));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("facts");
-        Journal::create(&path).unwrap();
+        Journal(&macaron_adapters::journal::Disk)
+            .create(&path)
+            .unwrap();
         Self(path)
     }
     fn bytes(&self) -> Vec<u8> {
@@ -47,7 +49,7 @@ fn lost_response() {
         let writes = Cell::new(0);
         let mut remote = None;
         let head = Cell::new([0; 32]);
-        let result = Journal::run(
+        let result = Journal(&macaron_adapters::journal::Disk).run(
             &s.0,
             &i,
             |_| panic!(),
@@ -62,12 +64,15 @@ fn lost_response() {
             },
         );
         assert_eq!(result, Err(Error::Unknown));
-        assert_eq!(Journal::inspect(&s.0, &i), Ok(Some(Point::Unknown)));
+        assert_eq!(
+            Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &i),
+            Ok(Some(Point::Unknown))
+        );
         head.set(NEW);
         let before = s.bytes();
         assert!(!String::from_utf8_lossy(&before).contains("private"));
         let retry = |task: &Intent, receipt| {
-            Journal::run(
+            Journal(&macaron_adapters::journal::Disk).run(
                 &s.0,
                 task,
                 |key| {
@@ -99,7 +104,10 @@ fn lost_response() {
         assert_eq!(before, s.bytes());
         for _ in 0..2 {
             assert_eq!(retry(&i, remote), Ok(Outcome::Reused(OLD)));
-            assert_eq!(Journal::inspect(&s.0, &i), Ok(Some(Point::Published(OLD))));
+            assert_eq!(
+                Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &i),
+                Ok(Some(Point::Published(OLD)))
+            );
         }
         let changed = Receipt {
             identity: i.identity(),
@@ -113,9 +121,11 @@ fn lost_response() {
 fn interrupted_and_busy() {
     let s = Sample::new();
     let i = intent("a", Action::Sync);
-    let run = || Journal::run(&s.0, &i, |_| None, |_| panic!("duplicate"));
+    let run = || {
+        Journal(&macaron_adapters::journal::Disk).run(&s.0, &i, |_| None, |_| panic!("duplicate"))
+    };
     let interrupted = std::panic::catch_unwind(|| {
-        let _ = Journal::run(
+        let _ = Journal(&macaron_adapters::journal::Disk).run(
             &s.0,
             &i,
             |_| panic!(),
@@ -127,7 +137,10 @@ fn interrupted_and_busy() {
     })
     .unwrap_err();
     assert_eq!(interrupted.downcast_ref::<&str>(), Some(&"interrupt"));
-    assert_eq!(Journal::inspect(&s.0, &i), Ok(Some(Point::Intent)));
+    assert_eq!(
+        Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &i),
+        Ok(Some(Point::Intent))
+    );
     assert_eq!(run(), Err(Error::Unknown));
 }
 #[test]
@@ -135,19 +148,30 @@ fn damage() {
     let s = Sample::new();
     let a = intent("a", Action::Backup);
     let b = intent("b", Action::Sync);
-    let run = |i: &Intent| Journal::run(&s.0, i, |_| panic!(), |_| Ok(OLD));
+    let run = |i: &Intent| {
+        Journal(&macaron_adapters::journal::Disk).run(&s.0, i, |_| panic!(), |_| Ok(OLD))
+    };
     assert_eq!(run(&a), Ok(Outcome::Published(OLD)));
     assert_eq!(run(&b), Ok(Outcome::Published(OLD)));
     let mut bytes = s.bytes();
     let last = bytes.len() - 1;
     fs::write(&s.0, &bytes[..last]).unwrap();
-    assert_eq!(Journal::inspect(&s.0, &a), Ok(Some(Point::Published(OLD))));
-    assert_eq!(Journal::inspect(&s.0, &b), Ok(Some(Point::Intent)));
+    assert_eq!(
+        Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &a),
+        Ok(Some(Point::Published(OLD)))
+    );
+    assert_eq!(
+        Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &b),
+        Ok(Some(Point::Intent))
+    );
     assert_eq!(run(&b), Err(Error::Truncated));
     assert_eq!(s.bytes(), bytes[..last]);
     bytes[last] ^= 1;
     fs::write(&s.0, &bytes).unwrap();
-    assert_eq!(Journal::inspect(&s.0, &b), Err(Error::Corrupt));
+    assert_eq!(
+        Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &b),
+        Err(Error::Corrupt)
+    );
     assert_eq!(run(&b), Err(Error::Corrupt));
     assert_eq!(s.bytes(), bytes);
     fs::remove_file(&s.0).unwrap();
@@ -158,16 +182,19 @@ fn damage() {
 fn confirmed_failure() {
     let s = Sample::new();
     let i = intent("a", Action::Backup);
-    let result = Journal::run(
+    let result = Journal(&macaron_adapters::journal::Disk).run(
         &s.0,
         &i,
         |_| panic!(),
         |_| Err(Failure::Failed("private-error".into())),
     );
     assert_eq!(result, Err(Error::Failed));
-    assert_eq!(Journal::inspect(&s.0, &i), Ok(Some(Point::Failed)));
     assert_eq!(
-        Journal::run(&s.0, &i, |_| panic!(), |_| panic!()),
+        Journal(&macaron_adapters::journal::Disk).inspect(&s.0, &i),
+        Ok(Some(Point::Failed))
+    );
+    assert_eq!(
+        Journal(&macaron_adapters::journal::Disk).run(&s.0, &i, |_| panic!(), |_| panic!()),
         Err(Error::Failed)
     );
 }

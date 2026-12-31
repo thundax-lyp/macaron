@@ -6,7 +6,7 @@ pub fn mode(path: &Path, bits: u32) {
     let mut command = Command::new("icacls.exe");
     command.arg(path);
     if matches!(bits, 0o600 | 0o700) {
-        if macaron_runtime::local::ntfs::private(path, path.is_dir()).is_some() {
+        if macaron_adapters::storage::local::ntfs::private(path, path.is_dir()).is_some() {
             return;
         }
         command.arg("/reset");
@@ -16,7 +16,7 @@ pub fn mode(path: &Path, bits: u32) {
     let out = command.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
-        macaron_runtime::local::ntfs::private(path, path.is_dir()).is_some(),
+        macaron_adapters::storage::local::ntfs::private(path, path.is_dir()).is_some(),
         matches!(bits, 0o600 | 0o700)
     );
 }

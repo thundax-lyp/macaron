@@ -1,4 +1,5 @@
 use super::*;
+use macaron_core::storage::local::Platform;
 
 // An operator-supplied upper bound, never inferred from a model name. The
 // reserve includes system instructions, tools, framing and response headroom.
@@ -14,13 +15,14 @@ pub(super) struct Budget {
 }
 
 pub(super) fn budget<T: Native>(
+    platform: Platform,
     client: &T,
     dir: &Path,
     cwd: &Path,
     items: &Value,
 ) -> Option<(Budget, u64, u64)> {
     let path = dir.join("context-budget.json");
-    ensure_file(&path).ok()?;
+    (platform.files.ensure_file)(&path).ok()?;
     let b: Budget = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let response = client
         .inspect("config/read", json!({"cwd":cwd,"includeLayers":false}))
@@ -61,6 +63,7 @@ pub(super) fn budget<T: Native>(
 // A native attachment is only a locator. A private matching handoff and a
 // current, version-specific reading grant must independently authorize reuse.
 pub(crate) fn extend<T: Native>(
+    platform: Platform,
     client: &T,
     dir: &Path,
     host: &Path,
@@ -73,7 +76,7 @@ pub(crate) fn extend<T: Native>(
         if path.file_name()?.to_str()?.starts_with("restore-")
             && path.extension().is_some_and(|e| e == "created")
         {
-            let id = read_setup(&path).ok()?;
+            let id = (platform.files.read_setup)(&path).ok()?;
             if created
                 .insert(id.as_str()?.to_owned(), path.with_extension(""))
                 .is_some()
@@ -95,20 +98,20 @@ pub(crate) fn extend<T: Native>(
             }
             continue;
         };
-        let setup = read_setup(&dir.join("setup.json")).ok()?;
+        let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         if setup.get("git").is_some() || setup.get("s3").is_some() {
             return None;
         }
-        let intent = read_setup(path).ok()?;
+        let intent = (platform.files.read_setup)(path).ok()?;
         let a = &intent["association"];
         let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
         let replica = Replica {
-            vault: None,
+            connection: None,
             root: Path::new(intent["replica"].as_str()?),
             snapshot: &proof.version.snapshot,
             thread: a[4].as_str()?,
         };
-        let binding = offline::scope(dir, sync)?;
+        let binding = offline::scope(platform, dir, sync)?;
         let cwd = Path::new(h.metadata["cwd"].as_str()?);
         let ready = json!([intent, id.0]);
         let link = recovery::Link {
@@ -118,25 +121,27 @@ pub(crate) fn extend<T: Native>(
         };
         if intent["v"] != 2
             || *path != dir.join(format!("restore-{}", replica.operation_key(&proof.version)))
-            || read_setup(&path.with_extension("ready")).ok()? != ready
-            || read_setup(&path.with_extension("handed")).ok()? != link.payload
+            || (platform.files.read_setup)(&path.with_extension("ready")).ok()? != ready
+            || (platform.files.read_setup)(&path.with_extension("handed")).ok()? != link.payload
             || !link.inspect(client).ok()?
             || !recovery::listed(client, &id)?
             || a[1] != binding
-            || a[2] != json!(fingerprint(host).ok()?)
-            || a[3] != json!(fingerprint(cwd).ok()?)
+            || a[2] != json!((platform.files.fingerprint)(host).ok()?)
+            || a[3] != json!((platform.files.fingerprint)(cwd).ok()?)
             || h.metadata["projectId"] != binding["project"]["nativeProject"]
             || !h.metadata["forkedFromId"].is_null()
             || h.turns.is_empty()
         {
             return None;
         }
-        let auth = read_setup(&replica.read_key(dir)?).ok()?;
-        crate::restore::replica::current_grant(dir, &auth)?;
-        if auth["binding"] != binding || auth["root"] != json!(fingerprint(replica.root).ok()?) {
+        let auth = (platform.files.read_setup)(&replica.read_key(platform, dir)?).ok()?;
+        crate::restore::replica::current_grant(platform, dir, &auth)?;
+        if auth["binding"] != binding
+            || auth["root"] != json!((platform.files.fingerprint)(replica.root).ok()?)
+        {
             return None;
         }
-        let v = replica.verify(dir, Purpose::Restore)?;
+        let v = replica.verify(platform, dir, Purpose::Restore)?;
         if auth["selection"] != v.selection
             || a[0] != json!(v.proof)
             || v.member.info.archived == Some(true)
@@ -151,7 +156,7 @@ pub(crate) fn extend<T: Native>(
             map: &[],
         };
 
-        let (mapped, _, current, stamp, mapping) = restore.target(dir, &setup, &v)?;
+        let (mapped, _, current, stamp, mapping) = restore.target(platform, dir, &setup, &v)?;
         if mapped != cwd
             || current != binding
             || intent["pin"]
@@ -160,17 +165,17 @@ pub(crate) fn extend<T: Native>(
                     v.selection,
                     current,
                     stamp,
-                    fingerprint(cwd).ok()?,
+                    (platform.files.fingerprint)(cwd).ok()?,
                     mapping.pin
                 ]))
         {
             return None;
         }
-        let (store, remote) = restore.replica.open(dir)?;
+        let (store, remote) = restore.replica.open(platform, dir)?;
         if remote.is_some() {
             return None;
         }
-        let (media, unindexed) = resources(&v, &store)?;
+        let (media, unindexed) = resources(platform, &v, &store)?;
         if unindexed || intent["cross"] != digest(json!([a, messages(&v, &media, true)?])) {
             return None;
         }
@@ -259,19 +264,29 @@ fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
     Some(())
 }
 
-pub(crate) fn sync_images(replica: &Replica<'_>, dir: &Path, version: &VersionRef) -> Option<()> {
-    let v = replica.verify(dir, Purpose::Restore)?;
+pub(crate) fn sync_images(
+    platform: Platform,
+    replica: &Replica<'_>,
+    dir: &Path,
+    version: &VersionRef,
+) -> Option<()> {
+    let v = replica.verify(platform, dir, Purpose::Restore)?;
     if v.proof.version != *version {
         return None;
     }
-    let media = complete_media(replica, dir, &v)?;
+    let media = complete_media(platform, replica, dir, &v)?;
     (!media.as_array()?.is_empty() && !messages(&v, &media, true)?.as_array()?.is_empty())
         .then_some(())
 }
 
-pub(super) fn complete_media(replica: &Replica<'_>, dir: &Path, v: &Verified) -> Option<Value> {
-    let (store, remote) = replica.open(dir)?;
-    let (media, unindexed) = resources(v, &store)?;
+pub(super) fn complete_media(
+    platform: Platform,
+    replica: &Replica<'_>,
+    dir: &Path,
+    v: &Verified,
+) -> Option<Value> {
+    let (store, remote) = replica.open(platform, dir)?;
+    let (media, unindexed) = resources(platform, v, &store)?;
     if remote.is_some() || unindexed || media.as_array()?.iter().any(|r| r["missing"] != false) {
         return None;
     }
@@ -310,34 +325,48 @@ pub(super) fn complete_media(replica: &Replica<'_>, dir: &Path, v: &Verified) ->
 // Only a verified, uncontinued native handoff can represent a remote member.
 // The projection is in memory. No native ID or native history is written.
 pub(crate) fn project_member<T: Native>(
+    platform: Platform,
     item: &Restore,
     client: &T,
     version: &VersionRef,
     project: &mut Project,
     field_target: Option<&str>,
 ) -> Option<String> {
-    project_sync(item, client, version, project, field_target, false, None)
+    project_sync(
+        platform,
+        item,
+        client,
+        version,
+        project,
+        field_target,
+        (false, None),
+    )
 }
 
-pub(crate) fn prepared(dir: &Path, version: &VersionRef, id: &str) -> Option<bool> {
+pub(crate) fn prepared(
+    platform: Platform,
+    dir: &Path,
+    version: &VersionRef,
+    id: &str,
+) -> Option<bool> {
     let key = association_key(version, id);
     // A reservation alone cannot prove injection. Only a handed receipt
     // can enter projection, where the attachment and exact target are read back.
-    Some(!absent(&dir.join(format!("restore-{key}.handed"))).ok()?)
+    Some(!(platform.files.absent)(&dir.join(format!("restore-{key}.handed"))).ok()?)
 }
 
 pub(crate) fn project_sync<T: Native>(
+    platform: Platform,
     item: &Restore,
     client: &T,
     version: &VersionRef,
     project: &mut Project,
     field_target: Option<&str>,
-    continued: bool,
-    confirmed_name: Option<(&str, &str)>,
+    (continued, confirmed_name): (bool, Option<(&str, &str)>),
 ) -> Option<String> {
     let dir = item.home.join(".macaron");
 
-    let p = item.plan(&dir, false)?;
+    let p = item.plan(platform, &dir, false)?;
     let thread = item.replica.thread;
     if p.proof.version != *version
         || project.metadata["id"] != p.project
@@ -348,12 +377,12 @@ pub(crate) fn project_sync<T: Native>(
     }
     let path = dir.join(format!("restore-{}", p.key));
 
-    let saved = read_setup(&path).ok()?;
+    let saved = (platform.files.read_setup)(&path).ok()?;
     let a = json!([
         p.proof,
         p.binding,
-        fingerprint(item.host).ok()?,
-        fingerprint(&p.cwd).ok()?,
+        (platform.files.fingerprint)(item.host).ok()?,
+        (platform.files.fingerprint)(&p.cwd).ok()?,
         thread
     ]);
     if saved["registered"] != true
@@ -366,7 +395,7 @@ pub(crate) fn project_sync<T: Native>(
     {
         return None;
     }
-    let link = succession::receipt(&path, &saved, true, &p.key, item.replica.snapshot)?;
+    let link = succession::receipt(platform, &path, &saved, true, &p.key, item.replica.snapshot)?;
     let id = NativeThreadId(link[0].as_str()?.into());
     let association = recovery::Link {
         id: &id,
@@ -409,7 +438,7 @@ pub(crate) fn project_sync<T: Native>(
     {
         return None;
     }
-    let v = item.replica.verify(&dir, Purpose::Restore)?;
+    let v = item.replica.verify(platform, &dir, Purpose::Restore)?;
     if v.selection != p.selection {
         return None;
     }
@@ -454,7 +483,7 @@ pub(crate) fn project_sync<T: Native>(
     }
     project.threads.retain(|h| h.metadata["id"] != target);
     history.archived = Some(archived);
-    let media = complete_media(&item.replica, &dir, &v)?;
+    let media = complete_media(platform, &item.replica, &dir, &v)?;
     if messages(&v, &media, true)? != p.items {
         return None;
     }

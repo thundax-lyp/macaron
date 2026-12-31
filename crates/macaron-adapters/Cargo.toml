@@ -6,6 +6,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+chrono="0.4.46"
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+quick-xml = { version = "0.38", features = ["serialize"] }
+zeroize = "1"
+
 macaron-core = { path = "../macaron-core" }
 serde_json = { version = "1", features = ["raw_value"] }
 semver = "1"

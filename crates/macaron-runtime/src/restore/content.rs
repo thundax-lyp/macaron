@@ -1,5 +1,10 @@
 use super::*;
-pub(super) fn resources(v: &Verified, store: &dyn ObjectStore) -> Option<(Value, bool)> {
+use macaron_core::storage::local::Platform;
+pub(super) fn resources(
+    platform: Platform,
+    v: &Verified,
+    store: &dyn ObjectStore,
+) -> Option<(Value, bool)> {
     use crate::assets::Kind;
     use base64::{engine::general_purpose::STANDARD, Engine};
     let original = v.member.original.as_ref()?;
@@ -16,14 +21,14 @@ pub(super) fn resources(v: &Verified, store: &dyn ObjectStore) -> Option<(Value,
             if e.position.thread != v.member.thread {
                 return None;
             }
-            let bytes = media::read(store, r, slot, g).ok()?;
+            let bytes = media::read(platform, store, r, slot, g).ok()?;
             let url = if e.position.kind == Kind::ToolBlob {
                 format!(
                     "data:application/octet-stream;base64,{}",
                     STANDARD.encode(bytes)
                 )
             } else {
-                crate::media_restore::convert(&bytes, e.missing).ok()?
+                crate::media_restore::convert(platform, &bytes, e.missing).ok()?
             };
             out.push(json!({"record":ordinal,"slot":slot,"kind":e.position.kind,"missing":e.missing,"blob":e.blob,"url":url}));
         }

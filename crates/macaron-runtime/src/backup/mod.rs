@@ -14,6 +14,7 @@ use crate::{
     storage::{Error as Storage, Key, Memory, ObjectStore},
     versions::FORMAT,
 };
+use macaron_core::storage::local::Platform;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -47,6 +48,7 @@ mod media_tests;
 /// authorization in the decision callback and hold it through publication.
 /// Only complete threads are included. Skips never imply deletion.
 pub fn publish(
+    platform: Platform,
     store: &mut dyn ObjectStore,
     request: Request,
     project: &Project,
@@ -58,7 +60,7 @@ pub fn publish(
         store,
         &request,
         project,
-        uploads,
+        (platform, uploads),
         allow_image,
         (CLOSED, false, Protection::Plain),
         None,
@@ -133,13 +135,14 @@ fn input(h: &History) -> risk::Input<'_> {
 }
 
 fn collect(
+    platform: Platform,
     history: &History,
     uploads: &mut dyn Uploads,
     allow: &impl Fn(&Expected) -> bool,
     preserve: bool,
 ) -> std::result::Result<(Memory, media::Report), Skip> {
     let mut scratch = Memory::default();
-    let report = media::collect(history, uploads, &mut scratch).map_err(Skip::Media)?;
+    let report = media::collect(platform, history, uploads, &mut scratch).map_err(Skip::Media)?;
     if let Some((_, gap)) = report.gaps.first() {
         return Err(Skip::Media(*gap));
     }
@@ -175,6 +178,7 @@ fn collect(
 }
 
 fn stage(
+    platform: Platform,
     source: Source,
     mut scratch: Memory,
     report: media::Report,
@@ -189,7 +193,7 @@ fn stage(
     }
     let index = archive.index.bytes().map_err(|_| Skip::Mask)?;
     let root = put(&mut scratch, &index).map_err(|_| Skip::Mask)?;
-    crate::redaction::stage(&scratch, &root, &source, Some(&permit), preserve)
+    crate::redaction::stage(platform, &scratch, &root, &source, Some(&permit), preserve)
         .map_err(|_| Skip::Mask)
 }
 

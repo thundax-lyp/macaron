@@ -207,7 +207,7 @@ fn rejects_occupied_locked_and_inaccessible() {
     let s = Site::new();
     let target = s.0.join("target");
     #[cfg(windows)]
-    let lock = macaron_runtime::local::ntfs::lock(&target).unwrap();
+    let lock = macaron_adapters::storage::local::ntfs::lock(&target).unwrap();
     #[cfg(unix)]
     let lock = {
         let lock = File::open(&target).unwrap();
@@ -347,17 +347,22 @@ impl Site {
 
 #[test]
 fn reopens_private_unbound_repository_without_sessions() {
-    use macaron_runtime::{identity::Device, local::Local, storage::ObjectStore};
+    use macaron_runtime::{identity::Device, storage::ObjectStore};
     let s = Site::new();
     let v = s.save();
     let data = &v["data"];
     assert_eq!(data["bound"], false);
     assert_eq!(data["redaction"], "mask");
     let config = s.0.join("home/.macaron");
-    let device = Device::open(Local::open(config.join("identity")).unwrap()).unwrap();
+    let device = Device::open(
+        macaron_adapters::PLATFORM
+            .open(config.join("identity"))
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(data["device"], device.source().id().to_string());
     let target = s.0.join("target");
-    let local = Local::open(&target).unwrap();
+    let local = macaron_adapters::PLATFORM.open(&target).unwrap();
     let r = local.read_ref("repository").unwrap();
     assert_eq!(r.version, 1);
     let obj: Value = serde_json::from_slice(&local.get(&r.object).unwrap()).unwrap();
@@ -372,7 +377,7 @@ fn reopens_private_unbound_repository_without_sessions() {
             #[cfg(windows)]
             {
                 let _ = m;
-                macaron_runtime::local::ntfs::private(&p, p.is_dir()).unwrap();
+                macaron_adapters::storage::local::ntfs::private(&p, p.is_dir()).unwrap();
             }
             #[cfg(unix)]
             assert_eq!(m & 0o7777, if p.is_dir() { 0o700 } else { 0o600 })
@@ -396,7 +401,7 @@ fn stale_cancel_and_locked_preserve_trees() {
         .is_none());
     s.reject("old=save");
     #[cfg(windows)]
-    let lock = macaron_runtime::local::ntfs::lock(&path).unwrap();
+    let lock = macaron_adapters::storage::local::ntfs::lock(&path).unwrap();
     #[cfg(unix)]
     let lock = {
         let lock = File::open(&path).unwrap();
@@ -507,11 +512,12 @@ fn failed_comparison_creation_preserves_original_target() {
     let target = s.0.join("target");
     let before = tree(&target);
     assert!(configure(
+        macaron_adapters::PLATFORM,
         &s.0.join("home"),
         &s.0.join("source"),
         Some(&target),
         Some(&answer),
-        |_, _, _, _| None
+        |_, _, _, _, _| None
     )
     .is_err());
     assert!(s.0.join("home/.macaron/identity").is_dir());
@@ -602,6 +608,7 @@ fn replaced_root_or_source_invalidates_saved_selection() {
     };
     let run = |sync: Option<&str>, answer: Option<&str>| {
         select(
+            macaron_adapters::PLATFORM,
             &s.0.join("home"),
             &source,
             macaron_runtime::setup::comparison_key,
@@ -634,6 +641,7 @@ fn replaced_root_or_source_invalidates_saved_selection() {
             fs::rename(&source, &lost).unwrap()
         }
         assert!(select(
+            macaron_adapters::PLATFORM,
             &s.0.join("home"),
             &source,
             macaron_runtime::setup::comparison_key,

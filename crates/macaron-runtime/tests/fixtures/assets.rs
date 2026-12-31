@@ -73,7 +73,7 @@ impl Uploads for Library {
 
 pub(crate) fn archive(store: &mut dyn ObjectStore) -> Vec<AssetRef> {
     let mut library = Library(Ok(png(3)), 0);
-    let slots = collect(&mixed("A"), &mut library, store).unwrap();
+    let slots = collect(macaron_adapters::PLATFORM, &mixed("A"), &mut library, store).unwrap();
     assert_eq!(library.1, 1);
     let expected = [
         ("t0", "u", "/content/1/path", Kind::LocalImage),

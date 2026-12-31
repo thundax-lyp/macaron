@@ -1,6 +1,7 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
+use macaron_core::storage::local::Platform;
 pub(super) mod chain;
 mod recovery;
 pub mod repair;
@@ -33,7 +34,7 @@ use uuid::Uuid;
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
     contracts::NativeThreadId,
-    local::{checks::*, overlap, Local},
+    local::{checks::*, Local},
     provider::Native,
 };
 use serde_json::{json, Value};
@@ -46,7 +47,7 @@ use std::{
 
 use crate::repository::publication::{marker, Completion};
 pub struct Replica<'a> {
-    pub vault: crate::credential::Access,
+    pub connection: Option<crate::remote::Connection>,
     pub root: &'a Path,
     pub snapshot: &'a str,
     pub thread: &'a str,
@@ -163,40 +164,42 @@ fn digest(value: Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string()))
 }
 
-fn default_target(dir: &Path, c: &Value, sync: &str) -> Option<Option<String>> {
+fn default_target(platform: Platform, dir: &Path, c: &Value, sync: &str) -> Option<Option<String>> {
     if sync != directory::DEFAULT {
         return Some(None);
     }
     let path = crate::setup::state_path(dir, c, "default-target")?;
-    if absent(&path).ok()? {
+    if (platform.files.absent)(&path).ok()? {
         return Some(None);
     }
-    let saved = read_setup(&path).ok()?;
-    let live = offline::scope(dir, saved["syncId"].as_str()?)?;
+    let saved = (platform.files.read_setup)(&path).ok()?;
+    let live = offline::scope(platform, dir, saved["syncId"].as_str()?)?;
     (live["project"] == saved).then_some(Some(saved["roots"][0].as_str()?.to_owned()))
 }
 
-fn persist(path: &Path, value: &Value) -> Option<()> {
-    let mut f = crate::local::create_file(path).ok()?;
-    ensure_file(path).ok()?;
+fn persist(platform: Platform, path: &Path, value: &Value) -> Option<()> {
+    let mut f = (platform.files.create_file)(path).ok()?;
+    (platform.files.ensure_file)(path).ok()?;
     f.write_all(value.to_string().as_bytes()).ok()?;
     f.sync_all().ok()?;
     #[cfg(unix)]
     File::open(path.parent()?).ok()?.sync_all().ok()?;
-    (read_setup(path).ok().as_ref() == Some(value)).then_some(())
+    ((platform.files.read_setup)(path).ok().as_ref() == Some(value)).then_some(())
 }
 
 impl Restore<'_> {
     pub fn execute<T: Native>(
         &self,
+        platform: Platform,
         answers: &[(&str, &str)],
         dry: bool,
         connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
-        self.with_archived(answers, dry, false, connect)
+        self.with_archived(platform, answers, dry, false, connect)
     }
     pub fn with_archived<T: Native>(
         &self,
+        platform: Platform,
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
@@ -208,29 +211,32 @@ impl Restore<'_> {
                 json!({"success":false,"error":"恢复目录被占用或无法安全锁定，请释放后重试。","data":{"frozen":true}}),
             )
         };
-        let Ok(_home) = lock(self.home) else {
+        let Ok(_home) = (platform.files.lock)(self.home) else {
             return busy();
         };
-        let Ok(_config) = lock(&dir) else {
+        let Ok(_config) = (platform.files.lock)(&dir) else {
             return busy();
         };
 
         let started = std::cell::Cell::new(false);
-        let report = self.run_single(answers, dry, include, connect, &started);
-        if !started.get() || configured_root(self.home).as_deref() != Some(self.replica.root) {
+        let report = self.run_single(platform, answers, dry, include, connect, &started);
+        if !started.get()
+            || configured_root(platform, self.home).as_deref() != Some(self.replica.root)
+        {
             return report;
         }
         crate::config::recent::finish(
+            platform,
             &dir,
             crate::config::recent::Operation::Restore,
             report,
             || {
-                let c = read_setup(&dir.join("setup.json")).ok()?;
+                let c = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
                 if c.get("git").is_some() || c.get("s3").is_some() {
                     return None;
                 }
-                let verified = self.replica.verify(&dir, Purpose::Read)?;
-                let policy = sources::Policy::load(&dir)?;
+                let verified = self.replica.verify(platform, &dir, Purpose::Read)?;
+                let policy = sources::Policy::load(platform, &dir)?;
                 let version = &verified.proof.version;
                 if version.dataset != policy.dataset()
                     || !policy.allows(version.device.parse().ok()?)
@@ -243,6 +249,7 @@ impl Restore<'_> {
     }
     fn run_single<T: Native>(
         &self,
+        platform: Platform,
         answers: &[(&str, &str)],
         dry: bool,
         include: bool,
@@ -250,15 +257,15 @@ impl Restore<'_> {
         started: &std::cell::Cell<bool>,
     ) -> Option<Value> {
         let dir = self.home.join(".macaron");
-        if self.from_default && configured_root(self.home)? != self.replica.root {
+        if self.from_default && configured_root(platform, self.home)? != self.replica.root {
             return None;
         }
         // Revocation needs only the local grant and its bound source. It
         // must stay available with an unavailable host or a frozen intent.
         if !dry && (answers.is_empty() || matches!(answers, [(_, "revoke")])) {
-            let path = self.replica.read_key(&dir)?;
-            if !absent(&path).ok()? {
-                let grant = read_setup(&path).ok()?;
+            let path = self.replica.read_key(platform, &dir)?;
+            if !(platform.files.absent)(&path).ok()? {
+                let grant = (platform.files.read_setup)(&path).ok()?;
                 let selected = &grant["selection"];
                 let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
                 let key = self.replica.operation_key(&proof.version);
@@ -270,29 +277,34 @@ impl Restore<'_> {
                     || proof.version.snapshot != self.replica.snapshot
                     || grant["root"][0] != json!(self.replica.root)
                     || *selected != json!([grant["root"], proof, self.replica.thread])
-                    || offline::revoke_scope(&dir, grant["binding"]["project"]["syncId"].as_str()?)?
-                        != grant["binding"]
+                    || offline::revoke_scope(
+                        platform,
+                        &dir,
+                        grant["binding"]["project"]["syncId"].as_str()?,
+                    )? != grant["binding"]
                 {
                     return None;
                 }
-                let id = digest(json!(["revoke-v1", grant, epoch(&dir, &key)?]));
-                let frozen = match read_setup(&intent) {
+                let id = digest(json!(["revoke-v1", grant, epoch(platform, &dir, &key)?]));
+                let frozen = match (platform.files.read_setup)(&intent) {
                     Ok(saved) if saved.get("side").is_some() => {
                         saved["selection"] != *selected
                             || saved["association"][0] != selected[1]
                             || saved["association"][1] != grant["binding"]
                             || saved["association"][4] != self.replica.thread
                             || saved["replica"] != json!(self.replica.root)
-                            || succession::verified_side(&dir, &saved["association"]).is_none()
+                            || succession::verified_side(platform, &dir, &saved["association"])
+                                .is_none()
                     }
                     Ok(saved) if saved.is_array() => {
-                        read_setup(&intent.with_extension("ready")).is_err()
+                        (platform.files.read_setup)(&intent.with_extension("ready")).is_err()
                     }
                     Ok(saved) => {
                         saved["association"][0] != selected[1]
                             || saved["association"][1] != grant["binding"]
                             || saved["association"][4] != self.replica.thread
                             || succession::receipt(
+                                platform,
                                 &intent,
                                 &saved,
                                 true,
@@ -304,30 +316,38 @@ impl Restore<'_> {
                     Err(_) => {
                         ["", "scope", "created", "ready", "handed"]
                             .iter()
-                            .any(|ext| !absent(&intent.with_extension(ext)).unwrap_or(false))
-                            || succession::received_version(&dir, &proof, self.replica.thread)
+                            .any(|ext| {
+                                !(platform.files.absent)(&intent.with_extension(ext))
+                                    .unwrap_or(false)
+                            })
+                            || succession::received_version(
+                                platform,
+                                &dir,
+                                &proof,
+                                self.replica.thread,
+                            )
                     }
                 };
                 if let [(given, "revoke")] = answers {
                     if *given != id {
                         return None;
                     }
-                    advance(&dir, &key)?;
+                    advance(platform, &dir, &key)?;
                     std::fs::remove_file(&path).ok()?;
                     #[cfg(unix)]
                     File::open(&dir).ok()?.sync_all().ok()?;
-                    absent(&path).ok()?.then_some(())?;
+                    (platform.files.absent)(&path).ok()?.then_some(())?;
                     return Some(
                         json!({"success":true,"data":{"readGranted":false,"frozen":frozen}}),
                     );
                 }
-                let mut report=self.native(&dir,answers,dry,include,connect,NativeMode::Single(started)).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
+                let mut report=self.native(platform,&dir,answers,(dry,include),connect,NativeMode::Single(started)).unwrap_or_else(||json!({"success":false,"error":"恢复暂停，仍可撤销阅读。","data":{"frozen":frozen}}));
                 if report["confirmations"].is_null() {
                     report["confirmations"] = json!([])
                 }
                 // Prefer a fresh decision for the same replica. A moved or
                 // unavailable replica must still allow local removal.
-                let granted = replica::current_grant(&dir, &grant).is_some();
+                let granted = replica::current_grant(platform, &dir, &grant).is_some();
                 report["data"]["readGranted"] = json!(granted);
                 if !granted
                     && report["confirmations"]
@@ -342,56 +362,50 @@ impl Restore<'_> {
             }
         }
         self.native(
+            platform,
             &dir,
             answers,
-            dry,
-            include,
+            (dry, include),
             connect,
             NativeMode::Single(started),
         )
     }
 }
-pub fn configured_root(home: &Path) -> Option<PathBuf> {
+pub fn configured_root(platform: Platform, home: &Path) -> Option<PathBuf> {
     let dir = home.join(".macaron");
-    private(home).ok()?;
-    private(&dir).ok()?;
+    (platform.files.private)(home).ok()?;
+    (platform.files.private)(&dir).ok()?;
     Some(PathBuf::from(
-        read_setup(&dir.join("setup.json")).ok()?["target"].as_str()?,
+        (platform.files.read_setup)(&dir.join("setup.json")).ok()?["target"].as_str()?,
     ))
 }
 
 // Cancellation and revocation invalidate prior answers even when the data
 // and target fingerprints later return to the exact same state.
-pub(super) fn epoch(dir: &Path, key: &str) -> Option<Value> {
+pub(super) fn epoch(platform: Platform, dir: &Path, key: &str) -> Option<Value> {
     let path = crate::setup::state_path(
         dir,
-        &read_setup(&dir.join("setup.json")).ok()?,
+        &(platform.files.read_setup)(&dir.join("setup.json")).ok()?,
         &format!("confirmation-{key}"),
     )?;
-    if absent(&path).ok()? {
+    if (platform.files.absent)(&path).ok()? {
         return Some(Value::Null);
     }
-    let value = read_setup(&path).ok()?;
+    let value = (platform.files.read_setup)(&path).ok()?;
     Uuid::parse_str(value.as_str()?).ok()?;
     Some(value)
 }
-pub(super) fn advance(dir: &Path, key: &str) -> Option<()> {
+pub(super) fn advance(platform: Platform, dir: &Path, key: &str) -> Option<()> {
     let path = crate::setup::state_path(
         dir,
-        &read_setup(&dir.join("setup.json")).ok()?,
+        &(platform.files.read_setup)(&dir.join("setup.json")).ok()?,
         &format!("confirmation-{key}"),
     )?;
     let tmp = dir.join(format!(".approval-{}", Uuid::new_v4()));
     let value = json!(Uuid::new_v4());
-    persist(&tmp, &value)?;
-    #[cfg(windows)]
-    crate::local::ntfs::replace(&tmp, &path).ok()?;
-    #[cfg(unix)]
-    {
-        std::fs::rename(tmp, path).ok()?;
-        File::open(dir).ok()?.sync_all().ok()?;
-    }
-    (epoch(dir, key)? == value).then_some(())
+    persist(platform, &tmp, &value)?;
+    (platform.files.publish_record)(&tmp, &path).ok()?;
+    (epoch(platform, dir, key)? == value).then_some(())
 }
 
 #[cfg(test)]
@@ -526,7 +540,12 @@ mod tests {
             ("/work", "/work/sub"),
         ] {
             assert_eq!(
-                mapped(Path::new(root), Path::new(cwd), &target),
+                mapped(
+                    macaron_adapters::PLATFORM,
+                    Path::new(root),
+                    Path::new(cwd),
+                    &target
+                ),
                 Some(nested.clone())
             );
         }
@@ -540,10 +559,21 @@ mod tests {
             ("/work", r"C:\work\sub"),
             (r"C:work", r"C:work\sub"),
         ] {
-            assert!(mapped(Path::new(root), Path::new(cwd), &target).is_none());
+            assert!(mapped(
+                macaron_adapters::PLATFORM,
+                Path::new(root),
+                Path::new(cwd),
+                &target
+            )
+            .is_none());
         }
         assert_eq!(
-            mapped(&source, &source.join("sub"), &target),
+            mapped(
+                macaron_adapters::PLATFORM,
+                &source,
+                &source.join("sub"),
+                &target
+            ),
             Some(nested.clone())
         );
         for invalid in [
@@ -552,7 +582,10 @@ mod tests {
             source.join("missing"),
             PathBuf::from("sub"),
         ] {
-            assert_eq!(mapped(&source, &invalid, &target), None)
+            assert_eq!(
+                mapped(macaron_adapters::PLATFORM, &source, &invalid, &target),
+                None
+            )
         }
         std::fs::remove_dir_all(base).unwrap()
     }

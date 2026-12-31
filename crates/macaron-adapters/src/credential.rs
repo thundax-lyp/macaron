@@ -1,4 +1,4 @@
-use macaron_core::credential::*;
+pub use macaron_core::credential::*;
 pub struct System;
 fn entry(target: &Target) -> Result<keyring::Entry> {
     keyring::Entry::new("org.macaron.sync.credentials.v1", target.id()).map_err(|_| BLOCKED)

@@ -5,11 +5,7 @@ use std::{
     path::Path,
 };
 
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
-pub(crate) const UNSAFE: &str =
-    "请使用当前用户独占的规范绝对目录，Unix 权限设为 0700，Windows 使用私有且可继承的 NTFS ACL。";
-pub(crate) const ACCESS: &str =
-    "无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。";
+pub(crate) use macaron_core::storage::local::checks::*;
 
 #[cfg(unix)]
 pub(crate) fn private(path: &Path) -> Result<()> {
@@ -164,10 +160,6 @@ pub(crate) fn checked_target(home: &Path, source: &Path, target: &Path) -> Resul
     Ok((local, dir))
 }
 
-pub(crate) const STALE: &str = "确认已失效或已取消。请重新检查目标。";
-pub(crate) const STATE: &str = "本机状态不完整或与仓库不符，请保留现场并检查配置和仓库引用。";
-pub(crate) type Comparison = fn(&Path, u32, bool, &Value) -> Option<[u8; 32]>;
-
 #[cfg(unix)]
 pub(crate) fn lock(path: &Path) -> Result<File> {
     private(path)?;
@@ -182,9 +174,9 @@ pub(crate) fn ensure_files(dir: &Path) -> Result<()> {
 /// A directory identity alone cannot establish that file permissions are
 /// unchanged. Reuse across calls requires a live guard covering every entry.
 #[derive(Clone)]
-pub(crate) struct RepositoryScan(Value);
+pub(crate) struct Stamp(Value);
 
-impl RepositoryScan {
+impl Stamp {
     pub(crate) fn new(root: &Path) -> Result<Self> {
         private(root)?;
         let stamp = fingerprint(root)?;
@@ -223,14 +215,6 @@ pub(crate) fn ensure_file(path: &Path) -> Result<()> {
     }
     no_extended_acl(File::open(path).map_err(|_| STATE)?.as_raw_fd())
 }
-pub(crate) fn metadata(dataset: Uuid) -> (Key, Vec<u8>) {
-    (
-        Key::Named(dataset.to_string()),
-        json!({"dataset":dataset,"version":1})
-            .to_string()
-            .into_bytes(),
-    )
-}
 pub(crate) fn read_setup(path: &Path) -> Result<Value> {
     ensure_file(path)?;
     let raw = fs::read(path).map_err(|_| STATE)?;
@@ -258,11 +242,10 @@ pub(crate) fn fingerprint(path: &Path) -> Result<Value> {
         m.created().map_err(|_| STALE)?
     ]))
 }
-use crate::storage::Key;
+
 use serde_json::{json, Value};
 #[cfg(unix)]
 use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
-use uuid::Uuid;
 
 /// Publish only if the destination is absent. Never fall back to replacing rename.
 #[cfg(unix)]
@@ -297,7 +280,7 @@ pub fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[test]
 fn exclusive_commit_preserves_existing_config_and_pending() {
-    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&dir).unwrap();
     let pending = dir.join("pending");
     let config = dir.join("setup.json");

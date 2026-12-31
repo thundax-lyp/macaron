@@ -2,10 +2,13 @@
 use super::*;
 use crate::capture::UNASSIGNED;
 use directory::{Batch, Directory, DEFAULT};
+use macaron_core::storage::local::Platform;
 use std::collections::{BTreeMap, BTreeSet};
 mod staging;
 
 pub(super) struct Context<'a> {
+    pub platform: Platform,
+    pub log: Journal,
     pub started: &'a std::cell::Cell<bool>,
     pub movement: Option<&'a sources::Policy>,
     pub check: Option<&'a Check<'a>>,
@@ -140,6 +143,7 @@ impl Context<'_> {
     }
 
     fn check(&self, sync: &str, native: &str, roots: &[String]) -> Option<()> {
+        let platform = self.platform;
         (self.valid)()?;
         if sync == DEFAULT {
             return (native == UNASSIGNED).then_some(());
@@ -154,18 +158,28 @@ impl Context<'_> {
             || roots.iter().any(|p| {
                 [self.dir, self.source, self.root]
                     .iter()
-                    .any(|r| crate::local::overlap(r, Path::new(p)))
+                    .any(|r| (platform.files.overlap)(r, Path::new(p)))
             })
-            || crate::setup::project_id(dataset, id, native, self.source, roots).ok()? != sync
+            || crate::setup::project_id(platform, dataset, id, native, self.source, roots).ok()?
+                != sync
         {
             return None;
         }
         let grants = root_grants(native, roots);
-        verify_binding(&identity, dataset, &grants, roots, sync, id, binding)
+        verify_binding(
+            platform,
+            &identity,
+            dataset,
+            &grants,
+            roots,
+            (sync, id),
+            binding,
+        )
     }
 
     fn capture<T: Native>(
         &self,
+
         client: &T,
         ids: &BTreeSet<&str>,
         all: bool,
@@ -198,9 +212,16 @@ impl Context<'_> {
             match observed {
                 Ok(mut p) => {
                     if let Some(check) = self.check {
-                        check.project(self.dir, client, &mut p)?;
+                        check.project(self.platform, self.dir, client, &mut p)?;
                     } else {
-                        restore::extend(client, self.dir, self.source, sync, &mut p)?;
+                        restore::extend(
+                            self.platform,
+                            client,
+                            self.dir,
+                            self.source,
+                            sync,
+                            &mut p,
+                        )?;
                     }
                     if p.threads
                         .iter()
@@ -288,6 +309,7 @@ impl Context<'_> {
 
     pub(super) fn execute<T: Native>(
         &self,
+
         store: &mut Local,
         prior: Option<directory::Prior>,
         requested: &[&str],
@@ -295,6 +317,7 @@ impl Context<'_> {
         redaction: Option<&str>,
         connect: impl FnOnce() -> Option<T>,
     ) -> Option<Value> {
+        let platform = self.platform;
         let all = requested.is_empty();
         let mut ids: BTreeSet<_> = requested.iter().copied().collect();
         if all {
@@ -346,7 +369,7 @@ impl Context<'_> {
             receipts: vec![],
             batches: vec![],
         });
-        let source_stamp = fingerprint(self.source).ok()?;
+        let source_stamp = (platform.files.fingerprint)(self.source).ok()?;
         let source_tag = super::source_tag(self.key, dataset, device, &source_stamp)?;
         if directory.source_tag.is_some_and(|old| old != source_tag) {
             return None;
@@ -364,22 +387,23 @@ impl Context<'_> {
         }
         let journal = crate::setup::state_path(
             self.dir,
-            &read_setup(&self.dir.join("setup.json")).ok()?,
+            &(platform.files.read_setup)(&self.dir.join("setup.json")).ok()?,
             "publication.journal",
         )?;
-        let missing = absent(&journal).ok()?;
+        let missing = (platform.files.absent)(&journal).ok()?;
         let retry = generation.is_none() && !store.is_empty().ok()?;
         if retry {
             if missing || self.dry {
                 return None;
             }
-            ensure_file(&journal).ok()?;
-            Journal::recover_local_first(&journal, |attempts| {
-                self.retry(store, &name, source_tag, attempts)
-                    .map(|pending| directory.pending_moves = pending)
-                    .is_some()
-            })
-            .ok()?;
+            (platform.files.ensure_file)(&journal).ok()?;
+            self.log
+                .recover_local_first(&journal, |attempts| {
+                    self.retry(store, &name, source_tag, attempts)
+                        .map(|pending| directory.pending_moves = pending)
+                        .is_some()
+                })
+                .ok()?;
         }
         let recovery = if self.dry {
             crate::journal::Recovery::default()
@@ -389,15 +413,16 @@ impl Context<'_> {
             }
             crate::journal::Recovery::default()
         } else {
-            ensure_file(&journal).ok()?;
-            Journal::reconcile_locked(
-                &journal,
-                &directory.receipts,
-                answers.first().filter(|a| a.1 == policy).map(|a| a.0),
-                move_base,
-                |_, _| false,
-            )
-            .ok()?
+            (platform.files.ensure_file)(&journal).ok()?;
+            self.log
+                .reconcile_locked(
+                    &journal,
+                    &directory.receipts,
+                    answers.first().filter(|a| a.1 == policy).map(|a| a.0),
+                    move_base,
+                    |_, _| false,
+                )
+                .ok()?
         };
         let mut prior_owner = std::mem::take(&mut directory.owners);
         for c in &directory.projects {
@@ -496,7 +521,7 @@ impl Context<'_> {
             })
             .collect();
         if self.movement.is_some() {
-            let deps = restore::dependencies::Index::load(self.dir)?;
+            let deps = restore::dependencies::Index::load(platform, self.dir)?;
             if directory.unknown_owner
                 || !directory.pending_moves.is_empty()
                 || owner
@@ -587,9 +612,15 @@ impl Context<'_> {
                 if !gaps.is_empty() || moved_out {
                     return None;
                 }
-                archived_images = Some(uploads::archive_index(store, old.as_ref()?, self.paths)?);
+                archived_images = Some(uploads::archive_index(
+                    self.platform,
+                    store,
+                    old.as_ref()?,
+                    self.paths,
+                )?);
             }
             let mut uploads = uploads::Selected {
+                platform,
                 sync: self.check.map(|check| (check, self.dir)),
                 histories: &p.threads,
                 archived: archived_images.as_ref(),
@@ -598,7 +629,8 @@ impl Context<'_> {
                 excluded: [self.source, self.root, self.dir, &self.home.join(".codex")],
                 live: self.valid,
             };
-            let media = media_preview::with_uploads(&p.threads, &mut uploads).ok()?;
+            let media =
+                media_preview::with_uploads(self.platform, &p.threads, &mut uploads).ok()?;
             let allow = |e: &Expected| {
                 (e.position.kind == crate::assets::Kind::Inline
                     || policy == "original"
@@ -618,7 +650,7 @@ impl Context<'_> {
                 store,
                 &request,
                 p,
-                &mut uploads,
+                (self.platform, &mut uploads),
                 allow,
                 (CLOSED, preserve, protection),
                 Some((c, &carry)),
@@ -730,14 +762,14 @@ impl Context<'_> {
                 "batch-v1",
                 policy,
                 epoch,
-                restore::epoch(self.dir, "batch")?,
+                restore::epoch(platform, self.dir, "batch")?,
                 all,
                 &selection,
                 observed,
                 &directory,
                 &reviews,
                 &report,
-                fingerprint(self.source).ok()?,
+                (platform.files.fingerprint)(self.source).ok()?,
             ))
             .ok()?,
         )
@@ -745,7 +777,7 @@ impl Context<'_> {
         .concat();
         if answers != [(ticket.as_str(), policy)] {
             if matches!(answers,[(id,"cancel"|"defer")] if *id==ticket) {
-                restore::advance(self.dir, "batch")?;
+                restore::advance(platform, self.dir, "batch")?;
                 report["error"] = json!("已取消或暂缓，未发布。");
                 return Some(report);
             }
@@ -760,13 +792,14 @@ impl Context<'_> {
         }
         let current = || {
             let (p, g) = self.capture(&client, &ids, all)?;
-            if source_stamp != fingerprint(self.source).ok()?
+            if source_stamp != (platform.files.fingerprint)(self.source).ok()?
                 || observed != self.signature(&p, &g)?
             {
                 return None;
             }
             if let Some(index) = &archived_images {
                 let mut uploads = uploads::Selected {
+                    platform,
                     sync: None,
                     histories: &[],
                     archived: Some(index),
@@ -846,9 +879,9 @@ impl Context<'_> {
         };
         self.started.set(true);
         if missing {
-            Journal::create(&journal).ok()?;
+            self.log.create(&journal).ok()?;
         }
-        ensure_file(&journal).ok()?;
+        (platform.files.ensure_file)(&journal).ok()?;
         let mut results = vec![];
         if generation.is_some() {
             for change in &changes {
@@ -934,14 +967,17 @@ impl Context<'_> {
             Ok(receipt)
         };
         if generation.is_none() {
-            if let Err(error) = Journal::run_local_first(&journal, &tx, commit) {
+            if let Err(error) = self.log.run_local_first(&journal, &tx, commit) {
                 return first_failure(store, authenticated, error, &tx);
             }
         } else {
             let result = if moves.is_empty() {
-                Journal::run(&journal, &tx, |_| None, |_| commit(&mut || Ok(()))).map(|_| ())
+                self.log
+                    .run(&journal, &tx, |_| None, |_| commit(&mut || Ok(())))
+                    .map(|_| ())
             } else {
-                Journal::run_move(&journal, &tx, move_base?, || commit(&mut || Ok(())))
+                self.log
+                    .run_move(&journal, &tx, move_base?, || commit(&mut || Ok(())))
             };
             if let Err(error) = result {
                 return discard_failed(store, &error);
@@ -1068,6 +1104,7 @@ fn first_failure(
 
 #[test]
 fn quota_first_write_requires_reconciliation() {
+    let platform = macaron_adapters::PLATFORM;
     use crate::journal::{Error as LogError, Point};
     use std::fs;
     for step in 0..3 {
@@ -1075,11 +1112,13 @@ fn quota_first_write_requires_reconciliation() {
             .canonicalize()
             .unwrap()
             .join(Uuid::new_v4().to_string());
-        crate::local::create_dir(&root).unwrap();
+        (platform.files.create_dir)(&root).unwrap();
         let dir = root.join("store");
-        crate::local::create_dir(&dir).unwrap();
+        (platform.files.create_dir)(&dir).unwrap();
         let path = root.join("journal");
-        Journal::create(&path).unwrap();
+        Journal(&macaron_adapters::journal::Disk)
+            .create(&path)
+            .unwrap();
         let task = Task {
             action: contracts::Action::Backup,
             selected: vec![contracts::Item {
@@ -1094,22 +1133,23 @@ fn quota_first_write_requires_reconciliation() {
         let tx = Intent::new("batch", "local", "scope", &task).unwrap();
         let key = staging_key(tx.identity());
         let seal = Key::Named(CLOSED.into());
-        let mut store = Local::open(&dir).unwrap();
-        let error = Journal::run_local_first(&path, &tx, |begin| {
-            if step == 0 {
+        let mut store = platform.open(&dir).unwrap();
+        let error = Journal(&macaron_adapters::journal::Disk)
+            .run_local_first(&path, &tx, |begin| {
+                if step == 0 {
+                    store.fill_next_write();
+                }
+                store.put(&key, b"stage")?;
+                begin()?;
+                if step == 1 {
+                    store.fill_next_write();
+                }
+                store.put(&seal, b"closed")?;
                 store.fill_next_write();
-            }
-            store.put(&key, b"stage")?;
-            begin()?;
-            if step == 1 {
-                store.fill_next_write();
-            }
-            store.put(&seal, b"closed")?;
-            store.fill_next_write();
-            store.compare_exchange("device", None, &key)?;
-            Ok([0; 32])
-        })
-        .unwrap_err();
+                store.compare_exchange("device", None, &key)?;
+                Ok([0; 32])
+            })
+            .unwrap_err();
         assert_eq!(
             error,
             if step == 0 {
@@ -1122,14 +1162,16 @@ fn quota_first_write_requires_reconciliation() {
         assert_eq!(report["data"]["publicationStatus"], "unknown");
         assert!(report["error"].as_str().unwrap().contains("禁止重发"));
         assert_eq!(
-            Journal::inspect(&path, &tx).unwrap(),
+            Journal(&macaron_adapters::journal::Disk)
+                .inspect(&path, &tx)
+                .unwrap(),
             Some(if step == 0 {
                 Point::Failed
             } else {
                 Point::Intent
             })
         );
-        let reader = Local::open(&dir).unwrap();
+        let reader = platform.open(&dir).unwrap();
         assert_eq!(reader.read_ref("device"), Err(Storage::Missing));
         assert_eq!(reader.get(&key).is_ok(), step > 0);
         assert_eq!(reader.get(&seal).is_ok(), step == 2);

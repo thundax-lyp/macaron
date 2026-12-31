@@ -41,3 +41,29 @@ pub fn archive(local: bool, remote: bool, base: Option<bool>) -> Option<Archive>
         common,
     })
 }
+
+/// A repaired publication covers a shorter peer history only when its metadata
+/// agrees. The local copy must still match the published state exactly.
+#[derive(PartialEq, Eq)]
+pub struct PublishedFields<'a> {
+    turns: usize,
+    archived: bool,
+    name: Option<&'a str>,
+    title: Option<&'a str>,
+}
+impl<'a> PublishedFields<'a> {
+    pub fn from_info(info: &'a crate::session::ThreadInfo) -> Option<Self> {
+        Some(Self {
+            turns: info.turns.as_ref()?.len(),
+            archived: info.archived?,
+            name: info.name.as_deref(),
+            title: info.title.as_deref(),
+        })
+    }
+    pub fn covers(&self, peer: &Self) -> bool {
+        self.turns >= peer.turns
+            && self.archived == peer.archived
+            && self.name == peer.name
+            && self.title == peer.title
+    }
+}

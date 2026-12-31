@@ -121,7 +121,7 @@ fn policy_and_preview() {
     apply(&fresh, 0);
     apply(&fresh, 1);
     assert_eq!(list(&a)["authorized"], json!([bid]));
-    let allowed = Policy::load(&config(&a)).unwrap();
+    let allowed = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let parsed = uuid.parse().unwrap();
     assert!(allowed.participates(parsed));
     let result = preview(&a, &["--from", uuid, "--from", uuid, "--project", &sync], 0);
@@ -131,13 +131,15 @@ fn policy_and_preview() {
     assert_eq!(result["actions"][0]["threadId"], id);
     assert_eq!(preview(&a, &["--project", &local], 0)["threads"], 0);
     a.confirm(&["setup", "--exclude-device", uuid], "save");
-    assert!(!allowed.current(&config(&a)));
-    let excluded = Policy::load(&config(&a)).unwrap();
+    assert!(!allowed.current(macaron_adapters::PLATFORM, &config(&a)));
+    let excluded = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     assert!(excluded.allows(parsed) && !excluded.participates(parsed));
     assert_eq!(preview(&a, &[], 0)["sourceReason"], "allExcluded");
     preview(&a, &from, 1);
     a.confirm(&["setup", "--revoke-device", uuid], "save");
-    assert!(!Policy::load(&config(&a)).unwrap().allows(parsed));
+    assert!(!Policy::load(macaron_adapters::PLATFORM, &config(&a))
+        .unwrap()
+        .allows(parsed));
     assert_eq!(list(&a)["excluded"], json!([bid]));
     a.confirm(&["setup", "--include-device", uuid], "save");
     assert_eq!(list(&a)["authorized"], json!([]));
@@ -160,7 +162,9 @@ use macaron_app_server::{
 pub(super) fn wire(m: &Machine, root: &Path, sync: &str, access: Access) -> Wire {
     let host = Host {
         host: macaron_app_server::in_process::Host {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             connect: macaron_adapters::provider::connect,
             diagnose: macaron_adapters::provider::diagnose,
         },
@@ -310,7 +314,9 @@ fn multiple_peers() {
     assert!(!both.to_string().contains(&cs));
     assert!(!both.to_string().contains(text(&ct)));
     let identity = macaron_runtime::identity::Device::open(
-        macaron_runtime::local::Local::open(config(&b).join("identity")).unwrap(),
+        macaron_adapters::PLATFORM
+            .open(config(&b).join("identity"))
+            .unwrap(),
     )
     .unwrap();
     preview(&a, &["--from", identity.source().name()], 1);

@@ -3,33 +3,12 @@
 //! The chain detects accidental damage, not rollback or malicious replacement.
 use crate::contracts::{Action, Failure, Task, WriteAttempt};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{collections::HashMap, path::Path};
 
 type Hash = [u8; 32];
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Error {
-    InvalidIntent,
-    IdentityMismatch,
-    Busy,
-    Io,
-    Corrupt,
-    Truncated,
-    Unknown,
-    Failed,
-    Rejected,
-}
-impl From<std::io::Error> for Error {
-    fn from(_: std::io::Error) -> Self {
-        Self::Io
-    }
-}
-
+pub use macaron_core::journal::Error;
+use macaron_core::journal::{Log, Storage};
 /// Use stable opaque identifiers. Boundary identifies the authorized plan,
 /// including expected predecessor and content. Never pass credentials.
 #[derive(Clone, PartialEq, Eq)]
@@ -152,7 +131,7 @@ impl History {
             .finalize()
             .into()
     }
-    fn read(file: &mut File) -> Result<Self, Error> {
+    fn read(file: &mut dyn Log) -> Result<Self, Error> {
         let mut header = [0; HEADER.len()];
         file.read_exact(&mut header)?;
         if header != HEADER {
@@ -236,7 +215,7 @@ impl History {
             None => Ok(None),
         }
     }
-    fn append(&mut self, file: &mut File, i: &Intent, p: Point) -> Result<(), Error> {
+    fn append(&mut self, file: &mut dyn Log, i: &Intent, p: Point) -> Result<(), Error> {
         let mut record = [0; SIZE];
         record[0] = match p {
             Point::Intent => 0,
@@ -265,54 +244,44 @@ impl History {
         record[33..65].copy_from_slice(&i.identity);
         self.chain = self.checksum(&record[..97]);
         record[97..].copy_from_slice(&self.chain);
-        file.write_all(&record)?;
-        file.sync_all()?;
+        file.append(&record)?;
         Ok(())
     }
 }
 
-pub struct Journal;
+#[derive(Clone, Copy)]
+pub struct Journal(pub &'static dyn Storage);
 impl Journal {
-    pub fn create(path: &Path) -> Result<(), Error> {
-        let mut file = crate::local::create_file(path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
-        file.write_all(HEADER)?;
-        file.sync_all()?;
-        #[cfg(unix)]
-        File::open(path.canonicalize()?.parent().ok_or(Error::Io)?)?.sync_all()?;
-        Ok(())
+    pub fn create(self, path: &Path) -> Result<(), Error> {
+        self.0.create(path, HEADER)
     }
     /// Historical facts only. A partial tail never grants permission to write.
-    pub fn inspect(path: &Path, i: &Intent) -> Result<Option<Point>, Error> {
-        let mut file = File::open(path)?;
-        file.try_lock_shared().map_err(|_| Error::Busy)?;
-        History::read(&mut file)?.point(i)
+    pub fn inspect(self, path: &Path, i: &Intent) -> Result<Option<Point>, Error> {
+        let mut file = (self.0).open(path, false)?;
+        History::read(&mut *file)?.point(i)
     }
     /// Hold the local lock through reconciliation or one conditional publish.
     /// The adapter must enforce the authorized boundary atomically at the target.
     /// A lookup must read the original batch, even when a newer head exists.
     pub fn run(
+        self,
         path: &Path,
         i: &Intent,
         lookup: impl FnOnce(&str) -> Option<Receipt>,
         publish: impl FnOnce(&Intent) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
-        Self::run_at(path, i, None, lookup, |intent, _| publish(intent))
+        self.run_at(path, i, None, lookup, |intent, _| publish(intent))
     }
     pub(crate) fn run_at(
+        self,
         path: &Path,
         i: &Intent,
         git_base: Option<Hash>,
         lookup: impl FnOnce(&str) -> Option<Receipt>,
         publish: impl FnOnce(&Intent, &mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
     ) -> Result<Outcome, Error> {
-        let mut file = File::options().read(true).append(true).open(path)?;
-        file.try_lock().map_err(|_| Error::Busy)?;
-        let mut h = History::read(&mut file)?;
+        let mut file = (self.0).open(path, true)?;
+        let mut h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
@@ -330,12 +299,12 @@ impl Journal {
                         return Err(Error::IdentityMismatch);
                     }
                 } else {
-                    h.append(&mut file, i, Point::Published(r.version))?;
+                    h.append(&mut *file, i, Point::Published(r.version))?;
                 }
                 return Ok(Outcome::Reused(r.version));
             }
             None => h.append(
-                &mut file,
+                &mut *file,
                 i,
                 git_base.map_or(Point::Intent, Point::GitPrepared),
             )?,
@@ -344,7 +313,7 @@ impl Journal {
         let result = WriteAttempt::default().run(|| {
             version = publish(i, &mut || {
                 let base = git_base.ok_or_else(|| Failure::Unknown(String::new()))?;
-                h.append(&mut file, i, Point::GitIntent(base))
+                h.append(&mut *file, i, Point::GitIntent(base))
                     .map_err(|_| Failure::Unknown(String::new()))
             })?;
             Ok(())
@@ -357,7 +326,7 @@ impl Journal {
             Err(Failure::Failed(_)) => (Point::Failed, Err(Error::Failed)),
             Err(Failure::Rejected(_)) => (Point::Rejected, Err(Error::Rejected)),
         };
-        h.append(&mut file, i, point)?;
+        h.append(&mut *file, i, point)?;
         outcome
     }
 }
@@ -384,10 +353,9 @@ impl Journal {
     // Dispatch only. A Failed terminal record alone cannot distinguish an
     // ordinary Local write from a first batch. Recovery still verifies the
     // entire staging set under its own exclusive lock.
-    pub(crate) fn has_local_preparation(path: &Path) -> Result<bool, Error> {
-        let mut file = File::open(path)?;
-        file.try_lock_shared().map_err(|_| Error::Busy)?;
-        let h = History::read(&mut file)?;
+    pub(crate) fn has_local_preparation(self, path: &Path) -> Result<bool, Error> {
+        let mut file = (self.0).open(path, false)?;
+        let h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
@@ -396,12 +364,12 @@ impl Journal {
     // Never infer non-publication from a missing reference alone. The caller
     // holds the repository lock and authenticates all staged attempts together.
     pub(crate) fn recover_local_first(
+        self,
         path: &Path,
         verify: impl FnOnce(&[Hash]) -> bool,
     ) -> Result<(), Error> {
-        let mut file = File::options().read(true).append(true).open(path)?;
-        file.try_lock().map_err(|_| Error::Busy)?;
-        let mut h = History::read(&mut file)?;
+        let mut file = (self.0).open(path, true)?;
+        let mut h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
@@ -425,39 +393,39 @@ impl Journal {
             return Err(Error::Unknown);
         }
         if let Some(i) = pending {
-            h.append(&mut file, &i, Point::Failed)?;
+            h.append(&mut *file, &i, Point::Failed)?;
         }
         Ok(())
     }
 
     pub(crate) fn run_local_first(
+        self,
         path: &Path,
         i: &Intent,
         publish: impl FnOnce(&mut dyn FnMut() -> Result<(), Failure>) -> Result<Hash, Failure>,
     ) -> Result<(), Error> {
-        let mut file = File::options().read(true).append(true).open(path)?;
-        file.try_lock().map_err(|_| Error::Busy)?;
-        let mut h = History::read(&mut file)?;
+        let mut file = (self.0).open(path, true)?;
+        let mut h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
         if h.point(i)?.is_some() || h.entries.values().any(|(_, p)| *p != Point::Failed) {
             return Err(Error::Unknown);
         }
-        h.append(&mut file, i, Point::LocalPrepared)?;
+        h.append(&mut *file, i, Point::LocalPrepared)?;
         let mut entered = false;
         let result = publish(&mut || {
             if entered {
                 return Err(Failure::Unknown(String::new()));
             }
             entered = true;
-            h.append(&mut file, i, Point::Intent)
+            h.append(&mut *file, i, Point::Intent)
                 .map_err(|_| Failure::Unknown(String::new()))
         });
         match result {
-            Ok(hash) if entered => h.append(&mut file, i, Point::Published(hash)),
+            Ok(hash) if entered => h.append(&mut *file, i, Point::Published(hash)),
             Err(_) if !entered => {
-                h.append(&mut file, i, Point::Failed)?;
+                h.append(&mut *file, i, Point::Failed)?;
                 Err(Error::Failed)
             }
             // Includes a failed Intent sync. Never append over a partial tail.
@@ -466,21 +434,21 @@ impl Journal {
     }
 
     pub(crate) fn run_move(
+        self,
         path: &Path,
         i: &Intent,
         base: Hash,
         publish: impl FnOnce() -> Result<Hash, Failure>,
     ) -> Result<(), Error> {
-        let mut file = File::options().read(true).append(true).open(path)?;
-        file.try_lock().map_err(|_| Error::Busy)?;
-        let mut h = History::read(&mut file)?;
+        let mut file = (self.0).open(path, true)?;
+        let mut h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
         if h.point(i)?.is_some() {
             return Err(Error::Unknown);
         }
-        h.append(&mut file, i, Point::MoveIntent(base))?;
+        h.append(&mut *file, i, Point::MoveIntent(base))?;
         // Keep the intent for locked reconciliation. Only definite failures
         // let the current writer discard its own staged markers.
         let hash = publish().map_err(|failure| match failure {
@@ -488,25 +456,28 @@ impl Journal {
             Failure::Rejected(_) => Error::Rejected,
             Failure::Unknown(_) => Error::Unknown,
         })?;
-        h.append(&mut file, i, Point::Published(hash))
+        h.append(&mut *file, i, Point::Published(hash))
     }
 
     pub(crate) fn reconcile(
+        self,
         path: &Path,
         versions: &[crate::objects::VersionRef],
         answer: Option<&str>,
     ) -> Result<Recovery, Error> {
-        Self::reconcile_at(path, versions, answer, |_, _| false)
+        self.reconcile_at(path, versions, answer, |_, _| false)
     }
     pub(crate) fn reconcile_at(
+        self,
         path: &Path,
         versions: &[crate::objects::VersionRef],
         answer: Option<&str>,
         confirmed_absent: impl Fn(Hash, &str) -> bool,
     ) -> Result<Recovery, Error> {
-        Self::reconcile_locked(path, versions, answer, None, confirmed_absent)
+        self.reconcile_locked(path, versions, answer, None, confirmed_absent)
     }
     pub(crate) fn reconcile_locked(
+        self,
         path: &Path,
         versions: &[crate::objects::VersionRef],
         answer: Option<&str>,
@@ -515,9 +486,8 @@ impl Journal {
     ) -> Result<Recovery, Error> {
         let mut recovery = Recovery::default();
         let ticket = answer.map(|s| Hash::from(Sha256::digest(s.as_bytes())));
-        let mut file = File::options().read(true).append(true).open(path)?;
-        file.try_lock().map_err(|_| Error::Busy)?;
-        let mut h = History::read(&mut file)?;
+        let mut file = (self.0).open(path, true)?;
+        let mut h = History::read(&mut *file)?;
         if h.incomplete {
             return Err(Error::Truncated);
         }
@@ -574,7 +544,7 @@ impl Journal {
             return Err(Error::IdentityMismatch);
         }
         for (i, point) in resolved {
-            h.append(&mut file, &i, point)?;
+            h.append(&mut *file, &i, point)?;
         }
         recovery.epoch = h.chain;
         Ok(recovery)

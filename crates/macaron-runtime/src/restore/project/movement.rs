@@ -1,10 +1,13 @@
 //! Observe an already completed native move. The device directory is the
 //! authority for membership. Never rewrite the original handoff or its grants.
 use super::*;
+use macaron_core::storage::local::Platform;
 
 impl ProjectRestore<'_> {
     pub(crate) fn verify_move<T: Native>(
         &self,
+        platform: Platform,
+
         policy: &sources::Policy,
         ids: &[&str; 2],
         answers: &[(&str, &str)],
@@ -14,13 +17,13 @@ impl ProjectRestore<'_> {
             return None;
         }
         let dir = self.home.join(".macaron");
-        let _home = lock(self.home).ok()?;
-        let _config = lock(&dir).ok()?;
-        if !policy.current(&dir) {
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        if !policy.current(platform, &dir) {
             return None;
         }
         let mut report = self.run_projects(ids, &[], &[], (true, false), connect, &mut false)?;
-        if !policy.current(&dir) {
+        if !policy.current(platform, &dir) {
             return None;
         }
         let rows = report["results"].as_array()?;
@@ -51,10 +54,10 @@ impl ProjectRestore<'_> {
 impl Restore<'_> {
     pub(super) fn moved_target<T: Native>(
         &self,
+        platform: Platform,
         dir: &Path,
         client: &T,
-        old: &Selection,
-        new: &Selection,
+        (old, new): (&Selection, &Selection),
         binding: &Value,
         existing: &Inventory,
     ) -> Option<Option<Value>> {
@@ -64,7 +67,7 @@ impl Restore<'_> {
             for v in &source.catalog.versions {
                 let key = self.replica.operation_key(v);
                 let path = dir.join(format!("restore-{key}"));
-                if absent(&path).ok()? {
+                if (platform.files.absent)(&path).ok()? {
                     continue;
                 }
                 if let Some((previous, _, _, _)) = prior.replace((source, v, key, path)) {
@@ -82,8 +85,8 @@ impl Restore<'_> {
         };
         let moved = source.catalog.sync_id != new.catalog.sync_id;
         let verify = || -> Option<Value> {
-            let config = read_setup(&dir.join("setup.json")).ok()?;
-            let (store, remote) = self.replica.open(dir)?;
+            let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
+            let (store, remote) = self.replica.open(platform, dir)?;
             let device = version.device.parse().ok()?;
             let head = store.read_ref(&reference(&version.dataset, device)).ok()?;
             let d = directory::read(&store, &version.dataset, device, &head).ok()?;
@@ -145,12 +148,16 @@ impl Restore<'_> {
                     return None;
                 }
             }
-            let saved = read_setup(&path).ok()?;
+            let saved = (platform.files.read_setup)(&path).ok()?;
             let a = &saved["association"];
             let proof: Completion = decode(&store.get(&marker(&version.snapshot)).ok()?).ok()?;
-            let link = succession::receipt(&path, &saved, true, &key, &version.snapshot)?;
+            let link = succession::receipt(platform, &path, &saved, true, &key, &version.snapshot)?;
             let target = link[0].as_str()?;
-            dependencies::Index::load(dir)?.unique_target(&version.dataset, id, target)?;
+            dependencies::Index::load(platform, dir)?.unique_target(
+                &version.dataset,
+                id,
+                target,
+            )?;
             let previous = &a[1]["project"];
             project_matches(
                 previous["nativeProject"].as_str()?,
@@ -158,6 +165,7 @@ impl Restore<'_> {
                 |cursor| client.projects(self.host.to_str()?, 100, cursor).ok(),
             )?;
             let v = self.replica.verify(
+                platform,
                 dir,
                 if moved {
                     Purpose::Read
@@ -165,8 +173,8 @@ impl Restore<'_> {
                     Purpose::Restore
                 },
             )?;
-            let (cwd, project, current, stamp, _) = self.target(dir, &config, &v)?;
-            let media = chain::complete_media(&self.replica, dir, &v)?;
+            let (cwd, project, current, stamp, _) = self.target(platform, dir, &config, &v)?;
+            let media = chain::complete_media(platform, &self.replica, dir, &v)?;
             let items = messages(&v, &media, true)?;
             if proof.version != *version
                 || proof.sync != *from
@@ -175,11 +183,11 @@ impl Restore<'_> {
                 || saved["fromDefault"] != true
                 || saved["replica"] != json!(self.replica.root)
                 || a[0] != json!(proof)
-                || a[1] != offline::scope(dir, a[1]["project"]["syncId"].as_str()?)?
+                || a[1] != offline::scope(platform, dir, a[1]["project"]["syncId"].as_str()?)?
                 || (moved && previous["nativeProject"] == project)
                 || (!moved && a[1] != current)
                 || a[2] != stamp
-                || a[3] != json!(fingerprint(&cwd).ok()?)
+                || a[3] != json!((platform.files.fingerprint)(&cwd).ok()?)
                 || a[4] != id
                 || current != *binding
                 || v.proof.sync != *to

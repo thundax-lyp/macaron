@@ -27,7 +27,7 @@ impl Dir {
         Self(path)
     }
     fn open(&self) -> Local {
-        Local::open(&self.0).unwrap()
+        macaron_adapters::PLATFORM.open(&self.0).unwrap()
     }
     fn device(&self) -> Device {
         Device::initialize_with(self.open(), || Some("pilot".into())).unwrap()
@@ -116,6 +116,7 @@ fn project(tail: &str) -> Project {
 }
 fn save(store: &mut dyn ObjectStore, r: Request, tail: &str) -> Result<Outcome, Error> {
     publish(
+        macaron_adapters::PLATFORM,
         store,
         r,
         &project(tail),
@@ -202,6 +203,7 @@ impl ObjectStore for Inject {
 
 fn publish_project(dir: &Dir, r: Request, p: &Project) -> Outcome {
     publish(
+        macaron_adapters::PLATFORM,
         &mut dir.open(),
         r,
         p,
@@ -217,7 +219,7 @@ fn preview(store: &mut dyn ObjectStore, r: Request, p: &Project) -> Box<Preview>
         store,
         r,
         p,
-        &mut Library(true),
+        (macaron_adapters::PLATFORM, &mut Library(true)),
         |_| true,
         None,
         Action::Preview,

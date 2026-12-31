@@ -321,7 +321,6 @@ mod listing;
 
 fn unknown_creation_time(ms: Option<i64>) {
     use macaron_runtime::{
-        local::Local,
         objects::ObjectRef,
         storage::{Key, ObjectStore},
     };
@@ -336,7 +335,7 @@ fn unknown_creation_time(ms: Option<i64>) {
         .find(|(p, _)| p.file_name().unwrap().to_str().unwrap().starts_with("ref-"))
         .unwrap();
     let mut head: Value = serde_json::from_slice(&bytes).unwrap();
-    let mut store = Local::open(dir).unwrap();
+    let mut store = macaron_adapters::PLATFORM.open(dir).unwrap();
     let load = |k| serde_json::from_slice::<Value>(&store.get(&k).unwrap()).unwrap();
     let mut catalog = load(Key::Named(head["target"]["Named"].as_str().unwrap().into()));
     let pin = &mut catalog["versions"][0]["manifest"];

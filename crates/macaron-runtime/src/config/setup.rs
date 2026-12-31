@@ -1,3 +1,4 @@
+use macaron_core::storage::local::Platform;
 pub const STORAGE_WARNING: &str = "明文存储不加密，有文件访问权的人可直接读取已保存的会话及附件。遮盖仅处理检测命中的内容，请自行保护目录和副本。";
 
 use crate::identity::Device;
@@ -17,25 +18,25 @@ use std::{
 };
 use uuid::Uuid;
 
-fn stamp(path: &Path) -> Result<Value> {
-    if absent(path)? {
+fn stamp(platform: Platform, path: &Path) -> Result<Value> {
+    if (platform.files.absent)(path)? {
         return Ok(Value::Null);
     }
     let m = path.symlink_metadata().map_err(|_| ACCESS)?;
     #[cfg(windows)]
     {
         Ok(json!([
-            directory_id(path)?,
+            (platform.files.directory_id)(path)?,
             m.created().map_err(|_| ACCESS)?,
             m.modified().map_err(|_| ACCESS)?
         ]))
     }
     #[cfg(unix)]
-    Ok(change_stamp(&m))
+    Ok((platform.files.change_stamp)(&m))
 }
-fn mkdir(path: &Path) -> Result<()> {
-    crate::local::create_dir(path).map_err(|_| STATE)?;
-    private(path)
+fn mkdir(platform: Platform, path: &Path) -> Result<()> {
+    (platform.files.create_dir)(path).map_err(|_| STATE)?;
+    (platform.files.private)(path)
 }
 fn sync(file: &File) -> Result<()> {
     #[cfg(windows)]
@@ -105,13 +106,14 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
 
 #[derive(Default)]
 pub struct Preview {
-    pub vault: crate::credential::Access,
+    pub connection: Option<crate::remote::Connection>,
     pub remote: Option<crate::remote::Endpoint>,
     pub existing: Option<Uuid>,
     pub previous: Option<Uuid>,
 }
 /// Only the CLI can explicitly request a join or a switch.
 pub fn configure_local(
+    platform: Platform,
     home: &Path,
     source: &Path,
     target: &Path,
@@ -119,7 +121,15 @@ pub fn configure_local(
     key: Comparison,
     preview: &mut Preview,
 ) -> Result<Outcome> {
-    configure_inner(home, source, Some(target), answer, key, None, Some(preview))
+    configure_inner(
+        platform,
+        (home, source),
+        Some(target),
+        answer,
+        key,
+        None,
+        Some(preview),
+    )
 }
 pub enum Outcome {
     Empty,
@@ -128,13 +138,14 @@ pub enum Outcome {
     Legacy,
 }
 pub fn configure(
+    platform: Platform,
     home: &Path,
     source: &Path,
     requested: Option<&Path>,
     answer: Option<&str>,
     key: Comparison,
 ) -> Result<Outcome> {
-    configure_inner(home, source, requested, answer, key, None, None)
+    configure_inner(platform, (home, source), requested, answer, key, None, None)
 }
 
 /// Supply a freshly enumerated native candidate. With sync set, only verify
@@ -146,8 +157,8 @@ pub struct Selection<'a> {
     pub answer: Option<&'a str>,
 }
 
-fn lock_config(dir: &Path) -> Result<File> {
-    lock(dir).map_err(|error| match error {
+fn lock_config(platform: Platform, dir: &Path) -> Result<File> {
+    (platform.files.lock)(dir).map_err(|error| match error {
         UNSAFE => "HOME 下的 .macaron 配置目录须归当前用户所有，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。",
         other => other,
     })
@@ -155,12 +166,17 @@ fn lock_config(dir: &Path) -> Result<File> {
 
 // Hold the same configuration lock across token consumption, native
 // enumeration and save. An unavailable source cannot resurrect a reply.
-fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<File> {
+fn begin(
+    platform: Platform,
+    home: &Path,
+    answer: Option<&str>,
+    requested: Option<&Path>,
+) -> Result<File> {
     let dir = home.join(".macaron");
-    let guard = lock_config(&dir)?;
+    let guard = lock_config(platform, &dir)?;
     // Never invalidate another launcher's prompt before checking its target.
     if let Some(target) = requested {
-        let saved = read_setup(&dir.join("setup.json"))?;
+        let saved = (platform.files.read_setup)(&dir.join("setup.json"))?;
         if saved["target"].as_str().map(Path::new).map(Path::as_os_str) != Some(target.as_os_str())
         {
             return Err(STALE);
@@ -169,7 +185,7 @@ fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<
     let pending = dir.join("bind.pending");
     if let Some(answer) = answer {
         let (id, action) = answer.split_once('=').ok_or(STALE)?;
-        verify_pending(&pending, id)?;
+        verify_pending(platform, &pending, id)?;
         fs::remove_file(pending).map_err(|_| STATE)?;
         sync(&guard)?;
         if action == "cancel" {
@@ -178,8 +194,8 @@ fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<
         if action != "bind" {
             return Err(STALE);
         }
-    } else if !absent(&pending)? {
-        ensure_file(&pending)?;
+    } else if !(platform.files.absent)(&pending)? {
+        (platform.files.ensure_file)(&pending)?;
         fs::remove_file(pending).map_err(|_| STATE)?;
         sync(&guard)?;
     }
@@ -187,24 +203,27 @@ fn begin(home: &Path, answer: Option<&str>, requested: Option<&Path>) -> Result<
 }
 
 pub fn bind_project(
+    platform: Platform,
     home: &Path,
     key: Comparison,
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    bind_project_at(home, None, key, answer, enumerate)
+    bind_project_at(platform, home, None, key, answer, enumerate)
 }
 /// Native services pin the launch target for proposals, replies and cancellation.
 pub fn bind_project_at(
+    platform: Platform,
     home: &Path,
     requested: Option<&Path>,
     key: Comparison,
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    bind_pairs(home, requested, key, answer, &[], enumerate).map(|v| v.0)
+    bind_pairs(platform, home, requested, key, answer, &[], enumerate).map(|v| v.0)
 }
 pub fn bind_pairs(
+    platform: Platform,
     home: &Path,
     requested: Option<&Path>,
     key: Comparison,
@@ -213,7 +232,7 @@ pub fn bind_pairs(
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<(Outcome, Value)> {
     let review = std::cell::Cell::new(Value::Null);
-    let guard = begin(home, answer, requested)?;
+    let guard = begin(platform, home, answer, requested)?;
     let (source, project) = enumerate()?;
     let choice = Selection {
         project: &project,
@@ -221,8 +240,8 @@ pub fn bind_pairs(
         answer,
     };
     match configure_inner(
-        home,
-        &source,
+        platform,
+        (home, &source),
         None,
         None,
         key,
@@ -234,8 +253,8 @@ pub fn bind_pairs(
     }
 }
 
-fn verify_pending(path: &Path, id: &str) -> Result<()> {
-    ensure_file(path).map_err(|_| STALE)?;
+fn verify_pending(platform: Platform, path: &Path, id: &str) -> Result<()> {
+    (platform.files.ensure_file)(path).map_err(|_| STALE)?;
     if fs::read_to_string(path).map_err(|_| STALE)? != id {
         return Err(STALE);
     }
@@ -243,6 +262,7 @@ fn verify_pending(path: &Path, id: &str) -> Result<()> {
 }
 
 pub fn select(
+    platform: Platform,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -252,14 +272,15 @@ pub fn select(
         return Err(STALE);
     }
     let guard = if choice.sync.is_some() {
-        lock_config(&home.join(".macaron"))?
+        lock_config(platform, &home.join(".macaron"))?
     } else {
-        begin(home, choice.answer, None)?
+        begin(platform, home, choice.answer, None)?
     };
-    selected(home, source, key, choice, guard)
+    selected(platform, home, source, key, choice, guard)
 }
 
 fn selected(
+    platform: Platform,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -267,8 +288,8 @@ fn selected(
     guard: File,
 ) -> Result<Outcome> {
     match configure_inner(
-        home,
-        source,
+        platform,
+        (home, source),
         None,
         None,
         key,
@@ -296,6 +317,7 @@ pub(crate) use projects::{live_roots, project_id, sorted};
 /// Pin the configuration lock through the last observation. Recheck directory
 /// identities and the saved grant before every history request.
 pub fn preview<T: crate::provider::Native>(
+    platform: Platform,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -304,7 +326,7 @@ pub fn preview<T: crate::provider::Native>(
 ) -> std::result::Result<Value, crate::capture::Gap> {
     use crate::capture::{Candidate, Gap};
     let Outcome::Saved(config) =
-        configure(home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
+        configure(platform, home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
     else {
         return Err(Gap::InvalidScope);
     };
@@ -319,7 +341,7 @@ pub fn preview<T: crate::provider::Native>(
     }
     let id = binding["nativeProject"].as_str().ok_or(Gap::InvalidScope)?;
     let dir = home.join(".macaron");
-    let guard = lock(&dir).map_err(|_| Gap::InvalidScope)?;
+    let guard = (platform.files.lock)(&dir).map_err(|_| Gap::InvalidScope)?;
     let project = client.preview_project(id, &|row| {
         let roots = live_roots(row).ok_or(Gap::Changed)?;
         if json!(roots) != binding["roots"] {
@@ -330,12 +352,13 @@ pub fn preview<T: crate::provider::Native>(
             name: row["name"].as_str().ok_or(Gap::Changed)?.into(),
             roots,
         };
-        if directory_id(&dir).map_err(|_| Gap::Changed)?
-            != handle_id(&guard).map_err(|_| Gap::Changed)?
+        if (platform.files.directory_id)(&dir).map_err(|_| Gap::Changed)?
+            != (platform.files.handle_id)(&guard).map_err(|_| Gap::Changed)?
         {
             return Err(Gap::Changed);
         }
         let selected = selected(
+            platform,
             home,
             source,
             key,
@@ -377,12 +400,18 @@ pub fn preview<T: crate::provider::Native>(
 
 /// Codex project/list returns drive paths even if project/create received a
 /// verbatim path. Accept that spelling only for the same canonical directory.
-pub fn matches_root(roots: &[String], requested: &str) -> bool {
+pub fn matches_root(platform: Platform, roots: &[String], requested: &str) -> bool {
     let [root] = roots else { return false };
-    crate::local::same_root(Path::new(root), Path::new(requested))
+    (platform.files.same_root)(Path::new(root), Path::new(requested))
 }
 
-pub fn comparison_key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Option<[u8; 32]> {
+pub fn comparison_key(
+    platform: Platform,
+    dir: &Path,
+    uid: u32,
+    new: bool,
+    binding: &Value,
+) -> Option<[u8; 32]> {
     let path = comparison_path(dir, binding)?;
     let checksum = |k: &[u8]| {
         crate::objects::ObjectRef::seal(&[binding.to_string().as_bytes(), k].concat()).sha256
@@ -390,14 +419,14 @@ pub fn comparison_key(dir: &Path, uid: u32, new: bool, binding: &Value) -> Optio
     if new {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).ok()?;
-        let mut file = crate::local::create_file(&path).ok()?;
+        let mut file = (platform.files.create_file)(&path).ok()?;
         file.write_all(&secret).ok()?;
         file.write_all(&checksum(&secret)).ok()?;
         file.sync_all().ok()?;
         #[cfg(unix)]
         fs::File::open(dir).ok()?.sync_all().ok()?;
     }
-    private_path(&path, uid, false)?;
+    (platform.files.private_path)(&path, uid, false)?;
     let bytes: [u8; 64] = fs::read(path).ok()?.try_into().ok()?;
     let (secret, check) = bytes.split_at(32);
     (checksum(secret) == check).then_some(secret.try_into().ok()?)

@@ -481,7 +481,7 @@ fn single_pack_legacy() {
     let id = Uuid::new_v4().to_string();
     let ctx=Context::capture(&json!({"id":id,"turns":[{"status":"completed","items":[{"type":"userMessage","content":[{"type":"text","text":"request"}]},{"type":"agentMessage","text":"response"}]}]})).unwrap();
     let bytes = ctx.encode();
-    assert!(inspect(&bytes).is_none());
+    assert!(inspect(macaron_adapters::PLATFORM, &bytes).is_none());
     fs::write(&old, &bytes).unwrap();
     mode(&old, 0o600);
     let run = |args: &[&str], code| {

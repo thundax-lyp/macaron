@@ -1,14 +1,15 @@
 //! Repair only the target locator. The immutable ready and handoff receipts,
 //! registration, source version and native owner must agree independently.
 use super::*;
+use macaron_core::storage::local::Platform;
 
 impl Repair<'_> {
-    pub(super) fn handoffs(&self, dir: &Path) -> Option<Vec<Value>> {
-        if absent(dir).ok()? {
+    pub(super) fn handoffs(&self, platform: Platform, dir: &Path) -> Option<Vec<Value>> {
+        if (platform.files.absent)(dir).ok()? {
             return Some(vec![]);
         }
-        private(dir).ok()?;
-        let host = fingerprint(self.host).ok()?;
+        (platform.files.private)(dir).ok()?;
+        let host = (platform.files.fingerprint)(self.host).ok()?;
         let mut rows = vec![];
         for entry in std::fs::read_dir(dir).ok()? {
             let path = entry.ok()?.path();
@@ -18,7 +19,7 @@ impl Repair<'_> {
             {
                 continue;
             }
-            let intent = read_setup(&path).ok()?;
+            let intent = (platform.files.read_setup)(&path).ok()?;
             let a = &intent["association"];
             if a[2] != host
                 || a[1]["project"]["nativeProject"] != self.project
@@ -34,38 +35,45 @@ impl Repair<'_> {
         Some(rows)
     }
 
-    fn verified<T: Native>(&self, c: &T, dir: &Path, row: &Value) -> Option<Value> {
+    fn verified<T: Native>(
+        &self,
+        platform: Platform,
+        c: &T,
+        dir: &Path,
+        row: &Value,
+    ) -> Option<Value> {
         let name = row["handoff"].as_str()?;
         let (kind, key) = name.split_once('-')?;
         let formal = kind == "restore";
         let path = dir.join(name);
-        let intent = read_setup(&path).ok()?;
+        let intent = (platform.files.read_setup)(&path).ok()?;
         let a = &intent["association"];
         let logical = row["logical"].as_str()?;
         let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
         let v = &proof.version;
         let binding = &a[1];
         let sync = binding["project"]["syncId"].as_str()?;
-        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         if config.get("git").is_some()
             || config.get("s3").is_some()
             || intent["registered"] != true
             || digest(intent.clone()) != row["seal"]
             || a[4] != logical
-            || a[2] != fingerprint(self.host).ok()?
+            || a[2] != (platform.files.fingerprint)(self.host).ok()?
             || binding["project"]["nativeProject"] != self.project
             || !succession::matches_scope(formal, key, v, logical)
-            || read_setup(&path.with_extension("scope")).ok()? != json!([v, logical])
-            || offline::scope(dir, sync)? != *binding
+            || (platform.files.read_setup)(&path.with_extension("scope")).ok()?
+                != json!([v, logical])
+            || offline::scope(platform, dir, sync)? != *binding
         {
             return None;
         }
         if config["dataset"] == v.dataset
-            && !sources::Policy::load(dir)?.allows(Uuid::parse_str(&v.device).ok()?)
+            && !sources::Policy::load(platform, dir)?.allows(Uuid::parse_str(&v.device).ok()?)
         {
             return None;
         }
-        let ready = read_setup(&path.with_extension("ready")).ok()?;
+        let ready = (platform.files.read_setup)(&path.with_extension("ready")).ok()?;
         let id = uuid(if formal {
             ready[1].as_str()?
         } else {
@@ -79,7 +87,7 @@ impl Repair<'_> {
         let owner = if formal {
             if intent["v"] != 2
                 || ready != json!([intent, id])
-                || read_setup(&path.with_extension("handed")).ok()? != payload
+                || (platform.files.read_setup)(&path.with_extension("handed")).ok()? != payload
             {
                 return None;
             }
@@ -88,7 +96,7 @@ impl Repair<'_> {
             if intent["received"] != true
                 || intent["version"] != snapshot
                 || ready != json!({"target":id,"payload":payload})
-                || read_setup(&path.with_extension(snapshot)).ok()?
+                || (platform.files.read_setup)(&path.with_extension(snapshot)).ok()?
                     != json!([ready, intent["sha256"]])
             {
                 return None;
@@ -105,7 +113,7 @@ impl Repair<'_> {
             host: self.host,
             from_default: formal && intent["fromDefault"].as_bool()?,
             replica: Replica {
-                vault: None,
+                connection: None,
                 root,
                 snapshot,
                 thread: logical,
@@ -113,6 +121,7 @@ impl Repair<'_> {
             map: &[],
         };
         let route = restore.route(
+            platform,
             dir,
             a,
             &intent["turnHashes"],
@@ -123,19 +132,20 @@ impl Repair<'_> {
             return None;
         }
         let cwd = Path::new(a[3][0].as_str()?);
-        if fingerprint(cwd).ok()? != a[3] {
+        if (platform.files.fingerprint)(cwd).ok()? != a[3] {
             return None;
         }
         let version = if formal {
-            let grant = read_setup(&restore.replica.read_key(dir)?).ok()?;
-            crate::restore::replica::current_grant(dir, &grant)?;
+            let grant =
+                (platform.files.read_setup)(&restore.replica.read_key(platform, dir)?).ok()?;
+            crate::restore::replica::current_grant(platform, dir, &grant)?;
             if grant["binding"] != *binding
-                || grant["root"] != fingerprint(root).ok()?
+                || grant["root"] != (platform.files.fingerprint)(root).ok()?
                 || grant["selection"] != json!([grant["root"], proof, logical])
             {
                 return None;
             }
-            let p = restore.plan(dir, false)?;
+            let p = restore.plan(platform, dir, false)?;
             if p.identity != intent["pin"]
                 || p.key != key
                 || p.project != self.project
@@ -151,7 +161,7 @@ impl Repair<'_> {
             p.pin
         } else {
             // route verified the complete private receiving archive (including media).
-            if route.key != key || !succession::received_version(dir, &proof, logical) {
+            if route.key != key || !succession::received_version(platform, dir, &proof, logical) {
                 return None;
             }
             a[0].clone()
@@ -189,16 +199,17 @@ impl Repair<'_> {
 
     pub(super) fn handoff_plan<T: Native>(
         &self,
+        platform: Platform,
         c: &T,
         dir: &Path,
         row: &Value,
     ) -> Option<(Value, Option<Value>)> {
-        let candidate = self.verified(c, dir, row)?;
+        let candidate = self.verified(platform, c, dir, row)?;
         let target = &candidate["target"];
         let path = dir.join(row["handoff"].as_str()?).with_extension("created");
         let logical = &row["logical"];
-        if !absent(&path).ok()? {
-            return (read_setup(&path).ok()? == *target).then(|| {
+        if !(platform.files.absent)(&path).ok()? {
+            return ((platform.files.read_setup)(&path).ok()? == *target).then(|| {
                 (
                     json!({"logicalThreadId":logical,"targetThreadId":target,"status":"verified"}),
                     None,
@@ -210,7 +221,7 @@ impl Repair<'_> {
         }
         let token = digest(json!([
             "repair-created",
-            fingerprint(dir).ok()?,
+            (platform.files.fingerprint)(dir).ok()?,
             self.thread,
             candidate
         ]));
@@ -224,23 +235,26 @@ impl Repair<'_> {
 
     pub(super) fn repair_handoff<T: Native>(
         &self,
+        platform: Platform,
         c: &T,
         dir: &Path,
         row: &Value,
         action: &Value,
     ) -> Option<Value> {
-        let _guard = lock(dir).ok()?;
+        let _guard = (platform.files.lock)(dir).ok()?;
         let path = dir.join(row["handoff"].as_str()?).with_extension("created");
         let target = &action["targetThreadId"];
-        if self.handoff_plan(c, dir, row)?.1.as_ref() != Some(action) || !absent(&path).ok()? {
+        if self.handoff_plan(platform, c, dir, row)?.1.as_ref() != Some(action)
+            || !(platform.files.absent)(&path).ok()?
+        {
             return None;
         }
-        publish(dir, &path, target)?;
-        let verified = self.verified(c, dir, row);
+        publish(platform, dir, &path, target)?;
+        let verified = self.verified(platform, c, dir, row);
         Some(
             if verified
                 .is_some_and(|v| v["revision"] == action["revision"] && v["target"] == *target)
-                && read_setup(&path).ok()? == *target
+                && (platform.files.read_setup)(&path).ok()? == *target
             {
                 json!({"status":"saved","logicalThreadId":row["logical"],"targetThreadId":target})
             } else {

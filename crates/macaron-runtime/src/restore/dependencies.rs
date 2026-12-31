@@ -3,6 +3,7 @@ use super::{
     succession::{self, series},
     *,
 };
+use macaron_core::storage::local::Platform;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Default)]
@@ -17,8 +18,14 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn registration(&mut self, path: &Path, suffix: &str, local: bool) -> Option<()> {
-        let value = read_setup(path).ok()?;
+    fn registration(
+        &mut self,
+        platform: Platform,
+        path: &Path,
+        suffix: &str,
+        local: bool,
+    ) -> Option<()> {
+        let value = (platform.files.read_setup)(path).ok()?;
         if local {
             let index = registration_slot(suffix)?;
             self.slots.insert(index, value);
@@ -33,6 +40,7 @@ impl Evidence {
     // either sidecar cannot assign the fault to another live thread.
     fn target(
         &mut self,
+        platform: Platform,
         path: &Path,
         key: &str,
         formal: bool,
@@ -40,7 +48,7 @@ impl Evidence {
     ) -> Option<Option<String>> {
         let scope = path.with_extension("scope");
         let registered = intent["registered"] == true;
-        if registered == absent(&scope).ok()? {
+        if registered == (platform.files.absent)(&scope).ok()? {
             return None;
         }
         let a = if intent.is_array() {
@@ -51,7 +59,7 @@ impl Evidence {
         if !formal && !registered && intent.get("association").is_none() {
             let snapshot = intent["version"].as_str()?;
             Uuid::parse_str(snapshot).ok()?;
-            let receipt = succession::receipt(path, intent, false, key, snapshot)?;
+            let receipt = succession::receipt(platform, path, intent, false, key, snapshot)?;
             return Some(Some(receipt[0].as_str()?.into()));
         }
         let [proof, _, _, _, thread] = a.as_array()?.as_slice() else {
@@ -64,8 +72,8 @@ impl Evidence {
             return None;
         }
         if intent.get("side").is_some() {
-            let slot = succession::side_slot(path, formal, intent)?;
-            if read_setup(&scope).ok()? != json!([version, thread])
+            let slot = succession::side_slot(platform, path, formal, intent)?;
+            if (platform.files.read_setup)(&scope).ok()? != json!([version, thread])
                 || self.sides.insert(slot, intent.clone()).is_some()
             {
                 return None;
@@ -74,7 +82,7 @@ impl Evidence {
             return Some(None);
         }
         if registered {
-            if read_setup(&scope).ok()? != json!([version, thread]) {
+            if (platform.files.read_setup)(&scope).ok()? != json!([version, thread]) {
                 return None;
             }
             let id = digest(intent.clone());
@@ -90,10 +98,11 @@ impl Evidence {
         }
         Uuid::parse_str(&version.snapshot).ok()?;
         let target = if formal && intent.is_array() {
-            let id = read_setup(&path.with_extension("created")).ok()?;
+            let id = (platform.files.read_setup)(&path.with_extension("created")).ok()?;
             Uuid::parse_str(id.as_str()?).ok()?;
-            if !absent(&path.with_extension("handed")).ok()?
-                || read_setup(&path.with_extension("ready")).ok()? != json!([intent, id])
+            if !(platform.files.absent)(&path.with_extension("handed")).ok()?
+                || (platform.files.read_setup)(&path.with_extension("ready")).ok()?
+                    != json!([intent, id])
             {
                 return None;
             }
@@ -102,7 +111,7 @@ impl Evidence {
             if !formal && intent["version"] != version.snapshot {
                 return None;
             }
-            succession::receipt(path, intent, formal, key, &version.snapshot)?[0].take()
+            succession::receipt(platform, path, intent, formal, key, &version.snapshot)?[0].take()
         };
         (target != thread).then_some(Some(target.as_str()?.to_owned()))
     }
@@ -114,7 +123,7 @@ pub(crate) struct Index {
     archive: Option<Local>,
 }
 impl Index {
-    pub(crate) fn load(dir: &Path) -> Option<Self> {
+    pub(crate) fn load(platform: Platform, dir: &Path) -> Option<Self> {
         let mut groups = BTreeMap::<String, Evidence>::new();
         let mut targets = BTreeMap::new();
         let mut records = BTreeSet::new();
@@ -128,7 +137,12 @@ impl Index {
                 let (base, suffix) = tail.split_once('-').unwrap_or((tail, ""));
                 let g = groups.entry(base.into()).or_default();
                 g.uncertain |= g
-                    .registration(&path, suffix, name.starts_with("confirmation-local-"))
+                    .registration(
+                        platform,
+                        &path,
+                        suffix,
+                        name.starts_with("confirmation-local-"),
+                    )
                     .is_none();
             } else if name.starts_with("restore-") || name.starts_with("single-") {
                 records.insert(path.with_extension(""));
@@ -137,7 +151,7 @@ impl Index {
         for path in records {
             let (kind, key) = path.file_name()?.to_str()?.split_once('-')?;
             let formal = kind == "restore";
-            let intent = read_setup(&path).unwrap_or(Value::Null);
+            let intent = (platform.files.read_setup)(&path).unwrap_or(Value::Null);
             let a = if intent.is_array() {
                 &intent
             } else {
@@ -150,16 +164,18 @@ impl Index {
                 .ok()
                 .and_then(identify)
                 .or_else(|| {
-                    serde_json::from_value(read_setup(&path.with_extension("scope")).ok()?)
-                        .ok()
-                        .and_then(identify)
+                    serde_json::from_value(
+                        (platform.files.read_setup)(&path.with_extension("scope")).ok()?,
+                    )
+                    .ok()
+                    .and_then(identify)
                 })
                 .or_else(|| {
                     (!formal && intent.get("association").is_none() && key.len() == 64)
                         .then(|| key.to_owned())
                 })?;
             let evidence = groups.entry(base.clone()).or_default();
-            if let Some(target) = evidence.target(&path, key, formal, &intent) {
+            if let Some(target) = evidence.target(platform, &path, key, formal, &intent) {
                 let Some(id) = target else { continue };
                 if let Some(other) = targets.insert(id, base) {
                     evidence.uncertain = true;
@@ -178,12 +194,12 @@ impl Index {
             )
             .is_none();
         }
-        let config = read_setup(&dir.join("setup.json")).ok()?;
+        let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let root = crate::setup::state_path(dir, &config, "received")?;
-        let archive = if absent(&root).ok()? {
+        let archive = if (platform.files.absent)(&root).ok()? {
             None
         } else {
-            Some(succession::archive(dir, false)?)
+            Some(succession::archive(platform, dir, false)?)
         };
         Some(Self {
             groups,

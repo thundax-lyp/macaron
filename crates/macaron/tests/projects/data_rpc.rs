@@ -43,7 +43,9 @@ fn independent() {
     let sync = text(&selected["data"]["syncId"]);
     let local = || Local {
         host: macaron_app_server::in_process::Host {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             connect: macaron_adapters::provider::connect,
             diagnose: macaron_adapters::provider::diagnose,
         },
@@ -721,7 +723,9 @@ fn independent() {
     use macaron_runtime::backup::formal::Selection;
     let backup = |answers: &[(&str, &str)]| {
         Selection {
-            vault: None,
+            platform: macaron_adapters::PLATFORM,
+            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            connection: None,
             home,
             source,
             key: macaron_runtime::setup::comparison_key,
@@ -874,7 +878,7 @@ fn verify_writer_exclusion(
         file
     };
     #[cfg(windows)]
-    let writer = macaron_runtime::local::ntfs::lock(dir).unwrap();
+    let writer = macaron_adapters::storage::local::ntfs::lock(dir).unwrap();
     assert_eq!(w.call("Snapshots", json!({})), false);
     assert_eq!(w.call("Batch", json!({"batch":batch})), false);
     assert_eq!(&files(target), saved);

@@ -105,7 +105,12 @@ fn show_prompt(_url: &str, message: &str) -> bool {
 pub(crate) fn host() -> macaron_app_server::in_process::Host {
     use macaron_adapters::provider::{connect, diagnose};
     macaron_app_server::in_process::Host {
-        vault: Some(std::sync::Arc::new(macaron_adapters::credential::System)),
+        platform: macaron_adapters::PLATFORM,
+        log: macaron_app_server::in_process::Journal(&macaron_adapters::journal::Disk),
+        connection: Some(macaron_app_server::in_process::Connection {
+            factory: &macaron_adapters::storage::remote::Backends,
+            vault: Some(std::sync::Arc::new(macaron_adapters::credential::System)),
+        }),
         connect,
         diagnose,
     }

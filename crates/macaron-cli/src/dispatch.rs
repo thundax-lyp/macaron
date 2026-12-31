@@ -6,7 +6,9 @@ pub fn dispatch(
 ) -> ExitCode {
     let mut status = 0;
     let code = crate::run(args, |mut request| {
-        request.vault = host.vault.clone();
+        request.platform = Some(host.platform);
+        request.log = Some(host.log);
+        request.connection = host.connection.clone();
         request.connect = Some(host.connect);
         #[cfg(any(unix, windows))]
         if matches!(request.command, "restore" | "verify" | "thread read")
@@ -49,7 +51,7 @@ pub fn dispatch(
         }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "status" {
-            let result = macaron_app_server::in_process::status()?;
+            let result = macaron_app_server::in_process::status(host.platform)?;
             if request.options.contains_key("json") {
                 println!("{result}")
             } else {

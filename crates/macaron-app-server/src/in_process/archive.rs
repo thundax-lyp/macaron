@@ -1,15 +1,14 @@
 //! Local M1. Pre-provisioned private directories, stable ancestors and cooperative
 //! writers as required by Local. Formal Local original publication requires separate confirmation.
+use macaron_core::storage::local::Platform;
 mod listing;
 use crate::in_process::{history, Request};
-#[cfg(windows)]
-use macaron_runtime::local::ntfs;
-use macaron_runtime::local::{try_directory_lock, LockMode};
+
+use macaron_runtime::local::LockMode;
 use macaron_runtime::{
     assets::{Kind, Position, ReadFailure, Uploads},
     backup, capture,
     identity::Device,
-    local::Local,
     reader,
     repository::published::Published,
     storage,
@@ -33,13 +32,12 @@ impl Uploads for NoFiles {
     }
 }
 
-pub(crate) use macaron_runtime::local::private_path as private;
 #[cfg(windows)]
-fn empty(path: &Path, _: u32) -> Option<bool> {
+fn empty(platform: Platform, path: &Path, uid: u32) -> Option<bool> {
     let mut empty = true;
     for entry in fs::read_dir(path).ok()? {
         let p = entry.ok()?.path();
-        ntfs::private(&p, false)?;
+        (platform.files.private_path)(&p, uid, false)?;
         if p.file_name()? != ".macaron.lock" || fs::metadata(p).ok()?.len() != 0 {
             empty = false
         }
@@ -47,7 +45,7 @@ fn empty(path: &Path, _: u32) -> Option<bool> {
     Some(empty)
 }
 #[cfg(unix)]
-fn empty(path: &Path, uid: u32) -> Option<bool> {
+fn empty(_platform: Platform, path: &Path, uid: u32) -> Option<bool> {
     let mut empty = true;
     for f in fs::read_dir(path).ok()? {
         let m = f.ok()?.metadata().ok()?;
@@ -111,6 +109,7 @@ fn validate_config(c: &Value, raw: &[u8]) -> Option<()> {
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn configured(req: &Request, home: &Path) -> Option<Value> {
+    let platform = req.platform?;
     let ids = req
         .options
         .get("project")
@@ -135,11 +134,13 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         .map(|v| v.split_once('='))
         .collect::<Option<Vec<_>>>()?;
     if let Some(action) = req.options.get("offline-read") {
-        return macaron_runtime::query::offline::manage(home, sync, action[0], &answers);
+        return macaron_runtime::query::offline::manage(platform, home, sync, action[0], &answers);
     }
     let source = crate::in_process::codex_home(home);
     let selection = backup::formal::Selection {
-        vault: req.vault.clone(),
+        platform,
+        log: req.log?,
+        connection: req.connection.clone(),
         home,
         source: &source,
         key,
@@ -197,6 +198,7 @@ pub fn run<T>(
     Ok(deliver(report))
 }
 pub fn restore(req: &Request) -> Result<Value, &'static str> {
+    let platform = req.platform.ok_or("缺少本机服务。")?;
     let execute = || {
         if req.options.keys().any(|k| {
             !matches!(
@@ -231,7 +233,7 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
             .map(|(&(sync, from), &to)| (sync, from, to))
             .collect();
         let map = pairs.as_slice();
-        let local = macaron_runtime::restore::configured_root(&home)?;
+        let local = macaron_runtime::restore::configured_root(platform, &home)?;
         if !req.options.contains_key("thread") {
             if ["from"]
                 .iter()
@@ -246,7 +248,8 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
                 .unwrap_or_default();
             let group = ids.len() > 1 || map.iter().any(|m| m.0 != map[0].0);
             return macaron_runtime::restore::ProjectRestore {
-                vault: req.vault.clone(),
+                platform,
+                connection: req.connection.clone(),
                 source_scope: None,
                 home: &home,
                 host: &host,
@@ -284,13 +287,14 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
             host: &host,
             map,
             replica: macaron_runtime::restore::Replica {
-                vault: req.vault.clone(),
+                connection: req.connection.clone(),
                 root: root.as_deref().unwrap_or(&local),
                 snapshot,
                 thread,
             },
         }
         .with_archived(
+            platform,
             &answers,
             req.options.contains_key("dry-run"),
             req.options.contains_key("include-archived"),

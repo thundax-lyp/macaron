@@ -6,6 +6,7 @@ use crate::{
     segments::{self, Archive, Index, Source},
     storage::{Memory, ObjectStore},
 };
+use macaron_core::storage::local::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -51,23 +52,29 @@ impl Batch {
 impl Defaults {
     pub fn prepare_media(
         &self,
+        platform: Platform,
         store: &dyn ObjectStore,
         root: &ObjectRef,
         source: &Source,
         permit: &crate::media::Permit,
     ) -> Result<Copy, Skip> {
-        stage(store, root, source, Some(permit), false)
+        stage(platform, store, root, source, Some(permit), false)
     }
 
     pub fn notice(&self) -> &'static str {
         "命中值按字节遮盖，长度可见。遮盖不可逆，遮盖副本仅供查询。未做图片 OCR 或语义识别。"
     }
     /// No transport or interaction mode grants disclosure permission.
-    pub fn prepare(&self, store: &dyn ObjectStore, selected: &[(ObjectRef, Source)]) -> Batch {
+    pub fn prepare(
+        &self,
+        platform: Platform,
+        store: &dyn ObjectStore,
+        selected: &[(ObjectRef, Source)],
+    ) -> Batch {
         Batch {
             items: selected
                 .iter()
-                .map(|(root, source)| stage(store, root, source, None, false))
+                .map(|(root, source)| stage(platform, store, root, source, None, false))
                 .collect(),
         }
     }
@@ -159,6 +166,7 @@ fn check_fragments(record: &Record) -> Result<(), Skip> {
 }
 
 pub(crate) fn stage(
+    platform: Platform,
     store: &dyn ObjectStore,
     root: &ObjectRef,
     source: &Source,
@@ -178,9 +186,15 @@ pub(crate) fn stage(
             return Err(Skip::UnsafeRange);
         }
     }
-    let images =
-        crate::media::safe_copy(store, &source.thread, &original.records, permit, preserve)
-            .map_err(|_| Skip::Unsupported)?;
+    let images = crate::media::safe_copy(
+        platform,
+        store,
+        &source.thread,
+        &original.records,
+        permit,
+        preserve,
+    )
+    .map_err(|_| Skip::Unsupported)?;
     let mut scratch = Memory::default();
     let mut save = |bytes: &[u8]| {
         let r = ObjectRef::seal(bytes);

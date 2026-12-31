@@ -8,6 +8,7 @@ use crate::{
     preferences::Preferences,
     storage::{Error, ObjectStore},
 };
+use macaron_core::storage::local::Platform;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -128,9 +129,14 @@ pub struct Settings<'a> {
 }
 
 impl<'a> Settings<'a> {
-    pub fn open(directory: &Path, dataset: &str, grants: &'a [Candidate]) -> Result<Self> {
-        let store = Local::open(directory)?;
-        let device = Device::open(Local::open(directory)?).map_err(Failure::Identity)?;
+    pub fn open(
+        platform: Platform,
+        directory: &Path,
+        dataset: &str,
+        grants: &'a [Candidate],
+    ) -> Result<Self> {
+        let store = platform.open(directory)?;
+        let device = Device::open(platform.open(directory)?).map_err(Failure::Identity)?;
         let scope = format!(
             "projects:{}",
             device

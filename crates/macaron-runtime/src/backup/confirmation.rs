@@ -1,6 +1,7 @@
 //! Stateless Local confirmation. Each invocation needs a fresh authorized
 //! capture, canonical destination, current generation and image policy.
 use super::*;
+use macaron_core::storage::local::Platform;
 
 pub enum Action<'a> {
     Preview,
@@ -139,7 +140,7 @@ pub fn review_local<'a>(
     store: &'a mut dyn ObjectStore,
     request: Request<'a>,
     project: &Project,
-    uploads: &mut dyn Uploads,
+    (platform, uploads): (Platform, &mut dyn Uploads),
     allow_image: impl Fn(&Expected) -> bool,
     redaction: Option<&str>,
     action: Action<'_>,
@@ -151,7 +152,7 @@ pub fn review_local<'a>(
         store,
         request,
         project,
-        uploads,
+        (platform, uploads),
         allow_image,
         (redaction, CLOSED, false),
         action,
@@ -162,7 +163,7 @@ pub(super) fn review_at<'a>(
     store: &'a mut dyn ObjectStore,
     request: Request<'a>,
     project: &Project,
-    uploads: &mut dyn Uploads,
+    (platform, uploads): (Platform, &mut dyn Uploads),
     allow_image: impl Fn(&Expected) -> bool,
     (redaction, closed, local_pair): (Option<&str>, &str, bool),
     action: Action<'_>,
@@ -183,7 +184,7 @@ pub(super) fn review_at<'a>(
         store,
         &request,
         project,
-        uploads,
+        (platform, uploads),
         allow_image,
         (closed, preserve, Protection::Plain),
         None,
