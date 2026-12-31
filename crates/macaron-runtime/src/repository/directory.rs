@@ -311,6 +311,12 @@ fn check_bytes(
                 if *n < 2 || c.versions[n - 2].snapshot != *snapshot {
                     return Err(Error::Invalid);
                 }
+                // The directory must prove adjacency even when neither
+                // representation supplies content for the selected snapshot.
+                if matches!(check,Check::Verify(target) if target != snapshot && target != c.versions[n-1].snapshot)
+                {
+                    continue;
+                }
                 let scope = c.scope(dataset, device);
                 let tip = load(store, &scope, &c.versions[n - 1])?;
                 let other = load(store, &scope, &c.versions[n - 2])?;

@@ -473,3 +473,60 @@ fn verify_ignores_unrelated_broken_manifest() {
     assert_eq!(m.run(&latest_args, 0), latest_ok);
     assert_eq!(files(&m.store), intact);
 }
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_with_adjacent_reuse() {
+    let tmp = temp();
+    let (m, mut s, p, x) = Machine::new(&tmp.0);
+    let ordinary = add(&mut s, 2, &m.root, &p);
+    let free = add(&mut s, 4, &m.root, &Value::Null);
+    rpc(
+        &mut s,
+        6,
+        "thread/name/set",
+        json!({"threadId":free,"name":"password=TITLE_SYNTHETIC"}),
+    );
+    let mask = ["backup", "--project", &x, "--project", "default"];
+    let initial = m.confirm(&mask, "mask");
+    let rows = manifests(&m, &initial);
+    let old = rows.iter().find(|r| r["sync_id"] == x).unwrap();
+    let other = rows.iter().find(|r| r["sync_id"] == "default").unwrap();
+    m.confirm(&["backup", "--redaction", "original"], "original");
+    turn(&mut s, 7, &ordinary, "ONLY_OTHER");
+    let mixed = m.confirm(&mask, "mask");
+    let head = current(&m);
+    assert_eq!(
+        head.1["batches"].as_array().unwrap().last().unwrap()["covered"]["default"],
+        other["snapshot"]
+    );
+    let latest = manifests(&m, &mixed).remove(0);
+    m.confirm(
+        &["backup", "--project", &x, "--offline-read", "grant"],
+        "grant",
+    );
+    let id = text(&old["snapshot"]);
+    let args = ["verify", "--snapshot", id];
+    let good = m.run(&args, 0);
+    assert_eq!(good["data"]["snapshotId"], id);
+    assert_eq!(good["data"]["complete"], true);
+    let intact = files(&m.store);
+    for row in [other, &latest] {
+        let (path, raw) = intact
+            .iter()
+            .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|r| r == *row))
+            .unwrap();
+        fs::write(path, b"broken").unwrap();
+        let before = files(&m.store);
+        m.run(&["thread", "read", text(&ordinary), "--snapshot", id], 1);
+        if row == other {
+            assert_eq!(m.run(&args, 0), good);
+        } else {
+            assert!(m.run(&args, 1).get("data").is_none());
+        }
+        assert_eq!(files(&m.store), before);
+        fs::write(path, raw).unwrap();
+        assert_eq!(m.run(&args, 0), good);
+        assert_eq!(files(&m.store), intact);
+    }
+}
