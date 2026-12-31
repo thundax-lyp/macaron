@@ -621,6 +621,56 @@ fn missing_target_requires_separate_consent() {
                 fs::remove_dir(&target).unwrap();
             }
         };
+        // An unrelated volume temporarily covers a live, same-volume root.
+        for remove in [false, true] {
+            private_dir(&target);
+            let original = fs::metadata(&target).unwrap();
+            assert_eq!(original.dev(), identity.0);
+            assert_eq!(ask()["confirmations"][0]["options"][0]["value"], "bind");
+            mount();
+            let overlay = fs::metadata(&target).unwrap().dev();
+            let marker = target.join("overlay");
+            fs::write(&marker, b"overlay").unwrap();
+            disk(&["detach", target.to_str().unwrap()]);
+            assert_ne!(overlay, identity.0);
+            assert_eq!(fs::metadata(&target).unwrap().ino(), original.ino());
+            if remove {
+                fs::remove_dir(&target).unwrap();
+            }
+            let q = ask();
+            let action = &q["confirmations"][0]["options"][0]["value"];
+
+            if remove {
+                assert_eq!(action, "create");
+                let question = text(&q["confirmations"][0]["question"]);
+                assert!(question.contains(&format!(
+                    "原父目录 {:?} 所在卷（设备号 {}）",
+                    m.root, identity.0
+                )));
+                assert!(question.contains("不会恢复覆盖挂载"));
+                assert!(question.contains(target.to_str().unwrap()));
+                assert!(!question.contains(&format!("设备号 {overlay}）")));
+                assert_eq!(tree(&m.root), before);
+                let next = reply(&q, "create", 1);
+                assert_eq!(next["confirmations"][0]["options"][0]["value"], "bind");
+                let mut expected = before.clone();
+                expected.push(target.clone());
+                expected.sort();
+                assert_eq!(tree(&m.root), expected);
+            } else {
+                assert_eq!(action, "bind");
+                assert_eq!(fs::metadata(&target).unwrap().ino(), original.ino());
+            }
+            assert_eq!(fs::metadata(&target).unwrap().dev(), identity.0);
+            assert_eq!(parent(), identity);
+            assert_eq!(m.run(&["setup"], 0)["data"]["bindings"], saved);
+            fs::remove_dir(&target).unwrap();
+            assert_eq!(tree(&m.root), before);
+            mount();
+            let content = fs::read(&marker);
+            offline();
+            assert_eq!(content.unwrap(), b"overlay");
+        }
         for phase in 0..3 {
             let pending = if phase == 2 { Some(preview()) } else { None };
             mount();

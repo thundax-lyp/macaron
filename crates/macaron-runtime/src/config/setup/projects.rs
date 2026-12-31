@@ -227,9 +227,12 @@ impl Context<'_> {
                     ))
                 };
                 let observed = change()?;
+                let volume = (files.handle_id)(&handle)?[0];
                 let token = |time: u64, nonce: &str| -> Result<String> {
                     let hash = digest(json!([
-                        "create-root-v1",
+                        "create-root-v2",
+                        parent,
+                        volume,
                         time,
                         nonce,
                         self.dataset,
@@ -268,7 +271,7 @@ impl Context<'_> {
                     }
                     let id = token(now, &Uuid::new_v4().simple().to_string())?;
                     persist(&id)?;
-                    prompt.set(json!({"create":path}));
+                    prompt.set(json!({"create":path,"parent":parent,"volume":volume}));
                     return Ok(Outcome::Candidate(id));
                 };
                 let id = reply.strip_suffix("=create").ok_or(STALE)?;
