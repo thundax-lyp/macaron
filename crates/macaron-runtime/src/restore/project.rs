@@ -196,10 +196,35 @@ impl ProjectRestore<'_> {
         let dir = self.home.join(".macaron");
         let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let local = configured_root(platform, self.home)?;
-        let selected = self.select(platform, &config)?;
+        let group = if self.device.is_none()
+            && self.snapshot.is_none()
+            && self.from_default
+            && config.get("git").is_none()
+            && config.get("s3").is_none()
+        {
+            let project = self.project.or(self.map.first().map(|m| m.0))?;
+            match sources::candidates::Group::restore(platform, &dir, project)? {
+                Ok(group) => group,
+                Err(report) => return Some(report),
+            }
+        } else {
+            None
+        };
+        let request = ProjectRestore {
+            connection: self.connection.clone(),
+            device: group
+                .as_ref()
+                .map(|g| g.version.device.as_str())
+                .or(self.device),
+            ..*self
+        };
+        let selected = request.select(platform, &config)?;
         let s = &selected.snapshot;
         let versions = &selected.catalog.versions;
         let v = &versions[selected.index];
+        if group.as_ref().is_some_and(|g| g.version != *v) {
+            return None;
+        }
         if self.source_scope.is_some_and(|scope| {
             scope.dataset != v.dataset
                 || scope.device.to_string() != v.device
@@ -293,6 +318,20 @@ impl ProjectRestore<'_> {
         } else {
             None
         };
+        if let Some(g) = &group {
+            g.current(platform, &dir)?;
+            if prior
+                .as_ref()
+                .is_some_and(|d| d.projects.iter().any(|c| c.sync_id == s.sync_id))
+            {
+                return None;
+            }
+            data["candidateScope"] = json!(digest(g.pin.clone()));
+        }
+        let candidates = group.as_ref().or_else(|| check?.group.as_ref());
+        if candidates.is_some() && !existing.is_empty() {
+            return None;
+        }
         let own_default = own && s.sync_id == directory::DEFAULT;
         data["targetProject"] = json!(project);
         data["targetRoots"] = row["roots"].clone();
@@ -463,7 +502,7 @@ impl ProjectRestore<'_> {
         }
         client.close();
         if existing != scan(connect()?)?
-            || bytes(&self.select(platform, &config)?.catalog).ok()?
+            || bytes(&request.select(platform, &config)?.catalog).ok()?
                 != bytes(&selected.catalog).ok()?
         {
             return None;
@@ -472,6 +511,11 @@ impl ProjectRestore<'_> {
             data["verifiedMoves"] = json!(verified_moves);
         }
         let complete = actions.len() + unchanged == results.len() && s.skipped == 0;
+        if candidates.is_some() && !complete {
+            return Some(
+                json!({"success":false,"data":data,"results":results,"error":"候选未全部核实，未写入。"}),
+            );
+        }
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,
@@ -554,7 +598,7 @@ impl ProjectRestore<'_> {
             let result = &mut report["results"][index];
             let member = &s.members[index];
             let current = check.is_none_or(|guard| guard.verify_images(platform, &dir).is_some())
-                && self.select(platform, &config).is_some_and(|now| {
+                && request.select(platform, &config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index
                 })
                 && connect().and_then(scan).is_some_and(|mut now| {
@@ -575,6 +619,7 @@ impl ProjectRestore<'_> {
                             NativeMode::ProjectWrite(
                                 batch,
                                 check.filter(|c| c.advancing(&member.thread)),
+                                candidates,
                             )
                         },
                     )

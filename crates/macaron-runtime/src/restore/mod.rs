@@ -81,7 +81,11 @@ enum NativeMode<'a> {
     Single(&'a std::cell::Cell<bool>),
 
     ProjectPreview(&'a Plan, Option<&'a Batch>, Option<&'a sources::Check<'a>>),
-    ProjectWrite(Option<&'a Batch>, Option<&'a sources::Check<'a>>),
+    ProjectWrite(
+        Option<&'a Batch>,
+        Option<&'a sources::Check<'a>>,
+        Option<&'a sources::candidates::Group>,
+    ),
     Recover(Option<&'a Plan>, &'a VersionRef),
 }
 struct Plan {

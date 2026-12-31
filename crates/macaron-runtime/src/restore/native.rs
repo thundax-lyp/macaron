@@ -59,7 +59,7 @@ impl Restore<'_> {
                 owned = self.plan(platform, dir, include)?;
                 (&owned, None, None)
             }
-            NativeMode::ProjectWrite(batch, sync) => {
+            NativeMode::ProjectWrite(batch, sync, _) => {
                 owned = self.plan_in(platform, dir, include, batch)?;
                 (&owned, batch, sync)
             }
@@ -69,7 +69,12 @@ impl Restore<'_> {
                 json!({"success":false,"error":"工作目录被占用或不可用。","data":{"frozen":true}}),
             );
         };
-        let current = || self.current(platform, dir, include, p, batch);
+        let current = || {
+            if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
+                group.current(platform, dir)?;
+            }
+            self.current(platform, dir, include, p, batch)
+        };
         current()?;
         let reservation = dir.join(format!("restore-{}", p.key));
         let created = reservation.with_extension("created");

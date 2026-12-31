@@ -6,6 +6,52 @@
 
 ## SYN-03-01 合并同版候选
 
+<a id="unique-receive"></a>
+
+### TEST-20 空白目标接收同版候选 2026-12-31
+
+[需求](../../10-requirements/REQ-SYNC.md#syn-03-01) · [分册](../READINESS-SYNC.md#syn-03-01) · [测试](../../../crates/macaron/tests/sync/candidates.rs) · [聚合与复核](../../../crates/macaron-runtime/src/sync/sources/candidates.rs)
+
+#### 版本与验证条件
+
+- 基线 `d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28`，首轮被测差异 `git diff d4d8e2f4 HEAD -- crates | git hash-object --stdin` 为 `09c0f6f78202fd01350d0a15736ed2d082872919`。macOS 26.5.1 arm64，pnpm 12.15.0，官方 Codex 0.180.0 原生程序设置为 LA03_CODEX。临时 CODEX_HOME，每例单独的合成宿主、配置和 Local 库。
+- 通过 project/create 绑定空项目。使用不同设备和比较键发布相同逻辑会话的两份 B1 和一份 A1，原文各含一轮用户和助手消息。另为非代表设备生成可独立核实的 A1 引用。复用预览判同依据，逐成员核实原文、媒体、项目业务字段、会话信息及记录引用，检查每个来源都覆盖同一组成员。只在判同之后选取稳定位置执行原有恢复确认。
+- PR 返修后生产新增 233/290 行，测试新增 320/320 行，合计 553/610 行。限单项目 Local 首次接收，未实现分叉人工选主。未做正式验收、跨平台、远端存储或双机发布验证。
+
+#### 断言与独立读回
+
+| 场景 | 预期与实测 |
+| --- | --- |
+| Restore 与 Sync 各自接收 B1、B1 | CLI 对唯一版本只给出一次恢复确认。Restore 确认退出 0，再确认 verifyExisting 后复用原目标。Sync 确认退出 1 提示尚未发布，重试复核原目标且 changed=0，未推进共同版本。 |
+| 重试后仅一个主项 | 两次重开唯一 created 回执，分别启动官方 App Server，通过 thread/read 核对同一目标及项目。注入内容不生成原生历史轮次，此时 turns 为空。通过 thread/resume 和 turn/start 续聊后，独立回环模型请求中 B1 恰好一次且无 A1。再次启动宿主，thread/list 无下一页，仅该目标，thread/read 含续聊消息。 |
+| A1、B1、B1 | Restore 候选预览与 Sync 执行分别按正反序传入来源。Restore 写入口使用默认授权集合。三者均列两支，执行退出 1。thread/list 为空，未产生 created 回执。 |
+| 确认失效 | 发出确认提示后仅替换非代表设备引用为 A1，另测新增授权 A1、撤销非代表设备授权。两条路径提交旧确认均退出 1，独立列表和创建回执均为空。 |
+
+#### 执行与复跑
+
+初次用 Node 包装入口导致初始化超时，改用原生程序。初版合成单条消息不满足恢复条件，补全助手回复。初次以原生列表和历史轮次直接检查注入内容失败，改为上述重启、续聊及模型请求对照。Sync 重试初次仅得通用错误，现由已验证的交接关联逐项返回原目标。
+
+- 在 crates 运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan`。10 项中 8 通过，含两个新增用例和 project_hundred。project_plan_replay 与 missing_companion 在 fixtures/machine.rs:71 启动 CLI 时分别报 No such file or directory 和 Malformed Mach-o file。当时另有同目录构建，可能与产物替换有关，未确认原因。直接运行同一测试程序加 `--ignored --exact candidates::missing_companion batch_recovery::project_plan_replay --test-threads=1`，2 项通过。原 Cargo 命令追加 `--skip project_hundred` 复跑 9 通过、0 失败、151 过滤。无零测试专项。
+- 根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 通过。Workspace 按结果行统计 298 通过、0 失败、175 忽略，另有提交前搜索专项 1 通过。零测试目标为 macaron 主程序、macaron_web_server 库及六个文档测试目标。分支保护要求 check，审批数 0。未运行 GitHub CI。
+
+#### 自审返修与最终复验
+
+- 首轮静态自审范围为上述基线到 `1d1bb0d82f228094d30ce266ee36306e3e3ebba6` 全部差异。发现 P1，获准设备仅持有其他项目时会阻断单项目 Restore。现仍固定全部参与设备的引用版本与目录摘要，仅将实际持有目标项目的设备计入覆盖数。缺失或无法核实的设备引用仍停止。
+- 建 PR 前被测差异按同一命令计算为 `4e533837c5d1cd06fb646d23cdb27e4cc4e0fdc0`。同一环境运行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred`，9 通过、0 失败、151 过滤。复验上表全部断言，Restore 正例增加一台仅持有其他项目的获准设备，目标预览仍为两处来源且无第三台标识，首次引入、重试及续聊均只读回同一个目标。百会话单来源仅计首轮结果。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 复跑均通过，298 通过、0 失败、175 忽略、8 个零测试目标及提交前专项 1 通过。未执行正式验收。
+
+#### PR 147 单来源回归复验
+
+- [P2 意见](https://github.com/thundax-lyp/macaron/pull/147#discussion_r5106887739) 对应 9f82e473。目标项目仅有一个来源时，其他获准设备不应触发空白目标限制。现按核实后的项目来源数进入聚合，单来源沿用原有发现和恢复流程。
+- 同一基线与环境，第一轮 PR 返修 Rust 差异摘要 `d412bb2789a50e48f7b5e659fa75e762f15551cb`。复跑上节跳过 project_hundred 的定向命令，10 通过、0 失败、151 过滤。新增 single_source_with_unrelated_project，绑定目标已有独立会话，授权设备分别只持有 P、Q。默认 Restore P 确认退出 0，重启官方宿主后 thread/read 分别读回原会话与新目标，ID 不同且项目一致，原会话有历史轮次，新目标处于零轮交接状态。前述多来源正反例均通过。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，298 通过、0 失败、176 忽略、8 个零测试目标，另有提交前专项 1 通过。正式验收仍未执行。
+
+#### PR 147 本机来源回归复验
+
+- [第二轮 P2](https://github.com/thundax-lyp/macaron/pull/147#discussion_r5106937358) 对应 8ed56cf6。只有本机持有目标项目时，对端匹配数为零，原先会误报来源歧义。现在不足两个匹配对端时沿用原发现流程，仍须唯一选中目录。
+- 同一基线、环境及摘要命令，Rust 差异 `16c52fc10a332b9144076f3516012484dbff6a0a`。在 crates 执行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default`，13 通过、0 失败、148 过滤，含上轮全部 10 项。[本机 Default 项目恢复](../../../crates/macaron/tests/project/scope.rs) 增加两台获准且只备份无关项目的设备。项目恢复及按快照重试均复用唯一创建回执的目标。官方 thread/read 核对源仍未分配、目标绑定和目录正确，续聊后 thread/list 仅一条活动目标，归档列表为空，测试库字节不变。
+- pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，298 通过、0 失败、176 忽略、8 个零测试目标，另有提交前专项 1 通过。未扩大正式验收范围。
+
 <a id="开发验证"></a>
 ### 开发验证 2026-12-29
 
