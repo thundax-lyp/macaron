@@ -54,10 +54,13 @@ Rust 作业按[本地与 CI 测试分层](VERIFICATION-RULES.md#本地与-ci-测
 | 变更范围 | Rust | TypeScript |
 | --- | --- | --- |
 | 仅文档、AGENTS、PR 模板、仓库技能 Markdown 和 agents/openai.yaml | 跳过 | 跳过 |
-| macaron-core | Core、App Server、Web Server、CLI | 启动器、Desktop、Web |
-| macaron-cli | CLI | 启动器 |
-| macaron-app-server | App Server、Web Server、CLI | 启动器、Desktop、Web |
-| macaron-web-server | Web Server、CLI | 启动器、Web |
+| macaron-core | 全部七个 Rust 包 | 启动器、Desktop、Web |
+| macaron-adapters | Adapters、Runtime、App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| macaron-runtime | Runtime、App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| crates/macaron | macaron | 启动器 |
+| macaron-cli | CLI、macaron | 启动器 |
+| macaron-app-server | App Server、Web Server、CLI、macaron | 启动器、Desktop、Web |
+| macaron-web-server | Web Server、macaron | 启动器、Web |
 | packages 下已登记包的源码或测试 | 跳过 | 对应包及 pnpm 工作区下游 |
 | 模块清单、共享配置、插件、交付、CI、未知或空差异、首次推送、手动运行 | 全量 | 全量 |
 
