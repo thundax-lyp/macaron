@@ -301,8 +301,14 @@ impl ProjectRestore<'_> {
         let candidates = group.as_ref().or_else(|| check?.group.as_ref());
         let choice = candidates.and_then(|g| g.choice.as_ref());
         let adjusted;
-        if let (Some(c), [(id, from, to)], [root]) = (choice, self.map, sources.as_slice()) {
-            if from.is_some_and(|source| !c.roots.contains(source)) {
+        if let (Some(_), [(id, from, to)], [root]) = (
+            candidates.and_then(|g| g.thread.as_ref()),
+            self.map,
+            sources.as_slice(),
+        ) {
+            if from.is_some_and(|source| {
+                source != root && choice.is_none_or(|c| !c.roots.contains(source))
+            }) {
                 return None;
             }
             adjusted = [(*id, Some(root.as_str()), *to)];

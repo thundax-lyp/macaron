@@ -633,7 +633,15 @@ fn together_sync() {
         same_version(true, Scenario::Together(order))
     }
 }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn together_shorthand_restore() {
+    for order in [true, false] {
+        same_version(false, Scenario::Short(order))
+    }
+}
 enum Scenario {
+    Short(bool),
     Together(bool),
     TwoChoices,
     Independent,
@@ -645,7 +653,7 @@ enum Scenario {
 }
 fn same_version(sync: bool, scenario: Scenario) {
     let dual = matches!(scenario, Scenario::TwoChoices);
-    let together = matches!(scenario, Scenario::Together(_));
+    let together = matches!(scenario, Scenario::Together(_) | Scenario::Short(_));
     let independent = together || dual || matches!(scenario, Scenario::Independent);
     let mut common = Uuid::new_v4().to_string();
     let single = matches!(scenario, Scenario::Single);
@@ -657,7 +665,7 @@ fn same_version(sync: bool, scenario: Scenario) {
     let policy = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let x = Uuid::new_v4().to_string();
     let mut thread = Uuid::new_v4().to_string();
-    if let Scenario::Together(first) = scenario {
+    if let Scenario::Together(first) | Scenario::Short(first) = scenario {
         if (thread < common) != first {
             std::mem::swap(&mut thread, &mut common)
         }
@@ -809,8 +817,11 @@ fn same_version(sync: bool, scenario: Scenario) {
         a.confirm(&["setup", "--revoke-device", &ids[i]], "save");
     };
     let root = a.root.to_str().unwrap();
+    let short = format!("{x}={root}");
     let cmd = if sync {
         vec!["sync", "--project", &local]
+    } else if matches!(scenario, Scenario::Short(_)) {
+        vec!["restore", "--project", &x, "--map", &short]
     } else {
         vec!["restore", "--project", &x, "--map", &x, root, root]
     };
