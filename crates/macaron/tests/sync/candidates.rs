@@ -842,6 +842,11 @@ fn same_version(sync: bool, scenario: Scenario) {
                 assert_eq!(data["threads"]["total"], 2);
                 assert!(data["threads"]["synced"].is_null());
                 assert_eq!(data["threads"]["unverified"], 2);
+                let rows = super::initial::recount(&a);
+                assert_eq!(rows.len(), 2);
+                for t in [&thread, &common] {
+                    assert_eq!(rows[t]["unverified"], true);
+                }
             } else {
                 assert!(data["remoteScope"].is_null() && data["remoteVersion"].is_null())
             }
@@ -1400,6 +1405,9 @@ fn same_version(sync: bool, scenario: Scenario) {
     if sync {
         assert_eq!(retry["results"][0]["targetThreadId"], *id);
         assert_eq!(retry["data"]["changed"], 0);
+        let rows = super::initial::recount(&a);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[&thread]["unverified"], true);
     } else {
         assert_eq!(retry["results"][0]["decision"], "verifyExisting");
         let repeated = apply(&answer(&retry, 0, "restore"), 0);

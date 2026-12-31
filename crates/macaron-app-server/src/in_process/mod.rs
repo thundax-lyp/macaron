@@ -134,9 +134,13 @@ pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub fn status(platform: Platform) -> Result<serde_json::Value, &'static str> {
+pub fn status(
+    platform: Platform,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> Result<serde_json::Value, &'static str> {
     home_dir()
-        .and_then(|home| macaron_runtime::config::recent::status(platform, &home))
+        .and_then(|home| macaron_runtime::config::recent::status(platform, &home, limit, cursor))
         .ok_or("无法核实本机最近任务，请核对配置和记录。")
 }
 

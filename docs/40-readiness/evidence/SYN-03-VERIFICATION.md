@@ -190,6 +190,14 @@ pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过�
 - Restore 缺映射时 dry-run 返回 mappingRequired=true。补齐后核实 preview=true、一个项目、两条会话、来源设备及快照、映射及目标根。仅有一个可执行动作，另一项明确列出两个候选和 choiceRequired，无确认项且配置不变。
 - Sync 预览及仅暂缓后 status --offline 无来源范围和版本。T2 接收后读回默认代表设备及其快照，T1 选择另一来源后读回实际设备及快照，重启重试后保持。每次观察总数均为 2、待核实 2、已同步未知。独立读回共同版本记录始终为空。
 
+#### 来源分页整合后复验
+
+d90f18e836cff911a517013c1504270164d1a68e 整合 main 39ef7fdccd1829172fba3f36b3bd58df395e4a8f，保留完整来源清单数量和成员分页。以 `git diff 39ef7fdc HEAD -- crates | git hash-object --stdin` 定位差异 cf3458b3a7e3a75557d07461e817a9cc02695a45。生产新增 676 行、测试新增 661 行，分别比原估算多 136 和 211 行，总计 1337 行，偏差 347 行，含两轮主线整合、预览和统计补证。
+
+同一环境在 crates 执行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=2 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default initial::initial_masked_and_revoked initial::initial_pairs initial::offline_status`。首轮 28 通过、1 失败，interrupted_primary_sync 补记采用回执后来源状态仍为 unknown。补记成功后更新对应来源观察，原命令复跑 29 通过、0 失败、149 过滤。T2 独立接收、T1 改选另一设备及重试后，status --offline --limit 17 逐页读回两个逻辑 ID，均为 unverified，逐字段复算与汇总一致。中断恢复后同样按单成员清单读回，来源状态为 stale。未复跑单来源百会话样本。
+
+pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均通过。默认回归 300 通过、0 失败、193 忽略，零测试目标同上，提交前搜索专项另 1 通过。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

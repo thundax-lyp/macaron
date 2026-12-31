@@ -12,7 +12,7 @@ const TREE: &[Leaf] = &[
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
     ("sync", "", "project from dry-run confirm recover-thread"),
-    ("status", "", "offline"),
+    ("status", "", "offline limit cursor"),
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
     ("doctor", "", "trusted-codex"),

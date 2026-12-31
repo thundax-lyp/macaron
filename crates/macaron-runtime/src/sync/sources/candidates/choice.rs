@@ -57,7 +57,7 @@ pub(crate) struct Choice {
     pub(crate) saved: Option<Value>,
     pub(crate) roots: BTreeSet<String>,
     pub(super) thread: String,
-    pending: bool,
+    pub(in crate::sync::sources) pending: bool,
     path: PathBuf,
 }
 

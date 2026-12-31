@@ -1,12 +1,5 @@
 use super::*;
-use crate::config::recent::Counts;
-
-enum State {
-    Query,
-    Synced,
-    Changed { local: bool, remote: bool },
-    Unverified,
-}
+use crate::config::recent::{Counts, State};
 
 // Keep totals scoped to the selected manifest. Missing evidence is not a
 // negative answer. A verified absence of a common version is different.
@@ -20,6 +13,7 @@ fn summarize<'a>(rows: impl Iterator<Item = (&'a str, Option<State>)>) -> Option
     };
     for (id, state) in rows {
         ids.insert(id).then_some(())?;
+        counts.members.push((id.to_owned(), state));
         match state {
             Some(State::Query) => {
                 counts.query_only += 1;

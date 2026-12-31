@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，223 项已有实测，42 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
+268 项中，224 项已有实测，41 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
 
-42 项待补证中，30 项待实现，12 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+41 项待补证中，30 项待实现，11 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -240,7 +240,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [MNT-01](READINESS-MAINTENANCE.md#mnt-01) | 环境检查报告 | 已实现 | 受阻 | [MNT-01-01、MNT-01-02 配置 RPC](evidence/MNT-01-VERIFICATION.md#mnt-rpc-20261230)覆盖 macOS 无存储 CLI 与配置 RPC，核实握手及列表调用，真实权限和条件发布无法安全确认时报告未知。两项均已实现、已有实测，未正式验收。Linux、非空原生样本和实际只读后端待补证。 |
-| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。[双确认复验](evidence/MNT-02-VERIFICATION.md#diff-pair)核实取消或暂缓发布保留原摘要，单独取消阅读仍记录成功发布。[MNT-02-04 逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local)已在 macOS Local 开发验证 CLI 与 RPC 的新增、未变、修改、缺失、权限过滤及只读性。[来源变更复验](evidence/MNT-02-VERIFICATION.md#diff-recheck)覆盖排除设备与切换采集来源。[单端续写](evidence/MNT-02-VERIFICATION.md#diff-echo)在单向接收和双向汇合后均核实回传原文，缺少分叉依据时显示未知。[来源端或接收端新增其他项目](evidence/MNT-02-VERIFICATION.md#diff-multi)后差异一致，串行回归和进程回收复验通过，整合后八项回归经[摘要、发布与批次日志故障复验](evidence/MNT-02-VERIFICATION.md#diff-recent)全部通过。[MNT-02-05](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) 和 [MNT-02-06](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) 已实现，macOS Local 断源查询、来源版本更新、授权隔离及[RPC 服务端出站限制与计数](evidence/MNT-02-VERIFICATION.md#mnt-status-rpc-20261231)已有实测，[最近任务与来源观察相互隔离](evidence/MNT-02-VERIFICATION.md#mnt-offline-134)已复核。未正式验收，Linux 待验证。[状态分类开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-03)核实 80 条已协调与 20 条仅供查询，以及补齐原文后协调数不变。[同版计数](READINESS-MAINTENANCE.md#mnt-02-01)仍待明细对照。 |
+| [MNT-02](READINESS-MAINTENANCE.md#mnt-02) | 同步状态与差异 | 部分实现 | 受阻 | [MNT-02-02 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-02)覆盖 Local 备份、恢复和同步先成功再失败的重启读回、设备与数据集隔离、部分备份、单项目和多项目恢复、同步接收与补回的成员核对及摘要写入告警。[双确认复验](evidence/MNT-02-VERIFICATION.md#diff-pair)核实取消或暂缓发布保留原摘要，单独取消阅读仍记录成功发布。[MNT-02-04 逐会话差异](evidence/MNT-02-VERIFICATION.md#diff-local)已在 macOS Local 开发验证 CLI 与 RPC 的新增、未变、修改、缺失、权限过滤及只读性。[来源变更复验](evidence/MNT-02-VERIFICATION.md#diff-recheck)覆盖排除设备与切换采集来源。[单端续写](evidence/MNT-02-VERIFICATION.md#diff-echo)在单向接收和双向汇合后均核实回传原文，缺少分叉依据时显示未知。[来源端或接收端新增其他项目](evidence/MNT-02-VERIFICATION.md#diff-multi)后差异一致，串行回归和进程回收复验通过，整合后八项回归经[摘要、发布与批次日志故障复验](evidence/MNT-02-VERIFICATION.md#diff-recent)全部通过。[MNT-02-05](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-05) 和 [MNT-02-06](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-06) 已实现，macOS Local 断源查询、来源版本更新、授权隔离及[RPC 服务端出站限制与计数](evidence/MNT-02-VERIFICATION.md#mnt-status-rpc-20261231)已有实测，[最近任务与来源观察相互隔离](evidence/MNT-02-VERIFICATION.md#mnt-offline-134)已复核。未正式验收，Linux 待验证。[状态分类开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-03)核实 80 条已协调与 20 条仅供查询，以及补齐原文后协调数不变。[MNT-02-01 TEST-30 开发验证](evidence/MNT-02-VERIFICATION.md#evidence-mnt-02-01)已按逻辑会话逐页复算分类和总数，换版及撤权后旧游标失效。 |
 | [MNT-03](READINESS-MAINTENANCE.md#mnt-03) | 修复后的会话映射 | 已实现 | 待验证 | [MNT-03-01、MNT-03-02 开发验证](evidence/MNT-03-VERIFICATION.md#local-repair)覆盖本机登记、取消、重绑与分叉拒绝。[](evidence/MNT-03-VERIFICATION.md#local-repair-2)补测临时文件残留和写后失联。[](evidence/MNT-03-VERIFICATION.md#local-repair-3)核对含图归档、正式及独立包交接、跨项目复制标记和活动响应。[](evidence/MNT-03-VERIFICATION.md#local-repair-4)补测交接列表迟到冲突。Linux 与真实并发窗口未验。 |
 | [MNT-04](READINESS-MAINTENANCE.md#mnt-04) | 容量与限制说明 | 已实现 | 待验证 | macOS Local 已实测 [MNT-04-01 容量 RPC 与同步锁共存](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-01)和 [MNT-04-02 超限保护与重试](evidence/MNT-04-VERIFICATION.md#evidence-mnt-04-02)，含[单项目与首批提交边界](evidence/MNT-04-VERIFICATION.md#quota-recheck)和[失败后新设备接入](evidence/MNT-04-VERIFICATION.md#quota-join)。Linux 待验证，正式验收未判定。 |
 

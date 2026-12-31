@@ -115,6 +115,7 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
             let base = files(&config(m).join("identity"));
             let permit = answer(&m.run(&cmd, 1), 0, "restore");
             let attempt = [&cmd[..], &["--confirm", &permit]].concat();
+            let previous = m.run(&["status", "--offline", "--limit", "1"], 0);
             for corrupt in [true, false] {
                 if corrupt {
                     fs::write(blob, b"broken").unwrap();
@@ -125,6 +126,19 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
                 let refusal = m.run(&attempt, 1);
                 assert!(refusal["error"].is_string());
                 assert_eq!(refusal["data"]["reason"], "mediaReview");
+                let stale = m.run(&["status", "--offline", "--limit", "1"], 0);
+                assert_eq!(stale["data"]["remoteStatus"], "stale");
+                for field in [
+                    "observationId",
+                    "remoteObservedAt",
+                    "remoteVersion",
+                    "remoteScope",
+                    "threads",
+                    "members",
+                ] {
+                    assert!(!previous["data"][field].is_null(), "{field}");
+                    assert_eq!(stale["data"][field], previous["data"][field]);
+                }
                 assert_eq!(refusal["data"]["paused"], json!([expected[0].0]));
                 assert_eq!(
                     refusal["data"]["mediaIssues"],

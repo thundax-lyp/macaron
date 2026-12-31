@@ -117,6 +117,10 @@ macOS 和 Linux 顶层帮助串联首次配置、绑定、发布确认和断源�
 
 checkedAt 是本机检查时间，storage 为 unchecked。正式 Sync 读到已授权来源的完整项目版本并核实成员后可更新观察，任务仍待确认时也可获得新观察。remoteStatus 为 stale 时，remoteScope.device、remoteScope.project、remoteVersion、remoteObservedAt 与 threads.total 仅描述该次来源项目快照。未核实的分类为 null。无观察、记录损坏或授权不符时 remoteStatus 为 unknown，观察范围、版本、时间和会话数量均为 null。离线查询不检查仓库可达性，不更新观察或协调基线。
 
+CLI 用 `macaron status --offline --limit 17 --json` 同时读取汇总和首批明细。limit 为 1 至 100。后续携带 --cursor 和上一页的 nextCursor，省略 limit 时续页最多 50 条。nextCursor 为 null 表示末页。只合并 observationId 相同的页。观察刷新、授权失效或记录不可用时旧游标退出 1，重新查询。缺媒体导致同步未能取得新观察时，先前仍获授权的观察保持 stale，按原时间、来源项目和版本解释。
+
+members 每项以 threadId 标识逻辑会话，按 threads 同名布尔字段逐类计数，某类存在未知项时该类总数为 null。conflicts 与 pendingDeletion 暂无可靠判断，均为 null。总数按不同 threadId 复算，双端变化可同时成立。没有可用分类时不返回 observationId 和明细。独立 Status RPC 仍只返回脱敏汇总。
+
 ### 本机配置与绑定开发子集
 
 配置与绑定 RPC 和下节 Local 数据会话均在 macOS、Linux 编译。初始化在产生确认项和确认保存时检查目录，已只读的挂载不得创建身份或待提交配置。最终配置提交使用 macOS `renamex_np + RENAME_EXCL` 或 Linux `renameat2 + RENAME_NOREPLACE`。不支持时保留待提交现场，禁止降级为覆盖式重命名。[Linux ARM64 开发复验](../40-readiness/evidence/QRY-01-VERIFICATION.md#linux-arm64-2026-12-26)只覆盖 Ubuntu 同机明文 Local，双平台正式验收仍受阻。

@@ -191,6 +191,10 @@ pub(super) fn archive_direction(
                 assert_eq!(counts["localChanged"], 0);
                 assert_eq!(counts["remoteChanged"], 1);
                 assert_eq!(baseline(dst), before);
+                let rows = recount(dst);
+                let row = rows.values().next().unwrap();
+                assert_eq!(row["localChanged"], false);
+                assert_eq!(row["remoteChanged"], true);
             }
             let permit = answer(&prompt, 0, "archive");
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
@@ -236,6 +240,16 @@ pub(super) fn archive_direction(
                 assert!(before == files(&a.store));
                 assert!(a.host_threads().contains(&(true, text(&id).into())));
                 let permit = answer(&a.run(&left, 1), 0, "unarchive");
+                let observed = a.run(&["status", "--offline"], 0);
+                assert_eq!(
+                    observed["data"]["remoteVersion"],
+                    prompt["data"]["snapshotId"]
+                );
+                let rows = recount(&a);
+                assert_eq!(rows.len(), 2);
+                assert!(rows[text(&other)]["pendingDeletion"].is_null());
+                assert!(rows.contains_key(text(&id)));
+                assert!(!a.host_threads().iter().any(|(_, key)| key == text(&other)));
                 let done = a.run(&[&left[..], &["--confirm", &permit]].concat(), 1);
                 assert_eq!(done["data"]["reason"], "archiveVerified");
                 assert_eq!(baseline(&a)[5][1], false);
@@ -290,6 +304,10 @@ pub(super) fn archive_direction(
                 let counts = &status["data"]["threads"];
                 assert_eq!(counts["total"], 1);
                 assert_eq!(counts["synced"], 0);
+                let rows = recount(dst);
+                let row = &rows[text(&id)];
+                assert_eq!(row["localChanged"], true);
+                assert_eq!(row["remoteChanged"], true);
                 assert_eq!(counts["localChanged"], 1);
                 assert_eq!(counts["remoteChanged"], 1);
                 assert_eq!(baseline(dst), before);

@@ -759,7 +759,7 @@ impl Sync<'_> {
                     &s.sync_id,
                     &v.snapshot,
                     member_count,
-                    counts,
+                    counts.clone(),
                 );
             }
         };
@@ -819,6 +819,9 @@ impl Sync<'_> {
                     group.bound(self.source, &check.binding["project"])?;
                     c.saved.as_ref()?;
                     c.save(platform, &group.version, &json!(links.values().next()?))?;
+                    if c.pending {
+                        observe();
+                    }
                 }
                 let mut r = pause("received");
                 r["error"] = json!("已核实接收目标，多来源共同版本尚未建立。");

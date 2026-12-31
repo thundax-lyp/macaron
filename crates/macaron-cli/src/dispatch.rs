@@ -51,9 +51,22 @@ pub fn dispatch(
         }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "status" {
-            let result = macaron_app_server::in_process::status(host.platform)?;
+            let result = macaron_app_server::in_process::status(
+                host.platform,
+                request
+                    .options
+                    .get("limit")
+                    .and_then(|v| v.first()?.parse().ok()),
+                request
+                    .options
+                    .get("cursor")
+                    .and_then(|v| v.first().copied()),
+            )?;
+            status = u8::from(result["success"] != true);
             if request.options.contains_key("json") {
                 println!("{result}")
+            } else if status != 0 {
+                println!("{}", result["error"]);
             } else {
                 let d = &result["data"];
                 println!(
@@ -64,6 +77,12 @@ pub fn dispatch(
                     d["lastSyncAt"],
                     d["checkedAt"],d["remoteStatus"],d["remoteObservedAt"],d["remoteVersion"],d["remoteScope"],d["threads"]["total"],d["threads"]["synced"],d["threads"]["queryOnly"],d["threads"]["unverified"]
                 );
+                if d["members"].is_array() {
+                    println!(
+                        "观察 {} 分类 {} 明细 {} 续页 {}",
+                        d["observationId"], d["threads"], d["members"], d["nextCursor"]
+                    );
+                }
             }
             return Ok(());
         }
