@@ -533,6 +533,9 @@ impl Restore<'_> {
                 &reservation.with_extension("scope"),
                 &json!([p.proof.version, self.replica.thread]),
             )?;
+            if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
+                group.remember(platform, self.host, &p.binding["project"])?;
+            }
             route.reserve(platform, &reservation, &intent, manifest)?;
             let mut write = || {
                 current()?;

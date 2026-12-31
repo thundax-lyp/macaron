@@ -770,9 +770,9 @@ impl Sync<'_> {
                 }
                 group.current(platform, &dir)?;
                 if let Some(c) = &group.choice {
-                    if links.values().next()? != c.saved.as_ref()?["target"].as_str()? {
-                        return None;
-                    }
+                    group.bound(self.source, &check.binding["project"])?;
+                    c.saved.as_ref()?;
+                    c.save(platform, &group.version, &json!(links.values().next()?))?;
                 }
                 let mut r = pause("received");
                 r["error"] = json!("已核实接收目标，多来源共同版本尚未建立。");

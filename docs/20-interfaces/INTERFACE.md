@@ -149,7 +149,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 - [Policy](../../crates/macaron-runtime/src/sync/sources.rs) 供 Restore 复用。持配置锁用 `Policy::load(dir)` 加载本机 .macaron 目录，核对 dataset、device。按设备选择检查 participates，固定快照对真实来源检查 allows，交付前用 current 复核。项目、版本和原生接入许可另验。项目 Restore 在默认 Local 库还会核对本机既往归属，缺失项不自动引入。历史读取的授权边界不变。
 - `restore --candidates --dry-run [--project <同步ID>]... [--from <设备UUID>]... [--json]` 只读汇总明文 Local 的恢复候选。未限定时含本机已有发布和已授权未排除的设备。可用唯一名称，重复设备按 UUID 合并。用 `--snapshot <项目快照或批次ID>` 替代来源列表时只查指定范围，允许已授权但已排除的来源。撤权后拒绝。无映射、确认或写入。
 - data.snapshots 标明项目、来源和快照。data.projects 按 projectId 列出 threads，各 threadId 的 versions 逐版列出 locations，多个版本标记 choiceRequired。不返回标题、正文或内容摘要哈希。略过归档项目和已归档会话。部分采集时继续列出已独立核实的完整原文，不披露缺失成员身份。data.skipped 仅列获准清单内的跳过项，含 threadId、location 和 reason。maskedOnly 表示该处只有遮盖版，unreadable 表示成员无法读回，unverifiedOriginal 表示原文证明不足。跳过项不参与判同或选主。有采集缺口或上述跳过项时 complete=false，CLI 退出 1。来源不可核实则拒绝整次请求。默认预览仅在业务版本相同且相邻原文成员已读回核实时采用该成员，其他成员逐项检查当前快照。固定批次保留批次级采集缺口，即使已覆盖项目均可读也返回 complete=false。单独固定项目快照时只核对该版本。complete 仅指所选已发布清单，不保证原生枚举完整。预览不选主或推进基线。
-- Local 单项目 Restore 和 Sync 首次接收时，空白目标遇到同一逻辑会话的多个已核实独立分叉，返回一项 subject 为 primary 的确认。按 options 中的 locations 核对来源及快照，将原命令追加 `--confirm <id>=<value>`。value 固定候选身份，不接受序号。defer 暂缓且不保存决定。权限、来源或目标变化后须重查。成功接收后重试不再询问选主，Restore 仍需确认复核原目标，Sync 未发布共同版本时退出 1。
+- Local 单项目 Restore 和 Sync 首次接收时，空白目标遇到同一逻辑会话的多个已核实独立分叉，返回一项 subject 为 primary 的确认。按 options 中的 locations 核对来源及快照，将原命令追加 `--confirm <id>=<value>`。value 固定候选身份，不接受序号。defer 暂缓且不保存决定。混合候选先排除已被严格续写涵盖的短历史。单根项目逐版显示源根，选定版本的源根映射到已核实的同一目标。权限、来源或目标变化后须重查。原生目标已就绪而选主回执未落盘时，按原决定和创建记录复核后补记。成功接收后重试不再询问选主，Restore 仍需确认复核原目标，Sync 未发布共同版本时退出 1。
 
 ### Local 双项目移动
 

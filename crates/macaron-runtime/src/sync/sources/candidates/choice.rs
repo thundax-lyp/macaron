@@ -2,7 +2,7 @@ use super::*;
 use crate::lineage::{classify, Decision};
 use std::path::PathBuf;
 
-type History = Vec<[u8; 32]>;
+type History = Vec<([u8; 32], [u8; 32])>;
 
 fn history(store: &Local, s: &Snapshot) -> Option<History> {
     let [m] = s.members.as_slice() else {
@@ -39,7 +39,12 @@ fn history(store: &Local, s: &Snapshot) -> Option<History> {
                 Some(item)
             })
             .collect::<Option<Vec<_>>>()?;
-        turns.push(Sha256::digest(bytes(&content).ok()?).into());
+        let mut turn = t.clone();
+        turn.inherited = None;
+        turns.push((
+            Sha256::digest(bytes(&content).ok()?).into(),
+            Sha256::digest(bytes(&(turn, records)).ok()?).into(),
+        ));
         rest = tail;
     }
     (rest.is_empty() && !turns.is_empty()).then_some(turns)
@@ -51,6 +56,9 @@ pub(crate) struct Choice {
     versions: BTreeMap<String, VersionRef>,
     key: String,
     pub(crate) saved: Option<Value>,
+    pub(crate) roots: BTreeSet<String>,
+    thread: String,
+    pending: bool,
     path: PathBuf,
 }
 
@@ -68,26 +76,46 @@ impl Choice {
         }
         let mut choices = BTreeMap::new();
         let mut options = vec![];
-        let mut histories: Vec<History> = vec![];
+        let mut histories = vec![];
+        let mut roots = BTreeSet::new();
         for locations in versions.values() {
             let place = locations.first()?;
             let (v, s) = pins
                 .iter()
                 .find(|(v, _)| place["source"] == v.device && place["snapshotId"] == v.snapshot)?;
-            let h = history(store, s)?;
-            for old in &histories {
-                let common = old.iter().zip(&h).take_while(|(a, b)| a == b).count();
-                if !matches!(
-                    classify(0, old.len(), h.len(), common).ok()?,
-                    Decision::KeepLocalAndRemoteSide
-                ) {
+            let [root] = s.project.roots.as_ref()?.as_slice() else {
+                return None;
+            };
+            roots.insert(root.clone());
+            histories.push((history(store, s)?, v, locations, root));
+        }
+        // A complete shorter history is not a competing tip. Equal content
+        // under different metadata still cannot authorize a decision.
+        for (h, v, locations, root) in &histories {
+            let mut covered = false;
+            for (other, peer, _, _) in &histories {
+                if v == peer {
+                    continue;
+                }
+                let common = h.iter().zip(other).take_while(|(a, b)| a.0 == b.0).count();
+                if h[..common] != other[..common] {
                     return None;
                 }
+                match classify(0, h.len(), other.len(), common).ok()? {
+                    Decision::ExtendLocal { .. } => covered = true,
+                    Decision::KeepLocal { .. } | Decision::KeepLocalAndRemoteSide => (),
+                    _ => return None,
+                }
             }
-            histories.push(h);
+            if covered {
+                continue;
+            }
             let value = restore::digest(json!([thread, v, locations]));
-            options.push(json!({"value":value,"label":format!("来源 {} 快照 {}",v.device,v.snapshot),"locations":locations}));
-            choices.insert(value, v.clone());
+            options.push(json!({"value":value,"label":format!("来源 {} 快照 {} 根目录 {}",v.device,v.snapshot,root),"locations":locations}));
+            choices.insert(value, (*v).clone());
+        }
+        if choices.len() < 2 {
+            return None;
         }
         options.push(json!({"value":"defer","label":"稍后处理"}));
         Some(Self {
@@ -96,6 +124,9 @@ impl Choice {
             versions: choices,
             key: restore::digest(json!([project, thread])),
             saved: None,
+            roots,
+            thread: thread.clone(),
+            pending: false,
             path: PathBuf::new(),
         })
     }
@@ -107,6 +138,14 @@ impl Choice {
         target: &Value,
     ) -> Option<()> {
         target.as_str()?;
+        if let Some(saved) = &self.saved {
+            if saved["target"] != *target {
+                return None;
+            }
+            if !self.pending {
+                return Some(());
+            }
+        }
         restore::persist(
             platform,
             &self.path,
@@ -116,6 +155,21 @@ impl Choice {
 }
 
 impl Group {
+    pub(crate) fn remember(&self, platform: Platform, host: &Path, project: &Value) -> Option<()> {
+        let Some(c) = &self.choice else {
+            return Some(());
+        };
+        let intent = json!({"version":self.version,"scope":restore::digest(self.pin.clone()),"binding":restore::digest(json!([host,project]))});
+        restore::persist(platform, &c.path.with_extension("intent"), &intent)
+    }
+    pub(crate) fn bound(&self, host: &Path, project: &Value) -> Option<()> {
+        if let Some(saved) = self.choice.as_ref().and_then(|c| c.saved.as_ref()) {
+            if saved["binding"] != restore::digest(json!([host, project])) {
+                return None;
+            }
+        }
+        Some(())
+    }
     pub(crate) fn select(
         mut self,
         platform: Platform,
@@ -127,15 +181,39 @@ impl Group {
         };
         let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         c.path = crate::setup::state_path(dir, &config, &format!("primary-{}", c.key))?;
-        if !(platform.files.absent)(&c.path).ok()? {
-            let saved = (platform.files.read_setup)(&c.path).ok()?;
-            saved["target"].as_str()?;
+        let path = c.path.with_extension("intent");
+        if !(platform.files.absent)(&path).ok()? {
+            let mut intent = (platform.files.read_setup)(&path).ok()?;
+            if intent["scope"] != restore::digest(self.pin.clone()) {
+                return None;
+            }
             self.version = c
                 .versions
                 .values()
-                .find(|v| saved["version"] == json!(v))?
+                .find(|v| intent["version"] == json!(v))?
                 .clone();
-            c.saved = Some(saved);
+            let key = restore::association_key(&self.version, &c.thread);
+            let reservation = dir.join(format!("restore-{key}"));
+            let read = |ext| (platform.files.read_setup)(&reservation.with_extension(ext)).ok();
+            let target = read("created")?;
+            target.as_str()?;
+            if read("scope")? != json!([self.version, c.thread])
+                || read("ready")?
+                    != json!([(platform.files.read_setup)(&reservation).ok()?, target])
+            {
+                return None;
+            }
+            c.pending = (platform.files.absent)(&c.path).ok()?;
+            if !c.pending
+                && (platform.files.read_setup)(&c.path).ok()?
+                    != json!({"version":self.version,"target":target})
+            {
+                return None;
+            }
+            intent["target"] = target;
+            c.saved = Some(intent);
+        } else if !(platform.files.absent)(&c.path).ok()? {
+            return None;
         } else if let [(_, value)] = answers {
             if let Some(v) = c.versions.get(*value) {
                 self.version = v.clone();

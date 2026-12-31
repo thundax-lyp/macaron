@@ -211,7 +211,7 @@ impl ProjectRestore<'_> {
         } else {
             None
         };
-        let request = ProjectRestore {
+        let mut request = ProjectRestore {
             connection: self.connection.clone(),
             device: group
                 .as_ref()
@@ -260,7 +260,17 @@ impl ProjectRestore<'_> {
             data["empty"] = json!(true);
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
-        let Some(mapping) = mapping(platform, &dir, &config, v, &s.sync_id, sources, self.map)
+        let candidates = group.as_ref().or_else(|| check?.group.as_ref());
+        let choice = candidates.and_then(|g| g.choice.as_ref());
+        let adjusted;
+        if let (Some(c), [(id, from, to)], [root]) = (choice, self.map, sources.as_slice()) {
+            if from.is_some_and(|source| !c.roots.contains(source)) {
+                return None;
+            }
+            adjusted = [(*id, Some(root.as_str()), *to)];
+            request.map = &adjusted;
+        }
+        let Some(mapping) = mapping(platform, &dir, &config, v, &s.sync_id, sources, request.map)
         else {
             if dry {
                 data["mappingRequired"] = json!(true);
@@ -329,7 +339,9 @@ impl ProjectRestore<'_> {
             }
             data["candidateScope"] = json!(digest(g.pin.clone()));
         }
-        let candidates = group.as_ref().or_else(|| check?.group.as_ref());
+        if let Some(g) = candidates {
+            g.bound(self.host, row)?;
+        }
         if candidates.is_some() && !existing.is_empty() {
             return None;
         }
@@ -363,7 +375,7 @@ impl ProjectRestore<'_> {
                 continue;
             }
             let mut result = json!({"threadId":id,"prepared":false});
-            let item = self.item(&local, &v.snapshot, id);
+            let item = request.item(&local, &v.snapshot, id);
             if let Some(old) = other.filter(|_| {
                 !own && !existing.contains_key(id)
                     && self.source_scope.is_none()
@@ -526,7 +538,7 @@ impl ProjectRestore<'_> {
                 json!({"success":false,"data":data,"results":results,"error":"候选未全部核实，未写入。"}),
             );
         }
-        let choice = candidates.and_then(|g| g.choice.as_ref());
+
         let key = digest(json!(["project-restore", s.sync_id, v.device, v.dataset]));
         let token = digest(json!([
             &key,
@@ -587,7 +599,8 @@ impl ProjectRestore<'_> {
                     "primary",
                     g.pin,
                     binding,
-                    self.map,
+                    c.roots,
+                    row["roots"],
                     include,
                     check.is_some(),
                     self.project,
@@ -595,6 +608,7 @@ impl ProjectRestore<'_> {
                 ]));
                 let mut prompt = c.report.clone();
                 prompt["data"]["reason"] = json!("primaryRequired");
+                prompt["data"]["targetRoots"] = row["roots"].clone();
                 if answers.is_empty() {
                     prompt["confirmations"] = json!([{"id":id,"subject":"primary","question":"选择一个版本建立主会话，或稍后处理。","options":c.options}]);
                     return Some(prompt);
@@ -662,7 +676,7 @@ impl ProjectRestore<'_> {
                 });
             let response = current
                 .then(|| {
-                    self.item(&local, &v.snapshot, &member.thread).native(
+                    request.item(&local, &v.snapshot, &member.thread).native(
                         self.platform,
                         &dir,
                         &[(&permit, "restore")],
@@ -711,7 +725,7 @@ impl ProjectRestore<'_> {
         if ok && s.sync_id != directory::DEFAULT && !self.map.is_empty() {
             mapping.save(platform, &dir)?;
         }
-        if ok && selected_main {
+        if ok && candidates.is_some_and(|g| g.choice.is_some()) {
             let g = candidates?;
             g.current(platform, &dir)?;
             g.choice

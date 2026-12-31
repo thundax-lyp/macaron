@@ -557,29 +557,39 @@ fn missing_companion() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_restore() {
-    same_version(false, false, false)
+    same_version(false, false, false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn same_version_sync() {
-    same_version(true, false, false)
+    same_version(true, false, false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn single_source_with_unrelated_project() {
-    same_version(false, true, false)
+    same_version(false, true, false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn primary_restore() {
-    same_version(false, false, true)
+    same_version(false, false, true, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn primary_sync() {
-    same_version(true, false, true)
+    same_version(true, false, true, false)
 }
-fn same_version(sync: bool, single: bool, choose: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn interrupted_primary_restore() {
+    same_version(false, false, true, true)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn interrupted_primary_sync() {
+    same_version(true, false, true, true)
+}
+fn same_version(sync: bool, single: bool, choose: bool, mixed: bool) {
     let tmp = Temp(rpc_temp());
     let (a, s, p, local) = Machine::new(&tmp.0.join("target"));
     drop(s);
@@ -612,7 +622,12 @@ fn same_version(sync: bool, single: bool, choose: bool) {
             Device::initialize(macaron_adapters::PLATFORM.open(identity).unwrap()).unwrap()
         };
         let native = &p;
-        let root = &a.root;
+        let remote = tmp.0.join(format!("remote-{i}"));
+        let root = if mixed && matches!(i, 2 | 5) {
+            &remote
+        } else {
+            &a.root
+        };
         let members = [thread.as_str()];
         let item = json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word,"text_elements":[]}]});
         let reply =
@@ -798,6 +813,7 @@ fn same_version(sync: bool, single: bool, choose: bool) {
     assert_eq!(refused["data"]["reason"], "primaryRequired");
     no_write();
     fs::write(&path, &original).unwrap();
+    let mut expected = "B1";
     let token = if choose {
         for i in [6, 7, 8] {
             authorize(i);
@@ -848,7 +864,31 @@ fn same_version(sync: bool, single: bool, choose: bool) {
         assert_eq!(macaron_state(config(&a), false), revoked);
         no_write();
         authorize(5);
-        ask()
+        if mixed {
+            authorize(7);
+            let r = a.run(&cmd, 1);
+            let options = r["confirmations"][0]["options"].as_array().unwrap();
+            assert_eq!(options.len(), 4);
+            assert!(options
+                .iter()
+                .all(|o| o["locations"].as_array().is_none_or(|l| l.len() == 1
+                    && l[0]["source"] != ids[0]
+                    && l[0]["source"] != ids[1])));
+            let first = [0, 1, 2, 5, 7]
+                .into_iter()
+                .min_by_key(|i| &ids[*i])
+                .unwrap();
+            let picked = if first == 2 { 5 } else { 2 };
+            expected = if picked == 2 { "A1" } else { "D1" };
+            let option = options
+                .iter()
+                .find(|o| o["locations"][0]["source"] == ids[picked])
+                .unwrap();
+            assert!(text(&option["label"]).contains(&format!("remote-{picked}")));
+            answer(&r, 0, text(&option["value"]))
+        } else {
+            ask()
+        }
     } else {
         let old = permit();
         authorize(2);
@@ -895,9 +935,44 @@ fn same_version(sync: bool, single: bool, choose: bool) {
         }
         permit()
     };
-    let result = apply(&token, if sync { 1 } else { 0 });
-    let id = &result["results"][0]["targetThreadId"];
-    assert!(id.is_string(), "{result}");
+    let record = |ext: &str| {
+        fs::read_dir(config(&a))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|s| s == ext))
+    };
+    let primary = || record("intent").unwrap().with_extension("");
+    let id = &if mixed {
+        // Fail the final adoption write only, after the decision has been pinned.
+        let mut child = a
+            .command(binary())
+            .args(&cmd)
+            .args(["--json", "--confirm", &token])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while record("intent").is_none() {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let path = primary();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        fs::remove_dir(path).unwrap();
+        assert!(record("ready").is_some());
+        let created = record("created").unwrap();
+        let target = fs::read(&created).unwrap();
+        fs::write(&created, json!(Uuid::new_v4()).to_string()).unwrap();
+        let rejected = a.run(&cmd, 1);
+        assert!(rejected.get("confirmations").is_none() && !primary().exists());
+        fs::write(created, &target).unwrap();
+        serde_json::from_slice::<Value>(&target).unwrap()
+    } else {
+        let result = apply(&token, if sync { 1 } else { 0 });
+        result["results"][0]["targetThreadId"].clone()
+    };
+    assert!(id.is_string());
     let verify = || {
         let files = fs::read_dir(config(&a))
             .unwrap()
@@ -922,20 +997,15 @@ fn same_version(sync: bool, single: bool, choose: bool) {
     verify();
     let mut reverse = cmd.clone();
     if choose && sync {
+        if mixed {
+            reverse.extend(["--from", ids[7].as_str()]);
+        }
         for i in [5, 2, 1, 0] {
             reverse.extend(["--from", ids[i].as_str()]);
         }
     }
     let retry = a.run(&reverse, 1);
     if choose {
-        assert_eq!(
-            fs::read_dir(config(&a))
-                .unwrap()
-                .flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with("primary-"))
-                .count(),
-            1
-        );
         assert!(!retry.to_string().contains("\"primary\""));
         apply(&token, 1);
     }
@@ -949,6 +1019,18 @@ fn same_version(sync: bool, single: bool, choose: bool) {
         assert_eq!(repeated["results"][0]["reused"], true);
     }
     verify();
+    if choose {
+        let saved: Value = serde_json::from_slice(&fs::read(primary()).unwrap()).unwrap();
+        assert_eq!(saved["target"], *id);
+        if mixed {
+            let again = a.run(&cmd, 1);
+            assert!(!again.to_string().contains("\"primary\""));
+            revoke(7);
+            let r = a.run(&cmd, 1);
+            assert!(r.get("confirmations").is_none() && r["results"].is_null());
+            verify();
+        }
+    }
     let mut host = a.start();
     let (tx, rx) = std::sync::mpsc::channel();
     rpc(
@@ -960,7 +1042,11 @@ fn same_version(sync: bool, single: bool, choose: bool) {
     turn(&mut host, 44, id, "CONTINUE");
     drop(host);
     let input = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()["input"].to_string();
-    assert_eq!(input.matches("\"B1\"").count(), 1);
-    assert!(!input.contains("\"A1\"") && !input.contains("\"D1\""));
+    for word in ["A1", "D1", "B1"] {
+        assert_eq!(
+            input.matches(&format!("\"{word}\"")).count(),
+            usize::from(word == expected)
+        );
+    }
     assert_eq!(read().as_ref(), Some(id));
 }

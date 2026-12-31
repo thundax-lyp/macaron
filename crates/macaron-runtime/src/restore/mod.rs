@@ -153,7 +153,7 @@ fn project_matches(
     }
 }
 
-fn association_key(version: &VersionRef, thread: &str) -> String {
+pub(crate) fn association_key(version: &VersionRef, thread: &str) -> String {
     digest(json!([
         version.dataset,
         version.device,
