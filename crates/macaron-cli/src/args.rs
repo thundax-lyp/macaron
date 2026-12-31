@@ -67,7 +67,7 @@ fn authority_ok(rest: &str) -> bool {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
-fn value_ok(key: &str, value: &str) -> bool {
+fn value_ok(command: &str, key: &str, value: &str) -> bool {
     match key {
         "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
         "port" => matches!(value.parse::<u16>(), Ok(1..)),
@@ -97,6 +97,7 @@ fn value_ok(key: &str, value: &str) -> bool {
             std::path::Path::new(value).is_absolute() && !value.contains(char::is_control)
         }
         "asset" => !value.contains(['/', '\\', ':']) && !matches!(value, "." | ".."),
+        "source" if command == "project list" => value == "archive",
         "source" => external_source(value) == Some(true),
         "replica" => {
             std::path::Path::new(value)
@@ -316,7 +317,7 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             continue;
         }
         let value = inline.or_else(take)?;
-        if !value_ok(key, value)
+        if !value_ok(command, key, value)
             || (key == "confirm"
                 && values
                     .iter()

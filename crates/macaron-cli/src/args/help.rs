@@ -74,7 +74,7 @@ pub(super) fn show(prefix: &str) {
             "inspect" => "指定 --project <原生项目ID> [--thread <本机逻辑ID>] 复验已登记映射。",
             "doctor" => "默认静态检查，--trusted-codex 仅接受受信程序绝对路径，未探测项报告未知",
             #[cfg(any(unix, windows))]
-            "project list" => "仅本机候选项目，需实验接口 project/list，未接通其他来源",
+            "project list" => "默认本机候选项目。已授权 Local 历史项目用 --from 设备UUID、--snapshot 快照ID 或 --source archive，支持 --limit 和 --cursor",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             "project archive" | "project unarchive" => "Local 项目需先完整备份，核实无变化后确认归档状态。原文中的本地图片须在预览和确认时逐一重传 --allow-image <绝对路径>。恢复时使用 --include-archived 显式纳入。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]

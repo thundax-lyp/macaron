@@ -228,6 +228,8 @@ ffa85d0 静态自审后整合 main e3d75f5467a0527c10c8e8493f4cafe63f2a1130。`g
 
 上节原命令并发 2 回归首轮 29 通过、1 失败、152 过滤。interrupted_primary_sync 中换版样本和 A1 合并，随机设备顺序导致固定来源不一定为首个位置。中断样本的换版内容改用独立 ALT，续聊增加排除 ALT 的断言。原并发复跑 30 通过、0 失败、152 过滤。pnpm check:rust、build:rust、test:rust、check:repo 通过，默认 302 通过、0 失败、196 忽略，预提交专项 1 通过，零测试目标同上。
 
+16e3c0cb 整合 main 122e4e90ecfb910a384a86881b1fbe0f20f36fb5，按 `git diff 122e4e90 HEAD -- crates | git hash-object --stdin` 核实摘要仍为 310708afbf98017943fec74810b10dd59fa9f7ea。沿用上述命令及隔离环境，专项 30 通过、0 失败、152 过滤，默认 302 通过、0 失败、196 忽略，零测试目标同上，预提交专项 1 通过，check:rust、build:rust、test:rust、check:repo 通过。
+
 当前覆盖已授权来源均含这组逻辑会话的单项目 Local。来源项目并集、侧支发布及正式验收未计入本项结果。
 
 历史预览样本仅检查 choiceRequired，见[多来源预览、反序与拒读，不含选主执行](#开发验证)。

@@ -138,3 +138,26 @@ pub fn maintenance(req: &Request) -> Option<Value> {
     }
     .run(req.platform?, &client)
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn historical(req: &Request) -> Option<(std::fs::File, Value)> {
+    use macaron_runtime::local::LockMode;
+    if req
+        .options
+        .get("source")
+        .is_some_and(|v| v.as_slice() != ["archive"])
+    {
+        return None;
+    }
+    let platform = req.platform?;
+    let home = super::home_dir()?;
+    let dir = home.join(".macaron");
+    let owner = (platform.files.effective_uid)();
+    for path in [&home, &dir] {
+        (platform.files.private_path)(path, owner, true)?;
+    }
+    let lock = (platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+    let report =
+        macaron_runtime::query::offline::projects(platform, &dir, &super::history::query(req))?;
+    (report["success"] == true).then_some((lock, report))
+}
