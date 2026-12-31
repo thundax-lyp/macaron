@@ -123,6 +123,7 @@ pub struct AssetRef {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Problem {
+    IncompleteProjection,
     Storage(Error),
     Length,
     Digest,
@@ -134,6 +135,7 @@ pub enum Problem {
 pub enum Object {
     Manifest,
     Project,
+    Receipt,
     History,
     Segment(usize),
     Asset { record: u64, slot: usize },
@@ -165,7 +167,7 @@ impl Report {
     }
 }
 
-fn read(store: &dyn ObjectStore, expected: &ObjectRef) -> Result<Vec<u8>, Problem> {
+pub(super) fn read(store: &dyn ObjectStore, expected: &ObjectRef) -> Result<Vec<u8>, Problem> {
     let bytes = store.get(&expected.key()).map_err(Problem::Storage)?;
     if bytes.len() as u64 != expected.length {
         return Err(Problem::Length);

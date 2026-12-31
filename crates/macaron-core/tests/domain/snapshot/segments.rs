@@ -54,6 +54,21 @@ fn fixed_vector_and_independent_read() {
     let h = read(&s, &root, &source()).unwrap();
     assert_eq!(json!(h.records), json!(original));
     assert_eq!(h.degraded, [0, 1, 2]);
+    // Unknown events can produce the same intact empty index as tool-only parts.
+    for bytes in &a.messages {
+        put(&mut s, bytes);
+    }
+    let mut problems = vec![];
+    let history = read_reporting(&s, &root, &source(), true, |_, _, problem| {
+        problems.push(problem);
+        true
+    })
+    .unwrap();
+    assert_eq!(history.degraded, [0, 1, 2]);
+    assert_eq!(problems.len(), 3);
+    assert!(problems
+        .iter()
+        .all(|p| *p == macaron_core::objects::Problem::IncompleteProjection));
 }
 
 #[test]

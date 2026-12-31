@@ -28,8 +28,8 @@ pub struct Defaults {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
-    index: ObjectRef,
+pub(crate) struct Receipt {
+    pub(crate) index: ObjectRef,
     masked: usize,
 }
 
@@ -113,12 +113,16 @@ fn checked(store: &dyn ObjectStore, r: &ObjectRef) -> Result<Vec<u8>, Skip> {
     Ok(bytes)
 }
 
+pub(crate) fn read_receipt(store: &dyn ObjectStore, pinned: &ObjectRef) -> Result<Receipt, Skip> {
+    decode(&checked(store, pinned)?).map_err(|_| Skip::Integrity)
+}
+
 pub fn reopen(
     store: &dyn ObjectStore,
     pinned: &ObjectRef,
     source: &Source,
 ) -> Result<Opened, Skip> {
-    let receipt: Receipt = decode(&checked(store, pinned)?).map_err(|_| Skip::Integrity)?;
+    let receipt = read_receipt(store, pinned)?;
     let history = segments::read(store, &receipt.index, source).map_err(|_| Skip::Integrity)?;
     Ok(Opened {
         history,

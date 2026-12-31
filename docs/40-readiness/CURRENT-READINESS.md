@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，225 项已有实测，40 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
+268 项中，225 项已有实测，39 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。正式验收均未判定。
 
-40 项待补证中，29 项待实现，11 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+39 项待补证中，29 项待实现，10 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
 | [BKP-01](READINESS-BACKUP.md#bkp-01) | 独立可读的备份版本 | 部分实现 | 受阻 | [跨端选版](evidence/BKP-01-VERIFICATION.md#evidence-bkp-01-04)和[未提交候选](evidence/BKP-01-VERIFICATION.md#evidence-bkp-01-06)分别核对。真实双机共享目录待验。 |
-| [BKP-02](READINESS-BACKUP.md#bkp-02) | 备份完整性结论 | 部分实现 | 受阻 | [BKP-02-10 TEST-35](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-10) 在 macOS Local 通过指定旧版、合法零成员快照、损坏拒绝、跨项目清单、跨设备目录及批次故障隔离（含后续批次复用所选版本）、版本归属及只读开发验证。[损坏定位](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-15)限 Core。[单项缺口](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-13)已核对图片拒读后的独立发布。[BKP-02-03](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-03)、[BKP-02-04](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-04)、[BKP-02-05](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-05)、[BKP-02-16](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-16) 已核对跨日时间、同名会话采集、活动与归档集合及独立包只读性。 |
+| [BKP-02](READINESS-BACKUP.md#bkp-02) | 备份完整性结论 | 部分实现 | 受阻 | [BKP-02-10 TEST-35](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-10) 在 macOS Local 通过指定旧版、合法零成员快照、损坏拒绝、跨项目清单、跨设备目录及批次故障隔离（含后续批次复用所选版本）、版本归属及只读开发验证。[损坏定位](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-15)在 macOS Local CLI 按可信引用列出受影响会话，区分正文、共享依赖和索引，无法核实清单时仅报影响未知。补回共享图片后已重验，并从隔离恢复目标读回。[单项缺口](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-13)已核对图片拒读后的独立发布。[BKP-02-03](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-03)、[BKP-02-04](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-04)、[BKP-02-05](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-05)、[BKP-02-16](evidence/BKP-02-VERIFICATION.md#evidence-bkp-02-16) 已核对跨日时间、同名会话采集、活动与归档集合及独立包只读性。 |
 
 ### RST 恢复与增量引入
 

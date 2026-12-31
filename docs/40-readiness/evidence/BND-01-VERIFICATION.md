@@ -117,7 +117,7 @@ pnpm check:rust 首轮 Clippy chunks_exact_to_as_chunks 失败，修正后通过
 
 ### 开发验证条件
 
-- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，本轮 `git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f HEAD -- crates` 的 SHA-256 为 `9b36b98e8aadc8a03a955196052c8f53932ca927c0f3bf83f4549b16e89cdda1`。
+- 2026-12-31，macOS arm64，Local，官方 Codex 0.180.0。基线 `39ef7fdccd1829172fba3f36b3bd58df395e4a8f`，整合前 `git diff 39ef7fdccd1829172fba3f36b3bd58df395e4a8f 1b0bf5ea8c575c0e90ee4e7a0d28cb488f21ad99 -- crates` 的 SHA-256 为 `9b36b98e8aadc8a03a955196052c8f53932ca927c0f3bf83f4549b16e89cdda1`。
 - [隔离用例](../../../crates/macaron/tests/project/selection.rs)通过官方 RPC 注册合成项目，用独立 HOME、CODEX_HOME 和测试仓库运行正式 CLI。父项目已绑定，子项目未绑定。正常创建先用 project bind 预览在线子根，确认与直接父目录同卷后移除空的子根，重新发起预览。以父目录递归清单为对照。
 - 在 crates/ 设置 LA03_CODEX 为官方原生程序绝对路径，执行 `cargo test -p macaron --test projects missing_target -- --ignored`。早期两轮使用 Node 启动脚本各执行 1 项，均在 RPC 初始化报 `Kind(TimedOut)`，退出 101。改用原生程序后 1 项通过。既有 projects 测试程序执行 `--ignored --exact bind_local` 通过 1 项，内含 publication::reopen 1 项通过。
 
@@ -163,6 +163,12 @@ ee125c8 开发验证中 check:rust、build:rust、check:repo 通过，上述定�
 最终版本复跑同一组定向命令。原目录保留时只返回 bind，原 inode 未变。卸载后另行删除原目录时，create 问题显示原父目录、对应设备号及不会恢复覆盖挂载的提示，不显示覆盖卷设备号。答复前目录树不变，答复后仅增加指定空目录，设备号与原父卷一致，另行返回 bind。两组父目录身份和绑定均不变，重挂后标记仍为 overlay。上述三轮失联反例同时通过。
 
 根目录 check:rust、build:rust、check:repo 均通过。定向 2 通过、165 过滤，bind_local 与内层回归各 1 通过。pnpm test:rust 退出 0，默认 301 通过、0 失败、181 忽略、8 个零测试目标，提交前专项 1 通过。
+
+### 整合 #151 后复验
+
+2026-12-31 在任务分支 1b0bf5e 合入 main `cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85`。相对该基线的 `git diff cd9c3abf214dfdc81aace67a9d8ecbe8d67a5f85 HEAD -- crates` 摘要与上方 SHA-256 相同。仅状态统计冲突，保留[损坏定位证据](BKP-02-VERIFICATION.md#evidence-bkp-02-15)与本项记录。按分册逐行核对 268 个唯一编号，225 项已有实测、39 项待补证（29 项待实现、10 项部分实现）、3 项通过、1 项受阻，正式验收均未判定。
+
+同一隔离条件及命令复跑。两项定向均通过、166 过滤，五轮镜像的目录树、父卷设备号、绑定及重挂标记读回均符合上表。bind_local 与内层回归各 1 通过。pnpm check:rust、build:rust、check:repo、test:rust 均退出 0，默认 302 通过、0 失败、182 忽略、8 个零测试目标，提交前专项 1 通过。默认回归含共享依赖损坏及分段独立读取。在 crates/ 补跑 `cargo test --locked -p macaron --test projects media::verify_repaired_media_then_restore -- --ignored --exact`，1 通过、167 过滤，覆盖补回媒体后的恢复读回。未执行正式验收。
 
 <a id="evidence-bnd-01-03"></a>
 
