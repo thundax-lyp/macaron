@@ -2175,6 +2175,16 @@ fn archive_case(append: Option<bool>, extra: bool) {
     named_archive(append, extra, None);
 }
 fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
+    archive_direction(append, extra, named, false);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn archived_target_on_uncertain_change() {
+    archive_direction(None, true, None, true);
+}
+
+fn archive_direction(append: Option<bool>, extra: bool, named: Option<bool>, reverse: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
@@ -2190,6 +2200,8 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
     if named == Some(true) {
         rename();
     }
+    let masked = (extra && append.is_none() && !reverse)
+        .then(|| a.confirm(&["backup", "--project", &sync], "mask")["data"]["snapshotId"].clone());
     let left = ["sync", "--project", &sync];
     a.confirm(&left, "original");
     let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
@@ -2251,7 +2263,7 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
         }
         row
     };
-    let read = |archive: bool| {
+    let read_pair = |archive: bool, peer_archive: bool| {
         assert!(a.host_threads().contains(&(archive, text(&id).into())));
         let mut state = vec![];
         for (m, native, project, n) in [(&a, &id, &p, 1), (&b, target, &q, 0)] {
@@ -2285,7 +2297,7 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
                 );
                 assert_eq!(owners["data"].as_array().unwrap().len(), 1);
                 assert_eq!(owners["data"][0]["threadId"], *native);
-                assert_eq!(owners["data"][0]["archived"], archive);
+                assert_eq!(owners["data"][0]["archived"], peer_archive);
             } else {
                 assert!(thread["turns"].to_string().contains("SCOPE_TEST"))
             }
@@ -2305,6 +2317,7 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
         }
         state
     };
+    let read = |archive| read_pair(archive, archive);
     if let Some(left_receives) = append {
         if extra {
             let other = scope::add(&mut a.start(), 200, &a.root, &p);
@@ -2510,7 +2523,53 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
         preview(true);
         let original = baseline(&a);
         let mut saved = original[2].clone();
-        for archived in [true, false, true, false] {
+        if let Some(masked) = masked {
+            use macaron_core::local::{try_directory_lock, LockMode};
+            let before = files(&a.store);
+            let mut consent = wire(&a, &a.store, &sync, Access::Both);
+            let request = consent.call("Consent", json!({}));
+            let grant = consent.call(
+                "Consent",
+                json!({"confirmation":request["confirmations"][0]["id"],"choice":"grant"}),
+            );
+            assert_eq!(grant["data"]["offlineRead"], "granted");
+            consent.finish();
+            let local = latest_version(&store, &a);
+            let lookup = ["thread", "read", text(&id), "--snapshot", text(&masked)];
+            assert!(a
+                .run(
+                    &[
+                        "thread",
+                        "read",
+                        text(&id),
+                        "--snapshot",
+                        text(&local["snapshot"])
+                    ],
+                    1
+                )
+                .get("data")
+                .is_none());
+            let expected = a.run(&lookup, 0);
+            assert_eq!(expected["data"]["threadId"], id);
+            let mut service = wire(&a, &a.store, &sync, Access::Sync);
+            let guard = try_directory_lock(&a.store, LockMode::Shared).unwrap();
+            assert_eq!(service.call("Sync", json!({})), false);
+            service.finish();
+            let denied = a.run(&left, 1);
+            assert!(denied["confirmations"].is_null());
+            assert_eq!(a.run(&lookup, 0)["data"], expected["data"]);
+            drop(guard);
+            assert!(before == files(&a.store));
+            assert_eq!(baseline(&a), original);
+            let mut service = wire(&a, &a.store, &sync, Access::Sync);
+            assert_eq!(service.call("Sync", json!({}))["success"], true);
+            service.finish();
+            a.run(&left, 0);
+        }
+        for archived in [true, false, true, false]
+            .into_iter()
+            .take(if reverse { 1 } else { 4 })
+        {
             publish(if archived {
                 "thread/archive"
             } else {
@@ -2542,7 +2601,11 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
 
         // An unverified detour must not be hidden by equal endpoint values.
         let verified = baseline(&a);
-        for method in ["thread/archive", "thread/unarchive"] {
+        let mut detour = ["thread/archive", "thread/unarchive"];
+        if reverse {
+            detour.reverse();
+        }
+        for method in detour {
             rpc(&mut a.start(), 83, method, json!({"threadId":id}));
             a.confirm(&backup, "original");
             let next = latest_version(&store, &a);
@@ -2550,13 +2613,17 @@ fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
             saved = next;
             assert_eq!(baseline(&a), verified);
         }
-        publish("thread/archive");
+        publish(detour[0]);
         let before = files(&a.store);
         let refused = a.run(&left, 1);
         assert_eq!(refused["data"]["reason"], "archiveUnknown");
         assert!(refused["confirmations"].is_null());
         assert!(before == files(&a.store));
         assert_eq!(baseline(&a), verified);
+        if reverse {
+            assert_eq!(read_pair(true, false), initial);
+            return;
+        }
         assert!(a.host_threads().contains(&(false, text(&id).into())));
         rpc(
             &mut a.start(),
