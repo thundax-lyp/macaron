@@ -76,6 +76,30 @@ pub(crate) fn preview(
     checked_directory(store, dataset, device, head, true, |_| {})
 }
 pub(crate) type CheckedProject = (Catalog, Option<Snapshot>);
+// Verify never grants reads or builds an ownership map for writes. Check
+// every readable owner, and require a valid tip for the selected project.
+// A missing tip in another project must not shift the catalog/tip pairing.
+pub(crate) fn verification_project(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+    id: &str,
+) -> Result<Vec<CheckedProject>> {
+    let mut tips = std::collections::BTreeMap::new();
+    let d = checked_directory(store, dataset, device, head, true, |s| {
+        tips.insert(s.sync_id.clone(), s);
+    })?;
+    d.projects
+        .into_iter()
+        .filter(|c| c.versions.iter().any(|v| v.snapshot == id))
+        .map(|c| {
+            let tip = tips.remove(&c.sync_id).ok_or(Error::Invalid)?;
+            Ok((c, Some(tip)))
+        })
+        .collect()
+}
+
 pub(crate) fn read_projects(
     store: &dyn ObjectStore,
     dataset: &str,

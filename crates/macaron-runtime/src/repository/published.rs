@@ -151,25 +151,38 @@ impl<'a> Published<'a> {
         id: &str,
         project: Option<&str>,
         thread: Option<&str>,
-    ) -> Option<Vec<serde_json::Value>> {
+    ) -> Option<serde_json::Value> {
         if !(self.current)() || project.is_some_and(|p| p != self.scope.sync_id) {
             return None;
         }
         let name = super::reference(self.scope.dataset, self.scope.device);
         let head = self.store.read_ref(&name).ok()?;
-        let catalog = catalog_at(self.store, &self.scope, &head).ok()?;
-        let mut matches = catalog.versions.iter().filter(|v| v.snapshot == id);
-        let v = matches.next()?;
-        if matches.next().is_some()
-            || self
-                .allowed
-                .is_some_and(|pins| !pins.iter().any(|(p, _)| p == v))
-        {
-            return None;
-        }
+        let catalog;
+        let v = if let Some(pins) = self.allowed {
+            let [(v, _)] = pins else { return None };
+            if v.snapshot != id {
+                return None;
+            }
+            v
+        } else {
+            catalog = catalog_at(self.store, &self.scope, &head).ok()?;
+            catalog.versions.iter().find(|v| v.snapshot == id)?
+        };
+        let report = |complete: bool, results: Vec<serde_json::Value>| {
+            (self.store.read_ref(&name).ok()? == head && (self.current)()).then(|| {
+                serde_json::json!({
+                    "success":complete,
+                    "data":{"scope":if thread.is_some(){"thread"}else{"snapshot"},
+                        "snapshotId":id,"complete":complete,"checks":results.len()},
+                    "results":results
+                })
+            })
+        };
         let failure = || {
-            (self.store.read_ref(&name).ok()? == head && (self.current)())
-                .then(|| vec![serde_json::json!({"snapshotId":id,"success":false})])
+            report(
+                false,
+                vec![serde_json::json!({"snapshotId":id,"success":false})],
+            )
         };
         let snapshot = load(self.store, &self.scope, v).ok()?;
         let selected = snapshot
@@ -202,8 +215,10 @@ impl<'a> Published<'a> {
                 "success":true
             }));
         }
-        (!results.is_empty() && self.store.read_ref(&name).ok()? == head && (self.current)())
-            .then_some(results)
+        if results.is_empty() {
+            return None;
+        }
+        report(true, results)
     }
 
     fn check(&self, thread: &str) -> Result<(), Access> {

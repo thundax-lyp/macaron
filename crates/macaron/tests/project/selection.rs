@@ -408,3 +408,46 @@ fn root_only_receipt() {
 }
 
 use macaron_adapters::provider::Client;
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_ignores_unrelated_broken_manifest() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let old = m.confirm(&["backup", "--project", &x], "mask");
+    let id = text(&old["data"]["snapshotId"]);
+    let (b, y, path) = bind(&m, &mut s, 5);
+    add(&mut s, 6, &path, &b);
+    add(&mut s, 8, &m.root, &a);
+    let batch = m.confirm(&["backup", "--project", &x, "--project", &y], "mask");
+    let other = manifests(&m, &batch)
+        .into_iter()
+        .find(|v| v["sync_id"] == y)
+        .unwrap();
+    m.confirm(
+        &["backup", "--project", &x, "--offline-read", "grant"],
+        "grant",
+    );
+    let args = ["verify", "--snapshot", id, "--project", &x];
+    let expected = m.run(&args, 0);
+    assert_eq!(expected["data"]["snapshotId"], id);
+    assert_eq!(expected["data"]["complete"], true);
+    assert_eq!(expected["results"][0]["threadId"], t);
+    assert_eq!(text(&expected["results"][0]["sha256"]).len(), 64);
+    let intact = files(&m.store);
+    let (file, raw) = intact
+        .iter()
+        .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|row| row == other))
+        .unwrap();
+    fs::write(file, b"broken").unwrap();
+    let damaged = files(&m.store);
+    m.run(&["thread", "read", text(&t), "--snapshot", id], 1);
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(m.run(&["verify", "--snapshot", id], 0), expected);
+    m.run(&["verify", "--snapshot", id, "--project", &y], 1);
+    assert_eq!(files(&m.store), damaged);
+    fs::write(file, raw).unwrap();
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(files(&m.store), intact);
+}
