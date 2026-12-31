@@ -104,16 +104,21 @@ pub fn comparison_path(dir: &Path, c: &Value) -> Option<std::path::PathBuf> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Access<'a> {
+    pub platform: Platform,
+    pub connection: Option<&'a crate::remote::Connection>,
+}
+
 #[derive(Default)]
 pub struct Preview {
-    pub connection: Option<crate::remote::Connection>,
     pub remote: Option<crate::remote::Endpoint>,
     pub existing: Option<Uuid>,
     pub previous: Option<Uuid>,
 }
 /// Only the CLI can explicitly request a join or a switch.
 pub fn configure_local(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     source: &Path,
     target: &Path,
@@ -122,7 +127,7 @@ pub fn configure_local(
     preview: &mut Preview,
 ) -> Result<Outcome> {
     configure_inner(
-        platform,
+        access,
         (home, source),
         Some(target),
         answer,
@@ -138,14 +143,14 @@ pub enum Outcome {
     Legacy,
 }
 pub fn configure(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     source: &Path,
     requested: Option<&Path>,
     answer: Option<&str>,
     key: Comparison,
 ) -> Result<Outcome> {
-    configure_inner(platform, (home, source), requested, answer, key, None, None)
+    configure_inner(access, (home, source), requested, answer, key, None, None)
 }
 
 /// Supply a freshly enumerated native candidate. With sync set, only verify
@@ -203,27 +208,27 @@ fn begin(
 }
 
 pub fn bind_project(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     key: Comparison,
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    bind_project_at(platform, home, None, key, answer, enumerate)
+    bind_project_at(access, home, None, key, answer, enumerate)
 }
 /// Native services pin the launch target for proposals, replies and cancellation.
 pub fn bind_project_at(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     requested: Option<&Path>,
     key: Comparison,
     answer: Option<&str>,
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<Outcome> {
-    bind_pairs(platform, home, requested, key, answer, &[], enumerate).map(|v| v.0)
+    bind_pairs(access, home, requested, key, answer, &[], enumerate).map(|v| v.0)
 }
 pub fn bind_pairs(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     requested: Option<&Path>,
     key: Comparison,
@@ -232,7 +237,7 @@ pub fn bind_pairs(
     enumerate: impl FnOnce() -> Result<(std::path::PathBuf, crate::capture::Candidate)>,
 ) -> Result<(Outcome, Value)> {
     let review = std::cell::Cell::new(Value::Null);
-    let guard = begin(platform, home, answer, requested)?;
+    let guard = begin(access.platform, home, answer, requested)?;
     let (source, project) = enumerate()?;
     let choice = Selection {
         project: &project,
@@ -240,7 +245,7 @@ pub fn bind_pairs(
         answer,
     };
     match configure_inner(
-        platform,
+        access,
         (home, &source),
         None,
         None,
@@ -262,7 +267,7 @@ fn verify_pending(platform: Platform, path: &Path, id: &str) -> Result<()> {
 }
 
 pub fn select(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -271,16 +276,17 @@ pub fn select(
     if choice.sync.is_some() && choice.answer.is_some() {
         return Err(STALE);
     }
+    let platform = access.platform;
     let guard = if choice.sync.is_some() {
         lock_config(platform, &home.join(".macaron"))?
     } else {
         begin(platform, home, choice.answer, None)?
     };
-    selected(platform, home, source, key, choice, guard)
+    selected(access, home, source, key, choice, guard)
 }
 
 fn selected(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -288,7 +294,7 @@ fn selected(
     guard: File,
 ) -> Result<Outcome> {
     match configure_inner(
-        platform,
+        access,
         (home, source),
         None,
         None,
@@ -317,7 +323,7 @@ pub(crate) use projects::{live_roots, project_id, sorted};
 /// Pin the configuration lock through the last observation. Recheck directory
 /// identities and the saved grant before every history request.
 pub fn preview<T: crate::provider::Native>(
-    platform: Platform,
+    access: Access<'_>,
     home: &Path,
     source: &Path,
     key: Comparison,
@@ -325,8 +331,9 @@ pub fn preview<T: crate::provider::Native>(
     client: &T,
 ) -> std::result::Result<Value, crate::capture::Gap> {
     use crate::capture::{Candidate, Gap};
+    let platform = access.platform;
     let Outcome::Saved(config) =
-        configure(platform, home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
+        configure(access, home, source, None, None, key).map_err(|_| Gap::InvalidScope)?
     else {
         return Err(Gap::InvalidScope);
     };
@@ -358,7 +365,7 @@ pub fn preview<T: crate::provider::Native>(
             return Err(Gap::Changed);
         }
         let selected = selected(
-            platform,
+            access,
             home,
             source,
             key,

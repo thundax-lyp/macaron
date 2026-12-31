@@ -13,6 +13,8 @@ REQ=NONE。基线 `c9edd7804684dedf1943783b15d3ccef8ab24fa6`，被测 crates Git
 
 ### 构建与测试结果
 
+PR #145 评论 5106024095，修复被测 crates 树 。macOS arm64、隔离 CODEX_HOME 和临时 Git 裸仓库。修复前 git::git_restore 在初始化后的 setup --json 误报凭证库不可用。连接能力与 Preview 分离后，在 crates 下执行 ，git_restore 和 setup_rechecks_before_writing 均通过。绑定后读回 syncId 与确认结果相同，读回前后远端 main 未改变。pnpm run ci 通过，Rust 默认 297 通过、173 忽略、8 个零测试目标，TypeScript 32 通过。Git 和 S3 复用连接传递路径，未实测 RustFS。
+
 PR #145 的增量复核覆盖 610c048 到 524cb58。前一版本的 [Ubuntu Clippy](https://github.com/thundax-lyp/macaron/actions/runs/52900884529/job/163775177297) 因恢复批次的 platform 参数未使用而失败。修复只在非 macOS 分支显式忽略两个监听参数，保留目录扫描。macOS 复跑 pnpm check:rust、pnpm build:rust、pnpm test:rust 均通过，默认 297 通过、173 忽略、8 个零测试目标，搜索专项通过。下列全量与发布产物证据对应上方原始被测树。并发调整后以当前 HEAD 的 Actions 结果核对 Linux 和汇总门禁。
 
 - `pnpm run ci` 退出 0，含仓库检查、Rust 格式与 Clippy、构建、默认回归和提交前搜索边界。迁移前 467 个测试全名含重名逐项匹配，新增标题、归档和修复后待同步判定三例。默认 Rust 297 通过、173 忽略，macaron 二进制单元目标、Web Server 库单元目标及六个文档测试目标各 0 项。计数排除发布测试启动的嵌套子进程。TypeScript 32 通过、0 跳过，含隔离 Chromium 下的 Web 包 17 项。进程内读取夹具补齐平台能力后，交付期间排斥写锁、交付后释放的断言单测及全量回归均通过。

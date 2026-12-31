@@ -146,7 +146,10 @@ fn bind(site: &Site) -> String {
     };
     let run = |answer: Option<&str>| {
         select(
-            macaron_adapters::PLATFORM,
+            macaron_runtime::setup::Access {
+                platform: macaron_adapters::PLATFORM,
+                connection: None,
+            },
             &site.0.join("home"),
             &site.0.join("source"),
             macaron_runtime::setup::comparison_key,
@@ -335,7 +338,10 @@ fn late_failure_after_preparation_keeps_the_original_pointer() {
     let contents = Snapshot::capture(&other);
     let reply = ask(&a, &other);
     let result = configure_local(
-        macaron_adapters::PLATFORM,
+        macaron_runtime::setup::Access {
+            platform: macaron_adapters::PLATFORM,
+            connection: None,
+        },
         &home,
         &a.0.join("source"),
         &other,

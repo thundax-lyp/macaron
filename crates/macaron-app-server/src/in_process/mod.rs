@@ -34,6 +34,15 @@ pub mod projects;
 #[cfg(any(unix, windows))]
 mod history;
 
+impl Request<'_> {
+    fn setup_access(&self) -> Result<macaron_runtime::setup::Access<'_>, &'static str> {
+        Ok(macaron_runtime::setup::Access {
+            platform: self.platform.ok_or("缺少本机服务。")?,
+            connection: self.connection.as_ref(),
+        })
+    }
+}
+
 /// Prefer an explicit HOME (including isolated test homes). A native Windows
 /// shell commonly supplies only USERPROFILE.
 pub fn home_dir() -> Option<std::path::PathBuf> {

@@ -64,7 +64,11 @@ fn git_restore() {
     );
     let (a, mut s, project, _) = Machine::new(&tmp.0.join("source"));
     let sync = attach(&a, &project, &url);
+    let tip = git(&repo.0, &["rev-parse", "main"]);
     let dataset = a.run(&["setup"], 0)["data"].clone();
+    assert_eq!(dataset["bound"], true);
+    assert_eq!(dataset["bindings"][0]["syncId"], sync);
+    assert_eq!(git(&repo.0, &["rev-parse", "main"]), tip);
     let endpoint = responder();
     let id=rpc(&mut s,2,"thread/start",json!({"cwd":a.root.join("nested"),"projectId":project,"ephemeral":false,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":endpoint,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}))["thread"]["id"].clone();
     let backup = ["backup", "--project", &sync];

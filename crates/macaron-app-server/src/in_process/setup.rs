@@ -11,7 +11,7 @@ pub struct Report {
     pub legacy: Option<serde_json::Value>,
 }
 pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str> {
-    let platform = req.platform.ok_or("缺少本机服务。")?;
+    let access = req.setup_access()?;
     if req.options.contains_key("non-interactive")
         && req
             .options
@@ -104,12 +104,11 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
     let warning = macaron_runtime::setup::STORAGE_WARNING;
     let mut preview = setup::Preview {
         remote: endpoint,
-        connection: req.connection,
         ..Default::default()
     };
     let outcome = match target {
         Some(path) => setup::configure_local(
-            platform,
+            access,
             &home,
             &source,
             path,
@@ -117,11 +116,14 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
             archive::key,
             &mut preview,
         )?,
-        None => setup::configure(platform, &home, &source, None, None, archive::key)?,
+        None => setup::configure(access, &home, &source, None, None, archive::key)?,
     };
 
     let legacy = if matches!(outcome, Outcome::Legacy) {
-        Some(archive::legacy_summary(platform, &home, &source).ok_or("请检查旧版预置状态。")?)
+        Some(
+            archive::legacy_summary(access.platform, &home, &source)
+                .ok_or("请检查旧版预置状态。")?,
+        )
     } else {
         None
     };

@@ -526,7 +526,10 @@ fn bind_local() {
     };
     let check = |sync: &str| {
         select(
-            macaron_adapters::PLATFORM,
+            macaron_runtime::setup::Access {
+                platform: macaron_adapters::PLATFORM,
+                connection: None,
+            },
             &home,
             &source,
             macaron_runtime::setup::comparison_key,

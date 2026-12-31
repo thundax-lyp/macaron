@@ -229,22 +229,21 @@ impl Local {
             .ok_or(INVALID)
     }
     fn apply(&self, plan: &Plan, answer: Option<&str>) -> ResultOf<Outcome> {
+        let access = setup::Access {
+            platform: self.host.platform,
+            connection: self.host.connection.as_ref(),
+        };
         match plan {
             Plan::Save => setup::configure(
-                self.host.platform,
+                access,
                 &self.home,
                 &self.source,
                 Some(&self.target),
                 answer,
                 key,
             ),
-            Plan::Bind(project, root) => setup::bind_project_at(
-                self.host.platform,
-                &self.home,
-                Some(&self.target),
-                key,
-                answer,
-                || {
+            Plan::Bind(project, root) => {
+                setup::bind_project_at(access, &self.home, Some(&self.target), key, answer, || {
                     let client = self.client()?;
                     let mut cursor = None;
                     loop {
@@ -259,8 +258,8 @@ impl Local {
                         }
                         cursor = Some(page.next.ok_or(INVALID)?);
                     }
-                },
-            ),
+                })
+            }
         }
     }
     fn run(&self, ctx: &mut Context, call: Call, ttl: Duration) -> ResultOf<Value> {

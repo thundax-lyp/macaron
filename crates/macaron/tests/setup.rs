@@ -512,7 +512,10 @@ fn failed_comparison_creation_preserves_original_target() {
     let target = s.0.join("target");
     let before = tree(&target);
     assert!(configure(
-        macaron_adapters::PLATFORM,
+        macaron_runtime::setup::Access {
+            platform: macaron_adapters::PLATFORM,
+            connection: None
+        },
         &s.0.join("home"),
         &s.0.join("source"),
         Some(&target),
@@ -608,7 +611,10 @@ fn replaced_root_or_source_invalidates_saved_selection() {
     };
     let run = |sync: Option<&str>, answer: Option<&str>| {
         select(
-            macaron_adapters::PLATFORM,
+            macaron_runtime::setup::Access {
+                platform: macaron_adapters::PLATFORM,
+                connection: None,
+            },
             &s.0.join("home"),
             &source,
             macaron_runtime::setup::comparison_key,
@@ -641,7 +647,10 @@ fn replaced_root_or_source_invalidates_saved_selection() {
             fs::rename(&source, &lost).unwrap()
         }
         assert!(select(
-            macaron_adapters::PLATFORM,
+            macaron_runtime::setup::Access {
+                platform: macaron_adapters::PLATFORM,
+                connection: None
+            },
             &s.0.join("home"),
             &source,
             macaron_runtime::setup::comparison_key,

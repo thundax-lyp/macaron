@@ -1,7 +1,10 @@
 use super::*;
-use macaron_core::storage::local::Platform;
+
 pub(super) fn configure_inner(
-    platform: Platform,
+    Access {
+        platform,
+        connection,
+    }: Access<'_>,
     (home, source): (&Path, &Path),
     requested: Option<&Path>,
     answer: Option<&str>,
@@ -72,7 +75,6 @@ pub(super) fn configure_inner(
     if switching && preview.is_none() {
         return Err(STALE);
     }
-    let connection = preview.as_ref().and_then(|p| p.connection.as_ref());
     let endpoint = preview.as_ref().and_then(|p| p.remote.as_ref()).cloned();
     if requested.is_some()
         && target.parent() == Some(home)
@@ -102,10 +104,10 @@ pub(super) fn configure_inner(
         if (platform.files.overlap)(target, source) {
             return Err(STATE);
         }
-        let g = connection.ok_or(STATE)?.factory.connect(
-            endpoint.as_ref().ok_or(STATE)?,
-            connection.ok_or(STATE)?.vault.clone(),
-        )?;
+        let conn = connection.ok_or(STATE)?;
+        let g = conn
+            .factory
+            .connect(endpoint.as_ref().ok_or(STATE)?, conn.vault.clone())?;
         if !(platform.files.absent)(target)? {
             let (anchor, _) = (platform.files.checked_target)(home, source, target)?;
             if !crate::remote::identical(&anchor, &open(g.view())?) {
