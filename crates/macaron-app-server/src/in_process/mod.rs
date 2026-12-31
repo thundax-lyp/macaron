@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Request<'a> {
+    pub vault: macaron_core::credential::Access,
+    pub connect: Option<macaron_core::provider::Connect>,
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub command: &'static str,
@@ -115,12 +117,18 @@ pub fn external_source(value: &str) -> Option<bool> {
 }
 
 pub fn search_time(value: &str) -> Option<DateTime<Utc>> {
-    macaron_core::query::search_time(value)
+    macaron_runtime::query::search_time(value)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn status() -> Result<serde_json::Value, &'static str> {
     home_dir()
-        .and_then(|home| macaron_core::config::recent::status(&home))
+        .and_then(|home| macaron_runtime::config::recent::status(&home))
         .ok_or("无法核实本机最近任务，请核对配置和记录。")
+}
+
+pub struct Host {
+    pub vault: macaron_core::credential::Access,
+    pub connect: macaron_core::provider::Connect,
+    pub diagnose: macaron_core::provider::Diagnose,
 }

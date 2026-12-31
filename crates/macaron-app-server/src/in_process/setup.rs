@@ -1,6 +1,6 @@
 use crate::in_process::archive;
-use macaron_core::setup;
-pub use macaron_core::setup::Outcome;
+use macaron_runtime::setup;
+pub use macaron_runtime::setup::Outcome;
 use std::path::Path;
 pub struct Report {
     pub backend: &'static str,
@@ -17,7 +17,7 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
             .get("storage")
             .is_some_and(|v| v[0] == "git" && req.options["repository"][0].starts_with("http://"))
     {
-        return Err(macaron_core::credential::MISSING);
+        return Err(macaron_runtime::credential::MISSING);
     }
     let opts = req.options;
     let home = crate::in_process::home_dir().ok_or("请设置 HOME。")?;
@@ -55,14 +55,14 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
             return Err("S3 配置参数无效。");
         }
         let get = |k: &str| opts.get(k).map_or("", |v| v[0]);
-        let e = macaron_core::s3::Endpoint::new(
+        let e = macaron_runtime::s3::Endpoint::new(
             get("bucket"),
             get("region"),
             get("endpoint"),
             get("prefix"),
         )?;
         anchor = e.anchor(&home);
-        endpoint = Some(macaron_core::remote::Endpoint::S3(e));
+        endpoint = Some(macaron_runtime::remote::Endpoint::S3(e));
         Some(anchor.as_path())
     } else if git {
         if opts.get("confirm").is_some_and(|v| v.len() != 1)
@@ -81,12 +81,12 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
         {
             return Err("Git 配置参数无效。");
         }
-        let e = macaron_core::git::Endpoint::new(
+        let e = macaron_runtime::git::Endpoint::new(
             opts["repository"][0],
             opts.get("branch").map_or("", |v| v[0]),
         )?;
         anchor = e.anchor(&home);
-        endpoint = Some(macaron_core::remote::Endpoint::Git(e));
+        endpoint = Some(macaron_runtime::remote::Endpoint::Git(e));
         Some(anchor.as_path())
     } else if output
         && opts
@@ -109,9 +109,10 @@ pub fn configure(req: crate::in_process::Request) -> Result<Report, &'static str
         Some(Path::new(opts["path"][0]))
     };
     let answer = opts.get("confirm").map(|v| v[0]);
-    let warning = macaron_core::setup::STORAGE_WARNING;
+    let warning = macaron_runtime::setup::STORAGE_WARNING;
     let mut preview = setup::Preview {
         remote: endpoint,
+        vault: req.vault,
         ..Default::default()
     };
     let outcome = match target {

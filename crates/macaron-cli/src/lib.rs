@@ -16,3 +16,8 @@ mod history;
 pub mod portable;
 #[cfg(any(unix, windows))]
 pub mod sources;
+
+mod dispatch;
+pub use dispatch::dispatch;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod setup;

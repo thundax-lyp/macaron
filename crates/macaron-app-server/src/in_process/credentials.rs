@@ -1,5 +1,5 @@
 //! The browser handoff is provided by the local launcher. Only the service applies the result.
-use macaron_core::credential::{Maintenance, Result, System, Target};
+use macaron_runtime::credential::{Maintenance, Result, Target, BLOCKED};
 pub fn manage(
     req: &crate::in_process::Request<'_>,
     exchange: impl FnOnce(&str, &str, bool) -> Result<Vec<u8>>,
@@ -10,7 +10,7 @@ pub fn manage(
         .get("storage")
         .filter(|v| v == &&["git"])
         .and_then(|_| {
-            macaron_core::git::Endpoint::new(
+            macaron_runtime::git::Endpoint::new(
                 req.options["repository"][0],
                 req.options.get("branch").map_or("", |v| v[0]),
             )
@@ -18,7 +18,7 @@ pub fn manage(
         });
     let get = |k: &str| req.options.get(k).map_or("", |v| v[0]);
     let s3 = if get("storage") == "s3" {
-        macaron_core::s3::Endpoint::new(
+        macaron_runtime::s3::Endpoint::new(
             get("bucket"),
             get("region"),
             get("endpoint"),
@@ -36,9 +36,9 @@ pub fn manage(
     };
     let task = Maintenance {
         target: &target,
-        vault: &System,
+        vault: req.vault.as_deref().ok_or(BLOCKED)?,
         verify: (endpoint.is_some() || s3.is_some())
-            .then_some(&check as macaron_core::credential::Verify),
+            .then_some(&check as macaron_runtime::credential::Verify),
     };
 
     operate(task, exchange)

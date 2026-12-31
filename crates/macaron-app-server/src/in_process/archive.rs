@@ -3,14 +3,13 @@
 mod listing;
 use crate::in_process::{history, Request};
 #[cfg(windows)]
-use macaron_core::local::ntfs;
-use macaron_core::local::{try_directory_lock, LockMode};
-use macaron_core::{
+use macaron_runtime::local::ntfs;
+use macaron_runtime::local::{try_directory_lock, LockMode};
+use macaron_runtime::{
     assets::{Kind, Position, ReadFailure, Uploads},
     backup, capture,
     identity::Device,
     local::Local,
-    provider::{Client, StdioServer, Transport},
     reader,
     repository::published::Published,
     storage,
@@ -24,27 +23,6 @@ use std::{
 };
 use uuid::Uuid;
 
-struct Restricted<'a>(StdioServer, &'a [&'a str]);
-impl Transport for Restricted<'_> {
-    fn local_capture(&self) -> bool {
-        true
-    }
-    fn send(&mut self, v: Value) -> io::Result<()> {
-        if v["params"]
-            .get("threadId")
-            .is_some_and(|id| !id.as_str().is_some_and(|s| self.1.contains(&s)))
-        {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        self.0.send(v)
-    }
-    fn receive(&mut self) -> io::Result<Value> {
-        self.0.receive()
-    }
-    fn close(&mut self) {
-        self.0.close()
-    }
-}
 struct NoFiles;
 impl Uploads for NoFiles {
     fn authorized(&self, _: &Position, _: &str) -> bool {
@@ -55,7 +33,7 @@ impl Uploads for NoFiles {
     }
 }
 
-pub(crate) use macaron_core::local::private_path as private;
+pub(crate) use macaron_runtime::local::private_path as private;
 #[cfg(windows)]
 fn empty(path: &Path, _: u32) -> Option<bool> {
     let mut empty = true;
@@ -80,7 +58,7 @@ fn empty(path: &Path, uid: u32) -> Option<bool> {
     }
     Some(empty)
 }
-pub(crate) use macaron_core::setup::comparison_key as key;
+pub(crate) use macaron_runtime::setup::comparison_key as key;
 fn ids(list: &Value) -> Option<Vec<&str>> {
     let mut out = vec![];
     for v in list.as_array()? {
@@ -157,10 +135,11 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
         .map(|v| v.split_once('='))
         .collect::<Option<Vec<_>>>()?;
     if let Some(action) = req.options.get("offline-read") {
-        return macaron_core::query::offline::manage(home, sync, action[0], &answers);
+        return macaron_runtime::query::offline::manage(home, sync, action[0], &answers);
     }
     let source = crate::in_process::codex_home(home);
     let selection = backup::formal::Selection {
+        vault: req.vault.clone(),
         home,
         source: &source,
         key,
@@ -174,7 +153,7 @@ fn configured(req: &Request, home: &Path) -> Option<Value> {
             .map(Vec::as_slice)
             .unwrap_or_default(),
         || {
-            let (actual, client) = crate::in_process::projects::connect()?;
+            let (actual, client) = crate::in_process::projects::connect(req)?;
             (actual == source).then_some(client)
         },
         &answers,
@@ -192,7 +171,7 @@ mod render;
 use render::*;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod preview;
-pub use macaron_core::review::{Decision, Notice};
+pub use macaron_runtime::review::{Decision, Notice};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use preview::preview;
 mod legacy;
@@ -252,7 +231,7 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
             .map(|(&(sync, from), &to)| (sync, from, to))
             .collect();
         let map = pairs.as_slice();
-        let local = macaron_core::restore::configured_root(&home)?;
+        let local = macaron_runtime::restore::configured_root(&home)?;
         if !req.options.contains_key("thread") {
             if ["from"]
                 .iter()
@@ -266,7 +245,8 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let group = ids.len() > 1 || map.iter().any(|m| m.0 != map[0].0);
-            return macaron_core::restore::ProjectRestore {
+            return macaron_runtime::restore::ProjectRestore {
+                vault: req.vault.clone(),
                 source_scope: None,
                 home: &home,
                 host: &host,
@@ -284,22 +264,27 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
                 req.options.contains_key("dry-run"),
                 req.options.contains_key("include-archived"),
                 || {
-                    let (path, server) = crate::in_process::projects::host()?;
+                    let path = crate::in_process::projects::host()?;
                     if path != host {
                         return None;
                     }
-                    macaron_core::provider::Client::connect_restore(server).ok()
+                    crate::in_process::projects::launch(
+                        req,
+                        &path,
+                        macaron_core::provider::Access::Restore,
+                    )
                 },
             );
         }
         let snapshot = req.options.get("snapshot")?[0];
         let thread = req.options.get("thread")?[0];
-        macaron_core::restore::Restore {
+        macaron_runtime::restore::Restore {
             from_default: root.is_none(),
             home: &home,
             host: &host,
             map,
-            replica: macaron_core::restore::Replica {
+            replica: macaron_runtime::restore::Replica {
+                vault: req.vault.clone(),
                 root: root.as_deref().unwrap_or(&local),
                 snapshot,
                 thread,
@@ -310,11 +295,15 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
             req.options.contains_key("dry-run"),
             req.options.contains_key("include-archived"),
             || {
-                let (path, server) = crate::in_process::projects::host()?;
+                let path = crate::in_process::projects::host()?;
                 if path != host {
                     return None;
                 }
-                macaron_core::provider::Client::connect_restore(server).ok()
+                crate::in_process::projects::launch(
+                    req,
+                    &path,
+                    macaron_core::provider::Access::Restore,
+                )
             },
         )
     };

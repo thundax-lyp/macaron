@@ -1,5 +1,5 @@
 use crate::in_process::Request;
-use macaron_core::{
+use macaron_runtime::{
     local::{try_directory_lock, LockMode},
     sync::sources::{self, Changes},
 };
@@ -25,7 +25,8 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             .collect::<Option<Vec<_>>>()
             .ok_or("确认无效。")?;
         let source = crate::in_process::codex_home(&home);
-        let mut r = macaron_core::sync::Sync {
+        let mut r = macaron_runtime::sync::Sync {
+            vault: req.vault.clone(),
             home: &home,
             source: &source,
             project,
@@ -38,16 +39,20 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             opts.get("project").and_then(|v| v.get(1)).copied(),
             &answers,
             |write| {
-                let (path, server) = crate::in_process::projects::host()?;
+                let path = crate::in_process::projects::host()?;
                 if path != source {
                     return None;
                 }
-                use macaron_core::provider::Client;
-                if write {
-                    Client::connect_restore(server).ok()
-                } else {
-                    Client::connect_capture(server).ok()
-                }
+                use macaron_core::provider::Access;
+                super::projects::launch(
+                    req,
+                    &path,
+                    if write {
+                        Access::Restore
+                    } else {
+                        Access::Capture
+                    },
+                )
             },
         )
         .ok_or("未核实首次同步，请检查授权、来源和本机状态，结果未知时先查批次。")?;
@@ -79,7 +84,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 opts.get("from").map(Vec::as_slice),
                 opts.get("limit").map_or(20, |v| v[0].parse().unwrap_or(0)),
                 opts.get("cursor").map(|v| v[0]),
-                || crate::in_process::projects::connect().map(|(_, c)| c),
+                || crate::in_process::projects::connect(req).map(|(_, c)| c),
             )
         }
         "sync" if dry => sources::preview(
@@ -87,7 +92,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             &crate::in_process::codex_home(&home),
             opts.get("project").map(Vec::as_slice),
             opts.get("from").map(Vec::as_slice),
-            || crate::in_process::projects::connect().map(|(_, c)| c),
+            || crate::in_process::projects::connect(req).map(|(_, c)| c),
         ),
 
         "device list" => {

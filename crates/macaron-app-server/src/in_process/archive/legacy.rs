@@ -20,7 +20,7 @@ pub fn legacy_summary(home: &Path, source: &Path) -> Option<Value> {
     private(target, owner, true)?;
     private(&identity, owner, true)?;
     for (a, b) in [(source, target), (source, &dir), (&dir, target)] {
-        if !source.is_absolute() || macaron_core::local::overlap(a, b) {
+        if !source.is_absolute() || macaron_runtime::local::overlap(a, b) {
             return None;
         }
     }

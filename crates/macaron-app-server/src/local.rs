@@ -3,9 +3,9 @@ use crate::{
     parent::Parent,
     session::{Operation, Request, Scope, Session},
 };
-use macaron_core::local::{try_directory_lock, LockMode};
-use macaron_core::{
-    provider::{Client, StdioServer},
+use macaron_runtime::local::{try_directory_lock, LockMode};
+use macaron_runtime::{
+    provider::{Access as NativeAccess, Session as NativeSession},
     setup::{self, Outcome},
 };
 use serde::Deserialize;
@@ -17,16 +17,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use macaron_core::local::private_path as private;
-pub(crate) use macaron_core::setup::comparison_key as key;
+pub(crate) use macaron_runtime::local::private_path as private;
+pub(crate) use macaron_runtime::setup::comparison_key as key;
 
 pub struct Local {
+    pub host: crate::in_process::Host,
     pub home: PathBuf,
     pub source: PathBuf,
     pub program: PathBuf,
     pub target: PathBuf,
 }
-use macaron_core::config::recent::StatusGrant;
+use macaron_runtime::config::recent::StatusGrant;
 pub struct Server {
     status: Option<(StatusGrant, Instant)>,
     listener: TcpListener,
@@ -208,15 +209,15 @@ impl Server {
 }
 type ResultOf<T> = Result<T, &'static str>;
 impl Local {
-    fn client(&self) -> ResultOf<Client<StdioServer>> {
-        private(&self.source, macaron_core::local::effective_uid(), true).ok_or(INVALID)?;
+    fn client(&self) -> ResultOf<NativeSession> {
+        private(&self.source, macaron_runtime::local::effective_uid(), true).ok_or(INVALID)?;
         if !self.program.is_absolute() {
             return Err(INVALID);
         }
-        Client::connect_capture(
-            StdioServer::spawn(&self.program, &self.source).map_err(|_| INVALID)?,
-        )
-        .map_err(|_| INVALID)
+        (self.host.connect)(&self.program, &self.source, NativeAccess::Capture)
+            .ok()
+            .flatten()
+            .ok_or(INVALID)
     }
     fn apply(&self, plan: &Plan, answer: Option<&str>) -> ResultOf<Outcome> {
         match plan {
@@ -257,7 +258,7 @@ impl Local {
                 use crate::in_process::doctor::{report, trusted_report, Service, Storage};
                 let path = Some(self.home.as_path());
                 return Ok(if probe {
-                    trusted_report(path, &self.program)
+                    trusted_report(self.host.diagnose, path, &self.program)
                 } else {
                     report(path, Service::Unprobed, Storage::Unconfigured)
                 });
@@ -275,7 +276,7 @@ impl Local {
                 return Ok(json!({"items":items,"nextCursor":page.next}));
             }
             Call::Capacity {} => {
-                return macaron_core::setup::capacity(&self.home, &self.source, &self.target)
+                return macaron_runtime::setup::capacity(&self.home, &self.source, &self.target)
                     .ok_or(INVALID)
             }
             Call::Preview {} => Plan::Save,
@@ -318,7 +319,7 @@ impl Local {
             Outcome::Candidate(core) => {
                 let value = match &plan {
                     Plan::Save => {
-                        json!({"confirmation":ticket,"target":self.target,"redaction":"mask","question":format!("{}确认初始化空目录并保存身份？", macaron_core::setup::STORAGE_WARNING),"options":["save","cancel"]})
+                        json!({"confirmation":ticket,"target":self.target,"redaction":"mask","question":format!("{}确认初始化空目录并保存身份？", macaron_runtime::setup::STORAGE_WARNING),"options":["save","cancel"]})
                     }
                     Plan::Bind(project, root) => {
                         json!({"confirmation":ticket,"target":self.target,"project":project,"root":root,"question":"确认绑定为默认遮盖备份范围？不授权采集。","options":["bind","cancel"]})

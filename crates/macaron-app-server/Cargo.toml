@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 macaron-core = { path = "../macaron-core" }
+macaron-runtime = { path = "../macaron-runtime" }
 chrono = "0.4.46"
 uuid = { version = "1", features = ["v4"] }
 getrandom = "0.4"
@@ -15,3 +16,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+macaron-adapters = { path = "../macaron-adapters" }

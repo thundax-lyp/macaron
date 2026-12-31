@@ -44,6 +44,7 @@ const gitCases = new Set([
 ]);
 const browserCases = new Set(['chromium', 's3_handoff']);
 function group(name) {
+    name = name.replace(/^storage::/, '');
     if (gitCases.has(name) || name.startsWith('git::')) return 'git';
     if (name === 's3_handoff' || name.startsWith('s3::')) return 's3';
     return 'local';
@@ -78,14 +79,21 @@ function execute(name, artifact) {
     const needs = [];
     if (browserCases.has(name)) needs.push('MACARON_HEADLESS_SHELL');
     else if (
-        !['macaron_core', 'parent', 'credential_handoff'].includes(target) &&
+        ![
+            'macaron_core',
+            'macaron_runtime',
+            'macaron_adapters',
+            'parent',
+            'credential_handoff',
+        ].includes(target) &&
         name !== 'git::setup_rechecks_before_writing' &&
         name !== searchBoundary &&
         name !== linuxOnly &&
         name !== 'publication::reopen'
     )
         needs.push('LA03_CODEX');
-    if (group(name) === 's3' && name !== 's3::tests::namespace') needs.push('MACARON_RUSTFS');
+    if (group(name) === 's3' && name !== 'storage::s3::tests::namespace')
+        needs.push('MACARON_RUSTFS');
     const missing = needs.filter((k) => !available(k));
     if (missing.length) return report(name, 'blocked', '缺少可用的绝对路径 ' + missing.join(', '));
     const start = Date.now();
@@ -129,13 +137,13 @@ function runExtended() {
     // The local Rust gate has already built this debug target. Keep exact-result checks.
     if (args.length === 1 && args[0] === '--precommit') {
         const target = cargo(
-            ['test', '-p', 'macaron-core', '--test', 'backup', '--no-run'],
+            ['test', '-p', 'macaron-runtime', '--test', 'backup', '--no-run'],
             [],
         ).find((a) => a.profile.test && a.target.name === 'backup');
-        if (!target) throw Error('未找到 Core backup 测试程序');
+        if (!target) throw Error('未找到 Runtime backup 测试程序');
         return execute(searchBoundary, target);
     }
-    const cli = cargo(['build', '-p', 'macaron-cli', '--bin', 'macaron']).find(
+    const cli = cargo(['build', '-p', 'macaron', '--bin', 'macaron']).find(
         (a) => a.target.name === 'macaron',
     );
     env.LA12_CLI = cli.executable;

@@ -1,5 +1,5 @@
 use crate::in_process::Request;
-use macaron_core::{capture::Gap, setup};
+use macaron_runtime::{capture::Gap, setup};
 use serde_json::Value;
 pub fn preview(req: &Request) -> Result<(Value, &'static str), &'static str> {
     const INVALID: &str = "请指定一个已绑定的 --project <sync-id>，仅支持本机默认遮盖预览。";
@@ -13,7 +13,7 @@ pub fn preview(req: &Request) -> Result<(Value, &'static str), &'static str> {
     }
     let sync = req.options.get("project").ok_or(INVALID)?[0];
     let home = crate::in_process::home_dir().ok_or(INVALID)?;
-    let (source, client) = crate::in_process::projects::connect()
+    let (source, client) = crate::in_process::projects::connect(req)
         .ok_or("无法连接本机 Codex，请检查来源和实验接口。")?;
     let (observed, gap) = match setup::preview(&home, &source, super::key, sync, &client) {
         Ok(data) => (

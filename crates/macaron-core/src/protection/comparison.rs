@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 // HMAC-SHA256 with a fixed 32-byte key. A public hash (even salted) would
 // let a reader test guesses for a short masked value offline.
-pub(crate) fn tag(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+pub fn tag(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
     let pad = |byte| {
         let mut block = [byte; 64];
         for (slot, k) in block.iter_mut().zip(key) {

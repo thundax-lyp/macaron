@@ -1,13 +1,7 @@
 //! Published single-thread packages and legacy text-only contexts.
 use crate::in_process::{archive::private, projects, Request};
-use macaron_core::restore::single::{oversized, PACKAGE_LIMIT as LIMIT};
-use macaron_core::{
-    contracts::{NativeThreadId, Provider},
-    objects::ObjectRef,
-    portable::Context,
-    provider::Client,
-    risk,
-};
+use macaron_runtime::restore::single::{oversized, PACKAGE_LIMIT as LIMIT};
+use macaron_runtime::{contracts::NativeThreadId, objects::ObjectRef, portable::Context, risk};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -21,7 +15,7 @@ fn digest(bytes: &[u8]) -> String {
         .concat()
 }
 fn create(path: &Path, uid: u32) -> Option<File> {
-    let f = macaron_core::local::create_file(path).ok()?;
+    let f = macaron_runtime::local::create_file(path).ok()?;
     private(path, uid, false)?;
     Some(f)
 }
@@ -35,7 +29,7 @@ fn publish(
     bytes: &[u8],
     write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    use macaron_core::local;
+    use macaron_runtime::local;
     use std::io::{Error, ErrorKind};
     let stage = path.with_file_name(format!(".macaron-{}", uuid::Uuid::new_v4()));
     let mut file = local::create_file(&stage)?;
@@ -58,7 +52,7 @@ fn export_package(path: &Path, uid: u32, bytes: &[u8]) -> Result<(), Value> {
     publish(path, uid, bytes, |file, raw| file.write_all(raw)).map_err(export_error)
 }
 fn export_error(e: std::io::Error) -> Value {
-    let reason = if macaron_core::local::full(&e) {
+    let reason = if macaron_runtime::local::full(&e) {
         "独立包 --output 目标卷空间不足或触及文件系统限制，可用额度未知，请释放空间或缩小范围后重试。"
     } else {
         "独立包不可用，请检查 --output 目录权限、文件完整性和同名文件。"
@@ -101,13 +95,13 @@ fn reservation_requires_both_directory_syncs() {
     }
 }
 
-fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
+fn restore(req: &Request, ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     let dir = crate::in_process::home_dir()?.join(".macaron-imports");
     if crate::in_process::external_source(dir.join(key).to_str()?) != Some(true) {
         return None;
     }
     if !dir.try_exists().ok()? {
-        macaron_core::local::create_dir(&dir).ok()?;
+        macaron_runtime::local::create_dir(&dir).ok()?;
     }
     private(&dir, uid, true)?;
     let receipt = dir.join(key);
@@ -117,11 +111,11 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
             None,
         )
     } else {
-        let (path, server) = projects::host()?;
-        if !macaron_core::local::same_root(&path.canonicalize().ok()?, home) {
+        let path = projects::host()?;
+        if !macaron_runtime::local::same_root(&path.canonicalize().ok()?, home) {
             return None;
         }
-        let mut client = Client::connect_restore(server).ok()?;
+        let mut client = projects::launch(req, &path, macaron_core::provider::Access::Restore)?;
         // An empty reservation after an ambiguous write blocks automatic replay.
         let f = create(&receipt, uid)?;
         f.sync_all().ok()?;
@@ -136,7 +130,7 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
         (id, Some(f))
     };
     uuid::Uuid::parse_str(&id.0).ok()?;
-    let (_, fresh) = projects::connect()?;
+    let (_, fresh) = projects::connect(req)?;
     fresh.read(&id).ok()?;
     if let Some(f) = pending {
         save(f, id.0.as_bytes())?;
@@ -144,7 +138,7 @@ fn restore(ctx: &Context, home: &Path, key: &str, uid: u32) -> Option<String> {
     Some(id.0)
 }
 fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<(Value, u8)> {
-    use macaron_core::restore::{single, Replica, Restore};
+    use macaron_runtime::restore::{single, Replica, Restore};
     let opts = &req.options;
     let get = |k: &str| opts.get(k)?.first().copied();
     let export = req.command == "backup";
@@ -212,6 +206,7 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
                 home: &home,
                 host: &host,
                 replica: Replica {
+                    vault: req.vault.clone(),
                     root: path,
                     snapshot: data["snapshotId"].as_str()?,
                     thread: data["threadId"].as_str()?,
@@ -223,11 +218,11 @@ fn single(req: &Request, path: &Path, uid: u32, raw: Option<Vec<u8>>) -> Option<
                     .collect::<Vec<_>>(),
             }
             .import(&pack, answer, dry, || {
-                let (p, server) = projects::host()?;
+                let p = projects::host()?;
                 if p != host {
                     return None;
                 }
-                Client::connect_restore(server).ok()
+                projects::launch(req, &p, macaron_core::provider::Access::Restore)
             })?
         }
     };
@@ -246,7 +241,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
     if !path.is_absolute() {
         return None;
     }
-    let uid = macaron_core::local::effective_uid();
+    let uid = macaron_runtime::local::effective_uid();
     private(path.parent()?, uid, true)?;
     let raw = if export { None } else { Some(read(path, uid)?) };
     if export && opts.contains_key("snapshot")
@@ -271,7 +266,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
         }
         let id = NativeThreadId(get("thread")?.into());
         uuid::Uuid::parse_str(&id.0).ok()?;
-        let (home, client) = projects::connect()?;
+        let (home, client) = projects::connect(&req)?;
         (Context::capture(&client.read(&id).ok()?["thread"])?, home)
     } else {
         (
@@ -320,7 +315,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
             return Some((error, 1));
         }
     } else {
-        data["threadId"] = json!(restore(&ctx, &home, &key, uid)?);
+        data["threadId"] = json!(restore(&req, &ctx, &home, &key, uid)?);
         data["state"] = json!("contextPrepared");
     }
     Some((json!({"data":data}), 0))
@@ -329,7 +324,7 @@ pub fn execute(req: Request) -> Option<(Value, u8)> {
 #[test]
 #[cfg(unix)]
 fn quota_package() {
-    use macaron_core::local;
+    use macaron_runtime::local;
     use std::{fs, io::ErrorKind};
     let dir = std::env::temp_dir()
         .canonicalize()

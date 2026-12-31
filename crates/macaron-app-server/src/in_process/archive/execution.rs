@@ -28,7 +28,7 @@ pub(super) fn execute(
         }
     }
     let home = crate::in_process::home_dir()?;
-    let owner = macaron_core::local::effective_uid();
+    let owner = macaron_runtime::local::effective_uid();
     private(&home, owner, true)?;
     let dir = home.join(".macaron");
     let path = dir.join("local.json");
@@ -62,13 +62,14 @@ pub(super) fn execute(
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if !publish && dir.join("setup.json").symlink_metadata().is_ok() {
         if req.command == "thread search" && !req.options.contains_key("snapshot") {
-            return macaron_core::query::offline::search(&dir, None, &history::query(req));
+            return macaron_runtime::query::offline::search(&dir, None, &history::query(req));
         }
         if req.command != "snapshot list" && !req.options.contains_key("snapshot") {
             return None;
         }
         if let Some(root) = req.options.get("replica") {
-            let source = macaron_core::restore::Replica {
+            let source = macaron_runtime::restore::Replica {
+                vault: req.vault.clone(),
                 root: Path::new(root[0]),
                 snapshot: req.options.get("snapshot")?[0],
                 thread: req.positional[0],
@@ -88,13 +89,13 @@ pub(super) fn execute(
             return Some(value);
         }
         if !list {
-            return macaron_core::query::offline::fixed(
+            return macaron_runtime::query::offline::fixed(
                 &dir,
                 &history::query(req),
                 |view, c, device, epoch| render(req, view, c, device, Some(epoch)),
             );
         }
-        return macaron_core::query::offline::read_project(
+        return macaron_runtime::query::offline::read_project(
             &dir,
             req.options.get("project").map(|p| p[0]),
             |view, c, device, epoch| {
@@ -143,7 +144,7 @@ pub(super) fn execute(
     }
     let root = Path::new(target);
     let state = dir.join("identity");
-    let separate = |a: &Path, b: &Path| !macaron_core::local::overlap(a, b);
+    let separate = |a: &Path, b: &Path| !macaron_runtime::local::overlap(a, b);
     if !separate(root, &dir) {
         return None;
     }
@@ -159,8 +160,11 @@ pub(super) fn execute(
     let current =
         || private(&path, owner, false).is_some() && fs::read(&path).ok().as_ref() == Some(&raw);
     let collect = || {
-        let server = crate::in_process::projects::launch(&source)?;
-        let client = Client::connect_capture(Restricted(server, &threads)).ok()?;
+        let client = crate::in_process::projects::launch(
+            req,
+            &source,
+            macaron_core::provider::Access::Restricted(&threads),
+        )?;
         let capture = match client.capture(&[capture::Scope {
             project,
             known: &threads,
@@ -237,7 +241,7 @@ pub(super) fn execute(
         new,
         &json!([scope.device, dataset, target, sync, project]),
     )?;
-    let expected = match macaron_core::repository::versions(&store, &scope) {
+    let expected = match macaron_runtime::repository::versions(&store, &scope) {
         Ok(v) => Some(v.len() as u64),
         Err(backup::Error::Storage(storage::Error::Missing)) => None,
         _ => return None,
@@ -296,11 +300,11 @@ pub(super) fn execute(
             if !current() {
                 return None;
             }
-            let grant = macaron_core::repository::locate(&store, &scope, v, t).ok()?;
+            let grant = macaron_runtime::repository::locate(&store, &scope, v, t).ok()?;
             let reader::Pin::Receipt(pin) = grant.pin else {
                 return None;
             };
-            let copy = macaron_core::redaction::reopen(&store, &pin, &grant.source).ok()?;
+            let copy = macaron_runtime::redaction::reopen(&store, &pin, &grant.source).ok()?;
             let count = copy.masked_count();
             total = total.checked_add(count)?;
             results.push(json!({"threadId":t,"projectId":sync,"success":true,"published":true,
