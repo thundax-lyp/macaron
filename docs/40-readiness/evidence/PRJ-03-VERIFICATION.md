@@ -76,6 +76,23 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 [需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-02) · [分册状态](../READINESS-PROJECT.md#prj-03-02)
 
+### 逐会话核验来源和部分成功重试
+
+第二轮静态自审在 182be81ca334e192b5343e2446520e058ace3495 核实上一轮三项修复，另指出单项目来源和单个待接收成员两个限制。沿用下节 #153 基线、TEST-24 与 TEST-17 的隔离环境及入口。返修 crates 树 97fcd2831cb6156a78637cf47f143e487985f551。相对主线累计生产 +549/−10，测试 +491，合计新增 1,040 行。相对原估算生产多 119 行、测试多 71 行，已核定按必要场景补测。
+
+[移动接收](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) 按逻辑 ID 从同一授权设备目录定位唯一来源，[写前复核](../../../crates/macaron-runtime/src/sync/sources/first/revalidation.rs) 重新读取归属和版本。多个会话分别保留各自的交接许可和回执，不增加通用批量入口。未改变单项目和选主规则。
+
+[专项样本](../../../crates/macaron/tests/sync/initial/movement.rs) 先在 crates 执行 `cargo test -p macaron --test projects -- --ignored moved_append_two moved_append_partial moved_append_unrelated`，3 例均失败、178 过滤，退出 101。初次修改缺分号，格式检查和编译失败，零测试。修正后按下节 moved_append 过滤条件运行两次，均为 13 通过、0 失败、168 过滤，退出 0。最终一次增加逐条回执与旧许可拒绝断言，耗时 41.29 秒。
+
+| 场景 | 预期 | 实测与独立读回 |
+| --- | --- | --- |
+| moved_append_unrelated_project | 对端额外发布无关项目仍能接收 T | RPC 读回无关会话在独立项目。T 交接到新项目，核对逻辑 ID、两轮摘要、目标、重复同步及续聊后 READBACK 模型请求，新增按序各一次。 |
+| moved_append_two | 同批移动 T、U，对端分别续写，两项独立交接 | 两份新建记录、两个不同的后继。按目标反查 ready 的原 ID、新项目、两轮摘要和 handed 文件。两次 RPC 读回均为新归属零轮，模型请求末三项依次为 SCOPE_TEST、各自新增、PROBE，各自新增只出现一次。续聊前后重试均复用两目标。 |
+| moved_append_partial | 容量只够 T，重试仅补 U | 在测试配置中将 reserve 设为 998000，U 使用长消息。确认退出 1，T 已完成且项目可读，U 未获目标。恢复预算后旧许可拒绝，新预览保留 T，确认仅补 U，前次回执逐字节未变。随后执行与双成员相同的读回。 |
+| 两项交接结果未知 | 缺少完成证据不再次注入 | 上述两个多成员样本分别移走其中一项的 ready 和 handed，重新预览退出 1 且没有确认，重交原许可也退出 1，全部剩余交接文件未变。仅操作合成 Macaron 回执。 |
+
+关联回归沿用固定二进制与三个过滤条件，CLI 前后 SHA-256 均为 e5f6a425a5698c332ce4ad1c2a31c0e0c3a3dfce75e319828d0e81c808433ae5，41 通过、0 失败、140 过滤，140.29 秒，退出 0。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均退出 0。默认回归 302 通过、0 失败、195 忽略，8 个目标零执行，另有 precommit 专项 1 通过。未开展正式验收。
+
 ### 整合 #153 后的移动与续聊复验
 
 自审退回 207946a8648e700feb7dab372f485054acbb102b。合入 main 122e4e90ecfb910a384a86881b1fbe0f20f36fb5 后，沿用下节 TEST-24、TEST-17 的 macOS 隔离环境、入口及官方宿主。被测 crates 树 9a6bb0b69f333ad17e876b6e94405cdb416fb836。相对 #153 生产 +483/−9，测试 +363，合计新增 846 行。生产超过原估算 53 行，在已核定调整内。#153 修改查询入口，复核两个分册后重计 268 项中已有实测 227 项，待补证 37 项。

@@ -27,9 +27,6 @@ impl Sync<'_> {
             local
         };
         let remote = branch(&store, policy, peer)?;
-        let [foreign] = remote.projects.as_slice() else {
-            return Some(None);
-        };
         if !policy.current(platform, &dir)
             || !policy.participates(peer)
             || !remote.pending_moves.is_empty()
@@ -38,11 +35,7 @@ impl Sync<'_> {
         {
             return None;
         }
-        let incoming = archived(&store, policy, peer, foreign)?;
-        if incoming.1.skipped != 0 || incoming.1.project.archived == Some(true) {
-            return None;
-        }
-        let mut found = None;
+        let mut plans = BTreeMap::new();
         let client = connect(false)?;
         for [from, to] in [ids, [ids[1], ids[0]]] {
             let Some(old) = local.projects.iter().find(|c| c.sync_id == from) else {
@@ -77,9 +70,9 @@ impl Sync<'_> {
             )?;
             for member in &previous.1.members {
                 let id = member.thread.as_str();
-                if !incoming.1.members.iter().any(|m| m.thread == id) {
+                let Some(source_id) = remote.owners.get(id) else {
                     continue;
-                }
+                };
                 let owner = local.owners.get(id)?.as_str();
                 if let Some(current) = &published {
                     if owner != to {
@@ -117,7 +110,10 @@ impl Sync<'_> {
                     h.archived = Some(false);
                     dest.threads.push(h);
                 }
-                if remote.owners.get(id).map(String::as_str) != Some(foreign.sync_id.as_str())
+                let foreign = remote.projects.iter().find(|c| c.sync_id == *source_id)?;
+                let incoming = archived(&store, policy, peer, foreign)?;
+                if incoming.1.skipped != 0
+                    || incoming.1.project.archived == Some(true)
                     || row[2] != json!(previous.0)
                 {
                     return None;
@@ -135,60 +131,123 @@ impl Sync<'_> {
                     continue;
                 }
                 inc.prune_retired(&client, &mut src)?;
-                if found.is_some() || inc.recovery || inc.consumed.is_some() {
+                if plans.contains_key(id) || inc.recovery || inc.consumed.is_some() {
                     return None;
                 }
-                found = Some((id.to_owned(), inc, original.clone(), binding.clone()));
+                let pin = json!([local.receipts.last()?, inc.row, inc.stamp]);
+                // Only this member is needed again for post-handoff tail
+                // verification. Keep the sealed version for whole-tip rechecks.
+                let mut incoming = incoming;
+                incoming.1.members.retain(|m| m.thread == id);
+                let check = Check {
+                    moved_from: Some(original.clone()),
+                    group: None,
+                    deferred: BTreeSet::new(),
+                    increments: BTreeMap::from([(id.to_owned(), inc)]),
+                    policy: policy.clone(),
+                    binding: binding.clone(),
+                    source: self.source,
+                    peer: Some(incoming),
+                    tip: foreign.versions.last().cloned(),
+                    returned: BTreeMap::new(),
+                    recover: None,
+                    images: ReusedImages::new(),
+                    prepared: BTreeMap::new(),
+                    field_targets: BTreeMap::new(),
+                    named: BTreeMap::new(),
+                    pin,
+                };
+
+                plans.insert(id.to_owned(), check);
             }
         }
-        let Some((id, inc, original, binding)) = found else {
-            return Some(None);
-        };
         drop(client);
-        let [target] = original["project"]["roots"].as_array()?.as_slice() else {
+        if plans.is_empty() {
+            return Some(None);
+        }
+        let mut run = |id: &str, check: &Check, answer: &[(&str, &str)]| -> Option<Value> {
+            let (version, snapshot) = check.peer.as_ref()?;
+            let [target] = check.moved_from.as_ref()?["project"]["roots"]
+                .as_array()?
+                .as_slice()
+            else {
+                return None;
+            };
+            let [source] = snapshot.project.roots.as_ref()?.as_slice() else {
+                return None;
+            };
+            let item = restore::Restore {
+                home: self.home,
+                host: self.source,
+                from_default: true,
+                map: &[(&snapshot.sync_id, Some(source), target.as_str()?)],
+                replica: restore::Replica {
+                    root,
+                    thread: id,
+                    snapshot: &version.snapshot,
+                    connection: self.connection.clone(),
+                },
+            };
+            item.receive_moved(platform, &dir, check, answer, || connect(true))
+        };
+        if plans.len() == 1 {
+            let (id, check) = plans.first_key_value()?;
+            return run(id, check, answers).map(Some);
+        }
+        // Bind a single confirmation to all current per-thread permits. A sealed
+        // success is read back only. Unknown outcomes never acquire a new permit.
+        let mut previews = plans
+            .iter()
+            .map(|(id, c)| run(id, c, &[]))
+            .collect::<Option<Vec<_>>>()?;
+        let pending = previews.iter().any(|p| p["confirmations"].is_array());
+        let mut confirmation = None;
+        if pending {
+            let key = format!(
+                "{:x}",
+                Sha256::digest(bytes(&("move-set", peer, ids)).ok()?)
+            );
+            let token = format!(
+                "{:x}",
+                Sha256::digest(bytes(&(restore::epoch(platform, &dir, &key)?, &previews)).ok()?)
+            );
+            if answers.is_empty() {
+                confirmation = Some(
+                    json!([{"id":token,"subject":"restoreProjects","question":"确认逐项交接已核实的移动续写？已完成项只读复核，部分失败后可重试。","options":[{"value":"restore","label":"确认恢复"},{"value":"cancel","label":"取消"}]}]),
+                );
+            } else {
+                if answers == [(token.as_str(), "cancel")] {
+                    restore::advance(platform, &dir, &key)?;
+                    return Some(Some(pause("cancelled")));
+                }
+                if answers != [(token.as_str(), "restore")] {
+                    return None;
+                }
+                restore::advance(platform, &dir, &key)?;
+                for ((id, c), preview) in plans.iter().zip(&mut previews) {
+                    if let Some(permit) = preview["confirmations"][0]["id"].as_str() {
+                        *preview = run(id, c, &[(permit, "restore")]).unwrap_or_else(|| {
+                            json!({"success":false,"results":[{"threadId":id,"prepared":false,"decision":"paused"}]})
+                        });
+                        if let Some(error) = preview.get("error").cloned() {
+                            preview["results"][0]["error"] = error;
+                        }
+                    }
+                }
+            }
+        } else if !answers.is_empty() {
             return None;
-        };
-        let [source] = incoming.1.project.roots.as_ref()?.as_slice() else {
-            return None;
-        };
-        let snap = incoming.0.snapshot.clone();
-        let source = source.clone();
-        let item = restore::Restore {
-            home: self.home,
-            host: self.source,
-            from_default: true,
-            map: &[(&foreign.sync_id, Some(&source), target.as_str()?)],
-            replica: restore::Replica {
-                root,
-                thread: &id,
-                snapshot: &snap,
-                connection: self.connection.clone(),
-            },
-        };
-        let pin = json!([local.receipts.last()?, inc.row, inc.stamp]);
-        let check = Check {
-            moved_from: Some(original.clone()),
-            group: None,
-            deferred: BTreeSet::new(),
-            increments: BTreeMap::from([(id.clone(), inc)]),
-            policy: policy.clone(),
-            binding,
-            source: self.source,
-            peer: Some(incoming),
-            tip: foreign.versions.last().cloned(),
-            returned: BTreeMap::new(),
-            recover: None,
-            images: ReusedImages::new(),
-            prepared: BTreeMap::new(),
-            field_targets: BTreeMap::new(),
-            named: BTreeMap::new(),
-            pin,
-        };
-        item.receive_moved(platform, &dir, &check, answers, || connect(true))
-            .map(Some)
+        }
+        let success = previews.iter().all(|p| p["success"] == true);
+        let mut report = json!({"success":success,"data":{"published":false,"baselineAdvanced":false},"results":previews.iter().map(|p|&p["results"][0]).collect::<Vec<_>>()});
+        if let Some(q) = confirmation {
+            report["confirmations"] = q;
+        } else if !success {
+            report["error"] = json!("部分移动续写尚未交接，请核对各项结果。");
+        }
+        Some(Some(report))
     }
 }
-
 // A published move must have removed and inserted the member atomically.
 // Otherwise only the live native change against the current base is eligible.
 fn move_base(

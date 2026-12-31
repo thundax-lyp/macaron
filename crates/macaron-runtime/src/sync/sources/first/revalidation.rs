@@ -41,7 +41,13 @@ impl Check<'_> {
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
             let c = d.projects.iter().find(|c| c.sync_id == s.sync_id)?;
-            if d.projects.len() != 1
+            if (self.moved_from.is_none() && d.projects.len() != 1)
+                || (self.moved_from.is_some()
+                    && (d.unknown_owner
+                        || self
+                            .increments
+                            .keys()
+                            .any(|t| d.owners.get(t) != Some(&s.sync_id))))
                 || !d.pending_moves.is_empty()
                 || c.versions.last() != self.tip.as_ref()
                 || archived(&store, &self.policy, id, c)?.0 != *v

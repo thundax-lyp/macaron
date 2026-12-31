@@ -55,11 +55,28 @@ fn moved_append_changed_retired() {
     exchange(false, "changed_retired")
 }
 
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_unrelated_project() {
+    exchange(true, "unrelated")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_two() {
+    exchange(false, "two")
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn moved_append_partial() {
+    exchange(false, "partial")
+}
+
 fn exchange(reverse: bool, case: &str) {
     let tmp = Temp(rpc_temp());
     let (a, mut s, ap, x) = Machine::new(&tmp.0.join("a"));
     let t = scope::add(&mut s, 10, &a.root.join("nested"), &ap);
-    let sibling = case == "sibling";
+    let multi = matches!(case, "two" | "partial");
+    let sibling = case == "sibling" || multi;
     let uroot = if sibling {
         a.root.join("nested")
     } else {
@@ -174,7 +191,26 @@ fn exchange(reverse: bool, case: &str) {
     }
     drop(s);
     append(n, np, nt, "REMOTE_ONE");
+    let second = if case == "partial" {
+        "another turn ".repeat(350)
+    } else {
+        "REMOTE_TWO".into()
+    };
+    if multi {
+        append(n, np, &bu, &second);
+    }
     n.confirm(&cmd, "original");
+    if case == "unrelated" {
+        let mut other_host = n.start();
+        let (unrelated, extra, path) = scope::bind(n, &mut other_host, 92);
+        let extra_id = scope::add(&mut other_host, 94, &path, &unrelated);
+        drop(other_host);
+        n.confirm(
+            &["backup", "--project", &extra, "--redaction", "original"],
+            "original",
+        );
+        assert_eq!(read(n, &extra_id)["projectId"], unrelated);
+    }
     let peer = list(n);
     let pair = [
         "sync",
@@ -243,6 +279,98 @@ fn exchange(reverse: bool, case: &str) {
     }
     let prior = files_for_intent(&m.home);
     let q = m.run(&pair, 1);
+    if multi {
+        assert_eq!(q["results"].as_array().unwrap().len(), 2);
+        let apply = |plan: &Value, code| {
+            let token = answer(plan, 0, "restore");
+            m.run(&[pair.as_slice(), &["--confirm", &token]].concat(), code)
+        };
+        let find = |r: &Value, id: &Value| {
+            r["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["threadId"] == *id)
+                .unwrap()["targetThreadId"]
+                .clone()
+        };
+        let r = if case == "partial" {
+            let budget = config(m).join("context-budget.json");
+            let saved = fs::read(&budget).unwrap();
+            let mut limit: Value = serde_json::from_slice(&saved).unwrap();
+            limit["reserve"] = json!(998000);
+            fs::write(&budget, limit.to_string()).unwrap();
+            let partial = apply(&q, 1);
+            let done = find(&partial, &t);
+            assert!(done.is_string() && find(&partial, &u).is_null());
+            assert_eq!(read(m, &done)["projectId"], new);
+            let intermediate = files_for_intent(&m.home);
+            fs::write(&budget, saved).unwrap();
+            assert_ne!(apply(&q, 1)["success"], true);
+            assert!(intermediate == files_for_intent(&m.home));
+            let retry = m.run(&pair, 1);
+            assert_eq!(find(&retry, &t), done);
+            let completed = apply(&retry, 0);
+            assert_eq!(find(&completed, &t), done);
+            let now = files_for_intent(&m.home);
+            assert!(intermediate.iter().all(|(p, b)| now.get(p) == Some(b)));
+            completed
+        } else {
+            apply(&q, 0)
+        };
+        let state = files_for_intent(&m.home);
+        let created = state
+            .keys()
+            .filter(|p| p.extension().is_some_and(|e| e == "created") && !prior.contains_key(*p))
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 2);
+        let repeated = m.run(&pair, 0);
+        assert_ne!(find(&r, &t), find(&r, &u));
+        for (logical, extra) in [(&t, "REMOTE_ONE"), (&u, second.as_str())] {
+            let next = find(&r, logical);
+            assert_eq!(find(&repeated, logical), next);
+            let path = created
+                .iter()
+                .find(|p| serde_json::from_slice::<Value>(&state[**p]).unwrap() == next)
+                .unwrap();
+            let ready: Value =
+                serde_json::from_slice(&state[&path.with_extension("ready")]).unwrap();
+            assert_eq!(ready[0]["association"][4], *logical);
+            assert_eq!(ready[0]["association"][1]["project"]["nativeProject"], new);
+            assert_eq!(ready[0]["turnHashes"].as_array().unwrap().len(), 2);
+            assert_eq!(ready[1], next);
+            assert!(state.contains_key(&path.with_extension("handed")));
+            let thread = read(m, &next);
+            assert_eq!(thread["projectId"], new);
+            assert_eq!(thread["turns"], json!([]));
+            let req = append(m, &new, &next, "PROBE");
+            let user = req["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["role"] == "user")
+                .map(|v| text(&v["content"][0]["text"]))
+                .collect::<Vec<_>>();
+            assert!(user.ends_with(&["SCOPE_TEST", extra, "PROBE"]));
+            assert_eq!(user.iter().filter(|v| **v == extra).count(), 1);
+        }
+        let resumed = m.run(&pair, 0);
+        for id in [&t, &u] {
+            assert_eq!(find(&resumed, id), find(&r, id));
+        }
+        assert!(state == files_for_intent(&m.home));
+        assert!(mappings() == original_maps);
+        let unknown = created[0];
+        for ext in ["handed", "ready"] {
+            fs::remove_file(unknown.with_extension(ext)).unwrap();
+        }
+        let uncertain = files_for_intent(&m.home);
+        let refused = m.run(&pair, 1);
+        assert!(refused.get("confirmations").is_none());
+        assert_ne!(apply(&q, 1)["success"], true);
+        assert!(uncertain == files_for_intent(&m.home));
+        return;
+    }
     assert_eq!(q["data"]["targetProject"], new);
     let token = answer(&q, 0, "restore");
     if reverse {
