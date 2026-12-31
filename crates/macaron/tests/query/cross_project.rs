@@ -132,13 +132,17 @@ fn archived_sources() {
     );
     let other = scope::add(&mut host, 14, &path, &p2);
     turn(&mut host, 17, &other, "CROSS_TWO");
-    let save = ["backup", "--project", &x, "--project", &y];
+    // Same display name as y, with no binding or permission on B.
+    let (pz, z, hidden_root) = scope::bind(&a, &mut host, 30);
+    scope::add(&mut host, 31, &hidden_root, &pz);
+    let save = ["backup", "--project", &x, "--project", &y, "--project", &z];
     a.confirm(&save, "mask");
     let archive = |id: &str| {
         a.confirm(&["project", "archive", id], "archive")["data"]["versions"][0]["snapshot"].clone()
     };
     let old = archive(&x);
     let second = archive(&y);
+    let hidden = archive(&z);
     let source = a.run(&["device", "list"], 0)["data"]["device"].clone();
     let uuid = text(&source);
     let (b, mut bh, bp, _) = Machine::new(&tmp.0.join("b"));
@@ -217,6 +221,34 @@ fn archived_sources() {
         &["backup", "--project", &y, "--offline-read", "grant"],
         "grant",
     );
+    let list = ["project", "list", "--from", uuid, "--limit", "1"];
+    let first = b.run(&list, 0);
+    let all = b.run(&["project", "list", "--source", "archive"], 0);
+    assert_eq!(all["data"]["total"], 2);
+    let cursor = text(&first["data"]["nextCursor"]);
+    let project_more = [&list[..], &["--cursor", cursor]].concat();
+    let last = b.run(&project_more, 0);
+    let mut expected = [&x, &y];
+    expected.sort();
+    for (page, id) in [(&first, expected[0]), (&last, expected[1])] {
+        assert_eq!(page["data"]["total"], 2);
+        assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
+        let item = &page["data"]["items"][0];
+        assert_eq!(item["id"], *id);
+        assert_eq!(item["name"], if id == &x { "fixture" } else { "Default" });
+        for secret in [
+            z.as_str(),
+            text(&hidden),
+            hidden_root.to_str().unwrap(),
+            text(&pz),
+        ] {
+            assert!(!page.to_string().contains(secret));
+        }
+    }
+    assert_eq!(last["data"]["nextCursor"], Value::Null);
+    let pinned = b.run(&["project", "list", "--snapshot", text(&second)], 0);
+    assert_eq!(pinned["data"]["total"], 1);
+    assert_eq!(pinned["data"]["items"][0]["id"], y);
     let projects = [x.clone(), y.clone()];
     let mut single = wire(&b, &a.store, &projects, false);
     let mut w = wire(&b, &a.store, &projects, true);
@@ -481,6 +513,20 @@ fn archived_sources() {
         "revoke",
     );
     assert_eq!(w.call("thread/search",json!({"searchTerm":"CROSS_","sourceDeviceIds":[uuid],"limit":1,"cursor":active["data"]["nextCursor"]})),false);
+    assert!(b.run(&project_more, 1).get("data").is_none());
+    let reduced = b.run(&list, 0);
+    assert_eq!(reduced["data"]["total"], 1);
+    assert_eq!(reduced["data"]["items"][0]["id"], x);
+    assert_eq!(reduced["data"]["nextCursor"], Value::Null);
+    for secret in [
+        y.as_str(),
+        z.as_str(),
+        "Default",
+        text(&second),
+        text(&hidden),
+    ] {
+        assert!(!reduced.to_string().contains(secret));
+    }
     let narrowed = w.call("thread/search", params);
     assert_eq!(narrowed["data"]["items"].as_array().unwrap().len(), 1);
     assert!(!narrowed.to_string().contains(&y));
