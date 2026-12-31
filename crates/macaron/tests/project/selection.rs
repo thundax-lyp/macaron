@@ -408,3 +408,130 @@ fn root_only_receipt() {
 }
 
 use macaron_adapters::provider::Client;
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_ignores_unrelated_broken_manifest() {
+    let tmp = temp();
+    let (m, mut s, a, x) = Machine::new(&tmp.0);
+    let t = add(&mut s, 2, &m.root, &a);
+    let old = m.confirm(&["backup", "--project", &x], "mask");
+    let id = text(&old["data"]["snapshotId"]);
+    let (b, y, path) = bind(&m, &mut s, 5);
+    add(&mut s, 6, &path, &b);
+    add(&mut s, 8, &m.root, &a);
+    let batch = m.confirm(&["backup", "--project", &x, "--project", &y], "mask");
+    let rows = manifests(&m, &batch);
+    let other = rows.iter().find(|v| v["sync_id"] == y).unwrap();
+    let grant = &["backup", "--project", &x, "--offline-read", "grant"];
+    m.confirm(grant, "grant");
+    let args = ["verify", "--snapshot", id, "--project", &x];
+    let expected = m.run(&args, 0);
+    assert_eq!(expected["data"]["snapshotId"], id);
+    assert_eq!(expected["data"]["complete"], true);
+    assert_eq!(expected["results"][0]["threadId"], t);
+    assert_eq!(text(&expected["results"][0]["sha256"]).len(), 64);
+    let intact = files(&m.store);
+    let (file, raw) = intact
+        .iter()
+        .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|row| row == *other))
+        .unwrap();
+    fs::write(file, b"broken").unwrap();
+    let damaged = files(&m.store);
+    m.run(&["thread", "read", text(&t), "--snapshot", id], 1);
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(m.run(&["verify", "--snapshot", id], 0), expected);
+    m.run(&["verify", "--snapshot", id, "--project", &y], 1);
+    assert_eq!(files(&m.store), damaged);
+    fs::write(file, raw).unwrap();
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(files(&m.store), intact);
+
+    let (batch_file, batch_bytes) = intact
+        .iter()
+        .find(|(_, v)| {
+            serde_json::from_slice::<Value>(v)
+                .is_ok_and(|r| r["id"] == batch["data"]["batchId"] && r["changed"].is_array())
+        })
+        .unwrap();
+    let latest = rows.iter().find(|v| v["sync_id"] == x).unwrap();
+    let latest_args = ["verify", "--snapshot", text(&latest["snapshot"])];
+    let latest_ok = m.run(&latest_args, 0);
+    fs::write(batch_file, b"broken").unwrap();
+    let broken = files(&m.store);
+    assert!(m.run(&latest_args, 1).get("data").is_none());
+    assert_eq!(m.run(&args, 0), expected);
+    assert_eq!(broken, files(&m.store));
+    fs::write(batch_file, batch_bytes).unwrap();
+    assert_eq!(m.run(&latest_args, 0), latest_ok);
+    assert_eq!(files(&m.store), intact);
+}
+
+#[test]
+#[ignore = "requires official Codex 0.180.0"]
+fn verify_with_adjacent_reuse() {
+    let tmp = temp();
+    let (m, mut s, p, x) = Machine::new(&tmp.0);
+    let ordinary = add(&mut s, 2, &m.root, &p);
+    let free = add(&mut s, 4, &m.root, &Value::Null);
+    rpc(
+        &mut s,
+        6,
+        "thread/name/set",
+        json!({"threadId":free,"name":"password=TITLE_SYNTHETIC"}),
+    );
+    let mask = ["backup", "--project", &x, "--project", "default"];
+    let initial = m.confirm(&mask, "mask");
+    let rows = manifests(&m, &initial);
+    let old = rows.iter().find(|r| r["sync_id"] == x).unwrap();
+    let other = rows.iter().find(|r| r["sync_id"] == "default").unwrap();
+    let original = m.confirm(&["backup", "--redaction", "original"], "original");
+    let pair = manifests(&m, &original)
+        .into_iter()
+        .find(|r| r["sync_id"] == "default")
+        .unwrap();
+    turn(&mut s, 7, &ordinary, "ONLY_OTHER");
+    let mixed = m.confirm(&mask, "mask");
+    let head = current(&m);
+    assert_eq!(
+        head.1["batches"].as_array().unwrap().last().unwrap()["covered"]["default"],
+        other["snapshot"]
+    );
+    let latest = manifests(&m, &mixed).remove(0);
+    turn(&mut s, 8, &free, "NEW_DEFAULT");
+    let next = m.confirm(&mask, "mask");
+    let newest = manifests(&m, &next).remove(0);
+    assert_eq!(newest["sync_id"], "default");
+    for (target, thread, unrelated, tip) in [
+        (old, &ordinary, other, &latest),
+        (other, &free, &pair, &newest),
+    ] {
+        let project = text(&target["sync_id"]);
+        let grant = &["backup", "--project", project, "--offline-read", "grant"];
+        m.confirm(grant, "grant");
+        let id = text(&target["snapshot"]);
+        let args = ["verify", "--snapshot", id];
+        let good = m.run(&args, 0);
+        assert_eq!(good["data"]["snapshotId"], id);
+        assert_eq!(good["data"]["complete"], true);
+        let intact = files(&m.store);
+        for row in [unrelated, tip] {
+            let (path, raw) = intact
+                .iter()
+                .find(|(_, v)| serde_json::from_slice::<Value>(v).is_ok_and(|r| r == *row))
+                .unwrap();
+            fs::write(path, b"broken").unwrap();
+            let before = files(&m.store);
+            m.run(&["thread", "read", text(thread), "--snapshot", id], 1);
+            if row == unrelated {
+                assert_eq!(m.run(&args, 0), good);
+            } else {
+                assert!(m.run(&args, 1).get("data").is_none());
+            }
+            assert_eq!(files(&m.store), before);
+            fs::write(path, raw).unwrap();
+            assert_eq!(m.run(&args, 0), good);
+            assert_eq!(files(&m.store), intact);
+        }
+    }
+}

@@ -281,6 +281,7 @@ fn check_damage(corrupt: bool, intact_index: bool) {
 
 fn check_degraded(h: &Home, read: &str, id: &str) {
     let before = files(&h.0);
+    h.run(&format!("verify --snapshot {id}"), 1);
     let search = h.run(&format!("thread search FIRST --snapshot {id}"), 0);
     assert_eq!(search["data"]["messageIndexDegraded"], true);
     assert_eq!(search["data"]["items"][0]["snippet"], "first");

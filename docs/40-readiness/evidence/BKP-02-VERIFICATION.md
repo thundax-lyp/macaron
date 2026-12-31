@@ -221,7 +221,45 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 
 ## BKP-02-10 独立校验
 
-核对固定摘要、解码重编码及损坏报告，限 Core 对照，未覆盖仓库选版 Verify。
+[需求断言](../../10-requirements/REQ-BACKUP.md#bkp-02-10) · [TEST-35](../READINESS-BACKUP.md#test-35)
+
+### 仓库选版开发验证 2026-12-31
+
+根目录 pnpm 12.15.0 执行 check:rust、build:rust、test:rust 和 check:repo 均退出 0。Rust 默认汇总 299 通过、0 失败、176 忽略，8 组零测试。另有提交前搜索授权专项 1 通过。消息索引缺失或损坏时，[降级阅读对照](../../../crates/macaron/tests/archive.rs)要求 Verify 退出 1。
+
+#### 版本与验证条件
+
+- macOS arm64，Local，Codex 0.180.0。基线 d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28，十二个 Rust 文件的 git diff d4d8e2f4314806e6162ecb5d3e3d23f1fecf2f28 HEAD -- crates 输出 SHA-256 为 603262185eba56ef392a4529333acdc2c1404b9db53cb8a67fcf6216682641a4。生产新增 218 行，删除 11 行，测试新增 383 行，删除 7 行。
+- 临时 CODEX_HOME、合成会话与独立存储。于 crates/ 运行以下 cargo test -p macaron 参数，后七条将 LA03_CODEX 指向官方原生程序。各 1 通过，0 失败，0 忽略。
+  - --test archive verify_pinned_snapshot_without_restore
+  - --test projects offline::two_versions -- --ignored --exact
+  - --test projects single::single_pack_versions -- --ignored --exact
+  - --test projects scope::selection::verify_ignores_unrelated_broken_manifest -- --ignored --exact
+  - --test projects cross_project::both_devices -- --ignored --exact
+  - --test projects cross_project::device_access::verify_device_batch -- --ignored --exact
+  - --test projects scope::selection::verify_with_adjacent_reuse -- --ignored --exact
+  - --test projects scope::archive::empty_archive -- --ignored --exact
+
+#### 验证结果
+
+| 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| 旧版完整 | CLI | 不恢复即可验证选版 | 发布新版前留存旧版完好段。移除合成宿主，独立解析 3 条记录并核对序号、原段字节、阅读顺序。verify --snapshot 返回旧版 ID，重建记录数组的 JSON 字节数与 SHA-256 均吻合。项目和单线程限定成功，错选失败 | 通过 | [固定版本对照](../../../crates/macaron/tests/archive/offline.rs) |
+| 单项损坏 | CLI | 旧版失败且新版仍完整 | 分别同长改字节、截尾、交换首末行、删除旧段，旧版退出 1 并返回指定 ID 和 complete=false，新版退出 0。补回后原回执一致。每次 Verify 前后隔离目录内文件路径及字节相同，覆盖仓库和合成线程 | 通过 | [故障注入](../../../crates/macaron/tests/archive/offline.rs) |
+| 共享资源与清单 | CLI | 仅依赖损坏对象的版本失败 | 破坏共享图片，两版均带各自 ID 返回 complete=false，无图第三版通过。单独破坏旧清单，无法确认成员授权，退出 1 且不返回 data，新版仍通过。各次前后文件不变，分别补回后原回执一致 | 通过 | [逐项破坏](../../../crates/macaron/tests/archive/offline.rs) |
+| 跨项目清单隔离 | CLI | 另一项目最新清单损坏不阻断目标旧版 | 正式配置发布 A 的旧版，再批量发布 A、B。授权 A 后仅损坏 B 最新清单。255319f 两次退出 1，回溯定位到注入后首次 Verify。修复后带或不带项目参数均退出 0，完整回执与故障前相同，含旧版 ID、线程、64 位十六进制摘要及 complete=true。错选 B 与普通 thread read 仍退出 1。故障态及补回后分别比对仓库路径和字节，均不变 | 通过 | [跨项目反例](../../../crates/macaron/tests/project/selection.rs) |
+| 设备目录隔离与唯一归属 | CLI | 无关设备坏目录不阻断唯一可验证版本，拒绝无归属或多归属版本 | macOS 隔离设备身份 A、B 均授权，保留 B 引用并破坏目录对象。0e5ccd6 两次在校验 A 时退出 1。修复后 A 的 ID、摘要与完整回执均与注入前一致，B 退出 1 且无 data。普通固定阅读 A 成功，全源检索拒绝。补回后 B 回执一致，撤权后 B 拒绝、A 仍通过。授权 C 发布与 A 同 ID 的版本，Verify 拒绝且无 data。故障、补回、冲突三处均比对仓库文件字节不变 | 通过 | [设备隔离](../../../crates/macaron/tests/query/cross_project/device_access.rs) |
+| 批次对象隔离 | CLI | 保留所选版本的发布证明校验 | 7b900c2 下仅损坏本机批次对象，另一授权设备的版本退出 1，同机早于该批次的旧版也在独立反例中退出 1。修复后两个对照均返回与故障前相同的完整回执，本批次发布的目标退出 1 且无 data。补回后原回执一致，故障前后及补回后分别核实仓库字节不变 | 通过 | [跨设备](../../../crates/macaron/tests/query/cross_project/device_access.rs) · [同设备](../../../crates/macaron/tests/project/selection.rs) |
+| 相邻表示复用 | CLI | 无关历史清单损坏不影响目标旧版，目标归属不明拒绝 | 先发布 mask 再发布 original，仅更新具名项目，下一批复用 Default 的 mask。2102ba1 下损坏 Default 旧清单使具名项目旧版退出 1。修复后返回与完好时相同的完整回执。单独损坏具名项目最新清单则退出 1 且无 data。两次普通阅读均拒绝，分别补回后复验成功，各次仓库路径和字节不变 | 通过 | [相邻表示对照](../../../crates/macaron/tests/project/selection.rs) |
+| 后续批次复用所选版本 | CLI | 已过时的相邻原文版不影响旧遮盖版，缺最新归属证据则拒绝 | 在前述复用后再更新 Default，生成新遮盖版 N。11195c9 下仅损坏 Default 旧原文清单 O，校验其旧遮盖版 M 退出 1。修复后返回 M 原完整回执。仅损坏 N 则拒绝且无 data。两种情况下普通阅读仍拒绝，每次核对仓库字节不变，分别补回后回执一致 | 通过 | [复用与最新归属](../../../crates/macaron/tests/project/selection.rs) |
+| 已发布的零成员版本 | CLI | 已授权且无跳过项的空快照可核实，指定不存在的线程仍拒绝 | [PR #148 P2](https://github.com/thundax-lyp/macaron/pull/148#discussion_r5107154950) 在 e29a002 复现，迁出最后一个成员后 Verify 预期 0 实得 1。修复后具名项目的迁出、归档、取消归档三个版本逐次返回所选 ID、complete=true、results=[]，指定已迁出线程均退出 1。仓库路径与文件字节不变。Verify 不调用恢复，原用例另有恢复预演对照 | 通过 | [空快照](../../../crates/macaron/tests/project/archive.rs) |
+| 授权和分派 | CLI | 只读且撤权后拒绝，独立包行为不变 | 正式配置依次选旧、新、旧，版本和线程吻合，仓库不变。撤权后退出 1 且无结果。verify --source 通过完好包并拒绝损坏包 | 通过 | [授权](../../../crates/macaron/tests/projects/offline.rs) · [独立包](../../../crates/macaron/tests/backup/package.rs) |
+
+首轮静态自审 fdd6ce6 指出通用错误无法表达已授权版本的失败结论，缺共享图片和清单证据。本轮已补回执和断言并复验。独立包用例复验时在 sync --thread 预期 2 实得 126，单独原命令复跑 1 通过，原因未定位。跨项目和跨设备修复后分别重跑通过。批次反例初版两端重复配置后无法取得备份确认，未进入故障断言，改用正式 CLI 批次与独立合成设备发布的对照版本。Verify 继续校验目录内所有批次记录、发布指定版本的外部批次对象、可读清单间的归属冲突、目标项目最新清单与指定版本，未放宽普通查询。
+
+初次直接比较阅读输出与归档字节失败。阅读会隐藏命令路径，改用完好段作为完整字节对照，阅读仅核对顺序。限当前授权视图，未执行本项正式验收，不据此判定恢复资格、其他平台或相邻损坏定位需求。
+
+以下 F03 限 Core 对照，保留历史证据。
 
 ### F03 2026-12-24
 
@@ -376,3 +414,5 @@ segments 5 项、versions_a 1 项通过。pnpm test:rust 共 25 个目标、66 �
 ## BKP-02-16 校验只读
 
 [Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[single::single_pack_versions](../../../crates/macaron/tests/backup/package.rs)以两种顺序校验早晚两版。每次报告只覆盖预期 ID 和一个资源，摘要与独立计算一致。包字节、原生列表、读回内容与附件、目标状态和存储均未改变。仅覆盖独立包。
+
+仓库选版的只读证据见 [BKP-02-10 TEST-35](#evidence-bkp-02-10)。2026-12-31 在 `6756434ccbc1fa74b97cc9c8f0726750af65943a` 上沿用该节 macOS Local 隔离条件，从 `crates/` 复跑 `cargo test -p macaron --test archive offline::verify_pinned_snapshot_without_restore -- --exact`，退出 0，1 通过、0 失败、0 忽略、29 过滤。完好与损坏场景每次 Verify 前后，仓库对象、分支引用及合成线程所在隔离目录的文件路径与字节均一致。仓库入口尚未逐次通过官方 RPC 对照原生线程集合，BKP-02-16 保留部分实现、已有实测，正式验收未判定。

@@ -76,6 +76,37 @@ pub(crate) fn preview(
     checked_directory(store, dataset, device, head, true, |_| {})
 }
 pub(crate) type CheckedProject = (Catalog, Option<Snapshot>);
+// Verify never grants reads or builds an ownership map for writes. Check
+// every readable owner, and require a valid tip for the selected project.
+// A missing tip in another project must not shift the catalog/tip pairing.
+pub(crate) fn verification_project(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+    id: &str,
+) -> Result<Vec<CheckedProject>> {
+    let mut tips = std::collections::BTreeMap::new();
+    // A missing or unsealed directory supplies no candidate. Once sealed,
+    // never suppress a conflicting ID, invalid batch or missing target tip.
+    let raw = match directory_bytes(store, head) {
+        Ok(raw) => raw,
+        Err(Error::Storage(Storage::Missing) | Error::Invalid) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let d = check_bytes(store, dataset, device, head, &raw, Check::Verify(id), |s| {
+        tips.insert(s.sync_id.clone(), s);
+    })?;
+    d.projects
+        .into_iter()
+        .filter(|c| c.versions.iter().any(|v| v.snapshot == id))
+        .map(|c| {
+            let tip = tips.remove(&c.sync_id).ok_or(Error::Invalid)?;
+            Ok((c, Some(tip)))
+        })
+        .collect()
+}
+
 pub(crate) fn read_projects(
     store: &dyn ObjectStore,
     dataset: &str,
@@ -108,19 +139,57 @@ pub(crate) fn read_prior(
         tips,
     })
 }
+fn directory_bytes(store: &dyn ObjectStore, head: &Reference) -> Result<Vec<u8>> {
+    let raw = store.get(&head.object)?;
+    if ObjectRef::seal(&raw).key() != head.object {
+        return Err(Error::Invalid);
+    }
+    Ok(raw)
+}
+
 fn checked_directory(
     store: &dyn ObjectStore,
     dataset: &str,
     device: Uuid,
     head: &Reference,
     preview: bool,
+    verified: impl FnMut(Snapshot),
+) -> Result<Directory> {
+    check_bytes(
+        store,
+        dataset,
+        device,
+        head,
+        &directory_bytes(store, head)?,
+        if preview {
+            Check::Preview
+        } else {
+            Check::Strict
+        },
+        verified,
+    )
+}
+
+enum Check<'a> {
+    Strict,
+    Preview,
+    Verify(&'a str),
+}
+
+fn check_bytes(
+    store: &dyn ObjectStore,
+    dataset: &str,
+    device: Uuid,
+    head: &Reference,
+    raw: &[u8],
+    check: Check<'_>,
     mut verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
-    let raw = store.get(&head.object)?;
-    if ObjectRef::seal(&raw).key() != head.object || head.version == 0 {
+    let preview = !matches!(check, Check::Strict);
+    if head.version == 0 {
         return Err(Error::Invalid);
     }
-    let mut d = if let Ok(c) = decode::<Catalog>(&raw) {
+    let mut d = if let Ok(c) = decode::<Catalog>(raw) {
         Directory {
             owners: Default::default(),
             unknown_owner: false,
@@ -132,7 +201,7 @@ fn checked_directory(
             batches: vec![],
         }
     } else {
-        decode::<Directory>(&raw).map_err(|_| Error::Invalid)?
+        decode::<Directory>(raw).map_err(|_| Error::Invalid)?
     };
     if d.source_tag.is_some() == d.batches.is_empty()
         || d.projects.is_empty()
@@ -242,6 +311,12 @@ fn checked_directory(
                 if *n < 2 || c.versions[n - 2].snapshot != *snapshot {
                     return Err(Error::Invalid);
                 }
+                // Reuse never publishes a version. Verify checks the sealed
+                // adjacency above, the actual publishing batch below and
+                // current ownership independently of this later reuse.
+                if matches!(check, Check::Verify(_)) {
+                    continue;
+                }
                 let scope = c.scope(dataset, device);
                 let tip = load(store, &scope, &c.versions[n - 1])?;
                 let other = load(store, &scope, &c.versions[n - 2])?;
@@ -253,11 +328,17 @@ fn checked_directory(
                 }
             }
         }
+        // Every embedded receipt and its position remain mandatory. Only
+        // the publishing batch supplies an external proof for this version.
+        let require_object = match check {
+            Check::Verify(id) => b.changed.iter().any(|v| v.snapshot == id),
+            _ => true,
+        };
         if b.skipped.is_some_and(|n| !b.partial || n == 0)
             || b.id != v.snapshot
             || b.changed.is_empty()
             || ObjectRef::seal(&bytes(b)?) != v.manifest
-            || store.get(&v.manifest.key())? != bytes(b)?
+            || (require_object && store.get(&v.manifest.key())? != bytes(b)?)
             || v.dataset != dataset
             || v.device != device.to_string()
             || b.changed.iter().any(|p| ids.remove(&p.snapshot) != Some(p))
