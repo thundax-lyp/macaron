@@ -217,3 +217,95 @@ impl Restore<'_> {
         Some(Some(verify().unwrap_or_else(||json!({"threadId":id,"decision":"nativeMoveRequired","prepared":false,"error":"无法核实目标已移动及新项目目录授权，未更改原生归属、目录或基线。"}))))
     }
 }
+
+impl Restore<'_> {
+    pub(crate) fn receive_moved<T: Native>(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        check: &sources::Check,
+        answers: &[(&str, &str)],
+        mut connect: impl FnMut() -> Option<T>,
+    ) -> Option<Value> {
+        let id = self.replica.thread;
+        let p = self.move_plan(platform, dir, check)?;
+        if p.items == json!([]) || p.sensitive || !p.local_text {
+            return None;
+        }
+        let q = self.native::<T>(
+            platform,
+            dir,
+            &[],
+            (false, false),
+            || None,
+            NativeMode::ProjectPreview(&p, None, Some(check), false),
+        )?;
+        let ticket = q["confirmations"][0]["id"].as_str()?;
+        let retry = chain::prepared(platform, dir, &p.proof.version, id)?;
+        let mut r = if retry && answers.is_empty() {
+            // A completed receipt only grants readback. Never synthesize
+            // confirmation or repair a missing target on a retry.
+            let path = dir.join(format!("restore-{}", p.key));
+            let saved = (platform.files.read_setup)(&path).ok()?;
+            let link =
+                succession::receipt(platform, &path, &saved, true, &p.key, self.replica.snapshot)?;
+            let client = connect()?;
+            project_matches(&p.project, &p.binding["project"]["roots"], |cursor| {
+                client.projects(self.host.to_str()?, 100, cursor).ok()
+            })?;
+            let target = NativeThreadId(link[0].as_str()?.into());
+            let t = client.read(&target).ok()?;
+            let result = if t["thread"]["turns"] == json!([]) {
+                single::reuse(&client, &link, &p.project, &p.cwd, p.preview)?
+            } else {
+                let attached = recovery::Link {
+                    id: &target,
+                    key: link[1].as_str()?,
+                    payload: link[2].as_str()?.into(),
+                };
+                if !recovery::same_target(&t["thread"], &target, &p.project, &p.cwd, false)
+                    || !attached.inspect(&client).ok()?
+                {
+                    return None;
+                }
+                let n = check.moved_tail(platform, dir, &client, id, &target.0, &p.cwd)?;
+                if t["thread"]["turns"].as_array()?.len() != n
+                    || client.read(&target).ok()?["thread"]["turns"] != t["thread"]["turns"]
+                    || !attached.inspect(&client).ok()?
+                {
+                    return None;
+                }
+                let mut data = p.preview;
+                data["targetThreadId"] = json!(target.0);
+                data["prepared"] = json!(true);
+                data["reused"] = json!(true);
+                data["localTurns"] = json!(n);
+                json!({"success":true,"data":data})
+            };
+            check.before_receive(platform, dir, id)?;
+            result
+        } else if answers.is_empty() {
+            let mut q = q;
+            q["confirmations"].as_array_mut()?.truncate(1);
+            q["confirmations"][0]["question"] =
+                json!("确认将对端严格续写交接到已移动的项目？原线程和原项目映射保持不变。");
+            q
+        } else {
+            if !matches!(answers,[(t,"restore"|"cancel")] if *t==ticket) {
+                return None;
+            }
+            self.native(
+                platform,
+                dir,
+                answers,
+                (false, false),
+                &mut connect,
+                NativeMode::ProjectWrite(None, Some(check), None),
+            )?
+        };
+        r["data"]["published"] = json!(false);
+        r["data"]["baselineAdvanced"] = json!(false);
+        r["results"] = json!([{"threadId":id,"targetThreadId":r["data"]["targetThreadId"],"prepared":r["data"]["prepared"],"reused":r["data"]["reused"],"from":check.moved_from.as_ref()?["project"]["syncId"],"to":p.binding["project"]["syncId"]}]);
+        Some(r)
+    }
+}

@@ -60,7 +60,11 @@ impl Restore<'_> {
                 (&owned, None, None)
             }
             NativeMode::ProjectWrite(batch, sync, _) => {
-                owned = self.plan_in(platform, dir, include, batch)?;
+                owned = if let Some(check) = sync.filter(|c| c.moved_from.is_some()) {
+                    self.move_plan(platform, dir, check)?
+                } else {
+                    self.plan_in(platform, dir, include, batch)?
+                };
                 (&owned, batch, sync)
             }
         };
@@ -72,6 +76,10 @@ impl Restore<'_> {
         let current = || {
             if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
                 group.current(platform, dir)?;
+            }
+            if let Some(check) = sync.filter(|c| c.moved_from.is_some()) {
+                let live = self.move_plan(platform, dir, check)?;
+                return (live.pin == p.pin && live.mapping == p.mapping).then_some(());
             }
             self.current(platform, dir, include, p, batch)
         };
@@ -99,7 +107,16 @@ impl Restore<'_> {
             self.replica.thread
         ]);
         let cross = digest(json!([association, p.items]));
-        let lookup = || self.route(platform, dir, &association, &p.hashes, &cross, false);
+        let lookup = || {
+            self.route_with_move(
+                platform,
+                dir,
+                &association,
+                &p.hashes,
+                &cross,
+                (false, sync.and_then(|c| c.moved_from.as_ref())),
+            )
+        };
         let Some(route) = lookup() else {
             return Some(frozen());
         };

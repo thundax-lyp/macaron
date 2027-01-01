@@ -166,6 +166,17 @@ impl Restore<'_> {
         cross: &str,
         package: bool,
     ) -> Option<Route> {
+        self.route_with_move(platform, dir, association, history, cross, (package, None))
+    }
+    pub(super) fn route_with_move(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        association: &Value,
+        history: &Value,
+        cross: &str,
+        (package, moved): (bool, Option<&Value>),
+    ) -> Option<Route> {
         let proof: Completion = serde_json::from_value(association[0].clone()).ok()?;
         let v = &proof.version;
         let base = series(&v.dataset, self.replica.thread);
@@ -335,7 +346,9 @@ impl Restore<'_> {
             if old.version.device != v.device
                 || old.sync != proof.sync
                 || old.native != proof.native
-                || a.as_array()?[1..] != association.as_array()?[1..]
+                || a.as_array()?[2..] != association.as_array()?[2..]
+                || (a[1] != association[1]
+                    && !(formal && saved["registered"] == true && moved == Some(&a[1])))
             {
                 return None;
             }
@@ -514,9 +527,13 @@ impl Route {
         if !c.restore_trust_safe(&p.cwd) {
             return None;
         }
-        let roots = &p.binding["project"]["roots"];
         for id in check.targets(thread)? {
-            let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":p.project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
+            let binding = check
+                .moved_origin(thread, id)
+                .unwrap_or(&p.binding["project"]);
+            let roots = &binding["roots"];
+            let project = binding["nativeProject"].as_str()?;
+            let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
             if resumed["runtimeWorkspaceRoots"] != *roots || resumed["thread"]["id"] != id {
                 return None;
             }
@@ -549,15 +566,19 @@ impl Route {
             }
         }
         for id in targets {
+            let project = check
+                .moved_origin(thread, id)
+                .unwrap_or(&p.binding["project"])["nativeProject"]
+                .as_str()?;
             let rows = recovery::pages(|cursor| {
                 c.inspect("thread/list",json!({"includedThreadIds":[id],"archived":false,"cursor":cursor,"limit":100,"modelProviders":[],"sourceKinds":crate::capture::SOURCES})).ok()
             })?;
             let listed = match rows.as_slice() {
-                [row] if row["id"] == id && row["projectId"] == p.project => Some((false, row)),
+                [row] if row["id"] == id && row["projectId"] == project => Some((false, row)),
                 [] => None,
                 _ => return None,
             };
-            let mut h = c.history(&p.project, id, true, listed, None).ok()?;
+            let mut h = c.history(project, id, true, listed, None).ok()?;
             h.archived = Some(false);
             if h.metadata["status"]["type"] != "idle"
                 || h.metadata["cwd"] != json!(p.cwd)

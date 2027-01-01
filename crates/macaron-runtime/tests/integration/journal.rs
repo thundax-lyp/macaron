@@ -43,6 +43,8 @@ fn intent(batch: &str, action: Action) -> Intent {
 }
 #[test]
 fn lost_response() {
+    #[cfg(unix)]
+    let _no_spawn = crate::PROCESS_CREATION.write().unwrap();
     for action in [Action::Backup, Action::Sync] {
         let s = Sample::new();
         let i = intent("private-batch", action);

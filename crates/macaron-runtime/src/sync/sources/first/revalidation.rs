@@ -41,7 +41,13 @@ impl Check<'_> {
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
             let c = d.projects.iter().find(|c| c.sync_id == s.sync_id)?;
-            if d.projects.len() != 1
+            if (self.moved_from.is_none() && d.projects.len() != 1)
+                || (self.moved_from.is_some()
+                    && (d.unknown_owner
+                        || self
+                            .increments
+                            .keys()
+                            .any(|t| d.owners.get(t) != Some(&s.sync_id))))
                 || !d.pending_moves.is_empty()
                 || c.versions.last() != self.tip.as_ref()
                 || archived(&store, &self.policy, id, c)?.0 != *v
@@ -74,6 +80,12 @@ impl Check<'_> {
         plan.unchanged(platform, dir, self.policy.dataset())?;
         let store = platform.repository(self.policy.root()?, dir)?;
         let d = own(platform, &store, &self.policy, dir, self.source)??;
+        if let Some(previous) = &self.moved_from {
+            return (plan.receive
+                && self.pin == json!([d.receipts.last()?, plan.row, plan.stamp])
+                && offline::scope(platform, dir, plan.row[0].as_str()?)? == *previous)
+                .then_some(());
+        }
         let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
         let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
         (plan.receive && plan.row[2] == json!(v)).then_some(())
