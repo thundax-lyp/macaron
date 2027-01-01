@@ -160,7 +160,9 @@ impl Sync<'_> {
                             || s.native_project != current.native_project
                             || s.project != current.project
                             || m.info != member.info
-                            || m.business != member.business
+                            // The business tag includes project coverage. Compare the
+                            // member’s sealed records and cwd independently of siblings.
+                            || m.original != member.original
                             || increment::original(&store, &s, id)? != events
                         {
                             return None;

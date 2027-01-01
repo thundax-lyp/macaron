@@ -76,6 +76,38 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 [需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-02) · [分册状态](../READINESS-PROJECT.md#prj-03-02)
 
+### 2027-01-01 Linux 与跨端移动接收
+
+[TEST-24](../READINESS-PROJECT.md#test-24)、[TEST-17](../READINESS-SYNC.md#test-17) 中 PRJ-03-02 的移动续写断言。M 为 macOS 26.5.1，L 为 Ubuntu 24.04.5 Docker，均为 ARM64、Rust 1.99.1、Codex 0.180.0、pnpm 12.15.0。两端临时 HOME、CODEX_HOME、项目及设备身份独立。只用合成文本、Local 明文、官方 stdio RPC 和回环模型。
+
+- 基线 f8ef049 加下节修复。工作区跟踪文件包 SHA-256 为 34820dd4f667033884fbc251ed77373fc29d0df2ed568e03d4e8fc89b8aab8bd。后续仅隔离 journal 测试，双端复核包 c3dc7c7af71dd3d9cca08467b726fadac77d28d74e1b52a471de9f5a3b3fad45。CLI 使用下节 M 产物，L SHA-256 为 b891b6b0e09f527d8b085413b1b29ab7f5268fc9f460a86cccd301843a832f8f。
+- 在 crates 运行 `cargo test --locked -p macaron --test projects -- --list` 或对固定测试程序传 `--list`，双端 199 个名称一致。下节五个过滤条件各 69 通过，L 耗时 39.10 秒，逐名对照一致。另用 `--ignored representations::representation_orders restart::restart initial::initial_masked_and_revoked scope::batch_retry::batch_representation_orders restart::retry_pinned_version_after_publication` 各 5 通过，覆盖同版顺序、撤权、风险拒绝和指定版本重试。
+- 隔离副本扩展 [movement.rs](../../../crates/macaron/tests/sync/initial/movement.rs) 为分阶段夹具，使用 `--ignored --exact initial::movement::bridge`，ENT_BIN 固定本端 CLI。PHASE=source 在旧项目发布 T、U，原端将 T 移至新项目。peer 加入数据集、授权、接收后在 T 续写并发布。finish 由原端授权对端，选择旧新项目接收。各阶段重启进程，核对逻辑 ID、回执、实际模型请求和原生轮次。临时夹具未纳入仓库。
+
+| 样本 | 实测 | 边界 |
+| --- | --- | --- |
+| M→M、M→L、L→M、L→L 双版本恢复 | 4/4。两来源分别发布两版，目标加入各自独立副本，指定旧版、默认新版分别重试，目标 ID 不同。两次重启续聊均只有一次首轮，新增轮仅新版出现，RPC 分别读回项目及一轮本机对话。 | 最初以独立副本参数请求默认版本未得到快照。改为加入仓库后，若先在旧目标续聊再应用新版，四组均暂停。最终顺序为先恢复并重试两版，再分别续聊。 |
+| M 移动、L 续写及 L 移动、M 续写 | 2/2。T 交接到新项目，U 仍在旧项目。重试复用后继，续聊与再次重启读回中对端增量仅一次。 | 两次传递合成归档，属于迁移证据。 |
+| 两个独立 L 容器共用 Docker ext4 卷 | 3 个阶段均通过。同一卷直接读写，仅交换设备和样本标识及映射信息。T 后继初始零轮，续聊后重试读回一轮，增量不重复，回执、映射及共同基线不变。 | 同一物理机，未覆盖两台真实 PC。 |
+| M 与 L 直接共用 Docker 绑定目录 | 初次容器工作目录不可写。修正隔离目录属主后，两方向均在 L 的 Local 配置阶段停止。挂载类型 0x6a656a63 不在 [Linux 允许列表](../../../crates/macaron-adapters/src/storage/local/checks.rs) 中，返回“无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。” | 未放宽存储检查。缺 [CFG-01-03](../../10-requirements/REQ-CONFIGURATION.md#cfg-01-03) 两台真实 PC 及共用 Local 环境，未覆盖[双机往返](../../10-requirements/REQUIREMENTS.md#双机往返)真实模型和后续 A2 回传。 |
+
+L 的 pnpm test:rust 两次在 journal::lost_response 即时重开时返回 Err(Busy)，中间单例和整轮复跑通过。沿用 Unix PROCESS_CREATION 写锁隔离并行子进程创建，未改变生产锁及断言。L 在 crates 执行 `cargo test --locked -p macaron-runtime --test integration` 后用同一测试程序再跑 20 轮，21 轮各 32 通过。pnpm test:rust 最终 299 通过、214 忽略、8 个目标零执行，另有 precommit 搜索专项通过。Linux 补跑 `cargo test --locked -p macaron --test storage_config -- --ignored readonly_mount_rejects_preview_and_confirmation_before_writes` 1 通过。M 独有的追加目录、删除权限和扫描保护三例不计入 L。
+
+M 的 pnpm check:rust 通过，pnpm test:rust 首轮 capacity_separates_received_archive_and_repository 在保存配置时未获得预期结果，原因未确定。单例复跑 1 通过，integration 32 通过，完整默认复跑 302 通过、213 忽略、8 个目标零执行，另有 precommit 搜索专项通过。
+
+### 2027-01-01 部分交接后来源重新发布
+
+TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049，修复后 [movement.rs](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) Git blob 为 4e70f6a09cfed5d364fe3accf541e481c5c69e1a。沿用下文双临时 HOME、CODEX_HOME、合成存储、环回模型及官方 Codex 0.180.0。Rust 1.99.1，pnpm 12.15.0。
+
+在 crates 运行 `cargo test -p macaron --test projects -- --ignored initial::movement::`，16 通过，moved_append_republish 失败。来源新增无关会话后，项目覆盖范围参与计算的 business 摘要改变，导致已交接项无法复用。改为逐版本核验项目、会话信息、原始记录封印、工作目录和重开的事件。修复后用过滤条件 `moved_append_republish` 复跑，2 通过、197 过滤。
+
+- moved_append_republish 按预期拒绝旧确认，重新预览复用已完成的 T，仅补交接 U。两份回执分别指向新项目的不同目标，续聊中各自增量只出现一次。移除 T 的 ready 和 handed 后重试无确认、交接文件不变。
+- moved_append_republish_changed 在已接收的 T 上再次追加并发布，旧确认失效，重新预览也未发放许可，已有交接文件逐字节不变。
+
+固定 Debug CLI 与 projects 测试程序到独立临时目录，ENT_BIN 指向该 CLI。运行 `projects --ignored initial::movement:: scope::movement:: initial::sync_increment candidates:: mapping::root_mapping`，69 通过、0 失败、130 过滤，168.10 秒。CLI 前后 SHA-256 均为 f55694407cb85bd33661809ee487a6f679366df9d74efa0a13f13722ba0ebf1f。
+
+根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认 302 通过、213 忽略，8 个目标零执行，另有 precommit 搜索专项 1 通过。pnpm check:repo 在原目录因遗留的未跟踪 packages/macaron-app 构建目录失败，在包含本轮修改的 git ls-files 文件副本通过。本轮未覆盖 Linux 和双机正式验收。
+
 ### 整合逐会话选主后复核移动历史与多根映射
 
 第三轮静态自审在 ee915a5054f5db127289ef393147090bc96dbf08 指出移动后插入无关批次、已绑定多根项目仍可能阻断接收。整合 #154 基线 c2a4cc2ca67bcc197d2391956090a4b44af59572，返修 crates 树 fd8bee99763cef45a8b696e0b1b97c35e0cba135。沿用下文 macOS Local CLI 隔离环境、TEST-24 和 TEST-17 合成样本。相对该基线累计生产 +558/−10，测试 +581，新增 1,139 行，较原估算分别多 128、161 行。
