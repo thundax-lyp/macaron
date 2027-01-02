@@ -115,7 +115,7 @@
 
 ### 开发检查
 
-整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 11 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。另复跑 [AUT-02-02](AUT-02-VERIFICATION.md#evidence-aut-02-02) 的单条与批量移动续写、分叉时独立同步 3 项，待办归属与独立结果断言均通过。整合前两侧分别统计 229 项已有实测，合并后按分册 268 行验证状态复算为已有实测 230、待补证 34、通过 3、受阻 1。复跑不替代原有证据与正式验收。
+整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 11 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。另复跑 [AUT-02-02](AUT-02-VERIFICATION.md#evidence-aut-02-02) 的单条与批量移动续写、分叉时独立同步 3 项，待办归属与独立结果断言均通过。整合前两侧分别统计 229 项已有实测，合并后按分册 268 行验证状态复算为已有实测 230、待补证 34（待实现 27、部分实现 7）、通过 3、受阻 1。复跑不替代原有证据与正式验收。
 
 根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 354 通过、0 失败、233 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对上述 main，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +487/-29、测试 +436/-17。
 
