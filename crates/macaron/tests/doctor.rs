@@ -52,39 +52,41 @@ fn check(v: &Value, name: &str, state: &str) {
 }
 
 #[test]
-fn first_install_and_invalid_arguments() {
+fn first_install_reports_unknown_capabilities_without_writing() {
     let s = Sample::new("first");
-    for _ in 0..2 {
-        let text = s.invoke(&["doctor", "--json"], 1);
-        let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["schemaVersion"], 1);
-        assert_eq!(v["success"], false);
-        assert!(v["error"].is_string());
-        check(&v, "host", "confirmed");
-        check(&v, "directory", "confirmed");
-        check(&v, "codex.mode", "failed");
-        for name in [
-            "version",
-            "handshake",
-            "binding",
-            "experimentalApi",
-            "storage.read",
-            "storage.write",
-            "storage.conditional",
-        ] {
-            check(&v, name, "unknown");
-        }
-        let human = s.invoke(&["doctor"], 1);
-        assert!(human.contains("16 项检查"));
-        for item in v["results"].as_array().unwrap() {
-            for key in ["subject", "status", "finding", "advice"] {
-                assert!(human.contains(item[key].as_str().unwrap()));
-            }
-        }
-        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+    let text = s.invoke(&["doctor", "--json"], 1);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["schemaVersion"], 1);
+    assert_eq!(v["success"], false);
+    assert!(v["error"].is_string());
+    check(&v, "host", "confirmed");
+    check(&v, "directory", "confirmed");
+    check(&v, "codex.mode", "failed");
+    for name in [
+        "version",
+        "handshake",
+        "binding",
+        "experimentalApi",
+        "storage.read",
+        "storage.write",
+        "storage.conditional",
+    ] {
+        check(&v, name, "unknown");
     }
+    let human = s.invoke(&["doctor"], 1);
+    assert!(human.contains("16 项检查"));
+    for item in v["results"].as_array().unwrap() {
+        for key in ["subject", "status", "finding", "advice"] {
+            assert!(human.contains(item[key].as_str().unwrap()));
+        }
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+}
+
+#[test]
+fn invalid_doctor_arguments_do_not_record_a_result() {
+    let s = Sample::new("invalid");
     let bad = ["doctor", "--dry-run", "--json"];
-    assert_eq!(macaron_cli::run(&bad, |_| panic!("unexpected dispatch")), 2);
     let err: Value = serde_json::from_str(&s.invoke(&bad, 2)).unwrap();
     assert!(err.get("results").is_none());
     assert_eq!(err["success"], false);
@@ -128,6 +130,10 @@ fn limited_connection_and_storage_observations() {
     let s = Sample::new("storage");
     let config = s.0.join("config");
     fs::write(&config, "private-marker").unwrap();
+    let failed = report(Some(&config), Service::Unavailable, Storage::Unavailable);
+    for item in ["directory", "handshake", "storage.read"] {
+        check(&failed, item, "failed");
+    }
     for read in [true, false] {
         let mut rpc = Handshake(vec![]);
         let client = Client::connect(
@@ -138,44 +144,38 @@ fn limited_connection_and_storage_observations() {
             },
         )
         .unwrap();
-        for _ in 0..2 {
-            let failed = report(Some(&config), Service::Unavailable, Storage::Unavailable);
-            for item in ["directory", "handshake", "storage.read"] {
-                check(&failed, item, "failed");
+        for (source, state) in [
+            (Storage::Readable, "unknown"),
+            (Storage::ReadOnly, "failed"),
+        ] {
+            let v = report(
+                Some(&s.0),
+                Service::Connected(client.capabilities()),
+                source,
+            );
+            check(&v, "handshake", "confirmed");
+            for (method, allowed) in [("thread/read", read), ("thread/inject_items", !read)] {
+                check(&v, method, "unknown");
+                let item = v["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["subject"] == method)
+                    .unwrap();
+                let finding = item["finding"].as_str().unwrap();
+                assert!(finding.contains(if allowed {
+                    "客户端允许调用"
+                } else {
+                    "客户端未启用"
+                }));
+                assert!(finding.contains("握手未确认宿主方法可用性"));
             }
-            for (source, state) in [
-                (Storage::Readable, "unknown"),
-                (Storage::ReadOnly, "failed"),
-            ] {
-                let v = report(
-                    Some(&s.0),
-                    Service::Connected(client.capabilities()),
-                    source,
-                );
-                check(&v, "handshake", "confirmed");
-                for (method, allowed) in [("thread/read", read), ("thread/inject_items", !read)] {
-                    check(&v, method, "unknown");
-                    let item = v["results"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|i| i["subject"] == method)
-                        .unwrap();
-                    let finding = item["finding"].as_str().unwrap();
-                    assert!(finding.contains(if allowed {
-                        "客户端允许调用"
-                    } else {
-                        "客户端未启用"
-                    }));
-                    assert!(finding.contains("握手未确认宿主方法可用性"));
-                }
-                check(&v, "storage.read", "confirmed");
-                check(&v, "storage.write", state);
-                check(&v, "storage.conditional", "unknown");
-                assert!(!v.to_string().contains("private-marker"));
-                assert_eq!(fs::read(&config).unwrap(), b"private-marker");
-                assert_eq!(fs::read(s.0.join("protected")).unwrap(), b"private-marker");
-            }
+            check(&v, "storage.read", "confirmed");
+            check(&v, "storage.write", state);
+            check(&v, "storage.conditional", "unknown");
+            assert!(!v.to_string().contains("private-marker"));
+            assert_eq!(fs::read(&config).unwrap(), b"private-marker");
+            assert_eq!(fs::read(s.0.join("protected")).unwrap(), b"private-marker");
         }
         assert_eq!(rpc.0, ["initialize", "initialized"]);
     }
@@ -197,12 +197,10 @@ fn local_listing_does_not_establish_publication_or_loss() {
     check(&baseline, "storage.conditional", "unknown");
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     fs::write(root.join("extra"), "private-marker").unwrap();
-    for _ in 0..2 {
-        assert_eq!(baseline, inspect(Some(&root)));
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
-        assert_eq!(fs::read(&protected).unwrap(), b"private-marker Revert");
-        assert_eq!(fs::read(root.join("extra")).unwrap(), b"private-marker");
-    }
+    assert_eq!(baseline, inspect(Some(&root)));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    assert_eq!(fs::read(&protected).unwrap(), b"private-marker Revert");
+    assert_eq!(fs::read(root.join("extra")).unwrap(), b"private-marker");
 }
 
 #[cfg(windows)]

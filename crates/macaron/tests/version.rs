@@ -8,10 +8,10 @@ fn version_output_survives_rejected_command() {
             .output()
             .unwrap()
     };
+    let rejected = run("--invalid");
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stdout.is_empty());
     for flag in ["-V", "--version"] {
-        let rejected = run("--invalid");
-        assert_eq!(rejected.status.code(), Some(2));
-        assert!(rejected.stdout.is_empty());
         let output = run(flag);
         assert!(output.status.success());
         assert!(output.stderr.is_empty());

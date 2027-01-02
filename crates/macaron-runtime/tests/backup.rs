@@ -146,11 +146,11 @@ fn verify(dir: &Dir, s: &Scope, v: &VersionRef, tail: &str) {
     assert!(read.masked && read.gaps.is_empty() && read.degraded.is_empty());
     let mut expected = history("a", tail);
     expected.entries[0][0]["item"]["content"][0]["text"] = json!("password=*********");
-    let events: Vec<_> = read.records.iter().map(|r| r.event.clone()).collect();
-    let wanted: Vec<_> = expected.entries.into_iter().flatten().collect();
-    assert_eq!(events, wanted);
-    let digest = |v| ObjectRef::seal(&serde_json::to_vec(v).unwrap());
-    assert_eq!(digest(&events), digest(&wanted));
+    assert!(read
+        .records
+        .iter()
+        .map(|r| &r.event)
+        .eq(expected.entries.iter().flatten()));
     let image = &read.records[0].assets[0];
     assert_eq!(image.blob, ObjectRef::seal(&png()));
     assert_eq!(store.get(&image.blob.key()).unwrap(), png());

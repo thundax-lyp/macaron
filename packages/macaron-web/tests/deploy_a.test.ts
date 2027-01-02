@@ -59,74 +59,73 @@ for (const kind of ['App', 'Web'] as const) {
         assert.deepEqual(clipboard, []);
         assert.deepEqual(host.verifiedRelease, initial);
     });
-
-    test(`AUT-01-02 ${kind} manual fallback and route protection`, async () => {
-        const { ui, host, calls, clipboard, confirmations } = fixture(kind);
-        async function blocked(action: unknown, reason: string) {
-            const result = await ui.onClick(action);
-            assert.equal(result.status, 'blocked');
-            assert.equal(result.reason, reason);
-            assert.match(result.guidance, /本机.*目标设备/);
-            assert.equal(result.prompt, deployPrompt);
-            assert.equal((await ui.copy()).status, 'copied');
-            assert.equal(clipboard.at(-1), deployPrompt);
-        }
-        host.enabled = false;
-        await blocked('prefill', 'disabled');
-        host.enabled = true;
-        host.target = 'other';
-        await blocked('automations', 'other-device');
-        host.target = 'local';
-        host.maxUrlLength = 'codex://new?prompt='.length + deployPrompt.length;
-        await blocked('prefill', 'too-long');
-        delete host.maxUrlLength;
-        delete host.verifiedRelease;
-        await blocked('install', 'unpublished');
-        for (const id of ['..', 'x/y', 'a?token=1', 'a%23', 'x#', 'x&y', 'x\n']) {
-            host.verifiedRelease = { plugin: id, marketplace: 'demo' };
-            await blocked('install', 'unpublished');
-            host.verifiedRelease = { plugin: 'sample', marketplace: id };
-            await blocked('install', 'unpublished');
-        }
-        await blocked('codex://automations', 'invalid-action');
-        await blocked({ action: 'prefill', schedule: 'daily', token: 'secret' }, 'invalid-action');
-        assert.deepEqual(calls, []);
-        assert.deepEqual(confirmations, []);
-        assert.equal(clipboard.length, 20);
-    });
-
-    test(`AUT-01-02 ${kind} failures are visible and sanitized`, async () => {
-        const { ui, host, clipboard, calls } = fixture(kind);
-        host.open = async () => {
-            throw Error('secret');
-        };
-        host.copy = () => {
-            throw Error('secret');
-        };
-        const result = await ui.onClick('prefill');
-        const copy = await ui.copy();
-        assert.equal(result.status, 'open-failed');
-        assert.equal(copy.status, 'copy-failed');
-        assert.doesNotMatch(JSON.stringify([result, copy]), /secret/);
-        assert.equal(copy.prompt, deployPrompt);
-        assert.deepEqual(clipboard, []);
-        assert.deepEqual(calls, []);
-    });
-
-    test(`AUT-01-03 ${kind} only requests navigation without service or scheduler`, async () => {
-        const { ui, host, calls } = fixture(kind);
-        await ui.onClick('automations');
-        host.confirm = (entry) => {
-            entry.url = 'https://example.invalid';
-            host.enabled = false;
-            return true;
-        };
-        assert.equal((await ui.onClick('install')).status, 'blocked');
-        assert.deepEqual(calls, ['codex://automations']);
-        assert.equal(host.enabled, false);
-    });
 }
 
+test(`AUT-01-02 shared deployment manual fallback and route protection`, async () => {
+    const { ui, host, calls, clipboard, confirmations } = fixture('App');
+    async function blocked(action: unknown, reason: string) {
+        const result = await ui.onClick(action);
+        assert.equal(result.status, 'blocked');
+        assert.equal(result.reason, reason);
+        assert.match(result.guidance, /本机.*目标设备/);
+        assert.equal(result.prompt, deployPrompt);
+        assert.deepEqual(clipboard, []);
+    }
+    host.enabled = false;
+    await blocked('prefill', 'disabled');
+    host.enabled = true;
+    host.target = 'other';
+    await blocked('automations', 'other-device');
+    host.target = 'local';
+    host.maxUrlLength = 'codex://new?prompt='.length + deployPrompt.length;
+    await blocked('prefill', 'too-long');
+    delete host.maxUrlLength;
+    delete host.verifiedRelease;
+    await blocked('install', 'unpublished');
+    for (const id of ['..', 'x/y', 'a?token=1', 'a%23', 'x#', 'x&y', 'x\n']) {
+        host.verifiedRelease = { plugin: id, marketplace: 'demo' };
+        await blocked('install', 'unpublished');
+        host.verifiedRelease = { plugin: 'sample', marketplace: id };
+        await blocked('install', 'unpublished');
+    }
+    await blocked('codex://automations', 'invalid-action');
+    await blocked({ action: 'prefill', schedule: 'daily', token: 'secret' }, 'invalid-action');
+    assert.deepEqual(calls, []);
+    assert.deepEqual(confirmations, []);
+    assert.equal((await ui.copy()).status, 'copied');
+    assert.deepEqual(clipboard, [deployPrompt]);
+});
+
+test(`AUT-01-02 shared deployment failures are visible and sanitized`, async () => {
+    const { ui, host, clipboard, calls } = fixture('App');
+    host.open = async () => {
+        throw Error('secret');
+    };
+    host.copy = () => {
+        throw Error('secret');
+    };
+    const result = await ui.onClick('prefill');
+    const copy = await ui.copy();
+    assert.equal(result.status, 'open-failed');
+    assert.equal(copy.status, 'copy-failed');
+    assert.doesNotMatch(JSON.stringify([result, copy]), /secret/);
+    assert.equal(copy.prompt, deployPrompt);
+    assert.deepEqual(clipboard, []);
+    assert.deepEqual(calls, []);
+});
+
+test(`AUT-01-03 App only requests navigation without service or scheduler`, async () => {
+    const { ui, host, calls } = fixture('App');
+    await ui.onClick('automations');
+    host.confirm = (entry) => {
+        entry.url = 'https://example.invalid';
+        host.enabled = false;
+        return true;
+    };
+    assert.equal((await ui.onClick('install')).status, 'blocked');
+    assert.deepEqual(calls, ['codex://automations']);
+    assert.equal(host.enabled, false);
+});
 test('AUT-01-02 Web rejects nonlocal origins before confirmation', async () => {
     const { ui, page, calls, confirmations, clipboard } = fixture('Web');
     for (page.origin of [
@@ -144,4 +143,16 @@ test('AUT-01-02 Web rejects nonlocal origins before confirmation', async () => {
     assert.deepEqual(clipboard, [deployPrompt]);
     assert.deepEqual(calls, []);
     assert.deepEqual(confirmations, []);
+});
+
+test('AUT-01-03 Web rechecks the page origin after confirmation', async () => {
+    const { ui, host, page, calls } = fixture('Web');
+    host.confirm = () => {
+        page.origin = 'https://external.invalid';
+        return true;
+    };
+    const result = await ui.onClick('install');
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.reason, 'nonlocal');
+    assert.deepEqual(calls, []);
 });

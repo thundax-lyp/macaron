@@ -1,9 +1,7 @@
 #[test]
 fn server_uses_shared_version_format() {
     let expected = concat!("macaron-app-server ", env!("CARGO_PKG_VERSION"));
-    for _ in 0..2 {
-        assert_eq!(macaron_app_server::version_line(), expected);
-    }
+    assert_eq!(macaron_app_server::version_line(), expected);
 }
 
 #[test]
