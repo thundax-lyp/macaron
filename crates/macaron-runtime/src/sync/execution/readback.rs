@@ -228,11 +228,13 @@ impl Readback {
                 version: v,
                 links: &links,
             };
-            match org.apply(&mut store, &rows, &client, &mut connect) {
+            let mut items = vec![];
+            match org.apply(&mut store, &rows, &client, &mut connect, &mut items) {
                 Some(Ok(Value::Null)) => {}
                 Some(Ok(result)) => report["data"]["organization"] = result,
                 other => {
                     report["success"] = json!(false);
+                    report["data"]["organization"] = json!({"items":items});
                     report["data"]["reason"] =
                         json!(other.and_then(|r| r.err()).unwrap_or("organizationUnknown"));
                     report["error"] = json!("组织偏好存在冲突或无法核实，请核对置顶和分组后重试。");

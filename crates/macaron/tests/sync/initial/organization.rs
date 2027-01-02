@@ -211,3 +211,168 @@ fn organization_rpc() {
     b.confirm(&right, "original");
     assert_eq!(section(&b, target), "Pinned");
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn organization_join_isolated() {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    assign(&a, &id, Some("G"));
+    a.run(
+        &["setup", "--project", &sync, "--include-groups", "true"],
+        0,
+    );
+    a.confirm(&["sync", "--project", &sync], "original");
+    publish(&tmp.0.join("b"), Some(&a.store));
+    let (path, bytes) = files(&a.store)
+        .into_iter()
+        .find(|(_, raw)| {
+            serde_json::from_slice::<Value>(raw).is_ok_and(|v| {
+                v["scope"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("organization:"))
+                    && v["value"] == "G"
+            })
+        })
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    let before = files(&a.store);
+    let (c, mut host, p, _) = Machine::new(&tmp.0.join("c"));
+    scope::add(&mut host, 10, &c.root, &p);
+    drop(host);
+    let local = join(&c, &a.store, &p);
+    c.run(
+        &[
+            "setup",
+            "--project",
+            &local,
+            "--include-groups",
+            "false",
+            "--include-pins",
+            "false",
+        ],
+        0,
+    );
+    let report = c.confirm(&["sync", "--project", &local], "original");
+    assert!(report["data"]["organization"].is_null());
+    assert!(report["data"]["commonVersions"][0]["verified"] == true);
+    let after = files(&a.store);
+    assert!(before.iter().all(|(k, v)| after.get(k) == Some(v)));
+    assert!(!path.exists());
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn organization_partial() {
+    use macaron_adapters::provider::Client;
+    use std::io;
+    struct Reject(StdioServer, bool);
+    impl Transport for Reject {
+        fn local_capture(&self) -> bool {
+            true
+        }
+        fn send(&mut self, frame: Value) -> io::Result<()> {
+            if self.1 && frame["method"] == "thread/section/move" {
+                return Err(io::Error::other("injected section refusal"));
+            }
+            self.0.send(frame)
+        }
+        fn receive(&mut self) -> io::Result<Value> {
+            self.0.receive()
+        }
+        fn take_frame(&mut self) -> Option<String> {
+            self.0.take_frame()
+        }
+        fn close(&mut self) {
+            self.0.close()
+        }
+    }
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let ids = [
+        scope::add(&mut host, 10, &a.root, &p),
+        scope::add(&mut host, 20, &a.root, &p),
+    ];
+    drop(host);
+    let left = ["sync", "--project", &sync];
+    a.confirm(&left, "original");
+    let (b, _, local, _) = initialized_receiver(&tmp, &a);
+    let right = ["sync", "--project", &local];
+    let permit = answer(&b.run(&right, 1), 0, "restore");
+    b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
+    b.confirm(&right, "original");
+    for (m, s) in [(&a, &sync), (&b, &local)] {
+        m.run(
+            &[
+                "setup",
+                "--project",
+                s,
+                "--include-pins",
+                "true",
+                "--include-groups",
+                "true",
+            ],
+            0,
+        );
+    }
+    for id in &ids {
+        assign(&a, id, Some("Pinned"));
+    }
+    a.run(&left, 0);
+    let baseline = common_rows(&b);
+    let before = files(&a.store);
+    let req = Request {
+        home: &b.home,
+        source: &b.host,
+        project: Some(&local),
+        second: None,
+        run_id: None,
+        recover_thread: None,
+        from: None,
+        channel: "cli",
+        binding: None,
+    };
+    let mut writers = 0;
+    let result = macaron_runtime::sync::Sync::execute(
+        req.open(macaron_adapters::PLATFORM).unwrap(),
+        macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+        None,
+        &[],
+        |write| {
+            if write {
+                writers += 1;
+            }
+            let server = Reject(
+                StdioServer::spawn(&b.program, &b.host).ok()?,
+                write && writers == 2,
+            );
+            if write {
+                Client::connect_restore(server).ok()
+            } else {
+                Client::connect_capture(server).ok()
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(result["success"], false);
+    assert_eq!(result["data"]["reason"], "organizationUnknown");
+    let items = &result["data"]["organization"]["items"];
+    assert_eq!(items[0]["pins"], "verified");
+    assert_eq!(items[1]["pins"], "notApplied");
+    for i in 0..2 {
+        assert_eq!(items[i]["groups"], "unchanged");
+        assert_eq!(
+            section(&b, &items[i]["targetThreadId"]),
+            if i == 0 { json!("Pinned") } else { Value::Null }
+        );
+    }
+    assert!(before == files(&a.store));
+    assert!(baseline == common_rows(&b));
+    assert_eq!(b.run(&right, 0)["data"]["organization"]["updated"], 1);
+    for i in 0..2 {
+        assert_eq!(section(&b, &items[i]["targetThreadId"]), "Pinned");
+    }
+}

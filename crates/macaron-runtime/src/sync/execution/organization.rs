@@ -118,6 +118,7 @@ impl Organization<'_> {
         rows: &[Value],
         client: &T,
         mut connect: impl FnMut(bool) -> Option<T>,
+        items: &mut Vec<Value>,
     ) -> Option<std::result::Result<Value, &'static str>> {
         let Self {
             platform,
@@ -145,6 +146,17 @@ impl Organization<'_> {
         if flags == Preferences::default() {
             return Some(Ok(Value::Null));
         }
+        for row in rows {
+            let mut item =
+                json!({"threadId":row["threadId"],"targetThreadId":row["targetThreadId"]});
+            if flags.pins {
+                item["pins"] = json!("notApplied");
+            }
+            if flags.groups {
+                item["groups"] = json!("notApplied");
+            }
+            items.push(item);
+        }
         let dataset = check.policy.dataset().parse().ok()?;
         let (object, raw) = crate::local::checks::metadata(dataset);
         store
@@ -158,7 +170,7 @@ impl Organization<'_> {
         current()?;
         let mut fields = vec![];
         let mut moves = vec![];
-        for row in rows {
+        for (index, row) in rows.iter().enumerate() {
             let id = row["threadId"].as_str()?;
             let target = links.get(id).map_or(id, String::as_str);
             let local = read(client, target, native)?;
@@ -208,11 +220,17 @@ impl Organization<'_> {
             if next.pin && next.group.is_some() {
                 return Some(Err("organizationConflict"));
             }
+            if flags.pins && next.pin == local.pin {
+                items[index]["pins"] = json!("unchanged");
+            }
+            if flags.groups && next.group == local.group {
+                items[index]["groups"] = json!("unchanged");
+            }
             if next != local {
-                moves.push((target, local, next));
+                moves.push((index, target, local, next));
             }
         }
-        for (target, old, next) in &moves {
+        for (index, target, old, next) in &moves {
             let mut writer = connect(true)?;
             let mut project = live(platform, &writer, dir, check.source, &check.policy, b)?;
             if check.project(platform, dir, &writer, &mut project)? != *links
@@ -226,14 +244,26 @@ impl Organization<'_> {
             if read(&writer, target, native)? != *old {
                 return None;
             }
-            let response = writer
-                .restore_rpc(
-                    "thread/section/move",
-                    json!({"threadId":target,"sectionId":dest}),
-                )
-                .ok()?;
+            let receipt = writer.restore_rpc(
+                "thread/section/move",
+                json!({"threadId":target,"sectionId":dest}),
+            );
             writer.close();
-            if response != json!({}) || read(&connect(false)?, target, native)? != *next {
+            let observed = connect(false).and_then(|reader| read(&reader, target, native));
+            let status = if observed.as_ref() == Some(next) {
+                "verified"
+            } else if observed.as_ref() == Some(old) {
+                "notApplied"
+            } else {
+                "unknown"
+            };
+            if old.pin != next.pin {
+                items[*index]["pins"] = json!(status);
+            }
+            if old.group != next.group {
+                items[*index]["groups"] = json!(status);
+            }
+            if status != "verified" || receipt.ok() != Some(json!({})) {
                 return None;
             }
         }

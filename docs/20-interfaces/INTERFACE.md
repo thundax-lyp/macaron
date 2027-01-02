@@ -367,7 +367,7 @@ macaron
 | `setup --storage local` | `--path <directory>` |
 | `setup --storage git` | `--repository <url>`，可选 `--branch <name>` |
 | `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
-| `setup` 设置偏好 | Local 用 `setup --project <同步ID> --include-pins true --include-groups false`。至少指定一个开关，省略项沿用，缺省均关闭。仅有一个普通绑定项目时可省略项目。`--dry-run` 仅预览。正式 sync 在已核实原文成员上按保存值双向同步，返回 data.organization 的开关、宿主更新数 updated 和字段写入数 fieldWrites。双关不产生组织结果。organizationConflict 保留冲突值，organizationUnknown 表示结果未核实，需重新读回。 |
+| `setup` 设置偏好 | Local 用 `setup --project <同步ID> --include-pins true --include-groups false`。至少指定一个开关，省略项沿用，缺省均关闭。仅有一个普通绑定项目时可省略项目。`--dry-run` 仅预览。正式 sync 在已核实原文成员上按保存值双向同步，返回 data.organization 的开关、宿主更新数 updated 和字段写入数 fieldWrites。双关不产生组织结果。organizationConflict 保留冲突值，organizationUnknown 表示结果未全部核实。失败时 data.organization.items 按逻辑会话和本机目标返回启用项 pins、groups 的宿主状态，unchanged 无需移动，verified 已读回，notApplied 未应用，unknown 需重新核实。 |
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
 | `setup --credentials` | 仅开启存储服务凭证页面。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |
