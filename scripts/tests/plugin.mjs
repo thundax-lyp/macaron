@@ -32,9 +32,45 @@ const text = fs.readFileSync(join(source, skill), 'utf8');
 const block = text.split('```sh\n')[1].split('\n```')[0];
 const shellQuote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const scheduled = text.split('```sh\n')[2].split('\n```')[0];
+// Interpose only on delivery after the real CLI exited. The competing
+// invocation completes while the original host is still waiting for its result.
+const inject = task && !['current', 'mismatch'].includes(task[2]);
+const delivery = inject
+    ? `
+invoke() (
+    if [ "$2" != sync ]; then actual "$@"; exit $?; fi
+    echo launch >&2
+    code=0
+    notice=$(actual "$@") || code=$?
+    if [ ${shellQuote(task[2])} = misdirected ]; then
+        [ "$code" = 1 ] || exit 90
+        echo "$notice" | /usr/bin/jq -ce 'select(.data.pending | length > 0) | .run.id="other"' || exit 91
+        exit 1
+    fi
+    if [ ${shellQuote(task[2])} = stale ]; then
+        [ "$code" = 1 ] || exit 90
+        exit 1
+    fi
+    [ "$code" = 0 ] || exit 90
+    case ${shellQuote(task[2])} in
+        drop) exit 0 ;;
+        broken) echo '{'; exit 0 ;;
+        contradiction) echo "$notice"; exit 1 ;;
+        reverse) echo "$notice" | /usr/bin/jq -c '.success=false'; exit 0 ;;
+        schema) echo "$notice" | /usr/bin/jq -c '.schemaVersion=2'; exit 0 ;;
+        wrong) echo "$notice" | /usr/bin/jq -c '.run.id="wrong"'; exit 0 ;;
+        overlap)
+            other=$(/usr/bin/uuidgen | /usr/bin/tr A-F a-f)
+            actual "$1" sync --project "$4" --from "$6" --non-interactive --run-id "$other" >/dev/null || exit 91
+            echo "other=$other" >&2
+            echo "$notice" ;;
+    esac
+)
+`
+    : 'invoke() ( actual "$@" )\n';
 const cmd = task
     ? '/bin/sh -c ' +
-      shellQuote('invoke() (\n' + block + '\n)\n' + scheduled) +
+      shellQuote('actual() (\n' + block + '\n)\n' + delivery + scheduled) +
       ' skill ' +
       [
           task[1],
@@ -118,7 +154,9 @@ async function exercise(bad) {
                 return;
             }
             assert.ok(row, 'no CLI report, exit ' + code);
-            console.log(JSON.stringify({ code, report: JSON.parse(row) }));
+            if (inject) assert.equal(output.match(/launch/g)?.length, 1);
+            const other = output.match(/other=([a-f0-9-]+)/)?.[1];
+            console.log(JSON.stringify({ code, report: JSON.parse(row), other }));
             return;
         }
         assert.match(output, bad ? /code 78/ : /code 0/);

@@ -238,6 +238,10 @@ impl<'a> Sync<'a> {
         } else {
             self.run_sync(locked, answers, &mut connect, &mut record, None)
         };
+        let mut report = report;
+        if let (Some(id), Some(r)) = (self.request.run_id, report.as_mut()) {
+            r["run"] = json!({"id":id,"project":self.request.project,"sources":self.request.from});
+        }
         if !record
             || answers
                 .iter()

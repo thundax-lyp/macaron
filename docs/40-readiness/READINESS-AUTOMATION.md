@@ -30,7 +30,7 @@
 | <a id="aut-02-02"></a>[AUT-02-02](../10-requirements/REQ-AUTOMATION.md#aut-02-02) 无人值守待确认 | 底线 | 已实现 | 已有实测 | CLI | [无人值守同步返回暂缓项并保留独立结果](../../crates/macaron-cli/src/sources.rs) | [TEST-33](#test-33) | [分叉、独立项重试与移动交接](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-02) | — |
 | <a id="aut-02-03"></a>[AUT-02-03](../10-requirements/REQ-AUTOMATION.md#aut-02-03) 互斥写入 | 底线 | 已实现 | 已有实测 | CLI | [配置、数据集与宿主任务锁](../../crates/macaron-runtime/src/config/setup/writer.rs) | [TEST-31](READINESS-ENTRY.md#test-31) | [忙碌、绑定保护、锁故障与重试](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-03) | — |
 | <a id="aut-02-04"></a>[AUT-02-04](../10-requirements/REQ-AUTOMATION.md#aut-02-04) 无人值守访问受阻 | 底线 | 已实现 | 已有实测 | CLI | [非交互入口](../../crates/macaron/src/main.rs)、[凭证读取](../../crates/macaron-adapters/src/credential.rs)与[存储拒绝](../../crates/macaron-app-server/src/in_process/sources.rs) | [TEST-33](#test-33) | [撤权、撤销凭证与恢复重试](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) | — |
-| <a id="aut-02-05"></a>[AUT-02-05](../10-requirements/REQ-AUTOMATION.md#aut-02-05) 通知缺失 | 异常 | 待实现 | 待补证 | 宿主 | [缺通知丢失后的结果复核](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-33](#test-33) | 待在通知丢失后独立查回宿主结果 | — |
+| <a id="aut-02-05"></a>[AUT-02-05](../10-requirements/REQ-AUTOMATION.md#aut-02-05) 通知缺失 | 异常 | 已实现 | 已有实测 | 宿主 | [按本次运行标识核对通知与离线摘要](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md#unattended-sync) | [TEST-33](#test-33) | [通知故障、旧成功和摘要覆盖](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-05) | — |
 
 ## AUT-03
 
@@ -47,7 +47,7 @@
 ## 取证场景
 
 - <a id="test-32"></a>**TEST-32 无人值守任务与真实新增记录**（宿主）　固定输入连跑三次，再用真实宿主持久化任务会话，增加同标题普通会话，停止新增后再跑两次。
-- <a id="test-33"></a>**TEST-33 无人值守失败后继续**（宿主，P1）　撤销写权限后触发，重新授权再触发。另行撤销凭证，核对非零退出、脱敏原因、无交互、存储未变和未访问备用位置。另测待选分叉、部分完成、无 JSON 和退出码矛盾。以打开但不写入的标准输入运行无人值守同步，限时核对退出 1、未弹页、逐项待办和独立结果。重启查状态，对照存储和目标，再按当前候选手动确认。
+- <a id="test-33"></a>**TEST-33 无人值守失败后继续**（宿主，P1）　撤销写权限后触发，重新授权再触发。另行撤销凭证，核对非零退出、脱敏原因、无交互、存储未变和未访问备用位置。另测待选分叉、部分完成、通知丢失、损坏、版本或标识错误与退出码矛盾。以正常通知为对照，分别注入另一任务覆盖和仅保留旧成功，重启核对任务范围、成功时间和发布次数。以打开但不写入的标准输入运行无人值守同步，限时核对退出 1、未弹页、逐项待办和独立结果。重启查状态，对照存储和目标，再按当前候选手动确认。
 
 ## 复测条件与适用需求
 

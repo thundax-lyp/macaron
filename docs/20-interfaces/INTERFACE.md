@@ -186,6 +186,8 @@ Sync 自动检查所选关系。需要决定时退出 1，返回 data.code=INIT_
 
 ### Local 首次同步
 
+单项目、单来源正式同步同时指定 --non-interactive 和 --json 时，可传 --run-id <小写 UUIDv4>，不与 --recover-thread 或 --dry-run 共用。宿主每次生成新值，仅用于关联，不授权、不去重。同步执行报告可带 run（id、project、sources），成功落盘后 CLI status --offline 的 data.lastResult.run 返回相同范围，独立 Status RPC 不返回。核对设备、数据集、同步操作、本次标识、项目、来源及成功时间。仅保存最近摘要，另一任务可覆盖，暂缓可保留旧摘要。通知无效或读回不符时提示无法确认，不根据时间推断、不撤销或重发。
+
 开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，来源范围核实后，接收、双空、本机发布和暂停响应与预演共用 data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason，依次列明本次选择、排除、待授权设备和无可用来源的原因。有选定来源时 sourceReason 为 null。选择只说明范围，不表示已完成跨设备协调。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。首次接收尚未建立共同版本的准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
 
 1. 双空退出 0，不创建分支。有来源缺项时按 confirmations 的问题确认，原命令追加 `--confirm <id>=restore`。逐项核对 results 和 targetThreadId，部分成功或后续仍需发布时退出 1。接收和普通 Restore 均不建立同步基线。首次同步遇到本机备份中缺失的会话，先处理普通新增项。再次运行时，若来源可核实为该会话的同版回流且尚无共同记录，data.recoverThreadId 标明本次单独询问的缺项。核对该 ID、来源设备和 data.snapshotId 后用本次问题的 `--confirm <id>=restore` 补回，用 `--confirm <id>=cancel` 取消，或用 `--confirm <id>=defer` 暂缓。暂缓退出 1，该项 decision 为 deferred，仍列入 data.paused，不创建目标、不发布、不推进基线。再次同步重新核对本机与来源，旧确认失效。多个缺项可用 `sync --project <本机同步ID> --recover-thread <缺项ID>` 单独预览并在该命令后追加本次答复。指定项不符合条件或仍有普通新增项时暂停，先重新运行不指定缺项的同步。来源续写后查新 snapshotId，未经同版核实不提供补回。准备成功后仍需再次同步，验证目标和发布版本后才登记共同记录。

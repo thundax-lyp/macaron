@@ -147,6 +147,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 source: &source,
                 project,
                 second: opts.get("project").and_then(|v| v.get(1)).copied(),
+                run_id: opts.get("run-id").map(|v| v[0]),
                 recover_thread: opts.get("recover-thread").map(|v| v[0]),
                 from: opts.get("from").map(Vec::as_slice),
                 channel: "cli",
@@ -182,6 +183,10 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             },
         )
         .ok_or("未核实初始化或同步状态，请检查授权、来源和本机状态，结果未知时先查批次。")?;
+        // Initialization and storage refusals can return before Sync::execute.
+        if let Some(id) = opts.get("run-id").filter(|_| r.get("run").is_none()) {
+            r["run"] = json!({"id":id[0],"project":project,"sources":opts.get("from")});
+        }
         r["schemaVersion"] = 1.into();
         return Ok(deliver(r));
     }
