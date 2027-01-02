@@ -1952,3 +1952,119 @@ fn plugin_task(revoke: bool) {
     assert_eq!(deferred["lastResult"], reopened["lastResult"]);
     assert_eq!(deferred["lastSyncAt"], reopened["lastSyncAt"]);
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn masked_publication() {
+    masked_task(false, false)
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn masked_repeat() {
+    masked_task(true, false)
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn masked_batch() {
+    masked_task(true, true)
+}
+
+#[cfg(unix)]
+fn masked_task(repeat: bool, batch: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    if batch {
+        a.confirm(&["backup", "--redaction", "original"], "original");
+        a.run(&["sync", "--project", &sync], 0);
+    } else if repeat {
+        a.confirm(&["sync", "--project", &sync], "original");
+    }
+    turn(&mut host, 14, &id, "password=RISK_TEST_VALUE");
+    drop(host);
+    let cmd = ["sync", "--project", &sync, "--non-interactive"];
+    let prior = a.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
+    let baseline = common_rows(&a);
+    let status = || a.run(&["status", "--offline"], 0)["data"].clone();
+    let run = |alert: bool| {
+        let r = a.run(&cmd, 0);
+        assert_eq!(r["success"], true);
+        assert_eq!(r["data"]["restrictionAlert"], alert);
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+        assert!(r["data"]["commonVersions"].is_null());
+        assert_eq!(r["data"]["publicationStatus"], "verified");
+        assert_eq!(r["results"][0]["queryOnly"], true);
+        assert_eq!(r["results"][0]["restorable"], false);
+        assert!(
+            r["data"]["restrictions"][text(&id)]["maskedCount"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        assert!(text(&r["data"]["notice"]).contains("仅供查询"));
+        assert!(baseline == common_rows(&a));
+        r["data"].clone()
+    };
+    assert_eq!(prior.is_string(), repeat);
+    assert_eq!(baseline.len(), usize::from(repeat));
+    let first = run(true);
+    assert_eq!(first["published"], true);
+    let state = status();
+    assert!(state["lastSyncAt"].is_string());
+    assert_ne!(state["lastSyncAt"], prior);
+    assert_eq!(state["lastResult"]["success"], true);
+    let saved = files(&a.store);
+    if repeat {
+        let second = run(false);
+        assert_eq!(first["restrictions"], second["restrictions"]);
+        assert_eq!(second["published"], false);
+        assert_eq!(first["snapshotId"], second["snapshotId"]);
+        assert!(saved == files(&a.store));
+        let mut host = a.start();
+        let other = scope::add(&mut host, 20, &a.root, &p);
+        turn(&mut host, 24, &other, "password=RISK_TEST_VALUE");
+        drop(host);
+        let changed = run(true);
+        assert_eq!(changed["queryOnly"], 2);
+        if !batch {
+            a.confirm(
+                &["backup", "--project", &sync, "--redaction", "original"],
+                "original",
+            );
+            let paired = run(false);
+            assert_eq!(paired["snapshotId"], changed["snapshotId"]);
+            assert_eq!(paired["published"], false);
+        }
+        let saved = files(&a.store);
+        fs::set_permissions(&a.store, fs::Permissions::from_mode(0o500)).unwrap();
+        let denied = a.run(&cmd, 1);
+        assert_eq!(denied["data"]["code"], "STORAGE_ACCESS_DENIED");
+        assert_ne!(denied["data"]["restrictionAlert"], false);
+        assert!(saved == files(&a.store));
+        fs::set_permissions(&a.store, fs::Permissions::from_mode(0o700)).unwrap();
+    } else {
+        let (b, _, local, _) = initialized_receiver(&tmp, &a);
+        let paused = b.run(&["sync", "--project", &local, "--non-interactive"], 1);
+        assert_eq!(paused["data"]["reason"], "queryOnly");
+        assert!(b.host_threads().is_empty());
+        assert!(b.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].is_null());
+        assert!(saved == files(&a.store));
+        let target = saved
+            .iter()
+            .find(|(_, b)| b.windows(8).any(|w| w == b"\"masked\""))
+            .unwrap()
+            .0;
+        fs::write(target, b"damaged").unwrap();
+        let failed = a.run(&cmd, 1);
+        assert_eq!(failed["success"], false);
+        assert_ne!(failed["data"]["restrictionAlert"], false);
+        assert_eq!(status()["lastSyncAt"], state["lastSyncAt"]);
+    }
+    assert!(baseline == common_rows(&a));
+}

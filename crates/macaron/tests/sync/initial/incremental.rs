@@ -60,6 +60,7 @@ fn check_title_race(dst: &Machine, did: &Value, sync: &str, rows: &[CommonRow], 
             request.open(macaron_adapters::PLATFORM).unwrap(),
             macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
             None,
+            false,
             &[],
             |write| {
                 if write && race {

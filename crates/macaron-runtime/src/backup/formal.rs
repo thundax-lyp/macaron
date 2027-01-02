@@ -55,7 +55,17 @@ pub(crate) struct Ownership<'a> {
     pub peer_project: &'a str,
     pub aligned: bool,
 }
+pub(crate) fn needs_mask(project: &Project) -> bool {
+    let mut risks = risk::scan(&project.threads.iter().map(input).collect::<Vec<_>>());
+    for field in ["name", "title"] {
+        if let Some(s) = project.metadata[field].as_str() {
+            mask(&mut s.to_owned(), &mut risks);
+        }
+    }
+    !risks.counts.is_empty()
+}
 pub(crate) struct PublicationGuard<'a, T> {
+    pub auto_mask: bool,
     pub sides: &'a [crate::snapshot::model::Side],
     pub ownership: Option<Ownership<'a>>,
     pub pin: &'a Value,
@@ -263,7 +273,7 @@ impl Selection<'_> {
         self.run(
             connect,
             answer,
-            Some("original"),
+            Some(if check.auto_mask { "mask" } else { "original" }),
             None,
             false,
             ProjectOptions {
@@ -599,7 +609,7 @@ impl Selection<'_> {
                 &mut store,
                 dataset,
                 name.clone(),
-                redaction == Some("original"),
+                redaction == Some("original") || check.is_some_and(|g| g.auto_mask),
             )?;
         }
         let versions = match store.read_ref(&name) {
@@ -939,8 +949,11 @@ impl Selection<'_> {
 
             Intent::new(token, target, token, &task).ok()
         };
+        let auto_mask = check.is_some_and(|g| g.auto_mask);
         if check.is_some()
-            && (!p.skipped.is_empty() || !p.query_only.is_empty() || !missing_media.is_empty())
+            && (!p.skipped.is_empty()
+                || auto_mask == p.query_only.is_empty()
+                || !missing_media.is_empty())
         {
             return gap("同步需要完整原文。", None);
         }
@@ -961,7 +974,7 @@ impl Selection<'_> {
             .map(|b| format!("{b:02x}"))
             .concat();
             let token = ticket.as_str();
-            if answer != [(token, policy)] {
+            if !auto_mask && answer != [(token, policy)] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
                     if allow_reading {
                         offline::discard(platform, &dir, sync, token)?;

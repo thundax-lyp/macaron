@@ -39,12 +39,36 @@ impl Readback {
             .projects
             .into_iter()
             .find(|c| c.sync_id == sync)?;
-        let (ref v, snapshot) = archived(&store, policy, policy.device(), &c)?;
+        let masked = report["data"]["maskedPublication"] == true;
+        let (ref v, snapshot) = if masked {
+            let at = |i| {
+                Some(candidates::selected(&store, policy, policy.device(), c.clone(), i, true)?.0)
+            };
+            let last = c.versions.len().checked_sub(1)?;
+            let head = at(last)?;
+            // Reuse may select the mask directly preceding a same-business original.
+            if head.1.publication == Some(Publication::Original)
+                && report["data"]["changed"] == false
+            {
+                let (prior, mask) = at(last.checked_sub(1)?)?;
+                (
+                    prior,
+                    head.1
+                        .companion(Publication::Mask, || Ok::<_, ()>(mask))
+                        .ok()??,
+                )
+            } else {
+                head
+            }
+        } else {
+            archived(&store, policy, policy.device(), &c)?
+        };
         if report["data"]["snapshotId"] != v.snapshot
             && report["data"]["versions"][0]["snapshot"] != v.snapshot
             && report["data"]["projectVersions"][0]["reusedSnapshot"] != v.snapshot
         {
-            if report["data"]["publicationStatus"] == "verified"
+            if !masked
+                && report["data"]["publicationStatus"] == "verified"
                 && report["data"]["changed"] == false
             {
                 return Some(report);
@@ -72,6 +96,64 @@ impl Readback {
         let Some(histories) = index_threads(&after, Some) else {
             return incomplete(report, "historyChanged");
         };
+        // Never enter the original coordination loop for a query-only publication.
+        if masked {
+            check.current(platform, &dir)?;
+            if snapshot.publication != Some(Publication::Mask)
+                || !links.is_empty()
+                || !report["data"]["batchItems"].is_null()
+            {
+                return incomplete(report, "verificationFailed");
+            }
+            let mut restrictions = BTreeMap::new();
+            let mut items = vec![];
+            for m in snapshot.members() {
+                let history = histories.get(&m.thread)?;
+                let copy = verification::reopen_member(&store, &v.snapshot, m)?;
+                let count = copy.masked_count();
+                if !copy.degraded().is_empty() || (count > 0) != m.original.is_none() {
+                    return incomplete(report, "verificationFailed");
+                }
+                if count > 0 {
+                    let risks = crate::risk::scan(&[crate::risk::Input::Authorized {
+                        display: false,
+                        source: crate::risk::Source::History(history),
+                    }]);
+                    restrictions.insert(
+                        &m.thread,
+                        json!({"maskedCount":count,"risks":format!("{:?}",risks.counts)}),
+                    );
+                }
+                items.push(json!({
+                    "threadId":m.thread, "projectId":sync, "success":true, "direction":"publish",
+                    "published":true, "snapshotId":v.snapshot,"publication":snapshot.publication,
+                    "queryOnly":count>0,"originalVerified":false,"maskedCount":count,
+                    "restorable":(count>0).then_some(false)
+                }));
+            }
+            if restrictions.is_empty() {
+                return incomplete(report, "verificationFailed");
+            }
+            check.current(platform, &dir)?;
+            report["results"] = json!(items);
+            let d = &mut report["data"];
+            d["snapshotId"] = json!(v.snapshot);
+            d["projectId"] = json!(sync);
+            d["publicationStatus"] = json!("verified");
+            d["queryOnly"] = json!(restrictions.len());
+            d["restrictions"] = json!(restrictions);
+            d["restrictionKey"] = json!(relationship::digest(&(
+                "mask-v1",
+                root,
+                &policy.version,
+                v,
+                &d["sourceDeviceIds"],
+                &restrictions
+            ))?);
+            d["restrictionAlert"] = json!(true);
+            d["notice"] = json!("遮盖副本仅供查询，未推进原文协调基线。");
+            return Some(report);
+        }
         let mut identity = platform.open(dir.join("identity")).ok()?;
 
         let mut rows = vec![];

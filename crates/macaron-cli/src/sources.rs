@@ -75,6 +75,9 @@ fn render(req: &Request, mut result: Value) -> u8 {
     if req.command == "init" || req.command == "sync" && !req.options.contains_key("dry-run") {
         if !json {
             summary_warning(&result);
+            if result["data"]["restrictionAlert"] == true {
+                eprintln!("遮盖副本仅供查询，不能用于恢复或删除。");
+            }
         }
         let r = result;
         if json {
@@ -85,6 +88,7 @@ fn render(req: &Request, mut result: Value) -> u8 {
                 r["error"].as_str().unwrap_or(match req.command {
                     "init" if req.options.contains_key("dry-run") => "初始化预演",
                     "init" => "初始化完成",
+                    _ if r["data"]["maskedPublication"] == true => "遮盖副本已核实，仅供查询",
                     _ => "同步完成",
                 }),
                 r["data"]

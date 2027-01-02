@@ -144,3 +144,10 @@ publication from host completion. On uncertainty reopen status --offline
 under the same authorization and compare lastResult and lastSyncAt without
 retrying the write. A pending confirmation preserves the previous summary
 and success time. Never attribute that older result to the pending run.
+
+On verified masked publication, always list data.restrictions and data.notice
+as query-only, including reuse. Never describe this as original coordination
+or permission to restore or delete. Alert on a new limitation. Suppress only
+the repeated limitation alert when success is true, exit is zero and
+data.restrictionAlert is explicitly false. Always surface new errors,
+summaryWarning, pending actions and inconsistent or missing evidence.

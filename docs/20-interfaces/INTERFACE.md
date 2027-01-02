@@ -613,6 +613,8 @@ CLI 将 `--since`、`--until` 解析为 UTC 区间 [since, until)。纯日期使
 
 按[任务完成规则](../10-requirements/REQUIREMENTS.md#任务完成与仅供查询的副本)分别报告发布、接收和仅供查询的限制。仅需发布且已验证遮盖副本时成功。必要接收被跳过时整次未完成，保留逐项成果。相同目标、版本和策略去重告警，仍返回限制。最近结果按设备与数据集隔离，和成功时间分别读取。
 
+Local 单项目 `sync --non-interactive` 仅需发布且命中遮盖时，成功结果的 data.maskedPublication 为 true，publicationStatus 为 verified。published 区分新发布与复用。queryOnly 统计仅供查询的会话，restrictions 按会话 ID 列出遮盖次数和风险分类，notice 说明限制。baselineAdvanced 为 false。宿主每轮展示限制，仅在成功且 restrictionAlert 为 false 时省略重复告警。restrictionKey 是限定本次版本、目标、策略及限制的摘要，不能作为授权。新故障、摘要保存警告和待办单独提示。
+
 Runtime 经 Sync App Server 将业务结果交给各入口。CLI 的 `--json` 在标准输出返回版本化 JSON，进度提示不混入结果。Skill 须同时核对退出码和有效结果。缺失、格式无效或退出码与业务结果矛盾时提示结果未知，不自动重跑。成功时间由 Runtime 维护，Skill 可用 status 核对，不因回传失败改写或回滚。成功时 `success=true`，退出状态为 `0`。未完全成功时 `success=false`，退出状态非零，`error` 直接给出脱敏的自然语言说明。多项目任务用 `results` 保留逐项结果。示例仅展示相关字段。
 
 ```json

@@ -41,8 +41,8 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="aut-03-01"></a>[AUT-03-01](../10-requirements/REQ-AUTOMATION.md#aut-03-01) 保存稳定历史 | 正常 | 待实现 | 待补证 | Core | [有稳定历史检查，缺自动任务截止位置交付](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-32](#test-32) | 待从任务结果读回稳定历史截止点 | — |
-| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | 待实现 | 待补证 | Core | [有遮盖发布策略，缺自动任务结果回传](../../crates/macaron-runtime/src/protection/review.rs) | [TEST-32](#test-32) | 待核对自动任务只交付遮盖版及其回报 | — |
-| <a id="aut-03-03"></a>[AUT-03-03](../10-requirements/REQ-AUTOMATION.md#aut-03-03) 防止重复告警 | 异常 | 待实现 | 待补证 | Core | [缺跨次任务告警去重](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-33](#test-33) | 待连续触发同一风险并核对通知次数 | — |
+| <a id="aut-03-02"></a>[AUT-03-02](../10-requirements/REQ-AUTOMATION.md#aut-03-02) 仅发布遮盖版 | 正常 | 已实现 | 已有实测 | CLI | [遮盖副本独立读回](../../crates/macaron-runtime/src/sync/execution/readback.rs) | [TEST-32](#test-32) | [成功时间、原文基线及损坏对照](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-02) | — |
+| <a id="aut-03-03"></a>[AUT-03-03](../10-requirements/REQ-AUTOMATION.md#aut-03-03) 防止重复告警 | 异常 | 已实现 | 已有实测 | CLI | [按目标与版本记录限制](../../crates/macaron-runtime/src/config/recent.rs) | [TEST-33](#test-33) | [复用、限制变化及撤权](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-03) | — |
 
 ## 取证场景
 
