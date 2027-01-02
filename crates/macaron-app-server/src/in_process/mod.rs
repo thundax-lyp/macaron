@@ -154,7 +154,7 @@ pub struct Host {
 
 pub use macaron_runtime::remote::Connection;
 
-pub use macaron_runtime::setup::writer::BUSY;
+pub use macaron_runtime::setup::writer::{BUSY, LOCK_UNAVAILABLE};
 pub fn writer_error(error: &str) -> serde_json::Value {
     let mut report = writer_result(error);
     report["schemaVersion"] = 1.into();
@@ -175,6 +175,7 @@ impl Request<'_> {
                     | "restore"
                     | "sync"
                     | "init"
+                    | "project bind"
                     | "project archive"
                     | "project unarchive"
                     | "repair"

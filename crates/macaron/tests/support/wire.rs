@@ -35,7 +35,7 @@ impl Wire {
     }
     pub(crate) fn send(&mut self, method: &str, mut params: Value) -> usize {
         let id = COUNT.fetch_add(1, Ordering::SeqCst) + 1;
-        if method != "Initialize" && params.get("project").is_none() {
+        if !matches!(method, "Initialize" | "Decide") && params.get("project").is_none() {
             params["project"] = json!(self.project)
         }
         let frame = json!({"token":self.token,"host":self.addr,"origin":format!("http://{}",self.addr),"rpc":{"id":id,"jsonrpc":"2.0","method":method,"params":params}});

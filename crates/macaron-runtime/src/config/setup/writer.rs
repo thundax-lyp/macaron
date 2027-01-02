@@ -5,12 +5,14 @@ use std::io::ErrorKind;
 
 pub const BUSY: &str = "目标已有写任务，请等待结束后重新预检。";
 
+pub const LOCK_UNAVAILABLE: &str = "无法取得本机任务锁，请检查锁目录与权限。";
+
 fn lock(platform: Platform, key: String) -> Result<TaskGuard> {
     (platform.files.task_lock)(&key).map_err(|e| {
         if e.kind() == ErrorKind::WouldBlock {
             BUSY
         } else {
-            ACCESS
+            LOCK_UNAVAILABLE
         }
     })
 }
@@ -18,7 +20,10 @@ fn lock(platform: Platform, key: String) -> Result<TaskGuard> {
 pub(super) fn configuration(platform: Platform, home: &Path) -> Result<TaskGuard> {
     lock(
         platform,
-        format!("config:{:?}", (platform.files.directory_id)(home)?),
+        format!(
+            "config:{:?}",
+            (platform.files.directory_id)(home).map_err(|_| LOCK_UNAVAILABLE)?
+        ),
     )
 }
 
