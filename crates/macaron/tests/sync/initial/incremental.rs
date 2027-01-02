@@ -1258,6 +1258,31 @@ pub(super) fn incremental(case: &str) {
         inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE"]);
         retry(&b, &bc);
         retry(&b, &bc);
+        append(&b, &bp, &next, "B_ONE");
+        publish_sync(&b, &bc);
+        let records = inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE", "B_ONE"]);
+        let last = &records.last().unwrap()["turnId"];
+        assert!(last.is_string());
+        let stable = files(&a.store);
+        let check = |code| {
+            let result = b.run(&[&bc[..], &["--non-interactive"]].concat(), code);
+            let cutoff = result["data"]["cutoffs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["threadId"] == next)
+                .unwrap();
+            assert_eq!(cutoff["saved"]["turnCount"], 1);
+            assert_eq!(cutoff["saved"]["turnId"], *last);
+            assert!(cutoff["candidate"].is_null());
+            assert_eq!(cutoff["unstableTail"], code == 1);
+            assert!(stable == files(&a.store));
+        };
+        check(0);
+        let (mut writer, release) = active_turn(&b, &bp, &next);
+        check(1);
+        release.send(()).unwrap();
+        wait_turn(&mut writer, &next);
         return;
     }
     if case == "target" {

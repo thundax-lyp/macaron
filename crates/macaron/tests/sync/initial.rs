@@ -2044,34 +2044,8 @@ fn stable_save() {
         inspect(&auto(0), 1);
         assert!(before == files(&m.store));
     }
-    let start = |id: &Value| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (release, gate) = std::sync::mpsc::channel::<()>();
-        let gate = std::sync::Mutex::new(gate);
-        let url = controlled_fixture(false, Some(tx), "", "DELAYED", move || {
-            let _ = gate
-                .lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(90));
-        });
-        let mut writer = m.start();
-        rpc(
-            &mut writer,
-            1,
-            "thread/resume",
-            json!({"threadId":id,"cwd":m.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0}}}}),
-        );
-        rpc(
-            &mut writer,
-            2,
-            "turn/start",
-            json!({"threadId":id,"input":[{"type":"text","text":"IN_FLIGHT"}]}),
-        );
-        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        (writer, release)
-    };
-    let (mut writer, release) = start(&active);
-    let (mut invocation, finish) = start(&caller);
+    let (mut writer, release) = active_turn(&m, &p, &active);
+    let (mut invocation, finish) = active_turn(&m, &p, &caller);
     let mut observer = m.start();
     let read = rpc(
         &mut observer,
@@ -2135,4 +2109,31 @@ fn stable_save() {
 #[ignore = "LA03_CODEX 0.180.0"]
 fn busy_apply() {
     incremental::incremental("busy_auto")
+}
+
+fn active_turn(m: &Machine, p: &Value, id: &Value) -> (StdioServer, std::sync::mpsc::Sender<()>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let url = controlled_fixture(false, Some(tx), "", "DELAYED", move || {
+        let _ = gate
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(90));
+    });
+    let mut writer = m.start();
+    rpc(
+        &mut writer,
+        1,
+        "thread/resume",
+        json!({"threadId":id,"cwd":m.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0}}}}),
+    );
+    rpc(
+        &mut writer,
+        2,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"IN_FLIGHT"}]}),
+    );
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    (writer, release)
 }

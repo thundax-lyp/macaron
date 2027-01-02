@@ -646,7 +646,7 @@ Restore 和 Sync 逐项说明保留的本机主会话及自动收纳的侧边会
 | schemaVersion | integer | 必填，首版 1，与软件版本分开 |
 | success | boolean | 必填，仅本次请求完全完成为 true。预览可成功并列出后续问题，不表示已应用 |
 | data | object | 查询结果、预览或任务摘要 |
-| data.cutoffs | array | 单项目 Local 非交互 Sync 在源端双向复核后按原生 threadId 报告。saved 为可与本机归档原文逐轮、逐条核对的前缀，含 snapshotId。candidate 为尚未核实保存的稳定候选。两者按 turnCount 和末轮 turnId 定位，无对应证据为 null。unstableTail 表示排除了仍在写入或无法确认结束的末轮，任务暂缓，不推进基线。暂缓接收或未取得目标独占权时，相关 results 项可标 pendingApply=true、prepared=false，需重新核验并确认应用 |
+| data.cutoffs | array | 单项目 Local 非交互 Sync 在源端双向复核后按原生 threadId 报告。saved 为可与本机归档原文逐轮、逐条核对的前缀，含 snapshotId。candidate 为尚未核实保存的稳定候选。两者按 turnCount 和末轮 turnId 定位，无对应证据为 null。交接后按原生目标计数，扣除归档中的继承轮次。unstableTail 表示排除了仍在写入或无法确认结束的末轮，任务暂缓，不推进基线。暂缓接收或未取得目标独占权时，相关 results 项可标 pendingApply=true、prepared=false，需重新核验并确认应用 |
 | results | array | 多项目、部分完成或有需说明的资源时返回。涉及续聊时附[目标线程的逐项结果](#官方接口与结果边界)。每项含 success、适用的 projectId、project（显示名）、threadId、说明及失败时的 error。仅供查询的项标记 queryOnly=true，direction 为 publish 或 receive，分别返回动作结果。按适用范围返回 published、restorable、coordinated，未知为 null。活动会话另列稳定截止位置或跳过原因。成功收纳的 sideVersions 包含可读版本引用 |
 | confirmations | array | 仅含本次需要用户回答的事项。每项含 id、subject、question、options，选项含 value、label。候选内容可通过获授权的 snapshotId 与 versionId 复查 |
 | credentialRequired | boolean | 需要凭证交互时为 true，缺省为 false，不返回秘密或授权 URL |

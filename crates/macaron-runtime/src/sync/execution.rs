@@ -358,7 +358,7 @@ impl<'a> Sync<'a> {
             let catalog = prior
                 .as_ref()
                 .and_then(|d| d.project(binding["project"]["syncId"].as_str()?));
-            let rows = saving::cutoffs(&source, &locked.store, &policy, catalog, &paused)?;
+            let rows = saving::cutoffs(&source, &locked, &dir, catalog, &paused)?;
             if !paused.is_empty() {
                 let mut report = pause("unstableTail");
                 report["data"]["cutoffs"] = rows;
