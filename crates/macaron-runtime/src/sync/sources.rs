@@ -1,6 +1,7 @@
 //! Local installation policy. Repository references are discovery hints only.
 //! Callers hold the configuration directory lock through result delivery.
-use macaron_core::storage::local::Platform;
+use macaron_core::storage::local::{Platform, RecordError};
+use macaron_core::sync::sources::SourcePolicy;
 pub mod candidates;
 use crate::{
     backup::formal,
@@ -10,7 +11,7 @@ use crate::{
     query::offline,
     repository::*,
     restore,
-    session::{thread_info, ThreadInfo},
+    session::thread_info,
     snapshot::model::*,
     storage::{Error as Storage, ObjectStore},
 };
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{binding::Settings, local::Local, provider::Native};
+use crate::{local::Local, provider::Native};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,10 +27,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use macaron_core::storage::local::RecordError;
-use macaron_core::sync::sources::SourcePolicy;
-pub(super) mod first;
-pub(crate) use first::Check;
 pub use macaron_core::sync::sources::{Changes, Devices};
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +44,7 @@ pub struct Policy {
     pub(super) version: Option<u64>,
     state: State,
 }
-// Both authorization and initialization use versioned records in local identity.
+// Authorization uses versioned records in local identity.
 pub(super) fn read_state<T: Serialize + serde::de::DeserializeOwned>(
     platform: Platform,
     dir: &Path,
@@ -108,6 +105,15 @@ impl Policy {
     /// Borrow the domain policy without exposing the pending confirmation ticket.
     pub fn access(&self) -> &SourcePolicy<impl Sized> {
         &self.state
+    }
+    pub(super) fn check_projects(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        projects: &BTreeMap<String, Value>,
+    ) -> Option<()> {
+        let (current, scopes) = Self::with_projects(platform, dir)?;
+        (current == *self && scopes.projects == *projects).then_some(())
     }
     pub fn current(&self, platform: Platform, dir: &Path) -> bool {
         Self::load(platform, dir).as_ref() == Some(self)
@@ -359,9 +365,46 @@ pub(super) fn resolve(
     Some(chosen)
 }
 
+pub(super) fn own(
+    platform: Platform,
+    store: &Local,
+    p: &Policy,
+    dir: &Path,
+    host: &Path,
+) -> Option<Option<directory::Directory>> {
+    let head = match store.read_ref(&reference(p.dataset(), p.device())) {
+        Err(Storage::Missing) => return Some(None),
+        r => r.ok()?,
+    };
+    let d = directory::read(store, p.dataset(), p.device(), &head).ok()?;
+    if let Some(tag) = d.source_tag {
+        p.source_matches(platform, dir, host, tag)?.then_some(())?;
+    }
+    if !d.moves_settled() {
+        return None;
+    }
+    Some(Some(d))
+}
+
+impl Policy {
+    pub(super) fn checked_sync_root(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        source: &Path,
+    ) -> Option<&Path> {
+        let root = self.root()?;
+        if (platform.files.overlap)(root, source) || (platform.files.overlap)(dir, source) {
+            return None;
+        }
+        Some(root)
+    }
+}
+
 mod observation;
 mod planning;
-use observation::*;
+mod projection;
+pub(super) use observation::*;
 pub use planning::{diff, preview};
 
 struct Plan<'a> {
@@ -370,16 +413,14 @@ struct Plan<'a> {
     policy: &'a Policy,
     branches: Branches,
     dependencies: Option<restore::dependencies::Index>,
-    unknown_owner: bool,
+    ownership: macaron_core::sync::coordination::Ownership,
     ownership_failed: bool,
-    prior: BTreeMap<String, String>,
-    moves: BTreeMap<String, String>,
-    observed_owners: BTreeMap<String, Option<String>>,
     bindings: BTreeMap<String, Value>,
     diff: bool,
     actions: Vec<Value>,
     failures: Vec<Value>,
 }
+
 pub(super) fn describe_sources(
     data: &mut Value,
     policy: &Policy,

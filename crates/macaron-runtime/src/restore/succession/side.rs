@@ -68,20 +68,26 @@ impl Branch {
     pub fn live_main(&self, t: &Value) -> Option<()> {
         let rows = t["turns"].as_array()?;
         let mut live = rows.iter();
-        groups(&self.main, |turn, records| {
-            if turn.inherited.is_some() {
-                return Some(());
-            }
-            let row = live.next()?;
-            if row["id"] != turn.id || row["status"] != turn.status || turn.status != "completed" {
-                return None;
-            }
-            records
-                .iter()
-                .map(|r| &r.event["item"])
-                .eq(row["items"].as_array()?)
-                .then_some(())
-        })?;
+        self.main
+            .member
+            .info
+            .groups(self.main.data.query(), |turn, _, records| {
+                if turn.inherited.is_some() {
+                    return Some(());
+                }
+                let row = live.next()?;
+                if row["id"] != turn.id
+                    || row["status"] != turn.status
+                    || turn.status != "completed"
+                {
+                    return None;
+                }
+                records
+                    .iter()
+                    .map(|r| &r.event["item"])
+                    .eq(row["items"].as_array()?)
+                    .then_some(())
+            })?;
         live.next().is_none().then_some(())
     }
     pub fn fork(&self) -> Fork<'_> {
@@ -171,10 +177,10 @@ impl Restore<'_> {
         let local = directory::read(&store, scope.dataset, scope.device, &head).ok()?;
         let mut latest = None;
         for c in &local.projects {
-            let project = crate::repository::Scope::project(c, scope.dataset, scope.device);
+            let project = Scope::project(c, scope.dataset, scope.device);
             for v in c.versions.iter().rev() {
                 let snap = load(&store, &project, v).ok()?;
-                if snap.members().iter().any(|m| m.thread == thread) {
+                if snap.member(thread).is_some() {
                     if c.sync_id != sync
                         || c.native_project != p.project
                         || Some(v) != c.versions.last()
@@ -216,11 +222,10 @@ impl Restore<'_> {
             snapshot: &o.snapshot,
         };
         let auth = (platform.files.read_setup)(&base.read_key(platform, dir)?).ok()?;
-        crate::restore::replica::current_grant(platform, dir, &auth)?;
+        let proof = crate::restore::replica::current_grant(platform, dir, &auth)?;
         let intent;
         if back.is_none() {
             // Reopen only the native handoff that produced this published target.
-            let proof: Completion = serde_json::from_value(auth["selection"][1].clone()).ok()?;
             let key = base.operation_key(&proof.version);
             let path = dir.join(format!("restore-{key}"));
             intent = (platform.files.read_setup)(&path).ok()?;
@@ -278,17 +283,12 @@ fn comparable(v: &Verified) -> Option<Vec<String>> {
     // The original seal was checked above. Only normalize the native ID and
     // the inheritance locator, which Fork validates independently.
     let mut result = vec![];
-    groups(v, |turn, records| {
+    v.member.info.groups(v.data.query(), |turn, _, records| {
         let mut t = turn.clone();
         t.inherited = None;
         let mut group = json!(records);
         for record in group.as_array_mut()? {
-            if let Some(id) = record["event"].get_mut("threadId") {
-                if *id != v.member.thread {
-                    return None;
-                }
-                *id = Value::Null;
-            }
+            crate::objects::Record::retarget(&mut record["event"], &v.member.thread, None)?;
         }
         result.push(digest(json!([t, group])));
         Some(())
@@ -310,9 +310,7 @@ impl Fork<'_> {
         let turns = base.member.info.turns.as_ref()?;
         let check = |v: &Verified| {
             let src = &v.proof.version;
-            let same = src.device == version.device
-                && src.dataset == version.dataset
-                && v.member.thread == base.member.thread;
+            let same = src.same_branch(version) && v.member.thread == base.member.thread;
             if same
                 && (v.proof.generation <= base.proof.generation
                     || v.proof.sync != base.proof.sync
@@ -329,13 +327,7 @@ impl Fork<'_> {
                 let expected = if same {
                     old.inherited.clone()
                 } else {
-                    Some(old.inherited.clone().unwrap_or_else(|| OriginTurn {
-                        dataset: version.dataset.clone(),
-                        device: version.device.clone(),
-                        snapshot: version.snapshot.clone(),
-                        thread: base.member.thread.clone(),
-                        turn: old.id.clone(),
-                    }))
+                    Some(old.origin(version, &base.member.thread))
                 };
                 if t.inherited != expected {
                     return None;
@@ -354,7 +346,9 @@ impl Fork<'_> {
         {
             return None;
         }
-        if relation(prefix.len(), &left, &right)? != Decision::KeepLocalAndRemoteSide {
+        if compare(prefix.len(), &left, &right, |l, r| Some(l == r))?
+            != Decision::KeepLocalAndRemoteSide
+        {
             return None;
         }
         // A transitive locator alone cannot authenticate an earlier logical owner.

@@ -589,7 +589,7 @@ Windows 11 ARM64，Codex 0.180.0。Mac 通过 utmctl exec 直接调度 Guest Age
 
 ## QRY-01-04 保留原生归档状态
 
-正式 sync 由 [CLI 适配层](../../../crates/macaron-app-server/src/in_process/sources.rs) 区分 connect_capture 与 connect_restore。[run_sync](../../../crates/macaron-runtime/src/sync/sources/first.rs) 在 archive_fields 无法判明时直接返回 archiveUnknown，早于生成确认、connect(true) 与 writer.set_archived。此处不临时解档的判断来自调用顺序，未采集逐帧 RPC 日志。
+正式 sync 由 [CLI 适配层](../../../crates/macaron-app-server/src/in_process/sources.rs) 区分 connect_capture 与 connect_restore。[run_sync](../../../crates/macaron-runtime/src/sync/execution.rs) 在 archive_fields 无法判明时直接返回 archiveUnknown，早于生成确认、connect(true) 与 writer.set_archived。此处不临时解档的判断来自调用顺序，未采集逐帧 RPC 日志。
 
 [initial::archived_target_on_uncertain_change](../../../crates/macaron/tests/sync/initial.rs) 先使 A、B 的会话均归档。A 解档又重新归档，每次单独备份而不推进协调基线。B 独立解档并发布，A 正式同步返回 archiveUnknown，无确认。仓库文件和 A 基线不变。经官方接口核对 A 仍归档、B 的附件归属记录为未归档，双方历史、项目归档标记与元数据保持。反向 initial::initial_archive_verified_backup 核对活动目标在来源归档时仍活动。
 

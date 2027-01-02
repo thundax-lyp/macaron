@@ -15,10 +15,10 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="del-01-01"></a>[DEL-01-01](../10-requirements/REQ-DELETION.md#del-01-01) 发布逻辑删除 | 正常 | 待实现 | 待补证 | Core | [缺按覆盖版本发布的删除修订](../../crates/macaron-runtime/src/repository/directory.rs) | [TEST-22](#test-22) | 待读回删除修订及其实际覆盖版本 | — |
-| <a id="del-01-02"></a>[DEL-01-02](../10-requirements/REQ-DELETION.md#del-01-02) 同步时补回缺项 | 正常 | 已实现 | 已有实测 | Core | [核实同版回流后补回](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [同步时补回缺项](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02) | — |
-| <a id="del-01-03"></a>[DEL-01-03](../10-requirements/REQ-DELETION.md#del-01-03) 缺失待核实 | 底线 | 已确认部分路径 | 已有实测 | Core | [缺项与决定分开，写入者失控待验](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [缺失待核实](evidence/DEL-01-VERIFICATION.md#evidence-del-01-03) | — |
-| <a id="del-01-04"></a>[DEL-01-04](../10-requirements/REQ-DELETION.md#del-01-04) 保留原生线程 | 底线 | 待实现 | 待补证 | Core | [尚无已确认逻辑删除的执行路径](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-22](#test-22) | 待在逻辑删除后从原生宿主读回同一线程 | — |
-| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | 已实现 | 已有实测 | Core | [缺项暂缓及后续重算](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [暂缓缺项](evidence/DEL-01-VERIFICATION.md#evidence-del-01-05) | — |
+| <a id="del-01-02"></a>[DEL-01-02](../10-requirements/REQ-DELETION.md#del-01-02) 同步时补回缺项 | 正常 | 已实现 | 已有实测 | Core | [核实同版回流后补回](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [同步时补回缺项](evidence/DEL-01-VERIFICATION.md#evidence-del-01-02) | — |
+| <a id="del-01-03"></a>[DEL-01-03](../10-requirements/REQ-DELETION.md#del-01-03) 缺失待核实 | 底线 | 已确认部分路径 | 已有实测 | Core | [缺项与决定分开，写入者失控待验](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [缺失待核实](evidence/DEL-01-VERIFICATION.md#evidence-del-01-03) | — |
+| <a id="del-01-04"></a>[DEL-01-04](../10-requirements/REQ-DELETION.md#del-01-04) 保留原生线程 | 底线 | 待实现 | 待补证 | Core | [尚无已确认逻辑删除的执行路径](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-22](#test-22) | 待在逻辑删除后从原生宿主读回同一线程 | — |
+| <a id="del-01-05"></a>[DEL-01-05](../10-requirements/REQ-DELETION.md#del-01-05) 暂缓缺项 | 异常 | 已实现 | 已有实测 | Core | [缺项暂缓及后续重算](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](READINESS-SYNC.md#test-21) | [暂缓缺项](evidence/DEL-01-VERIFICATION.md#evidence-del-01-05) | — |
 
 ## DEL-02
 
@@ -29,7 +29,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="del-02-01"></a>[DEL-02-01](../10-requirements/REQ-DELETION.md#del-02-01) 保留严格续写 | 正常 | 待实现 | 待补证 | Core | [严格续写未与有效删除覆盖联判](../../crates/macaron-core/src/sync/lineage.rs) | [TEST-23](#test-23) | 待核对删除覆盖外的严格续写仍保留 | — |
-| <a id="del-02-02"></a>[DEL-02-02](../10-requirements/REQ-DELETION.md#del-02-02) 未改设备接收删除 | 正常 | 待实现 | 待补证 | Core | [缺保护完成后的逻辑移除](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-22](#test-22) | 待核对未改设备先完成保护再移除 | — |
+| <a id="del-02-02"></a>[DEL-02-02](../10-requirements/REQ-DELETION.md#del-02-02) 未改设备接收删除 | 正常 | 待实现 | 待补证 | Core | [缺保护完成后的逻辑移除](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-22](#test-22) | 待核对未改设备先完成保护再移除 | — |
 | <a id="del-02-03"></a>[DEL-02-03](../10-requirements/REQ-DELETION.md#del-02-03) 阻止旧副本再发布 | 底线 | 待实现 | 待补证 | Core | [缺发布前删除覆盖检查](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-23](#test-23) | 待用离线旧副本重连，检查发布引用未复活 | — |
 | <a id="del-02-04"></a>[DEL-02-04](../10-requirements/REQ-DELETION.md#del-02-04) 多次删除 | 异常 | 待实现 | 待补证 | Core | [缺逐修订核对后继资格](../../crates/macaron-core/src/sync/lineage.rs) | [TEST-23](#test-23) | 待按多次删除各自覆盖范围比对后继资格 | — |
 
@@ -41,7 +41,7 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="del-03-01"></a>[DEL-03-01](../10-requirements/REQ-DELETION.md#del-03-01) 应用冲突决定 | 正常 | 待实现 | 待补证 | RPC | [缺保留修改版的删除冲突决定](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-22](#test-22) | 待核对保留修改版决定与实际发布版本 | — |
+| <a id="del-03-01"></a>[DEL-03-01](../10-requirements/REQ-DELETION.md#del-03-01) 应用冲突决定 | 正常 | 待实现 | 待补证 | RPC | [缺保留修改版的删除冲突决定](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-22](#test-22) | 待核对保留修改版决定与实际发布版本 | — |
 | <a id="del-03-02"></a>[DEL-03-02](../10-requirements/REQ-DELETION.md#del-03-02) 冲突中选择删除 | 正常 | 待实现 | 待补证 | RPC | [缺针对新版本的删除修订](../../crates/macaron-runtime/src/repository/directory.rs) | [TEST-22](#test-22) | 待核对选择删除后新修订覆盖修改版 | — |
 | <a id="del-03-03"></a>[DEL-03-03](../10-requirements/REQ-DELETION.md#del-03-03) 暂停不明分歧 | 异常 | 待实现 | 待补证 | RPC | [缺删除与非追加修改的联合判定](../../crates/macaron-core/src/sync/lineage.rs) | [TEST-22](#test-22) | 待核对无法判明追加时两端均停止改写 | — |
 

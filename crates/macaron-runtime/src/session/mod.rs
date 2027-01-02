@@ -1,11 +1,34 @@
 //! Session metadata and validation of captured turn order.
 use crate::{
     capture::History,
-    snapshot::model::{clean, field, Error, Result, Skip},
+    snapshot::model::{bytes, clean, field, Error, Result, Skip},
 };
 
 pub use macaron_core::session::*;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+pub(crate) fn stamp(h: &History) -> Option<String> {
+    Some(format!(
+        "{:x}",
+        Sha256::digest(
+            bytes(&json!([
+                h.metadata["id"],
+                h.metadata["projectId"],
+                h.metadata["cwd"],
+                h.metadata["forkedFromId"],
+                thread_info(h).ok()?,
+                h.entries
+            ]))
+            .ok()?
+        )
+    ))
+}
+
+pub(crate) fn check_stamp(h: &History, expected: &str) -> Option<()> {
+    (stamp(h)? == expected).then_some(())
+}
+
 fn turns(history: &History) -> Result<Vec<TurnInfo>> {
     let mut seen = HashSet::new();
     history
@@ -17,10 +40,7 @@ fn turns(history: &History) -> Result<Vec<TurnInfo>> {
             if !clean(id) || !seen.insert(id) {
                 return Err(Error::Invalid);
             }
-            let Some(status @ ("completed" | "failed" | "interrupted")) = turn["status"].as_str()
-            else {
-                return Err(Error::Invalid);
-            };
+            let status = crate::capture::terminal_status(turn).ok_or(Error::Invalid)?;
             Ok(TurnInfo {
                 inherited: field(turn, "macaronInherited")?,
                 id: id.into(),

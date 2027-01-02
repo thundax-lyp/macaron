@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn verify_image_transfer() {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let id = scope::add(&mut host, 10, &a.root, &p);
@@ -57,38 +57,9 @@ pub(super) fn verify_image_transfer() {
             .map(|r| r["id"].clone())
             .collect::<Vec<_>>()
     };
-    let path = config(&b).join("identity");
-    let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
-    let namespace = |m: &Machine| {
-        Device::open(
-            macaron_adapters::PLATFORM
-                .open(config(m).join("identity"))
-                .unwrap(),
-        )
-        .unwrap()
-        .namespace(
-            Policy::load(macaron_adapters::PLATFORM, &config(m))
-                .unwrap()
-                .dataset(),
-        )
-        .unwrap()
-    };
-    let ns = namespace(&b);
-    let baselines = || {
-        files(&path)
-            .values()
-            .filter_map(|r| serde_json::from_slice::<Value>(r).ok())
-            .filter_map(|v| {
-                v["name"]
-                    .as_str()
-                    .filter(|s| s.starts_with(&ns.baseline()))
-                    .map(String::from)
-            })
-            .collect::<Vec<_>>()
-    };
     let rejected = || {
         assert!(targets().is_empty());
-        assert!(baselines().is_empty());
+        assert!(common_rows(&b).is_empty());
         // The intent owns the attachment key. No intent, creation or handoff
         // receipt may exist after a failed authorization or media check.
         for entry in fs::read_dir(config(&b)).unwrap() {
@@ -122,7 +93,7 @@ pub(super) fn verify_image_transfer() {
     assert_eq!(row["prepared"], true);
     verify_created(&b, row);
     let target = &row["targetThreadId"];
-    assert!(baselines().is_empty());
+    assert!(common_rows(&b).is_empty());
     let read = |m: &Machine, t: &Value| {
         rpc(
             &mut m.start(),
@@ -140,7 +111,7 @@ pub(super) fn verify_image_transfer() {
     let permit = answer(&b.run(&cmd, 1), 0, "original");
     fs::write(blob, b"corrupt after handoff").unwrap();
     b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
-    assert!(baselines().is_empty());
+    assert!(common_rows(&b).is_empty());
     fs::write(blob, &raw).unwrap();
     assert!(before == files(&a.store));
     let publish = b.confirm(&cmd, "original");
@@ -207,28 +178,20 @@ pub(super) fn verify_image_transfer() {
             assert_eq!(pair[0]["assets"].as_array().unwrap().len(), n);
         }
     }
-    let names = baselines();
-    assert_eq!(names.len(), 1);
-    let record = identity.read_ref(&names[0]).unwrap();
-    let baseline: Value = serde_json::from_slice(&identity.get(&record.object).unwrap()).unwrap();
-    assert_eq!(baseline[1], id);
-    assert_eq!(baseline[2], right);
-    assert_eq!(baseline[4], json!([left, target]));
+    let rows = common_rows(&b);
+    assert_eq!(rows.len(), 1);
+    let (_, _, baseline, generation) = &rows[0];
+    assert_eq!(*generation, 1);
+    assert_eq!(baseline["thread"], id);
+    assert_eq!(baseline["publication"], right);
+    assert_eq!(baseline["handoff"], json!([left, target]));
     assert_eq!(b.run(&cmd, 0)["data"]["baselineAdvanced"], false);
     verify_created(&b, row);
     assert_eq!(version(&b), right);
     assert!(targets().iter().all(|t| t == target));
-    assert_eq!(
-        fs::read_dir(config(&b))
-            .unwrap()
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|ext| ext == "created"))
-            .count(),
-        1
-    );
+    assert_eq!(created_count(&b), 1);
     assert_eq!(read(&b, target)["turns"], json!([]));
-    assert_eq!(identity.read_ref(&names[0]).unwrap().object, record.object);
-    assert_eq!(identity.read_ref(&names[0]).unwrap().version, 1);
+    assert_eq!(common_rows(&b), rows);
 
     // Probe only the outgoing request, never infer model behavior from fixture replies.
     // Disconnect the shared store and restart the official host before resuming.

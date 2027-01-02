@@ -2,6 +2,7 @@
 //! confirmation under the same home/config locks as the project preview.
 use super::*;
 use macaron_core::storage::local::Platform;
+use sources::candidates::Adoption;
 use std::collections::BTreeMap;
 
 pub struct ProjectRestore<'a> {
@@ -165,7 +166,7 @@ impl ProjectRestore<'_> {
     pub(crate) fn sync_locked<T: Native>(
         &self,
 
-        check: &sources::Check,
+        check: &dyn ReceiveGuard,
         answers: &[(&str, &str)],
         connect: impl FnMut() -> Option<T>,
         started: &mut bool,
@@ -189,7 +190,7 @@ impl ProjectRestore<'_> {
         dry: bool,
         include: bool,
         mut connect: impl FnMut() -> Option<T>,
-        (check, other): (Option<&sources::Check>, Option<&Selection>),
+        (check, other): (Option<&dyn ReceiveGuard>, Option<&Selection>),
         started: &mut bool,
     ) -> Option<Value> {
         let platform = self.platform;
@@ -272,7 +273,7 @@ impl ProjectRestore<'_> {
         answers: &[(&str, &str)],
         (dry, include): (bool, bool),
         mut connect: impl FnMut() -> Option<T>,
-        (check, other): (Option<&sources::Check>, Option<&Selection>),
+        (check, other): (Option<&dyn ReceiveGuard>, Option<&Selection>),
         started: &mut bool,
         group: Option<sources::candidates::Group>,
     ) -> Option<Value> {
@@ -284,13 +285,10 @@ impl ProjectRestore<'_> {
             Some(g) => Some(g.select(platform, &dir, answers)?),
             None => None,
         };
+        let original = group.as_ref().and_then(|g| g.original());
         let mut request = ProjectRestore {
             connection: self.connection.clone(),
-            snapshot: group
-                .as_ref()
-                .and_then(|g| g.choice.as_ref()?.original.as_ref())
-                .map(|v| v.snapshot.as_str())
-                .or(self.snapshot),
+            snapshot: original.map(|v| v.snapshot.as_str()).or(self.snapshot),
             device: group
                 .as_ref()
                 .map(|g| g.version.device.as_str())
@@ -301,20 +299,20 @@ impl ProjectRestore<'_> {
         let s = &selected.snapshot;
         let versions = &selected.catalog.versions;
         let v = &versions[selected.index];
-        if group.as_ref().is_some_and(|g| {
-            g.choice
-                .as_ref()
-                .and_then(|c| c.original.as_ref())
-                .unwrap_or(&g.version)
-                != v
-        }) {
+        if group
+            .as_ref()
+            .is_some_and(|g| original.unwrap_or(&g.version) != v)
+        {
             return None;
         }
         if self.source_scope.is_some_and(|scope| {
-            scope.dataset != v.dataset
-                || scope.device.to_string() != v.device
-                || scope.sync_id != s.sync_id
-                || scope.native_project != s.native_project
+            !s.matches(
+                v,
+                scope.dataset,
+                scope.device,
+                scope.sync_id,
+                scope.native_project,
+            )
         }) {
             return None;
         }
@@ -344,7 +342,7 @@ impl ProjectRestore<'_> {
             data["empty"] = json!(true);
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
-        let candidates = group.as_ref().or_else(|| check?.group.as_ref());
+        let candidates = group.as_ref().or_else(|| check?.candidates());
         let choice = candidates.and_then(|g| g.choice.as_ref());
         let adjusted;
         if let (Some(_), [(id, from, to)], [root]) = (
@@ -378,16 +376,17 @@ impl ProjectRestore<'_> {
         data["previousMappings"] = mapping.consent_prior(focus.is_some())["pairs"].clone();
         let project = row["nativeProject"].as_str()?;
         let binding = offline::scope(platform, &dir, row["syncId"].as_str()?)?;
-        let recover = check.and_then(|g| g.recover.as_ref());
+        let recover = check.and_then(|g| g.recovery());
         if let Some(guard) = check {
             guard.verify_images(platform, &dir)?;
-            if binding != guard.binding {
+            let (expected, pin) = guard.destination();
+            if binding != *expected {
                 return None;
             }
             if let Some(id) = recover {
                 data["recoverThreadId"] = json!(id);
             }
-            data["syncScope"] = json!(digest(guard.pin.clone()));
+            data["syncScope"] = json!(digest(pin.clone()));
         }
         if binding["project"] != *row
             || (own && row["syncId"] != s.sync_id && s.sync_id != directory::DEFAULT)
@@ -428,7 +427,7 @@ impl ProjectRestore<'_> {
             {
                 return None;
             }
-            data["candidateScope"] = json!(digest(g.pin.clone()));
+            data["candidateScope"] = json!(g.scope());
         }
         if let Some(g) = candidates {
             g.bound(self.host, row)?;
@@ -444,7 +443,7 @@ impl ProjectRestore<'_> {
         }
         data["localCount"] = json!(existing.len());
         if dry {
-            if let Some(c) = choice.filter(|c| c.saved.is_none()) {
+            if let Some(c) = choice.filter(|c| matches!(c.stage, Adoption::Choose(_))) {
                 data["actions"] = json!(0);
                 let mut row = c.report["data"]["projects"][0]["threads"][0].clone();
                 row["decision"] = json!("choiceRequired");
@@ -462,20 +461,16 @@ impl ProjectRestore<'_> {
         let mut verified_moves = 0;
         let mut verified_unchanged = 0;
 
-        let members = s
-            .members()
-            .iter()
-            .filter(|m| focus.is_none_or(|t| m.thread == t))
-            .collect::<Vec<_>>();
+        let members = s.focused(focus);
         if members.is_empty() {
             return None;
         }
-        for &m in &members {
+        for m in members {
             let id = &m.thread;
             if check.is_some_and(|guard| {
-                guard.returned.contains_key(id) || (guard.targets(id).is_some() && !guard.advancing(id)) ||
+                guard.unchanged(id) ||
                 // During single-member recovery the remaining in-scope targets
-                // have already been verified by Check::project_with_map.
+                // have already been verified during projection.
                 (recover.is_some_and(|t|t!=id) && self.source_scope.is_some_and(|scope| scope.threads.contains(&id.as_str())))
             }) {
                 unchanged += 1;
@@ -571,13 +566,9 @@ impl ProjectRestore<'_> {
                         },
                     );
                 };
-                if let Some(saved) = candidates
-                    .and_then(|g| g.choice.as_ref())
-                    .filter(|c| !c.resume)
-                    .and_then(|c| c.saved.as_ref())
-                {
+                if let Some(Adoption::Registered { target, .. }) = choice.map(|c| &c.stage) {
                     let path = dir.join(format!("restore-{}.created", plan.key));
-                    if (platform.files.read_setup)(&path).ok()? != saved["target"] {
+                    if (platform.files.read_setup)(&path).ok()? != *target {
                         return None;
                     }
                 }
@@ -702,17 +693,13 @@ impl ProjectRestore<'_> {
             let [_] = actions.as_slice() else {
                 return None;
             };
-            if c.resume {
-                (results[0]["decision"] == "prepare").then_some(())?;
-            } else if let Some(saved) = &c.saved {
-                if results[0]["decision"] != "verifyExisting" {
-                    return None;
-                }
-                report["data"]["adoptedTarget"] = saved["target"].clone();
+            if let Adoption::Registered { target, .. } = &c.stage {
+                (results[0]["decision"] == "verifyExisting").then_some(())?;
+                report["data"]["adoptedTarget"] = target.clone();
             } else {
-                if results[0]["decision"] != "prepare" {
-                    return None;
-                }
+                (results[0]["decision"] == "prepare").then_some(())?;
+            }
+            if matches!(c.stage, Adoption::Choose(_)) {
                 let g = candidates?;
                 g.current(platform, &dir)?;
                 let id = digest(json!([
@@ -786,7 +773,7 @@ impl ProjectRestore<'_> {
         let mut created = HashSet::<String>::new();
         for (index, permit) in actions {
             let result = &mut report["results"][index];
-            let member = members[index];
+            let member = &members[index];
             let current = check.is_none_or(|guard| guard.verify_images(platform, &dir).is_some())
                 && request.select(platform, &config).is_some_and(|now| {
                     now.catalog.versions == *versions && now.index == selected.index

@@ -38,7 +38,7 @@
 
 #### 逐项实测与独立读回
 
-[正式 Sync 入口](../../../crates/macaron-runtime/src/sync/sources/first.rs)与[专项断言](../../../crates/macaron/tests/sync/initial.rs)使用同一 CLI 路径。存储侧独立重开 Local 最新成员，核对清单摘要、逻辑 ID、原文事件完整前缀及逐条用户消息。宿主侧重开 RPC 并核对目标，另读本机共同记录；对比重试前后存储文件、身份引用与宿主线程集合。
+[正式 Sync 入口](../../../crates/macaron-runtime/src/sync/execution.rs)与[专项断言](../../../crates/macaron/tests/sync/initial.rs)使用同一 CLI 路径。存储侧独立重开 Local 最新成员，核对清单摘要、逻辑 ID、原文事件完整前缀及逐条用户消息。宿主侧重开 RPC 并核对目标，另读本机共同记录；对比重试前后存储文件、身份引用与宿主线程集合。
 
 | TEST-16 开发样本 | 预期与读回内容 |
 |---|---|
@@ -47,7 +47,7 @@
 | sync_increment_behind、continuous | A 先行发布后 B 接收，A 再核对回流。反向连续发布两次，接收的两轮均指向实际使用的来源快照。移走 handed 和 ready 后拒绝新建，归还 ready 后只复用原 ID，重建 handed，再发布及回传。 |
 | sync_increment_stale、fork | 来源变化、移走共同引用、本机另写后拒绝旧确认，存储、配置及目标集合不变。交接后双方均有新增，连续两次拒绝，不增加目标、不推进共同记录。 |
 | initial_missing_and_restore、initial_union | 普通同版缺项仍走指定补回。原文可证的追加需重新确认发布，缺共同记录时不提供确认。图片路径沿用专门保护。 |
-| [原文判定](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs) | 正向追加成立，旧事件被改写、遮盖结果相同而原文不同、缺业务事件或轮次未完成均拒绝。 |
+| [原文判定](../../../crates/macaron-runtime/src/sync/execution/increment.rs) | 正向追加成立，旧事件被改写、遮盖结果相同而原文不同、缺业务事件或轮次未完成均拒绝。 |
 
 #### 本轮构建与范围
 
@@ -98,7 +98,7 @@
 
 #### 版本与验证条件
 
-基线 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 已含 [#140](https://github.com/thundax-lyp/macaron/pull/140)。本轮 crates 树 `73aa06bc29abb716fd0c76b7ad7f82830c3f911d`。从 `63bd668` 选取恢复逻辑和样例，保留主线归档检查点、指定补回、正式任务摘要和交接后先续聊的检查。入口为 [sync --project](../../20-interfaces/INTERFACE.md)，[成员计划](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs)核对版本、来源、继承前缀和目标，[同步写回](../../../crates/macaron-runtime/src/sync/sources/first.rs)区分可核实的本机成员、缺项和已交接目标。
+基线 `8c220094bf39dfe5684b47fdb752d37fcbe11d28` 已含 [#140](https://github.com/thundax-lyp/macaron/pull/140)。本轮 crates 树 `73aa06bc29abb716fd0c76b7ad7f82830c3f911d`。从 `63bd668` 选取恢复逻辑和样例，保留主线归档检查点、指定补回、正式任务摘要和交接后先续聊的检查。入口为 [sync --project](../../20-interfaces/INTERFACE.md)，[成员计划](../../../crates/macaron-runtime/src/sync/execution/increment.rs)核对版本、来源、继承前缀和目标，[同步写回](../../../crates/macaron-runtime/src/sync/execution.rs)区分可核实的本机成员、缺项和已交接目标。
 
 macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时目录中按发布包 SHA-512 校验的官方 Darwin arm64 0.180.0。沿用[首项隔离条件](#increment-handoff)，两套合成身份、临时 CODEX_HOME、Local 和环回响应服务。用官方 RPC 删除合成会话及改名，写回故障仅在合成 Macaron 共同引用上模拟。各命令设 `RUST_TEST_THREADS=1`。
 
@@ -255,7 +255,7 @@ macOS 26.5.1 arm64，Rust 1.99.1、pnpm 12.15.0。LA03_CODEX 指向独立临时�
 
 #### 版本与验证条件
 
-- 基线 `0e25183cfa1dfdb340cd872860f0b9752edfdf70`，本轮 Rust 差异 `git diff crates | shasum -a 256` 为 `01b3535d06bedb86c4c77a655d5c3515ad78904d46f89aedebb4bccf3b8225da`。入口为 [Sync](../../../crates/macaron-runtime/src/sync/sources/first.rs) 和 [CLI 样本](../../../crates/macaron/tests/sync/initial.rs)。
+- 基线 `0e25183cfa1dfdb340cd872860f0b9752edfdf70`，本轮 Rust 差异 `git diff crates | shasum -a 256` 为 `01b3535d06bedb86c4c77a655d5c3515ad78904d46f89aedebb4bccf3b8225da`。入口为 [Sync](../../../crates/macaron-runtime/src/sync/execution.rs) 和 [CLI 样本](../../../crates/macaron/tests/sync/initial.rs)。
 - macOS 26.5.1 arm64，pnpm 12.15.0，Debug CLI，LA03_CODEX 指向官方 Codex 0.180.0。每套 A、B 分开临时 HOME、CODEX_HOME、项目根和本机配置。只共享本套 Local 测试仓库。stdio 使用实验能力查询项目及交接，合成模型使用回环临时端口。无真实账户、用户会话或实际模型。
 - A 创建一轮合成对话，B 接收为不同原生 ID 的零轮目标。双方互相授权。按逻辑 ID 重开 identity 引用，校验对象摘要、映射、共同版本及独立归档记录。按原生 ID 读取 thread/read、双列表和 B 的关联。对照初始轮次、内容、项目 ID、项目归档字段及 metadata。
 

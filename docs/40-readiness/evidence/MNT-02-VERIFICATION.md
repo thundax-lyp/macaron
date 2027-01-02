@@ -413,7 +413,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 [TEST-30](../READINESS-MAINTENANCE.md#test-30) 补足相反方向。沿用本节 macOS Local、官方 0.180.0 stdio、合成 A/B、独立 TMPDIR、CODEX_HOME 和临时库。原先只核对 B 新增项目后 A 的续写，不能证明 A 新增项目后 B 的恢复关联仍生效。
 
 - 在 `bacc1ebce48a0777d14a4007aee1f6e8b728584b` 先加入反向样本，在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_roundtrip`，0 过 1 败。initial.rs:414 实得 dependencyReview，预期 sameObservedHistory。来源设备有两个项目时，以设备仅含一个项目为条件的映射直接跳过。
-- [projected](../../../crates/macaron-runtime/src/sync/sources/first.rs) 在所选授权来源按目录中唯一的逻辑会话归属找项目，仍比对完整 peer 版本和恢复目标身份。归属缺失、无法排除重复归属、项目有待核移动或版本不符时不认定已映射。修复后原命令 1 过。进一步增加快照读回后，`5bcd8ef73f56d9220419492150ef53719765931e` 生产 +8/-3、测试 +59/-10。
+- [projected](../../../crates/macaron-runtime/src/sync/execution.rs) 在所选授权来源按目录中唯一的逻辑会话归属找项目，仍比对完整 peer 版本和恢复目标身份。归属缺失、无法排除重复归属、项目有待核移动或版本不符时不认定已映射。修复后原命令 1 过。进一步增加快照读回后，`5bcd8ef73f56d9220419492150ef53719765931e` 生产 +8/-3、测试 +59/-10。
 - [initial_roundtrip](../../../crates/macaron/tests/sync/initial.rs) 中 B 已接收并发布，A 增加未分配会话并单独备份 default。A 的设备引用版本从 1 到 2，目录从一个项目变为两个，原项目只有原版本，B 的设备引用版本仍为 1。按项目重开两端目录和清单，核对对象摘要、快照 ID 与两端共同版本记录，B 的 peer 仍指向 A 原版和已恢复目标。两次 B CLI diff 与 RPC SyncDiff 的 data 相同，前后 items 和 SyncPreview actions 分别全等。均只有原逻辑 ID 一行，none / unchanged / sameObservedHistory，预演动作 unchanged。无重复目标或 dependencyReview。
 - 两轮查询各自前后经 thread/read 核对双方原生 ID、项目、A 一轮及 B 目标零轮，复核恢复关联、库内所有文件和双方身份目录。整合 #128 后扩大为双方 Macaron 配置目录全部文件摘要，含共同版本及最近任务摘要。查询前后均不变。另保留排除来源时阻断、单端续写、B 新增项目与双向汇合断言。
 - 5bcd8ef 在 CST 22:45:44–22:47:17 复跑[六例命令](#diff-echo) 6 过，pnpm check:repo、pnpm check:rust、pnpm build:rust、RUST_TEST_THREADS=1 pnpm test:rust 通过，277 过 0 败 126 忽略，提交前专项另 1 过。22:45:55–22:55:10 pnpm test:extended 以整合前 release 构建运行，112 过，Linux 专用 1 不适用。
@@ -493,7 +493,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 ### 2026-12-31 核对观察版本、范围与时效
 
-沿用[断源重启](#mnt-offline-20261231)版本、样本和用例。用正式备份生成 A 的项目快照，在 B 授权 A 后运行 [Sync](../../../crates/macaron-runtime/src/sync/sources/first.rs)。独立读取 A 的设备引用及目录，核对对象摘要和最新版本，再经 [Core](../../../crates/macaron-runtime/src/config/recent.rs) 的 CLI 与 RPC 入口读回。
+沿用[断源重启](#mnt-offline-20261231)版本、样本和用例。用正式备份生成 A 的项目快照，在 B 授权 A 后运行 [Sync](../../../crates/macaron-runtime/src/sync/execution.rs)。独立读取 A 的设备引用及目录，核对对象摘要和最新版本，再经 [Core](../../../crates/macaron-runtime/src/config/recent.rs) 的 CLI 与 RPC 入口读回。
 
 - 未观察时 remoteStatus 为 unknown，版本、观察时间和八项会话数均为 null。首次同步待确认即有观察，设备、项目及快照与来源相符，lastSyncAt 仍为 null。确认接收后再次核实相同版本，观察时间更新。
 - 断源后均为 stale，原时间和版本不变，checkedAt 与观察时间不同，total 为 1，synced 未知。A 新增第二条会话并发布后，B 再次正式同步，返回新快照和不同观察时间，total 更新为 2。破坏缓存后读到 unknown 和 null。切换及撤权结果见上节。

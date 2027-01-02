@@ -29,8 +29,7 @@ pub(super) fn closure(
 ) -> Option<BTreeMap<String, String>> {
     let mut objects = BTreeMap::new();
     let mut add = |r: &ObjectRef| {
-        let raw = store.get(&r.key()).ok()?;
-        (ObjectRef::seal(&raw) == *r).then_some(())?;
+        let raw = crate::objects::read(store, r).ok()?;
         objects.insert(hash(&raw), STANDARD.encode(&raw));
         Some(raw)
     };
@@ -43,9 +42,7 @@ pub(super) fn closure(
         add(&serde_json::from_value(part.messages["object"].clone()).ok()?)?;
     }
     content.extend(encode(&(project.business(), &m.info)).ok()?);
-    if ObjectRef::seal(&content) != m.content {
-        return None;
-    }
+    m.content.verify(&content).ok()?;
     for record in opened.query() {
         for a in &record.assets {
             add(&a.blob)?;
@@ -263,7 +260,7 @@ pub fn inspect(platform: Platform, raw: &[u8]) -> Option<Checked> {
         }
         resources(platform, &v, &store)?
     } else {
-        if v.member.original.is_some() || v.data.query().iter().any(|r| !r.assets.is_empty()) {
+        if v.member.original.is_some() || crate::objects::Record::has_assets(v.data.query()) {
             return None;
         }
         (json!([]), false)

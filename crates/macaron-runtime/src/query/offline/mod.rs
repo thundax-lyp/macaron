@@ -141,6 +141,14 @@ pub(crate) struct Scopes {
     pub projects: std::collections::BTreeMap<String, Value>,
 }
 impl Scopes {
+    pub fn single_project(&self) -> Option<&str> {
+        let mut ids = self
+            .projects
+            .keys()
+            .filter(|id| id.as_str() != directory::DEFAULT);
+        let id = ids.next()?;
+        ids.next().is_none().then_some(id)
+    }
     pub fn get(&self, sync: &str) -> Option<Value> {
         let binding = self.projects.get(sync)?;
         if json!(crate::setup::sorted(

@@ -1,4 +1,12 @@
 use super::*;
+use macaron_core::sync::coordination::{decide, Ownership};
+
+fn moved(client: &impl Native, failed: &mut bool, id: &str, binding: &Value) -> Option<bool> {
+    client
+        .moved_from(id, binding["nativeProject"].as_str()?)
+        .inspect_err(|_| *failed = true)
+        .ok()?
+}
 
 impl Plan<'_> {
     fn by_name<T: Native>(
@@ -36,7 +44,7 @@ impl Plan<'_> {
                 }
                 let snap = load(
                     self.store,
-                    &crate::repository::Scope::project(c, self.policy.dataset(), id),
+                    &Scope::project(c, self.policy.dataset(), id),
                     c.versions.last()?,
                 )
                 .ok()?;
@@ -63,8 +71,8 @@ impl Plan<'_> {
     // Never collect live histories in unselected projects.
     fn owners(&mut self) {
         if let Some(d) = self.branches.get_mut(&self.policy.device()) {
-            self.prior = std::mem::take(&mut d.owners);
-            self.unknown_owner = d.unknown_owner;
+            self.ownership =
+                Ownership::from_directory(std::mem::take(&mut d.owners), d.unknown_owner);
         }
     }
     fn project<T: Native>(
@@ -75,41 +83,47 @@ impl Plan<'_> {
         dir: &Path,
         source: &Path,
     ) -> Option<()> {
+        let own = self.policy.device();
         let mut versions: BTreeMap<String, Vec<Seen>> = BTreeMap::new();
         let binding = self.bindings.get(sync);
         let bound = binding.is_some();
+
         let mut paused = self
             .failures
             .iter()
             .any(|r| r["reason"] == "sourceUnavailable");
         let mut prior_info = None;
         for (&id, d) in &self.branches {
-            let Some(c) = d.projects.iter().find(|c| c.sync_id == sync) else {
+            let target = sync;
+            let Some(c) = d.project(target) else {
                 continue;
             };
-            let checked = archived(self.store, self.policy, id, c).and_then(|(_, snapshot)| {
-                let entries = index(self.store, &snapshot)?;
-                let partial = snapshot.skipped != 0 || snapshot.project.archived == Some(true);
-                if id == self.policy.device() {
-                    prior_info = Some(snapshot.project);
-                }
-                Some((partial, entries))
-            });
-            let Some((partial, entries)) = checked else {
+            let source = archived(self.store, self.policy, id, c);
+            let Some((snapshot, entries)) = source
+                .as_ref()
+                .and_then(|(_, s)| Some((s, index(self.store, s)?)))
+            else {
                 self.failures.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"observationFailed"}));
                 paused = true;
                 continue;
             };
-            if partial
-                || id != self.policy.device()
-                    && d.pending_moves.values().any(|old| old.contains(sync))
-            {
+            if !snapshot.syncable_project() || id != own && d.pending_move_for(target) {
                 self.actions.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"incompleteOrArchived"}));
                 paused = true;
                 continue;
             }
-            for (thread, seen) in entries {
-                versions.entry(thread).or_default().push(seen);
+            for (member, content) in entries {
+                versions
+                    .entry(member.thread.clone())
+                    .or_default()
+                    .push(Seen {
+                        id: snapshot.origin.id(),
+                        snapshot: snapshot.snapshot.clone(),
+                        content,
+                    });
+            }
+            if id == own {
+                prior_info = Some(source?.1.project);
             }
         }
         let dependencies = self.dependencies.as_ref()?;
@@ -122,12 +136,6 @@ impl Plan<'_> {
             let blocked = attachments(client, &p)?;
             mapped = self.projected(dir, source, sync, client, &mut p, &mut versions)?;
             let rows = observed(&p)?;
-            for thread in rows.keys().filter(|id| !mapped.contains(*id)) {
-                self.observed_owners
-                    .entry(thread.clone())
-                    .and_modify(|owner| *owner = None)
-                    .or_insert_with(|| Some(sync.into()));
-            }
 
             if let Some(old) = prior_info {
                 let current = ProjectInfo {
@@ -144,7 +152,7 @@ impl Plan<'_> {
         } else {
             (BTreeMap::new(), BTreeSet::new())
         };
-        if let Some(d) = self.branches.get(&self.policy.device()) {
+        let pending = if let Some(d) = self.branches.get(&own) {
             let key = crate::setup::comparison_key(
                 platform,
                 dir,
@@ -152,16 +160,19 @@ impl Plan<'_> {
                 false,
                 &self.policy.scope["setup"],
             )?;
-            for thread in local.keys() {
-                let pending = d.pending_moves.get(&formal::move_key(&key, thread));
-                if self.prior.get(thread).is_some_and(|old| old != sync)
-                    || pending.is_some_and(|old| old.iter().any(|p| p != sync))
-                {
-                    self.moves.insert(thread.clone(), sync.into());
-                }
-            }
-        }
+            Some((&d.pending_moves, key))
+        } else {
+            None
+        };
         for id in local.keys() {
+            self.ownership.observe(
+                id,
+                sync,
+                mapped.contains(id),
+                pending
+                    .as_ref()
+                    .and_then(|(moves, key)| moves.get(&formal::move_key(key, id))),
+            );
             versions.entry(id.clone()).or_default();
         }
         if versions.is_empty() {
@@ -179,38 +190,18 @@ impl Plan<'_> {
                     .push(json!({"projectId":sync,"action":"pause","reason":"observationFailed"}));
                 continue;
             };
-            let (action, reason) =
-                if (dependent && !mapped.contains(&thread)) || blocked.contains(&thread) {
-                    ("pause", "dependencyReview")
-                } else if bound
-                    && !local.contains_key(&thread)
-                    && self.prior.get(&thread).is_some_and(|p| p == sync)
-                {
-                    let native = binding?["nativeProject"].as_str()?;
-                    (
-                        "pause",
-                        match client.moved_from(&thread, native) {
-                            Ok(Some(true)) => "moveNeedsBoth",
-                            Err(_) => {
-                                self.ownership_failed = true;
-                                "ownershipUnknown"
-                            }
-                            _ => "ownershipUnknown",
-                        },
-                    )
-                } else if self.unknown_owner
-                    && local.contains_key(&thread)
-                    && !self.prior.contains_key(&thread)
-                {
-                    ("pause", "ownershipUnknown")
-                } else {
-                    decision(self.policy.device(), local.get(&thread), &seen, bound)
-                };
-            let sources: Vec<_> = seen
-                .iter()
-                .map(|v| v.id)
-                .filter(|id| *id != self.policy.device())
-                .collect();
+            let ownership = self.ownership.decision(
+                &thread,
+                sync,
+                local.contains_key(&thread),
+                bound,
+                (dependent && !mapped.contains(&thread)) || blocked.contains(&thread),
+                || moved(client, &mut self.ownership_failed, &thread, binding?),
+            );
+            let (action, reason) = decision(
+                ownership.unwrap_or_else(|| decide(own, local.get(&thread), &seen, bound)),
+            );
+            let sources: Vec<_> = seen.iter().map(|v| v.id).filter(|id| *id != own).collect();
             let mut row = json!({"projectId":sync,"threadId":thread,"sources":sources,"action":action,"reason":reason});
             if self.diff {
                 row["localObserved"] = json!(local.contains_key(&thread));
@@ -268,13 +259,10 @@ fn observe<T: Native>(
     page: Option<(usize, Option<&str>)>,
     connect: impl FnOnce() -> Option<T>,
 ) -> Option<Value> {
-    let policy = Policy::load(platform, dir)?;
-    if (platform.files.overlap)(policy.root()?, source) || (platform.files.overlap)(dir, source) {
-        return None;
-    }
-    let _guard =
-        (platform.files.try_directory_lock)(policy.root()?, crate::local::LockMode::Shared)?;
-    let store = platform.repository(policy.root()?, dir)?;
+    let (policy, scopes) = Policy::with_projects(platform, dir)?;
+    let root = policy.checked_sync_root(platform, dir, source)?;
+    let _guard = (platform.files.try_directory_lock)(root, crate::local::LockMode::Shared)?;
+    let store = platform.repository(root, dir)?;
     // Discovery only populates pending candidates. Check every selected UUID independently.
     let known = policy.discovered(&store);
     let selected = resolve(&policy, &store, from, false)?;
@@ -284,31 +272,20 @@ fn observe<T: Native>(
         policy: &policy,
         branches: BTreeMap::new(),
         dependencies: restore::dependencies::Index::load(platform, dir),
-        unknown_owner: false,
+        ownership: Ownership::default(),
         ownership_failed: false,
-        prior: BTreeMap::new(),
-        moves: BTreeMap::new(),
-        observed_owners: BTreeMap::new(),
-        bindings: BTreeMap::new(),
+        bindings: scopes.projects,
         diff: page.is_some(),
         actions: vec![],
         failures: vec![],
     };
-    let settings = Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
-        .ok()?
-        .bindings();
-    for b in &settings {
-        plan.bindings
-            .insert(b["syncId"].as_str()?.into(), b.clone());
-    }
-    plan.bindings
-        .insert(directory::DEFAULT.into(), policy.scope["project"].clone());
     let mut all: BTreeSet<_> = plan.bindings.keys().cloned().collect();
 
-    for id in selected.iter().copied().chain([policy.device()]) {
+    let own = policy.device();
+    for id in selected.iter().copied().chain([own]) {
         let directory = match store.read_ref(&reference(policy.dataset(), id)) {
             Ok(head) => directory::preview(&store, policy.dataset(), id, &head).ok(),
-            Err(Storage::Missing) if id == policy.device() => continue,
+            Err(Storage::Missing) if id == own => continue,
             Err(_) => None,
         };
         if let Some(d) = directory {
@@ -319,11 +296,7 @@ fn observe<T: Native>(
                 .push(json!({"device":id,"reason":"sourceUnavailable","action":"pause"}))
         }
     }
-    if let Some(saved) = plan
-        .branches
-        .get(&policy.device())
-        .and_then(|d| d.source_tag)
-    {
+    if let Some(saved) = plan.branches.get(&own).and_then(|d| d.source_tag) {
         if !policy.source_matches(platform, dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
@@ -361,69 +334,51 @@ fn observe<T: Native>(
                 .push(json!({"projectId":id,"action":"pause","reason":"observationFailed"}));
         }
     }
-    // A move between two individually consistent captures can make a
-    // first-time member appear twice. Never disclose a newly observed target.
-    let mut unstable = BTreeSet::new();
-    for (thread, owner) in &plan.observed_owners {
-        let moved = match owner {
-            None => true,
-            Some(id) => {
-                match client.moved_from(thread, plan.bindings.get(id)?["nativeProject"].as_str()?) {
-                    Ok(result) => result != Some(false),
-                    Err(_) => {
-                        plan.ownership_failed = true;
-                        true
-                    }
-                }
-            }
-        };
-        if moved {
-            unstable.insert(thread.clone());
-        }
-    }
-    if !policy.current(platform, dir)
-        || settings
-            != Settings::open(platform, &dir.join("identity"), policy.dataset(), &[])
-                .ok()?
-                .bindings()
-    {
-        return None;
-    }
-    // One decision per moved logical thread. Do not expose unselected
-    // project IDs, and never suggest independent remove/add operations.
+    let mut decisions = plan.ownership.resolve(&ids, |thread, id| {
+        moved(
+            &client,
+            &mut plan.ownership_failed,
+            thread,
+            plan.bindings.get(id)?,
+        )
+    });
+    policy.check_projects(platform, dir, &plan.bindings)?;
     plan.actions.retain_mut(|row| {
         let Some(thread) = row["threadId"].as_str() else {
             return true;
         };
-        if plan.diff && unstable.remove(thread) {
-            row["action"] = json!("pause");
-            row["reason"] = json!("ownershipUnknown");
-            return true;
-        }
-        if unstable.contains(thread) {
-            return false;
-        }
-        let Some(target) = plan.moves.get(thread) else {
+        let Some((target, d)) = decisions.get(thread) else {
             return true;
         };
-        if row["projectId"] != *target {
+        if let Some(project) = target {
+            if row["projectId"] != *project {
+                return false;
+            }
+        } else if !plan.diff {
             return false;
         }
-        let both = plan.prior.get(thread).is_some_and(|old| ids.contains(old));
-        row["action"] = json!("pause");
-        row["reason"] = json!(if both { "moveReview" } else { "moveNeedsBoth" });
+        let (action, reason) = decision(*d);
+        // Diff selects one project and versions is keyed by thread. Keep its evidence in place.
+        if plan.diff {
+            decisions.remove(thread);
+        }
+        row["action"] = json!(action);
+        row["reason"] = json!(reason);
         true
     });
-    for thread in unstable {
-        plan.actions
-            .push(json!({"threadId":thread,"action":"pause","reason":"ownershipUnknown"}));
+    for (thread, (target, d)) in decisions {
+        if target.is_none() {
+            let (action, reason) = decision(d);
+            plan.actions
+                .push(json!({"threadId":thread,"action":action,"reason":reason}));
+        }
     }
     let ok = !plan.ownership_failed && plan.failures.is_empty();
     plan.actions.extend(plan.failures);
     let count = |kind: &str| plan.actions.iter().filter(|a| a["action"] == kind).count();
     let mut report = json!({"success":ok,"data":{
         "complete":false,"enumeration":"unknown","preview":true,"published":false,
-        "requiresRecheck":true,"dataset":policy.dataset(),"device":policy.device(),
+        "requiresRecheck":true,"dataset":policy.dataset(),"device":own,
         "projects":ids,
         "threads":plan.actions.iter().filter(|a|a.get("threadId").is_some()).count(),
         "changed":count("publish")+count("restore"),"unchanged":count("unchanged"),

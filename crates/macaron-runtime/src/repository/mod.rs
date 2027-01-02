@@ -30,6 +30,10 @@ pub struct Scope<'a> {
 }
 
 impl Scope<'_> {
+    pub(crate) fn syncable(&self, store: &dyn ObjectStore, v: &VersionRef) -> Option<Snapshot> {
+        let s = load(store, self, v).ok()?;
+        s.syncable_project().then_some(s)
+    }
     pub(crate) fn name(&self) -> Result<String> {
         if self.threads.is_empty() {
             return Err(Error::Denied);

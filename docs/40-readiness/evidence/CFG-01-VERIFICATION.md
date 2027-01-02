@@ -399,7 +399,7 @@ macOS 26.5.1 arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Chrome 159.0.81
 
 ## CFG-01-07 拒绝不安全同步
 
-CLI 的 [sources::run](../../../crates/macaron-app-server/src/in_process/sources.rs) 和 [Sync RPC](../../../crates/macaron-app-server/src/local/data.rs) 均进入 [Sync 的执行路径](../../../crates/macaron-runtime/src/sync/sources/first.rs)。单项目 run_sync 在访问发布目标前要求 [lock → writable_local](../../../crates/macaron-adapters/src/storage/local/checks.rs) 成功。无法独占或不能确认安全写入即退出。查询经 [offline::fixed](../../../crates/macaron-runtime/src/query/offline/query.rs) 单独复核授权及固定版本。
+CLI 的 [sources::run](../../../crates/macaron-app-server/src/in_process/sources.rs) 和 [Sync RPC](../../../crates/macaron-app-server/src/local/data.rs) 均进入 [Sync 的执行路径](../../../crates/macaron-runtime/src/sync/execution.rs)。单项目 run_sync 在访问发布目标前要求 [lock → writable_local](../../../crates/macaron-adapters/src/storage/local/checks.rs) 成功。无法独占或不能确认安全写入即退出。查询经 [offline::fixed](../../../crates/macaron-runtime/src/query/offline/query.rs) 单独复核授权及固定版本。
 
 [initial::initial_archive_verified_backup](../../../crates/macaron/tests/sync/initial.rs) 在两端互相授权且已同步的 Local 仓库中，经 Consent 授权离线读取，确认同步原文版不返回数据，默认遮盖发布版返回指定线程。持有共享锁使独占条件不成立，Sync RPC 返回 -32000 且无 result，CLI sync 退出 1、无确认，锁内 thread read 与锁前 data 一致。释放后逐文件比对仓库，发布引用和其他文件均不变，本机协调基线不变。重开 RPC 后 Sync 返回 success=true，CLI 再次同步退出 0。覆盖 macOS 本机锁冲突，未实测只读挂载或跨机文件锁。
 

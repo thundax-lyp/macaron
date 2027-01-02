@@ -4,7 +4,7 @@
 
 ## 1. 操作与状态变化
 
-[同步用例](../../crates/macaron-runtime/src/sync/sources/first.rs) 的开发版入口 `sync::Sync` 处理首次协调。`run_sync` 在锁内复核授权、来源与版本，按计划调用恢复或发布步骤，写入前再次核对同一选择。标题、归档和修复后仍待同步的字段由 [Core](../../crates/macaron-core/src/sync/fields.rs) 判定。修复已发布批次时，若对端轮次较少且名称、标题和归档状态一致，已发布版本覆盖对端，本机则必须与发布时的轮次和字段一致。[元数据执行](../../crates/macaron-runtime/src/sync/sources/first/metadata.rs)在写入前复核当前版本。[独立读回](../../crates/macaron-runtime/src/sync/sources/first/readback.rs)核实实际结果后才能推进基线。[历史关系判断](../../crates/macaron-core/src/sync/lineage.rs) 和[偏好合并](../../crates/macaron-core/src/sync/preferences.rs) 提供独立决策规则。决策结果本身不授予写权限。下表描述目标行为，完整覆盖范围见[当前状态](../40-readiness/CURRENT-READINESS.md)。
+[同步用例](../../crates/macaron-runtime/src/sync/execution.rs) 的开发版入口 `sync::Sync` 处理首次协调。`run_sync` 在锁内复核授权、来源与版本，按计划调用恢复或发布步骤，写入前再次核对同一选择。标题、归档和修复后仍待同步的字段由 [Core](../../crates/macaron-core/src/sync/coordination.rs) 判定。修复已发布批次时，若对端轮次较少且名称、标题和归档状态一致，已发布版本覆盖对端，本机则必须与发布时的轮次和字段一致。[元数据执行](../../crates/macaron-runtime/src/sync/execution/metadata.rs)在写入前复核当前版本。[独立读回](../../crates/macaron-runtime/src/sync/execution/readback.rs)核实实际结果后才能推进基线。[历史关系判断](../../crates/macaron-core/src/sync/lineage.rs) 和[偏好合并](../../crates/macaron-core/src/sync/preferences.rs) 提供独立决策规则。决策结果本身不授予写权限。下表描述目标行为，完整覆盖范围见[当前状态](../40-readiness/CURRENT-READINESS.md)。
 
 | 操作 | 本机变化 | 本设备分支与协调状态 |
 |---|---|---|
@@ -101,7 +101,7 @@ A 和 B 各自续写 A1、B1，交叉同步后 A 继续 A1，B 继续 B1，对�
 
 [单方增量](../10-requirements/REQ-SYNC.md#syn-02-04)按逻辑会话核对共同前缀、来源增量和本机目标。交接后重试先核实后继目标与已接收的版本，复用已交接的历史。用户在发布前新增的轮次作为本机增量保留。恢复中断的共同记录时只补入已核实的版本，尚未接收的差异继续列为待办。
 
-[标题与归档状态](../10-requirements/REQ-SYNC.md#标题与归档状态)各自保留比较依据。[Runtime](../../crates/macaron-runtime/src/sync/sources/first.rs) 在原生写入前复核来源版本和目标，归档或解档还须核对本轮确认。写后用新连接按目标 ID 读回，确认预期字段和其余内容。单字段核实只推进相应字段的依据，整体共同记录仍须核对发布结果。原生改名没有条件写入保证，最后复核与写入之间仍可能发生并发修改。
+[标题与归档状态](../10-requirements/REQ-SYNC.md#标题与归档状态)各自保留比较依据。[Runtime](../../crates/macaron-runtime/src/sync/execution.rs) 在原生写入前复核来源版本和目标，归档或解档还须核对本轮确认。写后用新连接按目标 ID 读回，确认预期字段和其余内容。单字段核实只推进相应字段的依据，整体共同记录仍须核对发布结果。原生改名没有条件写入保证，最后复核与写入之间仍可能发生并发修改。
 
 后继目标发布前，将交接版本、目标 ID 和已核实的标题单独保存。再次改名时，只有三项仍匹配才可沿用上次写入依据。目标已独立改成不同值时暂停。发布核实后登记交接并清除临时依据。恢复共同记录时不执行改名，分别核对本机和来源的标题差异。
 

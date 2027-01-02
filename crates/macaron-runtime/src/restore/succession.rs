@@ -3,45 +3,19 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 
-use crate::lineage::{classify, Decision};
-use crate::objects::Record;
-
-fn groups(v: &Verified, mut visit: impl FnMut(&TurnInfo, &[Record]) -> Option<()>) -> Option<()> {
-    let mut rest = v.data.query();
-    let mut ids = HashSet::new();
-    for turn in v.member.info.turns.as_ref()? {
-        let n = rest
-            .iter()
-            .take_while(|r| r.event["turnId"] == turn.id)
-            .count();
-        if n == 0 || !ids.insert(&turn.id) {
-            return None;
-        }
-        let (group, tail) = rest.split_at(n);
-        visit(turn, group)?;
-        rest = tail;
-    }
-    rest.is_empty().then_some(())
-}
-
+use crate::lineage::{compare, Decision};
 // Same-device order is checked on the unmodified turn and record digests.
 pub(super) fn history(v: &Verified) -> Option<Value> {
     let mut hashes = vec![];
-    groups(v, |turn, group| {
+    v.member.info.groups(v.data.query(), |turn, _, group| {
         hashes.push(digest(json!([turn, group])));
         Some(())
     })?;
     Some(json!(hashes))
 }
 
-fn relation<T: PartialEq>(base: usize, a: &[T], b: &[T]) -> Option<Decision> {
-    let shared = a.iter().zip(b).take_while(|(l, r)| l == r).count();
-    (shared >= base).then_some(())?;
-    classify(base, a.len(), b.len(), shared).ok()
-}
-
 fn strict(a: &[Value], b: &[Value], order: std::cmp::Ordering) -> Option<bool> {
-    match (order, relation(0, a, b)?) {
+    match (order, compare(0, a, b, |l, r| Some(l == r))?) {
         (std::cmp::Ordering::Less, Decision::ExtendLocal { .. }) => Some(true),
         (std::cmp::Ordering::Greater, Decision::KeepLocal { .. }) => Some(false),
         _ => None,
@@ -515,22 +489,36 @@ impl Route {
             && free(&self.derived)
             && free(&self.native.to_string())
     }
+    pub(super) fn known_prior(&self, plan: &Increment) -> bool {
+        self.prior.iter().all(|link| {
+            link[0]
+                .as_str()
+                .is_some_and(|id| plan.expected_stamp(id).is_some())
+        })
+    }
+    fn bindings<'a>(
+        plan: &'a Increment,
+        moved: Option<&'a Value>,
+        p: &'a Plan,
+    ) -> impl Iterator<Item = (&'a str, &'a str, &'a Value)> {
+        plan.targets().map(move |(id, stamp, retired)| {
+            let binding = moved.filter(|_| retired).unwrap_or(&p.binding);
+            (id, stamp, &binding["project"])
+        })
+    }
     // Sync's old target may already contain locally published turns. Keep
     // all superseded sessions loaded on one dedicated server until handoff.
     pub(super) fn hold_sync<T: Native>(
         &self,
         c: &T,
-        check: &sources::Check,
-        thread: &str,
+        plan: &Increment,
+        moved: Option<&Value>,
         p: &Plan,
     ) -> Option<()> {
         if !c.restore_trust_safe(&p.cwd) {
             return None;
         }
-        for id in check.targets(thread)? {
-            let binding = check
-                .moved_origin(thread, id)
-                .unwrap_or(&p.binding["project"]);
+        for (id, _, binding) in Self::bindings(plan, moved, p) {
             let roots = &binding["roots"];
             let project = binding["nativeProject"].as_str()?;
             let resumed=c.restore_rpc("thread/resume",json!({"threadId":id,"projectId":project,"cwd":p.cwd,"runtimeWorkspaceRoots":roots})).ok()?;
@@ -538,19 +526,19 @@ impl Route {
                 return None;
             }
         }
-        self.check_sync(c, check, thread, p)
+        self.check_sync(c, plan, moved, p)
     }
     pub(super) fn check_sync<T: Native>(
         &self,
         c: &T,
-        check: &sources::Check,
-        thread: &str,
+        plan: &Increment,
+        moved: Option<&Value>,
         p: &Plan,
     ) -> Option<()> {
-        let targets = check.targets(thread)?;
-        if targets
-            .iter()
-            .any(|id| *id != thread && !self.prior.iter().any(|link| link[0] == *id))
+        if !self.known_prior(plan)
+            || plan.targets().any(|(id, ..)| {
+                id != plan.row.thread() && !self.prior.iter().any(|link| link[0] == id)
+            })
         {
             return None;
         }
@@ -561,15 +549,12 @@ impl Route {
                 key: link[1].as_str()?,
                 payload: link[2].as_str()?.into(),
             };
-            if !targets.contains(&id.0.as_str()) || !binding.inspect(c).ok()? {
+            if !binding.inspect(c).ok()? {
                 return None;
             }
         }
-        for id in targets {
-            let project = check
-                .moved_origin(thread, id)
-                .unwrap_or(&p.binding["project"])["nativeProject"]
-                .as_str()?;
+        for (id, expected, binding) in Self::bindings(plan, moved, p) {
+            let project = binding["nativeProject"].as_str()?;
             let rows = recovery::pages(|cursor| {
                 c.inspect("thread/list",json!({"includedThreadIds":[id],"archived":false,"cursor":cursor,"limit":100,"modelProviders":[],"sourceKinds":crate::capture::SOURCES})).ok()
             })?;
@@ -578,8 +563,10 @@ impl Route {
                 [] => None,
                 _ => return None,
             };
-            let mut h = c.history(project, id, true, listed, None).ok()?;
-            h.archived = Some(false);
+            let h = c
+                .history(project, id, true, listed, None)
+                .ok()?
+                .active_target(id, listed.is_some())?;
             if h.metadata["status"]["type"] != "idle"
                 || h.metadata["cwd"] != json!(p.cwd)
                 || h.metadata["ephemeral"] != false
@@ -588,7 +575,7 @@ impl Route {
             {
                 return None;
             }
-            check.verify_target(thread, &h)?;
+            crate::session::check_stamp(&h, expected)?;
         }
         Some(())
     }
