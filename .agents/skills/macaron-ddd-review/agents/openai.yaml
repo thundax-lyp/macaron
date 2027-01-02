@@ -1,0 +1,6 @@
+interface:
+    display_name: 'macaron-ddd-review'
+    short_description: '从现有设计中找出隐含假设，追查它在真实调用路径上是否成立'
+    default_prompt: '使用 $macaron-ddd-review 先按成员识别实际职责，再分层审核现有设计。用证据判断哪些选择成立，哪些疑点仍待确认。输出可供下一轮 Agent 接续的 YAML 审核记录。'
+policy:
+    allow_implicit_invocation: false

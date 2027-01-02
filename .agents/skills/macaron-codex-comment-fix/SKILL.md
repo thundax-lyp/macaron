@@ -24,17 +24,19 @@ description: 仅在用户显式调用 $macaron-codex-comment-fix 时，核实并
 
 ## Review Summary Finding
 
-Codex 可能不再创建独立 review comments，而是把多个 finding 放进一个 `COMMENTED` review 的 summary body。GitHub 页面会把其中的 blob URL 渲染为“文件名、commit、行号与代码表格”；REST API 返回的原始 body 通常是以下重复结构：
+Codex 可能把多个 finding 写在一个 `COMMENTED` review 的 summary body 中。直接从 REST API 返回的正文提取每项的代码位置、标题和说明，无需打开正文中的链接。
 
 ```text
-https://github.com/<owner>/<repo>/blob/<commit>/<path>#L<start>-L<end>
+<代码位置>
 <P1/P2 标题>
 
 <触发条件、影响和修复建议>
 ---
 ```
 
-- 读取 PR reviews 时，只在作者已确认为 Codex、review body 含具体 blob URL/文件行范围及可执行技术内容时识别 summary finding。GitHub 页面复制文本中的文件链接、`Lines ... in <commit>`、代码表格和 `&#x20;`/`&#xA;` 等渲染实体是同一格式，不要求 API raw body 逐字包含这些展示元素。
+- 仅在作者已确认为 Codex、代码位置可核实且说明包含可执行技术内容时识别 summary finding。
+- 从 GitHub 文件链接的路径中读取仓库所有者、仓库名、`blob` 后的提交标识和完整文件路径。从片段 `L12` 或 `L12-L18` 读取单行或含首尾的行范围。保留原提交标识以便对照当前 PR 差异。
+- GitHub 页面可能将同一位置显示为文件名、`Lines ... in <commit>` 和代码表格。核对这些字段时忽略 `&#x20;`、`&#xA;` 等排版实体，无需原始正文包含页面展示文字。
 - 按 raw review body 中 actionable finding 的出现顺序赋予稳定来源键 `review:<review-id>:finding:<1-based-index>`。末尾 “About Codex in GitHub” 说明、普通 review 引导语和纯额度提示不计入 finding。
 - 同一内容如果已有 review comment/thread，以 thread 为唯一来源，不再把 summary 副本作为第二条 finding。通过 review ID、文件/行范围、标题和正文核对，而不是只凭标题相似。
 - summary finding 没有逐项 reaction API，也没有可 resolve 的 thread；其 reaction 与 resolve 均记为 `Not Applicable`，不得伪造 reaction、创建空 thread 或声称已 resolved。
