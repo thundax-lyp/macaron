@@ -368,3 +368,173 @@ done
     assert_eq!(resolved[pending.len()], 4);
     result
 }
+
+#[test]
+#[ignore = "TEST-31 official Codex 0.180.0"]
+fn concurrent_writers() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    if let Ok(token) = env::var("TEST31_CONFIRM") {
+        let mut host = crate::bootstrap::host();
+        host.connect = |bin, path, access| {
+            let marker = PathBuf::from(env::var_os("TEST31_MARKER").unwrap());
+            if !marker.exists() {
+                fs::write(marker, []).unwrap();
+                std::io::stdin().read_exact(&mut [0]).unwrap();
+            }
+            macaron_adapters::provider::connect(bin, path, access)
+        };
+        let project = env::var("TEST31_PROJECT").unwrap();
+        let code = macaron_cli::dispatch(
+            &[
+                "backup",
+                "--project",
+                &project,
+                "--confirm",
+                &token,
+                "--json",
+            ],
+            host,
+            crate::bootstrap::credentials,
+        );
+        assert_eq!(code, std::process::ExitCode::SUCCESS);
+        return;
+    }
+    let tmp = Temp(rpc_temp());
+    let (repo, url) = bare();
+    let (a, mut host, p, _) = Machine::new(&tmp.0.join("a"));
+    let sync = attach(&a, &p, &url);
+    let id = scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let second = attach(&b, &p, &url);
+    let dest = p;
+    let (mut c, mut host, p, other) = Machine::new(&tmp.0.join("c"));
+    scope::add(&mut host, 10, &c.root, &p);
+    drop(host);
+    let args = ["backup", "--project", &sync];
+    let token = answer(&a.run(&args, 1), 0, "mask");
+    let tip = || git(&repo.0, &["rev-parse", "main"]);
+    let before = tip();
+    let marker = tmp.0.join("entered");
+    let start = || {
+        let mut child = a
+            .command(env::current_exe().unwrap())
+            .env("TEST31_MARKER", &marker)
+            .env("TEST31_CONFIRM", &token)
+            .env("TEST31_PROJECT", &sync)
+            .args(["--ignored", "--exact", "git::concurrent_writers"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !marker.exists() {
+            assert!(child.try_wait().unwrap().is_none() && std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child
+    };
+    let mut first = start();
+    first.kill().unwrap();
+    first.wait().unwrap();
+    fs::remove_file(&marker).unwrap();
+    let mut first = start();
+    let busy = |r: Value| {
+        assert_eq!(r["success"], false);
+        assert_eq!(r["data"]["baselineAdvanced"], false);
+        assert_eq!(r["data"]["code"], "BUSY");
+        assert_eq!(r["data"]["published"], false);
+        assert!(r["confirmations"].is_null());
+    };
+    let retry = ["restore", "--project", &second, "--non-interactive"];
+    busy(b.run(&retry, 1));
+    assert!(files_for_intent(&b.home).is_empty());
+    busy(a.run(&[&args[..], &["--confirm", &token]].concat(), 1));
+    busy(a.run(
+        &[
+            "setup",
+            "--storage",
+            "local",
+            "--path",
+            a.store.to_str().unwrap(),
+        ],
+        1,
+    ));
+    let backup = ["backup", "--project", &other];
+    let original = std::mem::replace(&mut c.host, a.host.clone());
+    let untouched = files(&c.store);
+    busy(c.run(&["sync", "--project", &other, "--non-interactive"], 1));
+    assert!(untouched == files(&c.store));
+    c.host = original;
+    c.confirm(&backup, "mask");
+    assert!(untouched != files(&c.store));
+    assert_eq!(tip(), before);
+    first.stdin.take().unwrap().write_all(&[1]).unwrap();
+    let out = first.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        git(
+            &repo.0,
+            &["rev-list", "--count", &format!("{before}..main")]
+        ),
+        "1"
+    );
+    let published = tip();
+    assert_ne!(b.run(&retry, 1)["data"]["code"], "BUSY");
+
+    // A replay may not use the cached acknowledgement without the remote.
+    let offline = tmp.0.join("offline.git");
+    fs::rename(&repo.0, &offline).unwrap();
+    let denied = a.run(&[&args[..], &["--confirm", &token]].concat(), 1);
+    fs::rename(&offline, &repo.0).unwrap();
+    assert_ne!(denied["data"]["code"], "BUSY");
+    assert!(denied["data"]["snapshotId"].is_null());
+    assert_eq!(tip(), published);
+    let replay = a.run(&[&args[..], &["--confirm", &token]].concat(), 0);
+    assert_eq!(replay["data"]["changed"], false);
+    let tree = git(&repo.0, &["ls-tree", "-r", "--name-only", "main"]);
+    let prefix = format!("{}/ref-", text(&a.run(&["setup"], 0)["data"]["device"]));
+    let refs: Vec<_> = tree.lines().filter(|l| l.starts_with(&prefix)).collect();
+    assert_eq!(refs.len(), 1);
+    let remote: Value =
+        serde_json::from_str(&git(&repo.0, &["show", &format!("main:{}", refs[0])])).unwrap();
+    assert_eq!(remote["version"], 1);
+    let restore = [
+        "restore",
+        "--snapshot",
+        text(&replay["data"]["snapshotId"]),
+        "--thread",
+        text(&id),
+        "--map",
+        &sync,
+        a.root.to_str().unwrap(),
+        b.root.to_str().unwrap(),
+    ];
+    let done = b.confirm(&restore, "restore");
+    let target = &done["data"]["targetThreadId"];
+    let again = b.confirm(&restore, "restore");
+    assert_eq!(again["data"]["targetThreadId"], *target);
+    assert_eq!(again["data"]["reused"], true);
+    let mut client = b.start();
+    let receipts = files_for_intent(&b.home);
+    let created: Vec<_> = receipts
+        .iter()
+        .filter(|(p, _)| p.extension().is_some_and(|ext| ext == "created"))
+        .collect();
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(created[0].1).unwrap(),
+        *target
+    );
+    assert_eq!(
+        rpc(&mut client, 21, "thread/read", json!({"threadId":target}))["thread"]["projectId"],
+        dest
+    );
+    assert_eq!(tip(), published);
+}

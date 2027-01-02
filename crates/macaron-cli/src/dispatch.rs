@@ -10,6 +10,15 @@ pub fn dispatch(
         request.log = Some(host.log);
         request.connection = host.connection.clone();
         request.connect = Some(host.connect);
+        let _task = match request.begin_write() {
+            Ok(task) => task,
+            Err(e) if request.options.contains_key("json") => {
+                println!("{}", macaron_app_server::in_process::writer_error(e));
+                status = 1;
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         #[cfg(any(unix, windows))]
         if matches!(request.command, "restore" | "verify" | "thread read")
             && request.options.contains_key("source")

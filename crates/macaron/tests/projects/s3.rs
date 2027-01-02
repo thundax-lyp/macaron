@@ -1,5 +1,5 @@
 // macOS/Linux/Windows: same official host, independent private homes and
-// credential store. The child substitutes only the system credential adapter.
+// credential store. Each simulated computer has its own writer namespace.
 use super::*;
 use macaron_runtime::credential::{Result, Target, Vault};
 use std::{io::Write, process::Stdio};
@@ -27,6 +27,13 @@ fn driver() {
         serde_json::from_reader(std::io::stdin()).unwrap();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let mut host = crate::bootstrap::host();
+    // The S3 fixture models distinct computers, including simultaneous remote CAS.
+    use macaron_adapters::storage::local::FILES;
+    static MACHINE: macaron_runtime::local::Files = macaron_runtime::local::Files {
+        task_lock: |key| (FILES.task_lock)(&format!("test-s3:{:?}:{key}", env::var_os("HOME"))),
+        ..FILES
+    };
+    host.platform.files = &MACHINE;
     host.connection.as_mut().unwrap().vault = Some(std::sync::Arc::new(Sample(id, value)));
     let status_seen = macaron_cli::dispatch(&args, host, crate::bootstrap::credentials);
     assert_eq!(status_seen, std::process::ExitCode::from(status));

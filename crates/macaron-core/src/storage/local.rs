@@ -121,7 +121,10 @@ impl ObjectStore for Local {
         (**self).compare_exchange(n, e, k)
     }
 }
+/// The adapter releases its OS reservation on drop, including early returns.
+pub type TaskGuard = Box<dyn Send>;
 pub struct Files {
+    pub task_lock: fn(&str) -> io::Result<TaskGuard>,
     pub open: fn(&Path) -> Result<Local, Error>,
     pub checked_target: fn(&Path, &Path, &Path) -> Check<(Local, File)>,
     pub scan: fn(&Path) -> Check<RepositoryScan>,

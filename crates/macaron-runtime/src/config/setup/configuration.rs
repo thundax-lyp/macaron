@@ -12,6 +12,9 @@ pub(super) fn configure_inner(
     selection: Option<LockedSelection<'_>>,
     preview: Option<&mut Preview>,
 ) -> Result<Outcome> {
+    let _task = requested
+        .map(|_| writer::configuration(platform, home))
+        .transpose()?;
     let home_lock = (platform.files.lock)(home).map_err(|error| match error {
         UNSAFE => "HOME 须为当前用户所有的规范绝对目录，Unix 权限为 0700，Windows 须有私有且可继承的 NTFS ACL。请使用独立的私有 HOME。",
         other => other,

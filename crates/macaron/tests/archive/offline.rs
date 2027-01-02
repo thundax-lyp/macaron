@@ -47,7 +47,7 @@ fn offline_versions() {
         };
         assert_eq!(labeled("标题 "), json!([title]));
         assert_eq!(labeled("记录 "), json!([0, 1, 2]));
-        assert!(body.contains("数据集 \"set\" 项目 \"sync\""));
+        assert!(body.contains(&format!("数据集 \"{}\" 项目 \"sync\"", h.dataset())));
         assert!(body.contains("保存设备 ") && body.contains("原始来源未知"));
         let events: Vec<Value> = body
             .lines()
@@ -590,8 +590,10 @@ fn common_history() {
         assert_eq!(p["startRecordIndex"], 0);
         assert_eq!(p["endRecordIndexExclusive"], 2);
         let device = p["sources"][0].as_str().unwrap();
-        let loc =
-            format!("--dataset set --project sync --from {device} --snapshot {id} --revision {id}");
+        let loc = format!(
+            "--dataset {} --project sync --from {device} --snapshot {id} --revision {id}",
+            h.dataset()
+        );
         let read = h.run(&format!("thread read a {loc}"), 0);
         let turns = h.run(&format!("thread turns a {loc}"), 0);
         let items = h.run(&format!("thread items a t {loc}"), 0);

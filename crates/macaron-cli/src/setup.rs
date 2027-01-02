@@ -20,7 +20,13 @@ pub fn run(
     }
     let output = req.options.contains_key("json");
     let dry = req.options.contains_key("dry-run");
-    let preview = configure(req)?;
+    let preview = match configure(req) {
+        Err(e) if output && e == macaron_app_server::in_process::BUSY => {
+            println!("{}", macaron_app_server::in_process::writer_error(e));
+            return Ok(1);
+        }
+        result => result?,
+    };
     let backend = preview.backend;
     let warning = preview.warning;
     let s3 = backend == "S3";

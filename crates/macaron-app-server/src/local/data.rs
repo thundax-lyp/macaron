@@ -288,6 +288,20 @@ impl DataServer {
             }
             let mut lock = None;
             let result = (|| {
+                let _task = if matches!(method, "Backup" | "Confirm" | "Sync" | "Init" | "Sources")
+                {
+                    let local = &self.local;
+                    match macaron_runtime::setup::writer::acquire(
+                        local.host.platform,
+                        &local.home,
+                        &local.source,
+                    ) {
+                        Ok(task) => Some(task),
+                        Err(e) => return Some(crate::in_process::writer_error(e)),
+                    }
+                } else {
+                    None
+                };
                 if method != "RestorePreview"
                     && (op == Operation::ReadHistory
                         || matches!(

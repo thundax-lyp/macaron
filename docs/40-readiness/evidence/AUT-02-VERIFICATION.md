@@ -50,3 +50,33 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 两种无人值守调用均在上述 30 秒限制内退出 1，success=false，decision=deferred，无 confirmations，不推进基线。所有结果均未准备目标且无目标 ID。对照 Local 存储字节、恢复记录及目录映射均未变。通过新连接 thread/read 复核首个原目标的 ID、项目、工作目录和轮次不变。批量第二条另在手动确认后核验后继及续聊。正式验收范围与上述限制不变。
 
 返修版根目录复跑 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均通过，工作区 355 通过、230 忽略、0 失败，零测试目标同上，另有提交前专项 1 通过。相对 main 的 CLI 文件新增 76 行（含单测 27 行），集成测试文件合计新增 131 行。
+
+<a id="evidence-aut-02-03"></a>
+
+## AUT-02-03 并发写入同一目标时后到任务返回忙碌
+
+[需求断言](../../10-requirements/REQ-AUTOMATION.md#aut-02-03) · [分册状态](../READINESS-AUTOMATION.md#aut-02-03) · [TEST-31](../READINESS-ENTRY.md#test-31)
+
+### 验证条件
+
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0、Git 2.50.1。基线与需求版本 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，被测 crates 树 `817e6b3d218aa126a6c152ac19828157bb1b8fad`。生产 +169/−1，测试 +200/−5。
+- 每个样本隔离 HOME、CODEX_HOME、仓库与环回端口，使用官方 App Server RPC 建立合成项目和会话。A 与 B 分别绑定同一临时 Git 裸库，C 使用 Local。父进程启动 CLI 分派子进程，在 A 首次连接 Codex 前以管道暂停，放行后调用正式连接器。B 另起进程，C 仅在竞争阶段共用 A 的 CODEX_HOME。
+- 在 crates 下设 LA03_CODEX 指向上述测试程序，RUST_TEST_THREADS=1，运行 `cargo test -p macaron --test projects --locked -- git::concurrent_writers data_rpc::independent --ignored --exact`，2 通过、227 过滤。补入远端离线对照后单跑同命令中的 git::concurrent_writers，1 通过、228 过滤。Local RPC 用例代码和生产实现未变。初始反例同库竞争时 data.code 为空。调试中误计全库引用、空轮次目标未在 thread/list 列出，改按设备引用和创建回执、thread/read 核实。
+
+### 验证结果
+
+| 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+| --- | --- | --- | --- | --- | --- |
+| 同库及切换竞争 | CLI，Git | 先到任务独占，不切换目标 | B 非交互 restore、A 重复确认 backup、A 切换 Local 均退出 1，success=false、code=BUSY，无问题，published 和 baselineAdvanced 为 false。B 无恢复意图，Git main 未动，A 最终仍向原库发布 | 通过 | [并发进程](../../../crates/macaron/tests/projects/git.rs) concurrent_writers |
+| 异库共用与独立宿主 | CLI，Local | 只拒绝重叠目标 | C 共用宿主时非交互 sync 返回同一忙碌结果，Local 存储逐文件不变。换回独立宿主，在 A 放行前确认备份成功，存储已变化 | 通过 | concurrent_writers 的 untouched、before |
+| 持锁进程中止、释放及远端复核 | CLI，Git | 无残锁，只发布一次，重试读取真实远端 | 杀掉首个持锁进程并等待退出，相同命令可再次进入。放行后 main 只增加一次提交，A 设备引用一份、版本 1。暂移裸库后原确认退出 1，无快照 ID，恢复裸库重试退出 0、changed=false，main 不变 | 通过 | concurrent_writers 的 first、offline、replay |
+| 目标只生效一次 | CLI 与原生 RPC | 恢复重试复用目标 | B 不再忙碌，按 A 发布的快照和映射确认恢复两次。第二次 reused=true、目标 ID 相同，Macaron 创建回执仅一份且 ID 一致，重连 thread/read 核实项目，Git main 未变 | 通过 | concurrent_writers 的 created、target |
+| 任务锁竞争不消费确认 | Local 数据 RPC | 忙碌无副作用，原确认可重新核实 | 直接持有同一 Runtime 任务锁，已授权连接 Backup 和 Confirm 均返回 BUSY，目标文件未变。释放后原连接可重新备份、取消及提交原确认，读回快照 | 通过 | [数据会话](../../../crates/macaron/tests/projects/data_rpc.rs) independent |
+
+### 限制与未覆盖范围
+
+单机开发验证，正式验收未判定。未运行 Linux、Windows、跨账户、真实调度器、图形入口和双机矩阵。S3 跨设备测试驱动按模拟主机隔离锁，缺 RustFS，未执行该后端专项。Unix 使用共享 /tmp 下无载荷的摘要目录，依赖协作进程及稳定目录，不能在写入中删除或替换；跨机仍依靠远端条件发布。
+
+架构检查初次拒绝 Core 的平台句柄，改由适配层持有后 5 项通过。额外并行回归发现旧归档用例共用固定数据集名，31 项中 28 失败。改用各自样本标识后，在 crates 运行 `cargo test -p macaron --test archive --locked -- --test-threads=4`，31 通过。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区 358 通过、243 忽略、0 失败，macaron 主程序、macaron_web_server 单元目标和六个库的文档测试均为零测试。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过。无 TypeScript 变更。逐行核对 268 项，已有实测 232、待补证 32、通过 3、受阻 1。正式验收 267 未判定、1 受阻。

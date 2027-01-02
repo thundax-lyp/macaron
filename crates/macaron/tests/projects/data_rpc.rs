@@ -80,6 +80,19 @@ fn independent() {
     let q = w.call("Backup", json!({}));
     assert!(text(&q["confirmations"][1]["question"]).contains("本机数据 RPC"));
     let mut publisher = start(Access::Publish);
+    let held =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, home, source).unwrap();
+    let saved = files(target);
+    assert_eq!(publisher.call("Backup", json!({}))["data"]["code"], "BUSY");
+    assert_eq!(
+        w.call(
+            "Confirm",
+            json!({"batch":q["data"]["batch"],"choice":"mask","reading":"grant"})
+        )["data"]["code"],
+        "BUSY"
+    );
+    assert!(saved == files(target));
+    drop(held);
     let only = publisher.call("Backup", json!({}));
     assert_eq!(only["confirmations"].as_array().unwrap().len(), 1);
     assert_eq!(
