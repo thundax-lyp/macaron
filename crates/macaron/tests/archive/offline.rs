@@ -31,7 +31,7 @@ fn offline_versions() {
         h.run(&format!("{revision} wrong"), 1);
         assert_eq!(version["redacted"], true);
         let r = &version["records"];
-        let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let text = Command::new(crate::reader::reader())
             .env_clear()
             .env("HOME", &h.0)
             .args(["thread", "read", "a", "--snapshot", id])
@@ -144,7 +144,7 @@ fn offline_pages() {
     let items = format!("thread items a t --snapshot {id}");
     let read = format!("thread read a --snapshot {id}");
     let terminal = |line: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::reader::reader())
             .env_clear()
             .env("HOME", &h.0)
             .env("CODEX_HOME", h.0.join("source"))
@@ -428,7 +428,7 @@ fn empty_lists_preserve_count_and_prior_version() {
                     v["error"].as_str().unwrap().to_owned()
                 } else {
                     home.mark("cli");
-                    let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+                    let out = Command::new(crate::reader::reader())
                         .env_clear()
                         .env("HOME", &home.0)
                         .env("PATH", &home.0)
@@ -626,7 +626,7 @@ fn common_history() {
     assert_eq!(first(&masked), first(&other));
     assert_eq!(first(&missing), first(&a));
     let terminal = |line: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::reader::reader())
             .env_clear()
             .env("HOME", &h.0)
             .env("CODEX_HOME", h.0.join("source"))
@@ -692,7 +692,7 @@ fn common_history() {
     versions(&h.run(&cmd, 0), &[(&a, "M3"), (&b, "M4")]);
     for denied in [mixed, compare(&image, &a), compare(&b, &image)] {
         assert!(h.run(&denied, 1).get("data").is_none());
-        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let out = Command::new(crate::reader::reader())
             .env_clear()
             .env("HOME", &h.0)
             .env("CODEX_HOME", h.0.join("source"))

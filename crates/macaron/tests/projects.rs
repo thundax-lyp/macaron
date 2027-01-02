@@ -611,7 +611,7 @@ mod bootstrap;
 mod offline;
 
 fn binary() -> String {
-    env::var("ENT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_macaron").to_owned())
+    env::var("ENT_BIN").unwrap_or_else(|_| crate::reader::reader().to_owned())
 }
 
 #[path = "projects/data_rpc.rs"]
@@ -734,3 +734,6 @@ mod recent;
 
 #[path = "projects/repair.rs"]
 mod repair;
+
+#[path = "fixtures/reader.rs"]
+mod reader;

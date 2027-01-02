@@ -4,8 +4,17 @@ pub fn dispatch(
     host: macaron_app_server::in_process::Host,
     credentials: impl FnOnce(&crate::Request) -> Result<bool, &'static str>,
 ) -> ExitCode {
+    dispatch_with_reader(args, host, credentials, |_| false)
+}
+pub fn dispatch_with_reader(
+    args: &[&str],
+    host: macaron_app_server::in_process::Host,
+    credentials: impl FnOnce(&crate::Request) -> Result<bool, &'static str>,
+    reader: impl FnOnce(&str) -> bool,
+) -> ExitCode {
     let mut status = 0;
     let code = crate::run(args, |mut request| {
+        macaron_app_server::in_process::authorize_output(&request, reader)?;
         request.platform = Some(host.platform);
         request.log = Some(host.log);
         request.connection = host.connection.clone();

@@ -82,7 +82,7 @@ impl Home {
         let index = args.iter().position(|a| *a == "--").unwrap_or(args.len());
         args.insert(index, "--json");
         self.mark("cli");
-        let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
+        let r = Command::new(crate::reader::reader())
             .env_clear()
             .env("HOME", &self.0)
             .env("PATH", &self.0)
@@ -297,7 +297,7 @@ fn check_degraded(h: &Home, read: &str, id: &str) {
     let version = &report["data"]["versions"][0];
     assert_eq!(version["degradedMessageIndexParts"], json!([0]));
     assert_eq!(version["records"][2]["event"]["item"]["text"], "first");
-    let text = Command::new(env!("CARGO_BIN_EXE_macaron"))
+    let text = Command::new(crate::reader::reader())
         .env_clear()
         .env("HOME", &h.0)
         .args(read.split_whitespace())
@@ -314,7 +314,7 @@ fn check_degraded(h: &Home, read: &str, id: &str) {
 }
 
 fn human(h: &Home, line: &str) -> String {
-    let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
+    let r = Command::new(crate::reader::reader())
         .env_clear()
         .env("HOME", &h.0)
         .env("CODEX_HOME", h.0.join("source"))
@@ -436,3 +436,42 @@ mod search;
 #[cfg(unix)]
 #[path = "archive/plugin.rs"]
 mod plugin;
+
+#[path = "fixtures/reader.rs"]
+mod reader;
+
+#[test]
+fn redirected_history_never_inherits_personal_consent() {
+    let h = Home::new();
+    h.host("clean", &["a"]);
+    let saved = h.run(BACKUP, 0);
+    let id = saved["data"]["snapshotId"].as_str().unwrap();
+    assert!(h.run(&format!("thread read a --snapshot {id}"), 0)["data"]["versions"].is_array());
+    for args in [
+        vec!["thread", "read", "a", "--snapshot", id],
+        vec!["thread", "list", "--snapshot", id],
+        vec!["snapshot", "list"],
+        vec!["thread", "search", "first", "--snapshot", id],
+        vec!["thread", "turns", "a", "--snapshot", id],
+        vec!["thread", "items", "a", "t", "--snapshot", id],
+        vec!["thread", "occurrences", "a", "first", "--snapshot", id],
+        vec!["project", "list", "--source", "archive"],
+    ] {
+        let r = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("CODEX_HOME", h.0.join("source"))
+            .env("MACARON_HOST", "personal")
+            .args(&args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(1), "{args:?}");
+        let report: Value = serde_json::from_slice(&r.stdout).unwrap();
+        assert_eq!(
+            report,
+            json!({"schemaVersion":1,"success":false,"error":"无法核验本机阅读接收方。请在可信终端本人确认。"})
+        );
+        assert!(r.stderr.is_empty());
+    }
+}

@@ -744,3 +744,6 @@ fn oversized_consent() {
 fn capture_gap() {
     capture_gap::verify_search_coverage()
 }
+
+#[path = "cross_project/model.rs"]
+mod model;
