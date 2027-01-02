@@ -43,7 +43,12 @@ impl<'a> Request<'a> {
         let _config = (platform.files.lock)(&dir).ok()?;
         let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         let root = Path::new(setup["target"].as_str()?);
-        Some((platform.files.private)(root).is_err())
+        if (platform.files.private)(root).is_err() {
+            return Some(true);
+        }
+        // Contention alone cannot establish an access denial.
+        let guard = (platform.files.try_directory_lock)(root, crate::local::LockMode::Shared)?;
+        Some((platform.files.writable_local)(&guard, root).is_err())
     }
     pub fn open(self, platform: Platform) -> Option<Locked<'a>> {
         if let Some(other) = self.second {

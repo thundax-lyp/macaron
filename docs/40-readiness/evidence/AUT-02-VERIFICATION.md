@@ -59,7 +59,7 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求和实现基线 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，加本轮 `git diff -- crates` 的 SHA-256 `7258345bc0ae433fb288557f28a2a1333cc46f5209af375a8ea9f49ff906763e`。生产 Rust 新增 79 行，依赖与锁文件新增 4 行，测试新增 139 行。
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求和实现基线 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，加本轮 `git diff 84228ea -- crates` 的 SHA-256 `f898c5315e36c561a6117cb94bf8fd6707869602330f1eb25a1c62565e89b253`。生产 Rust 新增 84 行，依赖与锁文件新增 4 行，测试新增 164 行。
 - 临时 HOME、CODEX_HOME、明文 Local、回环随机端口和合成项目。LA03_CODEX 指向上述官方二进制。在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects --test credential_handoff --no-fail-fast -- --include-ignored --exact initial::unattended_access revoked_unattended unattended candidates::independent_sync`，退出 0，两组各通过 2，分别过滤 227 和 8，无失败。
 - 初版测试错误地预期无变化同步需确认，实际退出 0。子进程测试输出前缀干扰 JSON 解析，已分行。修正后两轮专项均通过，后一轮包含参数终止符处理。
 
@@ -68,11 +68,13 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 | 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
 | --- | --- | --- | --- | --- | --- |
 | 撤销写权限 | macOS CLI | 停止并说明原因 | 已发布合成会话，sync --non-interactive --json 先退出 0。Local 从 0700 改为 0500 后退出 1，STORAGE_ACCESS_DENIED 指明执行账户权限，无路径、确认题或 stderr。未发布、未推进基线，存储与 identity 文件名和字节不变 | 通过 | [unattended_access](../../../crates/macaron/tests/sync/initial.rs) |
-| 重新授权 | macOS CLI | 原命令恢复成功 | 改回 0700，重新启动相同命令退出 0，success=true。三次均打开 stdin 不写入，限时 30 秒，沙箱禁止执行 /usr/bin/open | 通过 | [unattended_exit](../../../crates/macaron/tests/sync/candidates.rs) |
+| 重新授权 | macOS CLI | 原命令恢复成功 | 改回 0700，重新启动相同命令退出 0，success=true。另保持 0700，添加 everyone deny add_file,delete_child 扩展 ACL，再次退出 1，原因、存储和身份读回同上。移除 ACL 后原命令退出 0。五次均打开 stdin 不写入，限时 30 秒，沙箱禁止执行 /usr/bin/open | 通过 | [unattended_exit](../../../crates/macaron/tests/sync/candidates.rs) |
 | 撤销凭证 | CLI 分派与正式二进制 | 无索密或备用写入 | 已配置 Local，向内存凭证库写入并读回合成 S3 凭证再删除。分派返回 1，MISSING，未调用凭证交接。随机新账户另走正式 CLI，退出 1。两者均在 15 秒内结束，stdin 保持打开，无确认、秘密、端点或 stderr，整个临时目录逐文件比对未变，监听端无连接 | 通过 | [revoked_unattended](../../../crates/macaron/tests/credential_handoff.rs) |
 | 交互回退 | macOS CLI | 禁止凭证页和匿名探测 | 回环 HTTP Git 配置退出 1，显式叠加凭证管理退出 2，无连接且目录未变。分叉暂缓和独立项回归通过 | 通过 | [unattended](../../../crates/macaron/tests/credential_handoff.rs) 与 [independent_sync](../../../crates/macaron/tests/sync/candidates.rs) |
 
 另用临时 HOME 运行 S3 非交互配置，首次因 /var 非规范路径退出 1，改用规范路径后退出 1，返回“系统凭证库不可用，未使用明文回退。”。实际缺项由合成凭证库验证。[无人值守适配器](../../../crates/macaron-adapters/src/credential.rs)在单命令 macOS 进程关闭钥匙串交互，Linux 只取唯一已解锁项，Windows 沿用 CredReadW。普通交互路径继续使用 System。
+
+首轮静态自审（84228ea 至 f013eba）发现仅核对目录模式会漏报扩展 ACL 拒写。修复后复用平台 writable_local 核对目录与挂载能力，锁竞争不推断为权限拒绝。补入上述 ACL 样本，复跑四项专项全部通过，只读挂载未实测。
 
 ### 限制与未覆盖范围
 
