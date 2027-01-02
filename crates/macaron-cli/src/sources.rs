@@ -23,7 +23,54 @@ pub(crate) fn primary(q: &Value) -> bool {
     }
     true
 }
-fn render(req: &Request, result: Value) -> u8 {
+// A scheduled sync cannot consume the answers. Keep independently verified rows
+// intact and direct the host to a fresh manual inspection of the same scope.
+fn defer_questions(report: &mut Value) {
+    use serde_json::json;
+    let data = &report["data"];
+    let mut pending = Vec::new();
+    if data["code"] == "INIT_REQUIRED" {
+        pending.push(json!({"decision":"deferred","next":"init","project":data["project"]}));
+    }
+    for q in report["confirmations"].as_array().into_iter().flatten() {
+        let mut item = json!({"decision":"deferred","next":"sync","subject":q["subject"]});
+        let thread = q
+            .get("threadId")
+            .or_else(|| (data["reason"] == "archiveConfirmation").then(|| &q["subject"]))
+            .or_else(|| data.get("recoverThreadId"))
+            .or_else(|| match report["results"].as_array()?.as_slice() {
+                [row]
+                    if q["subject"] == "restore"
+                        && row["from"].is_string()
+                        && row["to"].is_string() =>
+                {
+                    row.get("threadId")
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                (q["subject"] == "primary").then(|| &data["projects"][0]["threads"][0]["threadId"])
+            });
+        if let Some(id) = thread.filter(|id| id.is_string()) {
+            item["threadId"] = id.clone();
+        }
+        pending.push(item);
+    }
+    if !pending.is_empty() {
+        report["success"] = json!(false);
+        report["data"]["pending"] = Value::Array(pending);
+        report.as_object_mut().unwrap().remove("confirmations");
+        report["error"] = json!("待确认项已暂缓，请按原范围手动重新核对当前候选。");
+    }
+}
+
+fn render(req: &Request, mut result: Value) -> u8 {
+    if req.command == "sync"
+        && req.options.contains_key("non-interactive")
+        && !req.options.contains_key("dry-run")
+    {
+        defer_questions(&mut result);
+    }
     let json = req.options.contains_key("json");
     if req.command == "init" || req.command == "sync" && !req.options.contains_key("dry-run") {
         if !json {
@@ -144,4 +191,32 @@ fn render(req: &Request, result: Value) -> u8 {
         }
     }
     status
+}
+
+#[test]
+fn unattended_decisions() {
+    use serde_json::json;
+    let mut init = json!({"data":{"code":"INIT_REQUIRED","project":"p","review":[1]}});
+    defer_questions(&mut init);
+    assert_eq!(
+        init["data"]["pending"],
+        json!([{"decision":"deferred","next":"init","project":"p"}])
+    );
+    assert_eq!(init["data"]["review"], json!([1]));
+    let mut report = json!({"success":true,"data":{},"confirmations":[{"id":"x","subject":"unknown","options":[{"value":"yes"}]}]});
+    defer_questions(&mut report);
+    assert_eq!(report["success"], false);
+    assert_eq!(
+        report["data"]["pending"],
+        json!([{"decision":"deferred","next":"sync","subject":"unknown"}])
+    );
+    assert!(report.get("confirmations").is_none());
+    let mut archive =
+        json!({"data":{"reason":"archiveConfirmation"},"confirmations":[{"subject":"thread"}]});
+    defer_questions(&mut archive);
+    assert_eq!(archive["data"]["pending"][0]["threadId"], "thread");
+    let mut complete = json!({"success":true,"data":{"published":true}});
+    let original = complete.clone();
+    defer_questions(&mut complete);
+    assert_eq!(complete, original);
 }
