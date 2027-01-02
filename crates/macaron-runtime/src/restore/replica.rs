@@ -13,7 +13,7 @@ pub(super) fn generation(
         return Some(Uuid::nil());
     }
     let policy = sources::Policy::load(platform, dir)?;
-    (policy.dataset() == v.dataset).then_some(policy.generation(v.device.parse().ok()?))
+    (policy.dataset() == v.dataset).then_some(policy.access().generation(v.device.parse().ok()?))
 }
 pub(super) fn current_grant(platform: Platform, dir: &Path, grant: &Value) -> Option<()> {
     let proof: Completion = serde_json::from_value(grant["selection"][1].clone()).ok()?;
@@ -212,7 +212,7 @@ impl Replica<'_> {
             && setup.get("s3").is_none()
         {
             let current = sources::Policy::load(platform, dir)?;
-            if current.dataset() != proof.version.dataset || !current.allows(device) {
+            if current.dataset() != proof.version.dataset || !current.access().allows(device) {
                 return None;
             }
             Some(current)

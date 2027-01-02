@@ -62,7 +62,7 @@ impl Plan<'_> {
     // Read only the prior local ownership index outside a fixed selection.
     // Never collect live histories in unselected projects.
     fn owners(&mut self) {
-        if let Some(d) = self.branches.get_mut(&self.policy.own) {
+        if let Some(d) = self.branches.get_mut(&self.policy.device()) {
             self.prior = std::mem::take(&mut d.owners);
             self.unknown_owner = d.unknown_owner;
         }
@@ -90,7 +90,7 @@ impl Plan<'_> {
             let checked = archived(self.store, self.policy, id, c).and_then(|(_, snapshot)| {
                 let entries = index(self.store, &snapshot)?;
                 let partial = snapshot.skipped != 0 || snapshot.project.archived == Some(true);
-                if id == self.policy.own {
+                if id == self.policy.device() {
                     prior_info = Some(snapshot.project);
                 }
                 Some((partial, entries))
@@ -101,7 +101,8 @@ impl Plan<'_> {
                 continue;
             };
             if partial
-                || id != self.policy.own && d.pending_moves.values().any(|old| old.contains(sync))
+                || id != self.policy.device()
+                    && d.pending_moves.values().any(|old| old.contains(sync))
             {
                 self.actions.push(json!({"projectId":sync,"device":id,"action":"pause","reason":"incompleteOrArchived"}));
                 paused = true;
@@ -143,7 +144,7 @@ impl Plan<'_> {
         } else {
             (BTreeMap::new(), BTreeSet::new())
         };
-        if let Some(d) = self.branches.get(&self.policy.own) {
+        if let Some(d) = self.branches.get(&self.policy.device()) {
             let key = crate::setup::comparison_key(
                 platform,
                 dir,
@@ -203,12 +204,12 @@ impl Plan<'_> {
                 {
                     ("pause", "ownershipUnknown")
                 } else {
-                    decision(self.policy.own, local.get(&thread), &seen, bound)
+                    decision(self.policy.device(), local.get(&thread), &seen, bound)
                 };
             let sources: Vec<_> = seen
                 .iter()
                 .map(|v| v.id)
-                .filter(|id| *id != self.policy.own)
+                .filter(|id| *id != self.policy.device())
                 .collect();
             let mut row = json!({"projectId":sync,"threadId":thread,"sources":sources,"action":action,"reason":reason});
             if self.diff {
@@ -276,7 +277,7 @@ fn observe<T: Native>(
     let store = platform.repository(policy.root()?, dir)?;
     // Discovery only populates pending candidates. Check every selected UUID independently.
     let known = policy.discovered(&store);
-    let selected = resolve(&policy, &store, from)?;
+    let selected = resolve(&policy, &store, from, false)?;
     let mut plan = Plan {
         platform,
         store: &store,
@@ -304,10 +305,10 @@ fn observe<T: Native>(
         .insert(directory::DEFAULT.into(), policy.scope["project"].clone());
     let mut all: BTreeSet<_> = plan.bindings.keys().cloned().collect();
 
-    for id in selected.iter().copied().chain([policy.own]) {
+    for id in selected.iter().copied().chain([policy.device()]) {
         let directory = match store.read_ref(&reference(policy.dataset(), id)) {
             Ok(head) => directory::preview(&store, policy.dataset(), id, &head).ok(),
-            Err(Storage::Missing) if id == policy.own => continue,
+            Err(Storage::Missing) if id == policy.device() => continue,
             Err(_) => None,
         };
         if let Some(d) = directory {
@@ -318,7 +319,11 @@ fn observe<T: Native>(
                 .push(json!({"device":id,"reason":"sourceUnavailable","action":"pause"}))
         }
     }
-    if let Some(saved) = plan.branches.get(&policy.own).and_then(|d| d.source_tag) {
+    if let Some(saved) = plan
+        .branches
+        .get(&policy.device())
+        .and_then(|d| d.source_tag)
+    {
         if !policy.source_matches(platform, dir, source, saved)? {
             plan.failures
                 .insert(0, json!({"action":"pause","reason":"sourceMismatch"}));
@@ -418,7 +423,7 @@ fn observe<T: Native>(
     let count = |kind: &str| plan.actions.iter().filter(|a| a["action"] == kind).count();
     let mut report = json!({"success":ok,"data":{
         "complete":false,"enumeration":"unknown","preview":true,"published":false,
-        "requiresRecheck":true,"dataset":policy.dataset(),"device":policy.own,
+        "requiresRecheck":true,"dataset":policy.dataset(),"device":policy.device(),
         "projects":ids,
         "threads":plan.actions.iter().filter(|a|a.get("threadId").is_some()).count(),
         "changed":count("publish")+count("restore"),"unchanged":count("unchanged"),

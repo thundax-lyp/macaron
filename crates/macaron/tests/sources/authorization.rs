@@ -136,7 +136,7 @@ fn policy_and_preview() {
     assert_eq!(list(&a)["authorized"], json!([bid]));
     let allowed = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
     let parsed = uuid.parse().unwrap();
-    assert!(allowed.participates(parsed));
+    assert!(allowed.access().participates(parsed));
     let result = preview(&a, &["--from", uuid, "--from", uuid, "--project", &sync], 0);
     assert_eq!(result["sourceDeviceIds"], json!([bid]));
     assert_eq!(result["projects"], json!([sync]));
@@ -146,12 +146,13 @@ fn policy_and_preview() {
     a.confirm(&["setup", "--exclude-device", uuid], "save");
     assert!(!allowed.current(macaron_adapters::PLATFORM, &config(&a)));
     let excluded = Policy::load(macaron_adapters::PLATFORM, &config(&a)).unwrap();
-    assert!(excluded.allows(parsed) && !excluded.participates(parsed));
+    assert!(excluded.access().allows(parsed) && !excluded.access().participates(parsed));
     assert_eq!(preview(&a, &[], 0)["sourceReason"], "allExcluded");
     preview(&a, &from, 1);
     a.confirm(&["setup", "--revoke-device", uuid], "save");
     assert!(!Policy::load(macaron_adapters::PLATFORM, &config(&a))
         .unwrap()
+        .access()
         .allows(parsed));
     assert_eq!(list(&a)["excluded"], json!([bid]));
     a.confirm(&["setup", "--include-device", uuid], "save");

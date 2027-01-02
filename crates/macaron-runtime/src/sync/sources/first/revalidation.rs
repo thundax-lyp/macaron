@@ -26,7 +26,7 @@ impl Check<'_> {
                 || !d.pending_moves.is_empty()
                 || c.versions.last() != self.tip.as_ref()
                 || archived(&store, &self.policy, id, c)?.0 != *v
-                || !self.policy.participates(id)
+                || !self.policy.access().participates(id)
             {
                 return None;
             }
@@ -62,7 +62,7 @@ impl Check<'_> {
                 .then_some(());
         }
         let c = d.projects.iter().find(|c| c.sync_id == plan.row[0])?;
-        let (v, _) = archived(&store, &self.policy, self.policy.own, c)?;
+        let (v, _) = archived(&store, &self.policy, self.policy.device(), c)?;
         (plan.receive && plan.row[2] == json!(v)).then_some(())
     }
     pub(crate) fn project<T: Native>(

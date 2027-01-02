@@ -54,11 +54,11 @@ fn own(
     dir: &Path,
     host: &Path,
 ) -> Option<Option<directory::Directory>> {
-    let head = match store.read_ref(&reference(p.dataset(), p.own)) {
+    let head = match store.read_ref(&reference(p.dataset(), p.device())) {
         Err(Storage::Missing) => return Some(None),
         r => r.ok()?,
     };
-    let d = directory::read(store, p.dataset(), p.own, &head).ok()?;
+    let d = directory::read(store, p.dataset(), p.device(), &head).ok()?;
     if let Some(tag) = d.source_tag {
         p.source_matches(platform, dir, host, tag)?.then_some(())?;
     }
@@ -81,7 +81,7 @@ fn settled(
     };
     (platform.files.ensure_file)(&journal).ok()?;
     for c in &d.projects {
-        let scope = crate::repository::Scope::project(c, policy.dataset(), policy.own);
+        let scope = crate::repository::Scope::project(c, policy.dataset(), policy.device());
         for v in &c.versions {
             verification::verify(store, &scope, v)?;
         }
@@ -118,7 +118,7 @@ fn absent_from_prior_versions(
     policy: &Policy,
     first_local: &BTreeSet<String>,
 ) -> Option<bool> {
-    let scope = crate::repository::Scope::project(catalog, policy.dataset(), policy.own);
+    let scope = crate::repository::Scope::project(catalog, policy.dataset(), policy.device());
     for version in catalog.versions.iter().rev().skip(1) {
         let prior = load(store, &scope, version).ok()?;
         if prior.skipped != 0
@@ -180,7 +180,7 @@ impl Sync<'_> {
             let root = policy.checked_sync_root(platform, &dir, self.source)?;
             let repo = (platform.files.lock)(root).ok()?;
             let store = platform.repository(root, &dir)?;
-            let selected = resolve(&policy, &store, self.from)?;
+            let selected = resolve(&policy, &store, self.from, false)?;
             let known = policy.discovered(&store)?;
             drop((guard, store, repo));
             let mut r = if selected.is_empty() {
@@ -293,7 +293,7 @@ impl Sync<'_> {
             bound.check(platform, &dir, sync)?;
         }
         let binding = offline::scope(platform, &dir, sync)?;
-        let selected = resolve(&policy, &store, self.from)?;
+        let selected = resolve(&policy, &store, self.from, false)?;
         let known = policy.discovered(&store)?;
         let describe =
             |r: &mut Value| describe_sources(&mut r["data"], &policy, &selected, Some(&known));
@@ -352,7 +352,7 @@ impl Sync<'_> {
         if let Some(c) = old {
             let snap = load(
                 &store,
-                &crate::repository::Scope::project(c, policy.dataset(), policy.own),
+                &crate::repository::Scope::project(c, policy.dataset(), policy.device()),
                 c.versions.last()?,
             )
             .ok()?;
@@ -367,7 +367,7 @@ impl Sync<'_> {
             // Preserve the tip for missing-member checks. For a return trip,
             // resolve a same-business original only through the verified pair.
             if !selected.is_empty() {
-                published = Some(archived(&store, &policy, policy.own, c)?);
+                published = Some(archived(&store, &policy, policy.device(), c)?);
             }
         }
         let mut images = ReusedImages::new();

@@ -161,20 +161,20 @@ pub fn preview(
             Ok(raw) => {
                 let hint: Value = decode(&raw).ok()?;
                 let id = hint["version"]["device"].as_str()?.parse().ok()?;
-                if !policy.allows(id) {
+                if !policy.access().allows(id) {
                     return None;
                 }
                 Devices::from([id])
             }
             Err(Storage::Missing) => {
-                let mut allowed = policy.state.authorized.clone();
-                allowed.insert(policy.own);
+                let mut allowed = policy.state.authorized().clone();
+                allowed.insert(policy.device());
                 allowed
             }
             _ => return None,
         }
     } else {
-        resolve_devices(&policy, &store, from, true)?
+        resolve(&policy, &store, from, true)?
     };
     let mut plan = Candidates::default();
     let mut heads = vec![];
@@ -183,7 +183,9 @@ pub fn preview(
         let name = reference(policy.dataset(), id);
         let head = match store.read_ref(&name) {
             Ok(h) => h,
-            Err(Storage::Missing) if snapshot.is_some() || (id == policy.own && from.is_none()) => {
+            Err(Storage::Missing)
+                if snapshot.is_some() || (id == policy.device() && from.is_none()) =>
+            {
                 continue
             }
             _ => return None,
@@ -254,7 +256,7 @@ impl Group {
     ) -> Option<std::result::Result<Option<Self>, Value>> {
         let policy = Policy::load(platform, dir)?;
         let store = platform.repository(policy.root()?, dir)?;
-        let ids = resolve(&policy, &store, None)?;
+        let ids = resolve(&policy, &store, None, false)?;
         if ids.len() < 2 {
             return Some(Ok(None));
         }
@@ -285,7 +287,7 @@ impl Group {
         let mut pins = vec![];
         let mut observed = vec![];
         for &id in ids {
-            if !policy.participates(id) {
+            if !policy.access().participates(id) {
                 return None;
             }
             let name = reference(policy.dataset(), id);

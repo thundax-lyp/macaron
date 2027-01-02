@@ -46,7 +46,7 @@ impl Readback {
             .projects
             .into_iter()
             .find(|c| c.sync_id == sync)?;
-        let (ref v, snapshot) = archived(&store, policy, policy.own, &c)?;
+        let (ref v, snapshot) = archived(&store, policy, policy.device(), &c)?;
         if report["data"]["snapshotId"] != v.snapshot
             && report["data"]["versions"][0]["snapshot"] != v.snapshot
             && report["data"]["projectVersions"][0]["reusedSnapshot"] != v.snapshot

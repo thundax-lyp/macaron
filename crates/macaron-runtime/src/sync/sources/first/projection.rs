@@ -16,13 +16,13 @@ impl Plan<'_> {
         let mut mapped = BTreeSet::new();
         let Some(c) = self
             .branches
-            .get(&self.policy.own)
+            .get(&self.policy.device())
             .and_then(|d| d.projects.iter().find(|c| c.sync_id == sync))
         else {
             return Some(mapped);
         };
         let identity = platform.open(dir.join("identity")).ok()?;
-        let (version, prior) = archived(self.store, self.policy, self.policy.own, c)?;
+        let (version, prior) = archived(self.store, self.policy, self.policy.device(), c)?;
         for (id, owner) in &self.prior {
             if owner != sync
                 || !self
@@ -85,7 +85,7 @@ impl Plan<'_> {
         // The source may never have restored from the receiver. Require
         // proof of the exact local publication for each returned member.
         for (&device, d) in &self.branches {
-            if device == self.policy.own {
+            if device == self.policy.device() {
                 continue;
             }
             for source in &d.projects {

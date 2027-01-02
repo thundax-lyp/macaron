@@ -248,7 +248,7 @@ impl Restore<'_> {
                 let policy = sources::Policy::load(platform, &dir)?;
                 let version = &verified.proof.version;
                 if version.dataset != policy.dataset()
-                    || !policy.allows(version.device.parse().ok()?)
+                    || !policy.access().allows(version.device.parse().ok()?)
                 {
                     return None;
                 }

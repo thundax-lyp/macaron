@@ -69,7 +69,9 @@ impl Repair<'_> {
             return None;
         }
         if config["dataset"] == v.dataset
-            && !sources::Policy::load(platform, dir)?.allows(Uuid::parse_str(&v.device).ok()?)
+            && !sources::Policy::load(platform, dir)?
+                .access()
+                .allows(Uuid::parse_str(&v.device).ok()?)
         {
             return None;
         }

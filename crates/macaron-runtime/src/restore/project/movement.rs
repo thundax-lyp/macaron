@@ -13,7 +13,7 @@ impl ProjectRestore<'_> {
         answers: &[(&str, &str)],
         connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
-        if !answers.is_empty() || !policy.participates(self.device?.parse().ok()?) {
+        if !answers.is_empty() || !policy.access().participates(self.device?.parse().ok()?) {
             return None;
         }
         let dir = self.home.join(".macaron");

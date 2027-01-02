@@ -190,7 +190,7 @@ impl Restore<'_> {
         let Some(latest) = latest else {
             return back.is_none().then_some(None);
         };
-        if !policy.allows(Uuid::parse_str(&ver.device).ok()?) {
+        if !policy.access().allows(Uuid::parse_str(&ver.device).ok()?) {
             return None;
         }
         let replica = Replica {
@@ -246,7 +246,7 @@ impl Restore<'_> {
         if ancestor.proof.version.device != o.device
             || ancestor.proof.version.dataset != policy.dataset()
             || ancestor.proof.version.dataset != o.dataset
-            || !policy.allows(Uuid::parse_str(&o.device).ok()?)
+            || !policy.access().allows(Uuid::parse_str(&o.device).ok()?)
         {
             return None;
         }

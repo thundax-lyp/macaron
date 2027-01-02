@@ -26,19 +26,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use macaron_core::storage::local::RecordError;
+use macaron_core::sync::sources::SourcePolicy;
 pub(super) mod first;
 pub(crate) use first::Check;
-
-type Devices = BTreeSet<Uuid>;
-
-#[derive(Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Changes {
-    pub authorize: Devices,
-    pub revoke: Devices,
-    pub exclude: Devices,
-    pub include: Devices,
-}
+pub use macaron_core::sync::sources::{Changes, Devices};
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Ticket {
@@ -48,30 +40,52 @@ struct Ticket {
     scope: Value,
     channel: String,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct State {
-    name: String,
-    authorized: Devices,
-    epochs: BTreeMap<Uuid, Uuid>,
-    excluded: Devices,
-    pending: Option<Ticket>,
-}
+type State = SourcePolicy<Option<Ticket>>;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Policy {
-    scope: Value,
-    version: Option<u64>,
+    pub(super) scope: Value,
+    pub(super) version: Option<u64>,
     state: State,
-    own: Uuid,
+}
+// Both authorization and initialization use versioned records in local identity.
+pub(super) fn read_state<T: Serialize + serde::de::DeserializeOwned>(
+    platform: Platform,
+    dir: &Path,
+    name: &str,
+) -> Option<Option<(u64, T)>> {
+    let store = platform.open(dir.join("identity")).ok()?;
+    let (head, raw) = match store.read_record(name) {
+        Err(RecordError::Storage(Storage::Missing)) => return Some(None),
+        Err(_) => return None,
+        Ok(r) => r,
+    };
+    let state: T = decode(&raw).ok()?;
+    (bytes(&state).ok()? == raw).then_some(Some((head.version, state)))
+}
+
+pub(super) fn write_state(
+    platform: Platform,
+    dir: &Path,
+    name: &str,
+    version: Option<u64>,
+    state: &impl Serialize,
+) -> Option<()> {
+    let mut identity = platform.open(dir.join("identity")).ok()?;
+    let raw = bytes(state).ok()?;
+    identity.commit_record(name, version, &raw).ok()?;
+    Some(())
 }
 impl Policy {
     /// dir is the private .macaron directory. Missing policy grants no peers.
     pub fn load(platform: Platform, dir: &Path) -> Option<Self> {
-        Self::load_checked(
-            platform,
-            dir,
-            offline::scope(platform, dir, directory::DEFAULT)?,
-        )
+        Some(Self::with_projects(platform, dir)?.0)
+    }
+    pub(super) fn with_projects(platform: Platform, dir: &Path) -> Option<(Self, offline::Scopes)> {
+        let scopes = offline::checked_scopes(platform, dir)?;
+        Some((
+            Self::load_checked(platform, dir, scopes.get(directory::DEFAULT)?)?,
+            scopes,
+        ))
     }
     pub(crate) fn load_checked(platform: Platform, dir: &Path, scope: Value) -> Option<Self> {
         let setup = &scope["setup"];
@@ -80,52 +94,20 @@ impl Policy {
         }
         let own = Uuid::parse_str(setup["device"].as_str()?).ok()?;
         let name = format!("sources:v1:{own}:{}", setup["dataset"].as_str()?);
-        let store = platform.open(dir.join("identity")).ok()?;
-        let (version, state) = match store.read_ref(&name) {
-            Err(Storage::Missing) => (
-                None,
-                State {
-                    name,
-                    authorized: Devices::new(),
-                    epochs: BTreeMap::new(),
-                    excluded: Devices::new(),
-                    pending: None,
-                },
-            ),
-            Ok(r) => {
-                let data = store.get(&r.object).ok()?;
-                let s: State = decode(&data).ok()?;
-                if s.name != name
-                    || ObjectRef::seal(&data).key() != r.object
-                    || bytes(&s).ok()? != data
-                    || s.authorized
-                        .union(&s.excluded)
-                        .any(|i| i.is_nil() || *i == own)
-                {
-                    return None;
-                }
-                (Some(r.version), s)
-            }
-            _ => return None,
-        };
+        let (version, state) = read_state::<State>(platform, dir, &name)?.unzip();
+        let state = State::open(own, name, state)?;
         Some(Self {
             scope,
             version,
             state,
-            own,
         })
     }
     pub(crate) fn reading_sources(&self) -> (&Devices, Option<u64>) {
-        (&self.state.authorized, self.version)
+        (self.state.authorized(), self.version)
     }
-    pub(crate) fn generation(&self, id: Uuid) -> Uuid {
-        self.state.epochs.get(&id).copied().unwrap_or_default()
-    }
-    pub fn allows(&self, id: Uuid) -> bool {
-        id == self.own || self.state.authorized.contains(&id)
-    }
-    pub fn participates(&self, id: Uuid) -> bool {
-        self.allows(id) && !self.state.excluded.contains(&id)
+    /// Borrow the domain policy without exposing the pending confirmation ticket.
+    pub fn access(&self) -> &SourcePolicy<impl Sized> {
+        &self.state
     }
     pub fn current(&self, platform: Platform, dir: &Path) -> bool {
         Self::load(platform, dir).as_ref() == Some(self)
@@ -136,33 +118,27 @@ impl Policy {
             .expect("checked dataset")
     }
     pub fn device(&self) -> Uuid {
-        self.own
+        self.state.device()
     }
     pub fn pin_default_preview(platform: Platform, dir: &Path, target: &Path) -> Option<Self> {
         let policy = Self::load(platform, dir)?;
         (policy.root()? == target).then_some(policy)
     }
-    fn root(&self) -> Option<&Path> {
+    pub(super) fn root(&self) -> Option<&Path> {
         Some(Path::new(self.scope["setup"]["target"].as_str()?))
     }
     fn save(&self, platform: Platform, dir: &Path, next: State) -> Option<Self> {
-        let mut identity = platform.open(dir.join("identity")).ok()?;
-        let raw = bytes(&next).ok()?;
-        let key = ObjectRef::seal(&raw).key();
         if !self.current(platform, dir) {
             return None;
         }
-        identity.put(&key, &raw).ok()?;
-        identity
-            .compare_exchange(&next.name, self.version, &key)
-            .ok()?;
+        write_state(platform, dir, next.name(), self.version, &next)?;
         let after = Self::load(platform, dir)?;
         (after.state == next
             && after.scope == self.scope
             && after.version == self.version.unwrap_or(0).checked_add(1))
         .then_some(after)
     }
-    fn source_matches(
+    pub(super) fn source_matches(
         &self,
         platform: Platform,
         dir: &Path,
@@ -177,47 +153,34 @@ impl Policy {
             &self.scope["setup"],
         )?;
         let stamp = (platform.files.fingerprint)(source).ok()?;
-        Some(saved == formal::source_tag(&key, self.dataset(), self.own, &stamp)?)
+        Some(saved == formal::source_tag(&key, self.dataset(), self.device(), &stamp)?)
     }
-    fn discovered(&self, store: &Local) -> Option<Devices> {
+    pub(super) fn discovered(&self, store: &Local) -> Option<Devices> {
         let mut ids = Devices::new();
         for name in store.device_refs().ok()? {
             let id = Uuid::parse_str(name.strip_prefix("device:")?.split_once(':')?.0).ok()?;
             if id.is_nil() || name != reference(self.dataset(), id) {
                 return None;
             }
-            if id != self.own {
+            if id != self.device() {
                 ids.insert(id);
             }
         }
         Some(ids)
     }
-    fn known_change_targets(&self, changes: &Changes, known: &Devices) -> bool {
-        changes
-            .authorize
-            .union(&changes.include)
-            .chain(changes.revoke.union(&changes.exclude))
-            .all(|id| {
-                known.contains(id)
-                    || self.state.authorized.contains(id)
-                    || self.state.excluded.contains(id)
-            })
-    }
-
     fn summary(&self, known: &Devices) -> Value {
-        let mut ids = known.clone();
-        ids.extend(&self.state.authorized);
-        ids.extend(&self.state.excluded);
-        let items: Vec<_> = ids
+        let items: Vec<_> = self
+            .state
+            .devices(known)
             .into_iter()
             .map(|id| {
                 json!({
                     "id":id, "available":known.contains(&id),
-                    "authorized":self.allows(id),"excluded":self.state.excluded.contains(&id)
+                    "authorized":self.state.allows(id),"excluded":self.state.excluded().contains(&id)
                 })
             })
             .collect();
-        json!({"dataset":self.dataset(),"device":self.own,"items":items,"authorized":self.state.authorized,"excluded":self.state.excluded,"nextCursor":null})
+        json!({"dataset":self.dataset(),"device":self.device(),"items":items,"authorized":self.state.authorized(),"excluded":self.state.excluded(),"nextCursor":null})
     }
 }
 /// RPC selectors must use IDs, while CLI can also resolve a display name.
@@ -268,11 +231,7 @@ pub fn manage(
         (platform.files.try_directory_lock)(policy.root()?, crate::local::LockMode::Shared)?;
     // A damaged device reference must not prevent withdrawal of an
     // existing local grant. Mixed changes still require complete discovery.
-    let local_only = !changes.revoke.is_empty()
-        && changes.revoke.is_subset(&policy.state.authorized)
-        && changes.authorize.is_empty()
-        && changes.exclude.is_empty()
-        && changes.include.is_empty();
+    let local_only = policy.state.local_revocation(changes);
     let known = if local_only {
         Devices::new()
     } else {
@@ -301,35 +260,11 @@ pub fn manage(
         return (answer.is_none() && policy.current(platform, dir))
             .then(|| json!({"success":true,"data":data}));
     }
-    if !changes.authorize.is_disjoint(&changes.revoke)
-        || !changes.include.is_disjoint(&changes.exclude)
-    {
-        return None;
-    }
-    if !policy.known_change_targets(changes, &known) {
-        return None;
-    }
-    // A stale grant can be revoked while the branch is unavailable.
+    next.apply(changes, &known, Uuid::new_v4)?;
     for &id in &changes.authorize {
-        if !known.contains(&id) {
-            return None;
-        }
         // Do not open a previously unauthorized catalog for discovery.
         store.read_ref(&reference(policy.dataset(), id)).ok()?;
     }
-    for id in changes.revoke.intersection(&policy.state.authorized) {
-        next.epochs.insert(*id, Uuid::new_v4());
-    }
-    // A decision made while revoked cannot be carried into a new grant.
-    for id in changes.authorize.difference(&policy.state.authorized) {
-        if let Some(epoch) = next.epochs.get_mut(id) {
-            *epoch = Uuid::new_v4();
-        }
-    }
-    next.authorized.extend(&changes.authorize);
-    next.authorized.retain(|id| !changes.revoke.contains(id));
-    next.excluded.extend(&changes.exclude);
-    next.excluded.retain(|id| !changes.include.contains(id));
     if answer.is_some() {
         let after = policy.save(platform, dir, next)?;
         let mut data = summary(&after)?;
@@ -347,7 +282,7 @@ pub fn manage(
     let id = Uuid::new_v4();
     let question = format!(
         "保存本机 {} 在数据集 {} 的来源变更 {}？授权允许读取，重新授权后须另行确认项目和单快照阅读范围。排除仅停止按设备协调。",
-        policy.own,
+        policy.device(),
         policy.dataset(),
         data["changes"]
     );
@@ -365,29 +300,18 @@ pub fn manage(
     )
 }
 
-type Branches = BTreeMap<Uuid, directory::Directory>;
-fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directory> {
+pub(super) type Branches = BTreeMap<Uuid, directory::Directory>;
+pub(super) fn branch(store: &Local, policy: &Policy, id: Uuid) -> Option<directory::Directory> {
     let head = store.read_ref(&reference(policy.dataset(), id)).ok()?;
     directory::preview(store, policy.dataset(), id, &head).ok()
 }
-fn resolve(policy: &Policy, store: &Local, from: Option<&[&str]>) -> Option<Devices> {
-    resolve_devices(policy, store, from, false)
-}
-fn resolve_devices(
+pub(super) fn resolve(
     policy: &Policy,
     store: &Local,
     from: Option<&[&str]>,
     own: bool,
 ) -> Option<Devices> {
-    let mut eligible: Devices = policy
-        .state
-        .authorized
-        .difference(&policy.state.excluded)
-        .copied()
-        .collect();
-    if own {
-        eligible.insert(policy.own);
-    }
+    let eligible = policy.state.participants(own);
     let Some(list) = from else {
         return Some(eligible);
     };
@@ -401,7 +325,7 @@ fn resolve_devices(
         } else {
             let mut matches = Devices::new();
             for &id in &eligible {
-                if id == policy.own
+                if id == policy.device()
                     && matches!(
                         store.read_ref(&reference(policy.dataset(), id)),
                         Err(Storage::Missing)
@@ -413,7 +337,7 @@ fn resolve_devices(
                 for c in d.projects {
                     let s = load(
                         store,
-                        &crate::repository::Scope::project(&c, policy.dataset(), id),
+                        &Scope::project(&c, policy.dataset(), id),
                         c.versions.last()?,
                     )
                     .ok()?;
@@ -456,8 +380,7 @@ struct Plan<'a> {
     actions: Vec<Value>,
     failures: Vec<Value>,
 }
-
-fn describe_sources(
+pub(super) fn describe_sources(
     data: &mut Value,
     policy: &Policy,
     selected: &Devices,
@@ -465,13 +388,13 @@ fn describe_sources(
 ) {
     let pending: Vec<_> = known
         .iter()
-        .flat_map(|ids| ids.difference(&policy.state.authorized))
+        .flat_map(|ids| ids.difference(policy.state.authorized()))
         .collect();
     let reason = if known.is_none() {
         Some("discoveryIncomplete")
     } else if !selected.is_empty() {
         None
-    } else if !policy.state.authorized.is_empty() {
+    } else if !policy.state.authorized().is_empty() {
         Some("allExcluded")
     } else if !pending.is_empty() {
         Some("authorizationRequired")
@@ -479,7 +402,7 @@ fn describe_sources(
         Some("noOtherDevices")
     };
     data["sourceDeviceIds"] = json!(selected);
-    data["excluded"] = json!(policy.state.excluded);
+    data["excluded"] = json!(policy.state.excluded());
     data["pendingAuthorization"] = json!(pending);
     data["sourceReason"] = json!(reason);
 }

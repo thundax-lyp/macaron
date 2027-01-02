@@ -415,6 +415,7 @@ impl Restore<'_> {
                 if a[0]["version"]["dataset"] != b.policy.dataset()
                     || !b
                         .policy
+                        .access()
                         .allows(Uuid::parse_str(a[0]["version"]["device"].as_str()?).ok()?)
                 {
                     return None;

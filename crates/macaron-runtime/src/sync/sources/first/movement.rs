@@ -22,13 +22,13 @@ impl Sync<'_> {
             return Some(None);
         };
         let local = if local.batches.is_empty() {
-            branch(&store, policy, policy.own)?
+            branch(&store, policy, policy.device())?
         } else {
             local
         };
         let remote = branch(&store, policy, peer)?;
         if !policy.current(platform, &dir)
-            || !policy.participates(peer)
+            || !policy.access().participates(peer)
             || !remote.pending_moves.is_empty()
             || remote.unknown_owner
             || local.unknown_owner
@@ -321,7 +321,7 @@ fn move_base(
     let open = |c: &Catalog, v: &VersionRef| {
         let s = load(
             store,
-            &crate::repository::Scope::project(c, policy.dataset(), policy.own),
+            &crate::repository::Scope::project(c, policy.dataset(), policy.device()),
             v,
         )
         .ok()?;

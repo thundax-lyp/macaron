@@ -364,6 +364,7 @@ fn revoke_with_broken_ref() {
         a.run(&["setup", "--revoke-device", bi, "--confirm", &stale], 1);
         assert!(Policy::load(macaron_adapters::PLATFORM, &config(&a))
             .unwrap()
+            .access()
             .allows(bi.parse().unwrap()));
         let result = if via_rpc {
             w.call(
@@ -385,6 +386,7 @@ fn revoke_with_broken_ref() {
         assert_eq!(result["data"]["localPolicyOnly"], true);
         assert!(!Policy::load(macaron_adapters::PLATFORM, &config(&a))
             .unwrap()
+            .access()
             .allows(bi.parse().unwrap()));
         assert!(broken == files(&b.store));
         fs::write(path, bytes).unwrap();

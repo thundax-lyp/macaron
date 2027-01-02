@@ -221,10 +221,12 @@ fn selected(
         };
         for id in peers
             .iter()
-            .filter_map(|(&id, &epoch)| (policy.generation(id) == epoch).then_some(id))
+            .filter_map(|(&id, &epoch)| {
+                (policy.access().peer_grant(id) == Some(epoch)).then_some(id)
+            })
             .chain([own])
         {
-            if !policy.allows(id) || !from.is_empty() && !from.contains(&id) {
+            if !from.is_empty() && !from.contains(&id) {
                 continue;
             }
             grants.insert((id, sync), grant);

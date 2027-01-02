@@ -302,7 +302,7 @@ pub(crate) fn observe(
 ) -> Option<()> {
     let at = Utc::now().timestamp_micros();
     let (grant, policy) = StatusGrant::local(platform, dir)?;
-    policy.participates(source).then_some(())?;
+    policy.access().participates(source).then_some(())?;
     let row = Observation {
         counts,
         source,
@@ -323,7 +323,7 @@ fn cached(
 ) -> Option<([u8; 32], Observation)> {
     let (seal, row): ([u8; 32], Observation) =
         serde_json::from_value((platform.files.read_setup)(&cache(platform, dir)?).ok()?).ok()?;
-    (policy.participates(row.source)
+    (policy.access().participates(row.source)
         && row.at <= Utc::now().timestamp_micros()
         && digest(&(grant.0, &row))? == seal)
         .then_some((seal, row))

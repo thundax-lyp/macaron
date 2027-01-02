@@ -80,7 +80,7 @@ pub(super) fn live<T: Native>(
         if crate::setup::project_id(
             platform,
             policy.dataset(),
-            policy.own,
+            policy.device(),
             native,
             source,
             &roots,
