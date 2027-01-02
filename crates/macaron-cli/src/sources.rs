@@ -36,6 +36,7 @@ fn defer_questions(report: &mut Value) {
         let mut item = json!({"decision":"deferred","next":"sync","subject":q["subject"]});
         let thread = q
             .get("threadId")
+            .or_else(|| (data["reason"] == "archiveConfirmation").then(|| &q["subject"]))
             .or_else(|| data.get("recoverThreadId"))
             .or_else(|| {
                 (q["subject"] == "primary").then(|| &data["projects"][0]["threads"][0]["threadId"])
@@ -200,6 +201,10 @@ fn unattended_decisions() {
         json!([{"decision":"deferred","next":"sync","subject":"unknown"}])
     );
     assert!(report.get("confirmations").is_none());
+    let mut archive =
+        json!({"data":{"reason":"archiveConfirmation"},"confirmations":[{"subject":"thread"}]});
+    defer_questions(&mut archive);
+    assert_eq!(archive["data"]["pending"][0]["threadId"], "thread");
     let mut complete = json!({"success":true,"data":{"published":true}});
     let original = complete.clone();
     defer_questions(&mut complete);

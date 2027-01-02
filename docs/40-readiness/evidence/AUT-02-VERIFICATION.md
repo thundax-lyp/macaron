@@ -10,7 +10,7 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。基线与需求版本 a4b26d41885cade8d459785e68405ded5591ffb5，加本轮 [CLI](../../../crates/macaron-cli/src/sources.rs) 和 [projects 用例](../../../crates/macaron/tests/sync/candidates.rs)，Git blob 分别为 bb4c92fa330362510dc469b348e7cd4344a53dcb 和 7725a9ad358602f98a7289dd1a5e65387aa1a0af。
+- 2027-01-02，macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。基线与需求版本 a4b26d41885cade8d459785e68405ded5591ffb5，加本轮 [CLI](../../../crates/macaron-cli/src/sources.rs) 和 [projects 用例](../../../crates/macaron/tests/sync/candidates.rs)，Git blob 分别为 a531c16c1eddeb6a54a90d0d1f2722175516b89e 和 7725a9ad358602f98a7289dd1a5e65387aa1a0af。
 - 每台合成设备独立 HOME 与 CODEX_HOME，明文 Local 临时库，回环动态端口。空目标收到一条多版本分叉与一条同版会话。LA03_CODEX 指向上述测试二进制，临时 CODEX_HOME 下进入 crates 执行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects candidates::independent_sync -- --ignored --exact`，最终 1 通过、215 过滤，退出 0。初版把存储当作配置目录检查，因缺 setup.json 失败一次，改用存储文件对照后通过，加 macOS 沙箱后再通过。
 - 两次正式 `sync --non-interactive --json` 均保持 stdin 管道打开且不送数据，30 秒超时即杀进程并判失败。macOS sandbox-exec 禁止执行 /usr/bin/open。分派从 [sync](../../../crates/macaron-cli/src/dispatch.rs) 直接返回，未调用 setup 的凭证页面回调。
 
@@ -28,4 +28,6 @@
 
 ### 工程检查
 
-根目录 pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均退出 0。工作区 355 通过、0 失败、230 忽略，含 sources::unattended_decisions 对初始化、未知问题和无问题成功结果的对照。macaron 主程序与 macaron_web_server 库单测为零，六个库文档测试均为零。另执行提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant，1 通过。其余忽略项除上文专项未补跑。pnpm check:repo 首次发现证据表场景号重复，保留统一入口后通过。无 TypeScript 改动。生产文件新增 61 行（含单测 24 行左右），集成用例文件新增 102 行（含格式调整）。
+根目录 pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均退出 0。工作区 355 通过、0 失败、230 忽略，含 sources::unattended_decisions 对初始化、未知问题和无问题成功结果的对照。macaron 主程序与 macaron_web_server 库单测为零，六个库文档测试均为零。另执行提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant，1 通过。其余忽略项除上文专项未补跑。pnpm check:repo 首次发现证据表场景号重复，保留统一入口后通过。无 TypeScript 改动。CLI 文件新增 66 行（含单测 27 行），集成用例文件新增 102 行（含格式调整）。
+
+首轮静态自审覆盖基线至 179e3cc，发现归档和解档问题以 subject 表示逻辑会话，宿主待办缺 threadId。修正后仅在 archiveConfirmation 时读取该字段。补充同一单测的归档对照，重新执行上述 Rust 检查、构建、工作区与提交前专项，数量、零测试和结果一致。独立分叉专项再通过 1 项，耗时 7.81 秒。归档补证限输出转换。
