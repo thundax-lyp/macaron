@@ -60,6 +60,7 @@ fn boundary(pin: &ObjectRef) -> String {
 }
 
 pub struct Published<'a> {
+    receipts: Option<(macaron_core::storage::local::Platform, &'a std::path::Path)>,
     allowed: Option<&'a [(VersionRef, super::Snapshot)]>,
     store: &'a dyn ObjectStore,
     scope: Scope<'a>,
@@ -88,12 +89,17 @@ impl Entry {
     pub fn count(&self) -> usize {
         self.threads.len()
     }
+    pub fn origin(&self) -> Option<uuid::Uuid> {
+        let first = self.threads.first()?.origin?;
+        (!self.unavailable && self.threads.iter().all(|t| t.origin == Some(first))).then_some(first)
+    }
     pub fn masked(&self) -> bool {
         self.threads.iter().any(|t| t.masked)
     }
 }
 #[derive(Serialize)]
 pub struct Summary {
+    pub origin: Option<uuid::Uuid>,
     pub thread: String,
     pub title: Option<String>,
     pub updated_at: Option<i64>,
@@ -101,6 +107,7 @@ pub struct Summary {
 }
 
 pub struct History {
+    pub origin: Option<uuid::Uuid>,
     pub updated_at: Option<i64>,
     pub info: ThreadInfo,
     pub reading: Reading,
@@ -132,8 +139,29 @@ impl<'a> Published<'a> {
             scope,
             images,
             current,
+            receipts: None,
             allowed: None,
         }
+    }
+
+    pub(crate) fn with_origins(
+        mut self,
+        platform: macaron_core::storage::local::Platform,
+        dir: &'a std::path::Path,
+    ) -> Self {
+        self.receipts = Some((platform, dir));
+        self
+    }
+    fn origin(
+        &self,
+        v: &VersionRef,
+        id: &str,
+        info: &ThreadInfo,
+        reading: &Reading,
+    ) -> Option<uuid::Uuid> {
+        let (platform, dir) = self.receipts?;
+        // A later turn can be masked without changing the first-turn proof.
+        crate::session::origin::resolve(platform, dir, v, id, info, &reading.records)
     }
 
     // A thread can occur in both authorized and restricted versions.
@@ -456,7 +484,7 @@ impl<'a> Published<'a> {
                 let title = member.info.title.take();
                 let name = member.info.name.take();
                 let updated_at = member.updated_at.filter(|&s| displayable(s));
-                let grant = member_grant(version, member);
+                let grant = member_grant(version, member.clone());
                 let Some(reading) = self.read_version(&id, version, || Ok(grant.clone()))? else {
                     // Only a known manifest time can rule out an unreadable thread.
                     // Never test its title.
@@ -467,6 +495,7 @@ impl<'a> Published<'a> {
                 };
                 let masked = reading.masked;
                 visible.push(Summary {
+                    origin: self.origin(version, &id, &member.info, &reading),
                     thread: id,
                     title: title.or(name),
                     updated_at,
@@ -552,10 +581,10 @@ impl<'a> Published<'a> {
             return Some((serde_json::json!({"status":"unknown"}), histories));
         }
         let positions = ids
-            .into_iter()
-            .map(|id| {
+            .into_iter().zip(&histories)
+            .map(|(id,h)| {
                 serde_json::json!({
-                    "snapshotId":id,"versionId":id,"sources":[self.scope.device],
+                    "snapshotId":id,"versionId":id,"originalSource":crate::session::source_label(h.origin),"sources":[self.scope.device],
                     "startRecordIndex":0,"endRecordIndexExclusive":count
                 })
             })
@@ -668,6 +697,7 @@ impl<'a> Published<'a> {
                 &id,
                 proof,
                 History {
+                    origin: self.origin(version, &id, &info, &reading),
                     info,
                     updated_at,
                     reading,
@@ -781,6 +811,7 @@ impl Handle<'_> {
         }
         check()?;
         Ok(History {
+            origin: view.origin(&side.version, thread, &side.member.info, &reading),
             info: side.member.info.clone(),
             updated_at: side.member.updated_at.filter(|&s| displayable(s)),
             reading,
@@ -809,6 +840,7 @@ impl Handle<'_> {
             })?
             .ok_or(Access::Denied)?;
         Ok(History {
+            origin: view.origin(&self.version, thread, &member.info, &reading),
             info: member.info,
             updated_at: member.updated_at.filter(|&s| displayable(s)),
             reading,

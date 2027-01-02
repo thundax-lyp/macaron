@@ -420,6 +420,7 @@ fn exchange(sync_sides: bool) {
             .read_side(text(&b2), text(&tb), |v, t| v.device == peer && t == tb)
             .ok()
             .unwrap();
+        assert!(main.origin.is_none() && side.origin.is_none() && latest.origin.is_none());
         let events = json!(latest.reading.records).to_string();
         assert!(
             events.contains("SIDE_B1") && events.contains("SIDE_B2") && !events.contains("MAIN_A1")

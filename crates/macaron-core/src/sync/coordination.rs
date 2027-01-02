@@ -206,11 +206,6 @@ impl Increment {
         version: &VersionRef,
         tip: Option<&VersionRef>,
     ) -> Result<(&'a Option<String>, TitleState), TitleError> {
-        let field = self.row.title();
-        let base = match &field.pending {
-            Some(v) if adopted(v).ok_or(TitleError::Evidence)? => &title_key(&old.name),
-            _ => &field.key,
-        };
         let local = if self.name.is_none() && self.row.active() != self.row.thread() {
             &old.name
         } else {
@@ -223,6 +218,12 @@ impl Increment {
         {
             return Err(TitleError::Unknown);
         }
+        let field = self.row.title();
+        let base = match &field.pending {
+            Some(v) if !v.same_branch(version) => return Err(TitleError::Unknown),
+            Some(v) if adopted(v).ok_or(TitleError::Evidence)? => &title_key(&old.name),
+            _ => &field.key,
+        };
         if local == incoming || title_key(local) == *base {
             Ok((incoming, TitleState::confirmed(incoming)))
         } else if title_key(incoming) == *base {

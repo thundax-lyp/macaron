@@ -3,6 +3,7 @@
 //! exact catalog prefix must independently agree with it.
 use macaron_core::{storage::local::Platform, sync::coordination::Increment};
 pub(super) mod chain;
+pub mod origin;
 mod recovery;
 pub mod repair;
 pub(super) use recovery::KIND as ATTACHMENT_KIND;

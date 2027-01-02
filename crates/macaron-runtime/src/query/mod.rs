@@ -589,7 +589,7 @@ pub fn page(
     }
     let next = (i < len).then(|| cursor(&scope, i, offset));
     Some(json!({"success":true,"data":{
-        "datasetId":view.search_source().0,"projectId":project,"threadId":thread,"turnId":turn,"sources":[device],
+        "datasetId":view.search_source().0,"projectId":project,"threadId":thread,"turnId":turn,"originalSource":crate::session::source_label(opened.origin),"sources":[device],
         "snapshotId":snapshot,"versionId":snapshot,"redacted":history.masked,
         "timeCoverageIncomplete":time_incomplete,"degradedMessageIndexParts":history.degraded,"items":items,"nextCursor":next
     }}))
@@ -622,13 +622,13 @@ pub fn list(req: &Request, view: &Published, config: &Value, device: Uuid) -> Op
     let sync = config["syncId"].as_str()?;
     let items: Vec<_> = page.items.into_iter().map(|item| match item {
         Item::Snapshot(e) => json!({
-            "id":e.snapshot,"createdAt":e.created_at_ms.and_then(DateTime::from_timestamp_millis).map(utc),"device":device,
+            "id":e.snapshot,"createdAt":e.created_at_ms.and_then(DateTime::from_timestamp_millis).map(utc),"device":device,"originalSource":crate::session::source_label(e.origin()),
             "coverage":{"projectId":sync,"scope":"authorized"},"projectCount":1,
             "threadCount":e.count(),"redacted":e.masked(),"complete":null
         }),
         Item::Thread(id, t) => json!({
             "threadId":t.thread,"title":t.title,"projectId":sync,"updatedAt":updated(t.updated_at).map(utc),
-            "versions":[{"snapshotId":id,"versionId":id,"sources":[device],"redacted":t.masked}]
+            "versions":[{"snapshotId":id,"versionId":id,"originalSource":crate::session::source_label(t.origin),"sources":[device],"redacted":t.masked}]
         }),
     }).collect();
     let mut gaps: Vec<_> = page

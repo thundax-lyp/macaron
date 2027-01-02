@@ -1,6 +1,11 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 use macaron_core::sync::baseline::TitleUpdate;
+enum Decision {
+    Name(String),
+    History,
+    Pause(Value),
+}
 enum Edit<'a> {
     Archive(&'a Field),
     Title(String, TitleUpdate),
@@ -77,10 +82,19 @@ impl Update<'_, '_> {
     pub(super) fn titles<T: Native>(
         self,
         store: &Local,
+        pending: &mut BTreeSet<String>,
         connect: &mut impl FnMut(bool) -> Option<T>,
     ) -> Option<std::result::Result<BTreeMap<String, TitleState>, Value>> {
         let (check, pause) = (&*self.check, self.pause);
         let mut titles = BTreeMap::new();
+        // Increment planning has already verified the original event prefix.
+        let extension = check.batch.increments().iter().any(|(id, p)| {
+            !p.reception.receives()
+                && self
+                    .data
+                    .thread(id)
+                    .is_some_and(|h| h.turns.len() > p.previous.len())
+        });
         for (id, plan) in check.batch.increments() {
             let (version, peer) = check.peer.as_ref()?;
             let old = self.published.as_ref()?.1.member(id)?;
@@ -99,7 +113,7 @@ impl Update<'_, '_> {
                 check.tip.as_ref(),
             );
             let incoming = &remote.info.name;
-            if matches!(result, Err(TitleError::Evidence | TitleError::Unknown)) {
+            if matches!(result, Err(TitleError::Unknown)) {
                 return Some(Err(pause("titleUnknown")));
             }
             if handoff
@@ -113,6 +127,7 @@ impl Update<'_, '_> {
                 );
                 continue;
             }
+            let uncertain = matches!(result, Err(TitleError::Evidence));
             let automatic = result.ok().and_then(|(name, state)| {
                 plan.rename(source, target, || Some(current.clone()), name, state)
                     .map(|update| (name, update))
@@ -142,16 +157,29 @@ impl Update<'_, '_> {
                     } else {
                         &plan.name
                     };
-                    let reason = if handoff {
+                    let reason = if uncertain {
+                        "titleEvidenceRequired"
+                    } else if handoff {
                         "titleChanged"
                     } else {
                         "titleConflict"
                     };
-                    let name =
-                        match self.choose(id, target, reason, [active, incoming, &current])? {
-                            Ok(name) => name,
-                            Err(r) => return Some(Err(r)),
-                        };
+                    let name = match self.choose(
+                        id,
+                        target,
+                        reason,
+                        [active, incoming, &current],
+                        extension && !handoff && current == *active,
+                        pending.is_empty(),
+                    )? {
+                        Decision::Name(name) => name,
+                        Decision::History => {
+                            pending.insert(id.clone());
+                            // No title entry: Baseline::inherit retains the prior field.
+                            continue;
+                        }
+                        Decision::Pause(r) => return Some(Err(r)),
+                    };
                     let update = if handoff {
                         TitleUpdate::Reviewed(
                             source.clone(),
@@ -182,7 +210,9 @@ impl Update<'_, '_> {
         target: &str,
         reason: &str,
         values: [&Option<String>; 3],
-    ) -> Option<std::result::Result<String, Value>> {
+        history: bool,
+        first: bool,
+    ) -> Option<Decision> {
         let (version, _) = self.check.peer.as_ref()?;
         let plan = self.check.batch.increments().get(id)?;
         let key = crate::setup::comparison_key(
@@ -196,6 +226,7 @@ impl Update<'_, '_> {
             &key,
             &bytes(&(
                 "sync-title",
+                reason,
                 &self.check.pin,
                 id,
                 target,
@@ -233,21 +264,34 @@ impl Update<'_, '_> {
             };
             options.push(json!({"value":value,"label":format!("{label} {thread}{suffix}")}));
             if self.answers == [(token.as_str(), value)] {
-                return Some(Ok(name.clone()));
+                return Some(Decision::Name(name.clone()));
             }
         }
         let pause = self.pause;
         if self.answers == [(token.as_str(), "defer")] {
             restore::advance(self.platform, self.dir, "sync-title")?;
-            return Some(Err(pause("titleDeferred")));
+            return Some(Decision::Pause(pause("titleDeferred")));
+        }
+        if history {
+            if !first
+                || self.answers == [(token.as_str(), "titleHistory")]
+                || matches!(self.answers, [(_, "original" | "cancel" | "defer")])
+            {
+                return Some(Decision::History);
+            }
+            options.push(
+                json!({"value":"titleHistory","label":"保留双方标题，另行确认原文发布以同步续写"}),
+            );
         }
         if !self.answers.is_empty() {
-            return Some(Err(pause("titleChanged")));
+            return Some(Decision::Pause(pause("titleChanged")));
         }
         options.push(json!({"value":"defer","label":"暂缓"}));
         let mut r = pause(reason);
+        r["data"]["paused"] = json!([id]);
+        r["data"]["next"] = json!("sync");
         r["confirmations"] = json!([{"id":token,"subject":id,"question":format!("为本机会话 {target} 选择标题，来源设备 {}",version.device),"options":options}]);
-        Some(Err(r))
+        Some(Decision::Pause(r))
     }
 
     fn apply<T: Native>(

@@ -161,3 +161,41 @@ pub fn historical(req: &Request) -> Option<(std::fs::File, Value)> {
         macaron_runtime::query::offline::projects(platform, &dir, &super::history::query(req))?;
     (report["success"] == true).then_some((lock, report))
 }
+
+pub fn origin(req: &Request, input: &str) -> Option<Value> {
+    let platform = req.platform?;
+    let dir = super::home_dir()?.join(".macaron");
+    (platform.files.private_path)(&dir, (platform.files.effective_uid)(), true)?;
+    let _guard =
+        (platform.files.try_directory_lock)(&dir, macaron_runtime::local::LockMode::Exclusive)?;
+    let [key] = req.positional.as_slice() else {
+        return None;
+    };
+    match (req.command, req.options.get("confirm")?.as_slice()) {
+        ("thread create", ["model=send"]) => {
+            let seconds = match req.options.get("model-timeout") {
+                Some(values) => values
+                    .first()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=3600).contains(n))?,
+                None => 600,
+            };
+            let home = host()?;
+            let mut client = launch(req, &home, Access::Restore)?;
+            macaron_runtime::restore::origin::create(
+                platform,
+                &dir,
+                &home,
+                key,
+                &mut client,
+                input,
+                std::time::Duration::from_secs(seconds),
+            )
+        }
+        ("thread trust-origin", ["origin=trust"]) => {
+            macaron_runtime::restore::origin::trust(platform, &dir, key, input)
+        }
+        _ => None,
+    }
+}
