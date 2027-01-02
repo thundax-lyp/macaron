@@ -167,9 +167,17 @@ fn excluded_snapshots_read_only_catalog_and_manifests() {
 }
 
 #[test]
+fn search_crosses_page_and_rechecks_grant() {
+    search_across_pages(2);
+}
+
+#[test]
 #[ignore = "pnpm test:extended access::search_crosses_100_once_per_page_and_rechecks_grant"]
 fn search_crosses_100_once_per_page_and_rechecks_grant() {
-    let limit = 100;
+    search_across_pages(100);
+}
+
+fn search_across_pages(limit: usize) {
     let page_size = limit.to_string();
     let (home, dir) = (Dir::new(), Dir::new());
     let device = home.device();
