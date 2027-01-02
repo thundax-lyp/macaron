@@ -2162,3 +2162,84 @@ fn masked_project_risks() {
     );
     assert_eq!(run(false), mixed);
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn masked_revocation() {
+    use macaron_adapters::provider::{Client, StdioServer};
+    use std::os::unix::fs::PermissionsExt;
+    for reuse in [false, true] {
+        // Reconnect after planning for publication, then independently for readback.
+        for revoke_at in [2, 3] {
+            let tmp = Temp(rpc_temp());
+            let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+            let id = scope::add(&mut host, 10, &a.root, &p);
+            let cmd = ["sync", "--project", &sync];
+            a.confirm(&cmd, "original");
+            turn(&mut host, 14, &id, "password=RISK_TEST_VALUE");
+            drop(host);
+            if reuse {
+                let r = a.run(&[&cmd[..], &["--non-interactive"]].concat(), 0);
+                assert_eq!(r["data"]["restrictionAlert"], true);
+            }
+            let stamp = || a.run(&["status", "--offline"], 0)["data"]["lastSyncAt"].clone();
+            let snapshot = || {
+                (
+                    latest_version(&macaron_adapters::PLATFORM.open(&a.store).unwrap(), &a),
+                    files(&a.store),
+                )
+            };
+            let before = snapshot();
+            let rows = common_rows(&a);
+            assert_eq!(rows.len(), 1);
+            let time = stamp();
+            assert!(time.is_string());
+            let request = Request {
+                home: &a.home,
+                source: &a.host,
+                project: Some(&sync),
+                second: None,
+                run_id: None,
+                recover_thread: None,
+                from: None,
+                channel: "cli",
+                binding: None,
+            };
+            let mut calls = 0;
+            let mut at_revocation = None;
+            let result = macaron_runtime::sync::Sync::execute(
+                request.open(macaron_adapters::PLATFORM).unwrap(),
+                macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+                None,
+                true,
+                &[],
+                |write| {
+                    assert!(!write);
+                    calls += 1;
+                    if calls == revoke_at {
+                        at_revocation = Some(snapshot());
+                        fs::set_permissions(&a.store, fs::Permissions::from_mode(0o500)).unwrap();
+                    }
+                    Client::connect_capture(StdioServer::spawn(&a.program, &a.host).ok()?).ok()
+                },
+            );
+            fs::set_permissions(&a.store, fs::Permissions::from_mode(0o700)).unwrap();
+            let frozen = at_revocation.unwrap();
+            if reuse || revoke_at == 2 {
+                assert!(before == frozen);
+            } else {
+                assert_ne!(before.0["snapshot"], frozen.0["snapshot"]);
+            }
+            assert!(
+                result.is_none_or(
+                    |r| r["success"] == false && r["data"]["restrictionAlert"].is_null()
+                ),
+                "reuse={reuse} phase={revoke_at}"
+            );
+            assert!(frozen == snapshot());
+            assert!(rows == common_rows(&a));
+            assert_eq!(stamp(), time);
+        }
+    }
+}

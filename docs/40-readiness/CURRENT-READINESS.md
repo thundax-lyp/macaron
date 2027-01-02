@@ -250,7 +250,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [AUT-01](READINESS-AUTOMATION.md#aut-01) | 宿主部署结果 | 部分实现 | 受阻 | 分别核对真实唤起、复制提示和实际计划建立，不能以适配层模拟代替部署。 |
 | [AUT-02](READINESS-AUTOMATION.md#aut-02) | 无人值守任务结果 | 已实现 | 受阻 | [AUT-02-01](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-01) 已实现，TEST-32 在 macOS 隔离 Codex 宿主实测单项目单来源复用、暂缓与无待办撤权拒写，正式验收未判定。[AUT-02-02](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-02) 已实现，TEST-33 在 macOS CLI 核对分叉暂缓、独立结果、单条与批量移动交接待办和重启后手动重试，正式验收未判定。[AUT-02-03](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-03) 已实现，TEST-31 在 macOS CLI、配置和数据 RPC 核对写任务竞争、绑定保护、锁故障和释放后重试，正式验收未判定。[AUT-02-04](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) 已实现，macOS CLI 已实测存储撤权、凭证缺失与恢复权限后重试，正式验收未判定。[AUT-02-05](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-05) 已实现，macOS 隔离宿主实测通知异常、旧成功和并发覆盖，正式验收未判定。待联验删除冲突、计划触发与通知。关闭图形入口后由 Codex Automations 触发，核对暂缓、互斥、执行账户权限及通知丢失。 |
-| [AUT-03](READINESS-AUTOMATION.md#aut-03) | 自动保存的有效版本 | 部分实现 | 受阻 | macOS Local CLI 已实测 [AUT-03-02 仅发布遮盖版](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-02) 与 [AUT-03-03 防止重复告警](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-03)。已读回项目单独命中及与正文混合命中的分类、次数和重复提醒标记。两项均已实现，正式验收未判定。稳定历史截止点和真实定时通知待核对。 |
+| [AUT-03](READINESS-AUTOMATION.md#aut-03) | 自动保存的有效版本 | 部分实现 | 受阻 | macOS Local CLI 已实测 [AUT-03-02 仅发布遮盖版](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-02) 与 [AUT-03-03 防止重复告警](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-03)。已读回项目单独命中及与正文混合命中的分类、次数和重复提醒标记。另在 Runtime 验证新发布与复用在采集后和结果读回时撤销写权限均不报成功。两项均已实现，正式验收未判定。稳定历史截止点和真实定时通知待核对。 |
 
 ## 持续验证与业务缺口
 
