@@ -124,7 +124,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
-| [ENT-01](READINESS-ENTRY.md#ent-01) | 可用的产品入口 | 部分实现 | 受阻 | [ENT-01-01](evidence/ENT-01-VERIFICATION.md#entry-host) 与 [ENT-01-04](evidence/ENT-01-VERIFICATION.md#entry-isolation) 已实现。macOS 本地插件通过回环模型调用已装程序，不兼容时另一 CLI 可重开合成记录。两种补装渠道、取消及正式宿主验收待补。 |
+| [ENT-01](READINESS-ENTRY.md#ent-01) | 可用的产品入口 | 部分实现 | 受阻 | [ENT-01-01](evidence/ENT-01-VERIFICATION.md#entry-host) 与 [ENT-01-04](evidence/ENT-01-VERIFICATION.md#entry-isolation) 已实现。macOS 本地插件通过回环模型调用已装程序，不兼容或[探测时换版](evidence/ENT-01-VERIFICATION.md#entry-replaced)均停止当前入口，另一 CLI 可重开合成记录。两种补装渠道、取消及正式宿主验收待补。 |
 | [ENT-02](READINESS-ENTRY.md#ent-02) | 任务结果与退出状态 | 部分实现 | 受阻 | [缺项补回参数](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-03)已核对非法组合不分派。对照逐项真实结果、标准流和退出状态，关闭最后窗口时核对其他独立进程仍存在。 |
 | [ENT-03](READINESS-ENTRY.md#ent-03) | 已确认的操作决定 | 部分实现 | 受阻 | 在原候选、换版和暂缓三次答复前后分别读回决定。CLI 选主见 [SYN-03-02](READINESS-SYNC.md#syn-03-02)，预览 RPC 不取得执行权。[ENT-03-03](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-03) 缺项暂缓后仍可重新选择。 |
 

@@ -18,6 +18,12 @@
 - [默认回归](../../../crates/macaron/tests/archive/plugin.rs) 在 crates 执行 `cargo test --locked -p macaron --test archive plugin::`。占位版无执行块，先失败 1 项，接入后 1 通过、0 失败。PATH 和明确指定兼容路径均实际调用 doctor，按契约返回 schemaVersion 1、success=false、退出 1，未掩盖静态检查的未知项。
 - 两项开发验证通过，正式验收未判定。回环模型按固定命令驱动，不证明真实模型选参、登录或历史授权链。未补装 CLI，未验远端市场、无 jq 适配、Linux 或 Windows。Linux 预期同 macOS，需系统 jq 与隔离原生宿主。
 
+### 程序身份复核 2027-01-02
+
+TEST-01 和 [TEST-38 换版](#entry-replaced) 沿用[本轮条件与命令](#entry-host)。在 `0ed287ddf54339aef1f75b8f22fa550c10122240` 上增加 Skill 身份复核和 Rust 用例，更新文档前 Git 树 `175e79324eaaffb6881b61bec2920f529232749f`，原生程序摘要不变。回环宿主复跑 2/2，稳定程序仍依次探测、调用 setup，返回 0.1.0-dev、退出 0、未配置。固定解析目标，在探测前、探测后和业务执行前核对路径、文件身份及 SHA-256。要求安装目录可信且稳定，发现正在更新时暂停。最后一次检查与按路径执行不具备原子性，无法排除这两步间的并发替换。
+
+仓库检查、Rust 检查、构建及串行回归均退出 0。默认 358 通过、0 失败、242 忽略，零测试目标仍为上述 8 个，提交前搜索边界专项 1 通过。其余忽略项未补跑。
+
 ### K10 补录 2026-12-24
 
 #### 版本与验证条件
@@ -155,6 +161,12 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 <a id="evidence-ent-01-04"></a>
 
 ## ENT-01-04 隔离不兼容入口
+
+<a id="entry-replaced"></a>
+
+### 探测期间替换程序 2027-01-02
+
+TEST-38 在[程序身份复核版本](#程序身份复核-2027-01-02)重跑 [installed_cli_is_entry_local](../../../crates/macaron/tests/archive/plugin.rs)。受控程序在返回有效协议 1 之前，以重命名分别替换符号链接本身或其解析目标。旧版首例失败，替换程序收到 doctor --json。修复后 1 项通过、0 失败，两种替换均已发生，跟踪文件各仅记录一次 --version --json，当前入口退出 78，替换程序收到业务参数 0 次。两次均用另一原生 CLI 按原快照重开 a，完整结果与换版前相同。本层通过，未改变正式验收结论及平台缺口。
 
 <a id="entry-isolation"></a>
 

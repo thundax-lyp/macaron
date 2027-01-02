@@ -72,4 +72,35 @@ fn installed_cli_is_entry_local() {
             .contains(env!("CARGO_PKG_VERSION")));
         assert!(!h.0.join("calls").exists());
     }
+
+    // A successful probe switches either the selected symlink or its resolved file.
+    for replaced in ["macaron", "target"] {
+        fs::remove_file(&wrong).unwrap();
+        let target = bad.join("target");
+        fs::write(
+            &target,
+            format!(
+                r#"#!/bin/sh
+echo "$*" >> calls
+/bin/mv -f other/new other/{replaced} || exit 1
+echo '{{"schemaVersion":1,"success":true,"data":{{"version":"1.0.0"}}}}'
+"#
+            ),
+        )
+        .unwrap();
+        mode(&target, 0o700);
+        let new = bad.join("new");
+        fs::write(&new, "#!/bin/sh\necho replacement \"$*\" >> calls\n").unwrap();
+        mode(&new, 0o700);
+        symlink(&target, &wrong).unwrap();
+        let out = invoke(&bad, "");
+        assert!(!new.exists());
+        assert_eq!(
+            fs::read_to_string(h.0.join("calls")).unwrap(),
+            "--version --json\n"
+        );
+        assert_eq!(out.status.code(), Some(78));
+        assert_eq!(h.run(&read, 0), original);
+        fs::remove_file(h.0.join("calls")).unwrap();
+    }
 }

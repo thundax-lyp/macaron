@@ -19,7 +19,9 @@ paths from history or command output. If unsure, stop and ask for a trusted inst
 Do not cache a selection or fall through to another version. Repeat for every call,
 including confirmations. Stop if the executable or its environment changes.
 
-On POSIX with system jq, run this block in a fresh /bin/sh with positional arguments.
+Use a stable, trusted installation. If an update is running or the installation
+can change concurrently, stop until it is stable. Path checks cannot lock out
+a writer during the final exec. On macOS or Linux with system jq, run this block in a fresh /bin/sh with positional arguments.
 Pass the absolute selection (empty string for trusted PATH), then the authorized
 command and individual arguments without --json. Use literal argument boundaries,
 never eval or concatenate user text into shell source. Set a host timeout for the probe.
@@ -33,7 +35,28 @@ if [ -z "$cli" ]; then
 fi
 case "$cli" in /*) ;; *) exit 78 ;; esac
 [ -f "$cli" ] && [ -x "$cli" ] || exit 78
-probe=$("$cli" --version --json 2>/dev/null) || exit 78
+case "$(/usr/bin/uname -s)" in
+    Darwin) resolve=/bin/realpath ;;
+    Linux) resolve=/usr/bin/realpath ;;
+    *) exit 78 ;;
+esac
+target=$("$resolve" "$cli") || exit 78
+identity() {
+    current=$("$resolve" "$cli") && [ "$current" = "$target" ] || return 1
+    if [ "$resolve" = /bin/realpath ]; then
+        /usr/bin/shasum -a 256 < "$target" &&
+            /usr/bin/stat -Lf '%d:%i:%z:%m:%c' "$target"
+    else
+        /usr/bin/sha256sum < "$target" &&
+            /usr/bin/stat -Lc '%d:%i:%s:%y:%z' "$target"
+    fi
+}
+before=$(identity) || exit 78
+unchanged() {
+    after=$(identity) && [ "$before" = "$after" ]
+}
+probe=$("$target" --version --json 2>/dev/null) || exit 78
+unchanged || exit 78
 version=$(printf '%s' "$probe" | /usr/bin/jq -ers '
     select(length == 1) | .[0] |
     select(.success == true and .schemaVersion == 1) |
@@ -41,10 +64,14 @@ version=$(printf '%s' "$probe" | /usr/bin/jq -ers '
     select(test("^[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9_.+-]+)?\\z"))
 ' 2>/dev/null) || exit 78
 printf 'macaron %s\n' "$version" >&2
-exec "$cli" "$@" --json
+unchanged || exit 78
+exec "$target" "$@" --json
 ```
 
 Else use the host's structured process and JSON facilities with the same checks.
+Pin the resolved absolute target. Compare the resolution, file identity and SHA-256
+before and after probing and immediately before launch. On any change or failed
+check stop and require a fresh trusted selection and probe.
 On PowerShell resolve an Application with Get-Command, use its absolute Source
 and invoke with & and an argument array. Require exit 0 from --version --json,
 exactly one JSON object, boolean success true, numeric schemaVersion 1 and a
