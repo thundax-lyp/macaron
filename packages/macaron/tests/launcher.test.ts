@@ -14,6 +14,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+// Importing the public entry must not start a CLI process.
+import '../src/index.ts';
 import { nativePath } from '../src/launcher.ts';
 
 const version = '0.1.0-dev';

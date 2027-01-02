@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = resolve(import.meta.dirname, '../..');
@@ -48,7 +48,13 @@ export async function buildLocal(output) {
     const embedded = nativePath(npm, pkg.version);
     mkdirSync(dirname(embedded), { recursive: true });
     mkdirSync(join(npm, 'dist'));
-    for (const file of ['package.json', pkg.bin.macaron, 'dist/launcher.js']) {
+    // pnpm pack normalizes permissions for files outside bin.
+    const executableFiles = [relative(npm, embedded).split(sep).join('/')];
+    writeFileSync(
+        join(npm, 'package.json'),
+        JSON.stringify({ ...pkg, publishConfig: { ...pkg.publishConfig, executableFiles } }),
+    );
+    for (const file of [pkg.bin.macaron, 'dist/launcher.js']) {
         copyFileSync(join(source, file), join(npm, file));
     }
     const bin = join(npm, pkg.bin.macaron);
