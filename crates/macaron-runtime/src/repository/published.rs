@@ -712,6 +712,53 @@ impl<'a> Published<'a> {
 }
 
 impl Handle<'_> {
+    /// The caller must independently authorize this source, revision and thread.
+    /// Read only objects reachable from the pinned local publication.
+    pub fn read_side(
+        &self,
+        snapshot: &str,
+        thread: &str,
+        authorized: impl Fn(&VersionRef, &str) -> bool,
+    ) -> Result<History, Access> {
+        let view = self.view;
+        self.read()?;
+        let manifest = load(view.store, &view.scope, &self.version).map_err(|_| Access::Denied)?;
+        let mut matches = manifest.sides.iter().filter(|s| {
+            s.main == self.thread && s.version.snapshot == snapshot && s.member.thread == thread
+        });
+        let side = matches.next().ok_or(Access::Denied)?;
+        let check = || {
+            view.check(&self.thread)?;
+            if authorized(&side.version, thread) {
+                Ok(())
+            } else {
+                Err(Access::Denied)
+            }
+        };
+        check()?;
+        if matches.next().is_some() {
+            return Err(Access::Denied);
+        }
+        crate::repository::verification::verify_sides(view.store, std::slice::from_ref(side))
+            .ok_or(Access::Denied)?;
+        let reading = reader::read(view.store, &source(thread, snapshot), |_| {
+            check()?;
+            Ok(member_grant(&side.version, side.member.clone()))
+        })
+        .map_err(|_| Access::Denied)?;
+        if !reading.gaps.is_empty()
+            || (!view.images.contains(&thread) && Record::has_assets(&reading.records))
+        {
+            return Err(Access::Denied);
+        }
+        check()?;
+        Ok(History {
+            info: side.member.info.clone(),
+            updated_at: side.member.updated_at.filter(|&s| displayable(s)),
+            reading,
+        })
+    }
+
     pub fn read(&self) -> Result<History, Access> {
         let view = self.view;
         let thread = self.thread.as_str();

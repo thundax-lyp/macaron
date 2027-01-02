@@ -18,13 +18,14 @@ use crate::{
     query as history,
     query::offline,
     repository::*,
-    risk, segments,
+    risk,
     snapshot::model::*,
     storage::{Error as Storage, Key, Memory, ObjectStore},
     sync::sources,
 };
 #[cfg(test)]
 use crate::{
+    segments,
     session::{OriginTurn, ThreadInfo},
     versions::FORMAT,
 };

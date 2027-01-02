@@ -57,6 +57,7 @@ pub struct Sync<'a> {
 }
 
 struct Check<'a> {
+    sides: Vec<Side>,
     moved_from: Option<Value>,
     group: Option<candidates::Group>,
     batch: Recovery,
@@ -342,6 +343,25 @@ impl<'a> Sync<'a> {
         let Some(links) = check.project(platform, &dir, &client, &mut data) else {
             return Some(pause("dependencyReview"));
         };
+        if !check.sides.is_empty() {
+            let (_, previous) = published.as_ref()?;
+            for id in check.sides.iter().map(|s| &s.main).collect::<BTreeSet<_>>() {
+                let prior = previous.member(id)?;
+                let live = data.thread(id)?;
+                let (copy, _) = verification::original(&locked.store, &previous.snapshot, prior)?;
+                let turns = thread_info(live).ok()?.turns?;
+                if !turns.starts_with(prior.info.turns.as_deref()?)
+                    || !live
+                        .entries
+                        .concat()
+                        .iter()
+                        .take(copy.query().len())
+                        .eq(copy.query().iter().map(|r| &r.event))
+                {
+                    return Some(pause("historyChanged"));
+                }
+            }
+        }
         client.close();
         // Reopened handoffs prove receipt, not a common publication. Do not
         // publish on behalf of multiple peers or choose one as the baseline.
@@ -471,6 +491,7 @@ impl<'a> Sync<'a> {
             let selection = self.selection(platform, check.binding["project"]["syncId"].as_str()?);
             let started = std::cell::Cell::new(false);
             let guard = formal::PublicationGuard {
+                sides: &check.sides,
                 pin: &check.pin,
                 images: &check.images,
                 current: &|| check.current(platform, &dir),

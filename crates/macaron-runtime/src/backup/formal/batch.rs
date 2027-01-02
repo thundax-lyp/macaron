@@ -553,6 +553,17 @@ impl<T: Native> Context<'_, T> {
             }
             prepared.info.archived = old.as_ref().and_then(|s| s.project.archived);
             prepared.local_pair = true;
+            if let Some(check) = self.check.filter(|c| !c.sides.is_empty()) {
+                if !carry.is_empty()
+                    || check
+                        .sides
+                        .iter()
+                        .any(|s| !threads.contains(&s.main.as_str()))
+                {
+                    return None;
+                }
+                prepared.sides = check.sides.to_vec();
+            }
             let mut reuse_id = None;
             let mut reused = if carry.is_empty() {
                 reuse_id = prepared
@@ -596,6 +607,9 @@ impl<T: Native> Context<'_, T> {
                 None
             };
             summary.push(json!({"projectId":sync,"publication":prepared.publication,"reusedSnapshot":reused_snapshot,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
+            if !prepared.sides.is_empty() {
+                summary.last_mut()?["sideVersions"] = json!(prepared.sides.iter().map(|s| json!({"main":s.main,"source":s.version.device,"snapshot":s.version.snapshot,"thread":s.member.thread})).collect::<Vec<_>>());
+            }
             covered.insert(
                 sync.clone(),
                 reused_snapshot.unwrap_or_else(|| snapshot.to_string()),
@@ -672,7 +686,15 @@ impl<T: Native> Context<'_, T> {
                 json!(summary.iter().map(|p| &p["risks"]).collect::<Vec<_>>());
             report["data"]["unchecked"] =
                 json!(summary.iter().map(|p| &p["unchecked"]).collect::<Vec<_>>());
-            report["confirmations"] = json!([{"id":ticket,"subject":"projects","question":format!("确认按 {policy} 发布本批项目？"),"options":[{"value":policy,"label":"确认发布"},{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"}]}]);
+            let question = if let Some(c) = self.check.filter(|c| !c.sides.is_empty()) {
+                format!(
+                    "确认按 {policy} 发布本批项目及列出的 {} 个侧边版本？",
+                    c.sides.len()
+                )
+            } else {
+                format!("确认按 {policy} 发布本批项目？")
+            };
+            report["confirmations"] = json!([{"id":ticket,"subject":"projects","question":question,"options":[{"value":policy,"label":"确认发布"},{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"}]}]);
             return Some(report);
         }
         let current = || {

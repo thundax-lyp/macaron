@@ -52,6 +52,7 @@ pub(crate) fn bytes(value: &impl Serialize) -> Result<Vec<u8>> {
 
 pub(crate) use macaron_core::snapshot::model::Publication;
 pub(crate) type Snapshot = macaron_core::snapshot::model::Snapshot<Original>;
+pub(crate) type Side = macaron_core::snapshot::model::Side<Original>;
 pub(crate) type Member = macaron_core::snapshot::model::Member<Original>;
 pub(crate) use macaron_core::snapshot::directory::Catalog;
 

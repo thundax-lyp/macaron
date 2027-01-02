@@ -68,14 +68,14 @@
 
 **主会话与侧边历史** · [SYN-04](../10-requirements/REQ-SYNC.md#req-syn-04)
 
-[设计依据](../30-designs/SYNC-DESIGN.md#restore-和-sync-共用全量-merge) · **补证重点**　断开原来源后分别读取侧支与主线，核对本设备实际发布版本，恢复结果不能证明 Sync 已发布。
+[设计依据](../30-designs/SYNC-DESIGN.md#restore-和-sync-共用全量-merge) · **补证重点**　断开原来源后分别读取侧支与主线，核对本设备实际发布版本和侧支依赖，补齐 Linux 与跨机验证。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="syn-04-01"></a>[SYN-04-01](../10-requirements/REQ-SYNC.md#syn-04-01) 侧边查阅 | 正常 | 已确认部分路径 | 已有实测 | Codex | [本机侧支复核与读取](../../crates/macaron-runtime/src/restore/succession/side.rs) | [TEST-18](#test-18) | [侧边查阅](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-01) | — |
 | <a id="syn-04-02"></a>[SYN-04-02](../10-requirements/REQ-SYNC.md#syn-04-02) 侧边更新 | 正常 | 已确认部分路径 | 已有实测 | Codex | [区分历史关系与后续版本](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧边更新](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-02) | — |
 | <a id="syn-04-03"></a>[SYN-04-03](../10-requirements/REQ-SYNC.md#syn-04-03) 侧支复用 | 正常 | 已确认部分路径 | 已有实测 | Codex | [侧支槽位与重试复用](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧支复用](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-03) | — |
-| <a id="syn-04-04"></a>[SYN-04-04](../10-requirements/REQ-SYNC.md#syn-04-04) 自身分支保留侧支 | 正常 | 待实现 | 待补证 | Core | [缺将侧支并入自身发布清单的路径](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-19](#test-19) | 待重开自身发布清单并读回主支和侧支 | — |
+| <a id="syn-04-04"></a>[SYN-04-04](../10-requirements/REQ-SYNC.md#syn-04-04) 自身分支保留侧支 | 正常 | 已实现 | 已有实测 | Core | [正式发布](../../crates/macaron-runtime/src/sync/execution/transfer.rs)与[独立读回](../../crates/macaron-runtime/src/repository/published.rs) | [TEST-19](#test-19) | [断源、撤权、损坏与重试](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-04) | — |
 | <a id="syn-04-05"></a>[SYN-04-05](../10-requirements/REQ-SYNC.md#syn-04-05) 保住本机主线 | 底线 | 已确认部分路径 | 已有实测 | Codex | [核对本机主会话与分叉](../../crates/macaron-runtime/src/restore/succession/side.rs) | [TEST-18](#test-18) | [保住本机主线](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-05) | — |
 | <a id="syn-04-06"></a>[SYN-04-06](../10-requirements/REQ-SYNC.md#syn-04-06) 侧支保存失败 | 底线 | 已确认部分路径 | 已有实测 | Core | [侧支保存与读回，失败时协调基线待验](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧支保存失败](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-06) | — |
 
@@ -85,7 +85,7 @@
 - <a id="test-16"></a>**TEST-16 跨设备续聊验收样例**（宿主）　同一共享挂载完成双机往返，另以备份恢复起步，第三端只恢复。逐跳核实目标发现、工具落点和随机串。
 - <a id="test-17"></a>**TEST-17 多设备多项目正常汇总**（确定性，P0）　三源项目集合分别为 P/Q、Q/R、S，空目标分别恢复和同步，限源、限项目、倒序重试。另验两端已有独立会话的并集。
 - <a id="test-18"></a>**TEST-18 已有会话自动收纳多个分叉**（受控）　已有主线同时引入两个分叉，离线查阅后重启倒序重试，再单独阻断必要附件。
-- <a id="test-19"></a>**TEST-19 侧边会话续写与去重**（受控）　两端交叉两轮，第三端接收同一分叉的多个来源。侧支再续写，重试后对照单路前缀与多路分叉。
+- <a id="test-19"></a>**TEST-19 侧边会话续写与去重**（受控）　[SYN-04-04](#syn-04-04) 先正式发布已收纳的侧支，断开来源引用与接收归档后独立核对本机版本，撤权或损坏时核对未发布，重试不增副本。两端交叉两轮，第三端接收同一分叉的多个来源。侧支再续写，重试后对照单路前缀与多路分叉。
 - <a id="test-20"></a>**TEST-20 空白设备首次引入分叉**（受控）　空目标先暂缓再非交互重试，CLI 选择后重启倒序重试。RPC 仅预览，另测只提供同版两份。
 - <a id="test-21"></a>**TEST-21 首次同步前的本机缺失**（受控）　仅有备份依据的本机缺失，先默认恢复，再分别确认删除、补回、暂缓。另测非交互、保护失败与确认前来源续写。
 
@@ -108,6 +108,6 @@
 - 空白 C 首次读取 A1、B1、D1 和重复的 B1。交换读取顺序，分别执行 Restore 和 Sync → [SYN-03-01](READINESS-SYNC.md#syn-03-01)、[SYN-03-04](READINESS-SYNC.md#syn-03-04)、[SYN-03-02](READINESS-SYNC.md#syn-03-02)、[SYN-03-05](READINESS-SYNC.md#syn-03-05) · TEST-20
 - A、B 持有独立续写 A1、B1，互相同步并重启 → [SYN-04-05](READINESS-SYNC.md#syn-04-05)、[SYN-04-01](READINESS-SYNC.md#syn-04-01) · TEST-18、TEST-19
 - A 已保留 B1，B 续写到 B2，与 A 的主版本仍分歧 → [SYN-04-06](READINESS-SYNC.md#syn-04-06)、[SYN-04-02](READINESS-SYNC.md#syn-04-02)、[SYN-04-03](READINESS-SYNC.md#syn-04-03) · TEST-19
-- Restore 自动保留侧边会话后离线查看历史，再对相同来源执行 Sync → [SYN-04-01](READINESS-SYNC.md#syn-04-01)、[SYN-04-04](READINESS-SYNC.md#syn-04-04) · TEST-18、TEST-20、TEST-22
+- Restore 自动保留侧边会话后离线查看历史，再对相同来源执行 Sync → [SYN-04-01](READINESS-SYNC.md#syn-04-01)、[SYN-04-04](READINESS-SYNC.md#syn-04-04) · TEST-18、TEST-19、TEST-20、TEST-22
 - 本机及多个来源分别续写同一 Thread，重启并重复同步 → [SYN-04-05](READINESS-SYNC.md#syn-04-05)、[SYN-04-01](READINESS-SYNC.md#syn-04-01) · TEST-18
 - 双端分别续写，或丢失转换依据、同长度改写前缀，或不同原值产生相同遮盖结果 → [SYN-04-06](READINESS-SYNC.md#syn-04-06)、[SYN-02-10](READINESS-SYNC.md#syn-02-10)、[SYN-02-11](READINESS-SYNC.md#syn-02-11)、[SYN-02-12](READINESS-SYNC.md#syn-02-12) · TEST-07

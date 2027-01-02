@@ -225,6 +225,36 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 见[Restore 侧支增长、复用和断源读回](#local-双端分叉-2026-12-28)。
 
+<a id="evidence-syn-04-04"></a>
+
+## SYN-04-04 自身分支保留侧支
+
+[需求断言](../../10-requirements/REQ-SYNC.md#syn-04-04) · [分册状态](../READINESS-SYNC.md#syn-04-04) · [TEST-19](../READINESS-SYNC.md#test-19)
+
+### 验证条件
+
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加工作区，`git diff 7af28d4 -- crates` 的 SHA-256 为 `8b0f5354e34bf6da76758861a2cea50ad73524d5143914518487b2aa432353c0`。生产 338、测试 136 非空新增或修改行，复用 Restore 核验与对象遍历。无 TS 变更。
+
+[CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。正式 Init 后执行单项目 Sync 并确认 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
+
+在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored --exact divergence::publish_sides divergence::exchange_preserves_local_main`，退出 0，2 通过、0 失败、0 忽略、211 过滤。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 354 通过、0 失败、227 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
+
+### 验证结果
+
+| 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+|---|---|---|---|---|---|
+| 撤权和损坏 | Local CLI | 旧确认不得发布 | 改坏登记中的清单长度、撤销 B1 阅读许可后分别提交原确认，均退出 1，仓库文件集合和字节不变 | 符合 | publish_sides |
+| 正式发布、续写与重试 | Local CLI | 保留 A1，分开保存 B1、B2 | 两次发布分别核验 1、2 版。再次 Sync 退出 0，核验 2 版，仓库逐文件不变 | 符合 | publish_sides |
+| 断源 | 独立 Snapshot Reader | 仅凭自身版本及授权分别读回 | 删除外部副本、本机 received 和 B 设备引用，重新打开 Local。A 末版与回执一致，清单 1 主、2 侧。B 线程不能按主成员打开，拒绝侧支授权时不可读。A1 不含 B1，B1 不含 A1 或 B2，B2 包含 B1、B2 且无 A1 | 符合 | publish_sides |
+| 缺失依赖 | 独立 Snapshot Reader | 受损分支拒读，其他分支可读 | 按清单摘要移除 B1 回执，B1 拒读，主支与 B2 仍可读 | 符合 | publish_sides |
+| 主支回归 | CLI、RPC | 侧支不替换本机续写 | 重启后双方分别保留本机新增轮次，未混入另一方分叉 | 符合 | exchange_preserves_local_main |
+
+### 限制与未覆盖范围
+
+开发验证限 macOS 单机双身份、已收纳侧支、单一选中来源、文本样本。断源保留共享存储中的内容寻址对象，读取端显式提供独立授权。未验证含附件侧支、跨机挂载、Linux 及完整三端多源交叉样本。Linux 预期相同。未执行正式验收。
+
 <a id="evidence-syn-04-05"></a>
 
 ## SYN-04-05 保住本机主线

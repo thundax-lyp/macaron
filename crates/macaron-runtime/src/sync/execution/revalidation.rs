@@ -27,7 +27,9 @@ impl Check<'_> {
             .iter()
             .flat_map(|(v, s)| s.members().iter().map(move |m| (v, m)))
             .filter(|(_, m)| {
-                !self.returned.contains_key(&m.thread) && !self.batch.deferred(&m.thread)
+                !self.sides.iter().any(|s| s.member.thread == m.thread)
+                    && !self.returned.contains_key(&m.thread)
+                    && !self.batch.deferred(&m.thread)
             })
             .map(|(v, m)| {
                 let (inc, (source, count)) = self.batch.source(&m.thread, v);
@@ -46,6 +48,12 @@ impl Check<'_> {
         }
         let store = platform.repository(self.policy.root()?, dir)?;
         if let Some((v, s)) = &self.peer {
+            if !self.sides.is_empty() {
+                let deps = restore::dependencies::Index::load(platform, dir)?;
+                if deps.sides(platform, dir, self.source, &self.binding, (v, s))? != self.sides {
+                    return None;
+                }
+            }
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
             let c = d.project(&s.sync_id)?;
@@ -167,6 +175,23 @@ impl Check<'_> {
             let id = h.metadata["id"].as_str()?;
             if linked.contains_key(id) {
                 p.threads.push(h);
+                continue;
+            }
+            if self.sides.iter().any(|s| s.main == id) {
+                let mut branch = Project {
+                    metadata: p.metadata.clone(),
+                    requested_sources: p.requested_sources,
+                    threads: vec![h],
+                };
+                restore::extend(
+                    platform,
+                    client,
+                    dir,
+                    self.source,
+                    self.binding["project"]["syncId"].as_str()?,
+                    &mut branch,
+                )?;
+                p.threads.extend(branch.threads);
                 continue;
             }
             if deps.check(dataset, id)? {

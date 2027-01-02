@@ -3,6 +3,16 @@ use super::*;
 #[ignore = "LA03_CODEX 0.180.0 and isolated Local replicas"]
 // SYN-04
 fn exchange_preserves_local_main() {
+    exchange(false)
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0 and isolated Local replicas"]
+fn publish_sides() {
+    exchange(true)
+}
+
+fn exchange(sync_sides: bool) {
     let temp = Temp(rpc_temp());
     let (a, mut host, ap, sa) = Machine::new(&temp.0.join("a"));
     let ta = scope::add(&mut host, 10, &a.root, &ap);
@@ -80,7 +90,12 @@ fn exchange_preserves_local_main() {
     let tb = initial["targetThreadId"].clone();
 
     append(&b, &bp, &tb, "SIDE_B1");
+    let before_b = files(&a.store);
     let b1 = publish(&b, text(&sb));
+    let peer_files = files(&a.store)
+        .into_keys()
+        .filter(|p| !before_b.contains_key(p))
+        .collect::<Vec<_>>();
 
     append(&a, &ap, &ta, "MAIN_A1");
     let a1 = publish(&a, &sa);
@@ -197,6 +212,130 @@ fn exchange_preserves_local_main() {
     assert!(roots().is_empty());
     fail_save.set(false);
     let one = restore(&a, &b, text(&sb), &b1, &tb);
+    if sync_sides {
+        use macaron_runtime::repository::{published::Published, versions, Scope};
+        let cmd = ["sync", "--project", &sa];
+        a.confirm(&["init", "--project", &sa], "initialize");
+        let q = a.run(&cmd, 1);
+        assert_eq!(
+            q["data"]["projectVersions"][0]["sideVersions"][0]["snapshot"], b1,
+            "{} {}",
+            q["error"], q["data"]["reason"]
+        );
+        let yes = answer(&q, 0, "original");
+        let apply = [&cmd[..], &["--confirm", &yes]].concat();
+        let before = files(&a.store);
+        let record = dir.join(format!("restore-{}", text(&one["operationId"])));
+        let saved = fs::read(&record).unwrap();
+        let mut broken: Value = serde_json::from_slice(&saved).unwrap();
+        broken["side"]["manifest"]["length"] = json!(0);
+        fs::write(&record, broken.to_string()).unwrap();
+        a.run(&apply, 1);
+        assert!(files(&a.store) == before);
+        fs::write(&record, saved).unwrap();
+        let args = [
+            "restore",
+            "--snapshot",
+            text(&b1),
+            "--thread",
+            text(&tb),
+            "--replica",
+            external.to_str().unwrap(),
+        ];
+        let revoke = answer(&a.run(&args, 1), 1, "revoke");
+        a.run(&[&args[..], &["--confirm", &revoke]].concat(), 0);
+        a.run(&apply, 1);
+        assert!(files(&a.store) == before);
+        restore(&a, &b, text(&sb), &b1, &tb);
+        let done = a.confirm(&cmd, "original");
+        assert_eq!(done["data"]["verifiedSides"], 1);
+        let first = text(&done["data"]["versions"][0]["snapshot"]);
+        let own = ["restore", "--snapshot", first, "--thread", text(&ta)];
+        let grant = answer(&a.run(&own, 1), 1, "grant");
+        a.run(&[&own[..], &["--confirm", &grant]].concat(), 1);
+        mapped.set(true);
+        append(&b, &bp, &tb, "SIDE_B2");
+        let b2 = publish(&b, text(&sb));
+        restore(&a, &b, text(&sb), &b2, &tb);
+        let extended = a.confirm(&cmd, "original");
+        assert_eq!(extended["data"]["verifiedSides"], 2);
+        let snap = text(&extended["data"]["versions"][0]["snapshot"]);
+        assert_ne!(first, snap);
+        let committed = files(&a.store);
+        let retry = a.run(&cmd, 0);
+        assert_eq!(retry["data"]["verifiedSides"], 2);
+        assert!(files(&a.store) == committed);
+
+        let device = a.run(&["device", "list"], 0)["data"]["device"].clone();
+        let peer = b.run(&["device", "list"], 0)["data"]["device"].clone();
+        fs::remove_dir_all(&external).unwrap();
+        fs::remove_dir_all(dir.join("received")).unwrap();
+        let mut removed = 0;
+        for path in peer_files {
+            if path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("ref-")
+            {
+                fs::remove_file(path).unwrap();
+                removed += 1;
+            }
+        }
+        assert_eq!(removed, 1);
+        let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
+        let scope = Scope {
+            dataset: text(&dataset),
+            device: text(&device).parse().unwrap(),
+            sync_id: &sa,
+            native_project: text(&ap),
+            threads: &[text(&ta), text(&tb)],
+        };
+        let history = versions(&store, &scope).unwrap();
+        assert_eq!(history.last().unwrap().snapshot, snap);
+        use macaron_runtime::{objects::ObjectRef, storage::ObjectStore};
+        let version = history.last().unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&store.get(&version.manifest.key()).unwrap()).unwrap();
+        assert_eq!(manifest["members"].as_array().unwrap().len(), 1);
+        assert_eq!(manifest["sides"].as_array().unwrap().len(), 2);
+        let receipt: ObjectRef =
+            serde_json::from_value(manifest["sides"][0]["member"]["receipt"].clone()).unwrap();
+        let view = Published::new(&store, scope, &[], &|| true);
+        let (handle, main) = view.open(text(&ta), snap).ok().unwrap();
+        assert!(view.open(text(&tb), snap).is_err());
+        assert!(handle
+            .read_side(text(&b1), text(&tb), |_, _| false)
+            .is_err());
+        let side = handle
+            .read_side(text(&b1), text(&tb), |v, t| v.device == peer && t == tb)
+            .ok()
+            .unwrap();
+        let latest = handle
+            .read_side(text(&b2), text(&tb), |v, t| v.device == peer && t == tb)
+            .ok()
+            .unwrap();
+        let events = json!(latest.reading.records).to_string();
+        assert!(
+            events.contains("SIDE_B1") && events.contains("SIDE_B2") && !events.contains("MAIN_A1")
+        );
+        assert!(!json!(side.reading.records).to_string().contains("SIDE_B2"));
+        for (h, expected, other) in [(main, "MAIN_A1", "SIDE_B1"), (side, "SIDE_B1", "MAIN_A1")] {
+            let records = json!(h.reading.records).to_string();
+            assert!(records.contains(expected) && !records.contains(other));
+        }
+        let path = committed
+            .into_iter()
+            .find(|(_, raw)| ObjectRef::seal(raw) == receipt)
+            .unwrap()
+            .0;
+        fs::remove_file(path).unwrap();
+        assert!(handle.read_side(text(&b1), text(&tb), |_, _| true).is_err());
+        assert!(handle.read().is_ok());
+        assert!(handle.read_side(text(&b2), text(&tb), |_, _| true).is_ok());
+        return;
+    }
     let saved_roots = roots();
     assert_eq!(saved_roots.len(), 1);
     assert_eq!(

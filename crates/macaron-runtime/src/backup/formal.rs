@@ -50,6 +50,7 @@ pub(crate) struct EmptyArchive {
 pub(crate) use uploads::Index as ReusedImages;
 // Publication consumes verified capture adjustments, never the synchronization plan.
 pub(crate) struct PublicationGuard<'a, T> {
+    pub sides: &'a [crate::snapshot::model::Side],
     pub pin: &'a Value,
     pub current: &'a dyn Fn() -> Option<()>,
     pub project: &'a dyn Fn(&T, &mut Project) -> Option<()>,
@@ -461,6 +462,7 @@ impl Selection<'_> {
                     return None;
                 }
                 if multiple
+                    || check.is_some_and(|c| !c.sides.is_empty())
                     || resume_batch
                     || prior.as_ref().is_some_and(|d| {
                         !d.directory.batches.is_empty() || d.directory.projects[0].sync_id != sync

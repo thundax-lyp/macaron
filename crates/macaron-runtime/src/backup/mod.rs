@@ -202,6 +202,7 @@ struct Selected {
 }
 
 struct Prepared {
+    sides: Vec<crate::snapshot::model::Side>,
     local_pair: bool,
     publication: Publication,
     notice: Notice,

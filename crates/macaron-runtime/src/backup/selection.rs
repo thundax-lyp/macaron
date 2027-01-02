@@ -79,7 +79,8 @@ impl Prepared {
             Some((v, s)) => (*v, s),
             None => (last, previous),
         };
-        if previous.publication != Some(self.publication)
+        if (!self.sides.is_empty() && previous.sides != self.sides)
+            || previous.publication != Some(self.publication)
             || previous.project.business() != self.info.business()
             || previous.skipped != self.outcome.skipped.len()
             || previous.members().len() != self.selected.len()
