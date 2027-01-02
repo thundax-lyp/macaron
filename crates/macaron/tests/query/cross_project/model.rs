@@ -401,9 +401,12 @@ fn cli_selection() {
                 let parts = split.map(|text| json!({"type":"inputText","text":text}));
                 let items = vec![
                     json!({"type":"dynamicToolCall","id":"one","contentItems":parts}),
+                    json!({"type":"contextCompaction","id":"marker"}),
                     json!({"type":"dynamicToolCall","id":"two","contentItems":parts}),
                     json!({"type":"agentMessage","id":"a","text":id}),
                     json!({"type":"userMessage","id":"u","content":[{"type":"text","text":command}]}),
+                    json!({"type":"functionCallOutput","id":"f","name":"hidden","output":"first"}),
+                    json!({"type":"functionCallOutput","id":"g","name":"hidden","output":[{"type":"input_text","text":"second"}]}),
                 ];
                 History {
                     raw_entries: None,
@@ -549,6 +552,27 @@ fn cli_selection() {
             assert_eq!(row["next"], i + 1);
         }
     }
+    let first = select("alpha", 4);
+    let second = select("beta", 5);
+    let mut functions = args;
+    functions[4] = &first;
+    functions[6] = &second;
+    m.run(&functions, 0);
+    let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(request["tools"], json!([]));
+    let input = request["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|v| v["role"] == "user")
+        .unwrap();
+    let body: Value = serde_json::from_str(text(&input["content"][0]["text"])).unwrap();
+    for (i, expected) in ["first", "second"].iter().enumerate() {
+        assert_eq!(body["materials"][i]["role"], "tool");
+        assert_eq!(body["materials"][i]["text"], *expected);
+    }
+    assert!(!body.to_string().contains("hidden"));
     assert!(rx.try_recv().is_err());
 }
 

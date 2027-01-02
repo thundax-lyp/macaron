@@ -25,6 +25,17 @@ fn project(title: &str, records: &[Record], page: usize) -> Option<Value> {
             "dynamicToolCall" => ("tool", parts(&item["contentItems"])?),
             "mcpToolCall" => ("tool", parts(&item["result"]["content"])?),
             "imageGeneration" | "plan" | "reasoning" => continue,
+            "contextCompaction" if crate::capture::plain_history(item) => continue,
+            "functionCallOutput" if crate::capture::plain_history(item) => {
+                let output = &item["output"];
+                (
+                    "tool",
+                    match output.as_str() {
+                        Some(text) => text.to_owned(),
+                        None => parts(output)?,
+                    },
+                )
+            }
             _ => return None,
         };
         if !raw.is_empty() {
@@ -71,6 +82,37 @@ mod tests {
         Record {
             event: json!({"item":item}),
             assets: vec![],
+        }
+    }
+    #[test]
+    fn plain_tool_outputs_are_filtered_before_paging() {
+        let mut rows = vec![
+            record(json!({"type":"userMessage","content":[{"type":"text","text":"question"}]})),
+            record(json!({"id":"m","type":"contextCompaction"})),
+            record(
+                json!({"id":"f","type":"functionCallOutput","name":"hidden","output":"password=FIRST"}),
+            ),
+            record(
+                json!({"id":"g","type":"functionCallOutput","name":"hidden","output":[{"type":"input_text","text":"pass"},{"type":"input_text","text":"word=SECOND"}]}),
+            ),
+        ];
+        assert_eq!(project("", &rows, 0).unwrap()["text"], "question");
+        for page in [1, 2] {
+            let value = project("", &rows, page).unwrap();
+            assert_eq!(value["role"], "tool");
+            assert_eq!(value["text"], "password=[masked]");
+            assert!(!value.to_string().contains("hidden"));
+        }
+        assert!(project("", &rows, 3).is_none());
+        for malformed in [
+            json!({"type":"unknown"}),
+            json!({"id":"m","type":"contextCompaction","text":"hidden"}),
+            json!({"id":"f","type":"functionCallOutput","name":"hidden","output":[{"type":"image","text":"hidden"}]}),
+            json!({"id":"g","type":"functionCallOutput","name":"hidden","output":"-----BEGIN PRIVATE KEY-----"}),
+        ] {
+            rows.push(record(malformed));
+            assert!(project("", &rows, 0).is_none());
+            rows.pop();
         }
     }
     #[test]
