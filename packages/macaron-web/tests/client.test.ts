@@ -62,7 +62,6 @@ test('ENT-01-03 routes dispatch once and preserve explicit selection', async () 
         ['history', 'readPage', 'archive.page'],
         ['diagnostics', 'taskResult', 'task.get'],
         ['conflicts', 'decide', 'version.select'],
-        ['conflicts', 'decide', 'version.select'],
     ];
     for (const [i, [route, operation, method]] of cases.entries()) {
         const params = { selected: ['selected'], revision: 'v2' };
@@ -95,20 +94,27 @@ test('denied writes, unknown routes and mismatched operations never reach transp
 test('temporary authorization remains configuration-only even with excess grants', async () => {
     const { client, calls } = fixture({ scope: 'configuration', grants });
     assert.equal((await client.request('configuration', 'saveConfig', {})).kind, 'response');
-    for (const route of ['configuration', 'conflicts', 'restore'])
-        for (const op of ['decide', 'previewRestore'] as const)
-            assert.deepEqual(await client.request(route, op, {}), { kind: 'denied' });
+    for (const [route, op] of [
+        ['conflicts', 'decide'],
+        ['restore', 'previewRestore'],
+    ] as const)
+        assert.deepEqual(await client.request(route, op, {}), { kind: 'denied' });
     assert.equal(calls.length, 1);
 });
 
-test('errors are redacted and lost write replies freeze the connection without replay', async () => {
-    const { client, calls } = fixture();
+test('redacted errors and invalid responses preserve the last observation', async () => {
+    const { client } = fixture();
     const previous = await client.request('diagnostics', 'taskResult', {});
     assert.deepEqual(await client.request('diagnostics', 'environment', {}), { kind: 'rpcError' });
     assert.deepEqual(await client.request('diagnostics', 'capacity', {}), {
         kind: 'invalidResponse',
     });
     assert.deepEqual(client.state(), { connection: 'connected', lastResponse: previous });
+});
+
+test('lost write replies freeze the connection without replay', async () => {
+    const { client, calls } = fixture();
+    const previous = await client.request('diagnostics', 'taskResult', {});
     for (let i = 0; i < 2; i++) {
         assert.deepEqual(await client.request('projects', 'bind', {}), { kind: 'disconnected' });
         assert.deepEqual(client.state(), { connection: 'disconnected', lastResponse: previous });

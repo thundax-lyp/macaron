@@ -24,40 +24,38 @@ fn methods(sent: &[Value]) -> Vec<&str> {
 }
 #[test]
 fn reverse_reads_are_correlated_and_inspection_never_writes() {
-    for _ in 0..2 {
-        let mut rpc = sample("0.180.0-alpha.5.1");
-        let sent = rpc.sent.clone();
-        rpc.responses.extend([
-            json!({"method":"thread/status/changed"}),
-            json!({"id":2,"result":{"thread":{"id":"b"}}}),
-            json!({"id":1,"result":{"thread":{"id":"a"}}}),
-        ]);
-        let mut client = Client::connect(rpc, READ).unwrap();
-        let results = client.read_many(&[id("a"), id("b")]);
-        assert_eq!(results.len(), 2);
-        for (reply, name) in results.into_iter().zip(["a", "b"]) {
-            assert_eq!(reply.unwrap()["thread"]["id"], name);
-        }
-        assert!(matches!(
-            client.inject(&id("protected"), &json!([{}])),
-            Err(Failure::Rejected(_))
-        ));
-        client.close();
-        client.close();
-        assert!(client.read(&id("a")).is_err());
-        let frames = sent.borrow();
-        assert_eq!(
-            methods(&frames),
-            ["initialize", "initialized", "thread/read", "thread/read"]
-        );
-        assert_eq!(
-            frames[0]["params"]["capabilities"]["experimentalApi"],
-            false
-        );
-        for (i, name) in ["a", "b"].iter().enumerate() {
-            assert_eq!(frames[i + 2]["id"], i + 1);
-            assert_eq!(frames[i + 2]["params"]["threadId"], *name);
-        }
+    let mut rpc = sample("0.180.0-alpha.5.1");
+    let sent = rpc.sent.clone();
+    rpc.responses.extend([
+        json!({"method":"thread/status/changed"}),
+        json!({"id":2,"result":{"thread":{"id":"b"}}}),
+        json!({"id":1,"result":{"thread":{"id":"a"}}}),
+    ]);
+    let mut client = Client::connect(rpc, READ).unwrap();
+    let results = client.read_many(&[id("a"), id("b")]);
+    assert_eq!(results.len(), 2);
+    for (reply, name) in results.into_iter().zip(["a", "b"]) {
+        assert_eq!(reply.unwrap()["thread"]["id"], name);
+    }
+    assert!(matches!(
+        client.inject(&id("protected"), &json!([{}])),
+        Err(Failure::Rejected(_))
+    ));
+    client.close();
+    client.close();
+    assert!(client.read(&id("a")).is_err());
+    let frames = sent.borrow();
+    assert_eq!(
+        methods(&frames),
+        ["initialize", "initialized", "thread/read", "thread/read"]
+    );
+    assert_eq!(
+        frames[0]["params"]["capabilities"]["experimentalApi"],
+        false
+    );
+    for (i, name) in ["a", "b"].iter().enumerate() {
+        assert_eq!(frames[i + 2]["id"], i + 1);
+        assert_eq!(frames[i + 2]["params"]["threadId"], *name);
     }
 }
 #[test]

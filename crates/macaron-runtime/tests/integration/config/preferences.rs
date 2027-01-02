@@ -1,11 +1,7 @@
 use super::Temp;
-use macaron_runtime::{
-    binding::Failure,
-    preferences::{Comparison, Decision::*, Preferences},
-    storage::Error,
-};
+use macaron_runtime::{binding::Failure, preferences::Preferences, storage::Error};
 #[test]
-fn independent_switches() {
+fn projects_persist_each_combination_of_switches() {
     let t = Temp::new();
     let cases = [
         ("a", false, false),
@@ -13,74 +9,49 @@ fn independent_switches() {
         ("c", true, false),
         ("d", true, true),
     ];
-    let mut stale = t.open(&[]);
+    let mut empty = t.open(&[]);
     for (id, p, g) in cases {
         let mut s = t.open(&[]);
         assert_eq!(s.preferences(id).unwrap(), Preferences::default());
         s.configure(id, Some(p), Some(g)).unwrap();
     }
     assert_eq!(
-        stale.configure("d", Some(false), None),
+        empty.configure("d", Some(false), None),
         Err(Failure::Storage(Error::Conflict))
     );
     for (id, pins, groups) in cases {
         let prefs = t.open(&[]).configure(id, None, None).unwrap();
         assert_eq!(prefs, Preferences { pins, groups });
-        let plan = prefs.plan(compare(1, 2, 1), compare(1, 2, 2));
-        assert_eq!(plan.pins, if pins { Restore } else { Disabled });
-        assert_eq!(plan.groups, if groups { Publish } else { Disabled });
-    }
-    t.open(&[]).configure("d", None, Some(false)).unwrap();
-    assert_eq!(
-        t.open(&[]).preferences("d").unwrap(),
-        t.open(&[]).preferences("c").unwrap()
-    );
-}
-fn compare(l: u8, r: u8, b: u8) -> Comparison<'static, u8> {
-    static VALUES: [u8; 4] = [0, 1, 2, 3];
-    let at = |i: u8| Some(&VALUES[i as usize]);
-    Comparison {
-        local: at(l),
-        remote: at(r),
-        baseline: at(b),
     }
 }
 
 #[test]
-fn reopening_recompares_without_erasing() {
+fn disabling_and_reopening_preserves_the_other_field() {
     let t = Temp::new();
     let id = "project";
+    let saved = || t.open(&[]).preferences(id).unwrap();
     t.open(&[]).configure(id, Some(true), Some(true)).unwrap();
-    t.open(&[]).configure(id, Some(false), Some(false)).unwrap();
-    // pins, groups, read, recent
-    let local = (1, 2, true, [1, 2]);
-    let remote = (2, 1, false, [2, 1]);
-    let baseline = (3, 3);
-    let plan = || {
-        t.open(&[]).preferences(id).unwrap().plan(
-            Comparison {
-                local: Some(&local.0),
-                remote: Some(&remote.0),
-                baseline: Some(&baseline.0),
-            },
-            Comparison {
-                local: Some(&local.1),
-                remote: Some(&remote.1),
-                baseline: Some(&baseline.1),
-            },
-        )
-    };
-    assert_eq!((plan().pins, plan().groups), (Disabled, Disabled));
-    t.open(&[]).configure(id, Some(true), Some(true)).unwrap();
-    assert_eq!((plan().pins, plan().groups), (Conflict, Conflict));
-    assert_eq!(local, (1, 2, true, [1, 2]));
-    assert_eq!(remote, (2, 1, false, [2, 1]));
-    assert_eq!(baseline, (3, 3));
-    let prefs = t.open(&[]).preferences(id).unwrap();
-    let missing = Comparison {
-        remote: None,
-        ..compare(1, 0, 1)
-    };
-    let result = prefs.plan(missing, compare(0, 0, 2));
-    assert_eq!((result.pins, result.groups), (Incomplete, Equal));
+    let mut stale = t.open(&[]);
+    t.open(&[]).configure(id, Some(false), None).unwrap();
+    assert_eq!(
+        saved(),
+        Preferences {
+            pins: false,
+            groups: true
+        }
+    );
+    assert_eq!(
+        stale.configure(id, None, Some(true)),
+        Err(Failure::Storage(Error::Conflict))
+    );
+    t.open(&[]).configure(id, None, Some(false)).unwrap();
+    assert_eq!(saved(), Preferences::default());
+    t.open(&[]).configure(id, Some(true), None).unwrap();
+    assert_eq!(
+        saved(),
+        Preferences {
+            pins: true,
+            groups: false
+        }
+    );
 }

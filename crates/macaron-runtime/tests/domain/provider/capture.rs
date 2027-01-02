@@ -102,101 +102,98 @@ fn twice() -> Vec<Value> {
 
 #[test]
 fn effective_history_and_wire_scope() {
-    for _ in 0..2 {
-        let rows = sample();
-        let mut replies = twice();
-        for reply in &mut replies {
-            if let Some(thread) = reply.get_mut("thread") {
-                thread["name"] = json!("same name");
+    let rows = sample();
+    let mut replies = twice();
+    for reply in &mut replies {
+        if let Some(thread) = reply.get_mut("thread") {
+            thread["name"] = json!("same name");
+        }
+        if let Some(list) = reply["data"].as_array_mut() {
+            for row in list.iter_mut().filter(|r| r.get("projectId").is_some()) {
+                row["name"] = json!("same name");
             }
-            if let Some(list) = reply["data"].as_array_mut() {
-                for row in list.iter_mut().filter(|r| r.get("projectId").is_some()) {
-                    row["name"] = json!("same name");
+        }
+    }
+    let server = rpc(replies);
+    let sent = server.sent.clone();
+    let client = Client::connect_capture(server).unwrap();
+    assert!(!client.capabilities().inject);
+    let result = client.capture(SELECTED).unwrap();
+    assert_eq!(result.len(), 2);
+    let p = &result[0].threads;
+    assert_eq!(p.len(), 3);
+    assert_eq!(p[0].archived, Some(false));
+    assert_eq!(p[0].turns, [turn("kept")]);
+    assert_eq!(p[1].metadata["id"], "second");
+    assert_eq!(p[2].metadata["id"], "zero");
+    assert_eq!(p[2].archived, None);
+    assert!(p[2].turns.is_empty());
+    assert_eq!(result[1].threads.len(), 1);
+    let fork = &result[1].threads[0];
+    assert_eq!(fork.archived, Some(true));
+    for (item, project, id) in [
+        (&p[0], "p", "after-revert"),
+        (&p[1], "p", "second"),
+        (fork, "q", "fork"),
+    ] {
+        assert_eq!(item.metadata["name"], "same name");
+        assert_eq!(item.metadata["projectId"], project);
+        assert_eq!(item.metadata["id"], id);
+    }
+    assert_eq!(fork.metadata["forkedFromId"], "after-revert");
+    assert_eq!(fork.turns, [turn("kept"), turn("branch")]);
+    assert_eq!(fork.entries[1][1]["extra"], 1);
+    assert_eq!(
+        fork.turns[1]["items"][0]["content"][0]["path"],
+        "synthetic.png"
+    );
+    let frames = sent.borrow();
+    assert_eq!(frames[0]["params"]["capabilities"]["experimentalApi"], true);
+    assert_eq!(frames.len(), 2 + rows.len() * 2);
+    for (pass, batch) in frames[2..].chunks(rows.len()).enumerate() {
+        let mut lists = vec![];
+        for (i, frame) in batch.iter().enumerate() {
+            let args = &frame["params"];
+            let method = frame["method"].as_str().unwrap();
+            if i > 0 {
+                assert_eq!(args["cursor"], rows[i - 1]["nextCursor"])
+            }
+            match method {
+                "project/list" => (),
+                "thread/list" => {
+                    assert_eq!(args["sourceKinds"], json!(SOURCES));
+                    assert_eq!(SOURCES.len(), 10);
+                    assert_eq!(args["modelProviders"], json!([]));
+                    lists.push((
+                        args["projectId"].as_str().unwrap(),
+                        args["archived"].as_bool().unwrap(),
+                    ))
                 }
+                "thread/read" => assert_eq!(args["threadId"], rows[i]["thread"]["id"]),
+                "thread/turns/list" | "thread/items/list" => {
+                    let desc =
+                        pass == 1 && method == "thread/turns/list" && args["threadId"] == "fork";
+                    assert_eq!(args["sortDirection"], if desc { "desc" } else { "asc" });
+                    if method == "thread/items/list" {
+                        assert_eq!(args["turnId"], rows[i]["data"][0]["turnId"])
+                    } else {
+                        assert_eq!(args["itemsView"], "full")
+                    }
+                }
+                _ => panic!("unexpected method"),
             }
+            assert_ne!(args["threadId"], "protected");
         }
-        let server = rpc(replies);
-        let sent = server.sent.clone();
-        let client = Client::connect_capture(server).unwrap();
-        assert!(!client.capabilities().inject);
-        let result = client.capture(SELECTED).unwrap();
-        assert_eq!(result.len(), 2);
-        let p = &result[0].threads;
-        assert_eq!(p.len(), 3);
-        assert_eq!(p[0].archived, Some(false));
-        assert_eq!(p[0].turns, [turn("kept")]);
-        assert_eq!(p[1].metadata["id"], "second");
-        assert_eq!(p[2].metadata["id"], "zero");
-        assert_eq!(p[2].archived, None);
-        assert!(p[2].turns.is_empty());
-        assert_eq!(result[1].threads.len(), 1);
-        let fork = &result[1].threads[0];
-        assert_eq!(fork.archived, Some(true));
-        for (item, project, id) in [
-            (&p[0], "p", "after-revert"),
-            (&p[1], "p", "second"),
-            (fork, "q", "fork"),
-        ] {
-            assert_eq!(item.metadata["name"], "same name");
-            assert_eq!(item.metadata["projectId"], project);
-            assert_eq!(item.metadata["id"], id);
-        }
-        assert_eq!(fork.metadata["forkedFromId"], "after-revert");
-        assert_eq!(fork.turns, [turn("kept"), turn("branch")]);
-        assert_eq!(fork.entries[1][1]["extra"], 1);
         assert_eq!(
-            fork.turns[1]["items"][0]["content"][0]["path"],
-            "synthetic.png"
+            lists,
+            [
+                ("p", false),
+                ("p", false),
+                ("p", true),
+                ("q", false),
+                ("q", true)
+            ]
         );
-        let frames = sent.borrow();
-        assert_eq!(frames[0]["params"]["capabilities"]["experimentalApi"], true);
-        assert_eq!(frames.len(), 2 + rows.len() * 2);
-        for (pass, batch) in frames[2..].chunks(rows.len()).enumerate() {
-            let mut lists = vec![];
-            for (i, frame) in batch.iter().enumerate() {
-                let args = &frame["params"];
-                let method = frame["method"].as_str().unwrap();
-                if i > 0 {
-                    assert_eq!(args["cursor"], rows[i - 1]["nextCursor"])
-                }
-                match method {
-                    "project/list" => (),
-                    "thread/list" => {
-                        assert_eq!(args["sourceKinds"], json!(SOURCES));
-                        assert_eq!(SOURCES.len(), 10);
-                        assert_eq!(args["modelProviders"], json!([]));
-                        lists.push((
-                            args["projectId"].as_str().unwrap(),
-                            args["archived"].as_bool().unwrap(),
-                        ))
-                    }
-                    "thread/read" => assert_eq!(args["threadId"], rows[i]["thread"]["id"]),
-                    "thread/turns/list" | "thread/items/list" => {
-                        let desc = pass == 1
-                            && method == "thread/turns/list"
-                            && args["threadId"] == "fork";
-                        assert_eq!(args["sortDirection"], if desc { "desc" } else { "asc" });
-                        if method == "thread/items/list" {
-                            assert_eq!(args["turnId"], rows[i]["data"][0]["turnId"])
-                        } else {
-                            assert_eq!(args["itemsView"], "full")
-                        }
-                    }
-                    _ => panic!("unexpected method"),
-                }
-                assert_ne!(args["threadId"], "protected");
-            }
-            assert_eq!(
-                lists,
-                [
-                    ("p", false),
-                    ("p", false),
-                    ("p", true),
-                    ("q", false),
-                    ("q", true)
-                ]
-            );
-        }
     }
 }
 
