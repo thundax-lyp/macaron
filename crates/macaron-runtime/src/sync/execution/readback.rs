@@ -51,6 +51,15 @@ impl Readback {
             }
             return incomplete(report, "verifyCurrentBatch");
         }
+        if !check.sides.is_empty() {
+            if snapshot.sides != check.sides
+                || check.current(platform, &dir).is_none()
+                || crate::repository::verification::verify_sides(&store, &snapshot.sides).is_none()
+            {
+                return incomplete(report, "verificationFailed");
+            }
+            report["data"]["verifiedSides"] = json!(snapshot.sides.len());
+        }
         let client = connect(false)?;
         let mut after = live(platform, &client, &dir, task.request.source, policy, b)?;
         let links = check.project(platform, &dir, &client, &mut after)?;

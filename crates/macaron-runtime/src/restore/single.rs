@@ -28,26 +28,10 @@ pub(super) fn closure(
     opened: &crate::redaction::Opened,
 ) -> Option<BTreeMap<String, String>> {
     let mut objects = BTreeMap::new();
-    let mut add = |r: &ObjectRef| {
-        let raw = crate::objects::read(store, r).ok()?;
-        objects.insert(hash(&raw), STANDARD.encode(&raw));
-        Some(raw)
-    };
-    let receipt: Value = decode(&add(&m.receipt)?).ok()?;
-    let root: ObjectRef = serde_json::from_value(receipt["index"].clone()).ok()?;
-    let index: segments::Index = decode(&add(&root)?).ok()?;
-    let mut content = Vec::new();
-    for part in index.parts {
-        content.extend(add(&part.segment)?);
-        add(&serde_json::from_value(part.messages["object"].clone()).ok()?)?;
-    }
-    content.extend(encode(&(project.business(), &m.info)).ok()?);
-    m.content.verify(&content).ok()?;
-    for record in opened.query() {
-        for a in &record.assets {
-            add(&a.blob)?;
-        }
-    }
+    verification::visit_objects(store, project, m, opened, |raw| {
+        objects.insert(hash(raw), STANDARD.encode(raw));
+        Some(())
+    })?;
     Some(objects)
 }
 
