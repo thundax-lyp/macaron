@@ -333,6 +333,12 @@ fn side_asset_scope() {
         "side",
         json!({"type":"imageGeneration","id":"img","result":STANDARD.encode(&png)}),
     );
+    let mut big = png.clone();
+    big.resize(49001, 0);
+    let large = stage_one(
+        "large",
+        json!({"type":"imageGeneration","id":"img","result":STANDARD.encode(&big)}),
+    );
     s.sides.push(Side {
         main: "main".into(),
         logical: "logical".into(),
@@ -341,6 +347,49 @@ fn side_asset_scope() {
         member: other.member("side").unwrap().clone(),
     });
     let mut store = Count(store, ObjectRef::seal(&png).key(), Cell::new(0));
+    {
+        use crate::query::model::{deliver_image, image};
+        let decoder = macaron_adapters::PLATFORM.images;
+        let pins = [(peer.clone(), other)];
+        let scope = Scope {
+            dataset: "set",
+            device: pins[0].1.origin.id(),
+            sync_id: "sync",
+            native_project: "project",
+            threads: &["side"],
+        };
+        let view = published::Published::new(&store, scope, &["side"], &|| true).restricted(&pins);
+        let snap = &peer.snapshot;
+        let mut selected = image(&view, "side", snap, 0, 0).unwrap();
+        assert!(image(&view, "side", "wrong", 0, 0).is_none());
+        assert!(image(&view, "side", snap, 0, 1).is_none());
+        selected.asset.blob.sha256[0] ^= 1;
+        assert!(deliver_image(&view, "side", snap, &selected, decoder, || true).is_none());
+        assert_eq!(store.2.get(), 0);
+        selected.asset.blob.sha256[0] ^= 1;
+        assert_eq!(
+            deliver_image(&view, "side", snap, &selected, decoder, || true).unwrap()["base64"],
+            STANDARD.encode(&png)
+        );
+        assert_eq!(store.2.replace(0), 1);
+        assert!(deliver_image(&view, "side", snap, &selected, decoder, || false).is_none());
+        assert_eq!(store.2.get(), 0);
+        view.open("side", snap).unwrap();
+        assert_eq!(store.2.replace(0), 1);
+        let pins = [large];
+        store.1 = ObjectRef::seal(&big).key();
+        let scope = Scope {
+            dataset: "set",
+            device: pins[0].1.origin.id(),
+            sync_id: "sync",
+            native_project: "project",
+            threads: &["large"],
+        };
+        let view = published::Published::new(&store, scope, &["large"], &|| true).restricted(&pins);
+        assert!(image(&view, "large", &pins[0].0.snapshot, 0, 0).is_none());
+        assert_eq!(store.2.get(), 0);
+        store.1 = ObjectRef::seal(&png).key();
+    }
     for missing in [false, true] {
         if missing {
             s.sides[0].member.original.as_mut().unwrap().media = MediaIndex::Absent;

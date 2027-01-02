@@ -14,7 +14,7 @@
 | [RST 恢复与增量引入](READINESS-RESTORE.md) | 5 | 13 | 11 | 3 | 27 |
 | [SYN 双向同步与冲突处理](READINESS-SYNC.md) | 4 | 19 | 7 | 7 | 33 |
 | [DEL 删除与回收站](READINESS-DELETION.md) | 5 | 9 | 5 | 5 | 19 |
-| [QRY 归档与历史查询](READINESS-QUERY.md) | 4 | 22 | 11 | 5 | 38 |
+| [QRY 归档与历史查询](READINESS-QUERY.md) · [模型附件](READINESS-QUERY.md#qry-04-09) | 4 | 22 | 11 | 5 | 38 |
 | [MED 媒体与附件](READINESS-MEDIA.md) | 2 | 2 | 2 | 1 | 5 |
 | [SEC 敏感信息与数据保护](READINESS-SECURITY.md) | 3 | 4 | 7 | 1 | 12 |
 | [REL 可靠性与兼容性](READINESS-RELIABILITY.md) | 3 | 3 | 9 | 2 | 14 |

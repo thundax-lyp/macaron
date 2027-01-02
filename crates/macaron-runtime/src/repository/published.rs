@@ -183,6 +183,33 @@ impl<'a> Published<'a> {
             .then(|| version.manifest.clone())
     }
 
+    pub(crate) fn model_records(
+        &self,
+        thread: &str,
+        snapshot: &str,
+    ) -> Option<(&ThreadInfo, Vec<Record>)> {
+        self.member_manifest(thread, snapshot)?;
+        let [(_, pin)] = self.allowed? else {
+            return None;
+        };
+        let member = pin.member(thread)?;
+        let records =
+            crate::redaction::references(self.store, &member.receipt, &source(thread, snapshot))?;
+        if !self.images.contains(&thread) && Record::has_assets(&records) {
+            return None;
+        }
+        self.check(thread).ok()?;
+        Some((&member.info, records))
+    }
+
+    pub(crate) fn model_bytes(&self, thread: &str, asset: &AssetRef) -> Option<Vec<u8>> {
+        self.check(thread).ok()?;
+        self.images.contains(&thread).then_some(())?;
+        let bytes = crate::assets::read(self.store, asset).ok()?;
+        self.check(thread).ok()?;
+        Some(bytes)
+    }
+
     /// Only the requested publication may supply members. Keep the same
     /// authorization and device reference through the last object read.
     pub fn verify(

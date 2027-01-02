@@ -278,6 +278,42 @@ pub fn read_reporting(
     root: &ObjectRef,
     expected: &Source,
     allow_assets: bool,
+    issue: impl FnMut(Object, &ObjectRef, Problem) -> bool,
+) -> Result<History, Fault> {
+    load(
+        store,
+        root,
+        expected,
+        if allow_assets {
+            Assets::Verify
+        } else {
+            Assets::Deny
+        },
+        issue,
+    )
+}
+
+/// Verify the index, segments and projections only. Attachment references
+/// are untrusted until separately authorized and checked against their bytes.
+pub fn references(
+    store: &dyn ObjectStore,
+    root: &ObjectRef,
+    expected: &Source,
+) -> Result<Vec<Record>, Fault> {
+    Ok(load(store, root, expected, Assets::References, |_, _, _| false)?.records)
+}
+
+enum Assets {
+    Deny,
+    References,
+    Verify,
+}
+
+fn load(
+    store: &dyn ObjectStore,
+    root: &ObjectRef,
+    expected: &Source,
+    assets: Assets,
     mut issue: impl FnMut(Object, &ObjectRef, Problem) -> bool,
 ) -> Result<History, Fault> {
     let bytes = checked(store, root).ok_or(Fault::Index)?;
@@ -327,15 +363,17 @@ pub fn read_reporting(
                 issue(Object::Segment(i), &p.segment, Problem::Structure);
             })?;
             // Refuse before probing an unauthorized dependency, even after a prior fault.
-            if !allow_assets && !r.assets.is_empty() {
+            if matches!(assets, Assets::Deny) && !r.assets.is_empty() {
                 return Err(Fault::Asset(n, 0));
             }
-            for (slot, a) in r.assets.iter().enumerate() {
-                if let Err(problem) = objects::read(store, &a.blob) {
-                    if !issue(Object::Asset { record: n, slot }, &a.blob, problem) {
-                        return Err(Fault::Asset(n, slot));
+            if matches!(assets, Assets::Verify) {
+                for (slot, a) in r.assets.iter().enumerate() {
+                    if let Err(problem) = objects::read(store, &a.blob) {
+                        if !issue(Object::Asset { record: n, slot }, &a.blob, problem) {
+                            return Err(Fault::Asset(n, slot));
+                        }
+                        failure.get_or_insert(Fault::Asset(n, slot));
                     }
-                    failure.get_or_insert(Fault::Asset(n, slot));
                 }
             }
             records.push(r);

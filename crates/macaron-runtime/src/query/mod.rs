@@ -390,7 +390,15 @@ pub fn compare(
     Some((common, versions))
 }
 pub(super) fn display(mut opened: History, thread: &str) -> Option<History> {
-    let info = &opened.info;
+    display_records(&opened.info, &mut opened.reading.records, thread)?;
+    Some(opened)
+}
+
+fn display_records(
+    info: &crate::session::ThreadInfo,
+    records: &mut [Record],
+    thread: &str,
+) -> Option<()> {
     let title = info.title.as_ref().or(info.name.as_ref());
     if !safe_text(thread) || title.is_some_and(|s| !safe_text(s)) {
         return None;
@@ -405,10 +413,10 @@ pub(super) fn display(mut opened: History, thread: &str) -> Option<History> {
             }
         }
     }
-    for record in &mut opened.reading.records {
+    for record in records {
         project_record(thread, record)?;
     }
-    Some(opened)
+    Some(())
 }
 
 fn instant(value: &Value) -> Option<DateTime<Utc>> {
