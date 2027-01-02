@@ -53,6 +53,20 @@ pub trait Watch {
     fn current(&self, root: &Path) -> Option<RepositoryScan>;
 }
 pub trait Archive: ObjectStore {
+    // Missing means the reference itself is absent. A dangling object is corrupt.
+    fn read_record(&self, name: &str) -> Result<(Reference, Vec<u8>), RecordError>;
+    fn commit_record(
+        &mut self,
+        name: &str,
+        expected: Option<u64>,
+        raw: &[u8],
+    ) -> Result<u64, Error>;
+    fn baseline_bytes(&self, row: &Baseline) -> Result<Vec<u8>, RecordError>;
+    fn baseline(
+        &self,
+        name: &str,
+        scope: (&str, &str, &str),
+    ) -> Result<Option<(Reference, Baseline)>, RecordError>;
     fn interrupt_next_write(&mut self);
     fn fill_next_write(&mut self);
     fn lose_next_ack(&mut self);
@@ -74,6 +88,17 @@ pub trait Archive: ObjectStore {
     fn check_first(&self, name: &str, root: &Key, seal: u64) -> Result<(), Error>;
 
     fn check_restore_reads(self: Box<Self>, scan: Option<&RepositoryScan>) -> Option<Local>;
+}
+use crate::sync::baseline::Baseline;
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecordError {
+    Corrupt,
+    Storage(Error),
+}
+impl From<Error> for RecordError {
+    fn from(e: Error) -> Self {
+        Self::Storage(e)
+    }
 }
 pub type Local = Box<dyn Archive>;
 impl ObjectStore for Local {

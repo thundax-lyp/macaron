@@ -13,7 +13,7 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
     serde_json::from_slice(bytes)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectRef {
     pub length: u64,
@@ -26,6 +26,16 @@ impl ObjectRef {
             length: bytes.len() as u64,
             sha256: Sha256::digest(bytes).into(),
         }
+    }
+
+    pub fn verify(&self, bytes: &[u8]) -> Result<(), Problem> {
+        if bytes.len() as u64 != self.length {
+            return Err(Problem::Length);
+        }
+        if Self::seal(bytes).sha256 != self.sha256 {
+            return Err(Problem::Digest);
+        }
+        Ok(())
     }
 
     pub fn key(&self) -> Key {
@@ -43,6 +53,45 @@ pub struct VersionRef {
     pub device: String,
     pub snapshot: String,
     pub manifest: ObjectRef,
+}
+impl VersionRef {
+    pub fn belongs_to(&self, dataset: &str, device: uuid::Uuid) -> bool {
+        self.dataset == dataset && self.device == device.to_string() && !device.is_nil()
+    }
+    pub fn same_branch(&self, other: &Self) -> bool {
+        self.device == other.device && self.dataset == other.dataset
+    }
+    pub fn suffix<'a>(&self, versions: &'a [Self]) -> Option<&'a [Self]> {
+        Some(&versions[self.position(versions)?..])
+    }
+    /// Inclusive, ordered endpoints in one publication branch.
+    pub fn span<'a>(&self, end: &Self, versions: &'a [Self]) -> Option<&'a [Self]> {
+        self.same_branch(end).then_some(())?;
+        let suffix = self.suffix(versions)?;
+        Some(&suffix[..=end.position(suffix)?])
+    }
+    /// From a confirmed member, permit a single exit and no re-entry.
+    /// An empty suffix means the member stayed. Missing evidence fails closed.
+    pub fn after_departure<'a>(
+        &self,
+        versions: &'a [Self],
+        mut present: impl FnMut(&Self) -> Option<bool>,
+    ) -> Option<&'a [Self]> {
+        let history = self.suffix(versions)?;
+        let mut exit = history.len();
+        for (i, v) in history.iter().enumerate() {
+            if !present(v)? {
+                exit = exit.min(i)
+            } else if i >= exit {
+                return None;
+            }
+        }
+        (exit != 0).then_some(&history[exit..])
+    }
+    /// A snapshot name alone cannot establish order across devices or manifests.
+    pub fn position(&self, versions: &[Self]) -> Option<usize> {
+        versions.iter().position(|v| v == self)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,8 +162,41 @@ pub struct Record {
     pub event: serde_json::Value,
     pub assets: Vec<AssetRef>,
 }
+impl Record {
+    pub fn has_assets(records: &[Self]) -> bool {
+        records.iter().any(|r| !r.assets.is_empty())
+    }
+    /// Bind one grant per asset in record order, including records with no assets.
+    pub fn with_grants<'a, G>(
+        records: &'a [Self],
+        grants: &'a [G],
+    ) -> Option<impl Iterator<Item = (&'a Self, &'a [G])>> {
+        if grants.len() != records.iter().map(|r| r.assets.len()).sum::<usize>() {
+            return None;
+        }
+        Some(records.iter().scan(grants, |rest, record| {
+            Some((record, rest.split_off(..record.assets.len())?))
+        }))
+    }
 
-#[derive(Serialize, Deserialize)]
+    /// Only the caller's verified native thread may be projected onto another identity.
+    pub fn retarget(event: &mut serde_json::Value, from: &str, to: Option<&str>) -> Option<()> {
+        if let Some(id) = event.get_mut("threadId") {
+            if *id != from {
+                return None;
+            }
+            *id = to.into();
+        }
+        Some(())
+    }
+    pub fn business_item(&self) -> Option<serde_json::Value> {
+        let mut item = self.event.get("item")?.clone();
+        item.as_object_mut()?.remove("id");
+        Some(item)
+    }
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetRef {
     pub location: String,
@@ -167,14 +249,9 @@ impl Report {
     }
 }
 
-pub(super) fn read(store: &dyn ObjectStore, expected: &ObjectRef) -> Result<Vec<u8>, Problem> {
+pub fn read(store: &dyn ObjectStore, expected: &ObjectRef) -> Result<Vec<u8>, Problem> {
     let bytes = store.get(&expected.key()).map_err(Problem::Storage)?;
-    if bytes.len() as u64 != expected.length {
-        return Err(Problem::Length);
-    }
-    if ObjectRef::seal(&bytes) != *expected {
-        return Err(Problem::Digest);
-    }
+    expected.verify(&bytes)?;
     Ok(bytes)
 }
 

@@ -323,7 +323,7 @@ impl ProjectRestore<'_> {
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
         if dry {
             data["preview"] = json!(true);
-            data["threads"] = json!(s.members.len());
+            data["threads"] = json!(s.members().len());
             data["projects"] = json!(1);
         }
         if self.root == local && (config.get("git").is_some() || config.get("s3").is_some()) {
@@ -340,7 +340,7 @@ impl ProjectRestore<'_> {
         if s.project.archived == Some(true) && !include {
             return Some(json!({"success":false,"error":"项目已归档，默认跳过。","data":data}));
         }
-        if s.members.is_empty() {
+        if s.members().is_empty() {
             data["empty"] = json!(true);
             return Some(json!({"success":answers.is_empty(),"data":data,"results":[]}));
         }
@@ -463,7 +463,7 @@ impl ProjectRestore<'_> {
         let mut verified_unchanged = 0;
 
         let members = s
-            .members
+            .members()
             .iter()
             .filter(|m| focus.is_none_or(|t| m.thread == t))
             .collect::<Vec<_>>();

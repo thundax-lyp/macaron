@@ -19,7 +19,7 @@ pub(super) struct Manifest {
 
 impl Manifest {
     pub(super) fn member(&self, id: &str) -> Option<&Member> {
-        self.snapshot.members.get(*self.index.get(id)?)
+        self.snapshot.members().get(*self.index.get(id)?)
     }
 }
 
@@ -62,7 +62,7 @@ impl Batch {
         }
         let snapshot = parse_snapshot(&raw, scope, version).ok()?;
         let index = snapshot
-            .members
+            .members()
             .iter()
             .enumerate()
             .map(|(i, m)| (m.thread.clone(), i))

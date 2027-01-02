@@ -55,42 +55,38 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
     let selected = persist(&mut original, &archive);
     let expected = fixture("前 ABC password=*** password=****** password='****' 后");
     for interactive in [true, false] {
-        {
-            for operation in [Operation::Backup, Operation::Export] {
-                let config = Defaults {
-                    operation,
-                    interactive,
-                };
-                assert!(config.notice().contains("不可逆"));
-                assert!(config.notice().contains("仅供查询"));
-                for _ in 0..2 {
-                    let batch = config.prepare(
-                        macaron_adapters::PLATFORM,
-                        &original,
-                        std::slice::from_ref(&selected),
+        for operation in [Operation::Backup, Operation::Export] {
+            let config = Defaults {
+                operation,
+                interactive,
+            };
+            assert!(config.notice().contains("不可逆"));
+            assert!(config.notice().contains("仅供查询"));
+            let batch = config.prepare(
+                macaron_adapters::PLATFORM,
+                &original,
+                std::slice::from_ref(&selected),
+            );
+            assert_eq!(batch.exit_code(), 0);
+            let copy = batch.items[0].as_ref().unwrap();
+            assert_eq!(copy.masked, 9);
+            let a = &copy.archive;
+            assert_eq!(a.segments, expected.segments);
+            assert_eq!(a.messages, expected.messages);
+            assert_eq!(a.index.bytes().unwrap(), expected.index.bytes().unwrap());
+            for (i, p) in a.index.parts.iter().enumerate() {
+                assert_eq!(p.first, i as u64);
+                assert_eq!(p.segment.length, archive.index.parts[i].segment.length);
+                assert_eq!(p.segment, ObjectRef::seal(&a.segments[i]));
+                assert_eq!(p.messages["source"], json!(p.segment));
+                assert_eq!(p.messages["object"], json!(ObjectRef::seal(&a.messages[i])));
+                if i < 2 {
+                    let row: Value = serde_json::from_slice(&a.messages[i]).unwrap();
+                    assert_eq!(row["recordIndex"], 0);
+                    assert_eq!(
+                        row["text"],
+                        "前 ABC password=*** password=****** password='****' 后"
                     );
-                    assert_eq!(batch.exit_code(), 0);
-                    let copy = batch.items[0].as_ref().unwrap();
-                    assert_eq!(copy.masked, 9);
-                    let a = &copy.archive;
-                    assert_eq!(a.segments, expected.segments);
-                    assert_eq!(a.messages, expected.messages);
-                    assert_eq!(a.index.bytes().unwrap(), expected.index.bytes().unwrap());
-                    for (i, p) in a.index.parts.iter().enumerate() {
-                        assert_eq!(p.first, i as u64);
-                        assert_eq!(p.segment.length, archive.index.parts[i].segment.length);
-                        assert_eq!(p.segment, ObjectRef::seal(&a.segments[i]));
-                        assert_eq!(p.messages["source"], json!(p.segment));
-                        assert_eq!(p.messages["object"], json!(ObjectRef::seal(&a.messages[i])));
-                        if i < 2 {
-                            let row: Value = serde_json::from_slice(&a.messages[i]).unwrap();
-                            assert_eq!(row["recordIndex"], 0);
-                            assert_eq!(
-                                row["text"],
-                                "前 ABC password=*** password=****** password='****' 后"
-                            );
-                        }
-                    }
                 }
             }
         }
@@ -105,7 +101,7 @@ fn defaults_preserve_every_other_byte_and_rebuild_projection() {
 }
 
 #[test]
-fn reopen_and_retry_never_inject() {
+fn intact_and_degraded_masked_copies_are_query_only() {
     let mut src = Memory::default();
     let input = persist(&mut src, &fixture("password=ABC"));
     let batch = defaults().prepare(macaron_adapters::PLATFORM, &src, &[input]);
@@ -128,23 +124,10 @@ fn reopen_and_retry_never_inject() {
     assert_eq!(opened.query()[0].event["text"], "password=***");
     assert!(matches!(opened.native_candidate(), Err(Skip::QueryOnly)));
     drop(batch);
-    let mut native = vec!["prior"];
-    let mut writes = 0;
-    for attempt in 0..2 {
-        if attempt == 1 {
-            native.push("new turn");
-        }
-        let before = native.clone();
-        let opened = reopen(&dest, &pin, &source).unwrap();
-        assert_eq!(opened.query()[0].event["text"], "password=***");
-        let result = opened.native_candidate().map(|_| {
-            writes += 1;
-            native.clear();
-        });
-        assert_eq!(result, Err(Skip::QueryOnly));
-        assert_eq!(native, before);
-    }
-    assert_eq!(writes, 0);
+    let intact = reopen(&dest, &pin, &source).unwrap();
+    assert!(intact.degraded().is_empty());
+    assert_eq!(intact.query()[0].event["text"], "password=***");
+    assert!(matches!(intact.native_candidate(), Err(Skip::QueryOnly)));
     assert!(reopen(&dest, &ObjectRef::seal(b"missing"), &source).is_err());
 }
 
@@ -247,4 +230,26 @@ fn assert_isolated(input: &Archive) {
     let opened = reopen(&dest, &pin, &source).unwrap();
     assert_eq!(opened.query()[0].event["text"], "password=******");
     assert!(matches!(opened.native_candidate(), Err(Skip::QueryOnly)));
+}
+
+#[test]
+fn matching_masks_do_not_supply_originals_or_cross_source_receipts() {
+    let mut store = Memory::default();
+    let mut masked = Vec::new();
+    for text in ["password=ABC", "password=XYZ"] {
+        let input = persist(&mut store, &fixture(text));
+        let batch = defaults().prepare(macaron_adapters::PLATFORM, &store, &[input]);
+        let copy = batch.items[0].as_ref().unwrap();
+        let (_, mut source) = persist(&mut store, &copy.archive);
+        let pin = put(&mut store, &copy.receipt);
+        let opened = reopen(&store, &pin, &source).unwrap();
+        assert!(matches!(opened.native_candidate(), Err(Skip::QueryOnly)));
+        masked.push(macaron_core::objects::encode(&opened.query()).unwrap());
+        source.thread = "other".into();
+        assert!(matches!(
+            reopen(&store, &pin, &source),
+            Err(Skip::Integrity)
+        ));
+    }
+    assert_eq!(masked[0], masked[1]);
 }

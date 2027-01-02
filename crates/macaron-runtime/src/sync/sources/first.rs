@@ -81,7 +81,7 @@ fn settled(
     };
     (platform.files.ensure_file)(&journal).ok()?;
     for c in &d.projects {
-        let scope = c.scope(policy.dataset(), policy.own);
+        let scope = crate::repository::Scope::project(c, policy.dataset(), policy.own);
         for v in &c.versions {
             verification::verify(store, &scope, v)?;
         }
@@ -118,12 +118,12 @@ fn absent_from_prior_versions(
     policy: &Policy,
     first_local: &BTreeSet<String>,
 ) -> Option<bool> {
-    let scope = catalog.scope(policy.dataset(), policy.own);
+    let scope = crate::repository::Scope::project(catalog, policy.dataset(), policy.own);
     for version in catalog.versions.iter().rev().skip(1) {
         let prior = load(store, &scope, version).ok()?;
         if prior.skipped != 0
             || prior
-                .members
+                .members()
                 .iter()
                 .any(|m| first_local.contains(&m.thread))
         {
@@ -352,14 +352,14 @@ impl Sync<'_> {
         if let Some(c) = old {
             let snap = load(
                 &store,
-                &c.scope(policy.dataset(), policy.own),
+                &crate::repository::Scope::project(c, policy.dataset(), policy.own),
                 c.versions.last()?,
             )
             .ok()?;
             if snap.skipped != 0 || snap.project.archived == Some(true) {
                 return Some(pause("incompleteOrArchived"));
             }
-            for m in &snap.members {
+            for m in snap.members() {
                 if !data.threads.iter().any(|h| h.metadata["id"] == m.thread) {
                     missing.insert(m.thread.clone());
                 }
@@ -412,7 +412,7 @@ impl Sync<'_> {
             let current = observed(&data)?;
             let Some(mut entries) = index(&store, &s) else {
                 // Segment verification can fail on a missing blob before sync_images.
-                for m in &s.members {
+                for m in s.members() {
                     if let Some(MediaIndex::V1(grants)) = m.original.as_ref().map(|o| &o.media) {
                         if !grants.is_empty()
                             && crate::redaction::reopen(
@@ -462,11 +462,11 @@ impl Sync<'_> {
                 (&v, &s),
                 &entries,
             );
-            member_count = s.members.len();
+            member_count = s.members().len();
             if let Some(thread) = group.as_ref().and_then(|g| g.thread.as_ref()) {
-                s.members.retain(|m| m.thread == *thread);
+                s.select(thread)?;
                 entries.retain(|(id, _)| id == thread);
-                if s.members.len() != 1 || entries.len() != 1 {
+                if s.members().len() != 1 || entries.len() != 1 {
                     return None;
                 }
             }
@@ -479,7 +479,7 @@ impl Sync<'_> {
                             id,
                             &s.sync_id,
                             &v.snapshot,
-                            s.members.len(),
+                            s.members().len(),
                             counts,
                         );
                     }
@@ -503,7 +503,7 @@ impl Sync<'_> {
                 }
                 let echo = || {
                     let (lv, prior) = published.as_ref()?;
-                    let peer = s.members.iter().find(|m| m.thread == thread)?;
+                    let peer = s.members().iter().find(|m| m.thread == thread)?;
                     let confirmed =
                         increment::read_row(platform, &dir, policy.dataset(), sync, &thread)
                             .is_some_and(|row| {
@@ -515,8 +515,8 @@ impl Sync<'_> {
                 };
 
                 if let Some((lv, ls)) = &published {
-                    if let Some(m) = ls.members.iter().find(|m| m.thread == thread) {
-                        let remote = s.members.iter().find(|m| m.thread == thread)?;
+                    if let Some(m) = ls.members().iter().find(|m| m.thread == thread) {
+                        let remote = s.members().iter().find(|m| m.thread == thread)?;
                         let native = data.threads.iter().find(|h| h.metadata["id"] == thread);
                         // A missing handed marker makes the dependency index uncertain.
                         // Only the native route can validate a ready receipt for that exact operation.
@@ -557,7 +557,7 @@ impl Sync<'_> {
                     }
                 }
                 if let Some(h) = data.threads.iter().find(|h| h.metadata["id"] == thread) {
-                    let peer = s.members.iter().find(|m| m.thread == thread)?;
+                    let peer = s.members().iter().find(|m| m.thread == thread)?;
                     let n = peer.info.turns.as_ref()?.len();
                     let appended = h.turns.len() > n;
                     if let Some(proof) = echo().filter(|p| {
@@ -579,7 +579,7 @@ impl Sync<'_> {
                     // we prepared. Keep the native handoff bound to its original version.
                     if published
                         .as_ref()
-                        .is_some_and(|(_, p)| p.members.iter().any(|m| m.thread == thread))
+                        .is_some_and(|(_, p)| p.members().iter().any(|m| m.thread == thread))
                     {
                         let identity = platform.open(dir.join("identity")).ok()?;
                         let name = baseline(platform, &dir, policy.dataset(), sync, &thread)?;
@@ -608,21 +608,25 @@ impl Sync<'_> {
                                 if data.threads.iter().any(|h| {
                                     h.metadata["id"] == target
                                         && !h.turns.is_empty()
-                                        && s.members.iter().any(|m| {
+                                        && s.members().iter().any(|m| {
                                             m.thread == thread && m.info.archived != h.archived
                                         })
                                 }) {
                                     field_targets.insert(thread.clone(), target.to_owned());
                                 }
-                                let incoming = s.members.iter().find(|m| m.thread == thread)?;
+                                let incoming = s.members().iter().find(|m| m.thread == thread)?;
                                 if confirmed_title(&row, local_snapshot, incoming, &v) {
                                     named.insert(thread.clone(), row.clone());
                                 }
                                 let prev: VersionRef =
                                     serde_json::from_value(row[4][0].clone()).ok()?;
                                 if prev != v && c.versions.contains(&prev) {
-                                    let snap =
-                                        load(&store, &c.scope(policy.dataset(), id), &prev).ok()?;
+                                    let snap = load(
+                                        &store,
+                                        &crate::repository::Scope::project(c, policy.dataset(), id),
+                                        &prev,
+                                    )
+                                    .ok()?;
                                     let previous = handoff_history(
                                         platform,
                                         &store,
@@ -668,7 +672,7 @@ impl Sync<'_> {
             let (tip, local) = published.as_ref()?;
             let remote = &peer.as_ref()?.1;
             let identity = platform.open(dir.join("identity")).ok()?;
-            for m in &local.members {
+            for m in local.members() {
                 let id = &m.thread;
                 if increments.contains_key(id)
                     || !data.threads.iter().any(|h| h.metadata["id"] == *id)
@@ -685,7 +689,7 @@ impl Sync<'_> {
                 if turns.is_empty() || turns.iter().any(|t| t.inherited.is_some()) {
                     return Some(pause("noCommonVersion"));
                 }
-                if remote.members.iter().any(|x| x.thread == *id) {
+                if remote.members().iter().any(|x| x.thread == *id) {
                     let incoming = increment::member_turns(remote, id)?;
                     if !matches_inherited_prefix(
                         tip,
@@ -820,7 +824,7 @@ impl Sync<'_> {
         }
         if receive.is_empty()
             && check.peer.as_ref().is_some_and(|(_, s)| {
-                s.members.iter().any(|m| {
+                s.members().iter().any(|m| {
                     !check.deferred.contains(&m.thread)
                         && !check.returned.contains_key(&m.thread)
                         && !check.increments.contains_key(&m.thread)
@@ -838,7 +842,7 @@ impl Sync<'_> {
         // publish on behalf of multiple peers or choose one as the baseline.
         if let Some(group) = &check.group {
             if receive.is_empty() {
-                if !answers.is_empty() || links.len() != check.peer.as_ref()?.1.members.len() {
+                if !answers.is_empty() || links.len() != check.peer.as_ref()?.1.members().len() {
                     return None;
                 }
                 group.current(platform, &dir)?;
@@ -981,11 +985,11 @@ impl Sync<'_> {
             pending.extend(missing.iter().cloned());
             use fields::PublishedFields;
             let published_members = local
-                .members
+                .members()
                 .iter()
                 .map(|m| Some((m.thread.as_str(), PublishedFields::from_info(&m.info)?)))
                 .collect::<Option<BTreeMap<_, _>>>()?;
-            for m in &check.peer.as_ref()?.1.members {
+            for m in check.peer.as_ref()?.1.members() {
                 let remote = PublishedFields::from_info(&m.info)?;
                 if published_members
                     .get(m.thread.as_str())
@@ -1012,7 +1016,13 @@ impl Sync<'_> {
             r
         } else {
             let started = std::cell::Cell::new(false);
-            let result = selection.sync(&check, || connect(false), answers, &started);
+            let guard = formal::PublicationGuard {
+                pin: &check.pin,
+                images: &check.images,
+                current: &|| check.current(platform, &dir),
+                project: &|client, p| check.project(platform, &dir, client, p).map(|_| ()),
+            };
+            let result = selection.sync(&guard, || connect(false), answers, &started);
             *record = answers.is_empty() || started.get();
             result?
         };
@@ -1172,11 +1182,11 @@ impl Check<'_> {
         let range = catalog
             .versions
             .get(position(&prior)? + 1..position(version)?)?;
-        let scope = catalog.scope(self.policy.dataset(), device);
+        let scope = crate::repository::Scope::project(catalog, self.policy.dataset(), device);
         // The verified tip may itself acknowledge the value we published,
         // even if the native user has already switched it back.
         let mut adopted = peer
-            .members
+            .members()
             .iter()
             .find(|m| m.thread == id)?
             .info
@@ -1184,7 +1194,7 @@ impl Check<'_> {
             == sent;
         for v in range {
             let s = load(&store, &scope, v).ok()?;
-            let entry = s.members.iter().find(|entry| entry.thread == id)?;
+            let entry = s.members().iter().find(|entry| entry.thread == id)?;
             if s.skipped != 0 || s.project.archived == Some(true) {
                 return None;
             }
@@ -1213,7 +1223,7 @@ impl Check<'_> {
             return Some(fields);
         };
         let identity = platform.open(dir.join("identity")).ok()?;
-        for m in &peer.members {
+        for m in peer.members() {
             let id = &m.thread;
             // Pending imports have no common field. Their independent consent
             // is requested only after resolving existing archive changes.
@@ -1254,7 +1264,7 @@ impl Check<'_> {
                             let c = d.projects.iter().find(|c| c.sync_id == sync)?;
                             same_member(platform, &store, c, &row, v, s)?;
                         } else if row[3]
-                            != json!(s.members.iter().find(|m| m.thread == *id)?.business)
+                            != json!(s.members().iter().find(|m| m.thread == *id)?.business)
                         {
                             return None;
                         }

@@ -501,7 +501,61 @@ impl contract::Watch for scan_guard::Guard {
     }
 }
 use contract::Archive;
+use macaron_core::{objects::ObjectRef, storage::local::RecordError, sync::baseline::Baseline};
 impl Archive for Local {
+    fn read_record(&self, name: &str) -> Result<(Reference, Vec<u8>), RecordError> {
+        let head = self.read_ref(name)?;
+        let raw = self.get(&head.object).map_err(|e| match e {
+            Error::Missing => RecordError::Corrupt,
+            other => other.into(),
+        })?;
+        if ObjectRef::seal(&raw).key() != head.object {
+            return Err(RecordError::Corrupt);
+        }
+        Ok((head, raw))
+    }
+    fn commit_record(&mut self, name: &str, expected: Option<u64>, raw: &[u8]) -> Result<u64> {
+        let version = expected
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(Error::Conflict)?;
+        let key = ObjectRef::seal(raw).key();
+        self.put(&key, raw)?;
+        if self.get(&key)? != raw {
+            return Err(Error::Unknown);
+        }
+        self.compare_exchange(name, expected, &key)?;
+        let head = self.read_ref(name).map_err(|_| Error::Unknown)?;
+        if head.version != version
+            || head.object != key
+            || self.get(&key).map_err(|_| Error::Unknown)? != raw
+        {
+            return Err(Error::Unknown);
+        }
+        Ok(version)
+    }
+    fn baseline_bytes(&self, b: &Baseline) -> Result<Vec<u8>, RecordError> {
+        if !b.valid() {
+            return Err(RecordError::Corrupt);
+        }
+        serde_json::to_vec(b).map_err(|_| RecordError::Corrupt)
+    }
+    fn baseline(
+        &self,
+        name: &str,
+        scope: (&str, &str, &str),
+    ) -> Result<Option<(Reference, Baseline)>, RecordError> {
+        let (head, raw) = match self.read_record(name) {
+            Err(RecordError::Storage(Error::Missing)) => return Ok(None),
+            result => result?,
+        };
+        let (dataset, project, thread) = scope;
+        let row: Baseline = serde_json::from_slice(&raw).map_err(|_| RecordError::Corrupt)?;
+        if !row.matches(dataset, project, thread) || self.baseline_bytes(&row)? != raw {
+            return Err(RecordError::Corrupt);
+        }
+        Ok(Some((head, row)))
+    }
     /// Test fault: abandon the next staged write before publication.
     #[doc(hidden)]
     fn interrupt_next_write(&mut self) {
@@ -624,7 +678,7 @@ impl Archive for Local {
         let (_dir, _pin) = self.writer()?;
         for (path, seal) in std::mem::take(&mut self.pending_markers) {
             let Some(expected) = seal else { continue };
-            if crate::objects::ObjectRef::seal(&self.load(&path)?) != expected {
+            if expected.verify(&self.load(&path)?).is_err() {
                 return Err(Error::Conflict);
             }
             fs::remove_file(path).map_err(failure)?;

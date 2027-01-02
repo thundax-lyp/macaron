@@ -42,6 +42,15 @@ impl Preview {
         &self.resources
     }
 
+    pub(crate) fn inventory(&self) -> impl Fn(&crate::media_restore::Expected) -> bool + '_ {
+        let slots: HashSet<_> = self
+            .resources
+            .iter()
+            .flat_map(|r| r.owners.iter().map(|p| (p, &r.blob)))
+            .collect();
+        move |e| slots.contains(&(&e.position, &e.blob))
+    }
+
     /// Includes denied local paths and unsupported remote dependencies.
     pub fn gaps(&self) -> &[(Position, Gap)] {
         &self.gaps
@@ -94,10 +103,10 @@ pub(crate) fn with_uploads(
         let mut scratch = Memory::default();
         let report = media::collect(platform, history, uploads, &mut scratch)?;
         out.gaps.extend(report.gaps);
-        let mut grants = report.grants.iter();
-        for record in &report.records {
-            for slot in 0..record.assets.len() {
-                let grant = grants.next().ok_or(Gap::Denied)?;
+        for (record, group) in crate::objects::Record::with_grants(&report.records, &report.grants)
+            .ok_or(Gap::Denied)?
+        {
+            for (slot, grant) in group.iter().enumerate() {
                 let expected = grant.expected();
                 let owner = expected.position.clone();
                 if let Err(gap) = media::read(platform, &scratch, record, slot, grant) {
@@ -107,7 +116,7 @@ pub(crate) fn with_uploads(
                 if expected.missing {
                     out.missing.push(owner.clone());
                 }
-                let index = indices.entry(expected.blob.sha256).or_insert_with(|| {
+                let index = indices.entry(expected.blob.clone()).or_insert_with(|| {
                     out.resources.push(Resource {
                         blob: expected.blob.clone(),
                         owners: Vec::new(),
@@ -117,9 +126,39 @@ pub(crate) fn with_uploads(
                 out.resources[*index].owners.push(owner);
             }
         }
-        if grants.next().is_some() {
-            return Err(Gap::Denied);
-        }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+#[test]
+fn captured_slot_requires_position_length_and_digest() {
+    let mut expected = crate::media_restore::Expected {
+        position: Position {
+            thread: "t".into(),
+            turn: "turn".into(),
+            item: "item".into(),
+            pointer: "/result".into(),
+            source_key: None,
+            kind: crate::assets::Kind::Generated,
+        },
+        blob: ObjectRef::seal(b"abc"),
+        missing: false,
+    };
+    let preview = Preview {
+        resources: vec![Resource {
+            blob: expected.blob.clone(),
+            owners: vec![expected.position.clone()],
+        }],
+        ..Default::default()
+    };
+    let captured = preview.inventory();
+    assert!(captured(&expected));
+    expected.blob.length += 1;
+    assert!(!captured(&expected));
+    expected.blob = ObjectRef::seal(b"xyz");
+    assert!(!captured(&expected));
+    expected.blob = ObjectRef::seal(b"abc");
+    expected.position.thread = "other".into();
+    assert!(!captured(&expected));
 }

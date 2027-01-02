@@ -146,10 +146,10 @@ impl Update<'_, '_> {
             let old = published
                 .as_ref()?
                 .1
-                .members
+                .members()
                 .iter()
                 .find(|m| m.thread == *id)?;
-            let remote = peer.members.iter().find(|m| m.thread == *id)?;
+            let remote = peer.members().iter().find(|m| m.thread == *id)?;
             let projected = data.threads.iter().find(|h| h.metadata["id"] == *id)?;
             let local = if plan.active == *id {
                 plan.name.clone()

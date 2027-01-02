@@ -3,53 +3,14 @@
 use super::*;
 use crate::storage::Reference;
 
-pub(crate) type PendingMoves =
-    std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
-pub(crate) const DEFAULT: &str = "default";
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Directory {
-    #[serde(skip)]
-    pub owners: std::collections::BTreeMap<String, String>,
-    #[serde(skip)]
-    pub unknown_owner: bool,
-    pub projects: Vec<Catalog>,
-    pub source_tag: Option<[u8; 32]>,
-    // Failed first attempts are never published versions. Retain only keyed
-    // thread identifiers and the source projects still needed for move checks.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub pending_moves: PendingMoves,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_snapshot: Option<Uuid>,
-    // Journal representatives. A legacy generation changed one project.
-    pub receipts: Vec<VersionRef>,
-    pub batches: Vec<Batch>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Batch {
-    pub id: String,
-    pub selection: Vec<String>,
-    pub dynamic: bool,
-    pub action: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub move_sync: bool,
-    pub changed: Vec<VersionRef>,
-    pub covered: std::collections::BTreeMap<String, String>,
-    pub partial: bool,
-    // Preserve legacy receipt digests. Old partial batches lack an exact count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skipped: Option<usize>,
-}
-
-impl Catalog {
-    pub(crate) fn scope<'a>(&'a self, dataset: &'a str, device: Uuid) -> Scope<'a> {
+pub(crate) use macaron_core::snapshot::directory::{Batch, Directory, PendingMoves, DEFAULT};
+impl Scope<'_> {
+    pub(crate) fn project<'a>(catalog: &'a Catalog, dataset: &'a str, device: Uuid) -> Scope<'a> {
         Scope {
             dataset,
             device,
-            sync_id: &self.sync_id,
-            native_project: &self.native_project,
+            sync_id: &catalog.sync_id,
+            native_project: &catalog.native_project,
             threads: &[],
         }
     }
@@ -61,7 +22,7 @@ pub(crate) fn read(
     device: Uuid,
     head: &Reference,
 ) -> Result<Directory> {
-    checked_directory(store, dataset, device, head, false, |_| {})
+    checked_directory(store, dataset, device, head, Check::Strict, |_| {})
 }
 
 /// Preview only: keep validating the sealed directory, batches, IDs and
@@ -73,7 +34,7 @@ pub(crate) fn preview(
     device: Uuid,
     head: &Reference,
 ) -> Result<Directory> {
-    checked_directory(store, dataset, device, head, true, |_| {})
+    checked_directory(store, dataset, device, head, Check::Preview, |_| {})
 }
 pub(crate) type CheckedProject = (Catalog, Option<Snapshot>);
 // Verify never grants reads or builds an ownership map for writes. Check
@@ -114,7 +75,9 @@ pub(crate) fn read_projects(
     head: &Reference,
 ) -> Result<Vec<CheckedProject>> {
     let mut tips = Vec::new();
-    let d = checked_directory(store, dataset, device, head, false, |s| tips.push(s))?;
+    let d = checked_directory(store, dataset, device, head, Check::Strict, |s| {
+        tips.push(s)
+    })?;
     let mut tips = tips.into_iter();
     Ok(d.projects.into_iter().map(|c| (c, tips.next())).collect())
 }
@@ -130,7 +93,7 @@ pub(crate) fn read_prior(
     head: &Reference,
 ) -> Result<Prior> {
     let mut tips = std::collections::BTreeMap::new();
-    let directory = checked_directory(store, dataset, device, head, false, |s| {
+    let directory = checked_directory(store, dataset, device, head, Check::Strict, |s| {
         tips.insert(s.snapshot.clone(), s);
     })?;
     Ok(Prior {
@@ -152,7 +115,7 @@ fn checked_directory(
     dataset: &str,
     device: Uuid,
     head: &Reference,
-    preview: bool,
+    check: Check<'_>,
     verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
     check_bytes(
@@ -161,11 +124,7 @@ fn checked_directory(
         device,
         head,
         &directory_bytes(store, head)?,
-        if preview {
-            Check::Preview
-        } else {
-            Check::Strict
-        },
+        check,
         verified,
     )
 }
@@ -186,169 +145,71 @@ fn check_bytes(
     mut verified: impl FnMut(Snapshot),
 ) -> Result<Directory> {
     let preview = !matches!(check, Check::Strict);
-    if head.version == 0 {
-        return Err(Error::Invalid);
-    }
     let mut d = if let Ok(c) = decode::<Catalog>(raw) {
         Directory {
-            owners: Default::default(),
-            unknown_owner: false,
             receipts: c.versions.clone(),
-            source_tag: None,
-            pending_moves: Default::default(),
-            retry_snapshot: None,
             projects: vec![c],
-            batches: vec![],
+            ..Directory::default()
         }
     } else {
         decode::<Directory>(raw).map_err(|_| Error::Invalid)?
     };
-    if d.source_tag.is_some() == d.batches.is_empty()
-        || d.projects.is_empty()
-        || d.retry_snapshot.is_some_and(|id| {
-            d.batches.is_empty()
-                || d.projects[0]
-                    .versions
-                    .first()
-                    .is_none_or(|v| v.snapshot != id.to_string())
-        })
-        || (d.batches.is_empty() && d.projects.len() != 1)
-    {
-        return Err(Error::Invalid);
-    }
-    let mut projects = HashSet::new();
-    let mut natives = HashSet::new();
-    let mut ids = std::collections::HashMap::new();
-
+    let mut owners = std::collections::BTreeMap::new();
+    let mut unknown = false;
+    let pairs = d
+        .history(dataset, device, head.version)
+        .ok_or(Error::Invalid)?;
     for c in &d.projects {
         if c.format != FORMAT
             || !clean(&c.sync_id)
             || !clean(&c.native_project)
             || (c.sync_id == DEFAULT) != (c.native_project == crate::capture::UNASSIGNED)
-            || !projects.insert(&c.sync_id)
-            || !natives.insert(&c.native_project)
         {
             return Err(Error::Invalid);
         }
-        for v in &c.versions {
-            if v.dataset != dataset
-                || v.device != device.to_string()
-                || Uuid::parse_str(&v.snapshot).is_err()
-                || ids.insert(&v.snapshot, v).is_some()
-            {
-                return Err(Error::Invalid);
-            }
-        }
         if preview || !d.batches.is_empty() {
             let latest = c.versions.last().ok_or(Error::Invalid)?;
-            let snapshot = match load(store, &c.scope(dataset, device), latest) {
+            let snapshot = match load(store, &Scope::project(c, dataset, device), latest) {
                 Err(_) if preview => {
-                    d.unknown_owner = true;
+                    unknown = true;
                     continue;
                 }
                 result => result?,
             };
-            if snapshot.members.iter().any(|m| {
-                d.owners
-                    .insert(m.thread.clone(), c.sync_id.clone())
-                    .is_some()
-            }) {
+            if snapshot
+                .members()
+                .iter()
+                .any(|m| owners.insert(m.thread.clone(), c.sync_id.clone()).is_some())
+            {
                 return Err(Error::Invalid);
             }
             verified(snapshot);
         }
     }
-    if d.receipts.len() as u64 != head.version || d.batches.len() > d.receipts.len() {
-        return Err(Error::Invalid);
-    }
-    let (legacy, batches) = d.receipts.split_at(d.receipts.len() - d.batches.len());
-    if !d.projects[0].versions.starts_with(legacy) {
-        return Err(Error::Invalid);
-    }
-    let mut heads = std::collections::HashMap::new();
-    if !legacy.is_empty() {
-        heads.insert(d.projects[0].sync_id.as_str(), legacy.len());
-    }
-    for v in legacy {
-        if ids.remove(&v.snapshot) != Some(v) {
-            return Err(Error::Invalid);
-        }
-    }
-    for (b, v) in d.batches.iter().zip(batches) {
-        let mut advanced = HashSet::new();
-        for changed in &b.changed {
-            let c = d
-                .projects
-                .iter()
-                .find(|c| {
-                    c.versions.get(*heads.get(c.sync_id.as_str()).unwrap_or(&0)) == Some(changed)
-                })
+    // Verify checks adjacency and the actual publishing receipt without opening a reused rendition.
+    if !matches!(check, Check::Verify(_)) {
+        for (c, want, tip, other) in pairs {
+            let scope = Scope::project(c, dataset, device);
+            let tip = load(store, &scope, tip)?;
+            let other = load(store, &scope, other)?;
+            tip.companion(want, || Ok::<_, Error>(other))?
                 .ok_or(Error::Invalid)?;
-            if !advanced.insert(&c.sync_id) || b.covered.get(&c.sync_id) != Some(&changed.snapshot)
-            {
-                return Err(Error::Invalid);
-            }
-            *heads.entry(c.sync_id.as_str()).or_default() += 1;
         }
-        for (id, snapshot) in &b.covered {
-            let n = heads.get(id.as_str()).ok_or(Error::Invalid)?;
-            let c = d
-                .projects
-                .iter()
-                .find(|c| c.sync_id == *id)
-                .ok_or(Error::Invalid)?;
-            if !b.selection.contains(id) {
-                return Err(Error::Invalid);
-            }
-            if c.versions[n - 1].snapshot != *snapshot {
-                // An unchanged project may pin the adjacent representation of
-                // this exact business revision, never an older revision.
-                let want = match b.action.as_str() {
-                    "original" => Publication::Original,
-                    "mask" => Publication::Mask,
-                    _ => return Err(Error::Invalid),
-                };
-                if *n < 2 || c.versions[n - 2].snapshot != *snapshot {
-                    return Err(Error::Invalid);
-                }
-                // Reuse never publishes a version. Verify checks the sealed
-                // adjacency above, the actual publishing batch below and
-                // current ownership independently of this later reuse.
-                if matches!(check, Check::Verify(_)) {
-                    continue;
-                }
-                let scope = c.scope(dataset, device);
-                let tip = load(store, &scope, &c.versions[n - 1])?;
-                let other = load(store, &scope, &c.versions[n - 2])?;
-                if tip.publication.is_none()
-                    || tip.publication == Some(want)
-                    || !pair_matches(&tip, &other, want)
-                {
-                    return Err(Error::Invalid);
-                }
-            }
-        }
-        // Every embedded receipt and its position remain mandatory. Only
-        // the publishing batch supplies an external proof for this version.
+    }
+    for (b, v) in d.batches.iter().rev().zip(d.receipts.iter().rev()).rev() {
         let require_object = match check {
             Check::Verify(id) => b.changed.iter().any(|v| v.snapshot == id),
             _ => true,
         };
-        if b.skipped.is_some_and(|n| !b.partial || n == 0)
-            || b.id != v.snapshot
-            || b.changed.is_empty()
-            || ObjectRef::seal(&bytes(b)?) != v.manifest
-            || (require_object && store.get(&v.manifest.key())? != bytes(b)?)
-            || v.dataset != dataset
-            || v.device != device.to_string()
-            || b.changed.iter().any(|p| ids.remove(&p.snapshot) != Some(p))
+        let raw = bytes(b)?;
+        if v.manifest.verify(&raw).is_err()
+            || (require_object && store.get(&v.manifest.key())? != raw)
         {
             return Err(Error::Invalid);
         }
     }
-    if !ids.is_empty() {
-        return Err(Error::Invalid);
-    }
+    d.owners = owners;
+    d.unknown_owner = unknown;
     Ok(d)
 }
 

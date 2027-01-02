@@ -1,67 +1,10 @@
 use macaron_core::{
-    lineage::*,
-    objects::{self, ObjectRef, Record},
-    segments::{self, Source},
-    storage::{Memory, ObjectStore},
+    lineage::{compare, extension, CandidateHistory, Decision, VerifiedHistory},
+    objects::{AssetRef, ObjectRef, Record},
+    session::{ThreadInfo, TurnInfo},
 };
 use serde_json::json;
 
-fn put(store: &mut Memory, bytes: &[u8]) -> ObjectRef {
-    let root = ObjectRef::seal(bytes);
-    store.put(&root.key(), bytes).unwrap();
-    root
-}
-fn save(store: &mut Memory, id: &str, events: &str) -> Pin {
-    let source = Source {
-        thread: "thread".into(),
-        snapshot: id.into(),
-        revision: id.into(),
-    };
-    let mut records = events
-        .chars()
-        .map(|c| Record {
-            event: json!({"nested":[{"item":c}]}),
-            assets: vec![],
-        })
-        .collect::<Vec<_>>();
-    if id == "asset" {
-        records[0].assets.push(objects::AssetRef {
-            location: "/image".into(),
-            blob: put(store, b"resource"),
-        });
-    }
-    let archive = segments::encode(
-        source.clone(),
-        &records,
-        if id == "local" { 1 } else { 4096 },
-    )
-    .unwrap();
-    for bytes in archive.segments {
-        put(store, &bytes);
-    }
-    let root = put(store, &archive.index.bytes().unwrap());
-    Pin { source, root }
-}
-fn sample(local: &str, remote: &str) -> (Memory, Comparison) {
-    let mut s = Memory::default();
-    let base = save(&mut s, "base", "ab");
-    s.compare_exchange("coord", None, &base.root.key()).unwrap();
-    let mut head = |id, data| Head {
-        base: base.clone(),
-        view: save(&mut s, id, data),
-        basis: Basis::Original,
-    };
-    let local = head("local", local);
-    let remote = head("remote", remote);
-    (
-        s,
-        Comparison {
-            base,
-            local,
-            remote,
-        },
-    )
-}
 #[test]
 fn relations() {
     use Decision::*;
@@ -74,115 +17,164 @@ fn relations() {
         ("abc", "abc", SameContinuation),
         ("abcd", "abce", KeepLocalAndRemoteSide),
     ] {
-        let (s, c) = sample(l, r);
-        check(&s, &c, Ok(expected));
+        assert_eq!(
+            compare(2, l.as_bytes(), r.as_bytes(), |a, b| Some(a == b)),
+            Some(expected)
+        );
     }
 }
 
-fn check(s: &Memory, c: &Comparison, expected: Result<Decision, Pause>) {
-    let coord = s.read_ref("coord").unwrap();
-    let count = s.object_count().unwrap();
-    let reopen = || {
-        [&c.base, &c.local.view, &c.remote.view].map(|p| {
-            let bytes = s.get(&p.root.key()).unwrap();
-            assert!(ObjectRef::seal(&bytes) == p.root);
-            let h = segments::read(s, &p.root, &p.source).unwrap();
-            objects::encode(&h.records).unwrap()
-        })
+fn sample() -> (ThreadInfo, Vec<Record>) {
+    let turn = TurnInfo {
+        id: "t".into(),
+        status: "completed".into(),
+        inherited: None,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
     };
-    let before = reopen();
-    for _ in 0..2 {
-        assert_eq!(decide(s, c), expected);
-        assert!(before == reopen());
-        assert_eq!(s.object_count().unwrap(), count);
-        assert_eq!(s.read_ref("coord").unwrap(), coord);
-    }
+    let info = ThreadInfo {
+        archived: Some(false),
+        title: None,
+        name: None,
+        turns: Some(vec![turn]),
+    };
+    let records = ["userMessage", "agentMessage"].map(|kind| Record {
+        event: json!({"turnId":"t","item":{"type":kind,"text":"a"}}),
+        assets: vec![],
+    });
+    (info, records.into())
 }
+
+#[test]
+fn appending_requires_matching_turn_and_record_prefixes() {
+    let (info, records) = sample();
+    let old = info.turns.unwrap();
+    let base: Vec<_> = records.into_iter().map(|r| r.event).collect();
+    let mut next = [old[0].clone(), old[0].clone()];
+    next[1].id = "new".into();
+    let mut valid = base.clone();
+    valid.extend(base.iter().cloned().map(|mut e| {
+        e["turnId"] = json!("new");
+        e
+    }));
+    assert_eq!(extension(&old, &next, &base, &valid), Some(true));
+    assert_eq!(extension(&old, &next, &base, &base), None);
+    assert_eq!(extension(&old, &old, &base, &valid), None);
+    next[0].status = "interrupted".into();
+    assert_eq!(extension(&old, &next, &base, &valid), None);
+    next[0] = old[0].clone();
+    valid[0]["item"]["text"] = json!("rewrite");
+    assert_eq!(extension(&old, &next, &base, &valid), None);
+}
+
 #[test]
 fn rewritten_or_truncated() {
-    for data in ["ax", "ba", "a", "axc"] {
-        let (s, c) = sample("abc", data);
-        check(&s, &c, Err(Pause::ChangedPrefix(Side::Remote)));
+    let (info, records) = sample();
+    let turns = info.turns.unwrap();
+    let base: Vec<_> = records.into_iter().map(|r| r.event).collect();
+    let mut edited = base.clone();
+    edited[0]["item"]["text"] = json!("b");
+    for changed in [
+        edited.clone(),
+        base.iter().rev().cloned().collect(),
+        base[..1].to_vec(),
+        [edited, base.clone()].concat(),
+    ] {
+        assert_eq!(extension(&turns, &turns, &base, &changed), None);
+        assert_eq!(
+            compare(base.len(), &base, &changed, |a, b| Some(a == b)),
+            None
+        );
     }
-    let (mut s, mut c) = sample("ab", "ab");
-    c.local.view = save(&mut s, "asset", "ab");
-    check(&s, &c, Err(Pause::ChangedPrefix(Side::Local)));
-}
-#[test]
-fn provenance() {
-    let (s, mut c) = sample("ab", "abc");
-    c.remote.base = c.local.view.clone();
-    check(&s, &c, Err(Pause::BaseMismatch(Side::Remote)));
-    c.remote.base = c.base.clone();
-    c.remote.view.source.thread = "other".into();
-    assert_eq!(decide(&s, &c), Err(Pause::WrongThread(Side::Remote)));
-    c.remote.view.source = c.local.view.source.clone();
-    assert_eq!(
-        decide(&s, &c),
-        Err(Pause::Unreadable(Side::Remote, segments::Fault::Index))
-    );
-}
-#[test]
-fn identical_mask_is_never_original_evidence() {
-    let (mut s, mut c) = sample("abx", "aby");
-    check(&s, &c, Ok(Decision::KeepLocalAndRemoteSide));
-    for h in [&mut c.local, &mut c.remote] {
-        h.view = save(&mut s, &h.view.source.snapshot, "ab*");
-        h.basis = Basis::Masked;
-    }
-    check(&s, &c, Err(Pause::Masked(Side::Local)));
-    c.local.basis = Basis::Missing;
-    check(&s, &c, Err(Pause::MissingBasis(Side::Local)));
-}
-#[test]
-fn receipt_binds_both_archives() {
-    let (mut s, mut c) = sample("ab", "xyz");
-    let view = c.remote.view.clone();
-    let original = save(&mut s, "remote", "abc");
-    let receipt = |view, original| Basis::Converted(Box::new(Receipt { view, original }));
-    c.remote.basis = receipt(view.clone(), original.clone());
-    check(&s, &c, Ok(Decision::ExtendLocal { from: 2 }));
-    c.remote.basis = receipt(original.clone(), original);
-    check(&s, &c, Err(Pause::InvalidReceipt(Side::Remote)));
-    c.remote.basis = receipt(view.clone(), c.local.view.clone());
-    check(&s, &c, Err(Pause::InvalidReceipt(Side::Remote)));
-    c.remote.basis = receipt(view.clone(), save(&mut s, "remote", "ab"));
-    check(&s, &c, Err(Pause::InvalidReceipt(Side::Remote)));
-    let mut absent = view.clone();
-    absent.root = ObjectRef::seal(b"missing");
-    c.remote.basis = receipt(view, absent);
-    check(
-        &s,
-        &c,
-        Err(Pause::Unreadable(Side::Remote, segments::Fault::Index)),
-    );
-    c.remote.basis = Basis::Missing;
-    check(&s, &c, Err(Pause::MissingBasis(Side::Remote)));
 }
 
 #[test]
-fn same_revision_cannot_name_different_histories() {
-    let (mut s, mut c) = sample("abc", "abd");
-    c.remote.view = save(&mut s, "local", "abd");
-    check(&s, &c, Err(Pause::ConflictingRevision));
-    c.remote.view = save(&mut s, "base", "abc");
-    check(&s, &c, Err(Pause::ConflictingRevision));
+fn unknown_evidence_cannot_create_a_side_or_extend_a_prefix() {
+    for base in [0, 1, 2] {
+        assert_eq!(
+            compare(base, b"abc", b"abd", |a, b| (a == b).then_some(true)),
+            None
+        );
+    }
+}
+
+#[test]
+fn equal_visible_prefix_with_changed_asset_cannot_authorize_a_choice() {
+    let (mut info, mut records) = sample();
+    let turns = info.turns.as_mut().unwrap();
+    let mut tail = turns[0].clone();
+    tail.id = "next".into();
+    turns.push(tail);
+    for mut record in sample().1 {
+        record.event["turnId"] = json!("next");
+        records.push(record);
+    }
+    let history = |records: &[Record]| CandidateHistory::from_original(&info, records).unwrap();
+    let original = history(&records);
+    records[3].event["item"]["text"] = json!("fork");
+    let fork = history(&records);
+    assert_eq!(
+        CandidateHistory::competing(&[original, fork]),
+        Some(vec![0, 1])
+    );
+    let fork = history(&records);
+    records[3].event["item"]["text"] = json!("a");
+    records[0].assets.push(AssetRef {
+        location: "/image".into(),
+        blob: ObjectRef::seal(b"image"),
+    });
+    assert!(CandidateHistory::competing(&[history(&records), fork]).is_none());
+}
+
+#[test]
+fn media_requires_a_complete_rendition() {
+    let (info, mut records) = sample();
+    records[0].assets.push(AssetRef {
+        location: "/image".into(),
+        blob: ObjectRef::seal(b"image"),
+    });
+    assert!(VerifiedHistory::from_records(info.clone(), &records, || None).is_none());
+    assert!(
+        VerifiedHistory::from_records(info, &records, || Some((vec![], Default::default())))
+            .is_none()
+    );
 }
 
 #[test]
 fn lost_base_cannot_be_inferred_from_agreeing_heads() {
-    let (s, mut c) = sample("abc", "abc");
-    let coord = s.read_ref("coord").unwrap();
-    let saved = c.base;
-    c.base = saved.clone();
-    c.base.root = ObjectRef::seal(b"absent");
-    for _ in 0..2 {
-        assert_eq!(
-            decide(&s, &c),
-            Err(Pause::Unreadable(Side::Base, segments::Fault::Index))
-        );
-        assert_eq!(s.read_ref("coord").unwrap(), coord);
-        let h = segments::read(&s, &saved.root, &saved.source).unwrap();
-        assert_eq!(h.records.len(), 2);
+    let (info, records) = sample();
+    let turns = info.turns.unwrap();
+    let events: Vec<_> = records.into_iter().map(|r| r.event).collect();
+    assert_eq!(
+        compare(0, &events, &events, |a, b| Some(a == b)),
+        Some(Decision::SameContinuation)
+    );
+    assert_eq!(extension(&[], &turns, &[], &events), None);
+    assert_eq!(extension(&turns, &turns, &[], &events), None);
+}
+
+#[test]
+fn echo_requires_one_origin_for_every_turn() {
+    use macaron_core::objects::VersionRef;
+    let versions = [VersionRef {
+        dataset: "d".into(),
+        device: "a".into(),
+        snapshot: "s".into(),
+        manifest: ObjectRef::seal(b"s"),
+    }];
+    let (mut info, _) = sample();
+    let turns = info.turns.as_mut().unwrap();
+    let mut next = turns[0].clone();
+    next.id = "next".into();
+    turns.push(next);
+    for t in turns {
+        t.inherited = Some(t.origin(&versions[0], "thread"));
     }
+    let echo = |info| VerifiedHistory::echo_origin("thread", info, &versions);
+    let (_, clean) = echo(info.clone()).unwrap();
+    assert!(clean.turns.unwrap().iter().all(|t| t.inherited.is_none()));
+    let second = &mut info.turns.as_mut().unwrap()[1];
+    second.inherited.as_mut().unwrap().snapshot = "other".into();
+    assert!(echo(info).is_none());
 }

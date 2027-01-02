@@ -56,7 +56,7 @@ pub(super) fn observe_members<T: Native>(
         if seen.masked {
             return Some(State::Query);
         }
-        let peer = remote.members.iter().find(|m| m.thread == id)?;
+        let peer = remote.members().iter().find(|m| m.thread == id)?;
         verified_history(platform, store, remote, id, None)?;
         let (catalog, (v, prior)) = local?;
         let linked = deps.check(&v.dataset, id)?;
@@ -66,7 +66,7 @@ pub(super) fn observe_members<T: Native>(
             return Some(State::Unverified);
         }
         let row = increment::read_row(platform, dir, &v.dataset, &catalog.sync_id, id)?;
-        let member = prior.members.iter().find(|m| m.thread == id)?;
+        let member = prior.members().iter().find(|m| m.thread == id)?;
         if row[2] != json!(v) {
             same_member(platform, store, catalog, &row, v, prior)?;
         } else if row[3] != json!(member.business) {

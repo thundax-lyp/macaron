@@ -206,3 +206,38 @@ fn present_empty_attachment_is_intact() {
     let version = sample(&mut store, "empty");
     assert!(validate(&store, &version).issues.is_empty());
 }
+
+#[test]
+fn grants_follow_record_boundaries_and_require_exact_coverage() {
+    let records = [1, 0, 2].map(|count| Record {
+        event: json!({}),
+        assets: (0..count)
+            .map(|slot| AssetRef {
+                location: slot.to_string(),
+                blob: ObjectRef::seal(b"same"),
+            })
+            .collect(),
+    });
+    let grants = [1, 2, 3, 4];
+    assert!(Record::with_grants(&records, &grants[..2]).is_none());
+    assert!(Record::with_grants(&records, &grants).is_none());
+    let groups = Record::with_grants(&records, &grants[..3]).unwrap();
+    assert_eq!(
+        groups.map(|(_, g)| g).collect::<Vec<_>>(),
+        [&[1][..], &[], &[2, 3]]
+    );
+}
+
+#[test]
+fn projection_rejects_a_foreign_thread_and_preserves_native_fields() {
+    let mut event = json!({"threadId":"source","item":{"threadId":"nested"}});
+    assert!(Record::retarget(&mut event, "other", Some("target")).is_none());
+    Record::retarget(&mut event, "source", Some("target")).unwrap();
+    assert_eq!(
+        event,
+        json!({"threadId":"target","item":{"threadId":"nested"}})
+    );
+    let mut absent = json!({"item":{}});
+    Record::retarget(&mut absent, "source", Some("target")).unwrap();
+    assert_eq!(absent, json!({"item":{}}));
+}

@@ -1,31 +1,6 @@
 use super::*;
 
 impl Check<'_> {
-    pub(crate) fn existing_image(
-        &self,
-        p: &crate::assets::Position,
-        path: &str,
-    ) -> Option<&ObjectRef> {
-        let (name, blob) = self.images.get(p)?;
-        (name == path).then_some(blob)
-    }
-    pub(crate) fn read_image(
-        &self,
-        platform: Platform,
-        dir: &Path,
-        blob: &ObjectRef,
-        limit: usize,
-    ) -> Option<Vec<u8>> {
-        if blob.length > limit as u64 {
-            return None;
-        }
-        // Selected::read has just checked the live binding and source tip.
-        let bytes = platform
-            .repository(self.policy.root()?, dir)?
-            .get(&blob.key())
-            .ok()?;
-        (ObjectRef::seal(&bytes) == *blob).then_some(bytes)
-    }
     pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
         if let Some(group) = &self.group {
             group.current(platform, dir)?;
@@ -119,7 +94,7 @@ impl Check<'_> {
             }
         }
         if let Some((v, s)) = &self.peer {
-            for m in &s.members {
+            for m in s.members() {
                 if self.returned.contains_key(&m.thread) || self.deferred.contains(&m.thread) {
                     continue;
                 }

@@ -4,18 +4,24 @@ pub mod capture;
 pub mod contracts;
 pub mod credential;
 pub mod identity;
+pub mod project;
 pub mod provider;
 pub mod storage;
 pub mod snapshot {
+    pub mod directory;
+    pub mod model;
     pub mod objects;
     pub mod portable;
     pub mod segments;
     pub mod versions;
 }
 pub mod sync {
+    pub mod baseline;
+    pub mod coordination;
     pub mod fields;
     pub mod lineage;
     pub mod preferences;
+    pub mod sources;
 }
 pub mod protection {
     pub mod comparison;

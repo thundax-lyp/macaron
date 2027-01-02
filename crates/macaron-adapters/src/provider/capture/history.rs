@@ -127,10 +127,7 @@ impl<T: Transport> Client<T> {
                 for turn in data {
                     if turn.get("itemsView").is_some_and(|v| v != "full")
                         || !turn["metadata"]["nextCursor"].is_null()
-                        || !matches!(
-                            turn["status"].as_str(),
-                            Some("completed" | "failed" | "interrupted")
-                        )
+                        || terminal_status(turn).is_none()
                     {
                         return Err(Gap::PartialView);
                     }

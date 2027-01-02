@@ -171,10 +171,10 @@ impl Restore<'_> {
         let local = directory::read(&store, scope.dataset, scope.device, &head).ok()?;
         let mut latest = None;
         for c in &local.projects {
-            let project = c.scope(scope.dataset, scope.device);
+            let project = crate::repository::Scope::project(c, scope.dataset, scope.device);
             for v in c.versions.iter().rev() {
                 let snap = load(&store, &project, v).ok()?;
-                if snap.members.iter().any(|m| m.thread == thread) {
+                if snap.members().iter().any(|m| m.thread == thread) {
                     if c.sync_id != sync
                         || c.native_project != p.project
                         || Some(v) != c.versions.last()

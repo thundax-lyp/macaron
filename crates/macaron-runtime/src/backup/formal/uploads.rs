@@ -4,7 +4,7 @@ use macaron_core::storage::local::Platform;
 
 // A current path grant is necessary even when an authenticated copy exists.
 // Match the archived occurrence before inspecting the live path.
-pub(super) type Index = std::collections::HashMap<Position, (String, ObjectRef)>;
+pub(crate) use macaron_core::assets::ReusedImages as Index;
 pub(super) fn archive_index(
     platform: Platform,
     store: &Local,
@@ -15,20 +15,11 @@ pub(super) fn archive_index(
         return None;
     }
     let mut index = Index::new();
-    for m in &snapshot.members {
-        let copy =
-            crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &snapshot.snapshot))
-                .ok()?;
-        let records = copy.native_candidate().ok()?;
-        let grants = match m.original.as_ref()?.verified_media(records)? {
-            MediaIndex::Absent if records.iter().all(|r| r.assets.is_empty()) => continue,
-            MediaIndex::V1(g) => g,
-            _ => return None,
-        };
-        let mut grants = grants.iter();
-        for record in records {
-            for slot in 0..record.assets.len() {
-                let grant = &grants.next()?.0;
+    for m in snapshot.members() {
+        let (copy, media) = verification::original(store, &snapshot.snapshot, m)?;
+        let records = copy.query();
+        for (record, group) in crate::objects::Record::with_grants(records, media.grants())? {
+            for (slot, media::ArchivedGrant(grant)) in group.iter().enumerate() {
                 let e = grant.expected();
                 if e.missing || e.position.thread != m.thread {
                     return None;
@@ -48,9 +39,6 @@ pub(super) fn archive_index(
                 }
             }
         }
-        if grants.next().is_some() {
-            return None;
-        }
     }
     paths
         .iter()
@@ -60,7 +48,7 @@ pub(super) fn archive_index(
 
 pub(super) struct Selected<'a, T> {
     pub platform: Platform,
-    pub sync: Option<(&'a Check<'a>, &'a Path)>,
+    pub sync: Option<(&'a Index, &'a Path, &'a Path)>,
     pub histories: &'a [History],
     pub archived: Option<&'a Index>,
     pub paths: &'a [&'a str],
@@ -70,6 +58,10 @@ pub(super) struct Selected<'a, T> {
 }
 
 impl<T: Native> Selected<'_, T> {
+    fn existing(&self, p: &Position, path: &str) -> Option<&ObjectRef> {
+        let (name, blob) = self.sync?.0.get(p)?;
+        (name == path).then_some(blob)
+    }
     // prepend replaces every verified real image with inline bytes. Only a
     // verified absent slot remains localImage in its trusted prefix. Native
     // turns cannot opt in: extend removes the reserved field before joining.
@@ -123,8 +115,7 @@ impl<T: Native> Selected<'_, T> {
 }
 impl<T: Native> Uploads for Selected<'_, T> {
     fn authorized(&self, p: &Position, path: &str) -> bool {
-        self.sync
-            .is_some_and(|(check, _)| check.existing_image(p, path).is_some())
+        self.existing(p, path).is_some()
             || self.inherited_missing(p)
             || self.stamp(p, path).is_some()
     }
@@ -135,13 +126,14 @@ impl<T: Native> Uploads for Selected<'_, T> {
         limit: usize,
     ) -> std::result::Result<Vec<u8>, ReadFailure> {
         use ReadFailure::*;
-        if let Some((check, dir)) = self.sync {
-            if let Some(blob) = check.existing_image(p, path) {
-                (self.live)().ok_or(Denied)?;
-                return check
-                    .read_image(self.platform, dir, blob, limit)
-                    .ok_or(Denied);
+        if let Some(blob) = self.existing(p, path) {
+            (self.live)().ok_or(Denied)?;
+            if blob.length > limit as u64 {
+                return Err(Denied);
             }
+            let (_, root, dir) = self.sync.ok_or(Denied)?;
+            let store = self.platform.repository(root, dir).ok_or(Denied)?;
+            return crate::objects::read(&store, blob).map_err(|_| Denied);
         }
         if self.inherited_missing(p) {
             (self.live)().ok_or(Denied)?;
@@ -161,7 +153,7 @@ impl<T: Native> Uploads for Selected<'_, T> {
                 if size == Some(bytes.len() as u64)
                     && self.archived.is_none_or(|i| {
                         i.get(p)
-                            .is_some_and(|(_, blob)| ObjectRef::seal(&bytes) == *blob)
+                            .is_some_and(|(_, blob)| blob.verify(&bytes).is_ok())
                     }) =>
             {
                 Ok(bytes)

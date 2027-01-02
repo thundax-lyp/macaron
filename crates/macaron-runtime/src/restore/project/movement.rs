@@ -109,14 +109,15 @@ impl Restore<'_> {
             // destination, not two unrelated project revisions.
             let entered = if moved {
                 let index = old.catalog.versions.iter().position(|v| v == version)?;
-                let scope = old.catalog.scope(&version.dataset, device);
+                let scope =
+                    crate::repository::Scope::project(&old.catalog, &version.dataset, device);
                 let mut outgoing = None;
                 for v in &old.catalog.versions[index..] {
                     let s = load(&store, &scope, v).ok()?;
                     if s.skipped != 0 || s.project.archived == Some(true) {
                         return None;
                     }
-                    if s.members.iter().any(|m| m.thread == id) {
+                    if s.members().iter().any(|m| m.thread == id) {
                         if outgoing.is_some() {
                             return None;
                         }
@@ -138,12 +139,13 @@ impl Restore<'_> {
                 // version solely because T moved. Do not create a successor.
                 version
             };
-            let target_scope = new.catalog.scope(&version.dataset, device);
+            let target_scope =
+                crate::repository::Scope::project(&new.catalog, &version.dataset, device);
             for v in new.catalog.versions.iter().skip_while(|v| *v != entered) {
                 let s = load(&store, &target_scope, v).ok()?;
                 if s.skipped != 0
                     || s.project.archived == Some(true)
-                    || !s.members.iter().any(|m| m.thread == id)
+                    || !s.members().iter().any(|m| m.thread == id)
                 {
                     return None;
                 }

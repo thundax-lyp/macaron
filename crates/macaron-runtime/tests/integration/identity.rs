@@ -192,3 +192,68 @@ fn interrupted_writes_protect_current_identity() {
     ));
     assert!(dir.reopen().source() == before.source());
 }
+
+#[test]
+fn coordination_record_distinguishes_absence_corruption_conflict_and_lost_ack() {
+    use macaron_core::storage::local::RecordError;
+    let tmp = Temp::new();
+    let mut store = tmp.store();
+    let name = "sync-test";
+    assert_eq!(
+        store.read_record(name),
+        Err(RecordError::Storage(Error::Missing))
+    );
+    use macaron_core::{objects::VersionRef, sync::baseline::Baseline};
+    let scope = ("d", "p", "t");
+    assert_eq!(store.baseline(name, scope), Ok(None));
+    let version = VersionRef {
+        dataset: "d".into(),
+        device: "local".into(),
+        snapshot: "s".into(),
+        manifest: ObjectRef::seal(b"v"),
+    };
+    let row = Baseline::published("p", "t", version, [0; 32], &None);
+    let raw = store.baseline_bytes(&row).unwrap();
+    let mut fields: serde_json::Value = decode(&raw).unwrap();
+    assert_eq!(fields["project"], "p");
+    assert_eq!(fields["thread"], "t");
+    assert_eq!(fields["publication"]["snapshot"], "s");
+    assert_eq!(fields.get("receipt"), Some(&serde_json::Value::Null));
+    assert!(fields["title"]["key"].is_string());
+    let noncanonical = serde_json::to_vec_pretty(&row).unwrap();
+    assert_eq!(decode::<Baseline>(&noncanonical).unwrap(), row);
+    fields["retired"]["t"] = "stamp".into();
+    let invalid: Baseline = serde_json::from_value(fields).unwrap();
+    assert_eq!(store.baseline_bytes(&invalid), Err(RecordError::Corrupt));
+    for bytes in [noncanonical, encode(&invalid).unwrap()] {
+        let isolated = Temp::new();
+        isolated.seed(name, &bytes);
+        assert_eq!(
+            isolated.store().baseline(name, scope),
+            Err(RecordError::Corrupt)
+        );
+    }
+    assert_eq!(store.commit_record(name, None, &raw), Ok(1));
+    assert_eq!(store.baseline(name, scope).unwrap().unwrap().1, row);
+    for wrong in [
+        ("other", "p", "t"),
+        ("d", "other", "t"),
+        ("d", "p", "other"),
+    ] {
+        assert_eq!(store.baseline(name, wrong), Err(RecordError::Corrupt));
+    }
+    assert_eq!(store.commit_record(name, None, &raw), Err(Error::Conflict));
+    // Reusing the same content makes the reference update the next physical write.
+    store.lose_next_ack();
+    assert_eq!(
+        store.commit_record(name, Some(1), &raw),
+        Err(Error::Unknown)
+    );
+    assert_eq!(store.read_record(name).unwrap().0.version, 2);
+    let path = tmp.file("obj-");
+    fs::write(&path, b"bad").unwrap();
+    assert_eq!(store.read_record(name), Err(RecordError::Corrupt));
+    fs::remove_file(path).unwrap();
+    assert_eq!(store.baseline(name, scope), Err(RecordError::Corrupt));
+    assert_eq!(store.read_record(name), Err(RecordError::Corrupt));
+}

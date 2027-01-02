@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 mod capture;
 mod staging;
 
-pub(super) struct Context<'a> {
+pub(super) struct Context<'a, T> {
     pub platform: Platform,
     pub log: Journal,
     pub started: &'a std::cell::Cell<bool>,
     pub movement: Option<&'a sources::Policy>,
-    pub check: Option<&'a Check<'a>>,
+    pub check: Option<&'a PublicationGuard<'a, T>>,
     pub archive: Option<bool>,
     pub dry: bool,
     pub home: &'a Path,
@@ -67,7 +67,7 @@ fn move_needs_both(
         .any(|old| old != sync && !scanned.contains(old))
 }
 
-impl Context<'_> {
+impl<T: Native> Context<'_, T> {
     fn seal(&self, source: [u8; 32], id: [u8; 32], stage: &Staging) -> Option<[u8; 32]> {
         Some(tag(
             self.key,
@@ -125,8 +125,7 @@ impl Context<'_> {
                         let version: VersionRef =
                             serde_json::from_value(v["version"].clone()).ok()?;
                         if version.snapshot != snapshot.to_string()
-                            || version.dataset != self.dataset
-                            || version.device != self.device.source().id().to_string()
+                            || !version.belongs_to(self.dataset, self.device.source().id())
                         {
                             return None;
                         }
@@ -137,9 +136,8 @@ impl Context<'_> {
                             versions: vec![version],
                         };
                         publication::check_marker(store, &c, &c.versions[0])?;
-                        let scope = c.scope(self.dataset, self.device.source().id());
-                        verify(store, &scope, &c.versions[0])?;
-                        for m in load(store, &scope, &c.versions[0]).ok()?.members {
+                        let scope = Scope::project(&c, self.dataset, self.device.source().id());
+                        for m in verify(store, &scope, &c.versions[0])?.into_members() {
                             moves
                                 .entry(self.move_key(&m.thread))
                                 .or_default()
@@ -159,19 +157,19 @@ impl Context<'_> {
     // transferred every member. An empty observation alone proves nothing.
     fn empty_archive(&self, store: &Local, d: &Directory, c: &Catalog) -> Option<EmptyArchive> {
         let prior = c.versions.last()?;
-        let scope = c.scope(self.dataset, self.device.source().id());
+        let scope = Scope::project(c, self.dataset, self.device.source().id());
         let mut moved = None;
         for v in c.versions.iter().rev() {
             let snapshot = load(store, &scope, v).ok()?;
             if snapshot.skipped != 0 {
                 return None;
             }
-            if snapshot.members.is_empty() {
+            if snapshot.members().is_empty() {
                 moved = Some(v);
                 continue;
             }
             let first = moved?;
-            let batch = d.batches.iter().find(|b| b.changed.contains(first))?;
+            let batch = d.publishing(first)?;
             if !matches!(batch.action.as_str(), "mask" | "original") {
                 return None;
             }
@@ -181,15 +179,15 @@ impl Context<'_> {
                 if other.sync_id == c.sync_id {
                     return None;
                 }
-                let to = other.scope(self.dataset, self.device.source().id());
-                for member in load(store, &to, version).ok()?.members {
+                let to = Scope::project(other, self.dataset, self.device.source().id());
+                for member in load(store, &to, version).ok()?.into_members() {
                     if !transferred.insert(member.thread) {
                         return None;
                     }
                 }
             }
             if !snapshot
-                .members
+                .members()
                 .iter()
                 .all(|m| transferred.contains(&m.thread))
             {
@@ -222,7 +220,7 @@ impl Context<'_> {
         })
     }
 
-    pub(super) fn execute<T: Native>(
+    pub(super) fn execute(
         &self,
 
         store: &mut Local,
@@ -274,16 +272,7 @@ impl Context<'_> {
             .map(|p| (Some(p.directory), p.tips))
             .unwrap_or_default();
         let generation = prior.as_ref().map(|d| d.receipts.len() as u64);
-        let mut directory = prior.unwrap_or(Directory {
-            owners: Default::default(),
-            unknown_owner: false,
-            projects: vec![],
-            source_tag: None,
-            pending_moves: Default::default(),
-            retry_snapshot: None,
-            receipts: vec![],
-            batches: vec![],
-        });
+        let mut directory = prior.unwrap_or_default();
         let source_stamp = (platform.files.fingerprint)(self.source).ok()?;
         let source_tag = super::source_tag(self.key, dataset, device, &source_stamp)?;
         if directory.source_tag.is_some_and(|old| old != source_tag) {
@@ -341,7 +330,7 @@ impl Context<'_> {
         };
         let mut prior_owner = std::mem::take(&mut directory.owners);
         for c in &directory.projects {
-            let scope = c.scope(dataset, device);
+            let scope = Scope::project(c, dataset, device);
             let (latest, older) = c.versions.split_last()?;
             for v in older {
                 verify(store, &scope, v)?;
@@ -349,7 +338,7 @@ impl Context<'_> {
             // Older single-project directories have no validated tip yet.
             if directory.batches.is_empty() {
                 let tip = load(store, &scope, latest).ok()?;
-                for member in &tip.members {
+                for member in tip.members() {
                     if prior_owner
                         .insert(member.thread.clone(), c.sync_id.clone())
                         .is_some()
@@ -360,7 +349,7 @@ impl Context<'_> {
                 tips.insert(latest.snapshot.clone(), tip);
             }
             let tip = tips.get(&latest.snapshot)?;
-            verify_members(store, latest, &tip.members, |_, _| {})?;
+            verify_members(store, latest, tip.members(), |_, _| {})?;
             publication::check_marker(store, c, latest)?;
         }
         if let Some(receipt) = recovery.receipt {
@@ -376,10 +365,10 @@ impl Context<'_> {
             // substitute the current tip or enumerate the live host here.
             let mut items = Vec::new();
             for (id, snapshot) in &b.covered {
-                let c = directory.projects.iter().find(|c| &c.sync_id == id)?;
+                let c = directory.project(id)?;
                 let v = c.versions.iter().find(|v| &v.snapshot == snapshot)?;
-                let saved = load(store, &c.scope(dataset, device), v).ok()?;
-                items.extend(saved.members.iter().map(|m| {
+                let saved = load(store, &Scope::project(c, dataset, device), v).ok()?;
+                items.extend(saved.members().iter().map(|m| {
                     json!({
                         "projectId":id,"snapshotId":snapshot,"threadId":m.thread,
                         "published":true,"queryOnly":m.original.is_none()
@@ -453,17 +442,12 @@ impl Context<'_> {
         let mut query_only = 0;
         for (sync, p) in &captures {
             let native = p.metadata["id"].as_str()?;
-            let c = directory
-                .projects
-                .iter()
-                .find(|c| &c.sync_id == sync)
-                .cloned()
-                .unwrap_or_else(|| Catalog {
-                    format: FORMAT,
-                    sync_id: sync.clone(),
-                    native_project: native.into(),
-                    versions: vec![],
-                });
+            let c = directory.project(sync).cloned().unwrap_or_else(|| Catalog {
+                format: FORMAT,
+                sync_id: sync.clone(),
+                native_project: native.into(),
+                versions: vec![],
+            });
             if c.native_project != native {
                 return None;
             }
@@ -471,26 +455,20 @@ impl Context<'_> {
                 Some(v) => Some(tips.remove(&v.snapshot)?),
                 None => None,
             };
-            let carry: Vec<Member> = old
-                .iter()
-                .flat_map(|s| &s.members)
-                .filter(|m| !owner.contains_key(&m.thread))
-                .cloned()
-                .collect();
+            let (carry, moved_out) = old
+                .as_ref()
+                .map(|s| s.departures(&owner))
+                .unwrap_or_default();
             if !carry.is_empty() {
                 gaps.push(json!({"projectId":sync,"reason":"missingOrMoved","count":carry.len()}))
             }
-            let moved_out = old
-                .iter()
-                .flat_map(|s| &s.members)
-                .any(|m| owner.get(&m.thread).is_some_and(|to| to != sync));
             if p.threads.is_empty() && self.archive.is_some() {
                 if !gaps.is_empty() || moved_out || !self.paths.is_empty() || !carry.is_empty() {
                     return None;
                 }
                 empty_archive = Some(self.empty_archive(store, &directory, &c)?);
             } else if p.threads.is_empty() && !moved_out {
-                if old.as_ref().is_some_and(|s| s.members.is_empty()) {
+                if old.as_ref().is_some_and(|s| s.members().is_empty()) {
                     // The last confirmed outgoing move already left this project
                     // empty. Reuse that version without inferring a new deletion.
                     let prior = &c.versions.last()?.snapshot;
@@ -530,7 +508,7 @@ impl Context<'_> {
             }
             let mut uploads = uploads::Selected {
                 platform,
-                sync: self.check.map(|check| (check, self.dir)),
+                sync: self.check.map(|check| (check.images, self.root, self.dir)),
                 histories: &p.threads,
                 archived: archived_images.as_ref(),
                 paths: self.paths,
@@ -540,15 +518,13 @@ impl Context<'_> {
             };
             let media =
                 media_preview::with_uploads(self.platform, &p.threads, &mut uploads).ok()?;
+            let captured_slot = media.inventory();
             let allow = |e: &Expected| {
                 (e.position.kind == crate::assets::Kind::Inline
                     || policy == "original"
                     || (archived_images.is_some()
                         && e.position.kind == crate::assets::Kind::LocalImage))
-                    && media
-                        .resources()
-                        .iter()
-                        .any(|r| r.blob.sha256 == e.blob.sha256 && r.owners.contains(&e.position))
+                    && captured_slot(e)
             };
             let preserve = if self.archive.is_some() {
                 old.as_ref()?.publication? == Publication::Original
@@ -588,8 +564,8 @@ impl Context<'_> {
                 old.as_ref().is_some_and(|s| {
                     s.publication == Some(prepared.publication)
                         && s.project.business() == prepared.info.business()
-                        && s.members.len() == prepared.selected.len() + carry.len()
-                        && prepared.selected.iter().all(|t| t.same_business)
+                        && s.members().len() == prepared.selected.len() + carry.len()
+                        && prepared.matching_tip.is_some()
                 })
             };
             if let Some(archive) = self.archive {
@@ -840,11 +816,8 @@ impl Context<'_> {
             let last = staged.batches.last()?;
             for (id, from, to) in &moves {
                 if staged.owners.get(*id) != Some(*to)
-                    || ![*from, *to].iter().all(|side| {
-                        last.covered
-                            .get(*side)
-                            .is_some_and(|s| last.changed.iter().any(|v| &v.snapshot == s))
-                    })
+                    || last.published(from).is_none()
+                    || last.published(to).is_none()
                 {
                     return None;
                 }
