@@ -49,7 +49,14 @@ pub(crate) struct EmptyArchive {
 }
 pub(crate) use uploads::Index as ReusedImages;
 // Publication consumes verified capture adjustments, never the synchronization plan.
+pub(crate) struct Ownership<'a> {
+    pub thread: &'a str,
+    pub linked: &'a std::collections::BTreeSet<String>,
+    pub peer_project: &'a str,
+    pub aligned: bool,
+}
 pub(crate) struct PublicationGuard<'a, T> {
+    pub ownership: Option<Ownership<'a>>,
     pub pin: &'a Value,
     pub current: &'a dyn Fn() -> Option<()>,
     pub project: &'a dyn Fn(&T, &mut Project) -> Option<()>,
@@ -224,6 +231,7 @@ impl Selection<'_> {
 
         policy: &sources::Policy,
         other: &str,
+        check: Option<&PublicationGuard<T>>,
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         publication: &std::cell::Cell<bool>,
@@ -237,6 +245,7 @@ impl Selection<'_> {
             ProjectOptions {
                 publication: Some(publication),
                 movement: Some(policy),
+                check,
                 ids: Some(&[self.sync, other]),
                 ..ProjectOptions::SINGLE
             },

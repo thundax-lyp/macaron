@@ -381,6 +381,28 @@ fn observe<T: Native>(
     if page.is_some() && ids.len() != 1 {
         return None;
     }
+    if let (Some([a, b]), Some(&peer)) = (projects, selected.first()) {
+        if a != b
+            && selected.len() == 1
+            && plan.failures.is_empty()
+            && ids.iter().all(|id| plan.bindings.contains_key(id))
+        {
+            let ctx = crate::sync::execution::ownership::Context {
+                platform,
+                dir,
+                host: source,
+                policy: &policy,
+                store: &store,
+                peer,
+            };
+            if let Some(action) = ctx.preview([a, b], &client) {
+                policy.check_projects(platform, dir, &plan.bindings)?;
+                let mut data = json!({"complete":false,"enumeration":"unknown","preview":true,"published":false,"requiresRecheck":true,"dataset":policy.dataset(),"device":own,"projects":ids,"threads":1,"changed":0,"unchanged":0,"skipped":1,"actions":[action],"initialization":{(*a):"ready",(*b):"ready"}});
+                describe_sources(&mut data, &policy, &selected, known.as_ref());
+                return Some(json!({"success":true,"data":data}));
+            }
+        }
+    }
     plan.owners();
     for id in &ids {
         if plan.project(platform, id, &client, dir, source).is_none() {

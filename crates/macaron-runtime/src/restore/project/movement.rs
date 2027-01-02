@@ -278,3 +278,78 @@ impl Restore<'_> {
         Some(r)
     }
 }
+
+// Reuse only the exact handed target. The live destination grants the cwd;
+// provenance remains the old publication even though the source has moved.
+impl Restore<'_> {
+    pub(crate) fn project_moved<T: Native>(
+        &self,
+        platform: Platform,
+        client: &T,
+        project: &mut Project,
+        parent: &VersionRef,
+        target: &str,
+        bindings: (&Value, &Value),
+    ) -> Option<()> {
+        let dir = self.home.join(".macaron");
+        let id = self.replica.thread;
+        let (old, new) = bindings;
+        let native = new["project"]["nativeProject"].as_str()?;
+        let key = self.replica.operation_key(parent);
+        let path = dir.join(format!("restore-{key}"));
+        let saved = (platform.files.read_setup)(&path).ok()?;
+        let a = &saved["association"];
+        let link = succession::receipt(platform, &path, &saved, true, &key, &parent.snapshot)?;
+        let (store, remote) = self.replica.open(platform, &dir)?;
+        let proof: Completion = decode(&store.get(&marker(&parent.snapshot)).ok()?).ok()?;
+        let v = self.replica.verify(platform, &dir, Purpose::Read)?;
+        let media = chain::complete_media(platform, &self.replica, &dir, &v)?;
+        let items = messages(&v, &media, true)?;
+        dependencies::Index::load(platform, &dir)?.unique_target(&parent.dataset, id, target)?;
+        if remote.is_some()
+            || link[0] != target
+            || id == target
+            || proof.version != *parent
+            || saved["registered"] != true
+            || saved["fromDefault"] != true
+            || saved["replica"] != json!(self.replica.root)
+            || a[0] != json!(proof)
+            || a[1] != *old
+            || a[4] != id
+            || a[2] != json!((platform.files.fingerprint)(self.host).ok()?)
+            || old["setup"] != new["setup"]
+            || project.metadata["id"] != native
+            || old["project"]["nativeProject"] == native
+            || items == json!([])
+            || saved["turnHashes"] != succession::history(&v)?
+            || saved["cross"] != digest(json!([a, items]))
+            || v.member.info.archived != Some(false)
+            || project.thread(id).is_some()
+        {
+            return None;
+        }
+        let mut h = client.history(native, target, false, None, None).ok()?;
+        let cwd = Path::new(h.metadata["cwd"].as_str()?);
+        if !new["project"]["roots"]
+            .as_array()?
+            .iter()
+            .any(|r| r.as_str().is_some_and(|root| cwd.starts_with(root)))
+            || a[3] != json!((platform.files.fingerprint)(cwd).ok()?)
+            || !h.turns.is_empty()
+            || !h.metadata["name"].is_null()
+            || !h.metadata["title"].is_null()
+            || single::reuse(client, &link, native, cwd, json!({}))?["data"]["listed"]
+                != project.thread(target).is_some()
+        {
+            return None;
+        }
+        project.threads.retain(|t| t.metadata["id"] != target);
+        h.metadata["id"] = json!(id);
+        h.metadata["name"] = json!(v.member.info.name);
+        h.metadata["title"] = json!(v.member.info.title);
+        h.archived = Some(false);
+        chain::prepend(&mut h, &v, &media, parent)?;
+        project.threads.push(h);
+        Some(())
+    }
+}

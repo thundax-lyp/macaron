@@ -217,6 +217,47 @@ CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron
 
 见[本机单选、失联与归属保留](#move-local)。
 
+<a id="evidence-prj-03-04"></a>
+
+## PRJ-03-04 归属分歧
+
+[需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-04) · [分册状态](../READINESS-PROJECT.md#prj-03-04) · [CLI 操作](../../20-interfaces/INTERFACE.md#local-双项目移动)
+
+### TEST-24 验证条件
+
+2027-01-02，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52`，返修后被测 `crates/` Git 树 `dac652e11617bd0fdb1cbf5002c06d15f0cd5644`。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。每例两个独立临时 HOME、CODEX_HOME，共用合成 Local 仓库，回环模型和官方 Codex 0.180.0 stdio App Server。原生移动由测试通过 thread/metadata/update 模拟用户操作。产品只读核对原生端。
+
+设置 LA03_CODEX 指向该版本，在 crates/ 运行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 initial::ownership:: initial::movement::moved_append_original initial::movement::moved_append_received verify_linked_native_move reject_backup_as_move latest_formal_result_survives_restart`。退出 0，11 通过、0 失败、0 忽略、205 被过滤。含[两种归属选择与决定失效](../../../crates/macaron/tests/sync/initial/ownership.rs)四例、[移动和续写的双向交接及先续聊](../../../crates/macaron/tests/sync/initial/movement.rs)四例、[已移动目标复核及跨入口回执拒绝](../../../crates/macaron/tests/project/movement.rs)两例及[离线摘要](../../../crates/macaron/tests/projects/recent.rs)一例。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。Cargo 主测试 353 通过、0 失败、230 忽略，另有 publication::reopen 子进程 1 通过，提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过。macaron 主程序、macaron_web_server 库单测和六个库的 Doc-tests 均为零测试。专项另计。无 TypeScript 改动。Linux 复跑预期与 macOS 一致。
+
+### TEST-24 验证结果
+
+两端经 setup、项目绑定、授权和初始化建立共同历史。原机在 A 创建 T 并同步，接收端恢复为另一原生 ID，确认原文同步。原机将 T 从 A 移到 B 并双选发布。接收端将目标从 A 移到 C。两端原生工作目录不变。
+
+| 断言 | CLI 实测与独立读回 | 开发验证 |
+| --- | --- | --- |
+| 仅决定归属 | 双选接收端 A、C 并指定原机。--dry-run 仅一条 projectOwnership 动作。执行仅一个同名确认，指向逻辑 ID 和对端项目，不请求历史选主。 | 通过 |
+| 暂缓与过期 | defer、original、伪造确认 ID 均退出 1。撤权、重授以及重新初始化后分别提交旧决定均退出 1。逐文件比较 Local 仓库字节未变。 | 通过 |
+| 选择本机 | 新确认 local 后发布 A、C，原机按指引手动移到对应 C 后双选同步。同批另一个交接成员仍只有一个归属。 | 通过 |
+| 选择对端与并发异动 | peer 先返回 nativeMoveRequired。将目标移入第三处 D，旧 local 决定拒写，重开仍属 D。移入经 init 对应 B 的本机项目后旧决定仍拒写，仓库未变。改选 A 和新绑定重新确认 peer 后发布。 | 通过 |
+| 唯一归属和原文 | 两种选择均重启两端 App Server，按各自原 ID 读回所选项目、原工作目录和未变的原生轮次。另开 Local 存储，按两台设备的当前引用展开全部项目最新清单，逻辑 T 恰好出现一次且归属等于移动目标，物理目标 ID 未另列。重新打开旧版与最新版原文回执，非空事件逐项相等，轮次及来源相同，移动清单无删除记录。 | 通过 |
+| 同步摘要 | 首轮自审发现 c0c2ddd 发布后跳过同步摘要。返修后两例均先用未绑定项目产生失败摘要。独立执行 status --offline，暂缓及无效决定后 lastResult 和 lastSyncAt 未变。两种成功发布后 lastResult 为 sync 成功，lastSyncAt 均晚于发布前。 | 通过 |
+
+<a id="ownership-stale"></a>
+
+[PR #167 补证](https://github.com/thundax-lyp/macaron/pull/167#discussion_r5121711212)针对 15da69b 缺少真实候选和目标历史异动对照的问题。新增 ownership_choice_stale_local 和 ownership_choice_stale_peer，先按上文取得可发布的 local 或已完成对应移动的 peer 确认，核对选项实际存在。两例均按以下顺序独立取证。
+
+1. 原机在 B 新增其他会话，按 original 备份 B。重开确认原机设备引用和候选成员表已变，T 原文不变，接收端引用、成员与原文不变。使用异动前的确认，CLI 退出 1。新预检仍可选择同一归属，确认 ID 已变。
+2. 取得新确认后，在接收端原目标上通过 thread/resume 和 turn/start 续写。重开核实原生轮次增加，存储两端尚未变化。提交续写前的确认，CLI 退出 1。
+3. 四次拒写均以各次异动完成后、提交旧确认前的状态为对照。逐次重新打开双方设备引用及最新成员表，逻辑 T 只在原机 B 和接收端已保存的 A 各出现一次，无额外物理 ID。重新打开两侧原文回执，非空事件、引用和成员表与对照逐项相同。Local 仓库文件字节不变，重启原生服务读回原目标，项目和轮次不变。
+
+初测发现单项目旧目录没有预建归属索引，已改用设备分支重读。撤权后须重新初始化，专项已核实重新授权不能恢复旧确认。上述结果来自修正后复跑。
+
+### 限制与未覆盖范围
+
+仅开发验证。原机须先发布可核对的移动，接收端须有可唯一复核的交接目标。用户在另一端完成必要移动，两台设备各自条件发布，不保证跨设备同时生效。多项同时分歧、退役目标链、历史无法核实或关联不唯一时暂停。未验证 Windows、Linux、实体双机、真实模型、Default 分歧或多媒体组合。正式验收未判定。
+
 <a id="evidence-prj-03-05"></a>
 
 ## PRJ-03-05 移动中断

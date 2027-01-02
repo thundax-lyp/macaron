@@ -98,8 +98,8 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS Local。基线 `021fc3804ff715217ac835fc3e3a98fc6bb8b1c8` 加本轮 Rust 返修，Debug macaron SHA-256 `6f0dc5dfc45850575a096fbbb0dd0332e688f71ddf0bc6d0f7ddb136ff535a9b`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
-- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::creation_receipt chain::restore_chain chain::trusted_origin --ignored`，3 通过、0 失败、0 忽略、211 过滤，退出 0。
+- 2027-01-02，macOS Local。本分支 `cc31a5616f570863c264b7eeb6993102e64ed769` 整合 main `a4b26d41885cade8d459785e68405ded5591ffb5`，补录文证前 Git 树 `bd75b5ba7a217702cfe8fa1f48083f2ae4c144f7`，Debug macaron SHA-256 `cad2c078c03816608125e2aa2045da1dc925c27b36ea11f0e5821481745d26b0`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer --ignored`，7 通过、0 失败、0 忽略、211 过滤，退出 0。
 
 ### 验证结果
 
@@ -114,7 +114,9 @@
 
 ### 开发检查
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、228 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +441/-27、测试 +370/-17。
+整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 7 项包含表中 3 项及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。该复跑不替代项目归属的既有证据与验收。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、232 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +441/-27、测试 +370/-17。
 
 首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
 

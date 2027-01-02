@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，227 项已有实测，37 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
+268 项中，228 项已有实测，36 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
 
-37 项待补证中，29 项待实现，8 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+36 项待补证中，29 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -148,7 +148,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [PRJ-01](READINESS-PROJECT.md#prj-01) | 项目当前版本 | 部分实现 | 受阻 | 比较部分保存的实际成员与继承视图，验证项目移除后的重新选择和漏列保护。 |
 | [PRJ-02](READINESS-PROJECT.md#prj-02) | Default 会话集合 | 部分实现 | 受阻 | 从活动、归档和无归属独立清单核实 Default，冲突与无读取权限不得归入。 |
-| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[复验失败清理及新设备加入](evidence/PRJ-03-VERIFICATION.md#move-join)。[PRJ-03-02 移动伴随续写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) 已在 TEST-24、TEST-17 开发验证双向交接、退役目标复核、多根映射、移动后无关发布、多项目来源、同批逐项交接、部分成功后跨版本重试、续聊后重试和改写拒绝。macOS 和 Linux 各 69 项关联回归及 5 项补测通过，四组双版本恢复和 Linux 双容器共享卷交接通过。仍缺归属裁决和两台实体机共用 Local 的验收证据。 |
+| [PRJ-03](READINESS-PROJECT.md#prj-03) | 唯一的会话归属 | 部分实现 | 受阻 | [PRJ-03-01](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) 与 [PRJ-03-05](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) 已在 macOS Local CLI 开发验证双侧唯一归属、原目标复核及提交中断后重试，补测[同批会话与 Default 映射](evidence/PRJ-03-VERIFICATION.md#move-recheck)、[回执隔离与两表计数](evidence/PRJ-03-VERIFICATION.md#move-receipt)，已[复验失败清理及新设备加入](evidence/PRJ-03-VERIFICATION.md#move-join)。[PRJ-03-02 移动伴随续写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) 已在 TEST-24、TEST-17 开发验证双向交接、退役目标复核、多根映射、移动后无关发布、多项目来源、同批逐项交接、部分成功后跨版本重试、续聊后重试和改写拒绝。macOS 和 Linux 各 69 项关联回归及 5 项补测通过，四组双版本恢复和 Linux 双容器共享卷交接通过。[PRJ-03-04 归属分歧](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-04) 已在 macOS Local CLI 核对两种归属决定及[候选推进和目标续写后的拒写保护](evidence/PRJ-03-VERIFICATION.md#ownership-stale)，必要移动由用户在原生端完成。仍缺两台实体机共用 Local 的验收证据。 |
 | [PRJ-04](READINESS-PROJECT.md#prj-04) | 本机组织偏好 | 部分实现 | 受阻 | 四种开关组合重开本机存储后可读回。正式入口、双端比较及宿主写回待接通。 |
 
 ### BND 项目绑定与路径映射
