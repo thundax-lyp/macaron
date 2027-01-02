@@ -21,6 +21,7 @@ fn project(title: &str, records: &[Record], page: usize) -> Option<Value> {
         let (kind, raw) = match item["type"].as_str()? {
             "userMessage" => ("user", parts(&item["content"])?),
             "agentMessage" => ("assistant", item["text"].as_str()?.to_owned()),
+            "commandExecution" if item["aggregatedOutput"].is_null() => continue,
             "commandExecution" => ("tool", item["aggregatedOutput"].as_str()?.to_owned()),
             "dynamicToolCall" => ("tool", parts(&item["contentItems"])?),
             "mcpToolCall" => ("tool", parts(&item["result"]["content"])?),
@@ -82,6 +83,44 @@ mod tests {
         Record {
             event: json!({"item":item}),
             assets: vec![],
+        }
+    }
+    #[test]
+    fn optional_command_output_does_not_shift_pages() {
+        for output in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!(42)),
+            Some(json!([])),
+        ] {
+            let mut item = json!({"type":"commandExecution","id":"cmd","command":"never deliver"});
+            if let Some(value) = output {
+                item["aggregatedOutput"] = value;
+            }
+            let readable =
+                item["aggregatedOutput"].is_null() || item["aggregatedOutput"].is_string();
+            let mut cmd = record(item);
+            cmd.event["turnId"] = json!("turn");
+            assert_eq!(
+                super::super::project_record("thread", &mut cmd).is_some(),
+                readable
+            );
+            let rows = [
+                record(json!({"type":"userMessage","content":[{"type":"text","text":"question"}]})),
+                cmd,
+                record(json!({"type":"agentMessage","text":"answer"})),
+            ];
+            if !readable {
+                assert!(project("", &rows, 0).is_none());
+                continue;
+            }
+            for (i, text) in ["question", "answer"].iter().enumerate() {
+                let page = project("", &rows, i).unwrap();
+                assert_eq!(page["text"], *text);
+                assert!(!page.to_string().contains("never deliver"));
+            }
+            assert!(project("", &rows, 2).is_none());
         }
     }
     #[test]
