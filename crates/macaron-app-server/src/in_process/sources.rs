@@ -15,6 +15,7 @@ pub(crate) enum Action {
     Init,
     Preview,
     Sync {
+        unattended: bool,
         log: super::Journal,
         connection: Option<macaron_runtime::remote::Connection>,
     },
@@ -113,10 +114,19 @@ pub(crate) fn coordinate<T: macaron_core::provider::Native>(
             }
         }
     }
-    let Action::Sync { log, connection } = action else {
+    let Action::Sync {
+        log,
+        connection,
+        unattended,
+    } = action
+    else {
         return None;
     };
-    Sync::execute(locked, log, connection, answers, connect)
+    if unattended {
+        Sync::unattended(locked, log, connection, connect)
+    } else {
+        Sync::execute(locked, log, connection, answers, connect)
+    }
 }
 
 pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'static str> {
@@ -155,6 +165,9 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             platform,
             if req.command == "sync" {
                 Action::Sync {
+                    unattended: opts.contains_key("non-interactive")
+                        && !opts.contains_key("recover-thread")
+                        && opts.get("project").is_none_or(|ids| ids.len() == 1),
                     log: req.log.ok_or("缺少发布日志服务。")?,
                     connection: req.connection.clone(),
                 }

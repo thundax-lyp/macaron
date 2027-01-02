@@ -70,13 +70,17 @@ impl<T: Transport> Client<T> {
         reverse: bool,
         listed: Option<(bool, &Value)>,
         authorize: Option<&dyn Fn() -> Checked<()>>,
-    ) -> Checked<History> {
+        saving: bool,
+    ) -> Checked<(History, Option<(String, String)>)> {
         let read = |full| self.read_member(project, key, full);
         let metadata = read(false)?;
-        if !matches!(
-            metadata["status"]["type"].as_str(),
-            Some("idle" | "notLoaded")
-        ) {
+        let active = metadata["status"]["type"] == "active";
+        if !(saving && active)
+            && !matches!(
+                metadata["status"]["type"].as_str(),
+                Some("idle" | "notLoaded")
+            )
+        {
             return Err(Gap::PartialView);
         }
         let source = &metadata["source"];
@@ -127,7 +131,7 @@ impl<T: Transport> Client<T> {
                 for turn in data {
                     if turn.get("itemsView").is_some_and(|v| v != "full")
                         || !turn["metadata"]["nextCursor"].is_null()
-                        || terminal_status(turn).is_none()
+                        || (terminal_status(turn).is_none() && !(saving && turn["status"]=="inProgress"))
                     {
                         return Err(Gap::PartialView);
                     }
@@ -138,6 +142,23 @@ impl<T: Transport> Client<T> {
         )?;
         if reverse {
             turns.reverse()
+        }
+        // Another App Server can expose a live writer as notLoaded with
+        // an interrupted tail. Never pass a projected history to a writer.
+        let mut tail = None;
+        if saving {
+            if let Some(t) = turns
+                .last()
+                .filter(|t| matches!(t["status"].as_str(), Some("inProgress" | "interrupted")))
+            {
+                tail = Some((id(t)?.to_owned(), t["status"].as_str().unwrap().to_owned()));
+                turns.pop();
+            } else if active {
+                return Err(Gap::PartialView);
+            }
+            if turns.iter().any(|t| terminal_status(t).is_none()) {
+                return Err(Gap::PartialView);
+            }
         }
         if listed.is_none() && !turns.is_empty() {
             return Err(Gap::MissingHistory);
@@ -174,7 +195,13 @@ impl<T: Transport> Client<T> {
         }
         if legacy {
             let reference = hydrated.as_array().ok_or(Gap::MissingHistory)?;
-            if turns.len() != reference.len() {
+            if let Some((key, status)) = &tail {
+                let last = reference.last().ok_or(Gap::MissingHistory)?;
+                if id(last)? != key || last["status"] != *status {
+                    return Err(Gap::Changed);
+                }
+            }
+            if turns.len() + usize::from(tail.is_some()) != reference.len() {
                 return Err(Gap::MissingHistory);
             }
             for (a, b) in turns.iter().zip(reference) {
@@ -194,17 +221,20 @@ impl<T: Transport> Client<T> {
                 }
             }
         }
-        Ok(History {
-            verification: if legacy {
-                Verification::LegacyFullRead
-            } else {
-                Verification::BidirectionalPages
+        Ok((
+            History {
+                verification: if legacy {
+                    Verification::LegacyFullRead
+                } else {
+                    Verification::BidirectionalPages
+                },
+                archived: listed.map(|p| p.0),
+                metadata,
+                turns,
+                entries,
+                raw_entries: wire.unwrap_or(false).then_some(Fragments::from_wire(raw)),
             },
-            archived: listed.map(|p| p.0),
-            metadata,
-            turns,
-            entries,
-            raw_entries: wire.unwrap_or(false).then_some(Fragments::from_wire(raw)),
-        })
+            tail,
+        ))
     }
 }

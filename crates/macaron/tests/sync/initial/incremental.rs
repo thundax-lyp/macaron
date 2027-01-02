@@ -1224,6 +1224,42 @@ pub(super) fn incremental(case: &str) {
         );
         return;
     }
+    if case == "busy_auto" {
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let before = state();
+        let mut writer = b.start();
+        rpc(
+            &mut writer,
+            1,
+            "thread/resume",
+            json!({"threadId":b1,"projectId":bp,"cwd":b.root}),
+        );
+        let auto = b.run(&[&bc[..], &["--non-interactive"]].concat(), 1);
+        refused(&auto);
+        assert!(auto["data"]["pending"].is_array());
+        assert_eq!(received(&auto, &first)["pendingApply"], true);
+        let permit = answer(&b.run(&bc, 1), 0, "restore");
+        let blocked = b.run(&[&bc[..], &["--confirm", &permit]].concat(), 1);
+        refused(&blocked);
+        assert_eq!(
+            received(&blocked, &first)["pendingApply"],
+            true,
+            "{} {}",
+            blocked["error"],
+            received(&blocked, &first)["error"]
+        );
+        assert!(before == state());
+        drop(writer);
+        assert!(before == state());
+        let next = receive(&b, &bc);
+        assert_ne!(next, b1);
+        publish_sync(&b, &bc);
+        inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE"]);
+        retry(&b, &bc);
+        retry(&b, &bc);
+        return;
+    }
     if case == "target" {
         append(&a, &ap, &first, "A_MORE");
         publish_sync(&a, &ac);

@@ -36,10 +36,25 @@ pub(in crate::sync) fn live<T: Native + ?Sized>(
     policy: &Policy,
     b: &Value,
 ) -> Option<Project> {
+    observe_source(platform, client, dir, source, policy, b, false).map(|v| v.0)
+}
+pub(in crate::sync) fn observe_source<T: Native + ?Sized>(
+    platform: Platform,
+    client: &T,
+    dir: &Path,
+    source: &Path,
+    policy: &Policy,
+    b: &Value,
+    saving: bool,
+) -> Option<(Project, Vec<String>)> {
     let sync = b["syncId"].as_str()?;
     let native = b["nativeProject"].as_str()?;
     let p = if sync == directory::DEFAULT {
-        client.unassigned(&|_| Ok(())).ok()?
+        if saving {
+            client.saving_project(None, &|_| Ok(())).ok()?
+        } else {
+            (client.unassigned(&|_| Ok(())).ok()?, Vec::new())
+        }
     } else {
         let roots: Vec<String> = serde_json::from_value(b["roots"].clone()).ok()?;
         if roots.iter().any(|p| {
@@ -62,14 +77,17 @@ pub(in crate::sync) fn live<T: Native + ?Sized>(
         {
             return None;
         }
-        client
-            .preview_project(native, &|row| {
-                if crate::setup::live_roots(row).as_ref() != Some(&roots) {
-                    return Err(crate::capture::Gap::WrongIdentity);
-                }
-                Ok(())
-            })
-            .ok()?
+        let check = |row: &Value| {
+            if crate::setup::live_roots(row).as_ref() != Some(&roots) {
+                return Err(crate::capture::Gap::WrongIdentity);
+            }
+            Ok(())
+        };
+        if saving {
+            client.saving_project(Some(native), &check).ok()?
+        } else {
+            (client.preview_project(native, &check).ok()?, Vec::new())
+        }
     };
 
     Some(p)

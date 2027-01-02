@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，234 项已有实测，30 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
+268 项中，235 项已有实测，29 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
 
-30 项待补证中，23 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+29 项待补证中，22 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -250,7 +250,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | --- | --- | --- | --- | --- |
 | [AUT-01](READINESS-AUTOMATION.md#aut-01) | 宿主部署结果 | 部分实现 | 受阻 | 分别核对真实唤起、复制提示和实际计划建立，不能以适配层模拟代替部署。 |
 | [AUT-02](READINESS-AUTOMATION.md#aut-02) | 无人值守任务结果 | 部分实现 | 受阻 | [AUT-02-01](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-01) 已实现，TEST-32 在 macOS 隔离 Codex 宿主实测单项目单来源复用、暂缓与无待办撤权拒写，正式验收未判定。[AUT-02-02](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-02) 已实现，TEST-33 在 macOS CLI 核对分叉暂缓、独立结果、单条与批量移动交接待办和重启后手动重试，正式验收未判定。[AUT-02-03](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-03) 已实现，TEST-31 在 macOS CLI、配置和数据 RPC 核对写任务竞争、绑定保护、锁故障和释放后重试，正式验收未判定。[AUT-02-04](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) 已实现，macOS CLI 已实测存储撤权、凭证缺失与恢复权限后重试，正式验收未判定。待联验删除冲突、计划触发与通知。关闭图形入口后由 Codex Automations 触发，核对暂缓、互斥、执行账户权限及通知丢失。 |
-| [AUT-03](READINESS-AUTOMATION.md#aut-03) | 自动保存的有效版本 | 待实现 | 受阻 | 采集与遮盖有共用实现，自动任务和告警去重未接通。对照稳定历史截止位置、仅查询副本和重复告警，核实成功时间与协调基线。 |
+| [AUT-03](READINESS-AUTOMATION.md#aut-03) | 自动保存的有效版本 | 部分实现 | 受阻 | [AUT-03-01](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-01) 已实现。macOS CLI 已实测稳定截止、暂缓、独占复核与重试，正式验收未判定。待联验遮盖版回报、重复告警及成功时间。 |
 
 ## 持续验证与业务缺口
 

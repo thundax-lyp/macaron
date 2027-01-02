@@ -515,9 +515,18 @@ impl Restore<'_> {
         if fresh && !route.available(&client) {
             return Some(frozen());
         }
+        let pending = |mut data: Value| {
+            data["pendingApply"] = json!(true);
+            data["prepared"] = json!(false);
+            Some(
+                json!({"success":false,"data":data,"error":"无法独占或核实旧目标，保留归档待应用。"}),
+            )
+        };
         let held = if let Some((check, plan)) = sync {
             let c = connect()?;
-            route.hold_sync(&c, plan, check.moved_from(), p)?;
+            if route.hold_sync(&c, plan, check.moved_from(), p).is_none() {
+                return pending(data);
+            }
             Some(c)
         } else {
             None
@@ -529,9 +538,7 @@ impl Restore<'_> {
             &p.cwd,
             &p.binding["project"]["roots"],
         ) else {
-            return Some(
-                json!({"success":false,"data":data,"error":"无法独占或核实旧目标，保留归档待应用。"}),
-            );
+            return pending(data);
         };
         let validate = current;
         let current = || {
