@@ -98,13 +98,14 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS Local。本分支 `cc31a5616f570863c264b7eeb6993102e64ed769` 整合 main `a4b26d41885cade8d459785e68405ded5591ffb5`，补录文证前 Git 树 `bd75b5ba7a217702cfe8fa1f48083f2ae4c144f7`，Debug macaron SHA-256 `cad2c078c03816608125e2aa2045da1dc925c27b36ea11f0e5821481745d26b0`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
-- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer --ignored`，7 通过、0 失败、0 忽略、211 过滤，退出 0。
+- 2027-01-02，macOS Local。本分支 `59dc88cbc42bdbb54c884b5add35df062e49b5ad` 加 [PR #169 首轮等待返修](https://github.com/thundax-lyp/macaron/pull/169#discussion_r5121790532)，已含 main `a4b26d41885cade8d459785e68405ded5591ffb5`，Debug macaron SHA-256 `ea1cd9f1c719d997f79eaeccb3d23b14fd12afa1c614014209ce15f3482865b8`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer --ignored`，8 通过、0 失败、0 忽略、211 过滤，退出 0。
 
 ### 验证结果
 
 | TEST-03 场景 | 预期 | 实测与独立读回 | 判定 |
 | --- | --- | --- | --- |
+| first_turn_timeout 模型静默 | 短时静默不中断首轮，超出总期限不重发 | 回环模型延迟 17 秒响应。期限 60 秒时取得首轮回执，期限 2 秒时在 15 秒内结束且无回执。两组各观察到一次模型请求 | 符合 |
 | creation_receipt 同连接探测 | 核对真实产生事件和完整内容 | turn/start 响应与同线程 turn/started、turn/completed 轮次 ID 一致。完成通知 1 项，thread/read 为 2 项。重启后读到相同项目、线程、首轮 ID 和完整轮次，至读响应未重放产生通知，线程及轮次无 deviceId | 符合 |
 | restore_chain 直存与两跳转存 | 无证不能标 A 或 B | A 直存，B 续聊后转存，C 恢复。独立核对 B 设备引用和清单 origin.deviceId 为 B，继承轮定位 A。两跳预览和另起进程 thread read 分别显示保存者 A、B，JSON 和人读均标未知 | 符合 |
 | trusted_origin 主动创建 | 无确认或敏感输入不发起首轮 | 缺确认及合成口令输入均失败，前后宿主线程清单相同。显式确认后用标准输入新建，回执设备与 A 私有配置相符 | 符合 |
@@ -114,9 +115,9 @@
 
 ### 开发检查
 
-整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 7 项包含表中 3 项及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。该复跑不替代项目归属的既有证据与验收。
+整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 8 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。该复跑不替代项目归属的既有证据与验收。
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、232 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +441/-27、测试 +370/-17。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、233 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对上述 main，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +487/-29、测试 +436/-17。
 
 首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
 

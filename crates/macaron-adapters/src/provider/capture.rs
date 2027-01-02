@@ -365,7 +365,12 @@ impl<T: Transport> Client<T> {
 }
 
 impl<T: Transport> Native for Client<T> {
-    fn first_turn(&mut self, thread: &str, text: &str) -> Option<String> {
+    fn first_turn(
+        &mut self,
+        thread: &str,
+        text: &str,
+        timeout: std::time::Duration,
+    ) -> Option<String> {
         let c = self.0.get_mut();
         if !c.experimental || !c.caps.inject || !c.caps.read || c.closed {
             return None;
@@ -375,8 +380,11 @@ impl<T: Transport> Native for Client<T> {
         c.transport.send(json!({"id":id,"method":"turn/start","params":{"threadId":thread,"input":[{"type":"text","text":text}]}})).ok()?;
         let mut receipt = None;
         let mut started = None;
-        for _ in 0..4096 {
-            let f = c.transport.receive().ok()?;
+        // One absolute budget for model execution. Notifications never extend it.
+        let deadline = std::time::Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
+            let f = c.transport.receive_for(remaining).ok()?;
             if let Some(response) = f.get("id") {
                 if response != id
                     || f.get("method").is_some()
@@ -407,7 +415,6 @@ impl<T: Transport> Native for Client<T> {
                 _ => {}
             }
         }
-        None
     }
     fn close(&mut self) {
         Client::close(self)

@@ -9,6 +9,7 @@ pub fn create(
     sync: &str,
     client: &mut impl Native,
     text: &str,
+    timeout: std::time::Duration,
 ) -> Option<Value> {
     if text.is_empty() || text.chars().any(char::is_control) || text.len() > 4096 {
         return None;
@@ -38,7 +39,7 @@ pub fn create(
     {
         return None;
     }
-    let turn = client.first_turn(&id.0, text)?;
+    let turn = client.first_turn(&id.0, text, timeout)?;
     let rows = client
         .pages(
             "thread/list",

@@ -839,21 +839,10 @@ fn trusted_origin() {
     );
     turn(&mut native, 3, &r["thread"], "password=RISK_TEST_VALUE");
     drop(native);
-    let cfg = a.host.join("config.toml");
-    let endpoint = reply_fixture(false, None, "", "password=RISK_TEST_VALUE");
-    let settings = fs::read_to_string(&cfg)
-        .unwrap()
-        .lines()
-        .map(|l| {
-            if l.starts_with("base_url = ") {
-                format!("base_url = {endpoint:?}")
-            } else {
-                l.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(cfg, settings).unwrap();
+    point_model(
+        &a,
+        &reply_fixture(false, None, "", "password=RISK_TEST_VALUE"),
+    );
     let other = input(
         &a,
         &["thread", "create", &sync, "--confirm", "model=send"],
@@ -895,5 +884,72 @@ fn trusted_origin() {
         assert_eq!(version["redacted"], true);
         assert!(!version.to_string().contains("RISK_TEST_VALUE"));
         assert_eq!(version["originalSource"], expected);
+    }
+}
+
+fn point_model(machine: &Machine, endpoint: &str) {
+    let cfg = machine.host.join("config.toml");
+    let settings = fs::read_to_string(&cfg)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.starts_with("base_url = ") {
+                format!("base_url = {endpoint:?}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(cfg, settings).unwrap();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, silent model"]
+fn first_turn_timeout() {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let tmp = Temp::canonical();
+    let (m, host, _, sync) = Machine::new(&tmp.0.join("model"));
+    drop(host);
+    for (seconds, success) in [("60", true), ("2", false)] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        point_model(&m, &timed_fixture(false, Some(tx), "", "DELAYED", 17));
+        let start = Instant::now();
+        let mut child = m
+            .command(binary())
+            .args([
+                "thread",
+                "create",
+                &sync,
+                "--confirm",
+                "model=send",
+                "--model-timeout",
+                seconds,
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"DELAY_TEST")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), success);
+        assert_eq!(rx.try_iter().count(), 1);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["data"]["receipt"]["turn"].is_string(), success);
+        if success {
+            assert!(start.elapsed() >= Duration::from_secs(17))
+        } else {
+            assert!(start.elapsed() < Duration::from_secs(15))
+        }
     }
 }

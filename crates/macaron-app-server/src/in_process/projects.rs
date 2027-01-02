@@ -173,9 +173,25 @@ pub fn origin(req: &Request, input: &str) -> Option<Value> {
     };
     match (req.command, req.options.get("confirm")?.as_slice()) {
         ("thread create", ["model=send"]) => {
+            let seconds = match req.options.get("model-timeout") {
+                Some(values) => values
+                    .first()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=3600).contains(n))?,
+                None => 600,
+            };
             let home = host()?;
             let mut client = launch(req, &home, Access::Restore)?;
-            macaron_runtime::restore::origin::create(platform, &dir, &home, key, &mut client, input)
+            macaron_runtime::restore::origin::create(
+                platform,
+                &dir,
+                &home,
+                key,
+                &mut client,
+                input,
+                std::time::Duration::from_secs(seconds),
+            )
         }
         ("thread trust-origin", ["origin=trust"]) => {
             macaron_runtime::restore::origin::trust(platform, &dir, key, input)

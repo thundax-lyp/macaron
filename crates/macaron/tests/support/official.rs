@@ -48,6 +48,15 @@ pub(crate) fn reply_fixture(
     command: &'static str,
     reply: &'static str,
 ) -> String {
+    timed_fixture(tool, observe, command, reply, 0)
+}
+pub(crate) fn timed_fixture(
+    tool: bool,
+    observe: Option<std::sync::mpsc::Sender<Value>>,
+    command: &'static str,
+    reply: &'static str,
+    delay: u64,
+) -> String {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -91,6 +100,7 @@ pub(crate) fn reply_fixture(
                         }
                     }
                 }
+                std::thread::sleep(std::time::Duration::from_secs(delay));
                 let mut data = String::new();
                 for event in [
                     json!({"type":"response.created","response":{"id":"resp_1"}}),
