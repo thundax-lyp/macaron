@@ -359,6 +359,25 @@ impl<'a> Sync<'a> {
         if receiving && check.mapping()?.is_none() {
             return Some(pause("mappingRequired"));
         }
+        // Projection removes retired targets. Keep only names checked against
+        // the original stamp; project() checks the same targets again at write.
+        let mut prior_names = BTreeMap::new();
+        for plan in check.batch.increments().values() {
+            for id in plan.row.deferred_titles() {
+                let hidden;
+                let h = if let Some(h) = data.thread(id) {
+                    h
+                } else {
+                    hidden = client
+                        .history(b["nativeProject"].as_str()?, id, false, None, None)
+                        .ok()?
+                        .active_target(id, false)?;
+                    &hidden
+                };
+                crate::session::check_stamp(h, plan.row.retired().get(id)?)?;
+                prior_names.insert(id.clone(), thread_info(h).ok()?.name);
+            }
+        }
         let Some(links) = check.project(platform, &dir, &client, &mut data) else {
             return Some(pause("dependencyReview"));
         };
@@ -418,6 +437,7 @@ impl<'a> Sync<'a> {
             return Some(pause("archiveUnknown"));
         };
         let update = metadata::Update {
+            prior_names,
             platform,
             check: &mut check,
             dir: &dir,
@@ -502,24 +522,42 @@ impl<'a> Sync<'a> {
                 Some(pending),
             )
         } else {
-            let titles = match update.titles(&locked.store, &mut connect)? {
+            let mut pending = BTreeSet::new();
+            let titles = match update.titles(&locked.store, &mut pending, &mut connect)? {
                 Ok(t) => t,
                 Err(report) => return Some(report),
             };
             drop(locked);
             let selection = self.selection(platform, check.binding["project"]["syncId"].as_str()?);
             let started = std::cell::Cell::new(false);
+            let history_pin;
+            let pin = if pending.is_empty() {
+                &check.pin
+            } else {
+                history_pin = json!([
+                    "titleHistory",
+                    check.pin,
+                    pending,
+                    restore::epoch(platform, &dir, "sync-title")?
+                ]);
+                &history_pin
+            };
             let guard = formal::PublicationGuard {
                 sides: &check.sides,
                 ownership: None,
-                pin: &check.pin,
+                pin,
                 images: &check.images,
                 current: &|| check.current(platform, &dir),
                 project: &|client, p| check.project(platform, &dir, client, p).map(|_| ()),
             };
-            let result = selection.sync(&guard, || connect(false), answers, &started);
+            let approval = if !pending.is_empty() && matches!(answers, [(_, "titleHistory")]) {
+                &[][..]
+            } else {
+                answers
+            };
+            let result = selection.sync(&guard, || connect(false), approval, &started);
             *record = answers.is_empty() || started.get();
-            (result?, titles, None)
+            (result?, titles, (!pending.is_empty()).then_some(pending))
         };
         *record = true;
         describe(&mut report);
@@ -539,7 +577,13 @@ impl<'a> Sync<'a> {
                 if !check.batch.absent().is_empty() {
                     report["data"]["reason"] = json!("localMissingWithoutBaseline");
                 }
-                report["error"] = json!("已恢复可核实的共同版本，仍有会话待处理，请再次同步。");
+                if recovering {
+                    report["error"] = json!("已恢复可核实的共同版本，仍有会话待处理，请再次同步。");
+                } else {
+                    report["data"]["reason"] = json!("titlePending");
+                    report["data"]["next"] = json!("sync");
+                    report["error"] = json!("已核实续写发布，标题仍待选择。");
+                }
             }
             report["data"]["paused"] = json!(pending);
         }

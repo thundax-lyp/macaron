@@ -1,11 +1,17 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 use macaron_core::sync::baseline::TitleUpdate;
+enum Decision {
+    Name(String),
+    History,
+    Pause(Value),
+}
 enum Edit<'a> {
     Archive(&'a Field),
     Title(String, TitleUpdate),
 }
 pub(super) struct Update<'a, 's> {
+    pub prior_names: BTreeMap<String, Option<String>>,
     pub platform: Platform,
     pub check: &'a mut Check<'s>,
     pub dir: &'a Path,
@@ -77,54 +83,244 @@ impl Update<'_, '_> {
     pub(super) fn titles<T: Native>(
         self,
         store: &Local,
+        pending: &mut BTreeSet<String>,
         connect: &mut impl FnMut(bool) -> Option<T>,
     ) -> Option<std::result::Result<BTreeMap<String, TitleState>, Value>> {
         let (check, pause) = (&*self.check, self.pause);
         let mut titles = BTreeMap::new();
+        // A prompt is valid only after all independent automatic renames.
+        // A write ends this run and discards any question from the old scan.
+        let mut question = None;
+        // Increment planning has already verified the original event prefix.
+        let extension = check.batch.increments().iter().any(|(id, p)| {
+            let prefix = if p.reception.receives() {
+                p.reception
+                    .consumed()
+                    .map(|x| x.1)
+                    .or_else(|| Some(check.peer.as_ref()?.1.turns(id)?.len()))
+            } else {
+                Some(p.previous.len())
+            };
+            self.data
+                .thread(id)
+                .is_some_and(|h| prefix.is_some_and(|n| h.turns.len() > n))
+        });
         for (id, plan) in check.batch.increments() {
             let (version, peer) = check.peer.as_ref()?;
             let old = self.published.as_ref()?.1.member(id)?;
             let remote = peer.member(id)?;
             let projected = self.data.thread(id)?;
-            let (chosen, state) = match plan.title(
+            let current = thread_info(projected).ok()?.name;
+            let target = self.links.get(id).unwrap_or(id);
+            let (_, (source, _)) = check.batch.source(id, version);
+            let handoff = plan.reception.receives();
+            let result = plan.title(
                 &old.info,
                 &remote.info,
                 |pending| increment::title_adopted(pending, store, (version, peer), old),
                 projected.archived,
                 version,
                 check.tip.as_ref(),
-            ) {
-                Ok(name) => name,
-                Err(TitleError::Evidence) => return None,
-                Err(TitleError::Unknown) => return Some(Err(pause("titleUnknown"))),
-                Err(TitleError::Conflict) => return Some(Err(pause("titleConflict"))),
-            };
-            let linked = self.links.get(id);
-            let (_, (source, _)) = check.batch.source(id, version);
-            let update = plan.rename(
-                source,
-                linked.unwrap_or(id),
-                || Some(thread_info(projected).ok()?.name),
-                chosen,
-                state,
             );
-            if let Some(TitleUpdate::Unchanged(state)) = update {
-                titles.insert(id.clone(), state);
+            let incoming = &remote.info.name;
+            if matches!(result, Err(TitleError::Unknown)) {
+                return Some(Err(pause("titleUnknown")));
+            }
+            if handoff
+                && plan
+                    .row
+                    .reviewed_title(source, target, &current, version, &plan.stamp)
+            {
+                titles.insert(
+                    id.clone(),
+                    TitleState::selected(&current, incoming, version),
+                );
                 continue;
             }
-            let Some(name) = chosen else {
-                return Some(Err(pause("titleUnknown")));
+            let uncertain = matches!(result, Err(TitleError::Evidence));
+            let automatic = result
+                .ok()
+                .filter(|_| plan.row.deferred_titles().is_empty())
+                .and_then(|(name, state)| {
+                    plan.rename(source, target, || Some(current.clone()), name, state)
+                        .map(|update| (name, update))
+                });
+            let edit = match automatic {
+                Some((_, TitleUpdate::Unchanged(state))) => {
+                    titles.insert(id.clone(), state);
+                    continue;
+                }
+                Some((name, update)) => {
+                    if !self.answers.is_empty() {
+                        return Some(Err(pause("titleChanged")));
+                    }
+                    let Some(name) = name else {
+                        return Some(Err(pause("titleUnknown")));
+                    };
+                    Edit::Title(name.clone(), update)
+                }
+                None if question.is_some() => continue,
+                None => {
+                    if check.tip.as_ref() != Some(version)
+                        || handoff == (target == plan.row.active())
+                    {
+                        return Some(Err(pause("titleUnknown")));
+                    }
+                    let active = if plan.name.is_none() && plan.row.active() != id {
+                        &old.info.name
+                    } else {
+                        &plan.name
+                    };
+                    let reason = if uncertain {
+                        "titleEvidenceRequired"
+                    } else if handoff {
+                        "titleChanged"
+                    } else {
+                        "titleConflict"
+                    };
+                    let name = match self.choose(
+                        id,
+                        target,
+                        reason,
+                        [active, incoming, &current],
+                        extension && (handoff || current == *active),
+                        pending.is_empty(),
+                    )? {
+                        Decision::Name(name) => name,
+                        Decision::History => {
+                            pending.insert(id.clone());
+                            // No title entry: Baseline::inherit retains the prior field.
+                            continue;
+                        }
+                        Decision::Pause(r) if self.answers.is_empty() => {
+                            question = Some(r);
+                            continue;
+                        }
+                        Decision::Pause(r) => return Some(Err(r)),
+                    };
+                    let update = if handoff {
+                        TitleUpdate::Reviewed(
+                            source.clone(),
+                            target.clone(),
+                            current,
+                            Box::new((version.clone(), plan.stamp.clone())),
+                        )
+                    } else {
+                        TitleUpdate::Active(TitleState::selected(
+                            &Some(name.clone()),
+                            incoming,
+                            version,
+                        ))
+                    };
+                    Edit::Title(name, update)
+                }
             };
-            let Some(update) = update.filter(|_| self.answers.is_empty()) else {
-                return Some(Err(pause("titleChanged")));
-            };
-            let edit = Edit::Title(name.clone(), update);
             let id = id.clone();
-            return self
-                .apply(&id, linked.unwrap_or(&id), edit, connect)
-                .map(Err);
+            let target = target.clone();
+            return self.apply(&id, &target, edit, connect).map(Err);
         }
-        Some(Ok(titles))
+        Some(question.map_or(Ok(titles), Err))
+    }
+
+    fn choose(
+        &self,
+        id: &str,
+        target: &str,
+        reason: &str,
+        values: [&Option<String>; 3],
+        history: bool,
+        first: bool,
+    ) -> Option<Decision> {
+        let (version, _) = self.check.peer.as_ref()?;
+        let plan = self.check.batch.increments().get(id)?;
+        let key = crate::setup::comparison_key(
+            self.platform,
+            self.dir,
+            (self.platform.files.effective_uid)(),
+            false,
+            &self.check.policy.scope["setup"],
+        )?;
+        let token = crate::protection::comparison::tag(
+            &key,
+            &bytes(&(
+                "sync-title",
+                reason,
+                &self.check.pin,
+                id,
+                target,
+                version,
+                plan,
+                &values,
+                &self.prior_names,
+                observed(self.data)?,
+                &self.data.metadata,
+                self.published.as_ref().map(|p| &p.0),
+                restore::epoch(self.platform, self.dir, "sync-title")?,
+            ))
+            .ok()?,
+        )
+        .map(|b| format!("{b:02x}"))
+        .concat();
+        let mut options = vec![];
+        let [active, remote, current] = values;
+        let mut candidates = Vec::new();
+        for prior in plan.row.deferred_titles() {
+            candidates.push((prior.as_str(), self.prior_names.get(prior)?));
+        }
+        if candidates.is_empty() || plan.reception.receives() {
+            candidates.push((plan.row.active(), active));
+        }
+        let (first_id, first_name) = candidates.remove(0);
+        let mut choices = vec![
+            ("titleLocal".to_owned(), "原活动会话", first_id, first_name),
+            ("titleRemote".to_owned(), "来源会话", id, remote),
+        ];
+        if first_id != target {
+            choices.push(("titleTarget".to_owned(), "后继会话", target, current));
+        }
+        for (prior, name) in candidates {
+            choices.push((format!("titlePrior-{prior}"), "先前后继会话", prior, name));
+        }
+        for (value, label, thread, name) in choices {
+            let Some(name) = name.as_ref().filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            // Keep title content out of Sync responses. Resolve by pinned provenance.
+            let suffix = if value == "titleRemote" {
+                format!(" · 设备 {} · 快照 {}", version.device, version.snapshot)
+            } else {
+                String::new()
+            };
+            options.push(json!({"value":value,"label":format!("{label} {thread}{suffix}")}));
+            if self.answers == [(token.as_str(), value.as_str())] {
+                return Some(Decision::Name(name.clone()));
+            }
+        }
+        let pause = self.pause;
+        if self.answers == [(token.as_str(), "defer")] {
+            restore::advance(self.platform, self.dir, "sync-title")?;
+            return Some(Decision::Pause(pause("titleDeferred")));
+        }
+        if history {
+            if !first
+                || self.answers == [(token.as_str(), "titleHistory")]
+                || matches!(self.answers, [(_, "original" | "cancel" | "defer")])
+            {
+                return Some(Decision::History);
+            }
+            options.push(
+                json!({"value":"titleHistory","label":"保留双方标题，另行确认原文发布以同步续写"}),
+            );
+        }
+        if !self.answers.is_empty() {
+            return Some(Decision::Pause(pause("titleChanged")));
+        }
+        options.push(json!({"value":"defer","label":"暂缓"}));
+        let mut r = pause(reason);
+        r["data"]["paused"] = json!([id]);
+        r["data"]["next"] = json!("sync");
+        r["confirmations"] = json!([{"id":token,"subject":id,"question":format!("为本机会话 {target} 选择标题，来源设备 {}",version.device),"options":options}]);
+        Some(Decision::Pause(r))
     }
 
     fn apply<T: Native>(
@@ -179,13 +375,21 @@ impl Update<'_, '_> {
                     return Some(report("Changed"));
                 };
                 if match update {
-                    TitleUpdate::Handoff(_, _, current) => h.metadata["name"] != json!(current),
+                    TitleUpdate::Handoff(_, _, current)
+                    | TitleUpdate::Reviewed(_, _, current, ..) => {
+                        h.metadata["name"] != json!(current)
+                    }
                     _ => crate::session::check_stamp(&h, &plan.stamp).is_none(),
                 } {
                     return Some(report("Changed"));
                 }
                 *self.record = true;
-                (writer.set_name(target, name), Some(h))
+                let written = if h.metadata["name"] == json!(name) {
+                    Some(())
+                } else {
+                    writer.set_name(target, name)
+                };
+                (written, Some(h))
             }
         };
         writer.close();
@@ -231,7 +435,10 @@ impl Update<'_, '_> {
         let head = identity.read_ref(&key).ok()?;
         let previous = ObjectRef::seal(&identity.baseline_bytes(&row).ok()?);
         (previous.key() == head.object).then_some(())?;
-        let advanced = !matches!(edit, Edit::Title(_, TitleUpdate::Handoff(..)));
+        let advanced = !matches!(
+            edit,
+            Edit::Title(_, TitleUpdate::Handoff(..) | TitleUpdate::Reviewed(..))
+        );
         match edit {
             Edit::Archive(field) => field.confirm(
                 &mut row,

@@ -1074,6 +1074,20 @@ fn title_requires_an_active_target_and_a_verified_tip_for_changes() {
         choose(&None, Some(false), true, true, false),
         Err(TitleError::Conflict)
     ));
+    let mut uncertain = action("t", Reception::Keep).1.unwrap();
+    uncertain.name = a.clone();
+    let mut pending = TitleState::confirmed(&None);
+    pending.pending = Some(v.clone());
+    uncertain
+        .row
+        .record_title(TitleUpdate::Active(pending), &a)
+        .unwrap();
+    let prior = uncertain.row.clone();
+    assert!(matches!(
+        uncertain.title(&old, &peer, |_| None, Some(false), &v, Some(&v)),
+        Err(TitleError::Evidence)
+    ));
+    assert_eq!(prior, uncertain.row);
     for (state, tip) in [(None, true), (Some(true), true), (Some(false), false)] {
         assert!(matches!(
             choose(&a, state, tip, true, false),

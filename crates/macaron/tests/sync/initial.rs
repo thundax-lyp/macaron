@@ -1749,3 +1749,51 @@ fn reject_invalid_pair_requests(pair: Request<'_>) {
 
 #[path = "initial/ownership.rs"]
 mod ownership;
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_conflict_right_append() {
+    incremental::incremental("title_conflict_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent_local_right_append() {
+    incremental::incremental("title_window_independent_local_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent_remote_right_append() {
+    incremental::incremental("title_window_independent_remote_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_conflict_history_left_append() {
+    incremental::incremental("title_conflict_history_left_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_conflict_history_right_append() {
+    incremental::incremental("title_conflict_history_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_evidence() {
+    incremental::incremental("title_evidence");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pair_conflict_first() {
+    incremental::incremental("title_pair_first");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pair_conflict_last() {
+    incremental::incremental("title_pair_last");
+}

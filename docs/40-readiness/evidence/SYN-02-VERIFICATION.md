@@ -393,3 +393,54 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 ## SYN-02-14 同字段分歧
 
 见[后继目标独立改名时保留原值](#title-window)。
+
+[需求断言](../../10-requirements/REQ-SYNC.md#syn-02-14) · [分册状态](../READINESS-SYNC.md#syn-02-14) · [TEST-25](../READINESS-PROJECT.md#test-25)
+
+### 2027-01-02 TEST-25 标题选择与独立续写
+
+基线 `57a1c2f18966706be1aa71020ff8ae204a7c63d1`，被测 crates 树 `c75d3fd63dbda2ee49054fb3ab34ab71b6239174`。macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。LA03_CODEX 指向 C 线官方 Codex 0.180.0，临时 CODEX_HOME。每例 A、B 各用独立 HOME、项目和合成会话，共用本例 Local 存储，环回端口隔离。经官方 App Server stdio 改名和按原生 ID 重开，CLI 执行 sync --project，按原命令追加 --confirm。暂停及单次字段核实退出 1，确认发布成功退出 0。
+
+| 断言 | 预期与独立读回 | 用例 |
+| --- | --- | --- |
+| 两端异名不代选 | A 发布后 B 改名，反向再做一次。连续两次 titleConflict，双方名称和本机共同记录未变。暂缓后旧确认失效，再改名也拒绝旧答复。选来源或本机后仅 title 记录变化，重放不再推进。按 ID 核对名称、未归档、工作目录、轮次、目标与创建回执。反向追加的消息发布后仍保留共同前缀 | [sync_title_conflict、sync_title_conflict_right_append](../../../crates/macaron/tests/sync/initial/incremental.rs) |
+| 交接时三个标题不同 | 来源已续写。连续两次暂停，按原活动、来源和后继身份列出三项，不回显标题。暂缓后再改后继标题，旧确认拒写。分别选后继、原活动、来源，原活动和对端未改，后继为所选值。三份历史、归档、目标及创建回执不变。仅 receipt 变化，重放不再写。发布核实后 handoff 指向后继，receipt 清除，非来源选择仍待对端采纳 | [sync_title_window_independent 及 local、remote 两例](../../../crates/macaron/tests/sync/initial.rs) |
+| 依据不足 | 待采纳版本无法验证时返回 TitleError::Evidence，基线逐字段相等。归档状态不明、已归档或来源非最新时返回 Unknown。本轮仅核对 Core，CLI 补证见下轮 | [title_requires_an_active_target_and_a_verified_tip_for_changes](../../../crates/macaron-core/tests/domain/sync/coordination.rs) |
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，15 通过、0 失败、205 过滤，含以上 5 例及单方改名、交接、竞态、恢复与归档回归。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 均通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 357 通过、0 失败、234 忽略，另有提交前检索专项 1 通过。macaron 主程序、macaron-web-server 库单元目标及六个库文档目标均为零测试。早期误用 macaron-cli 包未找到 projects 目标，编译时 Result 别名冲突及 Clippy 枚举大小告警均已修正并复跑。无 TS 变更。
+
+开发验证覆盖上述本机路径。未做双机、Linux、Windows、非 Local 或全量忽略项验证。原生改名缺少条件写入，最后复核到写入间的竞态仍存在。正式验收未判定。
+
+### 2027-01-02 TEST-25 标题待决时的双向历史交接与字段依据缺失
+
+首轮静态自审指出，`72a93ea2de285ab37fcf9688df4af3631a41cfb1` 仅在标题已选后验证续写发布，暂缓时无法独立发布。缺采纳依据时也只暂停，不提供裁决。以下复验使用整合 main `bb3bce0f5975c64491d103d75be7651d6159b670` 后的 crates 树 `571a8321d1d3bc0430284071c5006a2fc400cb35`，同上轮 macOS 环境及隔离方式。执行入口见 [initial.rs](../../../crates/macaron/tests/sync/initial.rs) 和[断言](../../../crates/macaron/tests/sync/initial/incremental.rs)。
+
+| 用例 | 预期 | 实测和独立读回 |
+| --- | --- | --- |
+| sync_title_conflict_history_left_append、right_append | 标题暂缓不授权发布，另行授权后交接严格续写，标题仍待决 | A、B 互换角色。titleHistory 后原文确认出现，存储和共同记录未变。新确认选择 original 后返回 titlePending、退出 1，paused 包含对应会话。发布引用改变，标题依据相等，重放不改变存储或基线。重开发布原文验证旧前缀与唯一新增段。对端确认 restore 后重试两次，创建回执、原生目标集合和双方共同记录不变。按 ID 重开双方原目标，名称各自保留。在后继目标续写探针，独立捕获环回模型请求，按顺序读到合成前缀、追加、探针各一次 |
+| sync_title_evidence | 身份不符拒写，只有共同采纳依据缺失时允许重新裁决 | 仅对合成 Macaron 基线注入故障。先将待采纳设备换成其他 UUID，titleUnknown 无选项，基线及本机标题不变。再用真实来源设备和不存在的合成快照，titleEvidenceRequired 包含待办和会话。暂缓及旧答复均不改名或推进基线。刷新后选择来源，titleVerified，独立重开双方标题一致、本机历史不变，仅 title 记录变化 |
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，18 通过、0 失败、208 过滤，含首轮 15 项和新增 3 项。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 均通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 357 通过、0 失败、240 忽略，提交前检索专项 1 通过。零测试目标仍为主程序与 Web Server 单元目标和六个库文档目标。本任务相对整合基线新增生产 292 行、测试 267 行。未触及 TS。开发已实现，验证已有实测，正式验收未判定，平台与原生竞态限制同上轮。
+
+### 2027-01-02 TEST-25 后继先续聊再回传
+
+复审发现 `532f4dc5b20ff958bb47f159ced96548d9c702dc` 在第一次交接后的探针处停止取证，且尚未发布的后继目标无法在标题待决时回传新轮次。整合 main `84b3a3550d918ddbaa857b763bf3501f927f897f`，按上轮环境复验 crates 树 `64391ace620deca322802254409430b65db54750`。
+
+扩展 [sync_title_conflict_history 两个方向](../../../crates/macaron/tests/sync/initial/incremental.rs)。接收后先在后继追加探针并改成第三个名称，再选择 titleHistory、单独确认 original。预期只推进历史并保留三方候选。实际退出 1、titlePending，交接指向后继，标题依据不变，待决记录保留原活动 ID。重复答复不改变存储或共同记录。重新询问仍有原活动和后继选项，暂缓后对端接收并重试两次，原生目标、创建回执与双方记录未变。逐个重开原活动、后继及对端，三个名称各自保留。回程目标的环回模型请求按序读到共同前缀、首次追加、后继追加和回程探针各一次。刷新确认并选原活动，titleVerified 后仅后继采用原名称，原活动及对端未改，待决 ID 清除。
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，18 通过、0 失败、208 过滤。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 358 通过、0 失败、240 忽略，提交前检索专项 1 通过。零测试为 macaron 主程序、macaron-web-server 库单元目标及六个库文档目标。相对本轮 main 新增生产 349 行、测试 318 行。未触及 TS。开发已实现，验证已有实测，正式验收未判定。未执行双机、Linux、Windows、非 Local 和全部忽略项，原生改名最后复核与写入间仍有竞态。
+
+<a id="title-pair"></a>
+
+### 2027-01-02 TEST-25 同项目异名续写与独立改名
+
+首轮独审 P1。沿用上轮 macOS、Local、两套隔离身份和官方 RPC。在同一项目中按逻辑 ID 排序交换 X、Y 角色，X 双方异名且本机严格续写，Y 仅对端改名。新增 [sync_title_pair_conflict_first 和 last](../../../crates/macaron/tests/sync/initial.rs)，[断言与读回](../../../crates/macaron/tests/sync/initial/incremental.rs)共用正式 CLI。
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_pair_`。先对 `cf505655addff7f9aaf3a32a4f69cbdb06b752ba` 只加用例，1 通过、1 失败、226 过滤，退出 101。X 在前时预期 titleVerified，实际 titleConflict。修复后以 main `84b3a3550d918ddbaa857b763bf3501f927f897f` 上的候选 crates 树 `6f7bc6905ead3d21998eec3dc952b5cfc716cb2a` 复跑，2 通过、0 失败、226 过滤，退出 0。
+
+两种顺序均得到以下结果。
+
+- Y 换版后，提交 X 的旧 titleRemote 和 titleHistory 均不写。存储、创建回执、目标集合、本机两条会话基线及 Y 本机标题符合预期。无答复时先完成 Y 的独立改名，仅 Y 的 title 记录改变，X 的记录及代次不变。
+- 刷新后 X 获得裁决，选择 titleHistory 仅返回原文确认，选择 original 后才发布，titlePending 退出 1。重放发布确认和旧标题答复后存储、目标集合、创建回执及基线无变化。重开发布原文，共同前缀完整，新增消息仅一次。
+- 改名后和发布重试后分别按四个原生 ID 重开。X 两端各自保留名称，Y 两端均为来源名称，未归档，工作目录、项目 ID、轮次未变。两个标题依据与发布前一致，对端基线不变。
+
+同目录运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，20 通过、0 失败、208 过滤，含上述两例。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 358 通过、0 失败、242 忽略，提交前检索专项 1 通过。零测试为主程序、Web Server 库单元目标和六个库文档目标。相对 main 新增生产 358 行、测试 415 行，双会话回归使测试超过初估。无 TS 改动。开发已实现，验证已有实测，正式验收未判定。多次交接后选择先前后继、跨平台和真实双机未验，原生改名竞态仍存在。

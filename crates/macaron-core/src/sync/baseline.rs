@@ -44,6 +44,12 @@ pub struct TitleState {
     pub pending: Option<VersionRef>,
 }
 impl TitleState {
+    pub fn selected(name: &Option<String>, remote: &Option<String>, version: &VersionRef) -> Self {
+        Self {
+            key: title_key(remote),
+            pending: (name != remote).then(|| version.clone()),
+        }
+    }
     pub fn confirmed(name: &Option<String>) -> Self {
         Self {
             key: title_key(name),
@@ -69,6 +75,7 @@ pub struct Baseline {
     offset: usize,
     title: TitleState,
     receipt: Option<TitleReceipt>,
+    deferred_titles: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,10 +84,17 @@ struct TitleReceipt {
     source: VersionRef,
     target: String,
     key: String,
+    reviewed: Option<(VersionRef, String)>,
 }
 pub enum TitleUpdate {
     Unchanged(TitleState),
     Active(TitleState),
+    Reviewed(
+        VersionRef,
+        String,
+        Option<String>,
+        Box<(VersionRef, String)>,
+    ),
     Handoff(VersionRef, String, Option<String>),
 }
 use crate::session::TurnInfo;
@@ -194,6 +208,7 @@ impl Baseline {
             offset: 0,
             title: TitleState::confirmed(name),
             receipt: None,
+            deferred_titles: Vec::new(),
         }
     }
     pub fn project(&self) -> &str {
@@ -248,6 +263,9 @@ impl Baseline {
     pub fn archive(&self) -> Option<&ArchiveState> {
         self.archive.as_ref()
     }
+    pub fn deferred_titles(&self) -> &[String] {
+        &self.deferred_titles
+    }
     pub fn title(&self) -> &TitleState {
         &self.title
     }
@@ -279,6 +297,10 @@ impl Baseline {
                 .archive
                 .as_ref()
                 .is_none_or(|a| a.fits(&self.publication))
+            && self
+                .deferred_titles
+                .iter()
+                .all(|id| self.retired.contains_key(id))
             && self.title.fits(&self.publication)
             && self.receipt.as_ref().is_none_or(|r| {
                 r.source.dataset == self.publication.dataset && !r.target.is_empty()
@@ -299,8 +321,30 @@ impl Baseline {
         self.accepts_target(source, target)
             && self.receipt.as_ref().map_or_else(
                 || current.is_none(),
-                |r| r.source == *source && r.target == target && r.key == title_key(current),
+                |r| {
+                    r.reviewed.is_none()
+                        && r.source == *source
+                        && r.target == target
+                        && r.key == title_key(current)
+                },
             )
+    }
+    pub fn reviewed_title(
+        &self,
+        source: &VersionRef,
+        target: &str,
+        current: &Option<String>,
+        version: &VersionRef,
+        stamp: &str,
+    ) -> bool {
+        self.receipt.as_ref().is_some_and(|r| {
+            r.source == *source
+                && r.target == target
+                && r.key == title_key(current)
+                && r.reviewed
+                    .as_ref()
+                    .is_some_and(|(v, s)| v == version && s == stamp)
+        })
     }
     pub fn record_title(&mut self, update: TitleUpdate, observed: &Option<String>) -> Option<()> {
         observed.as_ref()?;
@@ -310,13 +354,28 @@ impl Baseline {
                 if title.fits(&self.publication)
                     && (title.pending.is_some() || title.key == key) =>
             {
+                self.deferred_titles.clear();
                 self.title = title
+            }
+            TitleUpdate::Reviewed(source, target, _, review)
+                if self.accepts_target(&source, &target)
+                    && target != self.active()
+                    && review.0.dataset == source.dataset
+                    && !review.1.is_empty() =>
+            {
+                self.receipt = Some(TitleReceipt {
+                    source,
+                    target,
+                    key,
+                    reviewed: Some(*review),
+                })
             }
             TitleUpdate::Handoff(v, id, current) if self.accepts_name(&v, &id, &current) => {
                 self.receipt = Some(TitleReceipt {
                     source: v,
                     target: id,
                     key,
+                    reviewed: None,
                 })
             }
             _ => return None,
@@ -446,10 +505,16 @@ impl Baseline {
             return None;
         }
         old.publication.span(&self.publication, versions)?;
+        if title.is_none() {
+            self.deferred_titles = std::mem::take(&mut old.deferred_titles);
+        }
         if let Some((reception, stamp)) = plan {
             if reception.receives() {
                 if stamp.is_empty() || target? == old.active() {
                     return None;
+                }
+                if title.is_none() && !reception.repairing() {
+                    self.deferred_titles.push(old.active().into());
                 }
                 old.retired.insert(old.active().into(), stamp.into());
             } else {

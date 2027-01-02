@@ -48,7 +48,7 @@
 | <a id="syn-02-11"></a>[SYN-02-11](../10-requirements/REQ-SYNC.md#syn-02-11) 缺少共同依据 | 底线 | 已确认部分路径 | 已有实测 | Core | [判定共同依据与暂停条件](../../crates/macaron-core/src/sync/lineage.rs) | [TEST-18](#test-18) | [缺少共同依据](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-11) | — |
 | <a id="syn-02-12"></a>[SYN-02-12](../10-requirements/REQ-SYNC.md#syn-02-12) 遮盖碰撞 | 异常 | 已确认部分路径 | 已有实测 | Core | [按原始内容计算业务比较值](../../crates/macaron-core/src/protection/comparison.rs) | [TEST-07](READINESS-SECURITY.md#test-07) | [遮盖碰撞](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-12) | — |
 | <a id="syn-02-13"></a>[SYN-02-13](../10-requirements/REQ-SYNC.md#syn-02-13) 来源已变化 | 底线 | 部分实现 | 已有实测 | Core | [会复查分支与来源许可，未接删除前重算](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | [来源更新使确认失效，删除前重算未接入](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-13) | — |
-| <a id="syn-02-14"></a>[SYN-02-14](../10-requirements/REQ-SYNC.md#syn-02-14) 同字段分歧 | 异常 | 部分实现 | 已有实测 | Core | [标题分歧返回 titleConflict，缺用户逐字段裁决与应用](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同字段分歧](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-14) | — |
+| <a id="syn-02-14"></a>[SYN-02-14](../10-requirements/REQ-SYNC.md#syn-02-14) 同字段分歧 | 异常 | 已实现 | 已有实测 | CLI | [先处理独立改名，再逐项裁决，待决时可独立确认续写发布](../../crates/macaron-runtime/src/sync/execution/metadata.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同字段分歧](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-14) | — |
 
 ## SYN-03
 

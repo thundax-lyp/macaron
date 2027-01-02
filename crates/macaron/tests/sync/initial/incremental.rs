@@ -108,9 +108,16 @@ pub(super) fn incremental(case: &str) {
     }
     let tmp = Temp(rpc_temp());
     let (a, mut host, ap, left) = Machine::new(&tmp.0.join("a"));
-    let first = scope::add(&mut host, 10, &a.root, &ap);
-    let sibling = (matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
+    let mut first = scope::add(&mut host, 10, &a.root, &ap);
+    let pair = case.starts_with("title_pair");
+    let mut sibling = (pair || matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
         .then(|| scope::add(&mut host, 20, &a.root, &ap));
+    if pair {
+        let y = sibling.as_mut().unwrap();
+        if (text(&first) < text(y)) != case.ends_with("first") {
+            std::mem::swap(&mut first, y);
+        }
+    }
     drop(host);
     let ac = ["sync", "--project", &left];
     publish_sync(&a, &ac);
@@ -153,6 +160,24 @@ pub(super) fn incremental(case: &str) {
         );
         assert_eq!(resumed["thread"]["id"], *id);
         turn(&mut s, 3, id, msg);
+        if matches!(msg, "HISTORY_PROBE" | "RETURN_PROBE") {
+            let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let users = request["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["role"] == "user")
+                .filter_map(|m| m["content"][0]["text"].as_str())
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "SCOPE_TEST" | "TITLE_MORE" | "HISTORY_PROBE" | "RETURN_PROBE"
+                    )
+                })
+                .collect::<Vec<_>>();
+            let expected = ["SCOPE_TEST", "TITLE_MORE", "HISTORY_PROBE", "RETURN_PROBE"];
+            assert_eq!(users, expected[..if msg == "RETURN_PROBE" { 4 } else { 3 }]);
+        }
         if case == "roundtrip" && matches!(msg, "A_TWO" | "B_PROBE") {
             let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
             let messages = request["input"]
@@ -394,6 +419,82 @@ pub(super) fn incremental(case: &str) {
         assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]).starts_with(&prefix));
         return;
     }
+    if pair {
+        let y = sibling.as_ref().unwrap();
+        let by = baseline_for(&b, y).1["handoff"][1].clone();
+        let run = |q: &Value, choice: &str| {
+            a.run(
+                &[&ac[..], &["--confirm", &answer(q, 0, choice)]].concat(),
+                1,
+            )
+        };
+        rename_title(&b, &b1, "X_REMOTE");
+        publish_sync(&b, &bc);
+        rename_title(&a, &first, "X_LOCAL");
+        append(&a, &ap, &first, "X_MORE");
+        let stale = a.run(&ac, 1);
+        assert_eq!(stale["data"]["reason"], "titleConflict");
+        rename_title(&b, &by, "Y_REMOTE");
+        publish_sync(&b, &bc);
+        let peer = common_rows(&b);
+        let x0 = baseline_for(&a, &first);
+        let y0 = baseline_for(&a, y);
+        let read = || {
+            [
+                read_title_thread(&a, &first),
+                read_title_thread(&a, y),
+                read_title_thread(&b, &b1),
+                read_title_thread(&b, &by),
+            ]
+        };
+        let before = read();
+        let original = state();
+        for choice in ["titleRemote", "titleHistory"] {
+            run(&stale, choice);
+            assert!(
+                state() == original && x0 == baseline_for(&a, &first) && y0 == baseline_for(&a, y)
+            );
+            assert_eq!(read()[1]["name"], before[1]["name"]);
+        }
+        let updated = a.run(&ac, 1);
+        assert_eq!(updated["data"]["reason"], "titleVerified");
+        assert!(x0 == baseline_for(&a, &first));
+        let y1 = baseline_for(&a, y);
+        assert_only_field_changed(&y0.1, &y1.1, "title");
+        let verify = || {
+            for ((thread, old), name) in read()
+                .iter()
+                .zip(&before)
+                .zip(["X_LOCAL", "Y_REMOTE", "X_REMOTE", "Y_REMOTE"])
+            {
+                assert_eq!(thread["name"], name);
+                for key in ["cwd", "projectId", "turns"] {
+                    assert!(thread[key] == old[key]);
+                }
+            }
+            assert!(peer == common_rows(&b));
+        };
+        verify();
+        let q = a.run(&ac, 1);
+        assert_eq!(q["confirmations"][0]["subject"], first);
+        let approval = run(&q, "titleHistory");
+        assert!(approval["confirmations"][0]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["value"] == "original"));
+        assert!(state() == original && x0 == baseline_for(&a, &first) && y1 == baseline_for(&a, y));
+        assert_eq!(run(&approval, "original")["data"]["reason"], "titlePending");
+        let saved = (state(), common_rows(&a));
+        run(&approval, "original");
+        run(&q, "titleRemote");
+        assert!(saved == (state(), common_rows(&a)));
+        assert_eq!(x0.1["title"], baseline_for(&a, &first).1["title"]);
+        assert_eq!(y1.1["title"], baseline_for(&a, y).1["title"]);
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "X_MORE"]).starts_with(&prefix));
+        verify();
+        return;
+    }
     if case.starts_with("title_") {
         let reverse = case.contains("right");
         let (src, sc, sid, dst, dc, did, project, sync) = if reverse {
@@ -411,13 +512,201 @@ pub(super) fn incremental(case: &str) {
         publish_sync(src, sc);
         let rows = common_rows(dst);
         let original = targets();
-        if case == "title_conflict" {
+        if case == "title_evidence" {
+            // A missing adoption checkpoint in the synthetic Macaron baseline,
+            // while both current originals and native identities remain verifiable.
+            let (_, raw, mut row, generation) = rows[0].clone();
+            let head: Value = serde_json::from_slice(&raw).unwrap();
+            let mut pending = common_rows(src)[0].2["publication"].clone();
+            pending["snapshot"] = json!(Uuid::new_v4());
+            row["title"]["pending"] = pending;
+            let inject = |row, generation| {
+                let mut identity = macaron_adapters::PLATFORM
+                    .open(config(dst).join("identity"))
+                    .unwrap();
+                let base: macaron_core::sync::baseline::Baseline =
+                    serde_json::from_value(row).unwrap();
+                let encoded = identity.baseline_bytes(&base).unwrap();
+                identity
+                    .commit_record(text(&head["name"]), Some(generation), &encoded)
+                    .unwrap()
+            };
+            rename_title(dst, did, "LOCAL_UNKNOWN");
+            let mut foreign = row.clone();
+            foreign["title"]["pending"]["device"] = json!(Uuid::new_v4());
+            let generation = inject(foreign, generation);
+            let blocked = common_rows(dst);
+            let denied = dst.run(dc, 1);
+            assert_eq!(denied["data"]["reason"], "titleUnknown");
+            assert!(denied["confirmations"].as_array().is_none_or(Vec::is_empty));
+            assert!(blocked == common_rows(dst));
+            assert_eq!(read_title_thread(dst, did)["name"], "LOCAL_UNKNOWN");
+            inject(row, generation);
+            let prior = common_rows(dst);
+            let q = dst.run(dc, 1);
+            assert_eq!(q["data"]["reason"], "titleEvidenceRequired");
+            assert_eq!(q["data"]["paused"], json!([first]));
+            assert_eq!(q["confirmations"][0]["subject"], first);
+            let decide = |q: &Value, v: &str| {
+                dst.run(&[&dc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+            };
+            assert_eq!(decide(&q, "defer")["data"]["reason"], "titleDeferred");
+            assert_eq!(decide(&q, "titleRemote")["data"]["reason"], "titleChanged");
+            assert!(common_rows(dst) == prior);
+            assert_eq!(read_title_thread(dst, did)["name"], "LOCAL_UNKNOWN");
+            let r = decide(&dst.run(dc, 1), "titleRemote");
+            assert_eq!(r["data"]["reason"], "titleVerified");
+            assert_only_field_changed(&prior[0].2, &common_rows(dst)[0].2, "title");
+            let after = read_title_thread(dst, did);
+            assert_eq!(after["name"], "NEW_TITLE");
+            assert!(after["turns"] == before["turns"]);
+            assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+            return;
+        }
+        if case.starts_with("title_conflict") {
             rename_title(dst, did, "OTHER");
             for _ in 0..2 {
                 assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleConflict");
                 assert!(rows == common_rows(dst));
                 assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
                 assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+            }
+            let q = dst.run(dc, 1);
+            let decide = |q: &Value, v: &str| {
+                dst.run(&[&dc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+            };
+            let options = q["confirmations"][0]["options"].as_array().unwrap();
+            assert_eq!(options.len(), if more { 4 } else { 3 });
+            for (o, label) in options.iter().zip(["原活动会话", "来源会话"]) {
+                assert!(text(&o["label"]).contains(label));
+            }
+            assert_eq!(decide(&q, "defer")["data"]["reason"], "titleDeferred");
+            assert_eq!(decide(&q, "titleRemote")["data"]["reason"], "titleChanged");
+            if case.contains("history") {
+                let prior = common_rows(src);
+                let stored = files(&a.store);
+                let next = dst.run(dc, 1);
+                let approval = decide(&next, "titleHistory");
+                assert_eq!(approval["data"]["published"], false);
+                assert!(approval["confirmations"][0]["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["value"] == "original"));
+                assert!(stored == files(&a.store) && rows == common_rows(dst));
+                let r = decide(&approval, "original");
+                assert_eq!(r["data"]["reason"], "titlePending", "{:?}", r["error"]);
+                assert_eq!(r["data"]["paused"], json!([first]));
+                let advanced = common_rows(dst);
+                assert_eq!(advanced[0].2["title"], rows[0].2["title"]);
+                assert_ne!(advanced[0].2["publication"], rows[0].2["publication"]);
+                let published = files(&a.store);
+                decide(&approval, "original");
+                assert!(advanced == common_rows(dst) && published == files(&a.store));
+                assert!(
+                    inspect(dst, project, sync, &["SCOPE_TEST", "TITLE_MORE"]).starts_with(&prefix)
+                );
+                let successor = receive(src, sc);
+                let after = targets();
+                for _ in 0..2 {
+                    let paused = src.run(sc, 1);
+                    assert!(paused["confirmations"][0]["options"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|o| o["value"] == "titleRemote"));
+                    assert!(
+                        after == targets()
+                            && prior == common_rows(src)
+                            && advanced == common_rows(dst)
+                    );
+                    assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
+                    assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+                }
+                append(
+                    src,
+                    if reverse { &bp } else { &ap },
+                    &successor,
+                    "HISTORY_PROBE",
+                );
+                rename_title(src, &successor, "THIRD");
+                let reply = |q: &Value, v: &str| {
+                    src.run(&[&sc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+                };
+                let approval = reply(&src.run(sc, 1), "titleHistory");
+                let result = reply(&approval, "original");
+                assert_eq!(
+                    result["data"]["reason"], "titlePending",
+                    "{:?}",
+                    result["error"]
+                );
+                let sent = common_rows(src);
+                assert_eq!(sent[0].2["title"], prior[0].2["title"]);
+                assert_eq!(sent[0].2["handoff"][1], successor);
+                assert_eq!(sent[0].2["deferred_titles"], json!([sid]));
+                let saved = files(&a.store);
+                reply(&approval, "original");
+                assert!(sent == common_rows(src) && saved == files(&a.store));
+                let q = src.run(sc, 1);
+                let options = q["confirmations"][0]["options"].as_array().unwrap();
+                assert!(text(&options[0]["label"]).contains(text(sid)));
+                assert!(text(&options[2]["label"]).contains(text(&successor)));
+                assert_eq!(reply(&q, "defer")["data"]["reason"], "titleDeferred");
+                let returned = receive(dst, dc);
+                let fresh = targets();
+                for _ in 0..2 {
+                    dst.run(dc, 1);
+                    assert!(
+                        fresh == targets()
+                            && sent == common_rows(src)
+                            && advanced == common_rows(dst)
+                    );
+                    assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+                    assert_eq!(read_title_thread(src, &successor)["name"], "THIRD");
+                    assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
+                }
+                append(dst, project, &returned, "RETURN_PROBE");
+                assert_eq!(
+                    reply(&src.run(sc, 1), "titleLocal")["data"]["reason"],
+                    "titleVerified"
+                );
+                assert_eq!(read_title_thread(src, &successor)["name"], "NEW_TITLE");
+                assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+                assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
+                assert_eq!(common_rows(src)[0].2["deferred_titles"], json!([]));
+                return;
+            }
+            let stale = dst.run(dc, 1);
+            rename_title(dst, did, "LOCAL_NEXT");
+            assert_eq!(
+                decide(&stale, "titleRemote")["data"]["reason"],
+                "titleChanged"
+            );
+            assert!(rows == common_rows(dst));
+            assert_eq!(read_title_thread(dst, did)["name"], "LOCAL_NEXT");
+            let latest = dst.run(dc, 1);
+            let (choice, expected) = if reverse {
+                ("titleLocal", "LOCAL_NEXT")
+            } else {
+                ("titleRemote", "NEW_TITLE")
+            };
+            let r = decide(&latest, choice);
+            assert_eq!(r["data"]["reason"], "titleVerified");
+            let after = common_rows(dst);
+            assert_only_field_changed(&rows[0].2, &after[0].2, "title");
+            decide(&latest, choice);
+            assert!(after == common_rows(dst));
+            let actual = read_title_thread(dst, did);
+            assert_eq!(actual["name"], expected);
+            assert!(actual["turns"] == before["turns"]);
+            assert_eq!(actual["cwd"], before["cwd"]);
+            assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+            assert!(original == targets());
+            publish_sync(dst, dc);
+            if more {
+                assert!(
+                    inspect(dst, project, sync, &["SCOPE_TEST", "TITLE_MORE"]).starts_with(&prefix)
+                );
             }
             return;
         }
@@ -510,6 +799,67 @@ pub(super) fn incremental(case: &str) {
                 }
                 if reverse {
                     assert!(pending == common_rows(src));
+                    let decide = |q: &Value, v: &str| {
+                        src.run(&[&sc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+                    };
+                    let q = src.run(sc, 1);
+                    let options = q["confirmations"][0]["options"].as_array().unwrap();
+                    assert_eq!(options.len(), 4);
+                    assert!(text(&options[0]["label"]).contains(text(sid)));
+                    assert!(text(&options[2]["label"]).contains(text(&successor)));
+                    for name in ["SECOND_TITLE", "NEW_TITLE", "INDEPENDENT"] {
+                        assert!(!q.to_string().contains(name));
+                    }
+                    for (o, label) in options.iter().zip(["原活动会话", "来源会话", "后继会话"])
+                    {
+                        assert!(text(&o["label"]).contains(label));
+                    }
+                    assert_eq!(decide(&q, "defer")["data"]["reason"], "titleDeferred");
+                    let stale = src.run(sc, 1);
+                    rename_title(src, &successor, "NEXT");
+                    assert_eq!(
+                        decide(&stale, "titleRemote")["data"]["reason"],
+                        "titleChanged"
+                    );
+                    assert_eq!(read_title_thread(src, &successor)["name"], "NEXT");
+                    assert!(pending == common_rows(src));
+                    let (choice, expected) = if case.contains("local") {
+                        ("titleLocal", "SECOND_TITLE")
+                    } else if case.contains("remote") {
+                        ("titleRemote", "NEW_TITLE")
+                    } else {
+                        ("titleTarget", "NEXT")
+                    };
+                    let latest = src.run(sc, 1);
+                    let r = decide(&latest, choice);
+                    assert_eq!(r["data"]["reason"], "titleVerified");
+                    assert_ne!(r["data"]["titleBaselineAdvanced"], true);
+                    let saved = common_rows(src);
+                    assert_only_field_changed(&pending[0].2, &saved[0].2, "receipt");
+                    decide(&latest, choice);
+                    assert!(saved == common_rows(src));
+                    let current = read_title_thread(src, &successor);
+                    let old = read_title_thread(src, sid);
+                    let remote = read_title_thread(dst, did);
+                    assert_eq!(current["name"], expected);
+                    assert_eq!(old["name"], "SECOND_TITLE");
+                    assert_eq!(remote["name"], "NEW_TITLE");
+                    assert!(
+                        current["turns"] == next["turns"]
+                            && old["turns"] == active["turns"]
+                            && remote["turns"] == peer["turns"]
+                    );
+                    assert_eq!(current["cwd"], next["cwd"]);
+                    assert!(snapshot == targets());
+                    publish_sync(src, sc);
+                    let published = common_rows(src);
+                    assert_eq!(published[0].2["handoff"][1], successor);
+                    assert!(published[0].2["receipt"].is_null());
+                    assert_eq!(
+                        published[0].2["title"]["pending"].is_null(),
+                        choice == "titleRemote"
+                    );
+                    assert_eq!(read_title_thread(src, &successor)["name"], expected);
                     return;
                 }
                 let changed = common_rows(src);
