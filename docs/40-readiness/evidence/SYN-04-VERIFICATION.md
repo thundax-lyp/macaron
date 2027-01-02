@@ -233,11 +233,11 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 验证条件
 
-2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加工作区，`git diff 7af28d4 -- crates` 的 SHA-256 为 `8b0f5354e34bf6da76758861a2cea50ad73524d5143914518487b2aa432353c0`。生产 338、测试 136 非空新增或修改行，复用 Restore 核验与对象遍历。无 TS 变更。
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加工作区，`git diff 7af28d4 -- crates` 的 SHA-256 为 `acf3b134084d2d0e6422df85cc822547558037d0f4250e97f201c09a18e60e12`。生产 338、测试 168 非空新增或修改行，复用 Restore 核验与对象遍历。无 TS 变更。
 
 [CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。正式 Init 后执行单项目 Sync 并确认 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
 
-在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored --exact divergence::publish_sides divergence::exchange_preserves_local_main`，退出 0，2 通过、0 失败、0 忽略、211 过滤。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。
+在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored --exact divergence::publish_sides divergence::exchange_preserves_local_main`，退出 0，2 通过、0 失败、0 忽略、211 过滤。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。按首轮静态自审（基线至 `5ffda7b`）的 P3 意见，第三端恢复、主版本撤权和接收故障注入只在原回归中执行，专项聚焦正式发布与独立读回。
 
 根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 354 通过、0 失败、227 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
 

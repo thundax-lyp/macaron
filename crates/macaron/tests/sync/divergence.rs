@@ -99,7 +99,7 @@ fn exchange(sync_sides: bool) {
 
     append(&a, &ap, &ta, "MAIN_A1");
     let a1 = publish(&a, &sa);
-    {
+    if !sync_sides {
         let (c, mut host, cp, _) = Machine::new(&temp.0.join("c"));
         let other = scope::add(&mut host, 10, &c.root, &cp);
         drop(host);
@@ -129,7 +129,7 @@ fn exchange(sync_sides: bool) {
         let q = m.run(&args, 1);
         let grant = answer(&q, 1, "grant");
         m.run(&[&args[..], &["--confirm", &grant]].concat(), 1);
-        if snap == &a1 {
+        if !sync_sides && snap == &a1 {
             let q = m.run(&args, 1);
             let revoke = answer(&q, 1, "revoke");
             let result = m.run(&[args.as_slice(), &["--confirm", &revoke]].concat(), 0);
@@ -154,9 +154,11 @@ fn exchange(sync_sides: bool) {
         a.root.to_str().unwrap(),
     ];
     let dir = a.home.join(".macaron");
-    let before = macaron_state(dir.clone(), false);
-    assert!(a.run(&denied, 1)["confirmations"].is_null());
-    assert!(before == macaron_state(dir.clone(), false));
+    if !sync_sides {
+        let before = macaron_state(dir.clone(), false);
+        assert!(a.run(&denied, 1)["confirmations"].is_null());
+        assert!(before == macaron_state(dir.clone(), false));
+    }
     authorize(&a, &b);
     let dataset = serde_json::from_slice::<Value>(&fs::read(dir.join("setup.json")).unwrap())
         .unwrap()["dataset"]
@@ -172,22 +174,25 @@ fn exchange(sync_sides: bool) {
         fs::write(path, bytes).unwrap();
         mode(path, 0o600);
     };
-    for root in [&dir, &a.store] {
-        let locator = fs::read_dir(root)
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| {
-                let Some(v) = fs::read(p)
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                else {
-                    return false;
-                };
-                v["selection"][1]["version"]["snapshot"] == base || v["version"]["snapshot"] == base
-            })
-            .unwrap();
-        missing(&locator);
+    if !sync_sides {
+        for root in [&dir, &a.store] {
+            let locator = fs::read_dir(root)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    let Some(v) = fs::read(p)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    else {
+                        return false;
+                    };
+                    v["selection"][1]["version"]["snapshot"] == base
+                        || v["version"]["snapshot"] == base
+                })
+                .unwrap();
+            missing(&locator);
+        }
     }
     let roots = || {
         fs::read_dir(&dir)
@@ -207,10 +212,12 @@ fn exchange(sync_sides: bool) {
             .collect::<Vec<_>>()
     };
     assert!(roots().is_empty());
-    fail_save.set(true);
-    restore(&a, &b, text(&sb), &b1, &tb);
-    assert!(roots().is_empty());
-    fail_save.set(false);
+    if !sync_sides {
+        fail_save.set(true);
+        restore(&a, &b, text(&sb), &b1, &tb);
+        assert!(roots().is_empty());
+        fail_save.set(false);
+    }
     let one = restore(&a, &b, text(&sb), &b1, &tb);
     if sync_sides {
         use macaron_runtime::repository::{published::Published, versions, Scope};
