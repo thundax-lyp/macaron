@@ -153,3 +153,44 @@ pub struct Host {
 }
 
 pub use macaron_runtime::remote::Connection;
+
+pub use macaron_runtime::setup::writer::{BUSY, LOCK_UNAVAILABLE};
+pub fn writer_error(error: &str) -> serde_json::Value {
+    let mut report = writer_result(error);
+    report["schemaVersion"] = 1.into();
+    report
+}
+
+pub(crate) fn writer_result(error: &str) -> serde_json::Value {
+    serde_json::json!({"success":false,"error":error,"data":{"code":if error==BUSY{"BUSY"}else{"LOCK_UNAVAILABLE"},"published":false,"baselineAdvanced":false}})
+}
+
+impl Request<'_> {
+    pub fn begin_write(&self) -> Result<Vec<macaron_runtime::local::TaskGuard>, &'static str> {
+        if self.options.contains_key("dry-run")
+            || self.options.contains_key("candidates")
+            || !(matches!(
+                self.command,
+                "backup"
+                    | "restore"
+                    | "sync"
+                    | "init"
+                    | "project bind"
+                    | "project archive"
+                    | "project unarchive"
+                    | "repair"
+                    | "thread create"
+                    | "thread trust-origin"
+            ) || self.command == "setup"
+                && self.options.keys().any(|k| k.ends_with("-device")))
+        {
+            return Ok(vec![]);
+        }
+        let home = home_dir().ok_or("请设置 HOME。")?;
+        macaron_runtime::setup::writer::acquire(
+            self.platform.ok_or("缺少本机服务。")?,
+            &home,
+            &codex_home(&home),
+        )
+    }
+}

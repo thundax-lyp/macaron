@@ -80,6 +80,22 @@ fn independent() {
     let q = w.call("Backup", json!({}));
     assert!(text(&q["confirmations"][1]["question"]).contains("本机数据 RPC"));
     let mut publisher = start(Access::Publish);
+    let held =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, home, source).unwrap();
+    let saved = files(target);
+    assert_eq!(publisher.call("Backup", json!({"project":"wrong"})), false);
+    let busy = publisher.call("Backup", json!({}));
+    assert!(busy.get("schemaVersion").is_none());
+    assert_eq!(busy["data"]["code"], "BUSY");
+    assert_eq!(
+        w.call(
+            "Confirm",
+            json!({"batch":q["data"]["batch"],"choice":"mask","reading":"grant"})
+        )["data"]["code"],
+        "BUSY"
+    );
+    assert!(saved == files(target));
+    drop(held);
     let only = publisher.call("Backup", json!({}));
     assert_eq!(only["confirmations"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -499,7 +515,10 @@ fn independent() {
     fs::rename(target, base.join("original")).unwrap();
     private_dir(target);
     assert_eq!(w.call("Snapshots", json!({})), false);
+    let competing =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, home, source).unwrap();
     assert_eq!(w.call("Backup", json!({})), false);
+    drop(competing);
     fs::remove_dir(target).unwrap();
     fs::rename(base.join("original"), target).unwrap();
     assert_eq!(files(target), saved);
@@ -774,4 +793,129 @@ fn verify_writer_exclusion(
     assert_eq!(&files(target), saved);
     drop(writer);
     assert_eq!(w.call("Snapshots", json!({}))["success"], true);
+}
+
+// TEST-31: rejection must precede bind.pending consumption on both entrances.
+#[test]
+#[ignore = "official host"]
+fn binding_contention() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, _, _) = Machine::new(&tmp.0);
+    let root = tmp.0.join("second");
+    private_dir(&root);
+    let id = rpc(
+        &mut host,
+        10,
+        "project/create",
+        json!({"name":"second","roots":[{"path":root}],"idempotencyKey":Uuid::new_v4()}),
+    )["project"]["id"]
+        .clone();
+    drop(host);
+    let bind = ["project", "bind", text(&id), root.to_str().unwrap()];
+    let token = answer(&m.run(&bind, 1), 0, "bind");
+    let save = [&bind[..], &["--confirm", &token]].concat();
+    let dir = m.home.join(".macaron");
+    let state = || ["setup.json", "bind.pending"].map(|name| fs::read(dir.join(name)).unwrap());
+    let before = state();
+    let (server, addr, key) = Server::bind(
+        Local {
+            home: m.home.clone(),
+            source: m.host.clone(),
+            target: m.store.clone(),
+            program: m.program.clone(),
+            host: crate::bootstrap::host(),
+        },
+        Parent::default(),
+    )
+    .unwrap();
+    let mut cfg = Wire::connect(addr, key, text(&id), move || server.serve_one().unwrap());
+    cfg.init();
+    let lock =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, &m.home, &m.host)
+            .unwrap();
+    for args in [&save[..], &bind[..]] {
+        let denied = m.run(args, 1);
+        assert_eq!(denied["data"]["code"], "BUSY");
+        assert_eq!(denied["data"]["published"], false);
+    }
+    assert_eq!(
+        cfg.call("Bind", json!({"root":root}))["data"]["code"],
+        "BUSY"
+    );
+    assert!(before == state());
+    drop(lock);
+    // The original confirmation must re-check the root even after contention.
+    let moved = tmp.0.join("moved");
+    fs::rename(&root, &moved).unwrap();
+    let rejected = m.run(&save, 1);
+    assert_ne!(rejected["data"]["code"], "BUSY");
+    assert!(before[0] == fs::read(dir.join("setup.json")).unwrap());
+    fs::rename(&moved, &root).unwrap();
+    let q = cfg.call("Bind", json!({"root":root}));
+    let decision = json!({"confirmation":q["confirmation"],"choice":"bind"});
+    let ticket = state();
+    let lock =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, &m.home, &m.host)
+            .unwrap();
+    assert_eq!(cfg.call("Decide", decision.clone())["data"]["code"], "BUSY");
+    assert!(ticket == state());
+    drop(lock);
+    let saved = cfg.call("Decide", decision);
+    let setup = m.run(&["setup"], 0);
+    assert!(setup["data"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["syncId"] == saved["syncId"] && b["nativeProject"] == id));
+    assert!(!dir.join("bind.pending").exists());
+    cfg.finish();
+}
+
+#[test]
+fn setup_lock_failure() {
+    if let Ok(target) = env::var("TEST31_TARGET") {
+        static FILES: macaron_runtime::local::Files = macaron_runtime::local::Files {
+            task_lock: |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+            ..macaron_adapters::storage::local::FILES
+        };
+        let mut host = crate::bootstrap::host();
+        host.platform.files = &FILES;
+        println!();
+        let code = macaron_cli::dispatch(
+            &["setup", "--storage", "local", "--path", &target, "--json"],
+            host,
+            crate::bootstrap::credentials,
+        );
+        assert_eq!(code, std::process::ExitCode::FAILURE);
+        return;
+    }
+    let tmp = Temp(rpc_temp());
+    let m = Machine {
+        home: tmp.0.join("home"),
+        host: tmp.0.join("host"),
+        store: tmp.0.join("target"),
+        root: tmp.0.join("root"),
+        program: env::current_exe().unwrap(),
+    };
+    for p in [&m.home, &m.host, &m.store] {
+        private_dir(p)
+    }
+    let out = m
+        .command(&m.program)
+        .env("TEST31_TARGET", &m.store)
+        .args(["--exact", "data_rpc::setup_lock_failure", "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let result: Value = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .unwrap();
+    assert_eq!(result["data"]["code"], "LOCK_UNAVAILABLE");
+    assert_eq!(result["success"], false);
+    assert_eq!(result["schemaVersion"], 1);
+    assert!(files(&m.store).is_empty() && !m.home.join(".macaron").exists());
+    let setup = m.configure(&m.store);
+    assert_eq!(m.run(&["setup"], 0)["data"], setup);
 }

@@ -441,3 +441,4 @@ pub fn comparison_key(
     let (secret, check) = bytes.split_at(32);
     (checksum(secret) == check).then_some(secret.try_into().ok()?)
 }
+pub mod writer;

@@ -729,6 +729,7 @@ fn publish_record(stage: &Path, target: &Path) -> Result<()> {
 }
 
 pub const FILES: Files = Files {
+    task_lock,
     open: |p| Ok(Box::new(Local::open(p)?)),
     checked_target: |h, s, t| {
         let (store, lock) = checks::checked_target(h, s, t)?;
@@ -767,3 +768,48 @@ pub const FILES: Files = Files {
     overlap,
     full,
 };
+
+// Independent of HOME and TMPDIR. Never unlink a live lock or reclaim it by age.
+#[cfg(unix)]
+fn task_lock(key: &str) -> io::Result<contract::TaskGuard> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    // Empty lock directories contain no payload. A UUID shared by multiple
+    // local accounts must have a single inode even with different TMPDIRs.
+    let path = Path::new("/tmp").join(format!("macaron-writer-{:x}", Sha256::digest(key)));
+    match fs::DirBuilder::new().mode(0o555).create(&path) {
+        Ok(()) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    let guard = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(&path)?;
+    guard.try_lock()?;
+    Ok(Box::new(guard))
+}
+
+#[cfg(windows)]
+fn task_lock(key: &str) -> io::Result<contract::TaskGuard> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateEventW,
+    };
+    let name: Vec<_> = format!("Global\\MacaronWriter-{:x}\0", Sha256::digest(key))
+        .encode_utf16()
+        .collect();
+    // SAFETY: terminated UTF-16 name, default security, no inheritance.
+    let raw = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: read the creation result before any intervening system call.
+    let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // SAFETY: CreateEventW returned an owned, non-null handle.
+    let guard = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw) };
+    if exists {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    Ok(Box::new(guard))
+}

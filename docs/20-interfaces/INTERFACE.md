@@ -4,6 +4,8 @@
 
 当前开发版支持命令帮助、参数校验和分派。已接通的 CLI 业务通过 [App Server 进程内接口](../../crates/macaron-app-server/src/in_process/mod.rs) 执行。该接口接受受信本机调用方解析后的请求，不能作为浏览器或远程 RPC 的反序列化入口。普通命令不启动 Web 监听器。显式凭证操作使用独立的临时页面。帮助列出可解析的命令和参数，并逐项标注静态检查、限定可用路径或仅支持解析。无参数、`--help` 或 `-h` 显示帮助，`--version` 或 `-V` 可配合 `--json` 查询版本。用法错误退出 2，识别到 `--json` 时返回结构化错误，否则写标准错误流。
 
+[本机写任务](../10-requirements/REQ-AUTOMATION.md#aut-02-03)在预检前按配置、数据集和 Codex 宿主互斥。CLI 和本机数据 RPC 竞争时返回 `success=false`、`data.code=BUSY`、`data.published=false`、`data.baselineAdvanced=false`，CLI 退出 1。`project bind` 的提案、确认和取消均受同一保护。Setup 切换和使用该配置的写任务互斥。Setup 无法取得任务锁且未确认竞争时返回 `data.code=LOCK_UNAVAILABLE`，普通目标访问错误沿用配置失败响应。收到忙碌后等前一任务结束再执行原命令，重新核对当前版本与授权。已有回执不明时仍先查批次。
+
 `macaron doctor` 无需配置存储，静态检查宿主、当前目录及 PATH 中 codex 的执行位，支持人读和 `--json` 逐项报告。默认不启动服务、不加载存储配置、不试写。握手、方法、绑定权限及存储等未探测项标为未知，存在未知或失败时退出 1，JSON 返回 `success=false`。
 
 可选 `macaron doctor --trusted-codex <绝对路径>` 仅供本机操作人指定已核实来源的 Codex 原生程序。该选项会执行指定程序，路径本身不证明可信，禁止从项目配置、远程请求或 PATH 自动填入。使用独立临时 HOME、CODEX_HOME 和工作目录启动 app-server，发起 initialize 并在版本达标后发送 initialized。握手成功后仅依次请求 thread/list、project/list、experimentalFeature/list 的首项（limit=1），不输出内容。有效列表页确认本次连接可调用该方法，-32601 表示该连接没有此方法。其他错误或无法确认时标为未知。诊断连接不启用实验 API，不推断真实会话访问权、实验开关或项目绑定权限。报告仅保留版本数字和可识别的预发布标记，低版本仍显示版本，握手失败。握手不证明具体方法或权限可用。
@@ -149,7 +151,7 @@ TCP 每行一个 UTF-8 JSON 对象，含换行最多 65536 字节。外层 host 
 | Capacity | 空对象。仅查询启动方指定且与当前配置匹配的 Local 目标。observedAtUnixSeconds 为查询完成时刻，local 为当前数据集接收归档与资源，repository 为仓库可见文件。两项分别给出 scope、source、limits、bytes 和 kind。本机按文件长度实测 measured，仓库按可见地址估算 estimated。无法完整枚举的一侧返回 unknown 和 null 字节。配置或授权范围不符时拒绝请求 |
 | List | 可选 cursor，返回最多 100 个本机项目的 items 和 nextCursor |
 | Bind | project 为原生 ID，root 为唯一根，持锁核对启动目标后返回目标、绑定范围及 bind、cancel 选项或已保存映射 |
-| Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。答复一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |
+| Decide | confirmation 取自本连接最近一次 Preview 或 Bind，choice 取自选项。绑定的 Bind 或 Decide 遇到写任务竞争返回 `data.code=BUSY`，不消费待答。进入答复处理后一次即消费，最长五分钟，断线失效。保存后返回配置或映射，取消返回 cancelled。结果不明先独立读回 |
 
 本轮限单项目明文和默认遮盖，不授予采集、发布及历史读取权限。详见[独立客户端](../../crates/macaron-app-server/tests/local.rs)。
 

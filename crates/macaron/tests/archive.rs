@@ -69,9 +69,12 @@ impl Home {
         h.configure(&["a"], &["a"]);
         h
     }
+    fn dataset(&self) -> &str {
+        self.0.file_name().unwrap().to_str().unwrap()
+    }
     fn configure(&self, threads: &[&str], images: &[&str]) {
         let p = self.0.join(".macaron/local.json");
-        fs::write(&p,json!({"version":1,"dataset":"set","syncId":"sync","nativeProject":"p","threads":threads,"inlineImages":images,"target":self.0.join("local"),"confirmMasked":true}).to_string()).unwrap();
+        fs::write(&p,json!({"version":1,"dataset":self.dataset(),"syncId":"sync","nativeProject":"p","threads":threads,"inlineImages":images,"target":self.0.join("local"),"confirmMasked":true}).to_string()).unwrap();
         mode(&p, 0o600)
     }
     fn run(&self, line: &str, code: i32) -> Value {
