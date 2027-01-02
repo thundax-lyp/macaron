@@ -1225,6 +1225,67 @@ pub(super) fn incremental(case: &str) {
         );
         return;
     }
+    if case == "busy_auto" {
+        append(&a, &ap, &first, "A_MORE");
+        publish_sync(&a, &ac);
+        let before = state();
+        let mut writer = b.start();
+        rpc(
+            &mut writer,
+            1,
+            "thread/resume",
+            json!({"threadId":b1,"projectId":bp,"cwd":b.root}),
+        );
+        let auto = b.run(&[&bc[..], &["--non-interactive"]].concat(), 1);
+        refused(&auto);
+        assert!(auto["data"]["pending"].is_array());
+        assert_eq!(received(&auto, &first)["pendingApply"], true);
+        let permit = answer(&b.run(&bc, 1), 0, "restore");
+        let blocked = b.run(&[&bc[..], &["--confirm", &permit]].concat(), 1);
+        refused(&blocked);
+        assert_eq!(
+            received(&blocked, &first)["pendingApply"],
+            true,
+            "{} {}",
+            blocked["error"],
+            received(&blocked, &first)["error"]
+        );
+        assert!(before == state());
+        drop(writer);
+        assert!(before == state());
+        let next = receive(&b, &bc);
+        assert_ne!(next, b1);
+        publish_sync(&b, &bc);
+        inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE"]);
+        retry(&b, &bc);
+        retry(&b, &bc);
+        append(&b, &bp, &next, "B_ONE");
+        publish_sync(&b, &bc);
+        let records = inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE", "B_ONE"]);
+        let last = &records.last().unwrap()["turnId"];
+        assert!(last.is_string());
+        let stable = files(&a.store);
+        let check = |code| {
+            let result = b.run(&[&bc[..], &["--non-interactive"]].concat(), code);
+            let cutoff = result["data"]["cutoffs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["threadId"] == next)
+                .unwrap();
+            assert_eq!(cutoff["saved"]["turnCount"], 1);
+            assert_eq!(cutoff["saved"]["turnId"], *last);
+            assert!(cutoff["candidate"].is_null());
+            assert_eq!(cutoff["unstableTail"], code == 1);
+            assert!(stable == files(&a.store));
+        };
+        check(0);
+        let (mut writer, release) = active_turn(&b, &bp, &next);
+        check(1);
+        release.send(()).unwrap();
+        wait_turn(&mut writer, &next);
+        return;
+    }
     if case == "target" {
         append(&a, &ap, &first, "A_MORE");
         publish_sync(&a, &ac);

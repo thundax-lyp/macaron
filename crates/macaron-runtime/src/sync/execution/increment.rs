@@ -40,7 +40,7 @@ fn through(store: &Local, scope: &Scope<'_>, tip: &VersionRef) -> Option<Vec<Ver
     Some(versions)
 }
 
-fn canonical_events(h: &History, active: &str, id: &str) -> Option<Vec<Value>> {
+pub(super) fn canonical_events(h: &History, active: &str, id: &str) -> Option<Vec<Value>> {
     let mut events = h.entries.iter().flatten().cloned().collect::<Vec<_>>();
     for e in &mut events {
         crate::objects::Record::retarget(e, active, Some(id))?;

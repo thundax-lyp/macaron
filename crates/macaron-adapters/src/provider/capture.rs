@@ -271,7 +271,7 @@ impl<T: Transport> Client<T> {
         if project == UNASSIGNED {
             return Err(Gap::InvalidScope);
         }
-        self.observed(project, authorize)
+        self.observed(project, authorize, false).map(|v| v.0)
     }
     // Only query the original member's assignment, never its target history.
 
@@ -281,7 +281,8 @@ impl<T: Transport> Client<T> {
         &self,
         project: &str,
         authorize: impl Fn(&Value) -> Checked<()>,
-    ) -> Checked<Project> {
+        saving: bool,
+    ) -> Checked<(Project, Vec<String>)> {
         let current = || {
             if project == UNASSIGNED {
                 return Ok(
@@ -334,21 +335,30 @@ impl<T: Transport> Client<T> {
             rows.iter()
                 .map(|(archived, row)| {
                     check()?;
-                    self.history(
+                    self.read_history(
                         project,
                         id(row)?,
                         reverse,
                         Some((*archived, row)),
                         Some(&check),
+                        saving,
                     )
                 })
                 .collect::<Checked<Vec<_>>>()
         };
-        let mut threads = scan(false)?;
-        if discover()? != rows || scan(true)? != threads || discover()? != rows {
+        let observed = scan(false)?;
+        if discover()? != rows || scan(true)? != observed || discover()? != rows {
             return Err(Gap::Changed);
         }
         check()?;
+        let mut paused = Vec::new();
+        let mut threads = Vec::new();
+        for (h, tail) in observed {
+            if tail.is_some() {
+                paused.push(id(&h.metadata)?.to_owned());
+            }
+            threads.push(h);
+        }
         // A positive hit on the explicit unassigned filter AND matching thread/read
         // are required. Normalise only the internal capture after both scans.
         if project == UNASSIGNED {
@@ -356,11 +366,14 @@ impl<T: Transport> Client<T> {
                 t.metadata["projectId"] = json!(project);
             }
         }
-        Ok(Project {
-            metadata,
-            requested_sources: SOURCES,
-            threads,
-        })
+        Ok((
+            Project {
+                metadata,
+                requested_sources: SOURCES,
+                threads,
+            },
+            paused,
+        ))
     }
 }
 
@@ -589,7 +602,8 @@ impl<T: Transport> Native for Client<T> {
         listed: Option<(bool, &Value)>,
         authorize: Option<&dyn Fn() -> Checked<()>>,
     ) -> Checked<History> {
-        self.read_history(project, key, reverse, listed, authorize)
+        self.read_history(project, key, reverse, listed, authorize, false)
+            .map(|v| v.0)
     }
 
     fn projects(&self, source: &str, limit: usize, cursor: Option<&str>) -> Checked<Candidates> {
@@ -601,6 +615,16 @@ impl<T: Transport> Native for Client<T> {
         authorize: &dyn Fn(&Value) -> Checked<()>,
     ) -> Checked<Project> {
         Client::preview_project(self, project, authorize)
+    }
+    fn saving_project(
+        &self,
+        project: Option<&str>,
+        authorize: &dyn Fn(&Value) -> Checked<()>,
+    ) -> Checked<(Project, Vec<String>)> {
+        if project == Some(UNASSIGNED) {
+            return Err(Gap::InvalidScope);
+        }
+        self.observed(project.unwrap_or(UNASSIGNED), authorize, true)
     }
     fn moved_from(&self, thread: &str, prior: &str) -> Checked<Option<bool>> {
         let mut rows = Vec::new();
@@ -656,7 +680,7 @@ impl<T: Transport> Native for Client<T> {
         Ok(())
     }
     fn unassigned(&self, authorize: &dyn Fn(&Value) -> Checked<()>) -> Checked<Project> {
-        self.observed(UNASSIGNED, authorize)
+        self.observed(UNASSIGNED, authorize, false).map(|v| v.0)
     }
 }
 #[cfg(test)]

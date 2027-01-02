@@ -11,6 +11,7 @@ impl<'a> Sync<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn plan_transfer<T: Native>(
         &self,
+        data: Project,
         locked: &Locked<'_>,
         prior: Option<&directory::Directory>,
         binding: Value,
@@ -30,7 +31,6 @@ impl<'a> Sync<'a> {
         let sync = b["syncId"].as_str()?;
         let old = prior.and_then(|d| d.project(sync));
 
-        let data = live(platform, client, &dir, self.request.source, policy, b)?;
         if group.is_some()
             && (old.is_some() || !data.threads.is_empty() || self.request.recover_thread.is_some())
         {

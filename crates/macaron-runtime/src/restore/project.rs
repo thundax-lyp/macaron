@@ -832,6 +832,9 @@ impl ProjectRestore<'_> {
                 }
             } else {
                 if let Some(r) = response {
+                    if r["data"]["pendingApply"] == true {
+                        result["pendingApply"] = json!(true);
+                    }
                     result["frozen"] = json!(r["data"]["frozen"] == true);
                     result["error"] = r["error"].clone();
                 }

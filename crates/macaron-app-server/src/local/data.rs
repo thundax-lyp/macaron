@@ -410,6 +410,7 @@ impl DataServer {
                             Action::Init
                         } else {
                             Action::Sync {
+                                unattended: false,
                                 log: l.host.log,
                                 connection: l.host.connection.clone(),
                             }
