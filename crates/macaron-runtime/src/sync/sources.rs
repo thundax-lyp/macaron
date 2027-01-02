@@ -130,7 +130,7 @@ impl Policy {
         let policy = Self::load(platform, dir)?;
         (policy.root()? == target).then_some(policy)
     }
-    pub(super) fn root(&self) -> Option<&Path> {
+    pub fn root(&self) -> Option<&Path> {
         Some(Path::new(self.scope["setup"]["target"].as_str()?))
     }
     fn save(&self, platform: Platform, dir: &Path, next: State) -> Option<Self> {

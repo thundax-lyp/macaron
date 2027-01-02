@@ -4,12 +4,35 @@ pub fn dispatch(
     host: macaron_app_server::in_process::Host,
     credentials: impl FnOnce(&crate::Request) -> Result<bool, &'static str>,
 ) -> ExitCode {
+    dispatch_with_reader(args, host, credentials, |_| false)
+}
+pub fn dispatch_with_reader(
+    args: &[&str],
+    host: macaron_app_server::in_process::Host,
+    credentials: impl FnOnce(&crate::Request) -> Result<bool, &'static str>,
+    reader: impl FnOnce(&str) -> bool,
+) -> ExitCode {
     let mut status = 0;
     let code = crate::run(args, |mut request| {
         request.platform = Some(host.platform);
         request.log = Some(host.log);
         request.connection = host.connection.clone();
         request.connect = Some(host.connect);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if request.command == "thread analyze" {
+            let result = macaron_app_server::in_process::analysis::run(&request, host, reader)
+                .ok_or("模型分析未完成。请核对本机许可、版本及隔离能力，结果不明时勿重发。")?;
+            if request.options.contains_key("json") {
+                println!(
+                    "{}",
+                    serde_json::json!({"success":true,"schemaVersion":1,"data":{"answer":result}})
+                );
+            } else {
+                println!("{result}");
+            }
+            return Ok(());
+        }
+        macaron_app_server::in_process::authorize_output(&request, reader)?;
         let _task = match request.begin_write() {
             Ok(task) => task,
             Err(e) if request.options.contains_key("json") => {

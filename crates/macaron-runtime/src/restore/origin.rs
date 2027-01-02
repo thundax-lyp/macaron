@@ -1,6 +1,51 @@
 use super::*;
 use crate::session::origin::{content, path, Receipt};
 
+/// New, empty, read-only destination. Never resume a caller-specified thread.
+pub fn analysis_thread(
+    platform: Platform,
+    dir: &Path,
+    host: &Path,
+    sync: &str,
+    client: &mut impl Native,
+) -> Option<Uuid> {
+    let (thread, _) = start(platform, dir, host, sync, client, true)?;
+    thread.0.parse().ok()
+}
+
+fn start(
+    platform: Platform,
+    dir: &Path,
+    host: &Path,
+    sync: &str,
+    client: &mut impl Native,
+    isolated: bool,
+) -> Option<(NativeThreadId, Value)> {
+    let binding = offline::scope(platform, dir, sync)?;
+    let setup = &binding["setup"];
+    if setup.get("git").is_some() || setup.get("s3").is_some() || sync == directory::DEFAULT {
+        return None;
+    }
+    let project = binding["project"]["nativeProject"].as_str()?;
+    let roots = &binding["project"]["roots"];
+    project_matches(project, roots, |cursor| {
+        client.projects(host.to_str()?, 100, cursor).ok()
+    })?;
+    let cwd = Path::new(roots[0].as_str()?);
+    if isolated {
+        let id = client.isolated_start(cwd)?;
+        return (offline::scope(platform, dir, sync)? == binding).then_some((id, binding));
+    }
+    let (id, policy) = client.start_checked(cwd, Some(project), roots, None).ok()?;
+    if policy["approvalPolicy"] != "never"
+        || policy["sandbox"] != "readOnly"
+        || offline::scope(platform, dir, sync)? != binding
+    {
+        return None;
+    }
+    Some((id, binding))
+}
+
 /// Only the explicitly confirmed CLI calls this path. Never retry a send.
 pub fn create(
     platform: Platform,
@@ -21,24 +66,9 @@ pub fn create(
     if !risks.counts.is_empty() || !risks.unchecked.is_empty() {
         return None;
     }
-    let binding = offline::scope(platform, dir, sync)?;
+    let (id, binding) = start(platform, dir, host, sync, client, false)?;
     let setup = &binding["setup"];
-    if setup.get("git").is_some() || setup.get("s3").is_some() || sync == directory::DEFAULT {
-        return None;
-    }
     let project = binding["project"]["nativeProject"].as_str()?;
-    let roots = &binding["project"]["roots"];
-    project_matches(project, roots, |cursor| {
-        client.projects(host.to_str()?, 100, cursor).ok()
-    })?;
-    let cwd = Path::new(roots[0].as_str()?);
-    let (id, policy) = client.start_checked(cwd, Some(project), roots, None).ok()?;
-    if policy["approvalPolicy"] != "never"
-        || policy["sandbox"] != "readOnly"
-        || offline::scope(platform, dir, sync)? != binding
-    {
-        return None;
-    }
     let turn = client.first_turn(&id.0, text, timeout)?;
     let rows = client
         .pages(

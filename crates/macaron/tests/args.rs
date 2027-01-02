@@ -39,6 +39,7 @@ project bind p --map a b --map c d
 project archive p
 project unarchive p
 snapshot list --since 2024-02-29 --until 2025-01-01 --from d --project p
+thread analyze summarize --material {}
 thread create sync --confirm model=send
 thread trust-origin digest --confirm origin=trust
 thread list --title x --project p --since 2024-01-01
@@ -47,7 +48,7 @@ thread search x --until 2024-01-01 --project p
 thread occurrences t x --revision v --from d --since 2024-01-01
 thread turns t --cursor c --revision v --source archive
 thread items t u --asset ref --revision v";
-    assert_eq!(samples.lines().count(), 26);
+    assert_eq!(samples.lines().count(), 27);
     for line in samples.lines() {
         check(line, true);
         check(&format!("{line} --unknown"), false);

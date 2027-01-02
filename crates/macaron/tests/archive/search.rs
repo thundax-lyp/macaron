@@ -183,7 +183,7 @@ fn copy_search_navigation_preserves_control_characters() {
     let id = saved["data"]["snapshotId"].as_str().unwrap();
     remove_host(&h.0);
     fs::remove_dir(h.0.join("source")).unwrap();
-    let bin = Path::new(env!("CARGO_BIN_EXE_macaron"));
+    let bin = Path::new(crate::reader::reader());
     let run = |program: &Path, args: &[&str]| {
         let out = Command::new(program)
             .env_clear()

@@ -20,6 +20,8 @@ pub struct Request<'a> {
     pub mappings: BTreeMap<(&'a str, Option<&'a str>), &'a str>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod analysis;
 #[cfg(any(unix, windows))]
 pub mod archive;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -179,6 +181,7 @@ impl Request<'_> {
                     | "project archive"
                     | "project unarchive"
                     | "repair"
+                    | "thread analyze"
                     | "thread create"
                     | "thread trust-origin"
             ) || self.command == "setup"
@@ -195,4 +198,33 @@ impl Request<'_> {
             &codex_home(&home),
         )
     }
+}
+
+/// Only the native launcher supplies this interaction. It is never decoded
+/// from argv, environment, a history cursor or a data RPC.
+pub fn authorize_output(
+    req: &Request,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Result<(), &'static str> {
+    let history = matches!(
+        req.command,
+        "snapshot list"
+            | "thread list"
+            | "thread read"
+            | "thread turns"
+            | "thread items"
+            | "thread search"
+            | "thread occurrences"
+    ) || req.command == "project list"
+        && ["source", "from", "snapshot"]
+            .iter()
+            .any(|k| req.options.contains_key(k));
+    if history && (req.options.contains_key("non-interactive") || !confirm(req.command)) {
+        return Err("无法核验本机阅读接收方。请在可信终端本人确认。");
+    }
+    Ok(())
+}
+
+pub fn reading_challenge() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
 }

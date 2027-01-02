@@ -19,9 +19,11 @@ fn show_prompt(url: &str, message: &str) -> bool {
     use core_foundation::{base::TCFType, string::CFString};
     use core_foundation_sys::user_notification::CFUserNotificationDisplayAlert;
     use std::ptr::null;
-    let _ = std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .output();
+    if !url.is_empty() {
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .output();
+    }
     let title = CFString::new("Macaron · 本机授权");
     let text = CFString::new(message);
     let mut response = 0;
@@ -114,4 +116,28 @@ pub(crate) fn host() -> macaron_app_server::in_process::Host {
         connect,
         diagnose,
     }
+}
+
+pub(crate) fn personal_read(command: &str) -> bool {
+    use std::io::{self, BufRead, IsTerminal, Read};
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal() {
+        return false;
+    }
+    confirm_read(command, |message| {
+        eprintln!("请核对本机授权窗口，输入确认码或按回车取消。");
+        if !show_prompt("", message) {
+            return None;
+        }
+        let mut line = String::new();
+        io::stdin().lock().take(32).read_line(&mut line).ok()?;
+        Some(line)
+    })
+}
+
+pub(crate) fn confirm_read(command: &str, interact: impl FnOnce(&str) -> Option<String>) -> bool {
+    let code = macaron_app_server::in_process::reading_challenge();
+    let started = std::time::Instant::now();
+    let message = format!("仅在本人发起以下操作时确认。\n{command}\n若非本人操作或由自动化工具发起，请勿输入。关闭窗口后在原终端输入一次性确认码 {code}，两分钟内有效。");
+    interact(&message).is_some_and(|line| line.ends_with('\n') && line.trim() == code)
+        && started.elapsed() < Duration::from_secs(120)
 }

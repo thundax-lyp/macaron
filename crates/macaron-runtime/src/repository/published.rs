@@ -172,6 +172,17 @@ impl<'a> Published<'a> {
         self
     }
 
+    /// Only a restricted, single-version view can supply an approval pin.
+    /// A snapshot UUID alone does not authenticate its current contents.
+    pub fn member_manifest(&self, thread: &str, snapshot: &str) -> Option<ObjectRef> {
+        self.check(thread).ok()?;
+        let [(version, pinned)] = self.allowed? else {
+            return None;
+        };
+        (version.snapshot == snapshot && pinned.members().iter().any(|m| m.thread == thread))
+            .then(|| version.manifest.clone())
+    }
+
     /// Only the requested publication may supply members. Keep the same
     /// authorization and device reference through the last object read.
     pub fn verify(

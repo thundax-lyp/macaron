@@ -368,6 +368,15 @@ fn mask_line(line: &mut [u8]) -> Result<usize, Skip> {
     Ok(count)
 }
 
+/// Never excerpt before checking the entire value, especially PEM blocks.
+pub fn model_text(text: &str) -> Option<String> {
+    let mut result = text.to_owned();
+    for range in ranges("", text).ok()?.into_iter().rev() {
+        result.replace_range(range, "[masked]");
+    }
+    ranges("", &result).ok()?.is_empty().then_some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

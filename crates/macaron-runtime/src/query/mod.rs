@@ -656,5 +656,6 @@ pub fn list(req: &Request, view: &Published, config: &Value, device: Uuid) -> Op
 
 pub mod reader;
 
+pub mod model;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod offline;

@@ -22,5 +22,5 @@ pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
         }
         return macaron_cli::dispatch(args, host, |_| Err("无人值守模式无法办理本机授权。"));
     }
-    macaron_cli::dispatch(args, host, bootstrap::credentials)
+    macaron_cli::dispatch_with_reader(args, host, bootstrap::credentials, bootstrap::personal_read)
 }

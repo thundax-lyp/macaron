@@ -28,6 +28,12 @@ use serde_json::Value;
 use std::path::Path;
 pub type Reply = Result<Value, Failure>;
 pub trait Native: Provider<Content = Value> {
+    fn isolated_start(&mut self, _cwd: &Path) -> Option<NativeThreadId> {
+        None
+    }
+    fn isolated_answer(&mut self, _thread: &str, _text: &str) -> Option<String> {
+        None
+    }
     fn first_turn(
         &mut self,
         _thread: &str,
@@ -105,6 +111,12 @@ impl Provider for Session {
     }
 }
 impl Native for Session {
+    fn isolated_start(&mut self, cwd: &Path) -> Option<NativeThreadId> {
+        (**self).isolated_start(cwd)
+    }
+    fn isolated_answer(&mut self, thread: &str, text: &str) -> Option<String> {
+        (**self).isolated_answer(thread, text)
+    }
     fn first_turn(
         &mut self,
         thread: &str,
