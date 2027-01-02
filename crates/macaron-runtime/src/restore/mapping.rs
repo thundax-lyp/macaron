@@ -62,14 +62,9 @@ pub(super) fn mapping(
         if saved.as_deref().is_some_and(|s| s != to) {
             return None;
         }
-        let rows = Settings::open(platform, &dir.join("identity"), c["dataset"].as_str()?, &[])
-            .ok()?
-            .bindings();
-        let mut matches = rows.into_iter().filter(|b| b["roots"] == json!([to]));
-        let row = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let settings =
+            Settings::open(platform, &dir.join("identity"), c["dataset"].as_str()?, &[]).ok()?;
+        let row = settings.unique(|_, p| p.paths().map(|p| p.to_str()).eq([Some(to)]))?;
         return Some(Mapping {
             path: crate::setup::state_path(dir, c, "default-target")?,
             previous: Value::Null,
@@ -127,36 +122,19 @@ pub(super) fn mapping(
     if !pairs.keys().eq(sources.iter()) || !sources.iter().all(|s| source_valid(s)) {
         return None;
     }
-    let targets = crate::setup::sorted(pairs.values().cloned().collect())?;
-    let settings = Settings::open(platform, &dir.join("identity"), dataset, &[]).ok()?;
-    let rows = settings.bindings();
-    // A local binding may have extra roots. Never grant them by prefix or name.
-    // Require explicit per-source authorization on that particular local project.
-    let mut matches = rows.iter().filter(|b| {
-        if own {
-            return b["syncId"] == sync
-                && b["roots"] == json!(targets)
-                && pairs.iter().all(|(from, to)| from == to);
-        }
-        if saved && seen.len() != sources.len() && b["syncId"] != previous["target"] {
-            return false;
-        }
-        let Some(id) = b["syncId"].as_str() else {
-            return false;
+    let row = {
+        let accepts = macaron_core::project::ProjectBinding::matching(&pairs, own)?;
+        let pinned = if own {
+            Some(sync)
+        } else if saved && seen.len() != sources.len() {
+            Some(previous["target"].as_str()?)
+        } else {
+            None
         };
-        let aliases = settings.aliases(id);
-        let exact = b["roots"] == json!(targets);
-        pairs.iter().all(|(from, to)| {
-            aliases.get(from).map_or(exact, |p| p == to)
-                && b["roots"]
-                    .as_array()
-                    .is_some_and(|roots| roots.iter().any(|r| r == to))
-        })
-    });
-    let row = matches.next()?.clone();
-    if matches.next().is_some() {
-        return None;
-    }
+        Settings::open(platform, &dir.join("identity"), dataset, &[])
+            .ok()?
+            .unique(|id, p| pinned.is_none_or(|pin| id == pin) && accepts(p))?
+    };
     let pin = if map.is_empty() && saved {
         previous["pin"].clone()
     } else {

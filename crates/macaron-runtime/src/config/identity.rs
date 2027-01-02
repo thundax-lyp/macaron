@@ -150,11 +150,7 @@ impl Device {
             return Err(IdentityError::InvalidDataset);
         }
         self.check_current()?;
-        Ok(Namespace(format!(
-            "{}:{:x}",
-            self.source.id(),
-            Sha256::digest(dataset_id)
-        )))
+        Ok(Namespace::new(dataset_id, self.source.id()))
     }
 }
 
@@ -163,6 +159,9 @@ impl Device {
 pub struct Namespace(String);
 
 impl Namespace {
+    pub(crate) fn new(dataset: &str, id: Uuid) -> Self {
+        Self(format!("{id}:{:x}", Sha256::digest(dataset)))
+    }
     pub fn device_ref(&self) -> String {
         format!("device:{}", self.0)
     }
