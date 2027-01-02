@@ -75,7 +75,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | Web Server | 部分实现 | 待验证 | [HTTP 入口](../../crates/macaron-web-server/src/web.rs)复用会话授权和实例收尾。[原有样本](evidence/ENT-01-VERIFICATION.md#k13-本机服务-2026-12-24)覆盖受限静态资源和操作探测。[临时凭证页](../../crates/macaron-web-server/src/credential.rs)已接入 CLI，保留[合成凭证交付证据](evidence/CFG-02-VERIFICATION.md#k06-主线复验-2026-12-24)。独立前台命令、正式页面和完整 Web API 待实现 |
 | npm 启动器与原生交付 | 部分实现 | 受阻 | [K11 实包复验](evidence/ENT-01-VERIFICATION.md#k11-主线复验-2026-12-24)覆盖本机同版程序、参数透传、模拟授权安装和复检，缺真实分发及非 Unix 自启 |
 | Desktop 与 Web | 部分实现 | 受阻 | 已有 [pnpm 工作区](../../pnpm-workspace.yaml)、三包测试发现。Web 包含路由和 RPC 客户端，Desktop 独立维护页面与本机服务。[Desktop 生命周期](../../packages/macaron-desktop/src/lifecycle.ts)支持末窗停接、写入等待和自有服务回收，缺真实窗口与服务联调。[部署面板](../../packages/macaron-web/src/deploy_panel.ts)可挂载，支持预览、复制和确认后三种导航，缺正式 Web 页面。Electron 端的部署交互尚未实现 |
-| Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与开发 Skill，缺少业务调用路径，未验收宿主安装、调用或市场分发 |
+| Plugin | 部分实现 | 受阻 | [打包清单](../../deploy/plugin/bundle.json)与 [Skill](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) 已接通已装程序，缺 CLI 补装和市场分发验收 |
 
 交付清单为内部配置草案，尚无自动打包或发布流程。
 
@@ -124,7 +124,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
-| [ENT-01](READINESS-ENTRY.md#ent-01) | 可用的产品入口 | 部分实现 | 受阻 | 正式插件两种安装渠道分别检查版本定位、取消与不兼容程序隔离，模拟入口不能代替宿主安装。 |
+| [ENT-01](READINESS-ENTRY.md#ent-01) | 可用的产品入口 | 部分实现 | 受阻 | [ENT-01-01](evidence/ENT-01-VERIFICATION.md#entry-host) 与 [ENT-01-04](evidence/ENT-01-VERIFICATION.md#entry-isolation) 已实现。macOS 本地插件通过回环模型调用已装程序，不兼容或[探测时换版](evidence/ENT-01-VERIFICATION.md#entry-replaced)均停止当前入口，另一 CLI 可重开合成记录。两种补装渠道、取消及正式宿主验收待补。 |
 | [ENT-02](READINESS-ENTRY.md#ent-02) | 任务结果与退出状态 | 部分实现 | 受阻 | [缺项补回参数](evidence/ENT-02-VERIFICATION.md#evidence-ent-02-03)已核对非法组合不分派。对照逐项真实结果、标准流和退出状态，关闭最后窗口时核对其他独立进程仍存在。 |
 | [ENT-03](READINESS-ENTRY.md#ent-03) | 已确认的操作决定 | 部分实现 | 受阻 | 在原候选、换版和暂缓三次答复前后分别读回决定。CLI 选主见 [SYN-03-02](READINESS-SYNC.md#syn-03-02)，预览 RPC 不取得执行权。[ENT-03-03](evidence/ENT-03-VERIFICATION.md#evidence-ent-03-03) 缺项暂缓后仍可重新选择。 |
 
