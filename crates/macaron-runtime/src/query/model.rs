@@ -13,7 +13,12 @@ fn parts(values: &Value) -> Option<String> {
     Some(text)
 }
 
+#[cfg(test)]
 fn project(title: &str, records: &[Record], page: usize) -> Option<Value> {
+    projection(title, records, Some(page))
+}
+
+fn projection(title: &str, records: &[Record], page: Option<usize>) -> Option<Value> {
     let title = model_text(title)?;
     let mut rows = Vec::new();
     for record in records {
@@ -48,6 +53,9 @@ fn project(title: &str, records: &[Record], page: usize) -> Option<Value> {
     if model_text(&joined)? != joined {
         return None;
     }
+    let Some(page) = page else {
+        return Some(json!(rows.len()));
+    };
     let excerpt = |text: &str| text[..text.floor_char_boundary(256)].to_owned();
     let summary = rows
         .iter()
@@ -65,7 +73,8 @@ fn project(title: &str, records: &[Record], page: usize) -> Option<Value> {
     )
 }
 
-pub fn page(view: &Published, thread: &str, snapshot: &str, page: usize) -> Option<Value> {
+/// None requests only the validated extent for the trusted host.
+pub fn page(view: &Published, thread: &str, snapshot: &str, page: Option<usize>) -> Option<Value> {
     let history = open(view, thread, snapshot)?;
     let title = history
         .info
@@ -73,7 +82,7 @@ pub fn page(view: &Published, thread: &str, snapshot: &str, page: usize) -> Opti
         .as_deref()
         .or(history.info.name.as_deref())
         .unwrap_or_default();
-    project(title, &history.reading.records, page)
+    projection(title, &history.reading.records, page)
 }
 
 #[cfg(test)]

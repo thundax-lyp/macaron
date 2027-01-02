@@ -49,7 +49,25 @@ pub enum Reading {
     Terminal,
 }
 
+/// Only for the trusted host. Indices refer to the approved list and
+/// masked pages, never to raw history records.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Incomplete,
+    Partial(Vec<Coverage>),
+    Complete,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub delivered: Vec<usize>,
+    /// None means the page set could not be verified.
+    pub missing: Option<Vec<usize>>,
+    pub unconfirmed: Vec<usize>,
+}
+
 struct Pinned {
+    receipts: BTreeMap<usize, bool>,
     item: Material,
     binding: Binding,
     identity: (Uuid, ObjectRef),
@@ -70,7 +88,7 @@ fn read(
     local: &Local,
     binding: &Binding,
     item: &Material,
-    page: usize,
+    page: Option<usize>,
     terminal: bool,
     expected: Option<&(Uuid, ObjectRef)>,
 ) -> Option<((Uuid, ObjectRef), Value)> {
@@ -106,7 +124,12 @@ fn read(
             // Pin the grant epoch and manifest before consent without reading message bodies.
             return Some(Value::Null);
         }
-        query::model::page(view, &item.thread, &item.snapshot, page)
+        let result = query::model::page(view, &item.thread, &item.snapshot, page);
+        if page.is_none() {
+            Some(result.unwrap_or(Value::Null))
+        } else {
+            result
+        }
     };
     let value = if terminal {
         binding.check(platform, &dir, &item.project)?;
@@ -145,8 +168,9 @@ impl Local {
             let _guard = (platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
             for item in &items {
                 let binding = Binding::pin(platform, &dir, &item.project, &self.target)?;
-                let (identity, _) = read(self, &binding, item, 0, terminal, None)?;
+                let (identity, _) = read(self, &binding, item, None, terminal, None)?;
                 published.push(Pinned {
+                    receipts: BTreeMap::new(),
                     item: item.clone(),
                     binding,
                     identity,
@@ -208,7 +232,7 @@ impl Tool<'_> {
                 self.local,
                 &pin.binding,
                 &pin.item,
-                page,
+                Some(page),
                 self.terminal,
                 Some(&pin.identity),
             )?;
@@ -220,8 +244,14 @@ impl Tool<'_> {
         if indices.len() > 1 {
             for &(index, _) in indices {
                 let pin = self.published.get(index)?;
-                let (current, _) =
-                    read(self.local, &pin.binding, &pin.item, 0, self.terminal, None)?;
+                let (current, _) = read(
+                    self.local,
+                    &pin.binding,
+                    &pin.item,
+                    None,
+                    self.terminal,
+                    None,
+                )?;
                 if current != pin.identity {
                     return None;
                 }
@@ -237,7 +267,92 @@ impl Tool<'_> {
             return None;
         }
         let bytes = serde_json::to_vec(&data).ok()?;
-        (bytes.len() <= 65536 && Instant::now() < self.expires && (self.send)(&bytes)).then_some(())
+        if bytes.len() > 65536 || Instant::now() >= self.expires {
+            return None;
+        }
+        // A failed acknowledgement cannot prove non-receipt.
+        for &(index, page) in indices {
+            self.published[index].receipts.entry(page).or_insert(false);
+        }
+        if !(self.send)(&bytes) {
+            return None;
+        }
+        for &(index, page) in indices {
+            self.published[index].receipts.insert(page, true);
+        }
+        Some(())
+    }
+
+    /// Assess the full paginated selection within this permit only.
+    /// Never send the report back through the model sink.
+    pub fn delivery(&self, permit: &Permit) -> Delivery {
+        self.coverage(permit).unwrap_or(Delivery::Incomplete)
+    }
+
+    fn coverage(&self, permit: &Permit) -> Option<Delivery> {
+        if self.session != permit.0 || Instant::now() >= self.expires {
+            return None;
+        }
+        let _active = self.parent.admit()?;
+        let dir = self.local.home.join(".macaron");
+        let _guard = (self.local.host.platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+        let mut report = Vec::new();
+        for pin in &self.published {
+            let (_, extent) = read(
+                self.local,
+                &pin.binding,
+                &pin.item,
+                None,
+                self.terminal,
+                Some(&pin.identity),
+            )?;
+            let mut row = Coverage {
+                delivered: vec![],
+                missing: None,
+                unconfirmed: vec![],
+            };
+            for (&page, &received) in &pin.receipts {
+                if received {
+                    row.delivered.push(page);
+                } else {
+                    row.unconfirmed.push(page);
+                }
+            }
+            if let Some(end) = extent
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&end| end > 0 && pin.receipts.keys().all(|&p| p < end))
+            {
+                row.missing = Some((0..end).filter(|p| !pin.receipts.contains_key(p)).collect());
+            }
+            report.push(row);
+        }
+        for pin in &self.published {
+            let (current, _) = read(
+                self.local,
+                &pin.binding,
+                &pin.item,
+                None,
+                self.terminal,
+                None,
+            )?;
+            if current != pin.identity {
+                return None;
+            }
+        }
+        if Instant::now() >= self.expires {
+            return None;
+        }
+        Some(
+            if report
+                .iter()
+                .all(|row| row.missing.as_deref() == Some(&[]) && row.unconfirmed.is_empty())
+            {
+                Delivery::Complete
+            } else {
+                Delivery::Partial(report)
+            },
+        )
     }
     pub fn revoke(&mut self) {
         self.expires = Instant::now();

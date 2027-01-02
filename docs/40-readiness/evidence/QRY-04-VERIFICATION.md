@@ -420,8 +420,20 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 
 ## QRY-04-16 集合交付不全
 
-CLI search 与 [数据 RPC 的 thread/search](../../../crates/macaron-app-server/src/local/data.rs) 经[离线查询](../../../crates/macaron-runtime/src/query/offline/query.rs)复核选定来源。无法核实发布记录时按授权返回范围不完整错误，未生成模型工具交付回执。
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-16) · [分册状态](../READINESS-QUERY.md#qry-04-16) · [TEST-28](../READINESS-QUERY.md#test-28)
 
-[cross_project::both_devices](../../../crates/macaron/tests/query/cross_project.rs) 缺少指定引用时 CLI 退出 1、无 data，RPC 只返回 success=false 与相同错误。单独查询健康来源仍可读。此处发生在交付之前，未实现中途失败后区分已交付、未交付与未知范围，也未验证失权后隐藏标识和数量。
+**验证条件**　2027-01-02，依据 04928b1f30e68d6ee24220502a101def850e98af，文档前代码树 d32073bb6a131e7a1b17383c500b8510bc373842。macOS arm64 Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。临时 CODEX_HOME、隔离来源和接收会话、临时存储与动态回环端口。LA03_CODEX 指向官方 0.180.0。仅通过 App Server RPC 操作会话。可信宿主经 [Local::with_model 和 Tool::delivery](../../../crates/macaron-app-server/src/local/model.rs)核对许可内整版遮盖文本，页集与实际发送共用[投影](../../../crates/macaron-runtime/src/query/model.rs)。报告不进入模型上下文。
 
-[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
+**专项执行**　在 crates 执行 `cargo build --locked -p macaron --example macaron`，再执行 `cargo test --locked -p macaron --test projects cross_project::model:: -- --ignored --skip permission_timeout --test-threads=1`。退出 0，[三个用例](../../../crates/macaron/tests/query/cross_project/model.rs)通过，失败和忽略均为 0，过滤 246。首次未构建交互样本导致 3 个启动失败，补建后 2 通过、1 失败，断读误选另一材料。改用首项独有标记定位对象后取得上述结果。
+
+| 断言与预期 | 观察与独立读回 | 开发判定 |
+| --- | --- | --- |
+| fixed_text 首包只算首页，续读锁定旧版 | 合成接收会话经回环服务逐次比对模型请求。首页已交付 0，缺 1、2。发布新版后读 1、2 再重复 0 两次，实收 5 次均对应旧版，报告 Complete。跨调用许可和主动撤回只得 Incomplete。 | 符合 |
+| cli_selection 总数相等仍须比对成员，回执丢失不算未送达 | 预置两份各 6 页的合成材料。同步通道实收首项第 0 页 11 次、次项第 2 页 1 次，后者不确认。报告 Partial，首项仅 0 已送达、缺 1 至 5，次项第 2 页未知、缺 0、1、3 至 5。 | 符合 |
+| cli_selection 断读和损坏不推算缺页 | 分别移走首项内容对象和写入损坏字节。两次续页都未送达，首项保留已交付 0，缺页范围为 None，次项保留未确认 2。每次恢复后独立读取字节相同，报告恢复原分项。 | 符合 |
+| cli_selection 撤权不披露，重新授权重核全部材料 | CLI 撤权后续读被拒，完整调试输出仅 Incomplete。再次授予阅读权后原许可仍拒绝，通道实收仍为 12 次。重新确认清单，逐项倒序取页，每步比对完成状态，最后一页后才 Complete。按接收端材料标签和 next 逐一核对 12 页。 | 符合 |
+| replaced_manifest 同号不能替代固定版本 | 首次读取前或已交付首页后替换同号清单，CLI 独立读到替换内容，旧许可多次提交均被拒，仅返回 Incomplete。 | 符合 |
+
+**范围**　开发已实现，已有 macOS 实测，正式验收未判定。故障注入用同步接收回调，真实 RPC 首包和续页由 fixed_text 单独覆盖。终端按页选择的单次分析不表示整版交付。本轮未重跑五分钟到期、真实窗口、Linux 和 Windows，未执行跨平台正式验收。
+
+**仓库检查**　根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区顶层 366 通过、0 失败、262 忽略，projects 子进程 1 通过另计，提交前搜索边界专项 1 通过。macaron 二进制和 macaron-web-server 单元测试、六组文档测试均为零。未改 TS。逐行核算 268 项中 244 已有实测、3 通过、21 待补证。生产新增 133 行、删除 9 行，测试新增 132 行、删除 2 行。

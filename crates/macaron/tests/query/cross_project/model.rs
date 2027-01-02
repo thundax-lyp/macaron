@@ -1,5 +1,5 @@
 use super::*;
-use macaron_app_server::local::model::{Material, Purpose, Reading};
+use macaron_app_server::local::model::{Coverage, Delivery, Material, Purpose, Reading};
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
@@ -121,6 +121,14 @@ fn fixed_text() {
                     assert!(tool.submit(&permit, bad.to_string().as_bytes()).is_none());
                 }
                 tool.submit(&permit, first).unwrap();
+                assert_eq!(
+                    tool.delivery(&permit),
+                    Delivery::Partial(vec![Coverage {
+                        delivered: vec![0],
+                        missing: Some(vec![1, 2]),
+                        unconfirmed: vec![]
+                    }])
+                );
                 turn(&mut s, 13, &t, "NEW_VERSION");
                 let new = save();
                 assert_ne!(new, old);
@@ -137,6 +145,7 @@ fn fixed_text() {
                     )
                     .unwrap()
                 }
+                assert_eq!(tool.delivery(&permit), Delivery::Complete);
                 // End normally with no revoke. The next invocation must reject this permit.
                 permit
             },
@@ -168,7 +177,9 @@ fn fixed_text() {
             |_| panic!(),
             |tool, current| {
                 assert!(tool.submit(&previous, first).is_none());
+                assert_eq!(tool.delivery(&previous), Delivery::Incomplete);
                 tool.revoke();
+                assert_eq!(tool.delivery(&current), Delivery::Incomplete);
                 assert!(tool.submit(&current, first).is_none());
             },
         )
@@ -354,6 +365,7 @@ fn replaced_manifest() {
                     for n in [0, 1, 0, 0] {
                         assert!(send(n).is_none());
                     }
+                    assert_eq!(tool.delivery(&permit), Delivery::Incomplete);
                 },
             )
             .unwrap();
@@ -396,7 +408,7 @@ fn cli_selection() {
                 let split = if *id == "broken" {
                     ["-----BEGIN PRI", "VATE KEY-----"]
                 } else {
-                    ["pass", "word=RAW_CANARY"]
+                    ["pass", if *id=="alpha" {"word=RAW_CANARY_ALPHA"} else {"word=RAW_CANARY"}]
                 };
                 let parts = split.map(|text| json!({"type":"inputText","text":text}));
                 let items = vec![
@@ -462,6 +474,124 @@ fn cli_selection() {
         &["backup", "--project", &x, "--offline-read", "grant"],
         "grant",
     );
+    let local = Host {
+        host: crate::bootstrap::host(),
+        home: m.home.clone(),
+        source: m.host.clone(),
+        program: m.program.clone(),
+        target: m.store.clone(),
+    };
+    let material = |id: &str| Material {
+        dataset: dataset.into(),
+        project: x.clone(),
+        source,
+        thread: id.into(),
+        snapshot: snapshot.clone(),
+    };
+    let scope = vec![material("alpha"), material("beta")];
+    let request = |material: usize, page: usize| {
+        serde_json::to_vec(&json!({"purpose":"answer","material":material,"page":page})).unwrap()
+    };
+    let mut actual = vec![];
+    local
+        .with_model(
+            Reading::Terminal,
+            Purpose::Answer,
+            scope.clone(),
+            |_, items| items == scope,
+            |bytes| {
+                actual.push(serde_json::from_slice::<Value>(bytes).unwrap());
+                actual.len() != 2
+            },
+            |tool, permit| {
+                tool.submit(&permit, &request(0, 0)).unwrap();
+                assert!(tool.submit(&permit, &request(1, 2)).is_none());
+                for _ in 0..10 {
+                    tool.submit(&permit, &request(0, 0)).unwrap();
+                }
+                let partial = Delivery::Partial(vec![
+                    Coverage {
+                        delivered: vec![0],
+                        missing: Some(vec![1, 2, 3, 4, 5]),
+                        unconfirmed: vec![],
+                    },
+                    Coverage {
+                        delivered: vec![],
+                        missing: Some(vec![0, 1, 3, 4, 5]),
+                        unconfirmed: vec![2],
+                    },
+                ]);
+                assert_eq!(tool.delivery(&permit), partial);
+                let (path, bytes) = files(&m.store)
+                    .into_iter()
+                    .find(|(_, data)| String::from_utf8_lossy(data).contains("RAW_CANARY_ALPHA"))
+                    .unwrap();
+                for corrupt in [false, true] {
+                    if corrupt {
+                        fs::write(&path, b"damaged").unwrap();
+                    } else {
+                        fs::remove_file(&path).unwrap();
+                    }
+                    assert!(tool.submit(&permit, &request(0, 1)).is_none());
+                    let status = tool.delivery(&permit);
+                    let Delivery::Partial(rows) = status else {
+                        panic!("{status:?}")
+                    };
+                    assert_eq!(rows[0].missing, None);
+                    assert_eq!(rows[0].delivered, [0]);
+                    assert_eq!(rows[1].unconfirmed, [2]);
+                    fs::write(&path, &bytes).unwrap();
+                    mode(&path, 0o600);
+                    assert_eq!(fs::read(&path).unwrap(), bytes);
+                    assert_eq!(tool.delivery(&permit), partial);
+                }
+                m.confirm(
+                    &["backup", "--project", &x, "--offline-read", "revoke"],
+                    "revoke",
+                );
+                assert!(tool.submit(&permit, &request(0, 1)).is_none());
+                assert_eq!(format!("{:?}", tool.delivery(&permit)), "Incomplete");
+                m.confirm(
+                    &["backup", "--project", &x, "--offline-read", "grant"],
+                    "grant",
+                );
+                assert_eq!(tool.delivery(&permit), Delivery::Incomplete);
+                assert!(tool.submit(&permit, &request(0, 1)).is_none());
+            },
+        )
+        .unwrap();
+    assert_eq!(actual.len(), 12);
+    assert_eq!(actual[1]["text"], "beta");
+    assert_eq!(actual[0]["recent"], "alpha");
+    assert_eq!(actual[0]["next"], 1);
+    assert!(actual[2..].iter().all(|v| v == &actual[0]));
+    actual.clear();
+    local
+        .with_model(
+            Reading::Terminal,
+            Purpose::Answer,
+            scope.clone(),
+            |_, items| items == scope,
+            |bytes| {
+                actual.push(serde_json::from_slice::<Value>(bytes).unwrap());
+                true
+            },
+            |tool, permit| {
+                for i in 0..2 {
+                    for page in (0..6).rev() {
+                        assert_ne!(tool.delivery(&permit), Delivery::Complete);
+                        tool.submit(&permit, &request(i, page)).unwrap();
+                    }
+                }
+                assert_eq!(tool.delivery(&permit), Delivery::Complete);
+            },
+        )
+        .unwrap();
+    assert_eq!(actual.len(), 12);
+    for (i, row) in actual.iter().enumerate() {
+        assert_eq!(row["recent"], ids[i / 6]);
+        assert_eq!(row["next"], json!((i % 6 != 0).then_some(6 - i % 6)));
+    }
     let select = |thread: &str, page: usize| {
         json!({"dataset":dataset,"project":x,"source":source,"thread":thread,"snapshot":snapshot,"page":page}).to_string()
     };
