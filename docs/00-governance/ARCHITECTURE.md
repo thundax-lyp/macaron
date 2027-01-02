@@ -48,6 +48,20 @@
 
 测试辅助程序及合成输入仅供测试目标使用，不进入生产依赖或发布产物。[archive 合成宿主](../30-designs/DESIGN.md#archive-host)遵循同一进程所有权和数据隔离边界。
 
+## Rust 架构检查
+
+在根目录运行 `pnpm test:architecture`。默认 Rust 回归包含[架构测试](../../crates/macaron/tests/architecture.rs)。Cargo Metadata 核对工作区生产依赖、平台条件、可选依赖和重命名。ArchUnit 检查文件依赖，[自定义规则](../../crates/macaron/tests/architecture/boundaries.rs)用 Rust 语法树区分同一包的不同入口。下表列出现有实现中用于判断越界的直接引用。
+
+| 范围 | 自动检查 |
+| --- | --- |
+| 入口 | CLI 通过 `in_process` 调用 App Server。Web Server 只引用 `session` 和 `parent`。会话授权文件不直接依赖受信入口。 |
+| 查询 | Runtime 的 `query/` 不直接依赖备份、恢复、同步初始化和执行模块，不显式引用 Provider。允许读取同步来源信息。 |
+| 领域和宿主 | Core 不直接访问标准库环境、平台、进程和文件系统接口，允许存储契约引用 `File`、`Metadata` 类型。Core 与 Runtime 不直接使用标准终端输入输出。检查常用 TCP、UDP 类型和子进程启动接口的归属。 |
+| 适配器 | Provider 与 Storage 禁止双向直接依赖。在临时副本中分别保留 Unix 与 Windows 实现，展开 `crate::local`、`crate::remote`。系统凭证、图像解码及 HTTP 客户端分别检查现用依赖的归属。 |
+| Web 和测试资源 | 限制 `httparse` 和直接嵌入的网页资源进入其他层。检查生产模块对测试文件、测试资源和 ArchUnit 的引用。 |
+
+检查按当前模块布局和使用的库实现。新增入口或替换技术库时同步核对规则。显式 `#[cfg(test)]` 测试模块和 `#[test]` 函数排除在生产源码检查之外。源码检查不展开任意宏，不完整解析重导出、动态路径或复杂条件编译。授权复核、只读行为、原生数据来源、进程所有权和敏感信息流向仍需评审与行为验证。
+
 ## Codex 集成基本原则（强制）
 
 1. **唯一接入面为官方 Codex App Server JSON-RPC。** 所有 Codex 会话、项目、工具结果、媒体和关联信息仅经协商支持的接口获取或变更。适用于正常运行、诊断、修复和实验。禁止读写内部文件、数据库、索引和锁，禁止以内部路径、缓存、日志或文件系统事件补齐历史。接口能力不足时明确降级或暂停。

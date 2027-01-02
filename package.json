@@ -14,6 +14,7 @@
         "test": "pnpm run test:rust && pnpm run test:ts",
         "test:rust": "pnpm run test:rust:fast && pnpm test:extended --precommit",
         "test:rust:fast": "cd crates && cargo test --workspace --locked",
+        "test:architecture": "cd crates && cargo test --locked -p macaron --test architecture",
         "test:extended": "node scripts/tests/extended.mjs",
         "test:ts": "pnpm -r run test",
         "clean": "node scripts/build/clean.mjs && cd crates && cargo clean",
