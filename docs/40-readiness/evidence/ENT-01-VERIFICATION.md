@@ -114,6 +114,54 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 
 ## ENT-01-02 补装程序
 
+<a id="entry-install"></a>
+
+### 宿主补装与复检 2027-01-02
+
+[TEST-01](../READINESS-ENTRY.md#test-01) 开发验证。基线 `c0252edc30840f27ea4d9bde3ad095d7324a9538`，文档前 Git 树 `eb4a5486d00daea133425f54ac6ee8fc76a51534`。macOS arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，Debug macaron SHA-256 `84beda606dae973040fe4353e93af5a4111784f62c6ff6ae8585a2ff7ea7315b`。独立 HOME、CODEX_HOME、项目、临时市场和随机回环端口。
+
+设置 ENT_HOST 为官方独立程序绝对路径，在根目录运行 [node scripts/tests/plugin.mjs](../../../scripts/tests/plugin.mjs)，再分别追加 `--install npm`、`--install native`、`--install wrong`。Codex CLI 0.149.1（低于支持下限）和 0.180.0-alpha.5.1 各 5/5，含原有已装与不兼容两例。初次构造 Skill 时替换串误展开，模拟下载参数位置也曾错判，修正后两端均退出 0。
+
+| 断言 | 预期与独立读回 | 开发判定 |
+|---|---|---|
+| 缺可信发布信息 | 仓库原版计划退出 78。仅临时插件副本绑定版本、平台、包名与归档 SHA-256 | 通过 |
+| 自定义 Registry | 真实 npm pack 按隔离 .npmrc 访问回环 Registry，归档下载 1 次。安装入口与样本逐字节一致，配置不变 | 通过 |
+| 无 npm | PATH 无 npm，模拟 gh 校验 GitHub Releases 仓库、版本及平台文件名，复制归档 1 次，安装入口逐字节一致，配置不变 | 通过 |
+| 原会话复用 | 上述两例各在一次 Codex exec 内两次独立调用，跟踪入口依次记录两组 --version --json 和 setup --json，均为 0.1.0-dev、未配置 | 通过 |
+| 复检拒绝 | 同协议错误版本 9.9.9 退出 78，记录仅有下载和探测，setup 0 次 | 通过 |
+
+回环模型固定驱动已加载的 [Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md)。安装样本用跟踪入口转发真实 CLI。未验证真实模型决策、跨轮恢复、公开包及原生发布、两个公开市场、稳定支持版宿主、Linux 或 Windows。正式验收未判定。
+
+根目录 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 361 通过、254 忽略、0 失败，排除 publication::reopen 子进程重复计数。macaron、macaron_web_server 单元及六个文档目标零测试。提交前搜索边界专项 1 通过。整理 Skill 后在 crates 单跑 `cargo test --locked -p macaron --test archive plugin::` 1 通过。未改 TS，未补跑其余忽略项。初版 Skill 含外部 URL，仓库检查拒绝。改用指定仓库的 gh release download 后，pnpm check:repo 退出 0，5299 个本地链接及格式通过。全量 Rust 在安装块调整前执行，最终版复跑受影响的插件专项。
+
+### 授权源复验 2027-01-02
+
+首轮静态自审发现旧计划未绑定有效 Registry。以 `08e188341a40f1b126cd008de34e6486bdfd37bb` 加返修，文档前 Git 树 `cf9b521cbded41b07274807a0eb236be00b4ef14`，沿用[宿主补装命令、环境及 CLI 摘要](#entry-install)。授权绑定非作用域包名和有效 Registry 的 SHA-256，查询和下载保持同一目录。原生路径绑定仓库。两版宿主各 5/5，固定源、无 npm、复检拒绝和两次调用的结果同上。npm 样本中测试端将配置切到第二个回环源后提交原计划，预期与实测均为退出 78，第二个源请求 0 次，未生成安装目录或调用记录，配置仍为测试端指定值。恢复原源并重新授权后仅下载 1 次。按上节命令复跑 Rust 检查、构建、串行回归和 pnpm check:repo 均退出 0，361 通过、254 忽略、0 失败，零测试目标同上，提交前专项 1 通过，5301 个链接及格式通过。仍未验证真实发布。
+
+<a id="entry-bundle"></a>
+
+### 正式打包候选复验 2027-01-02
+
+首轮独审 P1 指出此前的临时改写不能证明交付入口可用。本轮在 `8b2fbeadc6cbb3834d2db5388531af95e3ee384f` 上增加[正式打包入口](../../../scripts/build/plugin.mjs)，文档前 Git 树 `ec016a116651005a76b65fef8f09fd9b1bc86309`。环境、CLI 摘要、隔离方式和四条宿主命令沿用[宿主补装](#entry-install)。[宿主专项](../../../scripts/tests/plugin.mjs)只提供合成材料和预期摘要，执行 `pnpm run build:plugin RELEASE_JSON TRUSTED_SHA256 NEW_DIRECTORY`，独立读回五项绑定值，直接安装输出目录，检查宿主已加载生成的安装块。源码无材料时仍退出 78。单独运行打包入口，错误摘要与已匹配摘要的空对象分别退出 1，均未创建输出目录。
+
+两版宿主各 5/5，含已装与不兼容各 1 例。下表按 0.149.1、0.180.0-alpha.5.1 顺序记录生成 Skill 的 SHA-256 前 16 位及 TEST-01 读回。
+
+| 样本 | 候选摘要 | 预期和结果 |
+|---|---|---|
+| 自定义 Registry | `21a2b1900a51a20e`、`c728d62b2cf92787` | 切源后旧计划退出 78，新源零请求，恢复并重新授权后归档下载 1 次。同一会话两次探测均为 0.1.0-dev，setup 两次返回未配置 |
+| 无 npm | `818a0c06a9a17b1a`、`f93394d5ff0946d2` | 模拟 gh 核对仓库、标签和平台文件名，下载 1 次，同会话两次探测和 setup 同上 |
+| 错误版本 | `ecb4a5c5f755a7ea`、`5f2a8bb8caf7b056` | 9.9.9 复检退出 78，业务 0 次 |
+
+三组安装入口与样本逐字节一致，源配置未被安装改写。按上节命令执行 Rust 检查、构建、串行回归及 pnpm check:repo，均退出 0。361 通过、254 忽略、0 失败，排除重复子进程，零测试目标同上，提交前专项 1 通过。未改 TS。ENT-01-02 开发验证通过。发布方须独立核实材料和摘要，本轮未真实发布，正式验收及其他限制沿用上文。
+
+<a id="entry-linux-arch"></a>
+
+### Linux 架构选择复验 2027-01-02
+
+[PR 180 平台选择意见](https://github.com/thundax-lyp/macaron/pull/180#discussion_r5122400255) 对应 TEST-01。基线 c4e1e3ade3c1eb83d7793a014597184e8342368c，文档前 Git 树 74f8b6be8520ae86f5e82e713bc6c5720acf52ee。沿用[打包候选环境和命令](#entry-bundle)，在 macOS 上直接调用 Skill 的 select_asset 函数，三组合成输入均符合预期。Linux aarch64 与 Linux-arm64 匹配，归档名为 macaron-0.1.0-dev-linux-arm64.tar.gz。x86_64 保持 linux-x86_64，aarch64 配 x86_64 计划退出 78。未在 Linux 宿主执行安装。
+
+两版 macOS 宿主各 5/5，原生、npm、错误版候选 Skill SHA-256 前 12 位分别为 630ba108ec4f、410775d4e012、29e47136325e 和 eff031a5bba2、c16f97d62139、ffecad2a6ae4。原会话调用两次各下载一次、切源后新源零请求、错误版零业务，结果同上。按上述命令重跑 Rust 检查、构建、串行回归和 pnpm check:repo 均退出 0，去重后 361 通过、254 忽略、0 失败，零测试目标同上，提交前专项 1 通过。5312 个链接与格式通过。正式验收未判定。
+
 ### K11 安装与启动器 2026-12-24
 
 #### 版本与验证条件
@@ -155,6 +203,16 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 <a id="evidence-ent-01-03"></a>
 
 ## ENT-01-03 拒绝安装
+
+[架构选择返修版](#entry-linux-arch)沿用下述取消与重试条件，两版各 3/3，源和程序读回不变。
+
+[正式打包候选](#entry-bundle)复验 ENT-01-03，两个宿主各 3 例共 6/6。拒绝退出 78，前后程序清单、安装目录、源配置全文和下载与调用记录均相同。再次请求计划并匹配批准后才下载。开发验证通过，正式验收未判定。
+
+### 宿主取消与重新授权 2027-01-02
+
+沿用[宿主补装条件与命令](#entry-install)。两版宿主各 3 例，TEST-01 共 6/6。计划后拒绝和过期计划各退出 78。独立比较前后 PATH 样本目录清单、安装目录清单、.npmrc 全文、调用记录与下载次数，均未变，程序未落盘。重新请求计划后显式匹配授权才下载。回环模型用固定参数模拟决定，未核验真实用户对话及公开发布，正式验收未判定。
+
+返修版沿用[授权源复验](#授权源复验-2027-01-02)的版本与运行条件。两版宿主各 3 例取消前后读回一致，切源拒绝另行读回，恢复后重取计划。
 
 见[模拟安装与复检](#k11-主线复验-2026-12-24)。
 

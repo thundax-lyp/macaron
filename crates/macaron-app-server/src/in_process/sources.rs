@@ -15,6 +15,7 @@ pub(crate) enum Action {
     Init,
     Preview,
     Sync {
+        flags: (Option<bool>, Option<bool>),
         unattended: bool,
         log: super::Journal,
         connection: Option<macaron_runtime::remote::Connection>,
@@ -115,6 +116,7 @@ pub(crate) fn coordinate<T: macaron_core::provider::Native>(
         }
     }
     let Action::Sync {
+        flags,
         log,
         connection,
         unattended,
@@ -122,6 +124,9 @@ pub(crate) fn coordinate<T: macaron_core::provider::Native>(
     else {
         return None;
     };
+    if flags != (None, None) {
+        locked.save_preferences(flags)?;
+    }
     if unattended {
         Sync::unattended(locked, log, connection, connect)
     } else {
@@ -166,6 +171,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             platform,
             if req.command == "sync" {
                 Action::Sync {
+                    flags: (None, None),
                     unattended: opts.contains_key("non-interactive")
                         && !opts.contains_key("recover-thread")
                         && opts.get("project").is_none_or(|ids| ids.len() == 1),
@@ -265,6 +271,31 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             };
             data["nextCursor"] = next;
             Some(result)
+        }
+        "setup" if opts.contains_key("include-pins") || opts.contains_key("include-groups") => {
+            if opts.keys().any(|k| {
+                !matches!(
+                    *k,
+                    "include-pins"
+                        | "include-groups"
+                        | "project"
+                        | "json"
+                        | "dry-run"
+                        | "non-interactive"
+                )
+            }) || opts.get("project").is_some_and(|v| v.len() != 1)
+            {
+                return Err("请单独指定一个项目设置组织偏好。");
+            }
+            let flag = |key: &str| opts.get(key).map(|v| v[0] == "true");
+            sources::preferences(
+                platform,
+                &dir,
+                opts.get("project").map(|v| v[0]),
+                flag("include-pins"),
+                flag("include-groups"),
+                dry,
+            )
         }
         "setup" => {
             let mut changes = Changes::default();

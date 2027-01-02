@@ -102,6 +102,10 @@ struct FixedCandidates {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SyncParams {
+    #[serde(default, deserialize_with = "explicit_flag")]
+    include_pins: Option<bool>,
+    #[serde(default, deserialize_with = "explicit_flag")]
+    include_groups: Option<bool>,
     project: String,
     #[serde(default, deserialize_with = "explicit_list")]
     source_device_ids: Option<Vec<String>>,
@@ -114,6 +118,9 @@ struct Preview {
     project: String,
     #[serde(default, deserialize_with = "explicit_list")]
     source_device_ids: Option<Vec<String>>,
+}
+fn explicit_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 fn explicit_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
     Vec::deserialize(d).map(Some)
@@ -376,6 +383,8 @@ impl DataServer {
                     use macaron_runtime::sync::sources;
                     let p: SyncParams = serde_json::from_str(msg.params.get()).ok()?;
                     if p.project != self.project
+                        || (method == "Init"
+                            && (p.include_pins.is_some() || p.include_groups.is_some()))
                         || p.source_device_ids
                             .iter()
                             .flatten()
@@ -410,6 +419,7 @@ impl DataServer {
                             Action::Init
                         } else {
                             Action::Sync {
+                                flags: (p.include_pins, p.include_groups),
                                 unattended: false,
                                 log: l.host.log,
                                 connection: l.host.connection.clone(),

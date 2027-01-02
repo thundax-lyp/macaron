@@ -7,7 +7,7 @@ mod help;
 type Leaf = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
 const TREE: &[Leaf] = &[
-    ("setup", "", "storage path repository branch bucket region endpoint prefix include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
+    ("setup", "", "storage path repository branch bucket region endpoint prefix project include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates continuation project thread source snapshot replica from map include-archived dry-run confirm"),
@@ -241,6 +241,9 @@ fn consistent(req: &Request<'_>) -> bool {
 fn setup_options_ok(req: &Request<'_>) -> bool {
     let opts = &req.options;
     let has = |k: &str| opts.contains_key(k);
+    if has("project") && !has("include-pins") && !has("include-groups") {
+        return false;
+    }
     let (required, allowed) = match opts.get("storage").map(|v| v[0]) {
         None => ("", ""),
         Some("local") => ("path", "path"),

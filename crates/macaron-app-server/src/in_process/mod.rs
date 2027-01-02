@@ -185,7 +185,9 @@ impl Request<'_> {
                     | "thread create"
                     | "thread trust-origin"
             ) || self.command == "setup"
-                && self.options.keys().any(|k| k.ends_with("-device")))
+                && self.options.keys().any(|k| {
+                    k.ends_with("-device") || matches!(*k, "include-pins" | "include-groups")
+                }))
         {
             return Ok(vec![]);
         }

@@ -164,6 +164,9 @@ impl Policy {
     pub(super) fn discovered(&self, store: &Local) -> Option<Devices> {
         let mut ids = Devices::new();
         for name in store.device_refs().ok()? {
+            if organization_ref(&name)? {
+                continue;
+            }
             let id = Uuid::parse_str(name.strip_prefix("device:")?.split_once(':')?.0).ok()?;
             if id.is_nil() || name != reference(self.dataset(), id) {
                 return None;
@@ -448,4 +451,32 @@ pub(super) fn describe_sources(
     data["excluded"] = json!(policy.state.excluded());
     data["pendingAuthorization"] = json!(pending);
     data["sourceReason"] = json!(reason);
+}
+
+/// Caller holds the configuration lock. A scope must already be bound.
+pub fn preferences(
+    platform: Platform,
+    dir: &Path,
+    project: Option<&str>,
+    pins: Option<bool>,
+    groups: Option<bool>,
+    dry: bool,
+) -> Option<Value> {
+    let (policy, scopes) = Policy::with_projects(platform, dir)?;
+    let id = project.or_else(|| scopes.single_project())?;
+    scopes.get(id)?;
+    let open = || {
+        crate::binding::Settings::open(platform, &dir.join("identity"), policy.dataset(), &[]).ok()
+    };
+    let mut saved = open()?.preferences(id).ok()?;
+    if dry {
+        saved.pins = pins.unwrap_or(saved.pins);
+        saved.groups = groups.unwrap_or(saved.groups);
+    } else {
+        saved = open()?.configure(id, pins, groups).ok()?;
+        (open()?.preferences(id).ok()? == saved).then_some(())?;
+    }
+    Some(
+        json!({"success":true,"data":{"project":id,"includePins":saved.pins,"includeGroups":saved.groups,"preview":dry}}),
+    )
 }
