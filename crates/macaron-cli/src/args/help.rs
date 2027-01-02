@@ -70,7 +70,7 @@ pub(super) fn show(prefix: &str) {
             "sync" => "无需确认时自动初始化，提示 INIT_REQUIRED 时先执行 init。sync --dry-run [--project <同步ID>] [--from <设备UUID>]，可重复指定。正式 sync --project <本机同步ID> 按提示分别确认接收及原文发布。--recover-thread <缺项ID> 仅限单项目正式同步，单独核对补回或暂缓。单项目单来源 --non-interactive --json 可附 --run-id <小写 UUIDv4> 关联本次摘要。正式移动同步须显式指定两次 --project，单机核对本机项目，有来源时核对来源两项目及既有映射。",
             "device list" => "device list 查看 Local 来源 UUID、授权和排除状态。setup --authorize-device / --revoke-device / --exclude-device / --include-device 后接 UUID。",
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            "setup" => "未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",
+            "setup" => "组织偏好用 setup --project <同步ID> [--include-pins true|false] [--include-groups true|false]，省略保留，默认关闭。未配置时可用 setup --json 或 setup --storage local --path <directory> --dry-run",
             "repair" => "指定 --project <原生项目ID>，首次 --register --thread <原生ID>。重绑时 --thread 传本机逻辑ID。先 --dry-run，移除后追加 --confirm <ID>=register、rebind 或 cancel。",
             "inspect" => "指定 --project <原生项目ID> [--thread <本机逻辑ID>] 复验已登记映射。",
             "doctor" => "默认静态检查，--trusted-codex 仅接受受信程序绝对路径，未探测项报告未知",

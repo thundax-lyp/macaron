@@ -10,7 +10,7 @@ App Server 在 CLI 与 RPC 共用的调度入口检查关系。正式同步缺�
 
 来源有多个项目时要求显式选择，执行与写入复核均按已存项目查找。规划时核对本机和来源版本，需决定时自动路径停止。手动重算计划核对答复。持锁条件更新并读回，执行同步时重新核实所选关系。初始化状态与每条会话的共同版本独立。首次发现本机已发布却缺失且未证实移动的会话，或新授权来源有非空项目历史时，要求手动核对。撤权后重新授权须重新核实。已登记的同一来源新增会话沿用现有关系。
 
-[同步用例](../../crates/macaron-runtime/src/sync/execution.rs) 的开发版入口 `sync::Sync` 处理数据交换与增量协调。`run_sync` 在锁内复核授权、来源与版本，由[传输规划](../../crates/macaron-runtime/src/sync/execution/transfer.rs)判断接收、增量和[中断恢复](../../crates/macaron-runtime/src/sync/execution/recovery.rs)，再调用恢复或发布步骤。Runtime 按[本机共同版本键](../../crates/macaron-runtime/src/sync/baseline.rs)读取基线，规划复用锁内观察结果，写入前再次核对同一选择。Core 的[来源策略](../../crates/macaron-core/src/sync/sources.rs)核对授权代次和项目映射，[协调对象](../../crates/macaron-core/src/sync/coordination.rs)判断归属、观察差异和修复范围，[共同基线](../../crates/macaron-core/src/sync/baseline.rs)决定字段处理和版本推进条件。项目绑定、来源授权、初始化关系与基线共用[本机记录接口](../../crates/macaron-core/src/storage/local.rs)。[本机存储适配器](../../crates/macaron-adapters/src/storage/local.rs)负责对象完整性校验、条件写入和读回。Sync 通过 Backup 的 `PublicationGuard` 和 Restore 的 `ReceiveGuard` 在发布和接收前复核范围。[标题合并](../../crates/macaron-core/src/sync/coordination.rs)、归档确认和修复后仍待同步的字段分别由 Core 的标题规则、ArchiveUpdate 和 Recovery 判定。修复已发布批次时，若对端轮次较少且名称、标题和归档状态一致，已发布版本覆盖对端，本机则必须与发布时的轮次和字段一致。[归档依据](../../crates/macaron-runtime/src/sync/execution/archive.rs)提供中间版本证据。[元数据执行](../../crates/macaron-runtime/src/sync/execution/metadata.rs)在写入前复核当前版本。[独立读回](../../crates/macaron-runtime/src/sync/execution/readback.rs)核实实际结果后才能推进基线。[历史关系判断](../../crates/macaron-core/src/sync/lineage.rs) 比较已核实的历史。[组织偏好](../../crates/macaron-core/src/sync/preferences.rs)保存置顶和分组开关，正式同步入口尚未接通。决策结果本身不授予写权限。下表描述目标行为，完整覆盖范围见[当前状态](../40-readiness/CURRENT-READINESS.md)。
+[同步用例](../../crates/macaron-runtime/src/sync/execution.rs) 的开发版入口 `sync::Sync` 处理数据交换与增量协调。`run_sync` 在锁内复核授权、来源与版本，由[传输规划](../../crates/macaron-runtime/src/sync/execution/transfer.rs)判断接收、增量和[中断恢复](../../crates/macaron-runtime/src/sync/execution/recovery.rs)，再调用恢复或发布步骤。Runtime 按[本机共同版本键](../../crates/macaron-runtime/src/sync/baseline.rs)读取基线，规划复用锁内观察结果，写入前再次核对同一选择。Core 的[来源策略](../../crates/macaron-core/src/sync/sources.rs)核对授权代次和项目映射，[协调对象](../../crates/macaron-core/src/sync/coordination.rs)判断归属、观察差异和修复范围，[共同基线](../../crates/macaron-core/src/sync/baseline.rs)决定字段处理和版本推进条件。项目绑定、来源授权、初始化关系与基线共用[本机记录接口](../../crates/macaron-core/src/storage/local.rs)。[本机存储适配器](../../crates/macaron-adapters/src/storage/local.rs)负责对象完整性校验、条件写入和读回。Sync 通过 Backup 的 `PublicationGuard` 和 Restore 的 `ReceiveGuard` 在发布和接收前复核范围。[标题合并](../../crates/macaron-core/src/sync/coordination.rs)、归档确认和修复后仍待同步的字段分别由 Core 的标题规则、ArchiveUpdate 和 Recovery 判定。修复已发布批次时，若对端轮次较少且名称、标题和归档状态一致，已发布版本覆盖对端，本机则必须与发布时的轮次和字段一致。[归档依据](../../crates/macaron-runtime/src/sync/execution/archive.rs)提供中间版本证据。[元数据执行](../../crates/macaron-runtime/src/sync/execution/metadata.rs)在写入前复核当前版本。[独立读回](../../crates/macaron-runtime/src/sync/execution/readback.rs)核实实际结果后才能推进基线。[历史关系判断](../../crates/macaron-core/src/sync/lineage.rs) 比较已核实的历史。[组织偏好](../../crates/macaron-core/src/sync/preferences.rs)按本机开关分别比较置顶和分组，见[宿主执行](../../crates/macaron-runtime/src/sync/execution/organization.rs)。决策结果本身不授予写权限。下表描述目标行为，完整覆盖范围见[当前状态](../40-readiness/CURRENT-READINESS.md)。
 
 | 操作    | 本机变化                                       | 本设备分支与协调状态                                         |
 | ------- | ---------------------------------------------- | ------------------------------------------------------------ |
@@ -36,6 +36,10 @@ Status 在同一观察版本下按 Thread 汇总。先核对当前版本及可�
 ## 2. 计算输入
 
 首次匹配只生成候选，唯一同名仍需确认。创建缺失目录单独授权。置顶、分组按本机配置独立取值，未配置时关闭，关闭字段不参加双向差异、删除和基线更新，再开启时重新比较。
+
+Local 正式同步在原文发布读回后，按已核实的逻辑成员及交接映射处理组织偏好。每个启用字段独立保存当前值、值修订号、所属快照及最近观察的对端修订号。引用名以 `organization:` 加数据集、设备、项目、逻辑成员和字段的摘要构成。来源须通过设备授权与关系核对，快照不匹配或缺少记录不表示清空。相同修订不回写覆盖本机修改。首次空值可接收非空值，后续以对端已观察的本机修订判定单边变化，不能判定时保留原值并报告冲突。
+
+Codex 0.180.0 的每条会话只能属于一个 section。内置 Pinned 按固定 ID 识别，自定义分组按名称匹配，缺少时创建，重名不选择。单开不能覆盖关闭项，双开可在置顶、普通分组和空状态间移动。仅移动获准成员，不重命名或删除组。写入前重新检查项目、映射和字段，写入后另开客户端读回。宿主没有条件移动，最后一次检查与移动间仍可能发生外部修改，多条写入失败时须重新核实现场。
 
 先固定授权来源和项目范围，再区分当次采集与设备最新可用视图。首次及单设备情形按[初始状态表](../10-requirements/REQUIREMENTS.md#42-首次与单设备-sync)判定。
 
@@ -229,7 +233,7 @@ S05 已通过独立静态审核并冻结历史判定职责。旧转换凭据断�
 
 S06 核对[会话目标](../../crates/macaron-core/src/capture.rs)时，独立读取的会话标识须与目标一致。列出的会话须明确未归档。只有未列出、归档字段缺省且轮次和记录均为空的直接读取结果，才可按待交接目标处理。仍须另验交接关系、指纹和写入权限。标题须区分当前名称、已确认名称与待采纳值，归档须保留对端回执和先前检查点，两者不共用冲突结果。
 
-S06 已通过独立静态审核并冻结会话目标核验和本机偏好配置。置顶、分组的双端比较与宿主写回仍未接通，见[配置验证范围](../40-readiness/evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-01)。
+S06 已通过独立静态审核并冻结会话目标核验和本机偏好配置。Local 正式同步的双向比较与宿主写回见[组织偏好验证](../40-readiness/evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-01)。
 
 S07 已通过独立静态审核并冻结。GLOBAL-05 已完成，来源读取、同步参与和授权代次由 SourcePolicy 裁决，Restore 仍独立重读来源权限。
 

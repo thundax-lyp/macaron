@@ -102,6 +102,19 @@ impl Pending<'_> {
     }
 }
 impl Locked<'_> {
+    pub fn save_preferences(&self, flags: (Option<bool>, Option<bool>)) -> Option<()> {
+        let id = self.project()?;
+        self.binding(id)?;
+        super::sources::preferences(
+            self.platform,
+            &self.request.home.join(".macaron"),
+            Some(id),
+            flags.0,
+            flags.1,
+            false,
+        )?;
+        Some(())
+    }
     pub fn selected(&self) -> &Devices {
         &self.selected
     }

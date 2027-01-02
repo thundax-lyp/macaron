@@ -543,7 +543,11 @@ impl<T: Transport> Native for Client<T> {
         }
         let write = match method {
             "thread/attachment/list" | "thread/attachmentOwner/list" => false,
-            "thread/resume" | "thread/attachment/add" | "thread/inject_items" => true,
+            "threadSection/create"
+            | "thread/section/move"
+            | "thread/resume"
+            | "thread/attachment/add"
+            | "thread/inject_items" => true,
             _ => return Err(unavailable()),
         };
         conn.batch(method, vec![params], write).pop().unwrap()
@@ -576,6 +580,7 @@ impl<T: Transport> Native for Client<T> {
         let mut conn = self.0.borrow_mut();
         match method {
             "project/list"
+            | "threadSection/list"
             | "config/read"
             | "thread/attachment/list"
             | "thread/attachmentOwner/list"

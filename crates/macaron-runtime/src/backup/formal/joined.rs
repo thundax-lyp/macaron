@@ -37,6 +37,12 @@ pub(super) fn select(
     let mut markers = vec![];
     let mut legacy = false;
     for name in &refs {
+        if crate::repository::organization_ref(name)? {
+            let (_, raw) = store.read_record(name).ok()?;
+            let field: macaron_core::sync::preferences::OrganizationField = decode(&raw).ok()?;
+            (field.scope == *name && !field.revision.is_nil()).then_some(())?;
+            continue;
+        }
         let id = Uuid::parse_str(name.strip_prefix("device:")?.split_once(':')?.0).ok()?;
         let head = store.read_ref(name).ok()?;
         let history = directory::read(store, dataset, id, &head).ok()?;

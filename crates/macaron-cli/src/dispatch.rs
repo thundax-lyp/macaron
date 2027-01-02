@@ -29,7 +29,10 @@ pub fn dispatch(
         }
         #[cfg(any(unix, windows))]
         if matches!(request.command, "init" | "sync" | "diff" | "device list")
-            || request.command == "setup" && request.options.keys().any(|k| k.ends_with("-device"))
+            || request.command == "setup"
+                && request.options.keys().any(|k| {
+                    k.ends_with("-device") || matches!(*k, "include-pins" | "include-groups")
+                })
         {
             status = crate::sources::run(request)?;
             return Ok(());

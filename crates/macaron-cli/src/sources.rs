@@ -184,7 +184,11 @@ fn render(req: &Request, mut result: Value) -> u8 {
                 println!("{label}，{why}。{action}");
             }
         } else {
-            println!("来源设备 {data}");
+            if data.get("includePins").is_some() {
+                println!("本机组织偏好 {data}");
+            } else {
+                println!("来源设备 {data}");
+            }
             if let Some(q) = result["confirmations"].get(0) {
                 println!(
                     "{} 原命令追加 --confirm {}=save 或 =cancel。",

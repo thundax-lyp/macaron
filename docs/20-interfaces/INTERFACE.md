@@ -216,7 +216,7 @@ Sync 自动检查所选关系。需要决定时退出 1，返回 data.code=INIT_
 |---|---|---|
 | Sources | changes 对象，答复追加 confirmation、choice | 仅 Sources。空对象列举，authorize、revoke、exclude、include 各接 UUID 数组。同连接重传变更并用 confirmations[0].id 答复 save 或 cancel。CLI 和其他连接不能代答 |
 | Init | 同 Sync，确认选 initialize 或 cancel | Access::Sync，仅绑定普通项目。只登记本机关系，不授予发布或接收权限 |
-| Sync | 可省略 sourceDeviceIds，答复传 confirmation、choice | 单独签发 Access::Sync，仅绑定普通项目。同连接按 CLI 顺序确认。原有权限不能写入同步结果。超出单帧时改用 CLI 先核实已有结果 |
+| Sync | 可省略 sourceDeviceIds。可选布尔值 includePins、includeGroups 在已初始化的授权项目上分别保存，省略沿用，null 拒绝。答复传 confirmation、choice | 单独签发 Access::Sync，仅绑定普通项目。同连接按 CLI 顺序确认。原有权限不能写入同步结果。超出单帧时改用 CLI 先核实已有结果 |
 | SyncDiff | project、可选 sourceDeviceIds、limit、cursor | 仅 SyncPreview 权限，项目、来源校验同 SyncPreview。结果同 CLI diff，超帧拒绝，缩小页或改用 CLI |
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
 | Backup | 无 | 预览返回 confirmations 和 data.batch，未发布。无变化返回原 snapshotId、changed=false。全部跳过时 success=false、published=false、snapshotId 为空，逐项列明原因 |
@@ -367,7 +367,7 @@ macaron
 | `setup --storage local` | `--path <directory>` |
 | `setup --storage git` | `--repository <url>`，可选 `--branch <name>` |
 | `setup --storage s3` | `--bucket <name> --region <region>`，可选 `--endpoint <url> --prefix <path>` |
-| `setup` 设置偏好 | 目标契约，开发版仅解析参数，配置服务尚未接通。独立的 `--include-pins`、`--include-groups` 接受 true 或 false，省略保留原值。 |
+| `setup` 设置偏好 | Local 用 `setup --project <同步ID> --include-pins true --include-groups false`。至少指定一个开关，省略项沿用，缺省均关闭。仅有一个普通绑定项目时可省略项目。`--dry-run` 仅预览。正式 sync 在已核实原文成员上按保存值双向同步，返回 data.organization 的开关、宿主更新数 updated 和字段写入数 fieldWrites。双关不产生组织结果。organizationConflict 保留冲突值，organizationUnknown 表示结果未核实，需重新读回。 |
 | `setup` 管理来源 | `--authorize-device`、`--revoke-device`、`--exclude-device`、`--include-device` 各接设备 UUID，可重复。授权与参与协调分别管理。同一维度矛盾操作拒绝 |
 | `setup --credentials` | 仅开启存储服务凭证页面。维护动作须单独确认并复核目标，取消不改变原凭证。目标为当前绑定或同次明确传入的非敏感连接参数。完成后返回凭证就绪结果，不代替配置提交和业务确认 |
 | `setup` 无参数 | 人工终端可打开完整向导。仅传 `--json` 时读取脱敏配置摘要，不自动开页。Skill 配置时明确传非敏感参数 |

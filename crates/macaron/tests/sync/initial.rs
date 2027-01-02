@@ -1,4 +1,6 @@
 use super::*;
+#[path = "initial/organization.rs"]
+mod organization;
 
 #[path = "initial/archive.rs"]
 mod archive;

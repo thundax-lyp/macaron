@@ -33,8 +33,8 @@ impl Readback {
         };
         let _home = (platform.files.lock)(task.request.home).ok()?;
         let _config = (platform.files.lock)(&dir).ok()?;
-        let _repo = (platform.files.lock)(root).ok()?;
-        let store = platform.repository(root, &dir)?;
+        let repo = (platform.files.lock)(root).ok()?;
+        let mut store = platform.repository(root, &dir)?;
         let c = own(platform, &store, policy, &dir, task.request.source)??
             .projects
             .into_iter()
@@ -218,6 +218,27 @@ impl Readback {
             let object = ObjectRef::seal(&raw).key();
             rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
             writes.push((name, prior, object, raw));
+        }
+        if !recovering && task.request.recover_thread.is_none() && check.moved_from.is_none() {
+            let org = organization::Organization {
+                platform,
+                dir: &dir,
+                check,
+                lock: &repo,
+                version: v,
+                links: &links,
+            };
+            match org.apply(&mut store, &rows, &client, &mut connect) {
+                Some(Ok(Value::Null)) => {}
+                Some(Ok(result)) => report["data"]["organization"] = result,
+                other => {
+                    report["success"] = json!(false);
+                    report["data"]["reason"] =
+                        json!(other.and_then(|r| r.err()).unwrap_or("organizationUnknown"));
+                    report["error"] = json!("组织偏好存在冲突或无法核实，请核对置顶和分组后重试。");
+                    return Some(report);
+                }
+            }
         }
         for (name, prior, object, raw) in writes {
             if prior.as_ref().is_none_or(|r| r.object != object) {
