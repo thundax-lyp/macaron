@@ -88,13 +88,34 @@ impl Plan<'_> {
         let binding = self.bindings.get(sync);
         let bound = binding.is_some();
 
+        let relation = if let Some(b) = binding.filter(|_| sync != directory::DEFAULT) {
+            let Some(r) = crate::sync::relationship::read(
+                platform,
+                dir,
+                source,
+                self.policy,
+                b,
+                self.selected,
+            ) else {
+                self.initialization
+                    .insert(sync.into(), "INIT_STATE_INVALID");
+                self.failures
+                    .push(json!({"projectId":sync,"action":"pause","reason":"INIT_STATE_INVALID"}));
+                return Some(());
+            };
+            Some(r)
+        } else {
+            None
+        };
         let mut paused = self
             .failures
             .iter()
             .any(|r| r["reason"] == "sourceUnavailable");
         let mut prior_info = None;
         for (&id, d) in &self.branches {
-            let target = sync;
+            let target = relation
+                .as_ref()
+                .map_or(sync, |r| r.preview_project(id, sync));
             let Some(c) = d.project(target) else {
                 continue;
             };
@@ -134,7 +155,38 @@ impl Plan<'_> {
         let (local, blocked) = if let Some(b) = binding {
             let mut p = live(platform, client, dir, source, self.policy, b)?;
             let blocked = attachments(client, &p)?;
-            mapped = self.projected(dir, source, sync, client, &mut p, &mut versions)?;
+            // Unreadable manifests are reported by the selected project itself.
+            if let Some(r) = relation.as_ref().filter(|_| !self.diff).filter(|r| {
+                r.missing()
+                    .all(|id| self.branches.get(id).is_some_and(|d| !d.unknown_owner))
+            }) {
+                let status = if r.ready() {
+                    "ready"
+                } else if crate::sync::relationship::inspect(
+                    r,
+                    self.store,
+                    self.policy,
+                    &self.branches,
+                    (b, &p),
+                    client,
+                    &mut Default::default(),
+                )?
+                .is_some()
+                {
+                    "INIT_REQUIRED"
+                } else {
+                    "automatic"
+                };
+                self.initialization.insert(sync.into(), status);
+            }
+            mapped = self.projected(
+                dir,
+                source,
+                (sync, relation.as_ref()),
+                client,
+                &mut p,
+                &mut versions,
+            )?;
             let rows = observed(&p)?;
 
             if let Some(old) = prior_info {
@@ -275,7 +327,9 @@ fn observe<T: Native>(
         ownership: Ownership::default(),
         ownership_failed: false,
         bindings: scopes.projects,
+        selected: &selected,
         diff: page.is_some(),
+        initialization: BTreeMap::new(),
         actions: vec![],
         failures: vec![],
     };
@@ -384,6 +438,20 @@ fn observe<T: Native>(
         "changed":count("publish")+count("restore"),"unchanged":count("unchanged"),
         "skipped":count("pause"),"actions":plan.actions
     }});
+    if page.is_none() {
+        if plan
+            .initialization
+            .values()
+            .any(|s| *s == "INIT_STATE_INVALID")
+        {
+            report["data"]["code"] = json!("INIT_STATE_INVALID");
+            report["error"] = json!("初始化记录损坏或不可读，请核实本机状态。");
+        } else if plan.initialization.values().any(|s| *s == "INIT_REQUIRED") {
+            report["data"]["code"] = json!("INIT_REQUIRED");
+            report["data"]["next"] = json!("init");
+        }
+        report["data"]["initialization"] = json!(plan.initialization);
+    }
     describe_sources(&mut report["data"], &policy, &selected, known.as_ref());
     if let Some((limit, cursor)) = page {
         diff_page(&mut report["data"], limit, cursor)?;

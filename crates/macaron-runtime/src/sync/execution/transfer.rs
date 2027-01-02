@@ -14,6 +14,7 @@ impl<'a> Sync<'a> {
         locked: &Locked<'_>,
         prior: Option<&directory::Directory>,
         binding: Value,
+        relation: &relationship::Relation,
         group: Option<candidates::Group>,
         client: &T,
         answers: &[(&str, &str)],
@@ -75,7 +76,8 @@ impl<'a> Sync<'a> {
         };
         let peer = if let Some(id) = representative {
             let d = branch(store, policy, id)?;
-            let [c] = d.projects.as_slice() else {
+            let mapped = relation.project(id)?;
+            let Some(c) = d.project(mapped) else {
                 return Some(Err(pause("mappingRequired")));
             };
             tip = c.versions.last().cloned();

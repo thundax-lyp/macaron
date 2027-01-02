@@ -40,6 +40,7 @@ fn changed_source() {
         &["setup", "--authorize-device", text(&list(&b)["device"])],
         "save",
     );
+    a.confirm(&["init", "--project", &sync], "initialize");
     let cmd = ["sync", "--project", &sync];
     let plan = a.run(&cmd, 1);
     assert_eq!(plan["data"]["recoverThreadId"], id, "{plan}");
@@ -167,6 +168,7 @@ fn missing(restore_only: bool, two: bool) {
         &["setup", "--authorize-device", text(&list(&a)["device"])],
         "save",
     );
+    b.confirm(&["init", "--project", &local], "initialize");
     let cmd = ["sync", "--project", &local];
     let permit = answer(&b.run(&cmd, 1), 0, "restore");
     let start = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
@@ -179,6 +181,7 @@ fn missing(restore_only: bool, two: bool) {
     assert_eq!(saved["data"]["commonVersions"].as_array().unwrap().len(), 4);
     let bid = list(&b)["device"].clone();
     a.confirm(&["setup", "--authorize-device", text(&bid)], "save");
+    a.confirm(&["init", "--project", &sync], "initialize");
     if two {
         rpc(
             &mut a.start(),

@@ -1,14 +1,16 @@
-//! Lock the selected source scope for a sync operation.
-use super::sources::{resolve, Devices, Policy};
+//! Shared scope and durable project correspondence. Only Init writes a relation.
+use super::sources::{archived, observed, read_state, resolve, Branches, Devices, Policy};
 use crate::{
     capture::Project,
+    provider::Native,
     repository::{load, Scope},
     snapshot::model::Catalog,
 };
 use crate::{local::Local, query::offline, snapshot::model::bytes};
 use macaron_core::storage::local::Platform;
+pub(super) use macaron_core::sync::sources::{Choices, Relation};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::{fs::File, path::Path};
@@ -65,6 +67,25 @@ impl<'a> Request<'a> {
         })
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    ProjectRequired,
+    Unbound,
+    Unavailable,
+    InvalidState,
+    Cancelled,
+    Stale,
+    InvalidChoice,
+}
+pub struct Pending<'a> {
+    pub(super) locked: &'a Locked<'a>,
+    pub(super) items: Vec<(Value, Relation)>,
+}
+impl Pending<'_> {
+    pub fn ready(&self) -> bool {
+        self.items.is_empty()
+    }
+}
 impl Locked<'_> {
     pub fn selected(&self) -> &Devices {
         &self.selected
@@ -92,10 +113,58 @@ impl Locked<'_> {
                 .chain(self.request.second)
                 .any(|id| !self.scopes.projects.contains_key(id))
     }
+    pub fn pending(&self) -> Result<Pending<'_>, Problem> {
+        let project = self.project().ok_or(Problem::ProjectRequired)?;
+        let mut items = vec![];
+        for id in [Some(project), self.request.second].into_iter().flatten() {
+            if !self.scopes.projects.contains_key(id) {
+                return Err(Problem::Unbound);
+            }
+            let b = self.binding(id).ok_or(Problem::Unavailable)?["project"].take();
+            let relation = self.relation(&b).ok_or(Problem::InvalidState)?;
+            if !relation.ready() {
+                items.push((b, relation))
+            }
+        }
+        Ok(Pending {
+            locked: self,
+            items,
+        })
+    }
+    pub(super) fn relation(&self, b: &Value) -> Option<Relation> {
+        read(
+            self.platform,
+            &self.request.home.join(".macaron"),
+            self.request.source,
+            &self.policy,
+            b,
+            &self.selected,
+        )
+    }
 }
+
 pub(super) fn digest(value: &impl Serialize) -> Option<String> {
     Some(format!("{:x}", Sha256::digest(bytes(value).ok()?)))
 }
+pub(super) fn read(
+    platform: Platform,
+    dir: &Path,
+    source: &Path,
+    policy: &Policy,
+    binding: &Value,
+    selected: &Devices,
+) -> Option<Relation> {
+    let scope = digest(&(
+        policy.dataset(),
+        policy.device(),
+        binding,
+        (platform.files.fingerprint)(source).ok()?,
+    ))?;
+    let name = format!("init:v1:{scope}");
+    let stored = read_state(platform, dir, &name)?;
+    policy.access().relation(name, stored, selected)
+}
+
 pub(super) fn missing(
     store: &Local,
     policy: &Policy,
@@ -114,4 +183,53 @@ pub(super) fn missing(
         .map(|h| h.metadata["id"].as_str())
         .collect::<Option<BTreeSet<_>>>()?;
     snap.missing(|id| ids.contains(id))
+}
+
+pub(super) fn inspect(
+    relation: &Relation,
+    store: &Local,
+    policy: &Policy,
+    branches: &Branches,
+    (b, data): (&Value, &Project),
+    client: &impl Native,
+    options: &mut Choices,
+) -> Option<Option<Value>> {
+    let project = b["syncId"].as_str()?;
+    let mut absent = vec![];
+    let mut previous = None;
+    if relation.version().is_none() {
+        if let Some(c) = branches
+            .get(&policy.device())
+            .and_then(|d| d.project(project))
+        {
+            for id in missing(store, policy, c, data)? {
+                let moved = client.moved_from(&id, b["nativeProject"].as_str()?).ok()?;
+                if !macaron_core::sync::coordination::Ownership::confirmed_move(moved) {
+                    absent.push(id);
+                }
+            }
+            previous = c.versions.last();
+        }
+    }
+    let mut peers = vec![];
+    let mut review = false;
+    for &id in relation.missing() {
+        let d = branches.get(&id)?;
+        let mut projects = Vec::new();
+        for c in &d.projects {
+            let (v, s) = archived(store, policy, id, c)?;
+            projects.push((c.sync_id.clone(), s.members().len()));
+            peers.push(
+                json!({"device":id,"project":c.sync_id,"version":v,"members":s.members().len()}),
+            );
+        }
+        review |= options.offer(id, projects)?;
+    }
+    if !relation.needs_review(&absent, review) {
+        return Some(None);
+    }
+    Some(Some(
+        json!({"project":project,"sources":peers,"missing":absent,"review":true,
+            "stamp":digest(&(relation.name(),relation.version(),previous,observed(data)?))?}),
+    ))
 }

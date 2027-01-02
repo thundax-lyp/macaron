@@ -35,6 +35,7 @@ pub(super) fn archive_direction(
         &["setup", "--authorize-device", text(&list(&b)["device"])],
         "save",
     );
+    a.confirm(&["init", "--project", &sync], "initialize");
     a.run(&left, 0);
     if let Some(first) = named {
         if !first {

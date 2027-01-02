@@ -8,7 +8,7 @@ impl Plan<'_> {
         &self,
         dir: &Path,
         host: &Path,
-        sync: &str,
+        (sync, relation): (&str, Option<&crate::sync::relationship::Relation>),
         client: &T,
         p: &mut Project,
         versions: &mut BTreeMap<String, Vec<Seen>>,
@@ -51,7 +51,10 @@ impl Plan<'_> {
             let Some(owner) = d.owners.get(id) else {
                 continue;
             };
-            if d.unknown_owner || d.pending_move_for(owner) {
+            if relation.is_some_and(|r| !r.allows_projection(device, owner))
+                || d.unknown_owner
+                || d.pending_move_for(owner)
+            {
                 continue;
             }
             let source = d.project(owner)?;
@@ -86,7 +89,8 @@ impl Plan<'_> {
                 continue;
             }
             for source in &d.projects {
-                if source.sync_id == sync
+                if relation.is_some_and(|r| !r.allows_projection(device, &source.sync_id))
+                    || source.sync_id == sync
                     || d.pending_move_for(&source.sync_id)
                     || !versions
                         .keys()

@@ -157,6 +157,9 @@ impl<'a> Sync<'a> {
         let report = if let Some(other) = self.request.second {
             let sync = self.request.project?;
             let verify_only = locked.verify_only();
+            if !verify_only && !locked.pending().ok()?.ready() {
+                return None;
+            }
             let Locked {
                 selected,
                 policy,
@@ -246,6 +249,8 @@ impl<'a> Sync<'a> {
     ) -> Option<Value> {
         let dir = self.request.home.join(".macaron");
         let binding = locked.binding(locked.project()?)?;
+        let relation = locked.relation(&binding["project"])?;
+        relation.ready().then_some(())?;
         let platform = locked.platform;
         let policy = locked.policy.clone();
         let selected = locked.selected.clone();
@@ -265,12 +270,10 @@ impl<'a> Sync<'a> {
             g.current(platform, &dir)?;
             Some(g.select(platform, &dir, answers)?)
         } else if selected.len() > 1 {
-            let first = branch(&locked.store, &policy, *selected.first()?)?;
-            let [only] = first.projects.as_slice() else {
+            let Some(mapped) = relation.common_project(&selected) else {
                 return Some(pause("ambiguousSources"));
             };
-            match candidates::Group::observe(&locked.store, &policy, &selected, &only.sync_id, true)
-            {
+            match candidates::Group::observe(&locked.store, &policy, &selected, mapped, true) {
                 Some(Ok(g)) if !g.parts.is_empty() => {
                     if self.request.channel != "cli" || self.request.recover_thread.is_some() {
                         return Some(pause("ambiguousSources"));
@@ -314,6 +317,7 @@ impl<'a> Sync<'a> {
             &locked,
             prior.as_ref(),
             binding,
+            &relation,
             group,
             &client,
             answers,

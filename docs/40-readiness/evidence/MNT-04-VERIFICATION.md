@@ -139,7 +139,7 @@ pnpm test:extended scope::quota_preserves_published_batch scope::batch_retry::fi
 
 ### 2026-12-31 引用未切换时清理本次候选标记
 
-[PR #139 审阅意见](https://github.com/thundax-lyp/macaron/pull/139#discussion_r5100911173)指出第二轮 HEAD `280278f28bffed23b4bd64654108a243aec42828` 在已有版本的完成标记写入之后、设备引用切换之前失败，可能遗留无法归属的命名对象，影响新设备发布。本轮沿用前两轮基线和隔离环境。crates 差异 SHA-256 为 `f332fddbfe33c2f7e9b984b06baca6de1f36dd98975ebb2b74f2a4d283c1bfac`。本轮新增 Rust 138 行，含测试约 73 行，累计新增 830 行。
+PR #139 审阅意见（评论 5100911173）指出第二轮 HEAD `280278f28bffed23b4bd64654108a243aec42828` 在已有版本的完成标记写入之后、设备引用切换之前失败，可能遗留无法归属的命名对象，影响新设备发布。本轮沿用前两轮基线和隔离环境。crates 差异 SHA-256 为 `f332fddbfe33c2f7e9b984b06baca6de1f36dd98975ebb2b74f2a4d283c1bfac`。本轮新增 Rust 138 行，含测试约 73 行，累计新增 830 行。
 
 [定向回归](../../../crates/macaron-runtime/src/backup/formal.rs)首次编译时 metadata 名称有歧义，限定到 Local 后，crates 下执行 `cargo test -p macaron-core --locked --lib quota_join`，1/1 通过。用例在持锁的 Local 仓库预置首版和完成标记，登记旧标记及本次新建标记，引用暂存写到一半注入 StorageFull。向正式清理函数传入 Failed，重新打开后对照首版引用与旧标记，新标记为 Missing。随后另写新标记并模拟 CAS 成功后回执丢失，传入 Unknown，重新打开后新版引用与标记仍在。按已发布标记集合建立新设备视图，bootstrap 和新设备发布成功，另开句柄读回该设备引用。
 

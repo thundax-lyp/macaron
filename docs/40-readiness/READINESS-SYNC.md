@@ -10,16 +10,18 @@
 
 **首次协调基线** · [SYN-01](../10-requirements/REQ-SYNC.md#req-syn-01)
 
+[初始化调度](../../crates/macaron-app-server/src/in_process/sources.rs)与[本机关系](../../crates/macaron-runtime/src/sync/init.rs)在 macOS、Local、Codex 0.180.0 隔离环境完成 TEST-15 和 TEST-21 的补充检查。四个 `init_` 用例验证双空自动建立关系、重复与预演无写入、新来源暂停、CLI 取消、RPC 手动确认、来源多项目选择与复用、本机缺项变更后旧答复失效和损坏记录拒绝执行。Linux、Windows 与真实跨设备组合待验证。
+
 [设计依据](../30-designs/SYNC-DESIGN.md#41-设备分支与本机基线) · **补证重点**　区分首发、空机接收和已有工作汇合。验证本机分支与共同版本，单方发布不能证明另一端接收。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="syn-01-01"></a>[SYN-01-01](../10-requirements/REQ-SYNC.md#syn-01-01) 首次发布 | 正常 | 已确认部分路径 | 已有实测 | Core | [无自身发布时建立初版](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [首次发布](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-01) | — |
-| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | 已实现 | 已有实测 | Core | [引入并核实共同记录](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [首次接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-02) | — |
+| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | 已实现 | 已有实测 | Core | [引入并核实共同记录](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [首次接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-02) | — |
 | <a id="syn-01-03"></a>[SYN-01-03](../10-requirements/REQ-SYNC.md#syn-01-03) 单设备更新 | 正常 | 已确认部分路径 | 已有实测 | Core | [从本机选择发布变化，单分支更新待验](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-15](#test-15) | [单设备更新](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-03) | — |
-| <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | 已确认部分路径 | 已有实测 | Core | [空范围无变化返回](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [双空同步](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-04) | — |
+| <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | 已确认部分路径 | 已有实测 | Core | [空范围无变化返回](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [双空同步](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-04) | — |
 | <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | 已实现 | 已有实测 | Core | [双方独立成员的接收与发布](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-17](#test-17) | [首次汇合](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-05) | — |
-| <a id="syn-01-06"></a>[SYN-01-06](../10-requirements/REQ-SYNC.md#syn-01-06) 防止误补回 | 异常 | 已确认部分路径 | 已有实测 | Core | [补回需要核实同版与确认](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](#test-21) | [防止误补回](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-06) | — |
+| <a id="syn-01-06"></a>[SYN-01-06](../10-requirements/REQ-SYNC.md#syn-01-06) 防止误补回 | 异常 | 已确认部分路径 | 已有实测 | Core | [补回需要核实同版与确认](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](#test-21) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [防止误补回](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-06) | — |
 | <a id="syn-01-07"></a>[SYN-01-07](../10-requirements/REQ-SYNC.md#syn-01-07) 限定写入设备 | 底线 | 已确认部分路径 | 已有实测 | Core | [按本设备选择写入分支，多来源引用不变待验](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [限定写入设备](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-07) | — |
 | <a id="syn-01-08"></a>[SYN-01-08](../10-requirements/REQ-SYNC.md#syn-01-08) 区分发布与接收 | 底线 | 已确认部分路径 | 已有实测 | Core | [来源集合与本机发布结果分列，对端离线时的结果待验](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [区分发布与接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-08) | — |
 
@@ -79,7 +81,7 @@
 
 ## 取证场景
 
-- <a id="test-15"></a>**TEST-15 首次同步与空仓库**（确定性）　记录空库双空、首次发布、空机接收和单端追加后的各端引用，重启与无变化重试。共享挂载另验条件写。
+- <a id="test-15"></a>**TEST-15 首次同步与空仓库**（确定性）　先验证 [Init 与 Sync 分离](../../crates/macaron/tests/sync/initial.rs)，检查预演、自动初始化、手动确认和取消、损坏记录、来源变化及跨通道答复。记录空库双空、首次发布、空机接收和单端追加后的各端引用，重启与无变化重试。共享挂载另验条件写。
 - <a id="test-16"></a>**TEST-16 跨设备续聊验收样例**（宿主）　同一共享挂载完成双机往返，另以备份恢复起步，第三端只恢复。逐跳核实目标发现、工具落点和随机串。
 - <a id="test-17"></a>**TEST-17 多设备多项目正常汇总**（确定性，P0）　三源项目集合分别为 P/Q、Q/R、S，空目标分别恢复和同步，限源、限项目、倒序重试。另验两端已有独立会话的并集。
 - <a id="test-18"></a>**TEST-18 已有会话自动收纳多个分叉**（受控）　已有主线同时引入两个分叉，离线查阅后重启倒序重试，再单独阻断必要附件。

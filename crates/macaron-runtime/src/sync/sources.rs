@@ -44,7 +44,7 @@ pub struct Policy {
     pub(super) version: Option<u64>,
     state: State,
 }
-// Authorization uses versioned records in local identity.
+// Both authorization and initialization use versioned records in local identity.
 pub(super) fn read_state<T: Serialize + serde::de::DeserializeOwned>(
     platform: Platform,
     dir: &Path,
@@ -411,12 +411,14 @@ struct Plan<'a> {
     platform: Platform,
     store: &'a Local,
     policy: &'a Policy,
+    selected: &'a Devices,
     branches: Branches,
     dependencies: Option<restore::dependencies::Index>,
     ownership: macaron_core::sync::coordination::Ownership,
     ownership_failed: bool,
     bindings: BTreeMap<String, Value>,
     diff: bool,
+    initialization: BTreeMap<String, &'static str>,
     actions: Vec<Value>,
     failures: Vec<Value>,
 }

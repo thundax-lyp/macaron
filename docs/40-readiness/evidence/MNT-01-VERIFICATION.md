@@ -13,7 +13,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 检查环境，TEST-14，RPC 产品流程的补证，按 d098851 矩阵归档 |
-| 被测交付物 | [341ae1ed1eda018ea1b8400650f403ca3d933e56](https://github.com/thundax-lyp/macaron/blob/341ae1ed1eda018ea1b8400650f403ca3d933e56/crates/macaron-core/tests/provider.rs)，按已合并记录补录，未在本轮复跑，见 [PR #7](https://github.com/thundax-lyp/macaron/pull/7) |
+| 被测交付物 | `341ae1ed1eda018ea1b8400650f403ca3d933e56:crates/macaron-core/tests/provider.rs`，按已合并记录补录，未在本轮复跑，见 PR #7 |
 | 环境与接入 | macOS arm64，Cargo 1.99.1。模拟传输及隔离本机 stdio |
 | 隔离与样本 | 合成双读、异常写回执、自有与外部进程。隔离 HOME 和 CODEX_HOME 的真实对照仅握手 |
 | 独立对照 | 按请求 ID 核对逆序结果，以发送清单、注入次数和独立进程存活探测对照 |
@@ -43,7 +43,7 @@
 
 #### 版本与验证条件
 
-按 1e9d78c 的 TEST-14 验证 检查环境、禁止试写探测 的 doctor 子集。被测工作区与代码提交 [61cdd42](https://github.com/thundax-lyp/macaron/commit/61cdd42ba0c2a757c9e510d798cfc59effaf864a) 一致。使用 macOS arm64、Rust 1.99.1、pnpm 12.15.0、debug CLI。「F04」仅保留为 Provider 历史补证。
+按 1e9d78c 的 TEST-14 验证 检查环境、禁止试写探测 的 doctor 子集。被测工作区与代码提交 `61cdd42ba0c2a757c9e510d798cfc59effaf864a` 一致。使用 macOS arm64、Rust 1.99.1、pnpm 12.15.0、debug CLI。「F04」仅保留为 Provider 历史补证。
 
 [四组回归样本](../../../crates/macaron/tests/doctor.rs) 各用独立临时目录。子进程清空继承环境，HOME、空 CODEX_HOME、PATH 和工作目录限定在样本内。配置、保护文件、服务标识仅含合成标记。进程不启动服务。适配测试另用 Core Client 和模拟 0.180.0 握手。
 
@@ -68,7 +68,7 @@ CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配�
 
 #### 版本与验证条件
 
-[bad8d1d](https://github.com/thundax-lyp/macaron/commit/bad8d1d8b14690556e7c0e23ceb6c778ffd2c663) 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[MNT01a](#mnt01a-2026-12-24)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-runtime/tests/integration/provider.rs)和[协议回归](../../../crates/macaron-runtime/tests/domain/provider/protocol.rs)。
+`bad8d1d8b14690556e7c0e23ceb6c778ffd2c663` 整合 main 4bc6ba0。Provider 新增采集连接和实验开关分流，普通 Client 仍默认关闭实验能力。沿用[MNT01a](#mnt01a-2026-12-24)的平台、四组样本、独立对照和清理方式，重跑 TEST-14 入口补证及 [Provider 回归](../../../crates/macaron-runtime/tests/integration/provider.rs)和[协议回归](../../../crates/macaron-runtime/tests/domain/provider/protocol.rs)。
 
 #### 执行与复跑
 
@@ -87,7 +87,7 @@ CLI 只检查宿主、当前目录和 PATH 文件执行位，未加载持久配�
 
 #### 版本与验证条件
 
-MASTER 复核发现第 3、4 轮把调用方传入的能力位当作宿主方法可用性。撤销该项原判定，其他断言保留并复跑。[dab841b](https://github.com/thundax-lyp/macaron/commit/dab841b21ab317b9ce383bf758147ac4f8097491) 修改报告与 limited_connection_and_storage_observations，沿用[MNT01a 主线复验](#mnt01a-主线复验-2026-12-24)环境、样本、清理与全部命令。
+MASTER 复核发现第 3、4 轮把调用方传入的能力位当作宿主方法可用性。撤销该项原判定，其他断言保留并复跑。`dab841b21ab317b9ce383bf758147ac4f8097491` 修改报告与 limited_connection_and_storage_observations，沿用[MNT01a 主线复验](#mnt01a-主线复验-2026-12-24)环境、样本、清理与全部命令。
 
 #### 逐项实测与读回
 

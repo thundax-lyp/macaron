@@ -180,6 +180,7 @@ pub(super) fn incremental(case: &str) {
         }
     };
     allow(&b, &a);
+    b.confirm(&["init", "--project", &right], "initialize");
     let added = std::cell::OnceCell::new();
     let unchanged = std::cell::RefCell::new(None::<Vec<Value>>);
     let inspect = |m: &Machine, project: &Value, sync: &str, expected: &[&str]| {
@@ -319,6 +320,7 @@ pub(super) fn incremental(case: &str) {
     publish_sync(&b, &bc);
 
     allow(&a, &b);
+    a.confirm(&["init", "--project", &left], "initialize");
 
     let targets = || (targets_and_receipts(&a), targets_and_receipts(&b));
     let state = || (files(&a.store), targets());

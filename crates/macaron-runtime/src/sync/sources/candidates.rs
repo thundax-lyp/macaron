@@ -304,7 +304,7 @@ impl Group {
                 head.version,
                 ObjectRef::seal(&store.get(&head.object).ok()?),
             ));
-            if !d.moves_settled() || (require_all && d.projects.len() != 1) {
+            if !d.moves_settled() {
                 return None;
             }
             let Some(mut c) = d.projects.into_iter().find(|c| c.sync_id == project) else {

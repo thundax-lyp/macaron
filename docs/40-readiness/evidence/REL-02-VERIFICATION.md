@@ -60,7 +60,7 @@ ccc4b15 复审发现明确失败时确认 ID 不变，日志拒绝再次发布�
 
 发布与重试，macOS 官方隔离项目与合成 stdio 沿用[列表整合轮次](#la08-列表整合-2026-12-25)输入与断言。首发暂存重试通过，缺引用的未决批次仍停止。恢复引用后凭原确认取回原清单，日志一致。 本层预期与实测一致，Linux 新版待复验，正式验收受阻。
 
-[PR #46 意见 5052576448](https://github.com/thundax-lyp/macaron/pull/46#discussion_r5052576448)指出设备引用缺失时，非空目标在日志核实前被拒。修复后以[实机及合成测试](../../../crates/macaron/tests/projects/publication.rs)首次成功写入的标记和一段正文，在隔离目标重建 CAS 前的残留状态。无日志时拒绝。注入明确 Failed 后，分别放入封闭标记或外来命名对象，均退出 1、无确认、文件不变。移除故障对象，旧确认仍退出 1，新预览确认后首发成功。此处为重建暂存状态，另有 Core retry_first_publication 注入 Storage::Denied 通过，未模拟真实断电。
+PR #46 意见 5052576448指出设备引用缺失时，非空目标在日志核实前被拒。修复后以[实机及合成测试](../../../crates/macaron/tests/projects/publication.rs)首次成功写入的标记和一段正文，在隔离目标重建 CAS 前的残留状态。无日志时拒绝。注入明确 Failed 后，分别放入封闭标记或外来命名对象，均退出 1、无确认、文件不变。移除故障对象，旧确认仍退出 1，新预览确认后首发成功。此处为重建暂存状态，另有 Core retry_first_publication 注入 Storage::Denied 通过，未模拟真实断电。
 
 [环境及命令](BKP-01-VERIFICATION.md#la08-列表整合-2026-12-25)不变，归档前代码所在 Git 树 cd7fb954b238170b8dd4d328c49359d21b663f1c。相对 7caed97 生产 704、测试 505 个非空新增行（含迁移），较预算多 259、170 行。pnpm check:rust、pnpm build:rust、pnpm run test:rust 通过，主测试 186 通过、0 失败、5 忽略、6 个零测试目标，另有合成读回 1 通过。官方 bind_local 和读回子进程各 1 通过。两来源分别离线列出两个快照、每版一条遮盖会话，时间与按引用打开一致。旧、新、旧每次读回 2 条记录。
 
@@ -201,7 +201,7 @@ cargo test -p macaron-cli --test projects -- --ignored scope:: sealed_default_ba
 
 ### 单项目查询限制 2026-12-27
 
-发布与重试、候选隔离，[PR #75 意见 5062705226](https://github.com/thundax-lyp/macaron/pull/75#discussion_r5062705226)。从 ba55db340bce33c343d543179684983ceea6e151 返修，被测代码 e6473b874f49c9acbc7e40f3043652ee314acef9。三端预期相同，沿用[三种存储批次复验](#三种存储批次复验-2026-12-27)的 macOS arm64、隔离 Codex 0.180.0 官方 RPC、Git 和回环 RustFS 1.0.7。
+发布与重试、候选隔离，PR #75 意见 5062705226。从 ba55db340bce33c343d543179684983ceea6e151 返修，被测代码 e6473b874f49c9acbc7e40f3043652ee314acef9。三端预期相同，沿用[三种存储批次复验](#三种存储批次复验-2026-12-27)的 macOS arm64、隔离 Codex 0.180.0 官方 RPC、Git 和回环 RustFS 1.0.7。
 
 [单项目反例](../../../crates/macaron/tests/project/selection.rs)仅在项目根路径放合成敏感样本，使用普通消息。首次遮盖发布后删除末尾 129 字节 Published 帧。修复前单跑 root_only_receipt 失败 1 次，首次仅查询、查证汇总 1 条仅查询，逐项却为 false。改为同一次打开脱敏回执计算汇总及逐项限制。首次修复后补帧断言通过，但再次在线执行返回 results，夹具仍读取补帧汇总，实际 null 导致 1 次失败。分开核对两种返回结构后通过。
 
@@ -239,7 +239,7 @@ cargo test -p macaron-cli --test projects -- --ignored root_only_receipt sealed_
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 恢复中断，TEST-34，Core 产品流程的补证，按 d098851 矩阵归档 |
-| 被测交付物 | [be53b292bf10da37fd3749768837d6177caca3cb](https://github.com/thundax-lyp/macaron/blob/be53b292bf10da37fd3749768837d6177caca3cb/scripts/tests/sandbox_check.mjs)，按已合并记录补录，未在本轮复跑，见 [PR #5](https://github.com/thundax-lyp/macaron/pull/5) |
+| 被测交付物 | `be53b292bf10da37fd3749768837d6177caca3cb:scripts/tests/sandbox_check.mjs`，按已合并记录补录，未在本轮复跑，见 PR #5 |
 | 环境与接入 | Darwin arm64，Node 22.23.2，pnpm 12.15.0。未接原生服务 |
 | 隔离与样本 | 同名设备两组，分别分配 HOME、CODEX_HOME、端口及存储前缀。已验证、暂存、未导入及未选保护样本 |
 | 独立对照 | 另一组四项保持原样，进程退出后目录消失且端口可重新绑定 |

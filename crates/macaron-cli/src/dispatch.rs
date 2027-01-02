@@ -19,7 +19,7 @@ pub fn dispatch(
             return Ok(());
         }
         #[cfg(any(unix, windows))]
-        if matches!(request.command, "sync" | "diff" | "device list")
+        if matches!(request.command, "init" | "sync" | "diff" | "device list")
             || request.command == "setup" && request.options.keys().any(|k| k.ends_with("-device"))
         {
             status = crate::sources::run(request)?;
