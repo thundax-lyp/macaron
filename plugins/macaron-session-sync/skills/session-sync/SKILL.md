@@ -90,6 +90,7 @@ Leave other installations, PATH, registry settings and records alone.
   host authorization for model disclosure covering this session, source, dataset,
   purpose and exact scope. Without it stop before requesting history, titles,
   statistics or attachments. Apply this restriction to every command's output.
+  Leave `thread analyze` and window confirmation to the user in a local terminal.
   Only the trusted native host can supply a scoped model text tool. Never use a
   personal terminal challenge, CLI redirection or a data RPC token as a substitute.
 - Never supply credentials or decisions via stdin. Present sanitized pending items,
