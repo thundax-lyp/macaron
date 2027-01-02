@@ -49,7 +49,17 @@ impl Check<'_> {
             let id = v.device.parse().ok()?;
             let d = branch(&store, &self.policy, id)?;
             let c = d.project(&s.sync_id)?;
-            if (self.moved_from.is_none() && d.projects.len() != 1)
+            if (self.moved_from.is_none()
+                && relationship::read(
+                    platform,
+                    dir,
+                    self.source,
+                    &self.policy,
+                    &self.binding["project"],
+                    &[id].into_iter().collect(),
+                )?
+                .project(id)
+                    != Some(&s.sync_id))
                 || (self.moved_from.is_some()
                     && (d.unknown_owner
                         || self

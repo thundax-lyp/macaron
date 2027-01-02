@@ -13,7 +13,7 @@
 | 项目 | 实际条件 |
 |---|---|
 | 范围 | 初始化保护，TEST-01，RPC 产品流程的补证，按 d098851 矩阵归档 |
-| 被测交付物 | [a5ca9af098d06c6cd7860fc88d177e3ef95439dd](https://github.com/thundax-lyp/macaron/blob/a5ca9af098d06c6cd7860fc88d177e3ef95439dd/crates/macaron-core/tests/storage.rs)，本轮实测，提交前对应代码，见 [PR #11](https://github.com/thundax-lyp/macaron/pull/11) |
+| 被测交付物 | `a5ca9af098d06c6cd7860fc88d177e3ef95439dd:crates/macaron-core/tests/storage.rs`，本轮实测，提交前对应代码，见 PR #11 |
 | 环境与接入 | Darwin arm64，Cargo 1.99.1，pnpm 12.15.0。无原生连接 |
 | 隔离与样本 | 临时 CODEX_HOME，每次新建 Memory。空实例及 encrypted、unknown 各一个单键样本，另用 next 和独立 Archive 修订 |
 | 独立对照 | 预置 protected 字节、对象数 1、无 head。两个写者先读同一版本，按固定顺序提交 |
@@ -209,7 +209,7 @@ CLI setup 经 [configure_inner](../../../crates/macaron-runtime/src/config/setup
 
 ### 配置锁竞争复验 2026-12-26
 
-初始化保护、临时来源，沿用上轮 macOS 环境与隔离样本。首轮 e6a3169 在 Ubuntu 24.04 上两次 storage_config 均为 21 通过、1 失败、2 忽略。[首次](https://github.com/thundax-lyp/macaron/actions/runs/51956112288/job/160638805159) 来源移回后旧绑定答复仍可使用。[第二次](https://github.com/thundax-lyp/macaron/actions/runs/51956112288/job/160639551211) 首次失败项通过，切到 B 后申请离线许可返回 None。两次必需门禁均失败。
+初始化保护、临时来源，沿用上轮 macOS 环境与隔离样本。首轮 e6a3169 在 Ubuntu 24.04 上两次 storage_config 均为 21 通过、1 失败、2 忽略。首次（Actions 运行 51956112288，任务 160638805159） 来源移回后旧绑定答复仍可使用。第二次（Actions 运行 51956112288，任务 160639551211） 首次失败项通过，切到 B 后申请离线许可返回 None。两次必需门禁均失败。
 
 原取消测试只断言返回错误。锁不可用与已取消都满足该断言，但只有后者会移除 bind.pending。该断言、锁获取和取消逻辑与基线相同。临时诊断在来源离线时持有配置锁，取消返回目录锁错误，原确认项内容不变。释放锁并恢复来源后可提交旧答复。对照组在释放锁后先成功取消，独立检查待确认文件消失，恢复来源后旧答复被拒。两条路径分别用 cargo test --locked -p macaron-cli --test storage_config -- --exact replaced_root_or_source_invalidates_saved_selection 执行，各 1/1。移除诊断后原用例单跑 1/1。
 

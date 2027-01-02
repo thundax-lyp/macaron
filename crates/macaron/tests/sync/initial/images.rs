@@ -41,6 +41,7 @@ pub(super) fn verify_image_transfer() {
         b.confirm(&["setup", "--authorize-device", text(&device)], "save");
     };
     authorize();
+    b.confirm(&["init", "--project", &local], "initialize");
     let cmd = ["sync", "--project", &local];
     let targets = || {
         let page = rpc(
@@ -87,6 +88,7 @@ pub(super) fn verify_image_transfer() {
     rejected();
     assert!(before == files(&a.store));
     authorize();
+    b.confirm(&["init", "--project", &local], "initialize");
     let permit = answer(&b.run(&cmd, 1), 0, "restore");
     let received = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
     let row = &received["results"][0];

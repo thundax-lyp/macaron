@@ -10,9 +10,9 @@
 
 ### F06 初测 2026-12-24
 
-[PR #2](https://github.com/thundax-lyp/macaron/pull/2) 合入提交 `6f6215f` 引入 Core 共用版本输出。下述复跑沿用 [CLI 基础用例](../../../crates/macaron/tests/cli.rs)和[版本用例](../../../crates/macaron/tests/version.rs)，未单独重测 #2 的旧二进制。
+PR #2 合入提交 `6f6215f` 引入 Core 共用版本输出。下述复跑沿用 [CLI 基础用例](../../../crates/macaron/tests/cli.rs)和[版本用例](../../../crates/macaron/tests/version.rs)，未单独重测 #2 的旧二进制。
 
-在下轮相同平台，`ebc245fc7b33f716982627ca1985f9a4f80cae01` 按下轮命令运行，CLI 6 项通过。追加[审阅反例](https://github.com/thundax-lyp/macaron/pull/10#discussion_r5041496530)时，创建空目录 home，将其绝对路径设为 CODEX_HOME，在父目录执行 `macaron restore --source home/sessions --json`。预期退出 2，实测返回占位错误并退出 1，来源边界失败。删除空目录。原测试未覆盖自定义目录的相对别名。
+在下轮相同平台，`ebc245fc7b33f716982627ca1985f9a4f80cae01` 按下轮命令运行，CLI 6 项通过。追加PR #10 审阅反例（评论 5041496530）时，创建空目录 home，将其绝对路径设为 CODEX_HOME，在父目录执行 `macaron restore --source home/sessions --json`。预期退出 2，实测返回占位错误并退出 1，来源边界失败。删除空目录。原测试未覆盖自定义目录的相对别名。
 
 ### F06 复验 2026-12-24
 
@@ -260,7 +260,7 @@ Linux 预置 Local CLI 子集通过，其他正式业务及入口缺口不变。
 
 ### K10 退出判定复验 2026-12-24
 
-[Linux 审阅记录](https://github.com/thundax-lyp/macaron/pull/9#discussion_r5041521198) 在上一版得到 6 通过、1 失败。容器 PID 1 未回收的孤儿已是 Z，信号 0 仍成功，测试误判。被测版本 `afdde9fd2a67da18f8a53e8380c84830afac5294` 仅调整测试，沿用上一轮服务代码、样本和环境。
+PR #9 Linux 审阅记录（评论 5041521198） 在上一版得到 6 通过、1 失败。容器 PID 1 未回收的孤儿已是 Z，信号 0 仍成功，测试误判。被测版本 `afdde9fd2a67da18f8a53e8380c84830afac5294` 仅调整测试，沿用上一轮服务代码、样本和环境。
 
 按上一轮两种定向命令各 8/8，TS 检查、构建、17/17 测试及仓库 12/12 均成功。入口关闭 正向读回 completed 为 done、PID 已不存在，独立探针和计划不变。反向 Linux orphan state 用例接受合成 Z，拒绝 S 及带伪 Z 名称的 R。Docker 守护进程不可用，未在原 Linux 容器复测，不能据此确认系统已回收僵尸进程。
 
@@ -298,8 +298,8 @@ TEST-01，CLI 主测。7 项通过，0 失败。缺项目、不同项目混选�
 |---|---|
 | <a id="checks-empty"></a>CFG-01-05、06，BKP-01-05 · TEST-01、08 | [配置](../../../crates/macaron/tests/setup.rs)拒绝未知非空目录，空库配置后只含仓库元数据，来源目录为空。[首次全跳过](../../../crates/macaron/tests/archive/listing.rs)退出 1，快照列表为空 |
 | <a id="checks-device"></a>DEV-01-01、03、04 · TEST-03 | [设备身份](../../../crates/macaron-runtime/tests/integration/identity.rs)改名 UUID 不变，丢失身份后重新生成，旧句柄拒写。同名设备引用分开，未模拟完整系统重装 |
-| <a id="checks-project"></a>BND-01-01、03，PRJ-04-01～03 · TEST-04、25 | [候选](../../../crates/macaron-runtime/tests/integration/config/binding.rs)同名并列，唯一推荐仍待确认，过期确认拒绝。[偏好](../../../crates/macaron-runtime/tests/integration/config/preferences.rs)四种组合重开后独立判定，关闭项为 Disabled，未执行对端写回 |
-| <a id="checks-lineage"></a>SYN-02-10、11，MED-02-02 · TEST-18、35 | [历史](../../../crates/macaron-core/tests/domain/sync/lineage.rs)改写或截断返回 ChangedPrefix，共同依据丢失时即使两端相同仍暂停。[资源](../../../crates/macaron-runtime/tests/domain/media/assets.rs)缺失、摘要不符和拒读各自返回错误，未据此判定真实宿主恢复 |
+| <a id="checks-project"></a>BND-01-01、03，PRJ-04-01～03 · TEST-04、25 | [候选](../../../crates/macaron-runtime/tests/integration/config/binding.rs)同名并列，唯一推荐仍待确认，过期确认拒绝。[偏好](PRJ-04-VERIFICATION.md#evidence-prj-04-01)四种组合重开后读回，关闭或重新开启单项不影响另一项，未执行对端写回 |
+| <a id="checks-lineage"></a>SYN-02-10、11，MED-02-02 · TEST-18、35 | [历史](../../../crates/macaron-core/tests/domain/sync/lineage.rs)改写或截断无法确认续写，两端内容相同也不能补足缺少的基版。当前验证范围见[历史关系](SYN-04-VERIFICATION.md#evidence-syn-04-02)。[资源](../../../crates/macaron-runtime/tests/domain/media/assets.rs)缺失、摘要不符和拒读各自返回错误，未据此判定真实宿主恢复 |
 | <a id="checks-release"></a>SYN-02-08，REL-02-04、06 · TEST-34 | [failure_race_and_lost_ack](../../../crates/macaron-runtime/tests/backup/publication.rs)拒写后旧版可读，竞争失败返回 Conflict，丢回执场景交换引用一次。限备份发布层 |
 | <a id="checks-search"></a>QRY-02-02、07、08、10 · TEST-27、29 | [时间线检索](../../../crates/macaron/tests/archive/search.rs)分开验证标题和正文、时区及起止边界。未知时间在筛选时报告 unknownTime，未筛选时记录时间为空 |
 | <a id="checks-list"></a>QRY-02-04～06，QRY-03-04、08 · TEST-27、28 | [离线导航](../../../crates/macaron/tests/archive/offline.rs)从列表打开指定版本、轮次、条目。长内容下一段起点等于前段终点，读取前后文件相同，撤权后拒绝旧游标 |

@@ -122,7 +122,7 @@ M1 内部预置样本位于 `$HOME/.macaron/local.json`，UTF-8 紧凑 JSON，�
 
 #### 版本与验证条件
 
-基于 PR #33 `0dff395151b2716953eb21e56248c8c2dd89f36b`，替换 CLI archive.rs（Git blob `8018fcc4a7cc58dd9b51d12eaa1034825f9e43f4`）与[专项测试](../../../crates/macaron/tests/archive.rs)（`ca14b2d46913bcec2260a410e4e22e80b3f9b9a8`）。沿用[B16 本地命令](#b16-本地命令-2026-12-24)的 Darwin arm64、依赖、合成 stdio、私有配置和隔离清理方式。修正[派生索引拒绝](https://github.com/thundax-lyp/macaron/pull/33#discussion_r5043144743)、取消被误报结果不明，以及[开发版入口说明](../../20-interfaces/INTERFACE.md)。
+基于 PR #33 `0dff395151b2716953eb21e56248c8c2dd89f36b`，替换 CLI archive.rs（Git blob `8018fcc4a7cc58dd9b51d12eaa1034825f9e43f4`）与[专项测试](../../../crates/macaron/tests/archive.rs)（`ca14b2d46913bcec2260a410e4e22e80b3f9b9a8`）。沿用[B16 本地命令](#b16-本地命令-2026-12-24)的 Darwin arm64、依赖、合成 stdio、私有配置和隔离清理方式。修正PR #33 派生索引拒绝（评论 5043144743）、取消被误报结果不明，以及[开发版入口说明](../../20-interfaces/INTERFACE.md)。
 
 #### 执行与复跑
 

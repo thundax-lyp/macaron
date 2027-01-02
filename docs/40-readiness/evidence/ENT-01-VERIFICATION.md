@@ -117,7 +117,7 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 |---|---|---|---|
 | 安装与复用 正向复用 | 协议兼容直接调用 | reuseCompatible 两种环境分别复用 0.2.0 两次，程序内容不变，npm 探测标记不存在，无授权或安装调用 | 通过 |
 | 安装与复用 正向安装 | 缺失或协议 2 时授权后选源，重复不重装 | exercise 的 missing、incompatible 各渠道均为授权 1、安装 1、回调 2。有模拟 npm 时沿用 NPM_CONFIG_USERCONFIG 并解包本地 tgz，无 npm 时复制独立程序。重新执行目标返回协议 1、版本 0.1.0-dev | 通过 |
-| 安装与复用 反向保护 | 拒绝、安装失败、宿主仍命中旧程序均停止 | 两渠道 deny 安装 0，fail、throw、shadow 各尝试 1，均回调 0。前三种目标不存在，shadow 新目标可执行但宿主仍命中协议 2。逐次读回旧程序协议 2、源 registry=https://example.invalid/、配置 configured、其他程序 keep 均不变 | 通过 |
+| 安装与复用 反向保护 | 拒绝、安装失败、宿主仍命中旧程序均停止 | 两渠道 deny 安装 0，fail、throw、shadow 各尝试 1，均回调 0。前三种目标不存在，shadow 新目标可执行但宿主仍命中协议 2。逐次读回旧程序协议 2、[安装样本](../../../scripts/tests/install_check.mjs)中的 registry 配置、配置 configured、其他程序 keep 均不变 | 通过 |
 | 原生入口 正向实包 | 无 Plugin 独立启动，原生无需 Node | PATH 为空时原生 --version --json 返回 success=true、协议 1、版本 0.1.0-dev。独立程序与暂存内嵌程序逐字节相等。bin 和原生 --help 退出 0，--version --bad --json 退出 2，标准流一致 | 通过 |
 | 原生入口 正向透传 | 参数、标准流、信号、退出状态保持 | 7 个参数含空串、空格、中文与 shell 特殊字符，逐项相同，未创建 injected。标准输入 stdin 回显，标准错误 diagnostic，退出 23。SIGINT 触发子进程退出 31，SIGTERM 由父进程同信号退出 | 通过 |
 | 原生入口 反向保护 | 无同版可执行程序不调用 Setup | 缺失、异版、success=false、协议 2、null、非法 JSON、探测退出 2、无执行权限八种均退出 1，业务标记不存在 | 通过 |

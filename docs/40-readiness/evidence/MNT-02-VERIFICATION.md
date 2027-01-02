@@ -186,7 +186,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 
 ### TEST-30 独审返修与重叠变化读回
 
-2026-12-31，沿用本节 macOS Local CLI 环境。首轮自审修复版 [6f4c8d05ea855d18dfe6d84f46d8c058bd492881](https://github.com/thundax-lyp/macaron/commit/6f4c8d05ea855d18dfe6d84f46d8c058bd492881) 的 crates 树为 `4fa4867f7713f2a40cd2b9943aa692be8f34e05d`。独审返修后实际复测 [7855aeb4a6309a70138029e8b65abc89363dce5c](https://github.com/thundax-lyp/macaron/commit/7855aeb4a6309a70138029e8b65abc89363dce5c)，`git rev-parse 7855aeb4a6309a70138029e8b65abc89363dce5c:crates` 为 `cc9c464f9209e9b9c1c29092a3f8890328251fa2`。用提交及目录树核对代码与用例，无需从远端补丁还原本地差异摘要。相对共同祖先 d4d8e2f 累计新增生产 316 行、测试 142 行。
+2026-12-31，沿用本节 macOS Local CLI 环境。首轮自审修复版 `6f4c8d05ea855d18dfe6d84f46d8c058bd492881` 的 crates 树为 `4fa4867f7713f2a40cd2b9943aa692be8f34e05d`。独审返修后实际复测 `7855aeb4a6309a70138029e8b65abc89363dce5c`，`git rev-parse 7855aeb4a6309a70138029e8b65abc89363dce5c:crates` 为 `cc9c464f9209e9b9c1c29092a3f8890328251fa2`。用提交及目录树核对代码与用例，无需从远端补丁还原本地差异摘要。相对共同祖先 d4d8e2f 累计新增生产 316 行、测试 142 行。
 
 - [归档续写](../../../crates/macaron/tests/sync/initial/archive.rs)在原文端与对端建立共同版本后，对端归档并发布，本机续写。原实现加断言后运行 `cargo test --locked -p macaron --test projects initial::initial_archive_append -- --ignored --exact`，1 项失败，remoteChanged 为 0，预期 1。
 - 修正后按同一逻辑 ID 分别判断两端变化。旧确认被拒绝，再次提示 archiveConfirmation 时尚未确认。独立进程读取 status --offline --json 得到 total 1、localChanged 1、remoteChanged 1、synced 0。重新打开身份库核对完整共同版本记录，与续写后首次确认前一致。随后确认归档和取消归档，续写内容仍在。
@@ -201,7 +201,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 
 对 d4d8e2f..0c79db1 完整自审后，补测归档字段已确认、历史尚未协调，以及同项目其他会话新增后重新备份的情形。原版加断言时前者仍报远端变化 1。后者初次把正常同步预期为退出 1，实际退出 0，改在已有归档确认前只读对照，复现未变成员被计为未核实、synced 为 null。修正后沿用本节环境，按已确认归档值和逐版成员证明判断，两个用例均通过。
 
-2026-12-31 最终被测代码及测试提交 [227542e01b205f6a968f310d3c1aa610fe59b2dd](https://github.com/thundax-lyp/macaron/commit/227542e01b205f6a968f310d3c1aa610fe59b2dd)，crates 树 `5e28431990a73ffccc2ceb86695dd22ad784275e`，生产新增 327 行、测试新增 159 行。根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0，默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 项通过。在该提交干净目录下从 crates 运行上方十项命令，末尾追加 `initial::initial_archive_new_local_backup`。11 通过、0 失败、148 过滤，578.22 秒，退出 0。
+2026-12-31 最终被测代码及测试提交 `227542e01b205f6a968f310d3c1aa610fe59b2dd`，crates 树 `5e28431990a73ffccc2ceb86695dd22ad784275e`，生产新增 327 行、测试新增 159 行。根目录 pnpm check:repo、pnpm check:rust、pnpm build:rust、pnpm test:rust 退出 0，默认 299 通过、0 失败、174 忽略，8 个目标零项，提交前专项另 1 项通过。在该提交干净目录下从 crates 运行上方十项命令，末尾追加 `initial::initial_archive_new_local_backup`。11 通过、0 失败、148 过滤，578.22 秒，退出 0。
 
 - 初次归档确认前总数 1，本机与远端变化各 1，已协调 0。确认后再次观察，本机续写仍计 1，远端归档变化降至 0，已协调仍为 0。观察前后重新读取共同版本记录相等，归档确认只推进归档字段，原发布版本未变。
 - 本机新增另一会话并备份后，对端归档等待确认。观察范围仍为 1，未核实 0、本机变化 0、远端变化 1、已协调 0。共同版本记录不变。原十项断言及 100 条样本结果均与上节一致。
@@ -217,7 +217,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::ini
 
 ##### 多来源测试增量与脱敏读回
 
-上方 crates 树是追加断言前的输入。基于同一导出副本，仅修改测试，复跑上方命令，退出 0。可从 [#147 合入后的原始用例](https://github.com/thundax-lyp/macaron/blob/a6a88c3d6162b057398e7e3fccfd55b4772ff23c/crates/macaron/tests/sync/candidates.rs#L818-L854) 核对两次 verify 和目标 ID 相等断言。原用例两次检查唯一 created 记录及 thread/read 目标，新增断言分别将接收后、重试后的 [identity 文件名和字节映射](https://github.com/thundax-lyp/macaron/blob/a6a88c3d6162b057398e7e3fccfd55b4772ff23c/crates/macaron/tests/fixtures/offline.rs#L12-L21) 与接收前非空映射比较。只输出对照结果与分类，未记录身份文件内容。
+上方 crates 树是追加断言前的输入。基于同一导出副本，仅修改测试，复跑上方命令，退出 0。可从 #147 合入后的原始用例 `a6a88c3d6162b057398e7e3fccfd55b4772ff23c:crates/macaron/tests/sync/candidates.rs`（L818-L854） 核对两次 verify 和目标 ID 相等断言。原用例两次检查唯一 created 记录及 thread/read 目标，新增断言分别将接收后、重试后的 identity 文件名和字节映射 `a6a88c3d6162b057398e7e3fccfd55b4772ff23c:crates/macaron/tests/fixtures/offline.rs`（L12-L21） 与接收前非空映射比较。只输出对照结果与分类，未记录身份文件内容。
 
 以下为相对 1db4b57 的完整测试增量。在导出根目录应用后以 git hash-object crates/macaron/tests/sync/candidates.rs 对照 index 行右侧的 Git blob SHA。生产代码与其余测试文件均未修改。
 
@@ -366,7 +366,7 @@ pnpm check:rust、pnpm build:rust 均退出 0。两轮均用独立临时 TMPDIR�
 
 ### 2026-12-30 整合缺项补回与单向接收
 
-静态自审发现 `8c8e0d5` 依赖反向恢复记录，单向接收时 A 缺少该记录。整合 [#125](https://github.com/thundax-lyp/macaron/pull/125) 基线 `63208ea34c6341c19b237daf2206b0d4f7469cd3`。沿用其 returned_digest 签名及校验，逐个核对参与预演的授权设备。仅对本机原有成员补入可证明为同版回传的原文依据，不依赖另一条会话。保留 [缺项补回](DEL-01-VERIFICATION.md#evidence-del-01-02) 的确认、取消和重新核对语义，diff 不申请确认或补回。保留双方契约、分册和汇总索引。相对新基线 Rust 差异 SHA-256 为 `20dfe38e12fe259c6ddaa86ad83d34e498b83e45e2bbce748a00e5720dc479cf`，生产 +211/-11、测试 +257。
+静态自审发现 `8c8e0d5` 依赖反向恢复记录，单向接收时 A 缺少该记录。整合 PR #125 基线 `63208ea34c6341c19b237daf2206b0d4f7469cd3`。沿用其 returned_digest 签名及校验，逐个核对参与预演的授权设备。仅对本机原有成员补入可证明为同版回传的原文依据，不依赖另一条会话。保留 [缺项补回](DEL-01-VERIFICATION.md#evidence-del-01-02) 的确认、取消和重新核对语义，diff 不申请确认或补回。保留双方契约、分册和汇总索引。相对新基线 Rust 差异 SHA-256 为 `20dfe38e12fe259c6ddaa86ad83d34e498b83e45e2bbce748a00e5720dc479cf`，生产 +211/-11、测试 +257。
 
 - 复用上述 macOS Local 合成设备、官方 0.180.0、独立 CODEX_HOME 及 RUST_TEST_THREADS=1。CST 17:42:34–17:47:53 在 crates/ 执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact initial::initial_roundtrip initial::initial_union initial::initial_missing_and_restore authorization::selection::project_sync_diff authorization::selection::source_switch authorization::service_boundaries`，319 秒含构建，6 过 0 败。官方宿主启动总数及首帧不可观测。
 - [check_continuation](../../../crates/macaron/tests/sync/initial.rs) 对照两组。单向接收并发布后，A 授权 B，A 续写至两轮。双向汇合后仅 A 续写至三轮。B 目标均保留零原生轮。两个入口 data 一致，目标均为 blocked / unknown / noCommonVersion。每次独立从设备引用重开已发布快照，逐一对应 versions 两项。查询前后两端原生 thread/read 轮次及 ID、identity 全目录含共同基线和全库文件含设备引用均一致。

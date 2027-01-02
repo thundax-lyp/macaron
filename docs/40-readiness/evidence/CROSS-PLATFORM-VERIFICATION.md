@@ -58,7 +58,7 @@ M 为 macOS 26.5.1 ARM64，L 为 Ubuntu 24.04.5 x86_64 容器。Node 24.24.0、p
 
 各轮含派生 driver，不单独累加。L 首跑期间进程占用曾达 463/512，未逐例归因。
 
-两轮 M 的 offline::restore::restore_chain 均在 restore.rs:3512 原生配置字节不变断言失败，后续断言未执行。C 端在第 3240 行写入返回后已新增 projects 下的 trust_level，早于显式 resume。L 用同一 projects 二进制执行 `--ignored --exact offline::restore::restore_chain`，普通目录通过，换到可识别 Git 工作区复现同一失败。直接调用 Codex 0.180.0 的 [thread/start](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L1664-L1734)，显式 cwd、未设信任且可写时两端均新增 Git 根信任，只读对照未新增。恢复可能激活项目配置。保留失败与风险，本轮没有修改产品或放宽断言。
+两轮 M 的 offline::restore::restore_chain 均在 restore.rs:3512 原生配置字节不变断言失败，后续断言未执行。C 端在第 3240 行写入返回后已新增 projects 下的 trust_level，早于显式 resume。L 用同一 projects 二进制执行 `--ignored --exact offline::restore::restore_chain`，普通目录通过，换到可识别 Git 工作区复现同一失败。直接调用 Codex 0.180.0 的 `thread/start`（上游 `openai/codex`，`rust-v0.180.0:codex-rs/app-server/src/request_processors/thread_processor.rs#L1664-L1734`），显式 cwd、未设信任且可写时两端均新增 Git 根信任，只读对照未新增。恢复可能激活项目配置。保留失败与风险，本轮没有修改产品或放宽断言。
 
 ## 历史跨端验证
 

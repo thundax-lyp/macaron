@@ -42,13 +42,13 @@
 
 #### PR 147 单来源回归复验
 
-- [P2 意见](https://github.com/thundax-lyp/macaron/pull/147#discussion_r5106887739) 对应 9f82e473。目标项目仅有一个来源时，其他获准设备不应触发空白目标限制。现按核实后的项目来源数进入聚合，单来源沿用原有发现和恢复流程。
+- PR #147 P2 意见（评论 5106887739） 对应 9f82e473。目标项目仅有一个来源时，其他获准设备不应触发空白目标限制。现按核实后的项目来源数进入聚合，单来源沿用原有发现和恢复流程。
 - 同一基线与环境，第一轮 PR 返修 Rust 差异摘要 `d412bb2789a50e48f7b5e659fa75e762f15551cb`。复跑上节跳过 project_hundred 的定向命令，10 通过、0 失败、151 过滤。新增 single_source_with_unrelated_project，绑定目标已有独立会话，授权设备分别只持有 P、Q。默认 Restore P 确认退出 0，重启官方宿主后 thread/read 分别读回原会话与新目标，ID 不同且项目一致，原会话有历史轮次，新目标处于零轮交接状态。前述多来源正反例均通过。
 - pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，298 通过、0 失败、176 忽略、8 个零测试目标，另有提交前专项 1 通过。正式验收仍未执行。
 
 #### PR 147 本机来源回归复验
 
-- [第二轮 P2](https://github.com/thundax-lyp/macaron/pull/147#discussion_r5106937358) 对应 8ed56cf6。只有本机持有目标项目时，对端匹配数为零，原先会误报来源歧义。现在不足两个匹配对端时沿用原发现流程，仍须唯一选中目录。
+- PR #147 第二轮 P2（评论 5106937358） 对应 8ed56cf6。只有本机持有目标项目时，对端匹配数为零，原先会误报来源歧义。现在不足两个匹配对端时沿用原发现流程，仍须唯一选中目录。
 - 同一基线、环境及摘要命令，Rust 差异 `16c52fc10a332b9144076f3516012484dbff6a0a`。在 crates 执行 `cargo test -p macaron --test projects -- --ignored --test-threads=1 candidates:: initial_roundtrip project_plan --skip project_hundred same_device_default`，13 通过、0 失败、148 过滤，含上轮全部 10 项。[本机 Default 项目恢复](../../../crates/macaron/tests/project/scope.rs) 增加两台获准且只备份无关项目的设备。项目恢复及按快照重试均复用唯一创建回执的目标。官方 thread/read 核对源仍未分配、目标绑定和目录正确，续聊后 thread/list 仅一条活动目标，归档列表为空，测试库字节不变。
 - pnpm check:rust、pnpm build:rust、pnpm test:rust 通过，298 通过、0 失败、176 忽略、8 个零测试目标，另有提交前专项 1 通过。未扩大正式验收范围。
 

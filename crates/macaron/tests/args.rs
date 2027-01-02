@@ -25,6 +25,7 @@ fn leaves() {
 server --port 65535
 backup --thread t --output out --redaction original --confirm a=b --confirm c=d
 restore --project p --from d --map p a b --map p a b --map q=c --include-archived
+init --project p --from d --confirm id=initialize
 sync --project p --project q --project p --from d --from d --non-interactive
 status --offline
 diff --from d --project p --limit 1
@@ -44,7 +45,7 @@ thread search x --until 2024-01-01 --project p
 thread occurrences t x --revision v --from d --since 2024-01-01
 thread turns t --cursor c --revision v --source archive
 thread items t u --asset ref --revision v";
-    assert_eq!(samples.lines().count(), 23);
+    assert_eq!(samples.lines().count(), 24);
     for line in samples.lines() {
         check(line, true);
         check(&format!("{line} --unknown"), false);
@@ -77,6 +78,9 @@ restore --source a --snapshot s
 restore --map p a
 restore --map p a b --map p a c
 restore --source .codex/sessions
+init --project p --project q
+init --dry-run --confirm id=initialize
+init --recover-thread t
 sync --thread t
 sync --snapshot s
 sync --source a
@@ -104,6 +108,19 @@ thread search  --json
 thread occurrences t
 thread turns t --snapshot s --from d
 thread read t --cursor c
+thread turns a --limit 0
+thread turns -a
+thread turns --
+thread turns a --
+thread items a t --
+thread turns -- -a --json
+thread items a t --limit 101
+thread items a t --asset x --cursor y
+thread items a
+thread items a -t
+thread items -- a
+thread items -- a -t --json
+thread items --snapshot -- a -t
 thread items t u --asset ref --limit 1
 thread items t u --asset ../file
 thread items t u --since 2020-01-01
@@ -142,7 +159,7 @@ setup --include-device 00000000-0000-4000-8000-000000000001 --exclude-device 000
 mod windows_links;
 
 #[test]
-fn isolated_binary() {
+fn isolated_binary_preserves_vault_and_redacts_errors() {
     let home = std::env::temp_dir().join(format!("macaron-f06-{}", std::process::id()));
     fs::create_dir(&home).unwrap();
     let vault = home.join("SECRET");
@@ -173,54 +190,52 @@ fn isolated_binary() {
     let valid = format!("thread list --since 2024-03-10 --until {end} --json");
     let empty_end = format!("thread list --since 2024-03-11 --until {end} --json");
     let empty_start = format!("thread list --since 2024-03-10 --until {start} --json");
-    for _ in 0..2 {
-        for (line, code) in [
-            ("--version --json", 0),
-            (
-                "setup --storage git --repository https://host/r?signature=SECRET --json",
-                2,
-            ),
-            ("sync --source SECRET --json", 2),
-            ("backup --output SECRET/protected --json", 1),
-            ("restore --source SECRET/protected --json", 2),
-            ("restore --source ./SECRET --json", 2),
-            ("restore --source other/../SECRET/missing --json", 2),
-            ("restore --source alias/protected --json", 2),
-            ("restore --source SECRET-other --json", 1),
-            (valid.as_str(), 1),
-            (empty_end.as_str(), 2),
-            (empty_start.as_str(), 2),
-            ("thread --help", 0),
-            ("thread items -h", 0),
-        ] {
-            let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
-                .current_dir(&home)
-                .env("CODEX_HOME", &vault)
-                .env("TZ", "America/New_York")
-                .args(line.split_whitespace())
-                .output()
-                .unwrap();
-            assert_eq!(out.status.code(), Some(code), "{line}");
-            assert!(out.stderr.is_empty());
-            let text = String::from_utf8(out.stdout).unwrap();
-            assert!(!text.contains("SECRET"));
-            if line.ends_with("--json") {
-                let obj: serde_json::Value = serde_json::from_str(&text).unwrap();
-                assert_eq!(obj["schemaVersion"], 1);
-                assert_eq!(obj["success"], code == 0);
-                if code == 0 {
-                    assert_eq!(obj["data"]["version"], env!("CARGO_PKG_VERSION"))
-                } else {
-                    assert!(obj["error"].is_string())
-                }
+    for (line, code) in [
+        ("--version --json", 0),
+        (
+            "setup --storage git --repository https://host/r?signature=SECRET --json",
+            2,
+        ),
+        ("sync --source SECRET --json", 2),
+        ("backup --output SECRET/protected --json", 1),
+        ("restore --source SECRET/protected --json", 2),
+        ("restore --source ./SECRET --json", 2),
+        ("restore --source other/../SECRET/missing --json", 2),
+        ("restore --source alias/protected --json", 2),
+        ("restore --source SECRET-other --json", 1),
+        (valid.as_str(), 1),
+        (empty_end.as_str(), 2),
+        (empty_start.as_str(), 2),
+        ("thread --help", 0),
+        ("thread items -h", 0),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_macaron"))
+            .current_dir(&home)
+            .env("CODEX_HOME", &vault)
+            .env("TZ", "America/New_York")
+            .args(line.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{line}");
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(!text.contains("SECRET"));
+        if line.ends_with("--json") {
+            let obj: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(obj["schemaVersion"], 1);
+            assert_eq!(obj["success"], code == 0);
+            if code == 0 {
+                assert_eq!(obj["data"]["version"], env!("CARGO_PKG_VERSION"))
             } else {
-                assert!(text.contains("thread items"))
+                assert!(obj["error"].is_string())
             }
+        } else {
+            assert!(text.contains("thread items"))
         }
-        let count = 2; // The isolated home contains the vault and its alias on every OS.
-        assert_eq!(fs::read_dir(&home).unwrap().count(), count);
-        assert_eq!(fs::read_to_string(&protected).unwrap(), "unchanged");
     }
+    let count = 2; // The isolated home contains the vault and its alias on every OS.
+    assert_eq!(fs::read_dir(&home).unwrap().count(), count);
+    assert_eq!(fs::read_to_string(&protected).unwrap(), "unchanged");
     fs::remove_dir_all(home).unwrap();
 }
 

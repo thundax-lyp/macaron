@@ -97,9 +97,9 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 
 基于 1f0010f4e89eb19b889f2d48ac680e290a436a34 修复 GitHub Codex Review 三项 P2。主线 010e1658ddb275d03e0d641a57e8e1eacb417a56。环境和隔离同第 2 节，debug macaron SHA-256 为 94330709fe61058b995f462d376b483e91f710cb7dbed867cc75f6c1114b9934。进入 crates 执行 `cargo test -p macaron-core --lib backup::restore`，4 通过、0 失败，含旧格式重放回归。
 
-- 重复恢复 [项目分页](https://github.com/thundax-lyp/macaron/pull/62#discussion_r5060958763)。模拟 101 个候选分两页，首尾位置均可通过唯一性检查，重复、缺失和根变化均拒绝。未在实机创建 101 个项目。
-- 保持工作目录、防止越界 [来源路径](https://github.com/thundax-lyp/macaron/pull/62#discussion_r5060958767)。Windows 盘符、扩展盘符、UNC 和 Unix 来源映射到同一 macOS 已有子目录，跨盘、父级、伪前缀、相对路径和混合分隔符逃逸均拒绝。未在 Windows 目标执行。
-- 版本选择 [后续跳过项](https://github.com/thundax-lyp/macaron/pull/62#discussion_r5060958771)。Core 资格判断在后续缺少成员且有跳过项时仅允许阅读继续校验，恢复拒绝。项目归档或无跳过项的缺失均拒绝。未构造完整多版部分备份端到端样本。
+- 重复恢复 PR #62 项目分页（评论 5060958763）。模拟 101 个候选分两页，首尾位置均可通过唯一性检查，重复、缺失和根变化均拒绝。未在实机创建 101 个项目。
+- 保持工作目录、防止越界 PR #62 来源路径（评论 5060958767）。Windows 盘符、扩展盘符、UNC 和 Unix 来源映射到同一 macOS 已有子目录，跨盘、父级、伪前缀、相对路径和混合分隔符逃逸均拒绝。未在 Windows 目标执行。
+- 版本选择 PR #62 后续跳过项（评论 5060958771）。Core 资格判断在后续缺少成员且有跳过项时仅允许阅读继续校验，恢复拒绝。项目归档或无跳过项的缺失均拒绝。未构造完整多版部分备份端到端样本。
 - 按第 4 节的命令串行复跑隔离宿主，projects 7 通过（两次子进程各 1 通过），local official 1 通过，storage_config 25 通过。重启续聊、拒绝写入、切库和冻结撤权仍满足第 2 至 4 节的断言。根目录 `pnpm run ci` 通过，Rust 232 通过、0 失败、10 默认忽略、5 个零测试目标，TypeScript 32 通过含 Chromium。仍为 macOS 开发验证。
 
 #### 整合凭证交付后的复验
@@ -116,7 +116,7 @@ LA03_CODEX=/Volumes/storage/utm-data/setup/macaron-ci/bin/codex cargo test -p ma
 
 按用户确认的[阶段范围](../../00-governance/VERIFICATION-RULES.md#三端用例与验收)，M1 核对三端自验和 macOS → Linux → Windows → macOS，合计六组。已执行 3/6 组，涉及 Windows 的三组未执行，M1 整体受阻。调整前已执行的反向结果单列。本轮计划中 M2 可反向，完整九组在最终阶段 M5 执行。
 
-轮次 `ci.EBsP7s7m` 固定 [#66](https://github.com/thundax-lyp/macaron/pull/66) 的 `4a3c87110976e3384fca648884cd69d4704d6907`，含 [#62](https://github.com/thundax-lyp/macaron/pull/62) 和 [#64](https://github.com/thundax-lyp/macaron/pull/64)。沿用第 3～6 轮、[来源推进](RST-03-VERIFICATION.md#来源推进复验-2026-12-26)和[项目整合](RST-01-VERIFICATION.md#加密-local-整合复验-2026-12-26)的断言，旧结果不计入本轮。用 `git archive --format=tar.gz HEAD` 打包，逐项对应 291 个 tracked 文件。源码 SHA-256 为 `d087af757204c30c505d274bd86ce5a058cc003250f83ec02ce3d8e579a8cab0`。
+轮次 `ci.EBsP7s7m` 固定 PR #66 的 `4a3c87110976e3384fca648884cd69d4704d6907`，含 PR #62 和 PR #64。沿用第 3～6 轮、[来源推进](RST-03-VERIFICATION.md#来源推进复验-2026-12-26)和[项目整合](RST-01-VERIFICATION.md#加密-local-整合复验-2026-12-26)的断言，旧结果不计入本轮。用 `git archive --format=tar.gz HEAD` 打包，逐项对应 291 个 tracked 文件。源码 SHA-256 为 `d087af757204c30c505d274bd86ce5a058cc003250f83ec02ce3d8e579a8cab0`。
 
 三端版本探针均为 Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。Mac 调度，Linux 为 Docker 普通用户，隔离 HOME、CODEX_HOME、Local 目录和回环模型。只用官方 App Server RPC 操作合成会话。各端独立解包，执行 `pnpm install --frozen-lockfile`、`pnpm run ci`，在 crates 执行 `cargo build --release --locked -p macaron-cli`。下表列 CLI SHA-256。
 
@@ -217,7 +217,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 
 ### 主线整合专项复验 2026-12-27
 
-[主线 #68](https://github.com/thundax-lyp/macaron/pull/68) 变更了 Local 共用的配置、仓库打开、发布日志和恢复入口。对整合提交 `0f04d34b7e2d4f3b5dc8f7e5750d2626f6fa7e55` 做 macOS 开发补证。其 crates 与主线 `93b56fe7b296074961074f0eb2d784eb19c65eca` 一致。第 7 轮 M1 被测版本仍为 `4a3c871`，3/6、整体受阻。本轮不增加组合数。
+主线 #68 变更了 Local 共用的配置、仓库打开、发布日志和恢复入口。对整合提交 `0f04d34b7e2d4f3b5dc8f7e5750d2626f6fa7e55` 做 macOS 开发补证。其 crates 与主线 `93b56fe7b296074961074f0eb2d784eb19c65eca` 一致。第 7 轮 M1 被测版本仍为 `4a3c871`，3/6、整体受阻。本轮不增加组合数。
 
 - 同「M1 正式验收」 M 端工具版本。在独立目录解出该提交的 crates，使用独立 TMPDIR、CODEX_HOME、指定宿主、debug CLI 和回环模型。CLI SHA-256 为 `6cac2e5d0d507f65c7e78a7c47c4b50fdc64f452db9a4010c67550665f047ac7`。在 crates 下执行 `cargo test --locked -p macaron-cli --test projects -- --ignored --exact offline::restore::restart offline::restore::project_plan offline::restore::retry_pinned_version_after_publication --test-threads=1`，3 通过，0 失败，13 过滤。
 - 发布与读回、默认遮盖、指定版本、版本选择、重复恢复、恢复与重开、遮盖版本、保持工作目录。上述[宿主用例](../../../crates/macaron/tests/restore/restart.rs)核对遮盖仅供查询、指定遮盖拒绝、风险原文单独授权阅读且不写模型。固定可用旧版重复恢复复用 ID，RPC 读回项目和子目录，回环按序包含两轮历史及新增输入，重启读回一轮。来源推进后旧确认失效，重新确认只补关联。
@@ -226,7 +226,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 
 ### M1 恢复候选与独立读回 2026-12-27
 
-**M1 受阻。** 按用户确认的中间阶段范围，macOS（M）、Linux（L）自验和 M → L 通过，Windows（W）相关三组未执行。仅对 [#72](https://github.com/thundax-lyp/macaron/pull/72) 合入后的 `c9506228de7feaedfd2baf183e3bc372f043141b` 计 3/6。第 7 轮、此后主线及第 9～12 轮的 Mac 开发证据均不累计。最终九组另验。
+**M1 受阻。** 按用户确认的中间阶段范围，macOS（M）、Linux（L）自验和 M → L 通过，Windows（W）相关三组未执行。仅对 PR #72 合入后的 `c9506228de7feaedfd2baf183e3bc372f043141b` 计 3/6。第 7 轮、此后主线及第 9～12 轮的 Mac 开发证据均不累计。最终九组另验。
 
 #### 发布顺序 失败与修复对照
 
@@ -238,7 +238,7 @@ cargo test --locked -p macaron-app-server --test local -- --ignored --exact offi
 | 第 7 轮旧版 | original → mask | **仅查询，失败** | 准备 | 仅查询 | 仅查询 |
 | #72 | 两种顺序分别执行 | 准备 | 准备 | 仅查询 | 仅查询 |
 
-- [#69](https://github.com/thundax-lyp/macaron/pull/69) 归档时样本前提不足。随后对旧版 `4a3c87110976e3384fca648884cd69d4704d6907` 补齐标题样本，M、L 各 7/8，两次默认误选均未写入。旧轮 `ci.EBsP7s7m/sec-title/report.md` SHA-256 为 `4a9ca1b4be50d68a1c901b7e40c3564e8992a06df6570ec5034755115e02dc17`。
+- PR #69 归档时样本前提不足。随后对旧版 `4a3c87110976e3384fca648884cd69d4704d6907` 补齐标题样本，M、L 各 7/8，两次默认误选均未写入。旧轮 `ci.EBsP7s7m/sec-title/report.md` SHA-256 为 `4a9ca1b4be50d68a1c901b7e40c3564e8992a06df6570ec5034755115e02dc17`。
 - #72 全新样本各 8/8。8 次准备均确认写入一个新目标，重复确认复用同一 ID。重启核对项目、目录及唯一归属，原生旧轮 0，回环按序收到 5 项且无风险标记，再重启读回 1 个新增轮。8 次拒写均为 `queryOnly`，无确认、意图、可见目标或模型请求，归档不变。正文带风险时仍须暂停，见下文正式恢复与独立读回。
 
 #### 冻结构建和来源
@@ -353,7 +353,7 @@ W 的 QEMU Guest Agent 为 RUNNING，绝对路径调用 query 和 quser 仍显�
 
 ##### 单端故障点与六组覆盖边界
 
-三端 `pnpm test:extended` 的 `offline::restore::restart` 均为 passed，见 `extended.csv` 第 22、93、166 行。对应[被测版本 restart 和 Lost](https://github.com/thundax-lyp/macaron/blob/f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded/crates/macaron-cli/tests/projects/restore.rs#L748-L996)。
+三端 `pnpm test:extended` 的 `offline::restore::restart` 均为 passed，见 `extended.csv` 第 22、93、166 行。对应被测版本 restart 和 Lost `f16e151dbdc9a8eb0adf1c7d4d84ab7c62b0dded:crates/macaron-cli/tests/projects/restore.rs`（L748-L996）。
 
 - 入口定位。第 862～889 行核实 `listed=false` 时仍可按 ID 读取，旧轮数 0。原操作及目标 ID 一致、关联已核实且唯一 owner 指向该目标，重复确认复用。第 890～925 行在关联已送达分支另建同键 owner，RPC 查得 2 个。再确认退出 1，结果冻结，意图文件和原目标关联未变，未自动认领。未用列表不可见推断删除。
 - 创建与注入。第 748～805、975～996 行逐一对创建、注入、关联模拟发送前断开和收到成功结果后丢弃应答，均核对故障已触发及首次冻结。第 927～965 行核对创建或注入不确定时仍冻结，撤权后拒读，重放旧确认不重连。第 806～889 行按关联发送前、后分别读到 0、1 个关联，复核后复用原目标与操作，最终仅 1 个关联。
@@ -595,7 +595,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; fin
 
 #### 回退续写、重装 同库发布后的项目操作
 
-[PR #80 的 P2](https://github.com/thundax-lyp/macaron/pull/80#discussion_r5067402776) 暴露了「同库竞争与中断恢复」的遗漏。在 `7e770152d37dd1ed26b87cf8e82658126be1d2f5` 的生产代码上加回归断言，Mac 定向 1 例失败。B 已加入 A 的 Local 库并发布首版，执行动态 `backup --dry-run` 预期退出 0，实得 1（备份未完成）。批次处理读取 A 的全局意图来校验 B。最初用单项目预览验证损坏拒写的断言也失败了，该入口仅做本机预览，已分开验证。修复只在批次分流已有本设备目录时恢复已有槽位，沿用原意图校验，不从批次创建新设备槽位。
+PR #80 的 P2（评论 5067402776） 暴露了「同库竞争与中断恢复」的遗漏。在 `7e770152d37dd1ed26b87cf8e82658126be1d2f5` 的生产代码上加回归断言，Mac 定向 1 例失败。B 已加入 A 的 Local 库并发布首版，执行动态 `backup --dry-run` 预期退出 0，实得 1（备份未完成）。批次处理读取 A 的全局意图来校验 B。最初用单项目预览验证损坏拒写的断言也失败了，该入口仅做本机预览，已分开验证。修复只在批次分流已有本设备目录时恢复已有槽位，沿用原意图校验，不从批次创建新设备槽位。
 
 三端分别解开 `git archive --format=tar.gz 14c7cd40256554ddaf4791f7d2aa5c43c40e7e92` 的同一产物，SHA-256 为 `0198d9eba1cea71b7471c76e7a1c48213a19425f93aacf7878a820a63c0d4e47`。crates 树 `e540aa4fc758865d365def051d1b188ccf4809b0`，restore.rs 对象 `91e1a05c956a954560c50a3fc58a1148c71cabe8`。均为 ARM64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex 0.180.0。Windows Guest Agent 可用，活动控制台 1 的 macaron LIMITED、中等完整性，lane-rust 优先。各端新建隔离 HOME、临时目录及独立 CODEX_HOME，合成样本、官方 RPC 和回环模型。CARGO_BUILD_JOBS=2、MACARON_JOINED_EVIDENCE=1、LA03_CODEX 指向指定二进制，在 crates/ 执行以下命令独立构建和复验。
 

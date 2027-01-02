@@ -42,7 +42,7 @@ macaron 装配 CLI、Web Server、Sync App Server 与 Adapters
 - **存储与恢复。** [本地存储接口](../../crates/macaron-core/src/storage/local.rs)提供目录检查、锁和仓库句柄。[日志适配器](../../crates/macaron-adapters/src/journal.rs)负责锁内读写与落盘，Runtime 判定提交和恢复阶段。采集与恢复共用[图片编解码器](../../crates/macaron-adapters/src/images.rs)，读取前仍由用例检查授权、位置和大小限制。
 - **Runtime** 统一执行权限检查、采集、三方比较、冲突决策、条件发布、恢复和验证。仅 Provider 解释原生历史，仅存储适配层处理后端协议。CLI 与服务跨进程共享基线及任务互斥，同一数据集或同一目标服务及宿主同时只允许一个本机写任务。跨设备竞争依靠远端条件发布。
 
-**部署到 Codex 的调用边界。** App 与 Web 分别按相同的提示词和链接规则实现部署入口。Electron 主进程校验并打开允许的链接，Web 由用户点击唤起本机协议处理程序。部署不依赖 Sync App Server 调度，也不通过 Codex App Server 自动发送消息或安装插件。按[官方 Deep Link 文档](https://developers.openai.com/codex/app/commands/)使用以下入口。
+**部署到 Codex 的调用边界。** App 与 Web 分别按相同的提示词和链接规则实现部署入口。Electron 主进程校验并打开允许的链接，Web 由用户点击唤起本机协议处理程序。部署不依赖 Sync App Server 调度，也不通过 Codex App Server 自动发送消息或安装插件。[部署入口实现](../../packages/macaron-web/src/deploy_a.ts)只允许下表中的操作，确认后重新核对调用条件和目标链接。
 
 | 操作 | Deep Link | 行为 |
 |---|---|---|
@@ -54,7 +54,7 @@ macaron 装配 CLI、Web Server、Sync App Server 与 Adapters
 
 [装配入口](../../crates/macaron/src/bootstrap.rs)向应用层提供按需连接与诊断函数，将凭证交接交给 Web Server。普通命令不打开页面、不启动监听。只有需要授权的操作才读取系统凭证。测试通过同一入口传入隔离凭证库。
 
-[同步协调](../../crates/macaron-runtime/src/sync/execution.rs)读取实际来源、共同版本和获准范围。[历史延伸](../../crates/macaron-core/src/sync/lineage.rs)与[标题、归档判断](../../crates/macaron-core/src/sync/coordination.rs)只比较传入事实。[元数据执行](../../crates/macaron-runtime/src/sync/execution/metadata.rs)在写入前重验目标，回执未知时停止。[发布读回](../../crates/macaron-runtime/src/sync/execution/readback.rs)重新加锁并读取归档和原生状态，复核通过后才推进基线。
+[同步协调](../../crates/macaron-runtime/src/sync/execution.rs)读取实际来源、共同版本和获准范围。[历史延伸](../../crates/macaron-core/src/sync/lineage.rs)与[标题合并](../../crates/macaron-core/src/sync/coordination.rs)、[归档判断](../../crates/macaron-core/src/sync/baseline.rs)只比较传入事实。[元数据执行](../../crates/macaron-runtime/src/sync/execution/metadata.rs)在写入前重验目标，回执未知时停止。[发布读回](../../crates/macaron-runtime/src/sync/execution/readback.rs)重新加锁并读取归档和原生状态，复核通过后才推进基线。
 
 **入口与打包。** CLI、Sync App Server 和 Web Server 随同一原生程序交付。`macaron server` 启动前台 Web Server，在同一进程内加载 Sync App Server。使用原生程序无需安装 Node.js。以上为目标交付方式。开发版已拆分 [Web Server](../../crates/macaron-web-server/src/lib.rs)，前台命令与正式页面尚未接通。
 
@@ -224,7 +224,7 @@ CLI 遇到业务确认时返回结构化问题并退出，释放任务锁。Skil
 | Plugin | Codex Plugin Marketplace、GitHub 插件仓库 | 两个渠道交付同一版本的插件清单、Skill 和安装引导。Skill 调用宿主可访问的 CLI |
 | npm 启动器 | npm | TypeScript 编译为 Node.js 启动器，安装或定位对应平台的同版原生程序，提供 `macaron` 命令，不重复实现同步逻辑。公开包名及发布权限发布前核实 |
 
-插件标识为 `session-sync`，工程内插件包为 `macaron-session-sync`。上架前核实[提交要求](https://developers.openai.com/plugins/deploy/submission)及[本地执行资格](https://developers.openai.com/plugins/deploy/desktop-only)。当前尚未发布。
+插件标识为 `session-sync`，工程内插件包为 `macaron-session-sync`。上架前对照[插件清单](../../plugins/macaron-session-sync/.codex-plugin/plugin.json)和[安装与首次调用](../20-interfaces/INTERFACE.md#安装与首次调用)，核实提交材料符合当时的市场要求，并确认插件可在目标桌面宿主本地调用 CLI。当前尚未发布。
 
 Plugin 与 CLI 可独立升级，分别验证 Plugin 与 CLI JSON 协议、Desktop 与 Sync App Server 的 JSON-RPC 协议、Web 页面与 Web Server 的 API。App 内置程序不视为已全局安装的 CLI。市场审核与 GitHub 分发分别验收。
 

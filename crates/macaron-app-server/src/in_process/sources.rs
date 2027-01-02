@@ -1,19 +1,114 @@
 use crate::in_process::Request;
-use macaron_runtime::sync::Sync;
+use macaron_runtime::sync::relationship::{Locked, Problem};
 use macaron_runtime::{
     local::LockMode,
     sync::sources::{self, Changes},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
+
+use macaron_runtime::sync::{
+    init::{self, Mode, Outcome},
+    Sync,
+};
+
+pub(crate) enum Action {
+    Init,
+    Preview,
+    Sync {
+        log: super::Journal,
+        connection: Option<macaron_runtime::remote::Connection>,
+    },
+}
+fn problem(error: Problem) -> Value {
+    let (code, message) = match error {
+        Problem::ProjectRequired => ("PROJECT_REQUIRED", "请明确选择一个本机项目。"),
+        Problem::Unbound => ("PROJECT_UNBOUND", "未找到已绑定的本机项目。"),
+        Problem::Unavailable => ("PROJECT_UNAVAILABLE", "无法核实本机项目绑定。"),
+        Problem::InvalidState => (
+            "INIT_STATE_INVALID",
+            "初始化记录损坏或不可读，请核实本机状态。",
+        ),
+        Problem::Stale => ("INIT_STALE", "初始化确认已失效，请重新执行 init。"),
+        Problem::InvalidChoice => ("INIT_STALE", "请明确选择本轮列出的来源项目。"),
+        Problem::Cancelled => ("INIT_CANCELLED", "已取消初始化。"),
+    };
+    json!({"success":false,"error":message,"data":{"code":code,"published":false,"baselineAdvanced":false}})
+}
+fn init_report(locked: &Locked, mode: Mode, outcome: Outcome) -> Value {
+    let mut report = json!({"success":true,"data":{"initialized":false,"project":locked.project(),"sourceDeviceIds":locked.selected(),"published":false,"baselineAdvanced":false,"next":"sync"}});
+    if matches!(mode, Mode::Preview) {
+        report["data"]["preview"] = json!(true);
+    }
+    match outcome {
+        Outcome::Failed(error) => return problem(error),
+        Outcome::Ready(ready) => report["data"]["initialized"] = json!(ready),
+        Outcome::Review {
+            token,
+            reviews,
+            choices,
+        } => {
+            report["success"] = json!(false);
+            report["data"]["code"] = json!("INIT_REQUIRED");
+            report["data"]["next"] = json!("init");
+            report["data"]["review"] = Value::Array(reviews);
+            report["error"] = json!("请对待确认的项目分别执行 macaron init，并保持来源选择一致。");
+            if matches!(mode, Mode::Manual(_)) {
+                if choices.requires_separate_init() {
+                    report["error"] = json!("多个来源需要指定项目，请按 --from 分别初始化。");
+                    return report;
+                }
+                let mut options = match choices.question() {
+                    None => vec![json!({"value":"initialize","label":"建立关系"})],
+                    Some((_, ids)) => ids
+                        .iter()
+                        .map(|id| json!({"value":format!("initialize:{id}"),"label":id}))
+                        .collect(),
+                };
+                options.push(json!({"value":"cancel","label":"取消"}));
+                report["error"] = json!("请确认初始关系。");
+                report["confirmations"] = json!([{"id":token,"subject":"relationship","question":"核对来源项目和本机缺项后选择对应关系。接收、补回和发布另行确认。","options":options}]);
+            }
+        }
+    }
+    report
+}
 pub(crate) fn coordinate<T: macaron_core::provider::Native>(
     request: macaron_runtime::sync::relationship::Request<'_>,
     platform: macaron_core::storage::local::Platform,
-    log: super::Journal,
-    connection: Option<macaron_runtime::remote::Connection>,
+    action: Action,
     answers: &[(&str, &str)],
-    connect: impl FnMut(bool) -> Option<T>,
+    mut connect: impl FnMut(bool) -> Option<T>,
 ) -> Option<Value> {
     let locked = request.open(platform)?;
+    let mode = match action {
+        Action::Init => Mode::Manual(answers),
+        Action::Preview => Mode::Preview,
+        Action::Sync { .. } => Mode::Automatic,
+    };
+    if !locked.verify_only() {
+        let pending = match locked.pending() {
+            Ok(p) => p,
+            Err(r)
+                if matches!(mode, Mode::Automatic)
+                    && request.second.is_none()
+                    && request.binding.is_none()
+                    && answers.is_empty()
+                    && r == Problem::Unbound =>
+            {
+                return Sync::record_failure(&locked, problem(r))
+            }
+            Err(r) => return Some(problem(r)),
+        };
+        if !pending.ready() || !matches!(mode, Mode::Automatic) {
+            let outcome = init::prepare(pending, mode, || connect(false))?;
+            if !matches!((mode, &outcome), (Mode::Automatic, Outcome::Ready(true))) {
+                return Some(init_report(&locked, mode, outcome));
+            }
+        }
+    }
+    let Action::Sync { log, connection } = action else {
+        return None;
+    };
     Sync::execute(locked, log, connection, answers, connect)
 }
 
@@ -24,7 +119,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
 
     let home = crate::in_process::home_dir().ok_or("请设置 HOME。")?;
     let dir = home.join(".macaron");
-    if req.command == "sync" && !dry {
+    if req.command == "init" || req.command == "sync" && !dry {
         let project = match opts.get("project").map(Vec::as_slice) {
             None => None,
             Some([p]) => Some(*p),
@@ -51,8 +146,16 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 binding: None,
             },
             platform,
-            req.log.ok_or("缺少发布日志服务。")?,
-            req.connection.clone(),
+            if req.command == "sync" {
+                Action::Sync {
+                    log: req.log.ok_or("缺少发布日志服务。")?,
+                    connection: req.connection.clone(),
+                }
+            } else if dry {
+                Action::Preview
+            } else {
+                Action::Init
+            },
             &answers,
             |write| {
                 let path = crate::in_process::projects::host()?;
@@ -71,7 +174,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 )
             },
         )
-        .ok_or("未核实同步状态，请检查授权、来源和本机状态，结果未知时先查批次。")?;
+        .ok_or("未核实初始化或同步状态，请检查授权、来源和本机状态，结果未知时先查批次。")?;
         r["schemaVersion"] = 1.into();
         return Ok(deliver(r));
     }

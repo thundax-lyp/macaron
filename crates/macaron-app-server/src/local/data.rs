@@ -338,7 +338,8 @@ impl DataServer {
                         answer,
                     );
                 }
-                if method == "Sync" {
+                if matches!(method, "Sync" | "Init") {
+                    use crate::in_process::sources::Action;
                     use macaron_runtime::sync::sources;
                     let p: SyncParams = serde_json::from_str(msg.params.get()).ok()?;
                     if p.project != self.project
@@ -371,8 +372,14 @@ impl DataServer {
                             binding: self.binding.project(),
                         },
                         l.host.platform,
-                        l.host.log,
-                        l.host.connection.clone(),
+                        if method == "Init" {
+                            Action::Init
+                        } else {
+                            Action::Sync {
+                                log: l.host.log,
+                                connection: l.host.connection.clone(),
+                            }
+                        },
                         &answers,
                         |write| {
                             if !write {
@@ -634,7 +641,7 @@ impl DataServer {
             "RestoreCandidates" if ready && matches!(self.access, Access::RestoreCandidates) => {
                 Operation::RunTask
             }
-            "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
+            "Sync" | "Init" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
             _ if matches!(self.access, Access::Sync) => return None,
             "SyncPreview" | "SyncDiff" if ready && matches!(self.access, Access::SyncPreview) => {
                 Operation::RunTask

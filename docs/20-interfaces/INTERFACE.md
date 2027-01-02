@@ -167,6 +167,12 @@ CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选
 - 有一个已授权且参与协调的来源时，A、B 为该设备的来源同步 ID。只读复核已完成的移动和已确认的目录映射。多个来源须用 --from 消除歧义。首次确认新映射用 `restore --project A --project B --from DEVICE --map B OLD NEW --json`，按提示核对两侧和本机目标，追加 --confirm ID=restore。多根逐根给出。不得用旧项目的授权代替新映射。
 - 对已有交接目标，逐项目查看 results。moveVerified 表示已从两份成员清单、同一逻辑 ID 的历史及原生目标核实移动，targetThreadId 沿用原值，nativeChanged=false。同批中历史和映射均未变化的已交接成员经核实后返回 unchangedVerified。首次映射到 Default 也须确认，取消后不保存该目录。不能确认时提示 nativeMoveRequired 或映射缺口，退出 1。不会代改原生项目或工作目录，不创建替代线程，不推进同步基线。其他独立项仍按普通项目恢复规则处理。
 
+### Local 初始化
+
+`macaron init [--project <本机同步ID>] [--from <设备UUID>] [--dry-run] [--json]` 独立核实项目关系。省略项目要求唯一普通绑定。Sync 权限下的 Init RPC 与 Sync 共用项目、来源和确认参数，连接握手仍用 Initialize。手动初始化按问题追加 `--confirm <id>=initialize`，取消用 cancel。来源上有多个项目时，核对候选后选择 `--confirm <id>=initialize:<来源项目ID>`，RPC 使用同名 choice。多个新来源都需选择时，分别指定 `--from` 初始化。确认绑定当前项目、来源、版本、通道与本机观察。初始化完成返回 initialized 和 next=sync，不修改原生会话或存储分支。
+
+Sync 自动检查所选关系。需要决定时退出 1，返回 data.code=INIT_REQUIRED、next=init，按原项目及来源手动初始化后再执行 Sync。自动路径不接受初始化答复。预演不保存关系。sync --dry-run 与 SyncPreview 保留动作明细，data.initialization 按绑定项目标记 ready、automatic、INIT_REQUIRED 或 INIT_STATE_INVALID。需要手动处理时附带 data.next=init。记录损坏时预演与正式执行均失败并报告 INIT_STATE_INVALID。实际接收和发布仍使用各自的确认。双项目移动逐个核对本机关系。若指定单一来源和来源端项目 ID，仅核实已有恢复映射，不建立本机关系，不允许接收续写或发布。
+
 ### Local 首次同步
 
 开发版运行 `macaron sync --project <本机同步ID> [--from <设备UUID>] --json`。省略项目时要求唯一绑定的普通项目。当前支持单设备或一个已授权且参与协调的来源设备。默认跳过未授权来源，来源范围核实后，接收、双空、本机发布和暂停响应与预演共用 data.sourceDeviceIds、excluded、pendingAuthorization、sourceReason，依次列明本次选择、排除、待授权设备和无可用来源的原因。有选定来源时 sourceReason 为 null。选择只说明范围，不表示已完成跨设备协调。无可用来源时允许独立同步本机项目，显式指定未授权或已排除来源仍拒绝。首次接收尚未建立共同版本的准备目标出现本机名称或标题时暂停，避免投影覆盖本机修改。自动提议映射仅适用于唯一来源项目和双方单根，确认前核对 data.sourceDevice、sourceRoots、targetProject 和 targetRoots。来源歧义、争议、无法核实的关联及仅查询版本暂停。预演的观察摘要不授权写入。
@@ -192,6 +198,7 @@ CLI 正式执行 `sync --project A --project B [--from DEVICE] --json` 时须选
 | method | 额外参数 | 结果与约束 |
 |---|---|---|
 | Sources | changes 对象，答复追加 confirmation、choice | 仅 Sources。空对象列举，authorize、revoke、exclude、include 各接 UUID 数组。同连接重传变更并用 confirmations[0].id 答复 save 或 cancel。CLI 和其他连接不能代答 |
+| Init | 同 Sync，确认选 initialize 或 cancel | Access::Sync，仅绑定普通项目。只登记本机关系，不授予发布或接收权限 |
 | Sync | 可省略 sourceDeviceIds，答复传 confirmation、choice | 单独签发 Access::Sync，仅绑定普通项目。同连接按 CLI 顺序确认。原有权限不能写入同步结果。超出单帧时改用 CLI 先核实已有结果 |
 | SyncDiff | project、可选 sourceDeviceIds、limit、cursor | 仅 SyncPreview 权限，项目、来源校验同 SyncPreview。结果同 CLI diff，超帧拒绝，缩小页或改用 CLI |
 | SyncPreview | 可省略 sourceDeviceIds，传入时必须是非空 UUID 数组 | 仅 SyncPreview。按绑定项目返回与 CLI 相同的只读预演。空数组、null、非 UUID、无权来源或其他项目拒绝 |
@@ -691,13 +698,13 @@ macaron restore --project bento --confirm c01=v2 --json
 
 1. 首次调用先执行 `macaron --version --json`，按安装契约处理缺失或不兼容。已验证的同一宿主可复用结果，命令位置或版本变化时复检。
 2. 需要默认仓库时执行 `macaron status --offline --json`。未配置时由 Codex 询问非敏感参数。独立包读取、本机检查和可独立执行的修复不强制 Setup。
-3. 以参数数组传递输入，不拼接 shell 指令。配置示例见下。只有收到 credentialRequired=true 且用户在场时才执行第二条，沿用目标信息。页面由 CLI 直接打开，完成后重新请求原操作，再按实际返回的问题询问。下例最后一步假定用户已确认 c02 的 save 选项。
+3. 以参数数组传递输入，不拼接 shell 指令。下例中 `repository` 为用户指定的不含凭证的 HTTPS Git 仓库地址。只有收到 credentialRequired=true 且用户在场时才执行第二条，沿用目标信息。页面由 CLI 直接打开，完成后重新请求原操作，再按实际返回的问题询问。下例最后一步假定用户已确认 c02 的 save 选项。
 
 ```sh
-macaron setup --storage git --repository https://example.org/team/data.git --json
-macaron setup --storage git --repository https://example.org/team/data.git --credentials --json
-macaron setup --storage git --repository https://example.org/team/data.git --json
-macaron setup --storage git --repository https://example.org/team/data.git --confirm c02=save --json
+macaron setup --storage git --repository "$repository" --json
+macaron setup --storage git --repository "$repository" --credentials --json
+macaron setup --storage git --repository "$repository" --json
+macaron setup --storage git --repository "$repository" --confirm c02=save --json
 ```
 
 4. 导入用 restore --source，独立导出用 backup --output。恢复与修复先预览，配置、首次上传和原文发布分别授权。当前活动轮次边界由宿主与 Provider 核实，Skill 不猜测 ID 或解析本机文件。仅在 CLI 明确要求时提示重启。
