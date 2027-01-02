@@ -1785,3 +1785,15 @@ fn sync_title_conflict_history_right_append() {
 fn sync_title_evidence() {
     incremental::incremental("title_evidence");
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pair_conflict_first() {
+    incremental::incremental("title_pair_first");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_pair_conflict_last() {
+    incremental::incremental("title_pair_last");
+}

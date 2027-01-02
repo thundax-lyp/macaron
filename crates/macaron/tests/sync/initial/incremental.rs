@@ -108,9 +108,16 @@ pub(super) fn incremental(case: &str) {
     }
     let tmp = Temp(rpc_temp());
     let (a, mut host, ap, left) = Machine::new(&tmp.0.join("a"));
-    let first = scope::add(&mut host, 10, &a.root, &ap);
-    let sibling = (matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
+    let mut first = scope::add(&mut host, 10, &a.root, &ap);
+    let pair = case.starts_with("title_pair");
+    let mut sibling = (pair || matches!(case, "pending" | "mixed" | "remote_name" | "local_name"))
         .then(|| scope::add(&mut host, 20, &a.root, &ap));
+    if pair {
+        let y = sibling.as_mut().unwrap();
+        if (text(&first) < text(y)) != case.ends_with("first") {
+            std::mem::swap(&mut first, y);
+        }
+    }
     drop(host);
     let ac = ["sync", "--project", &left];
     publish_sync(&a, &ac);
@@ -410,6 +417,82 @@ pub(super) fn incremental(case: &str) {
         assert!(read(&a, y)["turns"] == before[0]["turns"]);
         retry(&a, &ac);
         assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]).starts_with(&prefix));
+        return;
+    }
+    if pair {
+        let y = sibling.as_ref().unwrap();
+        let by = baseline_for(&b, y).1["handoff"][1].clone();
+        let run = |q: &Value, choice: &str| {
+            a.run(
+                &[&ac[..], &["--confirm", &answer(q, 0, choice)]].concat(),
+                1,
+            )
+        };
+        rename_title(&b, &b1, "X_REMOTE");
+        publish_sync(&b, &bc);
+        rename_title(&a, &first, "X_LOCAL");
+        append(&a, &ap, &first, "X_MORE");
+        let stale = a.run(&ac, 1);
+        assert_eq!(stale["data"]["reason"], "titleConflict");
+        rename_title(&b, &by, "Y_REMOTE");
+        publish_sync(&b, &bc);
+        let peer = common_rows(&b);
+        let x0 = baseline_for(&a, &first);
+        let y0 = baseline_for(&a, y);
+        let read = || {
+            [
+                read_title_thread(&a, &first),
+                read_title_thread(&a, y),
+                read_title_thread(&b, &b1),
+                read_title_thread(&b, &by),
+            ]
+        };
+        let before = read();
+        let original = state();
+        for choice in ["titleRemote", "titleHistory"] {
+            run(&stale, choice);
+            assert!(
+                state() == original && x0 == baseline_for(&a, &first) && y0 == baseline_for(&a, y)
+            );
+            assert_eq!(read()[1]["name"], before[1]["name"]);
+        }
+        let updated = a.run(&ac, 1);
+        assert_eq!(updated["data"]["reason"], "titleVerified");
+        assert!(x0 == baseline_for(&a, &first));
+        let y1 = baseline_for(&a, y);
+        assert_only_field_changed(&y0.1, &y1.1, "title");
+        let verify = || {
+            for ((thread, old), name) in read()
+                .iter()
+                .zip(&before)
+                .zip(["X_LOCAL", "Y_REMOTE", "X_REMOTE", "Y_REMOTE"])
+            {
+                assert_eq!(thread["name"], name);
+                for key in ["cwd", "projectId", "turns"] {
+                    assert!(thread[key] == old[key]);
+                }
+            }
+            assert!(peer == common_rows(&b));
+        };
+        verify();
+        let q = a.run(&ac, 1);
+        assert_eq!(q["confirmations"][0]["subject"], first);
+        let approval = run(&q, "titleHistory");
+        assert!(approval["confirmations"][0]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["value"] == "original"));
+        assert!(state() == original && x0 == baseline_for(&a, &first) && y1 == baseline_for(&a, y));
+        assert_eq!(run(&approval, "original")["data"]["reason"], "titlePending");
+        let saved = (state(), common_rows(&a));
+        run(&approval, "original");
+        run(&q, "titleRemote");
+        assert!(saved == (state(), common_rows(&a)));
+        assert_eq!(x0.1["title"], baseline_for(&a, &first).1["title"]);
+        assert_eq!(y1.1["title"], baseline_for(&a, y).1["title"]);
+        assert!(inspect(&a, &ap, &left, &["SCOPE_TEST", "X_MORE"]).starts_with(&prefix));
+        verify();
         return;
     }
     if case.starts_with("title_") {

@@ -428,3 +428,19 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 扩展 [sync_title_conflict_history 两个方向](../../../crates/macaron/tests/sync/initial/incremental.rs)。接收后先在后继追加探针并改成第三个名称，再选择 titleHistory、单独确认 original。预期只推进历史并保留三方候选。实际退出 1、titlePending，交接指向后继，标题依据不变，待决记录保留原活动 ID。重复答复不改变存储或共同记录。重新询问仍有原活动和后继选项，暂缓后对端接收并重试两次，原生目标、创建回执与双方记录未变。逐个重开原活动、后继及对端，三个名称各自保留。回程目标的环回模型请求按序读到共同前缀、首次追加、后继追加和回程探针各一次。刷新确认并选原活动，titleVerified 后仅后继采用原名称，原活动及对端未改，待决 ID 清除。
 
 在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，18 通过、0 失败、208 过滤。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 358 通过、0 失败、240 忽略，提交前检索专项 1 通过。零测试为 macaron 主程序、macaron-web-server 库单元目标及六个库文档目标。相对本轮 main 新增生产 349 行、测试 318 行。未触及 TS。开发已实现，验证已有实测，正式验收未判定。未执行双机、Linux、Windows、非 Local 和全部忽略项，原生改名最后复核与写入间仍有竞态。
+
+<a id="title-pair"></a>
+
+### 2027-01-02 TEST-25 同项目异名续写与独立改名
+
+首轮独审 P1。沿用上轮 macOS、Local、两套隔离身份和官方 RPC。在同一项目中按逻辑 ID 排序交换 X、Y 角色，X 双方异名且本机严格续写，Y 仅对端改名。新增 [sync_title_pair_conflict_first 和 last](../../../crates/macaron/tests/sync/initial.rs)，[断言与读回](../../../crates/macaron/tests/sync/initial/incremental.rs)共用正式 CLI。
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_pair_`。先对 `cf505655addff7f9aaf3a32a4f69cbdb06b752ba` 只加用例，1 通过、1 失败、226 过滤，退出 101。X 在前时预期 titleVerified，实际 titleConflict。修复后以 main `84b3a3550d918ddbaa857b763bf3501f927f897f` 上的候选 crates 树 `6f7bc6905ead3d21998eec3dc952b5cfc716cb2a` 复跑，2 通过、0 失败、226 过滤，退出 0。
+
+两种顺序均得到以下结果。
+
+- Y 换版后，提交 X 的旧 titleRemote 和 titleHistory 均不写。存储、创建回执、目标集合、本机两条会话基线及 Y 本机标题符合预期。无答复时先完成 Y 的独立改名，仅 Y 的 title 记录改变，X 的记录及代次不变。
+- 刷新后 X 获得裁决，选择 titleHistory 仅返回原文确认，选择 original 后才发布，titlePending 退出 1。重放发布确认和旧标题答复后存储、目标集合、创建回执及基线无变化。重开发布原文，共同前缀完整，新增消息仅一次。
+- 改名后和发布重试后分别按四个原生 ID 重开。X 两端各自保留名称，Y 两端均为来源名称，未归档，工作目录、项目 ID、轮次未变。两个标题依据与发布前一致，对端基线不变。
+
+同目录运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，20 通过、0 失败、208 过滤，含上述两例。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 358 通过、0 失败、242 忽略，提交前检索专项 1 通过。零测试为主程序、Web Server 库单元目标和六个库文档目标。相对 main 新增生产 358 行、测试 415 行，双会话回归使测试超过初估。无 TS 改动。开发已实现，验证已有实测，正式验收未判定。多次交接后选择先前后继、跨平台和真实双机未验，原生改名竞态仍存在。

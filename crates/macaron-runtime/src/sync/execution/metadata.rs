@@ -88,6 +88,9 @@ impl Update<'_, '_> {
     ) -> Option<std::result::Result<BTreeMap<String, TitleState>, Value>> {
         let (check, pause) = (&*self.check, self.pause);
         let mut titles = BTreeMap::new();
+        // A prompt is valid only after all independent automatic renames.
+        // A write ends this run and discards any question from the old scan.
+        let mut question = None;
         // Increment planning has already verified the original event prefix.
         let extension = check.batch.increments().iter().any(|(id, p)| {
             let prefix = if p.reception.receives() {
@@ -156,6 +159,7 @@ impl Update<'_, '_> {
                     };
                     Edit::Title(name.clone(), update)
                 }
+                None if question.is_some() => continue,
                 None => {
                     if check.tip.as_ref() != Some(version)
                         || handoff == (target == plan.row.active())
@@ -188,6 +192,10 @@ impl Update<'_, '_> {
                             // No title entry: Baseline::inherit retains the prior field.
                             continue;
                         }
+                        Decision::Pause(r) if self.answers.is_empty() => {
+                            question = Some(r);
+                            continue;
+                        }
                         Decision::Pause(r) => return Some(Err(r)),
                     };
                     let update = if handoff {
@@ -211,7 +219,7 @@ impl Update<'_, '_> {
             let target = target.clone();
             return self.apply(&id, &target, edit, connect).map(Err);
         }
-        Some(Ok(titles))
+        Some(question.map_or(Ok(titles), Err))
     }
 
     fn choose(
