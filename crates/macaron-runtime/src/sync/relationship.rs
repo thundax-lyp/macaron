@@ -36,6 +36,20 @@ pub struct Locked<'a> {
     pub(super) scopes: offline::Scopes,
 }
 impl<'a> Request<'a> {
+    /// Diagnose only a currently observable access failure. Never replay a sync.
+    pub fn storage_denied(self, platform: Platform) -> Option<bool> {
+        let dir = self.home.join(".macaron");
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        let setup = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
+        let root = Path::new(setup["target"].as_str()?);
+        if (platform.files.private)(root).is_err() {
+            return Some(true);
+        }
+        // Contention alone cannot establish an access denial.
+        let guard = (platform.files.try_directory_lock)(root, crate::local::LockMode::Shared)?;
+        Some((platform.files.writable_local)(&guard, root).is_err())
+    }
     pub fn open(self, platform: Platform) -> Option<Locked<'a>> {
         if let Some(other) = self.second {
             if self.project? == other

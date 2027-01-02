@@ -658,6 +658,11 @@ enum Scenario {
     Occupied,
 }
 pub(super) fn unattended(machine: &Machine, cmd: &[&str]) -> Value {
+    let report = unattended_exit(machine, cmd, 1);
+    assert_eq!(report["data"]["baselineAdvanced"], false);
+    report
+}
+pub(super) fn unattended_exit(machine: &Machine, cmd: &[&str], code: i32) -> Value {
     use std::{
         process::Stdio,
         time::{Duration, Instant},
@@ -692,13 +697,12 @@ pub(super) fn unattended(machine: &Machine, cmd: &[&str]) -> Value {
         std::thread::sleep(Duration::from_millis(20));
     }
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
     assert!(out.stderr.is_empty());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["schemaVersion"], 1);
-    assert_eq!(report["success"], false);
+    assert_eq!(report["success"], code == 0);
     assert!(report.get("confirmations").is_none());
-    assert_eq!(report["data"]["baselineAdvanced"], false);
     report
 }
 fn same_version(sync: bool, scenario: Scenario) {
