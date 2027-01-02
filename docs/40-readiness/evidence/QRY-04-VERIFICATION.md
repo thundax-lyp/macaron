@@ -95,6 +95,32 @@
 
 <a id="record-locator"></a>
 
+<a id="model-text"></a>
+
+## TEST-28 固定版本的模型文本交付
+
+**验证条件**　2027-01-02，macOS arm64，Local。依据 c0252edc30840f27ea4d9bde3ad095d7324a9538 的 [QRY-04](../../10-requirements/REQ-QUERY.md#req-qry-04)。被测代码 c7c47d47f4ebe7c5b5ce0fe8e655938a9a930c15。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。独立临时 CODEX_HOME、合成来源及接收会话、临时仓库与动态回环端口，LA03_CODEX 指向本机官方 0.180.0。仅使用 App Server RPC 操作会话。
+
+**样本与读回**　[fixed_text](../../../crates/macaron/tests/query/cross_project/model.rs) 经正式配置绑定项目、发布遮盖版本、授予本机数据阅读。合成可信宿主调用 [Local::with_model](../../../crates/macaron-app-server/src/local/model.rs)，同步发送通道把每页文本经独立接收端 turn/start 送到回环 Responses 服务。逐次截取实际 HTTP 请求，检查首包和后四包、清单外请求及额外发送次数。用本人查阅独立读回第二版。原文发布不属于普通可读版本，未放宽阅读范围。另用[投影回归](../../../crates/macaron-runtime/src/query/model.rs)直送未遮盖字段，区分发布遮盖与提交前过滤。
+
+**执行与复跑**　根目录使用隔离环境和 RUST_TEST_THREADS=1。pnpm run check:rust、pnpm run build:rust、pnpm run test:rust 及 pnpm check:repo 退出 0。Rust 默认 364 通过、0 失败、255 忽略。macaron 与 macaron-web-server 单测及六个库的文档测试共 8 个目标零测试。提交前 101 会话检索专项另 1 通过。默认回归后补强忽略用例的 HTTP 读回，复核 check、build 并实际执行下列三项，3 通过、0 失败、退出 0。
+
+~~~sh
+pnpm test:extended cross_project::model::fixed_text cross_project::archived_sources offline::two_versions
+~~~
+
+**限制**　[正式 CLI 拒绝测试](../../../crates/macaron/tests/archive.rs)使用产品二进制。已有本人阅读回归使用 Cargo 测试样本的合成确认，单独执行这些集成目标前在 crates 中运行 cargo build --locked --example macaron。未操作真实用户窗口、未调用外部模型，未核验已安装 Skill 的原生宿主交接、Linux、Windows、五分钟自然超时或正式验收。仅支持授权范围内的默认遮盖文本，不签发原文或附件许可。附件授权及中断交付范围见对应独立需求。
+
+<a id="evidence-qry-04-02"></a>
+
+## QRY-04-02 授权 AI 取数
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-02) · [分册状态](../READINESS-QUERY.md#qry-04-02) · [验证条件与限制](#model-text)
+
+| 场景 | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| [宿主](#model-text) | 逐页与清单一致，新版不得进入本次交付 | 确认单项清单后先送第 0 页。随后发布同一会话新版，独立读取确认新标记存在且快照不同。第 1、2 页和两次重取第 0 页均无新标记，两次重取与首包一致。越界索引未送达。 | macOS 开发验证通过，未正式验收 |
+
 <a id="evidence-qry-04-03"></a>
 
 ## QRY-04-03 解析交付记录
@@ -318,6 +344,16 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 
 [Release 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[cross_project::archived_sources](../../../crates/macaron/tests/query/cross_project.rs)先运行 command_probe 确认能写入标记，再清除标记。将探针文本与 CROSS_ONE 放入历史，CLI 和 RPC 检索后均无标记。未监测无关文件的打开动作或模型外部工具。
 
+<a id="evidence-qry-04-08"></a>
+
+## QRY-04-08 隔离模型授权
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-08) · [分册状态](../READINESS-QUERY.md#qry-04-08) · [验证条件与限制](#model-text)
+
+| 场景 | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| [宿主](#model-text) | 本人许可、伪造宿主和用途不符均不交付 | 本人可读时拒绝模型确认，未进入工具循环。自报 host、改变用途及指定附件均未触发发送。正式 CLI 八种历史请求在重定向并伪造宿主环境时均退出 1，仅返回固定错误，无 data 或 stderr。 | macOS 开发验证通过，未正式验收 |
+
 <a id="evidence-qry-04-10"></a>
 
 ## QRY-04-10 阻断旧续页
@@ -329,6 +365,36 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 ## QRY-04-11 隔离未授权项目
 
 见[重授后仅获准项目可见](SEL-03-VERIFICATION.md#sel-03-08-b1)。
+
+<a id="evidence-qry-04-12"></a>
+
+## QRY-04-12 模型侧遮盖
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-12) · [分册状态](../READINESS-QUERY.md#qry-04-12) · [验证条件与限制](#model-text)
+
+| 场景 | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| [宿主](#model-text) | 逐字段隐藏敏感值，无法安全遮盖则拒发 | 实收五包逐包检查标题、首条用户摘要及最近回答。第 0、1、2 页另核对用户正文、命令输出及回答。各处均为遮盖值。独立投影回归直接注入未遮盖内容和跨片段赋值，验证五个字段再次过滤，末条私钥缺少结束标记时首页也无可发送结果。 | macOS 开发验证通过，未正式验收 |
+
+<a id="evidence-qry-04-13"></a>
+
+## QRY-04-13 提交前过滤
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-13) · [分册状态](../READINESS-QUERY.md#qry-04-13) · [验证条件与限制](#model-text)
+
+| 场景 | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| [宿主](#model-text) | 首包、重试与重新查询不得携带未授权原文 | 原文参数被拒，接口不签发原文许可。逐包检查回环模型的整个请求不含合成敏感标记。每次最新用户输入仅有一项文本，与交付通道所写内容完全相同。未返回附件槽。撤销阅读后再次提交未调用通道。 | macOS 开发验证通过，未正式验收 |
+
+<a id="evidence-qry-04-14"></a>
+
+## QRY-04-14 会话授权到期
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-14) · [分册状态](../READINESS-QUERY.md#qry-04-14) · [验证条件与限制](#model-text)
+
+| 场景 | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| [宿主](#model-text) | 本次结束或撤回后旧许可无法使用 | 同一调用主动撤回后重提失败。结束调用后用新许可上下文重放旧许可，读取同一版本失败。新会话和拒绝路径均未产生额外模型请求。 | macOS 开发验证通过，未正式验收 |
 
 <a id="evidence-qry-04-15"></a>
 
