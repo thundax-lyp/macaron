@@ -93,6 +93,7 @@ pub(super) fn show(prefix: &str) {
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
+            "thread analyze" => "summarize 或 answer，重复 --material 提供含 dataset、project、source、thread、snapshot、page 的 JSON。仅限可信终端本人确认，按顺序向首项项目中的新会话发送一轮遮盖文本，可能收费。",
             "thread create" => "仅显式 --confirm model=send 后，从标准输入读取一行非敏感文本，新建会话并调用当前模型。输出首轮回执及独立核对摘要。--model-timeout 指定首轮总等待秒数（1 至 3600，默认 600）。结果不明请勿重发。",
             "thread trust-origin" => "从标准输入读取原设备回执，传独立受信渠道核对的摘要并加 --confirm origin=trust。不得信任仓库声明。",
             "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread read <thread-id> --snapshot <snapshot-id> [--compare <另一快照ID>]，可重复 --compare 核对同一来源的共同前缀。以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",

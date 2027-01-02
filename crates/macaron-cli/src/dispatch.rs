@@ -14,11 +14,25 @@ pub fn dispatch_with_reader(
 ) -> ExitCode {
     let mut status = 0;
     let code = crate::run(args, |mut request| {
-        macaron_app_server::in_process::authorize_output(&request, reader)?;
         request.platform = Some(host.platform);
         request.log = Some(host.log);
         request.connection = host.connection.clone();
         request.connect = Some(host.connect);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if request.command == "thread analyze" {
+            let result = macaron_app_server::in_process::analysis::run(&request, host, reader)
+                .ok_or("模型分析未完成。请核对本机许可、版本及接收会话，结果不明时勿重发。")?;
+            if request.options.contains_key("json") {
+                println!(
+                    "{}",
+                    serde_json::json!({"success":true,"schemaVersion":1,"data":{"threadId":result}})
+                );
+            } else {
+                println!("请在新会话 {result} 查看分析结果。");
+            }
+            return Ok(());
+        }
+        macaron_app_server::in_process::authorize_output(&request, reader)?;
         let _task = match request.begin_write() {
             Ok(task) => task,
             Err(e) if request.options.contains_key("json") => {

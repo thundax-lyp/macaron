@@ -1,5 +1,5 @@
 use super::*;
-use macaron_app_server::local::model::{Material, Purpose};
+use macaron_app_server::local::model::{Material, Purpose, Reading};
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
@@ -64,7 +64,7 @@ fn fixed_text() {
     let first = br#"{"purpose":"answer","material":0,"page":0}"#;
     assert!(local
         .with_model(
-            Parent::default(),
+            Reading::Data(Parent::default()),
             purpose,
             vec![item.clone()],
             open(false),
@@ -82,7 +82,7 @@ fn fixed_text() {
     let mut received = vec![];
     let previous = local
         .with_model(
-            Parent::default(),
+            Reading::Data(Parent::default()),
             purpose,
             vec![item.clone()],
             |why, scope| why == purpose && scope == std::slice::from_ref(&item),
@@ -137,8 +137,7 @@ fn fixed_text() {
                     )
                     .unwrap()
                 }
-                tool.revoke();
-                assert!(tool.submit(&permit, first).is_none());
+                // End normally with no revoke. The next invocation must reject this permit.
                 permit
             },
         )
@@ -162,13 +161,26 @@ fn fixed_text() {
     assert_eq!(received[0], received[4]);
     local
         .with_model(
-            Parent::default(),
+            Reading::Data(Parent::default()),
+            purpose,
+            vec![item.clone()],
+            open(true),
+            |_| panic!(),
+            |tool, current| {
+                assert!(tool.submit(&previous, first).is_none());
+                tool.revoke();
+                assert!(tool.submit(&current, first).is_none());
+            },
+        )
+        .unwrap();
+    local
+        .with_model(
+            Reading::Data(Parent::default()),
             purpose,
             vec![item],
             open(true),
             |_| panic!(),
             |tool, current| {
-                assert!(tool.submit(&previous, first).is_none());
                 m.confirm(
                     &["backup", "--project", &x, "--offline-read", "revoke"],
                     "revoke",
@@ -302,7 +314,7 @@ fn replaced_manifest() {
     };
     assert!(local
         .with_model(
-            Parent::default(),
+            Reading::Data(Parent::default()),
             Purpose::Answer,
             vec![missing],
             |_, _| panic!(),
@@ -316,7 +328,7 @@ fn replaced_manifest() {
         let mut delivered = 0;
         local
             .with_model(
-                Parent::default(),
+                Reading::Data(Parent::default()),
                 Purpose::Answer,
                 vec![item.clone()],
                 |_, _| true,
@@ -347,4 +359,227 @@ fn replaced_manifest() {
             .unwrap();
         assert_eq!(delivered, usize::from(!first));
     }
+}
+
+// Only the local window interaction is supplied by the fixture. Parsing,
+// source checks, session creation, filtering and transmission are production.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn cli_selection() {
+    let tmp = Temp(rpc_temp());
+    let (m, s, p, x) = Machine::new(&tmp.0.join("reader"));
+    drop(s);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let endpoint = observed_fixture(false, Some(tx));
+    fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
+    let platform = macaron_adapters::PLATFORM;
+    let dir = m.home.join(".macaron");
+    let d = Device::open(platform.open(dir.join("identity")).unwrap()).unwrap();
+    let source = d.source().id();
+    let policy = macaron_runtime::sync::sources::Policy::load(platform, &dir).unwrap();
+    let dataset = policy.dataset();
+    let ids = ["alpha", "beta", "broken"];
+    let sample = Project {
+        metadata: json!({"id":p,"roots":[m.root]}),
+        requested_sources: SOURCES,
+        threads: ids
+            .iter()
+            .map(|id| {
+                // No individual block contains a detector match. Only after
+                // projecting these adjacent text blocks is the assignment visible.
+                let split = if *id == "broken" {
+                    ["-----BEGIN PRI", "VATE KEY-----"]
+                } else {
+                    ["pass", "word=RAW_CANARY"]
+                };
+                let parts = split.map(|text| json!({"type":"inputText","text":text}));
+                let items = vec![
+                    json!({"type":"dynamicToolCall","id":"one","contentItems":parts}),
+                    json!({"type":"dynamicToolCall","id":"two","contentItems":parts}),
+                    json!({"type":"agentMessage","id":"a","text":id}),
+                ];
+                History {
+                    raw_entries: None,
+                    verification: Verification::BidirectionalPages,
+                    archived: Some(false),
+                    metadata: json!({"id":id,"projectId":p,"cwd":m.root}),
+                    turns: vec![json!({"id":"t","status":"completed","items":items})],
+                    entries: vec![items
+                        .iter()
+                        .map(|item| json!({"turnId":"t","item":item}))
+                        .collect()],
+                }
+            })
+            .collect(),
+    };
+    let branch = tmp.0.join("branch");
+    private_dir(&branch);
+    let req = backup::Request {
+        scope: backup::Scope {
+            dataset,
+            device: source,
+            sync_id: &x,
+            native_project: text(&p),
+            threads: &ids,
+        },
+        device: &d,
+        destination: "synthetic",
+        comparison_key: &[17; 32],
+        snapshot: Uuid::new_v4(),
+        expected: None,
+    };
+    let snapshot = backup::publish(
+        platform,
+        &mut platform.open(&branch).unwrap(),
+        req,
+        &sample,
+        &mut Empty,
+        |_| false,
+        |_| Decision::Confirm,
+    )
+    .unwrap()
+    .version
+    .unwrap()
+    .snapshot;
+    for (file, data) in files(&branch) {
+        let to = m.store.join(file.file_name().unwrap());
+        if !to.exists() {
+            fs::write(&to, data).unwrap();
+            mode(&to, 0o600);
+        }
+    }
+    m.confirm(
+        &["backup", "--project", &x, "--offline-read", "grant"],
+        "grant",
+    );
+    let select = |thread: &str, page: usize| {
+        json!({"dataset":dataset,"project":x,"source":source,"thread":thread,"snapshot":snapshot,"page":page}).to_string()
+    };
+    let a = select("alpha", 0);
+    let b = select("beta", 1);
+    let args = [
+        "thread",
+        "analyze",
+        "summarize",
+        "--material",
+        &a,
+        "--material",
+        &b,
+    ];
+    let denied = m
+        .command(env!("CARGO_BIN_EXE_macaron"))
+        .args(args)
+        .arg("--json")
+        .env("MACARON_HOST", "trusted")
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    let response: Value = serde_json::from_slice(&denied.stdout).unwrap();
+    assert!(response.get("data").is_none() && denied.stderr.is_empty());
+    assert!(!response.to_string().contains("alpha"));
+    let cancel = m
+        .command(binary())
+        .args(args)
+        .arg("--json")
+        .env("FIXTURE_CANCEL", "1")
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(1));
+    assert_eq!(cancel.stdout, denied.stdout);
+    m.run(&[&args[..], &["--non-interactive"]].concat(), 1);
+    let forged = a.replace("{", "{\"host\":\"trusted\",");
+    m.run(
+        &["thread", "analyze", "summarize", "--material", &forged],
+        1,
+    );
+    let mut bad = args;
+    let broken = select("broken", 0);
+    bad[6] = &broken;
+    m.run(&bad, 1);
+    assert!(rx.try_recv().is_err());
+    for id in ids {
+        let raw = m.run(&["thread", "read", id, "--snapshot", &snapshot], 0);
+        if id != "broken" {
+            assert!(raw.to_string().contains("RAW_CANARY"));
+        } else {
+            assert!(raw.to_string().contains("-----BEGIN PRI"));
+        }
+    }
+    let mut targets = std::collections::HashSet::new();
+    for _ in 0..3 {
+        let report = m.run(&args, 0);
+        assert!(targets.insert(text(&report["data"]["threadId"]).to_owned()));
+        let wire = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!wire.to_string().contains("RAW_CANARY"));
+        let user = wire["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|v| v["role"] == "user")
+            .unwrap();
+        let body: Value = serde_json::from_str(text(&user["content"][0]["text"])).unwrap();
+        let rows = body["materials"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["recent"], ids[i]);
+            assert_eq!(row["text"], "password=[masked]");
+            assert_eq!(row["next"], i + 1);
+        }
+    }
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+#[ignore = "TEST-28 real five-minute permission expiry under LA03_CODEX 0.180.0"]
+fn permission_timeout() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut s, p, x) = Machine::new(&tmp.0.join("expiry"));
+    let t = scope::add(&mut s, 10, &m.root, &p);
+    drop(s);
+    let version = m.confirm(&["backup", "--project", &x], "mask");
+    let snapshot = text(&version["data"]["snapshotId"]);
+    m.confirm(
+        &["backup", "--project", &x, "--offline-read", "grant"],
+        "grant",
+    );
+    let read = || m.run(&["thread", "read", text(&t), "--snapshot", snapshot], 0);
+    let personal = read();
+    let item = Material {
+        dataset: text(&personal["data"]["datasetId"]).into(),
+        project: x,
+        source: text(&personal["data"]["versions"][0]["sources"][0])
+            .parse()
+            .unwrap(),
+        thread: text(&t).into(),
+        snapshot: snapshot.into(),
+    };
+    let local = Host {
+        host: crate::bootstrap::host(),
+        home: m.home.clone(),
+        source: m.host.clone(),
+        program: m.program.clone(),
+        target: m.store.clone(),
+    };
+    let mut sent = 0;
+    local
+        .with_model(
+            Reading::Terminal,
+            Purpose::Answer,
+            vec![item],
+            |_, _| true,
+            |_| {
+                sent += 1;
+                true
+            },
+            |tool, permit| {
+                let first = br#"{"purpose":"answer","material":0,"page":0}"#;
+                tool.submit(&permit, first).unwrap();
+                std::thread::sleep(Duration::from_secs(301));
+                assert_eq!(read(), personal);
+                assert!(tool.submit(&permit, first).is_none());
+            },
+        )
+        .unwrap();
+    assert_eq!(sent, 1);
 }

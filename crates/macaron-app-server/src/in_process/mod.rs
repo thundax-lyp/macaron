@@ -20,6 +20,8 @@ pub struct Request<'a> {
     pub mappings: BTreeMap<(&'a str, Option<&'a str>), &'a str>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod analysis;
 #[cfg(any(unix, windows))]
 pub mod archive;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -179,6 +181,7 @@ impl Request<'_> {
                     | "project archive"
                     | "project unarchive"
                     | "repair"
+                    | "thread analyze"
                     | "thread create"
                     | "thread trust-origin"
             ) || self.command == "setup"

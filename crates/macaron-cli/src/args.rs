@@ -25,6 +25,7 @@ const TREE: &[Leaf] = &[
     ("project archive", "<project>", "confirm allow-image"),
     ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
+    ("thread analyze", "<purpose>", "material"),
     ("thread create", "<sync-id>", "confirm model-timeout"),
     ("thread trust-origin", "<sha256>", "confirm"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
@@ -131,6 +132,9 @@ fn fixed_read(command: &str) -> bool {
 fn consistent(req: &Request<'_>) -> bool {
     let opts = &req.options;
     let has = |k: &str| opts.contains_key(k);
+    if req.command == "thread analyze" {
+        return has("material") && matches!(req.positional.as_slice(), ["summarize" | "answer"]);
+    }
     if has("run-id")
         && (!has("non-interactive")
             || !has("json")
@@ -341,8 +345,10 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
             }
             continue;
         }
-        let repeat = matches!(key, "project" | "from" | "confirm" | "allow-image")
-            || key.ends_with("-device");
+        let repeat = matches!(
+            key,
+            "project" | "from" | "confirm" | "allow-image" | "material"
+        ) || key.ends_with("-device");
         if key != "compare" && (!repeat || fixed_read(command)) && req.options.contains_key(key) {
             return None;
         }
@@ -367,6 +373,9 @@ fn parse<'a>((command, usage, allowed): Leaf, args: &[&'a str]) -> Option<Reques
                     .iter()
                     .any(|old| pair(old).unwrap().0 == pair(value).unwrap().0))
         {
+            return None;
+        }
+        if key == "material" && values.contains(&value) {
             return None;
         }
         if !values.contains(&value) {
