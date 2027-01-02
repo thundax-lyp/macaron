@@ -78,13 +78,13 @@
 | <a id="qry-04-13"></a>[QRY-04-13](../10-requirements/REQ-QUERY.md#qry-04-13) 提交前过滤 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [提交前复核并限制字段](../../crates/macaron-app-server/src/local/model.rs)及[接收端隔离](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-28](#test-28) | [提交前过滤](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-13) | — |
 | <a id="qry-04-14"></a>[QRY-04-14](../10-requirements/REQ-QUERY.md#qry-04-14) 会话授权到期 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [单次使用与撤销](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [会话授权到期](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-14) | — |
 | <a id="qry-04-15"></a>[QRY-04-15](../10-requirements/REQ-QUERY.md#qry-04-15) 跨版本附件隔离 | 底线 | 已实现 | 已有实测 | 宿主 | [按会话、固定材料与图片引用复核](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [两版同位置复用旧引用被拒](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15) | — |
-| <a id="qry-04-16"></a>[QRY-04-16](../10-requirements/REQ-QUERY.md#qry-04-16) 集合交付不全 | 底线 | 部分实现 | 待补证 | CLI | [查询可拒绝不完整集合，缺模型工具交付范围记录](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-28](#test-28) | [缺中断后已交付、未交付、未知范围与失权披露核对](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16) | — |
+| <a id="qry-04-16"></a>[QRY-04-16](../10-requirements/REQ-QUERY.md#qry-04-16) 集合交付不全 | 底线 | 已实现 | 已有实测 | CLI | [确认选页批量回执](../../crates/macaron-app-server/src/in_process/analysis.rs)与[宿主逐页回执](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [断读、损坏、未知回执、撤权与重新核对](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16) | — |
 
 ## 取证场景
 
 - <a id="test-26"></a>**TEST-26 项目归档与离线阅读**（确定性，P1）　归档后断网分页，再显式恢复、解档。普通项目与 Default 移走最后成员后重放确认，另测图片逐路径授权变化。
 - <a id="test-27"></a>**TEST-27 多来源检索与版本去重**（受控）　每页一条，多来源共享前缀及各自独有词，按旧快照和选主前后比对。撤销唯一可见来源再续页。
-- <a id="test-28"></a>**TEST-28 当前对话引用跨项目历史**（宿主，P1）　无关键词遍历与命中读取分别核对独立清单、交付位置和模型首个请求。中途换版、撤权、损坏和拒读逐一注入。
+- <a id="test-28"></a>**TEST-28 当前对话引用跨项目历史**（宿主，P1）　无关键词遍历与命中读取分别核对独立清单、交付位置和模型首个请求。中途换版、撤权、损坏和拒读逐一注入。按[集合交付不全](#qry-04-16)比对重复页、未确认页和补读后的实际输入，失权只提示未完成。
 - <a id="test-29"></a>**TEST-29 跨时区检索与分页**（确定性，P1）　同秒与乱序记录，单边区间、等价时区、跨日边界、缺时间旧索引。翻页时换时区并发布新版。
 
 ## 复测条件与适用需求

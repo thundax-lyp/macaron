@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，245 项已有实测，20 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
+268 项中，246 项已有实测，19 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
 
-20 项待补证中，16 项待实现，4 项部分实现。
+19 项待补证中，16 项待实现，3 项部分实现。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -210,7 +210,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | [QRY-01](READINESS-QUERY.md#qry-01) | 离线归档项目 | 部分实现 | 受阻 | 断源读取后交叉核对项目归档、解除归档和原生线程标记，不能用恢复线程代替查阅。[归档不明](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-04)时已核对两种原生状态均保持。 |
 | [QRY-02](READINESS-QUERY.md#qry-02) | 历史命中集合 | 部分实现 | 受阻 | [QRY-02-03](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-03) 已实现，macOS Local CLI 实测未恢复设备分页、同名隔离与撤权。[QRY-02-09](evidence/QRY-02-VERIFICATION.md#evidence-qry-02-09) 已实现，macOS Local 实测漏采、补采与未授权来源隔离，正式验收待定。对照固定集合、时间边界与未知字段。无关键词读取须覆盖不含搜索词的材料。 |
 | [QRY-03](READINESS-QUERY.md#qry-03) | 固定版本的历史页 | 部分实现 | 受阻 | [双来源分组](evidence/QRY-03-VERIFICATION.md#evidence-qry-03-05)已核对 CLI 与 RPC 首页的位置和版本。选主前后查询隔离待验。[QRY-03-07](evidence/QRY-03-VERIFICATION.md#evidence-qry-03-07) 追加后可续读，授权变化使旧游标失效。 |
-| [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process)覆盖 macOS Local CLI 固定版读回。[QRY-04-05 共同记录](evidence/QRY-04-VERIFICATION.md#comparison-delivery)已开发验证同来源多版逐版交付、共同范围、未知时分列及单版失权整体拒绝。macOS Local 宿主已实测[单图授权](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-09)和[错版附件拒绝](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15)，仍缺[中断交付范围](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16)。[模型文本交付](evidence/QRY-04-VERIFICATION.md#model-text)已在 macOS 通过CLI 多项清单、同号替换拒绝、首包及重试遮盖、无输出命令、压缩会话及函数结果读取、接收端拒绝工具并核对后续请求、撤权与过期许可开发验证，真实窗口及跨平台验收待补。[QRY-04-07](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-07) 检索未执行历史命令。 |
+| [QRY-04](READINESS-QUERY.md#qry-04) | 获准返回的历史内容 | 部分实现 | 受阻 | [QRY-04-04 来源回查及进程复验](evidence/QRY-04-VERIFICATION.md#locator-process)覆盖 macOS Local CLI 固定版读回。[QRY-04-05 共同记录](evidence/QRY-04-VERIFICATION.md#comparison-delivery)已开发验证同来源多版逐版交付、共同范围、未知时分列及单版失权整体拒绝。macOS Local 宿主已实测[单图授权](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-09)和[错版附件拒绝](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15)。[QRY-04-16 中断交付范围](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16)已在 macOS Local 验证 CLI 确认选页与宿主逐页回执、损坏、撤权与重新授权，正式验收待定。[模型文本交付](evidence/QRY-04-VERIFICATION.md#model-text)已在 macOS 通过CLI 多项清单、同号替换拒绝、首包及重试遮盖、无输出命令、压缩会话及函数结果读取、接收端拒绝工具并核对后续请求、撤权与过期许可开发验证，真实窗口及跨平台验收待补。[QRY-04-07](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-07) 检索未执行历史命令。 |
 
 ### MED 媒体与附件
 

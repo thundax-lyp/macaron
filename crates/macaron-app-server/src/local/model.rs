@@ -49,6 +49,23 @@ pub enum Reading {
     Terminal,
 }
 
+/// Only for the trusted host. Indices refer to the approved list and
+/// masked pages, never to raw history records.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Incomplete,
+    Partial(Vec<Coverage>),
+    Complete,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Coverage {
+    pub delivered: Vec<usize>,
+    /// None means the page set could not be verified.
+    pub missing: Option<Vec<usize>>,
+    pub unconfirmed: Vec<usize>,
+}
+
 /// Kept by the trusted host, scoped to one invocation and one material.
 pub struct ImagePermit {
     session: Uuid,
@@ -72,6 +89,7 @@ struct ImageRequest {
 }
 
 struct Pinned {
+    receipts: BTreeMap<usize, bool>,
     item: Material,
     binding: Binding,
     identity: (Uuid, ObjectRef),
@@ -169,6 +187,7 @@ impl Local {
                 let binding = Binding::pin(platform, &dir, &item.project, &self.target)?;
                 let (identity, _) = read(self, &binding, item, |_| None, terminal, None)?;
                 published.push(Pinned {
+                    receipts: BTreeMap::new(),
                     item: item.clone(),
                     binding,
                     identity,
@@ -289,7 +308,7 @@ impl Tool<'_> {
             self.terminal,
             Some(&pin.identity),
         )?;
-        self.send_data(data)
+        self.send_data(data, &[])
     }
 
     /// An untrusted tool call can only select an approved index and page.
@@ -305,12 +324,20 @@ impl Tool<'_> {
         self.deliver(permit, &[(request.material, request.page)], false)
     }
 
-    pub(crate) fn submit_selection(&mut self, permit: &Permit, pages: &[usize]) -> Option<()> {
+    pub(crate) fn submit_selection(
+        &mut self,
+        permit: &Permit,
+        pages: &[usize],
+        ready: bool,
+    ) -> Option<Vec<Coverage>> {
         if !self.terminal || pages.len() != self.published.len() {
             return None;
         }
         let indices = pages.iter().copied().enumerate().collect::<Vec<_>>();
-        self.deliver(permit, &indices, true)
+        if ready {
+            let _ = self.deliver(permit, &indices, true);
+        }
+        self.coverage(permit, Some(pages))
     }
 
     fn deliver(&mut self, permit: &Permit, indices: &[(usize, usize)], batch: bool) -> Option<()> {
@@ -328,7 +355,7 @@ impl Tool<'_> {
                 self.local,
                 &pin.binding,
                 &pin.item,
-                |view| query::model::page(view, &pin.item.thread, &pin.item.snapshot, page),
+                |view| query::model::page(view, &pin.item.thread, &pin.item.snapshot, Some(page)),
                 self.terminal,
                 Some(&pin.identity),
             )?;
@@ -337,21 +364,8 @@ impl Tool<'_> {
         }
         // A later selection can take time to read. Recheck all earlier pins
         // after projection, since storage writers need not honor the local lock.
-        if indices.len() > 1 {
-            for &(index, _) in indices {
-                let pin = self.published.get(index)?;
-                let (current, _) = read(
-                    self.local,
-                    &pin.binding,
-                    &pin.item,
-                    |_| None,
-                    self.terminal,
-                    None,
-                )?;
-                if current != pin.identity {
-                    return None;
-                }
-            }
+        if batch {
+            self.recheck()?;
         }
         let data = if batch {
             let task = self.purpose.task();
@@ -359,15 +373,122 @@ impl Tool<'_> {
         } else {
             rows.pop()?
         };
-        self.send_data(data)
+        self.send_data(data, indices)
     }
-    fn send_data(&mut self, data: Value) -> Option<()> {
+    fn send_data(&mut self, data: Value, indices: &[(usize, usize)]) -> Option<()> {
         if Instant::now() >= self.expires {
             return None;
         }
         let bytes = serde_json::to_vec(&data).ok()?;
-        (bytes.len() <= 65536 && Instant::now() < self.expires && (self.send)(&bytes)).then_some(())
+        if bytes.len() > 65536 || Instant::now() >= self.expires {
+            return None;
+        }
+        // A failed acknowledgement cannot prove non-receipt.
+        for &(index, page) in indices {
+            self.published[index].receipts.entry(page).or_insert(false);
+        }
+        if !(self.send)(&bytes) {
+            return None;
+        }
+        for &(index, page) in indices {
+            self.published[index].receipts.insert(page, true);
+        }
+        Some(())
     }
+
+    /// Assess the full paginated selection within this permit only.
+    /// Never send the report back through the model sink.
+    pub fn delivery(&self, permit: &Permit) -> Delivery {
+        match self.coverage(permit, None) {
+            None => Delivery::Incomplete,
+            Some(rows)
+                if rows.iter().all(|row| {
+                    row.missing.as_deref() == Some(&[]) && row.unconfirmed.is_empty()
+                }) =>
+            {
+                Delivery::Complete
+            }
+            Some(rows) => Delivery::Partial(rows),
+        }
+    }
+
+    fn coverage(&self, permit: &Permit, selection: Option<&[usize]>) -> Option<Vec<Coverage>> {
+        if self.session != permit.0 || Instant::now() >= self.expires {
+            return None;
+        }
+        let _active = self.parent.admit()?;
+        let dir = self.local.home.join(".macaron");
+        let _guard = (self.local.host.platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+        let mut report = Vec::new();
+        for pin in &self.published {
+            let mut row = Coverage {
+                delivered: vec![],
+                missing: None,
+                unconfirmed: vec![],
+            };
+            for (&page, &received) in &pin.receipts {
+                if received {
+                    row.delivered.push(page);
+                } else {
+                    row.unconfirmed.push(page);
+                }
+            }
+            if let Some(pages) = selection {
+                let page = pages[report.len()];
+                row.missing = Some(if pin.receipts.contains_key(&page) {
+                    vec![]
+                } else {
+                    vec![page]
+                });
+            } else {
+                let (_, extent) = read(
+                    self.local,
+                    &pin.binding,
+                    &pin.item,
+                    |view| {
+                        Some(
+                            query::model::page(view, &pin.item.thread, &pin.item.snapshot, None)
+                                .unwrap_or(Value::Null),
+                        )
+                    },
+                    self.terminal,
+                    Some(&pin.identity),
+                )?;
+                if let Some(end) = extent
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&end| end > 0 && pin.receipts.keys().all(|&p| p < end))
+                {
+                    row.missing =
+                        Some((0..end).filter(|p| !pin.receipts.contains_key(p)).collect());
+                }
+            }
+            report.push(row);
+        }
+        self.recheck()?;
+        Some(report)
+    }
+
+    fn recheck(&self) -> Option<()> {
+        for pin in &self.published {
+            let (current, _) = read(
+                self.local,
+                &pin.binding,
+                &pin.item,
+                |_| None,
+                self.terminal,
+                None,
+            )?;
+            if current != pin.identity {
+                return None;
+            }
+        }
+        if Instant::now() >= self.expires {
+            return None;
+        }
+        Some(())
+    }
+
     pub fn revoke(&mut self) {
         self.expires = Instant::now();
     }

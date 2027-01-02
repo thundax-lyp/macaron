@@ -478,6 +478,7 @@ fn model_images(
                         .is_none());
                 }
                 assert!(received.borrow().is_empty());
+                let text_delivery = tool.delivery(&permit);
                 for (i, grant) in [&first, &second].into_iter().enumerate() {
                     tool.submit_image(&permit, grant, &request(i, grant.reference()))
                         .unwrap();
@@ -486,6 +487,7 @@ fn model_images(
                     assert_eq!(actual, STANDARD.decode(png[i]).unwrap());
                     assert_eq!(result["size"], actual.len());
                     assert_eq!(result["mediaType"], "image/png");
+                    assert_eq!(tool.delivery(&permit), text_delivery);
                 }
                 tool.revoke();
                 assert!(tool

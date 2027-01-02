@@ -22,6 +22,10 @@ fn main() -> std::process::ExitCode {
                 if std::fs::canonicalize(source).ok()? != home.parent()?.join("host") {
                     return None;
                 }
+                if std::env::var_os("FIXTURE_WAIT").is_some() {
+                    eprintln!("confirming");
+                    assert_eq!(std::io::stdin().read_line(&mut String::new()).unwrap(), 1);
+                }
                 if std::env::var_os("FIXTURE_CANCEL").is_some() {
                     return Some("invalid\n".into());
                 }
