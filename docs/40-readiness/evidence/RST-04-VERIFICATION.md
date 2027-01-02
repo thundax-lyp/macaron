@@ -875,6 +875,13 @@ Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:ru
 - 根目录 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、pnpm run test:rust。默认 358 通过、0 失败、231 忽略，含续聊状态、side_asset_scope 和 single_pack_exact_closure。零测试仍为上述 8 组，提交前搜索分页专项 1 通过。未改 TS。
 - 对照分册 268 个唯一三级需求及两份索引的分组计数。SYN-04-04 从待补证转为已有实测，RST-04-08 保持已有实测。共 230 已有实测、34 待补证、3 通过、1 受阻。正式验收不变，仍缺双机与跨平台实测。
 
+### 整合 #169 后复验（2027-01-02）
+
+同上环境。基线 `bb3bce0f5975c64491d103d75be7651d6159b670` 合入候选 `b2d986aa5a7b180ef989894e1ee1c2acead1d4e0` 所在分支，相对基线的 Rust 差异 SHA-256 为 `4246a5f71fd6fec7c5944b876ccc3fe93d2d8509f7b187653390cb7e384e9551`。唯一冲突为 Readiness 汇总。逐行复核 268 项，保留 SYN-04-04 和 DEV-01-05 两项已有实测，合计 231 已有实测、33 待补证（26 待实现、7 部分实现）、3 通过、1 受阻，正式验收结论不变。
+
+- 根目录 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均退出 0。默认 358 通过、0 失败、234 忽略，零测试仍为上述 8 组，提交前搜索分页专项 1 通过。
+- crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin`，退出 0，4 通过、0 失败、216 过滤。保留首轮超时、创建回执、可信来源与保存设备断言。重跑 TEST-16 上表四项，指定轮次拒绝、未知、完成与用户重试均符合预期，查询未增加轮次，归档及回执不变。范围仍为 macOS Local 合成模型。
+
 ### 既有领域验证
 
 [Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[verified_archive_survives_context_failure](../../../crates/macaron-core/tests/domain/contracts.rs)构造上下文失败，结果为 Partial 且 archive_verified=Some(true)。仅覆盖结论分离，未触发用户提问后的模型拒绝或核对提示。

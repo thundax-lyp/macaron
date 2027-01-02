@@ -28,6 +28,14 @@ use serde_json::Value;
 use std::path::Path;
 pub type Reply = Result<Value, Failure>;
 pub trait Native: Provider<Content = Value> {
+    fn first_turn(
+        &mut self,
+        _thread: &str,
+        _text: &str,
+        _timeout: std::time::Duration,
+    ) -> Option<String> {
+        None
+    }
     fn close(&mut self);
     fn start_restore(&mut self, cwd: &Path) -> Result<NativeThreadId, Failure>;
     fn start_in_project(
@@ -90,6 +98,14 @@ impl Provider for Session {
     }
 }
 impl Native for Session {
+    fn first_turn(
+        &mut self,
+        thread: &str,
+        text: &str,
+        timeout: std::time::Duration,
+    ) -> Option<String> {
+        (**self).first_turn(thread, text, timeout)
+    }
     fn close(&mut self) {
         (**self).close()
     }

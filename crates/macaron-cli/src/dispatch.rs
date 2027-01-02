@@ -26,6 +26,43 @@ pub fn dispatch(
             return Ok(());
         }
         #[cfg(any(unix, windows))]
+        if matches!(request.command, "thread create" | "thread trust-origin") {
+            use std::io::Read;
+            let create = request.command == "thread create";
+            let (notice, confirm) = if create {
+                ("将在指定项目中新建会话并向当前模型发送标准输入。仅输入一行非敏感文本，可能产生费用。确认用 --confirm model=send。","model=send")
+            } else {
+                ("仅导入原设备独立提供的回执。须经可信渠道核对摘要，不得使用仓库声明。确认用 --confirm origin=trust。","origin=trust")
+            };
+            if request
+                .options
+                .get("confirm")
+                .is_none_or(|v| v != &[confirm])
+            {
+                return Err(notice);
+            }
+            eprintln!("{notice}");
+            let mut input = String::new();
+            std::io::stdin()
+                .take(4097)
+                .read_to_string(&mut input)
+                .map_err(|_| "输入不可读。")?;
+            if input.len() > 4096 {
+                return Err("输入过长。");
+            }
+            let result = macaron_app_server::in_process::projects::origin(&request, input.trim())
+                .ok_or(if create {
+                "无法核实首轮，可能已发送，请核对宿主，勿自动重试。"
+            } else {
+                "回执无效、冲突或无法保存。"
+            })?;
+            println!(
+                "{}",
+                serde_json::json!({"success":true,"schemaVersion":1,"data":result})
+            );
+            return Ok(());
+        }
+        #[cfg(any(unix, windows))]
         if request.command == "restore" {
             status = crate::archive::restore(request)?;
             return Ok(());

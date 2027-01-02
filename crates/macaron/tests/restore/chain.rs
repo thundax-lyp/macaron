@@ -261,7 +261,15 @@ fn run_restore_chain(git: bool) {
         } else {
             "fixture-model-c"
         };
+        let publisher = if msg == "CHAIN_B_NEW" {
+            &source_config["device"]
+        } else {
+            &middle_config["device"]
+        };
         let q = to.run(&args, 1);
+        assert_eq!(q["data"]["savedBy"], *publisher);
+        assert_eq!(q["data"]["sourceDevice"], *publisher);
+        assert_eq!(q["data"]["originalSource"], "unknown");
         assert_eq!(q["data"]["archiveOnly"], false, "{:?}", q["error"]);
         let yes = answer(&q, 0, "restore");
         let grant = answer(&q, 1, "grant");
@@ -298,19 +306,23 @@ fn run_restore_chain(git: bool) {
             json!({"approvalPolicy":"on-request","sandbox":"workspaceWrite"})
         };
         assert_eq!(applied["data"]["targetPolicy"], policy);
-        let read = to.run(
-            &[
-                "thread",
-                "read",
-                text(thread),
-                "--snapshot",
-                text(snap),
-                "--replica",
-                from.store.to_str().unwrap(),
-            ],
-            0,
-        );
+        let read_args = [
+            "thread",
+            "read",
+            text(thread),
+            "--snapshot",
+            text(snap),
+            "--replica",
+            from.store.to_str().unwrap(),
+        ];
+        let read = to.run(&read_args, 0);
+        let plain = to.command(binary()).args(read_args).output().unwrap();
+        assert!(plain.status.success());
+        let output = String::from_utf8(plain.stdout).unwrap();
+        assert!(output.contains(&format!("保存设备 [{}] 原始来源未知", publisher)));
         let v = &read["data"]["versions"][0];
+        assert_eq!(v["sources"], json!([publisher]));
+        assert_eq!(v["originalSource"], "unknown");
         assert_eq!(v["resources"][0]["url"], image);
         let marker = &v["resources"][1];
         assert_eq!(marker["missing"], true);
@@ -669,5 +681,388 @@ fn run_restore_chain(git: bool) {
     if let Some(baseline) = trusted {
         assert_eq!(trust(), baseline);
         assert!(settings == [native_config(&a), native_config(&b), native_config(&c)]);
+    }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn creation_receipt() {
+    let tmp = Temp::canonical();
+    let (m, mut host, project, _) = Machine::new(&tmp.0.join("creator"));
+    let created = rpc(
+        &mut host,
+        2,
+        "thread/start",
+        json!({"cwd":m.root,"projectId":project,"approvalPolicy":"never","sandbox":"read-only","modelProvider":"fixture"}),
+    );
+    let thread = &created["thread"]["id"];
+    assert!(thread.is_string() && created["thread"]["turns"] == json!([]));
+    host.send(json!({"method":"turn/start","id":3,"params":{"threadId":thread,"input":[{"type":"text","text":"SYNTHETIC_RECEIPT"}]}})).unwrap();
+    let mut receipt = Value::Null;
+    let mut started = Value::Null;
+    let completed = loop {
+        let frame = host.receive().unwrap();
+        if frame["id"] == 3 {
+            assert!(frame.get("error").is_none());
+            receipt = frame["result"]["turn"]["id"].clone();
+            eprintln!(
+                "reply fields {:?}",
+                frame["result"].as_object().unwrap().keys()
+            );
+        }
+        if frame["params"]["threadId"] != *thread {
+            continue;
+        }
+        match frame["method"].as_str() {
+            Some("turn/started") => started = frame["params"]["turn"]["id"].clone(),
+            Some("turn/completed") => break frame["params"]["turn"].clone(),
+            _ => {}
+        }
+    };
+    assert!(
+        receipt.is_string()
+            && receipt == started
+            && receipt == completed["id"]
+            && completed["status"] == "completed"
+    );
+    let read = |s: &mut StdioServer| {
+        rpc(
+            s,
+            4,
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":true}),
+        )["thread"]
+            .clone()
+    };
+    let first = read(&mut host);
+    drop(host);
+    let mut reopened = m.start();
+    reopened
+        .send(
+            json!({"method":"thread/read","id":5,"params":{"threadId":thread,"includeTurns":true}}),
+        )
+        .unwrap();
+    let second = loop {
+        let frame = reopened.receive().unwrap();
+        assert!(!matches!(
+            frame["method"].as_str(),
+            Some("turn/started" | "turn/completed")
+        ));
+        if frame["id"] == 5 {
+            break frame["result"]["thread"].clone();
+        }
+    };
+    assert!(second["id"] == *thread && second["projectId"] == project);
+    assert!(second.get("deviceId").is_none() && second["turns"][0].get("deviceId").is_none());
+    assert!(second["turns"][0]["status"] == "completed");
+    assert!(completed["items"] != second["turns"][0]["items"]);
+    assert!(first["turns"] == second["turns"] && second["turns"][0]["id"] == receipt);
+    assert!(second["turns"][0]["items"][0]["content"][0]["text"] == "SYNTHETIC_RECEIPT");
+    eprintln!(
+        "completed items {} read items {} thread fields {:?} turn fields {:?}",
+        completed["items"].as_array().unwrap().len(),
+        second["turns"][0]["items"].as_array().unwrap().len(),
+        second.as_object().unwrap().keys(),
+        second["turns"][0].as_object().unwrap().keys()
+    );
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn trusted_origin() {
+    use std::{io::Write, process::Stdio};
+    let tmp = Temp::canonical();
+    let (a, sa, ap, sync) = Machine::new(&tmp.0.join("a"));
+    let (b, sb, bp, bsync) = Machine::new(&tmp.0.join("b"));
+    let (c, sc, _, _) = Machine::new(&tmp.0.join("c"));
+    drop((sa, sb, sc));
+    let input = |m: &Machine, args: &[&str], data: &str, success: bool| {
+        let mut child = m
+            .command(binary())
+            .args(args)
+            .arg("--json")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(data.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), success);
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or_default()["data"].clone()
+    };
+    let before = a.host_threads();
+    input(&a, &["thread", "create", &sync], "ORIGIN_TEST", false);
+    input(
+        &a,
+        &["thread", "create", &sync, "--confirm", "model=send"],
+        "password=SYNTHETIC",
+        false,
+    );
+    assert_eq!(before, a.host_threads());
+    let export = input(
+        &a,
+        &["thread", "create", &sync, "--confirm", "model=send"],
+        "ORIGIN_TEST",
+        true,
+    );
+    let r = &export["receipt"];
+    let device = |m: &Machine| {
+        serde_json::from_slice::<Value>(&fs::read(m.home.join(".macaron/setup.json")).unwrap())
+            .unwrap()["device"]
+            .clone()
+    };
+    assert_eq!(r["device"], device(&a));
+    let save = |m: &Machine, s: &str| {
+        m.confirm(
+            &["backup", "--project", s, "--redaction", "original"],
+            "original",
+        )["data"]["snapshotId"]
+            .clone()
+    };
+    let restore = |from: &Machine, to: &Machine, s: &str, snap: &Value, thread: &Value| {
+        let args = [
+            "restore",
+            "--snapshot",
+            text(snap),
+            "--thread",
+            text(thread),
+            "--replica",
+            from.store.to_str().unwrap(),
+            "--map",
+            s,
+            from.root.to_str().unwrap(),
+            to.root.to_str().unwrap(),
+        ];
+        let q = to.run(&args, 1);
+        let yes = answer(&q, 0, "restore");
+        let grant = answer(&q, 1, "grant");
+        to.run(
+            &[&args[..], &["--confirm", &yes, "--confirm", &grant]].concat(),
+            0,
+        )["data"]["targetThreadId"]
+            .clone()
+    };
+    let first = save(&a, &sync);
+    let middle = restore(&a, &b, &sync, &first, &r["thread"]);
+    let mut host = b.start();
+    rpc(
+        &mut host,
+        2,
+        "thread/resume",
+        json!({"threadId":middle,"projectId":bp,"cwd":b.root,"modelProvider":"fixture"}),
+    );
+    turn(&mut host, 3, &middle, "RELAY_TEST");
+    drop(host);
+    let second = save(&b, &bsync);
+    restore(&b, &c, &bsync, &second, &middle);
+    let args = [
+        "thread",
+        "read",
+        text(&middle),
+        "--snapshot",
+        text(&second),
+        "--replica",
+        b.store.to_str().unwrap(),
+    ];
+    let read = || {
+        let v = c.run(&args, 0)["data"]["versions"][0].clone();
+        assert_eq!(v["sources"], json!([device(&b)]));
+        assert_eq!(v["snapshotId"], second);
+        v["originalSource"].clone()
+    };
+    assert_eq!(read(), "unknown");
+    let trust = [
+        "thread",
+        "trust-origin",
+        text(&export["sha256"]),
+        "--confirm",
+        "origin=trust",
+    ];
+    let mut fake = r.clone();
+    fake["device"] = device(&b);
+    input(&c, &trust, &fake.to_string(), false);
+    assert_eq!(read(), "unknown");
+    input(&c, &trust, &r.to_string(), true);
+    assert_eq!(read(), device(&a));
+    let plain = c.command(binary()).args(args).output().unwrap();
+    assert!(plain.status.success());
+    assert!(String::from_utf8(plain.stdout)
+        .unwrap()
+        .contains(&format!("原始来源 {}", text(&device(&a)))));
+
+    let preview = c.run(
+        &[
+            "restore",
+            "--snapshot",
+            text(&second),
+            "--thread",
+            text(&middle),
+            "--replica",
+            b.store.to_str().unwrap(),
+            "--map",
+            &bsync,
+            b.root.to_str().unwrap(),
+            c.root.to_str().unwrap(),
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(preview["data"]["savedBy"], device(&b));
+    assert_eq!(preview["data"]["originalSource"], device(&a));
+    // Independently trusted but contradictory content must never give a positive match.
+    let mut wrong = r.clone();
+    wrong["content"] = json!("0".repeat(64));
+    let wrong = wrong.to_string();
+    let hash = macaron_runtime::objects::ObjectRef::seal(wrong.as_bytes())
+        .sha256
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let conflict = ["thread", "trust-origin", &hash, "--confirm", "origin=trust"];
+    input(&b, &conflict, &wrong, true);
+    let direct = [
+        "thread",
+        "read",
+        text(&r["thread"]),
+        "--snapshot",
+        text(&first),
+        "--replica",
+        a.store.to_str().unwrap(),
+    ];
+    assert_eq!(
+        b.run(&direct, 0)["data"]["versions"][0]["originalSource"],
+        "unknown"
+    );
+    input(&c, &conflict, &wrong, false);
+    assert_eq!(read(), "unknown");
+
+    // Compare two query-only histories: only one changed the attested turn.
+    input(&a, &trust, &r.to_string(), true);
+    let mut native = a.start();
+    rpc(
+        &mut native,
+        2,
+        "thread/resume",
+        json!({"threadId":r["thread"],"projectId":ap,"cwd":a.root,"modelProvider":"fixture"}),
+    );
+    turn(&mut native, 3, &r["thread"], "password=RISK_TEST_VALUE");
+    drop(native);
+    point_model(
+        &a,
+        &reply_fixture(false, None, "", "password=RISK_TEST_VALUE"),
+    );
+    let other = input(
+        &a,
+        &["thread", "create", &sync, "--confirm", "model=send"],
+        "FIRST_MASK",
+        true,
+    );
+    input(
+        &a,
+        &[
+            "thread",
+            "trust-origin",
+            text(&other["sha256"]),
+            "--confirm",
+            "origin=trust",
+        ],
+        &other["receipt"].to_string(),
+        true,
+    );
+    let masked = a.confirm(&["backup", "--project", &sync], "mask");
+    a.confirm(
+        &["backup", "--project", &sync, "--offline-read", "grant"],
+        "grant",
+    );
+    for (thread, expected) in [
+        (&r["thread"], device(&a)),
+        (&other["receipt"]["thread"], json!("unknown")),
+    ] {
+        let opened = a.run(
+            &[
+                "thread",
+                "read",
+                text(thread),
+                "--snapshot",
+                text(&masked["data"]["snapshotId"]),
+            ],
+            0,
+        );
+        let version = &opened["data"]["versions"][0];
+        assert_eq!(version["redacted"], true);
+        assert!(!version.to_string().contains("RISK_TEST_VALUE"));
+        assert_eq!(version["originalSource"], expected);
+    }
+}
+
+fn point_model(machine: &Machine, endpoint: &str) {
+    let cfg = machine.host.join("config.toml");
+    let settings = fs::read_to_string(&cfg)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.starts_with("base_url = ") {
+                format!("base_url = {endpoint:?}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(cfg, settings).unwrap();
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, silent model"]
+fn first_turn_timeout() {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let tmp = Temp::canonical();
+    let (m, host, _, sync) = Machine::new(&tmp.0.join("model"));
+    drop(host);
+    for (seconds, success) in [("60", true), ("2", false)] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        point_model(&m, &timed_fixture(false, Some(tx), "", "DELAYED", 17));
+        let start = Instant::now();
+        let mut child = m
+            .command(binary())
+            .args([
+                "thread",
+                "create",
+                &sync,
+                "--confirm",
+                "model=send",
+                "--model-timeout",
+                seconds,
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"DELAY_TEST")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), success);
+        assert_eq!(rx.try_iter().count(), 1);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["data"]["receipt"]["turn"].is_string(), success);
+        if success {
+            assert!(start.elapsed() >= Duration::from_secs(17))
+        } else {
+            assert!(start.elapsed() < Duration::from_secs(15))
+        }
     }
 }

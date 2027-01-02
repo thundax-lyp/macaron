@@ -1,4 +1,5 @@
 //! Session metadata and validation of captured turn order.
+pub(crate) mod origin;
 use crate::{
     capture::History,
     snapshot::model::{bytes, clean, field, Error, Result, Skip},
@@ -60,4 +61,8 @@ pub(crate) fn thread_info(h: &History) -> std::result::Result<ThreadInfo, Skip> 
         archived: h.archived,
         turns: Some(turns(h).map_err(|_| Skip::InvalidTurns)?),
     })
+}
+
+pub fn source_label(origin: Option<uuid::Uuid>) -> String {
+    origin.map_or_else(|| "unknown".to_owned(), |id| id.to_string())
 }

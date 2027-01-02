@@ -267,7 +267,8 @@ impl Replica<'_> {
             native_project: &p.native,
             threads: &ids,
         };
-        let view = published::Published::new(&store, scope, &ids, &live);
+        let view =
+            published::Published::new(&store, scope, &ids, &live).with_origins(platform, dir);
         let report = (
             history::open(&view, self.thread, self.snapshot)?,
             p.sync,

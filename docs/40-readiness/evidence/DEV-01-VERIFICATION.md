@@ -94,6 +94,33 @@
 
 ## DEV-01-05 未知来源
 
-[备份准备](../../../crates/macaron-runtime/src/backup/preparation.rs) 将本次设备写入快照 origin，[仓库校验](../../../crates/macaron-runtime/src/repository/mod.rs) 要求其匹配发布设备。[恢复链](../../../crates/macaron-runtime/src/restore/chain.rs) 从 inherited 或所选来源版本建立逐轮定位。[查询投影](../../../crates/macaron-runtime/src/query/search.rs) 的 sources 表示命中版本所在设备。以上字段均不能独立证明原始设备。未找到在原始来源证据缺失时明确显示未知并与中转设备区分的正式路径。未以可选字段解码作为展示证据。
+[需求断言](../../10-requirements/REQ-DEVICE.md#dev-01-05) · [分册状态](../READINESS-DEVICE.md#dev-01-05) · [TEST-03](../READINESS-SELECTION.md#test-03)
 
-[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
+### 验证条件
+
+- 2027-01-02，macOS Local。本分支 `1b41fff323fceb7ce164d2f479e925f080782152` 含 [PR #169 首轮等待返修](https://github.com/thundax-lyp/macaron/pull/169#discussion_r5121790532)，整合 main `57a1c2f18966706be1aa71020ff8ae204a7c63d1` 并修复侧支来源初始化，Debug macaron SHA-256 `d015fba5dfdac8a7d9a7f0e3363d95127f11594288a08879081cb37e35ba4593`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer initial::movement::moved_append_original initial::movement::moved_append_two candidates::independent_sync divergence::publish_sides divergence::exchange_preserves_local_main --ignored`，13 通过、0 失败、0 忽略、207 过滤，退出 0。
+
+### 验证结果
+
+| TEST-03 场景 | 预期 | 实测与独立读回 | 判定 |
+| --- | --- | --- | --- |
+| first_turn_timeout 模型静默 | 短时静默不中断首轮，超出总期限不重发 | 回环模型延迟 17 秒响应。期限 60 秒时取得首轮回执，期限 2 秒时在 15 秒内结束且无回执。两组各观察到一次模型请求 | 符合 |
+| creation_receipt 同连接探测 | 核对真实产生事件和完整内容 | turn/start 响应与同线程 turn/started、turn/completed 轮次 ID 一致。完成通知 1 项，thread/read 为 2 项。重启后读到相同项目、线程、首轮 ID 和完整轮次，至读响应未重放产生通知，线程及轮次无 deviceId | 符合 |
+| restore_chain 直存与两跳转存 | 无证不能标 A 或 B | A 直存，B 续聊后转存，C 恢复。独立核对 B 设备引用和清单 origin.deviceId 为 B，继承轮定位 A。两跳预览和另起进程 thread read 分别显示保存者 A、B，JSON 和人读均标未知 | 符合 |
+| trusted_origin 主动创建 | 无确认或敏感输入不发起首轮 | 缺确认及合成口令输入均失败，前后宿主线程清单相同。显式确认后用标准输入新建，回执设备与 A 私有配置相符 | 符合 |
+| trusted_origin 补证 | 同一 B 快照补证后可标 A | B 恢复 A 会话并新增一轮后另存。C 恢复后独立重开，未导入及篡改设备但沿用原摘要均为 unknown。使用 A 进程输出的独立摘要和回执明确导入，重开 thread read 的 originalSource 和人读均为 A。再次 restore --dry-run 仍为保存者 B、原始来源 A。逐次核对 snapshotId 不变，sources 只有 B | 符合 |
+| trusted_origin 错配与冲突 | 仅摘要自洽不能证明内容，冲突时降级 | B 导入另行确认但内容摘要错误的回执，重开 A 版仍为 unknown。C 已有真回执，再导入该冲突回执失败，同一 B 版回到 unknown | 符合 |
+| trusted_origin 遮盖范围 | 仅后续轮遮盖仍能证明首轮，首轮被遮盖则未知 | 通过[合成模型](../../../crates/macaron/tests/support/official.rs)分别让第二轮输入或首轮回复出现合成风险值。导入各自的真实首轮回执，保存遮盖版，单独授权离线阅读后重开。两版 redacted 均为 true 且不含风险值，前者仍显示 A，后者为 unknown | 符合 |
+
+### 开发检查
+
+整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 13 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。另复跑 [AUT-02-02](AUT-02-VERIFICATION.md#evidence-aut-02-02) 的单条与批量移动续写、分叉时独立同步 3 项，待办归属与独立结果断言均通过。整合 [SYN-04-04](SYN-04-VERIFICATION.md#evidence-syn-04-04) 后首次 check:rust 因 read_side 缺 History.origin 报 E0063。改为授权后按侧支版本与自身内容核验。复跑[侧支发布与交换](../../../crates/macaron/tests/sync/divergence.rs) 2 项通过，独立读取无回执的主版本与两个侧支版本，三者来源均未知。合并后按分册 268 行验证状态复算为已有实测 231、待补证 33（待实现 26、部分实现 7）、通过 3、受阻 1。复跑不替代原有证据与正式验收。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 356 通过、0 失败、234 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对上述 main，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +488/-29、测试 +437/-17。
+
+首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
+
+### 限制与未覆盖范围
+
+独立摘要的真实性由用户经可信渠道核实。测试直接从原设备进程取得，未验证物理渠道。仅明确发起的普通 Local 项目首轮支持导出，[内容核对](../../../crates/macaron-runtime/src/session/origin.rs)只证明会话首轮，不证明后续轮次也由该设备产生。独立包自检不加载私有回执，缺证和冲突均保持未知。未使用真实模型，未验 Web、真实多机、其他平台、远端后端或 DEV-01-02 全部追溯场景，未作正式验收。

@@ -529,7 +529,9 @@ pub fn read_project(
         State::load(platform, dir, Some(sync)).as_ref() == Some(&s)
             && store.read_ref(&name).ok().as_ref() == Some(&head)
     };
-    let view = readable.view(&store, dataset, &threads, &current);
+    let view = readable
+        .view(&store, dataset, &threads, &current)
+        .with_origins(platform, dir);
     let config =
         json!({"dataset":dataset,"target":format!("{}:{}",c["target"],s.epoch),"syncId":sync});
     let report = render(&view, &config, device, s.epoch)?;

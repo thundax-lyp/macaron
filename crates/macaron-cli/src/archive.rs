@@ -159,10 +159,7 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
         if let Some(dataset) = data.get("datasetId") {
             println!(
                 "{}",
-                history::safe(&format!(
-                    "数据集 {} 项目 {} 来源 {}",
-                    dataset, data["projectId"], data["versions"][0]["sources"]
-                ))
+                history::safe(&format!("数据集 {} 项目 {}", dataset, data["projectId"]))
             );
         }
         if let Some(common) = data.get("commonHistory") {
@@ -186,9 +183,11 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
         }
         for version in data["versions"].as_array().unwrap() {
             println!(
-                "会话 {}  快照 {}",
+                "会话 {}  快照 {}  保存设备 {} {}",
                 history::safe(&data["threadId"].to_string()),
-                version["snapshotId"]
+                version["snapshotId"],
+                history::safe(&version["sources"].to_string()),
+                history::origin(version)
             );
             println!(
                 "{}",
@@ -316,6 +315,13 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
     if req.options.contains_key("json") {
         println!("{}", history::safe(&report.to_string()));
     } else {
+        if let Some(device) = report["data"]["savedBy"].as_str() {
+            println!(
+                "保存设备 {} {}",
+                history::safe(device),
+                history::origin(&report["data"])
+            );
+        }
         println!("{}", history::safe(&report["data"].to_string()));
         if let Some(rows) = report["results"].as_array() {
             for row in rows {
