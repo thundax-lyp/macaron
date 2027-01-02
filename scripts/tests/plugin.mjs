@@ -88,6 +88,7 @@ async function installation(kind) {
     const npm = kind === 'npm';
     const base = join(cwd, 'fixture');
     const archive = join(cwd, 'fixture.tgz');
+    const alt = join(cwd, 'other.tgz');
     const file = npm ? 'package/dist/index.js' : 'macaron';
     const version = pkg.version;
     fs.mkdirSync(join(base, 'package/dist'), { recursive: true });
@@ -106,6 +107,8 @@ async function installation(kind) {
         { mode: 0o700 },
     );
     execFileSync('/usr/bin/tar', ['-czf', archive, '-C', base, npm ? 'package' : file]);
+    fs.copyFileSync(join(base, file), join(base, npm ? 'macaron' : 'package/dist/index.js'));
+    execFileSync('/usr/bin/tar', ['-czf', alt, '-C', base, npm ? 'macaron' : 'package']);
     const bytes = fs.readFileSync(archive);
     const hash = createHash('sha256').update(bytes).digest('hex');
     let downloads = 0;
@@ -159,15 +162,22 @@ async function installation(kind) {
         );
     const original = text.split('```bash\n')[1].split('\n```')[0];
     assert.equal(spawnSync('/bin/sh', ['-c', original, 'skill', 'plan'], { cwd, env }).status, 78);
-    const pinned = text
-        .replace("release=''", "release='" + version + "'")
-        .replace("platform=''", "platform='Darwin-arm64'")
-        .replace("package=''", "package='fixture-cli'")
-        .replace(
-            (npm ? 'npm' : 'native') + "_sha=''",
-            (npm ? 'npm' : 'native') + "_sha='" + hash + "'",
-        );
-    fs.writeFileSync(join(market, source, skill), pinned);
+    const otherHash = createHash('sha256').update(fs.readFileSync(alt)).digest('hex');
+    const pins = {
+        release: version,
+        platform: 'Darwin-arm64',
+        package: 'fixture-cli',
+        npm_sha: npm ? hash : otherHash,
+        native_sha: npm ? otherHash : hash,
+    };
+    const manifest = join(root, 'release.json');
+    fs.writeFileSync(manifest, JSON.stringify(pins));
+    const fingerprint = createHash('sha256').update(JSON.stringify(pins)).digest('hex');
+    fs.mkdirSync(join(market, 'plugins'), { recursive: true });
+    execFileSync('pnpm', ['run', 'build:plugin', manifest, fingerprint, join(market, source)]);
+    const pinned = fs.readFileSync(join(market, source, skill), 'utf8');
+    for (const [key, value] of Object.entries(pins))
+        assert.ok(pinned.includes(key + "='" + value + "'"));
     const install = pinned.split('```bash\n')[1].split('\n```')[0];
     const dir = env.HOME + '/.macaron-cli-' + version + '-' + hash;
     const target = join(dir, file);
@@ -269,7 +279,13 @@ async function installation(kind) {
                 '--version --json',
                 ...(kind === 'wrong' ? [] : ['setup --json', '--version --json', 'setup --json']),
             ]);
-            console.log('TEST-01', kind, 'passed');
+            console.log(
+                'TEST-01',
+                kind,
+                'passed',
+                'skill-sha256',
+                createHash('sha256').update(pinned).digest('hex'),
+            );
         },
     };
 }
@@ -375,7 +391,8 @@ async function exercise(bad, fixture) {
 try {
     for (const dir of [bin, env.HOME, env.CODEX_HOME, join(market, '.agents/plugins')])
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.cpSync(source, join(market, source), { recursive: true });
+    if (process.argv[2] !== '--install')
+        fs.cpSync(source, join(market, source), { recursive: true });
     fs.writeFileSync(
         join(market, '.agents/plugins/marketplace.json'),
         JSON.stringify({
