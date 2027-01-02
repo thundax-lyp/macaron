@@ -1505,6 +1505,7 @@ fn init_is_separate_from_data_exchange() {
         from: None,
         channel: "cli",
         binding: None,
+        run_id: None,
         recover_thread: None,
     };
     let platform = macaron_adapters::PLATFORM;
@@ -1904,6 +1905,36 @@ fn plugin_task(revoke: bool) {
             assert!(r.is_null());
             return Value::Null;
         }
+        if !matches!(account, "current" | "mismatch") {
+            assert_eq!(r["outcome"], "unknown", "{r}");
+            assert_eq!(r["message"], "结果无法确认，请核实本次任务。");
+            assert_eq!(
+                r["cliExit"],
+                i32::from(matches!(account, "contradiction" | "stale" | "misdirected"))
+            );
+            let after = status();
+            let last = &after["lastResult"];
+            assert_eq!(after["dataset"], initial["dataset"]);
+            assert_eq!(after["device"], initial["device"]);
+            assert_eq!(last["operation"], "sync");
+            assert_eq!(last["success"], true);
+            assert_eq!(last["run"]["project"], local);
+            assert_eq!(last["run"]["sources"], json!([device]));
+            assert!(after["lastSyncAt"].is_string());
+            if matches!(account, "overlap" | "stale" | "misdirected") {
+                assert_eq!(r["receipt"], "unverified");
+                assert!(r["lastSyncAt"].is_null());
+                assert_ne!(last["run"]["id"], r["runId"]);
+                if account == "overlap" {
+                    assert_eq!(last["run"]["id"], result["other"]);
+                }
+            } else {
+                assert_eq!(r["receipt"], "recorded");
+                assert_eq!(last["run"]["id"], r["runId"]);
+                assert_eq!(after["lastSyncAt"], r["lastSyncAt"]);
+            }
+            return after;
+        }
         assert_eq!(r["schemaVersion"], 1);
         assert_eq!(r["success"], code == 0);
         r.clone()
@@ -1914,13 +1945,35 @@ fn plugin_task(revoke: bool) {
     let state = macaron_state(config(&b), false);
     run(78, "mismatch");
     assert!(state == macaron_state(config(&b), false));
-    let reused = &run(0, "current")["data"];
+    if !revoke {
+        let mut prior = initial.clone();
+        for fault in [
+            "drop",
+            "broken",
+            "contradiction",
+            "reverse",
+            "schema",
+            "wrong",
+            "overlap",
+        ] {
+            let after = run(1, fault);
+            assert_ne!(
+                after["lastResult"]["run"]["id"],
+                prior["lastResult"]["run"]["id"]
+            );
+            assert_ne!(after["lastSyncAt"], prior["lastSyncAt"]);
+            prior = after;
+        }
+    }
+    let success = run(0, "current");
+    let reused = &success["data"];
     assert_eq!(reused["projectId"], local);
     assert_eq!(reused["published"], false);
     assert_eq!(reused["changed"], false);
     assert_eq!(reused["sourceDeviceIds"], json!([device]));
     assert_eq!(reused["snapshotId"], tip["snapshot"]);
     let reopened = status();
+    assert_eq!(reopened["lastResult"]["run"], success["run"]);
     assert_eq!(reopened["lastResult"]["success"], true);
     assert!(reopened["lastSyncAt"].is_string());
     assert_ne!(reopened["lastSyncAt"], initial["lastSyncAt"]);
@@ -1944,6 +1997,11 @@ fn plugin_task(revoke: bool) {
     let mut host = b.start();
     scope::add(&mut host, 10, &b.root, &project);
     drop(host);
+    for fault in ["stale", "misdirected"] {
+        let stale = run(1, fault);
+        assert_eq!(stale["lastResult"], reopened["lastResult"]);
+        assert_eq!(stale["lastSyncAt"], reopened["lastSyncAt"]);
+    }
     let pending = &run(1, "current")["data"];
     assert_eq!(pending["sourceDeviceIds"], json!([device]));
     assert_eq!(pending["published"], false);

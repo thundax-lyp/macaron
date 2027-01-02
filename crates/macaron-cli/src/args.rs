@@ -12,7 +12,7 @@ const TREE: &[Leaf] = &[
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates continuation project thread source snapshot replica from map include-archived dry-run confirm"),
     ("init", "", "project from dry-run confirm"),
-    ("sync", "", "project from dry-run confirm recover-thread"),
+    ("sync", "", "project from dry-run confirm recover-thread run-id"),
     ("status", "", "offline limit cursor"),
     ("diff", "", "project from limit cursor"),
     ("verify", "", "source snapshot project thread"),
@@ -112,6 +112,12 @@ fn value_ok(command: &str, key: &str, value: &str) -> bool {
         }
         "offline-read" => matches!(value, "grant" | "revoke"),
         "recover-thread" => uuid(value),
+        "run-id" => {
+            uuid(value)
+                && value.as_bytes()[14] == b'4'
+                && matches!(value.as_bytes()[19], b'8' | b'9' | b'a' | b'b')
+                && value == value.to_ascii_lowercase()
+        }
         "confirm" => pair(value).is_some(),
         k if k.ends_with("-device") => uuid(value),
         _ => true,
@@ -125,6 +131,18 @@ fn fixed_read(command: &str) -> bool {
 fn consistent(req: &Request<'_>) -> bool {
     let opts = &req.options;
     let has = |k: &str| opts.contains_key(k);
+    if has("run-id")
+        && (!has("non-interactive")
+            || !has("json")
+            || has("dry-run")
+            || has("recover-thread")
+            || opts.get("project").is_none_or(|p| {
+                p.len() != 1 || p[0].len() != 64 || !p[0].bytes().all(|c| c.is_ascii_hexdigit())
+            })
+            || opts.get("from").is_none_or(|v| v.len() != 1 || !uuid(v[0])))
+    {
+        return false;
+    }
     let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
     if req.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
         return false;

@@ -10,9 +10,9 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、官方 Codex 0.180.0。需求与主线基线 `4fe4a165cef20c7f111f71fa7cb24778d7173dcb`，被测 crates 树 `f9370dac2783fec80ad12a70a48b42ab96004363`。生产 +319/−48，测试 +260/−1。生产超出原估算 39 行，用于核对交接后的逻辑身份与原生轮次偏移。
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、官方 Codex 0.180.0。需求与主线基线 `1c870a914e0c8eefc6bbf2b7ea5370800dc01140`，被测 crates 树 `fcce2f6e0b00d7996bb9127c88872ef8d5316c6d`。生产 +319/−48，测试 +260/−1。生产超出原估算 39 行，用于核对交接后的逻辑身份与原生轮次偏移。
 - 每台合成设备使用独立 HOME、CODEX_HOME 与项目，明文 Local 临时库，回环动态端口。使用 Debug CLI 和真实 App Server RPC。两个写入实例分别在回环模型收到请求后等待测试释放。第三个实例独立读回。调用者由合成 CODEX_THREAD_ID 标识，产品对所有会话按相同的轮次状态判定，不依赖该变量授权或筛选。
-- 设置 LA03_CODEX 指向上述官方二进制、临时 CODEX_HOME 和 RUST_TEST_THREADS=1。在 crates 运行 `cargo test --locked -p macaron --test projects -- --include-ignored --exact initial::stable_save initial::busy_apply initial::unattended_access initial::unattended_plugin initial::unattended_plugin_revoked restart::restart`。最终 6 通过，0 失败，230 过滤，退出 0。含宿主插件暂缓及撤权、存储访问限制、重启和独占保护回归。
+- 设置 LA03_CODEX 指向上述官方二进制、临时 CODEX_HOME 和 RUST_TEST_THREADS=1。在 crates 运行 `cargo test --locked -p macaron --test projects -- --include-ignored --exact initial::stable_save initial::busy_apply initial::unattended_access initial::unattended_plugin initial::unattended_plugin_revoked restart::restart`。最终 6 通过，0 失败，230 过滤，退出 0。含主线 #177 的宿主通知核验、插件暂缓及撤权、存储访问限制、重启和独占保护回归。
 - 根目录运行 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 和 `pnpm check:repo`。Rust 检查、构建和测试退出 0。默认回归 361 通过、0 失败、249 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测及六个 Doc-tests 为零测试。首次仓库检查因表内场景号重复失败，合并编号后通过。无 TypeScript 变更。
 
 ### 验证结果
