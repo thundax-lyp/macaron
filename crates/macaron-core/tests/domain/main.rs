@@ -5,6 +5,7 @@ mod snapshot {
     mod versions;
 }
 mod sync {
+    mod coordination;
     mod fields;
     mod lineage;
 }
