@@ -6,6 +6,18 @@
 
 ## ENT-01-01 调用产品
 
+<a id="entry-host"></a>
+
+### 已装程序调用 2027-01-02
+
+[TEST-01](../READINESS-ENTRY.md#test-01) 与 [TEST-38](../READINESS-RELIABILITY.md#test-38) 共用条件。macOS arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。基线 `84228eaa6db5248fafcefc5544004bbf1bd214fd` 加本轮插件和测试，文档前 Git 树 `5c11fa674de220af979889f813b923c71f57be70`，Debug macaron SHA-256 `15cef67cefc1523bd08f8419d66a0bed4320d4a6da232a2ff1a8c38adbd34309`。独立 HOME、CODEX_HOME、临时项目、随机回环端口，不启动 App、Web 或独立 Sync App Server。
+
+根目录执行 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 和 `pnpm check:repo`。均退出 0。Rust 默认 358 通过、0 失败、242 忽略，publication::reopen 子进程不重复计数。macaron 与 macaron_web_server 单元目标及六个文档目标零测试。提交前自动补跑 access::search_crosses_100_once_per_page_and_rechecks_grant，1 通过。其余忽略项未补跑。未改动 TypeScript。
+
+- [宿主专项](../../../scripts/tests/plugin.mjs) 在根目录运行 `ENT_HOST=<官方原生绝对路径> node scripts/tests/plugin.mjs`。本地市场安装插件，显式调用 `$session-sync:session-sync`，首个模型输入含完整调用块。预期与实测一致，中文含空格目录的同一跟踪入口依次收到 `--version --json` 和 `setup --json`，转发到上述原生产物，版本 0.1.0-dev，退出 0、success=true、configured=false。两个场景均通过，退出 0。首次验证短名称未加载 Skill，HOME 在沙箱写入范围外，修正为限定名称和项目内私有 HOME 后重跑通过。
+- [默认回归](../../../crates/macaron/tests/archive/plugin.rs) 在 crates 执行 `cargo test --locked -p macaron --test archive plugin::`。占位版无执行块，先失败 1 项，接入后 1 通过、0 失败。PATH 和明确指定兼容路径均实际调用 doctor，按契约返回 schemaVersion 1、success=false、退出 1，未掩盖静态检查的未知项。
+- 两项开发验证通过，正式验收未判定。回环模型按固定命令驱动，不证明真实模型选参、登录或历史授权链。未补装 CLI，未验远端市场、无 jq 适配、Linux 或 Windows。Linux 预期同 macOS，需系统 jq 与隔离原生宿主。
+
 ### K10 补录 2026-12-24
 
 #### 版本与验证条件
@@ -143,5 +155,11 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 <a id="evidence-ent-01-04"></a>
 
 ## ENT-01-04 隔离不兼容入口
+
+<a id="entry-isolation"></a>
+
+### 入口独立选版 2027-01-02
+
+TEST-38 使用[同版宿主及默认回归](#entry-host)。将同一路径切换为 schemaVersion 2，预期只探测一次。实际跟踪仅有 `--version --json`，退出 78，没有 setup。另用默认回归构造 Local 合成会话 a，备份后移除合成来源，原生 CLI 按回执快照执行 `thread read a --snapshot ID --json` 留作对照。PATH 首项依次返回协议 2、无效 JSON，后方保留兼容程序。两次均退出 78，仅一次探测，无后续命令。每次拒绝后独立启动兼容原生 CLI 读回同一记录，完整 JSON 与初读相等。显式改选兼容路径后探测及诊断恢复，不再调用错误程序。历史未传给模型。本层通过，正式验收及限制同上。
 
 见[程序复用与不兼容隔离样本](#k11-主线复验-2026-12-24)。

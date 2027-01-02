@@ -14,10 +14,10 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="ent-01-01"></a>[ENT-01-01](../10-requirements/REQ-ENTRY.md#ent-01-01) 调用产品 | 正常 | 部分实现 | 已有实测 | 入口 | [启动器可探测程序，Plugin 尚不调用](../../packages/macaron/src/launcher.ts) | [TEST-01](#test-01) | [调用产品](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-01) | — |
+| <a id="ent-01-01"></a>[ENT-01-01](../10-requirements/REQ-ENTRY.md#ent-01-01) 调用产品 | 正常 | 已实现 | 已有实测 | 入口 | [Skill 逐次探测后按原路径调用 CLI](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-01](#test-01) | [调用产品](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-01) | — |
 | <a id="ent-01-02"></a>[ENT-01-02](../10-requirements/REQ-ENTRY.md#ent-01-02) 补装程序 | 正常 | 部分实现 | 已有实测 | 入口 | [有安装与复检适配，未接通真实 Plugin](../../scripts/build/install.mjs) | [TEST-01](#test-01) | [补装程序](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-02) | — |
 | <a id="ent-01-03"></a>[ENT-01-03](../10-requirements/REQ-ENTRY.md#ent-01-03) 拒绝安装 | 异常 | 部分实现 | 已有实测 | 入口 | [安装授权由适配器处理，缺正式宿主取消路径](../../scripts/build/install.mjs) | [TEST-01](#test-01) | [拒绝安装](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-03) | — |
-| <a id="ent-01-04"></a>[ENT-01-04](../10-requirements/REQ-ENTRY.md#ent-01-04) 隔离不兼容入口 | 异常 | 部分实现 | 已有实测 | 入口 | [仅校验本入口程序，缺多入口隔离联验](../../packages/macaron/src/launcher.ts) | [TEST-38](READINESS-RELIABILITY.md#test-38) | [隔离不兼容入口](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-04) | — |
+| <a id="ent-01-04"></a>[ENT-01-04](../10-requirements/REQ-ENTRY.md#ent-01-04) 隔离不兼容入口 | 异常 | 已实现 | 已有实测 | 入口 | [不兼容时停止当前调用，其他入口独立选版](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-38](READINESS-RELIABILITY.md#test-38) | [隔离不兼容入口](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-04) | — |
 
 ## ENT-02
 
