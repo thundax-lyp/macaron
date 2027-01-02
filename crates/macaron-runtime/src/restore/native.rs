@@ -31,6 +31,30 @@ fn parse_restore_answers(
 }
 
 impl Restore<'_> {
+    pub fn continuation<T: Native>(
+        &self,
+        platform: Platform,
+        include: bool,
+        target: &str,
+        turn: &str,
+        connect: impl FnMut() -> Option<T>,
+    ) -> Option<Value> {
+        let dir = self.home.join(".macaron");
+        let _home = (platform.files.lock)(self.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        if self.from_default && configured_root(platform, self.home)? != self.replica.root {
+            return None;
+        }
+        self.native(
+            platform,
+            &dir,
+            &[],
+            (true, include),
+            connect,
+            NativeMode::Status(target, turn),
+        )
+    }
+
     pub(super) fn native<T: Native>(
         &self,
         platform: Platform,
@@ -55,7 +79,7 @@ impl Restore<'_> {
             NativeMode::ProjectPreview(..) => return None,
             NativeMode::Recover(Some(plan), _) if answers.is_empty() => (plan, None, None),
             NativeMode::Recover(Some(_), _) => return None,
-            NativeMode::Single(_) | NativeMode::Recover(None, _) => {
+            NativeMode::Status(..) | NativeMode::Single(_) | NativeMode::Recover(None, _) => {
                 owned = self.plan(platform, dir, include)?;
                 (&owned, None, None)
             }
@@ -129,7 +153,12 @@ impl Restore<'_> {
             )),
             None => None,
         };
-        let branch = if let NativeMode::Recover(_, version) = mode {
+        let branch = if matches!(mode, NativeMode::Status(..)) {
+            if fresh {
+                return Some(frozen());
+            }
+            None
+        } else if let NativeMode::Recover(_, version) = mode {
             if p.proof.version != *version
                 || !fresh
                 || !route.peer.is_null()
@@ -234,6 +263,46 @@ impl Restore<'_> {
             false
         };
         data["readGranted"] = json!(granted);
+        if let NativeMode::Status(target, turn) = mode {
+            if legacy
+                || !granted
+                || intent["cross"] != cross
+                || intent["turnHashes"] != p.hashes
+                || target == self.replica.thread
+                || Uuid::parse_str(target).is_err()
+                || turn.is_empty()
+                || (platform.files.read_setup)(&created).ok()? != json!(target)
+                || (platform.files.read_setup)(&receipt).ok()? != json!([intent, target])
+            {
+                return Some(frozen());
+            }
+            let id = NativeThreadId(target.into());
+            let link = recovery::Link::for_intent(&id, intent["key"].as_str()?, &intent);
+            if (platform.files.read_setup)(&handed).ok()? != json!(link.payload) {
+                return Some(frozen());
+            }
+            let observed = connect().and_then(|client| {
+                link.inspect(&client).ok()?.then_some(())?;
+                let read = client.read(&id).ok()?;
+                let t = &read["thread"];
+                recovery::same_target(t, &id, &p.project, &p.cwd, false).then_some(())?;
+                continuation_status(&t["turns"], turn)
+            });
+            current()?;
+            let mut result = json!({"success":false,"data":{"archiveVerified":true,"prepared":true,"targetThreadId":target,"turnId":turn,"contextVerified":null,"continuation":observed.unwrap_or("unknown")}});
+            match observed {
+                Some("rejected") => {
+                    result["data"]["reason"] = json!("contextWindowExceeded");
+                    result["error"]=json!("续聊失败，模型拒绝了超出窗口的上下文。归档已核实并保留，请排除原因后手动重试。");
+                }
+                Some("completed") => result["success"] = json!(true),
+                _ => {
+                    result["error"] =
+                        json!("续聊结果未知，归档已核实并保留。请核对目标和提问轮次。")
+                }
+            }
+            return Some(result);
+        }
         let independent = matches!(mode, NativeMode::ProjectPreview(_, _, _, true))
             || matches!(mode,NativeMode::ProjectWrite(_,_,Some(g)) if g.thread.is_some());
         let token = digest(json!([
@@ -722,4 +791,62 @@ impl Restore<'_> {
         data["discovery"] = json!("readById");
         Some(json!({"success":true,"data":data}))
     }
+}
+
+// Handoff requires an empty native turn list. Injected context has no visible turns.
+fn continuation_status(turns: &Value, id: &str) -> Option<&'static str> {
+    let mut matching = turns.as_array()?.iter().filter(|t| t["id"] == id);
+    let t = matching.next()?;
+    if matching.next().is_some()
+        || !t["items"]
+            .as_array()?
+            .iter()
+            .any(|i| i["type"] == "userMessage")
+    {
+        return None;
+    }
+    match t["status"].as_str()? {
+        "failed" if t["error"]["codexErrorInfo"] == "contextWindowExceeded" => Some("rejected"),
+        "completed"
+            if t["error"].is_null()
+                && t["items"].as_array()?.iter().any(|i| {
+                    i["type"] == "agentMessage"
+                        && i["text"].as_str().is_some_and(|v| !v.trim().is_empty())
+                }) =>
+        {
+            Some("completed")
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn continuation_requires_unique_user_turn_and_structured_result() {
+    let failed = json!({"id":"requested","items":[{"type":"userMessage"}],"status":"failed","error":{"codexErrorInfo":"contextWindowExceeded"}});
+    let classify = |turn: Value| continuation_status(&json!([turn]), "requested");
+    assert_eq!(classify(failed.clone()), Some("rejected"));
+    assert_eq!(
+        continuation_status(&json!([failed, failed]), "requested"),
+        None
+    );
+    for (key, value) in [
+        ("error", json!({"message":"contextWindowExceeded"})),
+        ("error", json!({"codexErrorInfo":"other"})),
+        ("error", Value::Null),
+        ("status", json!("inProgress")),
+        ("status", json!("completed")),
+        ("id", json!("other")),
+        ("items", json!([{"type":"agentMessage","text":"rejected"}])),
+    ] {
+        let mut uncertain = failed.clone();
+        uncertain[key] = value;
+        assert_eq!(classify(uncertain), None);
+    }
+    let mut done = failed;
+    done["status"] = json!("completed");
+    done["error"] = Value::Null;
+    assert_eq!(classify(done.clone()), None);
+    done["items"] =
+        json!([{"type":"userMessage"},{"type":"agentMessage","text":"contextWindowExceeded"}]);
+    assert_eq!(classify(done), Some("completed"));
 }

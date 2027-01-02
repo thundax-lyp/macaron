@@ -153,7 +153,7 @@ pub(super) fn incremental(case: &str) {
         );
         assert_eq!(resumed["thread"]["id"], *id);
         turn(&mut s, 3, id, msg);
-        if msg == "HISTORY_PROBE" {
+        if matches!(msg, "HISTORY_PROBE" | "RETURN_PROBE") {
             let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
             let users = request["input"]
                 .as_array()
@@ -161,9 +161,15 @@ pub(super) fn incremental(case: &str) {
                 .iter()
                 .filter(|m| m["role"] == "user")
                 .filter_map(|m| m["content"][0]["text"].as_str())
-                .filter(|s| matches!(*s, "SCOPE_TEST" | "TITLE_MORE" | "HISTORY_PROBE"))
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "SCOPE_TEST" | "TITLE_MORE" | "HISTORY_PROBE" | "RETURN_PROBE"
+                    )
+                })
                 .collect::<Vec<_>>();
-            assert_eq!(users, ["SCOPE_TEST", "TITLE_MORE", "HISTORY_PROBE"]);
+            let expected = ["SCOPE_TEST", "TITLE_MORE", "HISTORY_PROBE", "RETURN_PROBE"];
+            assert_eq!(users, expected[..if msg == "RETURN_PROBE" { 4 } else { 3 }]);
         }
         if case == "roundtrip" && matches!(msg, "A_TWO" | "B_PROBE") {
             let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
@@ -540,6 +546,51 @@ pub(super) fn incremental(case: &str) {
                     &successor,
                     "HISTORY_PROBE",
                 );
+                rename_title(src, &successor, "THIRD");
+                let reply = |q: &Value, v: &str| {
+                    src.run(&[&sc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+                };
+                let approval = reply(&src.run(sc, 1), "titleHistory");
+                let result = reply(&approval, "original");
+                assert_eq!(
+                    result["data"]["reason"], "titlePending",
+                    "{:?}",
+                    result["error"]
+                );
+                let sent = common_rows(src);
+                assert_eq!(sent[0].2["title"], prior[0].2["title"]);
+                assert_eq!(sent[0].2["handoff"][1], successor);
+                assert_eq!(sent[0].2["deferred_titles"], json!([sid]));
+                let saved = files(&a.store);
+                reply(&approval, "original");
+                assert!(sent == common_rows(src) && saved == files(&a.store));
+                let q = src.run(sc, 1);
+                let options = q["confirmations"][0]["options"].as_array().unwrap();
+                assert!(text(&options[0]["label"]).contains(text(sid)));
+                assert!(text(&options[2]["label"]).contains(text(&successor)));
+                assert_eq!(reply(&q, "defer")["data"]["reason"], "titleDeferred");
+                let returned = receive(dst, dc);
+                let fresh = targets();
+                for _ in 0..2 {
+                    dst.run(dc, 1);
+                    assert!(
+                        fresh == targets()
+                            && sent == common_rows(src)
+                            && advanced == common_rows(dst)
+                    );
+                    assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+                    assert_eq!(read_title_thread(src, &successor)["name"], "THIRD");
+                    assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
+                }
+                append(dst, project, &returned, "RETURN_PROBE");
+                assert_eq!(
+                    reply(&src.run(sc, 1), "titleLocal")["data"]["reason"],
+                    "titleVerified"
+                );
+                assert_eq!(read_title_thread(src, &successor)["name"], "NEW_TITLE");
+                assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+                assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
+                assert_eq!(common_rows(src)[0].2["deferred_titles"], json!([]));
                 return;
             }
             let stale = dst.run(dc, 1);

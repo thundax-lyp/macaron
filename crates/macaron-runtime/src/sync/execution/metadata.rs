@@ -11,6 +11,7 @@ enum Edit<'a> {
     Title(String, TitleUpdate),
 }
 pub(super) struct Update<'a, 's> {
+    pub prior_names: BTreeMap<String, Option<String>>,
     pub platform: Platform,
     pub check: &'a mut Check<'s>,
     pub dir: &'a Path,
@@ -89,11 +90,17 @@ impl Update<'_, '_> {
         let mut titles = BTreeMap::new();
         // Increment planning has already verified the original event prefix.
         let extension = check.batch.increments().iter().any(|(id, p)| {
-            !p.reception.receives()
-                && self
-                    .data
-                    .thread(id)
-                    .is_some_and(|h| h.turns.len() > p.previous.len())
+            let prefix = if p.reception.receives() {
+                p.reception
+                    .consumed()
+                    .map(|x| x.1)
+                    .or_else(|| Some(check.peer.as_ref()?.1.turns(id)?.len()))
+            } else {
+                Some(p.previous.len())
+            };
+            self.data
+                .thread(id)
+                .is_some_and(|h| prefix.is_some_and(|n| h.turns.len() > n))
         });
         for (id, plan) in check.batch.increments() {
             let (version, peer) = check.peer.as_ref()?;
@@ -128,10 +135,13 @@ impl Update<'_, '_> {
                 continue;
             }
             let uncertain = matches!(result, Err(TitleError::Evidence));
-            let automatic = result.ok().and_then(|(name, state)| {
-                plan.rename(source, target, || Some(current.clone()), name, state)
-                    .map(|update| (name, update))
-            });
+            let automatic = result
+                .ok()
+                .filter(|_| plan.row.deferred_titles().is_empty())
+                .and_then(|(name, state)| {
+                    plan.rename(source, target, || Some(current.clone()), name, state)
+                        .map(|update| (name, update))
+                });
             let edit = match automatic {
                 Some((_, TitleUpdate::Unchanged(state))) => {
                     titles.insert(id.clone(), state);
@@ -169,7 +179,7 @@ impl Update<'_, '_> {
                         target,
                         reason,
                         [active, incoming, &current],
-                        extension && !handoff && current == *active,
+                        extension && (handoff || current == *active),
                         pending.is_empty(),
                     )? {
                         Decision::Name(name) => name,
@@ -233,6 +243,7 @@ impl Update<'_, '_> {
                 version,
                 plan,
                 &values,
+                &self.prior_names,
                 observed(self.data)?,
                 &self.data.metadata,
                 self.published.as_ref().map(|p| &p.0),
@@ -243,16 +254,26 @@ impl Update<'_, '_> {
         .map(|b| format!("{b:02x}"))
         .concat();
         let mut options = vec![];
-        let candidates = [
-            ("titleLocal", "原活动会话", plan.row.active()),
-            ("titleRemote", "来源会话", id),
-            ("titleTarget", "后继会话", target),
+        let [active, remote, current] = values;
+        let mut candidates = Vec::new();
+        for prior in plan.row.deferred_titles() {
+            candidates.push((prior.as_str(), self.prior_names.get(prior)?));
+        }
+        if candidates.is_empty() || plan.reception.receives() {
+            candidates.push((plan.row.active(), active));
+        }
+        let (first_id, first_name) = candidates.remove(0);
+        let mut choices = vec![
+            ("titleLocal".to_owned(), "原活动会话", first_id, first_name),
+            ("titleRemote".to_owned(), "来源会话", id, remote),
         ];
-        for ((value, label, thread), name) in candidates
-            .into_iter()
-            .zip(values)
-            .take(if plan.reception.receives() { 3 } else { 2 })
-        {
+        if first_id != target {
+            choices.push(("titleTarget".to_owned(), "后继会话", target, current));
+        }
+        for (prior, name) in candidates {
+            choices.push((format!("titlePrior-{prior}"), "先前后继会话", prior, name));
+        }
+        for (value, label, thread, name) in choices {
             let Some(name) = name.as_ref().filter(|s| !s.trim().is_empty()) else {
                 continue;
             };
@@ -263,7 +284,7 @@ impl Update<'_, '_> {
                 String::new()
             };
             options.push(json!({"value":value,"label":format!("{label} {thread}{suffix}")}));
-            if self.answers == [(token.as_str(), value)] {
+            if self.answers == [(token.as_str(), value.as_str())] {
                 return Some(Decision::Name(name.clone()));
             }
         }

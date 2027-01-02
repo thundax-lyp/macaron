@@ -75,6 +75,7 @@ pub struct Baseline {
     offset: usize,
     title: TitleState,
     receipt: Option<TitleReceipt>,
+    deferred_titles: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -207,6 +208,7 @@ impl Baseline {
             offset: 0,
             title: TitleState::confirmed(name),
             receipt: None,
+            deferred_titles: Vec::new(),
         }
     }
     pub fn project(&self) -> &str {
@@ -261,6 +263,9 @@ impl Baseline {
     pub fn archive(&self) -> Option<&ArchiveState> {
         self.archive.as_ref()
     }
+    pub fn deferred_titles(&self) -> &[String] {
+        &self.deferred_titles
+    }
     pub fn title(&self) -> &TitleState {
         &self.title
     }
@@ -292,6 +297,10 @@ impl Baseline {
                 .archive
                 .as_ref()
                 .is_none_or(|a| a.fits(&self.publication))
+            && self
+                .deferred_titles
+                .iter()
+                .all(|id| self.retired.contains_key(id))
             && self.title.fits(&self.publication)
             && self.receipt.as_ref().is_none_or(|r| {
                 r.source.dataset == self.publication.dataset && !r.target.is_empty()
@@ -345,6 +354,7 @@ impl Baseline {
                 if title.fits(&self.publication)
                     && (title.pending.is_some() || title.key == key) =>
             {
+                self.deferred_titles.clear();
                 self.title = title
             }
             TitleUpdate::Reviewed(source, target, _, review)
@@ -495,10 +505,16 @@ impl Baseline {
             return None;
         }
         old.publication.span(&self.publication, versions)?;
+        if title.is_none() {
+            self.deferred_titles = std::mem::take(&mut old.deferred_titles);
+        }
         if let Some((reception, stamp)) = plan {
             if reception.receives() {
                 if stamp.is_empty() || target? == old.active() {
                     return None;
+                }
+                if title.is_none() && !reception.repairing() {
+                    self.deferred_titles.push(old.active().into());
                 }
                 old.retired.insert(old.active().into(), stamp.into());
             } else {

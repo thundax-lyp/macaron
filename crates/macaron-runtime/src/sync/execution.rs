@@ -359,6 +359,25 @@ impl<'a> Sync<'a> {
         if receiving && check.mapping()?.is_none() {
             return Some(pause("mappingRequired"));
         }
+        // Projection removes retired targets. Keep only names checked against
+        // the original stamp; project() checks the same targets again at write.
+        let mut prior_names = BTreeMap::new();
+        for plan in check.batch.increments().values() {
+            for id in plan.row.deferred_titles() {
+                let hidden;
+                let h = if let Some(h) = data.thread(id) {
+                    h
+                } else {
+                    hidden = client
+                        .history(b["nativeProject"].as_str()?, id, false, None, None)
+                        .ok()?
+                        .active_target(id, false)?;
+                    &hidden
+                };
+                crate::session::check_stamp(h, plan.row.retired().get(id)?)?;
+                prior_names.insert(id.clone(), thread_info(h).ok()?.name);
+            }
+        }
         let Some(links) = check.project(platform, &dir, &client, &mut data) else {
             return Some(pause("dependencyReview"));
         };
@@ -418,6 +437,7 @@ impl<'a> Sync<'a> {
             return Some(pause("archiveUnknown"));
         };
         let update = metadata::Update {
+            prior_names,
             platform,
             check: &mut check,
             dir: &dir,

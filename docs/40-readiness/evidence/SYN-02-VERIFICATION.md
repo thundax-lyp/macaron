@@ -420,3 +420,11 @@ e75c1a7 静态自审发现指定缺项 X 仍可能询问修改 Y。返修沿用�
 | sync_title_evidence | 身份不符拒写，只有共同采纳依据缺失时允许重新裁决 | 仅对合成 Macaron 基线注入故障。先将待采纳设备换成其他 UUID，titleUnknown 无选项，基线及本机标题不变。再用真实来源设备和不存在的合成快照，titleEvidenceRequired 包含待办和会话。暂缓及旧答复均不改名或推进基线。刷新后选择来源，titleVerified，独立重开双方标题一致、本机历史不变，仅 title 记录变化 |
 
 在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，18 通过、0 失败、208 过滤，含首轮 15 项和新增 3 项。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 均通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 357 通过、0 失败、240 忽略，提交前检索专项 1 通过。零测试目标仍为主程序与 Web Server 单元目标和六个库文档目标。本任务相对整合基线新增生产 292 行、测试 267 行。未触及 TS。开发已实现，验证已有实测，正式验收未判定，平台与原生竞态限制同上轮。
+
+### 2027-01-02 TEST-25 后继先续聊再回传
+
+复审发现 `532f4dc5b20ff958bb47f159ced96548d9c702dc` 在第一次交接后的探针处停止取证，且尚未发布的后继目标无法在标题待决时回传新轮次。整合 main `84b3a3550d918ddbaa857b763bf3501f927f897f`，按上轮环境复验 crates 树 `64391ace620deca322802254409430b65db54750`。
+
+扩展 [sync_title_conflict_history 两个方向](../../../crates/macaron/tests/sync/initial/incremental.rs)。接收后先在后继追加探针并改成第三个名称，再选择 titleHistory、单独确认 original。预期只推进历史并保留三方候选。实际退出 1、titlePending，交接指向后继，标题依据不变，待决记录保留原活动 ID。重复答复不改变存储或共同记录。重新询问仍有原活动和后继选项，暂缓后对端接收并重试两次，原生目标、创建回执与双方记录未变。逐个重开原活动、后继及对端，三个名称各自保留。回程目标的环回模型请求按序读到共同前缀、首次追加、后继追加和回程探针各一次。刷新确认并选原活动，titleVerified 后仅后继采用原名称，原活动及对端未改，待决 ID 清除。
+
+在 crates/ 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored initial::sync_title_`，18 通过、0 失败、208 过滤。根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 通过。`RUST_TEST_THREADS=1 pnpm run test:rust` 常规 358 通过、0 失败、240 忽略，提交前检索专项 1 通过。零测试为 macaron 主程序、macaron-web-server 库单元目标及六个库文档目标。相对本轮 main 新增生产 349 行、测试 318 行。未触及 TS。开发已实现，验证已有实测，正式验收未判定。未执行双机、Linux、Windows、非 Local 和全部忽略项，原生改名最后复核与写入间仍有竞态。

@@ -128,6 +128,7 @@ pub(crate) trait ReceiveGuard {
     fn before_receive(&self, platform: Platform, dir: &Path, id: &str) -> Option<&Increment>;
 }
 enum NativeMode<'a> {
+    Status(&'a str, &'a str),
     Single(&'a std::cell::Cell<bool>),
 
     ProjectPreview(
