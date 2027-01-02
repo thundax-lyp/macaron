@@ -214,7 +214,7 @@ fn rejects_occupied_locked_and_inaccessible() {
         lock.try_lock().unwrap();
         lock
     };
-    s.preview("target", 1);
+    assert!(s.preview("target", 1).get("data").is_none());
     drop(lock);
     for bits in [0o300, 0o500, 0o755] {
         mode(&target, bits);

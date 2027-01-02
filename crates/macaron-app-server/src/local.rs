@@ -270,6 +270,33 @@ impl Local {
             }
             return Err(INVALID);
         }
+        // Competing proposals, confirmations and cancellations must not consume
+        // either the connection ticket or the saved binding proposal.
+        let binding = match &call {
+            Call::Bind { .. } => true,
+            Call::Decide { confirmation, .. } => ctx.pending.as_ref().is_some_and(|p| {
+                matches!(p.plan, Plan::Bind(..))
+                    && p.ticket == *confirmation
+                    && p.issued.elapsed() < ttl
+            }),
+            _ => false,
+        };
+        let _task = if binding {
+            match setup::writer::acquire(self.host.platform, &self.home, &self.source) {
+                Ok(guards) => Some(guards),
+                Err(e) => {
+                    if macaron_runtime::restore::configured_root(self.host.platform, &self.home)
+                        .as_deref()
+                        != Some(&self.target)
+                    {
+                        return Err(INVALID);
+                    }
+                    return Ok(crate::in_process::writer_result(e));
+                }
+            }
+        } else {
+            None
+        };
         let plan = match call {
             Call::Initialize { .. } | Call::Status { .. } => return Err(INVALID),
             Call::Doctor { probe } => {

@@ -10,10 +10,10 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求及正式 CLI 基线 f08af448c8c5deb42617e7497565fb9f8245054b。[Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md#unattended-sync)、[宿主驱动](../../../scripts/tests/plugin.mjs)、[用例](../../../crates/macaron/tests/sync/initial.rs) 的 Git blob 依次为 b20b773e15294b04742cfa4f5695963f006343b8、8450e83c0b05afadbd932316c962114cfbfbe4c9、e464847a7cdf5397c6558dc93da3955a0a3cb4fd。生产新增 47 行，测试新增 161 行、删除 16 行。
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求及正式 CLI 基线 ff1cf59b8fd9afb60d7fc9dc73d79b564d0bed76（整合 #175 写任务锁）。[Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md#unattended-sync)、[宿主驱动](../../../scripts/tests/plugin.mjs)、[用例](../../../crates/macaron/tests/sync/initial.rs) 的 Git blob 依次为 b20b773e15294b04742cfa4f5695963f006343b8、8450e83c0b05afadbd932316c962114cfbfbe4c9、e464847a7cdf5397c6558dc93da3955a0a3cb4fd。生产新增 47 行，测试新增 161 行、删除 16 行。
 - 暂缓和撤权各自从空库准备，每例三套独立 HOME、CODEX_HOME、合成项目与随机回环端口，共用隔离明文 Local 库。A 发布，B 绑定并授权 A，手动确认初始化、接收与原文发布。固定 B 的账户、目录、数据集、设备、项目同步 ID 和来源 A 后再授权 C。测试期间不启动 Macaron App 或 Web。
-- LA03_CODEX 指向官方独立程序。进入 crates，执行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects initial::unattended_plugin -- --ignored`。每次触发由 Codex exec 临时会话加载本机测试市场安装的正式插件，回环模型固定发出一次工具调用，执行 Skill 的两个代码块。核对注入指令和宿主收到的工具输出，分开判断宿主退出与 CLI 退出。返修后 2 通过、229 过滤，退出 0。补强断言时曾预期暂缓覆盖最近任务而失败，按[摘要写入规则](../../../crates/macaron-runtime/src/config/recent.rs)修正为保留原摘要后复验。
-- 插件及驱动未变，沿用根目录 `ENT_HOST=$LA03_CODEX node scripts/tests/plugin.mjs` 的 TEST-01、TEST-38 通过记录。返修后复跑 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 退出 0，360 通过、0 失败、245 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测与六个 Doc-tests 均为零。串行套件忽略的两个宿主用例已另跑。无 TS 变更。证据表去除重复场景编号后 `pnpm check:repo` 通过。
+- LA03_CODEX 指向官方独立程序。进入 crates，执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --include-ignored --exact git::concurrent_writers data_rpc::independent data_rpc::binding_contention data_rpc::setup_lock_failure initial::unattended_access initial::unattended_plugin initial::unattended_plugin_revoked`。每次触发由 Codex exec 临时会话加载本机测试市场安装的正式插件，回环模型固定发出一次工具调用，执行 Skill 的两个代码块。核对注入指令和宿主收到的工具输出，分开判断宿主退出与 CLI 退出。整合后宿主 2 项、写任务竞争与访问保护回归 5 项均通过，227 过滤，退出 0。补强断言时曾预期暂缓覆盖最近任务而失败，按[摘要写入规则](../../../crates/macaron-runtime/src/config/recent.rs)修正为保留原摘要后复验。
+- 整合后复跑根目录 `ENT_HOST=$LA03_CODEX node scripts/tests/plugin.mjs` 的 TEST-01、TEST-38 通过。整合后复跑 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 退出 0，361 通过、0 失败、247 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测与六个 Doc-tests 均为零。串行套件忽略的两个宿主用例已另跑。无 TS 变更。证据表去除重复场景编号后 `pnpm check:repo` 通过。
 
 ### 验证结果
 
@@ -78,6 +78,39 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 两种无人值守调用均在上述 30 秒限制内退出 1，success=false，decision=deferred，无 confirmations，不推进基线。所有结果均未准备目标且无目标 ID。对照 Local 存储字节、恢复记录及目录映射均未变。通过新连接 thread/read 复核首个原目标的 ID、项目、工作目录和轮次不变。批量第二条另在手动确认后核验后继及续聊。正式验收范围与上述限制不变。
 
 返修版根目录复跑 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均通过，工作区 355 通过、230 忽略、0 失败，零测试目标同上，另有提交前专项 1 通过。相对 main 的 CLI 文件新增 76 行（含单测 27 行），集成测试文件合计新增 131 行。
+
+<a id="evidence-aut-02-03"></a>
+
+## AUT-02-03 并发写入同一目标时后到任务返回忙碌
+
+[需求断言](../../10-requirements/REQ-AUTOMATION.md#aut-02-03) · [分册状态](../READINESS-AUTOMATION.md#aut-02-03) · [TEST-31](../READINESS-ENTRY.md#test-31)
+
+### 验证条件
+
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0、Git 2.50.1。基线与需求版本 `f08af448c8c5deb42617e7497565fb9f8245054b`，被测 crates 树 `196911586e94c8f9bc5f5b96d4145da9d4d8bade`。相对主线生产 +231/−2，测试 +334/−7，增量包含独审要求的绑定、配置 RPC 和锁故障回归。
+- 每个样本隔离 HOME、CODEX_HOME、仓库与环回端口，使用官方 App Server RPC 建立合成项目和会话。A 与 B 分别绑定同一临时 Git 裸库，C 使用 Local。父进程启动 CLI 分派子进程，在 A 首次连接 Codex 前以管道暂停，放行后调用正式连接器。B 另起进程，C 仅在竞争阶段共用 A 的 CODEX_HOME。
+- 在 crates 下设 LA03_CODEX 指向上述测试程序，RUST_TEST_THREADS=1，运行 `cargo test --locked -p macaron --test projects -- --include-ignored --exact git::concurrent_writers data_rpc::independent data_rpc::binding_contention data_rpc::setup_lock_failure initial::unattended_access`，退出 0，5 通过、227 过滤。包含新主线 AUT-02-04 的访问限制回归。
+- 初始同库反例 code 为空，首次 RPC 自审发现错误项目可见 BUSY 和 CLI 版本字段。原 RPC 样本曾在清理时报 DirectoryNotEmpty，原版复跑通过。独审返修前，持锁时绑定确认错误地退出 0，注入任务锁 PermissionDenied 时响应缺少 data.code，两个新增反例均失败。整合期间默认回归也命中后一反例。
+
+### 验证结果
+
+| 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+| --- | --- | --- | --- | --- | --- |
+| 同库及切换竞争 | CLI，Git | 先到任务独占，不切换目标 | B 非交互 restore、A 重复确认 backup、A 切换 Local 均退出 1，schemaVersion=1、success=false、code=BUSY，无问题，published 和 baselineAdvanced 为 false。B 无恢复意图，Git main 未动，A 最终仍向原库发布 | 通过 | [并发进程](../../../crates/macaron/tests/projects/git.rs) concurrent_writers |
+| 异库共用与独立宿主 | CLI，Local | 只拒绝重叠目标 | C 共用宿主时非交互 sync 返回同一忙碌结果，Local 存储逐文件不变。换回独立宿主，在 A 放行前确认备份成功，存储已变化 | 通过 | concurrent_writers 的 untouched、before |
+| 持锁进程中止、释放及远端复核 | CLI，Git | 无残锁，只发布一次，重试读取真实远端 | 杀掉首个持锁进程并等待退出，相同命令可再次进入。放行后 main 只增加一次提交，A 设备引用一份、版本 1。暂移裸库后原确认退出 1，无快照 ID，恢复裸库重试退出 0、changed=false，main 不变 | 通过 | concurrent_writers 的 first、offline、replay |
+| 目标只生效一次 | CLI 与原生 RPC | 恢复重试复用目标 | B 不再忙碌，按 A 发布的快照和映射确认恢复两次。第二次 reused=true、目标 ID 相同，Macaron 创建回执仅一份且 ID 一致，重连 thread/read 核实项目，Git main 未变 | 通过 | concurrent_writers 的 created、target |
+| 任务锁竞争不消费确认 | Local 数据 RPC | 忙碌无副作用，原确认可重新核实 | 直接持有同一 Runtime 任务锁，错误项目和替换目标后已失效的连接均按协议拒绝，不泄露 BUSY。已授权连接 Backup 和 Confirm 均返回 BUSY，Backup 结果无 CLI 的 schemaVersion，目标文件未变。释放后原连接可重新备份、取消及提交原确认，读回快照 | 通过 | [数据会话](../../../crates/macaron/tests/projects/data_rpc.rs) independent |
+| 绑定提案、确认与重新预检 | CLI 与配置 RPC，Local | 竞争不改绑定和待答，释放后核实目录 | 持同一 Runtime 写锁，CLI project bind 提案、确认均退出 1，RPC Bind 同样 BUSY。setup.json 和 bind.pending 逐字节未变。释放后移走项目根，原确认被拒，配置不变。恢复根后重新签发，RPC Decide 遇竞争仍保留待答。释放后用原票据保存，独立 setup 读到相同原生项目和同步 ID，待答已删除 | 通过 | [binding_contention](../../../crates/macaron/tests/projects/data_rpc.rs) |
+| Setup 锁故障 | CLI 分派子进程，Local | 锁故障与普通访问错误分开，恢复后可重试 | 仅替换任务锁适配函数，注入 PermissionDenied。退出 1，schemaVersion=1、success=false、data.code=LOCK_UNAVAILABLE。目标空且未建配置目录。换回正常适配器，确认成功，新进程 setup 读回一致。单独占用目标目录时为普通配置错误，无 data | 通过 | setup_lock_failure 和 [rejects_occupied_locked_and_inaccessible](../../../crates/macaron/tests/setup.rs) |
+
+### 限制与未覆盖范围
+
+单机开发验证，正式验收未判定。未运行 Linux、Windows、跨账户、真实调度器、图形入口和双机矩阵。S3 跨设备测试驱动按模拟主机隔离锁，缺 RustFS，未执行该后端专项。Unix 使用共享 /tmp 下无载荷的摘要目录，依赖协作进程及稳定目录，不能在写入中删除或替换；跨机仍依靠远端条件发布。
+
+架构检查初次拒绝 Core 的平台句柄，改由适配层持有后 5 项通过。额外并行回归发现旧归档用例共用固定数据集名，31 项中 28 失败。改用各自样本标识后，在 crates 运行 `cargo test -p macaron --test archive --locked -- --test-threads=4`，含主线插件用例 32 通过。根目录 `ENT_HOST="$LA03_CODEX" node scripts/tests/plugin.mjs` 退出 0，TEST-01 和 TEST-38 通过。Setup 负对照初次指定 setup 测试目标不存在，未运行用例。改在 crates 运行 `cargo test --locked -p macaron --test storage_config -- --exact rejects_occupied_locked_and_inaccessible`，1 通过、24 过滤。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区 361 通过、245 忽略、0 失败，macaron 主程序、macaron_web_server 单元目标和六个库的文档测试均为零测试。提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 另 1 通过。无 TypeScript 变更。逐行核对 268 项，已有实测 233、待补证 31、通过 3、受阻 1。正式验收 267 未判定、1 受阻。
 
 <a id="evidence-aut-02-04"></a>
 
