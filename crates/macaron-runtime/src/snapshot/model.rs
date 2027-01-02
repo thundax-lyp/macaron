@@ -1,12 +1,9 @@
 //! Snapshot membership, representation and publication invariants.
 use crate::{
     assets::Gap,
-    identity::Source as Origin,
     media,
     objects::{encode, ObjectRef, VersionRef},
-    project::ProjectInfo,
     review, risk,
-    session::ThreadInfo,
     storage::Error as Storage,
 };
 use serde::{Deserialize, Serialize};
@@ -37,7 +34,7 @@ pub enum Skip {
     Review(review::Skip),
 }
 pub(crate) fn clean(id: &str) -> bool {
-    let mut safe = !id.trim().is_empty() && !id.contains(char::is_control);
+    let mut safe = macaron_core::identity::valid(id);
     risk::locate("", id, |_, _| safe = false);
     safe
 }
@@ -53,55 +50,10 @@ pub(crate) fn bytes(value: &impl Serialize) -> Result<Vec<u8>> {
     encode(value).map_err(|_| Error::Invalid)
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Publication {
-    Mask,
-    Original,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Catalog {
-    pub(crate) format: u32,
-    pub(crate) sync_id: String,
-    pub(crate) native_project: String,
-    pub(crate) versions: Vec<VersionRef>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Snapshot {
-    // Independent of restoration eligibility. A clean default-mask capture
-    // and a deliberate original publication can contain identical records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) publication: Option<Publication>,
-    pub(crate) created_at_ms: Option<i64>,
-    pub(crate) dataset: String,
-    pub(crate) origin: Origin,
-    pub(crate) sync_id: String,
-    pub(crate) native_project: String,
-    pub(crate) snapshot: String,
-    pub(crate) project: ProjectInfo,
-    pub(crate) members: Vec<Member>,
-    pub(crate) skipped: usize,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Member {
-    // Source time is descriptive only. Keep it outside both comparison inputs.
-    pub(crate) updated_at: Option<i64>,
-    pub(crate) thread: String,
-    pub(crate) business: [u8; 32],
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) original: Option<Original>,
-    pub(crate) info: ThreadInfo,
-    pub(crate) receipt: ObjectRef,
-    pub(crate) content: ObjectRef,
-    // Comparison count only. The receipt also counts masked roots.
-    pub(crate) masked: usize,
-}
+pub(crate) use macaron_core::snapshot::model::Publication;
+pub(crate) type Snapshot = macaron_core::snapshot::model::Snapshot<Original>;
+pub(crate) type Member = macaron_core::snapshot::model::Member<Original>;
+pub(crate) use macaron_core::snapshot::directory::Catalog;
 
 // Set only after the staged representation independently reopens with
 // exactly the same records, turn metadata, roots and native cwd.
@@ -127,6 +79,12 @@ impl Original {
     }
 }
 impl MediaIndex {
+    pub(crate) fn grants(&self) -> &[media::ArchivedGrant] {
+        match self {
+            Self::Absent => &[],
+            Self::V1(grants) => grants,
+        }
+    }
     pub(crate) fn absent(&self) -> bool {
         matches!(self, Self::Absent)
     }
@@ -137,7 +95,7 @@ impl MediaIndex {
             Self::Absent => bytes(&records)?,
             Self::V1(grants) => {
                 if grants.is_empty()
-                    || grants.len() != records.iter().map(|r| r.assets.len()).sum::<usize>()
+                    || crate::objects::Record::with_grants(records, grants).is_none()
                 {
                     return Err(Error::Invalid);
                 }
@@ -145,18 +103,4 @@ impl MediaIndex {
             }
         }))
     }
-}
-
-pub(crate) fn pair_matches(tip: &Snapshot, other: &Snapshot, want: Publication) -> bool {
-    tip.skipped == 0
-        && other.publication == Some(want)
-        && other.skipped == 0
-        && other.project.archived == tip.project.archived
-        && other.project.roots == tip.project.roots
-        && other.members.len() == tip.members.len()
-        && other
-            .members
-            .iter()
-            .zip(&tip.members)
-            .all(|(a, b)| a.thread == b.thread && a.business == b.business)
 }

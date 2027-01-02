@@ -102,7 +102,7 @@ impl ProjectRestore<'_> {
                 let (selected_index, snapshot) =
                     representation(&store, &scope, &mut catalog, index, self.snapshot.is_none())?;
                 if snapshot
-                    .members
+                    .members()
                     .iter()
                     .any(|m| Uuid::parse_str(&m.thread).is_err())
                     || !clean(&c.sync_id)

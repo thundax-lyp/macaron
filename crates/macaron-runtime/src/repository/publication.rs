@@ -35,20 +35,24 @@ pub(crate) fn completion(
         return Some(None);
     }
     let mut c = catalog_at(store, scope, &store.read_ref(name).ok()?).ok()?;
-    let generation = c.versions.iter().position(|entry| entry == v)? + 1;
+    let generation = v.position(&c.versions)? + 1;
     c.versions.truncate(generation);
-    let catalog = ObjectRef::seal(&bytes(&c).ok()?);
-    if store.get(&catalog.key()).ok()? != bytes(&c).ok()? {
+    let raw = bytes(&c).ok()?;
+    let catalog = ObjectRef::seal(&raw);
+    if store.get(&catalog.key()).ok()? != raw {
         return None;
     }
-    let proof = Completion {
-        version: v.clone(),
-        generation,
+    Some(Some(marker_bytes(&c, catalog).ok()?))
+}
+
+fn marker_bytes(c: &Catalog, catalog: ObjectRef) -> Result<Vec<u8>> {
+    bytes(&Completion {
+        version: c.versions.last().ok_or(Error::Invalid)?.clone(),
+        generation: c.versions.len(),
         catalog,
-        sync: scope.sync_id.into(),
-        native: scope.native_project.into(),
-    };
-    Some(Some(bytes(&proof).ok()?))
+        sync: c.sync_id.clone(),
+        native: c.native_project.clone(),
+    })
 }
 
 pub(crate) fn stage_marker(
@@ -57,14 +61,10 @@ pub(crate) fn stage_marker(
     v: &VersionRef,
     catalog: ObjectRef,
 ) -> Result<()> {
-    let proof = Completion {
-        version: v.clone(),
-        generation: c.versions.len(),
-        catalog,
-        sync: c.sync_id.clone(),
-        native: c.native_project.clone(),
-    };
-    put_checked(store, marker(&v.snapshot), &bytes(&proof)?)
+    if c.versions.last() != Some(v) {
+        return Err(Error::Invalid);
+    }
+    put_checked(store, marker(&v.snapshot), &marker_bytes(c, catalog)?)
 }
 pub(crate) fn check_marker(store: &Local, c: &Catalog, v: &VersionRef) -> Option<()> {
     let p: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;
@@ -73,7 +73,7 @@ pub(crate) fn check_marker(store: &Local, c: &Catalog, v: &VersionRef) -> Option
         && p.generation == c.versions.len()
         && p.sync == c.sync_id
         && p.native == c.native_project
-        && ObjectRef::seal(&raw) == p.catalog
+        && p.catalog.verify(&raw).is_ok()
         && store.get(&p.catalog.key()).ok()? == raw)
         .then_some(())
 }

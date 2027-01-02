@@ -106,11 +106,7 @@ impl Opened {
 }
 
 fn checked(store: &dyn ObjectStore, r: &ObjectRef) -> Result<Vec<u8>, Skip> {
-    let bytes = store.get(&r.key()).map_err(|_| Skip::Integrity)?;
-    if ObjectRef::seal(&bytes) != *r {
-        return Err(Skip::Integrity);
-    }
-    Ok(bytes)
+    crate::objects::read(store, r).map_err(|_| Skip::Integrity)
 }
 
 pub(crate) fn read_receipt(store: &dyn ObjectStore, pinned: &ObjectRef) -> Result<Receipt, Skip> {

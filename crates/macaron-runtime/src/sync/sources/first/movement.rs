@@ -145,7 +145,7 @@ impl Sync<'_> {
                         return None;
                     }
                     let current = &incoming.1;
-                    let member = current.members.iter().find(|m| m.thread == id)?;
+                    let member = current.members().iter().find(|m| m.thread == id)?;
                     let events = increment::original(&store, current, id)?;
                     for v in foreign
                         .versions
@@ -154,8 +154,13 @@ impl Sync<'_> {
                         .skip_while(|v| **v != incoming.0)
                         .skip(1)
                     {
-                        let s = load(&store, &foreign.scope(policy.dataset(), peer), v).ok()?;
-                        let m = s.members.iter().find(|m| m.thread == id)?;
+                        let s = load(
+                            &store,
+                            &crate::repository::Scope::project(foreign, policy.dataset(), peer),
+                            v,
+                        )
+                        .ok()?;
+                        let m = s.members().iter().find(|m| m.thread == id)?;
                         if s.skipped != 0
                             || s.native_project != current.native_project
                             || s.project != current.project
@@ -176,7 +181,7 @@ impl Sync<'_> {
                 // Only this member is needed again for post-handoff tail
                 // verification. Keep the sealed version for whole-tip rechecks.
                 let mut incoming = incoming;
-                incoming.1.members.retain(|m| m.thread == id);
+                incoming.1.select(id)?;
                 let check = Check {
                     moved_from: Some(original.clone()),
                     group: None,
@@ -314,7 +319,12 @@ fn move_base(
     let version: VersionRef = serde_json::from_value(common.clone()).ok()?;
     let index = old.versions.iter().position(|v| v == &version)?;
     let open = |c: &Catalog, v: &VersionRef| {
-        let s = load(store, &c.scope(policy.dataset(), policy.own), v).ok()?;
+        let s = load(
+            store,
+            &crate::repository::Scope::project(c, policy.dataset(), policy.own),
+            v,
+        )
+        .ok()?;
         (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
     };
     let base = open(old, &version)?;
@@ -327,7 +337,7 @@ fn move_base(
     let mut left = None;
     for v in &old.versions[index + 1..] {
         let s = open(old, v)?;
-        if s.members.iter().any(|m| m.thread == id) {
+        if s.members().iter().any(|m| m.thread == id) {
             if left.is_some() {
                 return None;
             }

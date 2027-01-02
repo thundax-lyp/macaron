@@ -12,8 +12,6 @@ use crate::{
     versions::FORMAT,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use uuid::Uuid;
 pub(crate) mod directory;
 pub(crate) mod publication;
@@ -54,7 +52,7 @@ impl Scope<'_> {
 }
 
 pub(crate) fn reference(dataset: &str, id: Uuid) -> String {
-    format!("device:{id}:{:x}", Sha256::digest(dataset))
+    crate::identity::Namespace::new(dataset, id).device_ref()
 }
 pub(crate) fn catalog(store: &dyn ObjectStore, scope: &Scope) -> Result<Catalog> {
     let head = store.read_ref(&scope.name()?)?;
@@ -85,15 +83,14 @@ pub(crate) fn load(store: &dyn ObjectStore, scope: &Scope, v: &VersionRef) -> Re
 
 pub(crate) fn parse_snapshot(data: &[u8], scope: &Scope, v: &VersionRef) -> Result<Snapshot> {
     let s: Snapshot = decode(data).map_err(|_| Error::Invalid)?;
-    let mut seen = HashSet::new();
-    if ObjectRef::seal(data) != v.manifest
-        || s.snapshot != v.snapshot
-        || s.origin.id() != scope.device
-        || s.dataset != scope.dataset
-        || s.sync_id != scope.sync_id
-        || s.native_project != scope.native_project
-        || (s.members.is_empty() && s.publication.is_none())
-        || s.members.iter().any(|m| !seen.insert(&m.thread))
+    if v.manifest.verify(data).is_err()
+        || !s.matches(
+            v,
+            scope.dataset,
+            scope.device,
+            scope.sync_id,
+            scope.native_project,
+        )
     {
         return Err(Error::Invalid);
     }
@@ -157,11 +154,7 @@ pub(crate) fn resolve(
         return Err(Error::Denied);
     }
     let s = load(store, scope, version)?;
-    let member = s
-        .members
-        .into_iter()
-        .find(|m| m.thread == thread)
-        .ok_or(Error::Denied)?;
+    let member = s.member(thread).ok_or(Error::Denied)?.clone();
     Ok((s.project, member))
 }
 

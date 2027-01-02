@@ -63,7 +63,7 @@ impl Readback {
         let links = check.project(platform, &dir, &client, &mut after)?;
         if after != data
             || snapshot.skipped != 0
-            || (!recovering && snapshot.members.len() != after.threads.len())
+            || (!recovering && snapshot.members().len() != after.threads.len())
         {
             return incomplete(report, "historyChanged");
         }
@@ -71,7 +71,7 @@ impl Readback {
 
         let mut rows = vec![];
         let mut writes = vec![];
-        for m in &snapshot.members {
+        for m in snapshot.members() {
             let id = &m.thread;
             if recovering
                 && !first_local.contains(id)
@@ -259,7 +259,7 @@ impl Readback {
                     version.device.parse().ok()?,
                     &remote.sync_id,
                     &tip.snapshot,
-                    remote.members.len(),
+                    remote.members().len(),
                     counts,
                 )
             };

@@ -338,25 +338,20 @@ pub(crate) fn safe_copy(
     if digest(records)? != permit.digest {
         return Err(Gap::Denied);
     }
-    let mut grants = permit.grants.iter();
     let mut seen = std::collections::HashSet::new();
     let mut images = vec![];
-    for r in records {
-        for i in 0..r.assets.len() {
-            let g = grants.next().ok_or(Gap::Denied)?;
+    for (r, group) in Record::with_grants(records, &permit.grants).ok_or(Gap::Denied)? {
+        for (i, g) in group.iter().enumerate() {
             if g.expected.position.thread != thread
                 || !original && g.expected.position.kind == Kind::ToolBlob
             {
                 return Err(Gap::Unsupported);
             }
             let bytes = read(platform, store, r, i, g)?;
-            if seen.insert(g.expected.blob.key()) {
+            if seen.insert(&g.expected.blob) {
                 images.push(bytes);
             }
         }
-    }
-    if grants.next().is_some() {
-        return Err(Gap::Denied);
     }
     Ok(images)
 }
@@ -367,15 +362,20 @@ pub(crate) fn unchanged(
     permit: Option<&Permit>,
 ) -> Result<(), Gap> {
     let Some(permit) = permit else { return Ok(()) };
-    let mut grants = permit.grants.iter();
-    for (a, b) in before.iter().zip(after) {
-        for (i, asset) in a.assets.iter().enumerate() {
-            let p = &grants.next().ok_or(Gap::Denied)?.expected.position;
+    if before.len() != after.len() {
+        return Err(Gap::Corrupt);
+    }
+    for ((a, group), b) in Record::with_grants(before, &permit.grants)
+        .ok_or(Gap::Denied)?
+        .zip(after)
+    {
+        if a.assets != b.assets {
+            return Err(Gap::Corrupt);
+        }
+        for grant in group {
+            let p = &grant.expected.position;
             bound(&b.event, p)?;
-            if asset.location != b.assets[i].location
-                || asset.blob != b.assets[i].blob
-                || a.event["item"].pointer(&p.pointer) != b.event["item"].pointer(&p.pointer)
-            {
+            if a.event["item"].pointer(&p.pointer) != b.event["item"].pointer(&p.pointer) {
                 return Err(Gap::Corrupt);
             }
         }

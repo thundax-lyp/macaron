@@ -10,7 +10,7 @@ pub(super) fn confirmed_title(
     peer.info.name.is_some()
         && (row[8] == json!([title_key(&peer.info.name), null])
             || row[8][1]["device"] == version.device)
-        && local.members.iter().any(|m| {
+        && local.members().iter().any(|m| {
             m.thread == peer.thread && m.info.name == peer.info.name && row[3] == json!(m.business)
         })
 }
@@ -24,7 +24,7 @@ pub(super) fn handoff_history(
     confirmed: bool,
 ) -> Option<VerifiedHistory> {
     let mut info = snap
-        .members
+        .members()
         .iter()
         .find(|m| m.thread == peer.thread)?
         .info
@@ -72,7 +72,7 @@ pub(super) fn returned_digest(
     }
     let original = load(
         store,
-        &catalog.scope(&version.dataset, version.device.parse().ok()?),
+        &crate::repository::Scope::project(catalog, &version.dataset, version.device.parse().ok()?),
         version,
     )
     .ok()?;
@@ -97,7 +97,7 @@ pub(super) fn verified_history(
     thread: &str,
     info: Option<&ThreadInfo>,
 ) -> Option<VerifiedHistory> {
-    let member = snap.members.iter().find(|m| m.thread == thread)?;
+    let member = snap.members().iter().find(|m| m.thread == thread)?;
     let mut normalized = info.unwrap_or(&member.info).clone();
     normalized.archived?;
     normalized.archived = None;
@@ -163,10 +163,10 @@ pub(super) fn same_member(
     s: &Snapshot,
 ) -> Option<()> {
     let id = row[1].as_str()?;
-    let member = s.members.iter().find(|m| m.thread == id)?;
+    let member = s.members().iter().find(|m| m.thread == id)?;
     let from = c.versions.iter().position(|prev| row[2] == json!(prev))?;
     let to = c.versions.iter().position(|last| last == v)?;
-    let scope = c.scope(&v.dataset, v.device.parse().ok()?);
+    let scope = crate::repository::Scope::project(c, &v.dataset, v.device.parse().ok()?);
     let latest = verified_history(platform, store, s, id, None)?;
     // A field-only save pins the last local publication checked before the
     // native write. Its prefix was verified on that write. Every later backup
@@ -188,7 +188,7 @@ pub(super) fn same_member(
     };
     for (index, previous) in c.versions.get(from..to)?.iter().enumerate() {
         let snap = load(store, &scope, previous).ok()?;
-        let old = snap.members.iter().find(|m| m.thread == id)?;
+        let old = snap.members().iter().find(|m| m.thread == id)?;
         if checked.is_none_or(|at| from + index > at) && old.info.archived != member.info.archived {
             return None;
         }

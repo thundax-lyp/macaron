@@ -129,7 +129,7 @@ impl Replica<'_> {
                 let s = load(&store, &scope, entry).ok()?;
                 (
                     s.project.archived,
-                    s.members.iter().any(|m| m.thread == self.thread),
+                    s.members().iter().any(|m| m.thread == self.thread),
                     s.skipped,
                 )
             };

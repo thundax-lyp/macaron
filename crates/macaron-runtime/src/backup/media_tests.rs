@@ -151,21 +151,7 @@ fn compressed_dependencies_block_original() {
 fn only_explicit_rpc_absence_qualifies() {
     use crate::assets::ReadFailure;
     let absent = std::io::Error::from_raw_os_error(2).to_string();
-    let quoted = format!("Permission denied: {absent}");
-    for (code, message, eligible) in [
-        (-32603, absent.as_str(), true),
-        (-32602, absent.as_str(), false),
-        (-32603, quoted.as_str(), false),
-        (-32603, "No such file or directory (os error 2)", true),
-        (-32603, "Permission denied (os error 13)", false),
-        (-32603, "unavailable", false),
-        (-32602, "No such file or directory (os error 2)", false),
-        (
-            -32603,
-            "Permission denied: No such file or directory (os error 2)",
-            false,
-        ),
-    ] {
+    let check = |code: i32, message: &str, eligible: bool| {
         let mut rpc = Scripted::default();
         let sent = rpc.sent.clone();
         rpc.responses.extend([
@@ -184,7 +170,17 @@ fn only_explicit_rpc_absence_qualifies() {
             sent.borrow()[2],
             json!({"method":"fs/readFile","params":{"path":"fixture"},"id":1})
         );
+    };
+    for message in std::collections::BTreeSet::from([
+        absent.as_str(),
+        "No such file or directory (os error 2)",
+    ]) {
+        check(-32603, message, true);
+        check(-32602, message, false);
+        check(-32603, &format!("Permission denied: {message}"), false);
     }
+    check(-32603, "Permission denied (os error 13)", false);
+    check(-32603, "unavailable", false);
 }
 
 #[test]
