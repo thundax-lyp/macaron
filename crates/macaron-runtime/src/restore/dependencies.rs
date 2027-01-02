@@ -247,3 +247,113 @@ impl Index {
         Some(linked)
     }
 }
+
+impl Index {
+    // Only a registered fork of this selected source and mapped project may
+    // replace the native handoff decision. A newer unverified tip still pauses.
+    pub(crate) fn sides(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        host: &Path,
+        binding: &Value,
+        (tip, project): (&VersionRef, &Snapshot),
+    ) -> Option<Vec<Side>> {
+        let mut sides = Vec::new();
+        for member in project.members() {
+            let thread = &member.thread;
+            let Some(group) = self.groups.get(&series(&tip.dataset, thread)) else {
+                continue;
+            };
+            if group.sides.is_empty() {
+                continue;
+            }
+            self.check(&tip.dataset, thread)?;
+            let mut matched = false;
+            for saved in group.sides.values() {
+                let a = &saved["association"];
+                let proof: Completion = serde_json::from_value(a[0].clone()).ok()?;
+                let version = &proof.version;
+                if !tip.same_branch(version)
+                    || proof.sync != project.sync_id
+                    || proof.native != project.native_project
+                    || a[1] != *binding
+                    || a[2] != json!((platform.files.fingerprint)(host).ok()?)
+                {
+                    return None;
+                }
+                let replica = Replica {
+                    connection: None,
+                    root: Path::new(saved["replica"].as_str()?),
+                    snapshot: &version.snapshot,
+                    thread,
+                };
+                let path = replica.read_key(platform, dir)?;
+                if (platform.files.absent)(&path).ok()? {
+                    continue;
+                }
+                let grant = (platform.files.read_setup)(&path).ok()?;
+                if grant["selection"] != saved["selection"]
+                    || grant["binding"] != *binding
+                    || grant["root"] != saved["selection"][0]
+                    || json!(replica::current_grant(platform, dir, &grant)?) != a[0]
+                {
+                    return None;
+                }
+                let (_, verified) = succession::verified_side(platform, dir, a)?;
+                if version == tip {
+                    if &verified.member != member || verified.project != project.project {
+                        return None;
+                    }
+                    matched = true;
+                }
+                sides.push(Side {
+                    main: saved["side"]["main"].as_str()?.into(),
+                    logical: saved["side"]["logical"].as_str()?.into(),
+                    version: proof.version,
+                    project: verified.project,
+                    member: verified.member,
+                });
+            }
+            if !matched {
+                return None;
+            }
+        }
+        Some(sides)
+    }
+}
+
+pub(crate) fn side_risks(
+    platform: Platform,
+    dir: &Path,
+    sides: &[Side],
+) -> Option<Vec<risk::Summary>> {
+    let archive = succession::archive(platform, dir, false)?;
+    sides
+        .iter()
+        .map(|s| {
+            let (copy, _) = verification::original(&archive, &s.version.snapshot, &s.member)?;
+            if !copy.degraded().is_empty() {
+                return None;
+            }
+            let records = copy.native_candidate().ok()?;
+            s.member.info.groups(records, |_, _, _| Some(()))?;
+            let report = risk::Summary::archived(&serde_json::to_value(s).ok()?, records);
+            report
+                .unchecked
+                .keys()
+                .all(|g| *g == risk::Gap::NonText)
+                .then_some(report)
+        })
+        .collect()
+}
+
+pub(crate) fn stage_sides(
+    platform: Platform,
+    dir: &Path,
+    store: &mut Local,
+    sides: &[Side],
+) -> Option<()> {
+    let archive = succession::archive(platform, dir, false)?;
+    verification::visit_sides(&archive, sides, |raw| put(store, raw).ok().map(|_| ()))
+}

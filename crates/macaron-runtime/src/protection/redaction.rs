@@ -118,8 +118,18 @@ pub fn reopen(
     pinned: &ObjectRef,
     source: &Source,
 ) -> Result<Opened, Skip> {
+    reopen_scoped(store, pinned, source, true)
+}
+
+pub(crate) fn reopen_scoped(
+    store: &dyn ObjectStore,
+    pinned: &ObjectRef,
+    source: &Source,
+    images: bool,
+) -> Result<Opened, Skip> {
     let receipt = read_receipt(store, pinned)?;
-    let history = segments::read(store, &receipt.index, source).map_err(|_| Skip::Integrity)?;
+    let history = segments::read_reporting(store, &receipt.index, source, images, |_, _, _| false)
+        .map_err(|_| Skip::Integrity)?;
     Ok(Opened {
         history,
         masked: receipt.masked,

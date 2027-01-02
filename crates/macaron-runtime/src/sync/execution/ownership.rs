@@ -336,6 +336,7 @@ impl Sync<'_> {
             plan.project(platform, &dir, self.request.source, root, client, p)
         };
         let guard = formal::PublicationGuard {
+            sides: &[],
             ownership: Some(formal::Ownership {
                 thread: id,
                 linked: &plan.linked,

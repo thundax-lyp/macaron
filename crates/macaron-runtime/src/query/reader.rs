@@ -62,6 +62,15 @@ pub enum Tool {
 pub fn read(
     store: &dyn ObjectStore,
     requested: &Source,
+    resolve: impl FnMut(&Source) -> Result<Grant, Access>,
+) -> Result<Reading, Error> {
+    read_scoped(store, requested, true, resolve)
+}
+
+pub(crate) fn read_scoped(
+    store: &dyn ObjectStore,
+    requested: &Source,
+    images: bool,
     mut resolve: impl FnMut(&Source) -> Result<Grant, Access>,
 ) -> Result<Reading, Error> {
     let mut check = || {
@@ -74,22 +83,24 @@ pub fn read(
         Ok(grant)
     };
     let grant = check()?;
-    let result = load(store, &grant);
+    let result = load(store, &grant, images);
     if check()? != grant {
         return Err(Error::Access(Access::Denied));
     }
     result
 }
 
-fn load(store: &dyn ObjectStore, grant: &Grant) -> Result<Reading, Error> {
+fn load(store: &dyn ObjectStore, grant: &Grant, images: bool) -> Result<Reading, Error> {
     let (records, degraded, masked) = match &grant.pin {
         Pin::Original(root) => {
-            let history = segments::read(store, root, &grant.source).map_err(Error::Incomplete)?;
+            let history =
+                segments::read_reporting(store, root, &grant.source, images, |_, _, _| false)
+                    .map_err(Error::Incomplete)?;
             (history.records, history.degraded, false)
         }
         Pin::Receipt(pin) => {
-            let copy =
-                redaction::reopen(store, pin, &grant.source).map_err(|_| Error::InvalidCopy)?;
+            let copy = redaction::reopen_scoped(store, pin, &grant.source, images)
+                .map_err(|_| Error::InvalidCopy)?;
             let records = copy
                 .query()
                 .iter()

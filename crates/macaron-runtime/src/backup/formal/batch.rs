@@ -559,6 +559,17 @@ impl<T: Native> Context<'_, T> {
             }
             prepared.info.archived = old.as_ref().and_then(|s| s.project.archived);
             prepared.local_pair = true;
+            if let Some(check) = self.check.filter(|c| !c.sides.is_empty()) {
+                if !carry.is_empty()
+                    || check
+                        .sides
+                        .iter()
+                        .any(|s| !threads.contains(&s.main.as_str()))
+                {
+                    return None;
+                }
+                prepared.sides = check.sides.to_vec();
+            }
             let mut reuse_id = None;
             let mut reused = if carry.is_empty() {
                 reuse_id = prepared
@@ -593,15 +604,41 @@ impl<T: Native> Context<'_, T> {
                 .iter()
                 .filter(|s| s.member.original.is_none())
                 .count();
-            reviews.push(
-                confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
-            );
             let reused_snapshot = if reused {
                 Some(reuse_id.unwrap_or(prepared.catalog.versions.last()?.snapshot.clone()))
             } else {
                 None
             };
             summary.push(json!({"projectId":sync,"publication":prepared.publication,"reusedSnapshot":reused_snapshot,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
+            if !prepared.sides.is_empty() {
+                let row = summary.last_mut()?;
+                row["mainRisks"] = row["risks"].clone();
+                row["mainUnchecked"] = row["unchecked"].clone();
+                let reports =
+                    restore::dependencies::side_risks(self.platform, self.dir, &prepared.sides)?;
+                let total = &mut prepared.notice.risks;
+                let mut versions = Vec::new();
+                for (s, report) in prepared.sides.iter().zip(reports) {
+                    versions.push(json!({
+                        "main": s.main, "source": s.version.device,
+                        "snapshot": s.version.snapshot, "thread": s.member.thread,
+                        "risks": format!("{:?}",report.counts),
+                        "unchecked": format!("{:?}",report.unchecked)
+                    }));
+                    for (kind, n) in report.counts {
+                        *total.counts.entry(kind).or_default() += n;
+                    }
+                    for (gap, n) in report.unchecked {
+                        *total.unchecked.entry(gap).or_default() += n;
+                    }
+                }
+                row["sideVersions"] = Value::Array(versions);
+                row["risks"] = json!(format!("{:?}", total.counts));
+                row["unchecked"] = json!(format!("{:?}", total.unchecked));
+            }
+            reviews.push(
+                confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
+            );
             covered.insert(
                 sync.clone(),
                 reused_snapshot.unwrap_or_else(|| snapshot.to_string()),
@@ -712,7 +749,15 @@ impl<T: Native> Context<'_, T> {
                 json!(summary.iter().map(|p| &p["risks"]).collect::<Vec<_>>());
             report["data"]["unchecked"] =
                 json!(summary.iter().map(|p| &p["unchecked"]).collect::<Vec<_>>());
-            report["confirmations"] = json!([{"id":ticket,"subject":"projects","question":format!("确认按 {policy} 发布本批项目？"),"options":[{"value":policy,"label":"确认发布"},{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"}]}]);
+            let question = if let Some(c) = self.check.filter(|c| !c.sides.is_empty()) {
+                format!(
+                    "确认按 {policy} 发布本批项目及列出的 {} 个侧边版本？",
+                    c.sides.len()
+                )
+            } else {
+                format!("确认按 {policy} 发布本批项目？")
+            };
+            report["confirmations"] = json!([{"id":ticket,"subject":"projects","question":question,"options":[{"value":policy,"label":"确认发布"},{"value":"cancel","label":"取消"},{"value":"defer","label":"暂缓"}]}]);
             return Some(report);
         }
         let current = || {

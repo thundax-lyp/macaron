@@ -98,8 +98,12 @@ pub(super) fn inspect(
     })
 }
 
-pub(super) fn impact(report: Report, partial: bool) -> Value {
-    let mut unknown = partial;
+pub(super) fn impact(
+    report: Report,
+    partial: bool,
+    incomplete_sides: std::collections::BTreeSet<&str>,
+) -> Value {
+    let mut unknown = partial || !incomplete_sides.is_empty();
     let mut issues = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for i in report.issues {
@@ -129,5 +133,85 @@ pub(super) fn impact(report: Report, partial: bool) -> Value {
         let digest = i.expected.sha256.map(|b| format!("{b:02x}")).concat();
         issues.push(json!({"threadId":i.thread,"kind":kind,"sha256":digest}));
     }
+    for main in incomplete_sides {
+        issues.push(json!({"threadId":main,"kind":"sideDependency"}));
+    }
     json!({"issues":issues,"unknown":unknown})
+}
+
+use crate::{
+    objects::{decode, encode, ObjectRef},
+    project::ProjectInfo,
+    snapshot::model::Side,
+};
+
+/// Walk the exact archive closure, including message tables and attachment blobs.
+/// Callers may stage immutable objects, but must not commit before this succeeds.
+pub(crate) fn visit_objects(
+    store: &dyn ObjectStore,
+    project: &ProjectInfo,
+    m: &Member,
+    opened: &crate::redaction::Opened,
+    mut visit: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    let mut add = |r: &ObjectRef| {
+        let raw = crate::objects::read(store, r).ok()?;
+        visit(&raw)?;
+        Some(raw)
+    };
+    let receipt: Value = decode(&add(&m.receipt)?).ok()?;
+    let root: ObjectRef = serde_json::from_value(receipt["index"].clone()).ok()?;
+    let index: segments::Index = decode(&add(&root)?).ok()?;
+    let mut content = Vec::new();
+    for part in index.parts {
+        content.extend(add(&part.segment)?);
+        add(&serde_json::from_value(part.messages["object"].clone()).ok()?)?;
+    }
+    content.extend(encode(&(project.business(), &m.info)).ok()?);
+    m.content.verify(&content).ok()?;
+    for record in opened.query() {
+        for a in &record.assets {
+            add(&a.blob)?;
+        }
+    }
+    Some(())
+}
+
+pub(crate) fn visit_sides(
+    store: &dyn ObjectStore,
+    sides: &[Side],
+    mut visit: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    for side in sides {
+        visit_side(store, side, true, &mut visit)?;
+    }
+    Some(())
+}
+
+pub(super) fn visit_side(
+    store: &dyn ObjectStore,
+    side: &Side,
+    images: bool,
+    visit: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    let member = &side.member;
+    let opened = crate::redaction::reopen_scoped(
+        store,
+        &member.receipt,
+        &source(&member.thread, &side.version.snapshot),
+        images,
+    )
+    .ok()?;
+    member
+        .original
+        .as_ref()?
+        .verified_media(opened.native_candidate().ok()?)?;
+    if !opened.degraded().is_empty() {
+        return None;
+    }
+    visit_objects(store, &side.project, member, &opened, visit)
+}
+
+pub(crate) fn verify_sides(store: &dyn ObjectStore, sides: &[Side]) -> Option<()> {
+    visit_sides(store, sides, |_| Some(()))
 }

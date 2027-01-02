@@ -263,6 +263,7 @@ pub(super) fn prepare(
         })
     });
     Ok(Prepared {
+        sides: vec![],
         local_pair: false,
         publication: if preserve {
             Publication::Original
@@ -323,7 +324,7 @@ pub(super) fn stage_project(
         put(store, &archive.index.bytes().map_err(|_| Error::Invalid)?)?;
         put(store, &copy.receipt)?;
     }
-    let manifest = Snapshot::publish(
+    let mut manifest = Snapshot::publish(
         (scope.dataset, request.device.source().clone()),
         (scope.sync_id, scope.native_project, info),
         snapshot.clone(),
@@ -336,6 +337,7 @@ pub(super) fn stage_project(
         outcome.skipped.len(),
     )
     .ok_or(Error::Invalid)?;
+    manifest.sides = prepared.sides;
     let v = VersionRef {
         dataset: scope.dataset.into(),
         device: scope.device.to_string(),

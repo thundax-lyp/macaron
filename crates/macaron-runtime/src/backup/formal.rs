@@ -56,6 +56,7 @@ pub(crate) struct Ownership<'a> {
     pub aligned: bool,
 }
 pub(crate) struct PublicationGuard<'a, T> {
+    pub sides: &'a [crate::snapshot::model::Side],
     pub ownership: Option<Ownership<'a>>,
     pub pin: &'a Value,
     pub current: &'a dyn Fn() -> Option<()>,
@@ -470,6 +471,7 @@ impl Selection<'_> {
                     return None;
                 }
                 if multiple
+                    || check.is_some_and(|c| !c.sides.is_empty())
                     || resume_batch
                     || prior.as_ref().is_some_and(|d| {
                         !d.directory.batches.is_empty() || d.directory.projects[0].sync_id != sync

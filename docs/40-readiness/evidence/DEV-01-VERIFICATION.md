@@ -98,8 +98,8 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS Local。本分支 `72fa854919cd2940fed0f4cda703007f0e53f97f` 含 [PR #169 首轮等待返修](https://github.com/thundax-lyp/macaron/pull/169#discussion_r5121790532)，整合 main `34e6122de8efa11b8c41f417b26b1ec345df716f`，Debug macaron SHA-256 `1ea26f7a480377234064dc71ef457c14f010d7ba7b967d75c1daee485920bfcd`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
-- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer initial::movement::moved_append_original initial::movement::moved_append_two candidates::independent_sync --ignored`，11 通过、0 失败、0 忽略、208 过滤，退出 0。
+- 2027-01-02，macOS Local。本分支 `1b41fff323fceb7ce164d2f479e925f080782152` 含 [PR #169 首轮等待返修](https://github.com/thundax-lyp/macaron/pull/169#discussion_r5121790532)，整合 main `57a1c2f18966706be1aa71020ff8ae204a7c63d1` 并修复侧支来源初始化，Debug macaron SHA-256 `d015fba5dfdac8a7d9a7f0e3363d95127f11594288a08879081cb37e35ba4593`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin initial::ownership::ownership_choice_local initial::ownership::ownership_choice_peer initial::ownership::ownership_choice_stale_local initial::ownership::ownership_choice_stale_peer initial::movement::moved_append_original initial::movement::moved_append_two candidates::independent_sync divergence::publish_sides divergence::exchange_preserves_local_main --ignored`，13 通过、0 失败、0 忽略、207 过滤，退出 0。
 
 ### 验证结果
 
@@ -115,9 +115,9 @@
 
 ### 开发检查
 
-整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 11 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。另复跑 [AUT-02-02](AUT-02-VERIFICATION.md#evidence-aut-02-02) 的单条与批量移动续写、分叉时独立同步 3 项，待办归属与独立结果断言均通过。整合前两侧分别统计 229 项已有实测，合并后按分册 268 行验证状态复算为已有实测 230、待补证 34（待实现 27、部分实现 7）、通过 3、受阻 1。复跑不替代原有证据与正式验收。
+整合保留了 [PRJ-03-04](PRJ-03-VERIFICATION.md#evidence-prj-03-04) 在恢复链中显式传递父版本的处理。上列 13 项包含表中 4 个测试及[归属选择回归](../../../crates/macaron/tests/sync/initial/ownership.rs) 4 项，分别验证本地与对端归属选择、两种过期确认拒写。另复跑 [AUT-02-02](AUT-02-VERIFICATION.md#evidence-aut-02-02) 的单条与批量移动续写、分叉时独立同步 3 项，待办归属与独立结果断言均通过。整合 [SYN-04-04](SYN-04-VERIFICATION.md#evidence-syn-04-04) 后首次 check:rust 因 read_side 缺 History.origin 报 E0063。改为授权后按侧支版本与自身内容核验。复跑[侧支发布与交换](../../../crates/macaron/tests/sync/divergence.rs) 2 项通过，独立读取无回执的主版本与两个侧支版本，三者来源均未知。合并后按分册 268 行验证状态复算为已有实测 231、待补证 33（待实现 26、部分实现 7）、通过 3、受阻 1。复跑不替代原有证据与正式验收。
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 354 通过、0 失败、233 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对上述 main，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +487/-29、测试 +436/-17。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 356 通过、0 失败、234 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对上述 main，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +488/-29、测试 +437/-17。
 
 首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
 
