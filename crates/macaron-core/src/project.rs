@@ -2,7 +2,7 @@
 use crate::{identity::valid, preferences::Preferences};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
@@ -110,7 +110,7 @@ impl ProjectBinding {
         pairs: &BTreeMap<String, String>,
         own: bool,
     ) -> Option<impl Fn(&Self) -> bool + '_> {
-        let targets: std::collections::BTreeSet<_> = pairs.values().collect();
+        let targets: BTreeSet<_> = pairs.values().map(String::as_str).collect();
         if pairs.is_empty()
             || pairs.len() != targets.len()
             || own && pairs.iter().any(|(from, to)| from != to)
@@ -118,16 +118,19 @@ impl ProjectBinding {
             return None;
         }
         Some(move |project: &Self| {
-            let exact = project
+            let Some(paths) = project
                 .paths()
                 .map(|p| p.to_str())
-                .eq(targets.iter().map(|p| Some(p.as_str())));
+                .collect::<Option<BTreeSet<_>>>()
+            else {
+                return false;
+            };
+            let exact = paths == targets;
             if own {
                 return exact;
             }
             pairs.iter().all(|(from, to)| {
-                project.aliases.get(from).map_or(exact, |p| p == to)
-                    && project.paths().any(|p| p.to_str() == Some(to))
+                project.aliases.get(from).map_or(exact, |p| p == to) && paths.contains(to.as_str())
             })
         })
     }
