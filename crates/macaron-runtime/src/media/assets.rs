@@ -80,11 +80,10 @@ pub fn read(store: &dyn ObjectStore, asset: &AssetRef) -> Result<Vec<u8>, Gap> {
     if asset.blob.length > MAX_BYTES as u64 {
         return Err(Gap::TooLarge);
     }
-    let bytes = store.get(&asset.blob.key()).map_err(Gap::Archive)?;
-    if ObjectRef::seal(&bytes) != asset.blob {
-        return Err(Gap::DigestMismatch);
-    }
-    Ok(bytes)
+    crate::objects::read(store, &asset.blob).map_err(|e| match e {
+        crate::objects::Problem::Storage(err) => Gap::Archive(err),
+        _ => Gap::DigestMismatch,
+    })
 }
 
 fn required(v: &Value) -> Result<&str, Gap> {

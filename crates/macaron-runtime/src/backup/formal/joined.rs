@@ -69,7 +69,7 @@ pub(super) fn select(
                 },
             )
             .ok()?;
-            if ObjectRef::seal(&bytes(&initial).ok()?) != root
+            if root.verify(&bytes(&initial).ok()?).is_err()
                 || initial.receipts.first() != history.receipts.first()
                 || initial.source_tag != history.source_tag
                 || initial.projects.iter().any(|p| {
@@ -88,7 +88,7 @@ pub(super) fn select(
         }
         markers.extend([intent, closed]);
         for catalog in &history.projects {
-            let scope = catalog.scope(dataset, id);
+            let scope = Scope::project(catalog, dataset, id);
             if scope.project_name().ok()? != *name {
                 return None;
             }

@@ -411,7 +411,12 @@ fn resolve_devices(
                 }
                 let d = branch(store, policy, id)?;
                 for c in d.projects {
-                    let s = load(store, &c.scope(policy.dataset(), id), c.versions.last()?).ok()?;
+                    let s = load(
+                        store,
+                        &crate::repository::Scope::project(&c, policy.dataset(), id),
+                        c.versions.last()?,
+                    )
+                    .ok()?;
                     if s.origin.name() == *selector {
                         matches.insert(id);
                     }

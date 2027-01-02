@@ -62,7 +62,7 @@ fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 pub(crate) fn scope(platform: Platform, dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(platform, dir)?(sync)
+    checked_scopes(platform, dir)?.get(sync)
 }
 pub(crate) fn restore_scope(
     platform: Platform,
@@ -70,22 +70,19 @@ pub(crate) fn restore_scope(
     sync: &str,
     scan: Option<&RepositoryScan>,
 ) -> Option<Value> {
-    scopes_with_scan(platform, dir, scan)?(sync)
+    scopes_with_scan(platform, dir, scan)?.get(sync)
 }
 pub(crate) fn revoke_scope(platform: Platform, dir: &Path, sync: &str) -> Option<Value> {
-    checked_scopes(platform, dir)?(sync)
+    checked_scopes(platform, dir)?.get(sync)
 }
-fn checked_scopes(
-    platform: Platform,
-    dir: &Path,
-) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
+pub(crate) fn checked_scopes(platform: Platform, dir: &Path) -> Option<Scopes> {
     scopes_with_scan(platform, dir, None)
 }
 fn scopes_with_scan(
     platform: Platform,
     dir: &Path,
     scan: Option<&RepositoryScan>,
-) -> Option<impl Fn(&str) -> Option<Value> + use<>> {
+) -> Option<Scopes> {
     for path in [dir.parent()?, dir] {
         (platform.files.private)(path).ok()?;
         #[cfg(unix)]
@@ -132,22 +129,30 @@ fn scopes_with_scan(
     let default = json!({"syncId":directory::DEFAULT,"nativeProject":crate::capture::UNASSIGNED,"roots":["default"]});
     let owner = (platform.files.owner_field)(&dir.metadata().ok()?);
     let base = json!({"version":1,"uid":owner,"local":(platform.files.fingerprint)(dir).ok()?,"identity":(platform.files.fingerprint)(&identity).ok()?,"repository":(platform.files.fingerprint)(root).ok()?,"setup":setup});
-    Some(move |sync: &str| {
-        let binding = if sync == directory::DEFAULT {
-            &default
-        } else {
-            bindings.iter().find(|b| b["syncId"] == sync)?
-        };
+    let mut projects = std::collections::BTreeMap::new();
+    for binding in bindings.into_iter().chain([default]) {
+        projects.insert(binding["syncId"].as_str()?.to_owned(), binding);
+    }
+    Some(Scopes { base, projects })
+}
+
+pub(crate) struct Scopes {
+    base: Value,
+    pub projects: std::collections::BTreeMap<String, Value>,
+}
+impl Scopes {
+    pub fn get(&self, sync: &str) -> Option<Value> {
+        let binding = self.projects.get(sync)?;
         if json!(crate::setup::sorted(
             serde_json::from_value(binding["roots"].clone()).ok()?
         )?) != binding["roots"]
         {
             return None;
         }
-        let mut value = base.clone();
+        let mut value = self.base.clone();
         value["project"] = binding.clone();
         Some(value)
-    })
+    }
 }
 
 fn offline_path(platform: Platform, dir: &Path) -> Option<std::path::PathBuf> {
@@ -528,6 +533,9 @@ pub fn read_project(
 #[derive(Clone)]
 pub struct Binding(Value);
 impl Binding {
+    pub(crate) fn matches(&self, value: &Value) -> bool {
+        self.0 == *value
+    }
     pub fn pin(platform: Platform, dir: &Path, sync: &str, target: &Path) -> Option<Self> {
         if sync == directory::DEFAULT {
             return None;
@@ -536,7 +544,7 @@ impl Binding {
         (value["setup"]["target"].as_str()? == target.to_str()?).then_some(Self(value))
     }
     pub fn check(&self, platform: Platform, dir: &Path, sync: &str) -> Option<()> {
-        (scope(platform, dir, sync)? == self.0).then_some(())
+        self.matches(&scope(platform, dir, sync)?).then_some(())
     }
     pub fn consent(
         &self,
@@ -636,8 +644,7 @@ impl Binding {
         (platform.files.ensure_file)(&journal).ok()?;
         let snapshot = log.reconcile(&journal, &versions, Some(id)).ok()?.receipt?;
         let version = versions.iter().find(|v| v.snapshot == snapshot)?;
-        verification::verify(&store, &scope, version)?;
-        let skipped = load(&store, &scope, version).ok()?.skipped;
+        let skipped = verification::verify(&store, &scope, version)?.skipped;
         self.check(platform, dir, sync)?;
         (store.read_ref(&name).ok()?==head).then(||json!({"success":skipped==0,"data":{"projectId":sync,"published":true,"snapshotId":snapshot,"manifest":version.manifest,"skipped":skipped}}))
     }
@@ -650,7 +657,7 @@ pub(crate) fn project_readable(store: &dyn ObjectStore, snapshot: &Snapshot, id:
         Some(Publication::Mask) => true,
         Some(Publication::Original) => false,
         None => {
-            snapshot.members.iter().all(|m| m.original.is_none())
+            snapshot.members().iter().all(|m| m.original.is_none())
                 && matches!(store.get(&publication::marker(id)), Err(Storage::Missing))
         }
     }

@@ -124,7 +124,6 @@ struct Staged {
     text: Vec<u8>,
     original: Vec<u8>,
     member: Member,
-    same_business: bool,
 }
 
 fn input(h: &History) -> risk::Input<'_> {
@@ -200,7 +199,6 @@ fn stage(
 struct Selected {
     member: Member,
     copy: Copy,
-    same_business: bool,
 }
 
 struct Prepared {
@@ -211,7 +209,7 @@ struct Prepared {
     outcome: Outcome,
     info: ProjectInfo,
     catalog: Catalog,
-    previous: Option<Snapshot>,
+    matching_tip: Option<Snapshot>,
     intent: [u8; 32],
     closed: String,
 }

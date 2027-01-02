@@ -13,7 +13,7 @@ impl ProjectRestore<'_> {
         // member has a prior handoff in the other selected project.
         let linked = |from: &Selection, to: &Selection| {
             from.catalog.versions.iter().any(|v| {
-                to.snapshot.members.iter().any(|m| {
+                to.snapshot.members().iter().any(|m| {
                     let key = association_key(v, &m.thread);
                     (self.platform.files.absent)(&dir.join(format!("restore-{key}"))).ok()
                         == Some(false)

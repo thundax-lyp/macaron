@@ -5,8 +5,10 @@ pub(crate) fn verify(
     store: &dyn ObjectStore,
     scope: &Scope,
     v: &VersionRef,
-) -> Option<(usize, usize)> {
-    verify_members(store, v, &load(store, scope, v).ok()?.members, |_, _| {})
+) -> Option<super::Snapshot> {
+    let snapshot = load(store, scope, v).ok()?;
+    verify_members(store, v, snapshot.members(), |_, _| {})?;
+    Some(snapshot)
 }
 
 pub(crate) fn verify_members(
@@ -19,7 +21,7 @@ pub(crate) fn verify_members(
     let mut total = 0usize;
     for member in members {
         // Business comparison omits root redactions. The receipt includes them.
-        let copy = reopen_member(store, v, member)?;
+        let copy = reopen_member(store, &v.snapshot, member)?;
         let query_only = copy.masked_count() > 0;
         visit(member, copy.masked_count());
         restricted += usize::from(query_only);
@@ -28,12 +30,29 @@ pub(crate) fn verify_members(
     Some((total, restricted))
 }
 
-pub(super) fn reopen_member(
+pub(crate) fn reopen_member(
     store: &dyn ObjectStore,
-    v: &VersionRef,
+    snapshot: &str,
     member: &Member,
 ) -> Option<crate::redaction::Opened> {
-    crate::redaction::reopen(store, &member.receipt, &source(&member.thread, &v.snapshot)).ok()
+    crate::redaction::reopen(store, &member.receipt, &source(&member.thread, snapshot)).ok()
+}
+
+/// Reopen every time. A valid original still requires the caller's current grant.
+pub(crate) fn original<'a>(
+    store: &dyn ObjectStore,
+    snapshot: &str,
+    member: &'a Member,
+) -> Option<(
+    crate::redaction::Opened,
+    &'a crate::snapshot::model::MediaIndex,
+)> {
+    let copy = reopen_member(store, snapshot, member)?;
+    let media = member
+        .original
+        .as_ref()?
+        .verified_media(copy.native_candidate().ok()?)?;
+    Some((copy, media))
 }
 
 use crate::{

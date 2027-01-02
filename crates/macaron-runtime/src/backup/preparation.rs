@@ -23,7 +23,7 @@ pub(super) fn prepare(
     if !caps.conditional || !caps.write || !caps.read {
         return Err(Storage::Unsupported.into());
     }
-    let mut seen = HashSet::new();
+    let mut remaining: HashSet<_> = scope.threads.iter().copied().collect();
     if project.metadata["id"] != scope.native_project
         || request.snapshot.is_nil()
         || project.threads.len() != scope.threads.len()
@@ -31,7 +31,7 @@ pub(super) fn prepare(
             h.metadata["projectId"] != scope.native_project
                 || h.metadata["id"]
                     .as_str()
-                    .is_none_or(|id| !scope.threads.contains(&id) || !seen.insert(id))
+                    .is_none_or(|id| !remaining.remove(id))
         })
     {
         return Err(Error::Denied);
@@ -92,11 +92,6 @@ pub(super) fn prepare(
         .last()
         .map(|v| load(store, scope, v))
         .transpose()?;
-    let prior: std::collections::HashMap<_, _> = previous
-        .iter()
-        .flat_map(|s| &s.members)
-        .map(|m| (m.thread.as_str(), m.business))
-        .collect();
     coverage.sort_unstable();
     let m = &project.metadata;
     let mut info = ProjectInfo {
@@ -172,7 +167,6 @@ pub(super) fn prepare(
             None => bytes(&(&context, id, &thread, &report.records, cwd))?,
         };
         let business = tag(request.comparison_key, &original);
-        let same_business = prior.get(id) == Some(&business);
         let mut hits = project_hits
             + thread
                 .name
@@ -244,7 +238,6 @@ pub(super) fn prepare(
                     text,
                     original,
                     member,
-                    same_business,
                 });
             }
             Err(reason) => outcome.skipped.push((id.into(), reason)),
@@ -262,6 +255,13 @@ pub(super) fn prepare(
         preserve,
         protection,
     )?;
+    let matching_tip = previous.filter(|s| {
+        selected.iter().all(|item| {
+            let m = &item.member;
+            s.member(&m.thread)
+                .is_some_and(|old| old.business == m.business)
+        })
+    });
     Ok(Prepared {
         local_pair: false,
         publication: if preserve {
@@ -278,7 +278,7 @@ pub(super) fn prepare(
         outcome,
         info,
         catalog: c,
-        previous,
+        matching_tip,
         intent,
         closed: closed.into(),
     })
@@ -304,7 +304,6 @@ pub(super) fn stage_project(
     let snapshot = request.snapshot.to_string();
     let mut members: Vec<_> = selected.iter().map(|s| s.member.clone()).collect();
     members.extend(carried);
-    members.sort_by(|a, b| a.thread.cmp(&b.thread));
     if bootstrap_first && request.expected.is_none() {
         let name = scope.name()?;
         bootstrap(store, &name, &intent, &closed)?;
@@ -324,21 +323,19 @@ pub(super) fn stage_project(
         put(store, &archive.index.bytes().map_err(|_| Error::Invalid)?)?;
         put(store, &copy.receipt)?;
     }
-    let manifest = Snapshot {
-        publication: Some(prepared.publication),
-        created_at_ms: std::time::SystemTime::now()
+    let manifest = Snapshot::publish(
+        (scope.dataset, request.device.source().clone()),
+        (scope.sync_id, scope.native_project, info),
+        snapshot.clone(),
+        std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|d| d.as_millis().try_into().ok()),
-        dataset: scope.dataset.into(),
-        origin: request.device.source().clone(),
-        sync_id: scope.sync_id.into(),
-        native_project: scope.native_project.into(),
-        snapshot: snapshot.clone(),
-        skipped: outcome.skipped.len(),
-        project: info,
+        prepared.publication,
         members,
-    };
+        outcome.skipped.len(),
+    )
+    .ok_or(Error::Invalid)?;
     let v = VersionRef {
         dataset: scope.dataset.into(),
         device: scope.device.to_string(),

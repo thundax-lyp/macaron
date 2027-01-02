@@ -36,7 +36,7 @@ impl Plan<'_> {
                 }
                 let snap = load(
                     self.store,
-                    &c.scope(self.policy.dataset(), id),
+                    &crate::repository::Scope::project(c, self.policy.dataset(), id),
                     c.versions.last()?,
                 )
                 .ok()?;
