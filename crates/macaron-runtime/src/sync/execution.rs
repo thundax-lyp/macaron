@@ -45,6 +45,7 @@ pub(super) mod ownership;
 mod readback;
 mod recovery;
 mod revalidation;
+mod saving;
 mod transfer;
 
 use archive::{archive_only, archive_prefix};
@@ -132,17 +133,30 @@ impl<'a> Sync<'a> {
             || None,
         )
     }
-    pub fn execute<T: Native>(
+    pub fn unattended<T: Native>(
         locked: Locked<'a>,
         log: crate::journal::Journal,
         connection: Option<crate::remote::Connection>,
-        unattended: bool,
-        answers: &[(&str, &str)],
         connect: impl FnMut(bool) -> Option<T>,
     ) -> Option<Value> {
         Self {
             request: locked.request,
-            unattended,
+            log,
+            connection,
+            unattended: true,
+        }
+        .execute_selected(locked, &[], connect)
+    }
+    pub fn execute<T: Native>(
+        locked: Locked<'a>,
+        log: crate::journal::Journal,
+        connection: Option<crate::remote::Connection>,
+        answers: &[(&str, &str)],
+        connect: impl FnMut(bool) -> Option<T>,
+    ) -> Option<Value> {
+        Self {
+            unattended: false,
+            request: locked.request,
             log,
             connection,
         }
@@ -335,12 +349,47 @@ impl<'a> Sync<'a> {
         }
         let mut client = connect(false)?;
         let prior = own(platform, &locked.store, &policy, &dir, self.request.source)?;
+        let (source, paused) = super::sources::observe_source(
+            platform,
+            &client,
+            &dir,
+            self.request.source,
+            &policy,
+            &binding["project"],
+            self.unattended,
+        )?;
+        let cutoffs = if self.unattended {
+            let catalog = prior
+                .as_ref()
+                .and_then(|d| d.project(binding["project"]["syncId"].as_str()?));
+            let rows = saving::cutoffs(&source, &locked, &dir, catalog, &paused)?;
+            if !paused.is_empty() {
+                let mut report = pause("unstableTail");
+                // Independent new originals still need confirmation. Queue
+                // them separately without ever planning from a truncated project.
+                let pending = rows.as_array()?.iter()
+                    .filter(|row| row["unstableTail"] == false && row["candidate"].is_object())
+                    .map(|row| {
+                        json!({"decision":"deferred","next":"sync","threadId":row["threadId"]})
+                    })
+                    .collect();
+                report["data"]["pending"] = Value::Array(pending);
+                report["data"]["cutoffs"] = rows;
+                report["data"]["paused"] = json!(paused);
+                report["error"] = json!("仅核实稳定前缀，未完成轮次暂缓，请在写入结束后重试。");
+                return Some(report);
+            }
+            Some(rows)
+        } else {
+            None
+        };
         let transfer::Transfer {
             mut check,
             mut data,
             published,
             observation,
         } = match self.plan_transfer(
+            source,
             &locked,
             prior.as_ref(),
             binding,
@@ -352,6 +401,9 @@ impl<'a> Sync<'a> {
         )? {
             Ok(plan) => plan,
             Err(mut r) => {
+                if let Some(rows) = cutoffs {
+                    r["data"]["cutoffs"] = rows;
+                }
                 describe(&mut r);
                 return Some(r);
             }
@@ -485,6 +537,16 @@ impl<'a> Sync<'a> {
                 source_scope: Some(&scope),
             };
             let mut r = request.sync_locked(check, answers, || connect(true), record)?;
+            if let Some(rows) = cutoffs {
+                r["data"]["cutoffs"] = rows;
+                if r["confirmations"].is_array() {
+                    for row in r["results"].as_array_mut().into_iter().flatten() {
+                        if row["decision"] == "prepare" && row["prepared"] == false {
+                            row["pendingApply"] = json!(true);
+                        }
+                    }
+                }
+            }
             if *record {
                 let _ = observe();
             }
@@ -569,7 +631,8 @@ impl<'a> Sync<'a> {
                 current: &|| check.current(platform, &dir),
                 project: &|client, p| {
                     check.project(platform, &dir, client, p)?;
-                    (!auto_mask || *p == data).then_some(())
+                    // A later capture cannot silently change the reported scope.
+                    (!self.unattended || *p == data).then_some(())
                 },
             };
             let approval = if !pending.is_empty() && matches!(answers, [(_, "titleHistory")]) {
@@ -587,6 +650,9 @@ impl<'a> Sync<'a> {
         };
         *record = true;
         describe(&mut report);
+        if let Some(rows) = cutoffs {
+            report["data"]["cutoffs"] = rows;
+        }
         report["data"]["baselineAdvanced"] = json!(false);
         if report["success"] != true {
             return Some(report);

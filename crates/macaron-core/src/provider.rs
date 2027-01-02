@@ -74,6 +74,13 @@ pub trait Native: Provider<Content = Value> {
         project: &str,
         authorize: &dyn Fn(&Value) -> Checked<()>,
     ) -> Checked<Project>;
+    /// Only for unattended source inspection. A nonempty list of truncated
+    /// threads forbids using the returned project for coordination or writes.
+    fn saving_project(
+        &self,
+        project: Option<&str>,
+        authorize: &dyn Fn(&Value) -> Checked<()>,
+    ) -> Checked<(Project, Vec<String>)>;
     fn moved_from(&self, thread: &str, prior: &str) -> Checked<Option<bool>>;
     fn verify_unassigned(&self, thread: &str) -> Checked<()>;
     fn unassigned(&self, authorize: &dyn Fn(&Value) -> Checked<()>) -> Checked<Project>;
@@ -192,6 +199,13 @@ impl Native for Session {
         (**self).preview_project(project, authorize)
     }
 
+    fn saving_project(
+        &self,
+        project: Option<&str>,
+        authorize: &dyn Fn(&Value) -> Checked<()>,
+    ) -> Checked<(Project, Vec<String>)> {
+        (**self).saving_project(project, authorize)
+    }
     fn moved_from(&self, thread: &str, prior: &str) -> Checked<Option<bool>> {
         (**self).moved_from(thread, prior)
     }

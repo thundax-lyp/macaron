@@ -2142,6 +2142,9 @@ fn masked_project_risks() {
     let run = |alert: bool| {
         let r = a.run(&["sync", "--project", &sync, "--non-interactive"], 0);
         let d = &r["data"];
+        assert_eq!(d["cutoffs"][0]["threadId"], id);
+        assert_eq!(d["cutoffs"][0]["unstableTail"], false);
+        assert!(d["cutoffs"][0]["saved"].is_null());
         assert_eq!(d["restrictionAlert"], alert);
         assert_eq!(d["baselineAdvanced"], false);
         assert!(common_rows(&a).is_empty());
@@ -2208,12 +2211,10 @@ fn masked_revocation() {
             };
             let mut calls = 0;
             let mut at_revocation = None;
-            let result = macaron_runtime::sync::Sync::execute(
+            let result = macaron_runtime::sync::Sync::unattended(
                 request.open(macaron_adapters::PLATFORM).unwrap(),
                 macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
                 None,
-                true,
-                &[],
                 |write| {
                     assert!(!write);
                     calls += 1;
@@ -2242,4 +2243,266 @@ fn masked_revocation() {
             assert_eq!(stamp(), time);
         }
     }
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn stable_save() {
+    let tmp = Temp(rpc_temp());
+    let (m, mut host, p, sync) = Machine::new(&tmp.0);
+    let active = scope::add(&mut host, 10, &m.root, &p);
+    let ordinary = scope::add(&mut host, 20, &m.root, &p);
+    let caller = scope::add(&mut host, 30, &m.root, &p);
+    for (n, id) in [&active, &ordinary, &caller].into_iter().enumerate() {
+        rpc(
+            &mut host,
+            40 + n as u64,
+            "thread/name/set",
+            json!({"threadId":id,"name":"AUTOMATION"}),
+        );
+    }
+    drop(host);
+    let args = ["sync", "--project", &sync];
+    m.confirm(&args, "original");
+    let inspect = |r: &Value, count: usize, ordinary_count: usize| {
+        use macaron_runtime::{
+            backup::Scope, redaction, repository, segments::Source, storage::ObjectStore,
+        };
+        let store = macaron_adapters::PLATFORM.open(&m.store).unwrap();
+        let policy = Policy::load(macaron_adapters::PLATFORM, &config(&m)).unwrap();
+        let scope = Scope {
+            dataset: policy.dataset(),
+            device: policy.device(),
+            sync_id: &sync,
+            native_project: text(&p),
+            threads: &[text(&active), text(&caller), text(&ordinary)],
+        };
+        let versions = repository::versions(&store, &scope).unwrap();
+        let v = versions.last().unwrap();
+        let bytes = store.get(&v.manifest.key()).unwrap();
+        assert!(ObjectRef::seal(&bytes) == v.manifest);
+        let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+        let members = manifest["members"].as_array().unwrap();
+        assert_eq!(members.len(), 3);
+        for id in [&active, &ordinary, &caller] {
+            let member = members.iter().find(|x| x["thread"] == *id).unwrap();
+            let turns = member["info"]["turns"].as_array().unwrap();
+            let n = if id == &ordinary {
+                ordinary_count
+            } else if id == &caller {
+                count.min(2)
+            } else {
+                count
+            };
+            if count == 3 && id == &active {
+                assert_eq!(turns[2]["status"], "interrupted");
+            }
+            assert_eq!(turns.len(), n);
+            let saved = &r["data"]["cutoffs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["threadId"] == *id)
+                .unwrap()["saved"];
+            assert_eq!(saved["snapshotId"], v.snapshot);
+            assert_eq!(saved["turnId"], turns[n - 1]["id"]);
+            let source = Source {
+                thread: text(id).into(),
+                revision: v.snapshot.clone(),
+                snapshot: v.snapshot.clone(),
+            };
+            let receipt = serde_json::from_value(member["receipt"].clone()).unwrap();
+            let copy = redaction::reopen(&store, &receipt, &source).unwrap();
+            let records = copy.native_candidate().unwrap();
+            let messages = records
+                .iter()
+                .filter(|r| r.event["item"]["type"] == "userMessage")
+                .map(|r| text(&r.event["item"]["content"][0]["text"]))
+                .collect::<Vec<_>>();
+            let expected = if id == &ordinary {
+                ["SCOPE_TEST", "ORDINARY_NEW", "AFTER_INTERRUPT"]
+            } else {
+                ["SCOPE_TEST", "IN_FLIGHT", "IN_FLIGHT"]
+            };
+            assert!(messages == expected[..n]);
+        }
+    };
+    let auto = |code| {
+        let out = m
+            .command(binary())
+            .env("CODEX_THREAD_ID", text(&caller))
+            .args(args)
+            .args(["--non-interactive", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let before = files(&m.store);
+    for _ in 0..3 {
+        inspect(&auto(0), 1, 1);
+        assert!(before == files(&m.store));
+    }
+    let (mut writer, release) = active_turn(&m, &p, &active);
+    let (mut invocation, finish) = active_turn(&m, &p, &caller);
+    let mut observer = m.start();
+    let read = rpc(
+        &mut observer,
+        1,
+        "thread/read",
+        json!({"threadId":active,"includeTurns":true}),
+    );
+    let turns = rpc(
+        &mut observer,
+        2,
+        "thread/turns/list",
+        json!({"threadId":active,"sortDirection":"asc","itemsView":"full"}),
+    );
+    assert_eq!(read["thread"]["status"]["type"], "notLoaded");
+    assert_eq!(turns["data"][1]["status"], "interrupted");
+    assert!(turns["data"][1]["completedAt"].is_null());
+    let row = |r: &Value, id: &Value| {
+        r["data"]["cutoffs"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing: {}", r["error"]))
+            .iter()
+            .find(|x| x["threadId"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let r = auto(1);
+    inspect(&r, 1, 1);
+    let implicit = m.run(&["sync", "--non-interactive"], 1);
+    assert_eq!(implicit["data"]["cutoffs"], r["data"]["cutoffs"]);
+    assert_eq!(row(&r, &caller)["unstableTail"], true);
+    assert_eq!(row(&r, &ordinary)["unstableTail"], false);
+    assert_eq!(r["data"]["baselineAdvanced"], false);
+    assert!(r["results"].is_null());
+    assert_eq!(r["data"]["reason"], "unstableTail", "{}", r["error"]);
+    assert_eq!(row(&r, &active)["saved"]["turnId"], turns["data"][0]["id"]);
+    assert_eq!(row(&r, &ordinary)["saved"]["turnCount"], 1);
+    assert_eq!(row(&r, &caller)["saved"]["turnCount"], 1);
+    assert_eq!(row(&r, &active)["unstableTail"], true);
+    assert!(before == files(&m.store));
+    release.send(()).unwrap();
+    finish.send(()).unwrap();
+    wait_turn(&mut writer, &active);
+    wait_turn(&mut invocation, &caller);
+    drop((writer, invocation));
+    let q = auto(1);
+    inspect(&q, 1, 1);
+    assert_eq!(row(&q, &caller)["candidate"]["turnCount"], 2);
+    assert_eq!(row(&q, &active)["candidate"]["turnCount"], 2);
+    assert_eq!(row(&q, &active)["saved"]["turnCount"], 1);
+    assert!(q["data"]["pending"].is_array() && before == files(&m.store));
+    m.confirm(&args, "original");
+    let after = files(&m.store);
+    for _ in 0..2 {
+        let r = auto(0);
+        inspect(&r, 2, 1);
+        assert_eq!(row(&r, &active)["saved"]["turnCount"], 2);
+        assert!(after == files(&m.store));
+    }
+    let (mut writer, release) = active_turn(&m, &p, &active);
+    let read = |s: &mut StdioServer| {
+        rpc(
+            s,
+            10,
+            "thread/turns/list",
+            json!({"threadId":active,"sortDirection":"asc","itemsView":"full"}),
+        )["data"][2]
+            .clone()
+    };
+    let append_ordinary = |msg| {
+        let mut other = m.start();
+        rpc(
+            &mut other,
+            1,
+            "thread/resume",
+            json!({"threadId":ordinary,"projectId":p,"cwd":m.root,"modelProvider":"fixture"}),
+        );
+        turn(&mut other, 2, &ordinary, msg);
+    };
+    append_ordinary("ORDINARY_NEW");
+    let busy = auto(1);
+    assert_eq!(busy["data"]["reason"], "unstableTail");
+    assert_eq!(
+        busy["data"]["pending"],
+        json!([{"decision":"deferred","next":"sync","threadId":ordinary}])
+    );
+    assert_eq!(row(&busy, &active)["saved"]["turnCount"], 2);
+    assert!(row(&busy, &active)["candidate"].is_null());
+    assert_eq!(row(&busy, &ordinary)["candidate"]["turnCount"], 2);
+    assert!(after == files(&m.store));
+    let current = read(&mut writer);
+    assert_eq!(current["status"], "inProgress");
+    rpc(
+        &mut writer,
+        11,
+        "turn/interrupt",
+        json!({"threadId":active,"turnId":current["id"]}),
+    );
+    drop((writer, release));
+    let interrupted = read(&mut m.start());
+    assert_eq!(interrupted["status"], "interrupted");
+    assert!(interrupted["completedAt"].is_number());
+    let pending = auto(1);
+    assert_eq!(row(&pending, &active)["candidate"]["turnCount"], 3);
+    assert_eq!(row(&pending, &active)["unstableTail"], false);
+    assert_eq!(row(&pending, &active)["saved"]["turnCount"], 2);
+    assert!(pending["data"]["pending"].is_array());
+    assert_eq!(row(&pending, &ordinary)["candidate"]["turnCount"], 2);
+    assert!(after == files(&m.store));
+    m.confirm(&args, "original");
+    let archived = files(&m.store);
+    for _ in 0..2 {
+        let r = auto(0);
+        inspect(&r, 3, 2);
+        assert_eq!(row(&r, &active)["saved"]["turnId"], interrupted["id"]);
+        assert_eq!(row(&r, &active)["unstableTail"], false);
+        assert!(archived == files(&m.store));
+    }
+    append_ordinary("AFTER_INTERRUPT");
+    let next = auto(1);
+    inspect(&next, 3, 2);
+    assert!(row(&next, &active)["candidate"].is_null());
+    assert_eq!(row(&next, &ordinary)["candidate"]["turnCount"], 3);
+    assert!(next["data"]["pending"].is_array() && archived == files(&m.store));
+    m.confirm(&args, "original");
+    let final_store = files(&m.store);
+    inspect(&auto(0), 3, 3);
+    assert!(final_store == files(&m.store));
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn busy_apply() {
+    incremental::incremental("busy_auto")
+}
+
+fn active_turn(m: &Machine, p: &Value, id: &Value) -> (StdioServer, std::sync::mpsc::Sender<()>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let url = controlled_fixture(false, Some(tx), "", "DELAYED", move || {
+        let _ = gate
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(90));
+    });
+    let mut writer = m.start();
+    rpc(
+        &mut writer,
+        1,
+        "thread/resume",
+        json!({"threadId":id,"cwd":m.root,"projectId":p,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0}}}}),
+    );
+    rpc(
+        &mut writer,
+        2,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"IN_FLIGHT"}]}),
+    );
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    (writer, release)
 }

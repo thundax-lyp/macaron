@@ -57,6 +57,18 @@ pub(crate) fn timed_fixture(
     reply: &'static str,
     delay: u64,
 ) -> String {
+    controlled_fixture(tool, observe, command, reply, move || {
+        std::thread::sleep(std::time::Duration::from_secs(delay))
+    })
+}
+pub(crate) fn controlled_fixture(
+    tool: bool,
+    observe: Option<std::sync::mpsc::Sender<Value>>,
+    command: &'static str,
+    reply: &'static str,
+    wait: impl Fn() + Send + Sync + 'static,
+) -> String {
+    let wait = std::sync::Arc::new(wait);
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -66,6 +78,7 @@ pub(crate) fn timed_fixture(
     let mut call = tool;
     std::thread::spawn(move || {
         for stream in server.incoming().flatten() {
+            let wait = wait.clone();
             let first = call;
             let observe = observe.clone();
             call = false;
@@ -100,7 +113,7 @@ pub(crate) fn timed_fixture(
                         }
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_secs(delay));
+                wait();
                 let mut data = String::new();
                 for event in [
                     json!({"type":"response.created","response":{"id":"resp_1"}}),
