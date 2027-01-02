@@ -323,6 +323,31 @@ impl Index {
     }
 }
 
+pub(crate) fn side_risks(
+    platform: Platform,
+    dir: &Path,
+    sides: &[Side],
+) -> Option<Vec<risk::Summary>> {
+    let archive = succession::archive(platform, dir, false)?;
+    sides
+        .iter()
+        .map(|s| {
+            let (copy, _) = verification::original(&archive, &s.version.snapshot, &s.member)?;
+            if !copy.degraded().is_empty() {
+                return None;
+            }
+            let records = copy.native_candidate().ok()?;
+            s.member.info.groups(records, |_, _, _| Some(()))?;
+            let report = risk::Summary::archived(&serde_json::to_value(s).ok()?, records);
+            report
+                .unchecked
+                .keys()
+                .all(|g| *g == risk::Gap::NonText)
+                .then_some(report)
+        })
+        .collect()
+}
+
 pub(crate) fn stage_sides(
     platform: Platform,
     dir: &Path,

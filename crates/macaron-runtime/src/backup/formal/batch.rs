@@ -598,9 +598,6 @@ impl<T: Native> Context<'_, T> {
                 .iter()
                 .filter(|s| s.member.original.is_none())
                 .count();
-            reviews.push(
-                confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
-            );
             let reused_snapshot = if reused {
                 Some(reuse_id.unwrap_or(prepared.catalog.versions.last()?.snapshot.clone()))
             } else {
@@ -608,8 +605,34 @@ impl<T: Native> Context<'_, T> {
             };
             summary.push(json!({"projectId":sync,"publication":prepared.publication,"reusedSnapshot":reused_snapshot,"members":threads.len(),"carried":carry.len(),"changed":!reused,"previous":prepared.catalog.versions.last().map(|v|&v.snapshot),"risks":format!("{:?}",prepared.notice.risks.counts),"unchecked":format!("{:?}",prepared.notice.risks.unchecked),"missingMedia":media.missing.len()}));
             if !prepared.sides.is_empty() {
-                summary.last_mut()?["sideVersions"] = json!(prepared.sides.iter().map(|s| json!({"main":s.main,"source":s.version.device,"snapshot":s.version.snapshot,"thread":s.member.thread})).collect::<Vec<_>>());
+                let row = summary.last_mut()?;
+                row["mainRisks"] = row["risks"].clone();
+                row["mainUnchecked"] = row["unchecked"].clone();
+                let reports =
+                    restore::dependencies::side_risks(self.platform, self.dir, &prepared.sides)?;
+                let total = &mut prepared.notice.risks;
+                let mut versions = Vec::new();
+                for (s, report) in prepared.sides.iter().zip(reports) {
+                    versions.push(json!({
+                        "main": s.main, "source": s.version.device,
+                        "snapshot": s.version.snapshot, "thread": s.member.thread,
+                        "risks": format!("{:?}",report.counts),
+                        "unchecked": format!("{:?}",report.unchecked)
+                    }));
+                    for (kind, n) in report.counts {
+                        *total.counts.entry(kind).or_default() += n;
+                    }
+                    for (gap, n) in report.unchecked {
+                        *total.unchecked.entry(gap).or_default() += n;
+                    }
+                }
+                row["sideVersions"] = Value::Array(versions);
+                row["risks"] = json!(format!("{:?}", total.counts));
+                row["unchecked"] = json!(format!("{:?}", total.unchecked));
             }
+            reviews.push(
+                confirmation::identifier(&request, p, &prepared, "batch-v1", redaction).ok()?,
+            );
             covered.insert(
                 sync.clone(),
                 reused_snapshot.unwrap_or_else(|| snapshot.to_string()),

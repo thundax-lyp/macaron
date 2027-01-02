@@ -90,6 +90,14 @@ fn exchange(sync_sides: bool) {
     let tb = initial["targetThreadId"].clone();
 
     append(&b, &bp, &tb, "SIDE_B1");
+    if sync_sides {
+        rpc(
+            &mut b.start(),
+            31,
+            "thread/name/set",
+            json!({"threadId":tb,"name":"password=RISK_TEST_VALUE"}),
+        );
+    }
     let before_b = files(&a.store);
     let b1 = publish(&b, text(&sb));
     let peer_files = files(&a.store)
@@ -229,9 +237,30 @@ fn exchange(sync_sides: bool) {
             "{} {}",
             q["error"], q["data"]["reason"]
         );
+        let check_risk = |q: &Value| {
+            let project = &q["data"]["projectVersions"][0];
+            let side = &project["sideVersions"][0];
+            assert_eq!(project["mainRisks"], "{}");
+            assert_eq!(side["risks"], "{Password: 1}");
+            assert_eq!(side["unchecked"], "{}");
+            assert_eq!(project["risks"], side["risks"]);
+            assert_eq!(q["data"]["risks"][0], project["risks"]);
+            assert_eq!(q["data"]["unchecked"][0], project["unchecked"]);
+            assert!(!q.to_string().contains("RISK_TEST_VALUE"));
+        };
+        check_risk(&q);
+        let before = files(&a.store);
+        let cancel = answer(&q, 0, "cancel");
+        let cancelled = a.run(&[&cmd[..], &["--confirm", &cancel]].concat(), 1);
+        assert_eq!(cancelled["data"]["published"], false);
+        assert!(files(&a.store) == before);
+        let stale = answer(&q, 0, "original");
+        let q = a.run(&[&cmd[..], &["--confirm", &stale]].concat(), 1);
+        assert!(files(&a.store) == before);
+        check_risk(&q);
+        assert_ne!(cancel, answer(&q, 0, "cancel"));
         let yes = answer(&q, 0, "original");
         let apply = [&cmd[..], &["--confirm", &yes]].concat();
-        let before = files(&a.store);
         let record = dir.join(format!("restore-{}", text(&one["operationId"])));
         let saved = fs::read(&record).unwrap();
         let mut broken: Value = serde_json::from_slice(&saved).unwrap();
@@ -327,6 +356,11 @@ fn exchange(sync_sides: bool) {
         assert!(
             events.contains("SIDE_B1") && events.contains("SIDE_B2") && !events.contains("MAIN_A1")
         );
+        assert!(side.info.name.as_deref() == Some("password=RISK_TEST_VALUE"));
+        assert!(!json!(main.info).to_string().contains("RISK_TEST_VALUE"));
+        assert!(!json!(main.reading.records)
+            .to_string()
+            .contains("RISK_TEST_VALUE"));
         assert!(!json!(side.reading.records).to_string().contains("SIDE_B2"));
         for (h, expected, other) in [(main, "MAIN_A1", "SIDE_B1"), (side, "SIDE_B1", "MAIN_A1")] {
             let records = json!(h.reading.records).to_string();

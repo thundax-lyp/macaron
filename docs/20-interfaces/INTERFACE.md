@@ -612,7 +612,7 @@ Skill 根据退出状态和结构化结果判断是否完成，无需匹配固�
 
 Restore 和 Sync 逐项说明保留的本机主会话及自动收纳的侧边会话，沿用历史查询引用。正常收纳成功不返回待选择。仅在本机无该会话且有多个有效分叉时列出可引入版本，未选择时该项待处理。保留失败须报告，不能标为完成。
 
-正式 Local Sync 发布已收纳的侧支时，确认前在 `data.projectVersions[].sideVersions[]` 列出本机主会话 `main`、来源设备 `source`、来源版本 `snapshot` 和来源线程 `thread`。原文确认绑定本批侧支和主会话。单版阅读许可不能代替发布确认。发布或复用后，从本设备发布清单重开核验成功才返回 `data.verifiedSides` 版本数。侧支不计入主成员数，不参与选主。
+正式 Local Sync 发布已收纳的侧支时，确认前在 `data.projectVersions[].sideVersions[]` 列出本机主会话 `main`、来源设备 `source`、来源版本 `snapshot` 和来源线程 `thread`。含侧支时，每个项目的 `mainRisks` 和 `mainUnchecked` 描述主支，每个侧边版本的 `risks` 和 `unchecked` 描述该版本，项目和确认摘要的同名字段包含两者合计。只返回风险类别、数量与未检查范围。原文确认绑定本批侧支、主会话和风险摘要。单版阅读许可不能代替发布确认。发布或复用后，从本设备发布清单重开核验成功才返回 `data.verifiedSides` 版本数。侧支不计入主成员数，不参与选主。
 
 ### JSON 结构
 

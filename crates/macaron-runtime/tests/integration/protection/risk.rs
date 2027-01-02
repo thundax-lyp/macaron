@@ -32,3 +32,21 @@ fn simulated_cancel() {
     assert_eq!(std::fs::read(&baseline).unwrap(), b"advanced");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn archived_risk_counts_portable_fields_and_tool_output_once() {
+    use macaron_runtime::{
+        objects::Record,
+        risk::{Gap, Summary},
+    };
+    use serde_json::json;
+    let rows = [
+        json!({"type":"userMessage","content":[{"type":"text","text":"password=synthetic"},{"type":"image"}]}),
+        json!({"type":"commandExecution","command":"print","aggregatedOutput":"password=synthetic"}),
+        json!({"type":"agentMessage","text":"password=synthetic"})
+    ].map(|item| Record{event:json!({"turnId":"turn","item":item}),assets:vec![]});
+    let report = Summary::archived(&json!({"project":{"title":"password=synthetic"}}), &rows);
+    assert_eq!(report.counts[&Password], 4);
+    assert_eq!(report.unchecked[&Gap::NonText], 1);
+    assert!(report.affected.is_empty());
+}
