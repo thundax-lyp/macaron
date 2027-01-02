@@ -1,5 +1,40 @@
 # 工程验证记录
 
+## 全项目用例治理
+
+基线 `59d8235` 加本轮工作区。macOS arm64，Rust 1.99.1、Node 24.19.0、pnpm 12.15.0、Codex 0.180.0。按[用例新增与清理](../../00-governance/VERIFICATION-RULES.md#用例新增与清理)核对发现清单和重复候选。数量为本轮前后源码声明，包含条件编译项。首轮全量筛查后，对 580 个 Rust 声明、30 条 TypeScript 用例、脚本入口及 12 条 FLOW 按业务场景逐项复核。以下表格记录首轮结果，后续差异见本节末尾。
+
+| 模块                                                | 清理与接替断言                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core 59 → 67                                        | SYN 的 `appending_requires_matching_turn_and_record_prefixes` 主测追加条件。观察成员唯一性、未知值和缓存计数分开。Recovery 单例拆为候选顺序、缺失暂停、下载优先、修复范围、正常顺序与戳、重复成员六项。快照能力矩阵与旧段只读限制分开。                                                                                                       |
+| Runtime 152 → 152                                   | `equal_redacted_histories_do_not_prove_an_original_prefix` 保留遮盖后相同、原文不同的真实记录证据。CFG 的 `projects_persist_each_combination_of_switches` 每种组合只写一次，保留重开和项目隔离。                                                                                                                                              |
+| macaron 308 → 318                                   | SYN-01 的加入发布、双表示顺序、改名时点、缺失与恢复、遮盖与撤权、归档方向共六例拆成十五例。共用接收端初始化和基线定位，保留原始封印、代次、写后重开、跨设备读回。`init_is_separate_from_data_exchange` 核对自动与手动分流和无写入。CLI 首装与无效参数分开，版本由 `version_output_survives_rejected_command` 主测，敏感参数矩阵删除整轮重复。 |
+| Adapters 15、App Server 17、CLI 库 1、Web Server 10 | 保留实际存储冲突、传输断开、命令解析、路由与服务生命周期证据。子进程入口、Windows 锁及 Linux 只读挂载不能由内存规则替代。                                                                                                                                                                                                                     |
+| TypeScript 32 → 30                                  | Launcher、Desktop、Web 各删一条只检查模块加载的用例，由真实入口启动、宿主进程回收、客户端路由覆盖。Web 拆分错误脱敏和写回复丢失，精简重复冲突输入与手动复制。AUT-01 保留 App 和 Web 各自授权及独立 Chromium 面板。                                                                                                                            |
+| 脚本与用户验收                                      | REL-02-02 保留三种退出及目录替换，安装保留两渠道复用及失败矩阵。12 条 FLOW 保留独立用户结果，[FLOW-07](../../10-requirements/ACCEPTANCE.md#flow-07-多设备日常同步)补充手动 Init 前后边界。恢复旧回执只读仍属[接口](../../20-interfaces/INTERFACE.md)要求。                                                                                    |
+
+开发实测用临时 CODEX_HOME、合成会话与独立 Local 存储。以下结果分开统计。
+
+- 在 crates 下执行 `cargo test --workspace --locked -- --list`，macOS 发现 556 → 574。六处源码差异为五项 Windows 实现及一项 Linux 挂载。根目录 `pnpm check:rust`、`pnpm run test:rust:fast` 通过，主进程 348 通过、226 忽略，另有子进程 `publication::reopen` 成功一次，8 个零测试目标。新增数量来自独立定位，未把子进程重复计入。
+- `pnpm test:extended --precommit` 的百条分页与重新授权通过。crates 下 `cargo test --locked -p macaron --test projects -- --ignored initial:: candidates:: --skip status_mixed_coordination --test-threads=3` 通过 81 项 initial 和 21 项 candidates。
+- `pnpm check:ts`、`pnpm run build:ts`、指定本机 Chrome 执行 `pnpm run test:ts` 通过。Launcher 5、Desktop 8、Web 17。直接执行 `node scripts/tests/sandbox_check.mjs` 通过 4 项。`node scripts/tests/install_check.mjs` 首次在 npm 缺失场景报 `CLI recheck failed`，对照暂存文件 0755 和 tar 条目 0644。临时打包清单声明原生文件可执行后重跑两渠道共 14 种条件通过。
+- MNT-02-03 在 crates 下单跑 `cargo test --locked -p macaron --test projects -- --ignored status_mixed_coordination --test-threads=1`，1 项通过，耗时 307.71 秒。独立读回 80 条已协调会话和另增的 20 条遮盖会话，区分查询范围与共同基线。
+- 原目录 `pnpm check:repo` 受未登记的旧目录 `packages/macaron-app` 阻断，目录内只有 dist 和 node_modules。保留现场，在仅含现有跟踪和未忽略源码的临时副本中检查结构、链接和格式。未进行全扩展矩阵、外部后端、真实系统凭证、多平台或跨实体设备验收。保留 [Readiness](../INDEX.md) 各项既有状态，自动化通过不代表用户路径验收。
+
+### 逐例复核与去重
+
+按同一前置条件、同一操作和同一观测点判断。源码声明 Rust 580 → 578，TypeScript 30 → 28。与首轮结束时的源码副本比较，16 个 Rust 测试文件及 2 个 TypeScript 测试文件合计净减 61 行，含缩进调整和空行，未改业务实现。
+
+- Core 将版本区间、乱序、跨域和同 ID 异清单集中到 `span_requires_ordered_pinned_endpoints_on_one_branch`。基线推进仍需在实际成员、交接和退役状态下验证。
+- QRY 在 [Runtime 投影](../../../crates/macaron-runtime/tests/domain/query.rs)集中测试命令输出、引号、空白及动作元数据。未闭引号并入 `residual_urls`。原先逐样本发布的命令风险矩阵改为内存验证，[归档入口](../../../crates/macaron/tests/history.rs)保留危险输出和非法动作两种持久化对照，核对可重开、轮次与条目拒读、仓库不变。附件仅采集一次再独立破坏副本。跨页搜索只保留 100 条边界与撤权全过程，随 `pnpm test:rust` 的 precommit 专项执行，单独执行 fast 不覆盖该项。
+- CLI 将 history 的 15 个非法参数输入去掉已有的尾分隔符与不支持游标两项，另 13 项交给 [args](../../../crates/macaron/tests/args.rs) 核对退出码和零分派。保留空字符串参数。帮助文案和无写入检查只在双版本离线场景执行一次，另一项目取消仍有独立现场。
+- App Server 用实际回调序列检查授权分派，拒绝时回调即失败。移除无状态版本、诊断、RPC 和遮盖的重复轮次。备份读回直接比较事件，保留独立清单和资源校验。完整与降级遮盖副本直接验证仅可查询，删除测试自行模拟的写入计数。Sync 待处理只重读一次，断网只读、真正重试和后续写入再观察保持独立。
+- AUT-01 两端的部署适配器共用非法输入、手动复制和宿主异常矩阵。保留 App、Web 各自预览与取消，确认中分别改变开关和页面来源。临时授权只用路由匹配的请求验证，路由错误另测。凭证、安装、沙箱、子进程以及用户验收各有独立边界，未按名称合并。
+
+同一 macOS 隔离环境执行 `pnpm check:rust`、`RUST_TEST_THREADS=1 pnpm test:rust`。macOS 发现 572 项，主进程 346 通过、226 忽略，另有 8 个零测试目标、1 次独立重开和 1 项百条专项通过。并发初跑 `capacity_separates_received_archive_and_repository` 在确认保存处失败，单独复跑 local 测试目标 4 通过、2 忽略，串行工作区复跑通过。未确认并发失败根因。
+
+在 crates 下运行 `cargo test --locked -p macaron --test projects -- --ignored initial:: --skip status_mixed_coordination --test-threads=3` 通过 81 项，另以 `offline:: --test-threads=1` 通过 2 项。80＋20 规模和候选专项沿用上轮独立记录。`pnpm check:ts`、`pnpm run build:ts` 及带 Chrome 的 `pnpm run test:ts` 通过。再指定 K10_SERVER 为 App Server 的 parent 测试二进制，Launcher 5、Desktop 8、Web 15 通过。以上为开发验证，未执行完整扩展矩阵及跨平台验收。
+
 <a id="module-split"></a>
 
 ## Rust 模块拆分
