@@ -51,6 +51,8 @@ macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，�
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#b16-本地命令-2026-12-24)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
+恢复预览和单会话包报告的 `savedBy` 与 `sourceDevice` 均指所选版本的保存设备。快照列表中的 `device`、会话版本和轮次分页中的 `sources` 也只定位保存设备。上述结果以 `originalSource: "unknown"` 单列原始来源。当前没有可核验的原始轮次产生证明，直存与转存均显示未知。继承定位、共同前缀和设备授权不能替代该证明。
+
 Local 固定快照的 `thread read`、`thread turns` 和 `thread items` 均在 JSON 的 `data` 中返回 `datasetId`、`projectId` 和 `threadId`。来源设备 `sources[0]`、快照 `snapshotId` 和版本 `versionId` 在 read 的 `data.versions[0]` 中，分页命令在 `data` 中直接返回。按 `turnId` 展开，消息和条目的 `recordIndex` 从 0 起指向该版本的 `records` 数组，跨页或切换轮次不重排。分段按同一来源、版本和记录位置拼接。
 
 回查时用 `--snapshot <snapshotId> --revision <versionId> --dataset <datasetId> --project <projectId> --from <设备UUID>` 固定来源。数据集与项目也可用等号赋值，标识以连字符开头时使用 `--dataset=-set` 或 `--project=-p`。将会话 ID 和所需轮次 ID 放在 `--` 后。数据集和项目标识逐字匹配，设备按 UUID 值比较，十六进制字母不区分大小写。三个约束各可选一次，每次调用重新核验，任何一项不符均不返回记录。它们不授予读取权限，不适用于 `--source` 或 `--replica`。

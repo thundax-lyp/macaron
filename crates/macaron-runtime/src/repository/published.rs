@@ -533,7 +533,7 @@ impl<'a> Published<'a> {
             .into_iter()
             .map(|id| {
                 serde_json::json!({
-                    "snapshotId":id,"versionId":id,"sources":[self.scope.device],
+                    "snapshotId":id,"versionId":id,"originalSource":"unknown","sources":[self.scope.device],
                     "startRecordIndex":0,"endRecordIndexExclusive":count
                 })
             })

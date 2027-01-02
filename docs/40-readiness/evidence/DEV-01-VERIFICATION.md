@@ -94,6 +94,24 @@
 
 ## DEV-01-05 未知来源
 
-[备份准备](../../../crates/macaron-runtime/src/backup/preparation.rs) 将本次设备写入快照 origin，[仓库校验](../../../crates/macaron-runtime/src/repository/mod.rs) 要求其匹配发布设备。[恢复链](../../../crates/macaron-runtime/src/restore/chain.rs) 从 inherited 或所选来源版本建立逐轮定位。[查询投影](../../../crates/macaron-runtime/src/query/search.rs) 的 sources 表示命中版本所在设备。以上字段均不能独立证明原始设备。未找到在原始来源证据缺失时明确显示未知并与中转设备区分的正式路径。未以可选字段解码作为展示证据。
+[需求断言](../../10-requirements/REQ-DEVICE.md#dev-01-05) · [分册状态](../READINESS-DEVICE.md#dev-01-05) · [TEST-03](../READINESS-SELECTION.md#test-03)
 
-[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
+### 验证条件
+
+- 2027-01-02，macOS Local，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加本轮 Rust 差异。Debug macaron SHA-256 `f3f1242d4fef2feb515ea2431f578350c4370c6c56881381444d7e32123c2aad`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。通过官方 App Server RPC 和回环合成模型产生测试轮次。设置 LA03_CODEX 指向上述宿主，在 crates 下运行 `cargo test --locked -p macaron --test projects -- --exact chain::restore_chain --ignored`，默认测试二进制与 ENT_BIN 指定上述构建各执行一次，每次 1 通过、0 失败、0 忽略、211 过滤，退出 0。
+
+### 验证结果
+
+| TEST-03 场景 | 预期 | CLI 实测与独立读回 | 判定 |
+| --- | --- | --- | --- |
+| A 直存，B 恢复 | 保存者 A，原始来源未知 | 以独立配置 UUID 对照恢复预览的 savedBy、sourceDevice。授权后另起进程执行 thread read，版本 sources 仅有 A，originalSource 为 unknown，人读显示保存设备与原始来源未知 | 符合 |
+| B 续聊再存，C 恢复 | 保存者 B，不能将 B 或继承定位中的 A 认作原始设备 | 独立读取 B 的设备引用和清单，origin.deviceId 等于 B 且不同于 A。C 预览和重新读取均显示 B，JSON 与人读均标未知，继承轮仍可定位 A | 符合 |
+
+### 开发检查
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 最终均退出 0。默认回归顶层 353 通过、0 失败、226 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六个库文档测试均为零。首轮 [离线查看](../../../crates/macaron/tests/archive/offline.rs) 两处旧文案断言失败，更新为核对保存设备与未知标记，archive 复跑 31 项通过。未改 TypeScript。生产新增 32 行、测试新增 31 行（git diff --numstat）。
+
+### 限制与未覆盖范围
+
+[恢复链](../../../crates/macaron-runtime/src/restore/chain.rs)只持有发布与继承定位。当前生产采集没有可信的原始产生事件入口，测试驱动发起的轮次也不构成产品可用证明。未验证补证后转为已知，不计入 DEV-01-02 正向追溯。未验证 Web、真实多机、其他平台和远端后端，未作正式验收。

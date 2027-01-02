@@ -276,6 +276,7 @@ impl Restore<'_> {
         let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
         let mut preview = preview;
+        chain::describe_source(&mut preview, &v.proof.version);
 
         preview["runtimeWorkspaceRoots"] = binding["project"]["roots"].clone();
         preview["mappings"] = json!(mapping.pairs);

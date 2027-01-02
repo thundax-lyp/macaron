@@ -319,6 +319,7 @@ impl ProjectRestore<'_> {
         let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
+        chain::describe_source(&mut data, v);
         if dry {
             data["preview"] = json!(true);
             data["threads"] = json!(s.members().len());

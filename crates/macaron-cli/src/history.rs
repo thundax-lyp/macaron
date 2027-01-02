@@ -35,7 +35,7 @@ pub(crate) fn navigation(thread: &Value, snapshot: &Value) -> String {
 
 pub(crate) fn terminal(data: &Value) -> String {
     let mut lines = vec![format!(
-        "数据集 {} 项目 {} 会话 {} 快照 {} 来源 {} 遮盖 {}",
+        "数据集 {} 项目 {} 会话 {} 快照 {} 保存设备 {} 原始来源未知 遮盖 {}",
         data["datasetId"],
         data["projectId"],
         data["threadId"],

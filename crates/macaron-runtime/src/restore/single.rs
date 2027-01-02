@@ -284,12 +284,13 @@ pub fn inspect(platform: Platform, raw: &[u8]) -> Option<Checked> {
         display: false,
         source: risk::Source::Text(&ObjectRef::seal(&text), &text),
     }]);
-    let report = json!({"format":"macaron.single.1","sha256":hash(raw),"threadId":v.member.thread,
+    let mut report = json!({"format":"macaron.single.1","sha256":hash(raw),"threadId":v.member.thread,
         "snapshotId":v.proof.version.snapshot,"projectId":v.proof.sync,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,
         "coverage":[v.member.thread],"records":projected.len(),"resources":media.as_array()?.len(),"original":original,
         "queryOnly":!original,"maskedCount":v.data.masked_count(),"publication":p.publication,"nativeHistory":false,"plaintext":true,"remoteChecked":false,
         "risks":format!("{:?}",risks.counts),
         "riskCount":risks.counts.values().sum::<usize>(),"unchecked":risks.unchecked.values().sum::<usize>()});
+    chain::describe_source(&mut report, &v.proof.version);
     Some(Checked {
         objects: p.objects,
         v,

@@ -1,6 +1,13 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 
+// Publication and inherited turn locators prove where to read, never creation.
+// No creation event is attested by the current capture contract.
+pub(super) fn describe_source(data: &mut Value, version: &VersionRef) {
+    data["savedBy"] = json!(version.device);
+    data["originalSource"] = json!("unknown");
+}
+
 // An operator-supplied upper bound, never inferred from a model name. The
 // reserve includes system instructions, tools, framing and response headroom.
 #[derive(Deserialize, PartialEq, Eq)]

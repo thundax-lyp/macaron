@@ -47,7 +47,8 @@ fn offline_versions() {
         };
         assert_eq!(labeled("标题 "), json!([title]));
         assert_eq!(labeled("记录 "), json!([0, 1, 2]));
-        assert!(body.contains("数据集 \"set\" 项目 \"sync\" 来源"));
+        assert!(body.contains("数据集 \"set\" 项目 \"sync\""));
+        assert!(body.contains("保存设备 ") && body.contains("原始来源未知"));
         let events: Vec<Value> = body
             .lines()
             .filter(|line| line.starts_with('{'))
@@ -250,17 +251,20 @@ fn navigate_offline_by_lists_only() {
         assert_eq!(row["id"], *want);
         let id = row["id"].as_str().unwrap();
         let cmd = format!("thread list --snapshot {id}");
+        assert_eq!(row["originalSource"], "unknown");
         let device = row["device"].as_str().unwrap();
         assert_eq!(row.get("complete"), Some(&Value::Null));
         assert_eq!(row["redacted"], true);
-        assert!(human(&h, "snapshot list")
-            .contains(&format!("设备 {device}  已遮盖  完整性未知  {cmd}")));
+        assert!(human(&h, "snapshot list").contains(&format!(
+            "保存设备 {device} 原始来源未知  已遮盖  完整性未知  {cmd}"
+        )));
         let list = h.run(&format!("{cmd} --title {} --project sync", &answer[1..]), 0);
         let t = &list["data"]["items"][0];
         assert_eq!(t["title"], *answer);
         let version = &t["versions"][0];
         assert_eq!(version["snapshotId"], id);
         assert_eq!(version["sources"], json!([device]));
+        assert_eq!(version["originalSource"], "unknown");
         assert_eq!(version["redacted"], true);
         let read = format!(
             "thread read {} --snapshot {} --revision {}",

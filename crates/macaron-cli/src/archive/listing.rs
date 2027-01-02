@@ -8,7 +8,7 @@ pub(super) fn print(report: &Value) {
     for item in data["items"].as_array().unwrap() {
         if let Some(id) = item["id"].as_str() {
             println!(
-                "{}  项目 {}  授权内会话 {}  设备 {}  {}  {}  thread list --snapshot {id}",
+                "{}  项目 {}  授权内会话 {}  保存设备 {} 原始来源未知  {}  {}  thread list --snapshot {id}",
                 time(&item["createdAt"]),
                 item["coverage"]["projectId"],
                 item["threadCount"],
@@ -36,9 +36,10 @@ pub(super) fn print(report: &Value) {
                 format!("{id} {options}")
             };
             println!(
-                "{}  标题 {}  thread read {args}",
+                "{}  标题 {}  保存设备 {} 原始来源未知  thread read {args}",
                 time(&item["updatedAt"]),
-                item["title"]
+                item["title"],
+                v["sources"]
             );
         }
     }

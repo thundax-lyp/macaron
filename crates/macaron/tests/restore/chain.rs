@@ -261,7 +261,15 @@ fn run_restore_chain(git: bool) {
         } else {
             "fixture-model-c"
         };
+        let publisher = if msg == "CHAIN_B_NEW" {
+            &source_config["device"]
+        } else {
+            &middle_config["device"]
+        };
         let q = to.run(&args, 1);
+        assert_eq!(q["data"]["savedBy"], *publisher);
+        assert_eq!(q["data"]["sourceDevice"], *publisher);
+        assert_eq!(q["data"]["originalSource"], "unknown");
         assert_eq!(q["data"]["archiveOnly"], false, "{:?}", q["error"]);
         let yes = answer(&q, 0, "restore");
         let grant = answer(&q, 1, "grant");
@@ -298,19 +306,23 @@ fn run_restore_chain(git: bool) {
             json!({"approvalPolicy":"on-request","sandbox":"workspaceWrite"})
         };
         assert_eq!(applied["data"]["targetPolicy"], policy);
-        let read = to.run(
-            &[
-                "thread",
-                "read",
-                text(thread),
-                "--snapshot",
-                text(snap),
-                "--replica",
-                from.store.to_str().unwrap(),
-            ],
-            0,
-        );
+        let read_args = [
+            "thread",
+            "read",
+            text(thread),
+            "--snapshot",
+            text(snap),
+            "--replica",
+            from.store.to_str().unwrap(),
+        ];
+        let read = to.run(&read_args, 0);
+        let plain = to.command(binary()).args(read_args).output().unwrap();
+        assert!(plain.status.success());
+        let output = String::from_utf8(plain.stdout).unwrap();
+        assert!(output.contains(&format!("保存设备 [{}] 原始来源未知", publisher)));
         let v = &read["data"]["versions"][0];
+        assert_eq!(v["sources"], json!([publisher]));
+        assert_eq!(v["originalSource"], "unknown");
         assert_eq!(v["resources"][0]["url"], image);
         let marker = &v["resources"][1];
         assert_eq!(marker["missing"], true);

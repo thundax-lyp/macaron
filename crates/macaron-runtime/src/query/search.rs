@@ -215,7 +215,7 @@ pub fn search(
         Some(t) => t.split_once('.')?.0.parse::<usize>().ok()?,
         None => 0,
     };
-    let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only});
+    let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"originalSource":"unknown","sources":[device],"scope":"authorized","threadId":only});
     // The RPC report must be shorter than 65,000 bytes. Reserve the escaped
     // coverage and repeated project ID, plus 1 KiB for fixed keys, flags,
     // all four gaps, both error strings and the longest offset cursor.
@@ -360,7 +360,7 @@ impl Scan<'_> {
                         let title=full.map(|s| &s[..s.floor_char_boundary(512)]);
                         let row = ||json!({"threadId":id,"projectId":sync,"title":title,"titleTruncated":title!=full,
                             "updatedAt":updated(opened.updated_at).map(utc),"snippet":excerpt,
-                            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]});
+                            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"originalSource":"unknown","sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]});
                         if let Some(g) = groups.as_deref_mut() {
                             g.add(id, identity, row(), device);
                         } else {

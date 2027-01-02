@@ -14,7 +14,7 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
         emit(format!("已授权范围 {coverage}"))
     } else {
         emit(format!(
-            "项目 {}  快照 {}  来源 {}（仅已授权的归档）",
+            "项目 {}  快照 {}  保存设备 {} 原始来源未知（仅已授权的归档）",
             coverage["projectId"], snapshot, coverage["sources"]
         ));
     }
@@ -54,7 +54,7 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
                 let snapshot = quote(&version["snapshotId"]);
                 if coverage.is_array() {
                     emit(format!(
-                        "版本 {} 来源 {}  {} {}",
+                        "版本 {} 保存设备 {} 原始来源未知  {} {}",
                         version["snapshotId"],
                         version["locations"],
                         version["snippet"],
