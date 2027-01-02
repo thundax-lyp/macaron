@@ -10,7 +10,7 @@ const TREE: &[Leaf] = &[
     ("setup", "", "storage path repository branch bucket region endpoint prefix include-pins include-groups authorize-device revoke-device exclude-device include-device credentials dry-run confirm"),
     ("server", "", "port"),
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
-    ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
+    ("restore", "", "candidates continuation project thread source snapshot replica from map include-archived dry-run confirm"),
     ("init", "", "project from dry-run confirm"),
     ("sync", "", "project from dry-run confirm recover-thread"),
     ("status", "", "offline limit cursor"),
@@ -124,6 +124,22 @@ fn consistent(req: &Request<'_>) -> bool {
     let has = |k: &str| opts.contains_key(k);
     let exclusive = |keys: &str| keys.split_whitespace().filter(|k| has(k)).count() <= 1;
     if req.command == "backup" && has("snapshot") && (!has("output") || !has("thread")) {
+        return false;
+    }
+    if has("continuation")
+        && (!has("thread")
+            || !has("snapshot")
+            || [
+                "confirm",
+                "dry-run",
+                "source",
+                "project",
+                "from",
+                "candidates",
+            ]
+            .iter()
+            .any(|k| has(k)))
+    {
         return false;
     }
     if has("candidates")

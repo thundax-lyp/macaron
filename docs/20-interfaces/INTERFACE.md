@@ -364,7 +364,7 @@ macaron
 | 命令 | 可选参数 | 行为 |
 |---|---|---|
 | `backup` | `--project` 或 `--thread`，单会话可用 `--snapshot <id>` 固定已发布版本，`--output <file>`，`--redaction mask` 或 `original`，`--dry-run`，正式单项目 Local 原文可重复指定 `--allow-image <绝对路径>`，单项目 Local 可用 `--offline-read grant` 或 `--offline-read revoke` 单独管理阅读许可 | 默认保存到绑定仓库，默认 mask。original 表达请求，仍需风险授权。output 生成独立包，不推进设备引用 |
-| `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--replica`、`--from`、`--map`、`--include-archived`、`--dry-run` | 增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
+| `restore` | `--project` 或 `--thread`，`--source`、`--snapshot`、`--replica`、`--from`、`--map`、`--include-archived`、`--dry-run` | 单会话快照可加 `--continuation <目标线程ID>/<提问轮次ID>` 核对续聊。增量恢复及外部导入默认为选定的合格原文准备续聊目标。仅查阅用 thread 查询。默认排除离线归档项目 |
 | `sync` | `--project`、`--from`、`--dry-run` | 只协调当前数据集，按项目选择。拒绝单会话、固定快照和临时来源 |
 | `status` | `--offline` | 默认读取当前状态。离线读取本机状态与上次授权观察，不访问远端，未知值用 null |
 | `diff` | `--project`、`--from`、分页 | 返回待同步差异与阻断原因，不应用变化 |
@@ -447,7 +447,13 @@ macaron restore --project "$SYNC" --map "$SYNC" "$OLD" "$NEW" --confirm "$PLAN=r
 2. 用所选提供方、具体模型及目标指令与工具的可靠计量资料确定上表各上界。按表中字段在目标用户的 Macaron 目录保存一个私有 JSON 对象。没有可信数据时不要复制测试数字，仍可按已获许可查阅归档。切换模型、指令、技能、工具或提供方后重新核定。
 3. 预览不创建线程，也不承诺容量。确认后在首次原生写入前核验。可计算时，单线程返回 data.capacity，项目逐项返回 results[].capacity。upperBound 为 reserve + 紧凑注入 JSON 的 UTF-8 字节数 × tokensPerByte + 图片数 × tokensPerImage，limit 为有效上限。二者单位均为 token。超限时保留两个数值，便于核对差额。未知时不返回伪造计数。未配置预算也能复核既有回执、补关联或撤权。
 
-配置缺失、型号不匹配、计算溢出或超限时退出 1。核对本机预算和有效配置后重新确认。prepared 仅证明准备完成，后续模型拒绝按实际 turn/completed 报告续聊失败，不重注。预算依据由用户提供，Macaron 无法通过 0.180.0 RPC 验证供应方的计量规则。
+配置缺失、型号不匹配、计算溢出或超限时退出 1。核对本机预算和有效配置后重新确认。prepared 仅证明准备完成，后续用户提问由用户自行发起，Macaron 不自动发问或重注。预算依据由用户提供，Macaron 无法通过 0.180.0 RPC 验证供应方的计量规则。
+
+**续聊结果。** 沿用已准备的单会话 `restore --snapshot <快照> --thread <来源线程>` 及副本、映射参数，加 `--continuation <targetThreadId>/<turnId> --json`，不带确认或预演参数。目标取自准备回执，轮次取自用户提问连接的 turn/start 响应或 turn/completed 通知。须保有该版本阅读许可。命令复核归档、准备和交接回执、目标关联与目录，再通过 thread/read（includeTurns=true）核对唯一包含 userMessage 的指定轮次。交接时原生轮次为空。
+
+- data.continuation 为 rejected 时退出 1。仅 failed 且 error.codexErrorInfo 为 contextWindowExceeded 才报告上下文被拒绝，返回同名 reason。排除原因后用户可在原目标手动重试，用新轮次 ID 查询。
+- completed 且有非空模型回复、无错误时返回 completed，退出 0。缺失轮次、普通失败、原因不明或 RPC 无法核实时返回 unknown，退出 1。不依据错误文本推断原因。回执或许可不匹配时停止查询。
+- 上述三种结果分别保留 data.archiveVerified=true、prepared=true 和 contextVerified=null。轮次完成不证明回复正确引用了来源信息。
 
 正式 Local 单项恢复的 data.operationId 按数据集、来源设备、快照和线程定位。来源目录推进后旧确认失效。原快照及后续可见性仍合格时，重试使用原命令重新确认。成功时 association=verified 表示目标关联及唯一归属均已核验，legacyReadOnly 表示旧回执仅做只读复核。listed=false 表示本次列表未发现，按 ID 读回仍有效，不代表删除。遇写入争用、用户新增、关联冲突或回执不明，退出 1 并报告暂停原因。只允许对有注入成功回执且未交接的新格式目标取得独占后补关联。
 

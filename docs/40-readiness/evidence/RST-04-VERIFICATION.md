@@ -846,6 +846,28 @@ Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:ru
 
 ## RST-04-08 续聊失败
 
+[需求](../../10-requirements/REQ-RESTORE.md#rst-04-08) · [分册](../READINESS-RESTORE.md#rst-04-08) · [TEST-16](../READINESS-SYNC.md#test-16)
+
+### 指定轮次的模型拒绝与重试（2027-01-02）
+
+- 被测版本为 `34e6122de8efa11b8c41f417b26b1ec345df716f` 加本轮 Rust 差异，`git diff 34e6122 -- crates | shasum -a 256` 为 `3e0510ac407bf77c392dac668ee009bcbfd07ad98d5ce7f0dc10b3949c7b4766`。macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Debug CLI、Local。LA03_CODEX 指向官方 0.180.0，临时 CODEX_HOME，三个独立合成环境和动态环回端口。
+- 在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects chain::restore_chain -- --ignored`。[用例](../../../crates/macaron/tests/restore/chain.rs)由 A 备份、B 恢复续写再发布、C 恢复。C 重连看见空轮次，随后用官方 RPC 显式提问。以 turn/start 的 ID 及同线程 turn/completed 对照重开后的 thread/read，再独立执行原快照恢复参数加 `--continuation <目标>/<轮次> --json`。
+
+| TEST-16 断言       | 预期                   | 实测与独立读回                                                                                                                                                     |
+| ------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 明确拒绝           | 单独报告续聊失败       | 合成模型返回 HTTP 400 context_length_exceeded。完成事件与重连读回同轮均为 failed、contextWindowExceeded。CLI 退出 1，rejected 和相同原因，提示排除原因后手动重试。 |
+| 轮次无结果及错目标 | 不借用其他结果         | 来源轮次在目标中不存在，退出 1，unknown。改传来源线程作目标也退出 1，未返回续聊判定。                                                                              |
+| 完成及显式重试     | 精确区分历史与新增轮次 | 较早成功轮次返回 completed、退出 0。查询前后三轮完全相同。切回成功模型手动提问后仅多一轮，第四轮 completed，第三轮仍 rejected。                                    |
+| 归档独立           | 无回滚或重复准备       | 三类查询均保留 archiveVerified=true、prepared=true、contextVerified=null。重开 thread read 比对完整版本一致，B 仓库逐文件字节和 C 准备回执不变。                   |
+
+专项曾因合成服务只读一次请求就关闭连接，得到 other，未计拒绝通过。改为收完整请求后返回，连续三次各 1 通过、0 失败。默认回归中的 [continuation_requires_unique_user_turn_and_structured_result](../../../crates/macaron-runtime/src/restore/native.rs) 覆盖重复 ID、普通失败、无原因、文本误导、非用户轮次与无回复。初次构造数组越界，修正后在 crates/ 执行 `cargo test -p macaron-runtime continuation_requires_unique_user_turn_and_structured_result --lib`，1 通过、0 失败。
+
+开发验证限本机 CLI 与合成模型。未做真实供应方、双机共享挂载、跨平台矩阵或正式验收。仅确认轮次终态，未核实模型对来源信息的理解。
+
+最终版本在根目录执行 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust，均退出 0。默认 356 通过、0 失败、230 忽略。macaron 主程序、macaron_web_server 库单测及六个库的 Doc-tests 共 8 个目标零测试。提交前搜索分页专项 1 通过。最终再跑 chain::restore_chain，1 通过、0 失败、215 过滤。未改 TS。
+
+### 既有领域验证
+
 [Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[verified_archive_survives_context_failure](../../../crates/macaron-core/tests/domain/contracts.rs)构造上下文失败，结果为 Partial 且 archive_verified=Some(true)。仅覆盖结论分离，未触发用户提问后的模型拒绝或核对提示。
 
 <a id="evidence-rst-04-09"></a>

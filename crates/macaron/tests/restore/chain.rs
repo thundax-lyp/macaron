@@ -498,8 +498,25 @@ fn run_restore_chain(git: bool) {
     let denied = std::thread::spawn(move || {
         use std::io::{Read, Write};
         let (mut socket, _) = server.accept().unwrap();
-        let mut buffer = [0; 8192];
-        assert!(socket.read(&mut buffer).unwrap() > 0);
+        // Drain the request before closing so a reset cannot mask the HTTP error.
+        use std::io::{BufRead, BufReader};
+        let mut request = BufReader::new(&socket);
+        let length = request
+            .by_ref()
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .last()
+            .unwrap();
+        assert!(length > 0 && length <= 262144);
+        request.read_exact(&mut vec![0; length]).unwrap();
         let body = r#"{"error":{"message":"fixture context rejection","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
         write!(socket,"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
     });
@@ -511,21 +528,117 @@ fn run_restore_chain(git: bool) {
         "thread/resume",
         json!({"threadId":end,"projectId":cp,"cwd":c.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":url,"wire_api":"responses","request_max_retries":0,"stream_max_retries":0}}}}),
     );
-    rpc(
+    let started = rpc(
         &mut host,
         3,
         "turn/start",
         json!({"threadId":end,"input":[{"type":"text","text":"REJECT"}]}),
     );
-    loop {
+
+    let terminal = loop {
         let e = host.receive().unwrap();
-        if e["method"] == "turn/completed" {
-            assert_eq!(e["params"]["turn"]["status"], "failed");
-            break;
+        if e["method"] == "turn/completed" && e["params"]["threadId"] == end {
+            break e["params"]["turn"].clone();
         }
-    }
+    };
     denied.join().unwrap();
     drop(host);
+    assert_eq!(terminal["id"], started["turn"]["id"]);
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(terminal["error"]["codexErrorInfo"], "contextWindowExceeded");
+    let observe = || {
+        rpc(
+            &mut c.start(),
+            8,
+            "thread/read",
+            json!({"threadId":end,"includeTurns":true}),
+        )["thread"]["turns"]
+            .clone()
+    };
+    let live = observe();
+    assert_eq!(live.as_array().unwrap().len(), 3);
+    assert_eq!(live[2]["id"], terminal["id"]);
+    assert_eq!(live[2]["status"], terminal["status"]);
+    assert_eq!(
+        live[2]["error"]["codexErrorInfo"],
+        terminal["error"]["codexErrorInfo"]
+    );
+    assert_eq!(live[0]["status"], "completed");
+    let status = |target: &Value, turn: &Value, exit| {
+        c.run(
+            &[
+                "restore",
+                "--snapshot",
+                text(&second),
+                "--thread",
+                text(&middle),
+                "--replica",
+                b.store.to_str().unwrap(),
+                "--map",
+                &bsyn,
+                b.root.to_str().unwrap(),
+                c.root.to_str().unwrap(),
+                "--continuation",
+                &format!("{}/{}", text(target), text(turn)),
+            ],
+            exit,
+        )
+    };
+    let rejected = status(&end, &terminal["id"], 1);
+    assert_eq!(
+        rejected["data"]["continuation"], "rejected",
+        "{:?}",
+        rejected["error"]
+    );
+    assert_eq!(
+        rejected["data"]["reason"],
+        terminal["error"]["codexErrorInfo"]
+    );
+    assert!(text(&rejected["error"]).contains("手动重试"));
+    let unknown = status(&end, &added, 1);
+    assert_eq!(unknown["data"]["continuation"], "unknown");
+    let completed = status(&end, &live[0]["id"], 0);
+    assert_eq!(completed["data"]["continuation"], "completed");
+    for report in [rejected, unknown, completed] {
+        assert_eq!(report["data"]["prepared"], true);
+        assert_eq!(report["data"]["archiveVerified"], true);
+        assert_eq!(report["data"]["contextVerified"], Value::Null);
+    }
+    assert!(status(&middle, &terminal["id"], 1)["data"]["continuation"].is_null());
+    assert!(live == observe());
+    let mut retry = c.start();
+    rpc(
+        &mut retry,
+        2,
+        "thread/resume",
+        json!({"threadId":end,"projectId":cp,"cwd":c.root,"modelProvider":"fixture","config":{"model_providers":{"fixture":{"name":"fixture","base_url":responder(),"wire_api":"responses","request_max_retries":0}}}}),
+    );
+    turn(&mut retry, 3, &end, "MANUAL_RETRY");
+    drop(retry);
+    let retried = observe();
+    assert_eq!(retried.as_array().unwrap().len(), 4);
+    assert_eq!(
+        status(&end, &retried[3]["id"], 0)["data"]["continuation"],
+        "completed"
+    );
+    assert_eq!(
+        status(&end, &terminal["id"], 1)["data"]["continuation"],
+        "rejected"
+    );
+    let reopened = c.run(
+        &[
+            "thread",
+            "read",
+            text(&middle),
+            "--snapshot",
+            text(&second),
+            "--replica",
+            b.store.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert!(reopened["data"]["versions"][0] == version);
+    assert!(unchanged == files(&b.store));
     assert!(receipts == files_for_intent(&c.home));
     assert!(has_skill(&a) && !has_skill(&b) && !has_skill(&c));
     assert!(settings == [native_config(&a), native_config(&b), native_config(&c)]);
