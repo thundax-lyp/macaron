@@ -659,7 +659,7 @@ fn creation_receipt() {
 fn trusted_origin() {
     use std::{io::Write, process::Stdio};
     let tmp = Temp::canonical();
-    let (a, sa, _, sync) = Machine::new(&tmp.0.join("a"));
+    let (a, sa, ap, sync) = Machine::new(&tmp.0.join("a"));
     let (b, sb, bp, bsync) = Machine::new(&tmp.0.join("b"));
     let (c, sc, _, _) = Machine::new(&tmp.0.join("c"));
     drop((sa, sb, sc));
@@ -827,4 +827,73 @@ fn trusted_origin() {
     );
     input(&c, &conflict, &wrong, false);
     assert_eq!(read(), "unknown");
+
+    // Compare two query-only histories: only one changed the attested turn.
+    input(&a, &trust, &r.to_string(), true);
+    let mut native = a.start();
+    rpc(
+        &mut native,
+        2,
+        "thread/resume",
+        json!({"threadId":r["thread"],"projectId":ap,"cwd":a.root,"modelProvider":"fixture"}),
+    );
+    turn(&mut native, 3, &r["thread"], "password=RISK_TEST_VALUE");
+    drop(native);
+    let cfg = a.host.join("config.toml");
+    let endpoint = reply_fixture(false, None, "", "password=RISK_TEST_VALUE");
+    let settings = fs::read_to_string(&cfg)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.starts_with("base_url = ") {
+                format!("base_url = {endpoint:?}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(cfg, settings).unwrap();
+    let other = input(
+        &a,
+        &["thread", "create", &sync, "--confirm", "model=send"],
+        "FIRST_MASK",
+        true,
+    );
+    input(
+        &a,
+        &[
+            "thread",
+            "trust-origin",
+            text(&other["sha256"]),
+            "--confirm",
+            "origin=trust",
+        ],
+        &other["receipt"].to_string(),
+        true,
+    );
+    let masked = a.confirm(&["backup", "--project", &sync], "mask");
+    a.confirm(
+        &["backup", "--project", &sync, "--offline-read", "grant"],
+        "grant",
+    );
+    for (thread, expected) in [
+        (&r["thread"], device(&a)),
+        (&other["receipt"]["thread"], json!("unknown")),
+    ] {
+        let opened = a.run(
+            &[
+                "thread",
+                "read",
+                text(thread),
+                "--snapshot",
+                text(&masked["data"]["snapshotId"]),
+            ],
+            0,
+        );
+        let version = &opened["data"]["versions"][0];
+        assert_eq!(version["redacted"], true);
+        assert!(!version.to_string().contains("RISK_TEST_VALUE"));
+        assert_eq!(version["originalSource"], expected);
+    }
 }

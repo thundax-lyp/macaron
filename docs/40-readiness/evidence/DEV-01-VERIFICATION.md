@@ -98,7 +98,7 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS Local。基线 `bf9c75e5c3cd3f95487deb9122420235ac249f3f` 加本轮 Rust 返修，Debug macaron SHA-256 `c2c42b2b2795dc2704c2dc107de41b6bfe1aea242bff67ac3f2dc786e465e2c8`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- 2027-01-02，macOS Local。基线 `021fc3804ff715217ac835fc3e3a98fc6bb8b1c8` 加本轮 Rust 返修，Debug macaron SHA-256 `6f0dc5dfc45850575a096fbbb0dd0332e688f71ddf0bc6d0f7ddb136ff535a9b`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
 - [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::creation_receipt chain::restore_chain chain::trusted_origin --ignored`，3 通过、0 失败、0 忽略、211 过滤，退出 0。
 
 ### 验证结果
@@ -110,10 +110,11 @@
 | trusted_origin 主动创建 | 无确认或敏感输入不发起首轮 | 缺确认及合成口令输入均失败，前后宿主线程清单相同。显式确认后用标准输入新建，回执设备与 A 私有配置相符 | 符合 |
 | trusted_origin 补证 | 同一 B 快照补证后可标 A | B 恢复 A 会话并新增一轮后另存。C 恢复后独立重开，未导入及篡改设备但沿用原摘要均为 unknown。使用 A 进程输出的独立摘要和回执明确导入，重开 thread read 的 originalSource 和人读均为 A。再次 restore --dry-run 仍为保存者 B、原始来源 A。逐次核对 snapshotId 不变，sources 只有 B | 符合 |
 | trusted_origin 错配与冲突 | 仅摘要自洽不能证明内容，冲突时降级 | B 导入另行确认但内容摘要错误的回执，重开 A 版仍为 unknown。C 已有真回执，再导入该冲突回执失败，同一 B 版回到 unknown | 符合 |
+| trusted_origin 遮盖范围 | 仅后续轮遮盖仍能证明首轮，首轮被遮盖则未知 | 通过[合成模型](../../../crates/macaron/tests/support/official.rs)分别让第二轮输入或首轮回复出现合成风险值。导入各自的真实首轮回执，保存遮盖版，单独授权离线阅读后重开。两版 redacted 均为 true 且不含风险值，前者仍显示 A，后者为 unknown | 符合 |
 
 ### 开发检查
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、228 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +443/-27、测试 +292/-16。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、228 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +441/-27、测试 +370/-17。
 
 首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
 

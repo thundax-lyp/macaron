@@ -160,9 +160,7 @@ impl<'a> Published<'a> {
         reading: &Reading,
     ) -> Option<uuid::Uuid> {
         let (platform, dir) = self.receipts?;
-        if reading.masked {
-            return None;
-        }
+        // A later turn can be masked without changing the first-turn proof.
         crate::session::origin::resolve(platform, dir, v, id, info, &reading.records)
     }
 

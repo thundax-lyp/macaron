@@ -40,6 +40,14 @@ pub(crate) fn command_fixture(
     observe: Option<std::sync::mpsc::Sender<Value>>,
     command: &'static str,
 ) -> String {
+    reply_fixture(tool, observe, command, "LA05_CANARY")
+}
+pub(crate) fn reply_fixture(
+    tool: bool,
+    observe: Option<std::sync::mpsc::Sender<Value>>,
+    command: &'static str,
+    reply: &'static str,
+) -> String {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -89,7 +97,7 @@ pub(crate) fn command_fixture(
                     if first {
                         json!({"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"fixture-call","arguments":json!({"cmd":command,"login":false}).to_string()}})
                     } else {
-                        json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"LA05_CANARY"}]}})
+                        json!({"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":reply}]}})
                     },
                     json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
                 ] {
