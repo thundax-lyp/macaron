@@ -88,6 +88,38 @@ fn exchange(sync_sides: bool) {
     };
     let initial = restore(&b, &a, &sa, &base, &ta);
     let tb = initial["targetThreadId"].clone();
+    let verify_native_continuations = || {
+        // Each append and read starts a new official App Server for the original host.
+        append(&a, &ap, &ta, "A_RESTART");
+        append(&b, &bp, &tb, "B_RESTART");
+        for (m, id, own, other) in [
+            (
+                &a,
+                &ta,
+                ["MAIN_A1", "A_RESTART"],
+                &["SIDE_B1", "SIDE_B2", "B_RESTART"][..],
+            ),
+            (
+                &b,
+                &tb,
+                ["SIDE_B1", "B_RESTART"],
+                &["MAIN_A1", "A_RESTART"][..],
+            ),
+        ] {
+            let read = rpc(
+                &mut m.start(),
+                2,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":true}),
+            );
+            assert_eq!(read["thread"]["id"], *id);
+            let turns = read["thread"]["turns"].as_array().unwrap();
+            assert!(turns.last().unwrap().to_string().contains(own[1]));
+            let events = json!(turns).to_string();
+            assert!(events.contains(own[0]));
+            assert!(other.iter().all(|text| !events.contains(text)));
+        }
+    };
 
     append(&b, &bp, &tb, "SIDE_B1");
     if sync_sides {
@@ -366,6 +398,7 @@ fn exchange(sync_sides: bool) {
             let records = json!(h.reading.records).to_string();
             assert!(records.contains(expected) && !records.contains(other));
         }
+        verify_native_continuations();
         let path = committed
             .into_iter()
             .find(|(_, raw)| ObjectRef::seal(raw) == receipt)
@@ -797,21 +830,7 @@ fn exchange(sync_sides: bool) {
     }
 
     fs::remove_dir_all(&disconnected).unwrap();
-    append(&a, &ap, &ta, "A_RESTART");
-    append(&b, &bp, &tb, "B_RESTART");
-    for (m, id, expected, other) in [
-        (&a, &ta, "A_RESTART", "SIDE_B1"),
-        (&b, &tb, "B_RESTART", "MAIN_A1"),
-    ] {
-        let read = rpc(
-            &mut m.start(),
-            2,
-            "thread/read",
-            json!({"threadId":id,"includeTurns":true}),
-        );
-        let turns = read["thread"]["turns"].to_string();
-        assert!(turns.contains(expected) && !turns.contains(other));
-    }
+    verify_native_continuations();
     check_archived_side(&temp.0, &external);
 }
 

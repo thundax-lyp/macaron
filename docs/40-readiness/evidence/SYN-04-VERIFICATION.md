@@ -233,7 +233,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 验证条件
 
-2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加工作区，`git diff 7af28d4 -- crates` 的 SHA-256 为 `d7f114ad886e7e3fb0b0384892b166184b22a2379c215c236afde94b6625b96b`。生产 445、测试 219 非空新增或修改行。生产比估算多 25 行，包含共享风险扫描与主侧分项汇总，合计 664 行。无 TS 变更。
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加工作区，`git diff 7af28d4 -- crates` 的 SHA-256 为 `325a6339d01e56c1ac326a0cfaa4294f1792313d7f78a8a686df4852c4002c7b`。生产 445、测试 253 非空新增或修改行。生产比估算多 25 行，包含共享风险扫描与主侧分项汇总，合计 698 行。无 TS 变更。
 
 [CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。仅 B1 经 thread/name/set 设置合成密码赋值标题。正式 Init 后执行单项目 Sync，先取消，再提交已失效的原确认，重新核对后授权 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
 
@@ -253,7 +253,8 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 | 正式发布、续写与重试 | Local CLI | 保留 A1，分开保存 B1、B2 | 两次发布分别核验 1、2 版。再次 Sync 退出 0，核验 2 版，仓库逐文件不变 | 符合 | publish_sides |
 | 断源 | 独立 Snapshot Reader | 仅凭自身版本及授权分别读回 | 删除外部副本、本机 received 和 B 设备引用，重新打开 Local。A 末版与回执一致，清单 1 主、2 侧。B 线程不能按主成员打开，拒绝侧支授权时不可读。A1 不含 B1，B1 不含 A1 或 B2，B2 包含 B1、B2 且无 A1 | 符合 | publish_sides |
 | 缺失依赖 | 独立 Snapshot Reader | 受损分支拒读，其他分支可读 | 按清单摘要移除 B1 回执，B1 拒读，主支与 B2 仍可读 | 符合 | publish_sides |
-| 主支回归 | CLI、RPC | 侧支不替换本机续写 | 重启后双方分别保留本机新增轮次，未混入另一方分叉 | 符合 | exchange_preserves_local_main |
+| 正式发布后原生续写 | CLI、RPC | 发布和断源后原线程仍可独立续写 | A 正式发布 B1、B2 并重试，移除外部副本、接收归档和 B 引用，重开 A 发布清单后重启双方 App Server。各自用原 ID 执行 thread/resume 并新增一轮，再以新 App Server 执行 thread/read。返回 ID 均与原 ID 相同。A 保留 A1，末轮含 A_RESTART，无 B1、B2 或 B_RESTART。B 保留 B1，末轮含 B_RESTART，无 A1 或 A_RESTART | 符合 | publish_sides |
+| Restore 主支回归 | CLI、RPC | 保留原恢复路径的独立续写验证 | 仅 Restore 的对照组也通过原线程 ID、末轮与对方分叉排除断言 | 符合 | exchange_preserves_local_main |
 
 ### 限制与未覆盖范围
 
