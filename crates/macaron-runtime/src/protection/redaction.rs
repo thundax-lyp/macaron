@@ -121,6 +121,15 @@ pub fn reopen(
     reopen_scoped(store, pinned, source, true)
 }
 
+pub(crate) fn references(
+    store: &dyn ObjectStore,
+    pinned: &ObjectRef,
+    source: &Source,
+) -> Option<Vec<Record>> {
+    let receipt = read_receipt(store, pinned).ok()?;
+    segments::references(store, &receipt.index, source).ok()
+}
+
 pub(crate) fn reopen_scoped(
     store: &dyn ObjectStore,
     pinned: &ObjectRef,
