@@ -147,6 +147,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 source: &source,
                 project,
                 second: opts.get("project").and_then(|v| v.get(1)).copied(),
+                run_id: opts.get("run-id").map(|v| v[0]),
                 recover_thread: opts.get("recover-thread").map(|v| v[0]),
                 from: opts.get("from").map(Vec::as_slice),
                 channel: "cli",
