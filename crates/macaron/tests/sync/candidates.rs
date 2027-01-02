@@ -657,6 +657,50 @@ enum Scenario {
     Interrupted,
     Occupied,
 }
+fn unattended(machine: &Machine, cmd: &[&str]) -> Value {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = machine.command("/usr/bin/sandbox-exec");
+        c.args([
+            "-p",
+            r#"(version 1)(allow default)(deny process-exec (literal "/usr/bin/open"))"#,
+        ])
+        .arg(binary());
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = machine.command(binary());
+    let mut child = command
+        .args(cmd)
+        .args(["--non-interactive", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("unattended sync timed out");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["schemaVersion"], 1);
+    assert_eq!(report["success"], false);
+    assert!(report.get("confirmations").is_none());
+    assert_eq!(report["data"]["baselineAdvanced"], false);
+    report
+}
 fn same_version(sync: bool, scenario: Scenario) {
     let pending = matches!(scenario, Scenario::Pending);
     let dual = pending || matches!(scenario, Scenario::TwoChoices);
@@ -924,6 +968,24 @@ fn same_version(sync: bool, scenario: Scenario) {
                     && r["versions"].as_array().unwrap().len() == 2));
             assert_eq!(before, macaron_state(config(&a), false));
         }
+        let automatic = sync && matches!(scenario, Scenario::Independent);
+        if automatic {
+            let before = macaron_state(config(&a), false);
+            let store = files(&a.store);
+            let r = unattended(&a, &cmd);
+            let items = r["data"]["pending"].as_array().unwrap();
+            assert_eq!(items.len(), 2);
+            assert!(items
+                .iter()
+                .all(|i| i["decision"] == "deferred" && i["next"] == "sync"));
+            assert!(items
+                .iter()
+                .any(|i| i["threadId"] == thread && i["subject"] == "primary"));
+            assert!(items.iter().any(|i| i["threadId"] == common));
+            assert_eq!(before, macaron_state(config(&a), false));
+            assert!(store == files(&a.store));
+            status(None);
+        }
         let preview = a.run(&cmd, 1);
         status(None);
         let prompts = preview["confirmations"]
@@ -1131,27 +1193,47 @@ fn same_version(sync: bool, scenario: Scenario) {
         } else {
             0
         };
-        let adopted = if dual || together {
-            r
-        } else {
-            assert_eq!(created(), 1);
-            status(Some(representative));
-            let r = a.run(&cmd, 1);
-            let qs = r["confirmations"].as_array().unwrap();
-            let pos = qs
-                .iter()
-                .position(|q| q["subject"] == "primary" && q["threadId"] == thread)
-                .unwrap();
+        let adopted =
+            if dual || together {
+                r
+            } else {
+                assert_eq!(created(), 1);
+                status(Some(representative));
+                if automatic {
+                    let store = files(&a.store);
+                    let r = unattended(&a, &cmd);
+                    let items = r["data"]["pending"].as_array().unwrap();
+                    assert_eq!(items.len(), 1);
+                    assert_eq!(items[0]["threadId"], thread);
+                    assert_eq!(items[0]["decision"], "deferred");
+                    assert_eq!(target(&r, &common), shared);
+                    assert!(r["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["threadId"] == common
+                            && row["decision"] == "unchangedVerified"));
+                    assert!(target(&r, &thread).is_null());
+                    assert_eq!(created(), 1);
+                    assert!(store == files(&a.store));
+                    status(Some(representative));
+                }
+                let r = a.run(&cmd, 1);
+                let qs = r["confirmations"].as_array().unwrap();
+                let pos = qs
+                    .iter()
+                    .position(|q| q["subject"] == "primary" && q["threadId"] == thread)
+                    .unwrap();
 
-            let option = qs[pos]["options"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|o| o["locations"][0]["source"] == ids[selected])
-                .unwrap();
-            let token = answer(&r, pos, text(&option["value"]));
-            a.run(&[cmd.as_slice(), &["--confirm", &token]].concat(), 1)
-        };
+                let option = qs[pos]["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["locations"][0]["source"] == ids[selected])
+                    .unwrap();
+                let token = answer(&r, pos, text(&option["value"]));
+                a.run(&[cmd.as_slice(), &["--confirm", &token]].concat(), 1)
+            };
         let chosen = target(&adopted, &thread);
         assert!(chosen.is_string() && chosen != shared, "{adopted}");
         assert_eq!(created(), 2);
