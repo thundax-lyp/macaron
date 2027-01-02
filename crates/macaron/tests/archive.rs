@@ -432,3 +432,7 @@ mod damage;
 
 #[path = "archive/search.rs"]
 mod search;
+
+#[cfg(unix)]
+#[path = "archive/plugin.rs"]
+mod plugin;

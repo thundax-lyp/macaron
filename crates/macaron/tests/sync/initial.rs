@@ -1797,3 +1797,51 @@ fn sync_title_pair_conflict_first() {
 fn sync_title_pair_conflict_last() {
     incremental::incremental("title_pair_last");
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn unattended_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = Temp(rpc_temp());
+    let (a, sync, _) = publish(&tmp.0.join("a"), None);
+    let cmd = ["sync", "--project", &sync];
+    crate::candidates::unattended_exit(&a, &cmd, 0);
+    let denied = || {
+        let before = files(&a.store);
+        let identity = config(&a).join("identity");
+        let state = files(&identity);
+        let blocked = crate::candidates::unattended(&a, &cmd);
+        assert_eq!(blocked["data"]["code"], "STORAGE_ACCESS_DENIED");
+        assert_eq!(blocked["data"]["published"], false);
+        assert!(text(&blocked["error"]).contains("执行账户权限"));
+        assert!(!blocked.to_string().contains(a.store.to_str().unwrap()));
+        assert!(before == files(&a.store) && state == files(&identity));
+    };
+    fs::set_permissions(&a.store, fs::Permissions::from_mode(0o500)).unwrap();
+    denied();
+    fs::set_permissions(&a.store, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::candidates::unattended_exit(&a, &cmd, 0);
+    #[cfg(target_os = "macos")]
+    {
+        let chmod = |args: &[&str]| {
+            assert!(std::process::Command::new("/bin/chmod")
+                .args(args)
+                .arg(&a.store)
+                .status()
+                .unwrap()
+                .success());
+        };
+        chmod(&["+a", "everyone deny add_file,delete_child"]);
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(
+                a.store.metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            denied();
+        });
+        chmod(&["-N"]);
+        result.unwrap();
+        crate::candidates::unattended_exit(&a, &cmd, 0);
+    }
+}
