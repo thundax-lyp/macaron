@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，229 项已有实测，35 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
+268 项中，230 项已有实测，34 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
 
-35 项待补证中，28 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+34 项待补证中，27 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -191,7 +191,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | [SYN-01](READINESS-SYNC.md#syn-01) | 首次协调基线 | 部分实现 | 受阻 | [初始化调度](evidence/SYN-01-VERIFICATION.md#init-sync)已核对 macOS Local 自动与手动路径。[单设备续写](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-03)后再预演无变化。[设备写入范围](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-07)和[接收与发布](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-08)限单机隔离样本。[SYN-01-02 空机接收](evidence/SYN-01-VERIFICATION.md#receive-images)在 macOS Local 核对授权原图、双端发布与共同记录，断源重开后核对宿主请求。断源重开前后列表未列出目标，按 ID 可读，原生零轮，继承两轮。真实模型与双机往返待验。[SYN-01-05 首次汇合](evidence/SYN-01-VERIFICATION.md#union-local)在 macOS Local 开发验证中双端各读回四条独立历史，未授权第三端未混入。双方重试后复核目标 ID，断源逐目标核对宿主请求中的两轮问答及[回流原图及多图故障位置](evidence/SYN-01-VERIFICATION.md#union-images)。[项目名遮盖回程](evidence/SYN-01-VERIFICATION.md#union-pair)已开发复验。 |
 | [SYN-02](READINESS-SYNC.md#syn-02) | 双方协调结果 | 部分实现 | 受阻 | [合成往返](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-01)已逐条读回三条消息，真实双机仍待验证。[SYN-02-04 单方增量](evidence/SYN-02-VERIFICATION.md#increment-handoff)在 macOS Local 覆盖双向交接、去重及[先续聊再发布](evidence/SYN-02-VERIFICATION.md#increment-pr140)及[中断恢复与缺项补回](evidence/SYN-02-VERIFICATION.md#increment-member-repair)、[部分恢复摘要复验](evidence/SYN-02-VERIFICATION.md#increment-partial-summary)、[待接收与暂缓摘要](evidence/SYN-02-VERIFICATION.md#increment-deferred-summary)、[归档待办](evidence/SYN-02-VERIFICATION.md#increment-archive-pending)。[SYN-02-05 同步标题](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-05)已实现，macOS Local 已有双向改名、对端续写、并发变化、拒写和[改名后归档及解档](evidence/SYN-02-VERIFICATION.md#title-archive)、[交接期间再次改名](evidence/SYN-02-VERIFICATION.md#title-window)、[恢复期间标题待办](evidence/SYN-02-VERIFICATION.md#title-pending)实测，正式验收未判定。[SYN-02-06 会话归档](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-06)已在 macOS Local 双向核对归档、解档、独立字段记录及[其他会话新增时的隔离](evidence/SYN-02-VERIFICATION.md#archive-siblings)，并验证[多次切换后分别独立备份和未核实变化保护](evidence/SYN-02-VERIFICATION.md#archive-repeated-backup)、[任务记录、回流预演与指定恢复隔离](evidence/SYN-02-VERIFICATION.md#archive-main-135)。双机往返、最新上下文、独立新增、标题、共同版本及条件发布仍待联验。[SYN-02-07](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-07)、[SYN-02-13](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-13) 已核对存储层交错发布和同步来源变化后的确认失效。 |
 | [SYN-03](READINESS-SYNC.md#syn-03) | 多来源候选集合 | 部分实现 | 受阻 | 以不同来源顺序对照候选及来源集合。[候选预览](evidence/SYN-03-VERIFICATION.md#开发验证)已核对去重与来源范围，[SYN-03-01 · TEST-20](evidence/SYN-03-VERIFICATION.md#unique-receive) 已验证空白目标仅引入一次同版候选。[SYN-03-02 · TEST-20](evidence/SYN-03-VERIFICATION.md#primary-choice) 覆盖[同项目多会话独立决定、同批接收及整合复验](evidence/SYN-03-VERIFICATION.md#independent-primary)、暂缓、确认前目标变化、混合前缀、异根选主、独立换版、登记前换版重选及截断恢复、Sync 多项答复无效时不补记、创建结果未知时暂停、原生就绪后恢复及跨入口重试。多来源共同版本待验证。 |
-| [SYN-04](READINESS-SYNC.md#syn-04) | 主会话与侧边历史 | 部分实现 | 受阻 | 断开原来源后分别读取侧支与主线，核对本设备实际发布版本，恢复结果不能证明 Sync 已发布。 |
+| [SYN-04](READINESS-SYNC.md#syn-04) | 主会话与侧边历史 | 部分实现 | 受阻 | [SYN-04-04](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-04) 已在 macOS Local CLI 核对侧支独有风险和取消保护，并用独立读取端校验侧支依赖和附件授权，经正式 Sync 发布后断源独立读回，并通过 RPC 核对两端原线程重启续写。Linux、跨机及多源交叉续写仍待验证。 |
 
 ### DEL 删除与回收站
 

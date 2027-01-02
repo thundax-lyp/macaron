@@ -866,6 +866,15 @@ Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:ru
 
 最终版本在根目录执行 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust，均退出 0。默认 356 通过、0 失败、230 忽略。macaron 主程序、macaron_web_server 库单测及六个库的 Doc-tests 共 8 个目标零测试。提交前搜索分页专项 1 通过。最终再跑 chain::restore_chain，1 通过、0 失败、215 过滤。未改 TS。
 
+### 整合 #168 后复验（2027-01-02）
+
+同上环境，合并基线 `57a1c2f18966706be1aa71020ff8ae204a7c63d1` 与候选 `a8d7498554bc0aec31c8053b50332d61c4ac2d41`。相对基线的 Rust 差异 SHA-256 为 `65de343e90fb553f68e9cb488d346de3c7e54fa05e5f2a86d9c889aa3358e2ed`。保留侧支依赖、对象遍历及附件授权改动。以下均退出 0，Rust 测试设 RUST_TEST_THREADS=1。
+
+- crates/ 下 `cargo test --locked -p macaron --test projects -- --ignored chain::restore_chain divergence::publish_sides divergence::exchange_preserves_local_main ownership_choice_`，7 通过、0 失败、210 过滤。上表四项断言全部复现，仍无自动发问，归档和回执不变。[侧支发布与独立读回](SYN-04-VERIFICATION.md#evidence-syn-04-04)、保留本机主线和四种归属选择均通过。
+- 同目录 `cargo test --locked -p macaron --test projects -- --ignored single::single_pack_`，遮盖及多版本两项通过、0 失败、215 过滤。
+- 根目录 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、pnpm run test:rust。默认 358 通过、0 失败、231 忽略，含续聊状态、side_asset_scope 和 single_pack_exact_closure。零测试仍为上述 8 组，提交前搜索分页专项 1 通过。未改 TS。
+- 对照分册 268 个唯一三级需求及两份索引的分组计数。SYN-04-04 从待补证转为已有实测，RST-04-08 保持已有实测。共 230 已有实测、34 待补证、3 通过、1 受阻。正式验收不变，仍缺双机与跨平台实测。
+
 ### 既有领域验证
 
 [Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[verified_archive_survives_context_failure](../../../crates/macaron-core/tests/domain/contracts.rs)构造上下文失败，结果为 Partial 且 archive_verified=Some(true)。仅覆盖结论分离，未触发用户提问后的模型拒绝或核对提示。

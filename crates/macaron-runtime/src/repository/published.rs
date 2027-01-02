@@ -209,12 +209,34 @@ impl<'a> Published<'a> {
                 "success":true
             }));
         }
-        if partial || !diagnosis.issues.is_empty() {
+        // A side belongs to its main for integrity reporting only. Neither the
+        // manifest nor permission to verify the main grants access to the side.
+        let mut incomplete_sides = std::collections::BTreeSet::new();
+        for side in &snapshot.sides {
+            if thread.is_some_and(|id| id != side.main) {
+                continue;
+            }
+            let id = side.member.thread.as_str();
+            if self.check(id).is_err()
+                || (!self.images.contains(&id) && !side.member.original.as_ref()?.media.absent())
+                || super::verification::visit_side(
+                    self.store,
+                    side,
+                    self.images.contains(&id),
+                    |_| Some(()),
+                )
+                .is_none()
+            {
+                incomplete_sides.insert(side.main.as_str());
+            }
+        }
+        if partial || !diagnosis.issues.is_empty() || !incomplete_sides.is_empty() {
             let mut failure = report(
                 false,
                 vec![serde_json::json!({"snapshotId":id,"success":false})],
             )?;
-            failure["data"]["impact"] = super::verification::impact(diagnosis, partial);
+            failure["data"]["impact"] =
+                super::verification::impact(diagnosis, partial, incomplete_sides);
             return Some(failure);
         }
         if thread.is_some() && results.is_empty() {
@@ -666,10 +688,15 @@ impl<'a> Published<'a> {
         resolve: impl Fn() -> Result<Grant, Access>,
     ) -> Result<Option<Reading>, Access> {
         let requested = source(thread, &version.snapshot);
-        let reading = match reader::read(self.store, &requested, |_| {
-            self.check(thread)?;
-            resolve()
-        }) {
+        let reading = match reader::read_scoped(
+            self.store,
+            &requested,
+            self.images.contains(&thread),
+            |_| {
+                self.check(thread)?;
+                resolve()
+            },
+        ) {
             Ok(r) => r,
             Err(reader::Error::Access(e)) => return Err(e),
             Err(_) => return Ok(None),
@@ -712,6 +739,54 @@ impl<'a> Published<'a> {
 }
 
 impl Handle<'_> {
+    /// The caller must independently authorize this source, revision and thread.
+    /// Read only objects reachable from the pinned local publication.
+    pub fn read_side(
+        &self,
+        snapshot: &str,
+        thread: &str,
+        authorized: impl Fn(&VersionRef, &str) -> bool,
+    ) -> Result<History, Access> {
+        let view = self.view;
+        self.read()?;
+        let manifest = load(view.store, &view.scope, &self.version).map_err(|_| Access::Denied)?;
+        let mut matches = manifest.sides.iter().filter(|s| {
+            s.main == self.thread && s.version.snapshot == snapshot && s.member.thread == thread
+        });
+        let side = matches.next().ok_or(Access::Denied)?;
+        let check = || {
+            view.check(&self.thread)?;
+            if authorized(&side.version, thread) {
+                Ok(())
+            } else {
+                Err(Access::Denied)
+            }
+        };
+        check()?;
+        if matches.next().is_some() {
+            return Err(Access::Denied);
+        }
+        let images = view.images.contains(&thread);
+        super::verification::visit_side(view.store, side, images, |_| Some(()))
+            .ok_or(Access::Denied)?;
+        let reading = reader::read_scoped(view.store, &source(thread, snapshot), images, |_| {
+            check()?;
+            Ok(member_grant(&side.version, side.member.clone()))
+        })
+        .map_err(|_| Access::Denied)?;
+        if !reading.gaps.is_empty()
+            || (!view.images.contains(&thread) && Record::has_assets(&reading.records))
+        {
+            return Err(Access::Denied);
+        }
+        check()?;
+        Ok(History {
+            info: side.member.info.clone(),
+            updated_at: side.member.updated_at.filter(|&s| displayable(s)),
+            reading,
+        })
+    }
+
     pub fn read(&self) -> Result<History, Access> {
         let view = self.view;
         let thread = self.thread.as_str();

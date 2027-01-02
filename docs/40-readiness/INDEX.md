@@ -44,7 +44,7 @@ TEST 为场景号，P0、P1 为原取证优先级。TEST-02 已退出，迁移�
 - [TEST-10 原设备永久丢失后的恢复](READINESS-RESTORE.md#test-10) · [TEST-11 非破坏性增量恢复](READINESS-RESTORE.md#test-11) · [TEST-12 复杂原生历史恢复](READINESS-RESTORE.md#test-12) · [TEST-13 活动会话占用与幂等重试](READINESS-RESTORE.md#test-13)
 - [TEST-07 原文与遮盖副本交替保存](READINESS-SECURITY.md#test-07)
 - [TEST-03 重装后恢复与排除旧来源](READINESS-SELECTION.md#test-03) · [TEST-09 单会话可移植副本](READINESS-SELECTION.md#test-09) · [TEST-37 切换存储与临时来源](READINESS-SELECTION.md#test-37)
-- [TEST-15 首次同步与空仓库](READINESS-SYNC.md#test-15) · [TEST-16 跨设备续聊验收样例](READINESS-SYNC.md#test-16) · [TEST-17 多设备多项目正常汇总](READINESS-SYNC.md#test-17) · [TEST-18 已有会话自动收纳多个分叉](READINESS-SYNC.md#test-18) · [TEST-19 侧边会话续写与去重](READINESS-SYNC.md#test-19) · [TEST-20 空白设备首次引入分叉](READINESS-SYNC.md#test-20) · [TEST-21 首次同步前的本机缺失](READINESS-SYNC.md#test-21)
+- [TEST-15 首次同步与空仓库](READINESS-SYNC.md#test-15) · [TEST-16 跨设备续聊验收样例](READINESS-SYNC.md#test-16)（[指定轮次拒绝与手动重试](evidence/RST-04-VERIFICATION.md#evidence-rst-04-08)） · [TEST-17 多设备多项目正常汇总](READINESS-SYNC.md#test-17) · [TEST-18 已有会话自动收纳多个分叉](READINESS-SYNC.md#test-18) · [TEST-19 侧边会话续写与去重](READINESS-SYNC.md#test-19)（[断源读回自身发布侧支](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-04)） · [TEST-20 空白设备首次引入分叉](READINESS-SYNC.md#test-20) · [TEST-21 首次同步前的本机缺失](READINESS-SYNC.md#test-21)
 
 ## 取证规则
 

@@ -70,6 +70,7 @@ impl<'a> Sync<'a> {
         let mut ordered = vec![];
         let mut observation = None;
         let mut tip = None;
+        let mut sides = vec![];
         let representative = match &group {
             Some(g) => Some(g.version.device.parse::<Uuid>().ok()?),
             None => selected.first().copied(),
@@ -148,8 +149,29 @@ impl<'a> Sync<'a> {
             if let Some(id) = focus {
                 entries.retain(|(m, _)| &m.thread == id);
             }
+            if group.is_none() {
+                let Some(verified) =
+                    deps.sides(platform, &dir, self.request.source, &binding, (&v, &s))
+                else {
+                    return Some(Err(pause("dependencyReview")));
+                };
+                if verified.iter().any(|side| {
+                    !current.contains_key(&side.main)
+                        || !c.versions.contains(&side.version)
+                        || published
+                            .as_ref()
+                            .and_then(|(_, s)| s.member(&side.main))
+                            .is_none()
+                }) {
+                    return Some(Err(pause("dependencyReview")));
+                }
+                sides = verified;
+            }
             for &(peer, content) in &entries {
                 let thread = &peer.thread;
+                if sides.iter().any(|side| side.member.thread == *thread) {
+                    continue;
+                }
                 if content == Content::QueryOnly {
                     if answers.is_empty() {
                         let _ = observation.and_then(|row| row.save(platform, &dir));
@@ -310,6 +332,7 @@ impl<'a> Sync<'a> {
         let pin = Value::String(relationship::digest(&(
             "sync-v1",
             group.as_ref().map(|g| &g.pin),
+            &sides,
             &batch,
             &self.request.channel,
             batch.missing().and_then(|_| old?.versions.last()),
@@ -320,6 +343,7 @@ impl<'a> Sync<'a> {
             (platform.files.fingerprint)(self.request.source).ok()?,
         ))?);
         let check = Check {
+            sides,
             moved_from: None,
             group,
             batch,

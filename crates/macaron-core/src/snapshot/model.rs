@@ -43,10 +43,23 @@ pub struct Snapshot<P> {
     pub project: ProjectInfo,
     #[serde(deserialize_with = "read_members")]
     members: Vec<Member<P>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sides: Vec<Side<P>>,
     pub skipped: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+/// A side is never a native candidate. Its receipt remains bound to the source revision.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "P: Deserialize<'de>"))]
+pub struct Side<P> {
+    pub main: String,
+    pub logical: String,
+    pub version: crate::objects::VersionRef,
+    pub project: ProjectInfo,
+    pub member: Member<P>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "P: Deserialize<'de>"))]
 pub struct Member<P> {
     // Source time is descriptive only. Keep it outside both comparison inputs.
@@ -110,6 +123,7 @@ impl<P> Snapshot<P> {
             snapshot,
             project,
             members,
+            sides: vec![],
             skipped,
         };
         ordered(&s.members).then_some(s)
@@ -122,7 +136,20 @@ impl<P> Snapshot<P> {
         sync: &str,
         native: &str,
     ) -> bool {
+        let mut seen = std::collections::HashSet::new();
         v.belongs_to(dataset, device)
+            && self.sides.iter().all(|side| {
+                seen.insert((
+                    &side.version.device,
+                    &side.version.snapshot,
+                    &side.member.thread,
+                )) && self.publication == Some(Publication::Original)
+                    && self.member(&side.main).is_some()
+                    && !side.logical.is_empty()
+                    && side.version.dataset == self.dataset
+                    && side.version.device != v.device
+                    && side.member.original.is_some()
+            })
             && self.dataset == dataset
             && self.origin.id() == device
             && self.snapshot == v.snapshot

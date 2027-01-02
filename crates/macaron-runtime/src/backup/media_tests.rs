@@ -227,3 +227,149 @@ fn text_and_unverified_sources_never_request_bytes() {
 
 use macaron_adapters::provider::{Client, Scripted};
 use macaron_core::provider::Native;
+
+// TEST-19: count object probes, including attempts that never return a history.
+#[test]
+fn side_asset_scope() {
+    use crate::storage::{Capabilities, Reference};
+    use std::cell::Cell;
+    struct Count(Memory, Key, Cell<usize>);
+    impl ObjectStore for Count {
+        fn capabilities(&self) -> Capabilities {
+            self.0.capabilities()
+        }
+        fn is_empty(&self) -> std::result::Result<bool, Storage> {
+            self.0.is_empty()
+        }
+        fn get(&self, key: &Key) -> std::result::Result<Vec<u8>, Storage> {
+            if key == &self.1 {
+                self.2.set(self.2.get() + 1);
+            }
+            self.0.get(key)
+        }
+        fn read_ref(&self, name: &str) -> std::result::Result<Reference, Storage> {
+            self.0.read_ref(name)
+        }
+        fn put(&mut self, _: &Key, _: &[u8]) -> std::result::Result<(), Storage> {
+            panic!()
+        }
+        fn compare_exchange(
+            &mut self,
+            _: &str,
+            _: Option<u64>,
+            _: &Key,
+        ) -> std::result::Result<(), Storage> {
+            panic!()
+        }
+    }
+    let mut buf = std::io::Cursor::new(vec![]);
+    image::RgbImage::new(2, 2)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    let png = buf.into_inner();
+    let mut store = Memory::default();
+    let mut stage_one = |id: &str, item: Value| {
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&path).unwrap();
+        let device =
+            Device::initialize_with(macaron_adapters::PLATFORM.open(&path).unwrap(), || {
+                Some("test".into())
+            })
+            .unwrap();
+        let req = Request {
+            scope: Scope {
+                dataset: "set",
+                device: device.source().id(),
+                sync_id: "sync",
+                native_project: "project",
+                threads: &[id],
+            },
+            device: &device,
+            destination: "test",
+            snapshot: Uuid::new_v4(),
+            expected: None,
+            comparison_key: &[1; 32],
+        };
+        let mut h = sample(json!([item]));
+        h.metadata = json!({"id":id,"projectId":"project","cwd":"fixture"});
+        let project = Project {
+            metadata: json!({"id":"project"}),
+            requested_sources: crate::capture::SOURCES,
+            threads: vec![h],
+        };
+        let cat = Catalog {
+            format: FORMAT,
+            sync_id: "sync".into(),
+            native_project: "project".into(),
+            versions: vec![],
+        };
+        let prepared = prepare(
+            &store,
+            &req,
+            &project,
+            (macaron_adapters::PLATFORM, &mut EmbeddedOnly),
+            |_| true,
+            (CLOSED, true, Protection::Plain),
+            Some((cat, &[])),
+        )
+        .unwrap();
+        let (_, v, _, root) = stage_project(&mut store, &req, prepared, false, vec![]).unwrap();
+        store
+            .compare_exchange(&req.scope.name().unwrap(), None, &root.key())
+            .unwrap();
+        let s = load(&store, &req.scope, &v).unwrap();
+        drop(device);
+        std::fs::remove_dir_all(path).unwrap();
+        (v, s)
+    };
+    let (mut v, mut s) = stage_one(
+        "main",
+        json!({"type":"agentMessage","id":"a","text":"hello"}),
+    );
+    let (peer, other) = stage_one(
+        "side",
+        json!({"type":"imageGeneration","id":"img","result":STANDARD.encode(&png)}),
+    );
+    s.sides.push(Side {
+        main: "main".into(),
+        logical: "logical".into(),
+        version: peer.clone(),
+        project: other.project.clone(),
+        member: other.member("side").unwrap().clone(),
+    });
+    let mut store = Count(store, ObjectRef::seal(&png).key(), Cell::new(0));
+    for missing in [false, true] {
+        if missing {
+            s.sides[0].member.original.as_mut().unwrap().media = MediaIndex::Absent;
+        }
+        v.manifest = put(&mut store.0, &bytes(&s).unwrap()).unwrap();
+        let pins = [(v.clone(), decode(&bytes(&s).unwrap()).unwrap())];
+        for images in [&[][..], &["side"][..]] {
+            let scope = Scope {
+                dataset: "set",
+                device: s.origin.id(),
+                sync_id: "sync",
+                native_project: "project",
+                threads: &["main", "side"],
+            };
+            let view = published::Published::new(&store, scope, images, &|| true).restricted(&pins);
+            let (handle, _) = view.open("main", &v.snapshot).unwrap();
+            let ok = !missing && !images.is_empty();
+            store.2.set(0);
+            assert_eq!(view.verify(&v.snapshot, None, None).unwrap()["success"], ok);
+            assert_eq!(store.2.replace(0) > 0, !images.is_empty());
+            let read = handle.read_side(&peer.snapshot, "side", |_, _| true);
+            assert_eq!(read.is_ok(), ok);
+            assert_eq!(store.2.get() > 0, !images.is_empty());
+            if ok {
+                assert_eq!(
+                    read.unwrap().reading.records[0].assets[0].blob.key(),
+                    store.1
+                );
+            }
+        }
+    }
+}

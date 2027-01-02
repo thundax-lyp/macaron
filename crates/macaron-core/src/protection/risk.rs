@@ -112,39 +112,7 @@ impl Summary {
                 self.gap(Gap::InconsistentHistory);
             }
             for (j, item) in items.iter().enumerate() {
-                match item["type"].as_str() {
-                    Some("userMessage") => {
-                        if let Some(parts) = item["content"].as_array() {
-                            if parts.is_empty() {
-                                self.gap(Gap::Missing);
-                            }
-                            for part in parts {
-                                if !matches!(
-                                    part["type"].as_str(),
-                                    Some("text" | "image" | "localImage" | "inputImage" | "audio")
-                                ) {
-                                    self.gap(Gap::Unknown);
-                                }
-                            }
-                        } else {
-                            self.gap(Gap::Missing);
-                        }
-                    }
-                    _ if crate::capture::plain_history(item) => {}
-                    Some("agentMessage") if item["text"].is_string() => {}
-                    Some("commandExecution") if item["command"].is_string() => {
-                        if !item["aggregatedOutput"].is_string() {
-                            self.gap(Gap::Missing);
-                        }
-                    }
-                    Some("imageGeneration") if item["result"].is_string() => {}
-                    Some("mcpToolCall" | "dynamicToolCall") => {
-                        if item["result"].is_null() && item["contentItems"].is_null() {
-                            self.gap(Gap::Missing);
-                        }
-                    }
-                    _ => self.gap(Gap::Unknown),
-                }
+                self.check_item(item);
                 self.value(item, 0);
                 if let Some(entry) = page.get(j) {
                     if entry.get("item") != Some(item)
@@ -163,6 +131,64 @@ impl Summary {
                 }
             }
         }
+    }
+
+    fn check_item(&mut self, item: &Value) {
+        match item["type"].as_str() {
+            Some("userMessage") => {
+                if let Some(parts) = item["content"].as_array() {
+                    if parts.is_empty() {
+                        self.gap(Gap::Missing);
+                    }
+                    for part in parts {
+                        if !matches!(
+                            part["type"].as_str(),
+                            Some("text" | "image" | "localImage" | "inputImage" | "audio")
+                        ) {
+                            self.gap(Gap::Unknown);
+                        }
+                    }
+                } else {
+                    self.gap(Gap::Missing);
+                }
+            }
+            _ if crate::capture::plain_history(item) => {}
+            Some("agentMessage") if item["text"].is_string() => {}
+            Some("commandExecution") if item["command"].is_string() => {
+                if !item["aggregatedOutput"].is_string() {
+                    self.gap(Gap::Missing);
+                }
+            }
+            Some("imageGeneration") if item["result"].is_string() => {}
+            Some("mcpToolCall" | "dynamicToolCall") => {
+                if item["result"].is_null() && item["contentItems"].is_null() {
+                    self.gap(Gap::Missing);
+                }
+            }
+            _ => self.gap(Gap::Unknown),
+        }
+    }
+
+    /// Scan each sealed envelope once, including tool output and portable metadata.
+    /// The caller verifies the receipt and turn order before scanning.
+    pub fn archived(metadata: &Value, records: &[crate::objects::Record]) -> Self {
+        let mut summary = Self::default();
+        summary.value(metadata, 0);
+        for record in records {
+            summary.check_item(&record.event["item"]);
+            summary.value(&record.event, 0);
+            for asset in &record.assets {
+                summary.text(&asset.location);
+            }
+            if record
+                .event
+                .get("outputDeferred")
+                .is_some_and(|v| v != false)
+            {
+                summary.gap(Gap::InconsistentHistory);
+            }
+        }
+        summary
     }
 
     fn field(&mut self, name: &str, value: &Value, depth: usize) {

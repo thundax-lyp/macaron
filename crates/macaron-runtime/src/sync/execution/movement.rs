@@ -163,6 +163,7 @@ impl Sync<'_> {
                 let mut incoming = incoming;
                 incoming.1.select(id)?;
                 let check = Check {
+                    sides: vec![],
                     moved_from: Some(original.clone()),
                     group: None,
                     batch,
