@@ -99,17 +99,19 @@
 
 ## TEST-28 固定版本的模型文本交付
 
-**验证条件**　2027-01-02，macOS arm64，Local。依据 c0252edc30840f27ea4d9bde3ad095d7324a9538 的 [QRY-04](../../10-requirements/REQ-QUERY.md#req-qry-04)。被测代码 c7c47d47f4ebe7c5b5ce0fe8e655938a9a930c15。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。独立临时 CODEX_HOME、合成来源及接收会话、临时仓库与动态回环端口，LA03_CODEX 指向本机官方 0.180.0。仅使用 App Server RPC 操作会话。
+**验证条件**　2027-01-02，macOS arm64，Local。依据 c0252edc30840f27ea4d9bde3ad095d7324a9538 的 [QRY-04](../../10-requirements/REQ-QUERY.md#req-qry-04)。被测提交 c16d29097c037f5512e951d8a4c0ad979a442038。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。独立临时 CODEX_HOME、合成来源及接收会话、临时仓库与动态回环端口，LA03_CODEX 指向本机官方 0.180.0。仅使用 App Server RPC 操作会话。
 
 **样本与读回**　[fixed_text](../../../crates/macaron/tests/query/cross_project/model.rs) 经正式配置绑定项目、发布遮盖版本、授予本机数据阅读。合成可信宿主调用 [Local::with_model](../../../crates/macaron-app-server/src/local/model.rs)，同步发送通道把每页文本经独立接收端 turn/start 送到回环 Responses 服务。逐次截取实际 HTTP 请求，检查首包和后四包、清单外请求及额外发送次数。用本人查阅独立读回第二版。原文发布不属于普通可读版本，未放宽阅读范围。另用[投影回归](../../../crates/macaron-runtime/src/query/model.rs)直送未遮盖字段，区分发布遮盖与提交前过滤。
 
-**执行与复跑**　根目录使用隔离环境和 RUST_TEST_THREADS=1。pnpm run check:rust、pnpm run build:rust、pnpm run test:rust 及 pnpm check:repo 退出 0。Rust 默认 364 通过、0 失败、255 忽略。macaron 与 macaron-web-server 单测及六个库的文档测试共 8 个目标零测试。提交前 101 会话检索专项另 1 通过。默认回归后补强忽略用例的 HTTP 读回，复核 check、build 并实际执行下列三项，3 通过、0 失败、退出 0。
+**同号替换**　[replaced_manifest](../../../crates/macaron/tests/query/cross_project/model.rs) 在两个独立合成仓库以同一设备、数据集、项目、快照 UUID 和会话发布不同正文，核实清单摘要不同。依次装入本机测试存储并切换设备引用，独立本人读取能看到对应正文。模型通道在首包前换版和已交付首页后换版两组分别收到 0、1 包，唯一收到的包来自换版前。缺少成员时不进入确认。
+
+**执行与复跑**　根目录使用隔离环境和 RUST_TEST_THREADS=1。pnpm run check:rust、pnpm run build:rust、pnpm run test:rust 及 pnpm check:repo 退出 0。Rust 默认 364 通过、0 失败、256 忽略。macaron 与 macaron-web-server 单测及六个库的文档测试共 8 个目标零测试。提交前 101 会话检索专项另 1 通过。另执行下列四项，4 通过、0 失败、退出 0。
 
 ~~~sh
-pnpm test:extended cross_project::model::fixed_text cross_project::archived_sources offline::two_versions
+pnpm test:extended cross_project::model::fixed_text cross_project::model::replaced_manifest cross_project::archived_sources offline::two_versions
 ~~~
 
-**限制**　[正式 CLI 拒绝测试](../../../crates/macaron/tests/archive.rs)使用产品二进制。已有本人阅读回归使用 Cargo 测试样本的合成确认，单独执行这些集成目标前在 crates 中运行 cargo build --locked --example macaron。未操作真实用户窗口、未调用外部模型，未核验已安装 Skill 的原生宿主交接、Linux、Windows、五分钟自然超时或正式验收。仅支持授权范围内的默认遮盖文本，不签发原文或附件许可。附件授权及中断交付范围见对应独立需求。
+**限制**　[正式 CLI 拒绝测试](../../../crates/macaron/tests/archive.rs)使用产品二进制。已有本人阅读回归使用 Cargo 测试样本的合成确认，单独执行这些集成目标前在 crates 中运行 cargo build --locked --example macaron。开发结论限可信原生宿主 API。已安装 Skill 未接通此接口。未操作真实用户窗口、未调用外部模型，未核验 Linux、Windows、五分钟自然超时或正式验收。仅支持授权范围内的默认遮盖文本，不签发原文或附件许可。附件授权及中断交付范围见对应独立需求。
 
 <a id="evidence-qry-04-02"></a>
 
@@ -119,7 +121,7 @@ pnpm test:extended cross_project::model::fixed_text cross_project::archived_sour
 
 | 场景 | 预期 | 实测与独立读回 | 判定 |
 |---|---|---|---|
-| [宿主](#model-text) | 逐页与清单一致，新版不得进入本次交付 | 确认单项清单后先送第 0 页。随后发布同一会话新版，独立读取确认新标记存在且快照不同。第 1、2 页和两次重取第 0 页均无新标记，两次重取与首包一致。越界索引未送达。 | macOS 开发验证通过，未正式验收 |
+| [宿主](#model-text) | 逐页与清单一致，新版不得进入本次交付 | 确认单项清单后先送第 0 页。随后发布同一会话新版，独立读取确认新标记存在且快照不同。第 1、2 页和两次重取第 0 页均无新标记，两次重取与首包一致。越界索引未送达。同号替换两组各试首页、续页、重查和重试，替换后 8 次全部拒绝，无字节、标识或计数送出。 | macOS 开发验证通过，未正式验收 |
 
 <a id="evidence-qry-04-03"></a>
 

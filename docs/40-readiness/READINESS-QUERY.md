@@ -59,12 +59,12 @@
 
 **获准返回的历史内容** · [QRY-04](../10-requirements/REQ-QUERY.md#req-qry-04)
 
-[设计依据](../30-designs/DESIGN.md#24-历史查询) · **补证重点**　比较授权清单、工具实际交付和模型首个请求。共同历史、漏交付、撤权无泄露分别取证，本人阅读不能代替模型授权。
+[设计依据](../30-designs/DESIGN.md#24-历史查询) · **补证重点**　模型文本开发结论限可信原生宿主进程内接口，已安装 Skill 未接通此接口。比较授权清单、工具实际交付和模型首个请求。共同历史、漏交付、撤权无泄露分别取证，本人阅读不能代替模型授权。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="qry-04-01"></a>[QRY-04-01](../10-requirements/REQ-QUERY.md#qry-04-01) 授予本机阅读 | 正常 | 已确认部分路径 | 已有实测 | RPC | [签发与复核本机阅读许可](../../crates/macaron-runtime/src/query/offline/mod.rs) | [TEST-28](#test-28) | [授予本机阅读](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-01) | — |
-| <a id="qry-04-02"></a>[QRY-04-02](../10-requirements/REQ-QUERY.md#qry-04-02) 授权 AI 取数 | 正常 | 已实现 | 已有实测 | 宿主 | [按用途与固定版本交付](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [授权 AI 取数](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-02) | — |
+| <a id="qry-04-02"></a>[QRY-04-02](../10-requirements/REQ-QUERY.md#qry-04-02) 授权 AI 取数 | 正常 | 已实现 | 已有实测 | 宿主 | [按用途、版本成员与清单摘要交付](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [授权 AI 取数](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-02) | — |
 | <a id="qry-04-03"></a>[QRY-04-03](../10-requirements/REQ-QUERY.md#qry-04-03) 解析交付记录 | 正常 | 已确认部分路径 | 已有实测 | CLI | [记录投影和分段元数据，外部工具独立解析待验](../../crates/macaron-runtime/src/query/mod.rs) | [TEST-28](#test-28) | [解析交付记录](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-03) | — |
 | <a id="qry-04-04"></a>[QRY-04-04](../10-requirements/REQ-QUERY.md#qry-04-04) 定位原记录 | 正常 | 已实现 | 已有实测 | CLI | [固定来源与版本定位](../../crates/macaron-runtime/src/repository/published.rs) | [TEST-28](#test-28) | [定位原记录](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-04) | — |
 | <a id="qry-04-05"></a>[QRY-04-05](../10-requirements/REQ-QUERY.md#qry-04-05) 识别共同历史 | 正常 | 已实现 | 已有实测 | CLI | [比较多版本共同记录](../../crates/macaron-runtime/src/query/mod.rs) | [TEST-28](#test-28) | [识别共同历史](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-05) | — |
