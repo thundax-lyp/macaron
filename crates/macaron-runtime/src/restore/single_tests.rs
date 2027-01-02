@@ -39,7 +39,7 @@ fn specimen() -> Package {
         name: None,
         title: None,
         archived: Some(false),
-        turns: Some(vec![TurnInfo {
+        turns: Some(vec![crate::session::TurnInfo {
             inherited: None,
             id: "t".into(),
             status: "completed".into(),

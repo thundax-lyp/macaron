@@ -847,6 +847,9 @@ fn same_version(sync: bool, scenario: Scenario) {
     }
     let authorize = |i: usize| {
         a.confirm(&["setup", "--authorize-device", &ids[i]], "save");
+        if sync {
+            a.confirm(&["init", "--project", &local], "initialize");
+        }
     };
     let revoke = |i: usize| {
         a.confirm(&["setup", "--revoke-device", &ids[i]], "save");
@@ -885,6 +888,18 @@ fn same_version(sync: bool, scenario: Scenario) {
             }
             assert!(super::initial::common_rows(&a).is_empty());
         };
+        if !sync && dual {
+            let dry = a.run(&[cmd.as_slice(), &["--dry-run"]].concat(), 0);
+            let rows = dry["results"].as_array().unwrap();
+            let mut expected = [&thread, &common];
+            expected.sort();
+            assert_eq!(rows.len(), 2);
+            for (row, id) in rows.iter().zip(expected) {
+                assert_eq!(row["threadId"], *id);
+                assert_eq!(row["decision"], "choiceRequired");
+                assert_eq!(row["versions"].as_array().unwrap().len(), 2);
+            }
+        }
         if !sync && !dual {
             let before = macaron_state(config(&a), false);
             let missing = a.run(&["restore", "--project", &x, "--dry-run"], 1);
@@ -1023,6 +1038,7 @@ fn same_version(sync: bool, scenario: Scenario) {
                 inspect();
             }
             let mut written = None;
+            let mut adopted_observation = None;
             for _ in 0..2 {
                 let recovered = run(&[]);
                 assert!(
@@ -1040,6 +1056,12 @@ fn same_version(sync: bool, scenario: Scenario) {
                 assert_eq!(fs::read(&adopted).unwrap(), receipt);
                 let stamp = fs::metadata(&adopted).unwrap().modified().unwrap();
                 assert_eq!(*written.get_or_insert(stamp), stamp);
+                let current = observation();
+                assert!(current["observationId"].is_string());
+                assert_ne!(current["observationId"], observed["observationId"]);
+                let saved = adopted_observation.get_or_insert(current.clone());
+                assert_eq!(current["observationId"], saved["observationId"]);
+                assert_eq!(current["remoteObservedAt"], saved["remoteObservedAt"]);
                 inspect();
             }
             let r = run(&["--confirm", &receive]);
@@ -1640,6 +1662,7 @@ fn same_version(sync: bool, scenario: Scenario) {
         let other = if sync {
             vec!["restore", "--project", &x, "--map", &x, root, root]
         } else {
+            a.confirm(&["init", "--project", &local], "initialize");
             vec!["sync", "--project", &local]
         };
         let cross = a.run(&other, 1);

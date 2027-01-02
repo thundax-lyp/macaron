@@ -75,7 +75,7 @@
 
 #### 版本与验证条件
 
-发布与读回，Core。沿用[B02 跨进程复验](#b02-跨进程复验-2026-12-24)的隔离环境与样本。根据 [PR #17 意见](https://github.com/thundax-lyp/macaron/pull/17#discussion_r5041867413)扩展 escape，源目录的 link 指向仓外临时目录，初始清单仅 sentinel，内容 protected。
+发布与读回，Core。沿用[B02 跨进程复验](#b02-跨进程复验-2026-12-24)的隔离环境与样本。根据 PR #17 意见（评论 5041867413）扩展 escape，源目录的 link 指向仓外临时目录，初始清单仅 sentinel，内容 protected。
 
 #### 执行与复跑
 
@@ -170,8 +170,8 @@ MASTER 在本轮代码提交前的同一工作树中，从仓库根目录执行 
 
 | 场景与断言 | 方向 | 预期 | 实测 | 判定 | 脱敏证据定位 |
 |---|---|---|---|---|---|
-| 发布与读回 [等长变化](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042745141) | 正反 | 遮盖相同也区分原始变化，重试不写 | 两次均读得五个星号的赋值，版本数 2。各自重试版本和全目录字节不变，未检出合成值、原始 entries 的公开摘要或比较密钥字节。HMAC-SHA256 标准向量一致 | 本层通过 | equal_masks_distinct_versions、comparison_tag_matches_rfc4231_case_one |
-| 发布与读回 [元数据](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042745145) | 正反 | 项目改名、线程改标题、归档分别发布，运行状态不推进版本 | 共 4 版，变更更新时间及运行状态均复用，副本逆序核对项目名、有序根、线程标题、归档、事件和 PNG，越权读元数据 Denied | 本层通过 | metadata_versions |
+| 发布与读回 PR #32 等长变化（评论 5042745141） | 正反 | 遮盖相同也区分原始变化，重试不写 | 两次均读得五个星号的赋值，版本数 2。各自重试版本和全目录字节不变，未检出合成值、原始 entries 的公开摘要或比较密钥字节。HMAC-SHA256 标准向量一致 | 本层通过 | equal_masks_distinct_versions、comparison_tag_matches_rfc4231_case_one |
+| 发布与读回 PR #32 元数据（评论 5042745145） | 正反 | 项目改名、线程改标题、归档分别发布，运行状态不推进版本 | 共 4 版，变更更新时间及运行状态均复用，副本逆序核对项目名、有序根、线程标题、归档、事件和 PNG，越权读元数据 Denied | 本层通过 | metadata_versions |
 | 发布与读回 元数据风险 | 正反 | 正文清洁时仍提示并限制原生使用 | 项目标题和线程名共 2 次命中，取消后空仓，确认后两字段各 14 个星号，等长改名另存，重试复用，两版 reader 均标记遮盖，未见原值和排除的环境字段 | 本层通过 | sensitive_metadata_is_query_only |
 | 发布与读回 首发中断 | 正反 | 已核验未完成首发可重试，失引用和陌生仓拒写 | 第 4 次 put 返回 Denied，交换 0 次。重开后错误目标或密钥均 Conflict，正确绑定可发布。删除真实引用、陌生文件、伪造意图均 Conflict，拒绝前后目录字节相同 | 本层通过 | retry_first_publication |
 | 发布与读回 竞争与丢回执 | 反 | 仅赢家可见，未知不重放 | 首发赢家仅交换 1 次，Unknown 携带的版本与重开清单一致，竞争者和再次首发均 Conflict。已有版本故障、竞争和丢回执后仍仅首版、赢家和丢回执版可见 | 本层通过 | first_race_and_unknown、failure_race_and_lost_ack |
@@ -214,7 +214,7 @@ MASTER 在 Linux SSH 环境中对本轮代码提交前的同一工作树执行�
 | 发布与读回 轮次变化 | 正向 | 记录不变，三次变化分别发布，重复保存复用 | 首版 completed、startedAt 为 10，追加 extra 空轮次，再仅改首轮为 failed，再仅改时间为 11。共 4 版，每版重试 changed 均为 false | 本层通过 | turn_versions |
 | 发布与读回 副本 | 正反 | 脱源按版本读回，拒绝越权 | 复制后销毁源库、身份目录和输入，重开逆序核对轮次顺序、状态、时间及空轮次缺失时间。每版均只读得原事件和 PNG，清单无 items，撤销线程授权后 Denied | 本层通过 | turn_versions、verify |
 | 发布与读回 仅空轮次 | 正反 | 无事件时仍复核，遮盖前比较，不泄露原值 | completedAt 合成敏感文本命中 1 次，取消后空仓。等长变化发布两版，重试复用。重开两版均为 14 个星号、durationMs 为 42，reader 标记遮盖且记录为空。全目录未见原文、排除字段值或 items。时间对象和敏感 ID 均 Invalid，目录字节不变 | 本层通过 | turn_only_mask |
-| 发布与读回 [根路径与版本](https://github.com/thundax-lyp/macaron/pull/32#discussion_r5042841600) | 反向 | 按[同步设计 §2](../../30-designs/SYNC-DESIGN.md#2-计算输入)复用原版 | 交换根顺序、改变路径写法、更换绑定、增加敏感根均返回首版，changed 为 false，全目录字节不变。敏感根仍提示 1 次 | 本层通过 | roots_are_snapshot_only |
+| 发布与读回 PR #32 根路径与版本（评论 5042841600） | 反向 | 按[同步设计 §2](../../30-designs/SYNC-DESIGN.md#2-计算输入)复用原版 | 交换根顺序、改变路径写法、更换绑定、增加敏感根均返回首版，changed 为 false，全目录字节不变。敏感根仍提示 1 次 | 本层通过 | roots_are_snapshot_only |
 | 发布与读回 新增轮次 | 正向 | 发布新根并保留消息路径 | 追加含新路径的消息后共两版。重开逐条核对两版事件，旧消息路径原样保留。首版根顺序不变，第二版封存新根，敏感根为 14 个星号，仅第二版标记遮盖，目录未见合成敏感值 | 本层通过 | roots_are_snapshot_only |
 
 #### 限制与复验

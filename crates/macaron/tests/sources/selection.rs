@@ -520,8 +520,8 @@ fn project_rename() {
 fn first_move() {
     use macaron_runtime::{local::LockMode, sync::sources};
     let tmp = Temp(rpc_temp());
-    for outside in [false, true] {
-        let (m, mut host, p, sync) = Machine::new(&tmp.0.join(outside.to_string()));
+    for (outside, diff) in [(false, false), (true, false), (true, true)] {
+        let (m, mut host, p, sync) = Machine::new(&tmp.0.join(format!("{outside}-{diff}")));
         let (q, next, path) = scope::bind(&m, &mut host, 20);
         let (hidden, unselected, _) = scope::bind(&m, &mut host, 30);
         let mut pair = [(sync, p, m.root.clone()), (next, q, path)];
@@ -548,14 +548,13 @@ fn first_move() {
             let _lock =
                 (macaron_adapters::PLATFORM.files.try_directory_lock)(&dir, LockMode::Shared)
                     .unwrap();
-            sources::preview(
-                macaron_adapters::PLATFORM,
-                &dir,
-                &m.host,
-                Some(&[&old, &new]),
-                None,
-                || Client::connect_capture(adapter).ok(),
-            )
+            let connect = || Client::connect_capture(adapter).ok();
+            let platform = macaron_adapters::PLATFORM;
+            if diff {
+                sources::diff(platform, &dir, &m.host, &old, None, (1, None), connect)
+            } else {
+                sources::preview(platform, &dir, &m.host, Some(&[&old, &new]), None, connect)
+            }
             .unwrap()
         };
         assert_eq!(captures.get(), if outside { 1 } else { 2 });
@@ -564,11 +563,28 @@ fn first_move() {
         assert_eq!(data["changed"], 0);
         assert_eq!(data["threads"], 1);
         assert_eq!(data["skipped"], 1);
-        assert!(data["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| *r == json!({"threadId":id,"action":"pause","reason":"ownershipUnknown"})));
+        if diff {
+            assert!(data.get("actions").is_none());
+            assert_eq!(data["items"].as_array().unwrap().len(), 1);
+            assert_eq!(data["nextCursor"], Value::Null);
+            let row = &data["items"][0];
+            assert_eq!(row["threadId"], id);
+            assert_eq!(row["projectId"], old);
+            assert_eq!(row["localObserved"], true);
+            assert_eq!(row["versions"], json!([]));
+            assert_eq!(row["direction"], "blocked");
+            assert_eq!(row["change"], "unknown");
+            assert_eq!(row["reason"], "ownershipUnknown");
+        } else {
+            assert!(
+                data["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| *r
+                        == json!({"threadId":id,"action":"pause","reason":"ownershipUnknown"}))
+            );
+        }
         for value in [&unselected, text(&hidden)] {
             assert!(!report.to_string().contains(value));
         }

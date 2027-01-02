@@ -9,7 +9,7 @@ pub(crate) fn summary_warning(report: &Value) {
     }
 }
 pub(crate) fn primary(q: &Value) -> bool {
-    if q["subject"] != "primary" {
+    if q["subject"] != "primary" && q["subject"] != "relationship" {
         return false;
     }
     eprintln!("{}", q["question"]);
@@ -25,7 +25,7 @@ pub(crate) fn primary(q: &Value) -> bool {
 }
 fn render(req: &Request, result: Value) -> u8 {
     let json = req.options.contains_key("json");
-    if req.command == "sync" && !req.options.contains_key("dry-run") {
+    if req.command == "init" || req.command == "sync" && !req.options.contains_key("dry-run") {
         if !json {
             summary_warning(&result);
         }
@@ -35,7 +35,11 @@ fn render(req: &Request, result: Value) -> u8 {
         } else {
             println!(
                 "{} {}",
-                r["error"].as_str().unwrap_or("同步完成"),
+                r["error"].as_str().unwrap_or(match req.command {
+                    "init" if req.options.contains_key("dry-run") => "初始化预演",
+                    "init" => "初始化完成",
+                    _ => "同步完成",
+                }),
                 r["data"]
             );
             for row in r["results"].as_array().into_iter().flatten() {
@@ -72,6 +76,15 @@ fn render(req: &Request, result: Value) -> u8 {
                 data["complete"], data["projects"], data["skipped"]
             );
         } else if req.command == "sync" {
+            if data["code"] == "INIT_STATE_INVALID" {
+                eprintln!("初始化记录损坏或不可读，请核实本机状态。");
+            }
+            if data["code"] == "INIT_REQUIRED" {
+                println!(
+                    "需要先手动执行 macaron init。项目初始化状态 {}",
+                    data["initialization"]
+                );
+            }
             if data["actions"][0]["reason"] == "sourceMismatch" {
                 println!("同步预演暂停，当前采集来源与已有批次不一致。请核对 CODEX_HOME。");
                 for failure in data["actions"].as_array().into_iter().flatten().skip(1) {

@@ -25,24 +25,26 @@ fn exercise(other_project: bool) {
     let base = &temp.0;
     let cli = |args: &[&str], code, json| env.cli(args, code, json);
     let run = |args: &[&str], code| cli(args, code, true);
-    for args in [
-        &["--help"][..],
-        &["backup", "--help"],
-        &["thread", "--help"],
-        &["setup", "--help"],
-    ] {
-        let help = cli(args, 0, false);
-        let help = text(&help);
-        if args.len() == 1 || args[0] == "backup" {
-            for term in ["仅备份", "=mask", "=grant", "--offline-read", "不发布"] {
-                assert!(help.contains(term));
+    if !other_project {
+        for args in [
+            &["--help"][..],
+            &["backup", "--help"],
+            &["thread", "--help"],
+            &["setup", "--help"],
+        ] {
+            let help = cli(args, 0, false);
+            let help = text(&help);
+            if args.len() == 1 || args[0] == "backup" {
+                for term in ["仅备份", "=mask", "=grant", "--offline-read", "不发布"] {
+                    assert!(help.contains(term));
+                }
+            }
+            if args.len() == 1 || args[0] == "thread" {
+                assert!(help.contains("旧版") && help.contains("thread read"));
             }
         }
-        if args.len() == 1 || args[0] == "thread" {
-            assert!(help.contains("旧版") && help.contains("thread read"));
-        }
+        assert!(!dir.exists() && files(target).is_empty());
     }
-    assert!(!dir.exists() && files(target).is_empty());
     let Sample {
         server: mut s,
         projects,

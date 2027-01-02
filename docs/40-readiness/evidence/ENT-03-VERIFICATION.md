@@ -8,7 +8,7 @@
 
 ### F09 原记录 2026-12-24
 
-[PR #8](https://github.com/thundax-lyp/macaron/pull/8) 的 `be0d1d0211207c2f7cf0539b7493b4c2cbd3e00d` 记录专项 4/4、Rust 集成 13/13、仓库检查 12/12，未测实际监听。
+PR #8 的 `be0d1d0211207c2f7cf0539b7493b4c2cbd3e00d` 记录专项 4/4、Rust 集成 13/13、仓库检查 12/12，未测实际监听。
 
 ### K10 补录 2026-12-24
 

@@ -44,13 +44,13 @@ REQ=NONE。基线 `c9edd7804684dedf1943783b15d3ccef8ab24fa6`，被测 crates Git
 - 在 crates/ 核对 Cargo metadata 和正常、构建依赖树。七个包，唯一产品二进制为 macaron。生产代码仅[装配入口](../../../crates/macaron/src/bootstrap.rs)引用 Adapters。CLI 与 Web Server 各自只依赖 App Server，后者依赖 Runtime 和 Core，Runtime 与 Adapters 各自只依赖 Core。开发依赖保留合成宿主。CI 分流对 crates/macaron 源码选择 Rust 二进制和启动器，对 packages/macaron 源码仅选择启动器。
 - Git 以 50% 相似度识别 crates、scripts 和 deploy 中的 175 次重命名，其中 36 个文件内容相同。以相同脚本近似统计各包 src 与 tests 下的 Rust 非空非整行注释行，将顶层测试模块与测试函数单列。生产代码 33,385 → 35,005（+1,620），内嵌测试 1,908 → 2,013，集成测试 37,032 → 37,658。整行注释 1,294 → 1,301，空行 1,600 → 1,677。
 - 新增宿主契约、显式装配、用例参数和测试夹具。删除线程局部凭证替换，合并 Git 与 S3 端点解析入口、仓库数据集探测、图片校验及六处状态文件替换与目录落盘逻辑。配置切换另行同步已持锁的目录，以便区分提交失败和提交后持久化未知。生产代码仍净增，未达到规模目标。
-- [同步规则](../../../crates/macaron-core/src/sync/fields.rs)可独立验证。[Runtime](../../../crates/macaron-runtime/src/sync/sources/first.rs)协调授权、写入与[结果复核](../../../crates/macaron-runtime/src/sync/sources/first/readback.rs)。[存储](../../../crates/macaron-adapters/src/storage/mod.rs)、[日志落盘](../../../crates/macaron-adapters/src/journal.rs)和[图片编解码](../../../crates/macaron-adapters/src/images.rs)由 Adapters 实现。Runtime 仍直接访问部分配置和恢复状态文件，未验证全部用例可脱离磁盘执行。Linux、Windows 和真实系统凭证未实测。
+- [同步规则](../../../crates/macaron-core/src/sync/coordination.rs)可独立验证。[Runtime](../../../crates/macaron-runtime/src/sync/execution.rs)协调授权、写入与[结果复核](../../../crates/macaron-runtime/src/sync/execution/readback.rs)。[存储](../../../crates/macaron-adapters/src/storage/mod.rs)、[日志落盘](../../../crates/macaron-adapters/src/journal.rs)和[图片编解码](../../../crates/macaron-adapters/src/images.rs)由 Adapters 实现。Runtime 仍直接访问部分配置和恢复状态文件，未验证全部用例可脱离磁盘执行。Linux、Windows 和真实系统凭证未实测。
 
 ### 构建与测试结果
 
 PR #145 评论 5106024095，修复被测 crates 树 `54f84a94bad407f1eb30eed90c1e9421c79b795e`。macOS arm64、隔离 CODEX_HOME 和临时 Git 裸仓库。修复前 git::git_restore 在初始化后的 setup --json 误报凭证库不可用。连接能力与 Preview 分离后，在 crates 下执行 `cargo test --locked -p macaron --test projects git:: -- --ignored`，git_restore 和 setup_rechecks_before_writing 均通过。绑定后读回 syncId 与确认结果相同，读回前后远端 main 未改变。pnpm run ci 通过，Rust 默认 297 通过、173 忽略、8 个零测试目标，TypeScript 32 通过。Git 和 S3 复用连接传递路径，未实测 RustFS。
 
-PR #145 的增量复核覆盖 610c048 到 524cb58。前一版本的 [Ubuntu Clippy](https://github.com/thundax-lyp/macaron/actions/runs/52900884529/job/163775177297) 因恢复批次的 platform 参数未使用而失败。修复只在非 macOS 分支显式忽略两个监听参数，保留目录扫描。macOS 复跑 pnpm check:rust、pnpm build:rust、pnpm test:rust 均通过，默认 297 通过、173 忽略、8 个零测试目标，搜索专项通过。下列全量与发布产物证据对应上方原始被测树。并发调整后以当前 HEAD 的 Actions 结果核对 Linux 和汇总门禁。
+PR #145 的增量复核覆盖 610c048 到 524cb58。前一版本的 Ubuntu Clippy（Actions 运行 52900884529，任务 163775177297） 因恢复批次的 platform 参数未使用而失败。修复只在非 macOS 分支显式忽略两个监听参数，保留目录扫描。macOS 复跑 pnpm check:rust、pnpm build:rust、pnpm test:rust 均通过，默认 297 通过、173 忽略、8 个零测试目标，搜索专项通过。下列全量与发布产物证据对应上方原始被测树。并发调整后以当前 HEAD 的 Actions 结果核对 Linux 和汇总门禁。
 
 - `pnpm run ci` 退出 0，含仓库检查、Rust 格式与 Clippy、构建、默认回归和提交前搜索边界。迁移前 467 个测试全名含重名逐项匹配，新增标题、归档和修复后待同步判定三例。默认 Rust 297 通过、173 忽略，macaron 二进制单元目标、Web Server 库单元目标及六个文档测试目标各 0 项。计数排除发布测试启动的嵌套子进程。TypeScript 32 通过、0 跳过，含隔离 Chromium 下的 Web 包 17 项。进程内读取夹具补齐平台能力后，交付期间排斥写锁、交付后释放的断言单测及全量回归均通过。
 - `cargo build --locked --release -p macaron --bin macaron` 退出 0。产物 SHA-256 为 `a4bb406b2213d74ec7c4991885f224dcfef2d176f1a2c09d7feceb28e66188fa`。临时目录按启动器约定放置 darwin-arm64 产物，经 dist/index.js 运行版本、帮助和离线状态均退出 0，版本 0.1.0-dev、schemaVersion 1，空 HOME 返回 configured=false。空配置下 `restore --json` 暂停并退出 1，`restore --thread` 与 `restore --source --json` 缺少参数值，均退出 2。Plugin Skill 仍是开发占位，未验证 Skill 端到端执行。
@@ -67,11 +67,11 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 基线 `c0e6830e8fafa9456ee4d0dbc6d355dee93075cf`，被测 crates 树 `1f883b10634250c328df880f4ff47921110cefe5`。macOS 26.5.1 arm64，rustc 1.99.1、Node 24.24.0、pnpm 12.15.0。SHA-256 读回如下。
 
-| 产物 | SHA-256 |
-|---|---|
-| macaron | `0c5c550ad723bb0955b48f40aac19e26ef93981af09a773712818846cdc5c06f` |
+| 产物                     | SHA-256                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| macaron                  | `0c5c550ad723bb0955b48f40aac19e26ef93981af09a773712818846cdc5c06f` |
 | archive-04d5edfc1a31b839 | `d8082a257feb9c8ca089d5c3f8e5a8781e029339aa091f1579448fdbdc2422c6` |
-| 测试宿主 codex | `81aec761d31252ba7189f443185b20406faf51d240e5168d1db0049d468e7c72` |
+| 测试宿主 codex           | `81aec761d31252ba7189f443185b20406faf51d240e5168d1db0049d468e7c72` |
 
 全程本线 Rust 串行，设置 `RUST_TEST_THREADS=1` 和临时 CODEX_HOME。以下时刻均为 CST。在 crates 于 15:59:45–16:00:57 执行 `cargo test --locked -p macaron-cli --test archive --no-run`，退出 0，Cargo 报 1 分 11 秒，零测试。随后逐轮使用新的 TMPDIR 与 CODEX_HOME，执行 `MACARON_ARCHIVE_TIMING=1 cargo test --locked -p macaron-cli --test archive -- --nocapture`。三轮 Cargo 准备分别为 1.03、0.95、1.25 秒。第一轮用例内编译宿主 960.18 毫秒，已计入测试耗时，后两轮未再编译。
 
@@ -89,11 +89,11 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 同日同环境，crates 树 `3eb02fdcbe4b32bb500b0c34021db10067814ead`，CLI 摘要不变，archive 和固定程序 SHA-256 分别为 `6b529b73baadd16a8630d5891045b76c2429af1ee7be24f711b984eeddd70abc`、`1e188df5c47b42a4899d7a11f006c94c59318fa6e83c66edfc0a2c6ed4591aa4`。沿用上文全部命令、隔离和计时口径。16:10:43–16:10:48 预编译 4.46 秒，零测试。三轮 Cargo 准备 0.43、0.84、2.04 秒，第一轮测试内编译新宿主一次 183.66 毫秒。
 
-| 时段 CST | 测试耗时 | 通过 / 失败 / 忽略 / 过滤 | 首帧超时 / 观测启动 | 每轮首次 / 全轮中位 / 其余最大（毫秒） |
-|---|---:|---:|---:|---:|
-| 16:10:48–16:11:07 | 16.11 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 1568.352 / 10.424 / 23.632 |
-| 16:11:07–16:11:23 | 15.52 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 669.744 / 10.496 / 107.464 |
-| 16:11:23–16:11:42 | 16.49 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 710.437 / 10.704 / 98.629 |
+| 时段 CST          | 测试耗时 | 通过 / 失败 / 忽略 / 过滤 | 首帧超时 / 观测启动 | 每轮首次 / 全轮中位 / 其余最大（毫秒） |
+| ----------------- | -------: | ------------------------: | ------------------: | -------------------------------------: |
+| 16:10:48–16:11:07 | 16.11 秒 |            29 / 0 / 0 / 0 |              0 / 87 |             1568.352 / 10.424 / 23.632 |
+| 16:11:07–16:11:23 | 15.52 秒 |            29 / 0 / 0 / 0 |              0 / 87 |             669.744 / 10.496 / 107.464 |
+| 16:11:23–16:11:42 | 16.49 秒 |            29 / 0 / 0 / 0 |              0 / 87 |              710.437 / 10.704 / 98.629 |
 
 三轮均退出 0。首次通过约 19 秒，连续三轮墙钟约 54 秒，未重试。从首版首次执行到修订版三轮结束约 630 秒，含首版检查、自审和修订。每轮首次入口标记至首帧 0.147、0.093、0.100 毫秒。仍为每轮 49 个临时根目录、28 项调用宿主，未启动项同首版。261 个不同 PID 全部匹配首帧，观测超时率 0%，结束后无对应在运行进程，已清理计时文件及临时根目录。
 
@@ -109,11 +109,11 @@ REQ=NONE，macOS CLI 工程验证。预期同一 archive 测试构建只编译�
 
 沿用首版环境、命令、隔离及计时口径。CLI、archive、测试宿主 SHA-256 依次为 `8f919a4c3113a632644a74f98ef295e04e040743c9fd15161458c2e8952e8bcb`、`bfece871d8692fea4ee3a19f6d00412026f439a6c1c7682372c450bef7a8cdb3`、`6f84f3e64d855775233cecfcd3a80870280c711334b8bced8d502fd4b58f22c1`。16:17:13–16:17:35 CST 预编译 22.13 秒，零测试。三轮 Cargo 准备 1.90、0.70、0.52 秒，第一轮测试内编译宿主一次 281.756 毫秒。
 
-| 时段 CST | 测试耗时 | 通过 / 失败 / 忽略 / 过滤 | 首帧超时 / 观测启动 | 每轮首次 / 全轮中位 / 其余最大（毫秒） |
-|---|---:|---:|---:|---:|
-| 16:17:35–16:17:59 | 19.48 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 1399.432 / 13.235 / 43.513 |
-| 16:17:59–16:18:18 | 17.92 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 828.092 / 13.039 / 63.757 |
-| 16:18:18–16:18:35 | 16.49 秒 | 29 / 0 / 0 / 0 | 0 / 87 | 866.261 / 12.798 / 24.164 |
+| 时段 CST          | 测试耗时 | 通过 / 失败 / 忽略 / 过滤 | 首帧超时 / 观测启动 | 每轮首次 / 全轮中位 / 其余最大（毫秒） |
+| ----------------- | -------: | ------------------------: | ------------------: | -------------------------------------: |
+| 16:17:35–16:17:59 | 19.48 秒 |            29 / 0 / 0 / 0 |              0 / 87 |             1399.432 / 13.235 / 43.513 |
+| 16:17:59–16:18:18 | 17.92 秒 |            29 / 0 / 0 / 0 |              0 / 87 |              828.092 / 13.039 / 63.757 |
+| 16:18:18–16:18:35 | 16.49 秒 |            29 / 0 / 0 / 0 |              0 / 87 |              866.261 / 12.798 / 24.164 |
 
 三轮退出 0，首次通过约 24 秒，三轮墙钟约 60 秒，无重试。只有第一轮第一次为新程序冷启。三轮首次宿主入口标记至首帧分别为 0.147、0.128、0.130 毫秒。每轮 49 个临时根目录，28 项调用宿主，未调用项仍为 damage::unknown_package_is_never_imported_or_rewritten。261 个独立 PID 各匹配一次首帧，观测超时率 0%，结束后均不在进程表，目录和计时文件已清理。无同版并发对照。
 

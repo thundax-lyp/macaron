@@ -1,0 +1,178 @@
+use super::*;
+use macaron_core::storage::local::Platform;
+pub(super) struct Readback {
+    pub fields: BTreeMap<String, Field>,
+    pub titles: BTreeMap<String, TitleState>,
+    pub data: Project,
+}
+impl Readback {
+    pub(super) fn verify<T: Native>(
+        self,
+        platform: Platform,
+        task: &Sync,
+        check: &Check,
+        mut report: Value,
+        mut connect: impl FnMut(bool) -> Option<T>,
+    ) -> Option<Value> {
+        let Self {
+            fields,
+            mut titles,
+            data,
+        } = self;
+        let recovering = check.batch.action() == BatchAction::Repair;
+        let dir = task.request.home.join(".macaron");
+        let policy = &check.policy;
+        let root = policy.root()?;
+        let b = &check.binding["project"];
+        let sync = b["syncId"].as_str()?;
+        let incomplete = |mut outcome: Value, reason: &str| {
+            outcome["success"] = json!(false);
+            outcome["data"]["reason"] = json!(reason);
+            outcome["error"] = json!("发布结果已返回，共同版本未全部核实，请重新核对。");
+            Some(outcome)
+        };
+        let _home = (platform.files.lock)(task.request.home).ok()?;
+        let _config = (platform.files.lock)(&dir).ok()?;
+        let _repo = (platform.files.lock)(root).ok()?;
+        let store = platform.repository(root, &dir)?;
+        let c = own(platform, &store, policy, &dir, task.request.source)??
+            .projects
+            .into_iter()
+            .find(|c| c.sync_id == sync)?;
+        let (ref v, snapshot) = archived(&store, policy, policy.device(), &c)?;
+        if report["data"]["snapshotId"] != v.snapshot
+            && report["data"]["versions"][0]["snapshot"] != v.snapshot
+            && report["data"]["projectVersions"][0]["reusedSnapshot"] != v.snapshot
+        {
+            if report["data"]["publicationStatus"] == "verified"
+                && report["data"]["changed"] == false
+            {
+                return Some(report);
+            }
+            return incomplete(report, "verifyCurrentBatch");
+        }
+        let client = connect(false)?;
+        let mut after = live(platform, &client, &dir, task.request.source, policy, b)?;
+        let links = check.project(platform, &dir, &client, &mut after)?;
+        if after != data
+            || snapshot.skipped != 0
+            || (!recovering && snapshot.members().len() != after.threads.len())
+        {
+            return incomplete(report, "historyChanged");
+        }
+        let Some(histories) = index_threads(&after, Some) else {
+            return incomplete(report, "historyChanged");
+        };
+        let mut identity = platform.open(dir.join("identity")).ok()?;
+
+        let mut rows = vec![];
+        let mut writes = vec![];
+        for m in snapshot.members() {
+            let id = &m.thread;
+            if !check.batch.accepts(id) {
+                continue;
+            }
+            let Some(&history) = histories.get(id) else {
+                return incomplete(report, "historyChanged");
+            };
+            let (copy, media) = verification::original(&store, &v.snapshot, m)?;
+            let records = copy.query();
+            if links.contains_key(id)
+                && !handoff::rendition(platform, &store, id, records, media)
+                    .is_some_and(|(_, images)| images.is_empty())
+            {
+                return incomplete(report, "verificationFailed");
+            }
+            let info = thread_info(history).ok()?;
+            let verified = if recovering {
+                let prefix = m.info.turns.as_deref()?;
+                let events = increment::original_events(&copy, m)?;
+                info.metadata() == m.info.metadata()
+                    && crate::lineage::strict_extension(
+                        prefix,
+                        info.turns.as_deref()?,
+                        &events,
+                        &history.entries.concat(),
+                    )
+            } else {
+                info == m.info
+                    && records
+                        .iter()
+                        .map(|r| &r.event)
+                        .eq(history.entries.iter().flatten())
+            };
+            if !verified || history.metadata["cwd"] != m.original.as_ref()?.cwd {
+                return incomplete(report, "verificationFailed");
+            }
+            let name = baseline(platform, &dir, policy.dataset(), sync, id)?;
+            let (prior, old) = identity
+                .baseline(&name, (policy.dataset(), sync, id))
+                .ok()?
+                .unzip();
+            let row = Baseline::published(sync, id, v.clone(), m.business, &m.info.name);
+            let Some(mut row) = check.batch.advance(
+                row,
+                old,
+                &c.versions,
+                titles.remove(id),
+                links.get(id).map(String::as_str),
+                check.peer.as_ref(),
+            ) else {
+                return incomplete(report, "historyChanged");
+            };
+            if let Some(f) = fields.get(id) {
+                if f.confirm(&mut row, m.info.archived?, None).is_none() {
+                    return incomplete(report, "archiveChanged");
+                }
+            }
+            let raw = identity.baseline_bytes(&row).ok()?;
+            let object = ObjectRef::seal(&raw).key();
+            rows.push(json!({"threadId":id,"targetThreadId":links.get(id),"snapshotId":v.snapshot,"verified":true}));
+            writes.push((name, prior, object, raw));
+        }
+        for (name, prior, object, raw) in writes {
+            if prior.as_ref().is_none_or(|r| r.object != object) {
+                check.current(platform, &dir)?;
+                identity
+                    .commit_record(&name, prior.map(|r| r.version), &raw)
+                    .ok()?;
+                report["data"]["baselineAdvanced"] = json!(true);
+            } else if identity.read_ref(&name).ok()?.object != object
+                || identity.get(&object).ok()? != raw
+            {
+                return None;
+            }
+        }
+        report["data"]["commonVersions"] = json!(rows);
+        // Refresh only after the common-version refs and objects were read back.
+        // Observation failures cannot turn a verified sync into a failure.
+        if !recovering {
+            let refresh = || {
+                let (version, remote) = check.peer.as_ref()?;
+                let tip = check.tip.as_ref()?;
+                check.current(platform, &dir)?;
+                let entries = index(&store, remote)?;
+                let current = live(platform, &client, &dir, task.request.source, policy, b)?;
+                let deps = restore::dependencies::Index::load(platform, &dir)?;
+                let counts = observed_live(&current).and_then(|live| {
+                    classification::observe_members(
+                        platform,
+                        &dir,
+                        (task.request.source, root),
+                        &store,
+                        &client,
+                        (&current, &live),
+                        &deps,
+                        Some((&c, &(v.clone(), snapshot))),
+                        (version, remote),
+                        &entries,
+                        None,
+                    )
+                });
+                Observation::capture(tip, remote, counts)?.save(platform, &dir)
+            };
+            let _ = refresh();
+        }
+        Some(report)
+    }
+}

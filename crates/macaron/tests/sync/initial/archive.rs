@@ -1,12 +1,5 @@
 use super::*;
 
-pub(super) fn archive_case(append: Option<bool>, extra: bool) {
-    named_archive(append, extra, None);
-}
-pub(super) fn named_archive(append: Option<bool>, extra: bool, named: Option<bool>) {
-    archive_direction(append, extra, named, false);
-}
-
 pub(super) fn archive_direction(
     append: Option<bool>,
     extra: bool,
@@ -32,13 +25,7 @@ pub(super) fn archive_direction(
         .then(|| a.confirm(&["backup", "--project", &sync], "mask")["data"]["snapshotId"].clone());
     let left = ["sync", "--project", &sync];
     a.confirm(&left, "original");
-    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &q);
-    b.confirm(
-        &["setup", "--authorize-device", text(&list(&a)["device"])],
-        "save",
-    );
+    let (b, q, local, _) = initialized_receiver(&tmp, &a);
     let right = ["sync", "--project", &local];
     let permit = answer(&b.run(&right, 1), 0, "restore");
     let done = b.run(&[&right[..], &["--confirm", &permit]].concat(), 1);
@@ -48,6 +35,7 @@ pub(super) fn archive_direction(
         &["setup", "--authorize-device", text(&list(&b)["device"])],
         "save",
     );
+    a.confirm(&["init", "--project", &sync], "initialize");
     a.run(&left, 0);
     if let Some(first) = named {
         if !first {
@@ -63,35 +51,9 @@ pub(super) fn archive_direction(
         // Archive before the sender has synchronized the acknowledgement.
     }
     let baseline = |m: &Machine| {
-        use macaron_runtime::{identity::Device, storage::ObjectStore};
-        let path = config(m).join("identity");
-        let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
-        let prefix = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
-            .unwrap()
-            .namespace(
-                Policy::load(macaron_adapters::PLATFORM, &config(m))
-                    .unwrap()
-                    .dataset(),
-            )
-            .unwrap()
-            .baseline();
-        let name = files(&path)
-            .values()
-            .filter_map(|b| serde_json::from_slice::<Value>(b).ok())
-            .find_map(|v| {
-                v["name"]
-                    .as_str()
-                    .filter(|n| n.starts_with(&prefix))
-                    .map(str::to_owned)
-            })
-            .unwrap();
-        let head = identity.read_ref(&name).unwrap();
-        let raw = identity.get(&head.object).unwrap();
-        assert_eq!(ObjectRef::seal(&raw).key(), head.object);
-        let row: Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(row[1], id);
+        let (_, row) = baseline_for(m, &id);
         if std::ptr::eq(m, &b) {
-            assert_eq!(row[4][1], *target)
+            assert_eq!(row["handoff"][1], *target)
         }
         row
     };
@@ -172,13 +134,7 @@ pub(super) fn archive_direction(
                 );
             }
             let before = baseline(dst);
-            let created = || {
-                fs::read_dir(config(&b))
-                    .unwrap()
-                    .flatten()
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
-                    .count()
-            };
+            let created = || created_count(&b);
             assert_eq!(created(), 1);
             let store = files(&a.store);
             let prompt = dst.run(&recv, 1);
@@ -200,11 +156,8 @@ pub(super) fn archive_direction(
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
             let after = baseline(dst);
-            assert_eq!(
-                &before.as_array().unwrap()[..5],
-                &after.as_array().unwrap()[..5]
-            );
-            assert_eq!(after[5][1], true);
+            assert_only_field_changed(&before, &after, "archive");
+            assert_eq!(after["archive"]["common"], true);
             assert!(store == files(&a.store));
             assert!(a.host_threads().contains(&(false, text(&other).into())));
             assert_eq!(b.host_threads().len(), 1);
@@ -252,7 +205,7 @@ pub(super) fn archive_direction(
                 assert!(!a.host_threads().iter().any(|(_, key)| key == text(&other)));
                 let done = a.run(&[&left[..], &["--confirm", &permit]].concat(), 1);
                 assert_eq!(done["data"]["reason"], "archiveVerified");
-                assert_eq!(baseline(&a)[5][1], false);
+                assert_eq!(baseline(&a)["archive"]["common"], false);
                 assert!(a.host_threads().contains(&(false, text(&id).into())));
             }
             return;
@@ -316,7 +269,7 @@ pub(super) fn archive_direction(
             let done = dst.run(&[&recv[..], &["--confirm", &permit]].concat(), 1);
             assert_eq!(done["data"]["reason"], "archiveVerified");
             let after = baseline(dst);
-            assert_eq!(after[5][1], archived);
+            assert_eq!(after["archive"]["common"], archived);
             if archived && left_receives {
                 dst.run(&recv, 1);
                 let counts = dst.run(&["status", "--offline"], 0)["data"]["threads"].clone();
@@ -325,7 +278,7 @@ pub(super) fn archive_direction(
                 assert_eq!(counts["synced"], 0);
                 assert_eq!(baseline(dst), after);
             }
-            assert_eq!(before[2], after[2]);
+            assert_eq!(before["publication"], after["publication"]);
             assert!(dst
                 .host_threads()
                 .contains(&(archived, text(native).into())));
@@ -352,12 +305,9 @@ pub(super) fn archive_direction(
         let done = m.run(&args, 1);
         assert_eq!(done["data"]["reason"], "archiveVerified");
         let after = baseline(m);
-        assert_eq!(
-            &base.as_array().unwrap()[..5],
-            &after.as_array().unwrap()[..5]
-        );
-        assert_eq!(after[5][1], archive);
-        assert_eq!(after[8], base[8]);
+        assert_only_field_changed(&base, &after, "archive");
+        assert_eq!(after["archive"]["common"], archive);
+        assert_eq!(after["title"], base["title"]);
         assert_eq!(done["data"]["archiveBaselineAdvanced"], true);
         let pending = status();
         assert_eq!(pending["lastSyncAt"], previous["lastSyncAt"]);
@@ -400,7 +350,7 @@ pub(super) fn archive_direction(
         };
         preview(true);
         let original = baseline(&a);
-        let mut saved = original[2].clone();
+        let mut saved = original["publication"].clone();
         if let Some(masked) = masked {
             use macaron_adapters::storage::local::try_directory_lock;
             use macaron_runtime::local::LockMode;
@@ -459,8 +409,9 @@ pub(super) fn archive_direction(
             let before = files(&a.store);
             apply(&a, &left, archived);
             let verified = baseline(&a);
-            assert_eq!(verified[5][3], saved);
-            let parent: ObjectRef = serde_json::from_value(verified[5][4].clone()).unwrap();
+            assert_eq!(verified["archive"]["checked"], saved);
+            let parent: ObjectRef =
+                serde_json::from_value(verified["archive"]["previous"].clone()).unwrap();
             use macaron_runtime::storage::ObjectStore;
             let identity = macaron_adapters::PLATFORM
                 .open(config(&a).join("identity"))
@@ -468,7 +419,7 @@ pub(super) fn archive_direction(
             let raw = identity.get(&parent.key()).unwrap();
             assert_eq!(ObjectRef::seal(&raw), parent);
             assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), prior);
-            assert_eq!(verified[2], original[2]);
+            assert_eq!(verified["publication"], original["publication"]);
             assert_eq!(latest_version(&store, &a), saved);
             assert!(before == files(&a.store));
             a.confirm(&backup, "original");
@@ -562,7 +513,7 @@ pub(super) fn archive_direction(
             }
             for (m, cmd) in [(src, send), (dst, recv)] {
                 m.run(&cmd, 0);
-                assert_eq!(baseline(m)[5][1], archive);
+                assert_eq!(baseline(m)["archive"]["common"], archive);
                 let before = files(&a.store);
                 let base = baseline(m);
                 assert_eq!(m.run(&cmd, 0)["data"]["baselineAdvanced"], false);

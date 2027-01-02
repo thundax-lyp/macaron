@@ -38,7 +38,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="prj-03-01"></a>[PRJ-03-01](../10-requirements/REQ-PROJECT.md#prj-03-01) 移动唯一归属 | 正常 | 已实现 | 已有实测 | Core | [同批提交两侧成员表](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-24](#test-24) | [移动唯一归属](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) | — |
-| <a id="prj-03-02"></a>[PRJ-03-02](../10-requirements/REQ-PROJECT.md#prj-03-02) 移动伴随续写 | 正常 | 已实现 | 已有实测 | CLI | [按旧共同记录核验严格增量](../../crates/macaron-runtime/src/sync/sources/first/movement.rs)，[在新项目交接](../../crates/macaron-runtime/src/restore/project/movement.rs) | [TEST-24](#test-24)、[TEST-17](READINESS-SYNC.md#test-17) | [双端专项、四组恢复、共享卷交接、退役目标、多根映射、移动后无关发布、多项目来源、同批逐项交接、部分成功后跨版本重试、续聊重试及拒绝改写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) | 受阻 |
+| <a id="prj-03-02"></a>[PRJ-03-02](../10-requirements/REQ-PROJECT.md#prj-03-02) 移动伴随续写 | 正常 | 已实现 | 已有实测 | CLI | [按旧共同记录核验严格增量](../../crates/macaron-runtime/src/sync/execution/movement.rs)，[在新项目交接](../../crates/macaron-runtime/src/restore/project/movement.rs) | [TEST-24](#test-24)、[TEST-17](READINESS-SYNC.md#test-17) | [双端专项、四组恢复、共享卷交接、退役目标、多根映射、移动后无关发布、多项目来源、同批逐项交接、部分成功后跨版本重试、续聊重试及拒绝改写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) | 受阻 |
 | <a id="prj-03-03"></a>[PRJ-03-03](../10-requirements/REQ-PROJECT.md#prj-03-03) 拦截单侧移动 | 异常 | 已确认部分路径 | 已有实测 | Core | [双侧范围与未决移动检查](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-24](#test-24) | [拦截单侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-03) | — |
 | <a id="prj-03-04"></a>[PRJ-03-04](../10-requirements/REQ-PROJECT.md#prj-03-04) 归属分歧 | 异常 | 部分实现 | 待补证 | Core | [可复核归属，缺独立归属裁决入口](../../crates/macaron-runtime/src/restore/project/movement.rs) | [TEST-24](#test-24) | 待接入独立归属决定并核对两端读回 | — |
 | <a id="prj-03-05"></a>[PRJ-03-05](../10-requirements/REQ-PROJECT.md#prj-03-05) 移动中断 | 异常 | 已实现 | 已有实测 | Core | [移动批次中断与对账](../../crates/macaron-runtime/src/journal/mod.rs) | [TEST-24](#test-24) | [移动中断](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) | — |
@@ -51,8 +51,8 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="prj-04-01"></a>[PRJ-04-01](../10-requirements/REQ-PROJECT.md#prj-04-01) 同步置顶 | 正常 | 部分实现 | 已有实测 | RPC | [有置顶决策，正式配置与对端写回未接通](../../crates/macaron-core/src/sync/preferences.rs) | [TEST-25](#test-25) | [同步置顶](evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-01) | — |
-| <a id="prj-04-02"></a>[PRJ-04-02](../10-requirements/REQ-PROJECT.md#prj-04-02) 同步分组 | 正常 | 部分实现 | 已有实测 | RPC | [有分组决策，正式配置与对端写回未接通](../../crates/macaron-core/src/sync/preferences.rs) | [TEST-25](#test-25) | [同步分组](evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-02) | — |
+| <a id="prj-04-01"></a>[PRJ-04-01](../10-requirements/REQ-PROJECT.md#prj-04-01) 同步置顶 | 正常 | 部分实现 | 已有实测 | RPC | [可保存置顶开关，双端比较与写回未接通](../../crates/macaron-core/src/sync/preferences.rs) | [TEST-25](#test-25) | [同步置顶](evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-01) | — |
+| <a id="prj-04-02"></a>[PRJ-04-02](../10-requirements/REQ-PROJECT.md#prj-04-02) 同步分组 | 正常 | 部分实现 | 已有实测 | RPC | [可保存分组开关，双端比较与写回未接通](../../crates/macaron-core/src/sync/preferences.rs) | [TEST-25](#test-25) | [同步分组](evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-02) | — |
 | <a id="prj-04-03"></a>[PRJ-04-03](../10-requirements/REQ-PROJECT.md#prj-04-03) 保持关闭项 | 异常 | 部分实现 | 已有实测 | RPC | [有偏好默认值，缺正式入口关闭项复验](../../crates/macaron-runtime/src/project/binding.rs) | [TEST-25](#test-25) | [保持关闭项](evidence/PRJ-04-VERIFICATION.md#evidence-prj-04-03) | — |
 
 ## 取证场景

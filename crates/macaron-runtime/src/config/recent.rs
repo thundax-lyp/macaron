@@ -241,78 +241,61 @@ impl StatusGrant {
 }
 
 #[derive(Serialize, Deserialize)]
+enum Coverage {
+    Members(Observations),
+    Total(usize),
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Observation {
-    counts: Option<Counts>,
+pub(crate) struct Observation {
+    coverage: Coverage,
     source: Uuid,
     project: String,
     version: String,
-    total: usize,
     at: i64,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-pub(crate) enum State {
-    Query,
-    Synced,
-    Changed { local: bool, remote: bool },
-    Unverified,
+use macaron_core::sync::coordination::{Observations, State};
+fn detail(id: &str, state: Option<State>) -> Value {
+    let s = State::status(state);
+    json!({"threadId":id,"queryOnly":s.query_only,"synced":s.synced,
+        "localChanged":s.local_changed,"remoteChanged":s.remote_changed,
+        "unverified":s.unverified,"conflicts":null,"pendingDeletion":null})
 }
-
-impl State {
-    fn detail(id: &str, state: Option<Self>) -> Value {
-        let changed = match state {
-            Some(Self::Changed { local, remote }) => Some((local, remote)),
-            Some(Self::Synced) => Some((false, false)),
-            _ => None,
-        };
-        json!({"threadId":id,"queryOnly":matches!(state,Some(Self::Query)),
-          "synced":state.map(|s| matches!(s,Self::Synced)),
-          "localChanged":changed.map(|p|p.0),"remoteChanged":changed.map(|p|p.1),
-          "unverified":matches!(state,None|Some(Self::Unverified)),
-          "conflicts":null,"pendingDeletion":null})
-    }
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Counts {
-    pub members: Vec<(String, Option<State>)>,
-    pub synced: Option<usize>,
-    pub query_only: usize,
-    pub unverified: usize,
-    pub local_changed: Option<usize>,
-    pub remote_changed: Option<usize>,
-}
-
 fn cache(platform: Platform, dir: &Path) -> Option<std::path::PathBuf> {
     let (device, dataset) = scope(platform, dir)?;
     Some(dir.join(format!("observation-{device}-{dataset}.json")))
 }
 
 // Only a verified selected source manifest, never a completion timestamp.
-pub(crate) fn observe(
-    platform: Platform,
-    dir: &Path,
-    source: Uuid,
-    project: &str,
-    version: &str,
-    total: usize,
-    counts: Option<Counts>,
-) -> Option<()> {
-    let at = Utc::now().timestamp_micros();
-    let (grant, policy) = StatusGrant::local(platform, dir)?;
-    policy.participates(source).then_some(())?;
-    let row = Observation {
-        counts,
-        source,
-        project: project.into(),
-        version: version.into(),
-        total,
-        at,
-    };
-    let seal = digest(&(grant.0, &row))?;
-    save(platform, &cache(platform, dir)?, &(seal, row))
+impl Observation {
+    pub(crate) fn capture(
+        tip: &crate::objects::VersionRef,
+        snapshot: &crate::snapshot::model::Snapshot,
+        counts: Option<Observations>,
+    ) -> Option<Self> {
+        let source = snapshot.origin.id();
+        tip.belongs_to(&snapshot.dataset, source).then_some(())?;
+        let total = snapshot.members().len();
+        let coverage = match counts {
+            Some(c) if c.members().len() == total => Coverage::Members(c),
+            _ => Coverage::Total(total),
+        };
+        Some(Self {
+            coverage,
+            source,
+            project: snapshot.sync_id.clone(),
+            version: tip.snapshot.clone(),
+            at: Utc::now().timestamp_micros(),
+        })
+    }
+    pub(crate) fn save(&self, platform: Platform, dir: &Path) -> Option<()> {
+        let (grant, policy) = StatusGrant::local(platform, dir)?;
+        policy.access().participates(self.source).then_some(())?;
+        let seal = digest(&(grant.0, self))?;
+        save(platform, &cache(platform, dir)?, &(seal, self))
+    }
 }
 
 fn cached(
@@ -323,7 +306,7 @@ fn cached(
 ) -> Option<([u8; 32], Observation)> {
     let (seal, row): ([u8; 32], Observation) =
         serde_json::from_value((platform.files.read_setup)(&cache(platform, dir)?).ok()?).ok()?;
-    (policy.participates(row.source)
+    (policy.access().participates(row.source)
         && row.at <= Utc::now().timestamp_micros()
         && digest(&(grant.0, &row))? == seal)
         .then_some((seal, row))
@@ -391,9 +374,12 @@ fn read_status(
                     data["remoteVersion"] = json!(row.version);
                     data["remoteScope"] = json!({"device":row.source,"project":row.project});
                     data["remoteStatus"] = json!("stale");
-                    data["threads"]["total"] = json!(row.total);
-                    if let Some(c) = row.counts {
-                        (c.members.len() == row.total).then_some(())?;
+                    let (total, counts) = match row.coverage {
+                        Coverage::Total(n) => (n, None),
+                        Coverage::Members(c) => (c.members().len(), Some(c)),
+                    };
+                    data["threads"]["total"] = json!(total);
+                    if let Some(c) = counts {
                         if issued.is_none() {
                             let observation = format!("{:x}", Sha256::digest(seal));
                             data["observationId"] = json!(observation);
@@ -404,23 +390,24 @@ fn read_status(
                                         .split_once('.')
                                         .filter(|(id, _)| *id == observation)
                                         .and_then(|(_, n)| n.parse::<usize>().ok())
-                                        .filter(|n| *n < row.total),
+                                        .filter(|n| *n < total),
                                 };
                                 if let Some(start) = offset {
                                     let end = start
-                                        + limit.unwrap_or(50).clamp(1, 100).min(row.total - start);
+                                        + limit.unwrap_or(50).clamp(1, 100).min(total - start);
                                     data["members"] = Value::Array(
-                                        c.members[start..end]
+                                        c.members()[start..end]
                                             .iter()
-                                            .map(|(id, state)| State::detail(id, *state))
+                                            .map(|(id, state)| detail(id, *state))
                                             .collect(),
                                     );
-                                    data["nextCursor"] =
-                                        json!((end < row.total)
-                                            .then(|| format!("{observation}.{end}")));
+                                    data["nextCursor"] = json!(
+                                        (end < total).then(|| format!("{observation}.{end}"))
+                                    );
                                 }
                             }
                         }
+                        let c = c.counts();
                         let t = &mut data["threads"];
                         t["synced"] = json!(c.synced);
                         t["queryOnly"] = json!(c.query_only);
@@ -449,6 +436,54 @@ fn read_status(
         }
     }
     Some(json!({"schemaVersion":1,"success":true,"data":data}))
+}
+
+#[test]
+fn observation_distinguishes_known_size_from_classified_members() {
+    use crate::{
+        identity::Source,
+        objects::{ObjectRef, VersionRef},
+        snapshot::model::{Publication, Snapshot},
+    };
+    let device = Uuid::new_v4();
+    let mut tip = VersionRef {
+        dataset: "d".into(),
+        device: device.to_string(),
+        snapshot: "tip".into(),
+        manifest: ObjectRef::seal(b"v"),
+    };
+    let snapshot = Snapshot::publish(
+        ("d", Source::new(device, "local".into())),
+        ("p", "native", serde_json::from_value(json!({})).unwrap()),
+        "original".into(),
+        None,
+        Publication::Original,
+        vec![serde_json::from_value(json!({
+            "thread":"t","business":vec![0u8;32],"info":{},
+            "receipt":tip.manifest,"content":tip.manifest,"masked":0
+        }))
+        .unwrap()],
+        0,
+    )
+    .unwrap();
+    let members = |rows| Some(Observations::try_from(rows).unwrap());
+    for counts in [None, members(vec![])] {
+        let cached = Observation::capture(&tip, &snapshot, counts).unwrap();
+        assert!(cached.at > 0);
+        let encoded = serde_json::to_value(&cached).unwrap();
+        assert!(encoded.get("total").is_none());
+        let restored: Observation = serde_json::from_value(encoded).unwrap();
+        assert_eq!(restored.at, cached.at);
+        assert!(matches!(restored.coverage, Coverage::Total(1)));
+    }
+    assert!(matches!(
+        Observation::capture(&tip, &snapshot, members(vec![("t".into(), None)]))
+            .unwrap()
+            .coverage,
+        Coverage::Members(_)
+    ));
+    tip.dataset = "other".into();
+    assert!(Observation::capture(&tip, &snapshot, None).is_none());
 }
 
 #[cfg(unix)]

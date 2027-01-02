@@ -32,12 +32,12 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 隔离 HOME 和 CODEX_HOME，回环合成模型完成一轮，用官方 Codex 0.180.0 stdio App Server 的实验接口创建 A、B、C 和线程 T。通过该版本生成的 JSON Schema 核实 thread/resume 不声明 projectId，thread/metadata/update 不提供预期旧项目条件。能力探针仅用于核实限制，产品移动不调用这两项写操作。
 
-| 步骤 | 按原 ID 调用 thread/read 的结果 |
-|---|---|
-| 关闭初始服务，重开线程 | A，目录 a，1 轮 |
-| 第一进程 resume 显式传入 B、目录 b 和根 b | 仍属 A，目录 b，1 轮，第二进程独立读回一致 |
-| 第二进程更新到 C，再由第一进程按过时观察更新到 B | 依次为 C、B，目录 b，1 轮。两次更新均生效 |
-| 关闭两个服务，重开后再读 | B，目录 b，1 轮。四次服务退出均为 0 |
+| 步骤                                             | 按原 ID 调用 thread/read 的结果            |
+| ------------------------------------------------ | ------------------------------------------ |
+| 关闭初始服务，重开线程                           | A，目录 a，1 轮                            |
+| 第一进程 resume 显式传入 B、目录 b 和根 b        | 仍属 A，目录 b，1 轮，第二进程独立读回一致 |
+| 第二进程更新到 C，再由第一进程按过时观察更新到 B | 依次为 C、B，目录 b，1 轮。两次更新均生效  |
+| 关闭两个服务，重开后再读                         | B，目录 b，1 轮。四次服务退出均为 0        |
 
 首次探针重启未配置合成模型，resume 返回 -32600。补齐隔离模型配置后取得上表结果。保留脱敏探针别名 PRJ03-C/probe.mjs，SHA-256 为 0d81c53581efc187b8d5e4d4a1ce682e2ac9c15b3c21d7135f674a44bca11fe5。不能依靠 resume 独占项目元数据写入。产品只在原生端已完成移动、同一目标和新映射可核实时认领该事实。
 
@@ -47,26 +47,26 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 ##### 版本与验证条件
 
-| 项目 | 实际条件 |
-|---|---|
-| 被测交付物 | 基线 a8e68feb7de107b31fd8f88bf2d0f036990dbf03，代码与测试 fc22d973587012f8b1133a268c35759ea4c6a3c9。Debug CLI SHA-256 为 b2191bd88d236b198b94ad5db1c7364218704e8a3480e09a38f2b8986711aa75 |
-| 主测与补证 | Core [批次入口](../../../crates/macaron-runtime/src/backup/formal/batch.rs)、[恢复核对](../../../crates/macaron-runtime/src/restore/project/movement.rs)、[正式 Sync](../../../crates/macaron-runtime/src/sync/sources/first.rs)，[CLI 专项](../../../crates/macaron/tests/project/movement.rs)经进程内服务复核 |
-| 环境 | macOS 26.5.1 arm64，Node.js 24.19.0，pnpm 12.15.0，rustc 1.99.1。LA03_CODEX 指向官方 0.180.0，SHA-256 为 80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c |
-| 隔离 | 独立临时 HOME、CODEX_HOME、Local 明文库、回环随机端口和合成轮次。双端由同机两个独立配置和 App Server 访问共享测试库，原生数据只经 RPC |
-| 对照 | 移动线程 T、独立成员 U、旧版 A/B 成员清单和设备代次。按设备引用重开目录，按清单对象摘要解码成员。目标另起服务，按交接 ID 查项目、目录及轮数 |
+| 项目       | 实际条件                                                                                                                                                                                                                                                                                                    |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 被测交付物 | 基线 a8e68feb7de107b31fd8f88bf2d0f036990dbf03，代码与测试 fc22d973587012f8b1133a268c35759ea4c6a3c9。Debug CLI SHA-256 为 b2191bd88d236b198b94ad5db1c7364218704e8a3480e09a38f2b8986711aa75                                                                                                                   |
+| 主测与补证 | Core [批次入口](../../../crates/macaron-runtime/src/backup/formal/batch.rs)、[恢复核对](../../../crates/macaron-runtime/src/restore/project/movement.rs)、[正式 Sync](../../../crates/macaron-runtime/src/sync/execution.rs)，[CLI 专项](../../../crates/macaron/tests/project/movement.rs)经进程内服务复核 |
+| 环境       | macOS 26.5.1 arm64，Node.js 24.19.0，pnpm 12.15.0，rustc 1.99.1。LA03_CODEX 指向官方 0.180.0，SHA-256 为 80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c                                                                                                                                   |
+| 隔离       | 独立临时 HOME、CODEX_HOME、Local 明文库、回环随机端口和合成轮次。双端由同机两个独立配置和 App Server 访问共享测试库，原生数据只经 RPC                                                                                                                                                                       |
+| 对照       | 移动线程 T、独立成员 U、旧版 A/B 成员清单和设备代次。按设备引用重开目录，按清单对象摘要解码成员。目标另起服务，按交接 ID 查项目、目录及轮数                                                                                                                                                                 |
 
 ##### 执行与复跑
 
 在 crates/ 设置 LA03_CODEX 和隔离 CODEX_HOME，运行 `RUST_TEST_THREADS=1 cargo test -p macaron-cli --test projects --locked scope::movement:: -- --ignored`。每项独立创建并回收样本。10 项通过，0 失败，111 项被筛除。首版专项误用批次字段读取旧单项目版本，改为读取实际设备目录。随后发现零轮目标可按 ID 查询但未列出，改为同时验证回执、ID 直读和列表一致性后复跑通过。首次 Rust 检查发现切片复制及多余单元表达式，已修正。
 
-| 场景与断言 | 方向 | 预期与实测 | 判定 |
-|---|---|---|---|
-| move_both、legacy_move_keeps_unrelated_update | 正反 | A、B 任一单选均不转移 T。独立项更新时保留 T。双选后一次推进设备代次，两项目各新增一版，旧版仍归 A，当前仅 B 含 T | 符合 |
-| move_last_member_and_restore | 正向 | 最后一条移出后 A 清单为空。新接收端按 B 的目录映射首次恢复，重新执行复用同一批目标。首次接收与既有目标移动分开判定 | 符合 |
-| sync_pair_default_move | 正向 | 先用 backup 保存原文，明确解除 T 的原生项目，再用 sync 双选 A 和 default。确认前版本未变，确认后仅 Default 包含 T、U。重复原确认返回同批次，再同步 changed=false | 符合 |
-| verify_linked_native_move | 正向 | 原机旧版仅 A 含 T，双选 sync 发布后仅 B 含 T。对端已有目标，原生移动后按 B 的新映射确认 restore，moveVerified 返回原目标 ID。重启后项目 B、目录仍为原嵌套目录、0 个原生轮次。授权来源后重复两次 sync 均返回同一目标，未推进基线 | 符合 |
-| verify_linked_native_move | 反向 | 目标未移动时返回 nativeMoveRequired。仅选 B、映射到旧根、确认前移回 A、未授权及撤权后均不能认领。过时答复后独立读取仍为 A。过程中设备目录未变 | 符合 |
-| removed_project_is_a_gap、retry_removed_first、same_device_default_moved、same_device_project_moved_elsewhere | 反向 | 项目失联、首轮范围变化、Default 或本机旧项目已失去原成员时不按删除或新建替代处理 | 符合 |
+| 场景与断言                                                                                                    | 方向 | 预期与实测                                                                                                                                                                                                                      | 判定 |
+| ------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| move_both、legacy_move_keeps_unrelated_update                                                                 | 正反 | A、B 任一单选均不转移 T。独立项更新时保留 T。双选后一次推进设备代次，两项目各新增一版，旧版仍归 A，当前仅 B 含 T                                                                                                                | 符合 |
+| move_last_member_and_restore                                                                                  | 正向 | 最后一条移出后 A 清单为空。新接收端按 B 的目录映射首次恢复，重新执行复用同一批目标。首次接收与既有目标移动分开判定                                                                                                              | 符合 |
+| sync_pair_default_move                                                                                        | 正向 | 先用 backup 保存原文，明确解除 T 的原生项目，再用 sync 双选 A 和 default。确认前版本未变，确认后仅 Default 包含 T、U。重复原确认返回同批次，再同步 changed=false                                                                | 符合 |
+| verify_linked_native_move                                                                                     | 正向 | 原机旧版仅 A 含 T，双选 sync 发布后仅 B 含 T。对端已有目标，原生移动后按 B 的新映射确认 restore，moveVerified 返回原目标 ID。重启后项目 B、目录仍为原嵌套目录、0 个原生轮次。授权来源后重复两次 sync 均返回同一目标，未推进基线 | 符合 |
+| verify_linked_native_move                                                                                     | 反向 | 目标未移动时返回 nativeMoveRequired。仅选 B、映射到旧根、确认前移回 A、未授权及撤权后均不能认领。过时答复后独立读取仍为 A。过程中设备目录未变                                                                                   | 符合 |
+| removed_project_is_a_gap、retry_removed_first、same_device_default_moved、same_device_project_moved_elsewhere | 反向 | 项目失联、首轮范围变化、Default 或本机旧项目已失去原成员时不按删除或新建替代处理                                                                                                                                                | 符合 |
 
 两侧移动发布仅生成成员清单与批次回执，沿用 T，不生成删除修订。已有关联路径只读核对原生目标，必要时确认保存新映射。未验证并发续写、归属分歧、实际模型续聊或 Desktop 可见性。单项旧证据不外推至这些场景。
 
@@ -76,6 +76,34 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 
 [需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-02) · [分册状态](../READINESS-PROJECT.md#prj-03-02)
 
+<a id="s10-directory"></a>
+
+### S10 设备目录与移动证据
+
+[TEST-24](../READINESS-PROJECT.md#test-24) 专项，基于 `59d8235` 的未提交工作区。macOS arm64、Local、Rust 1.99.1、Codex 0.180.0。测试使用隔离目录、合成项目和会话。限定开发回归，未做 Linux、Windows、真实双机或完整准入验证。
+
+在 `crates/` 运行 `cargo test --locked -p macaron-core --test domain snapshot::directory`，3 项通过。[领域反例](../../../crates/macaron-core/tests/domain/snapshot/directory.rs)覆盖同批两次推进、目录顺序颠倒、同名异设备、同 ID 不同清单及覆盖复用。进入版在目标历史中前有旧版、后有新版，返回范围包含进入版和新版。复用旧版仍可选中该版，但不能证明移动。部分批次保留标记，由调用方按用途判断。
+
+批次 ID 唯一性修正前在根目录运行 `pnpm run check:rust` 和 `pnpm run test:rust:fast`，格式、编译、Clippy 通过，快速测试 338 通过、217 忽略、8 个零测试目标。领域专项已包含在快速测试内。在 `crates/` 设置隔离测试用的 `LA03_CODEX` 后运行下列命令，91 通过、0 失败、112 过滤，耗时 256.21 秒。合并完成证明构造前的同组复跑不重复计数。
+
+```sh
+cargo test --locked -p macaron --test projects -- --ignored movement:: selection:: candidates:: cross_project:: initial_pairs sync_increment initial_roundtrip --test-threads=3
+```
+
+- [移动续写](../../../crates/macaron/tests/sync/initial/movement.rs)覆盖部分交接、同项目其他成员变化和原文改变。旧确认失效后，前者可保留已完成交接，原文改变时不再提供续写确认。
+- [项目移动](../../../crates/macaron/tests/project/movement.rs)覆盖最后一条移出后恢复、同设备项目变更、普通备份不能充当移动同步，以及设备条件写入前中断。
+- [选版与核验](../../../crates/macaron/tests/project/selection.rs)覆盖相邻表示复用与无关清单损坏。以上证据不覆盖 PRJ-03-04 的独立归属裁决。
+
+#### 固定选择的 ID 唯一性复验
+
+同设备两批独立推进且分别按批次内容重封回执。修正前 `fixed_selection_requires_one_meaning_per_id` 失败，目录接受重复批次 ID，按 ID 查找会先命中第一批。修正后目录拒绝重复批次 ID 及批次与项目快照同名，仍接受单项目历史前缀的原回执。目录专项 4 项通过。
+
+修正后 Rust 检查通过，快速测试 339 通过、217 忽略、8 个零测试目标。在 `crates/` 复跑下列原生专项，25 通过、178 过滤，耗时 46.32 秒。`dynamic_and_fixed` 覆盖丢失回执后按原确认重试，以及复用旧快照。未重跑上述全部 91 项。
+
+```sh
+cargo test --locked -p macaron --test projects -- --ignored scope::selection:: scope::movement:: candidates::partial_batch candidates::versions sync_increment_batch initial_pairs --test-threads=3
+```
+
 ### 2027-01-01 Linux 与跨端移动接收
 
 [TEST-24](../READINESS-PROJECT.md#test-24)、[TEST-17](../READINESS-SYNC.md#test-17) 中 PRJ-03-02 的移动续写断言。M 为 macOS 26.5.1，L 为 Ubuntu 24.04.5 Docker，均为 ARM64、Rust 1.99.1、Codex 0.180.0、pnpm 12.15.0。两端临时 HOME、CODEX_HOME、项目及设备身份独立。只用合成文本、Local 明文、官方 stdio RPC 和回环模型。
@@ -84,12 +112,12 @@ TEST-24 子集。受控 Provider 在初读、轮次页、两次条目页及完�
 - 在 crates 运行 `cargo test --locked -p macaron --test projects -- --list` 或对固定测试程序传 `--list`，双端 199 个名称一致。下节五个过滤条件各 69 通过，L 耗时 39.10 秒，逐名对照一致。另用 `--ignored representations::representation_orders restart::restart initial::initial_masked_and_revoked scope::batch_retry::batch_representation_orders restart::retry_pinned_version_after_publication` 各 5 通过，覆盖同版顺序、撤权、风险拒绝和指定版本重试。
 - 隔离副本扩展 [movement.rs](../../../crates/macaron/tests/sync/initial/movement.rs) 为分阶段夹具，使用 `--ignored --exact initial::movement::bridge`，ENT_BIN 固定本端 CLI。PHASE=source 在旧项目发布 T、U，原端将 T 移至新项目。peer 加入数据集、授权、接收后在 T 续写并发布。finish 由原端授权对端，选择旧新项目接收。各阶段重启进程，核对逻辑 ID、回执、实际模型请求和原生轮次。临时夹具未纳入仓库。
 
-| 样本 | 实测 | 边界 |
-| --- | --- | --- |
-| M→M、M→L、L→M、L→L 双版本恢复 | 4/4。两来源分别发布两版，目标加入各自独立副本，指定旧版、默认新版分别重试，目标 ID 不同。两次重启续聊均只有一次首轮，新增轮仅新版出现，RPC 分别读回项目及一轮本机对话。 | 最初以独立副本参数请求默认版本未得到快照。改为加入仓库后，若先在旧目标续聊再应用新版，四组均暂停。最终顺序为先恢复并重试两版，再分别续聊。 |
-| M 移动、L 续写及 L 移动、M 续写 | 2/2。T 交接到新项目，U 仍在旧项目。重试复用后继，续聊与再次重启读回中对端增量仅一次。 | 两次传递合成归档，属于迁移证据。 |
-| 两个独立 L 容器共用 Docker ext4 卷 | 3 个阶段均通过。同一卷直接读写，仅交换设备和样本标识及映射信息。T 后继初始零轮，续聊后重试读回一轮，增量不重复，回执、映射及共同基线不变。 | 同一物理机，未覆盖两台真实 PC。 |
-| M 与 L 直接共用 Docker 绑定目录 | 初次容器工作目录不可写。修正隔离目录属主后，两方向均在 L 的 Local 配置阶段停止。挂载类型 0x6a656a63 不在 [Linux 允许列表](../../../crates/macaron-adapters/src/storage/local/checks.rs) 中，返回“无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。” | 未放宽存储检查。缺 [CFG-01-03](../../10-requirements/REQ-CONFIGURATION.md#cfg-01-03) 两台真实 PC 及共用 Local 环境，未覆盖[双机往返](../../10-requirements/REQUIREMENTS.md#双机往返)真实模型和后续 A2 回传。 |
+| 样本                               | 实测                                                                                                                                                                                                                                                                   | 边界                                                                                                                                                                                                         |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M→M、M→L、L→M、L→L 双版本恢复      | 4/4。两来源分别发布两版，目标加入各自独立副本，指定旧版、默认新版分别重试，目标 ID 不同。两次重启续聊均只有一次首轮，新增轮仅新版出现，RPC 分别读回项目及一轮本机对话。                                                                                                | 最初以独立副本参数请求默认版本未得到快照。改为加入仓库后，若先在旧目标续聊再应用新版，四组均暂停。最终顺序为先恢复并重试两版，再分别续聊。                                                                   |
+| M 移动、L 续写及 L 移动、M 续写    | 2/2。T 交接到新项目，U 仍在旧项目。重试复用后继，续聊与再次重启读回中对端增量仅一次。                                                                                                                                                                                  | 两次传递合成归档，属于迁移证据。                                                                                                                                                                             |
+| 两个独立 L 容器共用 Docker ext4 卷 | 3 个阶段均通过。同一卷直接读写，仅交换设备和样本标识及映射信息。T 后继初始零轮，续聊后重试读回一轮，增量不重复，回执、映射及共同基线不变。                                                                                                                             | 同一物理机，未覆盖两台真实 PC。                                                                                                                                                                              |
+| M 与 L 直接共用 Docker 绑定目录    | 初次容器工作目录不可写。修正隔离目录属主后，两方向均在 L 的 Local 配置阶段停止。挂载类型 0x6a656a63 不在 [Linux 允许列表](../../../crates/macaron-adapters/src/storage/local/checks.rs) 中，返回“无法确认本地目录可读写和条件发布能力，请检查权限、文件系统和目录锁。” | 未放宽存储检查。缺 [CFG-01-03](../../10-requirements/REQ-CONFIGURATION.md#cfg-01-03) 两台真实 PC 及共用 Local 环境，未覆盖[双机往返](../../10-requirements/REQUIREMENTS.md#双机往返)真实模型和后续 A2 回传。 |
 
 L 的 pnpm test:rust 两次在 journal::lost_response 即时重开时返回 Err(Busy)，中间单例和整轮复跑通过。沿用 Unix PROCESS_CREATION 写锁隔离并行子进程创建，未改变生产锁及断言。L 在 crates 执行 `cargo test --locked -p macaron-runtime --test integration` 后用同一测试程序再跑 20 轮，21 轮各 32 通过。pnpm test:rust 最终 299 通过、214 忽略、8 个目标零执行，另有 precommit 搜索专项通过。Linux 补跑 `cargo test --locked -p macaron --test storage_config -- --ignored readonly_mount_rejects_preview_and_confirmation_before_writes` 1 通过。M 独有的追加目录、删除权限和扫描保护三例不计入 L。
 
@@ -97,7 +125,7 @@ M 的 pnpm check:rust 通过，pnpm test:rust 首轮 capacity_separates_received
 
 ### 2027-01-01 部分交接后来源重新发布
 
-TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049，修复后 [movement.rs](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) Git blob 为 4e70f6a09cfed5d364fe3accf541e481c5c69e1a。沿用下文双临时 HOME、CODEX_HOME、合成存储、环回模型及官方 Codex 0.180.0。Rust 1.99.1，pnpm 12.15.0。
+TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049，修复后 [movement.rs](../../../crates/macaron-runtime/src/sync/execution/movement.rs) Git blob 为 4e70f6a09cfed5d364fe3accf541e481c5c69e1a。沿用下文双临时 HOME、CODEX_HOME、合成存储、环回模型及官方 Codex 0.180.0。Rust 1.99.1，pnpm 12.15.0。
 
 在 crates 运行 `cargo test -p macaron --test projects -- --ignored initial::movement::`，16 通过，moved_append_republish 失败。来源新增无关会话后，项目覆盖范围参与计算的 business 摘要改变，导致已交接项无法复用。改为逐版本核验项目、会话信息、原始记录封印、工作目录和重开的事件。修复后用过滤条件 `moved_append_republish` 复跑，2 通过、197 过滤。
 
@@ -114,10 +142,10 @@ TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049�
 
 在 crates 执行 `cargo test -p macaron --test projects -- --ignored moved_append_multi_root moved_append_later_batch`，修复前两例失败，修复后 2 通过、0 失败、195 过滤，11.95 秒。按共同版本定位移出批次，核对原轮次与事件、移入后历史及唯一归属。多根项目复用已确认的映射。
 
-| 场景 | 预期 | 实测与独立读回 |
-| --- | --- | --- |
-| moved_append_later_batch | 发布移动后再备份无关项目仍能接收 | 官方 RPC 读回 A、B，目标在 B，重试后续聊请求中的新增内容仅一次 |
-| moved_append_multi_root | 原映射不变，目标落在新项目对应根下 | 读回映射和原生工作目录，核对嵌套路径、未移动成员和续聊内容，重试无重复交接 |
+| 场景                     | 预期                               | 实测与独立读回                                                             |
+| ------------------------ | ---------------------------------- | -------------------------------------------------------------------------- |
+| moved_append_later_batch | 发布移动后再备份无关项目仍能接收   | 官方 RPC 读回 A、B，目标在 B，重试后续聊请求中的新增内容仅一次             |
+| moved_append_multi_root  | 原映射不变，目标落在新项目对应根下 | 读回映射和原生工作目录，核对嵌套路径、未移动成员和续聊内容，重试无重复交接 |
 
 沿用下文固定二进制方法，projects 测试入口参数 `--ignored initial::movement:: scope::movement:: initial::sync_increment candidates:: mapping::root_mapping`。CLI 前后 SHA-256 均为 18315ed78d80c634b6b76cfc73f0f9473fbb437536d1c30e24189b687735b043。67 通过、0 失败、130 过滤，202.42 秒，包含按会话选主、只读计划、目标变化和中断恢复。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust 均退出 0。默认回归 302 通过、0 失败、211 忽略，8 个目标零执行，另有 precommit 搜索跨页专项 1 通过。正式交接仍为原生零轮，未开展双机正式验收。
 
@@ -125,16 +153,16 @@ TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049�
 
 第二轮静态自审在 182be81ca334e192b5343e2446520e058ace3495 核实上一轮三项修复，另指出单项目来源和单个待接收成员两个限制。沿用下节 #153 基线、TEST-24 与 TEST-17 的隔离环境及入口。返修 crates 树 97fcd2831cb6156a78637cf47f143e487985f551。相对主线累计生产 +549/−10，测试 +491，合计新增 1,040 行。相对原估算生产多 119 行、测试多 71 行，已核定按必要场景补测。
 
-[移动接收](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) 按逻辑 ID 从同一授权设备目录定位唯一来源，[写前复核](../../../crates/macaron-runtime/src/sync/sources/first/revalidation.rs) 重新读取归属和版本。多个会话分别保留各自的交接许可和回执，不增加通用批量入口。未改变单项目和选主规则。
+[移动接收](../../../crates/macaron-runtime/src/sync/execution/movement.rs) 按逻辑 ID 从同一授权设备目录定位唯一来源，[写前复核](../../../crates/macaron-runtime/src/sync/execution/revalidation.rs) 重新读取归属和版本。多个会话分别保留各自的交接许可和回执，不增加通用批量入口。未改变单项目和选主规则。
 
 [专项样本](../../../crates/macaron/tests/sync/initial/movement.rs) 先在 crates 执行 `cargo test -p macaron --test projects -- --ignored moved_append_two moved_append_partial moved_append_unrelated`，3 例均失败、178 过滤，退出 101。初次修改缺分号，格式检查和编译失败，零测试。修正后按下节 moved_append 过滤条件运行两次，均为 13 通过、0 失败、168 过滤，退出 0。最终一次增加逐条回执与旧许可拒绝断言，耗时 41.29 秒。
 
-| 场景 | 预期 | 实测与独立读回 |
-| --- | --- | --- |
-| moved_append_unrelated_project | 对端额外发布无关项目仍能接收 T | RPC 读回无关会话在独立项目。T 交接到新项目，核对逻辑 ID、两轮摘要、目标、重复同步及续聊后 READBACK 模型请求，新增按序各一次。 |
-| moved_append_two | 同批移动 T、U，对端分别续写，两项独立交接 | 两份新建记录、两个不同的后继。按目标反查 ready 的原 ID、新项目、两轮摘要和 handed 文件。两次 RPC 读回均为新归属零轮，模型请求末三项依次为 SCOPE_TEST、各自新增、PROBE，各自新增只出现一次。续聊前后重试均复用两目标。 |
-| moved_append_partial | 容量只够 T，重试仅补 U | 在测试配置中将 reserve 设为 998000，U 使用长消息。确认退出 1，T 已完成且项目可读，U 未获目标。恢复预算后旧许可拒绝，新预览保留 T，确认仅补 U，前次回执逐字节未变。随后执行与双成员相同的读回。 |
-| 两项交接结果未知 | 缺少完成证据不再次注入 | 上述两个多成员样本分别移走其中一项的 ready 和 handed，重新预览退出 1 且没有确认，重交原许可也退出 1，全部剩余交接文件未变。仅操作合成 Macaron 回执。 |
+| 场景                           | 预期                                      | 实测与独立读回                                                                                                                                                                                                        |
+| ------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| moved_append_unrelated_project | 对端额外发布无关项目仍能接收 T            | RPC 读回无关会话在独立项目。T 交接到新项目，核对逻辑 ID、两轮摘要、目标、重复同步及续聊后 READBACK 模型请求，新增按序各一次。                                                                                         |
+| moved_append_two               | 同批移动 T、U，对端分别续写，两项独立交接 | 两份新建记录、两个不同的后继。按目标反查 ready 的原 ID、新项目、两轮摘要和 handed 文件。两次 RPC 读回均为新归属零轮，模型请求末三项依次为 SCOPE_TEST、各自新增、PROBE，各自新增只出现一次。续聊前后重试均复用两目标。 |
+| moved_append_partial           | 容量只够 T，重试仅补 U                    | 在测试配置中将 reserve 设为 998000，U 使用长消息。确认退出 1，T 已完成且项目可读，U 未获目标。恢复预算后旧许可拒绝，新预览保留 T，确认仅补 U，前次回执逐字节未变。随后执行与双成员相同的读回。                        |
+| 两项交接结果未知               | 缺少完成证据不再次注入                    | 上述两个多成员样本分别移走其中一项的 ready 和 handed，重新预览退出 1 且没有确认，重交原许可也退出 1，全部剩余交接文件未变。仅操作合成 Macaron 回执。                                                                  |
 
 关联回归沿用固定二进制与三个过滤条件，CLI 前后 SHA-256 均为 e5f6a425a5698c332ce4ad1c2a31c0e0c3a3dfce75e319828d0e81c808433ae5，41 通过、0 失败、140 过滤，140.29 秒，退出 0。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均退出 0。默认回归 302 通过、0 失败、195 忽略，8 个目标零执行，另有 precommit 专项 1 通过。未开展正式验收。
 
@@ -144,11 +172,11 @@ TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049�
 
 [定向样本](../../../crates/macaron/tests/sync/initial/movement.rs) 在 crates 运行 `cargo test -p macaron --test projects moved_append -- --ignored`。先扩充断言，7 例中 2 通过、5 失败，退出 101。两个 P1 样本均未获得目标项目，三个正例在 PROBE 后再次同步退出 1。修复后 7 通过，再补风险样本后 10 通过、0 失败、168 过滤，退出 0。
 
-| 自审问题 | 修复与预期 | 实测和独立读回 |
-| --- | --- | --- |
-| P1 历史退役目标 | [按旧项目复核退役目标](../../../crates/macaron-runtime/src/restore/succession.rs)，保留唯一活动目标 | moved_append_retired 先接收 PRIOR 并发布，再移动活动目标。RPC 读回退役线程仍属旧项目，交接含三轮。moved_append_changed_retired 在确认前续写退役线程，旧确认和新预览均拒绝，交接文件未变。 |
-| P1 同批移动 | [仅对需要接收的成员判定歧义](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) | moved_append_sibling 同时移动 T、U，对端只追加 T。新项目中 U 的原 ID 与轮次不变，仅新增 T 的一份交接。 |
-| P2 先续聊再同步 | [复核已交接线程的严格新增轮次](../../../crates/macaron-runtime/src/sync/sources/first/increment.rs)，原生零轮保护仍用于首次写入 | moved_append_original_continue_first 和 moved_append_received_continue_first 在首次重试前先发 PROBE。再次同步读回原逻辑 T 和同一后继 ID，原生一轮，归属新项目。再发 READBACK，模型请求按序包含 SCOPE_TEST、REMOTE_ONE、PROBE、READBACK，各一次。退役样本另含一次 PRIOR，位于首轮之后。 |
+| 自审问题        | 修复与预期                                                                                                                  | 实测和独立读回                                                                                                                                                                                                                                                                         |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1 历史退役目标 | [按旧项目复核退役目标](../../../crates/macaron-runtime/src/restore/succession.rs)，保留唯一活动目标                         | moved_append_retired 先接收 PRIOR 并发布，再移动活动目标。RPC 读回退役线程仍属旧项目，交接含三轮。moved_append_changed_retired 在确认前续写退役线程，旧确认和新预览均拒绝，交接文件未变。                                                                                              |
+| P1 同批移动     | [仅对需要接收的成员判定歧义](../../../crates/macaron-runtime/src/sync/execution/movement.rs)                                | moved_append_sibling 同时移动 T、U，对端只追加 T。新项目中 U 的原 ID 与轮次不变，仅新增 T 的一份交接。                                                                                                                                                                                 |
+| P2 先续聊再同步 | [复核已交接线程的严格新增轮次](../../../crates/macaron-runtime/src/sync/execution/increment.rs)，原生零轮保护仍用于首次写入 | moved_append_original_continue_first 和 moved_append_received_continue_first 在首次重试前先发 PROBE。再次同步读回原逻辑 T 和同一后继 ID，原生一轮，归属新项目。再发 READBACK，模型请求按序包含 SCOPE_TEST、REMOTE_ONE、PROBE、READBACK，各一次。退役样本另含一次 PRIOR，位于首轮之后。 |
 
 关联回归沿用下节固定二进制方法及三个过滤条件。CLI 前后 SHA-256 均为 e2ebbb8e1aa1985325993621bc4e6c77477588d6661f47a6703698829574e1be，38 通过、0 失败、140 过滤，160.14 秒，退出 0。根目录 pnpm check:rust、pnpm build:rust、pnpm test:rust、pnpm check:repo 均退出 0。默认回归 302 通过、0 失败、192 忽略，8 个目标零执行，另有 precommit 搜索跨页专项 1 通过。
 
@@ -158,7 +186,7 @@ TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049�
 
 [TEST-24](../READINESS-PROJECT.md#test-24)、[TEST-17](../READINESS-SYNC.md#test-17) 开发验证。基线 e3d75f5467a0527c10c8e8493f4cafe63f2a1130，含本轮差异的 crates 树 2be53fca3ade770a97251b6b289c9f09f9cf4ef8。macOS 26.5.1 arm64、Rust 1.99.1、pnpm 12.15.0，LA03_CODEX 指向官方 0.180.0 原生程序。每例使用两个独立临时 HOME、CODEX_HOME、项目根和共享的合成 Local 存储，官方 App Server stdio 与本机环回模型夹具。
 
-[专项用例](../../../crates/macaron/tests/sync/initial/movement.rs) 先同步 T、U。移动端经 thread/metadata/update 将 T 移入已绑定的子目录项目，对端仅追加 REMOTE_ONE 并发布。移动端以 `sync --project <旧项目> --project <新项目> --from <续写设备>` 预览，确认 restore 后重启 CLI 重试。[移动判断](../../../crates/macaron-runtime/src/sync/sources/first/movement.rs) 复用严格增量，按会话绑定目标，沿用 [ProjectWrite](../../../crates/macaron-runtime/src/restore/native.rs) 与零轮保护。
+[专项用例](../../../crates/macaron/tests/sync/initial/movement.rs) 先同步 T、U。移动端经 thread/metadata/update 将 T 移入已绑定的子目录项目，对端仅追加 REMOTE_ONE 并发布。移动端以 `sync --project <旧项目> --project <新项目> --from <续写设备>` 预览，确认 restore 后重启 CLI 重试。[移动判断](../../../crates/macaron-runtime/src/sync/execution/movement.rs) 复用严格增量，按会话绑定目标，沿用 [ProjectWrite](../../../crates/macaron-runtime/src/restore/native.rs) 与零轮保护。
 
 | 样本                                          | 预期                                     | 实测与独立读回                                                                                                                                                                                                    |
 | --------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -177,7 +205,7 @@ TEST-24、TEST-17，macOS 26.5.1 arm64 Local CLI 开发验证。基线 f8ef049�
 
 ### 先前移动核对证据
 
-CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron-runtime/src/sync/sources/first.rs) 在无来源时调用 sync_move，有单一来源时调用 [verify_move → run_projects → moved_target](../../../crates/macaron-runtime/src/restore/project/movement.rs)。后者要求原回执 turnHashes 与新归属历史一致，检查目标映射和原生线程复用，不合并新增轮次。结果 baselineAdvanced=false，单项目严格续写分支不在这条路径中。
+CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron-runtime/src/sync/execution.rs) 在无来源时调用 sync_move，有单一来源时调用 [verify_move → run_projects → moved_target](../../../crates/macaron-runtime/src/restore/project/movement.rs)。后者要求原回执 turnHashes 与新归属历史一致，检查目标映射和原生线程复用，不合并新增轮次。结果 baselineAdvanced=false，单项目严格续写分支不在这条路径中。
 
 [scope::movement::verify_linked_native_move](../../../crates/macaron/tests/project/movement.rs) 验证移动后原逻辑 ID 与目标 ID 保持，重复复核不推进基线，目标原生轮次为零。未给另一端注入严格续写，不能判定新增轮次在新归属下只出现一次。
 
@@ -201,11 +229,11 @@ CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron
 
 复用[双侧移动](#move-local)的构建、隔离环境及命令。interrupt_move_before_device_cas 计入上述 10 项。[故障传输与独立读回](../../../crates/macaron/tests/project/scope.rs)仅操作测试 Local 库和 Macaron 日志。测试先令 A 仅有 T、B 仅有 U，保存两表后经宿主移动 T，工作目录不变。
 
-| 操作 | 注入位置和结果 | 独立读回与重试 |
-|---|---|---|
-| 确认双侧 Backup | 暂存目录已经写入，在设备引用条件更新前对最后一次 thread/list 注入 BrokenPipe。调用无成功结果，发布日志末条为 MoveIntent（8） | 重新打开设备引用，代次和完整目录与中断前相同。旧清单仅 A 有 T、仅 B 有 U |
-| 重交旧确认 | 同一前代可核实，末两条为 8、3，旧确认退出 1，返回新问题 | 原代次未变。重新确认退出 0，日志末两条为 8、4，设备只推进一代，新两表中 T、U 均仅在 B |
-| 移除本次末条发布回执 | 保留已切换设备引用，原确认重放两次均读回 verified，批次 ID 和版本相同 | 日志恢复到原字节，测试库存储无新增写入。再次 Backup 无变化。重启宿主按同一 T 读回原目录及原有 1 轮 |
+| 操作                 | 注入位置和结果                                                                                                               | 独立读回与重试                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 确认双侧 Backup      | 暂存目录已经写入，在设备引用条件更新前对最后一次 thread/list 注入 BrokenPipe。调用无成功结果，发布日志末条为 MoveIntent（8） | 重新打开设备引用，代次和完整目录与中断前相同。旧清单仅 A 有 T、仅 B 有 U                           |
+| 重交旧确认           | 同一前代可核实，末两条为 8、3，旧确认退出 1，返回新问题                                                                      | 原代次未变。重新确认退出 0，日志末两条为 8、4，设备只推进一代，新两表中 T、U 均仅在 B              |
+| 移除本次末条发布回执 | 保留已切换设备引用，原确认重放两次均读回 verified，批次 ID 和版本相同                                                        | 日志恢复到原字节，测试库存储无新增写入。再次 Backup 无变化。重启宿主按同一 T 读回原目录及原有 1 轮 |
 
 <a id="move-regression"></a>
 
@@ -249,11 +277,11 @@ TEST-24，PRJ-03-01、PRJ-03-05。沿用[](#move-local)隔离环境和合成样�
 
 TEST-24，PRJ-03-01、PRJ-03-05。首次独审退回 ee6bb4b75d009e95e120a0d085e63379781f5187，P2 普通 Backup 已发布回执可能被当成移动 Sync 成功。沿用[](#move-local)环境与隔离方式。返修构建 d99115b978d73336f7d85ac812aa0887115f4831，Release CLI SHA-256 为 71274e5e3d1f179cb31d0fc9e7096381aa329bf4f218444ddb4532fc4446effd。相对共同祖先 a8e68fe 生产 +568/−42，测试 +372，合计新增 940 行。经批准按必要量增加，累计超原估算 120 行，第四轮增量用于隔离操作类型及补充独立读回断言。
 
-| [开发样本](../../../crates/macaron/tests/project/movement.rs) | 预期与实测 | 独立读回 |
-| --- | --- | --- |
-| PRJ-03-01 reject_backup_as_move | 无协调来源。A、B 各新增一条，固定选择两项目按 original 完成普通 Backup。以同一确认 ID 与 original 答复执行双项目 Sync。修复前退出 0，违背预期。修复后核对批次内的 move_sync 标志，退出 1，未报告已发布或 verified | 原 Backup 重放返回相同批次 ID，拒绝与重放前后测试存储逐字节相同 |
-| PRJ-03-01 verify_linked_native_move、verify_linked_default_move | 两份清单展开后 T 总数为 1，归 B 或 Default。两表无跳过、无删除记录，成员均含非空内容和回执，T 有业务摘要。Local 当前只支持有效内容修订 | 首次恢复后普通场景有 2 个不同目标，Default 有 1 个。移动复核、重复 Sync 及撤权拒绝后，全部 restore- 文件含 .created 与原记录逐字节一致，未新增创建记录。通过 thread/read 独立核实原 ID、归属、目录或轮次 |
-| PRJ-03-05 interrupt_move_before_device_cas、sync_pair_default_move | 重跑[中断恢复](#move-interrupt)，提交前保留原视图。真实移动 Sync 提交后截去末条本机发布日志回执，连续两次重放均 verified | 日志恢复至原字节，批次、版本和逐条结果与原提交一致，存储无变化。两表中 T 仅一条且在新项目，设备引用仅推进一次 |
+| [开发样本](../../../crates/macaron/tests/project/movement.rs)      | 预期与实测                                                                                                                                                                                                        | 独立读回                                                                                                                                                                                                 |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PRJ-03-01 reject_backup_as_move                                    | 无协调来源。A、B 各新增一条，固定选择两项目按 original 完成普通 Backup。以同一确认 ID 与 original 答复执行双项目 Sync。修复前退出 0，违背预期。修复后核对批次内的 move_sync 标志，退出 1，未报告已发布或 verified | 原 Backup 重放返回相同批次 ID，拒绝与重放前后测试存储逐字节相同                                                                                                                                          |
+| PRJ-03-01 verify_linked_native_move、verify_linked_default_move    | 两份清单展开后 T 总数为 1，归 B 或 Default。两表无跳过、无删除记录，成员均含非空内容和回执，T 有业务摘要。Local 当前只支持有效内容修订                                                                            | 首次恢复后普通场景有 2 个不同目标，Default 有 1 个。移动复核、重复 Sync 及撤权拒绝后，全部 restore- 文件含 .created 与原记录逐字节一致，未新增创建记录。通过 thread/read 独立核实原 ID、归属、目录或轮次 |
+| PRJ-03-05 interrupt_move_before_device_cas、sync_pair_default_move | 重跑[中断恢复](#move-interrupt)，提交前保留原视图。真实移动 Sync 提交后截去末条本机发布日志回执，连续两次重放均 verified                                                                                          | 日志恢复至原字节，批次、版本和逐条结果与原提交一致，存储无变化。两表中 T 仅一条且在新项目，设备引用仅推进一次                                                                                            |
 
 在 crates 下运行 `cargo test --locked -p macaron-cli --test projects -- --ignored scope::movement::reject_backup_as_move`，修复前 1 失败。改用同命令筛选 `scope::movement::`，首次 9 通过、3 失败，其中一处误把 Restore 结果当成成员清单，另两处用 thread/list 数零轮交接目标均得 0。改正清单输入，尝试 useStateDbOnly 后 10 通过、2 失败，仍漏列零轮目标。改用 Macaron 创建记录与原生 ID 分别读回，最终 12 通过、0 失败、111 过滤。未访问原生内部存储。
 
@@ -287,11 +315,11 @@ TEST-24，PRJ-03-01、PRJ-03-05。整合独审退回 e7746be5b349907ed150c40ec23
 
 在 crates 运行 `cargo test --locked -p macaron-cli --test projects -- --ignored scope::movement::interrupt_move_before_device_cas`。修复前 1 失败、128 过滤，首次候选标记 Missing 断言失败，未执行到加入步骤。编辑中间版本一次编译报 E0425，0 项执行。修正后 1 通过、128 过滤。后续复用既有加入辅助函数，在 Release 专项重新执行。运行 `cargo test --locked -p macaron-core --lib quota_join_after_failed_cas`，1 通过、46 过滤。
 
-| 样本与条件 | 预期与观察 | 独立读回 |
-| --- | --- | --- |
-| [移动最终扫描中断](../../../crates/macaron/tests/project/movement.rs)，两份清单暂存后、CAS 前注入 BrokenPipe | 设备引用确定未切换。持锁清理只针对本次新建且摘要匹配的标记，MoveIntent 留待前代核对 | 重开读回原代次和完整目录，T 仍在 A、U 仍在 B。由暂存目录第二批 changed 取得两个候选快照，各自 published-v1 键均 Missing。原批两枚标记逐字节未变 |
-| 原设备重新确认，再由独立合成设备加入 | 原设备提交一次、丢失回执后两次重放不重写。另一设备重新绑定自己的项目并首次执行单项目原文 Backup 成功 | 原两表合计 T 仅在 B 一次。按各自身份与数据集重开两端设备引用，校验对象摘要。原设备引用与重试后完全一致，新设备代次为 1、快照与首次发布回执一致。原标记仍未变 |
-| [Local 条件写故障](../../../crates/macaron-runtime/src/backup/formal.rs)，真实调用 Journal::run_move 与 discard_failed | 注入容量失败得到 Failed，另一次在引用写入后吞掉应答得到 Unknown，日志各自仍为 MoveIntent | 重开前者见旧引用、旧标记和候选缺失。后者见新引用及已提交标记，允许新分支首次写入并重开。确认不会因未知结果误删已提交标记 |
+| 样本与条件                                                                                                             | 预期与观察                                                                                           | 独立读回                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [移动最终扫描中断](../../../crates/macaron/tests/project/movement.rs)，两份清单暂存后、CAS 前注入 BrokenPipe           | 设备引用确定未切换。持锁清理只针对本次新建且摘要匹配的标记，MoveIntent 留待前代核对                  | 重开读回原代次和完整目录，T 仍在 A、U 仍在 B。由暂存目录第二批 changed 取得两个候选快照，各自 published-v1 键均 Missing。原批两枚标记逐字节未变              |
+| 原设备重新确认，再由独立合成设备加入                                                                                   | 原设备提交一次、丢失回执后两次重放不重写。另一设备重新绑定自己的项目并首次执行单项目原文 Backup 成功 | 原两表合计 T 仅在 B 一次。按各自身份与数据集重开两端设备引用，校验对象摘要。原设备引用与重试后完全一致，新设备代次为 1、快照与首次发布回执一致。原标记仍未变 |
+| [Local 条件写故障](../../../crates/macaron-runtime/src/backup/formal.rs)，真实调用 Journal::run_move 与 discard_failed | 注入容量失败得到 Failed，另一次在引用写入后吞掉应答得到 Unknown，日志各自仍为 MoveIntent             | 重开前者见旧引用、旧标记和候选缺失。后者见新引用及已提交标记，允许新分支首次写入并重开。确认不会因未知结果误删已提交标记                                     |
 
 `pnpm check:repo`、`pnpm check:rust`、`pnpm build:rust`、`RUST_TEST_THREADS=1 pnpm test:rust` 均通过，Cargo 291 通过、0 失败、144 忽略，6 个零测试目标同第二轮，另有提交前专项 1 通过。`pnpm test:extended` 按第五轮 38 项加 initial::initial_masked_and_revoked、initial::initial_unknown_before_receive 和 initial::initial_join_publication_probe，退出 1，38 通过，3 项首次同步失败位置仍为 1129、1229、1364，基线对照见第五轮。此前未覆盖的新设备加入与移动结果未知路径已实测。
 

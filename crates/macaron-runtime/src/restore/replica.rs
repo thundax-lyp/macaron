@@ -13,9 +13,9 @@ pub(super) fn generation(
         return Some(Uuid::nil());
     }
     let policy = sources::Policy::load(platform, dir)?;
-    (policy.dataset() == v.dataset).then_some(policy.generation(v.device.parse().ok()?))
+    (policy.dataset() == v.dataset).then_some(policy.access().generation(v.device.parse().ok()?))
 }
-pub(super) fn current_grant(platform: Platform, dir: &Path, grant: &Value) -> Option<()> {
+pub(super) fn current_grant(platform: Platform, dir: &Path, grant: &Value) -> Option<Completion> {
     let proof: Completion = serde_json::from_value(grant["selection"][1].clone()).ok()?;
     (grant["sourceEpoch"]
         == json!(generation(
@@ -24,7 +24,7 @@ pub(super) fn current_grant(platform: Platform, dir: &Path, grant: &Value) -> Op
             &grant["binding"],
             &proof.version
         )?))
-    .then_some(())
+    .then_some(proof)
 }
 impl Replica<'_> {
     pub(super) fn open(
@@ -118,25 +118,18 @@ impl Replica<'_> {
         let head = ObjectRef::seal(&bytes(&c).ok()?);
         // A later disappearance cannot be interpreted as permission to resurrect.
         for entry in &c.versions[p.generation - 1..] {
-            let (archived, present, skipped) = if let Some(batch) = batch {
-                let m = batch.manifest(&store, &scope, entry)?;
-                (
-                    m.snapshot.project.archived,
-                    m.member(self.thread).is_some(),
-                    m.snapshot.skipped,
-                )
+            let (manifest, loaded);
+            let s = if let Some(batch) = batch {
+                manifest = batch.manifest(&store, &scope, entry)?;
+                &manifest.snapshot
             } else {
-                let s = load(&store, &scope, entry).ok()?;
-                (
-                    s.project.archived,
-                    s.members().iter().any(|m| m.thread == self.thread),
-                    s.skipped,
-                )
+                loaded = load(&store, &scope, entry).ok()?;
+                &loaded
             };
             if !visible(
-                archived == Some(true) && !matches!(purpose, Purpose::IncludeArchived),
-                present,
-                skipped,
+                s.project.archived == Some(true) && !matches!(purpose, Purpose::IncludeArchived),
+                s.member(self.thread).is_some(),
+                s.skipped,
                 purpose,
             ) {
                 return None;
@@ -144,7 +137,7 @@ impl Replica<'_> {
         }
         c.versions.truncate(p.generation);
         let prefix = bytes(&c).ok()?;
-        if ObjectRef::seal(&prefix) != p.catalog || store.get(&p.catalog.key()).ok()? != prefix {
+        if p.catalog.verify(&prefix).is_err() || store.get(&p.catalog.key()).ok()? != prefix {
             return None;
         }
         let (project, member) = if let Some(batch) = batch {
@@ -153,7 +146,10 @@ impl Replica<'_> {
                 return None;
             }
             let m = batch.manifest(&store, &scope, v)?;
-            (m.snapshot.project.clone(), m.member(self.thread)?.clone())
+            (
+                m.snapshot.project.clone(),
+                m.snapshot.member(self.thread)?.clone(),
+            )
         } else {
             resolve(&store, &scope, v, self.thread).ok()?
         };
@@ -199,10 +195,9 @@ impl Replica<'_> {
     ) -> Option<(published::History, String, Uuid, Value)> {
         let path = self.read_key(platform, dir)?;
         let auth = (platform.files.read_setup)(&path).ok()?;
-        current_grant(platform, dir, &auth)?;
+        let proof = current_grant(platform, dir, &auth)?;
         let sync = auth["binding"]["project"]["syncId"].as_str()?;
         let selected = &auth["selection"];
-        let proof: Completion = serde_json::from_value(selected[1].clone()).ok()?;
         let setup = &auth["binding"]["setup"];
         let device = Uuid::parse_str(&proof.version.device).ok()?;
         // Local source permission and the exact reading grant are independent.
@@ -212,7 +207,7 @@ impl Replica<'_> {
             && setup.get("s3").is_none()
         {
             let current = sources::Policy::load(platform, dir)?;
-            if current.dataset() != proof.version.dataset || !current.allows(device) {
+            if current.dataset() != proof.version.dataset || !current.access().allows(device) {
                 return None;
             }
             Some(current)

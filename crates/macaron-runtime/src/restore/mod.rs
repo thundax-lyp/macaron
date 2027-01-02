@@ -1,7 +1,7 @@
 //! Read a formal Local replica without importing the publisher's identity.
 //! Completion records locate a generation. The current device ref and the
 //! exact catalog prefix must independently agree with it.
-use macaron_core::storage::local::Platform;
+use macaron_core::{storage::local::Platform, sync::coordination::Increment};
 pub(super) mod chain;
 mod recovery;
 pub mod repair;
@@ -19,13 +19,15 @@ use crate::{
     query::offline,
     repository::*,
     risk, segments,
-    session::{OriginTurn, TurnInfo},
     snapshot::model::*,
     storage::{Error as Storage, Key, Memory, ObjectStore},
     sync::sources,
 };
 #[cfg(test)]
-use crate::{session::ThreadInfo, versions::FORMAT};
+use crate::{
+    session::{OriginTurn, ThreadInfo},
+    versions::FORMAT,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -70,6 +72,31 @@ use mapping::*;
 mod native;
 mod planning;
 pub(crate) use mapping::source_valid;
+impl<'a> Restore<'a> {
+    // Reopen a receipt in the configured repository without deriving any new grants.
+    pub(crate) fn handoff(
+        home: &'a Path,
+        host: &'a Path,
+        root: &'a Path,
+        version: &'a VersionRef,
+        thread: &'a str,
+        map: &'a [Pair<'a>],
+        connection: Option<crate::remote::Connection>,
+    ) -> Self {
+        Self {
+            home,
+            host,
+            from_default: true,
+            map,
+            replica: Replica {
+                connection,
+                root,
+                snapshot: &version.snapshot,
+                thread,
+            },
+        }
+    }
+}
 pub struct Restore<'a> {
     pub from_default: bool,
     pub home: &'a Path,
@@ -77,18 +104,39 @@ pub struct Restore<'a> {
     pub replica: Replica<'a>,
     pub map: &'a [Pair<'a>],
 }
+// Evidence required for continuing an existing native handoff. A restore
+// with no guard may not reuse or retire a target on the caller's behalf.
+pub(crate) trait ReceiveGuard {
+    fn candidates(&self) -> Option<&sources::candidates::Group>;
+    fn recovery(&self) -> Option<&String>;
+    fn unchanged(&self, id: &str) -> bool;
+    fn advancing(&self, id: &str) -> bool;
+    fn moved_from(&self) -> Option<&Value>;
+    fn moved_tail(
+        &self,
+        platform: Platform,
+        dir: &Path,
+        client: &dyn Native,
+        id: &str,
+        target: &str,
+        cwd: &Path,
+    ) -> Option<usize>;
+    fn destination(&self) -> (&Value, &Value);
+    fn verify_images(&self, platform: Platform, dir: &Path) -> Option<()>;
+    fn before_receive(&self, platform: Platform, dir: &Path, id: &str) -> Option<&Increment>;
+}
 enum NativeMode<'a> {
     Single(&'a std::cell::Cell<bool>),
 
     ProjectPreview(
         &'a Plan,
         Option<&'a Batch>,
-        Option<&'a sources::Check<'a>>,
+        Option<&'a dyn ReceiveGuard>,
         bool,
     ),
     ProjectWrite(
         Option<&'a Batch>,
-        Option<&'a sources::Check<'a>>,
+        Option<&'a dyn ReceiveGuard>,
         Option<&'a sources::candidates::Group>,
     ),
     Recover(Option<&'a Plan>, &'a VersionRef),
@@ -248,7 +296,7 @@ impl Restore<'_> {
                 let policy = sources::Policy::load(platform, &dir)?;
                 let version = &verified.proof.version;
                 if version.dataset != policy.dataset()
-                    || !policy.allows(version.device.parse().ok()?)
+                    || !policy.access().allows(version.device.parse().ok()?)
                 {
                     return None;
                 }
@@ -654,31 +702,25 @@ pub use project::ProjectRestore;
 
 pub(super) fn representation(
     store: &Local,
-    scope: &Scope,
+    (dataset, device): (&str, Uuid),
     catalog: &mut Catalog,
     index: usize,
     default: bool,
-) -> Option<(usize, Snapshot)> {
+) -> Option<(usize, Snapshot, Option<Snapshot>)> {
     let mut verified = |i: usize| -> Option<Snapshot> {
-        let v = catalog.versions[i].clone();
-        let proof: Completion = decode(&store.get(&marker(&v.snapshot)).ok()?).ok()?;
         let tail = catalog.versions.split_off(i + 1);
-        let prefix = bytes(&catalog).ok()?;
+        let valid = publication::check_marker(store, catalog, &catalog.versions[i]);
         catalog.versions.extend(tail);
-        if proof.version != v
-            || proof.sync != catalog.sync_id
-            || proof.native != catalog.native_project
-            || proof.generation != i + 1
-            || ObjectRef::seal(&prefix) != proof.catalog
-            || store.get(&proof.catalog.key()).ok()? != prefix
-        {
-            return None;
-        }
-        load(store, scope, &v).ok()
+        valid?;
+        load(
+            store,
+            &Scope::project(catalog, dataset, device),
+            &catalog.versions[i],
+        )
+        .ok()
     };
     let snapshot = verified(index)?;
-    let mut selected_index = index;
-    let snapshot = if default && index > 0 && snapshot.publication == Some(Publication::Mask) {
+    if default && index > 0 {
         if let Some(other) = snapshot
             .companion(Publication::Original, || verified(index - 1).ok_or(()))
             .ok()
@@ -690,15 +732,10 @@ pub(super) fn representation(
                     .all(|m| m.original.is_some() && m.masked == 0)
             })
         {
-            selected_index = index - 1;
-            other
-        } else {
-            snapshot
+            return Some((index - 1, other, Some(snapshot)));
         }
-    } else {
-        snapshot
-    };
-    Some((selected_index, snapshot))
+    }
+    Some((index, snapshot, None))
 }
 
 fn registration_slot(suffix: &str) -> Option<usize> {

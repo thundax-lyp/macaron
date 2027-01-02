@@ -60,7 +60,7 @@ impl Restore<'_> {
                 (&owned, None, None)
             }
             NativeMode::ProjectWrite(batch, sync, _) => {
-                owned = if let Some(check) = sync.filter(|c| c.moved_from.is_some()) {
+                owned = if let Some(check) = sync.filter(|c| c.moved_from().is_some()) {
                     self.move_plan(platform, dir, check)?
                 } else {
                     self.plan_in(platform, dir, include, batch)?
@@ -77,7 +77,7 @@ impl Restore<'_> {
             if let NativeMode::ProjectWrite(_, _, Some(group)) = mode {
                 group.current(platform, dir)?;
             }
-            if let Some(check) = sync.filter(|c| c.moved_from.is_some()) {
+            if let Some(check) = sync.filter(|c| c.moved_from().is_some()) {
                 let live = self.move_plan(platform, dir, check)?;
                 return (live.pin == p.pin && live.mapping == p.mapping).then_some(());
             }
@@ -114,7 +114,7 @@ impl Restore<'_> {
                 &association,
                 &p.hashes,
                 &cross,
-                (false, sync.and_then(|c| c.moved_from.as_ref())),
+                (false, sync.and_then(|c| c.moved_from())),
             )
         };
         let Some(route) = lookup() else {
@@ -122,6 +122,13 @@ impl Restore<'_> {
         };
         // Sync has already proved the entire returned history against the local
         // backup under the repository lock. Never use this for a successor.
+        let sync = match sync {
+            Some(check) => Some((
+                check,
+                check.before_receive(platform, dir, self.replica.thread)?,
+            )),
+            None => None,
+        };
         let branch = if let NativeMode::Recover(_, version) = mode {
             if p.proof.version != *version
                 || !fresh
@@ -132,17 +139,11 @@ impl Restore<'_> {
                 return Some(frozen());
             }
             None
-        } else if let Some(check) = sync {
-            check.before_receive(platform, dir, self.replica.thread)?;
-            // An unconsumed earlier handoff must not authorize another target.
-            let known = check.targets(self.replica.thread)?;
+        } else if let Some((_, plan)) = sync {
             if !p.local_text
                 || !route.sides.is_empty()
                 || !route.peer.is_null()
-                || route
-                    .prior
-                    .iter()
-                    .any(|link| !known.iter().any(|id| link[0] == *id))
+                || !route.known_prior(plan)
             {
                 return Some(frozen());
             }
@@ -415,6 +416,7 @@ impl Restore<'_> {
                 if a[0]["version"]["dataset"] != b.policy.dataset()
                     || !b
                         .policy
+                        .access()
                         .allows(Uuid::parse_str(a[0]["version"]["device"].as_str()?).ok()?)
                 {
                     return None;
@@ -444,9 +446,9 @@ impl Restore<'_> {
         if fresh && !route.available(&client) {
             return Some(frozen());
         }
-        let held = if let Some(check) = sync {
+        let held = if let Some((check, plan)) = sync {
             let c = connect()?;
-            route.hold_sync(&c, check, self.replica.thread, p)?;
+            route.hold_sync(&c, plan, check.moved_from(), p)?;
             Some(c)
         } else {
             None
@@ -464,8 +466,8 @@ impl Restore<'_> {
         };
         let validate = current;
         let current = || {
-            if let (Some(c), Some(check)) = (&held, sync) {
-                route.check_sync(c, check, self.replica.thread, p)?;
+            if let (Some(c), Some((check, plan))) = (&held, sync) {
+                route.check_sync(c, plan, check.moved_from(), p)?;
                 check.before_receive(platform, dir, self.replica.thread)?;
             }
             route.check(&guard, &p.project, &p.cwd)?;

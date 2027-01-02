@@ -10,18 +10,20 @@
 
 **首次协调基线** · [SYN-01](../10-requirements/REQ-SYNC.md#req-syn-01)
 
+[初始化调度](../../crates/macaron-app-server/src/in_process/sources.rs)与[本机关系](../../crates/macaron-runtime/src/sync/init.rs)在 macOS、Local、Codex 0.180.0 隔离环境完成 TEST-15 和 TEST-21 的补充检查。四个 `init_` 用例验证双空自动建立关系、重复与预演无写入、新来源暂停、CLI 取消、RPC 手动确认、来源多项目选择与复用、本机缺项变更后旧答复失效和损坏记录拒绝执行。Linux、Windows 与真实跨设备组合待验证。
+
 [设计依据](../30-designs/SYNC-DESIGN.md#41-设备分支与本机基线) · **补证重点**　区分首发、空机接收和已有工作汇合。验证本机分支与共同版本，单方发布不能证明另一端接收。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="syn-01-01"></a>[SYN-01-01](../10-requirements/REQ-SYNC.md#syn-01-01) 首次发布 | 正常 | 已确认部分路径 | 已有实测 | Core | [无自身发布时建立初版](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-15](#test-15) | [首次发布](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-01) | — |
-| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | 已实现 | 已有实测 | Core | [引入并核实共同记录](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-15](#test-15) | [首次接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-02) | — |
+| <a id="syn-01-01"></a>[SYN-01-01](../10-requirements/REQ-SYNC.md#syn-01-01) 首次发布 | 正常 | 已确认部分路径 | 已有实测 | Core | [无自身发布时建立初版](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [首次发布](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-01) | — |
+| <a id="syn-01-02"></a>[SYN-01-02](../10-requirements/REQ-SYNC.md#syn-01-02) 首次接收 | 正常 | 已实现 | 已有实测 | Core | [引入并核实共同记录](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [首次接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-02) | — |
 | <a id="syn-01-03"></a>[SYN-01-03](../10-requirements/REQ-SYNC.md#syn-01-03) 单设备更新 | 正常 | 已确认部分路径 | 已有实测 | Core | [从本机选择发布变化，单分支更新待验](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-15](#test-15) | [单设备更新](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-03) | — |
-| <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | 已确认部分路径 | 已有实测 | Core | [空范围无变化返回](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-15](#test-15) | [双空同步](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-04) | — |
-| <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | 已实现 | 已有实测 | Core | [双方独立成员的接收与发布](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-17](#test-17) | [首次汇合](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-05) | — |
-| <a id="syn-01-06"></a>[SYN-01-06](../10-requirements/REQ-SYNC.md#syn-01-06) 防止误补回 | 异常 | 已确认部分路径 | 已有实测 | Core | [补回需要核实同版与确认](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-21](#test-21) | [防止误补回](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-06) | — |
-| <a id="syn-01-07"></a>[SYN-01-07](../10-requirements/REQ-SYNC.md#syn-01-07) 限定写入设备 | 底线 | 已确认部分路径 | 已有实测 | Core | [按本设备选择写入分支，多来源引用不变待验](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-15](#test-15) | [限定写入设备](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-07) | — |
-| <a id="syn-01-08"></a>[SYN-01-08](../10-requirements/REQ-SYNC.md#syn-01-08) 区分发布与接收 | 底线 | 已确认部分路径 | 已有实测 | Core | [来源集合与本机发布结果分列，对端离线时的结果待验](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-15](#test-15) | [区分发布与接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-08) | — |
+| <a id="syn-01-04"></a>[SYN-01-04](../10-requirements/REQ-SYNC.md#syn-01-04) 双空同步 | 正常 | 已确认部分路径 | 已有实测 | Core | [空范围无变化返回](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [双空同步](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-04) | — |
+| <a id="syn-01-05"></a>[SYN-01-05](../10-requirements/REQ-SYNC.md#syn-01-05) 首次汇合 | 正常 | 已实现 | 已有实测 | Core | [双方独立成员的接收与发布](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-17](#test-17) | [首次汇合](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-05) | — |
+| <a id="syn-01-06"></a>[SYN-01-06](../10-requirements/REQ-SYNC.md#syn-01-06) 防止误补回 | 异常 | 已确认部分路径 | 已有实测 | Core | [补回需要核实同版与确认](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-21](#test-21) | [初始化](evidence/SYN-01-VERIFICATION.md#init-sync) · [防止误补回](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-06) | — |
+| <a id="syn-01-07"></a>[SYN-01-07](../10-requirements/REQ-SYNC.md#syn-01-07) 限定写入设备 | 底线 | 已确认部分路径 | 已有实测 | Core | [按本设备选择写入分支，多来源引用不变待验](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [限定写入设备](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-07) | — |
+| <a id="syn-01-08"></a>[SYN-01-08](../10-requirements/REQ-SYNC.md#syn-01-08) 区分发布与接收 | 底线 | 已确认部分路径 | 已有实测 | Core | [来源集合与本机发布结果分列，对端离线时的结果待验](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-15](#test-15) | [区分发布与接收](evidence/SYN-01-VERIFICATION.md#evidence-syn-01-08) | — |
 
 ## SYN-02
 
@@ -33,20 +35,20 @@
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <a id="syn-02-01"></a>[SYN-02-01](../10-requirements/REQ-SYNC.md#syn-02-01) 连续往返 | 正常 | 已确认部分路径 | 已有实测 | 宿主 | [交接后重开与目标复核，真实双机待验](../../crates/macaron-runtime/src/sync/sources/first/increment.rs) | [TEST-16](#test-16) | [连续往返](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-01) | — |
-| <a id="syn-02-02"></a>[SYN-02-02](../10-requirements/REQ-SYNC.md#syn-02-02) 独立新增 | 正常 | 已确认部分路径 | 已有实测 | Core | [独立新增与交接待办](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-16](#test-16) | [独立新增](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-02) | — |
-| <a id="syn-02-03"></a>[SYN-02-03](../10-requirements/REQ-SYNC.md#syn-02-03) 无变化重试 | 正常 | 已确认部分路径 | 已有实测 | Core | [已协调版本重试](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-16](#test-16) | [无变化重试](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-03) | — |
-| <a id="syn-02-04"></a>[SYN-02-04](../10-requirements/REQ-SYNC.md#syn-02-04) 单方增量 | 正常 | 已实现 | 已有实测 | Core | [前缀、追加段和交接目标核验](../../crates/macaron-runtime/src/sync/sources/first/increment.rs) | [TEST-16](#test-16) | [单方增量](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-04) | — |
-| <a id="syn-02-05"></a>[SYN-02-05](../10-requirements/REQ-SYNC.md#syn-02-05) 同步标题 | 正常 | 已实现 | 已有实测 | Core | [单方标题、交接写入依据和待办](../../crates/macaron-runtime/src/sync/sources/first/metadata.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同步标题](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-05) | — |
-| <a id="syn-02-06"></a>[SYN-02-06](../10-requirements/REQ-SYNC.md#syn-02-06) 同步会话归档状态 | 正常 | 已实现 | 已有实测 | Core | [归档确认与独立读回](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同步会话归档状态](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-06) | — |
+| <a id="syn-02-01"></a>[SYN-02-01](../10-requirements/REQ-SYNC.md#syn-02-01) 连续往返 | 正常 | 已确认部分路径 | 已有实测 | 宿主 | [交接后重开与目标复核，真实双机待验](../../crates/macaron-runtime/src/sync/execution/increment.rs) | [TEST-16](#test-16) | [连续往返](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-01) | — |
+| <a id="syn-02-02"></a>[SYN-02-02](../10-requirements/REQ-SYNC.md#syn-02-02) 独立新增 | 正常 | 已确认部分路径 | 已有实测 | Core | [独立新增与交接待办](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-16](#test-16) | [独立新增](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-02) | — |
+| <a id="syn-02-03"></a>[SYN-02-03](../10-requirements/REQ-SYNC.md#syn-02-03) 无变化重试 | 正常 | 已确认部分路径 | 已有实测 | Core | [已协调版本重试](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-16](#test-16) | [无变化重试](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-03) | — |
+| <a id="syn-02-04"></a>[SYN-02-04](../10-requirements/REQ-SYNC.md#syn-02-04) 单方增量 | 正常 | 已实现 | 已有实测 | Core | [前缀、追加段和交接目标核验](../../crates/macaron-runtime/src/sync/execution/increment.rs) | [TEST-16](#test-16) | [单方增量](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-04) | — |
+| <a id="syn-02-05"></a>[SYN-02-05](../10-requirements/REQ-SYNC.md#syn-02-05) 同步标题 | 正常 | 已实现 | 已有实测 | Core | [单方标题、交接写入依据和待办](../../crates/macaron-runtime/src/sync/execution/metadata.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同步标题](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-05) | — |
+| <a id="syn-02-06"></a>[SYN-02-06](../10-requirements/REQ-SYNC.md#syn-02-06) 同步会话归档状态 | 正常 | 已实现 | 已有实测 | Core | [归档确认与独立读回](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同步会话归档状态](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-06) | — |
 | <a id="syn-02-07"></a>[SYN-02-07](../10-requirements/REQ-SYNC.md#syn-02-07) 保住并发发布 | 异常 | 已确认部分路径 | 已有实测 | Core | [按设备独立提交发布引用](../../crates/macaron-runtime/src/repository/publication.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | [交错提交后两版共存，完整同步待验](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-07) | — |
 | <a id="syn-02-08"></a>[SYN-02-08](../10-requirements/REQ-SYNC.md#syn-02-08) 拒绝过期写入 | 底线 | 已确认部分路径 | 已有实测 | Core | [原批次核实，过期写入另核对存储条件](../../crates/macaron-runtime/src/journal/mod.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | [拒绝过期写入](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-08) | — |
-| <a id="syn-02-09"></a>[SYN-02-09](../10-requirements/REQ-SYNC.md#syn-02-09) 来源并发更新 | 异常 | 部分实现 | 待补证 | Core | [比对已观察版本，未接删除与未见续写的保护](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待错开时钟核对下次仍发现未见续写，且原删除不覆盖该续写 | — |
-| <a id="syn-02-10"></a>[SYN-02-10](../10-requirements/REQ-SYNC.md#syn-02-10) 前缀改写 | 异常 | 已确认部分路径 | 已有实测 | Core | [校验前缀后才认定追加](../../crates/macaron-runtime/src/sync/sources/first/increment.rs) | [TEST-18](#test-18) | [前缀改写](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-10) | — |
+| <a id="syn-02-09"></a>[SYN-02-09](../10-requirements/REQ-SYNC.md#syn-02-09) 来源并发更新 | 异常 | 部分实现 | 待补证 | Core | [比对已观察版本，未接删除与未见续写的保护](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | 待错开时钟核对下次仍发现未见续写，且原删除不覆盖该续写 | — |
+| <a id="syn-02-10"></a>[SYN-02-10](../10-requirements/REQ-SYNC.md#syn-02-10) 前缀改写 | 异常 | 已确认部分路径 | 已有实测 | Core | [校验前缀后才认定追加](../../crates/macaron-runtime/src/sync/execution/increment.rs) | [TEST-18](#test-18) | [前缀改写](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-10) | — |
 | <a id="syn-02-11"></a>[SYN-02-11](../10-requirements/REQ-SYNC.md#syn-02-11) 缺少共同依据 | 底线 | 已确认部分路径 | 已有实测 | Core | [判定共同依据与暂停条件](../../crates/macaron-core/src/sync/lineage.rs) | [TEST-18](#test-18) | [缺少共同依据](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-11) | — |
 | <a id="syn-02-12"></a>[SYN-02-12](../10-requirements/REQ-SYNC.md#syn-02-12) 遮盖碰撞 | 异常 | 已确认部分路径 | 已有实测 | Core | [按原始内容计算业务比较值](../../crates/macaron-core/src/protection/comparison.rs) | [TEST-07](READINESS-SECURITY.md#test-07) | [遮盖碰撞](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-12) | — |
-| <a id="syn-02-13"></a>[SYN-02-13](../10-requirements/REQ-SYNC.md#syn-02-13) 来源已变化 | 底线 | 部分实现 | 已有实测 | Core | [会复查分支与来源许可，未接删除前重算](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | [来源更新使确认失效，删除前重算未接入](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-13) | — |
-| <a id="syn-02-14"></a>[SYN-02-14](../10-requirements/REQ-SYNC.md#syn-02-14) 同字段分歧 | 异常 | 部分实现 | 已有实测 | Core | [标题分歧返回 titleConflict，缺用户逐字段裁决与应用](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同字段分歧](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-14) | — |
+| <a id="syn-02-13"></a>[SYN-02-13](../10-requirements/REQ-SYNC.md#syn-02-13) 来源已变化 | 底线 | 部分实现 | 已有实测 | Core | [会复查分支与来源许可，未接删除前重算](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-34](READINESS-RELIABILITY.md#test-34) | [来源更新使确认失效，删除前重算未接入](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-13) | — |
+| <a id="syn-02-14"></a>[SYN-02-14](../10-requirements/REQ-SYNC.md#syn-02-14) 同字段分歧 | 异常 | 部分实现 | 已有实测 | Core | [标题分歧返回 titleConflict，缺用户逐字段裁决与应用](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-25](READINESS-PROJECT.md#test-25) | [同字段分歧](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-14) | — |
 
 ## SYN-03
 
@@ -73,13 +75,13 @@
 | <a id="syn-04-01"></a>[SYN-04-01](../10-requirements/REQ-SYNC.md#syn-04-01) 侧边查阅 | 正常 | 已确认部分路径 | 已有实测 | Codex | [本机侧支复核与读取](../../crates/macaron-runtime/src/restore/succession/side.rs) | [TEST-18](#test-18) | [侧边查阅](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-01) | — |
 | <a id="syn-04-02"></a>[SYN-04-02](../10-requirements/REQ-SYNC.md#syn-04-02) 侧边更新 | 正常 | 已确认部分路径 | 已有实测 | Codex | [区分历史关系与后续版本](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧边更新](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-02) | — |
 | <a id="syn-04-03"></a>[SYN-04-03](../10-requirements/REQ-SYNC.md#syn-04-03) 侧支复用 | 正常 | 已确认部分路径 | 已有实测 | Codex | [侧支槽位与重试复用](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧支复用](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-03) | — |
-| <a id="syn-04-04"></a>[SYN-04-04](../10-requirements/REQ-SYNC.md#syn-04-04) 自身分支保留侧支 | 正常 | 待实现 | 待补证 | Core | [缺将侧支并入自身发布清单的路径](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-19](#test-19) | 待重开自身发布清单并读回主支和侧支 | — |
+| <a id="syn-04-04"></a>[SYN-04-04](../10-requirements/REQ-SYNC.md#syn-04-04) 自身分支保留侧支 | 正常 | 待实现 | 待补证 | Core | [缺将侧支并入自身发布清单的路径](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-19](#test-19) | 待重开自身发布清单并读回主支和侧支 | — |
 | <a id="syn-04-05"></a>[SYN-04-05](../10-requirements/REQ-SYNC.md#syn-04-05) 保住本机主线 | 底线 | 已确认部分路径 | 已有实测 | Codex | [核对本机主会话与分叉](../../crates/macaron-runtime/src/restore/succession/side.rs) | [TEST-18](#test-18) | [保住本机主线](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-05) | — |
 | <a id="syn-04-06"></a>[SYN-04-06](../10-requirements/REQ-SYNC.md#syn-04-06) 侧支保存失败 | 底线 | 已确认部分路径 | 已有实测 | Core | [侧支保存与读回，失败时协调基线待验](../../crates/macaron-runtime/src/restore/succession.rs) | [TEST-19](#test-19) | [侧支保存失败](evidence/SYN-04-VERIFICATION.md#evidence-syn-04-06) | — |
 
 ## 取证场景
 
-- <a id="test-15"></a>**TEST-15 首次同步与空仓库**（确定性）　记录空库双空、首次发布、空机接收和单端追加后的各端引用，重启与无变化重试。共享挂载另验条件写。
+- <a id="test-15"></a>**TEST-15 首次同步与空仓库**（确定性）　先验证 [Init 与 Sync 分离](../../crates/macaron/tests/sync/initial.rs)，检查预演、自动初始化、手动确认和取消、损坏记录、来源变化及跨通道答复。记录空库双空、首次发布、空机接收和单端追加后的各端引用，重启与无变化重试。共享挂载另验条件写。
 - <a id="test-16"></a>**TEST-16 跨设备续聊验收样例**（宿主）　同一共享挂载完成双机往返，另以备份恢复起步，第三端只恢复。逐跳核实目标发现、工具落点和随机串。
 - <a id="test-17"></a>**TEST-17 多设备多项目正常汇总**（确定性，P0）　三源项目集合分别为 P/Q、Q/R、S，空目标分别恢复和同步，限源、限项目、倒序重试。另验两端已有独立会话的并集。
 - <a id="test-18"></a>**TEST-18 已有会话自动收纳多个分叉**（受控）　已有主线同时引入两个分叉，离线查阅后重启倒序重试，再单独阻断必要附件。

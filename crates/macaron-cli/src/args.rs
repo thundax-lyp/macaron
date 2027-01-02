@@ -11,6 +11,7 @@ const TREE: &[Leaf] = &[
     ("server", "", "port"),
     ("backup", "", "project thread snapshot output redaction dry-run confirm offline-read allow-image"),
     ("restore", "", "candidates project thread source snapshot replica from map include-archived dry-run confirm"),
+    ("init", "", "project from dry-run confirm"),
     ("sync", "", "project from dry-run confirm recover-thread"),
     ("status", "", "offline limit cursor"),
     ("diff", "", "project from limit cursor"),
@@ -144,6 +145,12 @@ fn consistent(req: &Request<'_>) -> bool {
         return false;
     }
     let locate = fixed_read(req.command) && has("snapshot") && !has("replica");
+    if req.command == "init"
+        && (opts.get("project").is_some_and(|v| v.len() != 1)
+            || opts.get("confirm").is_some_and(|v| v.len() != 1))
+    {
+        return false;
+    }
     if has("recover-thread") && (has("dry-run") || opts.get("project").is_none_or(|p| p.len() != 1))
     {
         return false;

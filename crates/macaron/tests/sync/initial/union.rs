@@ -108,6 +108,7 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
             &["setup", "--authorize-device", text(&list(other)["device"])],
             "save",
         );
+        m.confirm(&["init", "--project", s], "initialize");
         let cmd = ["sync", "--project", s];
         if images && std::ptr::eq(m, &a) {
             let before = files(&a.store);
@@ -159,6 +160,7 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
                 .flatten()
                 .any(|e| e.path().extension().is_some_and(|s| s == "created")));
             m.confirm(&["setup", "--authorize-device", text(&device)], "save");
+            m.confirm(&["init", "--project", s], "initialize");
         }
         let permit = answer(&m.run(&cmd, 1), 0, "restore");
         m.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
@@ -343,7 +345,7 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
         assert!(!answer(&paused, 0, "original").is_empty());
         let file = common_rows(&a)
             .into_iter()
-            .find(|x| x.2[1] == expected[0].0)
+            .find(|x| x.2["thread"] == expected[0].0)
             .unwrap()
             .0;
         let path = &file;

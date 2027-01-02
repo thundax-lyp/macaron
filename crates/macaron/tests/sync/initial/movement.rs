@@ -167,6 +167,7 @@ fn exchange(reverse: bool, case: &str) {
         );
     };
     allow(&b, &a);
+    b.confirm(&["init", "--project", &y], "initialize");
     let r = if roots {
         b.confirm(
             &[
@@ -201,6 +202,7 @@ fn exchange(reverse: bool, case: &str) {
     let bu = target(&u);
     b.confirm(&bc, "original");
     allow(&a, &b);
+    a.confirm(&["init", "--project", &x], "initialize");
     let append = |m: &Machine, project: &Value, id: &Value, msg: &str| {
         let (tx, rx) = std::sync::mpsc::channel();
         let endpoint = observed_fixture(false, Some(tx));
@@ -326,7 +328,14 @@ fn exchange(reverse: bool, case: &str) {
             assert_eq!(read(m, &other_id)["projectId"], project);
         }
         allow(m, n);
+        m.confirm(&["init", "--project", old], "initialize");
     }
+    let choice = if case == "unrelated" {
+        format!("initialize:{}", cmd[2])
+    } else {
+        "initialize".into()
+    };
+    m.confirm(&["init", "--project", dest], &choice);
     if matches!(case, "fork" | "rewrite") {
         if case == "rewrite" {
             let turn = read(m, id)["turns"][0]["id"].clone();

@@ -141,6 +141,14 @@ pub(crate) struct Scopes {
     pub projects: std::collections::BTreeMap<String, Value>,
 }
 impl Scopes {
+    pub fn single_project(&self) -> Option<&str> {
+        let mut ids = self
+            .projects
+            .keys()
+            .filter(|id| id.as_str() != directory::DEFAULT);
+        let id = ids.next()?;
+        ids.next().is_none().then_some(id)
+    }
     pub fn get(&self, sync: &str) -> Option<Value> {
         let binding = self.projects.get(sync)?;
         if json!(crate::setup::sorted(
@@ -255,22 +263,21 @@ impl State {
         let id = Uuid::new_v4();
         let peers = if publication.is_none() && action != "revoke" {
             let policy = sources::Policy::load(platform, dir)?;
+            let access = policy.access();
             if action == "rpc" {
-                let mut selected = Peers::new();
-                for source in requested.unwrap_or_default() {
-                    let id = Uuid::parse_str(source).ok()?;
-                    if id == policy.device() || !policy.allows(id) {
-                        return None;
-                    }
-                    selected.insert(id, policy.generation(id));
-                }
-                selected
-            } else {
-                policy
-                    .reading_sources()
-                    .0
+                requested
+                    .unwrap_or_default()
                     .iter()
-                    .map(|&id| (id, policy.generation(id)))
+                    .map(|source| {
+                        let id = Uuid::parse_str(source).ok()?;
+                        Some((id, access.peer_grant(id)?))
+                    })
+                    .collect::<Option<Peers>>()?
+            } else {
+                access
+                    .authorized()
+                    .iter()
+                    .map(|&id| (id, access.generation(id)))
                     .collect()
             }
         } else {
@@ -334,7 +341,7 @@ impl State {
                     let policy = sources::Policy::load(platform, dir)?;
                     if p.peers
                         .iter()
-                        .any(|(&id, &epoch)| !policy.allows(id) || policy.generation(id) != epoch)
+                        .any(|(&id, &epoch)| policy.access().peer_grant(id) != Some(epoch))
                     {
                         return None;
                     }

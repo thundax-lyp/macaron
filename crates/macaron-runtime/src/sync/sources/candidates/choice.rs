@@ -1,51 +1,21 @@
 use super::*;
-use crate::lineage::{classify, Decision};
+use crate::lineage::CandidateHistory;
 use std::path::PathBuf;
 
-type History = Vec<([u8; 32], [u8; 32])>;
-
-fn history(store: &Local, s: &Snapshot, thread: &str) -> Option<History> {
-    let m = s.members().iter().find(|m| m.thread == thread)?;
-    let copy = crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &s.snapshot)).ok()?;
-    if !copy.degraded().is_empty() {
-        return None;
-    }
-    let mut rest = copy.native_candidate().ok()?;
-    m.original.as_ref()?.verified_media(rest)?;
-    let mut seen = BTreeSet::new();
-    let mut turns = vec![];
-    for t in m.info.turns.as_ref()? {
-        let n = rest
-            .iter()
-            .take_while(|r| r.event["turnId"] == t.id)
-            .count();
-        if !seen.insert(&t.id)
-            || t.status != "completed"
-            || n < 2
-            || rest[0].event["item"]["type"] != "userMessage"
-            || rest[n - 1].event["item"]["type"] != "agentMessage"
-        {
-            return None;
-        }
-        let (records, tail) = rest.split_at(n);
-        // Compare business content independently of native ids and metadata.
-        let content = records
-            .iter()
-            .map(|r| {
-                let mut item = r.event.get("item")?.clone();
-                item.as_object_mut()?.remove("id");
-                Some(item)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let mut turn = t.clone();
-        turn.inherited = None;
-        turns.push((
-            Sha256::digest(bytes(&content).ok()?).into(),
-            Sha256::digest(bytes(&(turn, records)).ok()?).into(),
-        ));
-        rest = tail;
-    }
-    (rest.is_empty() && !turns.is_empty()).then_some(turns)
+#[derive(Clone)]
+pub(crate) enum Adoption {
+    Choose(Option<Value>),
+    Resume(Value),
+    Registered {
+        original: VersionRef,
+        target: Value,
+        binding: Value,
+        pending: bool,
+    },
+}
+use Adoption::*;
+fn binding(host: &Path, project: &Value) -> String {
+    restore::digest(json!([host, project]))
 }
 
 #[derive(Clone)]
@@ -53,15 +23,10 @@ pub(crate) struct Choice {
     pub(crate) report: Value,
     pub(crate) options: Vec<Value>,
     versions: BTreeMap<String, VersionRef>,
-    superseded: Option<Value>,
     proof: String,
-    pub(crate) original: Option<VersionRef>,
-    pub(crate) resume: bool,
     key: String,
-    pub(crate) saved: Option<Value>,
+    pub(crate) stage: Adoption,
     pub(crate) roots: BTreeSet<String>,
-    pub(super) thread: String,
-    pub(in crate::sync::sources) pending: bool,
     path: PathBuf,
 }
 
@@ -79,80 +44,82 @@ fn publish(platform: Platform, path: &Path, value: &Value, previous: Option<&Val
     ((platform.files.read_setup)(path).ok()?.eq(value)).then_some(())
 }
 impl Choice {
-    pub(super) fn build(
-        store: &Local,
-        project: &str,
+    // Only initial planning needs a prompt. Revalidation repeats the same evidence checks.
+    pub(super) fn resolve(
+        store: &dyn ObjectStore,
         thread: &str,
         versions: &Versions,
-        pins: &[Pin],
-    ) -> Option<Self> {
-        let mut choices = BTreeMap::new();
+        pins: &[SourcePin],
+        part: Option<&mut Group>,
+    ) -> Option<()> {
+        if versions.len() == 1 {
+            return Some(());
+        }
         let mut options = vec![];
+        let mut choices = BTreeMap::new();
         let mut histories = vec![];
+        let mut origins = vec![];
         let mut roots = BTreeSet::new();
         for locations in versions.values() {
             let place = locations.first()?;
-            let (v, s) = pins
-                .iter()
-                .find(|(v, _)| place["source"] == v.device && place["snapshotId"] == v.snapshot)?;
+            let ((v, s), _) = pins.iter().find(|((v, _), _)| {
+                place["source"] == v.device && place["snapshotId"] == v.snapshot
+            })?;
             let [root] = s.project.roots.as_ref()?.as_slice() else {
                 return None;
             };
-            roots.insert(root.clone());
-            histories.push((history(store, s, thread)?, v, locations, root));
+            if part.is_some() {
+                roots.insert(root.clone());
+            }
+            let member = s.member(thread)?;
+            let (copy, _) = verification::original(store, &s.snapshot, member)?;
+            if !copy.degraded().is_empty() {
+                return None;
+            }
+            histories.push(CandidateHistory::from_original(&member.info, copy.query())?);
+            origins.push((v, locations, root));
         }
-        // A complete shorter history is not a competing tip. Equal content
-        // under different metadata still cannot authorize a decision.
-        for (h, v, locations, root) in &histories {
-            let mut covered = false;
-            for (other, peer, _, _) in &histories {
-                if v == peer {
-                    continue;
-                }
-                let common = h.iter().zip(other).take_while(|(a, b)| a.0 == b.0).count();
-                if h[..common] != other[..common] {
-                    return None;
-                }
-                match classify(0, h.len(), other.len(), common).ok()? {
-                    Decision::ExtendLocal { .. } => covered = true,
-                    Decision::KeepLocal { .. } | Decision::KeepLocalAndRemoteSide => (),
-                    _ => return None,
-                }
-            }
-            if covered {
-                continue;
-            }
+        for index in CandidateHistory::competing(&histories)? {
+            let (v, locations, root) = origins[index];
             let value = restore::digest(json!([thread, v, locations]));
-            options.push(json!({"value":value,"label":format!("来源 {} 快照 {} 根目录 {}",v.device,v.snapshot,root),"locations":locations}));
-            choices.insert(value, (*v).clone());
+            if part.is_some() {
+                options.push(json!({"value":value,"label":format!("来源 {} 快照 {} 根目录 {}",v.device,v.snapshot,root),"locations":locations}));
+            }
+            choices.insert(value, v.clone());
         }
-        if choices.len() < 2 {
-            return None;
-        }
+        (choices.len() >= 2).then_some(())?;
+        let Some(group) = part else {
+            return Some(());
+        };
         options.push(json!({"value":"defer","label":"稍后处理"}));
-        Some(Self {
+        let sources = restore::digest(json!(versions
+            .iter()
+            .map(|(hash, locations)| (
+                hash,
+                locations.iter().map(|l| &l["source"]).collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>()));
+        group.choice = Some(Self {
             report: Value::Null,
             options,
             versions: choices,
-            superseded: None,
-            proof: restore::digest(json!(versions
-                .iter()
-                .map(|(hash, locations)| (
-                    hash,
-                    locations.iter().map(|l| &l["source"]).collect::<Vec<_>>()
-                ))
-                .collect::<Vec<_>>())),
-            original: None,
-            resume: false,
-            key: restore::digest(json!([project, thread])),
-            saved: None,
+            proof: restore::digest(json!([group.pin[0], group.ids, sources])),
+            key: restore::digest(json!([group.project, thread])),
+            stage: Choose(None),
             roots,
-            thread: thread.to_owned(),
-            pending: false,
             path: PathBuf::new(),
-        })
+        });
+        Some(())
     }
 
+    pub(in crate::sync) fn pending_for(&self, actual: &Value) -> Option<bool> {
+        match &self.stage {
+            Registered {
+                target, pending, ..
+            } if target == actual => Some(*pending),
+            _ => None,
+        }
+    }
     pub(crate) fn save(
         &self,
         platform: Platform,
@@ -160,13 +127,8 @@ impl Choice {
         target: &Value,
     ) -> Option<()> {
         target.as_str()?;
-        if let Some(saved) = self.saved.as_ref().filter(|_| !self.resume) {
-            if saved["target"] != *target {
-                return None;
-            }
-            if !self.pending {
-                return Some(());
-            }
+        if matches!(self.stage, Registered { .. }) && !self.pending_for(target)? {
+            return Some(());
         }
         publish(
             platform,
@@ -178,28 +140,38 @@ impl Choice {
 }
 
 impl Group {
+    pub(crate) fn original(&self) -> Option<&VersionRef> {
+        match &self.choice.as_ref()?.stage {
+            Registered { original, .. } => Some(original),
+            _ => None,
+        }
+    }
+    pub(crate) fn scope(&self) -> String {
+        restore::digest(self.pin.clone())
+    }
     pub(crate) fn remember(&self, platform: Platform, host: &Path, project: &Value) -> Option<()> {
         let Some(c) = &self.choice else {
             return Some(());
         };
-        let intent = json!({"version":self.version,"proof":restore::digest(json!([self.pin[0],self.ids,c.proof])),"scope":restore::digest(self.pin.clone()),"binding":restore::digest(json!([host,project]))});
-        if c.resume {
-            return (c.saved.as_ref()? == &intent).then_some(());
+        let intent = json!({"version":self.version,"proof":c.proof,"scope":self.scope(),"binding":binding(host,project)});
+        match &c.stage {
+            Resume(saved) => (saved == &intent).then_some(()),
+            Choose(old) => publish(
+                platform,
+                &c.path.with_extension("intent"),
+                &intent,
+                old.as_ref(),
+            ),
+            Registered { .. } => None,
         }
-        publish(
-            platform,
-            &c.path.with_extension("intent"),
-            &intent,
-            c.superseded.as_ref(),
-        )
     }
     pub(crate) fn bound(&self, host: &Path, project: &Value) -> Option<()> {
-        if let Some(saved) = self.choice.as_ref().and_then(|c| c.saved.as_ref()) {
-            if saved["binding"] != restore::digest(json!([host, project])) {
-                return None;
-            }
-        }
-        Some(())
+        let saved = match self.choice.as_ref().map(|c| &c.stage) {
+            Some(Resume(intent)) => &intent["binding"],
+            Some(Registered { binding, .. }) => binding,
+            _ => return Some(()),
+        };
+        (*saved == binding(host, project)).then_some(())
     }
     pub(crate) fn select(
         mut self,
@@ -207,78 +179,72 @@ impl Group {
         dir: &Path,
         answers: &[(&str, &str)],
     ) -> Option<Self> {
-        let Some(c) = &mut self.choice else {
+        let Some(mut c) = self.choice.take() else {
             return Some(self);
         };
+        let thread = self.thread.as_deref()?;
         let config = (platform.files.read_setup)(&dir.join("setup.json")).ok()?;
         c.path = crate::setup::state_path(dir, &config, &format!("primary-{}", c.key))?;
         let path = c.path.with_extension("intent");
         if !(platform.files.absent)(&path).ok()? {
-            let mut intent = (platform.files.read_setup)(&path).ok()?;
-            c.pending = (platform.files.absent)(&c.path).ok()?;
+            let intent = (platform.files.read_setup)(&path).ok()?;
+            let pending = (platform.files.absent)(&c.path).ok()?;
             let original: VersionRef = serde_json::from_value(intent["version"].clone()).ok()?;
-            let proof = restore::digest(json!([self.pin[0], self.ids, c.proof]));
+            let proven = intent["proof"] == c.proof;
             let current = c.versions.values().find(|v| v.device == original.device);
-            let exact = intent["proof"] == proof
-                && intent["scope"] == restore::digest(self.pin.clone())
-                && current == Some(&original);
-            let key = restore::association_key(&original, &c.thread);
+            let exact = proven && intent["scope"] == self.scope() && current == Some(&original);
+            let key = restore::association_key(&original, thread);
             let reservation = dir.join(format!("restore-{key}"));
             let read = |ext| (platform.files.read_setup)(&reservation.with_extension(ext)).ok();
-            if c.pending && (platform.files.absent)(&reservation).ok()? {
+            if pending && (platform.files.absent)(&reservation).ok()? {
                 for ext in ["scope", "created", "ready", "handed"] {
                     (platform.files.absent)(&reservation.with_extension(ext))
                         .ok()?
                         .then_some(())?;
                 }
-                if !exact {
-                    // Only a fresh primary confirmation may supersede an unregistered intent.
-                    c.superseded = Some(intent);
-                    if let [(_, value)] = answers {
-                        if let Some(v) = c.versions.get(*value) {
-                            self.version = v.clone();
-                        }
-                    }
-                    return Some(self);
+                c.stage = if exact {
+                    self.version = original;
+                    Resume(intent)
+                } else {
+                    // Publication rechecks the old intent under the configuration lock.
+                    Choose(Some(intent))
+                };
+            } else {
+                if !proven || (pending && !exact) {
+                    return None;
                 }
-                self.version = original;
-                c.resume = true;
-                c.saved = Some(intent);
-                return Some(self);
+                self.version = current?.clone();
+                let target = read("created")?;
+                target.as_str()?;
+                if read("scope")? != json!([original, thread])
+                    || read("ready")?
+                        != json!([(platform.files.read_setup)(&reservation).ok()?, target])
+                    || (!pending
+                        && (platform.files.read_setup)(&c.path).ok()?
+                            != json!({"version":original,"target":target}))
+                {
+                    return None;
+                }
+                c.stage = Registered {
+                    original,
+                    target,
+                    binding: intent["binding"].clone(),
+                    pending,
+                };
             }
-            if intent["proof"] != proof || (c.pending && !exact) {
-                return None;
-            }
-            self.version = current?.clone();
-            let target = read("created")?;
-            target.as_str()?;
-            if read("scope")? != json!([original, c.thread])
-                || read("ready")?
-                    != json!([(platform.files.read_setup)(&reservation).ok()?, target])
-            {
-                return None;
-            }
-            if !c.pending
-                && (platform.files.read_setup)(&c.path).ok()?
-                    != json!({"version":original,"target":target})
-            {
-                return None;
-            }
-            c.original = Some(original);
-            intent["target"] = target;
-            c.saved = Some(intent);
-        } else if !(platform.files.absent)(&c.path).ok()? {
-            return None;
-        } else if let [(_, value)] = answers {
+        } else {
+            (platform.files.absent)(&c.path).ok()?.then_some(())?;
+            c.stage = Choose(None);
+        }
+        if let (Choose(_), [(_, value)]) = (&c.stage, answers) {
             if let Some(v) = c.versions.get(*value) {
                 self.version = v.clone();
             }
         }
+        self.choice = Some(c);
         Some(self)
     }
-}
 
-impl Group {
     // Resolve every supplied answer against the read-only plans before allowing
     // any writes. Missing answers and deferrals grant no authority to that item.
     pub(crate) fn dispatch(

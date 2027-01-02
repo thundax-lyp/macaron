@@ -338,7 +338,8 @@ impl DataServer {
                         answer,
                     );
                 }
-                if method == "Sync" {
+                if matches!(method, "Sync" | "Init") {
+                    use crate::in_process::sources::Action;
                     use macaron_runtime::sync::sources;
                     let p: SyncParams = serde_json::from_str(msg.params.get()).ok()?;
                     if p.project != self.project
@@ -359,28 +360,39 @@ impl DataServer {
                         .as_ref()
                         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
                     let l = &self.local;
-                    return macaron_runtime::sync::Sync {
-                        log: l.host.log,
-                        connection: l.host.connection.clone(),
-                        home: &l.home,
-                        source: &l.source,
-                        project: Some(&self.project),
-                        from: ids.as_deref(),
-                        recover_thread: None,
-                        channel: &channel,
-                        binding: self.binding.project(),
-                    }
-                    .execute(l.host.platform, &answers, |write| {
-                        if !write {
-                            return l.client().ok();
-                        }
-                        if !l.program.is_absolute() {
-                            return None;
-                        }
-                        (l.host.connect)(&l.program, &l.source, NativeAccess::Restore)
-                            .ok()
-                            .flatten()
-                    })
+                    return crate::in_process::sources::coordinate(
+                        macaron_runtime::sync::relationship::Request {
+                            home: &l.home,
+                            source: &l.source,
+                            project: Some(&self.project),
+                            second: None,
+                            recover_thread: None,
+                            from: ids.as_deref(),
+                            channel: &channel,
+                            binding: self.binding.project(),
+                        },
+                        l.host.platform,
+                        if method == "Init" {
+                            Action::Init
+                        } else {
+                            Action::Sync {
+                                log: l.host.log,
+                                connection: l.host.connection.clone(),
+                            }
+                        },
+                        &answers,
+                        |write| {
+                            if !write {
+                                return l.client().ok();
+                            }
+                            if !l.program.is_absolute() {
+                                return None;
+                            }
+                            (l.host.connect)(&l.program, &l.source, NativeAccess::Restore)
+                                .ok()
+                                .flatten()
+                        },
+                    )
                     .filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= 65536 - 80));
                 }
                 if matches!(method, "SyncPreview" | "SyncDiff" | "RestoreCandidates") {
@@ -629,7 +641,7 @@ impl DataServer {
             "RestoreCandidates" if ready && matches!(self.access, Access::RestoreCandidates) => {
                 Operation::RunTask
             }
-            "Sync" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
+            "Sync" | "Init" if ready && matches!(self.access, Access::Sync) => Operation::RunTask,
             _ if matches!(self.access, Access::Sync) => return None,
             "SyncPreview" | "SyncDiff" if ready && matches!(self.access, Access::SyncPreview) => {
                 Operation::RunTask

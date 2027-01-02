@@ -17,7 +17,7 @@
 | <a id="qry-01-01"></a>[QRY-01-01](../10-requirements/REQ-QUERY.md#qry-01-01) 离线读取 | 正常 | 已实现 | 已有实测 | CLI | [按本机许可打开已发布历史](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-26](#test-26) | [离线读取](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-01) | — |
 | <a id="qry-01-02"></a>[QRY-01-02](../10-requirements/REQ-QUERY.md#qry-01-02) 归档项目 | 正常 | 已确认部分路径 | 已有实测 | RPC | [默认过滤归档项目](../../crates/macaron-runtime/src/restore/project.rs) | [TEST-26](#test-26) | [归档项目](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-02) | — |
 | <a id="qry-01-03"></a>[QRY-01-03](../10-requirements/REQ-QUERY.md#qry-01-03) 解除项目归档 | 正常 | 已确认部分路径 | 已有实测 | RPC | [变更项目归档标记](../../crates/macaron-runtime/src/backup/formal.rs) | [TEST-26](#test-26) | [解除项目归档](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-03) | — |
-| <a id="qry-01-04"></a>[QRY-01-04](../10-requirements/REQ-QUERY.md#qry-01-04) 保留原生归档状态 | 异常 | 已实现 | 已有实测 | RPC | [归档状态不明时在创建写客户端前暂停](../../crates/macaron-runtime/src/sync/sources/first.rs) | [TEST-26](#test-26) | [已归档与活动两方向均保持原状态，未采集逐帧日志](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-04) | — |
+| <a id="qry-01-04"></a>[QRY-01-04](../10-requirements/REQ-QUERY.md#qry-01-04) 保留原生归档状态 | 异常 | 已实现 | 已有实测 | RPC | [归档状态不明时在创建写客户端前暂停](../../crates/macaron-runtime/src/sync/execution.rs) | [TEST-26](#test-26) | [已归档与活动两方向均保持原状态，未采集逐帧日志](evidence/QRY-01-VERIFICATION.md#evidence-qry-01-04) | — |
 
 ## QRY-02
 

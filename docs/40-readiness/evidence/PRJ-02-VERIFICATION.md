@@ -187,7 +187,7 @@ cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip p
 
 #### 场景与读回
 
-[PR #74 审阅意见](https://github.com/thundax-lyp/macaron/pull/74#discussion_r5062363456) 对应 fe45fe023d453374e9d368117d514c7c44694353，修复后被测提交 4fd785a0ec0b6525d34aa264c8ce5ae9164a2d44，crates 树 5d8308aed6e0dad679c0153133cd7edf643120e0，CLI SHA-256 为 165cf0c98012560320536a2efcf1c8aba7b76b85c36c0b6579927603f3bc4f19。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)环境。补充 无归属识别、默认项目恢复 的同设备回归，三端预期相同，未替代新设备或三端正式验收。
+PR #74 审阅意见（评论 5062363456） 对应 fe45fe023d453374e9d368117d514c7c44694353，修复后被测提交 4fd785a0ec0b6525d34aa264c8ce5ae9164a2d44，crates 树 5d8308aed6e0dad679c0153133cd7edf643120e0，CLI SHA-256 为 165cf0c98012560320536a2efcf1c8aba7b76b85c36c0b6579927603f3bc4f19。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)环境。补充 无归属识别、默认项目恢复 的同设备回归，三端预期相同，未替代新设备或三端正式验收。
 
 - [same_device_default](../../../crates/macaron/tests/project/default_project.rs) 在发布设备按快照和会话 ID 恢复已确认的 Default 原文，选择已绑定项目。预期按官方 RPC 正向筛选再复核源归属。实测关联 verified，目标 ID 与源不同。唯一创建记录指向返回的目标。不再提供映射重试，reused=true、目标 ID 不变、恢复文件逐字节不变。重新连接 thread/read 读回目标项目和 cwd 正确，源 projectId 仍明确为空。按目标 ID 续写后重启，活动列表唯一成员即该目标，归档列表为空。源仓库字节不变。
 - same_device_default_moved 在预览后通过 thread/metadata/update 将源会话移入目标项目，独立 thread/read 确认最新归属。提交旧确认退出 1，无恢复意图，仓库不变，活动列表只有移入的源会话。普通项目继续严格比较原生项目 ID。
@@ -204,7 +204,7 @@ cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip p
 
 #### 版本与条件
 
-[PR #74 第二项 P2](https://github.com/thundax-lyp/macaron/pull/74#discussion_r5062421918) 对应 8242950447c703f00e3550de4617d3697501ed81。被测提交 85843f0a7ef555e3176163bc269a2cbb314b0c73，crates 树 c233ea428d38409353bae01b7d65844f3552a8d3，CLI SHA-256 为 4dacbe2a014b44541770e749302a7f49de10d327f3b9fe12db5f5c10dc3babf0。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)的隔离 Mac 和 Codex 0.180.0 宿主。归档筛选、项目版本 的 Local 项目归档状态补验，三端预期相同，未替代正式验收。
+PR #74 第二项 P2（评论 5062421918） 对应 8242950447c703f00e3550de4617d3697501ed81。被测提交 85843f0a7ef555e3176163bc269a2cbb314b0c73，crates 树 c233ea428d38409353bae01b7d65844f3552a8d3，CLI SHA-256 为 4dacbe2a014b44541770e749302a7f49de10d327f3b9fe12db5f5c10dc3babf0。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)的隔离 Mac 和 Codex 0.180.0 宿主。归档筛选、项目版本 的 Local 项目归档状态补验，三端预期相同，未替代正式验收。
 
 #### 验证与读回
 
@@ -216,7 +216,7 @@ cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip p
 
 ### macOS 同设备项目入口 2026-12-27
 
-[PR #74 第三项 P2](https://github.com/thundax-lyp/macaron/pull/74#discussion_r5062481188) 对应 44f5df13b8d18081e224c72cfe5cbe3c3be6d81d。被测提交 0e48b62308d144f88500081089dab49b6693c80a，crates 树 d705fcdb440eb783819759866f93c8f06db25e20，CLI SHA-256 为 daa0171ffe9624d13ea69b2b94e1315732a07aed4e657112ba2a3693b59c4a8c。沿用[macOS 同设备 Default 恢复](#macos-同设备-default-恢复-2026-12-27)的官方 0.180.0 隔离宿主和样本。无归属识别、默认项目恢复、单选目标 补充同设备项目入口，三端预期相同，正式三端未验。
+PR #74 第三项 P2（评论 5062481188） 对应 44f5df13b8d18081e224c72cfe5cbe3c3be6d81d。被测提交 0e48b62308d144f88500081089dab49b6693c80a，crates 树 d705fcdb440eb783819759866f93c8f06db25e20，CLI SHA-256 为 daa0171ffe9624d13ea69b2b94e1315732a07aed4e657112ba2a3693b59c4a8c。沿用[macOS 同设备 Default 恢复](#macos-同设备-default-恢复-2026-12-27)的官方 0.180.0 隔离宿主和样本。无归属识别、默认项目恢复、单选目标 补充同设备项目入口，三端预期相同，正式三端未验。
 
 #### 场景与读回
 
@@ -233,7 +233,7 @@ cargo test --locked -p macaron-cli --test projects -- --include-ignored --skip p
 
 ### macOS 移空后的归档状态 2026-12-27
 
-[PR #74 第四项 P2](https://github.com/thundax-lyp/macaron/pull/74#discussion_r5062530318) 对应 bf13b080540779770ad77a8a0abca6d7af1cbae6。被测提交 46ebbce6634aacda78d69d18613326134b375928，crates 树 3ba818c23abd17776f4ce997abb26b6c6008f947，CLI SHA-256 为 94ffcafde04b11073ee3364e4e6979eedec9358f0a8c7f5fa9935e0978e8727c。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)隔离环境、官方 0.180.0 宿主与最终扫描故障注入。项目版本、归档筛选、移动归属 补充移空后显式归档、取消归档与恢复预览。三端预期相同，正式三端未验。
+PR #74 第四项 P2（评论 5062530318） 对应 bf13b080540779770ad77a8a0abca6d7af1cbae6。被测提交 46ebbce6634aacda78d69d18613326134b375928，crates 树 3ba818c23abd17776f4ce997abb26b6c6008f947，CLI SHA-256 为 94ffcafde04b11073ee3364e4e6979eedec9358f0a8c7f5fa9935e0978e8727c。沿用[macOS 首批失败后固定单选](#macos-首批失败后固定单选-2026-12-27)隔离环境、官方 0.180.0 宿主与最终扫描故障注入。项目版本、归档筛选、移动归属 补充移空后显式归档、取消归档与恢复预览。三端预期相同，正式三端未验。
 
 #### 样本与独立读回
 

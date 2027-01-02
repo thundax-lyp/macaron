@@ -13,7 +13,7 @@ impl ProjectRestore<'_> {
         answers: &[(&str, &str)],
         connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
-        if !answers.is_empty() || !policy.participates(self.device?.parse().ok()?) {
+        if !answers.is_empty() || !policy.access().participates(self.device?.parse().ok()?) {
             return None;
         }
         let dir = self.home.join(".macaron");
@@ -96,59 +96,26 @@ impl Restore<'_> {
                 || !d.pending_moves.is_empty()
                 || d.owners.get(id) != Some(to)
                 || ![old, new].iter().all(|side| {
-                    side.snapshot.skipped == 0
-                        && side.snapshot.project.archived != Some(true)
-                        && d.projects.iter().any(|c| {
-                            c.sync_id == side.catalog.sync_id && c.versions == side.catalog.versions
-                        })
+                    side.snapshot.syncable_project()
+                        && d.project(&side.catalog.sync_id) == Some(&side.catalog)
                 })
             {
                 return None;
             }
-            // Verify one transition from the registered source to the selected
-            // destination, not two unrelated project revisions.
-            let entered = if moved {
-                let index = old.catalog.versions.iter().position(|v| v == version)?;
-                let scope =
-                    crate::repository::Scope::project(&old.catalog, &version.dataset, device);
-                let mut outgoing = None;
-                for v in &old.catalog.versions[index..] {
-                    let s = load(&store, &scope, v).ok()?;
-                    if s.skipped != 0 || s.project.archived == Some(true) {
-                        return None;
-                    }
-                    if s.members().iter().any(|m| m.thread == id) {
-                        if outgoing.is_some() {
-                            return None;
-                        }
-                    } else {
-                        if v == version {
-                            return None;
-                        }
-                        outgoing.get_or_insert(v);
-                    }
-                }
-                let left = outgoing?;
-                let batch = d.batches.iter().find(|b| b.changed.contains(left))?;
-                batch
-                    .changed
-                    .iter()
-                    .find(|v| new.catalog.versions.contains(v))?
+            let history = if moved {
+                let scope = Scope::project(&old.catalog, &version.dataset, device);
+                let left = version.after_departure(&old.catalog.versions, |v| {
+                    Some(scope.syncable(&store, v)?.member(id).is_some())
+                })?;
+                let (_, _, history) = d.arrival(left.first()?, to)?;
+                history
             } else {
-                // U may have an unchanged history under a newer project
-                // version solely because T moved. Do not create a successor.
-                version
+                // A sibling moved. Verify this member from its existing handoff.
+                version.suffix(&new.catalog.versions)?
             };
-            let target_scope =
-                crate::repository::Scope::project(&new.catalog, &version.dataset, device);
-            for v in new.catalog.versions.iter().skip_while(|v| *v != entered) {
-                let s = load(&store, &target_scope, v).ok()?;
-                if s.skipped != 0
-                    || s.project.archived == Some(true)
-                    || !s.members().iter().any(|m| m.thread == id)
-                {
-                    return None;
-                }
+            let target_scope = Scope::project(&new.catalog, &version.dataset, device);
+            for v in history {
+                target_scope.syncable(&store, v)?.member(id)?;
             }
             let saved = (platform.files.read_setup)(&path).ok()?;
             let a = &saved["association"];
@@ -225,7 +192,7 @@ impl Restore<'_> {
         &self,
         platform: Platform,
         dir: &Path,
-        check: &sources::Check,
+        check: &dyn ReceiveGuard,
         answers: &[(&str, &str)],
         mut connect: impl FnMut() -> Option<T>,
     ) -> Option<Value> {
@@ -307,7 +274,7 @@ impl Restore<'_> {
         };
         r["data"]["published"] = json!(false);
         r["data"]["baselineAdvanced"] = json!(false);
-        r["results"] = json!([{"threadId":id,"targetThreadId":r["data"]["targetThreadId"],"prepared":r["data"]["prepared"],"reused":r["data"]["reused"],"from":check.moved_from.as_ref()?["project"]["syncId"],"to":p.binding["project"]["syncId"]}]);
+        r["results"] = json!([{"threadId":id,"targetThreadId":r["data"]["targetThreadId"],"prepared":r["data"]["prepared"],"reused":r["data"]["reused"],"from":check.moved_from()?["project"]["syncId"],"to":p.binding["project"]["syncId"]}]);
         Some(r)
     }
 }
