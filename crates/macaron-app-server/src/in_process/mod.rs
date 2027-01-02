@@ -156,7 +156,13 @@ pub use macaron_runtime::remote::Connection;
 
 pub use macaron_runtime::setup::writer::BUSY;
 pub fn writer_error(error: &str) -> serde_json::Value {
-    serde_json::json!({"schemaVersion":1,"success":false,"error":error,"data":{"code":if error==BUSY{"BUSY"}else{"LOCK_UNAVAILABLE"},"published":false,"baselineAdvanced":false}})
+    let mut report = writer_result(error);
+    report["schemaVersion"] = 1.into();
+    report
+}
+
+pub(crate) fn writer_result(error: &str) -> serde_json::Value {
+    serde_json::json!({"success":false,"error":error,"data":{"code":if error==BUSY{"BUSY"}else{"LOCK_UNAVAILABLE"},"published":false,"baselineAdvanced":false}})
 }
 
 impl Request<'_> {

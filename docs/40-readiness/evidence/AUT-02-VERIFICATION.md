@@ -59,19 +59,19 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0、Git 2.50.1。基线与需求版本 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，被测 crates 树 `817e6b3d218aa126a6c152ac19828157bb1b8fad`。生产 +169/−1，测试 +200/−5。
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0、Git 2.50.1。基线与需求版本 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，被测 crates 树 `e240b960627be8ca9885f3c27a420530273a99ec`。生产 +194/−1，测试 +207/−5。
 - 每个样本隔离 HOME、CODEX_HOME、仓库与环回端口，使用官方 App Server RPC 建立合成项目和会话。A 与 B 分别绑定同一临时 Git 裸库，C 使用 Local。父进程启动 CLI 分派子进程，在 A 首次连接 Codex 前以管道暂停，放行后调用正式连接器。B 另起进程，C 仅在竞争阶段共用 A 的 CODEX_HOME。
-- 在 crates 下设 LA03_CODEX 指向上述测试程序，RUST_TEST_THREADS=1，运行 `cargo test -p macaron --test projects --locked -- git::concurrent_writers data_rpc::independent --ignored --exact`，2 通过、227 过滤。补入远端离线对照后单跑同命令中的 git::concurrent_writers，1 通过、228 过滤。Local RPC 用例代码和生产实现未变。初始反例同库竞争时 data.code 为空。调试中误计全库引用、空轮次目标未在 thread/list 列出，改按设备引用和创建回执、thread/read 核实。
+- 在 crates 下设 LA03_CODEX 指向上述测试程序，RUST_TEST_THREADS=1，运行 `cargo test -p macaron --test projects --locked -- git::concurrent_writers data_rpc::independent --ignored --exact`，Git 通过，RPC 完成业务断言后，临时目录清理在 fixtures/offline.rs:43 报 DirectoryNotEmpty，合计 1 通过、1 失败、227 过滤。单跑 data_rpc::independent 为 1 通过、228 过滤，原双用例命令再跑 2 通过、227 过滤，退出 0。初版忙碌结果曾向错误项目返回 BUSY 和 CLI 版本字段，补入绑定与项目校验并分离响应后复测通过。初始反例同库竞争时 data.code 为空。调试中误计全库引用、空轮次目标未在 thread/list 列出，改按设备引用和创建回执、thread/read 核实。
 
 ### 验证结果
 
 | 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
 | --- | --- | --- | --- | --- | --- |
-| 同库及切换竞争 | CLI，Git | 先到任务独占，不切换目标 | B 非交互 restore、A 重复确认 backup、A 切换 Local 均退出 1，success=false、code=BUSY，无问题，published 和 baselineAdvanced 为 false。B 无恢复意图，Git main 未动，A 最终仍向原库发布 | 通过 | [并发进程](../../../crates/macaron/tests/projects/git.rs) concurrent_writers |
+| 同库及切换竞争 | CLI，Git | 先到任务独占，不切换目标 | B 非交互 restore、A 重复确认 backup、A 切换 Local 均退出 1，schemaVersion=1、success=false、code=BUSY，无问题，published 和 baselineAdvanced 为 false。B 无恢复意图，Git main 未动，A 最终仍向原库发布 | 通过 | [并发进程](../../../crates/macaron/tests/projects/git.rs) concurrent_writers |
 | 异库共用与独立宿主 | CLI，Local | 只拒绝重叠目标 | C 共用宿主时非交互 sync 返回同一忙碌结果，Local 存储逐文件不变。换回独立宿主，在 A 放行前确认备份成功，存储已变化 | 通过 | concurrent_writers 的 untouched、before |
 | 持锁进程中止、释放及远端复核 | CLI，Git | 无残锁，只发布一次，重试读取真实远端 | 杀掉首个持锁进程并等待退出，相同命令可再次进入。放行后 main 只增加一次提交，A 设备引用一份、版本 1。暂移裸库后原确认退出 1，无快照 ID，恢复裸库重试退出 0、changed=false，main 不变 | 通过 | concurrent_writers 的 first、offline、replay |
 | 目标只生效一次 | CLI 与原生 RPC | 恢复重试复用目标 | B 不再忙碌，按 A 发布的快照和映射确认恢复两次。第二次 reused=true、目标 ID 相同，Macaron 创建回执仅一份且 ID 一致，重连 thread/read 核实项目，Git main 未变 | 通过 | concurrent_writers 的 created、target |
-| 任务锁竞争不消费确认 | Local 数据 RPC | 忙碌无副作用，原确认可重新核实 | 直接持有同一 Runtime 任务锁，已授权连接 Backup 和 Confirm 均返回 BUSY，目标文件未变。释放后原连接可重新备份、取消及提交原确认，读回快照 | 通过 | [数据会话](../../../crates/macaron/tests/projects/data_rpc.rs) independent |
+| 任务锁竞争不消费确认 | Local 数据 RPC | 忙碌无副作用，原确认可重新核实 | 直接持有同一 Runtime 任务锁，错误项目和替换目标后已失效的连接均按协议拒绝，不泄露 BUSY。已授权连接 Backup 和 Confirm 均返回 BUSY，Backup 结果无 CLI 的 schemaVersion，目标文件未变。释放后原连接可重新备份、取消及提交原确认，读回快照 | 通过 | [数据会话](../../../crates/macaron/tests/projects/data_rpc.rs) independent |
 
 ### 限制与未覆盖范围
 

@@ -442,6 +442,7 @@ fn concurrent_writers() {
     fs::remove_file(&marker).unwrap();
     let mut first = start();
     let busy = |r: Value| {
+        assert_eq!(r["schemaVersion"], 1);
         assert_eq!(r["success"], false);
         assert_eq!(r["data"]["baselineAdvanced"], false);
         assert_eq!(r["data"]["code"], "BUSY");

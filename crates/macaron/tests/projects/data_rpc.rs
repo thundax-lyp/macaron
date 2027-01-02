@@ -83,7 +83,10 @@ fn independent() {
     let held =
         macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, home, source).unwrap();
     let saved = files(target);
-    assert_eq!(publisher.call("Backup", json!({}))["data"]["code"], "BUSY");
+    assert_eq!(publisher.call("Backup", json!({"project":"wrong"})), false);
+    let busy = publisher.call("Backup", json!({}));
+    assert!(busy.get("schemaVersion").is_none());
+    assert_eq!(busy["data"]["code"], "BUSY");
     assert_eq!(
         w.call(
             "Confirm",
@@ -512,7 +515,10 @@ fn independent() {
     fs::rename(target, base.join("original")).unwrap();
     private_dir(target);
     assert_eq!(w.call("Snapshots", json!({})), false);
+    let competing =
+        macaron_runtime::setup::writer::acquire(macaron_adapters::PLATFORM, home, source).unwrap();
     assert_eq!(w.call("Backup", json!({})), false);
+    drop(competing);
     fs::remove_dir(target).unwrap();
     fs::rename(base.join("original"), target).unwrap();
     assert_eq!(files(target), saved);

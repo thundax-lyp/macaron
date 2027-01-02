@@ -297,7 +297,26 @@ impl DataServer {
                         &local.source,
                     ) {
                         Ok(task) => Some(task),
-                        Err(e) => return Some(crate::in_process::writer_error(e)),
+                        Err(e) => {
+                            // A stale token must not reveal contention in another dataset.
+                            let params = msg.params.get();
+                            let project = match method {
+                                "Backup" => serde_json::from_str::<Project>(params).ok()?.project,
+                                "Confirm" => serde_json::from_str::<Answer>(params).ok()?.project,
+                                "Sources" => serde_json::from_str::<Sources>(params).ok()?.project,
+                                "Sync" | "Init" => {
+                                    serde_json::from_str::<SyncParams>(params).ok()?.project
+                                }
+                                _ => return None,
+                            };
+                            if project != self.project {
+                                return None;
+                            }
+                            self.binding
+                                .project()?
+                                .check(local.host.platform, &dir, &project)?;
+                            return Some(crate::in_process::writer_result(e));
+                        }
                     }
                 } else {
                     None
