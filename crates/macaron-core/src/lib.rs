@@ -18,7 +18,6 @@ pub mod snapshot {
 pub mod sync {
     pub mod baseline;
     pub mod coordination;
-    pub mod fields;
     pub mod lineage;
     pub mod preferences;
     pub mod sources;

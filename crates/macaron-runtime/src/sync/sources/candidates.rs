@@ -1,6 +1,7 @@
 mod choice;
 use super::*;
 use crate::local::LockMode;
+pub(crate) use choice::Adoption;
 use macaron_core::storage::local::Platform;
 
 type Versions = BTreeMap<[u8; 32], Vec<Value>>;
@@ -13,7 +14,9 @@ struct Candidates {
 }
 
 type Pin = (VersionRef, Snapshot);
-fn selected(
+// Selected content and the catalog tip can be adjacent publications.
+type SourcePin = (Pin, VersionRef);
+pub(in crate::sync) fn selected(
     store: &Local,
     policy: &Policy,
     id: Uuid,
@@ -21,21 +24,13 @@ fn selected(
     index: usize,
     fixed: bool,
 ) -> Option<(Pin, Option<Pin>)> {
-    let scope = Scope {
-        dataset: policy.dataset(),
-        device: id,
-        sync_id: &c.sync_id.clone(),
-        native_project: &c.native_project.clone(),
-        threads: &[],
-    };
-    let (chosen, s) = restore::representation(store, &scope, &mut c, index, !fixed)?;
+    let (chosen, s, mask) =
+        restore::representation(store, (policy.dataset(), id), &mut c, index, !fixed)?;
     let pin = (c.versions[chosen].clone(), s);
-    if chosen == index {
-        return Some((pin, None));
-    }
-    // Keep the tip for members whose adjacent original cannot be reopened.
-    let (_, tip) = restore::representation(store, &scope, &mut c, index, false)?;
-    Some(((c.versions[index].clone(), tip), Some(pin)))
+    Some(match mask {
+        Some(tip) => ((c.versions[index].clone(), tip), Some(pin)),
+        None => (pin, None),
+    })
 }
 
 impl Candidates {
@@ -111,19 +106,46 @@ impl Candidates {
         Some(())
     }
 
+    fn complete(&self, count: usize) -> Option<(&BTreeMap<String, Versions>, bool)> {
+        let rows = self.projects.values().next()?;
+        if count < 2 || self.incomplete || self.projects.len() != 1 || rows.is_empty() {
+            return None;
+        }
+        let mut unanimous = true;
+        for variants in rows.values() {
+            (variants.values().map(Vec::len).sum::<usize>() == count).then_some(())?;
+            unanimous &= variants.len() == 1;
+        }
+        Some((rows, unanimous))
+    }
+    fn recheck(
+        &self,
+        store: &dyn ObjectStore,
+        pins: &[SourcePin],
+        thread: Option<&str>,
+    ) -> Option<()> {
+        let (rows, unanimous) = self.complete(pins.len())?;
+        match thread {
+            Some(id) => choice::Choice::resolve(store, id, rows.get(id)?, pins, None),
+            None => unanimous.then_some(()),
+        }
+    }
+    fn row(thread: &str, versions: Versions) -> Value {
+        let mut versions = versions.into_values().collect::<Vec<_>>();
+        versions.sort_by_key(|v| v[0].to_string());
+        let versions = versions
+            .into_iter()
+            .map(|locations| json!({"locations":locations}))
+            .collect::<Vec<_>>();
+        json!({"threadId":thread,"choiceRequired":versions.len()>1,"versions":versions})
+    }
     fn report(self) -> Value {
         let mut projects = vec![];
         for (id, threads) in self.projects {
-            let mut rows = vec![];
-            for (thread, versions) in threads {
-                let mut versions = versions.into_values().collect::<Vec<_>>();
-                versions.sort_by_key(|v| v[0].to_string());
-                let versions = versions
-                    .into_iter()
-                    .map(|locations| json!({"locations":locations}))
-                    .collect::<Vec<_>>();
-                rows.push(json!({"threadId":thread,"choiceRequired":versions.len()>1,"versions":versions}));
-            }
+            let rows = threads
+                .into_iter()
+                .map(|(id, v)| Self::row(&id, v))
+                .collect::<Vec<_>>();
             projects.push(json!({"projectId":id,"threads":rows}));
         }
         json!({"success":!self.incomplete,"data":{"preview":true,"complete":!self.incomplete,"projects":projects,"skipped":self.skipped,"snapshots":self.locations}})
@@ -154,6 +176,7 @@ pub fn preview(
     if repo.version != 1 || repo.object != key || store.get(&key).ok()? != bytes {
         return None;
     }
+    let own = policy.device();
     let ids = if let Some(s) = snapshot {
         Uuid::parse_str(s).ok()?;
         // A marker only locates a device. Verify its catalog prefix below.
@@ -167,8 +190,8 @@ pub fn preview(
                 Devices::from([id])
             }
             Err(Storage::Missing) => {
-                let mut allowed = policy.state.authorized().clone();
-                allowed.insert(policy.device());
+                let mut allowed = policy.access().authorized().clone();
+                allowed.insert(own);
                 allowed
             }
             _ => return None,
@@ -183,39 +206,21 @@ pub fn preview(
         let name = reference(policy.dataset(), id);
         let head = match store.read_ref(&name) {
             Ok(h) => h,
-            Err(Storage::Missing)
-                if snapshot.is_some() || (id == policy.device() && from.is_none()) =>
-            {
+            Err(Storage::Missing) if snapshot.is_some() || (id == own && from.is_none()) => {
                 continue
             }
             _ => return None,
         };
         let d = directory::preview(&store, policy.dataset(), id, &head).ok()?;
-        let batch = snapshot.and_then(|s| d.batches.iter().find(|b| b.id == s));
         let current = || store.read_ref(&name).ok().as_ref() == Some(&head);
-        for c in d.projects {
-            if !clean(&c.sync_id) {
-                return None;
-            }
+        for (c, index, partial) in d.select(snapshot) {
             if projects.is_some_and(|p| !p.contains(&c.sync_id.as_str())) {
                 continue;
             }
-            let index = if let Some(s) = snapshot {
-                let Some(i) = c.versions.iter().position(|v| {
-                    batch.map_or(v.snapshot == s, |b| {
-                        b.covered.get(&c.sync_id) == Some(&v.snapshot)
-                    })
-                }) else {
-                    continue;
-                };
-                plan.incomplete |= batch.is_some_and(|b| b.partial);
-                if matched.replace(id).is_some_and(|old| old != id) {
-                    return None;
-                }
-                i
-            } else {
-                c.versions.len().checked_sub(1)?
-            };
+            plan.incomplete |= partial;
+            if snapshot.is_some() && matched.replace(id).is_some_and(|old| old != id) {
+                return None;
+            }
             let pin = selected(&store, &policy, id, c, index, snapshot.is_some())?;
             plan.add(&store, (&pin.0, pin.1), &current)?;
         }
@@ -236,14 +241,15 @@ pub fn preview(
 // same complete set of members. Keep all heads, including non-representatives.
 #[derive(Clone)]
 pub(crate) struct Group {
-    pub(super) planning: bool,
+    pub(in crate::sync) planning: bool,
     pub(crate) parts: Vec<Self>,
     pub(crate) paused: Vec<String>,
     pub(crate) thread: Option<String>,
     pub(crate) choice: Option<choice::Choice>,
     policy: Policy,
     ids: Devices,
-    project: Option<String>,
+    project: String,
+    require_all: bool,
     pub(crate) version: VersionRef,
     pub(crate) pin: Value,
 }
@@ -256,7 +262,7 @@ impl Group {
     ) -> Option<std::result::Result<Option<Self>, Value>> {
         let policy = Policy::load(platform, dir)?;
         let store = platform.repository(policy.root()?, dir)?;
-        let ids = resolve(&policy, &store, None, false)?;
+        let ids = policy.access().participants(false);
         if ids.len() < 2 {
             return Some(Ok(None));
         }
@@ -272,18 +278,18 @@ impl Group {
         if matches < 2 {
             return Some(Ok(None));
         }
-        Some(Self::observe(&store, &policy, &ids, Some(project))?.map(Some))
+        Some(Self::observe(&store, &policy, &ids, project, false)?.map(Some))
     }
 
-    pub(crate) fn observe(
+    fn evidence(
         store: &Local,
         policy: &Policy,
         ids: &Devices,
-        project: Option<&str>,
-    ) -> Option<std::result::Result<Self, Value>> {
+        project: &str,
+        require_all: bool,
+    ) -> Option<(Candidates, Vec<SourcePin>, Value)> {
         let mut plan = Candidates::default();
         let mut heads = vec![];
-        let mut versions = vec![];
         let mut pins = vec![];
         let mut observed = vec![];
         for &id in ids {
@@ -298,35 +304,28 @@ impl Group {
                 head.version,
                 ObjectRef::seal(&store.get(&head.object).ok()?),
             ));
-            if !d.pending_moves.is_empty() {
+            if !d.moves_settled() || (require_all && d.projects.len() != 1) {
                 return None;
             }
-            let c = if let Some(p) = project {
-                let Some(c) = d.projects.iter().find(|c| c.sync_id == p) else {
-                    // Still recheck devices proven to have no selected project.
-                    heads.push((name, head));
-                    continue;
-                };
-                c
-            } else {
-                let [c] = d.projects.as_slice() else {
+            let Some(mut c) = d.projects.into_iter().find(|c| c.sync_id == project) else {
+                if require_all {
                     return None;
-                };
-                c
+                }
+                heads.push((name, head));
+                continue;
             };
-            let (v, s) = archived(store, policy, id, c)?;
-            if s.skipped != 0
-                || s.project.archived == Some(true)
+            let (v, s) = archived(store, policy, id, &c)?;
+            if !s.syncable_project()
                 || s.members().is_empty()
                 || s.members().iter().any(|m| m.info.archived == Some(true))
             {
                 return None;
             }
-            versions.push((v.clone(), c.versions.last()?.clone()));
-            pins.push((v, s));
-            plan.add(store, (pins.last()?, None), &|| {
+            let pin = (v, s);
+            plan.add(store, (&pin, None), &|| {
                 store.read_ref(&name).ok().as_ref() == Some(&head)
             })?;
+            pins.push((pin, c.versions.pop()?));
             heads.push((name, head));
         }
         if heads
@@ -335,6 +334,22 @@ impl Group {
         {
             return None;
         }
+        let versions = pins
+            .iter()
+            .map(|((v, _), tip)| (v, tip))
+            .collect::<Vec<_>>();
+        let pin = json!([policy.version, observed, versions, project]);
+        Some((plan, pins, pin))
+    }
+    pub(crate) fn observe(
+        store: &Local,
+        policy: &Policy,
+        ids: &Devices,
+        project: &str,
+        require_all: bool,
+    ) -> Option<std::result::Result<Self, Value>> {
+        let (mut plan, pins, pin) = Self::evidence(store, policy, ids, project, require_all)?;
+        let ((version, _), _) = pins.first()?;
         let mut group = Self {
             choice: None,
             planning: false,
@@ -343,50 +358,49 @@ impl Group {
             thread: None,
             policy: policy.clone(),
             ids: ids.clone(),
-            project: project.map(str::to_owned),
-            version: versions.first()?.0.clone(),
-            pin: json!([policy.version, observed, versions, pins.first()?.1.sync_id]),
+            project: project.to_owned(),
+            require_all,
+            version: version.clone(),
+            pin,
         };
-        let (sync, rows) = plan.projects.first_key_value()?;
-        let complete = versions.len() >= 2
-            && !plan.incomplete
-            && plan.projects.len() == 1
-            && !rows.is_empty()
-            && rows
-                .values()
-                .all(|v| v.values().map(Vec::len).sum::<usize>() == versions.len());
-        if complete && rows.values().all(|v| v.len() == 1) {
-            return Some(Ok(group));
-        }
         let mut parts = vec![];
         let mut paused = vec![];
-        if complete {
+        if let Some((rows, unanimous)) = plan.complete(pins.len()) {
+            if unanimous {
+                return Some(Ok(group));
+            }
             for (thread, variants) in rows {
                 let mut part = group.clone();
                 part.thread = Some(thread.clone());
-                if variants.len() > 1 {
-                    part.choice = choice::Choice::build(store, sync, thread, variants, &pins);
-                    if part.choice.is_none() {
-                        paused.push(thread.clone());
-                        continue;
-                    }
+                if choice::Choice::resolve(store, thread, variants, &pins, Some(&mut part))
+                    .is_some()
+                {
+                    parts.push(part);
+                } else {
+                    paused.push(thread.clone());
                 }
-                parts.push(part);
             }
         }
-        let one = rows.len() == 1;
-        let mut report = plan.report();
-        report["success"] = json!(false);
-        report["data"]["reason"] = json!("ambiguousSources");
+        let ambiguous = |plan: Candidates| {
+            let mut report = plan.report();
+            report["success"] = json!(false);
+            report["data"]["reason"] = json!("ambiguousSources");
+            report
+        };
         if parts.is_empty() {
-            return Some(Err(report));
+            return Some(Err(ambiguous(plan)));
         }
-        for part in &mut parts {
-            if let Some(c) = &mut part.choice {
-                c.report = report.clone();
-                c.report["data"]["projects"][0]["threads"]
-                    .as_array_mut()?
-                    .retain(|r| r["threadId"] == c.thread);
+        let mut rows = std::mem::take(plan.projects.first_entry()?.get_mut());
+        let one = rows.len() == 1;
+        if parts.iter().any(|p| p.choice.is_some()) {
+            let template = ambiguous(plan);
+            for part in &mut parts {
+                if let Some(c) = &mut part.choice {
+                    let thread = part.thread.as_deref()?;
+                    c.report = template.clone();
+                    c.report["data"]["projects"][0]["threads"] =
+                        Value::Array(vec![Candidates::row(thread, rows.remove(thread)?)]);
+                }
             }
         }
         if one {
@@ -397,12 +411,64 @@ impl Group {
         Some(Ok(group))
     }
 
-    pub(super) fn matches_sources(&self, selected: &Devices) -> bool {
+    pub(in crate::sync) fn matches_sources(&self, selected: &Devices) -> bool {
         self.ids == *selected
     }
     pub(crate) fn current(&self, platform: Platform, dir: &Path) -> Option<()> {
         let store = platform.repository(self.policy.root()?, dir)?;
-        let now = Self::observe(&store, &self.policy, &self.ids, self.project.as_deref())?.ok()?;
-        (now.pin == self.pin && self.policy.current(platform, dir)).then_some(())
+        let (plan, pins, pin) = Self::evidence(
+            &store,
+            &self.policy,
+            &self.ids,
+            &self.project,
+            self.require_all,
+        )?;
+        if pin != self.pin {
+            return None;
+        }
+        plan.recheck(&store, &pins, self.thread.as_deref())?;
+        self.policy.current(platform, dir).then_some(())
     }
+}
+
+#[test]
+fn an_unrelated_same_version_cannot_cover_a_failed_reopen() {
+    let store = crate::storage::Memory::default();
+    let mut plan = Candidates::default();
+    let rows = plan.projects.entry("p".into()).or_default();
+    let mut pins = vec![];
+    for n in [1u8, 2] {
+        let device = Uuid::from_u128(n.into());
+        let key = ObjectRef::seal(&[n]);
+        let v = VersionRef {
+            dataset: "d".into(),
+            device: device.to_string(),
+            snapshot: n.to_string(),
+            manifest: key.clone(),
+        };
+        let location = json!({"source":device,"snapshotId":v.snapshot});
+        for (thread, hash) in [("common", 0), ("conflict", n)] {
+            rows.entry(thread.into())
+                .or_default()
+                .entry([hash; 32])
+                .or_default()
+                .push(location.clone());
+        }
+        let s:Snapshot=serde_json::from_value(json!({
+            "dataset":"d","origin":{"deviceId":device,"deviceName":"test"},"sync_id":"p",
+            "native_project":"native","snapshot":v.snapshot,"project":{"roots":["root"]},"skipped":0,
+            "members":(["common","conflict"].map(|id|json!({"thread":id,"business":vec![n;32],"info":{},"receipt":key,"content":key,"masked":0})))
+        })).unwrap();
+        pins.push(((v.clone(), s), v));
+    }
+    // Simulate a complete first pass followed by unavailable original objects.
+    assert!(plan.complete(2).is_some());
+    assert!(plan.recheck(&store, &pins, Some("common")).is_some());
+    for focus in [Some("conflict"), Some("missing"), None] {
+        assert!(plan.recheck(&store, &pins, focus).is_none());
+    }
+    plan.projects.get_mut("p").unwrap().remove("conflict");
+    assert!(plan.recheck(&store, &pins, None).is_some());
+    plan.incomplete = true;
+    assert!(plan.recheck(&store, &pins, Some("common")).is_none());
 }

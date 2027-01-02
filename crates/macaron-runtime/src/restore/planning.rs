@@ -304,12 +304,12 @@ impl Restore<'_> {
         &self,
         platform: Platform,
         dir: &Path,
-        check: &sources::Check,
+        check: &dyn ReceiveGuard,
     ) -> Option<Plan> {
-        let old = check.moved_from.as_ref()?;
+        let old = check.moved_from()?;
         check.before_receive(platform, dir, self.replica.thread)?;
         let mut p = self.plan(platform, dir, false)?;
-        let b = &check.binding;
+        let (b, pin) = check.destination();
         if p.binding != *old
             || old["setup"] != b["setup"]
             || old["project"]["nativeProject"] == b["project"]["nativeProject"]
@@ -322,7 +322,7 @@ impl Restore<'_> {
         }
         p.project = b["project"]["nativeProject"].as_str()?.into();
         p.binding = b.clone();
-        p.identity = digest(json!(["move-v1", p.identity, b, check.pin]));
+        p.identity = digest(json!(["move-v1", p.identity, b, pin]));
         p.pin[0] = json!(p.identity);
         p.preview["targetProject"] = json!(p.project);
         p.preview["runtimeWorkspaceRoots"] = b["project"]["roots"].clone();

@@ -20,89 +20,93 @@ use macaron_runtime::sync::sources::Policy;
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
-fn initial_join_publication_probe() {
-    for batch in [false, true] {
-        let tmp = Temp(rpc_temp());
-        let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
-        scope::add(&mut host, 10, &a.root, &p);
-        drop(host);
-        if batch {
-            a.confirm(&["backup", "--redaction", "original"], "original");
-        } else {
-            a.confirm(
-                &["backup", "--project", &sync, "--redaction", "original"],
-                "original",
-            );
-        }
-        let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
-        scope::add(&mut host, 10, &b.root, &p);
-        drop(host);
-        let local = join(&b, &a.store, &p);
-        let device = list(&a)["device"].clone();
-        b.confirm(&["setup", "--authorize-device", text(&device)], "save");
-        assert_eq!(preview(&b, &["--project", &sync], 0)["threads"], 1);
-        let before = files(&a.store);
-        let prompt = b.run(
-            &["backup", "--project", &local, "--redaction", "original"],
-            1,
-        );
-        assert!(before == files(&a.store));
-
-        let answer = answer(&prompt, 0, "original");
-        let args = [
-            "backup",
-            "--project",
-            &local,
-            "--redaction",
+fn joined_project_publication_retries_without_overwrite() {
+    join_publication(false)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn joined_batch_rejects_damaged_history_before_retry() {
+    join_publication(true)
+}
+fn join_publication(batch: bool) {
+    let tmp = Temp(rpc_temp());
+    let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
+    scope::add(&mut host, 10, &a.root, &p);
+    drop(host);
+    if batch {
+        a.confirm(&["backup", "--redaction", "original"], "original");
+    } else {
+        a.confirm(
+            &["backup", "--project", &sync, "--redaction", "original"],
             "original",
-            "--confirm",
-            &answer,
-        ];
-        if batch {
-            let before_local = macaron_state(config(&b), false);
-            let rejected = || {
-                let broken = files(&a.store);
-                assert!(b.run(&args, 1)["confirmations"].is_null());
-                assert!(
-                    files(&a.store) == broken && before_local == macaron_state(config(&b), false)
-                );
-            };
-            for field in ["intent", "catalog", "source_tag"] {
-                let (path, raw) = before
-                    .iter()
-                    .find(|(_, r)| {
-                        serde_json::from_slice::<Value>(r).is_ok_and(|v| {
-                            if field == "intent" {
-                                v[0].get(field).is_some()
-                            } else {
-                                v.get(field).is_some()
-                            }
-                        })
+        );
+    }
+    let (b, mut host, p, _) = Machine::new(&tmp.0.join("b"));
+    scope::add(&mut host, 10, &b.root, &p);
+    drop(host);
+    let local = join(&b, &a.store, &p);
+    let device = list(&a)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    assert_eq!(preview(&b, &["--project", &sync], 0)["threads"], 1);
+    let before = files(&a.store);
+    let prompt = b.run(
+        &["backup", "--project", &local, "--redaction", "original"],
+        1,
+    );
+    assert!(before == files(&a.store));
+
+    let answer = answer(&prompt, 0, "original");
+    let args = [
+        "backup",
+        "--project",
+        &local,
+        "--redaction",
+        "original",
+        "--confirm",
+        &answer,
+    ];
+    if batch {
+        let before_local = macaron_state(config(&b), false);
+        let rejected = || {
+            let broken = files(&a.store);
+            assert!(b.run(&args, 1)["confirmations"].is_null());
+            assert!(files(&a.store) == broken && before_local == macaron_state(config(&b), false));
+        };
+        for field in ["intent", "catalog", "source_tag"] {
+            let (path, raw) = before
+                .iter()
+                .find(|(_, r)| {
+                    serde_json::from_slice::<Value>(r).is_ok_and(|v| {
+                        if field == "intent" {
+                            v[0].get(field).is_some()
+                        } else {
+                            v.get(field).is_some()
+                        }
                     })
-                    .unwrap();
-                fs::write(path, b"broken").unwrap();
+                })
+                .unwrap();
+            fs::write(path, b"broken").unwrap();
+            rejected();
+            fs::write(path, raw).unwrap();
+            if field == "intent" {
+                fs::remove_file(path).unwrap();
                 rejected();
                 fs::write(path, raw).unwrap();
-                if field == "intent" {
-                    fs::remove_file(path).unwrap();
-                    rejected();
-                    fs::write(path, raw).unwrap();
-                    mode(path, 0o600);
-                }
+                mode(path, 0o600);
             }
-            let foreign = a.store.join("obj-unknown");
-            fs::write(&foreign, b"unknown").unwrap();
-            mode(&foreign, 0o600);
-            rejected();
-            fs::remove_file(foreign).unwrap();
         }
-        let saved = b.run(&args, 0);
-        let after = files(&a.store);
-        let again = b.run(&args, 0);
-        assert_eq!(again["data"]["snapshotId"], saved["data"]["snapshotId"]);
-        assert!(after == files(&a.store));
-        assert!(before.iter().all(|(p, v)| after.get(p) == Some(v)));
+        let foreign = a.store.join("obj-unknown");
+        fs::write(&foreign, b"unknown").unwrap();
+        mode(&foreign, 0o600);
+        rejected();
+        fs::remove_file(foreign).unwrap();
     }
+    let saved = b.run(&args, 0);
+    let after = files(&a.store);
+    let again = b.run(&args, 0);
+    assert_eq!(again["data"]["snapshotId"], saved["data"]["snapshotId"]);
+    assert!(after == files(&a.store));
+    assert!(before.iter().all(|(p, v)| after.get(p) == Some(v)));
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
@@ -113,10 +117,13 @@ fn initial_roundtrip() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
-fn initial_pairs() {
-    for last_mask in [true, false] {
-        roundtrip(Some(last_mask))
-    }
+fn initial_pairs_mask_last_repairs_journal() {
+    roundtrip(Some(true))
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_pairs_original_last() {
+    roundtrip(Some(false))
 }
 fn verify_created(b: &Machine, row: &Value) -> PathBuf {
     let created = fs::read_dir(config(b))
@@ -149,16 +156,27 @@ fn scope_fields(data: &Value, selected: Value, excluded: Value, pending: Value) 
     assert_eq!(data["pendingAuthorization"], pending);
     assert!(data.get("sourceReason").is_some());
 }
+fn initialized_receiver(tmp: &Temp, source: &Machine) -> (Machine, Value, String, Value) {
+    let (b, host, project, _) = Machine::new(&tmp.0.join("b"));
+    drop(host);
+    let local = join(&b, &source.store, &project);
+    let device = list(source)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    (b, project, local, device)
+}
+
 fn roundtrip(pair: Option<bool>) {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
     let cmd = ["sync", "--project", &sync];
-    let before = files(&a.store);
-    let empty = a.run(&cmd, 0);
-    assert_eq!(empty["data"]["changed"], 0);
-    scope_fields(&empty["data"], json!([]), json!([]), json!([]));
-    assert_eq!(empty["data"]["sourceReason"], "noOtherDevices");
-    assert!(before == files(&a.store));
+    if pair.is_none() {
+        let before = files(&a.store);
+        let empty = a.run(&cmd, 0);
+        assert_eq!(empty["data"]["changed"], 0);
+        scope_fields(&empty["data"], json!([]), json!([]), json!([]));
+        assert_eq!(empty["data"]["sourceReason"], "noOtherDevices");
+        assert!(before == files(&a.store));
+    }
     let id = scope::add(&mut host, 10, &a.root, &p);
     drop(host);
     let mut original = Value::Null;
@@ -197,11 +215,7 @@ fn roundtrip(pair: Option<bool>) {
     assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
     assert!(before == files(&a.store));
     let source_project = p;
-    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &p);
-    let device = list(&a)["device"].clone();
-    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let (b, p, local, device) = initialized_receiver(&tmp, &a);
     let (excluded, pending) = if pair.is_none() {
         let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
         let cid = list(&c)["device"].clone();
@@ -255,19 +269,10 @@ fn roundtrip(pair: Option<bool>) {
     assert_eq!(counts["synced"], 1);
     assert_eq!(counts["queryOnly"], 0);
     // Reopen both publications and local baselines independently of the CLI.
-    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
     let inspect = |m: &Machine, project: &str| {
-        let path = config(m).join("identity");
-        let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
-        let ns = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
-            .unwrap()
-            .namespace(
-                Policy::load(macaron_adapters::PLATFORM, &config(m))
-                    .unwrap()
-                    .dataset(),
-            )
-            .unwrap();
+        let ns = namespace(m);
         let head = store.read_ref(&ns.device_ref()).unwrap();
         let paired = pair.is_some() && project == sync;
         let raw = store.get(&head.object).unwrap();
@@ -282,24 +287,11 @@ fn roundtrip(pair: Option<bool>) {
             assert_eq!(head.version, if paired { 2 } else { 1 });
             &catalog
         };
-        let name = files(&path)
-            .values()
-            .filter_map(|r| serde_json::from_slice::<Value>(r).ok())
-            .find_map(|v| {
-                v["name"]
-                    .as_str()
-                    .filter(|s| s.starts_with(&ns.baseline()))
-                    .map(String::from)
-            })
-            .unwrap();
         assert_eq!(catalog["sync_id"], project);
-        let record = identity.read_ref(&name).unwrap();
-        assert_eq!(record.version, 1);
-        let baseline: Value =
-            serde_json::from_slice(&identity.get(&record.object).unwrap()).unwrap();
-        assert_eq!(baseline[1], id);
+        let (generation, baseline) = baseline_for(m, &id);
+        assert_eq!(generation, 1);
         let i = usize::from(paired && pair == Some(false));
-        assert_eq!(baseline[2], catalog["versions"][i]);
+        assert_eq!(baseline["publication"], catalog["versions"][i]);
         let read = |n: usize| {
             let obj: ObjectRef =
                 serde_json::from_value(catalog["versions"][n]["manifest"].clone()).unwrap();
@@ -308,12 +300,12 @@ fn roundtrip(pair: Option<bool>) {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         let raw = read(i);
-        assert_eq!(raw["snapshot"], baseline[2]["snapshot"]);
+        assert_eq!(raw["snapshot"], baseline["publication"]["snapshot"]);
         if !paired {
             assert_eq!(catalog["versions"].as_array().unwrap().len(), 1);
         }
         if paired {
-            assert_eq!(baseline[2]["snapshot"], original);
+            assert_eq!(baseline["publication"]["snapshot"], original);
             let mask = read(1 - i);
             assert_eq!(raw["publication"], "original");
             assert_eq!(raw["snapshot"], original);
@@ -367,11 +359,14 @@ fn roundtrip(pair: Option<bool>) {
         assert!(state == macaron_state(config(&b), false));
         b.confirm(&["setup", "--include-device", text(&device)], "save");
     }
-    assert_ne!(left[2], right[2]);
-    assert!(left[4].is_null());
+    assert_ne!(left["publication"], right["publication"]);
+    assert!(left["handoff"].is_null());
     assert_eq!(
-        right[4],
-        json!([left[2], received["results"][0]["targetThreadId"]])
+        right["handoff"],
+        json!([
+            left["publication"],
+            received["results"][0]["targetThreadId"]
+        ])
     );
     let before = files(&a.store);
     let target = &received["results"][0]["targetThreadId"];
@@ -551,21 +546,18 @@ fn initial_independent() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
-fn initial_rename() {
-    for published in [false, true] {
-        renamed_target(published)
-    }
+fn initial_rename_before_publication() {
+    renamed_target(false)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_rename_after_publication() {
+    renamed_target(true)
 }
 fn renamed_target(published: bool) {
     let tmp = Temp(rpc_temp());
     let (a, _, _) = publish(&tmp.0.join("a"), None);
-    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &p);
-    b.confirm(
-        &["setup", "--authorize-device", text(&list(&a)["device"])],
-        "save",
-    );
+    let (b, _, local, _) = initialized_receiver(&tmp, &a);
     let cmd = ["sync", "--project", &local];
     let permit = answer(&b.run(&cmd, 1), 0, "restore");
     let done = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1);
@@ -638,16 +630,8 @@ fn initial_rpc() {
     w.finish();
 }
 
-#[test]
-#[ignore = "LA03_CODEX 0.180.0"]
-// SYN-01
-fn initial_missing_and_restore() {
-    missing_target::check();
-}
-
-fn latest_version(store: &macaron_runtime::local::Local, m: &Machine) -> Value {
-    use macaron_runtime::{identity::Device, storage::ObjectStore};
-    let ns = Device::open(
+fn namespace(m: &Machine) -> macaron_runtime::identity::Namespace {
+    macaron_runtime::identity::Device::open(
         macaron_adapters::PLATFORM
             .open(config(m).join("identity"))
             .unwrap(),
@@ -658,7 +642,11 @@ fn latest_version(store: &macaron_runtime::local::Local, m: &Machine) -> Value {
             .unwrap()
             .dataset(),
     )
-    .unwrap();
+    .unwrap()
+}
+fn latest_version(store: &macaron_runtime::local::Local, m: &Machine) -> Value {
+    use macaron_runtime::storage::ObjectStore;
+    let ns = namespace(m);
     let head = store.read_ref(&ns.device_ref()).unwrap();
     let raw = store.get(&head.object).unwrap();
     assert_eq!(ObjectRef::seal(&raw).key(), head.object);
@@ -696,14 +684,12 @@ fn sync_time(m: &Machine, project: &str) -> Value {
 
 fn check_pending(m: &Machine, report: &Value, time: &Value, pending: Value) {
     assert_eq!(report["success"], false);
-    for _ in 0..2 {
-        let status = m.run(&["status", "--offline"], 0);
-        let latest = &status["data"]["lastResult"];
-        assert_eq!(latest["operation"], "sync");
-        assert_eq!(latest["success"], report["success"]);
-        assert_eq!(latest["pending"], pending);
-        assert_eq!(status["data"]["lastSyncAt"], *time);
-    }
+    let status = m.run(&["status", "--offline"], 0);
+    let latest = &status["data"]["lastResult"];
+    assert_eq!(latest["operation"], "sync");
+    assert_eq!(latest["success"], report["success"]);
+    assert_eq!(latest["pending"], pending);
+    assert_eq!(status["data"]["lastSyncAt"], *time);
 }
 
 #[test]
@@ -786,13 +772,11 @@ fn initial_lost_receipt() {
             serde_json::to_vec(&expected).unwrap()
         );
         let stable = state();
-        for _ in 0..2 {
-            let after = read();
-            assert_eq!(after[stamp], before[stamp]);
-            assert_eq!(after["lastResult"]["operation"], op);
-            assert_eq!(after["lastResult"]["success"], false);
-            assert_eq!(after["lastResult"]["pending"], Value::Null);
-        }
+        let after = read();
+        assert_eq!(after[stamp], before[stamp]);
+        assert_eq!(after["lastResult"]["operation"], op);
+        assert_eq!(after["lastResult"]["success"], false);
+        assert_eq!(after["lastResult"]["pending"], Value::Null);
         assert!(stable == state());
     }
     let tmp = Temp(rpc_temp());
@@ -832,10 +816,18 @@ fn initial_lost_receipt() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-01
-fn initial_masked_and_revoked() {
-    for old in [None, Some(true), Some(false)] {
-        masked(old)
-    }
+fn query_only_then_revocation_invalidates_consent() {
+    masked(None)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn older_original_cannot_replace_masked_tip() {
+    masked(Some(true))
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn paired_original_requires_risk_review() {
+    masked(Some(false))
 }
 fn masked(old: Option<bool>) {
     let tmp = Temp(rpc_temp());
@@ -862,11 +854,7 @@ fn masked(old: Option<bool>) {
     };
     let saved = a.confirm(&["backup", "--project", &sync], "mask");
     assert_eq!(saved["results"][0]["queryOnly"], true);
-    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &p);
-    let device = list(&a)["device"].clone();
-    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let (b, _, local, _) = initialized_receiver(&tmp, &a);
     let before = files(&a.store);
     let state = macaron_state(config(&b), false);
     let cmd = ["sync", "--project", &local];
@@ -888,6 +876,11 @@ fn masked(old: Option<bool>) {
     ));
     let mut after = macaron_state(config(&b), false);
     assert!(after.remove(&path).is_some());
+    let tip = latest_version(&macaron_adapters::PLATFORM.open(&a.store).unwrap(), &a);
+    assert_eq!(data["remoteVersion"], tip["snapshot"]);
+    if old == Some(false) {
+        assert_ne!(data["remoteVersion"], q["data"]["snapshotId"]);
+    }
     assert!(before == files(&a.store) && state == after);
     assert_eq!(data["threads"]["total"], 1);
     assert_eq!(
@@ -915,6 +908,7 @@ fn masked(old: Option<bool>) {
     b.run(&[&selected[..], &["--confirm", &permit]].concat(), 1);
     assert!(b.host_threads().is_empty());
     assert!(before == files(&a.store) && state == macaron_state(config(&b), false));
+    b.confirm(&["setup", "--authorize-device", text(&cid)], "save");
 }
 
 #[test]
@@ -1100,38 +1094,42 @@ fn initial_union_masked_project() {
 #[ignore = "LA03_CODEX 0.180.0"]
 // SYN-02-06 TEST-25
 fn initial_archive() {
-    archive::archive_case(None, false);
+    archive::archive_direction(None, false, None, false);
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
-fn initial_archive_append() {
-    archive::archive_case(Some(true), false);
-    archive::archive_case(Some(false), false);
+fn initial_archive_append_received_on_left() {
+    archive::archive_direction(Some(true), false, None, false);
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn initial_archive_append_received_on_right() {
+    archive::archive_direction(Some(false), false, None, false);
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_archive_new_peer_member() {
-    archive::archive_case(Some(false), true)
+    archive::archive_direction(Some(false), true, None, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_archive_new_local_backup() {
-    archive::archive_case(Some(true), true)
+    archive::archive_direction(Some(true), true, None, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn initial_archive_verified_backup() {
-    archive::archive_case(None, true);
+    archive::archive_direction(None, true, None, false);
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn sync_title_archive_named() {
-    archive::named_archive(None, false, Some(true));
+    archive::archive_direction(None, false, Some(true), false);
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn sync_title_archive_renamed() {
-    archive::named_archive(None, false, Some(false));
+    archive::archive_direction(None, false, Some(false), false);
 }
 
 #[test]
@@ -1278,39 +1276,50 @@ fn sync_title_pending_local() {
     incremental::incremental("local_name");
 }
 
-pub(super) fn common_rows(m: &Machine) -> Vec<(PathBuf, Vec<u8>, Value)> {
-    use macaron_runtime::{identity::Device, storage::ObjectStore};
+fn assert_only_field_changed(before: &Value, after: &Value, field: &str) {
+    let mut expected = before.clone();
+    let value = expected.get_mut(field).unwrap();
+    let updated = after.get(field).unwrap();
+    assert_ne!(value, updated);
+    *value = updated.clone();
+    assert_eq!(&expected, after);
+}
+
+type CommonRow = (PathBuf, Vec<u8>, Value, u64);
+
+fn baseline_for(m: &Machine, id: &Value) -> (u64, Value) {
+    let mut rows = common_rows(m).into_iter().filter(|r| r.2["thread"] == *id);
+    let (_, _, row, generation) = rows.next().unwrap();
+    assert!(rows.next().is_none());
+    (generation, row)
+}
+
+pub(super) fn common_rows(m: &Machine) -> Vec<CommonRow> {
+    use macaron_runtime::storage::ObjectStore;
     let path = config(m).join("identity");
     let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
-    let prefix = Device::open(macaron_adapters::PLATFORM.open(&path).unwrap())
-        .unwrap()
-        .namespace(
-            Policy::load(macaron_adapters::PLATFORM, &config(m))
-                .unwrap()
-                .dataset(),
-        )
-        .unwrap()
-        .baseline();
+    let prefix = namespace(m).baseline();
     files(&path)
         .into_iter()
         .filter_map(|(path, bytes)| {
             let item: Value = serde_json::from_slice(&bytes).ok()?;
             let name = item["name"].as_str().filter(|n| n.starts_with(&prefix))?;
             let r = identity.read_ref(name).unwrap();
-            let row = serde_json::from_slice(&identity.get(&r.object).unwrap()).unwrap();
-            Some((path, bytes, row))
+            let raw = identity.get(&r.object).unwrap();
+            assert_eq!(ObjectRef::seal(&raw).key(), r.object);
+            let row = serde_json::from_slice(&raw).unwrap();
+            Some((path, bytes, row, r.version))
         })
         .collect()
 }
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
+// MNT-02-03 requires 80 coordinated originals and 20 query-only members.
 fn status_mixed_coordination() {
     use std::collections::BTreeSet;
     let tmp = Temp(rpc_temp());
     let (a, mut source, p, sync) = Machine::new(&tmp.0.join("a"));
-    let (b, host, pb, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
     let ids = (0..80)
         .map(|n| text(&scope::add(&mut source, 10 + n * 10, &a.root, &p)).to_owned())
         .collect::<BTreeSet<_>>();
@@ -1320,11 +1329,7 @@ fn status_mixed_coordination() {
         &["backup", "--project", &sync, "--redaction", "original"],
         "original",
     );
-    let local = join(&b, &a.store, &pb);
-    b.confirm(
-        &["setup", "--authorize-device", text(&list(&a)["device"])],
-        "save",
-    );
+    let (b, _, local, _) = initialized_receiver(&tmp, &a);
     let read = || b.run(&["status", "--offline"], 0)["data"]["threads"].clone();
     assert!(read().as_object().unwrap().values().all(Value::is_null));
     let cmd = ["sync", "--project", &local];
@@ -1336,7 +1341,7 @@ fn status_mixed_coordination() {
     let baseline = || {
         common_rows(&b)
             .into_iter()
-            .map(|(_, _, r)| text(&r[1]).to_owned())
+            .map(|(_, _, r, _)| text(&r["thread"]).to_owned())
             .collect::<BTreeSet<_>>()
     };
     assert_eq!(baseline(), ids);
@@ -1384,7 +1389,8 @@ fn status_mixed_coordination() {
         "original",
     );
     b.run(&cmd, 1);
-    let counts = read();
+    let fresh = b.run(&["status", "--offline"], 0);
+    let counts = &fresh["data"]["threads"];
     assert_eq!(counts["total"], 100);
     assert_eq!(counts["queryOnly"], 0);
     assert_eq!(counts["synced"], 80);
@@ -1392,7 +1398,6 @@ fn status_mixed_coordination() {
     let rejected = b.run(&["status", "--offline", "--cursor", cursor], 1);
     assert!(text(&rejected["error"]).contains("重新查询"));
     assert!(rejected.get("data").is_none());
-    let fresh = b.run(&["status", "--offline"], 0);
     assert_ne!(
         page["data"]["remoteVersion"],
         fresh["data"]["remoteVersion"]

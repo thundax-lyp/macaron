@@ -21,13 +21,7 @@ fn read_title_thread(m: &Machine, id: &Value) -> Value {
     t["thread"].clone()
 }
 
-fn check_title_race(
-    dst: &Machine,
-    did: &Value,
-    sync: &str,
-    rows: &[(PathBuf, Vec<u8>, Value)],
-    before: &Value,
-) {
+fn check_title_race(dst: &Machine, did: &Value, sync: &str, rows: &[CommonRow], before: &Value) {
     use macaron_adapters::provider::{Client, StdioServer, Transport};
     use std::io;
     struct Reject(StdioServer);
@@ -52,28 +46,33 @@ fn check_title_race(
         }
     }
     for race in [false, true] {
-        let result = macaron_runtime::sync::Sync {
-            log: macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
-            connection: None,
+        let request = macaron_runtime::sync::relationship::Request {
             home: &dst.home,
             source: &dst.host,
             project: Some(sync),
-            from: None,
+            second: None,
             recover_thread: None,
+            from: None,
             channel: "cli",
             binding: None,
-        }
-        .execute(macaron_adapters::PLATFORM, &[], |write| {
-            if write && race {
-                rename_title(dst, did, "RACE");
-            }
-            let server = Reject(StdioServer::spawn(&dst.program, &dst.host).ok()?);
-            if write {
-                Client::connect_restore(server).ok()
-            } else {
-                Client::connect_capture(server).ok()
-            }
-        })
+        };
+        let result = macaron_runtime::sync::Sync::execute(
+            request.open(macaron_adapters::PLATFORM).unwrap(),
+            macaron_runtime::journal::Journal(&macaron_adapters::journal::Disk),
+            None,
+            &[],
+            |write| {
+                if write && race {
+                    rename_title(dst, did, "RACE");
+                }
+                let server = Reject(StdioServer::spawn(&dst.program, &dst.host).ok()?);
+                if write {
+                    Client::connect_restore(server).ok()
+                } else {
+                    Client::connect_capture(server).ok()
+                }
+            },
+        )
         .unwrap();
         assert_eq!(
             result["data"]["reason"],
@@ -336,13 +335,13 @@ pub(super) fn incremental(case: &str) {
         let y = sibling.as_ref().unwrap();
         let y_target = common_rows(&b)
             .into_iter()
-            .find(|r| r.2[1] == *y)
+            .find(|r| r.2["thread"] == *y)
             .unwrap()
-            .2[4][1]
+            .2["handoff"][1]
             .clone();
-        let (path, old, _) = common_rows(&a)
+        let (path, old, ..) = common_rows(&a)
             .into_iter()
-            .find(|r| r.2[1] == first)
+            .find(|r| r.2["thread"] == first)
             .unwrap();
         append(&a, &ap, &first, "A_MORE");
         publish_sync(&a, &ac);
@@ -428,8 +427,8 @@ pub(super) fn incremental(case: &str) {
         assert_eq!(outcome["data"]["reason"], "titleVerified");
         assert_eq!(outcome["data"]["titleBaselineAdvanced"], true);
         let saved = common_rows(dst);
-        assert!(saved[0].2.as_array().unwrap()[..8] == rows[0].2.as_array().unwrap()[..8]);
-        assert_ne!(saved[0].2[8], rows[0].2[8]);
+        assert_only_field_changed(&rows[0].2, &saved[0].2, "title");
+        assert_ne!(saved[0].2["title"], rows[0].2["title"]);
         let after = read_title_thread(dst, did);
         assert_eq!(after["name"], "NEW_TITLE");
         assert!(after["turns"] == before["turns"]);
@@ -442,7 +441,10 @@ pub(super) fn incremental(case: &str) {
         }
         if window {
             src.run(sc, 0);
-            assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
+            assert_eq!(
+                common_rows(src)[0].2["title"],
+                common_rows(dst)[0].2["title"]
+            );
             append(dst, project, did, "TITLE_MORE");
             publish_sync(dst, dc);
         }
@@ -452,7 +454,7 @@ pub(super) fn incremental(case: &str) {
             vec!["SCOPE_TEST"]
         };
         assert!(inspect(dst, project, sync, &expected).starts_with(&prefix));
-        assert_ne!(common_rows(dst)[0].2[8], rows[0].2[8]);
+        assert_ne!(common_rows(dst)[0].2["title"], rows[0].2["title"]);
         if more {
             let successor = receive(src, sc);
             let start = common_rows(src);
@@ -463,13 +465,11 @@ pub(super) fn incremental(case: &str) {
                 let active = read_title_thread(src, sid);
                 let peer = read_title_thread(dst, did);
                 let pending = common_rows(src);
-                let proof = &pending[0].2[9];
-                assert_eq!(proof[0], common_rows(dst)[0].2[2]);
-                assert_eq!(proof[1], successor);
-                assert_eq!(proof[2], start[0].2[8][0]);
-                assert!(
-                    pending[0].2.as_array().unwrap()[..9] == start[0].2.as_array().unwrap()[..9]
-                );
+                let proof = &pending[0].2["receipt"];
+                assert_eq!(proof["source"], common_rows(dst)[0].2["publication"]);
+                assert_eq!(proof["target"], successor);
+                assert_eq!(proof["key"], start[0].2["title"]["key"]);
+                assert_only_field_changed(&start[0].2, &pending[0].2, "receipt");
                 let snapshot = targets();
                 rename_title(src, sid, "SECOND_TITLE");
                 if reverse {
@@ -504,31 +504,37 @@ pub(super) fn incremental(case: &str) {
                             && peer["turns"] == remote["turns"]
                     );
                     assert!(snapshot == targets());
-                    assert_eq!(common_rows(src)[0].2[8], start[0].2[8]);
+                    assert_eq!(common_rows(src)[0].2["title"], start[0].2["title"]);
                 }
                 if reverse {
                     assert!(pending == common_rows(src));
                     return;
                 }
                 let changed = common_rows(src);
-                assert_eq!(changed[0].2[9][0], proof[0]);
-                assert_eq!(changed[0].2[9][1], proof[1]);
-                assert_ne!(changed[0].2[9][2], proof[2]);
+                assert_eq!(changed[0].2["receipt"]["source"], proof["source"]);
+                assert_eq!(changed[0].2["receipt"]["target"], proof["target"]);
+                assert_ne!(changed[0].2["receipt"]["key"], proof["key"]);
             }
             publish_sync(src, sc);
             retry(src, sc);
             if window {
                 let saved = common_rows(src);
-                assert!(saved[0].2.get(9).is_none());
-                assert_eq!(saved[0].2[4][1], successor);
-                assert_eq!(saved[0].2[8][0], start[0].2[8][0]);
+                assert_eq!(saved[0].2.get("receipt"), Some(&Value::Null));
+                assert_eq!(saved[0].2["handoff"][1], successor);
+                assert_eq!(saved[0].2["title"]["key"], start[0].2["title"]["key"]);
                 assert_eq!(read_title_thread(src, &successor)["name"], "SECOND_TITLE");
                 assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleVerified");
                 assert_eq!(read_title_thread(dst, did)["name"], "SECOND_TITLE");
                 publish_sync(dst, dc);
                 src.run(sc, 0);
-                assert_eq!(common_rows(src)[0].2[8], common_rows(dst)[0].2[8]);
-                assert_ne!(common_rows(src)[0].2[8][0], start[0].2[8][0]);
+                assert_eq!(
+                    common_rows(src)[0].2["title"],
+                    common_rows(dst)[0].2["title"]
+                );
+                assert_ne!(
+                    common_rows(src)[0].2["title"]["key"],
+                    start[0].2["title"]["key"]
+                );
                 retry(src, sc);
                 assert!(inspect(dst, project, sync, &expected).starts_with(&prefix));
             }
@@ -553,7 +559,13 @@ pub(super) fn incremental(case: &str) {
             assert_eq!(rows.len(), 2);
             rows
         };
-        let record = |m: &Machine| refs(m).into_iter().find(|x| x.2[1] == first).unwrap().2;
+        let record = |m: &Machine| {
+            refs(m)
+                .into_iter()
+                .find(|x| x.2["thread"] == first)
+                .unwrap()
+                .2
+        };
         let recover = |m: &Machine, cmd: &[&str]| {
             let old = refs(m);
             publish_sync(m, cmd);
@@ -566,12 +578,12 @@ pub(super) fn incremental(case: &str) {
                 }
             };
             let before = state();
-            for (path, bytes, row) in &old {
+            for (path, bytes, row, _) in &old {
                 fs::write(path, bytes).unwrap();
                 let r = repair();
                 assert_eq!(r["data"]["commonVersions"].as_array().unwrap().len(), 1);
                 assert!(refs(m) == new);
-                if cmd == ac && row[1] == first {
+                if cmd == ac && row["thread"] == first {
                     let y = sibling.as_ref().unwrap();
                     let args = json!({"threadId":y});
                     rpc(&mut a.start(), 60, "thread/archive", args.clone());
@@ -582,7 +594,7 @@ pub(super) fn incremental(case: &str) {
                     rpc(&mut a.start(), 61, "thread/unarchive", args);
                 }
             }
-            for (path, bytes, _) in old {
+            for (path, bytes, ..) in old {
                 assert!(fs::read(&path).unwrap() != bytes);
                 fs::write(path, bytes).unwrap();
             }
@@ -592,7 +604,7 @@ pub(super) fn incremental(case: &str) {
         };
         append(&a, &ap, &first, "A_MORE");
         recover(&a, &ac);
-        let a2 = record(&a)[2].clone();
+        let a2 = record(&a)["publication"].clone();
         let two = inspect(&a, &ap, &left, &["SCOPE_TEST", "A_MORE"]);
         assert!(two.starts_with(&prefix));
         let b2 = receive(&b, &bc);
@@ -606,8 +618,8 @@ pub(super) fn incremental(case: &str) {
             receive_id(&b, &bc, other);
             let ids = b.host_threads();
             publish_sync(&b, &bc);
-            assert_eq!(record(&b)[4], json!([a2, b2]));
-            assert_eq!(record(&b)[7], 2);
+            assert_eq!(record(&b)["handoff"], json!([a2, b2]));
+            assert_eq!(record(&b)["offset"], 2);
             let expected = ["SCOPE_TEST", "A_MORE", "B_ONE"];
             let full = inspect(&b, &bp, &right, &expected);
             assert!(full.starts_with(&two) && ids == b.host_threads());
@@ -626,14 +638,17 @@ pub(super) fn incremental(case: &str) {
         assert!(full.starts_with(&two));
         let ids = b.host_threads();
         recover(&b, &bc);
-        assert_eq!(record(&b)[4], json!([a2, b2]));
+        assert_eq!(record(&b)["handoff"], json!([a2, b2]));
         assert!(
             ids == b.host_threads() && inspect(&b, &bp, &right, &["SCOPE_TEST", "A_MORE"]) == two
         );
         let b3 = receive(&b, &bc);
         assert_ne!(b3, b2);
         publish_sync(&b, &bc);
-        assert_eq!(record(&b)[4], json!([record(&a)[2], b3]));
+        assert_eq!(
+            record(&b)["handoff"],
+            json!([record(&a)["publication"], b3])
+        );
         let ids = targets();
         retry(&a, &ac);
         retry(&b, &bc);
@@ -641,7 +656,7 @@ pub(super) fn incremental(case: &str) {
         return;
     }
     let interrupt = |m: &Machine, cmd: &[&str]| {
-        let (file, old, _) = common_rows(m).pop().unwrap();
+        let (file, old, ..) = common_rows(m).pop().unwrap();
         publish_sync(m, cmd);
         let current = fs::read(&file).unwrap();
         assert!(current != old);
@@ -655,7 +670,7 @@ pub(super) fn incremental(case: &str) {
         case,
         "batch" | "batch_missing_prior" | "partial" | "missing_echo" | "source_changed"
     ) {
-        let (file, old, _) = common_rows(&a).pop().unwrap();
+        let (file, old, ..) = common_rows(&a).pop().unwrap();
         append(&a, &ap, &first, "A_MORE");
         let other = scope::add(&mut a.start(), 10, &a.root, &ap);
         added.set(other.clone()).unwrap();
@@ -665,9 +680,9 @@ pub(super) fn incremental(case: &str) {
         assert!(two.starts_with(&prefix));
         let rows = common_rows(&a);
         assert_eq!(rows.len(), 2);
-        let y = rows.iter().find(|x| x.2[1] == other).unwrap();
-        let x = rows.iter().find(|x| x.2[1] == first).unwrap();
-        assert!(x.2[2] == y.2[2] && y.2[4].is_null());
+        let y = rows.iter().find(|x| x.2["thread"] == other).unwrap();
+        let x = rows.iter().find(|x| x.2["thread"] == first).unwrap();
+        assert!(x.2["publication"] == y.2["publication"] && y.2["handoff"].is_null());
         if matches!(case, "partial" | "missing_echo" | "source_changed") {
             fs::remove_file(&y.0).unwrap();
             let args = json!({"threadId":other});
@@ -697,8 +712,8 @@ pub(super) fn incremental(case: &str) {
             let confirm = [&ac[..], &["--confirm", &token]].concat();
             if case == "source_changed" {
                 let rows = common_rows(&b);
-                let x = rows.iter().find(|x| x.2[1] == first).unwrap();
-                append(&b, &bp, &x.2[4][1], "B_ONE");
+                let x = rows.iter().find(|x| x.2["thread"] == first).unwrap();
+                append(&b, &bp, &x.2["handoff"][1], "B_ONE");
                 publish_sync(&b, &bc);
                 let store = files(&a.store);
                 refused(&a.run(&confirm, 1));
@@ -717,11 +732,11 @@ pub(super) fn incremental(case: &str) {
             let repaired = common_rows(&a);
             assert_eq!(repaired.len(), 2);
             for id in [&first, &other] {
-                assert_eq!(repaired.iter().filter(|x| x.2[1] == *id).count(), 1);
+                assert_eq!(repaired.iter().filter(|x| x.2["thread"] == *id).count(), 1);
             }
             assert!(repaired
                 .iter()
-                .any(|x| x.2[1] == other && x.2[4][1] == row["targetThreadId"]));
+                .any(|x| x.2["thread"] == other && x.2["handoff"][1] == row["targetThreadId"]));
             retry(&a, &ac);
             retry(&b, &bc);
             assert_eq!(created_count(&a), 1);
@@ -775,7 +790,9 @@ pub(super) fn incremental(case: &str) {
         publish_sync(&a, &ac);
         let refs = common_rows(&a);
         assert_eq!(refs.len(), 2);
-        assert!(refs.iter().any(|x| x.2[1] == other && x.2[4][1] == next));
+        assert!(refs
+            .iter()
+            .any(|x| x.2["thread"] == other && x.2["handoff"][1] == next));
         let ids = targets();
         retry(&a, &ac);
         retry(&b, &bc);
@@ -839,7 +856,9 @@ pub(super) fn incremental(case: &str) {
         publish_sync(m, cmd);
         let rows = common_rows(m);
         assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|x| x.2[1] == other && x.2[4][1] == target));
+        assert!(rows
+            .iter()
+            .any(|x| x.2["thread"] == other && x.2["handoff"][1] == target));
         let ids = targets();
         retry(&a, &ac);
         retry(&b, &bc);
@@ -870,8 +889,8 @@ pub(super) fn incremental(case: &str) {
         retry(&a, &ac);
         for (m, id, count) in [(&a, &a3, 3), (&b, &b2, 2)] {
             let row = common_rows(m).pop().unwrap().2;
-            assert_eq!(row[4][1], *id);
-            assert_eq!(row[7], count);
+            assert_eq!(row["handoff"][1], *id);
+            assert_eq!(row["offset"], count);
         }
         let expected = ["SCOPE_TEST", "A_MORE", "B_ONE", "A_TWO"];
         let four = inspect(&a, &ap, &left, &expected);
@@ -1023,10 +1042,10 @@ pub(super) fn incremental(case: &str) {
         let rows = common_rows(m);
         assert_eq!(rows.len(), 1);
         let row = &rows[0].2;
-        assert_eq!(row[1], first);
-        assert_eq!(row[4][1], *active);
-        assert!(row[6][text(retired)].is_string());
-        assert_eq!(row[7], count);
+        assert_eq!(row["thread"], first);
+        assert_eq!(row["handoff"][1], *active);
+        assert!(row["retired"][text(retired)].is_string());
+        assert_eq!(row["offset"], count);
         let read = rpc(
             &mut m.start(),
             6,

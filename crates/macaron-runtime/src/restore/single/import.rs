@@ -157,7 +157,7 @@ impl Restore<'_> {
             (platform.files.ensure_file)(source).ok()?;
             if ((platform.files.absent)(&path).ok()? && lookup()? != route)
                 || target()? != selected
-                || ObjectRef::seal(&std::fs::read(source).ok()?) != v.head
+                || v.head.verify(&std::fs::read(source).ok()?).is_err()
                 || (platform.files.fingerprint)(cwd).ok()? != identity[5]
             {
                 return None;

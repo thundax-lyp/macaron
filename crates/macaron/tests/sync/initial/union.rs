@@ -343,7 +343,7 @@ pub(super) fn union_sample(images: bool, masked_project: bool) {
         assert!(!answer(&paused, 0, "original").is_empty());
         let file = common_rows(&a)
             .into_iter()
-            .find(|x| x.2[1] == expected[0].0)
+            .find(|x| x.2["thread"] == expected[0].0)
             .unwrap()
             .0;
         let path = &file;

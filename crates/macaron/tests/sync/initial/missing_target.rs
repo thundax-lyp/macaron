@@ -1,14 +1,24 @@
 use super::*;
 
-pub(super) fn check() {
-    changed_source();
-    missing(false, true);
-    for restore_only in [true, false] {
-        missing(restore_only, false)
-    }
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn restore_only_does_not_create_a_baseline() {
+    missing(true, false)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn recover_one_missing_target() {
+    missing(false, false)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn defer_one_of_two_missing_targets() {
+    missing(false, true)
 }
 
 // TEST-21: the source continues the received conversation after A sees the prompt.
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
 fn changed_source() {
     let tmp = Temp(rpc_temp());
     let (a, mut host, p, sync) = Machine::new(&tmp.0.join("a"));
@@ -19,13 +29,7 @@ fn changed_source() {
     );
     rpc(&mut host, 42, "thread/delete", json!({"threadId":id}));
     drop(host);
-    let (b, host, q, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &q);
-    b.confirm(
-        &["setup", "--authorize-device", text(&list(&a)["device"])],
-        "save",
-    );
+    let (b, q, local, _) = initialized_receiver(&tmp, &a);
     let cmd = ["sync", "--project", &local];
     let permit = answer(&b.run(&cmd, 1), 0, "restore");
     let target = b.run(&[&cmd[..], &["--confirm", &permit]].concat(), 1)["results"][0]
@@ -239,14 +243,7 @@ fn missing(restore_only: bool, two: bool) {
     assert_eq!(paused["data"]["baselineAdvanced"], false);
     assert!(before == files(&a.store));
     assert!(bases == [&a, &b].map(|m| files(&config(m).join("identity"))));
-    assert_eq!(
-        fs::read_dir(config(&a))
-            .unwrap()
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "created"))
-            .count(),
-        1
-    );
+    assert_eq!(created_count(&a), 1);
     assert!(!a.host_threads().iter().any(|(_, t)| ids[0] == *t));
     let mut host = a.start();
     for (i, id) in ids.iter().chain([&target]).enumerate().skip(1) {
@@ -343,49 +340,19 @@ fn missing(restore_only: bool, two: bool) {
     assert_eq!(published["data"]["baselineAdvanced"], true);
     assert_eq!(a.run(&cmd, 0)["data"]["baselineAdvanced"], false);
     // Reopen the two device heads and the coordination reference independently.
-    use macaron_runtime::{identity::Device, storage::ObjectStore};
+    use macaron_runtime::storage::ObjectStore;
     let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
-    let ns = |m: &Machine| {
-        Device::open(
-            macaron_adapters::PLATFORM
-                .open(config(m).join("identity"))
-                .unwrap(),
-        )
-        .unwrap()
-        .namespace(
-            Policy::load(macaron_adapters::PLATFORM, &config(m))
-                .unwrap()
-                .dataset(),
-        )
-        .unwrap()
-    };
-    let path = config(&a).join("identity");
-    let identity = macaron_adapters::PLATFORM.open(&path).unwrap();
-    let records: Vec<_> = files(&path)
-        .values()
-        .filter_map(|raw| {
-            let v: Value = serde_json::from_slice(raw).ok()?;
-            let name = v["name"]
-                .as_str()
-                .filter(|s| s.starts_with(&ns(&a).baseline()))?;
-            let reference = identity.read_ref(name).unwrap();
-            let raw = identity.get(&reference.object).unwrap();
-            assert_eq!(ObjectRef::seal(&raw).key(), reference.object);
-            let item: Value = serde_json::from_slice(&raw).unwrap();
-            (item[1] == ids[0]).then_some((reference.version, item))
-        })
-        .collect();
-    assert_eq!(records.len(), 1);
-    let (generation, record) = &records[0];
-    assert_eq!(*generation, 1);
-    assert_eq!(record[0], sync);
-    assert_eq!(record[2], latest_version(&store, &a));
+    let (generation, record) = baseline_for(&a, &ids[0]);
+    assert_eq!(generation, 1);
+    assert_eq!(record["project"], sync);
+    assert_eq!(record["publication"], latest_version(&store, &a));
     assert_eq!(
-        record[4],
+        record["handoff"],
         json!([latest_version(&store, &b), row["targetThreadId"]])
     );
-    assert_eq!(record[4][0]["snapshot"], q["data"]["snapshotId"]);
-    let manifest: ObjectRef = serde_json::from_value(record[2]["manifest"].clone()).unwrap();
+    assert_eq!(record["handoff"][0]["snapshot"], q["data"]["snapshotId"]);
+    let manifest: ObjectRef =
+        serde_json::from_value(record["publication"]["manifest"].clone()).unwrap();
     let raw = store.get(&manifest.key()).unwrap();
     assert!(ObjectRef::seal(&raw) == manifest);
     let snapshot: Value = serde_json::from_slice(&raw).unwrap();
@@ -395,8 +362,8 @@ fn missing(restore_only: bool, two: bool) {
         .iter()
         .find(|m| m["thread"] == ids[0])
         .unwrap();
-    assert_eq!(record[3], member["business"]);
-    assert!(!record[3].is_null());
+    assert_eq!(record["business"], member["business"]);
+    assert!(!record["business"].is_null());
     assert_eq!(targets, a.host_threads());
 }
 

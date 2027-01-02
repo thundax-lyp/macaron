@@ -71,41 +71,24 @@ impl ProjectRestore<'_> {
             let device = Uuid::parse_str(id).ok()?;
             let head = store.read_ref(reference).ok()?;
             let directory = directory::read(&store, dataset, device, &head).ok()?;
-            for c in &directory.projects {
-                let scope = Scope {
-                    dataset,
-                    device,
-                    sync_id: &c.sync_id,
-                    native_project: &c.native_project,
-                    threads: &["selection"],
-                };
-                if scope.name().ok()? != reference {
-                    return None;
-                }
-                let mut catalog = c.clone();
+            if !clean(dataset) || crate::repository::reference(dataset, device) != reference {
+                return None;
+            }
+            for (mut catalog, index, _) in directory.select(self.snapshot) {
                 if project.is_some_and(|p| p != catalog.sync_id) {
                     continue;
                 }
-                let index = match self.snapshot {
-                    Some(s) => match catalog.versions.iter().position(|v| {
-                        v.snapshot == s
-                            || directory.batches.iter().any(|b| {
-                                b.id == s && b.covered.get(&c.sync_id) == Some(&v.snapshot)
-                            })
-                    }) {
-                        Some(i) => i,
-                        None => continue,
-                    },
-                    None => catalog.versions.len().checked_sub(1)?,
-                };
-
-                let (selected_index, snapshot) =
-                    representation(&store, &scope, &mut catalog, index, self.snapshot.is_none())?;
+                let (selected_index, snapshot, _) = representation(
+                    &store,
+                    (dataset, device),
+                    &mut catalog,
+                    index,
+                    self.snapshot.is_none(),
+                )?;
                 if snapshot
                     .members()
                     .iter()
                     .any(|m| Uuid::parse_str(&m.thread).is_err())
-                    || !clean(&c.sync_id)
                 {
                     return None;
                 }

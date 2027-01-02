@@ -12,13 +12,13 @@ impl Sync<'_> {
         answers: &[(&str, &str)],
         connect: &mut impl FnMut(bool) -> Option<T>,
     ) -> Option<Option<Value>> {
-        let dir = self.home.join(".macaron");
-        let _home = (platform.files.lock)(self.home).ok()?;
+        let dir = self.request.home.join(".macaron");
+        let _home = (platform.files.lock)(self.request.home).ok()?;
         let _config = (platform.files.lock)(&dir).ok()?;
-        let root = policy.checked_sync_root(platform, &dir, self.source)?;
+        let root = policy.checked_sync_root(platform, &dir, self.request.source)?;
         let _repo = (platform.files.lock)(root).ok()?;
         let store = platform.repository(root, &dir)?;
-        let Some(local) = own(platform, &store, policy, &dir, self.source)? else {
+        let Some(local) = own(platform, &store, policy, &dir, self.request.source)? else {
             return Some(None);
         };
         let local = if local.batches.is_empty() {
@@ -29,7 +29,7 @@ impl Sync<'_> {
         let remote = branch(&store, policy, peer)?;
         if !policy.current(platform, &dir)
             || !policy.access().participates(peer)
-            || !remote.pending_moves.is_empty()
+            || !remote.moves_settled()
             || remote.unknown_owner
             || local.unknown_owner
         {
@@ -38,7 +38,7 @@ impl Sync<'_> {
         let mut plans = BTreeMap::new();
         let client = connect(false)?;
         for [from, to] in [ids, [ids[1], ids[0]]] {
-            let Some(old) = local.projects.iter().find(|c| c.sync_id == from) else {
+            let Some(old) = local.project(from) else {
                 continue;
             };
 
@@ -53,7 +53,7 @@ impl Sync<'_> {
                 platform,
                 &client,
                 &dir,
-                self.source,
+                self.request.source,
                 policy,
                 &binding["project"],
             )?;
@@ -61,7 +61,7 @@ impl Sync<'_> {
                 platform,
                 &client,
                 &dir,
-                self.source,
+                self.request.source,
                 policy,
                 &original["project"],
             )?;
@@ -74,106 +74,86 @@ impl Sync<'_> {
                 {
                     continue;
                 }
-                let Some(row) = increment::read_row(platform, &dir, policy.dataset(), from, id)
+                let Some(row) = increment::read_row(platform, &dir, policy.dataset(), from, id)?
                 else {
                     continue;
                 };
-                let active = row[4][1].as_str().unwrap_or(id);
-                if src.threads.iter().any(|h| h.metadata["id"] == active) {
+                let active = row.active();
+                if src.thread(active).is_some() {
                     continue;
                 }
                 let new = binding["project"]["nativeProject"].as_str()?;
-                if !dest.threads.iter().any(|h| h.metadata["id"] == active) {
+                if dest.thread(active).is_none() {
                     if active == id {
                         continue;
                     }
-                    let Ok(mut h) = client.history(new, active, false, None, None) else {
+                    let Ok(h) = client.history(new, active, false, None, None) else {
                         continue;
                     };
-                    if !h.turns.is_empty() {
-                        return None;
-                    }
-                    h.archived = Some(false);
-                    dest.threads.push(h);
+                    dest.threads.push(h.active_target(active, false)?);
                 }
-                let previous = move_base(&store, policy, &local, old, to, id, &row[2])?;
-                let foreign = remote.projects.iter().find(|c| c.sync_id == *source_id)?;
+                let previous = move_base(&store, policy, &local, old, to, id, row.publication())?;
+                let foreign = remote.project(source_id)?;
                 let incoming = archived(&store, policy, peer, foreign)?;
-                if incoming.1.skipped != 0 || incoming.1.project.archived == Some(true) {
+                if !incoming.1.syncable_project() {
                     return None;
                 }
-                let inc = Increment::plan(
+                let inc = increment::plan(
                     platform,
                     &client,
                     &dir,
                     &store,
-                    (&previous.0, &previous.1),
+                    (row.publication(), &previous, previous.member(id)?),
                     (&incoming.0, &incoming.1),
-                    (id, &dest),
+                    (Some(&row), &dest),
                 )?;
-                if !inc.receive {
+                if !inc.reception.receives() {
                     continue;
                 }
-                inc.prune_retired(&client, &mut src)?;
-                if plans.contains_key(id) || inc.recovery {
+                // The active target already belongs to the destination.
+                increment::prune(&inc, &client, &mut src, true)?;
+                let std::collections::btree_map::Entry::Vacant(slot) = plans.entry(id.to_owned())
+                else {
                     return None;
-                }
-                // A previous attempt may belong to another revision of this
-                // project. Never issue a new permit for an unresolved attempt.
-                let mut sealed = false;
-                for v in foreign
-                    .versions
-                    .iter()
-                    .rev()
-                    .skip_while(|v| **v != incoming.0)
-                    .skip(1)
+                };
+                let batch = Recovery::movement(id, inc)?;
+                let inc = batch.increments().get(id)?;
                 {
-                    if inc.row[4][0] == json!(v) {
-                        break;
-                    }
-                    let key = restore::association_key(v, id);
-                    let path = dir.join(format!("restore-{key}"));
-                    if !(platform.files.absent)(&path).ok()? {
-                        if inc.consumed.as_ref()?.0 != *v || sealed {
+                    // A previous attempt may belong to another revision of this
+                    // project. Never issue a new permit for an unresolved attempt.
+                    let mut expected = inc.reception.consumed().map(|(v, _)| v);
+                    let earlier = inc.row.earlier(&foreign.versions, &incoming.0)?;
+                    for v in earlier.clone() {
+                        let key = restore::association_key(v, id);
+                        let path = dir.join(format!("restore-{key}"));
+                        if !(platform.files.absent)(&path).ok()? && expected.take() != Some(v) {
                             return None;
                         }
-                        sealed = true;
                     }
-                }
-                if let Some((prior, _)) = &inc.consumed {
-                    if !sealed {
-                        return None;
-                    }
-                    let current = &incoming.1;
-                    let member = current.members().iter().find(|m| m.thread == id)?;
-                    let events = increment::original(&store, current, id)?;
-                    for v in foreign
-                        .versions
-                        .iter()
-                        .rev()
-                        .skip_while(|v| **v != incoming.0)
-                        .skip(1)
-                    {
-                        let s = load(
-                            &store,
-                            &crate::repository::Scope::project(foreign, policy.dataset(), peer),
-                            v,
-                        )
-                        .ok()?;
-                        let m = s.members().iter().find(|m| m.thread == id)?;
-                        if s.skipped != 0
-                            || s.native_project != current.native_project
-                            || s.project != current.project
-                            || m.info != member.info
-                            // The business tag includes project coverage. Compare the
-                            // member’s sealed records and cwd independently of siblings.
-                            || m.original != member.original
-                            || increment::original(&store, &s, id)? != events
-                        {
-                            return None;
-                        }
-                        if v == prior {
-                            break;
+                    expected.is_none().then_some(())?;
+                    if let Some((prior, _)) = inc.reception.consumed() {
+                        let current = &incoming.1;
+                        let member = current.member(id)?;
+                        let events = increment::original(&store, current, member)?;
+                        for v in earlier {
+                            let s =
+                                load(&store, &Scope::project(foreign, policy.dataset(), peer), v)
+                                    .ok()?;
+                            let m = s.member(id)?;
+                            if s.skipped != 0
+                                || s.native_project != current.native_project
+                                || s.project != current.project
+                                || m.info != member.info
+                                // The business tag includes project coverage. Compare the
+                                // member’s sealed records and cwd independently of siblings.
+                                || m.original != member.original
+                                || increment::original(&store,&s,m)? != events
+                            {
+                                return None;
+                            }
+                            if v == prior {
+                                break;
+                            }
                         }
                     }
                 }
@@ -185,23 +165,20 @@ impl Sync<'_> {
                 let check = Check {
                     moved_from: Some(original.clone()),
                     group: None,
-                    deferred: BTreeSet::new(),
-                    increments: BTreeMap::from([(id.to_owned(), inc)]),
+                    batch,
                     policy: policy.clone(),
                     binding: binding.clone(),
-                    source: self.source,
+                    source: self.request.source,
                     peer: Some(incoming),
                     tip: foreign.versions.last().cloned(),
                     returned: BTreeMap::new(),
-                    recover: None,
                     images: ReusedImages::new(),
-                    prepared: BTreeMap::new(),
                     field_targets: BTreeMap::new(),
                     named: BTreeMap::new(),
                     pin,
                 };
 
-                plans.insert(id.to_owned(), check);
+                slot.insert(check);
             }
         }
         drop(client);
@@ -209,41 +186,20 @@ impl Sync<'_> {
             return Some(None);
         }
         let mut run = |id: &str, check: &Check, answer: &[(&str, &str)]| -> Option<Value> {
-            let (version, snapshot) = check.peer.as_ref()?;
-            let version = check
-                .increments
-                .get(id)?
-                .consumed
-                .as_ref()
-                .map_or(version, |(v, _)| v);
-            let targets = check.moved_from.as_ref()?["project"]["roots"].as_array()?;
-            let sources = snapshot.project.roots.as_ref()?;
-            // Multi-root correspondence must come from the saved mapping.
-            // Never pair paths by order, name, or prefix.
-            let single;
-            let map = match (sources.as_slice(), targets.as_slice()) {
-                ([source], [target]) => {
-                    single = [(
-                        snapshot.sync_id.as_str(),
-                        Some(source.as_str()),
-                        target.as_str()?,
-                    )];
-                    single.as_slice()
-                }
-                _ => &[],
+            let (version, _) = check.peer.as_ref()?;
+            let (Some(_), (version, _)) = check.batch.source(id, version) else {
+                return None;
             };
-            let item = restore::Restore {
-                home: self.home,
-                host: self.source,
-                from_default: true,
-                map,
-                replica: restore::Replica {
-                    root,
-                    thread: id,
-                    snapshot: &version.snapshot,
-                    connection: self.connection.clone(),
-                },
-            };
+            let mapping = check.mapping()?;
+            let item = restore::Restore::handoff(
+                self.request.home,
+                self.request.source,
+                root,
+                version,
+                id,
+                mapping.as_slice(),
+                self.connection.clone(),
+            );
             item.receive_moved(platform, &dir, check, answer, || connect(true))
         };
         if plans.len() == 1 {
@@ -314,57 +270,37 @@ fn move_base(
     old: &Catalog,
     to: &str,
     id: &str,
-    common: &Value,
-) -> Option<(VersionRef, Snapshot)> {
-    let version: VersionRef = serde_json::from_value(common.clone()).ok()?;
-    let index = old.versions.iter().position(|v| v == &version)?;
-    let open = |c: &Catalog, v: &VersionRef| {
-        let s = load(
-            store,
-            &crate::repository::Scope::project(c, policy.dataset(), policy.device()),
-            v,
-        )
-        .ok()?;
-        (s.skipped == 0 && s.project.archived != Some(true)).then_some(s)
-    };
-    let base = open(old, &version)?;
-    let turns = increment::member_turns(&base, id)?;
-    let events = increment::original(store, &base, id)?;
+    common: &VersionRef,
+) -> Option<Snapshot> {
+    let source = Scope::project(old, policy.dataset(), policy.device());
+    let base = source.syncable(store, common)?;
+    let original = base.member(id)?;
+    let turns = original.info.turns.as_ref()?;
+    let events = increment::original(store, &base, original)?;
     let unchanged = |s: &Snapshot| {
-        (increment::member_turns(s, id)? == turns && increment::original(store, s, id)? == events)
-            .then_some(())
+        let Some(m) = s.member(id) else {
+            return Some(false);
+        };
+        (m.info.turns.as_ref()? == turns && increment::original(store, s, m)? == events)
+            .then_some(true)
     };
-    let mut left = None;
-    for v in &old.versions[index + 1..] {
-        let s = open(old, v)?;
-        if s.members().iter().any(|m| m.thread == id) {
-            if left.is_some() {
-                return None;
-            }
-            unchanged(&s)?;
-        } else {
-            left.get_or_insert(v);
+    let departed = common.after_departure(&old.versions, |v| {
+        if v == common {
+            return Some(true);
         }
-    }
+        unchanged(&source.syncable(store, v)?)
+    })?;
     let owner = local.owners.get(id)?;
-    if let Some(exit) = left {
-        if owner != to {
-            return None;
-        }
-        let batch = local.batches.iter().find(|b| b.changed.contains(exit))?;
-        if !batch.move_sync || batch.partial {
-            return None;
-        }
-        let target = local.projects.iter().find(|c| c.sync_id == to)?;
-        let entered = target
-            .versions
-            .iter()
-            .position(|v| batch.changed.contains(v))?;
-        for v in &target.versions[entered..] {
-            unchanged(&open(target, v)?)?;
+    if let Some(exit) = departed.first() {
+        (owner == to).then_some(())?;
+        let (batch, target, history) = local.arrival(exit, to)?;
+        (batch.move_sync && !batch.partial).then_some(())?;
+        let scope = Scope::project(target, policy.dataset(), policy.device());
+        for v in history {
+            unchanged(&scope.syncable(store, v)?)?.then_some(())?;
         }
     } else if owner != &old.sync_id {
         return None;
     }
-    Some((version, base))
+    Some(base)
 }

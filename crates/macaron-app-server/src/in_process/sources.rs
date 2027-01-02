@@ -1,9 +1,21 @@
 use crate::in_process::Request;
+use macaron_runtime::sync::Sync;
 use macaron_runtime::{
     local::LockMode,
     sync::sources::{self, Changes},
 };
 use serde_json::Value;
+pub(crate) fn coordinate<T: macaron_core::provider::Native>(
+    request: macaron_runtime::sync::relationship::Request<'_>,
+    platform: macaron_core::storage::local::Platform,
+    log: super::Journal,
+    connection: Option<macaron_runtime::remote::Connection>,
+    answers: &[(&str, &str)],
+    connect: impl FnMut(bool) -> Option<T>,
+) -> Option<Value> {
+    let locked = request.open(platform)?;
+    Sync::execute(locked, log, connection, answers, connect)
+}
 
 pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'static str> {
     let platform = req.platform.ok_or("缺少本机服务。")?;
@@ -15,7 +27,8 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
     if req.command == "sync" && !dry {
         let project = match opts.get("project").map(Vec::as_slice) {
             None => None,
-            Some([p] | [p, _]) => Some(*p),
+            Some([p]) => Some(*p),
+            Some([p, _]) if req.command == "sync" => Some(*p),
             _ => return Err("移动同步请明确选择两个不同项目。"),
         };
         let answers = opts
@@ -26,20 +39,20 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
             .collect::<Option<Vec<_>>>()
             .ok_or("确认无效。")?;
         let source = crate::in_process::codex_home(&home);
-        let mut r = macaron_runtime::sync::Sync {
-            log: req.log.ok_or("缺少发布日志服务。")?,
-            connection: req.connection.clone(),
-            home: &home,
-            source: &source,
-            project,
-            from: opts.get("from").map(Vec::as_slice),
-            recover_thread: opts.get("recover-thread").map(|v| v[0]),
-            channel: "cli",
-            binding: None,
-        }
-        .execute_selected(
+        let mut r = coordinate(
+            macaron_runtime::sync::relationship::Request {
+                home: &home,
+                source: &source,
+                project,
+                second: opts.get("project").and_then(|v| v.get(1)).copied(),
+                recover_thread: opts.get("recover-thread").map(|v| v[0]),
+                from: opts.get("from").map(Vec::as_slice),
+                channel: "cli",
+                binding: None,
+            },
             platform,
-            opts.get("project").and_then(|v| v.get(1)).copied(),
+            req.log.ok_or("缺少发布日志服务。")?,
+            req.connection.clone(),
             &answers,
             |write| {
                 let path = crate::in_process::projects::host()?;
@@ -58,7 +71,7 @@ pub fn run<T>(req: &Request, deliver: impl FnOnce(Value) -> T) -> Result<T, &'st
                 )
             },
         )
-        .ok_or("未核实首次同步，请检查授权、来源和本机状态，结果未知时先查批次。")?;
+        .ok_or("未核实同步状态，请检查授权、来源和本机状态，结果未知时先查批次。")?;
         r["schemaVersion"] = 1.into();
         return Ok(deliver(r));
     }

@@ -1,62 +1,34 @@
 use super::*;
+pub(in crate::sync) use crate::lineage::signature;
 use macaron_core::storage::local::Platform;
-pub(super) struct Seen {
-    pub(super) id: Uuid,
-    pub(super) snapshot: String,
-    pub(super) masked: bool,
-    pub(super) digest: Option<[u8; 32]>,
-}
-pub(super) fn signature(info: &ThreadInfo, events: Vec<&Value>) -> Option<[u8; 32]> {
-    Some(Sha256::digest(bytes(&(info, events)).ok()?).into())
-}
-pub(super) fn archived(
+pub(in crate::sync) use macaron_core::sync::coordination::{Content, Seen};
+pub(in crate::sync) fn archived(
     store: &Local,
     policy: &Policy,
     id: Uuid,
     c: &Catalog,
 ) -> Option<(VersionRef, Snapshot)> {
-    let (i, s) = restore::representation(
-        store,
-        &crate::repository::Scope::project(c, policy.dataset(), id),
-        &mut c.clone(),
-        c.versions.len().checked_sub(1)?,
-        true,
-    )?;
-    Some((c.versions[i].clone(), s))
+    let index = c.versions.len().checked_sub(1)?;
+    let (head, original) = candidates::selected(store, policy, id, c.clone(), index, false)?;
+    Some(original.unwrap_or(head))
 }
-pub(super) fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> {
-    let mut out = vec![];
-    for m in s.members() {
-        if !clean(&m.thread) {
-            return None;
-        }
-        let copy =
-            crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &s.snapshot)).ok()?;
-        let masked = copy.masked_count() != 0 || m.original.is_none();
-        if let Some(original) = &m.original {
-            original.verified_media(copy.query())?;
-        }
-        let digest = if masked || copy.query().iter().any(|r| !r.assets.is_empty()) {
-            None
-        } else {
-            Some(signature(
-                &m.info,
-                copy.query().iter().map(|r| &r.event).collect(),
-            )?)
-        };
-        out.push((
-            m.thread.clone(),
-            Seen {
-                id: s.origin.id(),
-                snapshot: s.snapshot.clone(),
-                masked,
-                digest,
-            },
-        ));
-    }
-    Some(out)
+pub(in crate::sync) fn index<'a>(
+    store: &Local,
+    s: &'a Snapshot,
+) -> Option<Vec<(&'a Member, Content)>> {
+    s.members()
+        .iter()
+        .map(|m| {
+            clean(&m.thread).then_some(())?;
+            let copy = verification::reopen_member(store, &s.snapshot, m)?;
+            if let Some(original) = &m.original {
+                original.verified_media(copy.query())?;
+            }
+            Some((m, Content::observe(m, copy.masked_count(), copy.query())?))
+        })
+        .collect()
 }
-pub(super) fn live<T: Native>(
+pub(in crate::sync) fn live<T: Native + ?Sized>(
     platform: Platform,
     client: &T,
     dir: &Path,
@@ -105,7 +77,7 @@ pub(super) fn live<T: Native>(
 // Never follow an imported thread back to its original replica here: it
 // may be excluded, revoked, outside the frozen project set or in another
 // dataset. A partial attachment list is not proof of independent history.
-pub(super) fn attachments<T: Native>(client: &T, p: &Project) -> Option<BTreeSet<String>> {
+pub(in crate::sync) fn attachments<T: Native>(client: &T, p: &Project) -> Option<BTreeSet<String>> {
     let mut blocked = BTreeSet::new();
     for h in &p.threads {
         let id = h.metadata["id"].as_str()?;
@@ -123,50 +95,44 @@ pub(super) fn attachments<T: Native>(client: &T, p: &Project) -> Option<BTreeSet
     }
     Some(blocked)
 }
-pub(super) fn observed(p: &Project) -> Option<BTreeMap<String, [u8; 32]>> {
+pub(in crate::sync) fn observed(p: &Project) -> Option<BTreeMap<String, [u8; 32]>> {
+    index_threads(p, digest_history)
+}
+use crate::capture::History;
+pub(in crate::sync) fn digest_history(h: &History) -> Option<[u8; 32]> {
+    signature(&thread_info(h).ok()?, h.entries.iter().flatten().collect())
+}
+pub(in crate::sync) fn index_threads<'a, T>(
+    p: &'a Project,
+    value: impl Fn(&'a History) -> Option<T>,
+) -> Option<BTreeMap<String, T>> {
     let mut local = BTreeMap::new();
     for h in &p.threads {
         let id = h.metadata["id"].as_str()?;
-        let info = thread_info(h).ok()?;
-        let digest = signature(&info, h.entries.iter().flatten().collect())?;
-        if !clean(id) || local.insert(id.into(), digest).is_some() {
+        if !clean(id) || local.insert(id.into(), value(h)?).is_some() {
             return None;
         }
     }
     Some(local)
 }
-pub(super) fn decision(
-    own: Uuid,
-    local: Option<&[u8; 32]>,
-    seen: &[Seen],
-    bound: bool,
+pub(in crate::sync) fn decision(
+    d: macaron_core::sync::coordination::Decision,
 ) -> (&'static str, &'static str) {
-    if !bound {
-        return ("pause", "mappingRequired");
+    use macaron_core::sync::coordination::Decision::*;
+    match d {
+        DependencyReview => ("pause", "dependencyReview"),
+        OwnershipUnknown => ("pause", "ownershipUnknown"),
+        MoveNeedsBoth => ("pause", "moveNeedsBoth"),
+        MoveReview => ("pause", "moveReview"),
+        Unbound => ("pause", "mappingRequired"),
+        LocalOnly => ("publish", "localOnly"),
+        QueryOnly => ("pause", "queryOnly"),
+        MediaReview => ("pause", "mediaReview"),
+        Same => ("unchanged", "sameObservedHistory"),
+        Changed => ("publish", "localChanged"),
+        NoCommon => ("pause", "noCommonVersion"),
+        Missing => ("pause", "localMissingWithoutBaseline"),
+        RemoteOnly => ("restore", "remoteOnly"),
+        Divergent => ("pause", "divergentSources"),
     }
-    if seen.is_empty() {
-        return ("publish", "localOnly");
-    }
-    if seen.iter().any(|s| s.masked) {
-        return ("pause", "queryOnly");
-    }
-    if seen.iter().any(|s| s.digest.is_none()) {
-        return ("pause", "mediaReview");
-    }
-    if let Some(hash) = local {
-        if seen.iter().all(|s| s.digest.as_ref() == Some(hash)) {
-            return ("unchanged", "sameObservedHistory");
-        }
-        if seen.iter().all(|s| s.id == own) {
-            return ("publish", "localChanged");
-        }
-        return ("pause", "noCommonVersion");
-    }
-    if seen.iter().any(|s| s.id == own) {
-        return ("pause", "localMissingWithoutBaseline");
-    }
-    if seen.iter().all(|s| s.digest == seen[0].digest) {
-        return ("restore", "remoteOnly");
-    }
-    ("pause", "divergentSources")
 }

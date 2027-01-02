@@ -87,9 +87,7 @@ pub(crate) fn extend<T: Native>(
     }
     let mut changed = false;
     for h in &mut project.threads {
-        for t in &mut h.turns {
-            t.as_object_mut()?.remove("macaronInherited");
-        }
+        crate::session::OriginTurn::discard_unverified(&mut h.turns)?;
         let id = NativeThreadId(h.metadata["id"].as_str()?.into());
         let links = recovery::attachments(client, &id.0)?;
         let Some(path) = created.get(&id.0) else {
@@ -190,46 +188,33 @@ pub(crate) fn extend<T: Native>(
 
 fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
     let source = &v.proof.version;
+    let target = h.metadata["id"].as_str()?;
     let mut turns = vec![];
     let mut entries = vec![];
     let mut fragments = vec![];
-    let mut records = v
-        .data
-        .native_candidate()
-        .ok()?
-        .iter()
-        .enumerate()
-        .peekable();
+    let records = v.data.native_candidate().ok()?;
     let mut resources = media.as_array()?.iter();
-    let mut seen: HashSet<_> = h.turns.iter().map(|t| t["id"].clone()).collect();
-    for t in v.member.info.turns.as_ref()? {
-        if !seen.insert(json!(t.id)) {
+    let local: HashSet<_> = h
+        .turns
+        .iter()
+        .map(|t| t["id"].as_str())
+        .collect::<Option<_>>()?;
+    v.member.info.groups(records, |t, offset, group| {
+        if local.contains(t.id.as_str()) {
             return None;
         }
-        let origin = t.inherited.clone().unwrap_or_else(|| OriginTurn {
-            dataset: source.dataset.clone(),
-            device: source.device.clone(),
-            snapshot: source.snapshot.clone(),
-            thread: v.member.thread.clone(),
-            turn: t.id.clone(),
-        });
+        let origin = t.origin(source, &v.member.thread);
         let mut turn = serde_json::to_value(t).ok()?;
         turn["macaronInherited"] = json!(origin);
         let mut page = vec![];
-        while records
-            .peek()
-            .is_some_and(|(_, r)| r.event["turnId"] == t.id)
-        {
-            let (ordinal, r) = records.next()?;
+        for (i, r) in group.iter().enumerate() {
             let mut event = r.event.clone();
-            if event.get("threadId").is_some() {
-                event["threadId"] = h.metadata["id"].clone();
-            }
+            crate::objects::Record::retarget(&mut event, &v.member.thread, Some(target))?;
             if event["item"]["type"] == "userMessage" {
                 for part in event["item"]["content"].as_array_mut()? {
                     if matches!(part["type"].as_str(), Some("image" | "localImage")) {
                         let asset = resources.next()?;
-                        if asset["record"] != ordinal {
+                        if asset["record"] != offset + i {
                             return None;
                         }
                         if asset["missing"].as_bool()? {
@@ -250,8 +235,9 @@ fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
         turn["items"] = Value::Array(page.iter().map(|e| e["item"].clone()).collect());
         turns.push(turn);
         entries.push(page);
-    }
-    if records.next().is_some() || resources.next().is_some() {
+        Some(())
+    })?;
+    if resources.next().is_some() {
         return None;
     }
     if let Some(raw) = &mut h.raw_entries {
@@ -444,19 +430,12 @@ pub(crate) fn project_sync<T: Native>(
     }
 
     if continued {
-        for t in &mut history.turns {
-            t.as_object_mut()?.remove("macaronInherited");
-            if t["status"] != "completed" {
-                return None;
-            }
+        crate::session::OriginTurn::discard_unverified(&mut history.turns)?;
+        if history.turns.iter().any(|t| t["status"] != "completed") {
+            return None;
         }
         for e in history.entries.iter_mut().flatten() {
-            if let Some(id) = e.get_mut("threadId") {
-                if *id != target {
-                    return None;
-                }
-                *id = json!(thread);
-            }
+            crate::objects::Record::retarget(e, target, Some(thread))?;
         }
         if let Some(raw) = &mut history.raw_entries {
             *raw = crate::capture::Fragments::from_wire(

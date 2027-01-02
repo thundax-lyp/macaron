@@ -10,13 +10,11 @@ pub(super) fn resources(
     let original = v.member.original.as_ref()?;
     let records = v.data.native_candidate().ok()?;
     let super::MediaIndex::V1(index) = original.verified_media(records)? else {
-        return Some((json!([]), records.iter().any(|r| !r.assets.is_empty())));
+        return Some((json!([]), crate::objects::Record::has_assets(records)));
     };
-    let mut grants = index.iter();
     let mut out = vec![];
-    for (ordinal, r) in records.iter().enumerate() {
-        for slot in 0..r.assets.len() {
-            let g = &grants.next()?.0;
+    for (ordinal, (r, group)) in crate::objects::Record::with_grants(records, index)?.enumerate() {
+        for (slot, media::ArchivedGrant(g)) in group.iter().enumerate() {
             let e = g.expected();
             if e.position.thread != v.member.thread {
                 return None;
@@ -33,53 +31,36 @@ pub(super) fn resources(
             out.push(json!({"record":ordinal,"slot":slot,"kind":e.position.kind,"missing":e.missing,"blob":e.blob,"url":url}));
         }
     }
-    grants
-        .next()
-        .is_none()
-        .then_some((Value::Array(out), false))
+    Some((Value::Array(out), false))
 }
 
 pub(super) fn messages(v: &Verified, media: &Value, allow_commands: bool) -> Option<Value> {
     let records = v.data.native_candidate().ok()?;
-    let turns = v.member.info.turns.as_ref()?;
-    if !v.data.degraded().is_empty() || turns.is_empty() {
+    if !v.data.degraded().is_empty() || records.is_empty() {
         return None;
     }
     let mut items = Vec::new();
-    let mut ids = HashSet::new();
     let mut resources = media.as_array()?.iter();
-    let mut offset = 0;
     let mut calls = HashSet::new();
-    for turn in turns {
-        let n = offset;
-        while offset < records.len() && records[offset].event["turnId"] == turn.id {
-            offset += 1;
-        }
-        let pair = &records[n..offset];
-        if pair.len() < 2 || (!allow_commands && pair.len() != 2) {
+    v.member.info.groups(records, |turn, offset, pair| {
+        let [first, tools @ .., last] = pair else {
             return None;
-        }
-        if turn.status != "completed"
-            || !ids.insert(&turn.id)
-            || pair.iter().any(|r| r.event["turnId"] != turn.id)
+        };
+        if (!allow_commands && !tools.is_empty())
+            || !turn.complete(&first.event, &last.event)
+            || crate::objects::Record::has_assets(&pair[1..])
         {
             return None;
         }
-        let user = &pair[0].event["item"];
-        let assistant = &pair.last()?.event["item"];
-        if user["type"] != "userMessage"
-            || assistant["type"] != "agentMessage"
-            || pair[1..].iter().any(|r| !r.assets.is_empty())
-        {
-            return None;
-        }
+        let user = &first.event["item"];
+        let assistant = &last.event["item"];
         let mut content = vec![];
         for part in user["content"].as_array()? {
             match part["type"].as_str()? {
                 "text" => content.push(json!({"type":"input_text","text":part["text"].as_str()?})),
                 "image" | "localImage" => {
                     let resource = resources.next()?;
-                    if resource["record"] != n {
+                    if resource["record"] != offset {
                         return None;
                     }
                     content.push(json!({"type":"input_image","image_url":resource["url"]}))
@@ -96,7 +77,7 @@ pub(super) fn messages(v: &Verified, media: &Value, allow_commands: bool) -> Opt
             return None;
         }
         items.push(json!({"type":"message","role":"user","content":content}));
-        for r in &pair[1..pair.len() - 1] {
+        for r in tools {
             let tool = &r.event["item"];
             let id = tool["id"].as_str()?;
             let command = tool["command"].as_str()?;
@@ -114,7 +95,7 @@ pub(super) fn messages(v: &Verified, media: &Value, allow_commands: bool) -> Opt
             items.push(json!({"type":"function_call_output","call_id":id,"output":json!({"exitCode":exit,"output":output}).to_string()}));
         }
         items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}));
-    }
-    (offset == records.len() && resources.next().is_none()).then_some(())?;
-    Some(Value::Array(items))
+        Some(())
+    })?;
+    resources.next().is_none().then_some(Value::Array(items))
 }

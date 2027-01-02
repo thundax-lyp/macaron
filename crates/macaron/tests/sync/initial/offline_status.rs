@@ -155,11 +155,7 @@ pub(super) fn verify_disconnected_status() {
         )
     };
     publish();
-    let (b, host, p, _) = Machine::new(&tmp.0.join("b"));
-    drop(host);
-    let local = join(&b, &a.store, &p);
-    let device = list(&a)["device"].clone();
-    b.confirm(&["setup", "--authorize-device", text(&device)], "save");
+    let (b, _, local, device) = initialized_receiver(&tmp, &a);
     let read = || b.run(&["status", "--offline"], 0)["data"].clone();
     let unknown = |v: Value| {
         assert_eq!(v["remoteStatus"], "unknown");

@@ -2,7 +2,7 @@
 //! read permission is granted by a cache hit. Always read the current bytes.
 use super::*;
 use macaron_core::storage::local::Platform;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 pub(super) struct Batch {
     #[cfg(target_os = "macos")]
@@ -14,13 +14,6 @@ pub(super) struct Manifest {
     version: VersionRef,
     raw: Vec<u8>,
     pub snapshot: Snapshot,
-    index: HashMap<String, usize>,
-}
-
-impl Manifest {
-    pub(super) fn member(&self, id: &str) -> Option<&Member> {
-        self.snapshot.members().get(*self.index.get(id)?)
-    }
 }
 
 impl Batch {
@@ -61,17 +54,10 @@ impl Batch {
             return Some(Rc::clone(hit));
         }
         let snapshot = parse_snapshot(&raw, scope, version).ok()?;
-        let index = snapshot
-            .members()
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.thread.clone(), i))
-            .collect();
         let item = Rc::new(Manifest {
             version: version.clone(),
             raw,
             snapshot,
-            index,
         });
         // Keep only the selected version and one successor. Long histories
         // and unusually large manifests can always use the normal parser.

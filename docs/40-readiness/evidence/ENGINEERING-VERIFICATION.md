@@ -9,7 +9,7 @@ REQ=NONE。基线 `c9edd7804684dedf1943783b15d3ccef8ab24fa6`，被测 crates Git
 - 在 crates/ 核对 Cargo metadata 和正常、构建依赖树。七个包，唯一产品二进制为 macaron。生产代码仅[装配入口](../../../crates/macaron/src/bootstrap.rs)引用 Adapters。CLI 与 Web Server 各自只依赖 App Server，后者依赖 Runtime 和 Core，Runtime 与 Adapters 各自只依赖 Core。开发依赖保留合成宿主。CI 分流对 crates/macaron 源码选择 Rust 二进制和启动器，对 packages/macaron 源码仅选择启动器。
 - Git 以 50% 相似度识别 crates、scripts 和 deploy 中的 175 次重命名，其中 36 个文件内容相同。以相同脚本近似统计各包 src 与 tests 下的 Rust 非空非整行注释行，将顶层测试模块与测试函数单列。生产代码 33,385 → 35,005（+1,620），内嵌测试 1,908 → 2,013，集成测试 37,032 → 37,658。整行注释 1,294 → 1,301，空行 1,600 → 1,677。
 - 新增宿主契约、显式装配、用例参数和测试夹具。删除线程局部凭证替换，合并 Git 与 S3 端点解析入口、仓库数据集探测、图片校验及六处状态文件替换与目录落盘逻辑。配置切换另行同步已持锁的目录，以便区分提交失败和提交后持久化未知。生产代码仍净增，未达到规模目标。
-- [同步规则](../../../crates/macaron-core/src/sync/fields.rs)可独立验证。[Runtime](../../../crates/macaron-runtime/src/sync/sources/first.rs)协调授权、写入与[结果复核](../../../crates/macaron-runtime/src/sync/sources/first/readback.rs)。[存储](../../../crates/macaron-adapters/src/storage/mod.rs)、[日志落盘](../../../crates/macaron-adapters/src/journal.rs)和[图片编解码](../../../crates/macaron-adapters/src/images.rs)由 Adapters 实现。Runtime 仍直接访问部分配置和恢复状态文件，未验证全部用例可脱离磁盘执行。Linux、Windows 和真实系统凭证未实测。
+- [同步规则](../../../crates/macaron-core/src/sync/coordination.rs)可独立验证。[Runtime](../../../crates/macaron-runtime/src/sync/execution.rs)协调授权、写入与[结果复核](../../../crates/macaron-runtime/src/sync/execution/readback.rs)。[存储](../../../crates/macaron-adapters/src/storage/mod.rs)、[日志落盘](../../../crates/macaron-adapters/src/journal.rs)和[图片编解码](../../../crates/macaron-adapters/src/images.rs)由 Adapters 实现。Runtime 仍直接访问部分配置和恢复状态文件，未验证全部用例可脱离磁盘执行。Linux、Windows 和真实系统凭证未实测。
 
 ### 构建与测试结果
 
