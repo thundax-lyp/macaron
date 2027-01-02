@@ -69,3 +69,5 @@ pub trait Images: Sync + Send {
     fn marker(&self) -> Result<Vec<u8>, Gap>;
 }
 pub type Decoder = &'static dyn Images;
+
+pub type ReusedImages = std::collections::HashMap<Position, (String, crate::objects::ObjectRef)>;

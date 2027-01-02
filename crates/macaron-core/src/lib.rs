@@ -4,9 +4,12 @@ pub mod capture;
 pub mod contracts;
 pub mod credential;
 pub mod identity;
+pub mod project;
 pub mod provider;
 pub mod storage;
 pub mod snapshot {
+    pub mod directory;
+    pub mod model;
     pub mod objects;
     pub mod portable;
     pub mod segments;

@@ -1,4 +1,5 @@
 mod snapshot {
+    mod directory;
     mod objects;
     mod segments;
     mod versions;
@@ -8,4 +9,5 @@ mod sync {
     mod lineage;
 }
 mod contracts;
+mod project;
 mod storage;

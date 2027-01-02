@@ -253,8 +253,7 @@ fn parse(bytes: &[u8], ordinal: u64) -> Result<Record, Fault> {
 }
 
 fn checked(store: &dyn ObjectStore, r: &ObjectRef) -> Option<Vec<u8>> {
-    let bytes = store.get(&r.key()).ok()?;
-    (ObjectRef::seal(&bytes) == *r).then_some(bytes)
+    crate::objects::read(store, r).ok()
 }
 
 fn assets(store: &dyn ObjectStore, r: &Record, n: u64) -> Result<(), Fault> {

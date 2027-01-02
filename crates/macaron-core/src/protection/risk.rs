@@ -63,7 +63,7 @@ pub fn scan(inputs: &[Input<'_>]) -> Summary {
                     Source::History(h) => result.history(h),
                     Source::Media => result.gap(Gap::NonText),
                     Source::Text(reference, bytes) => {
-                        if &ObjectRef::seal(bytes) != *reference {
+                        if reference.verify(bytes).is_err() {
                             result.gap(Gap::Integrity);
                         } else if let Ok(text) = std::str::from_utf8(bytes) {
                             result.text(text);

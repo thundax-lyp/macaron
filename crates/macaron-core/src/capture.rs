@@ -45,6 +45,11 @@ pub struct Project {
     pub requested_sources: &'static [&'static str],
     pub threads: Vec<History>,
 }
+impl Project {
+    pub fn thread(&self, id: &str) -> Option<&History> {
+        self.threads.iter().find(|h| h.metadata["id"] == id)
+    }
+}
 #[derive(Debug, PartialEq)]
 pub enum Verification {
     LegacyFullRead,
@@ -63,6 +68,20 @@ pub struct History {
     pub entries: Vec<Vec<Value>>,
     /// Flattened thread/items/list fragments. Value-only fixtures have no wire bytes.
     pub raw_entries: Option<Fragments>,
+}
+
+impl History {
+    /// Only a directly reopened, empty target can be absent from the active listing.
+    pub fn active_target(mut self, id: &str, listed: bool) -> Option<Self> {
+        if self.metadata["id"] != id
+            || self.archived != listed.then_some(false)
+            || (!listed && (!self.turns.is_empty() || !self.entries.is_empty()))
+        {
+            return None;
+        }
+        self.archived = Some(false);
+        Some(self)
+    }
 }
 
 #[derive(PartialEq)]
@@ -85,6 +104,11 @@ impl std::fmt::Debug for Fragments {
     }
 }
 
+pub fn terminal_status(turn: &Value) -> Option<&str> {
+    turn["status"]
+        .as_str()
+        .filter(|s| matches!(*s, "completed" | "failed" | "interrupted"))
+}
 pub fn id(row: &Value) -> Checked<&str> {
     row["id"]
         .as_str()
