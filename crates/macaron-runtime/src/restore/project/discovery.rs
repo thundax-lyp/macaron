@@ -64,6 +64,9 @@ impl ProjectRestore<'_> {
             if name != expected {
                 return None;
             }
+            if crate::repository::organization_ref(reference)? {
+                continue;
+            }
             let id = reference.strip_prefix("device:")?.split_once(':')?.0;
             if self.device.is_some_and(|s| s != id) {
                 continue;

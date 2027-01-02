@@ -55,6 +55,16 @@ impl Scope<'_> {
     }
 }
 
+pub(crate) fn organization_ref(name: &str) -> Option<bool> {
+    let Some(hash) = name.strip_prefix("organization:") else {
+        return Some(false);
+    };
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    // Discovery must not read unselected devices or disabled preference values.
+    Some(true)
+}
 pub(crate) fn reference(dataset: &str, id: Uuid) -> String {
     crate::identity::Namespace::new(dataset, id).device_ref()
 }
