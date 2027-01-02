@@ -387,6 +387,35 @@ fn exchange(reverse: bool, case: &str) {
         assert!(!original_maps.is_empty());
     }
     let prior = files_for_intent(&m.home);
+    if !reverse && matches!(case, "append" | "two") {
+        let store = files(&m.store);
+        let original = read(m, id);
+        let report = crate::candidates::unattended(m, &pair);
+        let items = report["data"]["pending"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["decision"], "deferred");
+        if multi {
+            assert_eq!(items[0]["subject"], "restoreProjects");
+            assert!(items[0].get("threadId").is_none());
+            assert_eq!(report["results"].as_array().unwrap().len(), 2);
+        } else {
+            assert_eq!(items[0]["subject"], "restore");
+            assert_eq!(items[0]["threadId"], t);
+            assert_eq!(report["results"][0]["threadId"], t);
+        }
+        assert!(report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["prepared"] != true && row["targetThreadId"].is_null()));
+        assert!(prior == files_for_intent(&m.home));
+        assert!(store == files(&m.store));
+        assert!(original_maps == mappings());
+        let after = read(m, id);
+        for key in ["id", "projectId", "cwd", "turns"] {
+            assert!(original[key] == after[key], "{key}");
+        }
+    }
     let q = m.run(&pair, 1);
     if multi {
         assert_eq!(q["results"].as_array().unwrap().len(), 2);

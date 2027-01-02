@@ -233,15 +233,15 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 验证条件
 
-2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `a4b26d41885cade8d459785e68405ded5591ffb5` 加工作区，`git diff a4b26d4 -- crates` 的 SHA-256 为 `64cfb137a1bcf9ff2154de8963ab79753d3fd0e70534c8f0154b1138988d722d`。生产 533、测试 436 非空新增或修改行，合计 969 行。分别超出估算 113 和 116 行，已协调增加风险汇总、完整性与附件授权检查及计数回归。无 TS 变更。
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `34e6122de8efa11b8c41f417b26b1ec345df716f` 加工作区，`git diff 34e6122 -- crates` 的 SHA-256 为 `64cfb137a1bcf9ff2154de8963ab79753d3fd0e70534c8f0154b1138988d722d`。生产 533、测试 436 非空新增或修改行，合计 969 行。分别超出估算 113 和 116 行，已协调增加风险汇总、完整性与附件授权检查及计数回归。无 TS 变更。
 
 静态自审指出 c454788 的侧支附件检查晚于读取。修复后在 crates 执行 `cargo test --locked -p macaron-runtime --lib side_asset_scope`，1 通过、0 失败、34 过滤。用两套临时设备身份、合成图片、正式归档组件和内存对象存储组装主侧清单，分别固定完整清单与移除媒体索引后重封的清单，按图片对象键统计 get 调用。
 
 [CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。仅 B1 经 thread/name/set 设置合成密码赋值标题。正式 Init 后执行单项目 Sync，先取消，再提交已失效的原确认，重新核对后授权 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
 
-在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored divergence::publish_sides divergence::exchange_preserves_local_main ownership_choice_`，退出 0，6 通过、0 失败、0 忽略、211 过滤。合入 #167 后，普通 Sync 保留侧支核验，跨项目归属确认不携带侧支。两项分叉用例和四项归属选择回归均通过，后者覆盖双方归属与确认失效。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。按首轮静态自审（`7af28d4..5ffda7b`）的 P3 意见，第三端恢复、主版本撤权和接收故障注入只在原回归中执行，专项聚焦正式发布与独立读回。
+在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored divergence::publish_sides divergence::exchange_preserves_local_main ownership_choice_`，退出 0，6 通过、0 失败、0 忽略、211 过滤。合入 #167 及 AUT-02-02 后，普通 Sync 保留侧支核验，跨项目归属确认不携带侧支。两项分叉用例和四项归属选择回归均通过，后者覆盖双方归属与确认失效。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。按首轮静态自审（`7af28d4..5ffda7b`）的 P3 意见，第三端恢复、主版本撤权和接收故障注入只在原回归中执行，专项聚焦正式发布与独立读回。
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 356 通过、0 失败、231 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 357 通过、0 失败、231 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
 
 第 1 轮独审指出 `723c25a` 的风险摘要未包含侧支。按 [SEC-01-01](../../10-requirements/REQ-SECURITY.md#sec-01-01) 和 [SEC-03-01](../../10-requirements/REQ-SECURITY.md#sec-03-01) 复核。初次将合成值置于消息正文时，Restore 为保护模型上下文拒绝恢复，退出 1。保留该限制，改用侧支独有标题完成正式路径，并以[归档扫描回归](../../../crates/macaron-runtime/tests/integration/protection/risk.rs)另测正文和命令输出。
 
