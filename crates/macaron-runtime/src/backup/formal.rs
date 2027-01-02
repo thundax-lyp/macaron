@@ -55,7 +55,18 @@ pub(crate) struct Ownership<'a> {
     pub peer_project: &'a str,
     pub aligned: bool,
 }
+pub(crate) fn project_risks(project: &Project) -> Option<risk::Summary> {
+    preparation::project_risks(project).ok()
+}
+pub(crate) fn restriction_risks(history: &History, project: &risk::Summary) -> risk::Summary {
+    preparation::combined_risks(std::slice::from_ref(history), project)
+}
+pub(crate) fn needs_mask(project: &Project) -> Option<bool> {
+    let risks = preparation::combined_risks(&project.threads, &project_risks(project)?);
+    Some(!risks.counts.is_empty())
+}
 pub(crate) struct PublicationGuard<'a, T> {
+    pub auto_mask: bool,
     pub sides: &'a [crate::snapshot::model::Side],
     pub ownership: Option<Ownership<'a>>,
     pub pin: &'a Value,
@@ -263,7 +274,7 @@ impl Selection<'_> {
         self.run(
             connect,
             answer,
-            Some("original"),
+            Some(if check.auto_mask { "mask" } else { "original" }),
             None,
             false,
             ProjectOptions {
@@ -599,7 +610,7 @@ impl Selection<'_> {
                 &mut store,
                 dataset,
                 name.clone(),
-                redaction == Some("original"),
+                redaction == Some("original") || check.is_some_and(|g| g.auto_mask),
             )?;
         }
         let versions = match store.read_ref(&name) {
@@ -939,8 +950,11 @@ impl Selection<'_> {
 
             Intent::new(token, target, token, &task).ok()
         };
+        let auto_mask = check.is_some_and(|g| g.auto_mask);
         if check.is_some()
-            && (!p.skipped.is_empty() || !p.query_only.is_empty() || !missing_media.is_empty())
+            && (!p.skipped.is_empty()
+                || auto_mask == p.query_only.is_empty()
+                || !missing_media.is_empty())
         {
             return gap("同步需要完整原文。", None);
         }
@@ -961,7 +975,7 @@ impl Selection<'_> {
             .map(|b| format!("{b:02x}"))
             .concat();
             let token = ticket.as_str();
-            if answer != [(token, policy)] {
+            if !auto_mask && answer != [(token, policy)] {
                 if matches!(answer,[(given,"cancel"|"defer")] if *given==token) {
                     if allow_reading {
                         offline::discard(platform, &dir, sync, token)?;
@@ -1364,4 +1378,24 @@ fn quota_join_after_failed_cas() {
     }
     assert_eq!(open().read_ref("device:joined").unwrap().object, next);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn project_mask_scope() {
+    for fields in [
+        json!({"title":"password=RISK_TEST_VALUE"}),
+        json!({"roots":[{"path":"/tmp/password=RISK_TEST_VALUE"}]}),
+        json!({"roots":["/tmp/password=RISK_TEST_VALUE"]}),
+    ] {
+        let project = Project {
+            metadata: fields,
+            requested_sources: &[],
+            threads: vec![],
+        };
+        assert_eq!(needs_mask(&project), Some(true));
+        assert_eq!(
+            project_risks(&project).unwrap().counts[&risk::Category::Password],
+            1
+        );
+    }
 }

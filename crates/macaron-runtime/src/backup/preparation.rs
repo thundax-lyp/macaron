@@ -1,5 +1,53 @@
 use super::*;
 use macaron_core::storage::local::Platform;
+fn project_info(project: &Project) -> Result<ProjectInfo> {
+    let m = &project.metadata;
+    let info = ProjectInfo {
+        name: field(m, "name")?,
+        title: field(m, "title")?,
+        roots: match m["roots"].as_array() {
+            Some(rows) if rows.iter().all(|r| r.is_object()) => Some(
+                rows.iter()
+                    .map(|r| r["path"].as_str().map(str::to_owned).ok_or(Error::Invalid))
+                    .collect::<Result<_>>()?,
+            ),
+            _ => field(m, "roots")?,
+        },
+        archived: field(m, "archived")?,
+    };
+    Ok(info)
+}
+
+fn mask_project(info: &mut ProjectInfo) -> (usize, usize, risk::Summary) {
+    let mut project_risks = risk::Summary::default();
+    let project_hits: usize = info
+        .name
+        .iter_mut()
+        .chain(&mut info.title)
+        .map(|s| mask(s, &mut project_risks))
+        .sum();
+    let root_hits: usize = info
+        .roots
+        .iter_mut()
+        .flatten()
+        .map(|s| mask(s, &mut project_risks))
+        .sum();
+    (project_hits, root_hits, project_risks)
+}
+
+pub(super) fn project_risks(project: &Project) -> Result<risk::Summary> {
+    Ok(mask_project(&mut project_info(project)?).2)
+}
+
+pub(super) fn combined_risks(threads: &[History], project_risks: &risk::Summary) -> risk::Summary {
+    let inputs: Vec<_> = threads.iter().map(input).collect();
+    let mut risks = risk::scan(&inputs);
+    for (&category, &count) in &project_risks.counts {
+        *risks.counts.entry(category).or_default() += count;
+    }
+    risks
+}
+
 pub(super) fn prepare(
     store: &dyn ObjectStore,
     request: &Request,
@@ -93,38 +141,13 @@ pub(super) fn prepare(
         .map(|v| load(store, scope, v))
         .transpose()?;
     coverage.sort_unstable();
-    let m = &project.metadata;
-    let mut info = ProjectInfo {
-        name: field(m, "name")?,
-        title: field(m, "title")?,
-        roots: match m["roots"].as_array() {
-            Some(rows) if rows.iter().all(|r| r.is_object()) => Some(
-                rows.iter()
-                    .map(|r| r["path"].as_str().map(str::to_owned).ok_or(Error::Invalid))
-                    .collect::<Result<_>>()?,
-            ),
-            _ => field(m, "roots")?,
-        },
-        archived: field(m, "archived")?,
-    };
+    let mut info = project_info(project)?;
     let context = tag(
         request.comparison_key,
         &bytes(&("backup:business", &intent, &coverage, info.business()))?,
     );
     let pristine_info = bytes(&info)?;
-    let mut project_risks = risk::Summary::default();
-    let project_hits: usize = info
-        .name
-        .iter_mut()
-        .chain(&mut info.title)
-        .map(|s| mask(s, &mut project_risks))
-        .sum();
-    let root_hits: usize = info
-        .roots
-        .iter_mut()
-        .flatten()
-        .map(|s| mask(s, &mut project_risks))
-        .sum();
+    let (project_hits, root_hits, project_risks) = mask_project(&mut info);
     if preserve {
         info = decode(&pristine_info).map_err(|_| Error::Invalid)?;
     }
@@ -243,11 +266,7 @@ pub(super) fn prepare(
             Err(reason) => outcome.skipped.push((id.into(), reason)),
         }
     }
-    let inputs: Vec<_> = project.threads.iter().map(input).collect();
-    let mut risks = risk::scan(&inputs);
-    for (category, count) in project_risks.counts {
-        *risks.counts.entry(category).or_default() += count;
-    }
+    let risks = combined_risks(&project.threads, &project_risks);
     let selected = select(
         staged,
         request.destination,

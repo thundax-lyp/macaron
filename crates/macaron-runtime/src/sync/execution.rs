@@ -611,7 +611,19 @@ impl<'a> Sync<'a> {
                 ]);
                 &history_pin
             };
+            let auto_mask = self.unattended
+                && answers.is_empty()
+                && self.request.recover_thread.is_none()
+                && matches!(check.batch.action(), BatchAction::Publish)
+                && pending.is_empty()
+                && check.sides.is_empty()
+                && check.group.is_none()
+                && check.batch.increments().is_empty()
+                && links.is_empty()
+                && check.returned.is_empty()
+                && formal::needs_mask(&data)?;
             let guard = formal::PublicationGuard {
+                auto_mask,
                 sides: &check.sides,
                 ownership: None,
                 pin,
@@ -630,7 +642,11 @@ impl<'a> Sync<'a> {
             };
             let result = selection.sync(&guard, || connect(false), approval, &started);
             *record = answers.is_empty() || started.get();
-            (result?, titles, (!pending.is_empty()).then_some(pending))
+            let mut result = result?;
+            if auto_mask {
+                result["data"]["maskedPublication"] = json!(true);
+            }
+            (result, titles, (!pending.is_empty()).then_some(pending))
         };
         *record = true;
         describe(&mut report);

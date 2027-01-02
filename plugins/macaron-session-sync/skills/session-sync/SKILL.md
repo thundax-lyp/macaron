@@ -187,6 +187,13 @@ fi
 exit 1
 ```
 
+On verified masked publication, always list data.restrictions and data.notice
+as query-only, including reuse. Never describe this as original coordination
+or permission to restore or delete. Alert on a new limitation. Suppress only
+the repeated limitation alert when success is true, exit is zero and
+data.restrictionAlert is explicitly false. Always surface new errors,
+summaryWarning, pending actions and inconsistent or missing evidence.
+
 Report the sanitized result in the user's language. Only exit 0 of the entire
 block confirms completion. Distinguish publication from reuse and deferred
 items. Exit 78 before sync means preflight stopped. On outcome unknown say

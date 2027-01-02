@@ -25,6 +25,8 @@ struct Record {
     last_backup_at: Option<i64>,
     last_restore_at: Option<i64>,
     last_sync_at: Option<i64>,
+    #[serde(default)]
+    restrictions: std::collections::BTreeMap<String, String>,
     run: Option<(Uuid, String, Vec<Uuid>)>,
     latest: Option<(Operation, bool, Option<Vec<Uuid>>)>,
 }
@@ -91,7 +93,8 @@ pub(crate) fn finish(
     {
         return report;
     }
-    let result = persist(platform, dir, op, report.as_ref(), member);
+    let mut report = report;
+    let result = persist(platform, dir, op, report.as_mut(), member);
     if result.is_none() {
         return warn(report);
     }
@@ -108,12 +111,19 @@ fn persist(
     platform: Platform,
     dir: &Path,
     op: Operation,
-    report: Option<&Value>,
+    report: Option<&mut Value>,
     member: impl FnOnce() -> Option<Uuid>,
 ) -> Option<()> {
     let (device, dataset) = scope(platform, dir)?;
     let (path, mut record) = load(platform, dir, device, dataset)?;
-    let success = report.is_some_and(|r| r["success"] == true);
+    let success = report.as_ref().is_some_and(|r| r["success"] == true);
+    if let Some(project) = report
+        .as_deref()
+        .filter(|r| matches!(op, Operation::Sync) && success && r["data"]["restrictions"].is_null())
+        .and_then(|r| r["data"]["projectId"].as_str())
+    {
+        record.restrictions.remove(project);
+    }
     let pending = if success {
         let timestamp = match op {
             Operation::Backup => &mut record.last_backup_at,
@@ -125,11 +135,11 @@ fn persist(
     } else {
         member()
             .map(|id| vec![id])
-            .or_else(|| report.and_then(|r| failed_members(op, r)))
+            .or_else(|| report.as_deref().and_then(|r| failed_members(op, r)))
     };
     record.run = None;
     if matches!(op, Operation::Sync) && success {
-        if let Some(run) = report.and_then(|r| r.get("run")) {
+        if let Some(run) = report.as_deref().and_then(|r| r.get("run")) {
             record.run = Some((
                 serde_json::from_value(run["id"].clone()).ok()?,
                 run["project"].as_str()?.to_owned(),
@@ -138,6 +148,15 @@ fn persist(
         }
     }
     record.latest = Some((op, success, pending));
+    if let Some(r) = report.filter(|r| success && r["data"]["restrictionAlert"] == true) {
+        let d = &mut r["data"];
+        let key = d["projectId"].as_str()?.to_owned();
+        let stamp = d["restrictionKey"].as_str()?.to_owned();
+        let old = record.restrictions.insert(key, stamp.clone());
+        save(platform, &path, &record)?;
+        d["restrictionAlert"] = json!(old != Some(stamp));
+        return Some(());
+    }
     save(platform, &path, &record)
 }
 

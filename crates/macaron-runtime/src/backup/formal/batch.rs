@@ -652,7 +652,16 @@ impl<T: Native> Context<'_, T> {
             }
         }
         let partial = !gaps.is_empty();
-        if self.check.is_some() && (partial || query_only > 0) {
+        let auto_mask = self.check.is_some_and(|g| g.auto_mask);
+        if self.check.is_some()
+            && (partial
+                || auto_mask != (query_only > 0)
+                || (auto_mask
+                    && (!moves.is_empty()
+                        || summary
+                            .iter()
+                            .any(|r| r["carried"] != 0 || r["missingMedia"] != 0))))
+        {
             return None;
         }
         let mut report = json!({"success":false,"data":{"scope":if all{"all"}else{"fixed"},"projectVersions":summary,"selected":count,"queryOnly":query_only,"skipped":gaps.len(),"gaps":gaps,"published":false,"changed":false,"complete":false,"enumeration":"unknown"}});
@@ -737,7 +746,7 @@ impl<T: Native> Context<'_, T> {
                 report["data"]["next"] =
                     json!("请在对端原生项目中完成对应移动，并双选移出和移入项目同步。");
             }
-        } else if answers != [(ticket.as_str(), policy)] {
+        } else if !auto_mask && answers != [(ticket.as_str(), policy)] {
             if matches!(answers,[(id,"cancel"|"defer")] if *id==ticket) {
                 restore::advance(platform, self.dir, "batch")?;
                 report["error"] = json!("已取消或暂缓，未发布。");
