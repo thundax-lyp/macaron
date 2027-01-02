@@ -114,6 +114,26 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 
 ## ENT-01-02 补装程序
 
+<a id="entry-install"></a>
+
+### 宿主补装与复检 2027-01-02
+
+[TEST-01](../READINESS-ENTRY.md#test-01) 开发验证。基线 `c0252edc30840f27ea4d9bde3ad095d7324a9538`，文档前 Git 树 `eb4a5486d00daea133425f54ac6ee8fc76a51534`。macOS arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1，Debug macaron SHA-256 `84beda606dae973040fe4353e93af5a4111784f62c6ff6ae8585a2ff7ea7315b`。独立 HOME、CODEX_HOME、项目、临时市场和随机回环端口。
+
+设置 ENT_HOST 为官方独立程序绝对路径，在根目录运行 [node scripts/tests/plugin.mjs](../../../scripts/tests/plugin.mjs)，再分别追加 `--install npm`、`--install native`、`--install wrong`。Codex CLI 0.149.1（低于支持下限）和 0.180.0-alpha.5.1 各 5/5，含原有已装与不兼容两例。初次构造 Skill 时替换串误展开，模拟下载参数位置也曾错判，修正后两端均退出 0。
+
+| 断言 | 预期与独立读回 | 开发判定 |
+|---|---|---|
+| 缺可信发布信息 | 仓库原版计划退出 78。仅临时插件副本绑定版本、平台、包名与归档 SHA-256 | 通过 |
+| 自定义 Registry | 真实 npm pack 按隔离 .npmrc 访问回环 Registry，归档下载 1 次。安装入口与样本逐字节一致，配置不变 | 通过 |
+| 无 npm | PATH 无 npm，模拟 gh 校验 GitHub Releases 仓库、版本及平台文件名，复制归档 1 次，安装入口逐字节一致，配置不变 | 通过 |
+| 原会话复用 | 上述两例各在一次 Codex exec 内两次独立调用，跟踪入口依次记录两组 --version --json 和 setup --json，均为 0.1.0-dev、未配置 | 通过 |
+| 复检拒绝 | 同协议错误版本 9.9.9 退出 78，记录仅有下载和探测，setup 0 次 | 通过 |
+
+回环模型固定驱动已加载的 [Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md)。安装样本用跟踪入口转发真实 CLI。未验证真实模型决策、跨轮恢复、公开包及原生发布、两个公开市场、稳定支持版宿主、Linux 或 Windows。正式验收未判定。
+
+根目录 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 361 通过、254 忽略、0 失败，排除 publication::reopen 子进程重复计数。macaron、macaron_web_server 单元及六个文档目标零测试。提交前搜索边界专项 1 通过。整理 Skill 后在 crates 单跑 `cargo test --locked -p macaron --test archive plugin::` 1 通过。未改 TS，未补跑其余忽略项。初版 Skill 含外部 URL，仓库检查拒绝。改用指定仓库的 gh release download 后，pnpm check:repo 退出 0，5299 个本地链接及格式通过。全量 Rust 在安装块调整前执行，最终版复跑受影响的插件专项。
+
 ### K11 安装与启动器 2026-12-24
 
 #### 版本与验证条件
@@ -155,6 +175,10 @@ Ubuntu 24.04.5 解包程序为动态链接的 AArch64 ELF，SHA-256 `bc1da1599af
 <a id="evidence-ent-01-03"></a>
 
 ## ENT-01-03 拒绝安装
+
+### 宿主取消与重新授权 2027-01-02
+
+沿用[宿主补装条件与命令](#entry-install)。两版宿主各 3 例，TEST-01 共 6/6。计划后拒绝和过期计划各退出 78。独立比较前后 PATH 样本目录清单、安装目录清单、.npmrc 全文、调用记录与下载次数，均未变，程序未落盘。重新请求计划后显式匹配授权才下载。回环模型用固定参数模拟决定，未核验真实用户对话及公开发布，正式验收未判定。
 
 见[模拟安装与复检](#k11-主线复验-2026-12-24)。
 

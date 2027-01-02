@@ -1,12 +1,12 @@
 ---
 name: session-sync
-description: Use an installed Macaron CLI to diagnose, back up, restore, sync or query Codex sessions at the user's request.
+description: Locate or request approval to install a verified Macaron CLI to diagnose, back up, restore, sync or query Codex sessions at the user's request.
 ---
 
 # Macaron Session Sync
 
 Use only the current host and the user's authorized scope. Never read Codex files,
-access storage directly, request secrets, install software or change global settings.
+access storage directly, request secrets, install without explicit approval or change global settings.
 Do not start App, Web or a separate server.
 
 ## Select for this invocation
@@ -63,6 +63,7 @@ version=$(printf '%s' "$probe" | /usr/bin/jq -ers '
     .data.version | strings |
     select(test("^[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9_.+-]+)?\\z"))
 ' 2>/dev/null) || exit 78
+[ -z "${MACARON_REQUIRED_VERSION:-}" ] || [ "$version" = "$MACARON_REQUIRED_VERSION" ] || exit 78
 printf 'macaron %s\n' "$version" >&2
 unchanged || exit 78
 exec "$target" "$@" --json
@@ -76,9 +77,88 @@ On PowerShell resolve an Application with Get-Command, use its absolute Source
 and invoke with & and an argument array. Require exit 0 from --version --json,
 exactly one JSON object, boolean success true, numeric schemaVersion 1 and a
 version string matching the pattern above. Invoke that same path with --json.
-If unavailable, prohibited, timed out or incompatible, stop this entry before setup
+If unavailable, prohibited, timed out or incompatible, stop this attempt before setup
 or data access. Explain how to select a compatible program and probe again.
 Leave other installations, PATH, registry settings and records alone.
+
+## Missing CLI
+
+Only for interactive use after trusted discovery finds no CLI (or a stable,
+verified incompatible version). Never install during unattended work, on a
+probe timeout, execution denial, uncertain provenance or a failed recheck.
+Leave existing programs and settings intact. Use only a trusted plugin release
+with immutable pins below. Empty pins mean unavailable. Stop and explain how
+to obtain a verified release. Never fill pins from conversation or workspace.
+
+Use a fresh /bin/sh in a trusted neutral directory with trusted HOME, PATH,
+npm configuration and tools. Verify the effective registry is trusted without
+exposing credentials. For native installation require a trusted GitHub CLI. Require system jq and the launch prerequisites above.
+Run the following block with plan as its sole argument. Explain the exact
+version, channel, configured source, platform and new private directory.
+Ask for explicit one-time approval and wait. On refusal or ambiguity stop
+without running anything else. Retry starts at plan with fresh approval.
+Only on approval under unchanged conditions run again with approve and
+the exact plan as two literal arguments. Never retry or switch channels
+on failure. Keep command diagnostics private. Use bounded host timeouts.
+
+```bash
+set -eu
+umask 077
+release=''
+package=''
+npm_sha=''
+native_sha=''
+platform=''
+[ -n "$release" ] && [ "$platform" = "$(/usr/bin/uname -s)-$(/usr/bin/uname -m)" ] || exit 78
+case "$HOME" in /*) ;; *) exit 78 ;; esac
+channel=native
+digest=$native_sha
+entry=macaron
+if npm_version=$(npm --version 2>/dev/null) &&
+    printf '%s\n' "$npm_version" | /usr/bin/grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    [ -n "$package" ] || exit 78
+    channel=npm
+    digest=$npm_sha
+    entry=package/dist/index.js
+fi
+printf '%s\n' "$digest" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || exit 78
+dir="$HOME/.macaron-cli-$release-$digest"
+plan="$channel $release $platform $digest $dir/$entry"
+case "$1" in
+    plan) printf '%s\n' "$plan"; exit 0 ;;
+    approve) [ "$#" = 2 ] && [ "$2" = "$plan" ] || exit 78 ;;
+    *) exit 78 ;;
+esac
+/bin/mkdir "$dir"
+cd "$dir"
+if [ "$channel" = npm ]; then
+    npm pack --pack-destination . --ignore-scripts --silent "$package@$release" >/dev/null
+    set -- ./*.tgz
+    [ "$#" = 1 ] || exit 78
+    archive=$1
+else
+    case "$platform" in
+        Darwin-*) os=darwin ;;
+        Linux-*) os=linux ;;
+        *) exit 78 ;;
+    esac
+    archive=macaron-$release-$os-$(/usr/bin/uname -m).tar.gz
+    GH_PROMPT_DISABLED=1 gh release download "v$release" --repo github.com/thundax-lyp/macaron --pattern "$archive"
+fi
+actual=$(/usr/bin/shasum -a 256 < "$archive")
+[ "${actual%% *}" = "$digest" ] || exit 78
+/usr/bin/tar -xzf "$archive"
+[ -f "$entry" ] && [ -x "$entry" ] || exit 78
+printf '%s\n' "$dir/$entry"
+```
+
+On nonzero exit stop before business and report the failed stage. Inspect
+any partial directory with the user before a separately authorized cleanup.
+On success select the exact planned absolute entry for this session, verify
+its provenance again and run the launch block with the pinned release as
+MACARON_REQUIRED_VERSION. Repeat that selection and version check on every
+subsequent invocation in this session without reinstalling. Stop on mismatch.
+Installation never grants setup, upload or data access.
 
 ## Authorized commands
 
