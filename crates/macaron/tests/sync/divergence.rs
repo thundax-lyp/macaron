@@ -352,6 +352,12 @@ fn exchange(sync_sides: bool) {
             }
         }
         assert_eq!(removed, 1);
+        a.confirm(
+            &["backup", "--project", &sa, "--offline-read", "grant"],
+            "grant",
+        );
+        // Project browsing permission excludes original publications, even for Verify.
+        assert!(a.run(&["verify", "--snapshot", snap], 1)["data"].is_null());
         let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
         let scope = Scope {
             dataset: text(&dataset),
@@ -370,7 +376,37 @@ fn exchange(sync_sides: bool) {
         assert_eq!(manifest["sides"].as_array().unwrap().len(), 2);
         let receipt: ObjectRef =
             serde_json::from_value(manifest["sides"][0]["member"]["receipt"].clone()).unwrap();
+        let main_only = [text(&ta)];
+        let limited = Published::new(
+            &store,
+            Scope {
+                threads: &main_only,
+                ..scope
+            },
+            &[],
+            &|| true,
+        );
+        let gap = limited.verify(snap, None, None).unwrap();
+        assert_eq!(gap["data"]["complete"], false);
+        assert_eq!(gap["data"]["impact"]["unknown"], true);
+        assert!(!gap.to_string().contains(text(&tb)));
         let view = Published::new(&store, scope, &[], &|| true);
+        let verify = |complete: bool| {
+            let before = files(&a.store);
+            for thread in [None, Some(text(&ta))] {
+                let result = view.verify(snap, Some(&sa), thread).unwrap();
+                assert_eq!(result["success"], complete);
+                assert_eq!(result["data"]["complete"], complete);
+                if !complete {
+                    let issue = &result["data"]["impact"]["issues"][0];
+                    assert_eq!(issue["threadId"], ta);
+                    assert_eq!(issue["kind"], "sideDependency");
+                    assert!(!result.to_string().contains(text(&tb)));
+                }
+            }
+            assert!(files(&a.store) == before);
+        };
+        verify(true);
         let (handle, main) = view.open(text(&ta), snap).ok().unwrap();
         assert!(view.open(text(&tb), snap).is_err());
         assert!(handle
@@ -405,6 +441,8 @@ fn exchange(sync_sides: bool) {
             .unwrap()
             .0;
         fs::remove_file(path).unwrap();
+        verify(false);
+        assert!(a.run(&["verify", "--snapshot", snap], 1)["data"].is_null());
         assert!(handle.read_side(text(&b1), text(&tb), |_, _| true).is_err());
         assert!(handle.read().is_ok());
         assert!(handle.read_side(text(&b2), text(&tb), |_, _| true).is_ok());

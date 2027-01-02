@@ -209,12 +209,29 @@ impl<'a> Published<'a> {
                 "success":true
             }));
         }
-        if partial || !diagnosis.issues.is_empty() {
+        // A side belongs to its main for integrity reporting only. Neither the
+        // manifest nor permission to verify the main grants access to the side.
+        let mut incomplete_sides = std::collections::BTreeSet::new();
+        for side in &snapshot.sides {
+            if thread.is_some_and(|id| id != side.main) {
+                continue;
+            }
+            let id = side.member.thread.as_str();
+            if self.check(id).is_err()
+                || (!self.images.contains(&id) && !side.member.original.as_ref()?.media.absent())
+                || super::verification::verify_sides(self.store, std::slice::from_ref(side))
+                    .is_none()
+            {
+                incomplete_sides.insert(side.main.as_str());
+            }
+        }
+        if partial || !diagnosis.issues.is_empty() || !incomplete_sides.is_empty() {
             let mut failure = report(
                 false,
                 vec![serde_json::json!({"snapshotId":id,"success":false})],
             )?;
-            failure["data"]["impact"] = super::verification::impact(diagnosis, partial);
+            failure["data"]["impact"] =
+                super::verification::impact(diagnosis, partial, incomplete_sides);
             return Some(failure);
         }
         if thread.is_some() && results.is_empty() {

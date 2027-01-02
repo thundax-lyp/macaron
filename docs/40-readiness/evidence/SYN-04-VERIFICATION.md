@@ -233,7 +233,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 验证条件
 
-2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `a4b26d41885cade8d459785e68405ded5591ffb5` 加工作区，`git diff a4b26d4 -- crates` 的 SHA-256 为 `b1dd898330669c5bd4ad40e216707262dd09253d73ca592c2a4059a3ebcfa888`。生产 446、测试 253 非空新增或修改行。生产比估算多 26 行，包含共享风险扫描与主侧分项汇总，合计 699 行。无 TS 变更。
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `a4b26d41885cade8d459785e68405ded5591ffb5` 加工作区，`git diff a4b26d4 -- crates` 的 SHA-256 为 `fbf1690b61b13260e6840b3b97a443ec5fb2b789b5533fbeb107bbc375ecf763`。生产 474、测试 291 非空新增或修改行。生产比估算多 54 行，包含共享风险扫描、主侧分项汇总与侧支完整性核验，合计 765 行。无 TS 变更。
 
 [CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。仅 B1 经 thread/name/set 设置合成密码赋值标题。正式 Init 后执行单项目 Sync，先取消，再提交已失效的原确认，重新核对后授权 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
 
@@ -252,6 +252,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 | 撤权和损坏 | Local CLI | 旧确认不得发布 | 改坏登记中的清单长度、撤销 B1 阅读许可后分别提交原确认，均退出 1，仓库文件集合和字节不变 | 符合 | publish_sides |
 | 正式发布、续写与重试 | Local CLI | 保留 A1，分开保存 B1、B2 | 两次发布分别核验 1、2 版。再次 Sync 退出 0，核验 2 版，仓库逐文件不变 | 符合 | publish_sides |
 | 断源 | 独立 Snapshot Reader | 仅凭自身版本及授权分别读回 | 删除外部副本、本机 received 和 B 设备引用，重新打开 Local。A 末版与回执一致，清单 1 主、2 侧。B 线程不能按主成员打开，拒绝侧支授权时不可读。A1 不含 B1，B1 不含 A1 或 B2，B2 包含 B1、B2 且无 A1 | 符合 | publish_sides |
+| 发布版本校验 | Published::verify、CLI | 关联侧支未能核验时不得报告完整 | 7c659da 移除 B1 回执后仍报告成功，专项断言失败。修复后双线程授权下整版和指定主线程均在完好时通过，移除回执后均返回 success=false、complete=false，sideDependency 仅标主线程。仅主线程授权时报告不完整和 unknown，不泄露 B 线程号。核验前后仓库字节不变。CLI 项目离线阅读授权不含原文，损坏前后 verify --snapshot 均拒绝，退出 1 | 符合 | publish_sides |
 | 缺失依赖 | 独立 Snapshot Reader | 受损分支拒读，其他分支可读 | 按清单摘要移除 B1 回执，B1 拒读，主支与 B2 仍可读 | 符合 | publish_sides |
 | 正式发布后原生续写 | CLI、RPC | 发布和断源后原线程仍可独立续写 | A 正式发布 B1、B2 并重试，移除外部副本、接收归档和 B 引用，重开 A 发布清单后重启双方 App Server。各自用原 ID 执行 thread/resume 并新增一轮，再以新 App Server 执行 thread/read。返回 ID 均与原 ID 相同。A 保留 A1，末轮含 A_RESTART，无 B1、B2 或 B_RESTART。B 保留 B1，末轮含 B_RESTART，无 A1 或 A_RESTART | 符合 | publish_sides |
 | Restore 主支回归 | CLI、RPC | 保留原恢复路径的独立续写验证 | 仅 Restore 的对照组也通过原线程 ID、末轮与对方分叉排除断言 | 符合 | exchange_preserves_local_main |

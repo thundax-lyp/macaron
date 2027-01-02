@@ -98,8 +98,12 @@ pub(super) fn inspect(
     })
 }
 
-pub(super) fn impact(report: Report, partial: bool) -> Value {
-    let mut unknown = partial;
+pub(super) fn impact(
+    report: Report,
+    partial: bool,
+    incomplete_sides: std::collections::BTreeSet<&str>,
+) -> Value {
+    let mut unknown = partial || !incomplete_sides.is_empty();
     let mut issues = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for i in report.issues {
@@ -128,6 +132,9 @@ pub(super) fn impact(report: Report, partial: bool) -> Value {
         }
         let digest = i.expected.sha256.map(|b| format!("{b:02x}")).concat();
         issues.push(json!({"threadId":i.thread,"kind":kind,"sha256":digest}));
+    }
+    for main in incomplete_sides {
+        issues.push(json!({"threadId":main,"kind":"sideDependency"}));
     }
     json!({"issues":issues,"unknown":unknown})
 }
