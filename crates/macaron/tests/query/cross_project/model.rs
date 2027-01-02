@@ -370,7 +370,13 @@ fn cli_selection() {
     let (m, s, p, x) = Machine::new(&tmp.0.join("reader"));
     drop(s);
     let (tx, rx) = std::sync::mpsc::channel();
-    let endpoint = observed_fixture(false, Some(tx));
+    fs::write(m.root.join("probe.txt"), "OUTSIDE_CANARY").unwrap();
+    let command = if cfg!(windows) {
+        "Get-Content probe.txt"
+    } else {
+        "/bin/cat probe.txt"
+    };
+    let endpoint = command_fixture(true, Some(tx), command);
     fs::write(m.host.join("config.toml"),format!("model = \"fixture-model\"\nmodel_context_window = 1000000\nmodel_provider = \"fixture\"\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = {endpoint:?}\nwire_api = \"responses\"\nrequest_max_retries = 0\n")).unwrap();
     let platform = macaron_adapters::PLATFORM;
     let dir = m.home.join(".macaron");
@@ -397,6 +403,7 @@ fn cli_selection() {
                     json!({"type":"dynamicToolCall","id":"one","contentItems":parts}),
                     json!({"type":"dynamicToolCall","id":"two","contentItems":parts}),
                     json!({"type":"agentMessage","id":"a","text":id}),
+                    json!({"type":"userMessage","id":"u","content":[{"type":"text","text":command}]}),
                 ];
                 History {
                     raw_entries: None,
@@ -505,11 +512,25 @@ fn cli_selection() {
             assert!(raw.to_string().contains("-----BEGIN PRI"));
         }
     }
-    let mut targets = std::collections::HashSet::new();
-    for _ in 0..3 {
+    for attempt in 0..3 {
         let report = m.run(&args, 0);
-        assert!(targets.insert(text(&report["data"]["threadId"]).to_owned()));
+        assert_eq!(report["data"]["answer"], "LA05_CANARY");
         let wire = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(wire["tools"], json!([]));
+        assert!(!wire.to_string().contains("OUTSIDE_CANARY"));
+        if attempt == 0 {
+            let follow = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!follow.to_string().contains("OUTSIDE_CANARY"));
+            assert!(!follow.to_string().contains("RAW_CANARY"));
+            assert_eq!(follow["tools"], json!([]));
+            assert!(follow["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["type"] == "function_call_output"
+                    && v["call_id"] == "fixture-call"
+                    && v["output"] == "unsupported call: exec_command"));
+        }
         assert!(!wire.to_string().contains("RAW_CANARY"));
         let user = wire["input"]
             .as_array()
@@ -523,6 +544,7 @@ fn cli_selection() {
         assert_eq!(rows.len(), 2);
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["recent"], ids[i]);
+            assert_eq!(row["summary"], command);
             assert_eq!(row["text"], "password=[masked]");
             assert_eq!(row["next"], i + 1);
         }

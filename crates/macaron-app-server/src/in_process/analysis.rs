@@ -9,7 +9,7 @@ use crate::local::{
 use macaron_core::provider::{Access, Session};
 use macaron_runtime::{restore::origin, sync::sources::Policy};
 use serde::Deserialize;
-use std::{cell::RefCell, time::Duration};
+use std::cell::RefCell;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -23,7 +23,7 @@ struct Selection {
     page: usize,
 }
 
-pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Option<Uuid> {
+pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Option<String> {
     if req.command != "thread analyze" || req.options.contains_key("non-interactive") {
         return None;
     }
@@ -77,7 +77,7 @@ pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Opt
     let approve = |why: Purpose, list: &[Material]| {
         let task = why.task();
         let mut notice = format!(
-            "一次模型分析（{task}），可能产生费用。将各页、标题、摘要及最近回答的遮盖文本发送到首项项目的新会话。\n请核对本机程序、配置目录与当前模型。\n{:?}\n{:?}",
+            "一次模型分析（{task}），可能产生费用。将各页、标题、摘要及最近回答的遮盖文本发送到禁用工具的临时会话，回答仅在本次终端显示。\n请核对本机程序、配置目录与当前模型。\n{:?}\n{:?}",
             local.program, local.source
         );
         for (item, page) in list.iter().zip(&pages) {
@@ -85,15 +85,22 @@ pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Opt
         }
         notice.len() <= 4096 && confirm(&notice)
     };
+    let answer = RefCell::new(None);
     let send = |bytes: &[u8]| {
         let mut session = receiver.borrow_mut();
         let Some((client, id)) = session.as_mut() else {
             return false;
         };
-        std::str::from_utf8(bytes)
+        *answer.borrow_mut() = std::str::from_utf8(bytes)
             .ok()
-            .and_then(|text| client.first_turn(&id.to_string(), text, Duration::from_secs(300)))
-            .is_some()
+            .and_then(|text| client.isolated_answer(&id.to_string(), text))
+            .filter(|v| !v.is_empty() && v.len() <= 65536)
+            .and_then(|v| macaron_runtime::protection::redaction::model_text(&v))
+            .filter(|v| {
+                !v.chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+            });
+        answer.borrow().is_some()
     };
     local.with_model(
         Reading::Terminal,
@@ -109,7 +116,7 @@ pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Opt
                 origin::analysis_thread(platform, &dir, &local.source, &destination, &mut client)?;
             receiver.replace(Some((client, id)));
             tool.submit_selection(&permit, &pages)?;
-            Some(id)
+            answer.borrow_mut().take()
         },
     )?
 }

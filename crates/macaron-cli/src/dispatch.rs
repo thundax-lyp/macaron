@@ -21,14 +21,14 @@ pub fn dispatch_with_reader(
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if request.command == "thread analyze" {
             let result = macaron_app_server::in_process::analysis::run(&request, host, reader)
-                .ok_or("模型分析未完成。请核对本机许可、版本及接收会话，结果不明时勿重发。")?;
+                .ok_or("模型分析未完成。请核对本机许可、版本及隔离能力，结果不明时勿重发。")?;
             if request.options.contains_key("json") {
                 println!(
                     "{}",
-                    serde_json::json!({"success":true,"schemaVersion":1,"data":{"threadId":result}})
+                    serde_json::json!({"success":true,"schemaVersion":1,"data":{"answer":result}})
                 );
             } else {
-                println!("请在新会话 {result} 查看分析结果。");
+                println!("{result}");
             }
             return Ok(());
         }

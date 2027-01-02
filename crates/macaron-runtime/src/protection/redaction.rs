@@ -369,7 +369,7 @@ fn mask_line(line: &mut [u8]) -> Result<usize, Skip> {
 }
 
 /// Never excerpt before checking the entire value, especially PEM blocks.
-pub(crate) fn model_text(text: &str) -> Option<String> {
+pub fn model_text(text: &str) -> Option<String> {
     let mut result = text.to_owned();
     for range in ranges("", text).ok()?.into_iter().rev() {
         result.replace_range(range, "[masked]");
