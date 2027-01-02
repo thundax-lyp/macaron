@@ -161,7 +161,7 @@ impl<'a> Sync<'a> {
             if !verify_only && !locked.pending().ok()?.ready() {
                 return None;
             }
-            if !verify_only && locked.selected.len() == 1 {
+            let ownership = if !verify_only && locked.selected.len() == 1 {
                 let ctx = ownership::Context {
                     platform,
                     dir: &dir,
@@ -170,23 +170,10 @@ impl<'a> Sync<'a> {
                     store: &locked.store,
                     peer: *locked.selected.first()?,
                 };
-                if let Some(plan) = ctx.discover([sync, other])? {
-                    let known = locked.policy.discovered(&locked.store)?;
-                    let Locked {
-                        policy,
-                        selected,
-                        store,
-                        guards,
-                        ..
-                    } = locked;
-                    drop((store, guards));
-                    let mut result =
-                        self.apply_owner(platform, &policy, &plan, answers, || connect(false))?;
-                    describe_sources(&mut result["data"], &policy, &selected, Some(&known));
-                    result["data"]["baselineAdvanced"] = json!(false);
-                    return Some(result);
-                }
-            }
+                ctx.discover([sync, other])?
+            } else {
+                None
+            };
             let Locked {
                 selected,
                 policy,
@@ -197,7 +184,12 @@ impl<'a> Sync<'a> {
             let root = policy.root()?;
             let known = policy.discovered(&store)?;
             drop((store, guards));
-            let mut r = if selected.is_empty() {
+            let mut r = if let Some(plan) = ownership {
+                let result =
+                    self.apply_owner(platform, &policy, &plan, answers, || connect(false))?;
+                record = result["success"] == true && result["data"]["published"] == true;
+                result
+            } else if selected.is_empty() {
                 let selection = self.selection(platform, sync);
                 let started = std::cell::Cell::new(false);
                 let result =

@@ -225,9 +225,9 @@ CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron
 
 ### TEST-24 验证条件
 
-2027-01-02，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52`，叠加实现和测试后的 Git 树 `5bc74563d50b1155d5a0381260873ca91af830a2`（不含本轮文档）。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。每例两个独立临时 HOME、CODEX_HOME，共用合成 Local 仓库，回环模型和官方 Codex 0.180.0 stdio App Server。原生移动由测试通过 thread/metadata/update 模拟用户操作。产品只读核对原生端。
+2027-01-02，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52`，返修后被测 `crates/` Git 树 `4e8f7204d44a48ff6e41fc028341fde3414a9969`。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。每例两个独立临时 HOME、CODEX_HOME，共用合成 Local 仓库，回环模型和官方 Codex 0.180.0 stdio App Server。原生移动由测试通过 thread/metadata/update 模拟用户操作。产品只读核对原生端。
 
-设置 LA03_CODEX 指向该版本，在 crates/ 运行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 initial::ownership:: initial::movement::moved_append_original initial::movement::moved_append_received verify_linked_native_move reject_backup_as_move`。退出 0，8 通过、0 失败、0 忽略、206 被过滤。含[两种归属选择](../../../crates/macaron/tests/sync/initial/ownership.rs)、[移动和续写的双向交接及先续聊](../../../crates/macaron/tests/sync/initial/movement.rs)四例、[已移动目标复核及跨入口回执拒绝](../../../crates/macaron/tests/project/movement.rs)两例。
+设置 LA03_CODEX 指向该版本，在 crates/ 运行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 initial::ownership:: initial::movement::moved_append_original initial::movement::moved_append_received verify_linked_native_move reject_backup_as_move latest_formal_result_survives_restart`。退出 0，9 通过、0 失败、0 忽略、205 被过滤。含[两种归属选择](../../../crates/macaron/tests/sync/initial/ownership.rs)、[移动和续写的双向交接及先续聊](../../../crates/macaron/tests/sync/initial/movement.rs)四例、[已移动目标复核及跨入口回执拒绝](../../../crates/macaron/tests/project/movement.rs)两例及[离线摘要](../../../crates/macaron/tests/projects/recent.rs)一例。
 
 根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。Cargo 主测试 353 通过、0 失败、228 忽略，另有 publication::reopen 子进程 1 通过，提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过。macaron 主程序、macaron_web_server 库单测和六个库的 Doc-tests 均为零测试。专项另计。无 TypeScript 改动。Linux 复跑预期与 macOS 一致。
 
@@ -242,6 +242,7 @@ CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron
 | 选择本机 | 新确认 local 后发布 A、C，原机按指引手动移到对应 C 后双选同步。同批另一个交接成员仍只有一个归属。 | 通过 |
 | 选择对端与并发异动 | peer 先返回 nativeMoveRequired。将目标移入第三处 D，旧 local 决定拒写，重开仍属 D。移入经 init 对应 B 的本机项目后旧决定仍拒写，仓库未变。改选 A 和新绑定重新确认 peer 后发布。 | 通过 |
 | 唯一归属和原文 | 两种选择均重启两端 App Server，按各自原 ID 读回所选项目、原工作目录和未变的原生轮次。另开 Local 存储，按两台设备的当前引用展开全部项目最新清单，逻辑 T 恰好出现一次且归属等于移动目标，物理目标 ID 未另列。重新打开旧版与最新版原文回执，非空事件逐项相等，轮次及来源相同，移动清单无删除记录。 | 通过 |
+| 同步摘要 | 首轮自审发现 c0c2ddd 发布后跳过同步摘要。返修后两例均先用未绑定项目产生失败摘要。独立执行 status --offline，暂缓及无效决定后 lastResult 和 lastSyncAt 未变。两种成功发布后 lastResult 为 sync 成功，lastSyncAt 均晚于发布前。 | 通过 |
 
 初测发现单项目旧目录没有预建归属索引，已改用设备分支重读。撤权后须重新初始化，专项已核实重新授权不能恢复旧确认。上述结果来自修正后复跑。
 

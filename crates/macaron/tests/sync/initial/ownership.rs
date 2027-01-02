@@ -75,6 +75,13 @@ fn exchange(peer: bool) {
         "--from",
         text(&device),
     ];
+    // A rejected command leaves a failure summary while preserving the last
+    // successful sync time. Only a committed decision should replace it.
+    let status = || b.run(&["status", "--offline"], 0)["data"].clone();
+    b.run(&["sync", "--project", &x], 1);
+    let failed = status();
+    assert_eq!(failed["lastResult"]["success"], false);
+    assert!(failed["lastSyncAt"].is_string());
     let saved = files(&a.store);
     let dry = preview(&b, &pair[1..], 0);
     assert_eq!(dry["actions"].as_array().unwrap().len(), 1);
@@ -99,6 +106,8 @@ fn exchange(peer: bool) {
     let stale = format!("{}=local", "0".repeat(64));
     b.run(&[pair.as_slice(), &["--confirm", &stale]].concat(), 1);
     assert!(saved == files(&a.store));
+    assert_eq!(status()["lastResult"], failed["lastResult"]);
+    assert_eq!(status()["lastSyncAt"], failed["lastSyncAt"]);
     let (published, expected, other, foreign) = if peer {
         assert_eq!(apply("peer", 1)["data"]["reason"], "nativeMoveRequired");
         let (third, _) = destination(&b, "D");
@@ -139,6 +148,10 @@ fn exchange(peer: bool) {
         (published, c, other, mapped)
     };
     assert_eq!(published["data"]["published"], true);
+    let done = status();
+    assert_eq!(done["lastResult"]["operation"], "sync");
+    assert_eq!(done["lastResult"]["success"], true);
+    assert!(text(&done["lastSyncAt"]) > text(&failed["lastSyncAt"]));
     for (m, id, project, prior) in [(&a, &t, foreign, before), (&b, &target, expected, prepared)] {
         let now = read(m, id);
         assert_eq!(now["projectId"], project);
