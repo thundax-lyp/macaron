@@ -418,13 +418,19 @@ impl<T: Native> Context<'_, T> {
                 (from != to).then_some((id, from, to))
             })
             .collect();
+        let choice = self.check.and_then(|guard| guard.ownership.as_ref());
+        if let Some(c) = choice {
+            if !matches!(moves.as_slice(),[(id,_,_)] if id.as_str()==c.thread) {
+                return None;
+            }
+        }
         if self.movement.is_some() {
             let deps = restore::dependencies::Index::load(platform, self.dir)?;
             if directory.unknown_owner
                 || !directory.pending_moves.is_empty()
-                || owner
-                    .keys()
-                    .any(|id| deps.check(dataset, id) != Some(false))
+                || owner.keys().any(|id| {
+                    deps.check(dataset, id) != Some(choice.is_some_and(|c| c.linked.contains(id)))
+                })
             {
                 return Some(
                     json!({"success":false,"error":"关联目标或项目归属待核实，未移动。","data":{"reason":"dependencyReview","published":false}}),
@@ -697,7 +703,41 @@ impl<T: Native> Context<'_, T> {
         )
         .map(|b| format!("{b:02x}"))
         .concat();
-        if answers != [(ticket.as_str(), policy)] {
+        if let Some(c) = choice {
+            let selected = if c.aligned { "peer" } else { "local" };
+            report["data"]["peerProject"] = json!(c.peer_project);
+            report["data"]["nativeChanged"] = json!(false);
+            if answers != [(ticket.as_str(), selected)] {
+                report["data"]["warning"] =
+                    json!("覆盖未知，未检查图片与语义。原文可能包含敏感信息。");
+                report["data"]["risks"] =
+                    json!(summary.iter().map(|p| &p["risks"]).collect::<Vec<_>>());
+                report["data"]["unchecked"] =
+                    json!(summary.iter().map(|p| &p["unchecked"]).collect::<Vec<_>>());
+                if answers.is_empty() {
+                    let mut options = vec![
+                        json!({"value":"peer","label":format!("采用对端项目 {}",c.peer_project)}),
+                    ];
+                    if !c.aligned {
+                        options.push(json!({"value":"local","label":"采用本机移入项目"}));
+                    }
+                    options.push(json!({"value":"defer","label":"暂缓"}));
+                    report["confirmations"] = json!([{"id":ticket,"subject":"projectOwnership","question":"确认会话归属？归属一致后发布所选项目原文，可能含敏感信息。不会移动原生会话。","options":options}]);
+                    report["error"] = json!("请选择会话归属。");
+                } else if answers == [(ticket.as_str(), "peer")] && !c.aligned {
+                    report["data"]["reason"] = json!("nativeMoveRequired");
+                    report["error"]=json!("请在原生端移至与对端项目对应的本机项目，使用原项目和该项目重新同步并确认归属。");
+                } else {
+                    report["error"] = json!("暂缓或归属决定已失效，未发布。");
+                }
+                return Some(report);
+            }
+            report["data"]["ownership"] = json!(selected);
+            if !c.aligned {
+                report["data"]["next"] =
+                    json!("请在对端原生项目中完成对应移动，并双选移出和移入项目同步。");
+            }
+        } else if answers != [(ticket.as_str(), policy)] {
             if matches!(answers,[(id,"cancel"|"defer")] if *id==ticket) {
                 restore::advance(platform, self.dir, "batch")?;
                 report["error"] = json!("已取消或暂缓，未发布。");

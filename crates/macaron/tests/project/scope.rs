@@ -85,7 +85,7 @@ impl Drop for ScopeTemp {
 fn temp() -> ScopeTemp {
     ScopeTemp(rpc_temp())
 }
-fn manifests(m: &Machine, report: &Value) -> Vec<Value> {
+pub(super) fn manifests(m: &Machine, report: &Value) -> Vec<Value> {
     let stored = files(&m.store);
     report["data"]["versions"]
         .as_array()
@@ -103,7 +103,7 @@ fn manifests(m: &Machine, report: &Value) -> Vec<Value> {
         })
         .collect()
 }
-fn owners(rows: &[Value], id: &Value) -> Vec<String> {
+pub(super) fn owners(rows: &[Value], id: &Value) -> Vec<String> {
     rows.iter()
         .filter(|r| {
             r["members"]
