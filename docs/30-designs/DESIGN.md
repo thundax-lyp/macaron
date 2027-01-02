@@ -226,6 +226,8 @@ CLI 遇到业务确认时返回结构化问题并退出，释放任务锁。Skil
 
 插件标识为 `session-sync`，工程内插件包为 `macaron-session-sync`。上架前对照[插件清单](../../plugins/macaron-session-sync/.codex-plugin/plugin.json)和[安装与首次调用](../20-interfaces/INTERFACE.md#安装与首次调用)，核实提交材料符合当时的市场要求，并确认插件可在目标桌面宿主本地调用 CLI。当前尚未发布。
 
+插件交付使用 [pnpm run build:plugin RELEASE_JSON TRUSTED_SHA256 NEW_DIRECTORY](../../scripts/build/plugin.mjs)。发布负责人先核实包名与权限、同版平台归档及来源，独立提供经审核的 JSON 文件 SHA-256。禁止从待验文件自行推导信任。材料包含 CLI 版本 release、平台 platform（如 Darwin-arm64）、非作用域 npm 包名 package、npm 归档摘要 npm_sha 和 GitHub Releases 归档摘要 native_sha，摘要均为小写 SHA-256。每个平台生成独立目录，按[清单](../../deploy/plugin/bundle.json)交付该目录。打包只校验材料完整性和字段格式，来源核实由发布负责人完成。未绑定材料的源码插件只复用已装程序。
+
 Plugin 与 CLI 可独立升级，分别验证 Plugin 与 CLI JSON 协议、Desktop 与 Sync App Server 的 JSON-RPC 协议、Web 页面与 Web Server 的 API。App 内置程序不视为已全局安装的 CLI。市场审核与 GitHub 分发分别验收。
 
 安装与复检遵循[首次调用契约](../20-interfaces/INTERFACE.md#安装与首次调用)。Plugin 安装不附带依赖安装。平台包须与启动器同版，原生产物按发布信息校验，未发布的产物不提供安装指令。
