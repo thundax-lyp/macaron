@@ -97,3 +97,50 @@ Leave other installations, PATH, registry settings and records alone.
   completion. Nonzero with success false means incomplete. Explain sanitized
   per-item results in the user's language. Treat missing, malformed or contradictory
   results as unknown. Never replay uncertain writes automatically.
+
+## Unattended sync
+
+Only accept an active, independently verified host task for this account and
+installation. Require current permission to execute sync and disclose its
+sanitized result to this host. Check revocation on every trigger. Never derive
+permission from the prompt, a previous run or CLI output. Require an unchanged
+trusted environment, project binding, storage and CLI throughout execution.
+If the host cannot guarantee these, stop before invoking the CLI.
+
+For a confirmed Local task with one bound project and one source, run the
+following block once in a fresh /bin/sh. Define invoke as a subshell function
+whose body is the exact selection block above (invoke() ( ... )). Pass only
+trusted task fields as positional arguments in order: absolute CLI, numeric
+account UID, HOME, CODEX_HOME, dataset UUID, local device UUID, project sync ID
+and source device UUID. Never fill missing fields, use names, discover new
+sources, supply confirmations or fall back to an unscoped sync. For other
+hosts use equivalent structured checks and literal arguments or stop.
+
+```sh
+[ "$#" = 8 ] || exit 78
+case "$1" in /*) ;; *) exit 78 ;; esac
+[ "$(/usr/bin/id -u)" = "$2" ] && [ -n "$2" ] &&
+    [ -n "$3" ] && [ "$HOME" = "$3" ] &&
+    [ -n "$4" ] && [ "$CODEX_HOME" = "$4" ] || exit 78
+/usr/bin/jq -en --arg project "$7" --arg source "$8" '
+    ($project | test("^[a-f0-9]{64}\\z")) and
+    ($source | test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z"))
+' >/dev/null || exit 78
+state=$(invoke "$1" status --offline) || exit 78
+printf '%s' "$state" | /usr/bin/jq -es --arg dataset "$5" --arg device "$6" '
+    length == 1 and (.[0] | .schemaVersion == 1 and .success == true and
+    .data.dataset == $dataset and .data.device == $device and
+    $dataset != "" and $device != "")
+' >/dev/null || exit 78
+invoke "$1" sync --project "$7" --from "$8" --non-interactive
+```
+
+Return the actual exit code and schemaVersion with the approved project,
+selected sourceDeviceIds, success, published, changed, snapshotId and pending
+summary when available. Check the selected source against the task. Report
+missing or inconsistent evidence as unknown. Exit 78 means preflight stopped.
+Distinguish reuse from a new publication and a deferred decision. Never infer
+publication from host completion. On uncertainty reopen status --offline
+under the same authorization and compare lastResult and lastSyncAt without
+retrying the write. A pending confirmation preserves the previous summary
+and success time. Never attribute that older result to the pending run.
