@@ -179,3 +179,172 @@ fn fixed_text() {
         .unwrap();
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn replaced_manifest() {
+    let tmp = Temp(rpc_temp());
+    let (m, s, p, x) = Machine::new(&tmp.0.join("reader"));
+    drop(s);
+    let platform = macaron_adapters::PLATFORM;
+    let dir = m.home.join(".macaron");
+    let device = Device::open(platform.open(dir.join("identity")).unwrap()).unwrap();
+    let source = device.source().id();
+    let policy = macaron_runtime::sync::sources::Policy::load(platform, &dir).unwrap();
+    let snapshot = Uuid::new_v4();
+    // Two independent, internally valid publications, same dataset, device,
+    // project, snapshot and thread. Only the content and manifest differ.
+    let publish = |word: &str| {
+        let branch = tmp.0.join(word);
+        private_dir(&branch);
+        let items = vec![
+            json!({"type":"userMessage","id":"u","content":[{"type":"text","text":word}]}),
+            json!({"type":"agentMessage","id":"a","text":word}),
+        ];
+        let sample = Project {
+            metadata: json!({"id":p,"roots":[m.root]}),
+            requested_sources: SOURCES,
+            threads: vec![History {
+                raw_entries: None,
+                verification: Verification::BidirectionalPages,
+                archived: Some(false),
+                metadata: json!({"id":"member","projectId":p,"cwd":m.root}),
+                turns: vec![json!({"id":"t","status":"completed","items":items})],
+                entries: vec![items
+                    .iter()
+                    .map(|item| json!({"turnId":"t","item":item}))
+                    .collect()],
+            }],
+        };
+        let req = backup::Request {
+            scope: backup::Scope {
+                dataset: policy.dataset(),
+                device: source,
+                sync_id: &x,
+                native_project: text(&p),
+                threads: &["member"],
+            },
+            device: &device,
+            destination: "synthetic",
+            comparison_key: &[17; 32],
+            snapshot,
+            expected: None,
+        };
+        let version = backup::publish(
+            platform,
+            &mut platform.open(&branch).unwrap(),
+            req,
+            &sample,
+            &mut Empty,
+            |_| false,
+            |_| Decision::Confirm,
+        )
+        .unwrap()
+        .version
+        .unwrap();
+        (version, branch)
+    };
+    let (old, a) = publish("approved");
+    let (new, b) = publish("replacement");
+    assert_eq!(old.snapshot, new.snapshot);
+    assert_ne!(old.manifest, new.manifest);
+    let install = |root: &Path| {
+        for (path, bytes) in files(root) {
+            let to = m.store.join(path.file_name().unwrap());
+            if !to.exists()
+                || to
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("ref-")
+            {
+                fs::write(&to, bytes).unwrap();
+                mode(&to, 0o600);
+            }
+        }
+    };
+    install(&a);
+    let mut w = wire(&m, &m.store, std::slice::from_ref(&x), false);
+    let q = w.call("Consent", json!({}));
+    assert_eq!(
+        w.call(
+            "Consent",
+            json!({"confirmation":q["confirmations"][0]["id"],"choice":"grant"})
+        )["data"]["offlineRead"],
+        "granted"
+    );
+    w.finish();
+    let local = Host {
+        host: crate::bootstrap::host(),
+        home: m.home.clone(),
+        source: m.host.clone(),
+        program: m.program.clone(),
+        target: m.store.clone(),
+    };
+    let item = Material {
+        dataset: policy.dataset().into(),
+        project: x,
+        source,
+        thread: "member".into(),
+        snapshot: old.snapshot,
+    };
+    let read = || {
+        m.run(
+            &["thread", "read", "member", "--snapshot", &item.snapshot],
+            0,
+        )
+        .to_string()
+    };
+    let missing = Material {
+        thread: "absent".into(),
+        ..item.clone()
+    };
+    assert!(local
+        .with_model(
+            Parent::default(),
+            Purpose::Answer,
+            vec![missing],
+            |_, _| panic!(),
+            |_| panic!(),
+            |_, _| panic!()
+        )
+        .is_none());
+    for first in [true, false] {
+        install(&a);
+        assert!(read().contains("approved"));
+        let mut delivered = 0;
+        local
+            .with_model(
+                Parent::default(),
+                Purpose::Answer,
+                vec![item.clone()],
+                |_, _| true,
+                |bytes| {
+                    delivered += 1;
+                    assert!(std::str::from_utf8(bytes).unwrap().contains("approved"));
+                    true
+                },
+                |tool, permit| {
+                    let mut send = |page| {
+                        tool.submit(
+                            &permit,
+                            json!({"purpose":"answer","material":0,"page":page})
+                                .to_string()
+                                .as_bytes(),
+                        )
+                    };
+                    if !first {
+                        send(0).unwrap();
+                    }
+                    install(&b);
+                    assert!(read().contains("replacement"));
+                    for n in [0, 1, 0, 0] {
+                        assert!(send(n).is_none());
+                    }
+                },
+            )
+            .unwrap();
+        assert_eq!(delivered, usize::from(!first));
+    }
+}

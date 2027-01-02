@@ -1,6 +1,7 @@
 //! Trusted native host only. One invocation owns the user interaction and
 //! synchronous model sink. Neither is selected by a tool request.
 use super::*;
+use macaron_runtime::objects::ObjectRef;
 use macaron_runtime::query::{self, offline::Binding};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -36,7 +37,7 @@ pub struct Permit(Uuid);
 struct Pinned {
     item: Material,
     binding: Binding,
-    epoch: Uuid,
+    identity: (Uuid, ObjectRef),
 }
 
 pub struct Tool<'a> {
@@ -54,8 +55,8 @@ fn read(
     binding: &Binding,
     item: &Material,
     page: usize,
-    expected: Option<Uuid>,
-) -> Option<(Uuid, Value)> {
+    expected: Option<&(Uuid, ObjectRef)>,
+) -> Option<((Uuid, ObjectRef), Value)> {
     let source = item.source.to_string();
     let options = BTreeMap::from([
         ("snapshot", vec![item.snapshot.as_str()]),
@@ -75,16 +76,18 @@ fn read(
         &item.project,
         &req,
         |view, c, device, epoch| {
-            if c["dataset"] != item.dataset
-                || c["syncId"] != item.project
-                || device != item.source
-                || expected.is_some_and(|e| e != epoch)
+            if c["dataset"] != item.dataset || c["syncId"] != item.project || device != item.source
             {
                 return None;
             }
-            version = Some(epoch);
+            let manifest = view.member_manifest(&item.thread, &item.snapshot)?;
+            let identity = (epoch, manifest);
+            if expected.is_some_and(|pin| pin != &identity) {
+                return None;
+            }
+            version = Some(identity);
             if expected.is_none() {
-                // Pin the grant epoch before consent without reading message bodies.
+                // Pin the grant epoch and manifest before consent without reading message bodies.
                 return Some(Value::Null);
             }
             query::model::page(view, &item.thread, &item.snapshot, page)
@@ -117,11 +120,11 @@ impl Local {
             let _guard = (platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
             for item in &items {
                 let binding = Binding::pin(platform, &dir, &item.project, &self.target)?;
-                let (epoch, _) = read(self, &binding, item, 0, None)?;
+                let (identity, _) = read(self, &binding, item, 0, None)?;
                 published.push(Pinned {
                     item: item.clone(),
                     binding,
-                    epoch,
+                    identity,
                 });
             }
         }
@@ -162,7 +165,7 @@ impl Tool<'_> {
             &pin.binding,
             &pin.item,
             request.page,
-            Some(pin.epoch),
+            Some(&pin.identity),
         )?;
         if Instant::now() >= self.expires {
             return None;
