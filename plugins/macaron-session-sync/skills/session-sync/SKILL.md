@@ -111,32 +111,39 @@ native_sha=''
 platform=''
 [ -n "$release" ] && [ "$platform" = "$(/usr/bin/uname -s)-$(/usr/bin/uname -m)" ] || exit 78
 case "$HOME" in /*) ;; *) exit 78 ;; esac
+source=github.com/thundax-lyp/macaron
 channel=native
 digest=$native_sha
 entry=macaron
 if npm_version=$(npm --version 2>/dev/null) &&
     printf '%s\n' "$npm_version" | /usr/bin/grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-    [ -n "$package" ] || exit 78
+    # This release format supports only unscoped registry packages.
+    case "$package" in ''|*[!a-z0-9._-]*) exit 78 ;; esac
+    registry=$(npm config get registry 2>/dev/null) || exit 78
+    case "$registry" in ''|*@*|*\?*|undefined|null) exit 78 ;; esac
+    fingerprint=$(printf '%s' "$registry" | /usr/bin/shasum -a 256)
+    source="$package ${fingerprint%% *}"
     channel=npm
     digest=$npm_sha
     entry=package/dist/index.js
 fi
 printf '%s\n' "$digest" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || exit 78
 dir="$HOME/.macaron-cli-$release-$digest"
-plan="$channel $release $platform $digest $dir/$entry"
+plan="$channel $source $release $platform $digest $dir/$entry"
 case "$1" in
     plan) printf '%s\n' "$plan"; exit 0 ;;
     approve) [ "$#" = 2 ] && [ "$2" = "$plan" ] || exit 78 ;;
     *) exit 78 ;;
 esac
 /bin/mkdir "$dir"
-cd "$dir"
 if [ "$channel" = npm ]; then
-    npm pack --pack-destination . --ignore-scripts --silent "$package@$release" >/dev/null
+    npm_config_registry="$registry" npm pack --pack-destination "$dir" --ignore-scripts --silent "$package@$release" >/dev/null
+    cd "$dir"
     set -- ./*.tgz
     [ "$#" = 1 ] || exit 78
     archive=$1
 else
+    cd "$dir"
     case "$platform" in
         Darwin-*) os=darwin ;;
         Linux-*) os=linux ;;

@@ -171,7 +171,24 @@ async function installation(kind) {
     const install = pinned.split('```bash\n')[1].split('\n```')[0];
     const dir = env.HOME + '/.macaron-cli-' + version + '-' + hash;
     const target = join(dir, file);
-    const plan = (npm ? 'npm' : 'native') + ' ' + version + ' Darwin-arm64 ' + hash + ' ' + target;
+    let unexpected = 0;
+    const other = createServer((req, res) => {
+        unexpected++;
+        res.writeHead(404);
+        res.end();
+    });
+    other.listen(0, '127.0.0.1');
+    await once(other, 'listening');
+    const plan =
+        (npm
+            ? 'npm fixture-cli ' + createHash('sha256').update(url).digest('hex')
+            : 'native github.com/thundax-lyp/macaron') +
+        ' ' +
+        version +
+        ' Darwin-arm64 ' +
+        hash +
+        ' ' +
+        target;
     const run = '/bin/sh -c ' + shellQuote(install) + ' skill ';
     const launch =
         'MACARON_REQUIRED_VERSION=' +
@@ -184,7 +201,7 @@ async function installation(kind) {
     const commands = [
         run + 'plan',
         run + 'decline',
-        run + 'approve stale',
+        run + 'approve ' + (npm ? shellQuote(plan) : 'stale'),
         run + 'plan',
         run + 'approve ' + shellQuote(plan),
         launch,
@@ -201,6 +218,21 @@ async function installation(kind) {
     return {
         commands,
         registry,
+        other,
+        advance(n) {
+            if (n === 3) {
+                this.cancelled = snapshot();
+                if (npm)
+                    fs.writeFileSync(
+                        config,
+                        'registry=http://127.0.0.1:' + other.address().port + '/\n',
+                    );
+            }
+            if (n === 4) {
+                this.afterStale = snapshot();
+                if (npm) fs.writeFileSync(config, before[2]);
+            }
+        },
         check(inputs) {
             assert.ok(inputs[0].some((x) => x.content?.[0]?.text?.includes(install)));
             const outputs = inputs
@@ -221,6 +253,14 @@ async function installation(kind) {
                 }
             }
             assert.deepEqual(this.cancelled, before);
+            assert.equal(unexpected, 0);
+            assert.deepEqual(this.afterStale, [
+                before[0],
+                before[1],
+                npm ? 'registry=http://127.0.0.1:' + other.address().port + '/\n' : before[2],
+                false,
+                0,
+            ]);
             assert.equal(fs.readFileSync(config, 'utf8'), before[2]);
             assert.deepEqual(fs.readFileSync(target), fs.readFileSync(join(base, file)));
             assert.equal(downloads, Number(npm));
@@ -231,7 +271,6 @@ async function installation(kind) {
             ]);
             console.log('TEST-01', kind, 'passed');
         },
-        snapshot,
     };
 }
 async function exercise(bad, fixture) {
@@ -240,7 +279,7 @@ async function exercise(bad, fixture) {
         let body = '';
         for await (const chunk of req) body += chunk;
         inputs.push(JSON.parse(body).input);
-        if (fixture && inputs.length === 4) fixture.cancelled = fixture.snapshot();
+        fixture?.advance(inputs.length);
         const item =
             inputs.length <= (fixture?.commands.length ?? 1)
                 ? {
@@ -360,6 +399,7 @@ try {
             await exercise(false, fixture);
         } finally {
             fixture.registry.close();
+            fixture.other.close();
         }
     } else if (task) await exercise(false);
     else
