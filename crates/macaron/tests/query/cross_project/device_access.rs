@@ -32,16 +32,16 @@ fn check_third_device_access(a: &Machine, x: &str, cid: &str, third: &str, peer:
 }
 
 pub(super) fn verify_device_isolation() {
-    exercise(false)
+    exercise(false, false)
 }
 
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn verify_device_batch() {
-    exercise(true)
+    exercise(true, false)
 }
 
-fn exercise(batch: bool) {
+fn exercise(batch: bool, images: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut s, p, x) = Machine::new(&tmp.0.join("a"));
     let saved = batch.then(|| {
@@ -138,6 +138,28 @@ fn exercise(batch: bool) {
         "grant",
     );
     consent(&a, &a.store, &x, &peer);
+    if images {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut big = STANDARD.decode(one).unwrap();
+        big.resize(49001, 0);
+        let large = publish(
+            &db,
+            &q,
+            &b.root,
+            Some(2),
+            "big",
+            &STANDARD.encode(&big),
+            Uuid::new_v4(),
+        );
+        return model_images(
+            &a,
+            policy.dataset(),
+            &x,
+            &peer,
+            [&remote, &fork, &large],
+            [one, two],
+        );
+    }
     if let Some(saved) = saved {
         let local = &saved["results"]
             .as_array()
@@ -342,4 +364,142 @@ fn exercise(batch: bool) {
     let conflict = files(&a.store);
     assert!(a.run(&verify, 1).get("data").is_none());
     assert_eq!(files(&a.store), conflict);
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn fixed_images() {
+    exercise(false, true)
+}
+
+fn model_images(
+    a: &Machine,
+    dataset: &str,
+    project: &str,
+    peer: &str,
+    snapshots: [&str; 3],
+    png: [&str; 2],
+) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use macaron_app_server::local::model::{Material, Purpose, Reading};
+    use std::cell::RefCell;
+    let local = Host {
+        host: crate::bootstrap::host(),
+        home: a.home.clone(),
+        source: a.host.clone(),
+        program: a.program.clone(),
+        target: a.store.clone(),
+    };
+    let items = snapshots.map(|snapshot| Material {
+        dataset: dataset.into(),
+        project: project.into(),
+        source: peer.parse().unwrap(),
+        thread: "a".into(),
+        snapshot: snapshot.into(),
+    });
+    let received = RefCell::new(Vec::new());
+    let before = files(&a.store);
+    let entries = || {
+        fs::read_dir(a.home.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let dirs = entries();
+    let purpose = Purpose::Answer;
+    let request = |material: usize, reference: Uuid| {
+        serde_json::to_vec(&json!({"purpose":"answer","material":material,"reference":reference}))
+            .unwrap()
+    };
+    let run = |old: Option<macaron_app_server::local::model::ImagePermit>| {
+        let result = local.with_model(
+            Reading::Data(Parent::default()),
+            purpose,
+            items.to_vec(),
+            |_, _| true,
+            |bytes| {
+                received
+                    .borrow_mut()
+                    .push(serde_json::from_slice::<Value>(bytes).unwrap());
+                true
+            },
+            |tool, permit| {
+                if let Some(previous) = old {
+                    assert!(tool
+                        .submit_image(&permit, &previous, &request(0, previous.reference()))
+                        .is_none());
+                    assert!(received.borrow().is_empty());
+                    return None;
+                }
+                tool.submit(&permit, br#"{"purpose":"answer","material":0,"page":0}"#)
+                    .unwrap();
+                let text = received.borrow_mut().pop().unwrap();
+                assert_eq!(text["text"], "duo same");
+                assert!(!text.to_string().contains(png[0]));
+                assert!(tool.submit(&permit, &request(0, Uuid::new_v4())).is_none());
+                assert!(tool
+                    .approve_image(&permit, 0, 0, 0, |_, _, _| false)
+                    .is_none());
+                assert!(tool
+                    .approve_image(&permit, 0, 0, 1, |_, _, _| panic!())
+                    .is_none());
+                assert!(tool
+                    .approve_image(&permit, 2, 0, 0, |_, _, _| panic!())
+                    .is_none());
+                let approve = |index: usize| {
+                    tool.approve_image(&permit, index, 0, 0, |why, item, image| {
+                        assert_eq!(why, purpose);
+                        assert_eq!(item, &items[index]);
+                        assert_eq!(
+                            image.asset.blob,
+                            macaron_runtime::objects::ObjectRef::seal(
+                                &STANDARD.decode(png[index]).unwrap()
+                            )
+                        );
+                        true
+                    })
+                    .unwrap()
+                };
+                let first = approve(0);
+                let second = approve(1);
+                let reference = first.reference();
+                assert!(tool
+                    .submit_image(&permit, &first, &request(1, reference))
+                    .is_none());
+                assert!(tool
+                    .submit_image(&permit, &second, &request(1, reference))
+                    .is_none());
+                let mut redirect = json!({"purpose":"answer","material":0,"reference":reference});
+                redirect["redirect"] = json!("https://example.invalid");
+                let wrong = json!({"purpose":"summarize","material":0,"reference":reference});
+                for bad in [redirect, wrong] {
+                    assert!(tool
+                        .submit_image(&permit, &first, &serde_json::to_vec(&bad).unwrap())
+                        .is_none());
+                }
+                assert!(received.borrow().is_empty());
+                let text_delivery = tool.delivery(&permit);
+                for (i, grant) in [&first, &second].into_iter().enumerate() {
+                    tool.submit_image(&permit, grant, &request(i, grant.reference()))
+                        .unwrap();
+                    let result = received.borrow_mut().pop().unwrap();
+                    let actual = STANDARD.decode(result["base64"].as_str().unwrap()).unwrap();
+                    assert_eq!(actual, STANDARD.decode(png[i]).unwrap());
+                    assert_eq!(result["size"], actual.len());
+                    assert_eq!(result["mediaType"], "image/png");
+                    assert_eq!(tool.delivery(&permit), text_delivery);
+                }
+                tool.revoke();
+                assert!(tool
+                    .submit_image(&permit, &first, &request(0, reference))
+                    .is_none());
+                Some(first)
+            },
+        );
+        result.unwrap()
+    };
+    let old = run(None).unwrap();
+    assert!(run(Some(old)).is_none());
+    assert_eq!(dirs, entries());
+    assert!(before == files(&a.store));
 }

@@ -66,6 +66,28 @@ pub struct Coverage {
     pub unconfirmed: Vec<usize>,
 }
 
+/// Kept by the trusted host, scoped to one invocation and one material.
+pub struct ImagePermit {
+    session: Uuid,
+    material: usize,
+    image: query::model::Image,
+    reference: Uuid,
+}
+
+impl ImagePermit {
+    pub fn reference(&self) -> Uuid {
+        self.reference
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageRequest {
+    purpose: Purpose,
+    material: usize,
+    reference: Uuid,
+}
+
 struct Pinned {
     receipts: BTreeMap<usize, bool>,
     item: Material,
@@ -88,7 +110,7 @@ fn read(
     local: &Local,
     binding: &Binding,
     item: &Material,
-    page: Option<usize>,
+    render_page: impl FnOnce(&macaron_runtime::repository::published::Published) -> Option<Value>,
     terminal: bool,
     expected: Option<&(Uuid, ObjectRef)>,
 ) -> Option<((Uuid, ObjectRef), Value)> {
@@ -124,12 +146,7 @@ fn read(
             // Pin the grant epoch and manifest before consent without reading message bodies.
             return Some(Value::Null);
         }
-        let result = query::model::page(view, &item.thread, &item.snapshot, page);
-        if page.is_none() {
-            Some(result.unwrap_or(Value::Null))
-        } else {
-            result
-        }
+        render_page(view)
     };
     let value = if terminal {
         binding.check(platform, &dir, &item.project)?;
@@ -168,7 +185,7 @@ impl Local {
             let _guard = (platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
             for item in &items {
                 let binding = Binding::pin(platform, &dir, &item.project, &self.target)?;
-                let (identity, _) = read(self, &binding, item, None, terminal, None)?;
+                let (identity, _) = read(self, &binding, item, |_| None, terminal, None)?;
                 published.push(Pinned {
                     receipts: BTreeMap::new(),
                     item: item.clone(),
@@ -196,6 +213,104 @@ impl Local {
 }
 
 impl Tool<'_> {
+    /// Native interaction only. Never source the callback from a tool.
+    pub fn approve_image(
+        &self,
+        permit: &Permit,
+        material: usize,
+        record: usize,
+        slot: usize,
+        confirm: impl FnOnce(Purpose, &Material, &query::model::Image) -> bool,
+    ) -> Option<ImagePermit> {
+        let pin = self.published.get(material)?;
+        let mut selected = None;
+        self.with_image(permit, pin, |view| {
+            selected = Some(query::model::image(
+                view,
+                &pin.item.thread,
+                &pin.item.snapshot,
+                record,
+                slot,
+            )?);
+            Some(Value::Null)
+        })?;
+        let image = selected?;
+        (confirm(self.purpose, &pin.item, &image) && Instant::now() < self.expires).then(|| {
+            ImagePermit {
+                session: self.session,
+                material,
+                image,
+                reference: Uuid::new_v4(),
+            }
+        })
+    }
+
+    fn with_image(
+        &self,
+        permit: &Permit,
+        pin: &Pinned,
+        render: impl FnOnce(&macaron_runtime::repository::published::Published) -> Option<Value>,
+    ) -> Option<Value> {
+        if self.session != permit.0 || Instant::now() >= self.expires {
+            return None;
+        }
+        let _active = self.parent.admit()?;
+        let dir = self.local.home.join(".macaron");
+        let _guard = (self.local.host.platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+        let (_, data) = read(
+            self.local,
+            &pin.binding,
+            &pin.item,
+            render,
+            self.terminal,
+            Some(&pin.identity),
+        )?;
+        (Instant::now() < self.expires).then_some(data)
+    }
+
+    pub fn submit_image(
+        &mut self,
+        permit: &Permit,
+        grant: &ImagePermit,
+        input: &[u8],
+    ) -> Option<()> {
+        if input.len() > 4096 || grant.session != self.session {
+            return None;
+        }
+        let req: ImageRequest = serde_json::from_slice(input).ok()?;
+        if req.purpose != self.purpose
+            || req.material != grant.material
+            || req.reference != grant.reference
+        {
+            return None;
+        }
+        let pin = self.published.get(req.material)?;
+        let _active = self.parent.admit()?;
+        let dir = self.local.home.join(".macaron");
+        let _guard = (self.local.host.platform.files.try_directory_lock)(&dir, LockMode::Shared)?;
+        if self.session != permit.0 || Instant::now() >= self.expires {
+            return None;
+        }
+        let (_, data) = read(
+            self.local,
+            &pin.binding,
+            &pin.item,
+            |view| {
+                query::model::deliver_image(
+                    view,
+                    &pin.item.thread,
+                    &pin.item.snapshot,
+                    &grant.image,
+                    self.local.host.platform.images,
+                    || Instant::now() < self.expires,
+                )
+            },
+            self.terminal,
+            Some(&pin.identity),
+        )?;
+        self.send_data(data, &[])
+    }
+
     /// An untrusted tool call can only select an approved index and page.
     /// No error payload, count or cursor crosses the sink on failure.
     pub fn submit(&mut self, permit: &Permit, input: &[u8]) -> Option<()> {
@@ -240,7 +355,7 @@ impl Tool<'_> {
                 self.local,
                 &pin.binding,
                 &pin.item,
-                Some(page),
+                |view| query::model::page(view, &pin.item.thread, &pin.item.snapshot, Some(page)),
                 self.terminal,
                 Some(&pin.identity),
             )?;
@@ -258,6 +373,9 @@ impl Tool<'_> {
         } else {
             rows.pop()?
         };
+        self.send_data(data, indices)
+    }
+    fn send_data(&mut self, data: Value, indices: &[(usize, usize)]) -> Option<()> {
         if Instant::now() >= self.expires {
             return None;
         }
@@ -327,7 +445,12 @@ impl Tool<'_> {
                     self.local,
                     &pin.binding,
                     &pin.item,
-                    None,
+                    |view| {
+                        Some(
+                            query::model::page(view, &pin.item.thread, &pin.item.snapshot, None)
+                                .unwrap_or(Value::Null),
+                        )
+                    },
                     self.terminal,
                     Some(&pin.identity),
                 )?;
@@ -352,7 +475,7 @@ impl Tool<'_> {
                 self.local,
                 &pin.binding,
                 &pin.item,
-                None,
+                |_| None,
                 self.terminal,
                 None,
             )?;

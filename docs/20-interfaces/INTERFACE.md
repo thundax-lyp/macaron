@@ -581,6 +581,10 @@ macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 
 宿主在分页中断或结束时用同一许可调用 Tool::delivery。只有复核固定清单后每项的每个可交付文本页均获同步通道确认才返回 Complete。Partial 按原清单顺序列出已确认页 delivered、未发送页 missing 和已尝试但未确认页 unconfirmed。无法核实页集时 missing 为 None，不推算数量。补读仍须逐页复核。失权或无法核实披露资格只返回 Incomplete，重新授权后从新清单重新核对。报告仅供可信宿主读取，不进入模型请求。
 
+**模型图片附件。** 在同一 Local::with_model 调用内，可信宿主另行调用 Tool::approve_image，逐张展示用途、完整材料身份、从 0 起的 record、slot、位置、长度和摘要。只在用户同意后由宿主持有 ImagePermit。模型只能得到本次随机 reference。Tool::submit_image 同时要求宿主提供本次正文及图片许可，工具 JSON 仅含 purpose、material、reference。材料序号绑定固定版本，换版或换图须重新选择并确认。正文工具和 thread analyze 不交付附件。
+
+只读取固定清单内的 Local 对象，拒绝额外参数、跳转、路径和超限引用。模型取数按索引和分段核验引用，普通查阅仍核验完整附件。单图 1 至 49000 字节，读取前复核版本、位置、摘要与长度，读取后校验字节和图片格式，拒绝缺图标记。成功在原通道交付 mediaType、size、base64，沿用请求和响应上限、撤权及到期规则。全程不写临时图片，不跨调用复用引用。
+
 在搜索、聚合和分页前过滤越权记录，返回前遮盖标题、摘要、正文和工具结果中的高置信敏感值。每次取页或命中缓存都复核授权、锁定状态与固定版本。查询输出过滤不改变封存内容或同步状态。
 
 方法名对照 Codex 原生查询语义，执行路径见[历史查询](../30-designs/DESIGN.md#24-历史查询)，CLI 拼写见命令树，不承诺与官方协议逐字段兼容。

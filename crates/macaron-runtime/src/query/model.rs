@@ -1,4 +1,4 @@
-//! Text-only projection. No raw record, identifier, argument or asset travels
+//! Text projection and separately authorized images. No raw record or argument travels
 //! to the consumer. Validate all fields before deriving excerpts or paging.
 use super::*;
 use crate::redaction::model_text;
@@ -75,14 +75,69 @@ fn projection(title: &str, records: &[Record], page: Option<usize>) -> Option<Va
 
 /// None requests only the validated extent for the trusted host.
 pub fn page(view: &Published, thread: &str, snapshot: &str, page: Option<usize>) -> Option<Value> {
-    let history = open(view, thread, snapshot)?;
-    let title = history
-        .info
+    let (info, mut records) = view.model_records(thread, snapshot)?;
+    display_records(info, &mut records, thread)?;
+    let title = info
         .title
         .as_deref()
-        .or(history.info.name.as_deref())
+        .or(info.name.as_deref())
         .unwrap_or_default();
-    projection(title, &history.reading.records, page)
+    projection(title, &records, page)
+}
+
+/// Position within one immutable manifest. Never resolve a path or URL.
+#[derive(PartialEq, Eq)]
+pub struct Image {
+    manifest: ObjectRef,
+    pub record: usize,
+    pub slot: usize,
+    pub asset: crate::objects::AssetRef,
+}
+
+pub fn image(
+    view: &Published,
+    thread: &str,
+    snapshot: &str,
+    record: usize,
+    slot: usize,
+) -> Option<Image> {
+    let (info, mut records) = view.model_records(thread, snapshot)?;
+    display_records(info, &mut records, thread)?;
+    let asset = records
+        .into_iter()
+        .nth(record)?
+        .assets
+        .into_iter()
+        .nth(slot)?;
+    // Leave space for the JSON envelope after base64 expansion.
+    (1..=49000).contains(&asset.blob.length).then_some(())?;
+    Some(Image {
+        manifest: view.member_manifest(thread, snapshot)?,
+        record,
+        slot,
+        asset,
+    })
+}
+
+pub fn deliver_image(
+    view: &Published,
+    thread: &str,
+    snapshot: &str,
+    expected: &Image,
+    decoder: crate::assets::Decoder,
+    valid: impl FnOnce() -> bool,
+) -> Option<Value> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let actual = image(view, thread, snapshot, expected.record, expected.slot)?;
+    if &actual != expected || !valid() {
+        return None;
+    }
+    let bytes = view.model_bytes(thread, &actual.asset)?;
+    if bytes == decoder.marker().ok()? {
+        return None;
+    }
+    let mime = decoder.check(&bytes, None).ok()?;
+    Some(json!({"mediaType":mime,"size":bytes.len(),"base64":STANDARD.encode(bytes)}))
 }
 
 #[cfg(test)]

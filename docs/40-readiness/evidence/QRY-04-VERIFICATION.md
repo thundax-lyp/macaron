@@ -364,6 +364,33 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 |---|---|---|---|
 | [宿主](#model-text) | 本人许可、伪造宿主和用途不符均不交付 | 隔离回执缺失或为假均拒绝建立接收端。分析命令重定向伪造环境及错误确认码均退出 1，输出相同且无 data。非交互与伪造字段均拒绝。本人可读时拒绝模型确认，未进入工具循环。自报 host、改变用途及指定附件均未触发发送。正式 CLI 八种历史请求在重定向并伪造宿主环境时均退出 1，仅返回固定错误，无 data 或 stderr。 | macOS 开发验证通过，未正式验收 |
 
+<a id="evidence-qry-04-09"></a>
+
+## QRY-04-09 独立授权附件
+
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-09) · [分册状态](../READINESS-QUERY.md#qry-04-09) · [TEST-28](../READINESS-QUERY.md#test-28)
+
+<a id="model-images"></a>
+
+### 两项附件验证条件
+
+2027-01-02，macOS arm64，明文 Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。依据及基线 04928b1f30e68d6ee24220502a101def850e98af。被测代码为该基线加 crates 差异，摘要 acf6796ba38f08a21d255bf98cc8bb58f82bfaad（提交后用 git diff 04928b1 HEAD -- crates | git hash-object --stdin 复算）。独立临时 CODEX_HOME、合成设备与仓库、回环动态端口，LA03_CODEX 指向官方 0.180.0。通过官方 RPC 初始化测试项目，用 backup::publish 预置同来源、同会话、同轮次、同条目和槽位的两版不同 PNG 及第三版超限图片。跳过真实用户上传。通过 CLI 授权设备、数据 RPC 确认阅读，调用[进程内宿主工具](../../../crates/macaron-app-server/src/local/model.rs)。确认与模型输入端为测试回调，不连接外部模型。
+
+在 crates 中运行 `cargo test --locked -p macaron --test projects fixed_images -- --ignored`，1 通过，0 失败，0 忽略。[正式工具用例](../../../crates/macaron/tests/query/cross_project/device_access.rs)从输出通道独立解码并逐字节比较。首次误用 -p macaron-cli，目标不存在，未执行用例，已按当前包名重跑。[Runtime 计数](../../../crates/macaron-runtime/src/backup/media_tests.rs)由默认回归中的 side_asset_scope 复核。
+
+另以相同用例加 --nocapture 运行一次，1 通过。临时在 objects::read 的 get 后仅统计 PNG 签名，在 Tool::send_data 的 to_vec 前仅标记是否含 base64。在模型调用开始、正向提交前和撤权前分段。未输出载荷或标识。移除探针后逐文件 cmp 一致，重跑正式工具用例，隔离 TMPDIR 在退出后为空。
+
+### 验证结果
+
+| 场景断言（TEST-28） | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| 正文许可、拒绝图片确认、无效槽位、额外 redirect、用途不符、49001 字节图片 | 不取图片，不序列化图片 | 授权交付前只序列化一次正文，含预置文字，无图片载荷。PNG 读取和图片序列化各 0 次，超限及错槽未调用确认。撤权、跨调用重用后两项计数无增量 | 宿主开发验证符合 |
+| 逐图授权与完整性 | 仅交付所选图片，不留临时明文 | 两次各读 1 个 Blob、序列化 1 次，解码字节、长度和 PNG 类型均匹配。测试存储逐文件相同，临时目录无新增残留。Runtime 替换摘要、有效期检查失败及超限均为 0 次读取，正确授权及普通完整读取各 1 次 | 宿主与 Runtime 开发验证符合 |
+
+根目录 pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均成功。默认 367 通过、0 失败、263 忽略。macaron 主程序、macaron-web-server 库和六个文档测试目标各 0 项。提交前百条查询专项 1 通过。crates 中 cargo test --locked -p macaron --test projects cross_project::model:: -- --ignored 另有 4 通过、0 失败，覆盖 CLI 清单、固定文本、301 秒到期与同号清单替换。补齐证据锚点并更正重复场景表头后 pnpm check:repo 通过。未改 TypeScript。
+
+仅覆盖本机进程内交付，Linux、真实确认窗口、外部模型及正式验收未执行。未改变普通 CLI 阅读权限。
+
 <a id="evidence-qry-04-10"></a>
 
 ## QRY-04-10 阻断旧续页
@@ -410,11 +437,14 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 
 ## QRY-04-15 跨版本附件隔离
 
-[数据 RPC](../../../crates/macaron-app-server/src/local/data.rs) 的 Items 使用 Page 接收项目、快照、线程、轮次及分页参数，经 [read_page](../../../crates/macaron-runtime/src/query/offline/mod.rs) 固定版本，再由 [history::page](../../../crates/macaron-runtime/src/query/mod.rs) 返回该页资源元数据。Page 拒绝未知字段，没有独立模型附件授权引用的入参。参数拒绝不能证明按版本核对了已签发的附件许可。
+[需求断言](../../10-requirements/REQ-QUERY.md#qry-04-15) · [分册状态](../READINESS-QUERY.md#qry-04-15) · [同轮版本、命令、观测点与限制](#model-images)
 
-[cross_project::both_devices](../../../crates/macaron/tests/query/cross_project.rs) 对照不同版本图片摘要，正确位置未混入另一摘要。未实现将已获准引用带到另一版本时在模型序列化前拒绝交付的路径。
+| 场景断言（TEST-28） | 预期 | 实测与独立读回 | 判定 |
+|---|---|---|---|
+| 同名异图，旧许可改选新版，或新版许可搭配旧引用 | 取数和序列化前拒绝 | 两版均已单独同意，两个交叉请求均返回 None。模型通道无新增结果，拒绝段 PNG 读取与图片序列化各 0 次 | 宿主开发验证符合 |
+| 分别使用匹配的材料、许可与引用 | 同位置不复用旧图 | 两次确认分别匹配预置版本与原始图片摘要，实际收到的两张图片分别与各版原字节相同。无跨版载荷缓存 | 宿主开发验证符合 |
 
-[实现版本与验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。
+[普通数据 RPC](../../../crates/macaron-app-server/src/local/data.rs) 的 Items 仅返回引用元数据。[既有双设备样本](../../../crates/macaron/tests/query/cross_project.rs)对照不同版本图片摘要，见[原验证条件](ENGINEERING-VERIFICATION.md#local-entry-1231)。本次模型断言单独使用进程内工具，正式验收未判定。
 
 <a id="evidence-qry-04-16"></a>
 
@@ -445,3 +475,8 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 **范围**　开发已实现，已有 macOS 实测，正式验收未判定。宿主故障用同步接收回调，CLI 故障及宿主首包续页另经官方 RPC 核对。终端按页选择的单次分析不表示整版交付。本轮未重跑五分钟到期、真实窗口、Linux 和 Windows，未执行跨平台正式验收。
 
 **仓库检查**　根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区顶层 366 通过、0 失败、262 忽略，projects 子进程 1 通过另计，提交前搜索边界专项 1 通过。macaron 二进制和 macaron-web-server 单元测试、六组文档测试均为零。未改 TS。逐行核算 268 项中 244 已有实测、3 通过、21 待补证。相对派发基线生产新增 215 行、删除 34 行，测试新增 234 行、删除 3 行。
+
+**整合复验**　main 9c7e073a556e9c8325e694af2867074d9d7428ea 合入单图授权后，在 ffe317470750c0e1c1309d4cf46bdd1b3a22b84a 上整合。更新本段前树 458523193fe73340cce0a0f28e910b91499092ea。沿用上述环境、隔离、命令与逐项预期。文字页数和正文均由固定版本的 model_records 投影。单图许可与文本回执分开，图片发送不计入文本交付。
+
+- TEST-28 文字三例全部通过，0 失败、0 忽略、247 过滤，逐项观察同上。另在 crates 执行 `cargo test --locked -p macaron --test projects fixed_images -- --ignored`，1 通过、0 失败、0 忽略、249 过滤。补充前后回执对照后两次运行均通过。[双版本图片](../../../crates/macaron/tests/query/cross_project/device_access.rs)逐次解码比对字节且发送前后文本回执相等。[单图拒绝与读取边界](#evidence-qry-04-09)保留原证据，默认回归 side_asset_scope 通过。
+- 仓库、Rust 检查、构建、单线程测试均退出 0。顶层 366 通过、0 失败、263 忽略，子进程及提交前专项各 1 通过，零测试目标同上。重新核算 246 项已有实测、3 通过、19 待补证。相对 9c7e073 生产新增 215 行、删除 40 行，测试新增 236 行、删除 3 行。正式验收及未覆盖范围不变。
