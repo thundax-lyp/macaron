@@ -36,15 +36,26 @@ fn read(m: &Machine, id: &Value) -> Value {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn ownership_choice_local() {
-    exchange(false)
+    exchange(false, false)
 }
 #[test]
 #[ignore = "LA03_CODEX 0.180.0"]
 fn ownership_choice_peer() {
-    exchange(true)
+    exchange(true, false)
 }
 
-fn exchange(peer: bool) {
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn ownership_choice_stale_local() {
+    exchange(false, true)
+}
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn ownership_choice_stale_peer() {
+    exchange(true, true)
+}
+
+fn exchange(peer: bool, stale_case: bool) {
     let tmp = Temp(rpc_temp());
     let (a, mut s, ap, x) = Machine::new(&tmp.0.join("a"));
     let t = scope::add(&mut s, 10, &a.root.join("nested"), &ap);
@@ -75,6 +86,97 @@ fn exchange(peer: bool) {
         "--from",
         text(&device),
     ];
+    if stale_case {
+        let (project, z, choice) = if peer {
+            let q = b.run(&pair, 1);
+            let pending = b.run(
+                &[pair.as_slice(), &["--confirm", &answer(&q, 0, "peer")]].concat(),
+                1,
+            );
+            assert_eq!(pending["data"]["reason"], "nativeMoveRequired");
+            let (mapped, z) = destination(&b, "B");
+            b.confirm(&["init", "--project", &z], &format!("initialize:{pz}"));
+            relocate(&b, &target, &mapped);
+            (mapped, z, "peer")
+        } else {
+            (c, cz, "local")
+        };
+        let selected = [
+            "sync",
+            "--project",
+            &y,
+            "--project",
+            &z,
+            "--from",
+            text(&device),
+        ];
+        let permit = || {
+            let q = b.run(&selected, 1);
+            let question = &q["confirmations"][0];
+            assert_eq!(question["subject"], "projectOwnership");
+            assert!(question["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["value"] == choice));
+            answer(&q, 0, choice)
+        };
+        let receiver = list(&b)["device"].clone();
+        let state = || {
+            [(&device, &pz), (&receiver, &y)].map(|(dev, expected)| {
+                let (head, _, rows) = reopen(&a, text(dev));
+                assert_eq!(scope::owners(&rows, &t), [expected.as_str()]);
+                assert!(scope::owners(&rows, &target).is_empty());
+                let original = events(&a, &t, &rows);
+                assert!(!original.is_empty());
+                (head, rows, original)
+            })
+        };
+        let reject = |token: &str| {
+            let after = state();
+            let saved = files(&a.store);
+            let native = read(&b, &target);
+            let r = b.run(&[selected.as_slice(), &["--confirm", token]].concat(), 1);
+            assert_ne!(r["data"]["published"], true);
+            assert!(state() == after && files(&a.store) == saved);
+            let now = read(&b, &target);
+            assert!(now["turns"] == native["turns"] && now["projectId"] == project);
+        };
+        // Keep T identical and advance its candidate by publishing a sibling.
+        let first = permit();
+        let previous = state();
+        scope::add(&mut a.start(), 40, &a.root.join("nested"), &p);
+        a.confirm(
+            &["backup", "--project", &pz, "--redaction", "original"],
+            "original",
+        );
+        let changed = state();
+        assert_ne!(previous[0].0, changed[0].0);
+        assert!(
+            previous[0].1 != changed[0].1
+                && previous[0].2 == changed[0].2
+                && previous[1] == changed[1]
+        );
+        reject(&first);
+        let second = permit();
+        assert_ne!(first, second);
+        let mut host = b.start();
+        rpc(
+            &mut host,
+            25,
+            "thread/resume",
+            json!({"threadId":target,"cwd":b.root.join("nested"),"modelProvider":"fixture"}),
+        );
+        turn(&mut host, 26, &target, "LOCAL_AFTER_CONFIRM");
+        drop(host);
+        assert!(
+            read(&b, &target)["turns"].as_array().unwrap().len()
+                > prepared["turns"].as_array().unwrap().len()
+        );
+        assert!(changed == state());
+        reject(&second);
+        return;
+    }
     // A rejected command leaves a failure summary while preserving the last
     // successful sync time. Only a committed decision should replace it.
     let status = || b.run(&["status", "--offline"], 0)["data"].clone();
@@ -159,27 +261,7 @@ fn exchange(peer: bool) {
         assert_eq!(now["cwd"], prior["cwd"]);
     }
     for report in [other, published] {
-        use macaron_runtime::storage::ObjectStore;
-        let v = &report["data"]["versions"][0];
-        let name = files(&a.store)
-            .values()
-            .filter_map(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-            .find_map(|r| {
-                r["name"]
-                    .as_str()
-                    .filter(|name| name.starts_with("device:") && name.contains(text(&v["device"])))
-                    .map(str::to_owned)
-            })
-            .unwrap();
-        let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
-        let head = store.read_ref(&name).unwrap();
-        let directory: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
-        let projects = directory["projects"].as_array().unwrap();
-        let tips = projects
-            .iter()
-            .map(|p| p["versions"].as_array().unwrap().last().unwrap())
-            .collect::<Vec<_>>();
-        let all = scope::manifests(&a, &json!({"data":{"versions":tips}}));
+        let (_, projects, all) = reopen(&a, text(&report["data"]["versions"][0]["device"]));
         assert_eq!(
             scope::owners(&all, &t),
             [text(&report["data"]["moves"][0]["to"])]
@@ -199,40 +281,8 @@ fn exchange(peer: bool) {
             })
             .unwrap();
         let initial = scope::manifests(&a, &json!({"data":{"versions":[first]}}));
-        let events = |rows: &[Value]| {
-            use macaron_runtime::{redaction, segments::Source};
-            let manifest = rows
-                .iter()
-                .find(|p| {
-                    p["members"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|m| m["thread"] == t)
-                })
-                .unwrap();
-            let member = manifest["members"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|m| m["thread"] == t)
-                .unwrap();
-            let receipt = serde_json::from_value(member["receipt"].clone()).unwrap();
-            let snapshot = text(&manifest["snapshot"]);
-            let source = Source {
-                thread: text(&t).into(),
-                revision: snapshot.into(),
-                snapshot: snapshot.into(),
-            };
-            let copy = redaction::reopen(&store, &receipt, &source).unwrap();
-            copy.native_candidate()
-                .unwrap()
-                .iter()
-                .map(|r| r.event.clone())
-                .collect::<Vec<_>>()
-        };
-        let original = events(&initial);
-        assert!(!original.is_empty() && original == events(&all));
+        let original = events(&a, &t, &initial);
+        assert!(!original.is_empty() && original == events(&a, &t, &all));
         let turns = |rows: &[Value]| {
             rows.iter()
                 .flat_map(|p| p["members"].as_array().unwrap())
@@ -246,4 +296,68 @@ fn exchange(peer: bool) {
         assert_eq!(scope::owners(&rows, &t).len(), 1);
         assert!(rows.iter().all(|r| r.get("deletions").is_none()));
     }
+}
+
+fn reopen(
+    a: &Machine,
+    device: &str,
+) -> (macaron_runtime::storage::Reference, Vec<Value>, Vec<Value>) {
+    use macaron_runtime::storage::ObjectStore;
+
+    let name = files(&a.store)
+        .values()
+        .filter_map(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .find_map(|r| {
+            r["name"]
+                .as_str()
+                .filter(|name| name.starts_with("device:") && name.contains(device))
+                .map(str::to_owned)
+        })
+        .unwrap();
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
+    let head = store.read_ref(&name).unwrap();
+    let directory: Value = serde_json::from_slice(&store.get(&head.object).unwrap()).unwrap();
+    let projects = directory["projects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![directory]);
+    let tips = projects
+        .iter()
+        .map(|p| p["versions"].as_array().unwrap().last().unwrap())
+        .collect::<Vec<_>>();
+    let all = scope::manifests(a, &json!({"data":{"versions":tips}}));
+    (head, projects, all)
+}
+fn events(a: &Machine, t: &Value, rows: &[Value]) -> Vec<Value> {
+    let store = macaron_adapters::PLATFORM.open(&a.store).unwrap();
+    use macaron_runtime::{redaction, segments::Source};
+    let manifest = rows
+        .iter()
+        .find(|p| {
+            p["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["thread"] == *t)
+        })
+        .unwrap();
+    let member = manifest["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["thread"] == *t)
+        .unwrap();
+    let receipt = serde_json::from_value(member["receipt"].clone()).unwrap();
+    let snapshot = text(&manifest["snapshot"]);
+    let source = Source {
+        thread: text(t).into(),
+        revision: snapshot.into(),
+        snapshot: snapshot.into(),
+    };
+    let copy = redaction::reopen(&store, &receipt, &source).unwrap();
+    copy.native_candidate()
+        .unwrap()
+        .iter()
+        .map(|r| r.event.clone())
+        .collect::<Vec<_>>()
 }
