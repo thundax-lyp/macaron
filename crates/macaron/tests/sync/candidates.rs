@@ -657,7 +657,7 @@ enum Scenario {
     Interrupted,
     Occupied,
 }
-fn unattended(machine: &Machine, cmd: &[&str]) -> Value {
+pub(super) fn unattended(machine: &Machine, cmd: &[&str]) -> Value {
     use std::{
         process::Stdio,
         time::{Duration, Instant},

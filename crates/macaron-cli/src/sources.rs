@@ -38,6 +38,16 @@ fn defer_questions(report: &mut Value) {
             .get("threadId")
             .or_else(|| (data["reason"] == "archiveConfirmation").then(|| &q["subject"]))
             .or_else(|| data.get("recoverThreadId"))
+            .or_else(|| match report["results"].as_array()?.as_slice() {
+                [row]
+                    if q["subject"] == "restore"
+                        && row["from"].is_string()
+                        && row["to"].is_string() =>
+                {
+                    row.get("threadId")
+                }
+                _ => None,
+            })
             .or_else(|| {
                 (q["subject"] == "primary").then(|| &data["projects"][0]["threads"][0]["threadId"])
             });

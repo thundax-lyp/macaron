@@ -31,3 +31,22 @@
 根目录 pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均退出 0。工作区 355 通过、0 失败、230 忽略，含 sources::unattended_decisions 对初始化、未知问题和无问题成功结果的对照。macaron 主程序与 macaron_web_server 库单测为零，六个库文档测试均为零。另执行提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant，1 通过。其余忽略项除上文专项未补跑。pnpm check:repo 首次发现证据表场景号重复，保留统一入口后通过。无 TypeScript 改动。CLI 文件新增 66 行（含单测 27 行），集成用例文件新增 102 行（含格式调整）。
 
 首轮静态自审覆盖基线至 179e3cc，发现归档和解档问题以 subject 表示逻辑会话，宿主待办缺 threadId。修正后仅在 archiveConfirmation 时读取该字段。补充同一单测的归档对照，重新执行上述 Rust 检查、构建、工作区与提交前专项，数量、零测试和结果一致。独立分叉专项再通过 1 项，耗时 7.81 秒。归档补证限输出转换。
+
+### 首轮独审返修与移动交接复验
+
+2027-01-02，沿用上述环境。首轮独审版本 f9ed291756366295b31f686c6c0a630c7fa6457f 未从单条移动续写结果提取逻辑会话 ID。修正后仅在 restore 问题对应单行且行内有 from 和 to 项目标识时补取。被测版本为该提交加下列 Git blob，覆盖此前版本对应文件。
+
+- [CLI](../../../crates/macaron-cli/src/sources.rs) ed84e7e7cebf5e7f699e6587db1776816ed4641f
+- [分叉与共用进程检查](../../../crates/macaron/tests/sync/candidates.rs) 5e7223a4f557dfd04de5ca856d4ed2db474db39b
+- [移动交接](../../../crates/macaron/tests/sync/initial/movement.rs) 62de01d89581da0f55d57747d0128f3de2bf7e4b
+
+TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过滤项放在 Cargo 分隔符前，参数被拒，未执行测试。改在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects -- --ignored --exact initial::movement::moved_append_original initial::movement::moved_append_two candidates::independent_sync`，退出 0，3 通过、213 过滤，26.22 秒。分叉样本复核上表全部断言。
+
+| 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 证据定位 |
+| --- | --- | --- | --- | --- | --- |
+| 单条移动续写 | macOS CLI | 暂缓指向逻辑会话 | restore 待办的 threadId 和唯一结果行均为原逻辑 ID。手动重新取题确认后退出 0，新增一份创建回执，后继 ID 与原目标不同，重启复用 | 通过 | moved_append_original |
+| 两条移动续写 | macOS CLI | 批量问题不指向第一条 | 保留两行结果，唯一 restoreProjects 待办无 threadId。手动确认后退出 0，新增两份创建回执，重试分别复用不同目标 | 通过 | moved_append_two |
+
+两种无人值守调用均在上述 30 秒限制内退出 1，success=false，decision=deferred，无 confirmations，不推进基线。所有结果均未准备目标且无目标 ID。对照 Local 存储字节、恢复记录及目录映射均未变。通过新连接 thread/read 复核首个原目标的 ID、项目、工作目录和轮次不变。批量第二条另在手动确认后核验后继及续聊。正式验收范围与上述限制不变。
+
+返修版根目录复跑 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均通过，工作区 355 通过、230 忽略、0 失败，零测试目标同上，另有提交前专项 1 通过。相对 main 的 CLI 文件新增 76 行（含单测 27 行），集成测试文件合计新增 131 行。
