@@ -144,13 +144,22 @@ impl<T: Transport> Client<T> {
             turns.reverse()
         }
         // Another App Server can expose a live writer as notLoaded with
-        // an interrupted tail. Never pass a projected history to a writer.
+        // an interrupted tail without a completion time. Only a closed
+        // interval from a non-active thread may enter full verification.
+        // The opposite scan must agree on the timestamps and every item.
         let mut tail = None;
         if saving {
-            if let Some(t) = turns
-                .last()
-                .filter(|t| matches!(t["status"].as_str(), Some("inProgress" | "interrupted")))
-            {
+            if let Some(t) = turns.last().filter(|t| match t["status"].as_str() {
+                Some("inProgress") => true,
+                Some("interrupted") => {
+                    active
+                        || !matches!(
+                            (t["startedAt"].as_i64(),t["completedAt"].as_i64()),
+                            (Some(start),Some(end)) if start>0 && end>=start
+                        )
+                }
+                _ => false,
+            }) {
                 tail = Some((id(t)?.to_owned(), t["status"].as_str().unwrap().to_owned()));
                 turns.pop();
             } else if active {

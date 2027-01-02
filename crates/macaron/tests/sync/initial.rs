@@ -2030,7 +2030,7 @@ fn stable_save() {
     drop(host);
     let args = ["sync", "--project", &sync];
     m.confirm(&args, "original");
-    let inspect = |r: &Value, count: usize| {
+    let inspect = |r: &Value, count: usize, ordinary_count: usize| {
         use macaron_runtime::{
             backup::Scope, redaction, repository, segments::Source, storage::ObjectStore,
         };
@@ -2053,7 +2053,16 @@ fn stable_save() {
         for id in [&active, &ordinary, &caller] {
             let member = members.iter().find(|x| x["thread"] == *id).unwrap();
             let turns = member["info"]["turns"].as_array().unwrap();
-            let n = if id == &ordinary { 1 } else { count };
+            let n = if id == &ordinary {
+                ordinary_count
+            } else if id == &caller {
+                count.min(2)
+            } else {
+                count
+            };
+            if count == 3 && id == &active {
+                assert_eq!(turns[2]["status"], "interrupted");
+            }
             assert_eq!(turns.len(), n);
             let saved = &r["data"]["cutoffs"]
                 .as_array()
@@ -2071,19 +2080,17 @@ fn stable_save() {
             let receipt = serde_json::from_value(member["receipt"].clone()).unwrap();
             let copy = redaction::reopen(&store, &receipt, &source).unwrap();
             let records = copy.native_candidate().unwrap();
-            assert_eq!(
-                records
-                    .iter()
-                    .filter(|r| r.event["item"]["type"] == "userMessage")
-                    .count(),
-                n
-            );
-            assert_eq!(
-                records
-                    .iter()
-                    .any(|r| r.event["item"]["content"][0]["text"] == "IN_FLIGHT"),
-                n == 2
-            );
+            let messages = records
+                .iter()
+                .filter(|r| r.event["item"]["type"] == "userMessage")
+                .map(|r| text(&r.event["item"]["content"][0]["text"]))
+                .collect::<Vec<_>>();
+            let expected = if id == &ordinary {
+                ["SCOPE_TEST", "ORDINARY_NEW", "AFTER_INTERRUPT"]
+            } else {
+                ["SCOPE_TEST", "IN_FLIGHT", "IN_FLIGHT"]
+            };
+            assert!(messages == expected[..n]);
         }
     };
     let auto = |code| {
@@ -2099,7 +2106,7 @@ fn stable_save() {
     };
     let before = files(&m.store);
     for _ in 0..3 {
-        inspect(&auto(0), 1);
+        inspect(&auto(0), 1, 1);
         assert!(before == files(&m.store));
     }
     let (mut writer, release) = active_turn(&m, &p, &active);
@@ -2119,6 +2126,7 @@ fn stable_save() {
     );
     assert_eq!(read["thread"]["status"]["type"], "notLoaded");
     assert_eq!(turns["data"][1]["status"], "interrupted");
+    assert!(turns["data"][1]["completedAt"].is_null());
     let row = |r: &Value, id: &Value| {
         r["data"]["cutoffs"]
             .as_array()
@@ -2129,7 +2137,7 @@ fn stable_save() {
             .clone()
     };
     let r = auto(1);
-    inspect(&r, 1);
+    inspect(&r, 1, 1);
     let implicit = m.run(&["sync", "--non-interactive"], 1);
     assert_eq!(implicit["data"]["cutoffs"], r["data"]["cutoffs"]);
     assert_eq!(row(&r, &caller)["unstableTail"], true);
@@ -2148,7 +2156,7 @@ fn stable_save() {
     wait_turn(&mut invocation, &caller);
     drop((writer, invocation));
     let q = auto(1);
-    inspect(&q, 1);
+    inspect(&q, 1, 1);
     assert_eq!(row(&q, &caller)["candidate"]["turnCount"], 2);
     assert_eq!(row(&q, &active)["candidate"]["turnCount"], 2);
     assert_eq!(row(&q, &active)["saved"]["turnCount"], 1);
@@ -2157,10 +2165,79 @@ fn stable_save() {
     let after = files(&m.store);
     for _ in 0..2 {
         let r = auto(0);
-        inspect(&r, 2);
+        inspect(&r, 2, 1);
         assert_eq!(row(&r, &active)["saved"]["turnCount"], 2);
         assert!(after == files(&m.store));
     }
+    let (mut writer, release) = active_turn(&m, &p, &active);
+    let read = |s: &mut StdioServer| {
+        rpc(
+            s,
+            10,
+            "thread/turns/list",
+            json!({"threadId":active,"sortDirection":"asc","itemsView":"full"}),
+        )["data"][2]
+            .clone()
+    };
+    let append_ordinary = |msg| {
+        let mut other = m.start();
+        rpc(
+            &mut other,
+            1,
+            "thread/resume",
+            json!({"threadId":ordinary,"projectId":p,"cwd":m.root,"modelProvider":"fixture"}),
+        );
+        turn(&mut other, 2, &ordinary, msg);
+    };
+    append_ordinary("ORDINARY_NEW");
+    let busy = auto(1);
+    assert_eq!(busy["data"]["reason"], "unstableTail");
+    assert_eq!(
+        busy["data"]["pending"],
+        json!([{"decision":"deferred","next":"sync","threadId":ordinary}])
+    );
+    assert_eq!(row(&busy, &active)["saved"]["turnCount"], 2);
+    assert!(row(&busy, &active)["candidate"].is_null());
+    assert_eq!(row(&busy, &ordinary)["candidate"]["turnCount"], 2);
+    assert!(after == files(&m.store));
+    let current = read(&mut writer);
+    assert_eq!(current["status"], "inProgress");
+    rpc(
+        &mut writer,
+        11,
+        "turn/interrupt",
+        json!({"threadId":active,"turnId":current["id"]}),
+    );
+    drop((writer, release));
+    let interrupted = read(&mut m.start());
+    assert_eq!(interrupted["status"], "interrupted");
+    assert!(interrupted["completedAt"].is_number());
+    let pending = auto(1);
+    assert_eq!(row(&pending, &active)["candidate"]["turnCount"], 3);
+    assert_eq!(row(&pending, &active)["unstableTail"], false);
+    assert_eq!(row(&pending, &active)["saved"]["turnCount"], 2);
+    assert!(pending["data"]["pending"].is_array());
+    assert_eq!(row(&pending, &ordinary)["candidate"]["turnCount"], 2);
+    assert!(after == files(&m.store));
+    m.confirm(&args, "original");
+    let archived = files(&m.store);
+    for _ in 0..2 {
+        let r = auto(0);
+        inspect(&r, 3, 2);
+        assert_eq!(row(&r, &active)["saved"]["turnId"], interrupted["id"]);
+        assert_eq!(row(&r, &active)["unstableTail"], false);
+        assert!(archived == files(&m.store));
+    }
+    append_ordinary("AFTER_INTERRUPT");
+    let next = auto(1);
+    inspect(&next, 3, 2);
+    assert!(row(&next, &active)["candidate"].is_null());
+    assert_eq!(row(&next, &ordinary)["candidate"]["turnCount"], 3);
+    assert!(next["data"]["pending"].is_array() && archived == files(&m.store));
+    m.confirm(&args, "original");
+    let final_store = files(&m.store);
+    inspect(&auto(0), 3, 3);
+    assert!(final_store == files(&m.store));
 }
 
 #[test]

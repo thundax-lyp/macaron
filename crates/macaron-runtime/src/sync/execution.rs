@@ -365,6 +365,15 @@ impl<'a> Sync<'a> {
             let rows = saving::cutoffs(&source, &locked, &dir, catalog, &paused)?;
             if !paused.is_empty() {
                 let mut report = pause("unstableTail");
+                // Independent new originals still need confirmation. Queue
+                // them separately without ever planning from a truncated project.
+                let pending = rows.as_array()?.iter()
+                    .filter(|row| row["unstableTail"] == false && row["candidate"].is_object())
+                    .map(|row| {
+                        json!({"decision":"deferred","next":"sync","threadId":row["threadId"]})
+                    })
+                    .collect();
+                report["data"]["pending"] = Value::Array(pending);
                 report["data"]["cutoffs"] = rows;
                 report["data"]["paused"] = json!(paused);
                 report["error"] = json!("仅核实稳定前缀，未完成轮次暂缓，请在写入结束后重试。");
