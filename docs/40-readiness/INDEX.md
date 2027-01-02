@@ -32,7 +32,7 @@
 
 TEST 为场景号，P0、P1 为原取证优先级。TEST-02 已退出，迁移实验单列储备。其他场景按分册查阅。
 
-- [TEST-32 无人值守任务与真实新增记录](READINESS-AUTOMATION.md#test-32) · [TEST-33 无人值守失败后继续](READINESS-AUTOMATION.md#test-33) · [AUT-02-01 独立执行证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-01) · [AUT-02-04 访问受阻证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) · [AUT-03 遮盖发布与重复告警](evidence/AUT-03-VERIFICATION.md)
+- [TEST-32 无人值守任务与真实新增记录](READINESS-AUTOMATION.md#test-32) · [TEST-33 无人值守失败后继续](READINESS-AUTOMATION.md#test-33) · [AUT-02-01 独立执行证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-01) · [AUT-02-04 访问受阻证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) · [AUT-02-05 通知缺失证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-05) · [AUT-03 遮盖发布与重复告警](evidence/AUT-03-VERIFICATION.md)
 - [TEST-06 部分保存后的全量恢复](READINESS-BACKUP.md#test-06) · [TEST-08 断网保存与独立复制](READINESS-BACKUP.md#test-08) · [TEST-35 局部损坏及恢复](READINESS-BACKUP.md#test-35)
 - [TEST-04 目录移动和项目重绑](READINESS-BINDING.md#test-04)
 - [TEST-22 删除传播与旧快照保护](READINESS-DELETION.md#test-22) · [TEST-23 离线等价删除收敛](READINESS-DELETION.md#test-23)

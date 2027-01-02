@@ -132,18 +132,60 @@ printf '%s' "$state" | /usr/bin/jq -es --arg dataset "$5" --arg device "$6" '
     .data.dataset == $dataset and .data.device == $device and
     $dataset != "" and $device != "")
 ' >/dev/null || exit 78
-invoke "$1" sync --project "$7" --from "$8" --non-interactive
-```
+run=$(/usr/bin/uuidgen | /usr/bin/tr A-F a-f)
+[ -n "$run" ] || exit 78
+code=0
+notice=$(invoke "$1" sync --project "$7" --from "$8" --non-interactive --run-id "$run") || code=$?
+if [ "$code" = 1 ] && printf '%s' "$notice" | /usr/bin/jq -es \
+    --arg id "$run" --arg project "$7" --arg source "$8" '
+    length == 1 and (.[0] | .schemaVersion == 1 and .success == false and
+        (if has("run") then
+            .run == {id:$id,project:$project,sources:[$source]} and
+            (.data.projectId == null or .data.projectId == $project) and
+            (.data.project == null or .data.project == $project) and
+            (.data.sourceDeviceIds == null or .data.sourceDeviceIds == [$source])
+        else
+            .data == null and .results == null and .confirmations == null and
+            (.error | type == "string")
+        end))
+' >/dev/null 2>&1; then
+    printf '%s\n' "$notice"
+    exit 1
+fi
 
-Return the actual exit code and schemaVersion with the approved project,
-selected sourceDeviceIds, success, published, changed, snapshotId and pending
-summary when available. Check the selected source against the task. Report
-missing or inconsistent evidence as unknown. Exit 78 means preflight stopped.
-Distinguish reuse from a new publication and a deferred decision. Never infer
-publication from host completion. On uncertainty reopen status --offline
-under the same authorization and compare lastResult and lastSyncAt without
-retrying the write. A pending confirmation preserves the previous summary
-and success time. Never attribute that older result to the pending run.
+# Keep the transport outcome separate from the durable receipt.
+receipt=unverified
+if current=$(invoke "$1" status --offline) &&
+    at=$(printf '%s' "$current" | /usr/bin/jq -ers --arg dataset "$5" --arg device "$6" \
+        --arg id "$run" --arg project "$7" --arg source "$8" '
+        select(length == 1) | .[0] | select(.schemaVersion == 1 and .success == true) |
+        .data | select(.dataset == $dataset and .device == $device and
+            .lastResult.operation == "sync" and .lastResult.success == true and
+            .lastResult.run == {id:$id,project:$project,sources:[$source]}) |
+        .lastSyncAt | strings | select(length > 0)
+    ' 2>/dev/null); then
+    receipt=recorded
+else
+    at=
+fi
+if [ "$code" = 0 ] && [ "$receipt" = recorded ] &&
+    printf '%s' "$notice" | /usr/bin/jq -es --arg id "$run" --arg project "$7" --arg source "$8" '
+        length == 1 and (.[0] | .schemaVersion == 1 and .success == true and
+        .run == {id:$id,project:$project,sources:[$source]} and
+        .summaryWarning == null and .error == null and
+        (.confirmations // []) == [] and (.data.pending // []) == [] and
+        .data.sourceDeviceIds == [$source] and
+        (.data.projectId == null or .data.projectId == $project) and
+        (.data.published | type == "boolean"))
+    ' >/dev/null 2>&1; then
+    printf '%s\n' "$notice"
+    exit 0
+fi
+/usr/bin/jq -cn --arg id "$run" --arg receipt "$receipt" --arg at "$at" --argjson code "$code" \
+    '{outcome:"unknown",message:"结果无法确认，请核实本次任务。",runId:$id,
+      cliExit:$code,receipt:$receipt,lastSyncAt:(if $at == "" then null else $at end)}'
+exit 1
+```
 
 On verified masked publication, always list data.restrictions and data.notice
 as query-only, including reuse. Never describe this as original coordination
@@ -151,3 +193,12 @@ or permission to restore or delete. Alert on a new limitation. Suppress only
 the repeated limitation alert when success is true, exit is zero and
 data.restrictionAlert is explicitly false. Always surface new errors,
 summaryWarning, pending actions and inconsistent or missing evidence.
+
+Report the sanitized result in the user's language. Only exit 0 of the entire
+block confirms completion. Distinguish publication from reuse and deferred
+items. Exit 78 before sync means preflight stopped. On outcome unknown say
+the result cannot be confirmed, even if the matching success was recorded.
+Keep that success. Never undo, resubmit or use another run's timestamp.
+If the block itself is interrupted or its output is lost, report unknown.
+Under unchanged authorization use only the read-only status check above
+with the original run ID if available. Never restart the block for recovery.

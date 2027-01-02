@@ -241,6 +241,10 @@ impl<'a> Sync<'a> {
         } else {
             self.run_sync(locked, answers, &mut connect, &mut record, None)
         };
+        let mut report = report;
+        if let (Some(id), Some(r)) = (self.request.run_id, report.as_mut()) {
+            r["run"] = json!({"id":id,"project":self.request.project,"sources":self.request.from});
+        }
         if !record
             || answers
                 .iter()
@@ -555,7 +559,7 @@ impl<'a> Sync<'a> {
                 && check.batch.increments().is_empty()
                 && links.is_empty()
                 && check.returned.is_empty()
-                && formal::needs_mask(&data);
+                && formal::needs_mask(&data)?;
             let guard = formal::PublicationGuard {
                 auto_mask,
                 sides: &check.sides,

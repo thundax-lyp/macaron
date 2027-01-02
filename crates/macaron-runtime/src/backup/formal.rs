@@ -55,14 +55,15 @@ pub(crate) struct Ownership<'a> {
     pub peer_project: &'a str,
     pub aligned: bool,
 }
-pub(crate) fn needs_mask(project: &Project) -> bool {
-    let mut risks = risk::scan(&project.threads.iter().map(input).collect::<Vec<_>>());
-    for field in ["name", "title"] {
-        if let Some(s) = project.metadata[field].as_str() {
-            mask(&mut s.to_owned(), &mut risks);
-        }
-    }
-    !risks.counts.is_empty()
+pub(crate) fn project_risks(project: &Project) -> Option<risk::Summary> {
+    preparation::project_risks(project).ok()
+}
+pub(crate) fn restriction_risks(history: &History, project: &risk::Summary) -> risk::Summary {
+    preparation::combined_risks(std::slice::from_ref(history), project)
+}
+pub(crate) fn needs_mask(project: &Project) -> Option<bool> {
+    let risks = preparation::combined_risks(&project.threads, &project_risks(project)?);
+    Some(!risks.counts.is_empty())
 }
 pub(crate) struct PublicationGuard<'a, T> {
     pub auto_mask: bool,
@@ -1377,4 +1378,24 @@ fn quota_join_after_failed_cas() {
     }
     assert_eq!(open().read_ref("device:joined").unwrap().object, next);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn project_mask_scope() {
+    for fields in [
+        json!({"title":"password=RISK_TEST_VALUE"}),
+        json!({"roots":[{"path":"/tmp/password=RISK_TEST_VALUE"}]}),
+        json!({"roots":["/tmp/password=RISK_TEST_VALUE"]}),
+    ] {
+        let project = Project {
+            metadata: fields,
+            requested_sources: &[],
+            threads: vec![],
+        };
+        assert_eq!(needs_mask(&project), Some(true));
+        assert_eq!(
+            project_risks(&project).unwrap().counts[&risk::Category::Password],
+            1
+        );
+    }
 }

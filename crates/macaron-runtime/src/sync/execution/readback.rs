@@ -105,6 +105,7 @@ impl Readback {
             {
                 return incomplete(report, "verificationFailed");
             }
+            let project_risks = formal::project_risks(&after)?;
             let mut restrictions = BTreeMap::new();
             let mut items = vec![];
             for m in snapshot.members() {
@@ -115,10 +116,7 @@ impl Readback {
                     return incomplete(report, "verificationFailed");
                 }
                 if count > 0 {
-                    let risks = crate::risk::scan(&[crate::risk::Input::Authorized {
-                        display: false,
-                        source: crate::risk::Source::History(history),
-                    }]);
+                    let risks = formal::restriction_risks(history, &project_risks);
                     restrictions.insert(
                         &m.thread,
                         json!({"maskedCount":count,"risks":format!("{:?}",risks.counts)}),

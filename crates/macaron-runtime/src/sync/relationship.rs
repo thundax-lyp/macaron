@@ -21,6 +21,7 @@ pub struct Request<'a> {
     pub source: &'a Path,
     pub project: Option<&'a str>,
     pub second: Option<&'a str>,
+    pub run_id: Option<&'a str>,
     pub recover_thread: Option<&'a str>,
     pub from: Option<&'a [&'a str]>,
     pub channel: &'a str,

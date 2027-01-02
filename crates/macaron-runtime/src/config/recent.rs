@@ -27,6 +27,7 @@ struct Record {
     last_sync_at: Option<i64>,
     #[serde(default)]
     restrictions: std::collections::BTreeMap<String, String>,
+    run: Option<(Uuid, String, Vec<Uuid>)>,
     latest: Option<(Operation, bool, Option<Vec<Uuid>>)>,
 }
 
@@ -136,6 +137,16 @@ fn persist(
             .map(|id| vec![id])
             .or_else(|| report.as_deref().and_then(|r| failed_members(op, r)))
     };
+    record.run = None;
+    if matches!(op, Operation::Sync) && success {
+        if let Some(run) = report.as_deref().and_then(|r| r.get("run")) {
+            record.run = Some((
+                serde_json::from_value(run["id"].clone()).ok()?,
+                run["project"].as_str()?.to_owned(),
+                serde_json::from_value(run["sources"].clone()).ok()?,
+            ));
+        }
+    }
     record.latest = Some((op, success, pending));
     if let Some(r) = report.filter(|r| success && r["data"]["restrictionAlert"] == true) {
         let d = &mut r["data"];
@@ -446,6 +457,12 @@ fn read_status(
                 let pending=if success {json!([])} else {json!(id)};
                 json!({"operation":operation,"success":success,"message":if success {"已完成"} else {"未确认完成，请核对后再重试"},"pending":pending})
             }));
+            if issued.is_none() {
+                if let Some((id, project, sources)) = record.run {
+                    data["lastResult"]["run"] =
+                        json!({"id":id,"project":project,"sources":sources});
+                }
+            }
         }
     }
     if issued.is_some() {

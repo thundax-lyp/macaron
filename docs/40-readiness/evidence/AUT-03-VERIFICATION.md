@@ -4,17 +4,19 @@
 
 ## 共用验证条件
 
-2027-01-02，macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。需求与代码基线 `4fe4a165cef20c7f111f71fa7cb24778d7173dcb`，叠加本分支实现、Skill 和用例。用 `git diff 4fe4a165cef20c7f111f71fa7cb24778d7173dcb HEAD -- crates plugins | git hash-object --stdin` 核对差异摘要 `c00d66a61e34aae65528bf3910c7d12873110235`。生产含 Skill 增 181 删 16 行，测试增 117 行。
+2027-01-02，macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。需求与代码基线 `1c870a914e0c8eefc6bbf2b7ea5370800dc01140`，叠加本分支实现、Skill 和用例。用 `git diff 1c870a914e0c8eefc6bbf2b7ea5370800dc01140 HEAD -- crates plugins | git hash-object --stdin` 核对差异摘要 `94f6e040b76af9eb7844a3b2035635e68a557c7c`。生产含 Skill 增 232 删 49 行，测试增 173 行。
 
-[专项入口](../../../crates/macaron/tests/sync/initial.rs) 为每台合成设备创建临时 HOME、CODEX_HOME、Local 明文库，使用动态回环端口，经官方 App Server RPC 建立合成项目和会话。指定 LA03_CODEX 为 Codex CLI 0.180.0 独立程序，RUST_TEST_THREADS=1。在 crates 目录执行以下命令，8 通过、0 失败、229 过滤，退出 0。
+[专项入口](../../../crates/macaron/tests/sync/initial.rs) 为每台合成设备创建临时 HOME、CODEX_HOME、Local 明文库，使用动态回环端口，经官方 App Server RPC 建立合成项目和会话。指定 LA03_CODEX 为 Codex CLI 0.180.0 独立程序，RUST_TEST_THREADS=1。在 crates 目录执行以下命令，9 通过、0 失败、229 过滤，退出 0。
 
 ```sh
-cargo test --locked -p macaron --test projects -- --ignored --exact initial::masked_publication initial::masked_repeat initial::masked_batch initial::sensitive_input_requires_confirmation initial::query_only_then_revocation_invalidates_consent initial::unattended_access initial::unattended_plugin initial::unattended_plugin_revoked
+cargo test --locked -p macaron --test projects -- --ignored --exact initial::masked_project_risks initial::masked_publication initial::masked_repeat initial::masked_batch initial::sensitive_input_requires_confirmation initial::query_only_then_revocation_invalidates_consent initial::unattended_access initial::unattended_plugin initial::unattended_plugin_revoked
 ```
+
+独审第 1 轮指出项目分类缺失。统一[项目字段解析与风险合计](../../../crates/macaron-runtime/src/backup/preparation.rs)，将名称、标题和根路径按正式准备口径计入限制，次数仍取封存回执。整合 #177 后保留每次运行的独立标识与离线复核。另在 crates 执行 `cargo test --locked -p macaron-runtime --lib project_mask_scope`，最初测试变量与通配导入重名导致 E0659，未执行。更名后 1 通过、36 过滤，退出 0。标题、对象数组根路径、字符串数组根路径单独命中时均触发遮盖，Password 各 1 次。
 
 初次对比整个身份目录时两例失败。改用 common_rows 读取 Macaron 共同版本引用、对象与代次，区分其他登记。批次样本已通过 Backup 保存原文，首次误期望再次确认，实际直接复用，修正初态断言后通过。手动风险确认、仅查询接收、写权限及两项隔离插件回归均通过。根目录 `ENT_HOST="$LA03_CODEX" node scripts/tests/plugin.mjs` 通过 TEST-01 和 TEST-38。
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 和 `RUST_TEST_THREADS=1 pnpm run test:rust` 最终均退出 0。默认 Rust 回归 361 通过、0 失败、250 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测和六个 Doc-tests 为零。前次与另一轮重叠运行时，archive 的 damage::corrupt_index_and_segment 未收到 Backup 的仅供查询提示，退出 101，原因未确定。未改产品或断言，单独重跑全套通过。未改 TS，未跑 TS 或远端 CI。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust` 和 `RUST_TEST_THREADS=1 pnpm run test:rust` 最终均退出 0。默认 Rust 回归 362 通过、0 失败、251 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测和六个 Doc-tests 为零。初版 93e15a0 验证期间与另一轮重叠运行时，archive 的 damage::corrupt_index_and_segment 未收到 Backup 的仅供查询提示，退出 101，原因未确定。未改产品或断言，单独重跑全套通过。未改 TS，未跑 TS 或远端 CI。
 
 <a id="evidence-aut-03-02"></a>
 
@@ -27,6 +29,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::mas
 | 场景与断言 | 预期 | macOS Local CLI 实测与独立读回 | 判定 |
 |---|---|---|---|
 | [TEST-32](../READINESS-AUTOMATION.md#test-32) 仅发布 | 返回仅供查询，更新时间，原文基线不动 | masked_publication 使用合成风险文本运行 sync --project ID --non-interactive --json。退出 0，新发布 verified、queryOnly 为真、restorable 为假。另起 status --offline 读到成功和原为空的 lastSyncAt 已写入。无共同记录。masked_repeat 与 masked_batch 从既有原文追加风险文本，成功时间变化，原共同记录及代次保持一致 | 通过 |
+| 项目单独命中 | 只计一次项目风险，限制分类不为空 | masked_project_risks 通过 project/update 仅改项目名称，正文为普通合成文本。CLI 限制读回 maskedCount=1、risks=`{Password: 1}`，与逐项回执次数相同，queryOnly 为真，共同版本为空 | 通过 |
 | 损坏与必须接收 | 无法验证时不成功 | 同一用例将已发布库中含 masked 字段的对象损坏，重跑退出 1，success 为假，原成功时间不变。另一个已初始化设备必须接收时退出 1、reason 为 queryOnly，宿主列表为空，成功时间为空，库字节不变 | 通过 |
 
 ### 限制与未覆盖范围
@@ -44,6 +47,7 @@ cargo test --locked -p macaron --test projects -- --ignored --exact initial::mas
 | 场景与断言 | 预期 | macOS Local CLI 实测与独立读回 | 判定 |
 |---|---|---|---|
 | [TEST-33](../READINESS-AUTOMATION.md#test-33) 重复发布 | 每次重验，重复限制仅提示一次 | masked_repeat、masked_batch 分别用单项目与已有批次目录连续运行，两次 restrictions 一致且均说明仅供查询，restrictionAlert 依次为真、假。第二次复用同一 snapshotId，published 为假，存储字节不变 | 通过 |
+| 项目与正文混合 | 保留项目分类，新增类别重新提示 | masked_project_risks 在同一会话追加另一类风险。限制读回 maskedCount=2、risks=`{ApiKey: 1, Password: 1}`。两组各执行两次，限制组内相同，restrictionAlert 依次为真、假、真、假。四次 CLI 均退出 0，未写原文共同版本 | 通过 |
 | 限制变化与新故障 | 新限制重新提示，撤权拒写 | 新增另一条敏感会话后 queryOnly 变为 2，告警恢复。单项目另行手动保存同版原文后仍复用指定遮盖副本。撤销库写权限后退出 1，返回 STORAGE_ACCESS_DENIED，存储和共同记录未变。损坏对照同样未返回抑制标记 | 通过 |
 
 ### 限制与未覆盖范围
