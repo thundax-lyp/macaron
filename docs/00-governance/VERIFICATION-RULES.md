@@ -29,12 +29,12 @@ Linux 嵌套沙箱须在非 root 身份下验证工具执行和只读挂载。�
 
 在 crates/ 下按目标运行 `cargo test --locked -p macaron-core`、`cargo test --locked -p macaron-runtime` 或 `cargo test --locked -p macaron`。库内单元测试用 `--lib`。按领域定位集成测试时，使用下列目标，避免为每个文件单独生成可执行程序。
 
-| 目标 | 范围 |
-| --- | --- |
-| [domain](../../crates/macaron-core/tests/domain/main.rs) | Core 纯规则与内存仓储 |
-| [Runtime domain](../../crates/macaron-runtime/tests/domain/main.rs) | 媒体、保护与模拟 RPC，可用 `--test domain protection::` 过滤 |
-| [integration](../../crates/macaron-runtime/tests/integration/main.rs) | 临时目录、Local 重开、文件锁与子进程，按用例隔离可写状态 |
-| [backup](../../crates/macaron-runtime/tests/backup.rs) | 真实发布、版本及依赖发布快照的查询。跨页边界保留原有全名 |
+| 目标                                                                  | 范围                                                         |
+| --------------------------------------------------------------------- | ------------------------------------------------------------ |
+| [domain](../../crates/macaron-core/tests/domain/main.rs)              | Core 纯规则与内存仓储                                        |
+| [Runtime domain](../../crates/macaron-runtime/tests/domain/main.rs)   | 媒体、保护与模拟 RPC，可用 `--test domain protection::` 过滤 |
+| [integration](../../crates/macaron-runtime/tests/integration/main.rs) | 临时目录、Local 重开、文件锁与子进程，按用例隔离可写状态     |
+| [backup](../../crates/macaron-runtime/tests/backup.rs)                | 真实发布、版本及依赖发布快照的查询。跨页边界保留原有全名     |
 
 同一目标内由 Rust 测试框架并行调度。共享样本构造函数，禁止在并发用例间共享可写仓库。有效证据保留实际执行的命令，复跑时按现行目标和 `-- --list` 返回的全名选择用例。
 
@@ -47,24 +47,24 @@ Linux 嵌套沙箱须在非 root 身份下验证工具执行和只读挂载。�
 
 在仓库根目录先运行 `pnpm test:rust`，再运行 `pnpm test:extended` 补齐默认跳过的 Local 和公共专项。普通 Rust 测试和专项均默认排除 Git、S3 存储专属用例。共用参数校验、凭证隔离及使用 Git 克隆验证项目映射的用例仍保留。两个支持平台分别运行，按用例全名合并，不能替代跨平台恢复矩阵。
 
-| 命令 | 执行范围 |
-|---|---|
-| `pnpm test:extended --list` | 构建并枚举默认清单，不执行用例。可与下列选择参数组合 |
-| `pnpm test:extended --backend local` | 同默认专项，含 Local 媒体恢复 media_project |
-| `pnpm test:extended --backend git` | Git 后端专项，含 git_media_project 的媒体拒写与回执重放 |
-| `pnpm test:extended --backend s3` | S3 后端专项 |
-| `pnpm test:extended --backend all` | 全部专项，公共子进程按父用例归属记录 |
+| 命令                                 | 执行范围                                                |
+| ------------------------------------ | ------------------------------------------------------- |
+| `pnpm test:extended --list`          | 构建并枚举默认清单，不执行用例。可与下列选择参数组合    |
+| `pnpm test:extended --backend local` | 同默认专项，含 Local 媒体恢复 media_project             |
+| `pnpm test:extended --backend git`   | Git 后端专项，含 git_media_project 的媒体拒写与回执重放 |
+| `pnpm test:extended --backend s3`    | S3 后端专项                                             |
+| `pnpm test:extended --backend all`   | 全部专项，公共子进程按父用例归属记录                    |
 
 使用隔离的可写临时目录和非提升账号。`LA03_CODEX` 指向官方 Codex 0.180.0 原生可执行文件，避免隔离 PATH 下的 Node 启动器失效。Git 和 Node 在 PATH 可用。macOS 使用 `MACARON_HEADLESS_SHELL` 指向 Chromium，Linux 只读挂载要求 bwrap 和用户命名空间。仅 S3 服务测试需要 `MACARON_RUSTFS` 指向 RustFS 1.0.7 和支持 AWS SigV4 的 curl。Windows 临时目录须继承私有 ACL。
 
 [专项入口](../../scripts/tests/extended.mjs) 除 `--precommit` 外，从 Cargo release 构建结果定位 CLI 和测试程序，枚举各目标的 ignored 清单，串行运行独立用例。仅由父用例启动以下子进程，子进程不再作为独立测试调用。
 
-| 子进程 | 取证入口 |
-|---|---|
-| publication::reopen | publication::synthetic_local 的回读 |
-| s3::driver | S3 批次、恢复或远端证明的父用例 |
-| wire_tests::physical_reader | Git 或 S3 远端物理读回证明 |
-| owned_service | 设置 K10_SERVER 后的 lifecycle.test.ts 宿主退出场景 |
+| 子进程                      | 取证入口                                            |
+| --------------------------- | --------------------------------------------------- |
+| publication::reopen         | publication::synthetic_local 的回读                 |
+| s3::driver                  | S3 批次、恢复或远端证明的父用例                     |
+| wire_tests::physical_reader | Git 或 S3 远端物理读回证明                          |
+| owned_service               | 设置 K10_SERVER 后的 lifecycle.test.ts 宿主退出场景 |
 
 Windows 上的 `media_project`、`restore_chain` 和 `root_mapping` 需要宿主执行 PowerShell。只在这些测试的隔离宿主配置中设置 `[windows]` 下的 `sandbox = "unelevated"`，保留原审批、文件系统和网络限制。遇到 `blocked by policy` 时核对宿主实际返回的 `commandExecution` 和退出状态，不能以直接运行 PowerShell 成功代替 RPC 验证。
 
@@ -90,6 +90,17 @@ Windows 上的 `media_project`、`restore_chain` 和 `root_mapping` 需要宿主
 判断证据是否充分时，先看样本是否预置了产品应该建立的身份、配置、授权或数据。若实现有误或关键保护失效，哪条断言会失败？新增验证能证明已有证据尚未覆盖的什么事实？
 
 预置样本只支持其覆盖的局部结论。声称用户路径通过时，须证明正式入口能建立前置条件并取得目标结果。预期与实现共用同一判断逻辑时，补充独立对照。复用适用证据，只补缺失或受影响的断言，保留规定的主测层、环境和验收范围。
+
+## 用例新增与清理
+
+全项目各语言、各测试层和用户验收场景均按以下步骤检查。
+
+1. 新增或修改前，按现行需求号和场景检索已有用例。逐项比较前置状态、输入、操作、故障时点、预期结果和实际断言，标明[主测层](#主测层选择)及其他层独有的证据。名称不同不代表场景不同。
+2. 移除只验证废弃需求、旧入口或已取消兼容承诺的用例。部分过期时只删除失效断言。仍有现行读取、拒绝或数据保护要求的旧格式样本须保留。
+3. 同层同条件、同结果的用例合并，差异仅在输入时使用可定位失败样本的参数化用例。跨层由主测层集中验证业务规则，纯规则优先放在领域层。其他层保留必要前置步骤及各自独有的编排、授权、事务、回滚、持久化、RPC、副作用和跨设备独立读回。
+4. 按可独立失败的业务行为拆分过大的用例。复用隔离环境的准备逻辑，避免为每条断言重启宿主、重建仓库或重复发布。同一事务、中断恢复或跨端连续操作需要保留现场时，分阶段断言并共享该次现场。不得引入用例间的执行顺序依赖。
+5. 改写低效用例时先核实规定的数据规模、分页边界、独立进程和复核时点。保留必要的真实 I/O 与故障注入。非格式契约优先断言可观察结果，格式测试保留独立样本及完整性核验。
+6. 清理后核对发现清单、脚本筛选条件、场景引用及各平台差异。按[验证记录](#验证记录)说明删除、合并或拆分的原因、接替断言的层级与用例、实测结果及缺口。测试数量下降或运行加快不能代替覆盖核对。
 
 ## 独立读回与故障注入
 

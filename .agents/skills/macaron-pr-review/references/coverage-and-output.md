@@ -21,6 +21,10 @@
 
 逐文件覆盖记录直接写入报告，每个 changed file 一行，包含仓库相对路径、模块、终态，以及可供复审核验的检查依据。rename 在同一行保留旧路径和新路径。每个模块的终态数量之和必须等于该模块 total；所有模块 total 必须等于当前 snapshot 的 changed-file 总数。复审沿用的条目标明上次评审 head 和证据仍适用的依据。
 
+## 测试用例检查
+
+每轮按 [可验证性](../../../../docs/00-governance/REVIEW-RULES.md#9-可验证性)和 [用例新增与清理](../../../../docs/00-governance/VERIFICATION-RULES.md#用例新增与清理)核对受影响用例。逐例定位到文件及名称或场景号。参数化用例可列明覆盖的样本范围和例外。漏审或无法确认的项同步标记到对应覆盖记录为 `deferred`。仅当无相关变更时填写“不适用”及理由。
+
 ## Contract-surface ledger
 
 每条 surface 记录：
@@ -82,6 +86,12 @@ Findings 放在前面，按优先级排序：
 
 - `reviewed` — <commitment / risk / check> — anchor `<file>`; validator `<location or not-applicable>`; consumer/sink `<location>`
 - `deferred` — <mapping> — <missing evidence or endpoint>
+
+### 测试用例检查
+
+- 范围（新增、修改、共享变更影响及删除）或不适用理由
+- 逐项静态结果（用例位置、对照用例、主测层、独有或接替断言、结论）
+- 遗漏项及原因（无遗漏写“无”）
 
 ### Validation gaps
 

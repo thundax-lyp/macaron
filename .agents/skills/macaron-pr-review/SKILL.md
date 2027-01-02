@@ -12,6 +12,7 @@ description: 显式调用的 macaron PR 只读评审，依据当前文档、完�
 - 默认审查 `main...HEAD`；用户指定其他 base 或提供实际目标基线不同的 PR 时使用该明确基线，先核对本地 head 与目标 PR 一致。
 - 默认只审已提交 diff。工作区和未跟踪文件只作为状态信息，不纳入 findings；只有用户明确要求时才追加审查。
 - 不修改、格式化、提交、推送、回复评论、合并或委派审查。
+- 遵守 [自审与独审边界](../../../docs/00-governance/REVIEW-RULES.md#自审与独审边界)，只做静态审查和既有证据核对，禁止执行测试、复跑或触发 CI。
 - 既有问题只有在当前 diff 引入、暴露、连通或实质放大时才报告。
 - 不能把相邻项目作为源码、协议、目录分类或兼容基线。
 
@@ -30,7 +31,7 @@ node .agents/skills/macaron-pr-review/scripts/collect-review-context.mjs diff --
 node .agents/skills/macaron-pr-review/scripts/collect-review-context.mjs snapshot --base main
 ```
 
-记录 `base_sha`、`merge_base`、`head`、`diff_hash` 和完整 changed-file 集。若 committed diff 为空，按输出格式记录 snapshot、空覆盖清单、coverage complete 和 `No actionable findings.`。
+记录 `base_sha`、`merge_base`、`head`、`diff_hash` 和完整 changed-file 集。若 committed diff 为空，按输出格式记录 snapshot、空覆盖清单、测试用例检查不适用、coverage complete 和 `No actionable findings.`。
 
 ## 2. 路由上下文
 
@@ -55,7 +56,7 @@ node .agents/skills/macaron-pr-review/scripts/collect-review-context.mjs snapsho
 ## 4. 审查完整 diff
 
 - 首轮逐个覆盖脚本返回的 changed files；测试、配置、迁移、脚本和文档不能因不是业务代码而跳过。
-- 涉及测试时核对当前行为依据、增量保护、可观察断言与验证成本，不自动运行其他评审技能。
+- 每轮从完整差异识别新增、修改及受共享夹具或参数变化影响的用例。按 [可验证性](../../../docs/00-governance/REVIEW-RULES.md#9-可验证性)和 [用例新增与清理](../../../docs/00-governance/VERIFICATION-RULES.md#用例新增与清理)逐例静态核对，在报告的测试用例检查栏列明范围、结果和遗漏。无相关变更时注明不适用。不自动运行其他评审技能。
 - 从实际入口追踪状态、数据或构建产物到最终使用位置，按变更需要检查降级、已有数据和等价路径。
 - 为每项承诺记录实际消费位置或明确终点。存在校验义务时记录实际校验位置。缺少适用证据时标记 `deferred`。
 - 对当前 PR 至少推演一个异常、并发、权限、恢复、历史数据或治理失败反例。
