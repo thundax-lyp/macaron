@@ -150,17 +150,17 @@ fn isolated(name: &str, run: impl FnOnce(&Home)) {
     assert!(before == h.binding());
 }
 #[derive(Default)]
-struct Memory(RefCell<HashMap<String, Vec<u8>>>);
+struct Memory(std::sync::Mutex<HashMap<String, Vec<u8>>>);
 impl Vault for Memory {
     fn read(&self, t: &Target) -> Result<Option<Vec<u8>>> {
-        Ok(self.0.borrow().get(t.id()).cloned())
+        Ok(self.0.lock().unwrap().get(t.id()).cloned())
     }
     fn write(&self, t: &Target, v: &[u8]) -> Result<()> {
-        self.0.borrow_mut().insert(t.id().into(), v.to_vec());
+        self.0.lock().unwrap().insert(t.id().into(), v.to_vec());
         Ok(())
     }
     fn remove(&self, t: &Target) -> Result<()> {
-        self.0.borrow_mut().remove(t.id());
+        self.0.lock().unwrap().remove(t.id());
         Ok(())
     }
 }
@@ -615,6 +615,111 @@ fn exercise_browser(
                 } else {
                     Some(sample.as_bytes())
                 }
+        );
+    }
+}
+
+#[test]
+fn revoked_unattended() {
+    use macaron_app_server::in_process::{Connection, Host, Journal};
+    use std::sync::Arc;
+    const CHILD: &str = "AUT02_TEST_ENDPOINT";
+    if let Ok(url) = std::env::var(CHILD) {
+        let vault = Arc::new(Memory::default());
+        let target = Target::new("s3", &["test-bucket", "us-east-1", &url, ""]).unwrap();
+        vault.write(&target, b"synthetic:AUT02_PRIVATE").unwrap();
+        assert!(vault.read(&target).unwrap().is_some());
+        vault.remove(&target).unwrap();
+        let host = Host {
+            platform: macaron_adapters::PLATFORM,
+            log: Journal(&macaron_adapters::journal::Disk),
+            connection: Some(Connection {
+                factory: &macaron_adapters::storage::remote::Backends,
+                vault: Some(vault),
+            }),
+            connect: macaron_adapters::provider::connect,
+            diagnose: macaron_adapters::provider::diagnose,
+        };
+        println!();
+        let exit = macaron_cli::dispatch(
+            &[
+                "setup",
+                "--storage",
+                "s3",
+                "--bucket",
+                "test-bucket",
+                "--region",
+                "us-east-1",
+                "--endpoint",
+                &url,
+                "--non-interactive",
+                "--json",
+            ],
+            host,
+            |_| panic!("unexpected handoff"),
+        );
+        assert_eq!(exit, std::process::ExitCode::FAILURE);
+        return;
+    }
+    let h = Home::new();
+    h.configure();
+    let sink = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    sink.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", sink.local_addr().unwrap());
+    let before = tree(&h.0);
+    let mut fake = h.command(std::env::current_exe().unwrap().to_str().unwrap());
+    fake.env(CHILD, &url)
+        .args(["--exact", "revoked_unattended", "--nocapture"]);
+    let mut cli = h.command(env!("CARGO_BIN_EXE_macaron"));
+    cli.args([
+        "setup",
+        "--storage",
+        "s3",
+        "--bucket",
+        &uuid::Uuid::new_v4().to_string(),
+        "--region",
+        "us-east-1",
+        "--endpoint",
+        &url,
+        "--non-interactive",
+        "--json",
+    ]);
+    for (mut command, code) in [(fake, 0), (cli, 1)] {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(15) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("unexpected wait");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !stdout.contains("AUT02_PRIVATE") && !stdout.contains(&url) && out.stderr.is_empty()
+        );
+        assert_eq!(out.status.code(), Some(code));
+        let data: serde_json::Value = stdout
+            .lines()
+            .find_map(|l| serde_json::from_str(l).ok())
+            .unwrap();
+        assert_eq!(data["success"], false);
+        assert!(data.get("confirmations").is_none());
+        assert!(
+            data["error"] == MISSING || (code == 1 && data["error"] == BLOCKED),
+            "{data}"
+        );
+        assert!(before == tree(&h.0));
+        assert_eq!(
+            sink.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 }

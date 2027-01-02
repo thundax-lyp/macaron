@@ -8,5 +8,19 @@ fn main() -> ExitCode {
     dispatch(&args)
 }
 pub(crate) fn dispatch(args: &[&str]) -> ExitCode {
-    macaron_cli::dispatch(args, bootstrap::host(), bootstrap::credentials)
+    let mut host = bootstrap::host();
+    if args
+        .iter()
+        .copied()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--non-interactive")
+    {
+        if let Some(connection) = &mut host.connection {
+            connection.vault = Some(std::sync::Arc::new(
+                macaron_adapters::credential::Unattended,
+            ));
+        }
+        return macaron_cli::dispatch(args, host, |_| Err("无人值守模式无法办理本机授权。"));
+    }
+    macaron_cli::dispatch(args, host, bootstrap::credentials)
 }

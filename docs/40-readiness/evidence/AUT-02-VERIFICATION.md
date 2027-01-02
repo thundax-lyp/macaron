@@ -50,3 +50,32 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 两种无人值守调用均在上述 30 秒限制内退出 1，success=false，decision=deferred，无 confirmations，不推进基线。所有结果均未准备目标且无目标 ID。对照 Local 存储字节、恢复记录及目录映射均未变。通过新连接 thread/read 复核首个原目标的 ID、项目、工作目录和轮次不变。批量第二条另在手动确认后核验后继及续聊。正式验收范围与上述限制不变。
 
 返修版根目录复跑 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均通过，工作区 355 通过、230 忽略、0 失败，零测试目标同上，另有提交前专项 1 通过。相对 main 的 CLI 文件新增 76 行（含单测 27 行），集成测试文件合计新增 131 行。
+
+<a id="evidence-aut-02-04"></a>
+
+## AUT-02-04 无人值守访问受阻
+
+[需求断言](../../10-requirements/REQ-AUTOMATION.md#aut-02-04) · [分册状态](../READINESS-AUTOMATION.md#aut-02-04) · [TEST-33](../READINESS-AUTOMATION.md#test-33)
+
+### 验证条件
+
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求和实现基线 `84228eaa6db5248fafcefc5544004bbf1bd214fd`，加本轮 `git diff -- crates` 的 SHA-256 `7258345bc0ae433fb288557f28a2a1333cc46f5209af375a8ea9f49ff906763e`。生产 Rust 新增 79 行，依赖与锁文件新增 4 行，测试新增 139 行。
+- 临时 HOME、CODEX_HOME、明文 Local、回环随机端口和合成项目。LA03_CODEX 指向上述官方二进制。在 crates 运行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects --test credential_handoff --no-fail-fast -- --include-ignored --exact initial::unattended_access revoked_unattended unattended candidates::independent_sync`，退出 0，两组各通过 2，分别过滤 227 和 8，无失败。
+- 初版测试错误地预期无变化同步需确认，实际退出 0。子进程测试输出前缀干扰 JSON 解析，已分行。修正后两轮专项均通过，后一轮包含参数终止符处理。
+
+### 验证结果
+
+| 场景与断言 | 主测或补证层、环境 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+| --- | --- | --- | --- | --- | --- |
+| 撤销写权限 | macOS CLI | 停止并说明原因 | 已发布合成会话，sync --non-interactive --json 先退出 0。Local 从 0700 改为 0500 后退出 1，STORAGE_ACCESS_DENIED 指明执行账户权限，无路径、确认题或 stderr。未发布、未推进基线，存储与 identity 文件名和字节不变 | 通过 | [unattended_access](../../../crates/macaron/tests/sync/initial.rs) |
+| 重新授权 | macOS CLI | 原命令恢复成功 | 改回 0700，重新启动相同命令退出 0，success=true。三次均打开 stdin 不写入，限时 30 秒，沙箱禁止执行 /usr/bin/open | 通过 | [unattended_exit](../../../crates/macaron/tests/sync/candidates.rs) |
+| 撤销凭证 | CLI 分派与正式二进制 | 无索密或备用写入 | 已配置 Local，向内存凭证库写入并读回合成 S3 凭证再删除。分派返回 1，MISSING，未调用凭证交接。随机新账户另走正式 CLI，退出 1。两者均在 15 秒内结束，stdin 保持打开，无确认、秘密、端点或 stderr，整个临时目录逐文件比对未变，监听端无连接 | 通过 | [revoked_unattended](../../../crates/macaron/tests/credential_handoff.rs) |
+| 交互回退 | macOS CLI | 禁止凭证页和匿名探测 | 回环 HTTP Git 配置退出 1，显式叠加凭证管理退出 2，无连接且目录未变。分叉暂缓和独立项回归通过 | 通过 | [unattended](../../../crates/macaron/tests/credential_handoff.rs) 与 [independent_sync](../../../crates/macaron/tests/sync/candidates.rs) |
+
+另用临时 HOME 运行 S3 非交互配置，首次因 /var 非规范路径退出 1，改用规范路径后退出 1，返回“系统凭证库不可用，未使用明文回退。”。实际缺项由合成凭证库验证。[无人值守适配器](../../../crates/macaron-adapters/src/credential.rs)在单命令 macOS 进程关闭钥匙串交互，Linux 只取唯一已解锁项，Windows 沿用 CredReadW。普通交互路径继续使用 System。
+
+### 限制与未覆盖范围
+
+开发已实现，验证已有实测，正式验收未判定。同步入口当前仅支持 Local，远端凭证在 setup 入口验证。恢复权限后重试为无变化同步。未对真实钥匙串加锁或修改，未监控系统窗口，未执行 Linux、Windows、真实宿主调度、远端发布及正式跨机验收。
+
+根目录 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 通过。工作区 359 通过、0 失败、243 忽略，另有提交前专项 1 通过。macaron 主程序、macaron-web-server 单元目标及六个库的文档测试均为零测试。未改 TS。首次 `pnpm check:repo` 指出表格重复场景编号，改为章节统一关联 TEST-33 后通过。分册逐行复核 268 项，其中 232 已有实测、32 待补证、3 通过、1 受阻。

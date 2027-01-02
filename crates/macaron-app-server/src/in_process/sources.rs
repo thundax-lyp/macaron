@@ -79,7 +79,14 @@ pub(crate) fn coordinate<T: macaron_core::provider::Native>(
     answers: &[(&str, &str)],
     mut connect: impl FnMut(bool) -> Option<T>,
 ) -> Option<Value> {
-    let locked = request.open(platform)?;
+    let Some(locked) = request.open(platform) else {
+        if matches!(action, Action::Sync { .. }) && request.storage_denied(platform) == Some(true) {
+            return Some(
+                json!({"success":false,"error":"存储目录不可访问或权限不满足要求，请恢复执行账户权限后重试。","data":{"code":"STORAGE_ACCESS_DENIED","published":false,"baselineAdvanced":false}}),
+            );
+        }
+        return None;
+    };
     let mode = match action {
         Action::Init => Mode::Manual(answers),
         Action::Preview => Mode::Preview,
