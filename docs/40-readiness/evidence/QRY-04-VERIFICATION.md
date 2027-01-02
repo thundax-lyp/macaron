@@ -99,7 +99,7 @@
 
 ## TEST-28 固定版本的模型文本交付
 
-**验证条件**　2027-01-02，macOS arm64，Local。依据 9cb16f6614aba130346cc4135d66197ff52446b0 的 [QRY-04](../../10-requirements/REQ-QUERY.md#req-qry-04)。被测提交 17386e67255a8ad78fde4bb0074ae9ee1eb1ca81。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。独立临时 CODEX_HOME、合成来源及接收会话、临时仓库与动态回环端口，LA03_CODEX 指向本机官方 0.180.0。仅使用 App Server RPC 操作会话。
+**验证条件**　2027-01-02，macOS arm64，Local。依据 9cb16f6614aba130346cc4135d66197ff52446b0 的 [QRY-04](../../10-requirements/REQ-QUERY.md#req-qry-04)。被测提交 d83ad2d5c554fe96e7e6bd2627c26aafe0a90784。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。独立临时 CODEX_HOME、合成来源及接收会话、临时仓库与动态回环端口，LA03_CODEX 指向本机官方 0.180.0。仅使用 App Server RPC 操作会话。
 
 **样本与读回**　[fixed_text](../../../crates/macaron/tests/query/cross_project/model.rs) 经正式配置绑定项目、发布遮盖版本、授予本机数据阅读。合成可信宿主调用 [Local::with_model](../../../crates/macaron-app-server/src/local/model.rs)，同步发送通道把每页文本经独立接收端 turn/start 送到回环 Responses 服务。逐次截取实际 HTTP 请求，检查首包和后四包、清单外请求及额外发送次数。用本人查阅独立读回第二版。原文发布不属于普通可读版本，未放宽阅读范围。另用[投影回归](../../../crates/macaron-runtime/src/query/model.rs)直送未遮盖字段，区分发布遮盖与提交前过滤。
 
@@ -109,9 +109,11 @@
 
 **压缩会话与函数工具结果**　[cli_selection](../../../crates/macaron/tests/query/cross_project/model.rs) 在两条工具正文之间插入 contextCompaction，前三次提交的页码不变。第四次选择第 4、5 页，实际请求按清单顺序交付字符串和 input_text 数组两种 functionCallOutput，角色均为 tool，未交付函数名，工具列表为空。四次首包、一次拒绝工具后的后续请求之外无额外请求。[plain_tool_outputs_are_filtered_before_paging](../../../crates/macaron-runtime/src/query/model.rs) 直接投影合成明文及跨片段敏感赋值，普通用户首页可读，两种工具输出均再次遮盖。未知类型、带正文的压缩标记、非文本数组或不完整私钥使首页也拒绝交付。
 
+**无输出命令**　在 crates 目录执行 cargo test --locked -p macaron-runtime optional_command_output，阅读及[模型投影](../../../crates/macaron-runtime/src/query/model.rs)各 1 项通过，0 失败，另两个目标因筛选零测试。直接构造归档记录，跳过发布。缺失、null、空字符串三种输出均保持第 0 页用户问题与第 1 页回答，第 2 页不存在，命令本身未交付。数值和数组均被阅读与模型投影拒绝，不能取得首页。该断言为记录层回归，未将这五组样本另送至回环模型。
+
 **同号替换**　[replaced_manifest](../../../crates/macaron/tests/query/cross_project/model.rs) 在两个独立合成仓库以同一设备、数据集、项目、快照 UUID 和会话发布不同正文，核实清单摘要不同。依次装入本机测试存储并切换设备引用，独立本人读取能看到对应正文。模型通道在首包前换版和已交付首页后换版两组分别收到 0、1 包，唯一收到的包来自换版前。缺少成员时不进入确认。
 
-**执行与复跑**　根目录使用隔离环境和 RUST_TEST_THREADS=1。pnpm run check:rust、pnpm run build:rust、pnpm run test:rust 及 pnpm check:repo 退出 0。Rust 默认 366 通过、0 失败、262 忽略。macaron 与 macaron-web-server 单测及六个库的文档测试共 8 个目标零测试。提交前 101 会话检索专项另 1 通过。另执行下列八项，8 通过、0 失败、退出 0。
+**执行与复跑**　根目录使用隔离环境和 RUST_TEST_THREADS=1。pnpm run check:rust、pnpm run build:rust、pnpm run test:rust 及 pnpm check:repo 退出 0。Rust 默认 367 通过、0 失败、262 忽略。macaron 与 macaron-web-server 单测及六个库的文档测试共 8 个目标零测试。提交前 101 会话检索专项另 1 通过。另执行下列八项，8 通过、0 失败、退出 0。
 
 ~~~sh
 pnpm test:extended chain::trusted_origin chain::restore_chain cross_project::model::fixed_text cross_project::model::cli_selection cross_project::model::permission_timeout cross_project::model::replaced_manifest cross_project::archived_sources offline::two_versions
@@ -382,7 +384,7 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 
 | 场景 | 预期 | 实测与独立读回 | 判定 |
 |---|---|---|---|
-| [宿主](#model-text) | 逐字段隐藏敏感值，无法安全遮盖则拒发 | 两种函数输出经遮盖，压缩标记不占正文页。CLI 双项前三个首包共六处正文均为 password=[masked]，未见本人读取可见的标记。宿主实收五包逐包检查标题、首条用户摘要及最近回答。第 0、1、2 页另核对用户正文、命令输出及回答。各处均为遮盖值。独立投影回归直接注入未遮盖内容和跨片段赋值，验证五个字段再次过滤，末条私钥缺少结束标记时首页也无可发送结果。 | macOS 开发验证通过，未正式验收 |
+| [宿主](#model-text) | 逐字段隐藏敏感值，无法安全遮盖则拒发 | 两种函数输出经遮盖，压缩标记和无输出命令不占正文页，非法命令输出拒发。CLI 双项前三个首包共六处正文均为 password=[masked]，未见本人读取可见的标记。宿主实收五包逐包检查标题、首条用户摘要及最近回答。第 0、1、2 页另核对用户正文、命令输出及回答。各处均为遮盖值。独立投影回归直接注入未遮盖内容和跨片段赋值，验证五个字段再次过滤，末条私钥缺少结束标记时首页也无可发送结果。 | macOS 开发验证通过，未正式验收 |
 
 <a id="evidence-qry-04-13"></a>
 
