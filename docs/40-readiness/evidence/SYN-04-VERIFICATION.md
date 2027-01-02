@@ -233,13 +233,15 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 验证条件
 
-2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `a4b26d41885cade8d459785e68405ded5591ffb5` 加工作区，`git diff a4b26d4 -- crates` 的 SHA-256 为 `fbf1690b61b13260e6840b3b97a443ec5fb2b789b5533fbeb107bbc375ecf763`。生产 474、测试 291 非空新增或修改行。生产比估算多 54 行，包含共享风险扫描、主侧分项汇总与侧支完整性核验，合计 765 行。无 TS 变更。
+2027-01-02，macOS 26.5.1 arm64，Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 `a4b26d41885cade8d459785e68405ded5591ffb5` 加工作区，`git diff a4b26d4 -- crates` 的 SHA-256 为 `64cfb137a1bcf9ff2154de8963ab79753d3fd0e70534c8f0154b1138988d722d`。生产 533、测试 436 非空新增或修改行，合计 969 行。分别超出估算 113 和 116 行，已协调增加风险汇总、完整性与附件授权检查及计数回归。无 TS 变更。
+
+静态自审指出 c454788 的侧支附件检查晚于读取。修复后在 crates 执行 `cargo test --locked -p macaron-runtime --lib side_asset_scope`，1 通过、0 失败、34 过滤。用两套临时设备身份、合成图片、正式归档组件和内存对象存储组装主侧清单，分别固定完整清单与移除媒体索引后重封的清单，按图片对象键统计 get 调用。
 
 [CLI 专项](../../../crates/macaron/tests/sync/divergence.rs)使用隔离 HOME、CODEX_HOME、临时存储、随机回环端口与合成应答。LA03_CODEX 指定官方 Codex 0.180.0，原生会话只经 App Server RPC。两套设备身份用正式配置、绑定和 Backup 从 A0 建立 A1 与 B1 分叉，外部 Local 副本经 Restore 确认保留 B1。仅 B1 经 thread/name/set 设置合成密码赋值标题。正式 Init 后执行单项目 Sync，先取消，再提交已失效的原确认，重新核对后授权 original。再单独授予本机新发布版本阅读权，B 续写到 B2，重复 Restore 和 Sync。
 
 在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored divergence::publish_sides divergence::exchange_preserves_local_main ownership_choice_`，退出 0，6 通过、0 失败、0 忽略、211 过滤。合入 #167 后，普通 Sync 保留侧支核验，跨项目归属确认不携带侧支。两项分叉用例和四项归属选择回归均通过，后者覆盖双方归属与确认失效。扩展 B2 样本时首轮未给新主版本阅读许可，Restore 预览暂停。补齐正式授权后复跑通过。按首轮静态自审（`7af28d4..5ffda7b`）的 P3 意见，第三端恢复、主版本撤权和接收故障注入只在原回归中执行，专项聚焦正式发布与独立读回。
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 355 通过、0 失败、231 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认 Rust 356 通过、0 失败、231 忽略。macaron 与 macaron-web-server 单元目标、六个库文档目标共 8 组零测试。提交前 101 会话搜索专项 1 通过。文档初检发现缺证据锚点与重复场景编号，补齐章节并统一引用后通过。
 
 第 1 轮独审指出 `723c25a` 的风险摘要未包含侧支。按 [SEC-01-01](../../10-requirements/REQ-SECURITY.md#sec-01-01) 和 [SEC-03-01](../../10-requirements/REQ-SECURITY.md#sec-03-01) 复核。初次将合成值置于消息正文时，Restore 为保护模型上下文拒绝恢复，退出 1。保留该限制，改用侧支独有标题完成正式路径，并以[归档扫描回归](../../../crates/macaron-runtime/tests/integration/protection/risk.rs)另测正文和命令输出。
 
@@ -252,6 +254,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 | 撤权和损坏 | Local CLI | 旧确认不得发布 | 改坏登记中的清单长度、撤销 B1 阅读许可后分别提交原确认，均退出 1，仓库文件集合和字节不变 | 符合 | publish_sides |
 | 正式发布、续写与重试 | Local CLI | 保留 A1，分开保存 B1、B2 | 两次发布分别核验 1、2 版。再次 Sync 退出 0，核验 2 版，仓库逐文件不变 | 符合 | publish_sides |
 | 断源 | 独立 Snapshot Reader | 仅凭自身版本及授权分别读回 | 删除外部副本、本机 received 和 B 设备引用，重新打开 Local。A 末版与回执一致，清单 1 主、2 侧。B 线程不能按主成员打开，拒绝侧支授权时不可读。A1 不含 B1，B1 不含 A1 或 B2，B2 包含 B1、B2 且无 A1 | 符合 | publish_sides |
+| 附件授权 | [Runtime 计数回归](../../../crates/macaron-runtime/src/backup/media_tests.rs) | 无权不得探测附件，缺索引不得绕过 | 仅授权线程时，整版 Verify 与 read_side 在两种清单下均拒绝且各自附件读取 0 次。另授侧支图片权限后，完整清单两入口均读取并成功，读回图片对象键与样本一致。去除索引后有权读取但两入口均拒绝不完整版本 | 符合 | side_asset_scope |
 | 发布版本校验 | Published::verify、CLI | 关联侧支未能核验时不得报告完整 | 7c659da 移除 B1 回执后仍报告成功，专项断言失败。修复后双线程授权下整版和指定主线程均在完好时通过，移除回执后均返回 success=false、complete=false，sideDependency 仅标主线程。仅主线程授权时报告不完整和 unknown，不泄露 B 线程号。核验前后仓库字节不变。CLI 项目离线阅读授权不含原文，损坏前后 verify --snapshot 均拒绝，退出 1 | 符合 | publish_sides |
 | 缺失依赖 | 独立 Snapshot Reader | 受损分支拒读，其他分支可读 | 按清单摘要移除 B1 回执，B1 拒读，主支与 B2 仍可读 | 符合 | publish_sides |
 | 正式发布后原生续写 | CLI、RPC | 发布和断源后原线程仍可独立续写 | A 正式发布 B1、B2 并重试，移除外部副本、接收归档和 B 引用，重开 A 发布清单后重启双方 App Server。各自用原 ID 执行 thread/resume 并新增一轮，再以新 App Server 执行 thread/read。返回 ID 均与原 ID 相同。A 保留 A1，末轮含 A_RESTART，无 B1、B2 或 B_RESTART。B 保留 B1，末轮含 B_RESTART，无 A1 或 A_RESTART | 符合 | publish_sides |
@@ -259,7 +262,7 @@ pnpm test:extended offline::restore::syn04_exchange offline::restore::restore_ch
 
 ### 限制与未覆盖范围
 
-开发验证限 macOS 单机双身份、已收纳侧支、单一选中来源、文本样本。断源保留共享存储中的内容寻址对象，读取端显式提供独立授权。未验证含附件侧支、跨机挂载、Linux 及完整三端多源交叉样本。Linux 预期相同。未执行正式验收。
+开发验证限 macOS 单机双身份、已收纳侧支、单一选中来源、文本样本。断源保留共享存储中的内容寻址对象，读取端显式提供独立授权。附件另有 Runtime 计数验证，未验证含附件侧支的端到端 Sync、跨机挂载、Linux 及完整三端多源交叉样本。Linux 预期相同。未执行正式验收。
 
 <a id="evidence-syn-04-05"></a>
 

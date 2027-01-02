@@ -615,7 +615,7 @@ Restore 和 Sync 逐项说明保留的本机主会话及自动收纳的侧边会
 
 正式 Local Sync 发布已收纳的侧支时，确认前在 `data.projectVersions[].sideVersions[]` 列出本机主会话 `main`、来源设备 `source`、来源版本 `snapshot` 和来源线程 `thread`。含侧支时，每个项目的 `mainRisks` 和 `mainUnchecked` 描述主支，每个侧边版本的 `risks` 和 `unchecked` 描述该版本，项目和确认摘要的同名字段包含两者合计。只返回风险类别、数量与未检查范围。原文确认绑定本批侧支、主会话和风险摘要。单版阅读许可不能代替发布确认。发布或复用后，从本设备发布清单重开核验成功才返回 `data.verifiedSides` 版本数。侧支不计入主成员数，不参与选主。
 
-独立读取端 `Published::verify` 校验整版或指定主线程时，按已有授权检查关联侧支依赖。缺少必要授权或依赖受损时，返回 `success=false`、`data.complete=false` 和 `data.impact.unknown=true`，以主线程 ID 汇总 `sideDependency`，不列出侧支线程。CLI 项目离线阅读授权仍不包含原文版本。
+独立读取端 `Published::verify` 校验整版或指定主线程时，按已有授权检查关联侧支依赖。缺少必要授权或依赖受损时，返回 `success=false`、`data.complete=false` 和 `data.impact.unknown=true`，以主线程 ID 汇总 `sideDependency`，不列出侧支线程。侧支读取和校验均在探测附件对象前检查图片授权，媒体索引缺失不能绕过此检查。CLI 项目离线阅读授权仍不包含原文版本。
 
 ### JSON 结构
 

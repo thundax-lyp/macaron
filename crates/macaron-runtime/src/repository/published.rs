@@ -219,8 +219,13 @@ impl<'a> Published<'a> {
             let id = side.member.thread.as_str();
             if self.check(id).is_err()
                 || (!self.images.contains(&id) && !side.member.original.as_ref()?.media.absent())
-                || super::verification::verify_sides(self.store, std::slice::from_ref(side))
-                    .is_none()
+                || super::verification::visit_side(
+                    self.store,
+                    side,
+                    self.images.contains(&id),
+                    |_| Some(()),
+                )
+                .is_none()
             {
                 incomplete_sides.insert(side.main.as_str());
             }
@@ -683,10 +688,15 @@ impl<'a> Published<'a> {
         resolve: impl Fn() -> Result<Grant, Access>,
     ) -> Result<Option<Reading>, Access> {
         let requested = source(thread, &version.snapshot);
-        let reading = match reader::read(self.store, &requested, |_| {
-            self.check(thread)?;
-            resolve()
-        }) {
+        let reading = match reader::read_scoped(
+            self.store,
+            &requested,
+            self.images.contains(&thread),
+            |_| {
+                self.check(thread)?;
+                resolve()
+            },
+        ) {
             Ok(r) => r,
             Err(reader::Error::Access(e)) => return Err(e),
             Err(_) => return Ok(None),
@@ -756,9 +766,10 @@ impl Handle<'_> {
         if matches.next().is_some() {
             return Err(Access::Denied);
         }
-        crate::repository::verification::verify_sides(view.store, std::slice::from_ref(side))
+        let images = view.images.contains(&thread);
+        super::verification::visit_side(view.store, side, images, |_| Some(()))
             .ok_or(Access::Denied)?;
-        let reading = reader::read(view.store, &source(thread, snapshot), |_| {
+        let reading = reader::read_scoped(view.store, &source(thread, snapshot), images, |_| {
             check()?;
             Ok(member_grant(&side.version, side.member.clone()))
         })

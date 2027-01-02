@@ -183,13 +183,33 @@ pub(crate) fn visit_sides(
     mut visit: impl FnMut(&[u8]) -> Option<()>,
 ) -> Option<()> {
     for side in sides {
-        let (opened, _) = original(store, &side.version.snapshot, &side.member)?;
-        if !opened.degraded().is_empty() {
-            return None;
-        }
-        visit_objects(store, &side.project, &side.member, &opened, &mut visit)?;
+        visit_side(store, side, true, &mut visit)?;
     }
     Some(())
+}
+
+pub(super) fn visit_side(
+    store: &dyn ObjectStore,
+    side: &Side,
+    images: bool,
+    visit: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    let member = &side.member;
+    let opened = crate::redaction::reopen_scoped(
+        store,
+        &member.receipt,
+        &source(&member.thread, &side.version.snapshot),
+        images,
+    )
+    .ok()?;
+    member
+        .original
+        .as_ref()?
+        .verified_media(opened.native_candidate().ok()?)?;
+    if !opened.degraded().is_empty() {
+        return None;
+    }
+    visit_objects(store, &side.project, member, &opened, visit)
 }
 
 pub(crate) fn verify_sides(store: &dyn ObjectStore, sides: &[Side]) -> Option<()> {
