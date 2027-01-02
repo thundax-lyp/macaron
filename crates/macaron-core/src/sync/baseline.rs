@@ -44,6 +44,12 @@ pub struct TitleState {
     pub pending: Option<VersionRef>,
 }
 impl TitleState {
+    pub fn selected(name: &Option<String>, remote: &Option<String>, version: &VersionRef) -> Self {
+        Self {
+            key: title_key(remote),
+            pending: (name != remote).then(|| version.clone()),
+        }
+    }
     pub fn confirmed(name: &Option<String>) -> Self {
         Self {
             key: title_key(name),
@@ -77,10 +83,17 @@ struct TitleReceipt {
     source: VersionRef,
     target: String,
     key: String,
+    reviewed: Option<(VersionRef, String)>,
 }
 pub enum TitleUpdate {
     Unchanged(TitleState),
     Active(TitleState),
+    Reviewed(
+        VersionRef,
+        String,
+        Option<String>,
+        Box<(VersionRef, String)>,
+    ),
     Handoff(VersionRef, String, Option<String>),
 }
 use crate::session::TurnInfo;
@@ -299,8 +312,30 @@ impl Baseline {
         self.accepts_target(source, target)
             && self.receipt.as_ref().map_or_else(
                 || current.is_none(),
-                |r| r.source == *source && r.target == target && r.key == title_key(current),
+                |r| {
+                    r.reviewed.is_none()
+                        && r.source == *source
+                        && r.target == target
+                        && r.key == title_key(current)
+                },
             )
+    }
+    pub fn reviewed_title(
+        &self,
+        source: &VersionRef,
+        target: &str,
+        current: &Option<String>,
+        version: &VersionRef,
+        stamp: &str,
+    ) -> bool {
+        self.receipt.as_ref().is_some_and(|r| {
+            r.source == *source
+                && r.target == target
+                && r.key == title_key(current)
+                && r.reviewed
+                    .as_ref()
+                    .is_some_and(|(v, s)| v == version && s == stamp)
+        })
     }
     pub fn record_title(&mut self, update: TitleUpdate, observed: &Option<String>) -> Option<()> {
         observed.as_ref()?;
@@ -312,11 +347,25 @@ impl Baseline {
             {
                 self.title = title
             }
+            TitleUpdate::Reviewed(source, target, _, review)
+                if self.accepts_target(&source, &target)
+                    && target != self.active()
+                    && review.0.dataset == source.dataset
+                    && !review.1.is_empty() =>
+            {
+                self.receipt = Some(TitleReceipt {
+                    source,
+                    target,
+                    key,
+                    reviewed: Some(*review),
+                })
+            }
             TitleUpdate::Handoff(v, id, current) if self.accepts_name(&v, &id, &current) => {
                 self.receipt = Some(TitleReceipt {
                     source: v,
                     target: id,
                     key,
+                    reviewed: None,
                 })
             }
             _ => return None,

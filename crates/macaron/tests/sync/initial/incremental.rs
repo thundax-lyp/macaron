@@ -411,13 +411,56 @@ pub(super) fn incremental(case: &str) {
         publish_sync(src, sc);
         let rows = common_rows(dst);
         let original = targets();
-        if case == "title_conflict" {
+        if case.starts_with("title_conflict") {
             rename_title(dst, did, "OTHER");
             for _ in 0..2 {
                 assert_eq!(dst.run(dc, 1)["data"]["reason"], "titleConflict");
                 assert!(rows == common_rows(dst));
                 assert_eq!(read_title_thread(dst, did)["name"], "OTHER");
                 assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+            }
+            let q = dst.run(dc, 1);
+            let decide = |q: &Value, v: &str| {
+                dst.run(&[&dc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+            };
+            let options = q["confirmations"][0]["options"].as_array().unwrap();
+            assert_eq!(options.len(), 3);
+            for (o, label) in options.iter().zip(["原活动会话", "来源会话"]) {
+                assert!(text(&o["label"]).contains(label));
+            }
+            assert_eq!(decide(&q, "defer")["data"]["reason"], "titleDeferred");
+            assert_eq!(decide(&q, "titleRemote")["data"]["reason"], "titleChanged");
+            let stale = dst.run(dc, 1);
+            rename_title(dst, did, "LOCAL_NEXT");
+            assert_eq!(
+                decide(&stale, "titleRemote")["data"]["reason"],
+                "titleChanged"
+            );
+            assert!(rows == common_rows(dst));
+            assert_eq!(read_title_thread(dst, did)["name"], "LOCAL_NEXT");
+            let latest = dst.run(dc, 1);
+            let (choice, expected) = if reverse {
+                ("titleLocal", "LOCAL_NEXT")
+            } else {
+                ("titleRemote", "NEW_TITLE")
+            };
+            let r = decide(&latest, choice);
+            assert_eq!(r["data"]["reason"], "titleVerified");
+            let after = common_rows(dst);
+            assert_only_field_changed(&rows[0].2, &after[0].2, "title");
+            decide(&latest, choice);
+            assert!(after == common_rows(dst));
+            let actual = read_title_thread(dst, did);
+            assert_eq!(actual["name"], expected);
+            assert!(actual["turns"] == before["turns"]);
+            assert_eq!(actual["cwd"], before["cwd"]);
+            assert_eq!(read_title_thread(src, sid)["name"], "NEW_TITLE");
+            assert!(original == targets());
+            publish_sync(dst, dc);
+            if more {
+                assert!(
+                    inspect(dst, project, sync, &["SCOPE_TEST", "TITLE_MORE"]).starts_with(&prefix)
+                );
             }
             return;
         }
@@ -510,6 +553,67 @@ pub(super) fn incremental(case: &str) {
                 }
                 if reverse {
                     assert!(pending == common_rows(src));
+                    let decide = |q: &Value, v: &str| {
+                        src.run(&[&sc[..], &["--confirm", &answer(q, 0, v)]].concat(), 1)
+                    };
+                    let q = src.run(sc, 1);
+                    let options = q["confirmations"][0]["options"].as_array().unwrap();
+                    assert_eq!(options.len(), 4);
+                    assert!(text(&options[0]["label"]).contains(text(sid)));
+                    assert!(text(&options[2]["label"]).contains(text(&successor)));
+                    for name in ["SECOND_TITLE", "NEW_TITLE", "INDEPENDENT"] {
+                        assert!(!q.to_string().contains(name));
+                    }
+                    for (o, label) in options.iter().zip(["原活动会话", "来源会话", "后继会话"])
+                    {
+                        assert!(text(&o["label"]).contains(label));
+                    }
+                    assert_eq!(decide(&q, "defer")["data"]["reason"], "titleDeferred");
+                    let stale = src.run(sc, 1);
+                    rename_title(src, &successor, "NEXT");
+                    assert_eq!(
+                        decide(&stale, "titleRemote")["data"]["reason"],
+                        "titleChanged"
+                    );
+                    assert_eq!(read_title_thread(src, &successor)["name"], "NEXT");
+                    assert!(pending == common_rows(src));
+                    let (choice, expected) = if case.contains("local") {
+                        ("titleLocal", "SECOND_TITLE")
+                    } else if case.contains("remote") {
+                        ("titleRemote", "NEW_TITLE")
+                    } else {
+                        ("titleTarget", "NEXT")
+                    };
+                    let latest = src.run(sc, 1);
+                    let r = decide(&latest, choice);
+                    assert_eq!(r["data"]["reason"], "titleVerified");
+                    assert_ne!(r["data"]["titleBaselineAdvanced"], true);
+                    let saved = common_rows(src);
+                    assert_only_field_changed(&pending[0].2, &saved[0].2, "receipt");
+                    decide(&latest, choice);
+                    assert!(saved == common_rows(src));
+                    let current = read_title_thread(src, &successor);
+                    let old = read_title_thread(src, sid);
+                    let remote = read_title_thread(dst, did);
+                    assert_eq!(current["name"], expected);
+                    assert_eq!(old["name"], "SECOND_TITLE");
+                    assert_eq!(remote["name"], "NEW_TITLE");
+                    assert!(
+                        current["turns"] == next["turns"]
+                            && old["turns"] == active["turns"]
+                            && remote["turns"] == peer["turns"]
+                    );
+                    assert_eq!(current["cwd"], next["cwd"]);
+                    assert!(snapshot == targets());
+                    publish_sync(src, sc);
+                    let published = common_rows(src);
+                    assert_eq!(published[0].2["handoff"][1], successor);
+                    assert!(published[0].2["receipt"].is_null());
+                    assert_eq!(
+                        published[0].2["title"]["pending"].is_null(),
+                        choice == "titleRemote"
+                    );
+                    assert_eq!(read_title_thread(src, &successor)["name"], expected);
                     return;
                 }
                 let changed = common_rows(src);

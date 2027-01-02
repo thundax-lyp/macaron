@@ -38,7 +38,7 @@ TEST 为场景号，P0、P1 为原取证优先级。TEST-02 已退出，迁移�
 - [TEST-22 删除传播与旧快照保护](READINESS-DELETION.md#test-22) · [TEST-23 离线等价删除收敛](READINESS-DELETION.md#test-23)
 - [TEST-01 首次安装与配置](READINESS-ENTRY.md#test-01) · [TEST-31 多入口同时运行](READINESS-ENTRY.md#test-31)
 - [TEST-14 无备份的本机会话修复](READINESS-MAINTENANCE.md#test-14) · [TEST-30 离线状态与差异预览](READINESS-MAINTENANCE.md#test-30) · [TEST-36 历史版本与容量预期](READINESS-MAINTENANCE.md#test-36)
-- [TEST-05 无归属会话的默认项目](READINESS-PROJECT.md#test-05) · [TEST-24 跨项目移动的范围限制](READINESS-PROJECT.md#test-24) · [TEST-25 会话组织及运行环境隔离](READINESS-PROJECT.md#test-25)
+- [TEST-05 无归属会话的默认项目](READINESS-PROJECT.md#test-05) · [TEST-24 跨项目移动的范围限制](READINESS-PROJECT.md#test-24) · [TEST-25 会话组织及运行环境隔离](READINESS-PROJECT.md#test-25)（[同字段分歧与交接裁决](evidence/SYN-02-VERIFICATION.md#evidence-syn-02-14)）
 - [TEST-26 项目归档与离线阅读](READINESS-QUERY.md#test-26) · [TEST-27 多来源检索与版本去重](READINESS-QUERY.md#test-27) · [TEST-28 当前对话引用跨项目历史](READINESS-QUERY.md#test-28) · [TEST-29 跨时区检索与分页](READINESS-QUERY.md#test-29)
 - [TEST-34 中断和重试](READINESS-RELIABILITY.md#test-34) · [TEST-38 升级与历史可读性](READINESS-RELIABILITY.md#test-38)
 - [TEST-10 原设备永久丢失后的恢复](READINESS-RESTORE.md#test-10) · [TEST-11 非破坏性增量恢复](READINESS-RESTORE.md#test-11) · [TEST-12 复杂原生历史恢复](READINESS-RESTORE.md#test-12) · [TEST-13 活动会话占用与幂等重试](READINESS-RESTORE.md#test-13)

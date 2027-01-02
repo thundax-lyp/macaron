@@ -1749,3 +1749,21 @@ fn reject_invalid_pair_requests(pair: Request<'_>) {
 
 #[path = "initial/ownership.rs"]
 mod ownership;
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_conflict_right_append() {
+    incremental::incremental("title_conflict_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent_local_right_append() {
+    incremental::incremental("title_window_independent_local_right_append");
+}
+
+#[test]
+#[ignore = "LA03_CODEX 0.180.0"]
+fn sync_title_window_independent_remote_right_append() {
+    incremental::incremental("title_window_independent_remote_right_append");
+}

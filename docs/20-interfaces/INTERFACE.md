@@ -184,6 +184,8 @@ Sync 自动检查所选关系。需要决定时退出 1，返回 data.code=INIT_
 
 已建立共同版本的活动会话在 Sync 时独立比较标题。来源确认原文发布后，接收端可在本机已续写时接收单方改名。恢复中断的共同记录时不写入标题。本机或来源仍有标题差异的会话列入 data.paused，退出 1，离线状态保留待办和原 lastSyncAt。每次最多写一条原生会话。titleVerified 表示通过新连接按目标 ID 核实标题、归档状态和历史，退出 1，按 next 重新执行 Sync 核对发布。titleBaselineAdvanced 为 true 表示仅标题依据已推进。后继目标在发布前单独记录已核实的标题写入依据，不提前推进共同标题。原活动会话再次单方改名时，仅在交接版本、原生目标 ID 及现场标题仍与该依据一致时更新后继目标。后继目标另行改名且与待写值不同时暂停。发布核实后登记交接并移除临时依据。titleConflict 保留双方不同的改名，titleUnknown、titleChanged、titleReceiptUnknown 或 titleVerificationFailed 表示未完成，重新核实后再同步。响应不返回标题内容。
 
+双方改成不同标题或交接目标独立改名时，按 confirmations 里的原活动会话、来源设备与快照、后继目标 ID 核对候选。使用原 Sync 命令追加 `--confirm <id>=<value>`。titleLocal 采用原活动会话标题，titleRemote 采用来源标题，titleTarget 保留后继目标标题，仅在交接时可选。只列可核实的非空名称对应的选项。defer 暂缓并作废本次确认。答复只适用于本轮候选、授权、项目、目标及版本。依据不足或答复过期时不写，重新运行 Sync 核对。仅改本机指定目标，不同时发布或改动对端。保留已有名称时仍独立读回，无需重复改名。
+
 已建立共同版本的原生会话可经同一 Sync 入口同步归档状态。来源先确认原文发布。对端收到 archiveConfirmation 时，核对逻辑会话和本机目标，用本轮 `--confirm <id>=archive` 或 `--confirm <id>=unarchive` 单独确认，取消选 cancel。仅写入这一条会话。archiveVerified 表示新连接已读回目标状态，archiveBaselineAdvanced 表示该字段记录已推进。此时退出 1，按 next 重新执行 Sync 核对发布或剩余差异。baselineAdvanced 仍指整体共同记录。目标变化或回执不明时重新核对，不重放旧确认。该操作不改变项目归档或选择，不接收追加消息。
 
 ### Local 数据会话 v1
