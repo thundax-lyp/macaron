@@ -25,6 +25,8 @@ const TREE: &[Leaf] = &[
     ("project archive", "<project>", "confirm allow-image"),
     ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
+    ("thread create", "<sync-id>", "confirm model-timeout"),
+    ("thread trust-origin", "<sha256>", "confirm"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
     ("thread read", "<thread-id>", "dataset project source snapshot replica from revision compare"),
     ("thread search", "<text>", "source snapshot from project since until limit cursor"),
@@ -71,6 +73,7 @@ fn authority_ok(rest: &str) -> bool {
 fn value_ok(command: &str, key: &str, value: &str) -> bool {
     match key {
         "limit" => matches!(value.parse::<u8>(), Ok(1..=100)),
+        "model-timeout" => matches!(value.parse::<u64>(), Ok(1..=3600)),
         "port" => matches!(value.parse::<u16>(), Ok(1..)),
         "include-pins" | "include-groups" => matches!(value, "true" | "false"),
         "redaction" => matches!(value, "mask" | "original"),

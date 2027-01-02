@@ -44,6 +44,9 @@ impl Groups {
             versions.push(version);
         } else {
             let current = &mut versions[index];
+            if current["originalSource"] != version["originalSource"] {
+                current["originalSource"] = json!("unknown");
+            }
             let sources = current["sources"].as_array_mut().unwrap();
             if !sources.contains(&json!(device)) {
                 sources.push(json!(device));

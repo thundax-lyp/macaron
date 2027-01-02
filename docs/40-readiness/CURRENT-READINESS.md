@@ -96,9 +96,9 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 ## 逐项需求状态
 
-268 项中，229 项已有实测，35 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
+268 项中，231 项已有实测，33 项待补证。[仓库选版校验](READINESS-BACKUP.md#bkp-02-10)、[损坏定位](READINESS-BACKUP.md#bkp-02-15)与[同步差异](READINESS-MAINTENANCE.md#mnt-02-04)在验证范围内通过，[隔离模型授权](READINESS-QUERY.md#qry-04-08)受阻。[PRJ-03-02](READINESS-PROJECT.md#prj-03-02) 正式双机验收受阻，其余尚未判定。
 
-35 项待补证中，28 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
+33 项待补证中，26 项待实现，7 项部分实现。受阻项已有数据会话隔离，缺模型用途绑定，无法核验首个请求。
 
 | 分册 | 父项 | 正常 | MVP 底线 | 其他异常 | 子项合计 |
 | --- | --- | --- | --- | --- | --- |
@@ -139,7 +139,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 
 | 需求 | 主输出物 | 开发状态 | 验收状态 | 核对重点 |
 | --- | --- | --- | --- | --- |
-| [DEV-01](READINESS-DEVICE.md#dev-01) | 设备身份与来源记录 | 部分实现 | 受阻 | [来源标识](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-02)覆盖同名设备和改名读回。Web 中转待验，[原始来源未知](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05)尚无独立展示。 |
+| [DEV-01](READINESS-DEVICE.md#dev-01) | 设备身份与来源记录 | 部分实现 | 受阻 | [来源标识](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-02)覆盖同名设备和改名读回。Web 中转待验，[原始来源未知](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05)已与保存设备分列，Local 可显式导入首轮回执后重读。 |
 | [DEV-02](READINESS-DEVICE.md#dev-02) | 本机环境与任务时间 | 部分实现 | 受阻 | 同一数据集对照成功、无变化、预览及失败的本机时间，跨机检查运行环境保持本机配置。[DEV-02-03](evidence/RST-04-VERIFICATION.md#local-restore-isolation) 恢复重试未改目标配置文件。 |
 
 ### PRJ 项目与会话归属

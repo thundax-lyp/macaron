@@ -51,6 +51,14 @@ macOS 和 Linux 明文 Local 完成 setup、project list、project bind 后，�
 
 Unix 开发版还支持[预置单项目 Local 配置](../40-readiness/evidence/QRY-01-VERIFICATION.md#b16-本地命令-2026-12-24)下的 `macaron backup --project <sync-id>` 和 `macaron thread read <thread-id> --snapshot <snapshot-id>`。仅接通默认遮盖与授权内嵌图片，读取固定版本无需来源服务。仅派生消息索引异常时，终端提示降级，JSON 在版本中列出从 0 起算的 `degradedMessageIndexParts`，仍可查阅已验证的正文。
 
+恢复预览和单会话包报告的 `savedBy` 与 `sourceDevice` 均指所选版本的保存设备。快照列表的 `device`、会话版本和轮次分页的 `sources` 也只定位保存设备。`originalSource` 为有可信首轮依据的原始设备 UUID，缺证、冲突或内容不符时为 `unknown`。项目级别不能由单个会话推断其他成员。独立包自检不读取本机回执，包内字段不能认证原始来源。
+
+正式 Local 普通绑定项目可选用以下两个 CLI 操作。常规备份、同步和恢复不发送首轮，不自动信任回执。
+
+1. 原设备执行 `macaron thread create <sync-id> --confirm model=send --json`，用标准输入提供一行非敏感文本，以 EOF 结束，输入总计至多 4096 字节。命令检查风险、项目和根，在只读沙箱下新建会话并调用当前配置的模型，可能产生费用。无确认不创建。可加 `--model-timeout <秒>`，范围 1 至 3600，默认 600。自 turn/start 发送完成起计算首轮总等待时间，其间的通知不延长期限。普通 RPC 仍按 15 秒等待。连接中断、超过总期限或读回失败时可能已经发送，请先核对宿主，勿自动重试。妥善保存输出的 `data.receipt` 和 `data.sha256`。回执只含数据集、设备、原生逻辑会话、首轮 UUID 和首轮内容摘要，仍须保密。
+2. 核实原设备身份，经独立可信渠道取得其输出的摘要。使用 `macaron thread trust-origin <sha256> --confirm origin=trust --json`，标准输入只传上述 receipt 对象。摘要校验不能认证提供者，不能把同一仓库给出的摘要当作独立依据。成功只表示回执已写入并读回本机私有目录。重复导入同一回执幂等，同一会话首轮出现两个已确认的不同回执时拒绝并保留冲突标志。
+3. 在原有阅读许可下重新执行 `thread read`。先按发布或继承定位查找本机回执，再对照原数据集、设备、会话、首轮 ID 和所读版本的首轮元数据与完整事件摘要。仅归一化中转会话 ID 和继承定位。后续续聊不改变该首轮的来源。回执不改清单、授权或同步优先级。
+
 Local 固定快照的 `thread read`、`thread turns` 和 `thread items` 均在 JSON 的 `data` 中返回 `datasetId`、`projectId` 和 `threadId`。来源设备 `sources[0]`、快照 `snapshotId` 和版本 `versionId` 在 read 的 `data.versions[0]` 中，分页命令在 `data` 中直接返回。按 `turnId` 展开，消息和条目的 `recordIndex` 从 0 起指向该版本的 `records` 数组，跨页或切换轮次不重排。分段按同一来源、版本和记录位置拼接。
 
 回查时用 `--snapshot <snapshotId> --revision <versionId> --dataset <datasetId> --project <projectId> --from <设备UUID>` 固定来源。数据集与项目也可用等号赋值，标识以连字符开头时使用 `--dataset=-set` 或 `--project=-p`。将会话 ID 和所需轮次 ID 放在 `--` 后。数据集和项目标识逐字匹配，设备按 UUID 值比较，十六进制字母不区分大小写。三个约束各可选一次，每次调用重新核验，任何一项不符均不返回记录。它们不授予读取权限，不适用于 `--source` 或 `--replica`。

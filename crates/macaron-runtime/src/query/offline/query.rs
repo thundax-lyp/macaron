@@ -338,7 +338,8 @@ fn selected(
         // fixed() rejects multiple groups, open() rejects missing members.
         if let Some(id) = fixed.filter(|_| req.options.contains_key("compare")) {
             views.push((
-                g.view(&store, dataset, ids, checks.get(&g.device)?),
+                g.view(&store, dataset, ids, checks.get(&g.device)?)
+                    .with_origins(platform, dir),
                 id,
                 *epoch,
             ));
@@ -348,6 +349,7 @@ fn selected(
             if verify || !s.members().is_empty() || s.skipped != 0 {
                 let view = g
                     .view(&store, dataset, ids, checks.get(&g.device)?)
+                    .with_origins(platform, dir)
                     .restricted(std::slice::from_ref(pair));
                 views.push((view, v.snapshot.as_str(), *epoch));
             }

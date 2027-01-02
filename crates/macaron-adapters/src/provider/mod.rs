@@ -37,6 +37,9 @@ pub trait Transport {
     }
     fn send(&mut self, frame: Value) -> io::Result<()>;
     fn receive(&mut self) -> io::Result<Value>;
+    fn receive_for(&mut self, _remaining: Duration) -> io::Result<Value> {
+        self.receive()
+    }
     /// Exact last response, when provided by a byte-oriented transport.
     fn take_frame(&mut self) -> Option<String> {
         None
@@ -152,12 +155,18 @@ impl Transport for StdioServer {
         Ok(())
     }
     fn receive(&mut self) -> io::Result<Value> {
+        self.receive_for(Duration::from_secs(15))
+    }
+    fn receive_for(&mut self, remaining: Duration) -> io::Result<Value> {
         let line = self
             .output
             .as_ref()
             .ok_or(io::ErrorKind::BrokenPipe)?
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| io::ErrorKind::TimedOut)?;
+            .recv_timeout(remaining)
+            .map_err(|reason| match reason {
+                mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
+                mpsc::RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe,
+            })?;
         let value = serde_json::from_str(&line)?;
         self.frame = Some(line);
         Ok(value)

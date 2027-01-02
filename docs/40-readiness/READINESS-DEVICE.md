@@ -18,7 +18,7 @@
 | <a id="dev-01-02"></a>[DEV-01-02](../10-requirements/REQ-DEVICE.md#dev-01-02) 标明来源 | 正常 | 已确认部分路径 | 已有实测 | Core | [保留轮次来源，Web 中转待验](../../crates/macaron-core/src/session.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [标明来源](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-02) | — |
 | <a id="dev-01-03"></a>[DEV-01-03](../10-requirements/REQ-DEVICE.md#dev-01-03) 重装身份 | 正常 | 已确认部分路径 | 已有实测 | Core | [初始化生成设备身份](../../crates/macaron-runtime/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [重装身份](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-03) | — |
 | <a id="dev-01-04"></a>[DEV-01-04](../10-requirements/REQ-DEVICE.md#dev-01-04) 防止身份接管 | 异常 | 已确认部分路径 | 已有实测 | Core | [设备引用按 UUID 隔离](../../crates/macaron-runtime/src/config/identity.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [防止身份接管](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-04) | — |
-| <a id="dev-01-05"></a>[DEV-01-05](../10-requirements/REQ-DEVICE.md#dev-01-05) 未知来源 | 异常 | 待实现 | 待补证 | Core | [保存设备与继承定位可用，缺原始来源未知标记](../../crates/macaron-runtime/src/restore/chain.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [缺可信来源时尚无独立未知展示，不能以保存设备代替](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05) | — |
+| <a id="dev-01-05"></a>[DEV-01-05](../10-requirements/REQ-DEVICE.md#dev-01-05) 未知来源 | 异常 | 已实现 | 已有实测 | CLI | [首轮回执与版本内容复核](../../crates/macaron-runtime/src/session/origin.rs) | [TEST-03](READINESS-SELECTION.md#test-03) | [直存、中转、补证与冲突读回](evidence/DEV-01-VERIFICATION.md#evidence-dev-01-05) | — |
 
 ## DEV-02
 
@@ -37,6 +37,7 @@
 以下条件用于复测，按所列需求分别核对结果。
 
 - 两台同名设备分别保存，随后改名、重复 Store 并跨设备 Restore → [DEV-01-01](READINESS-DEVICE.md#dev-01-01) · TEST-03、TEST-31
+- A 直存、B 恢复续聊再存、C 重开。对照保存设备和原始来源，无证时标未知，独立导入 A 的首轮回执后复读同一版本，核对保存者不变、冲突时回到未知 → [DEV-01-05](#dev-01-05) · TEST-03
 - 本机 Web 向远端存储保存，另一台设备转发删除记录及已有分支版本 → [DEV-01-02](READINESS-DEVICE.md#dev-01-02)、[DEV-01-05](READINESS-DEVICE.md#dev-01-05) · TEST-03、TEST-31
 - 首次初始化、升级、改名，再模拟本机身份丢失后同名重装 → [DEV-01-03](READINESS-DEVICE.md#dev-01-03) · TEST-03、TEST-38
 - 新 UUID B 重新授权后读取旧 UUID A 的快照，恢复并首次发布 → [DEV-01-04](READINESS-DEVICE.md#dev-01-04)、[RST-02-05](READINESS-RESTORE.md#rst-02-05) · TEST-03、TEST-10

@@ -1,6 +1,12 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 
+// The first-turn receipt is independent of the selected publication.
+pub(super) fn describe_source(data: &mut Value, version: &VersionRef, origin: Option<Uuid>) {
+    data["savedBy"] = json!(version.device);
+    data["originalSource"] = crate::session::source_label(origin).into();
+}
+
 // An operator-supplied upper bound, never inferred from a model name. The
 // reserve includes system instructions, tools, framing and response headroom.
 #[derive(Deserialize, PartialEq, Eq)]
