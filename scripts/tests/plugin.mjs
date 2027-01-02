@@ -42,6 +42,11 @@ invoke() (
     echo launch >&2
     code=0
     notice=$(actual "$@") || code=$?
+    if [ ${shellQuote(task[2])} = misdirected ]; then
+        [ "$code" = 1 ] || exit 90
+        echo "$notice" | /usr/bin/jq -ce 'select(.data.pending | length > 0) | .run.id="other"' || exit 91
+        exit 1
+    fi
     if [ ${shellQuote(task[2])} = stale ]; then
         [ "$code" = 1 ] || exit 90
         exit 1

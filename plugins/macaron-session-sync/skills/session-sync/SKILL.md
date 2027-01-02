@@ -136,8 +136,18 @@ run=$(/usr/bin/uuidgen | /usr/bin/tr A-F a-f)
 [ -n "$run" ] || exit 78
 code=0
 notice=$(invoke "$1" sync --project "$7" --from "$8" --non-interactive --run-id "$run") || code=$?
-if [ "$code" = 1 ] && printf '%s' "$notice" | /usr/bin/jq -es '
-    length == 1 and (.[0] | .schemaVersion == 1 and .success == false)
+if [ "$code" = 1 ] && printf '%s' "$notice" | /usr/bin/jq -es \
+    --arg id "$run" --arg project "$7" --arg source "$8" '
+    length == 1 and (.[0] | .schemaVersion == 1 and .success == false and
+        (if has("run") then
+            .run == {id:$id,project:$project,sources:[$source]} and
+            (.data.projectId == null or .data.projectId == $project) and
+            (.data.project == null or .data.project == $project) and
+            (.data.sourceDeviceIds == null or .data.sourceDeviceIds == [$source])
+        else
+            .data == null and .results == null and .confirmations == null and
+            (.error | type == "string")
+        end))
 ' >/dev/null 2>&1; then
     printf '%s\n' "$notice"
     exit 1

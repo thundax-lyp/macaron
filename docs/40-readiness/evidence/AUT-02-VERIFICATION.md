@@ -151,7 +151,7 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 
 ### 验证条件
 
-- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 4fe4a165cef20c7f111f71fa7cb24778d7173dcb，基线上仅叠加本轮 crates、plugins、scripts 的 Git tree 为 12bc6bf8ab4e3dccf268c920375833d19e309adb。生产 +95/-12，测试 +93/-3。
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。基线 4fe4a165cef20c7f111f71fa7cb24778d7173dcb，本轮 `git diff 4fe4a165cef20c7f111f71fa7cb24778d7173dcb HEAD -- crates plugins scripts | git hash-object --stdin` 为 e5a8c5ffff6711af3485aa034d3b5136bdb7999a。生产 +109/-12，测试 +100/-3。
 - 沿用本页 AUT-02-01 的三套 HOME、CODEX_HOME 和合成项目隔离样本，B 已接收 A 并确认发布，任务限定 B 的设备、数据集、项目与来源 A。每次由临时 Codex exec 和回环模型执行已安装的 [Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md#unattended-sync)。[宿主驱动](../../../scripts/tests/plugin.mjs) 在真实 CLI 返回后改变通知，逐例统计原任务调用次数。[用例](../../../crates/macaron/tests/sync/initial.rs) 另开 CLI 进程读取离线摘要，比较完整 Local 存储文件集合、字节和 B 的末版。
 - 首次误用 0.149.1，2 例在准备确认时缺少预期字段失败。将 LA03_CODEX 与 ENT_HOST 指向 A 线官方 0.180.0 独立程序，在 crates 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --include-ignored --exact initial::unattended_plugin initial::unattended_plugin_revoked`，首次和补充反向矛盾、旧成功对照后均 2 通过、0 失败、232 过滤。根目录 `node scripts/tests/plugin.mjs` 的 TEST-01、TEST-38 均通过。
 - 根目录 `pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 退出 0，361 通过、0 失败、247 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测和六个 Doc-tests 零测试。串行套件忽略上述两项宿主测试，新增故障在专项中复验。无 TS 变更。根目录 `pnpm check:repo` 通过，逐行核算 268 项中已有实测 235、待补证 29、通过 3、受阻 1。
@@ -164,9 +164,13 @@ TEST-33 使用合成设备分别移动项目与追加历史。首次把多个过
 | 无通知、损坏、版本错误 | 宿主 | 提示无法确认且保留成功 | CLI 退出 0，宿主均退出 1、提示结果无法确认。按设备、数据集、项目、来源及运行标识查回 sync 成功，重启时间与查回一致且区别于前次 | 符合 | drop、broken、schema |
 | 退出矛盾或标识错误 | 宿主 | 不能按成功通知处理 | true 配退出 1、false 配退出 0、替换通知标识均提示无法确认，原任务成功和时间仍可独立读回 | 符合 | contradiction、reverse、wrong |
 | 并发覆盖 | 宿主 | 不引用另一任务成功 | 原 CLI 成功后、宿主读回前另一标识的同范围 CLI 完成，重启只见另一标识。原宿主返回 unknown、unverified，时间为空 | 符合 | overlap |
-| 旧成功 | 宿主 | 不将上次成功归给待办 | 新增合成会话，丢弃暂缓通知。宿主提示无法确认，时间为空。重启仍为原成功标识和时间，正常通知显示待办 | 符合 | stale、current |
+| 旧成功 | 宿主 | 不将上次成功归给待办 | 新增合成会话，分别丢弃暂缓通知、替换暂缓通知运行标识。宿主提示无法确认，时间为空。重启仍为原成功标识和时间，正常通知显示待办 | 符合 | stale、misdirected、current |
 | 不重发、不撤销 | 宿主及 Local | 不新增发布 | 每个注入点原任务仅调用一次，存储逐字节及末版相同，新增发布 0 次。覆盖对照另有一次独立调用 | 符合 | plugin_task |
 
 ### 限制与未覆盖范围
 
 开发实测限同机 Local 复用与暂缓，未覆盖真实 Automations 调度、系统推送、正向新增发布丢通知及跨平台。运行标识仅用于关联，摘要覆盖后无法还原被覆盖记录。正式验收未判定。
+
+### 静态自审返修
+
+基线同上，首次 HEAD 6a9d6cc401b4723bf8687ad961357899b70fb72b。隔离 codex exec 未登录，按派单改用只读子代理核对完整差异、调用者和证据。P2 失败通知未核对任务范围，可能显示其他任务待办。已校验失败通知的标识、项目和来源，初始化或存储提前返回也携带关联信息，无 data 的前置拒绝保留。补测 misdirected，结果见上表。返修中间回归曾在 archive 的 damage::corrupt_index_and_segment 未见“仅供查询”提示（31 通过、1 失败），原因未定位，最终构建串行复跑该项通过。

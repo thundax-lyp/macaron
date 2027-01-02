@@ -1910,7 +1910,7 @@ fn plugin_task(revoke: bool) {
             assert_eq!(r["message"], "结果无法确认，请核实本次任务。");
             assert_eq!(
                 r["cliExit"],
-                i32::from(matches!(account, "contradiction" | "stale"))
+                i32::from(matches!(account, "contradiction" | "stale" | "misdirected"))
             );
             let after = status();
             let last = &after["lastResult"];
@@ -1921,7 +1921,7 @@ fn plugin_task(revoke: bool) {
             assert_eq!(last["run"]["project"], local);
             assert_eq!(last["run"]["sources"], json!([device]));
             assert!(after["lastSyncAt"].is_string());
-            if matches!(account, "overlap" | "stale") {
+            if matches!(account, "overlap" | "stale" | "misdirected") {
                 assert_eq!(r["receipt"], "unverified");
                 assert!(r["lastSyncAt"].is_null());
                 assert_ne!(last["run"]["id"], r["runId"]);
@@ -1997,9 +1997,11 @@ fn plugin_task(revoke: bool) {
     let mut host = b.start();
     scope::add(&mut host, 10, &b.root, &project);
     drop(host);
-    let stale = run(1, "stale");
-    assert_eq!(stale["lastResult"], reopened["lastResult"]);
-    assert_eq!(stale["lastSyncAt"], reopened["lastSyncAt"]);
+    for fault in ["stale", "misdirected"] {
+        let stale = run(1, fault);
+        assert_eq!(stale["lastResult"], reopened["lastResult"]);
+        assert_eq!(stale["lastSyncAt"], reopened["lastSyncAt"]);
+    }
     let pending = &run(1, "current")["data"];
     assert_eq!(pending["sourceDeviceIds"], json!([device]));
     assert_eq!(pending["published"], false);
