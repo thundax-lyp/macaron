@@ -59,7 +59,7 @@
 
 **获准返回的历史内容** · [QRY-04](../10-requirements/REQ-QUERY.md#req-qry-04)
 
-[设计依据](../30-designs/DESIGN.md#24-历史查询) · **补证重点**　[CLI 单次分析](../20-interfaces/INTERFACE.md#model-analysis)已接通宿主，窗口交互用合成确认，Skill 不代办。比较授权清单、工具实际交付和模型首个请求。共同历史、漏交付、撤权无泄露分别取证，本人阅读不能代替模型授权。
+[设计依据](../30-designs/DESIGN.md#24-历史查询) · **补证重点**　[CLI 单次分析](../20-interfaces/INTERFACE.md#model-analysis)使用禁用工具的临时会话，窗口交互用合成确认，Skill 不代办。比较授权清单、工具实际交付和模型首个请求。共同历史、漏交付、撤权无泄露分别取证，本人阅读不能代替模型授权。
 
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -70,12 +70,12 @@
 | <a id="qry-04-05"></a>[QRY-04-05](../10-requirements/REQ-QUERY.md#qry-04-05) 识别共同历史 | 正常 | 已实现 | 已有实测 | CLI | [比较多版本共同记录](../../crates/macaron-runtime/src/query/mod.rs) | [TEST-28](#test-28) | [识别共同历史](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-05) | — |
 | <a id="qry-04-06"></a>[QRY-04-06](../10-requirements/REQ-QUERY.md#qry-04-06) 集合交付完整 | 正常 | 已确认部分路径 | 已有实测 | CLI | [按授权选版，跨项目逐项交付待核](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-28](#test-28) | [集合交付完整](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-06) | — |
 | <a id="qry-04-07"></a>[QRY-04-07](../10-requirements/REQ-QUERY.md#qry-04-07) 隔离历史指令 | 底线 | 已确认部分路径 | 已有实测 | 宿主 | [按历史条目投影查询结果](../../crates/macaron-runtime/src/query/mod.rs) | [TEST-28](#test-28) | [历史命令未执行，无关文件读取待验](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-07) | — |
-| <a id="qry-04-08"></a>[QRY-04-08](../10-requirements/REQ-QUERY.md#qry-04-08) 隔离模型授权 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [独立确认与宿主通道](../../crates/macaron-app-server/src/in_process/analysis.rs) | [TEST-28](#test-28) | [隔离模型授权](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-08) | — |
+| <a id="qry-04-08"></a>[QRY-04-08](../10-requirements/REQ-QUERY.md#qry-04-08) 隔离模型授权 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [独立确认与隔离通道](../../crates/macaron-app-server/src/in_process/analysis.rs) | [TEST-28](#test-28) | [隔离模型授权](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-08) | — |
 | <a id="qry-04-09"></a>[QRY-04-09](../10-requirements/REQ-QUERY.md#qry-04-09) 独立授权附件 | 底线 | 部分实现 | 待补证 | 宿主 | [有附件读取边界，未接模型独立授权](../../crates/macaron-runtime/src/repository/published.rs) | [TEST-28](#test-28) | 待独立拒绝附件许可并核对模型输入无附件 | — |
 | <a id="qry-04-10"></a>[QRY-04-10](../10-requirements/REQ-QUERY.md#qry-04-10) 阻断旧续页 | 底线 | 已确认部分路径 | 已有实测 | RPC | [续页前重查许可](../../crates/macaron-runtime/src/query/offline/mod.rs) | [TEST-27](#test-27) | [阻断旧续页](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-10) | — |
 | <a id="qry-04-11"></a>[QRY-04-11](../10-requirements/REQ-QUERY.md#qry-04-11) 隔离未授权项目 | 底线 | 已确认部分路径 | 已有实测 | RPC | [核对项目可读范围](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-27](#test-27) | [隔离未授权项目](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-11) | — |
 | <a id="qry-04-12"></a>[QRY-04-12](../10-requirements/REQ-QUERY.md#qry-04-12) 模型侧遮盖 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [先遮盖再摘录](../../crates/macaron-runtime/src/query/model.rs) | [TEST-28](#test-28) | [模型侧遮盖](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-12) | — |
-| <a id="qry-04-13"></a>[QRY-04-13](../10-requirements/REQ-QUERY.md#qry-04-13) 提交前过滤 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [提交前复核并限制字段](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [提交前过滤](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-13) | — |
+| <a id="qry-04-13"></a>[QRY-04-13](../10-requirements/REQ-QUERY.md#qry-04-13) 提交前过滤 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [提交前复核并限制字段](../../crates/macaron-app-server/src/local/model.rs)及[接收端隔离](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-28](#test-28) | [提交前过滤](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-13) | — |
 | <a id="qry-04-14"></a>[QRY-04-14](../10-requirements/REQ-QUERY.md#qry-04-14) 会话授权到期 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [单次使用与撤销](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [会话授权到期](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-14) | — |
 | <a id="qry-04-15"></a>[QRY-04-15](../10-requirements/REQ-QUERY.md#qry-04-15) 跨版本附件隔离 | 底线 | 部分实现 | 待补证 | RPC | [固定版本读取可用，缺模型附件许可与错版复用检查](../../crates/macaron-app-server/src/local/data.rs) | [TEST-28](#test-28) | [未接入按版本核销附件许可，缺序列化前拒绝断言](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15) | — |
 | <a id="qry-04-16"></a>[QRY-04-16](../10-requirements/REQ-QUERY.md#qry-04-16) 集合交付不全 | 底线 | 部分实现 | 待补证 | CLI | [查询可拒绝不完整集合，缺模型工具交付范围记录](../../crates/macaron-runtime/src/query/offline/query.rs) | [TEST-28](#test-28) | [缺中断后已交付、未交付、未知范围与失权披露核对](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16) | — |

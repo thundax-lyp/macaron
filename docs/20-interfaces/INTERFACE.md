@@ -571,7 +571,7 @@ macaron restore --source "$FILE" --confirm "$IMPORT_ID=restore" --json
 
 **本人发起一次分析。** 在本机交互终端使用 `macaron thread analyze summarize --material '{"dataset":"数据集","project":"项目","source":"来源设备 UUID","thread":"会话","snapshot":"快照","page":0}' --json`。可改用 answer 或重复 --material 指定多项。标识来自本人获准查阅的固定版本，页从 0 起。每项须有本机 CLI 阅读许可。拒绝重定向、非交互模式和自报身份。窗口列出用途、程序、配置目录、材料和页码，确认信息超过 4096 字节拒绝。核对本机模型配置及可能费用后，在两分钟内于终端输入窗口确认码。每次重查、续页或重试均须重新确认。
 
-[分析入口](../../crates/macaron-app-server/src/in_process/analysis.rs)在首项项目新建只读沙箱会话，按确认顺序一次提交所选页和各项标题、摘要、最近回答，总输入最多 65536 字节。任一项过滤失败整批拒发。成功仅回传 data.threadId，前往接收会话查看回答。失败退出 1，可能已创建空会话，发送后状态不明时先核对接收端，避免重复提交。
+[分析入口](../../crates/macaron-app-server/src/in_process/analysis.rs)核对首项项目根目录后，请求全新临时会话，显式设置 isolatedDynamicTools、空动态工具和空环境。只有[原生回执](../../crates/macaron-adapters/src/provider/capture.rs)确认隔离、临时空会话及禁止联网的只读沙箱后才发送。该会话不继承项目指令、内置工具或 MCP。按确认顺序一次提交所选页和各项标题、摘要、最近回答，总输入最多 65536 字节。任一项过滤失败整批拒发。回答经遮盖后仅向本次终端显示，JSON 模式返回 data.answer。无持久化接收会话。隔离能力不明时拒发，不降级到普通会话。失败退出 1，发送后状态不明时勿盲目重发。
 
 **模型文本工具。** 可信原生宿主使用 [Local::with_model](../../crates/macaron-app-server/src/local/model.rs)，在当前调用内提供用户确认、同步写入模型输入的通道和请求循环。确认时展示用途（answer 或 summarize）及每项数据集、项目、来源设备、会话、固定快照和范围（整版可查阅的遮盖文本）。Local 全量版本号即快照号。确认前逐项校验版本成员，固定清单长度及 SHA-256 摘要。每次取数从本次受限视图复核同一清单和成员，快照号相同但清单改变也拒绝。每次最多 100 项，数据 RPC 宿主须另有有效的数据 RPC 阅读许可。确认与发送回调由宿主控制，不能从工具参数、环境变量或外部 RPC 装配。未提供可信交接的宿主停止取数。
 

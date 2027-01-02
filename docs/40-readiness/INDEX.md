@@ -32,7 +32,7 @@
 
 TEST 为场景号，P0、P1 为原取证优先级。TEST-02 已退出，迁移实验单列储备。其他场景按分册查阅。
 
-- [TEST-28 模型文本交付](READINESS-QUERY.md#test-28) · [CLI 多项许可、版本及实际模型请求](evidence/QRY-04-VERIFICATION.md#model-text)
+- [TEST-28 模型文本交付](READINESS-QUERY.md#test-28) · [CLI 多项许可、固定版本、接收端工具隔离及后续请求](evidence/QRY-04-VERIFICATION.md#model-text)
 - [TEST-32 无人值守任务与真实新增记录](READINESS-AUTOMATION.md#test-32) · [TEST-33 无人值守失败后继续](READINESS-AUTOMATION.md#test-33) · [AUT-02-01 独立执行证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-01) · [AUT-02-04 访问受阻证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-04) · [AUT-02-05 通知缺失证据](evidence/AUT-02-VERIFICATION.md#evidence-aut-02-05) · [AUT-03-01 稳定截止与待应用](evidence/AUT-03-VERIFICATION.md#evidence-aut-03-01) · [AUT-03 遮盖发布与重复告警](evidence/AUT-03-VERIFICATION.md)
 - [TEST-06 部分保存后的全量恢复](READINESS-BACKUP.md#test-06) · [TEST-08 断网保存与独立复制](READINESS-BACKUP.md#test-08) · [TEST-35 局部损坏及恢复](READINESS-BACKUP.md#test-35)
 - [TEST-04 目录移动和项目重绑](READINESS-BINDING.md#test-04)
