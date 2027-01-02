@@ -207,6 +207,7 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
                 *k,
                 "json"
                     | "snapshot"
+                    | "continuation"
                     | "project"
                     | "from"
                     | "thread"
@@ -283,7 +284,7 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
         }
         let snapshot = req.options.get("snapshot")?[0];
         let thread = req.options.get("thread")?[0];
-        macaron_runtime::restore::Restore {
+        let restore = macaron_runtime::restore::Restore {
             from_default: root.is_none(),
             home: &home,
             host: &host,
@@ -294,23 +295,28 @@ pub fn restore(req: &Request) -> Result<Value, &'static str> {
                 snapshot,
                 thread,
             },
+        };
+        let connect = || {
+            let path = crate::in_process::projects::host()?;
+            if path != host {
+                return None;
+            }
+            crate::in_process::projects::launch(req, &path, macaron_core::provider::Access::Restore)
+        };
+        let include = req.options.contains_key("include-archived");
+        if let Some(query) = req.options.get("continuation") {
+            let [pair] = query.as_slice() else {
+                return None;
+            };
+            let (target, turn) = pair.split_once('/')?;
+            return restore.continuation(platform, include, target, turn, connect);
         }
-        .with_archived(
+        restore.with_archived(
             platform,
             &answers,
             req.options.contains_key("dry-run"),
-            req.options.contains_key("include-archived"),
-            || {
-                let path = crate::in_process::projects::host()?;
-                if path != host {
-                    return None;
-                }
-                crate::in_process::projects::launch(
-                    req,
-                    &path,
-                    macaron_core::provider::Access::Restore,
-                )
-            },
+            include,
+            connect,
         )
     };
     let report = execute().ok_or(

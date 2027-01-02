@@ -181,7 +181,7 @@ Core 测试目录重组后，macOS arm64 隔离 CODEX_HOME 下连续 3 轮默认
 | [RST-01](READINESS-RESTORE.md#rst-01) | 恢复计划 | 部分实现 | 受阻 | 独立比对预览、指定版本与实际成员。跨数据集同号时核对旧目标及来源均未被改写。 |
 | [RST-02](READINESS-RESTORE.md#rst-02) | 目标项目与会话集合 | 部分实现 | 受阻 | [补入缺项](READINESS-RESTORE.md#rst-02-01)覆盖三个方向，重试无新增，21 条额外会话仍在。其他方向仍需核对。[RST-02-07](evidence/RST-04-VERIFICATION.md#local-restore-isolation) 恢复和重试均未搬运项目源码。 |
 | [RST-03](READINESS-RESTORE.md#rst-03) | 归档增量与重试 | 部分实现 | 受阻 | 按有效轮次比对回退与新增历史，已有目标变化后重新取证。[RST-03-02](evidence/RST-03-VERIFICATION.md#evidence-rst-03-02) 恢复链排除了回退轮次。 |
-| [RST-04](READINESS-RESTORE.md#rst-04) | 跨端上下文续聊 | 部分实现 | 受阻 | 逐方向验证官方目标、重启、模型实际回复及第三端完整继承。显式传入工作目录的结果不能代替默认入口。[RST-04-08](evidence/RST-04-VERIFICATION.md#evidence-rst-04-08) 仅验证上下文失败与归档结论分离。 |
+| [RST-04](READINESS-RESTORE.md#rst-04) | 跨端上下文续聊 | 部分实现 | 受阻 | 逐方向验证官方目标、重启、模型实际回复及第三端完整继承。显式传入工作目录的结果不能代替默认入口。[RST-04-08](evidence/RST-04-VERIFICATION.md#evidence-rst-04-08) 在 macOS Local CLI 通过合成模型核对指定轮次拒绝、未知、完成与手动重试，归档结论独立保留。 |
 | [RST-05](READINESS-RESTORE.md#rst-05) | 逐项恢复资格 | 部分实现 | 受阻 | [原文资格](READINESS-RESTORE.md#rst-05-01)有局部实测。[删除覆盖](READINESS-RESTORE.md#rst-05-02)仅有受控判定，正式恢复尚无删除修订输入。[RST-05-02](evidence/RST-05-VERIFICATION.md#evidence-rst-05-02) 删除阻断仅有分支测试，正式输入未接通。 |
 
 ### SYN 双向同步与冲突处理

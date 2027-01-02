@@ -846,6 +846,44 @@ Mac 的 `pnpm run check:rust`、`pnpm run build:rust` 通过。`pnpm run test:ru
 
 ## RST-04-08 续聊失败
 
+[需求](../../10-requirements/REQ-RESTORE.md#rst-04-08) · [分册](../READINESS-RESTORE.md#rst-04-08) · [TEST-16](../READINESS-SYNC.md#test-16)
+
+### 指定轮次的模型拒绝与重试（2027-01-02）
+
+- 被测版本为 `34e6122de8efa11b8c41f417b26b1ec345df716f` 加本轮 Rust 差异，`git diff 34e6122 -- crates | shasum -a 256` 为 `3e0510ac407bf77c392dac668ee009bcbfd07ad98d5ce7f0dc10b3949c7b4766`。macOS 26.5.1 arm64、Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Debug CLI、Local。LA03_CODEX 指向官方 0.180.0，临时 CODEX_HOME，三个独立合成环境和动态环回端口。
+- 在 crates/ 执行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects chain::restore_chain -- --ignored`。[用例](../../../crates/macaron/tests/restore/chain.rs)由 A 备份、B 恢复续写再发布、C 恢复。C 重连看见空轮次，随后用官方 RPC 显式提问。以 turn/start 的 ID 及同线程 turn/completed 对照重开后的 thread/read，再独立执行原快照恢复参数加 `--continuation <目标>/<轮次> --json`。
+
+| TEST-16 断言       | 预期                   | 实测与独立读回                                                                                                                                                     |
+| ------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 明确拒绝           | 单独报告续聊失败       | 合成模型返回 HTTP 400 context_length_exceeded。完成事件与重连读回同轮均为 failed、contextWindowExceeded。CLI 退出 1，rejected 和相同原因，提示排除原因后手动重试。 |
+| 轮次无结果及错目标 | 不借用其他结果         | 来源轮次在目标中不存在，退出 1，unknown。改传来源线程作目标也退出 1，未返回续聊判定。                                                                              |
+| 完成及显式重试     | 精确区分历史与新增轮次 | 较早成功轮次返回 completed、退出 0。查询前后三轮完全相同。切回成功模型手动提问后仅多一轮，第四轮 completed，第三轮仍 rejected。                                    |
+| 归档独立           | 无回滚或重复准备       | 三类查询均保留 archiveVerified=true、prepared=true、contextVerified=null。重开 thread read 比对完整版本一致，B 仓库逐文件字节和 C 准备回执不变。                   |
+
+专项曾因合成服务只读一次请求就关闭连接，得到 other，未计拒绝通过。改为收完整请求后返回，连续三次各 1 通过、0 失败。默认回归中的 [continuation_requires_unique_user_turn_and_structured_result](../../../crates/macaron-runtime/src/restore/native.rs) 覆盖重复 ID、普通失败、无原因、文本误导、非用户轮次与无回复。初次构造数组越界，修正后在 crates/ 执行 `cargo test -p macaron-runtime continuation_requires_unique_user_turn_and_structured_result --lib`，1 通过、0 失败。
+
+开发验证限本机 CLI 与合成模型。未做真实供应方、双机共享挂载、跨平台矩阵或正式验收。仅确认轮次终态，未核实模型对来源信息的理解。
+
+最终版本在根目录执行 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust，均退出 0。默认 356 通过、0 失败、230 忽略。macaron 主程序、macaron_web_server 库单测及六个库的 Doc-tests 共 8 个目标零测试。提交前搜索分页专项 1 通过。最终再跑 chain::restore_chain，1 通过、0 失败、215 过滤。未改 TS。
+
+### 整合 #168 后复验（2027-01-02）
+
+同上环境，合并基线 `57a1c2f18966706be1aa71020ff8ae204a7c63d1` 与候选 `a8d7498554bc0aec31c8053b50332d61c4ac2d41`。相对基线的 Rust 差异 SHA-256 为 `65de343e90fb553f68e9cb488d346de3c7e54fa05e5f2a86d9c889aa3358e2ed`。保留侧支依赖、对象遍历及附件授权改动。以下均退出 0，Rust 测试设 RUST_TEST_THREADS=1。
+
+- crates/ 下 `cargo test --locked -p macaron --test projects -- --ignored chain::restore_chain divergence::publish_sides divergence::exchange_preserves_local_main ownership_choice_`，7 通过、0 失败、210 过滤。上表四项断言全部复现，仍无自动发问，归档和回执不变。[侧支发布与独立读回](SYN-04-VERIFICATION.md#evidence-syn-04-04)、保留本机主线和四种归属选择均通过。
+- 同目录 `cargo test --locked -p macaron --test projects -- --ignored single::single_pack_`，遮盖及多版本两项通过、0 失败、215 过滤。
+- 根目录 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、pnpm run test:rust。默认 358 通过、0 失败、231 忽略，含续聊状态、side_asset_scope 和 single_pack_exact_closure。零测试仍为上述 8 组，提交前搜索分页专项 1 通过。未改 TS。
+- 对照分册 268 个唯一三级需求及两份索引的分组计数。SYN-04-04 从待补证转为已有实测，RST-04-08 保持已有实测。共 230 已有实测、34 待补证、3 通过、1 受阻。正式验收不变，仍缺双机与跨平台实测。
+
+### 整合 #169 后复验（2027-01-02）
+
+同上环境。基线 `bb3bce0f5975c64491d103d75be7651d6159b670` 合入候选 `b2d986aa5a7b180ef989894e1ee1c2acead1d4e0` 所在分支，相对基线的 Rust 差异 SHA-256 为 `4246a5f71fd6fec7c5944b876ccc3fe93d2d8509f7b187653390cb7e384e9551`。唯一冲突为 Readiness 汇总。逐行复核 268 项，保留 SYN-04-04 和 DEV-01-05 两项已有实测，合计 231 已有实测、33 待补证（26 待实现、7 部分实现）、3 通过、1 受阻，正式验收结论不变。
+
+- 根目录 pnpm check:repo、pnpm run check:rust、pnpm run build:rust、RUST_TEST_THREADS=1 pnpm run test:rust 均退出 0。默认 358 通过、0 失败、234 忽略，零测试仍为上述 8 组，提交前搜索分页专项 1 通过。
+- crates/ 执行 `RUST_TEST_THREADS=1 cargo test --locked -p macaron --test projects -- --ignored --exact chain::first_turn_timeout chain::creation_receipt chain::restore_chain chain::trusted_origin`，退出 0，4 通过、0 失败、216 过滤。保留首轮超时、创建回执、可信来源与保存设备断言。重跑 TEST-16 上表四项，指定轮次拒绝、未知、完成与用户重试均符合预期，查询未增加轮次，归档及回执不变。范围仍为 macOS Local 合成模型。
+
+### 既有领域验证
+
 [Debug 条件](ENGINEERING-VERIFICATION.md#local-1231)下，[verified_archive_survives_context_failure](../../../crates/macaron-core/tests/domain/contracts.rs)构造上下文失败，结果为 Partial 且 archive_verified=Some(true)。仅覆盖结论分离，未触发用户提问后的模型拒绝或核对提示。
 
 <a id="evidence-rst-04-09"></a>
