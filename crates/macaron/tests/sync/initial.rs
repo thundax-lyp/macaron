@@ -1746,3 +1746,6 @@ fn reject_invalid_pair_requests(pair: Request<'_>) {
         assert!(invalid.open(macaron_adapters::PLATFORM).is_none());
     }
 }
+
+#[path = "initial/ownership.rs"]
+mod ownership;

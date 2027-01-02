@@ -217,6 +217,38 @@ CLI sync 两次指定 --project，经 [execute_selected](../../../crates/macaron
 
 见[本机单选、失联与归属保留](#move-local)。
 
+<a id="evidence-prj-03-04"></a>
+
+## PRJ-03-04 归属分歧
+
+[需求断言](../../10-requirements/REQ-PROJECT.md#prj-03-04) · [分册状态](../READINESS-PROJECT.md#prj-03-04) · [CLI 操作](../../20-interfaces/INTERFACE.md#local-双项目移动)
+
+### TEST-24 验证条件
+
+2027-01-02，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52`，叠加实现和测试后的 Git 树 `5bc74563d50b1155d5a0381260873ca91af830a2`（不含本轮文档）。macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。每例两个独立临时 HOME、CODEX_HOME，共用合成 Local 仓库，回环模型和官方 Codex 0.180.0 stdio App Server。原生移动由测试通过 thread/metadata/update 模拟用户操作。产品只读核对原生端。
+
+设置 LA03_CODEX 指向该版本，在 crates/ 运行 `cargo test --locked -p macaron --test projects -- --ignored --test-threads=1 initial::ownership:: initial::movement::moved_append_original initial::movement::moved_append_received verify_linked_native_move reject_backup_as_move`。退出 0，8 通过、0 失败、0 忽略、206 被过滤。含[两种归属选择](../../../crates/macaron/tests/sync/initial/ownership.rs)、[移动和续写的双向交接及先续聊](../../../crates/macaron/tests/sync/initial/movement.rs)四例、[已移动目标复核及跨入口回执拒绝](../../../crates/macaron/tests/project/movement.rs)两例。
+
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。Cargo 主测试 353 通过、0 失败、228 忽略，另有 publication::reopen 子进程 1 通过，提交前专项 access::search_crosses_100_once_per_page_and_rechecks_grant 1 通过。macaron 主程序、macaron_web_server 库单测和六个库的 Doc-tests 均为零测试。专项另计。无 TypeScript 改动。Linux 复跑预期与 macOS 一致。
+
+### TEST-24 验证结果
+
+两端经 setup、项目绑定、授权和初始化建立共同历史。原机在 A 创建 T 并同步，接收端恢复为另一原生 ID，确认原文同步。原机将 T 从 A 移到 B 并双选发布。接收端将目标从 A 移到 C。两端原生工作目录不变。
+
+| 断言 | CLI 实测与独立读回 | 开发验证 |
+| --- | --- | --- |
+| 仅决定归属 | 双选接收端 A、C 并指定原机。--dry-run 仅一条 projectOwnership 动作。执行仅一个同名确认，指向逻辑 ID 和对端项目，不请求历史选主。 | 通过 |
+| 暂缓与过期 | defer、original、伪造确认 ID 均退出 1。撤权、重授以及重新初始化后分别提交旧决定均退出 1。逐文件比较 Local 仓库字节未变。 | 通过 |
+| 选择本机 | 新确认 local 后发布 A、C，原机按指引手动移到对应 C 后双选同步。同批另一个交接成员仍只有一个归属。 | 通过 |
+| 选择对端与并发异动 | peer 先返回 nativeMoveRequired。将目标移入第三处 D，旧 local 决定拒写，重开仍属 D。移入经 init 对应 B 的本机项目后旧决定仍拒写，仓库未变。改选 A 和新绑定重新确认 peer 后发布。 | 通过 |
+| 唯一归属和原文 | 两种选择均重启两端 App Server，按各自原 ID 读回所选项目、原工作目录和未变的原生轮次。另开 Local 存储，按两台设备的当前引用展开全部项目最新清单，逻辑 T 恰好出现一次且归属等于移动目标，物理目标 ID 未另列。重新打开旧版与最新版原文回执，非空事件逐项相等，轮次及来源相同，移动清单无删除记录。 | 通过 |
+
+初测发现单项目旧目录没有预建归属索引，已改用设备分支重读。撤权后须重新初始化，专项已核实重新授权不能恢复旧确认。上述结果来自修正后复跑。
+
+### 限制与未覆盖范围
+
+仅开发验证。原机须先发布可核对的移动，接收端须有可唯一复核的交接目标。用户在另一端完成必要移动，两台设备各自条件发布，不保证跨设备同时生效。多项同时分歧、退役目标链、历史无法核实或关联不唯一时暂停。未验证 Windows、Linux、实体双机、真实模型、Default 分歧或多媒体组合。正式验收未判定。
+
 <a id="evidence-prj-03-05"></a>
 
 ## PRJ-03-05 移动中断
