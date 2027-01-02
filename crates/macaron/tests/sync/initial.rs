@@ -1850,6 +1850,18 @@ fn unattended_access() {
 #[test]
 #[ignore = "LA03_CODEX 0.180.0, Node 24"]
 fn unattended_plugin() {
+    plugin_task(false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, Node 24"]
+fn unattended_plugin_revoked() {
+    plugin_task(true);
+}
+
+#[cfg(target_os = "macos")]
+fn plugin_task(revoke: bool) {
     let tmp = Temp(rpc_temp());
     let (a, _, _) = publish(&tmp.0.join("a"), None);
     let (b, project, local, device) = initialized_receiver(&tmp, &a);
@@ -1894,17 +1906,15 @@ fn unattended_plugin() {
         }
         assert_eq!(r["schemaVersion"], 1);
         assert_eq!(r["success"], code == 0);
-        r["data"].clone()
+        r.clone()
     };
     let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
-    b.confirm(
-        &["setup", "--authorize-device", text(&list(&c)["device"])],
-        "save",
-    );
+    let other = list(&c)["device"].clone();
+    b.confirm(&["setup", "--authorize-device", text(&other)], "save");
     let state = macaron_state(config(&b), false);
     run(78, "mismatch");
     assert!(state == macaron_state(config(&b), false));
-    let reused = run(0, "current");
+    let reused = &run(0, "current")["data"];
     assert_eq!(reused["projectId"], local);
     assert_eq!(reused["published"], false);
     assert_eq!(reused["changed"], false);
@@ -1915,18 +1925,30 @@ fn unattended_plugin() {
     assert!(reopened["lastSyncAt"].is_string());
     assert_ne!(reopened["lastSyncAt"], initial["lastSyncAt"]);
     assert_eq!(reopened["lastResult"]["operation"], "sync");
+    if revoke {
+        // Only authorization changes between a successful run and the refusal.
+        assert_eq!(reopened["lastResult"]["pending"], json!([]));
+        b.confirm(&["setup", "--revoke-device", text(&device)], "save");
+        assert_eq!(list(&b)["authorized"], json!([other]));
+        let state = macaron_state(config(&b), false);
+        let denied = run(1, "current");
+        assert_eq!(
+            denied["error"],
+            "未核实初始化或同步状态，请检查授权、来源和本机状态，结果未知时先查批次。"
+        );
+        assert!(denied.get("data").is_none() && denied.get("confirmations").is_none());
+        assert!(state == macaron_state(config(&b), false));
+        assert_eq!(list(&b)["authorized"], json!([other]));
+        return;
+    }
     let mut host = b.start();
     scope::add(&mut host, 10, &b.root, &project);
     drop(host);
-    let pending = run(1, "current");
+    let pending = &run(1, "current")["data"];
     assert_eq!(pending["sourceDeviceIds"], json!([device]));
     assert_eq!(pending["published"], false);
     assert!(!pending["pending"].as_array().unwrap().is_empty());
     let deferred = status();
     assert_eq!(deferred["lastResult"], reopened["lastResult"]);
     assert_eq!(deferred["lastSyncAt"], reopened["lastSyncAt"]);
-    b.confirm(&["setup", "--revoke-device", text(&device)], "save");
-    let state = macaron_state(config(&b), false);
-    run(1, "current");
-    assert!(state == macaron_state(config(&b), false));
 }
