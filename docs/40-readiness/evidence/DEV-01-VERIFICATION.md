@@ -98,20 +98,25 @@
 
 ### 验证条件
 
-- 2027-01-02，macOS Local，基线 `7af28d449612ebecb2d45f6f7142243a6b0ded52` 加本轮 Rust 差异。Debug macaron SHA-256 `f3f1242d4fef2feb515ea2431f578350c4370c6c56881381444d7e32123c2aad`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
-- [连续恢复](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。通过官方 App Server RPC 和回环合成模型产生测试轮次。设置 LA03_CODEX 指向上述宿主，在 crates 下运行 `cargo test --locked -p macaron --test projects -- --exact chain::restore_chain --ignored`，默认测试二进制与 ENT_BIN 指定上述构建各执行一次，每次 1 通过、0 失败、0 忽略、211 过滤，退出 0。
+- 2027-01-02，macOS Local。基线 `bf9c75e5c3cd3f95487deb9122420235ac249f3f` 加本轮 Rust 返修，Debug macaron SHA-256 `c2c42b2b2795dc2704c2dc107de41b6bfe1aea242bff67ac3f2dc786e465e2c8`。Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。
+- [连续恢复与回执](../../../crates/macaron/tests/restore/chain.rs)使用同一台 Mac 的三个独立 HOME、CODEX_HOME、项目和存储。官方 App Server RPC、随机回环端口和合成模型。LA03_CODEX 指向上述宿主，ENT_BIN 指向上述构建，RUST_TEST_THREADS=1。在 crates 下执行 `cargo test --locked -p macaron --test projects -- --exact chain::creation_receipt chain::restore_chain chain::trusted_origin --ignored`，3 通过、0 失败、0 忽略、211 过滤，退出 0。
 
 ### 验证结果
 
-| TEST-03 场景 | 预期 | CLI 实测与独立读回 | 判定 |
+| TEST-03 场景 | 预期 | 实测与独立读回 | 判定 |
 | --- | --- | --- | --- |
-| A 直存，B 恢复 | 保存者 A，原始来源未知 | 以独立配置 UUID 对照恢复预览的 savedBy、sourceDevice。授权后另起进程执行 thread read，版本 sources 仅有 A，originalSource 为 unknown，人读显示保存设备与原始来源未知 | 符合 |
-| B 续聊再存，C 恢复 | 保存者 B，不能将 B 或继承定位中的 A 认作原始设备 | 独立读取 B 的设备引用和清单，origin.deviceId 等于 B 且不同于 A。C 预览和重新读取均显示 B，JSON 与人读均标未知，继承轮仍可定位 A | 符合 |
+| creation_receipt 同连接探测 | 核对真实产生事件和完整内容 | turn/start 响应与同线程 turn/started、turn/completed 轮次 ID 一致。完成通知 1 项，thread/read 为 2 项。重启后读到相同项目、线程、首轮 ID 和完整轮次，至读响应未重放产生通知，线程及轮次无 deviceId | 符合 |
+| restore_chain 直存与两跳转存 | 无证不能标 A 或 B | A 直存，B 续聊后转存，C 恢复。独立核对 B 设备引用和清单 origin.deviceId 为 B，继承轮定位 A。两跳预览和另起进程 thread read 分别显示保存者 A、B，JSON 和人读均标未知 | 符合 |
+| trusted_origin 主动创建 | 无确认或敏感输入不发起首轮 | 缺确认及合成口令输入均失败，前后宿主线程清单相同。显式确认后用标准输入新建，回执设备与 A 私有配置相符 | 符合 |
+| trusted_origin 补证 | 同一 B 快照补证后可标 A | B 恢复 A 会话并新增一轮后另存。C 恢复后独立重开，未导入及篡改设备但沿用原摘要均为 unknown。使用 A 进程输出的独立摘要和回执明确导入，重开 thread read 的 originalSource 和人读均为 A。再次 restore --dry-run 仍为保存者 B、原始来源 A。逐次核对 snapshotId 不变，sources 只有 B | 符合 |
+| trusted_origin 错配与冲突 | 仅摘要自洽不能证明内容，冲突时降级 | B 导入另行确认但内容摘要错误的回执，重开 A 版仍为 unknown。C 已有真回执，再导入该冲突回执失败，同一 B 版回到 unknown | 符合 |
 
 ### 开发检查
 
-根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 最终均退出 0。默认回归顶层 353 通过、0 失败、226 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六个库文档测试均为零。首轮 [离线查看](../../../crates/macaron/tests/archive/offline.rs) 两处旧文案断言失败，更新为核对保存设备与未知标记，archive 复跑 31 项通过。未改 TypeScript。生产新增 32 行、测试新增 31 行（git diff --numstat）。
+根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。默认顶层 353 通过、0 失败、228 忽略，另有 publication 子进程 1 通过及提交前跨页检索专项 1 通过。macaron 主程序、macaron-web-server 库单测和六库文档测试均为零。未改 TypeScript。相对派发基线，含主动首轮、回执导入及宿主探测的扩展范围按 git diff --numstat 计生产 +443/-27、测试 +292/-16。
+
+首轮实现只返回未知，未满足补证断言。返修阶段首次采集缺少已列出线程的依据，宿主适配器拒绝读取。补入限定新线程 ID 的正式清单核对后通过上述专项。未放宽采集要求。
 
 ### 限制与未覆盖范围
 
-[恢复链](../../../crates/macaron-runtime/src/restore/chain.rs)只持有发布与继承定位。当前生产采集没有可信的原始产生事件入口，测试驱动发起的轮次也不构成产品可用证明。未验证补证后转为已知，不计入 DEV-01-02 正向追溯。未验证 Web、真实多机、其他平台和远端后端，未作正式验收。
+独立摘要的真实性由用户经可信渠道核实。测试直接从原设备进程取得，未验证物理渠道。仅明确发起的普通 Local 项目首轮支持导出，[内容核对](../../../crates/macaron-runtime/src/session/origin.rs)只证明会话首轮，不证明后续轮次也由该设备产生。独立包自检不加载私有回执，缺证和冲突均保持未知。未使用真实模型，未验 Web、真实多机、其他平台、远端后端或 DEV-01-02 全部追溯场景，未作正式验收。

@@ -75,7 +75,7 @@ fn version(
 ) -> Value {
     let info = opened.info;
     let history = opened.reading;
-    json!({"title":info.title.or(info.name),"updatedAt":listing::updated(opened.updated_at).map(listing::utc),"snapshotId":snapshot,"versionId":snapshot,"originalSource":"unknown","sources":[device.to_string()],
+    json!({"title":info.title.or(info.name),"updatedAt":listing::updated(opened.updated_at).map(listing::utc),"snapshotId":snapshot,"versionId":snapshot,"originalSource":macaron_runtime::session::source_label(opened.origin),"sources":[device.to_string()],
                      "turns":info.turns,"tools":history.tools,
                      "degradedMessageIndexParts":history.degraded,
                      "redacted":history.masked,"queryOnly":history.masked,"records":history.records})

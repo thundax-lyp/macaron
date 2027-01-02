@@ -33,14 +33,21 @@ pub(crate) fn navigation(thread: &Value, snapshot: &Value) -> String {
     ))
 }
 
+pub(crate) fn origin(v: &Value) -> String {
+    match v["originalSource"].as_str() {
+        Some(s) if s != "unknown" => format!("原始来源 {}", safe(s)),
+        _ => "原始来源未知".into(),
+    }
+}
 pub(crate) fn terminal(data: &Value) -> String {
     let mut lines = vec![format!(
-        "数据集 {} 项目 {} 会话 {} 快照 {} 保存设备 {} 原始来源未知 遮盖 {}",
+        "数据集 {} 项目 {} 会话 {} 快照 {} 保存设备 {} {} 遮盖 {}",
         data["datasetId"],
         data["projectId"],
         data["threadId"],
         data["snapshotId"],
         data["sources"],
+        origin(data),
         data["redacted"]
     )];
     if data["degradedMessageIndexParts"] != json!([]) {

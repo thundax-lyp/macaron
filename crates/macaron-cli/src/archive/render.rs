@@ -14,8 +14,15 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
         emit(format!("已授权范围 {coverage}"))
     } else {
         emit(format!(
-            "项目 {}  快照 {}  保存设备 {} 原始来源未知（仅已授权的归档）",
-            coverage["projectId"], snapshot, coverage["sources"]
+            "项目 {}  快照 {}  保存设备 {} {}（仅已授权的归档）",
+            coverage["projectId"],
+            snapshot,
+            coverage["sources"],
+            if coverage.get("originalSource").is_some() {
+                history::origin(coverage)
+            } else {
+                String::new()
+            }
         ));
     }
     if data["messageIndexDegraded"] == true {
@@ -54,9 +61,10 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
                 let snapshot = quote(&version["snapshotId"]);
                 if coverage.is_array() {
                     emit(format!(
-                        "版本 {} 保存设备 {} 原始来源未知  {} {}",
+                        "版本 {} 保存设备 {} {}  {} {}",
                         version["snapshotId"],
                         version["locations"],
+                        history::origin(version),
                         version["snippet"],
                         if version["equivalence"] == "unknown" {
                             "同版关系未知"
@@ -64,6 +72,9 @@ pub(super) fn print_matches(req: &Request, data: &Value) {
                             ""
                         }
                     ));
+                }
+                if !coverage.is_array() {
+                    emit(history::origin(version));
                 }
                 let command = format!(
                     "macaron thread occurrences --snapshot {snapshot}{range} -- {}",

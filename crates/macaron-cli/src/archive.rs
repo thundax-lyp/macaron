@@ -183,10 +183,11 @@ fn render_report(req: &Request, mut report: Value) -> u8 {
         }
         for version in data["versions"].as_array().unwrap() {
             println!(
-                "会话 {}  快照 {}  保存设备 {} 原始来源未知",
+                "会话 {}  快照 {}  保存设备 {} {}",
                 history::safe(&data["threadId"].to_string()),
                 version["snapshotId"],
-                history::safe(&version["sources"].to_string())
+                history::safe(&version["sources"].to_string()),
+                history::origin(version)
             );
             println!(
                 "{}",
@@ -315,7 +316,11 @@ pub fn restore(req: Request) -> Result<u8, &'static str> {
         println!("{}", history::safe(&report.to_string()));
     } else {
         if let Some(device) = report["data"]["savedBy"].as_str() {
-            println!("保存设备 {} 原始来源未知", history::safe(device));
+            println!(
+                "保存设备 {} {}",
+                history::safe(device),
+                history::origin(&report["data"])
+            );
         }
         println!("{}", history::safe(&report["data"].to_string()));
         if let Some(rows) = report["results"].as_array() {

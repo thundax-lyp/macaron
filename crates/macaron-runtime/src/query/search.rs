@@ -73,6 +73,7 @@ pub(super) struct Results {
     pub(super) unknown: bool,
     pub(super) degraded: bool,
     pub(super) unavailable: bool,
+    pub(super) origin: Option<Uuid>,
     pub(super) oversized: bool,
 }
 pub(super) fn validate(req: &Request, term: &str) -> Option<usize> {
@@ -215,7 +216,7 @@ pub fn search(
         Some(t) => t.split_once('.')?.0.parse::<usize>().ok()?,
         None => 0,
     };
-    let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"originalSource":"unknown","sources":[device],"scope":"authorized","threadId":only});
+    let mut coverage = json!({"projectId":sync,"snapshotId":snapshot,"versionId":snapshot,"sources":[device],"scope":"authorized","threadId":only});
     // The RPC report must be shorter than 65,000 bytes. Reserve the escaped
     // coverage and repeated project ID, plus 1 KiB for fixed keys, flags,
     // all four gaps, both error strings and the longest offset cursor.
@@ -242,6 +243,9 @@ pub fn search(
         term,
     }
     .run(&mut out, None)?;
+    if only.is_some() {
+        coverage["originalSource"] = json!(crate::session::source_label(out.origin));
+    }
     if incomplete {
         coverage["captureIncomplete"] = json!(true);
     }
@@ -303,6 +307,7 @@ impl Scan<'_> {
                 out.unavailable = true;
                 return Some(());
             };
+            if only.is_some(){out.origin=opened.origin;}
             out.degraded |= !opened.reading.degraded.is_empty();
             let mut order = HashMap::new();
             if let Some(turns) = &opened.info.turns {
@@ -360,7 +365,7 @@ impl Scan<'_> {
                         let title=full.map(|s| &s[..s.floor_char_boundary(512)]);
                         let row = ||json!({"threadId":id,"projectId":sync,"title":title,"titleTruncated":title!=full,
                             "updatedAt":updated(opened.updated_at).map(utc),"snippet":excerpt,
-                            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"originalSource":"unknown","sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]});
+                            "versions":[{"snapshotId":snapshot,"versionId":snapshot,"originalSource":crate::session::source_label(opened.origin),"sources":[device],"redacted":opened.reading.masked,"snippet":excerpt}]});
                         if let Some(g) = groups.as_deref_mut() {
                             g.add(id, identity, row(), device);
                         } else {

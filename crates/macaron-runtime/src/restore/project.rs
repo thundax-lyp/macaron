@@ -319,7 +319,7 @@ impl ProjectRestore<'_> {
         let sources = s.project.roots.as_ref()?;
         let own = config["device"] == v.device;
         let mut data = json!({"snapshotId":v.snapshot,"sourceDevice":v.device,"dataset":v.dataset,"projectId":s.sync_id,"sourceRoots":sources,"skipped":s.skipped,"baselineAdvanced":false,"warning":"仅核对所选 Local 仓库，未核对远端后续删除或变化。"});
-        chain::describe_source(&mut data, v);
+        chain::describe_source(&mut data, v, None);
         if dry {
             data["preview"] = json!(true);
             data["threads"] = json!(s.members().len());
@@ -635,6 +635,21 @@ impl ProjectRestore<'_> {
         }
         if verified_moves > 0 {
             data["verifiedMoves"] = json!(verified_moves);
+        }
+        // A project may include unrelated threads. Only label the whole set
+        // when every member has the same verified origin.
+        if let Some(first) = results
+            .first()
+            .and_then(|r| r["preview"]["originalSource"].as_str())
+        {
+            if s.skipped == 0
+                && results.len() == s.members().len()
+                && results
+                    .iter()
+                    .all(|r| r["preview"]["originalSource"] == first)
+            {
+                data["originalSource"] = json!(first);
+            }
         }
         let complete = actions.len() + unchanged == results.len() && s.skipped == 0;
         if candidates.is_some() && !complete {

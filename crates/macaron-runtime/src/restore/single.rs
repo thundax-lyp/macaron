@@ -290,7 +290,7 @@ pub fn inspect(platform: Platform, raw: &[u8]) -> Option<Checked> {
         "queryOnly":!original,"maskedCount":v.data.masked_count(),"publication":p.publication,"nativeHistory":false,"plaintext":true,"remoteChecked":false,
         "risks":format!("{:?}",risks.counts),
         "riskCount":risks.counts.values().sum::<usize>(),"unchecked":risks.unchecked.values().sum::<usize>()});
-    chain::describe_source(&mut report, &v.proof.version);
+    chain::describe_source(&mut report, &v.proof.version, None);
     Some(Checked {
         objects: p.objects,
         v,

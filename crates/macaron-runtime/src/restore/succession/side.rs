@@ -49,6 +49,14 @@ pub(in crate::restore) fn read_side(
     .ok()?;
     let opened = history::display(
         published::History {
+            origin: crate::session::origin::resolve(
+                platform,
+                dir,
+                &v.proof.version,
+                thread,
+                &v.member.info,
+                &reading.records,
+            ),
             info: v.member.info,
             updated_at: v.member.updated_at,
             reading,

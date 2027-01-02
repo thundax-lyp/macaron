@@ -1,11 +1,10 @@
 use super::*;
 use macaron_core::storage::local::Platform;
 
-// Publication and inherited turn locators prove where to read, never creation.
-// No creation event is attested by the current capture contract.
-pub(super) fn describe_source(data: &mut Value, version: &VersionRef) {
+// The first-turn receipt is independent of the selected publication.
+pub(super) fn describe_source(data: &mut Value, version: &VersionRef, origin: Option<Uuid>) {
     data["savedBy"] = json!(version.device);
-    data["originalSource"] = json!("unknown");
+    data["originalSource"] = crate::session::source_label(origin).into();
 }
 
 // An operator-supplied upper bound, never inferred from a model name. The

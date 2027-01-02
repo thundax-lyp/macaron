@@ -365,6 +365,50 @@ impl<T: Transport> Client<T> {
 }
 
 impl<T: Transport> Native for Client<T> {
+    fn first_turn(&mut self, thread: &str, text: &str) -> Option<String> {
+        let c = self.0.get_mut();
+        if !c.experimental || !c.caps.inject || !c.caps.read || c.closed {
+            return None;
+        }
+        let id = c.next;
+        c.next += 1;
+        c.transport.send(json!({"id":id,"method":"turn/start","params":{"threadId":thread,"input":[{"type":"text","text":text}]}})).ok()?;
+        let mut receipt = None;
+        let mut started = None;
+        for _ in 0..4096 {
+            let f = c.transport.receive().ok()?;
+            if let Some(response) = f.get("id") {
+                if response != id
+                    || f.get("method").is_some()
+                    || f.get("error").is_some()
+                    || receipt.is_some()
+                {
+                    return None;
+                }
+                receipt = Some(f["result"]["turn"]["id"].as_str()?.to_owned());
+                continue;
+            }
+            let p = &f["params"];
+            if p["threadId"] != thread {
+                continue;
+            }
+            match f["method"].as_str()? {
+                "turn/started" if started.is_none() => {
+                    started = Some(p["turn"]["id"].as_str()?.to_owned())
+                }
+                "turn/completed" => {
+                    let turn = receipt?;
+                    return (started.as_ref() == Some(&turn)
+                        && p["turn"]["id"] == turn
+                        && p["turn"]["status"] == "completed")
+                        .then_some(turn);
+                }
+                "turn/started" => return None,
+                _ => {}
+            }
+        }
+        None
+    }
     fn close(&mut self) {
         Client::close(self)
     }

@@ -93,6 +93,8 @@ pub(super) fn show(prefix: &str) {
             #[cfg(any(unix, windows))]
             "thread list" => "已授权单项目 Local：必须指定 --snapshot，按标题子串和更新时间筛选，项目用 sync-id",
             #[cfg(any(unix, windows))]
+            "thread create" => "仅显式 --confirm model=send 后，从标准输入读取一行非敏感文本，新建会话并调用当前模型。输出首轮回执及独立核对摘要。结果不明请勿重发。",
+            "thread trust-origin" => "从标准输入读取原设备回执，传独立受信渠道核对的摘要并加 --confirm origin=trust。不得信任仓库声明。",
             "thread read" => "单会话明文包：thread read <thread-id> --source <文件>。已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread read <thread-id> --snapshot <snapshot-id> [--compare <另一快照ID>]，可重复 --compare 核对同一来源的共同前缀。以 - 开头的会话 ID 放在所有选项之后，用 -- 分隔",
             #[cfg(any(unix, windows))]
             "thread turns" => "已授权 Local（可加 --dataset=数据集 --project=同步ID --from 设备UUID）：thread turns <thread-id> --snapshot <snapshot-id>，由近及远",

@@ -25,6 +25,8 @@ const TREE: &[Leaf] = &[
     ("project archive", "<project>", "confirm allow-image"),
     ("project unarchive", "<project>", "confirm allow-image"),
     ("snapshot list", "", "from project since until limit cursor"),
+    ("thread create", "<sync-id>", "confirm"),
+    ("thread trust-origin", "<sha256>", "confirm"),
     ("thread list", "", "source snapshot from project title since until limit cursor"),
     ("thread read", "<thread-id>", "dataset project source snapshot replica from revision compare"),
     ("thread search", "<text>", "source snapshot from project since until limit cursor"),

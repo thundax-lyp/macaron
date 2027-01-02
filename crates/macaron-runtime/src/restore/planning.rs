@@ -252,7 +252,11 @@ impl Restore<'_> {
                 .is_some_and(|live| live.selection == v.selection && live.head == v.head)
         };
         let view = published::Published::new(&store, scope, &ids, &authorized);
-        history::open(&view, self.replica.thread, self.replica.snapshot)?;
+        let opened = history::open(
+            &view.with_origins(platform, dir),
+            self.replica.thread,
+            self.replica.snapshot,
+        )?;
         let payload = items.to_string();
         let risks = risk::scan(&[risk::Input::Authorized {
             display: false,
@@ -276,7 +280,7 @@ impl Restore<'_> {
         let key = self.replica.operation_key(&v.proof.version);
         let preview = json!({"snapshotId":self.replica.snapshot,"threadId":self.replica.thread,"sourceDevice":v.proof.version.device,"dataset":v.proof.version.dataset,"projectId":v.proof.sync,"targetProject":project,"cwd":cwd,"resources":resources.len(),"missing":missing,"archiveOnly":items==json!([]),"messages":items.as_array()?.len(),"risks":format!("{:?}",risks.counts),"prepared":false,"discovery":"unknown","history":"Macaron","newThread":items!=json!([])});
         let mut preview = preview;
-        chain::describe_source(&mut preview, &v.proof.version);
+        chain::describe_source(&mut preview, &v.proof.version, opened.origin);
 
         preview["runtimeWorkspaceRoots"] = binding["project"]["roots"].clone();
         preview["mappings"] = json!(mapping.pairs);
