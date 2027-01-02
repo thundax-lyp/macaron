@@ -109,7 +109,20 @@ package=''
 npm_sha=''
 native_sha=''
 platform=''
-[ -n "$release" ] && [ "$platform" = "$(/usr/bin/uname -s)-$(/usr/bin/uname -m)" ] || exit 78
+select_asset() {
+    arch=$2
+    case "$1-$arch" in
+        Linux-aarch64) arch=arm64 ;;
+    esac
+    case "$1" in
+        Darwin) os=darwin ;;
+        Linux) os=linux ;;
+        *) exit 78 ;;
+    esac
+    [ -n "$release" ] && [ "$platform" = "$1-$arch" ] || exit 78
+    archive=macaron-$release-$os-$arch.tar.gz
+}
+select_asset "$(/usr/bin/uname -s)" "$(/usr/bin/uname -m)"
 case "$HOME" in /*) ;; *) exit 78 ;; esac
 source=github.com/thundax-lyp/macaron
 channel=native
@@ -144,12 +157,6 @@ if [ "$channel" = npm ]; then
     archive=$1
 else
     cd "$dir"
-    case "$platform" in
-        Darwin-*) os=darwin ;;
-        Linux-*) os=linux ;;
-        *) exit 78 ;;
-    esac
-    archive=macaron-$release-$os-$(/usr/bin/uname -m).tar.gz
     GH_PROMPT_DISABLED=1 gh release download "v$release" --repo github.com/thundax-lyp/macaron --pattern "$archive"
 fi
 actual=$(/usr/bin/shasum -a 256 < "$archive")

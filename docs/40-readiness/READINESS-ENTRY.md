@@ -15,7 +15,7 @@
 | 需求与结果 | 范围 | 开发状态 | 验证状态 | 主测 | 实现路径与边界 | 取证流程 | 证据 | 验收 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <a id="ent-01-01"></a>[ENT-01-01](../10-requirements/REQ-ENTRY.md#ent-01-01) 调用产品 | 正常 | 已实现 | 已有实测 | 入口 | [Skill 逐次探测，复核文件身份后调用解析目标](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-01](#test-01) | [调用产品](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-01) | — |
-| <a id="ent-01-02"></a>[ENT-01-02](../10-requirements/REQ-ENTRY.md#ent-01-02) 补装程序 | 正常 | 已实现 | 已有实测 | 入口 | [发布材料绑定](../../scripts/build/plugin.mjs)与[授权补装、同会话复检](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-01](#test-01) | [补装程序](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-02) | — |
+| <a id="ent-01-02"></a>[ENT-01-02](../10-requirements/REQ-ENTRY.md#ent-01-02) 补装程序 | 正常 | 已实现 | 已有实测 | 入口 | [发布材料绑定](../../scripts/build/plugin.mjs)与[授权补装、同会话复检](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-01](#test-01) | [补装程序](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-02) · [平台选择](evidence/ENT-01-VERIFICATION.md#entry-linux-arch) | — |
 | <a id="ent-01-03"></a>[ENT-01-03](../10-requirements/REQ-ENTRY.md#ent-01-03) 拒绝安装 | 异常 | 已实现 | 已有实测 | 入口 | [拒绝和计划不符均停止，重试重新授权](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-01](#test-01) | [拒绝安装](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-03) | — |
 | <a id="ent-01-04"></a>[ENT-01-04](../10-requirements/REQ-ENTRY.md#ent-01-04) 隔离不兼容入口 | 异常 | 已实现 | 已有实测 | 入口 | [不兼容或探测时程序被替换则停止，其他入口独立选版](../../plugins/macaron-session-sync/skills/session-sync/SKILL.md) | [TEST-38](READINESS-RELIABILITY.md#test-38) | [隔离不兼容入口](evidence/ENT-01-VERIFICATION.md#evidence-ent-01-04) | — |
 

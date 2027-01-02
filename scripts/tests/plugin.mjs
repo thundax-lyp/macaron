@@ -162,6 +162,26 @@ async function installation(kind) {
         );
     const original = text.split('```bash\n')[1].split('\n```')[0];
     assert.equal(spawnSync('/bin/sh', ['-c', original, 'skill', 'plan'], { cwd, env }).status, 78);
+    const select = original.match(/^select_asset\(\) \{[\s\S]*?^\}/m)[0];
+    const asset = select + '\nrelease=$1; platform=$2; select_asset Linux "$3"; echo "$archive"';
+    for (const [machine, arch] of [
+        ['aarch64', 'arm64'],
+        ['x86_64', 'x86_64'],
+    ]) {
+        const result = execFileSync(
+            '/bin/sh',
+            ['-c', asset, 'skill', version, 'Linux-' + arch, machine],
+            { cwd, env, encoding: 'utf8' },
+        );
+        assert.equal(result.trim(), 'macaron-' + version + '-linux-' + arch + '.tar.gz');
+    }
+    assert.equal(
+        spawnSync('/bin/sh', ['-c', asset, 'skill', version, 'Linux-x86_64', 'aarch64'], {
+            cwd,
+            env,
+        }).status,
+        78,
+    );
     const otherHash = createHash('sha256').update(fs.readFileSync(alt)).digest('hex');
     const pins = {
         release: version,
