@@ -54,12 +54,12 @@ impl Candidates {
             json!({"projectId":s.sync_id,"source":s.origin.id(),"snapshotId":s.snapshot});
 
         self.incomplete |= s.skipped != 0;
-        if s.members.is_empty() {
+        if s.members().is_empty() {
             self.locations.push(location);
             return Some(());
         }
         let threads = s
-            .members
+            .members()
             .iter()
             .map(|m| m.thread.as_str())
             .collect::<Vec<_>>();
@@ -315,8 +315,8 @@ impl Group {
             let (v, s) = archived(store, policy, id, c)?;
             if s.skipped != 0
                 || s.project.archived == Some(true)
-                || s.members.is_empty()
-                || s.members.iter().any(|m| m.info.archived == Some(true))
+                || s.members().is_empty()
+                || s.members().iter().any(|m| m.info.archived == Some(true))
             {
                 return None;
             }

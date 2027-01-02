@@ -679,13 +679,17 @@ pub(super) fn representation(
     let snapshot = verified(index)?;
     let mut selected_index = index;
     let snapshot = if default && index > 0 && snapshot.publication == Some(Publication::Mask) {
-        if let Some(other) = verified(index - 1).filter(|other| {
-            pair_matches(&snapshot, other, Publication::Original)
-                && other
-                    .members
+        if let Some(other) = snapshot
+            .companion(Publication::Original, || verified(index - 1).ok_or(()))
+            .ok()
+            .flatten()
+            .filter(|other| {
+                other
+                    .members()
                     .iter()
                     .all(|m| m.original.is_some() && m.masked == 0)
-        }) {
+            })
+        {
             selected_index = index - 1;
             other
         } else {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 type History = Vec<([u8; 32], [u8; 32])>;
 
 fn history(store: &Local, s: &Snapshot, thread: &str) -> Option<History> {
-    let m = s.members.iter().find(|m| m.thread == thread)?;
+    let m = s.members().iter().find(|m| m.thread == thread)?;
     let copy = crate::redaction::reopen(store, &m.receipt, &source(&m.thread, &s.snapshot)).ok()?;
     if !copy.degraded().is_empty() {
         return None;

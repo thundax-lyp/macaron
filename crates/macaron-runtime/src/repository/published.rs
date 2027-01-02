@@ -179,11 +179,8 @@ impl<'a> Published<'a> {
             })
         };
         let snapshot = load(self.store, &self.scope, v).ok()?;
-        let selected = snapshot
-            .members
-            .iter()
-            .filter(|m| thread.is_none_or(|t| t == m.thread));
-        for member in selected.clone() {
+        let selected = snapshot.focused(thread);
+        for member in selected {
             self.check(&member.thread).ok()?;
         }
         let partial = thread.is_none() && snapshot.skipped != 0;
@@ -371,6 +368,7 @@ impl<'a> Published<'a> {
         let fixed = query.and_then(|q| q.snapshot);
         let thread = *threads.first().ok_or(Access::Denied)?;
         self.check(thread)?;
+        let wanted: std::collections::BTreeSet<_> = threads.iter().copied().collect();
         let mut observed = None;
         let catalog = if self.allowed.is_none() {
             let name = self.scope.name().map_err(|_| Access::Denied)?;
@@ -431,12 +429,7 @@ impl<'a> Published<'a> {
             }
             let mut visible = Vec::new();
             let mut unavailable = false;
-            for mut member in snapshot
-                .members
-                .iter()
-                .filter(|m| threads.contains(&m.thread.as_str()))
-                .cloned()
-            {
+            for mut member in wanted.iter().filter_map(|id| snapshot.member(id)).cloned() {
                 let id = member.thread.clone();
                 let title = member.info.title.take();
                 let name = member.info.name.take();
@@ -515,7 +508,7 @@ impl<'a> Published<'a> {
                 loaded = load(self.store, &self.scope, &handle.version).ok()?;
                 &loaded
             };
-            let member = snapshot.members.iter().find(|m| m.thread == thread)?;
+            let member = snapshot.member(thread)?;
             verified &= member_proof(snapshot, member, &history.reading).is_some();
             let records = &history.reading.records;
             if let Some(base) = histories.first() {
@@ -563,7 +556,7 @@ impl<'a> Published<'a> {
         let [(version, pinned)] = self.allowed? else {
             return None;
         };
-        for member in &pinned.members {
+        for member in pinned.members() {
             if member.info.archived == Some(true) {
                 continue;
             }
@@ -618,10 +611,11 @@ impl<'a> Published<'a> {
         // omitted identities or counts, and keep a single-thread lookup local.
         let incomplete = only.is_none() && pinned.skipped != 0;
         let mut unavailable = false;
-        let mut members: Vec<_> = pinned.members.iter().collect();
-        members.retain(|m| {
-            only.is_none_or(|id| id == m.thread) && self.scope.threads.contains(&m.thread.as_str())
-        });
+        let mut members: Vec<_> = pinned
+            .focused(only)
+            .iter()
+            .filter(|m| self.scope.threads.contains(&m.thread.as_str()))
+            .collect();
         members.sort_by_key(|m| {
             (
                 std::cmp::Reverse(m.updated_at.filter(|&s| displayable(s))),
@@ -681,8 +675,7 @@ impl<'a> Published<'a> {
             Err(_) => return Ok(None),
         };
         if !reading.gaps.is_empty()
-            || (!self.images.contains(&thread)
-                && reading.records.iter().any(|r| !r.assets.is_empty()))
+            || (!self.images.contains(&thread) && Record::has_assets(&reading.records))
         {
             return Ok(None);
         }
@@ -726,12 +719,7 @@ impl Handle<'_> {
         // Restricted views recheck their pinned publication on every access.
         // Independent handles without that guarantee must resolve against live storage.
         let member = if let Some(snapshot) = self.pinned {
-            snapshot
-                .members
-                .iter()
-                .find(|m| m.thread == thread)
-                .cloned()
-                .ok_or(Access::Denied)?
+            snapshot.member(thread).cloned().ok_or(Access::Denied)?
         } else {
             resolve(view.store, &view.scope, &self.version, thread)
                 .map_err(|_| Access::Denied)?
@@ -806,7 +794,7 @@ fn member_proof(
         return None;
     }
     let index = original.verified_media(&reading.records)?;
-    if index.absent() && reading.records.iter().any(|r| !r.assets.is_empty()) {
+    if index.absent() && Record::has_assets(&reading.records) {
         return None;
     }
     let bytes =

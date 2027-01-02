@@ -67,7 +67,7 @@ impl Context<'_> {
         pairs: &[(&str, &str)],
         review: Option<BindingReview<'_>>,
     ) -> Result<Outcome> {
-        use crate::binding::{Candidate, Choice, Policy, Root, Settings};
+        use crate::binding::{Candidate, Settings};
         let p = selection.project;
         let roots = sorted(p.roots.clone()).ok_or(STALE)?;
         let dir = self.home.join(".macaron");
@@ -103,6 +103,10 @@ impl Context<'_> {
             .collect();
         let open = || Settings::open(platform, &identity, self.dataset, &grants).map_err(|_| STATE);
         let mut settings = open()?;
+        let complete = || {
+            pairs.is_empty()
+                || sorted(pairs.iter().map(|p| p.1.to_owned()).collect()).as_ref() == Some(&roots)
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| STALE)?
@@ -155,11 +159,7 @@ impl Context<'_> {
                 }
             }
             if let Some(path) = missing {
-                if !pairs.is_empty()
-                    && (sorted(pairs.iter().map(|p| p.1.to_owned()).collect()).as_ref()
-                        != Some(&roots)
-                        || pairs.iter().any(|p| !crate::restore::source_valid(p.0)))
-                {
+                if !complete() || pairs.iter().any(|p| !crate::restore::source_valid(p.0)) {
                     return Err(STALE);
                 }
                 let parent = path.parent().ok_or(UNAVAILABLE)?;
@@ -183,16 +183,12 @@ impl Context<'_> {
                 if check()? != stamp {
                     return Err(STALE);
                 }
-                let bindings = settings.bindings();
                 let mut trusted = false;
-                for row in &bindings {
-                    let native = row["nativeProject"].as_str().ok_or(STATE)?;
+                for (id, native, project) in settings.bound() {
                     let saved = sorted(
-                        row["roots"]
-                            .as_array()
-                            .ok_or(STATE)?
-                            .iter()
-                            .map(|v| v.as_str().map(str::to_owned))
+                        project
+                            .paths()
+                            .map(|p| p.to_str().map(str::to_owned))
                             .collect::<Option<_>>()
                             .ok_or(STATE)?,
                     )
@@ -203,7 +199,7 @@ impl Context<'_> {
                     // A missing component has no file ID. Revalidate saved descendants
                     // instead of assuming distinct spellings denote distinct entries.
                     if saved.iter().any(|r| Path::new(r).starts_with(parent)) {
-                        if row["syncId"]
+                        if id
                             != project_id(
                                 platform,
                                 self.dataset,
@@ -295,59 +291,43 @@ impl Context<'_> {
             }
         }
         let sync = scope()?;
-        let previous = settings.aliases(&sync);
-        let mut aliases = previous.clone();
+        let current = settings.project(&sync);
+        let previous = current.map(|p| p.aliases());
+        let mut aliases = previous.cloned().unwrap_or_default();
         for &(from, to) in pairs {
-            if !roots.iter().any(|p| p == to) || !crate::restore::source_valid(from) {
+            if roots.binary_search_by(|p| p.as_str().cmp(to)).is_err()
+                || !crate::restore::source_valid(from)
+            {
                 return Err(STALE);
             }
             aliases.insert(from.into(), to.into());
         }
-        if !pairs.is_empty()
-            && !settings.bindings().iter().any(|b| b["syncId"] == sync)
-            && sorted(pairs.iter().map(|p| p.1.to_owned()).collect()).as_ref() != Some(&roots)
-        {
+        if current.and_then(|p| p.native()).is_none() && !complete() {
             return Err(STALE);
         }
         if let Some((review, _)) = review {
-            review.set(json!({"previous":previous,"mappings":aliases,"roots":roots}));
+            review.set(json!({"previous":previous.cloned().unwrap_or_default(),"mappings":aliases,"roots":roots}));
         }
-        let bound = |s: &Settings<'_>| -> Result<bool> {
-            for path in &roots {
-                let key = Root {
-                    sync_id: &sync,
-                    source: self.device,
-                    path,
-                };
-                if !matches!(s.resolve(key,"",Policy::ExplicitOnly).map_err(|_|STATE)?,Choice::Bound(c) if c.target==Path::new(path))
-                {
-                    return Ok(false);
-                }
-            }
-            Ok(s.aliases(&sync) == aliases)
-        };
+        let expected = current
+            .cloned()
+            .unwrap_or_default()
+            .local(self.device, &grants, aliases.clone())
+            .ok_or(STATE)?;
         let mut data = json!({"syncId":sync,"nativeProject":p.id,"roots":roots,"redaction":"mask","collectionAuthorized":false});
         if !aliases.is_empty() {
             data["mappings"] = json!(aliases);
         }
-        if let Some(id) = selection.sync {
-            if id != sync || !bound(&settings)? || selection.answer.is_some() {
-                return Err(STALE);
-            }
-            return Ok(Outcome::Saved(data));
+        if selection.sync.is_some_and(|id| id != sync) {
+            return Err(STALE);
         }
-        if bound(&settings)? {
+        if current == Some(&expected) {
             return if selection.answer.is_none() {
                 Ok(Outcome::Saved(data))
             } else {
                 Err(STALE)
             };
         }
-        if settings
-            .bindings()
-            .iter()
-            .any(|b| b["nativeProject"] == p.id && b["syncId"] != sync)
-        {
+        if selection.sync.is_some() || settings.occupied(&sync, &p.id) {
             return Err(STALE);
         }
         let token = |time: u64, nonce: &str| -> Result<String> {
@@ -402,9 +382,9 @@ impl Context<'_> {
             return Err(STALE);
         }
         settings
-            .local_roots(&sync, self.device, aliases.clone())
+            .local_roots(&sync, self.device, aliases)
             .map_err(|_| STATE)?;
-        if !bound(&open()?)? || scope()? != sync {
+        if open()?.project(&sync) != Some(&expected) || scope()? != sync {
             return Err(STATE);
         }
         Ok(Outcome::Saved(data))

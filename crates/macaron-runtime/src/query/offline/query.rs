@@ -45,7 +45,7 @@ impl Readable {
             let snapshot = if tip.as_ref().is_some_and(|s| s.snapshot == version.snapshot) {
                 tip.take()?
             } else {
-                load(store, &catalog.scope(dataset, device), version).ok()?
+                load(store, &Scope::project(&catalog, dataset, device), version).ok()?
             };
             if project_readable(store, &snapshot, &version.snapshot) {
                 versions.push((version.clone(), snapshot));
@@ -60,7 +60,7 @@ impl Readable {
     pub(super) fn threads(&self) -> Vec<&str> {
         self.versions
             .iter()
-            .flat_map(|(_, s)| s.members.iter().map(|m| m.thread.as_str()))
+            .flat_map(|(_, s)| s.members().iter().map(|m| m.thread.as_str()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -72,7 +72,7 @@ impl Readable {
         threads: &'a [&'a str],
         current: &'a dyn Fn() -> bool,
     ) -> published::Published<'a> {
-        let mut scope = self.catalog.scope(dataset, self.device);
+        let mut scope = Scope::project(&self.catalog, dataset, self.device);
         scope.threads = threads;
         published::Published::new(store, scope, threads, current).restricted(&self.versions)
     }
@@ -143,7 +143,7 @@ fn project_page(req: &Request, entries: &[(Readable, Uuid)], epoch: Uuid) -> Opt
     };
     let items:Vec<_> = rows.values().skip(start).take(limit).map(|s|json!({
         "id":s.sync_id,"name":s.project.name,"roots":s.project.roots,"archived":s.project.archived,
-        "threadCount":s.members.len()
+        "threadCount":s.members().len()
     })).collect();
     let next = if start + items.len() < rows.len() {
         Some(cursor(start + limit)?)
@@ -175,8 +175,9 @@ fn selected(
     };
     // One checked environment per phase. Rebuild it before releasing the response.
     let access = || {
-        let scope = checked_scopes(platform, dir)?;
-        let state = State::load_with(platform, dir, None, &scope)?;
+        let scopes = checked_scopes(platform, dir)?;
+        let scope = |id: &str| scopes.get(id);
+        let state = State::load_with(platform, dir, None, scope)?;
         let policy = sources::Policy::load_checked(platform, dir, scope(directory::DEFAULT)?)?;
         if let Some(set) = issued {
             for (id, b) in set {
@@ -342,7 +343,7 @@ fn selected(
             continue;
         }
         for pair @ (v, s) in &g.versions {
-            if verify || !s.members.is_empty() || s.skipped != 0 {
+            if verify || !s.members().is_empty() || s.skipped != 0 {
                 let view = g
                     .view(&store, dataset, ids, checks.get(&g.device)?)
                     .restricted(std::slice::from_ref(pair));

@@ -3,7 +3,7 @@ use crate::capture::UNASSIGNED;
 
 type Captures = BTreeMap<String, Project>;
 
-impl Context<'_> {
+impl<T: Native> Context<'_, T> {
     fn check(&self, sync: &str, native: &str, roots: &[String]) -> Option<()> {
         let platform = self.platform;
         (self.valid)()?;
@@ -39,7 +39,7 @@ impl Context<'_> {
         )
     }
 
-    pub(super) fn capture<T: Native>(
+    pub(super) fn capture(
         &self,
 
         client: &T,
@@ -74,7 +74,7 @@ impl Context<'_> {
             match observed {
                 Ok(mut p) => {
                     if let Some(check) = self.check {
-                        check.project(self.platform, self.dir, client, &mut p)?;
+                        (check.project)(client, &mut p)?;
                     } else {
                         restore::extend(
                             self.platform,

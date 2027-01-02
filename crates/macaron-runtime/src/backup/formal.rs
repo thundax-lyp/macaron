@@ -1,7 +1,8 @@
 //! Explicit project selection or dynamic authorized scope. Locks cover fresh capture, review and CAS.
 //! A binding alone never starts collection or authorizes external file reads.
-use super::{sources::Check, *};
+use super::*;
 use crate::repository::verification::{verify, verify_members};
+
 use crate::{
     binding::{Candidate, Choice, Policy, Root, Settings},
     capture::Gap as CaptureGap,
@@ -46,16 +47,24 @@ pub(crate) struct EmptyArchive {
     moved: VersionRef,
     archive: bool,
 }
-struct ProjectOptions<'a> {
+pub(crate) use uploads::Index as ReusedImages;
+// Publication consumes verified capture adjustments, never the synchronization plan.
+pub(crate) struct PublicationGuard<'a, T> {
+    pub pin: &'a Value,
+    pub current: &'a dyn Fn() -> Option<()>,
+    pub project: &'a dyn Fn(&T, &mut Project) -> Option<()>,
+    pub images: &'a ReusedImages,
+}
+struct ProjectOptions<'a, T> {
     publication: Option<&'a std::cell::Cell<bool>>,
     movement: Option<&'a sources::Policy>,
-    check: Option<&'a Check<'a>>,
+    check: Option<&'a PublicationGuard<'a, T>>,
     paths: &'a [&'a str],
     ids: Option<&'a [&'a str]>,
     archive: Option<bool>,
     dry: bool,
 }
-impl ProjectOptions<'_> {
+impl<T> ProjectOptions<'_, T> {
     const SINGLE: Self = Self {
         publication: None,
         movement: None,
@@ -236,7 +245,7 @@ impl Selection<'_> {
     pub(crate) fn sync<T: Native>(
         &self,
 
-        check: &Check,
+        check: &PublicationGuard<T>,
         connect: impl FnOnce() -> Option<T>,
         answer: &[(&str, &str)],
         publication: &std::cell::Cell<bool>,
@@ -263,7 +272,7 @@ impl Selection<'_> {
         redaction: Option<&str>,
         bound: Option<&offline::Binding>,
         allow_reading: bool,
-        options: ProjectOptions,
+        options: ProjectOptions<'_, T>,
     ) -> Option<Value> {
         let platform = self.platform;
         let dir = self.home.join(".macaron");
@@ -330,7 +339,7 @@ impl Selection<'_> {
             archive,
             dry,
             ..
-        }: ProjectOptions,
+        }: ProjectOptions<'_, T>,
         (guard, started, notice): (&std::fs::File, &std::cell::Cell<bool>, crate::local::Notice),
     ) -> Option<Value> {
         let platform = self.platform;
@@ -353,7 +362,7 @@ impl Selection<'_> {
         let identity = dir.join("identity");
         let _identity = (platform.files.lock)(&identity).ok()?;
         if let Some(check) = check {
-            check.current(platform, &dir)?;
+            (check.current)()?;
         }
         let owner = (platform.files.owner_field)(&guard.metadata().ok()?);
         let config = dir.join("setup.json");
@@ -465,7 +474,7 @@ impl Selection<'_> {
                             return None;
                         }
                         if let Some(check) = check {
-                            check.current(platform, &dir)?;
+                            (check.current)()?;
                         }
                         (platform.files.private)(source).ok()?;
                         (platform.files.ensure_files)(&identity).ok()?;
@@ -522,7 +531,7 @@ impl Selection<'_> {
         let grants = root_grants(native, &roots);
         let current = || -> Option<()> {
             if let Some(check) = check {
-                check.current(platform, &dir)?;
+                (check.current)()?;
             }
             if let Some(b) = bound {
                 b.check(platform, &dir, sync)?;
@@ -703,8 +712,8 @@ impl Selection<'_> {
             let snapshot = recovery.receipt.as_deref()?;
             let v = versions.iter().find(|v| v.snapshot == snapshot)?;
             let saved = load(&store, &local, v).ok()?;
-            let mut items = Vec::with_capacity(saved.members.len());
-            let (total, restricted) = verify_members(&store, v, &saved.members, |m, masked| {
+            let mut items = Vec::with_capacity(saved.members().len());
+            let (total, restricted) = verify_members(&store, v, saved.members(), |m, masked| {
                 let query_only = masked > 0;
                 items.push(json!({"threadId":m.thread,"snapshotId":v.snapshot,"published":true,"queryOnly":query_only}));
             })?;
@@ -712,8 +721,8 @@ impl Selection<'_> {
             // No live selection: return only the original batch summary.
             let mut result = json!({"success":saved.skipped==0,"data":{"projectId":sync,
                 "snapshotId":v.snapshot,"manifest":v.manifest,"published":true,"changed":false,
-                "threads":saved.members.len()+saved.skipped,"skipped":saved.skipped,
-                "queryOnly":restricted,"restorePending":saved.members.len().checked_sub(restricted)?,
+                "threads":saved.members().len()+saved.skipped,"skipped":saved.skipped,
+                "queryOnly":restricted,"restorePending":saved.members().len().checked_sub(restricted)?,
                 "redacted":total>0,"maskedCount":total,"complete":false,"enumeration":"unknown"}});
             result["data"]["publicationStatus"] = json!("verified");
             result["data"]["batchItems"] = Value::Array(items);
@@ -776,7 +785,7 @@ impl Selection<'_> {
             Err(_) => return gap("无法确认本机项目、授权或历史，请核对后重试。", None),
         };
         let extend = |p: &mut Project| match check {
-            Some(c) => c.project(self.platform, &dir, &client, p).map(|_| true),
+            Some(c) => (c.project)(&client, p).map(|_| true),
             None => restore::extend(self.platform, &client, &dir, source, sync, p),
         };
         let Some(inherited) = extend(&mut captured) else {
@@ -804,7 +813,7 @@ impl Selection<'_> {
         for version in &versions {
             if load(&store, &local, version)
                 .ok()?
-                .members
+                .members()
                 .iter()
                 .any(|m| !observed.contains(m.thread.as_str()))
             {
@@ -858,7 +867,7 @@ impl Selection<'_> {
         };
         let mut uploads = uploads::Selected {
             platform,
-            sync: check.map(|guard| (guard, dir.as_path())),
+            sync: check.map(|guard| (guard.images, root, dir.as_path())),
             histories: &captured.threads,
             archived: None,
             paths,
@@ -869,11 +878,7 @@ impl Selection<'_> {
         let media =
             media_preview::with_uploads(self.platform, &captured.threads, &mut uploads).ok()?;
         let (issues, missing_media) = review_media_locations(&captured.threads, &media)?;
-        let inventory: std::collections::HashSet<_> = media
-            .resources()
-            .iter()
-            .flat_map(|r| r.owners.iter().map(|p| (p, r.blob.sha256)))
-            .collect();
+        let captured_slot = media.inventory();
         let request = |snapshot| Request {
             scope: scope(),
             device: &device,
@@ -885,7 +890,7 @@ impl Selection<'_> {
         let allow = |e: &crate::media_restore::Expected| {
             (e.position.kind == crate::assets::Kind::Inline
                 || (git.is_none() && redaction == Some("original")))
-                && inventory.contains(&(&e.position, e.blob.sha256))
+                && captured_slot(e)
         };
         let Review::Pending(p) = confirmation::review_at(
             &mut store,
@@ -1110,12 +1115,7 @@ impl Selection<'_> {
             for &i in &p.candidates {
                 let thread = threads[i];
                 let (_, history) = view.open(thread, &v.snapshot).ok()?;
-                let original = snapshot
-                    .members
-                    .iter()
-                    .find(|m| m.thread == thread)?
-                    .original
-                    .is_some();
+                let original = snapshot.member(thread)?.original.is_some();
                 let grant = locate(&store, &scope(), v, thread).ok()?;
                 let Pin::Receipt(pin) = grant.pin else {
                     return None;
@@ -1187,9 +1187,7 @@ fn retry_slot(store: &Local, scope: &Scope, mut failed: HashSet<String>) -> Opti
             _ => return None,
         };
         let root: ObjectRef = decode(&raw).ok()?;
-        if ObjectRef::seal(&store.get(&root.key()).ok()?) != root {
-            return None;
-        }
+        crate::objects::read(store, &root).ok()?;
         let head = crate::storage::Reference {
             object: root.key(),
             version: 1,

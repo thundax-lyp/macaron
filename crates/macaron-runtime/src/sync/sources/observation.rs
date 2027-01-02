@@ -17,7 +17,7 @@ pub(super) fn archived(
 ) -> Option<(VersionRef, Snapshot)> {
     let (i, s) = restore::representation(
         store,
-        &c.scope(policy.dataset(), id),
+        &crate::repository::Scope::project(c, policy.dataset(), id),
         &mut c.clone(),
         c.versions.len().checked_sub(1)?,
         true,
@@ -26,7 +26,7 @@ pub(super) fn archived(
 }
 pub(super) fn index(store: &Local, s: &Snapshot) -> Option<Vec<(String, Seen)>> {
     let mut out = vec![];
-    for m in &s.members {
+    for m in s.members() {
         if !clean(&m.thread) {
             return None;
         }

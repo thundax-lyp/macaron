@@ -39,7 +39,7 @@ pub(super) fn stamp(h: &History) -> Option<String> {
 }
 
 pub(super) fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Value>> {
-    let m = s.members.iter().find(|m| m.thread == id)?;
+    let m = s.members().iter().find(|m| m.thread == id)?;
     let copy = crate::redaction::reopen(store, &m.receipt, &source(id, &s.snapshot)).ok()?;
     let records = copy.native_candidate().ok()?;
     m.original.as_ref()?.verified_media(records)?;
@@ -51,7 +51,7 @@ pub(super) fn original(store: &Local, s: &Snapshot, id: &str) -> Option<Vec<Valu
 }
 
 pub(super) fn member_turns<'a>(s: &'a Snapshot, id: &str) -> Option<&'a [TurnInfo]> {
-    s.members
+    s.members()
         .iter()
         .find(|m| m.thread == id)?
         .info
@@ -176,7 +176,7 @@ impl Increment {
         } else {
             (v, s)
         };
-        let m = s.members.iter().find(|m| m.thread == id)?;
+        let m = s.members().iter().find(|m| m.thread == id)?;
         if row[3] != json!(m.business) {
             return None;
         }
@@ -198,7 +198,7 @@ impl Increment {
             false
         };
         let (v, s) = if local_prefix { local } else { (v, s) };
-        let m = s.members.iter().find(|m| m.thread == id)?;
+        let m = s.members().iter().find(|m| m.thread == id)?;
         let retired: BTreeMap<String, String> = serde_json::from_value(row[6].clone()).ok()?;
         let active = row[4][1].as_str().unwrap_or(id).to_owned();
 
@@ -397,7 +397,7 @@ impl Increment {
         let start = versions.iter().position(|v| json!(v) == field[1])?;
         for version in versions.iter().skip(start + 1) {
             let s = reopen(store, &foreign, version)?;
-            let m = s.members.iter().find(|m| m.thread == id)?;
+            let m = s.members().iter().find(|m| m.thread == id)?;
             if m.info.name == old.name {
                 extension(
                     member_turns(&s, id)?,

@@ -105,7 +105,7 @@ impl Plan<'_> {
                 if remote.skipped != 0 || remote.project.archived == Some(true) {
                     continue;
                 }
-                for member in &remote.members {
+                for member in remote.members() {
                     let Some(seen) = versions.get_mut(&member.thread) else {
                         continue;
                     };
@@ -113,7 +113,8 @@ impl Plan<'_> {
                         .is_some()
                     {
                         // Preview compares the original rendition with the peer's actual archive flag.
-                        let original = prior.members.iter().find(|m| m.thread == member.thread)?;
+                        let original =
+                            prior.members().iter().find(|m| m.thread == member.thread)?;
                         let mut info = original.info.clone();
                         info.archived = member.info.archived;
                         let copy = crate::redaction::reopen(
