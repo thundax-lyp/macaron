@@ -17,7 +17,13 @@ const env = {
     PATH: bin + ':/usr/bin:/bin',
     SHELL: '/bin/sh',
 };
-const cwd = join(root, 'project');
+const task = process.argv[2] === '--test-32' ? process.argv.slice(3) : null;
+const cwd = task ? task[0] : join(root, 'project');
+if (task) {
+    env.HOME = join(cwd, 'b/home');
+    env.CODEX_HOME = join(cwd, 'b/host');
+    env.PATH = join(host, '..') + ':/usr/bin:/bin';
+}
 const market = join(root, 'market');
 const name = 'session-sync';
 const skill = 'skills/session-sync/SKILL.md';
@@ -25,7 +31,21 @@ const source = 'plugins/macaron-session-sync';
 const text = fs.readFileSync(join(source, skill), 'utf8');
 const block = text.split('```sh\n')[1].split('\n```')[0];
 const shellQuote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
-const cmd = '/bin/sh -c ' + shellQuote(block) + " skill '' setup";
+const scheduled = text.split('```sh\n')[2].split('\n```')[0];
+const cmd = task
+    ? '/bin/sh -c ' +
+      shellQuote('invoke() (\n' + block + '\n)\n' + scheduled) +
+      ' skill ' +
+      [
+          task[1],
+          String(process.getuid() + Number(task[2] === 'mismatch')),
+          env.HOME,
+          env.CODEX_HOME,
+          ...task.slice(3),
+      ]
+          .map(shellQuote)
+          .join(' ')
+    : '/bin/sh -c ' + shellQuote(block) + " skill '' setup";
 const calls = join(cwd, 'calls');
 async function exercise(bad) {
     const inputs = [];
@@ -77,7 +97,9 @@ async function exercise(bad) {
                 config,
                 '-m',
                 'fixture-model',
-                '$session-sync:session-sync Check configuration summary only',
+                task
+                    ? '$session-sync:session-sync Run the approved unattended sync'
+                    : '$session-sync:session-sync Check configuration summary only',
             ],
             { cwd, env, timeout: 30000, stdio: 'ignore' },
         );
@@ -85,6 +107,20 @@ async function exercise(bad) {
         assert.equal(code, 0);
         const output = inputs.at(-1)?.find((x) => x.type === 'function_call_output')?.output;
         assert.ok(inputs[0].some((x) => x.content?.[0]?.text?.includes(block)));
+        if (task) {
+            assert.ok(inputs[0].some((x) => x.content?.[0]?.text?.includes(scheduled)));
+            assert.equal(inputs.length, 2);
+            const code = Number(output.match(/code (\d+)/)?.[1]);
+            const row = output.split('\n').find((line) => line.startsWith('{'));
+            if (code === 78) {
+                assert.ok(!row && !output.includes('macaron ' + pkg.version));
+                console.log(JSON.stringify({ code }));
+                return;
+            }
+            assert.ok(row, 'no CLI report, exit ' + code);
+            console.log(JSON.stringify({ code, report: JSON.parse(row) }));
+            return;
+        }
         assert.match(output, bad ? /code 78/ : /code 0/);
         if (!bad) {
             assert.ok(output.includes('macaron ' + pkg.version + '\n'));
@@ -122,19 +158,21 @@ try {
     const plugin = (...args) => execFileSync(host, ['plugin', ...args], { cwd, env });
     plugin('marketplace', 'add', market);
     plugin('add', name + '@ent-local');
-    for (const bad of [false, true]) {
-        fs.rmSync(calls, { force: true });
-        const action = bad
-            ? 'echo \'{"schemaVersion":2,"success":true,"data":{"version":"1.0.0"}}\''
-            : 'exec ' + shellQuote(fs.realpathSync('crates/target/debug/macaron')) + ' "$@"';
-        fs.writeFileSync(
-            join(bin, 'macaron'),
-            '#!/bin/sh\necho "$0 $*" >> ' + shellQuote(calls) + '\n' + action + '\n',
-            { mode: 0o700 },
-        );
-        await exercise(bad);
-        console.log(bad ? 'TEST-38 passed' : 'TEST-01 passed');
-    }
+    if (task) await exercise(false);
+    else
+        for (const bad of [false, true]) {
+            fs.rmSync(calls, { force: true });
+            const action = bad
+                ? 'echo \'{"schemaVersion":2,"success":true,"data":{"version":"1.0.0"}}\''
+                : 'exec ' + shellQuote(fs.realpathSync('crates/target/debug/macaron')) + ' "$@"';
+            fs.writeFileSync(
+                join(bin, 'macaron'),
+                '#!/bin/sh\necho "$0 $*" >> ' + shellQuote(calls) + '\n' + action + '\n',
+                { mode: 0o700 },
+            );
+            await exercise(bad);
+            console.log(bad ? 'TEST-38 passed' : 'TEST-01 passed');
+        }
 } finally {
     fs.rmSync(root, { recursive: true, force: true });
 }

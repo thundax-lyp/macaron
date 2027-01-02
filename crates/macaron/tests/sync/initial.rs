@@ -1845,3 +1845,88 @@ fn unattended_access() {
         crate::candidates::unattended_exit(&a, &cmd, 0);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "LA03_CODEX 0.180.0, Node 24"]
+fn unattended_plugin() {
+    let tmp = Temp(rpc_temp());
+    let (a, _, _) = publish(&tmp.0.join("a"), None);
+    let (b, project, local, device) = initialized_receiver(&tmp, &a);
+    let args = ["sync", "--project", &local, "--from", text(&device)];
+    let permit = answer(&b.run(&args, 1), 0, "restore");
+    b.run(&[&args[..], &["--confirm", &permit]].concat(), 1);
+    b.confirm(&args, "original");
+    let status = || b.run(&["status", "--offline"], 0)["data"].clone();
+    let initial = status();
+    let version = || latest_version(&macaron_adapters::PLATFORM.open(&a.store).unwrap(), &b);
+    let tip = version();
+    let run = |code: i64, account: &str| {
+        let before = files(&a.store);
+        let output = std::process::Command::new("node")
+            .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .args(["scripts/tests/plugin.mjs", "--test-32"])
+            .arg(&tmp.0)
+            .arg(binary())
+            .arg(account)
+            .args([
+                text(&initial["dataset"]),
+                text(&initial["device"]),
+                &local,
+                text(&device),
+            ])
+            .env("ENT_HOST", &b.program)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let r = &result["report"];
+        assert_eq!(result["code"], code, "{:?}", r["error"]);
+        assert!(before == files(&a.store));
+        assert_eq!(version(), tip);
+        if code == 78 {
+            assert!(r.is_null());
+            return Value::Null;
+        }
+        assert_eq!(r["schemaVersion"], 1);
+        assert_eq!(r["success"], code == 0);
+        r["data"].clone()
+    };
+    let (c, _, _) = publish(&tmp.0.join("c"), Some(&a.store));
+    b.confirm(
+        &["setup", "--authorize-device", text(&list(&c)["device"])],
+        "save",
+    );
+    let state = macaron_state(config(&b), false);
+    run(78, "mismatch");
+    assert!(state == macaron_state(config(&b), false));
+    let reused = run(0, "current");
+    assert_eq!(reused["projectId"], local);
+    assert_eq!(reused["published"], false);
+    assert_eq!(reused["changed"], false);
+    assert_eq!(reused["sourceDeviceIds"], json!([device]));
+    assert_eq!(reused["snapshotId"], tip["snapshot"]);
+    let reopened = status();
+    assert_eq!(reopened["lastResult"]["success"], true);
+    assert!(reopened["lastSyncAt"].is_string());
+    assert_ne!(reopened["lastSyncAt"], initial["lastSyncAt"]);
+    assert_eq!(reopened["lastResult"]["operation"], "sync");
+    let mut host = b.start();
+    scope::add(&mut host, 10, &b.root, &project);
+    drop(host);
+    let pending = run(1, "current");
+    assert_eq!(pending["sourceDeviceIds"], json!([device]));
+    assert_eq!(pending["published"], false);
+    assert!(!pending["pending"].as_array().unwrap().is_empty());
+    let deferred = status();
+    assert_eq!(deferred["lastResult"], reopened["lastResult"]);
+    assert_eq!(deferred["lastSyncAt"], reopened["lastSyncAt"]);
+    b.confirm(&["setup", "--revoke-device", text(&device)], "save");
+    let state = macaron_state(config(&b), false);
+    run(1, "current");
+    assert!(state == macaron_state(config(&b), false));
+}

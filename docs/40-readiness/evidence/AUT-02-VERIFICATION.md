@@ -2,6 +2,32 @@
 
 [归档规则](../../00-governance/VERIFICATION-RULES.md#验收证据归档) · [判定口径](../CURRENT-READINESS.md#判定口径)
 
+<a id="evidence-aut-02-01"></a>
+
+## AUT-02-01 独立执行
+
+[需求断言](../../10-requirements/REQ-AUTOMATION.md#aut-02-01) · [分册状态](../READINESS-AUTOMATION.md#aut-02-01) · [TEST-32](../READINESS-AUTOMATION.md#test-32)
+
+### 验证条件
+
+- 2027-01-02，macOS 26.5.1 arm64，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1、Codex CLI 0.180.0。需求及正式 CLI 基线 f08af448c8c5deb42617e7497565fb9f8245054b。[Skill](../../../plugins/macaron-session-sync/skills/session-sync/SKILL.md#unattended-sync)、[宿主驱动](../../../scripts/tests/plugin.mjs)、[用例](../../../crates/macaron/tests/sync/initial.rs) 的 Git blob 依次为 b20b773e15294b04742cfa4f5695963f006343b8、8450e83c0b05afadbd932316c962114cfbfbe4c9、5d28e8cea32180de231902af0fc7ff98df551193。生产新增 47 行，测试新增 139 行、删除 16 行。
+- 三套独立 HOME、CODEX_HOME、合成项目与随机回环端口，共用隔离明文 Local 库。A 发布，B 绑定并授权 A，手动确认初始化、接收与原文发布。固定 B 的账户、目录、数据集、设备、项目同步 ID 和来源 A 后再授权 C。测试期间不启动 Macaron App 或 Web。
+- LA03_CODEX 指向官方独立程序。进入 crates，执行 `RUST_TEST_THREADS=1 cargo test -p macaron --test projects initial::unattended_plugin -- --ignored --exact`。每次触发由 Codex exec 临时会话加载本机测试市场安装的正式插件，回环模型固定发出一次工具调用，执行 Skill 的两个代码块。核对注入指令和宿主收到的工具输出，分开判断宿主退出与 CLI 退出。最终 1 通过、229 过滤，退出 0。补强断言时曾预期暂缓覆盖最近任务而失败，按[摘要写入规则](../../../crates/macaron-runtime/src/config/recent.rs)修正为保留原摘要后复验。
+- 根目录 `ENT_HOST=$LA03_CODEX node scripts/tests/plugin.mjs` 的 TEST-01、TEST-38 通过。`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 退出 0，360 通过、0 失败、244 忽略，另有提交前搜索专项 1 通过。macaron 主程序、macaron_web_server 单测与六个 Doc-tests 均为零。串行套件忽略宿主用例，修正其断言后另跑上述专项和检查、构建。无 TS 变更。证据表去除重复场景编号后 `pnpm check:repo` 通过。
+
+### 验证结果
+
+| 场景与断言 | 主测层 | 预期 | 实测与独立读回 | 判定 | 脱敏证据定位 |
+| --- | --- | --- | --- | --- | --- |
+| 账户不符 | 宿主 | 探测前停止 | 注入另一 UID，退出 78，无版本输出或同步结果，配置与存储不变 | 符合 | unattended_plugin / mismatch |
+| 授权增加 | 宿主 | 只执行原项目与 A | 退出 0，schemaVersion 1，success=true，projectId 与来源符合，published 和 changed 均为 false。重开 status --offline 确认 sync 成功且 lastSyncAt 更新。snapshotId 与重新打开的 B 分支目录末版一致 | 符合 | unattended_plugin / reused |
+| 新增会话 | 宿主 | 不代答原文发布 | 退出 1，schemaVersion 1，success=false，来源仍只有 A，published=false，有待办。重开后 lastResult 和 lastSyncAt 保留上次结果 | 符合 | unattended_plugin / pending |
+| 撤销 A | 宿主 | 禁止写入或改选 C | 退出 1，schemaVersion 1，success=false。撤权后执行前后 Macaron 配置相同。四次触发均逐次对照全库文件及 B 引用指向的目录摘要和末版，未变 | 符合 | unattended_plugin / revoke-device |
+
+### 限制与未覆盖范围
+
+开发已实现，已有实测，正式验收未判定。宿主直接触发，未创建用户计划。未验证 Codex Automations 定时触发、真实模型自主选参、持久任务会话持续新增、图形入口开关过程、执行中并发换权、其他平台和后端。结果对照依赖宿主提供可信且稳定的任务字段。新遮盖版发布另见 [AUT-03-02](../READINESS-AUTOMATION.md#aut-03-02)。
+
 <a id="evidence-aut-02-02"></a>
 
 ## AUT-02-02 无人值守待确认
