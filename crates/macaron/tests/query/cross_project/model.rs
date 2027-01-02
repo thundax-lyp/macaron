@@ -635,7 +635,74 @@ fn cli_selection() {
     let mut bad = args;
     let broken = select("broken", 0);
     bad[6] = &broken;
-    m.run(&bad, 1);
+    let missing = json!([
+        {"delivered":[],"missing":[0],"unconfirmed":[]},
+        {"delivered":[],"missing":[1],"unconfirmed":[]}
+    ]);
+    let mut failed = missing.clone();
+    failed[1]["missing"] = json!([0]);
+    assert_eq!(m.run(&bad, 1)["delivery"], failed);
+    let plain = m.command(binary()).args(bad).output().unwrap();
+    assert_eq!(plain.status.code(), Some(1));
+    assert!(plain.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(plain.stderr)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "模型分析未完成。交付不明时勿重发。",
+            "材料 0 页 0：未交付",
+            "材料 1 页 0：未交付"
+        ]
+    );
+    let (path, bytes) = files(&m.store)
+        .into_iter()
+        .find(|(_, data)| String::from_utf8_lossy(data).contains("RAW_CANARY_ALPHA"))
+        .unwrap();
+    for corrupt in [false, true] {
+        if corrupt {
+            fs::write(&path, b"broken").unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(m.run(&args, 1)["delivery"], missing);
+        fs::write(&path, &bytes).unwrap();
+        mode(&path, 0o600);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::Stdio;
+        let mut child = m
+            .command(binary())
+            .args(args)
+            .arg("--json")
+            .env("FIXTURE_WAIT", "1")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut signal = String::new();
+        BufReader::new(child.stderr.as_mut().unwrap())
+            .read_line(&mut signal)
+            .unwrap();
+        assert_eq!(signal.trim(), "confirming");
+        m.confirm(
+            &["backup", "--project", &x, "--offline-read", "revoke"],
+            "revoke",
+        );
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let revoked = child.wait_with_output().unwrap();
+        assert_eq!(revoked.status.code(), Some(1));
+        assert_eq!(revoked.stdout, denied.stdout);
+        assert!(revoked.stderr.is_empty());
+        m.confirm(
+            &["backup", "--project", &x, "--offline-read", "grant"],
+            "grant",
+        );
+    }
     assert!(rx.try_recv().is_err());
     for id in ids {
         let raw = m.run(&["thread", "read", id, "--snapshot", &snapshot], 0);
@@ -647,6 +714,7 @@ fn cli_selection() {
     }
     for attempt in 0..3 {
         let report = m.run(&args, 0);
+        assert_eq!(report["data"]["delivery"], "complete");
         assert_eq!(report["data"]["answer"], "LA05_CANARY");
         let wire = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(wire["tools"], json!([]));
@@ -703,6 +771,35 @@ fn cli_selection() {
         assert_eq!(body["materials"][i]["text"], *expected);
     }
     assert!(!body.to_string().contains("hidden"));
+    let config = m.host.join("config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    for (reply, field) in [
+        ("", "unconfirmed"),
+        ("-----BEGIN PRIVATE KEY-----", "delivered"),
+    ] {
+        let (tx, seen) = std::sync::mpsc::channel();
+        let url = reply_fixture(false, Some(tx), command, reply);
+        fs::write(&config, original.replace(&endpoint, &url)).unwrap();
+        let report = m.run(&args, 1);
+        assert!(report.get("data").is_none());
+        let mut expected = json!([{"missing":[],"delivered":[],"unconfirmed":[]},{"missing":[],"delivered":[],"unconfirmed":[]}]);
+        let wire = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        let input = wire["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|v| v["role"] == "user")
+            .unwrap();
+        let sent: Value = serde_json::from_str(text(&input["content"][0]["text"])).unwrap();
+        assert_eq!(sent["materials"].as_array().unwrap().len(), 2);
+        for i in 0..2 {
+            assert_eq!(sent["materials"][i]["recent"], ids[i]);
+            assert_eq!(sent["materials"][i]["next"], i + 1);
+            expected[i][field] = json!([i]);
+        }
+        assert_eq!(report["delivery"], expected);
+    }
     assert!(rx.try_recv().is_err());
 }
 

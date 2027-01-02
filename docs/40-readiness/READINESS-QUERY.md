@@ -78,7 +78,7 @@
 | <a id="qry-04-13"></a>[QRY-04-13](../10-requirements/REQ-QUERY.md#qry-04-13) 提交前过滤 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [提交前复核并限制字段](../../crates/macaron-app-server/src/local/model.rs)及[接收端隔离](../../crates/macaron-adapters/src/provider/capture.rs) | [TEST-28](#test-28) | [提交前过滤](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-13) | — |
 | <a id="qry-04-14"></a>[QRY-04-14](../10-requirements/REQ-QUERY.md#qry-04-14) 会话授权到期 | 底线 | 已实现 | 已有实测 | CLI、宿主 | [单次使用与撤销](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [会话授权到期](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-14) | — |
 | <a id="qry-04-15"></a>[QRY-04-15](../10-requirements/REQ-QUERY.md#qry-04-15) 跨版本附件隔离 | 底线 | 部分实现 | 待补证 | RPC | [固定版本读取可用，缺模型附件许可与错版复用检查](../../crates/macaron-app-server/src/local/data.rs) | [TEST-28](#test-28) | [未接入按版本核销附件许可，缺序列化前拒绝断言](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-15) | — |
-| <a id="qry-04-16"></a>[QRY-04-16](../10-requirements/REQ-QUERY.md#qry-04-16) 集合交付不全 | 底线 | 已实现 | 已有实测 | 宿主 | [固定材料逐页回执](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [断读、损坏、未知回执、撤权与重新核对](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16) | — |
+| <a id="qry-04-16"></a>[QRY-04-16](../10-requirements/REQ-QUERY.md#qry-04-16) 集合交付不全 | 底线 | 已实现 | 已有实测 | CLI | [确认选页批量回执](../../crates/macaron-app-server/src/in_process/analysis.rs)与[宿主逐页回执](../../crates/macaron-app-server/src/local/model.rs) | [TEST-28](#test-28) | [断读、损坏、未知回执、撤权与重新核对](evidence/QRY-04-VERIFICATION.md#evidence-qry-04-16) | — |
 
 ## 取证场景
 

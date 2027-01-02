@@ -422,9 +422,9 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 
 [需求断言](../../10-requirements/REQ-QUERY.md#qry-04-16) · [分册状态](../READINESS-QUERY.md#qry-04-16) · [TEST-28](../READINESS-QUERY.md#test-28)
 
-**验证条件**　2027-01-02，依据 04928b1f30e68d6ee24220502a101def850e98af，文档前代码树 d32073bb6a131e7a1b17383c500b8510bc373842。macOS arm64 Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。临时 CODEX_HOME、隔离来源和接收会话、临时存储与动态回环端口。LA03_CODEX 指向官方 0.180.0。仅通过 App Server RPC 操作会话。可信宿主经 [Local::with_model 和 Tool::delivery](../../../crates/macaron-app-server/src/local/model.rs)核对许可内整版遮盖文本，页集与实际发送共用[投影](../../../crates/macaron-runtime/src/query/model.rs)。报告不进入模型上下文。
+**验证条件**　2027-01-02，依据 04928b1f30e68d6ee24220502a101def850e98af，第 1 轮独审返修后文档前代码树 dc3f3d999d76139c5534b233d5643f1a3a4d7d80（以 bc8f334 为基础）。macOS arm64 Local，Node 24.19.0、pnpm 12.15.0、Rust 1.99.1。临时 CODEX_HOME、隔离来源和接收会话、临时存储与动态回环端口。LA03_CODEX 指向官方 0.180.0。仅通过 App Server RPC 操作会话。可信宿主经 [Local::with_model 和 Tool::delivery](../../../crates/macaron-app-server/src/local/model.rs)核对许可内整版遮盖文本，页集与实际发送共用[投影](../../../crates/macaron-runtime/src/query/model.rs)。报告不进入模型上下文。
 
-**专项执行**　在 crates 执行 `cargo build --locked -p macaron --example macaron`，再执行 `cargo test --locked -p macaron --test projects cross_project::model:: -- --ignored --skip permission_timeout --test-threads=1`。退出 0，[三个用例](../../../crates/macaron/tests/query/cross_project/model.rs)通过，失败和忽略均为 0，过滤 246。首次未构建交互样本导致 3 个启动失败，补建后 2 通过、1 失败，断读误选另一材料。改用首项独有标记定位对象后取得上述结果。
+**专项执行**　在 crates 执行 `cargo build --locked -p macaron --example macaron`，再执行 `cargo test --locked -p macaron --test projects cross_project::model:: -- --ignored --skip permission_timeout --test-threads=1`。退出 0，[三个用例](../../../crates/macaron/tests/query/cross_project/model.rs)通过，失败和忽略均为 0，过滤 246。初版首次未构建交互样本导致 3 个启动失败，补建后 2 通过、1 失败，断读误选另一材料。改用首项独有标记定位对象后取得上述结果。
 
 | 断言与预期 | 观察与独立读回 | 开发判定 |
 | --- | --- | --- |
@@ -434,6 +434,14 @@ macOS 26.5.1 arm64，明文 Local，文档前代码树 ab9cd1c561e63b12a7ab8cef7
 | cli_selection 撤权不披露，重新授权重核全部材料 | CLI 撤权后续读被拒，完整调试输出仅 Incomplete。再次授予阅读权后原许可仍拒绝，通道实收仍为 12 次。重新确认清单，逐项倒序取页，每步比对完成状态，最后一页后才 Complete。按接收端材料标签和 next 逐一核对 12 页。 | 符合 |
 | replaced_manifest 同号不能替代固定版本 | 首次读取前或已交付首页后替换同号清单，CLI 独立读到替换内容，旧许可多次提交均被拒，仅返回 Incomplete。 | 符合 |
 
-**范围**　开发已实现，已有 macOS 实测，正式验收未判定。故障注入用同步接收回调，真实 RPC 首包和续页由 fixed_text 单独覆盖。终端按页选择的单次分析不表示整版交付。本轮未重跑五分钟到期、真实窗口、Linux 和 Windows，未执行跨平台正式验收。
+**独审 P1 返修**　bc8f334 仅给可信宿主提供整版分页报告。[分析入口](../../../crates/macaron-app-server/src/in_process/analysis.rs)现按用户确认的材料及页码取回执，再由 [dispatch_with_reader](../../../crates/macaron-cli/src/dispatch.rs)输出。cli_selection 经样本程序替代窗口和终端确认，其余使用正式 CLI 分派、隔离会话及回环接收端。上述三例在返修树上全部复跑。
 
-**仓库检查**　根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区顶层 366 通过、0 失败、262 忽略，projects 子进程 1 通过另计，提交前搜索边界专项 1 通过。macaron 二进制和 macaron-web-server 单元测试、六组文档测试均为零。未改 TS。逐行核算 268 项中 244 已有实测、3 通过、21 待补证。生产新增 133 行、删除 9 行，测试新增 132 行、删除 2 行。
+| CLI 断言 | 输出和独立对照 | 开发判定 |
+| --- | --- | --- |
+| 断读、损坏、过滤失败均在发送前中断 | 移走首项对象、写坏该对象，退出 1，JSON 依次列出两项未交付页 0、1，恢复后逐字节读回。次项无法遮盖时两项所选页均为 0，JSON 与终端逐项报告未交付，回环无输入。 | 符合 |
+| 撤权只提示未完成，重新授权后重核 | 在确认窗口等待期间由另一 CLI 进程撤权。继续确认后退出 1，标准输出与拒绝授权逐字节一致，标准错误无附加明细，回环无输入。再次授权并重新确认后，3 次分析均返回回答及 complete。对照接收端两项标签与 next 为 1、2，未选页不影响结论。 | 符合 |
+| 发送结果未知与回答无法安全展示分开 | 回环实收两份材料的 0、1 页，逐项核对标签与 next。空回答时退出 1，两项相应页均为 unconfirmed。非空回答命中不可展示标记时退出 1，两项相应页均为 delivered。两次均无 data。 | 符合 |
+
+**范围**　开发已实现，已有 macOS 实测，正式验收未判定。宿主故障用同步接收回调，CLI 故障及宿主首包续页另经官方 RPC 核对。终端按页选择的单次分析不表示整版交付。本轮未重跑五分钟到期、真实窗口、Linux 和 Windows，未执行跨平台正式验收。
+
+**仓库检查**　根目录 `pnpm check:repo`、`pnpm run check:rust`、`pnpm run build:rust`、`RUST_TEST_THREADS=1 pnpm run test:rust` 均退出 0。工作区顶层 366 通过、0 失败、262 忽略，projects 子进程 1 通过另计，提交前搜索边界专项 1 通过。macaron 二进制和 macaron-web-server 单元测试、六组文档测试均为零。未改 TS。逐行核算 268 项中 244 已有实测、3 通过、21 待补证。相对派发基线生产新增 215 行、删除 34 行，测试新增 234 行、删除 3 行。

@@ -3,7 +3,7 @@
 //! channel can be supplied by argv or a history tool request.
 use super::{Host, Request};
 use crate::local::{
-    model::{Material, Purpose, Reading},
+    model::{Coverage, Material, Purpose, Reading},
     Local,
 };
 use macaron_core::provider::{Access, Session};
@@ -23,7 +23,11 @@ struct Selection {
     page: usize,
 }
 
-pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Option<String> {
+pub fn run(
+    req: &Request,
+    host: Host,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Option<Result<String, Vec<Coverage>>> {
     if req.command != "thread analyze" || req.options.contains_key("non-interactive") {
         return None;
     }
@@ -91,16 +95,19 @@ pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Opt
         let Some((client, id)) = session.as_mut() else {
             return false;
         };
-        *answer.borrow_mut() = std::str::from_utf8(bytes)
+        let response = std::str::from_utf8(bytes)
             .ok()
             .and_then(|text| client.isolated_answer(&id.to_string(), text))
-            .filter(|v| !v.is_empty() && v.len() <= 65536)
+            .filter(|v| !v.is_empty());
+        let received = response.is_some();
+        *answer.borrow_mut() = response
+            .filter(|v| v.len() <= 65536)
             .and_then(|v| macaron_runtime::protection::redaction::model_text(&v))
             .filter(|v| {
                 !v.chars()
                     .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
             });
-        answer.borrow().is_some()
+        received
     };
     local.with_model(
         Reading::Terminal,
@@ -109,14 +116,22 @@ pub fn run(req: &Request, host: Host, confirm: impl FnOnce(&str) -> bool) -> Opt
         approve,
         send,
         |tool, permit| {
-            let _task = req.begin_write().ok()?;
-            let mut client =
-                (local.host.connect)(&local.program, &local.source, Access::Restore).ok()??;
-            let id =
-                origin::analysis_thread(platform, &dir, &local.source, &destination, &mut client)?;
-            receiver.replace(Some((client, id)));
-            tool.submit_selection(&permit, &pages)?;
-            answer.borrow_mut().take()
+            let task = req.begin_write().ok();
+            let ready = task.as_ref().and_then(|_| {
+                let mut client =
+                    (local.host.connect)(&local.program, &local.source, Access::Restore).ok()??;
+                let id = origin::analysis_thread(
+                    platform,
+                    &dir,
+                    &local.source,
+                    &destination,
+                    &mut client,
+                )?;
+                receiver.replace(Some((client, id)));
+                Some(())
+            });
+            let rows = tool.submit_selection(&permit, &pages, ready.is_some())?;
+            Some(answer.borrow_mut().take().ok_or(rows))
         },
     )?
 }
