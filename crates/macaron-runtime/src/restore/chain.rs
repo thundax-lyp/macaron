@@ -180,14 +180,18 @@ pub(crate) fn extend<T: Native>(
         // Bind the confirmation to the currently authorized catalog as well as
         // the exact immutable source. Never expose local paths in the archive.
         h.metadata["macaronParentHead"] = json!(v.head);
-        prepend(h, &v, &media)?;
+        prepend(h, &v, &media, &v.proof.version)?;
         changed = true;
     }
     Some(changed)
 }
 
-fn prepend(h: &mut History, v: &Verified, media: &Value) -> Option<()> {
-    let source = &v.proof.version;
+pub(super) fn prepend(
+    h: &mut History,
+    v: &Verified,
+    media: &Value,
+    source: &VersionRef,
+) -> Option<()> {
     let target = h.metadata["id"].as_str()?;
     let mut turns = vec![];
     let mut entries = vec![];
@@ -466,7 +470,7 @@ pub(crate) fn project_sync<T: Native>(
     if messages(&v, &media, true)? != p.items {
         return None;
     }
-    prepend(&mut history, &v, &media)?;
+    prepend(&mut history, &v, &media, &v.proof.version)?;
     project.threads.push(history);
     Some(target.to_owned())
 }

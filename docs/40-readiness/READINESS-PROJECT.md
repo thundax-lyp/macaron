@@ -40,7 +40,7 @@
 | <a id="prj-03-01"></a>[PRJ-03-01](../10-requirements/REQ-PROJECT.md#prj-03-01) 移动唯一归属 | 正常 | 已实现 | 已有实测 | Core | [同批提交两侧成员表](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-24](#test-24) | [移动唯一归属](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-01) | — |
 | <a id="prj-03-02"></a>[PRJ-03-02](../10-requirements/REQ-PROJECT.md#prj-03-02) 移动伴随续写 | 正常 | 已实现 | 已有实测 | CLI | [按旧共同记录核验严格增量](../../crates/macaron-runtime/src/sync/execution/movement.rs)，[在新项目交接](../../crates/macaron-runtime/src/restore/project/movement.rs) | [TEST-24](#test-24)、[TEST-17](READINESS-SYNC.md#test-17) | [双端专项、四组恢复、共享卷交接、退役目标、多根映射、移动后无关发布、多项目来源、同批逐项交接、部分成功后跨版本重试、续聊重试及拒绝改写](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-02) | 受阻 |
 | <a id="prj-03-03"></a>[PRJ-03-03](../10-requirements/REQ-PROJECT.md#prj-03-03) 拦截单侧移动 | 异常 | 已确认部分路径 | 已有实测 | Core | [双侧范围与未决移动检查](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-24](#test-24) | [拦截单侧移动](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-03) | — |
-| <a id="prj-03-04"></a>[PRJ-03-04](../10-requirements/REQ-PROJECT.md#prj-03-04) 归属分歧 | 异常 | 部分实现 | 待补证 | Core | [可复核归属，缺独立归属裁决入口](../../crates/macaron-runtime/src/restore/project/movement.rs) | [TEST-24](#test-24) | 待接入独立归属决定并核对两端读回 | — |
+| <a id="prj-03-04"></a>[PRJ-03-04](../10-requirements/REQ-PROJECT.md#prj-03-04) 归属分歧 | 异常 | 已实现 | 已有实测 | CLI | [同历史归属决定](../../crates/macaron-runtime/src/sync/execution/ownership.rs)、[交接目标复核](../../crates/macaron-runtime/src/restore/project/movement.rs)和[双侧条件发布](../../crates/macaron-runtime/src/backup/formal/batch.rs) | [TEST-24](#test-24) | [两种选择、暂缓、第三处移动、撤权、双端重开和同步摘要](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-04)及[真实候选推进和本机续写拒写](evidence/PRJ-03-VERIFICATION.md#ownership-stale) | — |
 | <a id="prj-03-05"></a>[PRJ-03-05](../10-requirements/REQ-PROJECT.md#prj-03-05) 移动中断 | 异常 | 已实现 | 已有实测 | Core | [移动批次中断与对账](../../crates/macaron-runtime/src/journal/mod.rs) | [TEST-24](#test-24) | [移动中断](evidence/PRJ-03-VERIFICATION.md#evidence-prj-03-05) | — |
 
 ## PRJ-04
@@ -79,6 +79,6 @@
 - T 从 A 移到 B，同时选择两项目，分别测试 Backup、Restore、Sync 和重试 → [PRJ-03-01](READINESS-PROJECT.md#prj-03-01)、[PRJ-03-05](READINESS-PROJECT.md#prj-03-05) · TEST-24
 - 仅选择 A，另有无关会话更新 → [PRJ-03-03](READINESS-PROJECT.md#prj-03-03) · TEST-24
 - 仅选择 B，设备上一版 A 仍含 T → [PRJ-03-03](READINESS-PROJECT.md#prj-03-03) · TEST-24
-- 两端分别从 A 移到 B 和 C，历史相同 → [PRJ-03-04](READINESS-PROJECT.md#prj-03-04) · TEST-17、TEST-24
+- 两端分别从 A 移到 B 和 C，历史相同。分别选择两种归属，暂缓、第三处移动和撤权后核对拒写，重开双方核对唯一成员、原文与删除记录 → [PRJ-03-04](READINESS-PROJECT.md#prj-03-04) · TEST-17、TEST-24
 - 一端将 T 从 A 移到 B，另一端仅续写，范围完整 → [PRJ-03-02](READINESS-PROJECT.md#prj-03-02) · TEST-17、TEST-24
 - 测试置顶和分组四种开关组合，再重新开启 → [PRJ-04-01](READINESS-PROJECT.md#prj-04-01)、[PRJ-04-02](READINESS-PROJECT.md#prj-04-02)、[PRJ-04-03](READINESS-PROJECT.md#prj-04-03) · TEST-25
